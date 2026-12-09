@@ -3,6 +3,17 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-OFDM-FILTER-CHANNEL-UNMEASURED (fixed 2026-12-09; found tracing BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER) — P3: behind a narrow IF filter the receiver never commanded a rung
+A wideband session behind a 300-1800 Hz IF filter entered OFDM QPSK R1/2. That rung cannot carry the filter: 27 of
+the 59 carriers are removed. The receiver commanded no lower rung, because the rung command is gated on "the OFDM
+channel has been measured", and that meant the LTS SNR estimator had reported. The estimator reports only above a
+per-carrier S/N of 1, and the carriers on the filter's skirts ring past the cyclic prefix: every member's LTS-pair
+noise read over half its signal (681 of 820 estimates refused). After two empty groups the follow crossed to 16-FSK.
+Fix: a wire-proven group geometry, framed by a CRC-checked OFDM frame, counts as measured
+(`connection_rate.cpp:207`). GUI, AWGN 20 dB behind 300-1800, 1 KB: the first empty group commands R1/4 and the
+next decode 8/8; seeds 42 and 43 40 -> 250 bps; seed 41, whose members were not acquired, unchanged (CHANGELOG
+2026-12-09).
+
 ### BUG-PING-SSB-FILTER-TRAINING-UNSEEN (FIXED 2026-12-09; open since 2026-12-08, found measuring the GUI gate's filter check) — P3: a PING behind an SSB filter narrower than its chirp is not answered
 **Root cause (2026-12-09):** the PING check's noise arm (INV-PING-SPECTRAL-001) assumed one noise level in
 every bin. Behind the filter the bins outside the passband hold only the rectangular correlators' leakage

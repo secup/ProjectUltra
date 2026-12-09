@@ -13,6 +13,51 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: A wire-proven group measures the OFDM channel for the rung command (BUG-OFDM-FILTER-CHANNEL-UNMEASURED)
+
+**What was broken:** the receiver commands no rung until it has measured the OFDM channel. Until now "measured"
+meant only that the LTS SNR estimator had reported (`modem.hasLastOFDMBroadbandSNR()`). That estimator reports only
+above a per-carrier S/N of 1 (`channel_equalizer_lts.cpp`, `signal_power > 2 x noise`).
+
+Behind an IF filter that removes part of the band (300-1800 Hz: 27 of 59 carriers), the carriers on the filter's
+skirts ring past the cyclic prefix, and every member's LTS-pair noise read over half its signal (GUI: 681 of 820
+estimates refused). The estimator therefore never reported and the gate stayed shut. No group reached the latent
+controller or the per-carrier selector. After two empty QPSK R1/2 groups the follow crossed to 16-FSK, where the
+file crawled or failed, although the receiver's per-carrier reading already said QPSK R1/2 could not decode there
+and R1/4 could.
+
+**What changed:** `Connection::updateRxAuthorityCommand` (`src/protocol/connection_rate.cpp:207`) now also counts
+the channel as measured on a group whose geometry is wire-proven. Such a group was framed by a CRC-checked OFDM
+frame of this channel: its descriptor, or a member's compact header. The flag stays set for the connection, as an
+LTS reading does. The gate stays (REMOVAL_BACKLOG R-list KEEP), and a group with no proven geometry still proves
+nothing.
+
+**Verification:**
+- `test_rx_authority`:
+  - a proven empty QPSK R1/2 group whose frames read between R1/4's and R1/2's EVM thresholds commands R1/4 (on
+    the code before this it commanded nothing);
+  - an unproven group commands nothing.
+- ctest: 173/173.
+- Replay corpus: IDENTICAL (every bundle, the same frame sequence and tone-ACK detections).
+- GUI (base = the 16-FSK per-tone fix, paired, seeds 41-43):
+  - AWGN 20 dB behind 300-1800, 1 KB (the bug): seeds 42 and 43 40 -> 250 bps (the receiver commands R1/4
+    after the first empty group, the next decodes; the base crossed to 16-FSK after two). Seed 41 40 -> 40: that
+    group's members were not acquired (one frame EVM of five), so the selector had no reading and the follow
+    crossed to MC-DPSK as before.
+  - Everywhere else the change is a no-op: in every base run the gate was already open at the first group (an
+    LTS reading), so both arms run the same logic and differ by the channel's realization. AWGN 3 dB 230 / 260 /
+    260 -> 260 / 260 / 260; Good 5 dB 270 / 190 / 380 -> 310 / 200 / 440; Good 10 dB behind 300-1800 220 / 130
+    -> 110 / 140; 500 Hz AWGN 0 dB behind 1250-1750 200 / 180 -> 200 / 200; AWGN 10 dB behind 300-2100, 2 KB,
+    600 / 650 -> 390 / 300: there QPSK R1/2 is marginal (frame EVM QPSK 0.5-1.3 dB in both arms), the first
+    group decoded 3 of 5 frames in both base runs and 0 of 5 in both test runs, and after an empty first group
+    the receiver commands R1/4 and holds it (its R1/2 estimate from R1/4 frames, P 0.07-0.30, sits under the
+    8 of 13 R1/2 frames the base decoded) - pre-existing, reachable on main by the same first group
+    (BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP).
+- TNC sweep 31 (base = the 16-FSK per-tone fix, 2 seeds x 5 channels x 9 scenarios): 90/90 PASS in both, total
+  12,082 -> 12,041 s (-0.3 %); every channel within 3 %; tone CONNECT_ACK heard 110/110 in both.
+
+---
+
 ## 2026-12-09: Each 16-FSK tone's metric carries its own noise and signal (BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER, its 16-FSK half)
 
 **What was broken:** the 16-FSK soft metric (`MultiCarrierDPSKDemodulator::demodulateMfskSoft`) read one noise

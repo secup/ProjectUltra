@@ -961,7 +961,8 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
     ABSOLUTE rung selection: receiver maps its fresh per-group observation (broadband SNR EMA +
     coherence-adjusted fading, `Connection::setBurstChannelObservation` fed by the modem binding;
     since 2026-12-06 only the fact that the OFDM channel was measured, `noteBurstChannelMeasured`:
-    the latent controller reads no SNR) through `selectCoherentOFDM` and stamps the canonical rung index
+    the latent controller reads no SNR; since 2026-12-09 a wire-proven group geometry counts as measured
+    too, `connection_rate.cpp:207`, BUG-OFDM-FILTER-CHANNEL-UNMEASURED) through `selectCoherentOFDM` and stamps the canonical rung index
     (`waveform_selection.hpp kRungIdx*`) into the ACK's reinterpreted `[rate_hint|rung_cmd]`
     bits (5 bits, airtime-neutral); sender obeys via DESC-SWITCH/MODE_CHANGE
     (`maybeObeyAuthorityCommand`, connection.cpp) and its mid-transfer drivers are inert under

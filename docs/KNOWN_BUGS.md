@@ -30,9 +30,22 @@ BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
-BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Added 2026-12-09: BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (P3). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-OFDM-FILTER-CHANNEL-UNMEASURED (added and fixed the same day), BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
+
+### BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (open, 2026-12-09; found in BUG-OFDM-FILTER-CHANNEL-UNMEASURED's GUI A/B) — P3: after an empty first QPSK R1/2 group the receiver commands R1/4 and holds it where R1/2 decodes
+**Symptom:** GUI, AWGN 10 dB behind a 300-2100 Hz IF filter, 2 KB, seeds 41/42. In both arms QPSK R1/2 is marginal
+there (frame EVM QPSK 0.5-1.3 dB). The base arms' first group decoded 3 of 5 frames and they stayed on R1/2:
+600 / 650 bps, 8 of 13 R1/2 frames decoded. The test arms' first group decoded 0 of 5, and the receiver then
+commanded R1/4 for the rest of the file: 390 / 300 bps. Its window's estimate of R1/2's success, computed from the
+R1/4 frames, read P 0.07-0.30 with a learned margin of m = +0.8 dB. Main reaches the same state from the same first
+group; the fix only made the empty group commandable.
+**Suspected mechanism (to verify):** `EvmRateSelector`'s outer-loop margin (`kMarginStepDb` x the group's residual,
+`evm_rate_selector.hpp:356`) moves R1/2's margin on one empty group. Once the receiver stops commanding R1/2, no R1/2
+group recalibrates that margin: a rung that is never retried keeps its worst reading.
+**Next step:** log R1/2's margin per group on these two cases. If it is the held margin, the principled fix is a
+probe or decay rule derived from the margin estimate's own uncertainty, not a tuned step.
 
 ### BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (open, 2026-12-09; found verifying BUG-PING-SSB-FILTER-TRAINING-UNSEEN's fix; DBPSK half fixed 2026-12-09) — P3: a wideband call through an IF filter that removes some of its carriers
 Behind a 300-1800, 300-1500 or 900-2100 Hz filter the PING is answered now (first try, PONG at 9.4 s), but the CONNECT
@@ -52,11 +65,12 @@ LLRs on its own phase noise): the CONNECT through 300-1800 at 5 / 10 / 20 dB dec
 (was 0-2) and 16-FSK-F DATA 17-28 (was 0 at <= 0 dB). Still open: (1) through 300-1800 the 16-FSK CONNECT
 falls with SNR (27 / 25 / 21 of 30 at 10 / 20 / 30 dB; 30 / 30 / 30 unfiltered): the removed tones' cells hold
 neighbour leakage, not exponential noise (the DBPSK CONNECT decodes first there); (2) DQPSK keeps ~0.1 bit per coded bit
-on a removed carrier (the decided error saturates at pi/4: a von Mises law would make it an erasure); (3) a
-wideband session behind the filter enters OFDM on a pick the filter cannot carry (QPSK R1/2 with 46 % of the
-carriers removed) and the receiver, which decodes nothing, commands no lower rung although its per-carrier
-reading knows (QPSK effective ~0.5 dB): the sender times out down to MC-DPSK after ~24 s. An operator behind a
-narrow filter selects 500 Hz.
+on a removed carrier (the decided error saturates at pi/4: a von Mises law would make it an erasure); (3) the
+OFDM pick behind the filter (QPSK R1/2 with 46 % of the carriers removed) - **fixed 2026-12-09**
+(BUG-OFDM-FILTER-CHANNEL-UNMEASURED: the receiver now commands R1/4 after the first empty group whose members it
+demodulated, and R1/4 carries the filter; GUI 2 of 3 seeds 40 -> 250 bps). When the members are not even acquired
+(the third seed) nothing reads the channel and the follow still crosses to MC-DPSK. An operator behind a narrow
+filter still does best at 500 Hz.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after
