@@ -303,6 +303,10 @@ public:
     uint16_t getRxBaseSeq() const { return rx_base_seq_; }
 
     uint16_t getTxBaseSeq() const { return tx_base_seq_; }
+    uint16_t getTxNextSeq() const { return tx_next_seq_; }
+    // True when the receiver has acknowledged `seq`: retired below the base, or SACKed in the
+    // window. A seq at or beyond the next one assigned was never sent: false.
+    bool txSeqAcknowledged(uint16_t seq) const;
     // Seqs sent and not yet cumulatively acknowledged (tx_next - tx_base).
     size_t txOutstanding() const {
         return static_cast<size_t>(static_cast<uint16_t>((tx_next_seq_ - tx_base_seq_) & 0xFFFF));

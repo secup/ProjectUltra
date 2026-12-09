@@ -1752,6 +1752,8 @@ private:
     // A group containing ACK-revealed holes carries the same full-anchor evidence as
     // an RTO repair.
     void flushBurstBuffer();
+    void noteDataRoundArmed();
+    bool toneAckAnswersLastRound() const;
     void processArqFrame(const Bytes& frame_data);
     void runDeferredArqRefill();
     bool drainDeferredArqFailureAbort();
@@ -1813,6 +1815,17 @@ private:
     DriveAdvisoryCallback on_drive_advisory_;  // software-ALC sender-side hook
     ArmToneBurstAckMonitorCallback on_arm_tone_burst_ack_monitor_;
     std::atomic<size_t> tone_ack_armed_span_{SIZE_MAX};
+    // MC-DPSK ACK-revealed repair (BUG-MCDPSK-TAIL-LOST-NO-ACK, sender side). Each physical DATA
+    // round records the seqs it carried for the first time ([from, to), taken at its monitor
+    // arm from the ARQ's next-seq watermark). A tone ACK that acknowledges one of them answers
+    // THAT round (the receiver heard it, and keys only after its latest air end, replacing any
+    // ACK it held), so the round's frames it leaves unacknowledged are lost: the next turn
+    // resends them ahead of new data instead of waiting for their RTO. No other ACK repairs.
+    uint16_t mc_round_new_from_ = 0;
+    uint16_t mc_round_new_to_ = 0;
+    uint16_t mc_round_watermark_ = 0;
+    bool mc_round_watermark_valid_ = false;
+    bool mc_dpsk_repair_on_refill_ = false;
     ConnectedCallback on_connected_;
     DisconnectedCallback on_disconnected_;
     DisconnectTeardownCallback on_disconnect_teardown_;

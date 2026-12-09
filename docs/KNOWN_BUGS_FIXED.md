@@ -25,9 +25,20 @@ delivers 2 frames and reports once; with the frame present, no report). GUI A/B 
 `--channel good --snr-db -6 --cfo-hz 7.3 --file-kb 1`, seeds 41-46, concurrent pairs from separate binary folders),
 receiver DATA frames whose next ACK came more than 15 s later: base 4 (34.5-45.5 s, seeds 41, 42, 44), fix 0; the fix
 reported 6 lost tails, each ACKed at once. All 12 runs PASS; elapsed 2176 s base vs 2249 s fix (seed-to-seed fading
-spread dominates; not a throughput claim). The lost tail frame itself still waits for the sender's timeout: the ACK
-cannot mark a frame above the highest received as a hole, and the MC-DPSK sender repairs in-flight frames on an ACK
-only in OFDM (`repair_holes_on_ack = is_ofdm`, `Connection::sendNextFileChunk`) - a follow-up, not done.
+spread dominates; not a throughput claim).
+**Sender side (same day):** the lost tail frame itself still waited for the sender's timeout - the ACK cannot mark a
+frame above the highest received as a hole, and the MC-DPSK sender repaired in-flight frames on an ACK only in OFDM
+(`repair_holes_on_ack = is_ofdm`). Each physical DATA round now records the seqs it carries for the first time (the
+ARQ's next-seq watermark at its one monitor arm, `Connection::noteDataRoundArmed`); a tone ACK that acknowledges one
+of them answers that round (`toneAckAnswersLastRound`), and only then does the next turn resend the round's
+unacknowledged frames ahead of new data. A repeat of the ACK, an ACK of an earlier round, or one after an RTO-only
+resend round (no new seqs) repairs nothing: a held or stale ACK cannot start a resend storm. CTest
+`ConnectionAdaptive` (`test_mcdpsk_ack_answering_the_round_repairs_its_lost_tail`: fails before - the next round
+carried only new data). GUI A/B (Windows, 3f842690 vs the repair, one pair at a time, 7.3 Hz, seeds 41-43; AWGN -3 /
+Good -6 / AWGN -10 1 KB, Good 0 2 KB, AWGN 10 4 KB): 30/30 PASS; 4 frames repaired (2 runs), none a duplicate at the
+receiver (every receiver duplicate in both arms follows a timeout resend); late ACKs (> 15 s) 0 in both arms. Clean
+cells identical (AWGN -3 / -10 / 10: no repairs, no duplicates). Too few lost tails in 15 pairs for a throughput
+claim.
 
 ### BUG-MODEM-RESET-RACES-DECODE (FIXED 2026-12-09; open since 2026-12-08, whole-codebase audit, threading) — P2 (crash): a session-end reset on one thread races the modem's decode thread and the feed
 `ModemEngine::setConnected` (and the decoder resets behind it) runs on whatever thread ends a session - the protocol

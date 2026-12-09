@@ -13,6 +13,23 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: An MC-DPSK ACK that answers the round resends the frames it left out (BUG-MCDPSK-TAIL-LOST-NO-ACK, sender side)
+
+**What was broken:** after the receiver's tail ACK, a lost end-of-turn frame still waited for the sender's RTO
+(25-40 s at -6..-10 dB): the MC-DPSK sender repaired in-flight frames on an ACK only in OFDM.
+
+**What changed:** `connection_arq.cpp` (`noteDataRoundArmed`, `toneAckAnswersLastRound`), `connection_data.cpp`
+(the tie at the tone ACK, the repair in `sendNextFileChunk`), `selective_repeat_arq.{hpp,cpp}` (`getTxNextSeq`,
+`txSeqAcknowledged`). Each physical DATA round records the seqs it carries for the first time; an ACK that
+acknowledges one of them answers that round, and only such an ACK lets the next turn resend the round's
+unacknowledged frames ahead of new data (once per round).
+
+**Test verification:** CTest `ConnectionAdaptive` (`test_mcdpsk_ack_answering_the_round_repairs_its_lost_tail`, fails
+before). GUI A/B, 5 cells x 3 seeds, one pair at a time: 30/30 PASS, 4 frames repaired, 0 spurious (no repaired frame
+a duplicate at the receiver), 0 late ACKs either arm (`docs/KNOWN_BUGS_FIXED.md`).
+
+---
+
 ## 2026-12-09: An MC-DPSK burst whose end-of-turn frame was lost is acknowledged at its end (BUG-MCDPSK-TAIL-LOST-NO-ACK, fixed)
 
 **What was broken:** the receiver acknowledges a tone-ACK burst at its end-of-turn frame (`PHYSICAL_BURST_END`) and

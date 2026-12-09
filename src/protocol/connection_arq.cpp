@@ -1317,7 +1317,37 @@ uint32_t Connection::finalizeUnifiedBurstWindow(
     return timeout_ms;
 }
 
+void Connection::noteDataRoundArmed() {
+    // Every physical DATA round arms the monitor once, so the seqs assigned since the previous
+    // arm are exactly the frames this round carries for the first time. A rewound next-seq (a
+    // TX abort) or a span wider than the window leaves the round with none: no ACK ties to it.
+    const uint16_t next = arq_.getTxNextSeq();
+    const uint16_t base = arq_.getTxBaseSeq();
+    // The first round since the watermark was set: every frame outstanding is new in it.
+    uint16_t from = mc_round_watermark_valid_ ? mc_round_watermark_ : base;
+    const uint16_t outstanding = static_cast<uint16_t>((next - base) & 0xFFFF);
+    if (static_cast<uint16_t>((from - base) & 0xFFFF) > outstanding) {
+        from = next;
+    }
+    mc_round_new_from_ = from;
+    mc_round_new_to_ = next;
+    mc_round_watermark_ = next;
+    mc_round_watermark_valid_ = true;
+    // A new round on the air supersedes any repair a previous round's ACK left pending.
+    mc_dpsk_repair_on_refill_ = false;
+}
+
+bool Connection::toneAckAnswersLastRound() const {
+    for (uint16_t s = mc_round_new_from_; s != mc_round_new_to_;
+         s = static_cast<uint16_t>(s + 1)) {
+        if (arq_.txSeqAcknowledged(s)) return true;
+    }
+    return false;
+}
+
 void Connection::armToneBurstAckListenWindow(uint32_t explicit_timeout_ms) {
+    // Every physical DATA round passes here once, whether or not a monitor is wired.
+    noteDataRoundArmed();
     if (!(on_arm_tone_burst_ack_monitor_)) {
         return;
     }

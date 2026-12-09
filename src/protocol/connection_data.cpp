@@ -1308,9 +1308,18 @@ void Connection::sendNextFileChunk() {
     // were SACKed, so the holes are few — they ride the next group instead of going out
     // as a lonely 1-frame resend, and the rest of the key-down carries new data. (OFDM
     // only; the resend buffers into the open burst via transmitFrame.)
-    const bool repair_holes_on_ack = is_ofdm;
+    // MC-DPSK repairs only on an ACK tied to the last round (mc_dpsk_repair_on_refill_): a
+    // round's frames the ACK that answers it leaves unacknowledged ride this turn ahead of new
+    // data instead of waiting out their RTO (BUG-MCDPSK-TAIL-LOST-NO-ACK, sender side).
+    const bool mc_dpsk_repair = is_mc_dpsk && mc_dpsk_repair_on_refill_;
+    mc_dpsk_repair_on_refill_ = false;
+    const bool repair_holes_on_ack = is_ofdm || mc_dpsk_repair;
     if (repair_holes_on_ack && burst_mode_active_) {
-        arq_.retransmitInFlightUnacked(burst_frame_cap);
+        const size_t repaired = arq_.retransmitInFlightUnacked(burst_frame_cap);
+        if (mc_dpsk_repair && repaired > 0) {
+            LOG_MODEM(INFO, "Connection: MC-DPSK ACK answers the last round - %zu frame(s) it "
+                            "left unacknowledged resent ahead of new data", repaired);
+        }
         if (deferred_arq_failure_abort_) {
             // retransmitInFlightUnacked can reach max_retries synchronously. Do not
             // top up or flush a physical group after the logical transfer has failed;
@@ -1597,6 +1606,12 @@ bool Connection::onToneBurstAck(
             // file-tail pre-RTO escape below.
             if (outermost) arq_callback_defer_refill_ = false;
             return false;
+        }
+        if (negotiated_mode_ == WaveformMode::MC_DPSK && toneAckAnswersLastRound()) {
+            // This ACK answers the last round: its frames left unacknowledged were lost.
+            // One repair per round - a later copy of this ACK finds the range spent.
+            mc_dpsk_repair_on_refill_ = true;
+            mc_round_new_from_ = mc_round_new_to_;
         }
         // RX-AUTHORITY: the receiver commands the rung outright — the ACK's
         // [rate_hint|rung_cmd] bits are its ABSOLUTE canonical rung index; the sender has

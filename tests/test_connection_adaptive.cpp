@@ -4706,6 +4706,85 @@ void test_mcdpsk_data_arms_one_waveform_specific_monitor_per_physical_turn() {
           "MC-DPSK singleton monitor must retain the waveform-specific RTT");
 }
 
+// BUG-MCDPSK-TAIL-LOST-NO-ACK, sender side: an MC-DPSK tone ACK that answers the last round (it
+// acknowledges a frame that round carried for the first time) shows the round's unacknowledged
+// frames lost - the next turn resends them ahead of new data, as OFDM does, instead of waiting out
+// their RTO. A repeat of that ACK answers no round on the air and repairs nothing (no storm).
+void test_mcdpsk_ack_answering_the_round_repairs_its_lost_tail() {
+    Connection c;
+    std::vector<std::vector<Bytes>> bursts;
+    std::vector<Bytes> standalone;
+    c.setTransmitCallback([&](const Bytes& frame) { standalone.push_back(frame); });
+    c.setTransmitBurstCallback(
+        [&](const std::vector<Bytes>& frames, uint16_t, uint8_t) { bursts.push_back(frames); });
+    c.setTransmitToneBurstAckCallback([](const ToneBurstAckPayload&) {});
+    ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
+
+    TempPayloadFile payload("mcdpsk_tail_repair", 4096);
+    CHECK(payload.dir.valid() && !payload.path.empty(), "tail repair fixture: file created");
+    CHECK(c.sendFile(payload.path) && bursts.size() == 1 && bursts.front().size() >= 2,
+          "tail repair fixture: the file's first MC-DPSK round is a multi-frame group");
+    if (bursts.size() != 1 || bursts.front().size() < 2) return;
+    auto seqs_of = [](const std::vector<Bytes>& frames) {
+        std::vector<uint16_t> s;
+        for (const auto& f : frames) {
+            const auto h = v2::parseHeader(f);
+            if (h.valid && !h.is_control) s.push_back(h.seq);
+        }
+        return s;
+    };
+    const auto round1 = seqs_of(bursts.front());
+    const uint16_t lost_tail = round1.back();
+
+    // The receiver decoded every frame but the last: cumulative ACK through the one before it.
+    ToneBurstAckDetection ack;
+    ack.payload.group_seq = static_cast<uint8_t>((lost_tail - 1) & 0x3F);
+    ack.payload.frame_mask = 0;
+    ack.payload.rate_hint = 0;
+    ack.payload.type = AckType::Ack;
+    ack.payload.rung_cmd = kRungCmdNone;
+    ack.payload.move_epoch = ConnectionAdaptiveTestAccess::arqTxMoveEpoch(c);
+    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
+    CHECK(c.onToneBurstAck(ack), "tail repair: the round's ACK is accepted");
+    // The turn's round: a group, or one frame alone (a window of two leaves room for one).
+    std::vector<uint16_t> round2;
+    for (size_t i = 1; i < bursts.size(); ++i) {
+        const auto s = seqs_of(bursts[i]);
+        round2.insert(round2.end(), s.begin(), s.end());
+    }
+    for (uint16_t s : seqs_of(standalone)) round2.push_back(s);
+    CHECK(!round2.empty(), "tail repair: the ACK's turn sends the next round");
+    CHECK(!round2.empty() && round2.front() == lost_tail,
+          "tail repair: the lost tail leads the next round instead of waiting for its RTO");
+    CHECK(std::count(round2.begin(), round2.end(), lost_tail) == 1,
+          "tail repair: the lost tail is resent once");
+    for (uint16_t s : round1) {
+        if (s != lost_tail) {
+            CHECK(std::find(round2.begin(), round2.end(), s) == round2.end(),
+                  "tail repair: no frame the receiver acknowledged is resent");
+        }
+    }
+    const size_t bursts_after_repair = bursts.size();
+    const size_t standalone_after_repair = standalone.size();
+
+    // A repeat of the same ACK (a diversity copy, or a keepalive re-confirm) acknowledges nothing
+    // the round on the air carried: it repairs nothing.
+    ConnectionAdaptiveTestAccess::simulatePreviousBurstAired(c);
+    c.onToneBurstAck(ack);
+    size_t resent_again = 0;
+    auto count_resent = [&](const std::vector<uint16_t>& s) {
+        for (uint16_t q : s) {
+            if (std::find(round2.begin(), round2.end(), q) != round2.end()) ++resent_again;
+        }
+    };
+    for (size_t i = bursts_after_repair; i < bursts.size(); ++i) count_resent(seqs_of(bursts[i]));
+    count_resent(seqs_of(std::vector<Bytes>(standalone.begin() +
+                                                static_cast<std::ptrdiff_t>(standalone_after_repair),
+                                            standalone.end())));
+    CHECK(resent_again == 0,
+          "tail repair: a repeated ACK of the previous round resends nothing of the round on the air");
+}
+
 // BUG-TNC-ANSWERS-WHILE-NOT-LISTENING: a station that takes no calls must not key up to answer a
 // PING; the GUI default (answer) is unchanged.
 void test_ping_answered_only_when_taking_calls() {
@@ -6693,6 +6772,7 @@ int main() {
     test_small_near_awgn_file_goes_in_burst_groups();
     test_narrow_ofdm_keeps_its_waveform_specific_timeout();
     test_mcdpsk_data_arms_one_waveform_specific_monitor_per_physical_turn();
+    test_mcdpsk_ack_answering_the_round_repairs_its_lost_tail();
     test_synchronous_burst_ack_cannot_overwrite_outer_committed_frames();
     test_single_frame_message_carries_turn_end_marker();
     test_ping_answered_only_when_taking_calls();

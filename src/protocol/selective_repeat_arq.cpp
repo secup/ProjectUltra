@@ -1744,6 +1744,18 @@ void SelectiveRepeatARQ::deferPendingRetransmits(uint32_t ms) {
     }
 }
 
+bool SelectiveRepeatARQ::txSeqAcknowledged(uint16_t seq) const {
+    const uint16_t from_base = static_cast<uint16_t>((seq - tx_base_seq_) & 0xFFFF);
+    const uint16_t outstanding = static_cast<uint16_t>((tx_next_seq_ - tx_base_seq_) & 0xFFFF);
+    if (from_base >= outstanding) {
+        // Outside [base, next): below the base (retired) unless it lies at/after next
+        // (never sent). The window is far smaller than half the seq space.
+        return static_cast<int16_t>(from_base) < 0;
+    }
+    const TXSlot& s = tx_window_[seqToSlot(seq)];
+    return s.active && s.seq == seq && s.acked;
+}
+
 size_t SelectiveRepeatARQ::retransmitInFlightUnacked(size_t max_frames) {
     if (max_frames == 0) {
         return 0;
