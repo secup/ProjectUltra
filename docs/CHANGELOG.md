@@ -30,7 +30,7 @@ its rung, so files still arrived). It never showed that the call was answered, n
   first traffic ends it. A new station action does this, `StationAction::ConnectAckToneWait`
   (`station_action.cpp:101` -> `ModemEngine::expectConnectAckTone`).
 - A tone the monitor reads is followed as the CONNECT_ACK frame it replaces
-  (`MonitorStation::handleToneConnectAck`, `:1319`, through the new shared `v2::connectAckFrameOf`,
+  (`MonitorStation::handleToneConnectAck`, `:1318`, through the new shared `v2::connectAckFrameOf`,
   `connect_ack_tone.hpp:118`, which `Connection::handleConnectAckTone` now uses too). Both receivers get the
   pick, the initiator's receiver connects, and the monitor shows `CONNECT_ACK #8EE7AD -> ALPHA (tone, 25 ms
   symbols): OFDM-CHIRP QPSK R1/2, 8 codewords/frame, peer SNR 14.0 dB`. The responder still appears by its
@@ -38,6 +38,8 @@ its rung, so files still arrived). It never showed that the call was answered, n
   (INV-STATION-ID-001).
 - No PONG prior for the monitor's search: a bare chirp names no station, so the monitor cannot tell the
   PONG's reading from the PING's. It searches the whole +-100 Hz range, and the tone seeds no receiver's CFO.
+  Its line shows no CFO either: a tone pins its carrier only to half a hypothesis step (1.25 Hz at 200 ms
+  symbols, 10 Hz at 25 ms, 21 Hz at 12 ms), not to the tenth of a hertz the column shows for decoded frames.
 - Two helpers moved out of `Connection` into `connection_policy`, with unchanged arithmetic:
   `handshakeControlFrameAirtimeMs` (`connection_policy_timing.hpp:528`) and `connectRetryIntervalMs`
   (`connection_policy_arq.hpp:143`). The monitor prices a call it heard with them.
@@ -50,10 +52,13 @@ other event (type, stations, seq) is identical. The intercepted files are identi
 same 21 KB transfer incomplete in both arms. In two runs the responder's first IDENT is shown from the scout
 instead of from its session receiver. That receiver still decodes it (log: `rx4 ... OFDM control IDENT
 decoded`, CFO certified -7.80 Hz), now in the same 20 ms block as the scout, which reports first.
+GUI monitor gate (`tools/monitor_qso_gate.sh --channel awgn --snr-db 20 --seed 42 --file-kb 2 --cfo-hz 7.3`):
+PASS, every frame either station decoded matched by the monitor, 0 unexplained, the tone CONNECT_ACK keyed 1 /
+read 1, the intercepted file EXACT.
 **Tests:** `MonitorStation_follower` (the wait armed, re-armed by a retry, ended by the CONNECT_ACK and by
 traffic, no wait without the flag; the window wideband and 500 Hz) and `MonitorStation_tone` (new, end to
-end: a real tone in the call's domain is shown once with its pick; one in another call's domain, a data ACK
-and a tone after a CONNECT without the flag show nothing). ctest 170/170.
+end: a real tone in the call's domain is shown once with its pick, no CFO; one in another call's domain, a
+data ACK and a tone after a CONNECT without the flag show nothing). ctest 170/170.
 
 ## 2026-12-09: The tone CONNECT_ACK is sized on the CONNECT's reading (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE, fixed)
 

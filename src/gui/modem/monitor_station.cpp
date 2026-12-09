@@ -742,7 +742,6 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
         rep.tone_word = v2::connectAckWordOf(d.payload);
         rep.tone_domain = r->tone_domain;
         rep.tone_symbol_ms = d.symbol_ms_used;
-        rep.cfo_hz = d.frequency_offset_hz;
         rep.narrowband_call = r->modem.narrowbandCall();
         r->reports.push_back(std::move(rep));
     });
@@ -1337,7 +1336,8 @@ void MonitorStation::handleToneConnectAck(Receiver* by, const Report& rep) {
     ev.kind = MonitorEvent::Kind::Frame;
     ev.t_ms = rep.t_ms;
     ev.receiver = by->label;
-    ev.cfo_hz = rep.cfo_hz;
+    // No CFO: the tone pins its carrier to half a hypothesis step (10 Hz at 25 ms symbols, 21 Hz at
+    // 12 ms), not to the decoded frames' tenth of a hertz the column shows.
     ev.has_frame_type = true;
     ev.frame_type = v2::FrameType::CONNECT_ACK;
     ev.from_hash = responder;

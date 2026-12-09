@@ -799,9 +799,10 @@ void testToneConnectAck() {
                 ev.frame_type == v2::FrameType::CONNECT_ACK) {
                 ++acks;
                 summary = ev.summary;
-                check(ev.from_hash == kB && ev.to_hash == kA && ev.frame_bytes == 4 && !ev.has_mode,
+                check(ev.from_hash == kB && ev.to_hash == kA && ev.frame_bytes == 4 && !ev.has_mode &&
+                          !std::isfinite(ev.cfo_hz),
                       std::string(arm.what) + ": from the responder to the initiator, the word's 4 "
-                      "bytes, no frame mode");
+                      "bytes, no frame mode, no CFO (a tone pins it only to half a hypothesis step)");
             }
         }
         if (arm.shown) {
