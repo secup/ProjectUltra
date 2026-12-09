@@ -240,8 +240,14 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // The candidate floor follows the predicate's selectivity at the span in flight.
     modem.setToneBurstAckInFlightSpanProvider(
         [&protocol]() { return protocol.toneBurstAckInFlightSpan(); });
+    // A tone CONNECT_ACK carries no chirp (INV-HANDSHAKE-TONE-ACK-001): the engine takes the session's
+    // CFO reference from the PONG before the protocol enters the session on the tone (the acceptance
+    // predicate above passed only a valid word while the initiator listens for one).
     modem.setToneBurstAckCallback(
-        [&protocol](const ultra::waveform::tone_burst_ack::ToneBurstAckDetection& d) {
+        [&protocol, &modem](const ultra::waveform::tone_burst_ack::ToneBurstAckDetection& d) {
+            if (protocol.connectAckToneExpected()) {
+                modem.noteConnectAckToneHeard(d.frequency_offset_hz, d.symbol_ms_used);
+            }
             protocol.onToneBurstAck(d);
         });
 }

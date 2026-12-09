@@ -282,9 +282,10 @@ void ModemEngine::setConnected(bool connected) {
 
             // Propagate known CFO from handshake to StreamingDecoder
             // This seeds the CFO feedback loop so the first OFDM frame uses correct CFO
-            if (peer_cfo_known_) {
-                streaming_decoder_->setKnownCFO(peer_cfo_hz_);
-                LOG_MODEM(INFO, "setConnected: seeded CFO=%.2f Hz from handshake", peer_cfo_hz_);
+            if (peer_cfo_known_.load()) {
+                const float seed_hz = peer_cfo_hz_.load();
+                streaming_decoder_->setKnownCFO(seed_hz);
+                LOG_MODEM(INFO, "setConnected: seeded CFO=%.2f Hz from handshake", seed_hz);
             }
             if (protocol::isOFDMMode(waveform_mode_)) {
                 streaming_decoder_->expectFullOFDMAnchorOnce();
@@ -351,6 +352,7 @@ void ModemEngine::setConnected(bool connected) {
         data_code_rate_ = CodeRate::R1_4;
         peer_cfo_hz_ = 0.0f;
         peer_cfo_known_ = false;
+        last_probe_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
         // The session's call is over: the next one decides its own bandwidth (the decoder's half
         // ran in its reset and setMode above).
         setCallNarrowband(false);

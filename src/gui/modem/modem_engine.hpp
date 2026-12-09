@@ -20,10 +20,12 @@
 #include <memory>
 #include <optional>
 #include <vector>
+#include <cmath>
 #include <mutex>
 #include <functional>
 #include <string>
 #include <atomic>
+#include <limits>
 #include <thread>
 #include <chrono>
 
@@ -180,8 +182,8 @@ public:
     // Set known CFO for light preamble mode (for testing or external CFO source)
     void setKnownCFO(float cfo_hz);
     // The peer CFO setConnected seeds the session's decoders with (the last delivered frame's).
-    float peerCfoHzForTesting() const { return peer_cfo_hz_; }
-    bool peerCfoKnownForTesting() const { return peer_cfo_known_; }
+    float peerCfoHzForTesting() const { return peer_cfo_hz_.load(); }
+    bool peerCfoKnownForTesting() const { return peer_cfo_known_.load(); }
     // The receiver's session CFO knowledge: each decoder slot's CFO tracker (a dual-listen flip
     // swaps roles, not objects; a sender's offset is the link's, whatever waveform it uses) and
     // the peer CFO. A station never needs it: its receiver hears only its peer. A monitor's
@@ -388,6 +390,11 @@ public:
     // expected ACK arrival. Connection calls this right after queueing a
     // data burst; the monitor runs detection at a tight cadence until a
     // successful decode fires or the window elapses.
+    // A tone CONNECT_ACK decoded (INV-HANDSHAKE-TONE-ACK-001), called before the protocol enters the
+    // session on it: the reverse link's CFO for the session reference (what the CONNECT_ACK frame's
+    // chirp gave): the PONG's chirp reading when the tone's own CRC-verified offset agrees with it.
+    void noteConnectAckToneHeard(float tone_offset_hz, uint32_t symbol_ms);
+
     void armToneBurstAckMonitor(uint32_t window_ms) {
         if (streaming_decoder_) {
             streaming_decoder_->armToneBurstMonitor(window_ms);
@@ -812,11 +819,17 @@ private:
     uint64_t rx_blank_samples_since_log_ = 0;
     uint64_t rx_blanked_at_last_log_ = 0;
 
-    // Estimated CFO from peer (detected during connection, persists for connected mode)
-    float peer_cfo_hz_ = 0.0f;
+    // Estimated CFO from peer (detected during connection, persists for connected mode). Atomic: a
+    // decoded frame writes it on the decode thread, a tone CONNECT_ACK on the feed thread.
+    std::atomic<float> peer_cfo_hz_{0.0f};
     // Whether peer_cfo_hz_ holds a measurement (a decoded frame's CFO). Not |cfo| > epsilon: a
     // peer at 0 Hz is measured too (BUG-PEER-CFO-ZERO-SENTINEL).
-    bool peer_cfo_known_ = false;
+    std::atomic<bool> peer_cfo_known_{false};
+    // The last chirp probe's (PING / PONG) CFO reading and that chirp's multipath phantom bound
+    // (notePingHeard): the session reference an initiator takes on a tone CONNECT_ACK, which carries
+    // no chirp (noteConnectAckToneHeard). NaN: none since the last session boundary.
+    std::atomic<float> last_probe_cfo_hz_{std::numeric_limits<float>::quiet_NaN()};
+    std::atomic<float> last_probe_cfo_bound_hz_{0.0f};
     // M-FSK handshake frames (handshake_mfsk.hpp). The first CONNECT of an attempt goes
     // out as DBPSK (the connect pick's readings are calibrated on it, and a strong link needs
     // nothing else); every retry goes out as M-FSK: a CONNECT that drew no CONNECT_ACK says the link
@@ -834,7 +847,7 @@ private:
     void applyControlBandwidth(bool force);
     // A PING heard (by the primary, or the close grace's idle receiver once the grace is over): the
     // call's bandwidth is its chirp's, then the observers and the PING callback.
-    void notePingHeard(float snr_db, float cfo_hz, bool narrow);
+    void notePingHeard(float snr_db, float cfo_hz, float cfo_phantom_bound_hz, bool narrow);
     std::atomic<bool> peer_handshake_mfsk_{false};
     // The peer's last handshake frame was the FAST frame: the reply mirrors it.
     std::atomic<bool> peer_handshake_fast_{false};

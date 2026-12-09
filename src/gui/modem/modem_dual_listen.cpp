@@ -141,11 +141,14 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
         if (!streaming_decoder_.isPrimary(decoder)) {
             return;  // a listener runs only inside a session
         }
-        notePingHeard(snr_db, cfo_hz, decoder->getDetectedBandwidth() == BandwidthMode::NARROW);
+        notePingHeard(snr_db, cfo_hz, decoder->chirpPhantomBoundHz(),
+                      decoder->getDetectedBandwidth() == BandwidthMode::NARROW);
     });
 }
 
-void ModemEngine::notePingHeard(float snr_db, float cfo_hz, bool narrow) {
+void ModemEngine::notePingHeard(float snr_db, float cfo_hz, float cfo_phantom_bound_hz, bool narrow) {
+    last_probe_cfo_bound_hz_.store(cfo_phantom_bound_hz);
+    last_probe_cfo_hz_.store(std::isfinite(cfo_hz) ? cfo_hz : std::numeric_limits<float>::quiet_NaN());
     // The call's bandwidth is this chirp's, both ways: the PONG / CONNECT that answers it goes
     // on the band it came on (BUG-STICKY-NARROWBAND-DETECTION: a narrowband PING switched the
     // control frames to narrowband for good).
@@ -263,7 +266,7 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
                   log_prefix_.c_str());
         return;
     }
-    notePingHeard(r.snr_db, r.cfo_hz, narrow);
+    notePingHeard(r.snr_db, r.cfo_hz, idle_rx_->chirpPhantomBoundHz(), narrow);
 }
 
 // One pass of the idle receiver: decode, then drop its queue - what a reason asks for went through
@@ -394,8 +397,8 @@ void ModemEngine::configureListener(StreamingDecoder* listener, protocol::Wavefo
         listener->setDataMode(rung.modulation, rung.code_rate);
         listener->setFixedFrameCodewords(rung.cw_count);
     }
-    if (peer_cfo_known_) {
-        listener->setKnownCFO(peer_cfo_hz_);
+    if (peer_cfo_known_.load()) {
+        listener->setKnownCFO(peer_cfo_hz_.load());
     }
     listener->setDualListenListener(true);
     if (StreamingDecoder* primary = streaming_decoder_.primary(); primary && primary != listener) {

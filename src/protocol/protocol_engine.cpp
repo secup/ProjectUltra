@@ -537,6 +537,11 @@ bool ProtocolEngine::isToneBurstAckCandidatePlausible(
     return connection_.isToneBurstAckCandidatePlausible(payload);
 }
 
+bool ProtocolEngine::connectAckToneExpected() const {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.connectAckToneExpected();
+}
+
 size_t ProtocolEngine::toneBurstAckInFlightSpan() const {
     // Lock-free (an atomic): called on the audio thread every tone-ACK detection pass.
     return connection_.toneBurstAckInFlightSpan();

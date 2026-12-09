@@ -1015,7 +1015,13 @@ measured cap counts it too), and past `kStationIdHardLimitMs` (9.5 min) ahead of
 costs. (3) Audio that carried the IDENT and never reached the transmitter (a deferred ACK dropped or
 superseded, a refused burst) makes it due again (`noteStationIdLeadUnsent`). (4) The frontend renders
 the IDENT on the session waveform without the reply-arrival seed and without consuming the
-DISCONNECT-ACK one-shot (`ModemEngine::renderStationIdent`).
+DISCONNECT-ACK one-shot (`ModemEngine::renderStationIdent`). (5) The rule is that the call is ON THE
+AIR, not that the peer decodes it: on wideband OFDM the sender does not hear the receiver's IDENT ahead
+of a tone ACK (its warm OFDM search is suppressed while its ACK monitor is armed,
+`StreamingDecoder::searchForSync`'s ACK-listen guard; only an IDENT that carries the encoder's first
+full chirp gets through), while a third station decodes both (GUI 2026-12-08, AWGN 20: the monitor
+4/4). The peer learns nothing it needs from it - it knows whom it called or answered - and hears the
+other's call in the close.
 **Why:** amateur rules require a station's call at least every ten minutes and at the end (e.g.
 47 CFR 97.119(a)); before 2026-12-08 a session named its stations only in the CONNECT / CONNECT_ACK,
 so any transfer past ten minutes broke the rule, and a tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001)
@@ -1042,13 +1048,20 @@ the frame the reply would mirror (FAST or robust, `connectControlFrameAirtimeMs(
 goes, as before. A replay (duplicate CONNECT) re-keys the same tone. (3) The initiator handles the word as
 the CONNECT_ACK frame it replaces (`handleConnectAckTone` -> `handleConnectAck`). (4) The responder's
 callsign is not on the air at the connect any more: its first ID is its first IDENT (INV-STATION-ID-001),
-the operator's decision (2026-12-08).
+the operator's decision (2026-12-08). (5) A tone carries no chirp: the initiator's session CFO reference
+(INV-CFO-006, what the CONNECT_ACK frame's dual chirp gave) is its PONG's chirp reading
+(`ModemEngine::notePingHeard` keeps it with that chirp's phantom bound), taken when the tone's
+CRC-verified carrier hypothesis agrees with it to half a hypothesis step plus the phantom bound
+(`ModemEngine::noteConnectAckToneHeard`, from `wireModemToProtocol` before the protocol enters the
+session). A reading the tone contradicts seeds nothing, nor does the coarse tone alone (half step 21 Hz
+at 12 ms): unseeded, the first group's chirp anchor measures it.
 **Why:** a CONNECT_ACK frame is 3.3 s (FAST) / 5.0 s wideband and 6.0 / 9.5 s at 500 Hz on the critical
 path of every connect; the tone is 0.4-3.4 s. The CRC domain makes a tone CONNECT_ACK verify only at the
 initiator of that call, never as a data ACK, and a data ACK never as it (2^-12 by accident).
 **Test:** `FrameV2` (`test_connect_ack_tone_word`: round trip, invalid codes, domain separation),
 `Protocol` (`test_tone_connect_ack`: the handshake on the tone, the frame fallback, an initiator without
-the flag).
+the flag), `DualListenEngine` (`peerCfoAfterToneConnectAck`: the PONG seed, a contradicted reading, the
+tone alone).
 
 ### INV-HANDSHAKE-COMBINE-001: failed 16-FSK handshake copies are demodulated jointly; a signed frame is not a PING
 

@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <span>
 
 using namespace ultra;
 using namespace ultra::gui;
@@ -259,6 +260,42 @@ float peerCfoWhileConnectIsDelivered(float connect_cfo_hz = 7.3f) {
         rx.processRxBuffer();
     }
     return at_connect;
+}
+
+// INV-HANDSHAKE-TONE-ACK-001: a tone CONNECT_ACK carries no chirp, so the initiator's session CFO
+// reference is the PONG's chirp reading - taken when the tone's own CRC-verified offset (to half a
+// hypothesis step) agrees with it, never the coarse tone alone. Returns the peer CFO the engine holds
+// after the tone (NaN: none). pong_cfo_hz NaN: no PONG heard.
+float peerCfoAfterToneConnectAck(float pong_cfo_hz, float tone_offset_hz, uint32_t symbol_ms) {
+    ModemEngine rx;
+    rx.setLogPrefix("ALPHA");
+    rx.setSynchronousMode(true);
+    if (std::isfinite(pong_cfo_hz)) {
+        ModemEngine tx;
+        tx.setLogPrefix("BRAVO");
+        const auto pong = tx.transmitPong();
+        namespace occ = ultra::ota_channel_core;
+        occ::ChannelConfig cfg;
+        cfg.type = occ::ChannelType::PASSTHROUGH;
+        cfg.cfo_hz = pong_cfo_hz;
+        occ::RngRoot root(0x70e5u);
+        auto model = occ::createChannelModel(cfg, root, "pong-cfo");
+        std::vector<float> in(24000, 0.0f);
+        in.insert(in.end(), pong.begin(), pong.end());
+        in.insert(in.end(), 2 * 48000, 0.0f);
+        std::vector<float> air;
+        model->process(std::span<const float>(in.data(), in.size()), 0, air);
+        std::mt19937 rng(31);
+        std::normal_distribution<double> bg(0.0, 1e-3);
+        for (auto& v : air) v += static_cast<float>(bg(rng));
+        constexpr size_t kChunk = 960;
+        for (size_t i = 0; i < air.size(); i += kChunk) {
+            rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+            rx.processRxBuffer();
+        }
+    }
+    rx.noteConnectAckToneHeard(tone_offset_hz, symbol_ms);
+    return rx.peerCfoKnownForTesting() ? rx.peerCfoHzForTesting() : NAN;
 }
 
 // BUG-MCDPSK-CONNECT-AFTER-DQPSK-PICK: a responder connected on a DQPSK session (4 codewords) has
@@ -555,6 +592,17 @@ int main() {
         std::printf("peer CFO while a 0 Hz CONNECT is delivered: %.2f Hz\n", zero);
         check(std::isfinite(zero) && std::abs(zero) < 0.5f,
               "a peer measured at 0 Hz is a measurement: the session gets its CFO reference");
+    }
+    {
+        const float agree = peerCfoAfterToneConnectAck(7.3f, 0.0f, 12);  // 12 ms: +-20.8 Hz
+        std::printf("tone CONNECT_ACK after a 7.30 Hz PONG, tone at 0.0 Hz (12 ms): %.2f Hz\n", agree);
+        check(std::isfinite(agree) && std::abs(agree - 7.3f) < 0.5f,
+              "a tone CONNECT_ACK seeds the session from the PONG's chirp when the tone agrees");
+        const float disagree = peerCfoAfterToneConnectAck(7.3f, 30.0f, 100);  // 100 ms: +-2.5 Hz
+        check(!std::isfinite(disagree),
+              "a PONG reading the tone contradicts seeds nothing");
+        const float alone = peerCfoAfterToneConnectAck(NAN, 7.3f, 200);
+        check(!std::isfinite(alone), "the coarse tone alone seeds nothing");
     }
     {
         const auto heard = robustSessionHearsFallbackAfterUpCrossing();

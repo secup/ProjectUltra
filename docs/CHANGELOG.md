@@ -13,6 +13,41 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: Station identification every 8 minutes and in the close (INV-STATION-ID-001)
+
+**What was missing:** a session named its stations only in the CONNECT / CONNECT_ACK. Amateur rules ask for
+the call at least every ten minutes and at the end of a contact (e.g. 47 CFR 97.119(a)), so any transfer
+longer than ten minutes broke them, and a tone CONNECT_ACK (next entry) names nobody.
+**Changed:**
+- `frame_v2`: a callsign packed base 39 into a control frame's 6 payload bytes (`packCallsign48` /
+  `unpackCallsign48`; A-Z 0-9 '/' '-', 8 characters) under `Flags::STATION_ID`, in the new `IDENT` (0x18),
+  the DISCONNECT and the close's ACK (`makeCloseAck`); `stationIdOf` accepts one only when it hashes to the
+  frame's source; `isDisconnectAck` requires it (a SACK whose base is 0xFFFF is never one).
+- `Connection`: an IDENT at the head of the station's next transmission once 8 min have passed: the sender's
+  ahead of its next data burst (the round's deadline moves out by its airtime: the play head on wideband,
+  `SelectiveRepeatARQ::extendTransmittedDataFrames` on MC-DPSK / 500 Hz), the receiver's ahead of a
+  group-boundary tone ACK when it costs that ACK no staircase rung, and ahead of any ACK past 9.5 min. An
+  IDENT whose audio never went out (a dropped or superseded deferred ACK, a refused burst) is due again.
+- `StationCore` keys it in the same audio buffer (`ModemEngine::renderStationIdent`: no reply-arrival seed,
+  the DISCONNECT-ACK one-shot kept); a received ID logs `STATION ID: <call>`; the Monitor names stations from
+  it. Gate hook `ULTRA_STATION_ID_INTERVAL_MS` (it can only shorten the interval).
+**Measured (GUI gate, seed 42, an ID every 20 s against the default; worktree at a16ae113):**
+
+| Channel | ID arm | Base | IDs sent (burst / ACK) | Heard by the peer |
+|---|---|---|---|---|
+| AWGN 20, 21 KB, monitor | PASS 3140 bps | PASS 3260 | 2 / 2 | BRAVO heard 2/2; the monitor 4/4 (both calls) |
+| ITU Good 10, 8 KB | PASS 1060 | PASS 1160 | 2 / 2 | BRAVO 2/2, ALPHA 1/2 |
+| AWGN 0 (MC-DPSK), 2 KB | PASS 40 | PASS 70 | 14 / 15 | BRAVO 12/14, ALPHA 15/15 |
+
+An ID every 20 s is 24x the real rate: on MC-DPSK an IDENT costs 2.5-5.0 s of air (~1 % at 8 min), on
+wideband OFDM 0.4 s (the first one 1.6 s: the encoder's first OFDM frame carries the full chirp). No
+retransmission came from an ID (AWGN 20: 10 vs 11 in the base, all rate-climb losses). On wideband OFDM the
+data sender does not hear the receiver's IDENT ahead of a tone ACK: its warm OFDM search is suppressed while
+its ACK monitor is armed (the ACK-listen guard against tone false locks). The rule is that the call is on the
+air; a third station decodes both (above), and the peer hears the other's call in the close.
+**Tests:** `FrameV2` (packing, the three carriers, the source-hash check, the SACK at 0xFFFF),
+`ConnectionAdaptive` `test_station_id_leads_the_data_burst`, `MonitorStation_*` (the close's ACK).
+
 ## 2026-12-08: The FAST first CONNECT's 6 dB threshold measured (`lowsnr_floor --fast-policy`; no behaviour change)
 
 **Question:** at a true AWGN 10 dB the PONG reads 5 dB, under the 6 dB the initiator needs to send its

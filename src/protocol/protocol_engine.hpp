@@ -191,6 +191,8 @@ public:
     bool isToneBurstAckCandidatePlausible(
         const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload) const;
     size_t toneBurstAckInFlightSpan() const;
+    // The initiator listens for a tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001).
+    bool connectAckToneExpected() const;
     void tick(uint32_t elapsed_ms);
 
     // §14.36 Phase 5c live GUI surface: the sender's most recent decode-headroom

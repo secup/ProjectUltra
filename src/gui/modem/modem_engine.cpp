@@ -876,6 +876,34 @@ void ModemEngine::expectConnectAckTone(uint16_t crc_domain, uint32_t window_ms, 
               nb ? "500 Hz" : "wideband", window_ms);
 }
 
+void ModemEngine::noteConnectAckToneHeard(float tone_offset_hz, uint32_t symbol_ms) {
+    namespace tba = ultra::waveform::tone_burst_ack;
+    // The tone decoded at a CRC-verified carrier hypothesis: the reverse link's dial offset to within
+    // half a hypothesis step (1000 / (2 T) Hz: 21 Hz at 12 ms symbols, 2.5 Hz at 200 ms). The PONG
+    // that started this call is a dual chirp from the same station over the same link - the reading
+    // the CONNECT_ACK frame's chirp gave before - good to its multipath phantom bound. It seeds the
+    // session when the tone agrees with it. A reading the tone contradicts (a false lock, another
+    // station's PING) seeds nothing, nor does the coarse tone alone: a seed off by more than the
+    // LTS correction's phantom bound loses the link (BUG-CFO-REVOKE-TO-ZERO); without one the first
+    // group's chirp anchor measures it, as for any unseeded session.
+    const float half_step = 0.5f * tba::ToneBurstDetector::frequencyHypothesisStepHz(symbol_ms);
+    const float probe_hz = last_probe_cfo_hz_.load();
+    const float bound_hz = last_probe_cfo_bound_hz_.load();
+    const bool agree = std::isfinite(probe_hz) && std::isfinite(tone_offset_hz) &&
+                       std::abs(probe_hz - tone_offset_hz) <= half_step + bound_hz;
+    if (agree) {
+        peer_cfo_hz_.store(probe_hz);
+        peer_cfo_known_.store(true);
+    }
+    LOG_MODEM(INFO,
+              "[%s] Tone CONNECT_ACK at %.1f Hz (+-%.1f Hz): session CFO %s (PONG chirp %.2f Hz, "
+              "phantom bound %.1f Hz)",
+              log_prefix_.c_str(), tone_offset_hz, half_step,
+              agree ? "from the PONG" : (std::isfinite(probe_hz) ? "unseeded: the tone disagrees"
+                                                                 : "unseeded: no PONG reading"),
+              probe_hz, bound_hz);
+}
+
 std::vector<float> ModemEngine::transmitConnectAckTone(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms,
     uint16_t crc_domain, bool narrowband) {
