@@ -1423,8 +1423,8 @@ moved together. The pair test read noise alone as an OFDM anchor (202 of 1000 wi
 median fell among those empty bins and excised the passband (10-30 bins at 1.8-1.2 kHz), and the PING's
 training went unseen: 14 of 20 PINGs answered at AWGN -9 dB and ITU Good -6 dB (20 / 19 open).
 Residual: through such a filter an idle station's OFDM test sees 38 of 59 carriers, and an OFDM anchor at
-0 dB reads as a PING in 18-19 of 20 (13-16 unfiltered; base 13-14, where the leakage read pure noise as
-an anchor in 202 of 1000 windows).
+0 dB reads as a PING in 18-19 of 20 on AWGN and 17-18 on the 20 m bed (unfiltered 9-13 / 13-16; base through
+the filter 13-14 / 11-13, where the leakage read pure noise as an anchor in 202 of 1000 windows).
 **Measured:** concentration false alarms 7e-4 (wideband) / 1.0e-3 (500 Hz) on Gaussian noise, ~1e-3 on
 the beds; the guard trips on ~1.6 % of 80 m QRN and ~0.2 % of 40 m power-line PING frames whose training
 does not show (the residual), never on stationary noise; a broadband payload 6 dB in-band over the

@@ -30,21 +30,23 @@ BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
-BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-PING-SSB-FILTER-TRAINING-UNSEEN (P3, NEEDS MEASUREMENT on more seeds). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
-### BUG-PING-SSB-FILTER-TRAINING-UNSEEN (open, 2026-12-08; found measuring the GUI gate's filter check) — P3, NEEDS MEASUREMENT on more seeds: a wideband caller never connects through a 1.2-1.5 kHz IF filter, even with a clean chirp
-A wideband caller (the 300-2700 Hz PING chirp) behind a narrow IF filter at AWGN 20 never connects, although the
-receiver reads a strong, clean chirp (900-2100 Hz: chirp_corr 0.72, gap_error 0). The PING check requires the
-chirp's training to be visible on the MC-DPSK carriers (`train_visible=0`, `path1=0 path2=0`), so carriers outside
-the passband make the chirp read as "not a PING". Measured (Windows, `tools/gui_qso_scenario.sh --channel awgn
---snr-db 20 --file-kb 4 --seed 42 --rx-filter X`, wideband): 300-2100 (75 % of the chirp) PASS 1220 bps; 300-1800
-(62.5 %) never connected (5 PINGs; an invalidated run got a PONG, then the CONNECT failed); 300-1500 and 900-2100
-(50 %) never connected; 1250-1750 (21 %) never connected (13 runs). Real-radio relevance: low - data operators use
-1.8-3 kHz SSB filters and 300-2100 passed - but a receive decision should not depend on carriers the filter removed:
-the principled form judges training visibility on the carriers the chirp shows are passed. Next: more seeds at
-300-1800 / 300-2100 / 600-2100 to locate the edge, then the per-passband visibility rule.
+### BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (open, 2026-12-09; found verifying BUG-PING-SSB-FILTER-TRAINING-UNSEEN's fix) — P3: a wideband CONNECT rarely decodes through an IF filter that removes some of its carriers
+Behind a 300-1800, 300-1500 or 900-2100 Hz filter the PING is answered now (first try, PONG at 9.4 s), but the CONNECT
+that follows rarely decodes: the handshake's 8 DBPSK carriers and 16 tones run 500-2500 Hz, and the filter
+removes 3 of 8 carriers / 6 of 16 tones (300-1800), 4 / 8 (300-1500). Measured (GUI, fix 523389c5, AWGN 20,
+4 KB, seeds 42-43, `--narrow-filter-wideband`): 300-1800, 300-1500 and 900-2100 PONG first try in 6 of 6;
+300-1800 seed 42 then connected after 8 CONNECTs (202 s), the other 5 never (10 CONNECTs each). Mechanism: the MC-DPSK soft bits are phase-only with one scale per frame
+(`MultiCarrierDPSKDemodulator::computeSoftBits`), so a removed carrier decides at random with the passed
+carriers' confidence (derived at 300-1800 Hz, 20 dB: its DBPSK LLRs carry ~0.3 bit per coded bit, where
+an erasure for each removed carrier would leave ~0.6); 16-FSK's metric uses one noise level and one gain for every tone, so a symbol on a removed tone is
+decided, confidently, as the loudest noise tone. Real-radio relevance: low for the filter (data operators use
+>= 1.8 kHz, and 300-2100 connects), but the same phase-only single scale gives a fade's notch, a filter edge or
+a steady QRM carrier full weight. Next: per-carrier LLR scale (CHEAP_CARD_ROBUSTNESS_PLAN.md lever 2; branch
+mcdpsk-carrier-llr), then per-tone gain and noise for 16-FSK. An operator behind a narrow filter selects 500 Hz.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

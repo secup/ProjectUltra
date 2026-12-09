@@ -3,6 +3,29 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-PING-SSB-FILTER-TRAINING-UNSEEN (FIXED 2026-12-09; open since 2026-12-08, found measuring the GUI gate's filter check) — P3: a PING behind an SSB filter narrower than its chirp is not answered
+**Root cause (2026-12-09):** the PING check's noise arm (INV-PING-SPECTRAL-001) assumed one noise level in
+every bin. Behind the filter the bins outside the passband hold only the rectangular correlators' leakage
+from the passband - the same edge samples in every bin, so they move together: the OFDM LTS-pair test read
+noise alone as an OFDM anchor (202 of 1000 filtered-noise windows), the excision's median fell among the
+empty bins and excised the passband (10-30 bins), and the training went unseen.
+**Fix:** each bin is read over the receiver's own noise in it, the carrier sense's learned per-bin floor
+through the correlator's Dirichlet kernel (`ping_gap_spectral::binNoiseFor`); bins with no noise of their
+own (outside the filter) are left out of every test, the others scaled to unit noise. The floor is the one
+learned before the frame's up chirp (`StreamingDecoder::noiseFloorBeforeLocked`): the carrier sense learns a
+weak frame into its floor while it plays (INV-PING-SPECTRAL-001 item 8).
+**Evidence:** `ping_verdict_bench` through 300-2100 Hz, PINGs answered: AWGN -12..0 dB 14-18 -> 20/20, 20 m
+bed 10-17 -> 19-20, ITU Good 11-18 -> 15-20 (= unfiltered); unfiltered cells within 1-2; CONNECTs after a
+PONG called PINGs at 0 dB 0 -> 0 (the live-floor version: 11). GUI A/B through 300-2100 at -6 dB, seeds 41-45:
+20 m bed PING retries 7 -> 0, connect ~40 s every seed (base 40-142), transfers 2/5 -> 3/5; ITU Good retries
+3 -> 1. Through 300-1800 / 300-1500 (AWGN 20) the PING is answered first try (base: never a PONG); the CONNECT
+after it is BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER. Replay corpus IDENTICAL, ctest 170/170 (CHANGELOG
+2026-12-09).
+**Symptom (2026-12-08):** a wideband caller behind a narrow IF filter at AWGN 20 never connected although the
+receiver read a strong, clean chirp (900-2100 Hz: chirp_corr 0.72, gap_error 0; `train_visible=0`).
+Measured (Windows, AWGN 20, seed 42, 4 KB): 300-2100 PASS; 300-1800, 300-1500, 900-2100 and 1250-1750 never
+connected.
+
 ### BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (FIXED 2026-12-09; open since 2026-12-08, found in the tone CONNECT_ACK A/B) — P3 (500 Hz session start): the receiver's full-anchor wait accepts noise as DATA sync and loses the first group's chirp
 **Root cause (2026-12-09):** half of the noise fallback locks read the group-start marker's sign. A marked
 lock is sized as a whole burst member, skips the first-codeword LLR check and arms a descriptorless group:

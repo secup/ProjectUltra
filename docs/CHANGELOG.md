@@ -13,6 +13,76 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The PING verdict reads each bin over the receiver's own noise and leaves out the bins its filter removed (BUG-PING-SSB-FILTER-TRAINING-UNSEEN, fixed)
+
+**What was broken:** the PING check's noise arm (INV-PING-SPECTRAL-001) assumes one noise level in every bin of a
+slot. Behind an SSB filter the bins outside the passband hold no noise of their own, only the rectangular
+correlators' leakage from the passband: the same few edge samples in every bin, so they move together. Three
+things followed through a 1.8 kHz filter (300-2100 Hz): the OFDM LTS-pair test read noise alone as an OFDM anchor
+(202 of 1000 filtered-noise windows); the excision's median fell among the empty bins and excised the passband
+(10-30 bins at 1.8-1.2 kHz); and the PING's training went unseen (`train_visible=0`). A PING was then neither a
+noise gap nor answered: through 300-2100 Hz 14-18 of 20 PINGs answered on AWGN, 10-17 on the 20 m noise bed,
+11-18 on ITU Good (unfiltered 19-20 / 20 / 15-20). Through narrower filters (300-1800, 300-1500, 900-2100) a
+wideband caller never connected (Windows, 2026-12-08: AWGN 20, never a PONG).
+**Changed:**
+- `SpectralCarrierSense::noiseFloorShape` (`spectral_carrier_sense.cpp:544`, published at the end of each
+  `learn()` once the floor is ready): the learned per-bin floor (`NoiseFloorShape`: first bin's Hz, bin width,
+  FFT size, floor), shared read-only.
+- `ping_gap_spectral::binNoiseFor` (`ping_gap_spectral.hpp:368`): each correlator's noise is the floor through
+  its Dirichlet kernel, the negative-frequency image included; the part inside its main lobe (|g - f| < fs/n) is
+  its own, the rest leakage. A bin whose own noise is under its leakage (outside the receive filter) is left out
+  of every test; the others are divided by their noise, so each reads unit noise and the laws hold as derived.
+  `evaluate` (`:477`) takes the floor; the excision median runs over the kept bins only; the OFDM pair test
+  (`ltsPairStatistic`, `:172`) takes the kept-carrier mask; `Verdict::unpassed` counts the left-out bins, logged
+  as `unpassed=` on the PING check line.
+- The floor is the one learned BEFORE the frame's up chirp: `StreamingDecoder::noise_floor_history_` keeps each
+  fed chunk's floor snapshot keyed by its first absolute sample, trimmed to the ring, and
+  `noiseFloorBeforeLocked` (`streaming_decoder.cpp:1572`) gives the one in force 2 x (gap + chirp) before the
+  frame's sync (`streaming_ofdm_decode.cpp:845`). `setNoiseFloorSource` (`streaming_decoder.hpp:750`) is wired
+  for every decoder (`modem_engine.cpp:64`, `modem_dual_listen.cpp:224`, `:442`). With no floor before the frame
+  every bin is read as received (the old behaviour).
+- `tools/ping_verdict_bench`: `--rx-filter LOW-HIGH`. `tools/gui_qso_scenario.sh`: `--narrow-filter-wideband`
+  runs a wideband caller behind a filter under the 70 % edge (to measure the edge itself); the guard's reason
+  is now the CONNECT, not the PING.
+**Why the pre-frame floor:** the first version read the live floor and regressed: the carrier sense learns a weak
+frame into its floor while it plays (a CONNECT's DPSK carriers near 0 dB per bin pass its per-bin noise test;
+3.5 s of one fills 41 of its 48 history blocks), so the frame's own carriers read as noise - through 300-2100 Hz
+at 0 dB, 11 of 20 undecodable CONNECTs after a PONG were called PINGs (base 0). Measured with a standalone
+probe of `SpectralCarrierSense` (in-band DBPSK at -3 dB or more: busy, floor frozen; at -6 / -9 dB: not busy,
+the carrier bins' floor rises x2.3 / x1.7 over 10 s). That is the carrier sense's design (it learns what it
+cannot tell from noise), not a bug; the verdict must not read a floor the frame itself fed.
+**How it's properly fixed:** each test's law assumes unit noise per bin; scaling by the receiver's measured noise
+in that bin makes it so for any filter slope or audio-chain tilt, and a bin with no noise of its own carries no
+information about the window and is dropped. Ratios only (INV-RX-LEVEL-001). INV-PING-SPECTRAL-001 item 8.
+**Test verification:**
+- CTest `PingGapSpectral` 113/113 (new: `testReceiveFilter` - 300-2100 Hz keeps 6 of 8 carriers, misjudges 0;
+  filtered noise: OFDM anchor 0/1000 (202/1000 without the floor), concentrated / training visible /
+  informative 0/1000; end to end a filtered PING at -6 dB answered 4/4 at rx gain -40, 0, +10 dB). Full ctest
+  170/170. Replay corpus IDENTICAL.
+- `tools/ping_verdict_bench`, 20 trials per cell, base / fix (PING answered, fresh): through 300-2100 Hz
+  AWGN -12..0 dB 14/18/18/18/20 -> 20 at every level; 20 m bed 15/10/13/16/17 -> 20/19/19/20/20; ITU Good
+  11/13/18/16/18 -> 15/19/20/20/20 = the unfiltered row. Unfiltered cells within 1-2 of base. A CONNECT after
+  a PONG through the filter at 0 dB called a PING: 0 -> 0 (the live-floor version: 11). At -12 / -6 dB, where
+  the CONNECT's payload is invisible, 14-15 -> 19-20 of 20, the unfiltered count (20 / 17-18). OFDM anchor at
+  0 dB through the filter read as a PING 13-14 -> 18-19 of 20 on AWGN, 11-13 -> 17-18 on the bed (unfiltered
+  9-13 / 13-16): the filter hides 21 of its 59 carriers (residual, INV-PING-SPECTRAL-001 item 8).
+- GUI A/B (`tools/gui_qso_scenario.sh --cfo-hz 7.3 --rx-filter 300-2100`, 1 KB, seeds 41-45, main 0690e594 vs
+  the fix): 20 m bed -6 dB: PING retries 7 -> 0, PONG 10.4-10.9 s every seed (base 10.6-113 s), connect at
+  ~40 s every seed (base 40-142 s, mean 75), transfers 2/5 -> 3/5 PASS. ITU Good -6 dB: retries 3 -> 1, both
+  0/5 transfers in 707 s. Unfiltered (seeds 41-43): AWGN 0 dB identical (70 bps, 250 s); Good 5 dB equal on
+  two seeds, one 47 -> 73 s from a data frame lost in a fade at 40 s (the PING check ran only in the handshake,
+  5 times in each arm).
+- Narrow filters, the fix (AWGN 20, 4 KB, seeds 42-43, `--narrow-filter-wideband`; base never got a PONG,
+  2026-12-08): 300-1800, 300-1500 and 900-2100 PONG first try (9.4-9.7 s) in 6 of 6, then the CONNECT
+  does not decode: 300-1800 seed 42 connected after 8 CONNECTs (202 s), the other 5 never (10 each). Filed as
+  BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (the handshake's carriers and tones run 500-2500 Hz; one LLR scale
+  per frame gives the removed ones full weight).
+- TNC sweep 28 (`tools/tnc_scenario.py`, 9 scenarios x 5 channels x seeds 44-45, base 7dba3b10 vs the fix's
+  tip, so the fallback-marker fix 01e9da22 too): 90/90 PASS both arms, total 12095 -> 11793 s (-2.5 %; ITU
+  Good 5 dB -8 % from three seed-45 runs 38-71 s faster, the other channels within +-1.6 %), tone CONNECT_ACK
+  heard 110/110 both. A mis-throttled bench loaded the machine for ~90 s during AWGN 3 dB cases of both arms
+  (AWGN 3 dB total -0.5 %).
+
 ## 2026-12-09: A fallback lock is a group start only when noise could not have made it (BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, fixed)
 
 **What was broken:** after the connect a 500 Hz receiver waits for the first burst's full chirp anchor. When

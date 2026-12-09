@@ -67,6 +67,7 @@ NOISE_BED_WAV=""
 CLOCK_PPM="0"
 TX_PA=""
 RX_FILTER=""
+NARROW_FILTER_WIDEBAND=0
 BANDWIDTH=""
 RX_GAIN_DB=""
 SNR_PROFILE=""
@@ -132,6 +133,8 @@ usage() {
   printf '  --rx-filter LOW-HIGH           Both receivers'"'"' IF filter passband in Hz, e.g. 1250-1750 for a\n'
   printf '                                 500 Hz filter (default: none = the whole audio band). Narrower\n'
   printf '                                 than 2000 Hz needs --bandwidth 500 (a wideband caller cannot pass it)\n'
+  printf '  --narrow-filter-wideband       Run a wideband caller behind a filter under that edge anyway\n'
+  printf '                                 (measuring the edge itself)\n'
   printf '  --bandwidth 500|2300           The stations'"'"' bandwidth, as the operator selects it: 500 = OFDM_NARROW\n'
   printf '                                 (exports ULTRA_FORCE_WAVEFORM=OFDM_NARROW to both), 2300 = wideband\n'
   printf '                                 (default). An exported ULTRA_FORCE_WAVEFORM=OFDM_NARROW counts as 500\n'
@@ -292,6 +295,7 @@ while [[ $# -gt 0 ]]; do
     --tx-model) TX_MODEL="${2:?}"; shift 2 ;;
     --tx-pa) TX_PA="${2:?}"; shift 2 ;;
     --rx-filter) RX_FILTER="${2:?}"; shift 2 ;;
+    --narrow-filter-wideband) NARROW_FILTER_WIDEBAND=1; shift ;;
     --bandwidth) BANDWIDTH="${2:?}"; shift 2 ;;
     --rx-gain-db) RX_GAIN_DB="${2:?}"; shift 2 ;;
     --snr-profile) SNR_PROFILE="${2:?}"; shift 2 ;;
@@ -361,11 +365,13 @@ case "$BANDWIDTH" in
     fi ;;
   *) echo "--bandwidth must be 500 or 2300 (got '$BANDWIDTH')." >&2; exit 2 ;;
 esac
-# A wideband caller connects only if the IF filter passes enough of its PING chirp (300-2700 Hz,
-# src/sync/chirp_sync.hpp): the PING check needs the chirp's training visible on the MC-DPSK carriers.
-# Measured 2026-12-08 (Windows, AWGN 20, seed 42, 4 KB, wideband): 300-2100 (75 % of the sweep) PASS;
-# 300-1800 (62.5 %), 300-1500 and 900-2100 (50 %) and 1250-1750 (21 %) never connected. Below 70 % of
-# the sweep (1680 Hz) only a 500 Hz station connects: an operator with that filter selects 500 Hz.
+# A wideband caller connects only if the IF filter passes enough of the handshake (chirp 300-2700 Hz,
+# src/sync/chirp_sync.hpp; CONNECT carriers and tones 500-2500 Hz). Measured 2026-12-08 (Windows, AWGN 20,
+# seed 42, 4 KB): 300-2100 (75 % of the sweep) PASS; 300-1800 (62.5 %), 300-1500 and 900-2100 (50 %) and
+# 1250-1750 (21 %) never connected - no PONG (BUG-PING-SSB-FILTER-TRAINING-UNSEEN). Since 2026-12-09 the
+# PING is answered there; the CONNECT then rarely decodes (300-1800 / 300-1500 / 900-2100, 2 seeds each: 1
+# of 6 connected, BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER). Below 70 % of the sweep (1680 Hz) only a 500 Hz
+# station connects: an operator with that filter selects 500 Hz. --narrow-filter-wideband measures the edge.
 if [[ -n "$RX_FILTER" ]]; then
   if [[ ! "$RX_FILTER" =~ ^([0-9]+)-([0-9]+)$ ]]; then
     echo "--rx-filter must be LOW-HIGH in Hz (got '$RX_FILTER')." >&2
@@ -375,8 +381,9 @@ if [[ -n "$RX_FILTER" ]]; then
   chirp_lo=300; chirp_hi=2700
   overlap=$(( (rx_hi < chirp_hi ? rx_hi : chirp_hi) - (rx_lo > chirp_lo ? rx_lo : chirp_lo) ))
   (( overlap < 0 )) && overlap=0
-  if (( overlap * 100 < 70 * (chirp_hi - chirp_lo) )) && [[ "$BANDWIDTH" != "500" ]]; then
-    echo "--rx-filter $RX_FILTER passes $overlap of the 2400 Hz wideband PING chirp (300-2700 Hz); below"          "1680 Hz (70 %) a wideband caller never connected (measured: 300-2100 passes, 300-1800 does"          "not). Add --bandwidth 500, or widen the filter." >&2
+  if (( overlap * 100 < 70 * (chirp_hi - chirp_lo) )) && [[ "$BANDWIDTH" != "500" ]] \
+     && (( ! NARROW_FILTER_WIDEBAND )); then
+    echo "--rx-filter $RX_FILTER passes $overlap of the 2400 Hz wideband PING chirp (300-2700 Hz); below"          "1680 Hz (70 %) a wideband CONNECT rarely decodes (measured: 300-2100 passes, 300-1800 connected"          "1 of 2). Add --bandwidth 500, widen the filter, or --narrow-filter-wideband to measure it." >&2
     exit 2
   fi
 fi
