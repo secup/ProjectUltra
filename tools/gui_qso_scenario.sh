@@ -67,6 +67,7 @@ NOISE_BED_WAV=""
 CLOCK_PPM="0"
 TX_PA=""
 RX_FILTER=""
+BANDWIDTH=""
 RX_GAIN_DB=""
 SNR_PROFILE=""
 FULL_DUPLEX=0
@@ -129,7 +130,11 @@ usage() {
   printf '  --tx-pa SPEC                   Senders'"'"' radio ALC/PA: on, or pep=0.5,drive_db=3,p=2,sat_db=3,\n'
   printf '                                 attack_ms=2,release_ms=300 (default: none)\n'
   printf '  --rx-filter LOW-HIGH           Both receivers'"'"' IF filter passband in Hz, e.g. 1250-1750 for a\n'
-  printf '                                 500 Hz filter (default: none = the whole audio band)\n'
+  printf '                                 500 Hz filter (default: none = the whole audio band). Narrower\n'
+  printf '                                 than 2000 Hz needs --bandwidth 500 (a wideband caller cannot pass it)\n'
+  printf '  --bandwidth 500|2300           The stations'"'"' bandwidth, as the operator selects it: 500 = OFDM_NARROW\n'
+  printf '                                 (exports ULTRA_FORCE_WAVEFORM=OFDM_NARROW to both), 2300 = wideband\n'
+  printf '                                 (default). An exported ULTRA_FORCE_WAVEFORM=OFDM_NARROW counts as 500\n'
   printf '  --rx-gain-db G                 Both receivers'"'"' audio level in dB (AF / line-out / sound-card\n'
   printf '                                 gain): -30 = a quiet input, +6 = a hot one that clips at full\n'
   printf '                                 scale; SNR unchanged (default: 0 = the sender'"'"'s TX level)\n'
@@ -287,6 +292,7 @@ while [[ $# -gt 0 ]]; do
     --tx-model) TX_MODEL="${2:?}"; shift 2 ;;
     --tx-pa) TX_PA="${2:?}"; shift 2 ;;
     --rx-filter) RX_FILTER="${2:?}"; shift 2 ;;
+    --bandwidth) BANDWIDTH="${2:?}"; shift 2 ;;
     --rx-gain-db) RX_GAIN_DB="${2:?}"; shift 2 ;;
     --snr-profile) SNR_PROFILE="${2:?}"; shift 2 ;;
     --full-duplex) FULL_DUPLEX=1; shift ;;
@@ -336,6 +342,28 @@ if [[ -n "$FILE_PATH" ]]; then
   fi
   # Absolute: the stations run from their own directories.
   FILE_PATH="$(cd "$(dirname "$FILE_PATH")" && pwd)/$(basename "$FILE_PATH")"
+fi
+# The stations' bandwidth (the operator's selection; the sim reads ULTRA_FORCE_WAVEFORM, app.cpp).
+if [[ -z "$BANDWIDTH" && "${ULTRA_FORCE_WAVEFORM:-}" == "OFDM_NARROW" ]]; then
+  BANDWIDTH=500
+fi
+case "${BANDWIDTH:-2300}" in
+  500) export ULTRA_FORCE_WAVEFORM=OFDM_NARROW ;;
+  2300) ;;
+  *) echo "--bandwidth must be 500 or 2300 (got '$BANDWIDTH')." >&2; exit 2 ;;
+esac
+BANDWIDTH="${BANDWIDTH:-2300}"
+# A wideband caller behind a narrow IF filter never connects (the PING check rejects a chirp with
+# most of its sweep filtered out): an operator with a 500 Hz filter selects 500 Hz.
+if [[ -n "$RX_FILTER" ]]; then
+  if [[ ! "$RX_FILTER" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+    echo "--rx-filter must be LOW-HIGH in Hz (got '$RX_FILTER')." >&2
+    exit 2
+  fi
+  if (( BASH_REMATCH[2] - BASH_REMATCH[1] < 2000 )) && [[ "$BANDWIDTH" != "500" ]]; then
+    echo "--rx-filter $RX_FILTER is narrower than 2000 Hz: add --bandwidth 500 (a wideband caller cannot connect through it)." >&2
+    exit 2
+  fi
 fi
 if [[ ! "$MESSAGE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
   echo "--message-count must be a positive integer." >&2
@@ -854,6 +882,7 @@ write_summary() {
     echo "TX_MODEL=$TX_MODEL"
     echo "TX_PA=$TX_PA"
     echo "RX_FILTER=$RX_FILTER"
+    echo "BANDWIDTH=$BANDWIDTH"
     echo "RX_GAIN_DB=$RX_GAIN_DB"
     echo "SNR_PROFILE=$SNR_PROFILE"
     echo "RADIOS=$([[ "$FULL_DUPLEX" -eq 1 ]] && echo full-duplex || echo half-duplex)"

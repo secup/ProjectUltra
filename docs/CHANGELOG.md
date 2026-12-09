@@ -13,6 +13,23 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The GUI gate selects the stations' bandwidth (--bandwidth 500)
+
+**What was broken.** `tools/gui_qso_scenario.sh --rx-filter 1250-1750` alone never connects: the stations start
+wideband (each has an empty settings home), the caller keys a wideband PING, and the receiver's PING check rejects a
+chirp with most of its sweep filtered out - physically expected; an operator with a 500 Hz filter selects 500 Hz. The
+sim's selection is `ULTRA_FORCE_WAVEFORM=OFDM_NARROW` (app.cpp), which the gate never set; 500 Hz rows ran under
+scripts that exported it.
+
+**What changed.** `tools/gui_qso_scenario.sh`: `--bandwidth 500|2300` (500 exports
+`ULTRA_FORCE_WAVEFORM=OFDM_NARROW` to both stations; an already-exported value counts as 500), `BANDWIDTH=` in
+summary.env; an `--rx-filter` narrower than 2000 Hz without `--bandwidth 500` exits at once naming the flag.
+`tools/monitor_qso_gate.sh` passes the flag through unchanged.
+
+**Verification (Windows).** `--rx-filter 1250-1750` alone: exit 2 with the message; `--bandwidth 700`: exit 2;
+`--channel awgn --snr-db 20 --file-kb 4 --rx-filter 1250-1750 --bandwidth 500 --seed 42`: RESULT=PASS, 510 bps,
+BANDWIDTH=500.
+
 ## 2026-12-08: ultra_tnc's session-end quiesce never blocks (BUG-TNC-QUIESCE-DEADLOCK, fixed)
 
 **What was broken.** The quiesce locked the input-audio mutex under the protocol mutex while the feed path held the
