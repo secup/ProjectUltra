@@ -12,10 +12,11 @@
 // Usage: ping_verdict_bench [--bed WAV|awgn|good|moderate|poor] [--snrs -12,-6,0,3] [--trials N] [--narrow]
 //                           [--cfo HZ] [--rx-gain-db G] [--frames ping,connect,connect-fsk,
 //                           connect-fast,ofdm,toneack] [--after-pong] [--vox-attack-ms MS]
-//                           [--seed S] [--snr-index I] [--rx-wide]
+//                           [--seed S] [--snr-index I] [--rx-wide] [--rx-filter LOW-HIGH]
 // ofdm: a third party's chirp-anchored OFDM data burst (OFDM_CHIRP, or OFDM_NARROW with --narrow).
 // --rx-wide (with --narrow): the receiver is a default-bandwidth station - no 500 Hz IF filter - called
-// by a 500 Hz station (its dual-listen hears the narrowband chirp).
+// by a 500 Hz station (its dual-listen hears the narrowband chirp). --rx-filter LOW-HIGH: the receiving
+// radio's IF filter passband in Hz (any mode; replaces the --narrow default 1250-1750).
 // --after-pong: the receiver has PONGed a PING (a CONNECT may be on the air) and answers bare chirps
 // again (StationCore re-arms them 20 s after its PONG). --vox-attack-ms: a VOX-keyed sender, the
 // first MS of its audio lost.
@@ -118,6 +119,8 @@ struct Setup {
     occ::ChannelType channel = occ::ChannelType::AWGN;
     bool narrow = false;
     bool rx_if_500 = true;  // with narrow: the receiving radio's 500 Hz IF filter (--rx-wide: none)
+    float rx_filter_low_hz = 0.0f;  // --rx-filter LOW-HIGH: the receiving radio's IF filter (any mode)
+    float rx_filter_high_hz = 0.0f;
     float cfo_hz = 7.3f;
     float rx_gain_db = 0.0f;
     bool after_pong = false;
@@ -164,7 +167,10 @@ Outcome runTrial(const Setup& s, const std::vector<float>& frame, const std::vec
     cfg.snr_db = snr_db;
     cfg.cfo_hz = s.cfo_hz;
     cfg.rx_gain_db = s.rx_gain_db;
-    if (s.narrow && s.rx_if_500) {
+    if (s.rx_filter_high_hz > s.rx_filter_low_hz) {
+        cfg.rx_filter_low_hz = s.rx_filter_low_hz;
+        cfg.rx_filter_high_hz = s.rx_filter_high_hz;
+    } else if (s.narrow && s.rx_if_500) {
         cfg.rx_filter_low_hz = 1250.0f;
         cfg.rx_filter_high_hz = 1750.0f;
     }
@@ -228,6 +234,13 @@ int main(int argc, char** argv) {
         else if (a == "--trials") trials = std::atoi(next().c_str());
         else if (a == "--narrow") s.narrow = true;
         else if (a == "--rx-wide") s.rx_if_500 = false;
+        else if (a == "--rx-filter") {
+            const std::string spec = next();
+            const size_t dash = spec.find('-');
+            if (dash == std::string::npos) { std::fprintf(stderr, "--rx-filter expects LOW-HIGH\n"); return 2; }
+            s.rx_filter_low_hz = std::stof(spec.substr(0, dash));
+            s.rx_filter_high_hz = std::stof(spec.substr(dash + 1));
+        }
         else if (a == "--cfo") s.cfo_hz = std::stof(next());
         else if (a == "--rx-gain-db") s.rx_gain_db = std::stof(next());
         else if (a == "--frames") kinds = split(next());
@@ -245,9 +258,10 @@ int main(int argc, char** argv) {
         s.bed = std::make_shared<const std::vector<float>>(occ::loadRealHfLoopNoiseBedWav(bed_path));
     }
     const auto loud_ping = voxKeyed(txFrame("ping", s.narrow), s.vox_attack_ms);
-    std::printf("bed=%s %s cfo=%.1f Hz rx_gain=%.0f dB vox_attack=%.0f ms state=%s trials=%d\n",
+    std::printf("bed=%s %s cfo=%.1f Hz rx_gain=%.0f dB vox_attack=%.0f ms state=%s trials=%d rx_filter=%.0f-%.0f\n",
                 bed_path.c_str(), s.narrow ? (s.rx_if_500 ? "500Hz" : "500Hz-to-wide") : "wide", s.cfo_hz, s.rx_gain_db,
-                s.vox_attack_ms, s.after_pong ? "after-PONG" : "fresh", trials);
+                s.vox_attack_ms, s.after_pong ? "after-PONG" : "fresh", trials, s.rx_filter_low_hz,
+                s.rx_filter_high_hz);
     // ping/early/dec of the trials counted; excl = after-PONG trials whose setup PING went unanswered.
     std::printf("%-13s", "frame");
     for (float snr : snrs) std::printf(" | %5.0f dB ping/early/dec/excl", snr);

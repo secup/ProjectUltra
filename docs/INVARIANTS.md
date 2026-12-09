@@ -1387,6 +1387,20 @@ The arm runs only while a bare chirp is plausible (`bare_chirp_expected_`); unme
    A window over the noise quantile but under every reading a payload of this frame would give is
    noise there. After a PONG or an own PING the bare test stands (a CONNECT that faded under its
    training must still be decoded first), as do the 16-FSK, OFDM-anchor and broadband tests.
+8. **Each bin is read over the receiver's own noise in it** (2026-12-09,
+   BUG-PING-SSB-FILTER-TRAINING-UNSEEN). Items 1, 2 and 6 assume one noise level in every bin of a slot.
+   With the receiver's learned floor (`SpectralCarrierSense::noiseFloorShape`: per periodogram bin, so a
+   filter's slope or an audio chain's tilt IS the floor), `ping_gap_spectral::binNoiseFor` gives each
+   correlator its noise, the floor through its Dirichlet kernel (the negative-frequency image too). The
+   part inside its main lobe is its own; the rest is leakage. A bin whose own noise is under its leakage
+   (outside the receive filter) is left out of every test, the OFDM pair test included; the others are
+   divided by their noise, so each one's noise is unit and the laws hold as derived. The floor is the one
+   learned before the frame's up chirp (`StreamingDecoder::noise_floor_history_`, each chunk's snapshot
+   keyed by its first sample): the carrier sense learns a weak frame into its floor while it plays (a
+   CONNECT's DPSK carriers near 0 dB per bin pass its per-bin noise test; 3.5 s of one fills 41 of its 48
+   history blocks), and the frame's own carriers then read as noise (through 300-2100 Hz at 0 dB, 11 of
+   20 undecodable CONNECTs after a PONG called PINGs, against 0). With no floor learned before the frame
+   every bin is read as received. Ratios only (INV-RX-LEVEL-001).
 **Why:** BUG-PING-CLASSIFIER-CRASH. The arm compared the window's mean in-band RMS with the inter-chirp
 gap / idle min-statistics floor: an atmospheric crash in the 104 ms window, or the noise swelling over
 the tenths of a second between the two, read as a payload, and the PING was answered neither at the
@@ -1403,6 +1417,14 @@ bare chirps re-armed: 1-5 of 30 CONNECTs at 6-10 dB PINGed while on the air) - I
 whenever its training span did not stand over the silence (the broadband guard alone): at a
 peak-normalized 0 and 3 dB (-3 and 0 dB average in-band) 19 13 / 28 19 / 30 26 of 30 on the 80 m QRN /
 40 m power-line beds / AWGN at 9205ddd8 (CHANGELOG 2026-12-05, follow-up).
+**Also (item 8, 2026-12-09):** a 1.8 kHz SSB filter (300-2100 Hz) left the bins above it only the
+rectangular correlators' leakage from the passband - the same few edge samples in every bin, so they
+moved together. The pair test read noise alone as an OFDM anchor (202 of 1000 windows), the excision's
+median fell among those empty bins and excised the passband (10-30 bins at 1.8-1.2 kHz), and the PING's
+training went unseen: 14 of 20 PINGs answered at AWGN -9 dB and ITU Good -6 dB (20 / 19 open).
+Residual: through such a filter an idle station's OFDM test sees 38 of 59 carriers, and an OFDM anchor at
+0 dB reads as a PING in 18-19 of 20 (13-16 unfiltered; base 13-14, where the leakage read pure noise as
+an anchor in 202 of 1000 windows).
 **Measured:** concentration false alarms 7e-4 (wideband) / 1.0e-3 (500 Hz) on Gaussian noise, ~1e-3 on
 the beds; the guard trips on ~1.6 % of 80 m QRN and ~0.2 % of 40 m power-line PING frames whose training
 does not show (the residual), never on stationary noise; a broadband payload 6 dB in-band over the

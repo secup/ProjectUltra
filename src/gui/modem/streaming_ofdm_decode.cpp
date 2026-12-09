@@ -807,10 +807,10 @@ static std::string pingGapNoiseSummary(const frame_policy::PingGapNoise& g) {
     char buf[256];
     std::snprintf(buf, sizeof(buf),
                   "dpsk_x=%.1f mfsk_x=%.1f thr=%.1f fc_thr=%.1f ofdm_z=%.1f/%.1f level=%.2f "
-                  "train_x=%.1f train_visible=%d excised=%d silence=%d noise_arm=%s",
+                  "train_x=%.1f train_visible=%d excised=%d unpassed=%d silence=%d noise_arm=%s",
                   g.dpsk_x, g.mfsk_x, g.threshold, g.first_contact_threshold, g.ofdm_z,
                   g.ofdm_threshold, g.level_ratio,
-                  g.training_x, g.training_visible ? 1 : 0, g.excised, g.silence_slots,
+                  g.training_x, g.training_visible ? 1 : 0, g.excised, g.unpassed, g.silence_slots,
                   g.measured ? "on" : "off");
     return buf;
 }
@@ -835,8 +835,15 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     // [UP][GAP][DOWN][GAP][TRAINING]: each silent span's start, samples before the training.
     std::vector<size_t> span_back = {gap_samples, 2 * gap_samples + chirp_samples};
     std::vector<std::vector<float>> spans;
+    std::shared_ptr<const audio::NoiseFloorShape> noise_floor;
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        // The floor from before the frame's up chirp: the carrier sense learns a weak frame into
+        // its floor while it plays (noise_floor_history_).
+        const size_t frame_back = 2 * (gap_samples + chirp_samples);
+        if (ctx.frame_sync_abs >= frame_back) {
+            noise_floor = noiseFloorBeforeLocked(ctx.frame_sync_abs - frame_back);
+        }
         const auto& ring = sync_controller_.ring_;
         const size_t fed = ring.total_fed_;
         const size_t oldest =
@@ -858,7 +865,7 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     const auto v = ping_gap_spectral::evaluate(
         plan, static_cast<double>(sync_cfo_), ctx.frame_buffer.data(), ctx.ping_training_skip,
         ctx.frame_buffer.data() + ctx.ping_training_skip, ctx.ping_check_samples, silence,
-        static_cast<double>(frame_policy::kPingGapInformativeMarginDb));
+        static_cast<double>(frame_policy::kPingGapInformativeMarginDb), noise_floor.get());
     out.spectral = v.valid;
     out.training_visible = v.valid && v.training_visible;
     out.concentrated = v.valid && v.concentrated;
@@ -876,6 +883,7 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     out.ofdm_threshold = static_cast<float>(v.ofdm_threshold);
     out.first_contact_threshold = static_cast<float>(v.first_contact_threshold);
     out.excised = v.excised;
+    out.unpassed = v.unpassed;
     out.silence_slots = v.silence_slots;
     return out;
 }

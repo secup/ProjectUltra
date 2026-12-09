@@ -221,6 +221,7 @@ void ModemEngine::setIdleReceiveReason(std::atomic<bool>& reason, bool active, c
     if (!idle_rx_) {
         idle_rx_ = std::make_unique<StreamingDecoder>();
         idle_rx_->setRealTimeAudio(true);
+        idle_rx_->setNoiseFloorSource(&spectral_carrier_sense_);
         idle_rx_->setLogPrefix(log_prefix_ + "/idle");
         // Every decoded result passes onIdleReceiverFrame, which keeps what a reason asks for (a PING
         // emits the frame callback before the PING callback, with its verdict's evidence).
@@ -438,6 +439,7 @@ void ModemEngine::updateDualListen() {
     if (listener == nullptr) {
         streaming_decoder_.setSlot(listener_slot, std::make_unique<StreamingDecoder>());
         listener = streaming_decoder_.slot(listener_slot);
+        listener->setNoiseFloorSource(&spectral_carrier_sense_);
         wireDecoderCoreCallbacks(listener);
         wireDecoderRoleCallbacks();
     }

@@ -49,11 +49,13 @@
 #include "sync/sco_tracker.hpp"       // ScoTracker — session clock-drift model for member slicing
 #include "frame_decoder.hpp"          // FrameDecoder — soft-bits→frame FEC decode (refactor §7 C-FDec)
 #include "streaming_frame_policy.hpp"  // commandedGeometryEnabled / cadence constant
+#include "audio/spectral_carrier_sense.hpp"  // the receiver's learned noise floor (PING verdict)
 #include "protocol/waveform_selection.hpp"  // kRungIdx* canonical rung indices
 #include "protocol/connection_policy_channel.hpp"      // the fading index's decorrelation time
 #include "protocol/connection_policy_connect_snr.hpp"  // ... and its pooling horizon
 #include <array>
 #include <vector>
+#include <deque>
 #include <queue>
 #include <mutex>
 #include <atomic>
@@ -740,6 +742,12 @@ public:
         return end > fed ? end - fed : 0;
     }
     void setRealTimeAudio(bool v) { sync_controller_.real_time_audio_ = v; }
+    // The receiver's learned noise floor across the band (the engine's carrier sense, which outlives
+    // this decoder's threads): the PING verdict reads each bin over its own noise and leaves out the
+    // bins outside the receive filter (BUG-PING-SSB-FILTER-TRAINING-UNSEEN), with the floor learned
+    // before the frame's first chirp (noiseFloorBeforeLocked). Null: every bin as received. Set
+    // before the decoder runs; read on the thread that feeds the audio.
+    void setNoiseFloorSource(const audio::SpectralCarrierSense* source) { noise_floor_source_ = source; }
     void setAnchoredBurstNoGroupCallback(std::function<void(bool payload_seen)> cb) {
         anchored_burst_no_group_callback_ = std::move(cb);
     }
@@ -1300,6 +1308,14 @@ private:
     // at its first stage, connectedLockIsOfdmAnchor), for the lock at mc_lock_training_judged_abs_.
     // Decode thread.
     bool mc_lock_training_visible_ = false;
+    const audio::SpectralCarrierSense* noise_floor_source_ = nullptr;  // setNoiseFloorSource
+    // The floor as each chunk arrived, keyed by the chunk's first absolute sample (the floor learned
+    // from the audio before it: the engine feeds its decoders before its carrier sense). The carrier
+    // sense learns a weak transmission into its floor (a CONNECT's DPSK carriers ~0 dB per bin pass
+    // its per-bin noise test; 3.5 s of one is 41 of its 48 history blocks), so a frame's verdict
+    // reads the floor from before the frame. Under ring_.buffer_mutex_; bounded by the ring.
+    std::deque<std::pair<size_t, std::shared_ptr<const audio::NoiseFloorShape>>> noise_floor_history_;
+    std::shared_ptr<const audio::NoiseFloorShape> noiseFloorBeforeLocked(size_t abs) const;
     size_t mc_lock_training_judged_abs_ = SIZE_MAX;
     // Whether a failed lock at frame_sync_abs was an MC-DPSK frame, as far as this decoder's role
     // can tell: always on a primary (its session's waveform); on a dual-listen listener only when the

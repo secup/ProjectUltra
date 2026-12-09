@@ -18,12 +18,18 @@
 //     statistic holds its false-alarm share on noise and under a crash, a PING's own training never
 //     runs it (it shows) at the timing and CFO errors a lock makes, and an anchor at 0 dB in a noise
 //     ebb that hides it from the broadband guard is seen.
+//   - a receive filter narrower than the chirp (BUG-PING-SSB-FILTER-TRAINING-UNSEEN, 300-2100 Hz):
+//     with the receiver's learned noise floor the bins outside it are left out, noise holds the
+//     design's false-alarm rates (the LTS-pair test read 20 % of filtered noise windows as an anchor
+//     over every carrier), and a PING's training shows as it does unfiltered.
 // Part 2, end to end through ModemEngine at both ends (the GUI's modem), OTASim's channel model:
 //   - a PING with a crash in its window is answered (the bug: no verdict at all);
 //   - a CONNECT at the 16-FSK floor (-12 dB) after a PONG is never called a PING before it has ended;
 //   - an OFDM frame's anchor at 6 and 10 dB is not a PING;
 //   - a 500 Hz station's PING heard by a default-bandwidth station (no IF filter) is answered;
+//   - a PING through a 1.8 kHz IF filter at -6 dB is answered;
 //   - each at receive gains -40, 0 and +10 dB (INV-RX-LEVEL-001).
+#include "audio/spectral_carrier_sense.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/ping_gap_spectral.hpp"
 #include "ota_channel_core/models.hpp"
@@ -31,6 +37,7 @@
 #include "protocol/frame_v2.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 #include "psk/multi_carrier_dpsk_config.hpp"
+#include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 
@@ -510,6 +517,141 @@ std::vector<float> peakLimited(std::vector<float> s) {
     return s;
 }
 
+// A receive filter (an ideal one: every bin outside [lo, hi] removed), over the whole record.
+std::vector<float> brickWall(const std::vector<float>& x, double lo, double hi) {
+    size_t n = 1;
+    while (n < x.size()) n <<= 1;
+    FFT fft(n);
+    std::vector<Complex> a(n, Complex(0.0f, 0.0f)), b(n);
+    for (size_t i = 0; i < x.size(); ++i) a[i] = Complex(x[i], 0.0f);
+    fft.forward(a, b);
+    for (size_t k = 0; k < n; ++k) {
+        const double f = static_cast<double>(k <= n / 2 ? k : n - k) * kFs / static_cast<double>(n);
+        if (f < lo || f > hi) b[k] = Complex(0.0f, 0.0f);
+    }
+    fft.inverse(b, a);
+    std::vector<float> y(x.size());
+    for (size_t i = 0; i < x.size(); ++i) y[i] = a[i].real();
+    return y;
+}
+
+// What the receiver's carrier sense learns from 5.5 s of white noise through [lo, hi] (no filter: lo 0).
+std::shared_ptr<const audio::NoiseFloorShape> learnedFloor(std::mt19937& rng, double lo, double hi) {
+    std::normal_distribution<double> n01(0.0, 1.0);
+    std::vector<float> x(262144);
+    for (float& v : x) v = static_cast<float>(n01(rng));
+    if (lo > 0.0) x = brickWall(x, lo, hi);
+    audio::SpectralCarrierSense cs;
+    cs.observe(x.data(), x.size());
+    return cs.noiseFloorShape();
+}
+
+// Spans as noiseSpans, cut from ONE record through the receive filter (the filter runs on the stream).
+Spans filteredSpans(const pgs::Plan& p, std::mt19937& rng, double train_gamma, double lo, double hi) {
+    const Spans raw = noiseSpans(p, rng, train_gamma);
+    std::vector<float> rec;
+    for (const auto* v : {&raw.silence_a, &raw.silence_b, &raw.training, &raw.gap}) {
+        rec.insert(rec.end(), v->begin(), v->end());
+    }
+    rec = brickWall(rec, lo, hi);
+    Spans s;
+    size_t at = 0;
+    for (auto [dst, len] : {std::pair{&s.silence_a, raw.silence_a.size()}, std::pair{&s.silence_b, raw.silence_b.size()},
+                            std::pair{&s.training, raw.training.size()}, std::pair{&s.gap, raw.gap.size()}}) {
+        dst->assign(rec.begin() + static_cast<std::ptrdiff_t>(at), rec.begin() + static_cast<std::ptrdiff_t>(at + len));
+        at += len;
+    }
+    return s;
+}
+
+pgs::Verdict judgeWith(const pgs::Plan& p, const Spans& s, const audio::NoiseFloorShape* floor) {
+    std::vector<std::pair<const float*, size_t>> silence = {{s.silence_a.data(), s.silence_a.size()},
+                                                            {s.silence_b.data(), s.silence_b.size()}};
+    return pgs::evaluate(p, 0.0, s.training.data(), s.training.size(), s.gap.data(), s.gap.size(),
+                         silence, 3.0, floor);
+}
+
+void testReceiveFilter() {
+    const auto p = pgs::planFor(wideProfile());
+    std::mt19937 rng(20261209);
+    constexpr double kLo = 300.0, kHi = 2100.0;
+    const auto floor = learnedFloor(rng, kLo, kHi);
+    const auto flat = learnedFloor(rng, 0.0, 0.0);
+    CHECK(floor && flat, "the carrier sense published no floor after 5.5 s");
+    if (!floor || !flat) return;
+
+    // Which bins keep noise of their own: the carriers inside the filter, by their main lobes.
+    const auto bc = pgs::binNoiseFor(floor.get(), p.carriers, 0.0, p.sps, kFs);
+    int in_band = 0, wrong = 0;
+    const double lobe = kFs / p.sps;
+    for (size_t c = 0; c < p.carriers.size(); ++c) {
+        const double f = p.carriers[c];
+        if (f > kLo + lobe && f < kHi - lobe) {
+            ++in_band;
+            wrong += bc.passed[c] ? 0 : 1;
+        }
+        if (f < kLo - lobe || f > kHi + lobe) wrong += bc.passed[c] ? 1 : 0;
+    }
+    std::printf("300-2100 Hz filter: carriers kept %d/%zu (%d inside), misjudged %d\n",
+                static_cast<int>(p.carriers.size()) - bc.unpassed, p.carriers.size(), in_band, wrong);
+    CHECK(wrong == 0, "%d carriers judged on the wrong side of the filter", wrong);
+    // No filter: every bin keeps its noise, read on one scale (the floor's own estimation spread).
+    const auto bf = pgs::binNoiseFor(flat.get(), p.noise, 0.0, p.sps, kFs);
+    double lo_s = 1e300, hi_s = 0.0;
+    for (double sc : bf.scale) lo_s = std::min(lo_s, sc), hi_s = std::max(hi_s, sc);
+    std::printf("no filter: noise bins kept %zu/%zu, scale spread %.2f\n", p.noise.size() - bf.unpassed,
+                p.noise.size(), hi_s / lo_s);
+    CHECK(bf.unpassed == 0, "no filter: %d noise bins left out", bf.unpassed);
+    CHECK(hi_s / lo_s < 1.6, "no filter: the bins' scales spread %.2fx", hi_s / lo_s);
+
+    // Noise alone through the filter: the design's false-alarm rates with the floor; without it the
+    // LTS-pair test reads the filtered-out carriers' leakage as a pair.
+    const int trials = 1000;
+    int conc = 0, anchor = 0, informative = 0, visible = 0, anchor_raw = 0;
+    for (int t = 0; t < trials; ++t) {
+        const Spans s = filteredSpans(p, rng, 0.0, kLo, kHi);
+        const auto v = judgeWith(p, s, floor.get());
+        conc += v.concentrated ? 1 : 0;
+        anchor += v.ofdm_anchor ? 1 : 0;
+        informative += v.informative ? 1 : 0;
+        visible += v.training_visible ? 1 : 0;
+        anchor_raw += judgeWith(p, s, nullptr).ofdm_anchor ? 1 : 0;
+    }
+    std::printf("filtered noise: concentrated %d/%d, OFDM anchor %d/%d (without the floor %d/%d), "
+                "training visible %d/%d, informative %d/%d\n", conc, trials, anchor, trials, anchor_raw,
+                trials, visible, trials, informative, trials);
+    // alpha 1e-3 (shared by up to three tests): 1 expected in 1000; 6 or more has probability < 1e-3.
+    CHECK(conc <= 5, "filtered noise read as a payload %d/%d", conc, trials);
+    CHECK(anchor <= 5, "filtered noise read as an OFDM anchor %d/%d", anchor, trials);
+    CHECK(visible <= 5, "filtered noise read as a visible training %d/%d", visible, trials);
+    CHECK(informative == 0, "a filtered noise training called informative %d times", informative);
+
+    // A PING's training through the filter at a per-carrier SNR of 0 dB per symbol: read as an
+    // MC-DPSK training, its silent window as noise, as often as without the filter.
+    int vis_open = 0, vis_filt = 0, vis_raw = 0, quiet_open = 0, quiet_filt = 0, quiet_raw = 0;
+    const int ptrials = 300;
+    for (int t = 0; t < ptrials; ++t) {
+        const Spans o = noiseSpans(p, rng, 1.0);
+        const auto vo = judgeWith(p, o, flat.get());
+        vis_open += vo.training_visible ? 1 : 0;
+        quiet_open += vo.gap_is_noise ? 1 : 0;
+        const Spans f = filteredSpans(p, rng, 1.0, kLo, kHi);
+        const auto vf = judgeWith(p, f, floor.get());
+        vis_filt += vf.training_visible ? 1 : 0;
+        quiet_filt += vf.gap_is_noise ? 1 : 0;
+        const auto vr = judgeWith(p, f, nullptr);
+        vis_raw += vr.training_visible ? 1 : 0;
+        quiet_raw += vr.gap_is_noise ? 1 : 0;
+    }
+    std::printf("PING training at 0 dB per carrier: visible %d/%d open, %d/%d filtered (without the "
+                "floor %d/%d); window read as noise %d / %d (%d)\n", vis_open, ptrials, vis_filt, ptrials,
+                vis_raw, ptrials, quiet_open, quiet_filt, quiet_raw);
+    CHECK(vis_filt >= vis_open * 9 / 10, "through the filter the training showed %d/%d (open %d)", vis_filt,
+          ptrials, vis_open);
+    CHECK(quiet_filt >= quiet_open * 97 / 100, "through the filter the PING's window read as noise %d/%d "
+          "(open %d)", quiet_filt, ptrials, quiet_open);
+}
+
 struct Heard {
     int pings = 0, early_pings = 0, frames = 0;
 };
@@ -518,7 +660,8 @@ struct Heard {
 // the receiving station's audio gain; a crash (crash_db over the noise) at crash_at_s into the frame.
 Heard listen(const std::vector<float>& frame, const std::vector<float>& loud_ping, bool after_pong,
              float snr_db, float rx_gain_db, uint64_t seed, double crash_at_s = -1.0,
-             double crash_len_s = 0.0, double crash_db = 0.0) {
+             double crash_len_s = 0.0, double crash_db = 0.0, float rx_lo_hz = 0.0f,
+             float rx_hi_hz = 0.0f) {
     std::vector<float> audio(72000, 0.0f);
     if (after_pong) {
         for (float v : loud_ping) audio.push_back(v * 10.0f);
@@ -533,6 +676,8 @@ Heard listen(const std::vector<float>& frame, const std::vector<float>& loud_pin
     cfg.type = occ::ChannelType::AWGN;
     cfg.snr_db = snr_db;
     cfg.cfo_hz = 7.3f;
+    cfg.rx_filter_low_hz = rx_lo_hz;  // the receiving radio's IF filter (0: none)
+    cfg.rx_filter_high_hz = rx_hi_hz;
     auto ch = occ::createChannelModel(cfg, occ::RngRoot(seed), "rx");
     std::vector<float> y;
     ch->process(std::span<const float>(audio), 0, y);
@@ -653,6 +798,18 @@ void testEndToEnd() {
         }
         std::printf("rx gain %+.0f dB: 500 Hz PING heard wideband answered %d/%d\n", gain, nb_answered,
                     nb_runs);
+        // A PING through a 1.8 kHz IF filter (300-2100 Hz) at -6 dB, first contact
+        // (BUG-PING-SSB-FILTER-TRAINING-UNSEEN: 18 of 20 answered before, 20 of 20 open).
+        int filt_answered = 0, filt_runs = 0;
+        for (uint64_t seed = 1; seed <= 4; ++seed) {
+            filt_answered += listen(ping, ping, false, -6.0f, gain, 900 + seed, -1.0, 0.0, 0.0, 300.0f,
+                                    2100.0f).pings > 0 ? 1 : 0;
+            ++filt_runs;
+        }
+        std::printf("rx gain %+.0f dB: PING through a 300-2100 Hz filter at -6 dB answered %d/%d\n", gain,
+                    filt_answered, filt_runs);
+        CHECK(filt_answered == filt_runs, "rx gain %+.0f dB: a PING through a 1.8 kHz filter went "
+              "unanswered (%d/%d)", gain, filt_answered, filt_runs);
         CHECK(nb_answered == nb_runs, "rx gain %+.0f dB: a 500 Hz PING heard wideband went unanswered "
               "(%d/%d)", gain, nb_answered, nb_runs);
 
@@ -676,6 +833,7 @@ int main() {
     testNarrowbandPlan();
     testOfdmAnchorPlan();
     testFirstContact();
+    testReceiveFilter();
     testEndToEnd();
     std::printf("PingGapSpectral: %d/%d passed\n", g_run - g_failed, g_run);
     return g_failed == 0 ? 0 : 1;

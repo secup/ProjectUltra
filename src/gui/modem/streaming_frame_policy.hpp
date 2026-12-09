@@ -138,6 +138,7 @@ struct PingGapNoise {
     float training_x = 0.0f;    // the training's DPSK statistic at the informative margin
     float level_ratio = 0.0f;   // training span's quietest 5 ms over the louder silent span's median
     float ofdm_z = 0.0f;        // the LTS-pair Rayleigh statistic (Exp(1) under noise)
+    int unpassed = 0;           // bins with no noise of their own (outside the receive filter)
     float first_contact_threshold = 0.0f;
     float ofdm_threshold = 0.0f;
     int excised = 0;            // frequencies the silence showed occupied

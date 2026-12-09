@@ -54,6 +54,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace ultra {
@@ -81,6 +82,17 @@ struct SpectralCarrierSenseConfig {
     // A bin outside the noise range this long has a new floor: longer than any key-down of either
     // station (3-frame MC-DPSK bursts measured to 32.5 s; OFDM bursts at most 12 s).
     uint32_t relearn_ms = 40000;
+};
+
+// The receiver's noise floor across the band, as the carrier sense learned it: the band's noise times
+// the receive chain's response (an SSB filter's skirts, a sound card's tilt). Per periodogram bin,
+// on an arbitrary scale - a consumer reads only ratios (INV-RX-LEVEL-001). A bin outside the
+// receiver's filter holds the stopband floor (60 dB under the band's median).
+struct NoiseFloorShape {
+    double first_hz = 0.0;     // centre of floor[0]
+    double bin_hz = 0.0;       // spacing of the bins
+    size_t fft_size = 0;       // the periodogram length the floors were measured at
+    std::vector<float> floor;  // the noise power per bin (mean of a bin's noise periodogram)
 };
 
 class SpectralCarrierSense {
@@ -111,6 +123,9 @@ public:
     Clock::time_point lastBusyAt() const;
     Clock::time_point lastActiveAt() const;
     bool ready() const { return ready_.load(std::memory_order_relaxed); }
+    // The learned floors (any thread): a copy published each time the floors learn once ready; null
+    // before. The PING verdict reads its bins against it (BUG-PING-SSB-FILTER-TRAINING-UNSEEN).
+    std::shared_ptr<const NoiseFloorShape> noiseFloorShape() const;
     // The last decision: the largest bin's block power over its floor, and the threshold it met.
     float lastPeakRatio() const { return last_peak_ratio_.load(std::memory_order_relaxed); }
     float lastThreshold() const { return last_threshold_.load(std::memory_order_relaxed); }
@@ -193,6 +208,9 @@ private:
     std::vector<int64_t> outside_since_ms_;  // -1: the bin's last block read as noise
     std::vector<float> floor_;
     std::vector<float> scratch_;
+
+    mutable std::mutex floor_shape_mutex_;
+    std::shared_ptr<const NoiseFloorShape> floor_shape_;  // guarded by floor_shape_mutex_
 
     std::atomic<bool> ready_{false};
     std::atomic<int64_t> last_hit_ms_{std::numeric_limits<int64_t>::min()};

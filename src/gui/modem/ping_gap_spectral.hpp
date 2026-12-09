@@ -63,6 +63,7 @@
 // symbols at that level clear the DPSK test: a payload at that level could not have read as noise. A
 // 16-FSK payload puts a carrier's power times Nc^2 into its tone and is seen sooner.
 
+#include "audio/spectral_carrier_sense.hpp"
 #include "gui/modem/handshake_mfsk.hpp"
 #include "ofdm/pilot_pattern.hpp"
 #include "psk/multi_carrier_dpsk_config.hpp"
@@ -169,7 +170,8 @@ inline Plan planFor(const MultiCarrierDPSKConfig& profile) {
 // carrier - an anchor at -3 dB average in-band (a peak-normalized "0 dB" frame) reads Z ~ 4-14.
 // Returns {Z, n}; n = 0 if the span is too short or digital silence.
 inline std::pair<double, int> ltsPairStatistic(const Plan& p, double cfo_hz, const float* span,
-                                               size_t span_len) {
+                                               size_t span_len,
+                                               const std::vector<char>* passed = nullptr) {
     if (!p.ofdmAnchor() || !span) return {0.0, 0};
     const size_t cp = p.ofdm_symbol - p.ofdm_fft;
     const size_t a = cp / 2;
@@ -177,7 +179,9 @@ inline std::pair<double, int> ltsPairStatistic(const Plan& p, double cfo_hz, con
     const int n = static_cast<int>(p.ofdm_fft);
     std::complex<double> sum(0.0, 0.0);
     int used = 0;
-    for (double f : p.ofdm_carriers) {
+    for (size_t c = 0; c < p.ofdm_carriers.size(); ++c) {
+        if (passed && c < passed->size() && !(*passed)[c]) continue;  // no noise of its own (binNoiseFor)
+        const double f = p.ofdm_carriers[c];
         const double w = -2.0 * M_PI * (f + cfo_hz) / p.sample_rate;
         const std::complex<double> rot(std::cos(w), std::sin(w));
         std::complex<double> z(1.0, 0.0), acc_a(0.0, 0.0), acc_b(0.0, 0.0);
@@ -273,6 +277,7 @@ struct Verdict {
     int gap_slots = 0;
     int silence_slots = 0;
     int excised = 0;          // frequencies the silence showed occupied
+    int unpassed = 0;         // frequencies with no noise of their own (outside the receive filter)
     double dpsk_x = 0.0;      // Fisher statistics over the window (chi-square(2K) under noise)
     double mfsk_x = 0.0;
     double threshold = 0.0;   // per test
@@ -340,9 +345,70 @@ inline double studentUpperQuantile(double nu, double p) {
     return hi;
 }
 
+// The receive chain's noise in each bin a test reads (BUG-PING-SSB-FILTER-TRAINING-UNSEEN). Every
+// test here assumes one noise level in every bin of a slot. A receive filter narrower than the
+// chirp breaks that: the bins outside it keep no noise of their own, only what the rectangular
+// correlator (sidelobes ~ 1 / (pi d)) leaks in from the passband - from the few samples at the
+// window's edges, so those bins move together. A phase test reads them as a pair (noise alone
+// through a 300-2100 Hz filter: LTS-pair Z > 8 in 41 of 200 windows over every carrier, 0 of 200 over
+// the passband's), the excision's median falls among them and excises the passband (10-30 bins at
+// 1.8-1.2 kHz), and the PING's own training then hides behind it. So with the receiver's learned
+// noise floor F(g) (SpectralCarrierSense: per bin, so a filter's slope IS the floor), a correlator
+// of n samples at f reads noise E = sum_g F(g) |D_n(g - f)|^2 (D_n the Dirichlet kernel; the
+// negative-frequency image too). Its own noise is the part inside its main lobe (|g - f| < fs / n),
+// the rest leakage. A bin whose own noise is under its leakage carries no evidence of its own and is
+// left out of every test; the others are read over E, so each one's noise is unit and the laws above
+// hold as derived (a filter's slope and an audio chain's tilt included). Ratios only. Without a floor
+// (the carrier sense still learning) every bin is read as received.
+struct BinNoise {
+    std::vector<double> scale;  // 1 / E (1 without a floor)
+    std::vector<char> passed;   // the bin's own noise >= its leakage
+    int unpassed = 0;
+};
+inline BinNoise binNoiseFor(const audio::NoiseFloorShape* floor, const std::vector<double>& freqs,
+                            double cfo_hz, int n, double fs) {
+    BinNoise b;
+    b.scale.assign(freqs.size(), 1.0);
+    b.passed.assign(freqs.size(), 1);
+    if (!floor || floor->floor.empty() || !(floor->bin_hz > 0.0) || n < 2 || !(fs > 0.0)) return b;
+    const double lobe = fs / static_cast<double>(n);
+    const auto kernel = [&](double nu) {
+        const double den = static_cast<double>(n) * std::sin(M_PI * nu / fs);
+        if (std::fabs(den) < 1e-12) return 1.0;
+        const double r = std::sin(M_PI * nu * static_cast<double>(n) / fs) / den;
+        return r * r;
+    };
+    for (size_t j = 0; j < freqs.size(); ++j) {
+        const double f = freqs[j] + cfo_hz;
+        double own = 0.0, leak = 0.0;
+        for (size_t k = 0; k < floor->floor.size(); ++k) {
+            const double g = floor->first_hz + static_cast<double>(k) * floor->bin_hz;
+            const double F = static_cast<double>(floor->floor[k]);
+            const double d = g - f;
+            if (std::fabs(d) < lobe) own += F * kernel(d); else leak += F * kernel(d);
+            leak += F * kernel(g + f);
+        }
+        if (!(own > 0.0) || own < leak) {
+            b.passed[j] = 0;
+            ++b.unpassed;
+            continue;
+        }
+        b.scale[j] = 1.0 / (own + leak);
+    }
+    return b;
+}
+
 namespace detail {
 struct SlotSet {
     std::vector<std::vector<double>> carrier, noise, tone;
+    // Each bin read over its own noise (binNoiseFor); null: as received.
+    const std::vector<double>* scale_c = nullptr;
+    const std::vector<double>* scale_n = nullptr;
+    const std::vector<double>* scale_t = nullptr;
+    static void scaled(std::vector<double>& v, const std::vector<double>* sc) {
+        if (!sc) return;
+        for (size_t i = 0; i < v.size() && i < sc->size(); ++i) v[i] *= (*sc)[i];
+    }
     void add(const float* x, const Plan& p, double cfo) {
         carrier.emplace_back();
         noise.emplace_back();
@@ -350,6 +416,9 @@ struct SlotSet {
         slotPowers(x, p.sps, p.carriers, cfo, p.sample_rate, carrier.back());
         slotPowers(x, p.sps, p.noise, cfo, p.sample_rate, noise.back());
         slotPowers(x, p.sps, p.tones, cfo, p.sample_rate, tone.back());
+        scaled(carrier.back(), scale_c);
+        scaled(noise.back(), scale_n);
+        scaled(tone.back(), scale_t);
     }
     size_t size() const { return carrier.size(); }
 };
@@ -408,7 +477,8 @@ inline double median(std::vector<double> v) {
 inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, size_t training_len,
                         const float* gap, size_t gap_len,
                         const std::vector<std::pair<const float*, size_t>>& silence,
-                        double informative_margin_db) {
+                        double informative_margin_db,
+                        const audio::NoiseFloorShape* noise_floor = nullptr) {
     Verdict v;
     if (!p.valid() || !training || !gap) return v;
     const size_t n = static_cast<size_t>(p.sps);
@@ -417,7 +487,18 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
     const int k_train = std::min(k, n_train);
     if (k < 1 || k_train < 1) return v;
 
+    // Each bin over its own noise, the bins with none of their own left out (binNoiseFor).
+    const BinNoise bn_c = binNoiseFor(noise_floor, p.carriers, cfo_hz, p.sps, p.sample_rate);
+    const BinNoise bn_n = binNoiseFor(noise_floor, p.noise, cfo_hz, p.sps, p.sample_rate);
+    const BinNoise bn_t = binNoiseFor(noise_floor, p.tones, cfo_hz, p.sps, p.sample_rate);
+    v.unpassed = bn_c.unpassed + bn_n.unpassed + bn_t.unpassed;
     detail::SlotSet g, t, s;
+    for (detail::SlotSet* set : {&g, &t, &s}) {
+        if (!noise_floor) break;
+        set->scale_c = &bn_c.scale;
+        set->scale_n = &bn_n.scale;
+        set->scale_t = &bn_t.scale;
+    }
     for (int i = 0; i < k; ++i) g.add(gap + static_cast<size_t>(i) * n, p, cfo_hz);
     // Every training symbol (the last k: nearest the window, the payload's per-carrier level).
     for (int i = 0; i < n_train; ++i) t.add(training + static_cast<size_t>(i) * n, p, cfo_hz);
@@ -433,13 +514,16 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
 
     // Excision: a frequency the silence shows occupied. Each silent slot's level is the median of its
     // bin powers over ln 2 (an exponential's median), robust to the interferers being looked for.
-    std::vector<char> keep_c(p.carriers.size(), 1), keep_n(p.noise.size(), 1), keep_t(p.tones.size(), 1);
+    std::vector<char> keep_c = bn_c.passed, keep_n = bn_n.passed, keep_t = bn_t.passed;
     {
         std::vector<double> level(s.size());
         for (size_t i = 0; i < s.size(); ++i) {
-            std::vector<double> all = s.carrier[i];
-            all.insert(all.end(), s.noise[i].begin(), s.noise[i].end());
-            all.insert(all.end(), s.tone[i].begin(), s.tone[i].end());
+            // Over the bins with noise of their own: a filter's empty bins would pull the median
+            // under the passband's noise and excise the passband.
+            std::vector<double> all;
+            for (size_t b = 0; b < keep_c.size(); ++b) if (keep_c[b]) all.push_back(s.carrier[i][b]);
+            for (size_t b = 0; b < keep_n.size(); ++b) if (keep_n[b]) all.push_back(s.noise[i][b]);
+            for (size_t b = 0; b < keep_t.size(); ++b) if (keep_t[b]) all.push_back(s.tone[i][b]);
             level[i] = std::max(detail::median(all) / std::log(2.0), 1e-300);
         }
         const int ks = static_cast<int>(s.size());
@@ -448,9 +532,9 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
             for (size_t i = 0; i < s.size(); ++i) e += set[i][b] / level[i];
             return gammaUpperTail(ks, e) < kExcisionFalseProbability;
         };
-        for (size_t b = 0; b < keep_c.size(); ++b) if (occupied(s.carrier, b)) { keep_c[b] = 0; ++v.excised; }
-        for (size_t b = 0; b < keep_n.size(); ++b) if (occupied(s.noise, b)) { keep_n[b] = 0; ++v.excised; }
-        for (size_t b = 0; b < keep_t.size(); ++b) if (occupied(s.tone, b)) { keep_t[b] = 0; ++v.excised; }
+        for (size_t b = 0; b < keep_c.size(); ++b) if (keep_c[b] && occupied(s.carrier, b)) { keep_c[b] = 0; ++v.excised; }
+        for (size_t b = 0; b < keep_n.size(); ++b) if (keep_n[b] && occupied(s.noise, b)) { keep_n[b] = 0; ++v.excised; }
+        for (size_t b = 0; b < keep_t.size(); ++b) if (keep_t[b] && occupied(s.tone, b)) { keep_t[b] = 0; ++v.excised; }
     }
     int nc = 0, nj = 0, nm = 0;
     for (char c : keep_c) nc += c;
@@ -501,7 +585,10 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
     // phasors in the bins around them (a clean PING's span reads Z up to ~8 at a lock 50 Hz off).
     // Under noise the gate changes nothing (its false-alarm share is the test's own).
     if (ofdm_test) {
-        const auto [z, used] = ltsPairStatistic(p, cfo_hz, training, training_len);
+        const BinNoise bn_o =
+            binNoiseFor(noise_floor, p.ofdm_carriers, cfo_hz, static_cast<int>(p.ofdm_fft), p.sample_rate);
+        v.unpassed += bn_o.unpassed;
+        const auto [z, used] = ltsPairStatistic(p, cfo_hz, training, training_len, &bn_o.passed);
         v.ofdm_z = z;
         v.ofdm_threshold = std::log(static_cast<double>(tests) / kFalseAlarmProbability);
         v.ofdm_anchor = !v.training_visible && used >= 2 && z > v.ofdm_threshold;

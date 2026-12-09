@@ -461,6 +461,10 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
         }
     }
 
+    // The receiver's noise floor as this chunk arrives: learned from the audio before it.
+    std::shared_ptr<const audio::NoiseFloorShape> floor_now =
+        noise_floor_source_ ? noise_floor_source_->noiseFloorShape() : nullptr;
+
     // The ring gets the samples exactly as the sound card delivered them: no receive gate reads the
     // absolute level (INV-RX-LEVEL-001), so there is nothing for a level normalizer to do.
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
@@ -524,6 +528,20 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
 
     sync_controller_.ring_.total_fed_ += count;
     lifetime_fed_ += count;  // never reset: the handshake copies' clock (INV-HANDSHAKE-COMBINE-001)
+
+    if (floor_now && (noise_floor_history_.empty() || noise_floor_history_.back().second != floor_now)) {
+        noise_floor_history_.emplace_back(prev_total, std::move(floor_now));
+    }
+    {
+        // Keep the snapshots the ring's audio can still ask for: from the newest one at or before
+        // the oldest sample held.
+        const size_t fed = sync_controller_.ring_.total_fed_;
+        const size_t cap = sync_controller_.ring_.buffer_capacity_samples_;
+        const size_t oldest = fed > cap ? fed - cap : 0;
+        while (noise_floor_history_.size() >= 2 && noise_floor_history_[1].first <= oldest) {
+            noise_floor_history_.pop_front();
+        }
+    }
 
     // Update backlog telemetry for UI/CLI diagnostics.
     const auto backlog = buffer_policy::computeBacklog(
@@ -1549,6 +1567,15 @@ Modulation StreamingDecoder::getConstellationModulation() const {
     return constellation_mod_cache_valid_ ? constellation_mod_cache_ : current_modulation_;
 }
 
+// The receiver's floor learned before absolute sample `abs` (the newest snapshot taken at or before
+// it); null when none reaches back that far (the floor was still learning then).
+std::shared_ptr<const audio::NoiseFloorShape> StreamingDecoder::noiseFloorBeforeLocked(size_t abs) const {
+    for (auto it = noise_floor_history_.rbegin(); it != noise_floor_history_.rend(); ++it) {
+        if (it->first <= abs) return it->second;
+    }
+    return nullptr;
+}
+
 // ============================================================================
 // LIFECYCLE
 // ============================================================================
@@ -1583,6 +1610,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     mc_step_tried_sync_abs_ = SIZE_MAX;
     mc_step_tried_rungs_ = 0;
     sync_controller_.ring_.total_fed_ = 0;
+    noise_floor_history_.clear();  // keyed by the old epoch's positions
     // Absolute positions restart with total_fed_: a load-shed protection from the previous epoch
     // would hold the shed until the new count reached its old position (BUG-LOADSHED-SKIPS-
     // DESCRIPTOR-GROUP's hold must never outlive its ring epoch).

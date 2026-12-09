@@ -530,6 +530,20 @@ void SpectralCarrierSense::learn(int64_t now_ms) {
 
     if (all_ready) ready_.store(true, std::memory_order_relaxed);
     updateBandThresholds();
+    if (ready_.load(std::memory_order_relaxed)) {
+        auto shape = std::make_shared<NoiseFloorShape>();
+        shape->bin_hz = config_.sample_rate_hz / static_cast<double>(config_.fft_size);
+        shape->first_hz = static_cast<double>(bin_lo_) * shape->bin_hz;
+        shape->fft_size = config_.fft_size;
+        shape->floor = floor_;
+        std::lock_guard<std::mutex> lock(floor_shape_mutex_);
+        floor_shape_ = std::move(shape);
+    }
+}
+
+std::shared_ptr<const NoiseFloorShape> SpectralCarrierSense::noiseFloorShape() const {
+    std::lock_guard<std::mutex> lock(floor_shape_mutex_);
+    return floor_shape_;
 }
 
 bool SpectralCarrierSense::busy(Clock::time_point now) const {

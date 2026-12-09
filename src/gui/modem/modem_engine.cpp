@@ -61,6 +61,7 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     // (BUG-DECODE-BACKLOG). Batch decoders (tests/tools) construct
     // StreamingDecoder directly and never shed.
     streaming_decoder_->setRealTimeAudio(true);
+    streaming_decoder_->setNoiseFloorSource(&spectral_carrier_sense_);
 
     // The callbacks every decoder slot gets (modem_dual_listen.cpp): the frame, burst-group,
     // data-sync and PING paths into the engine.
