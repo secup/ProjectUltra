@@ -51,7 +51,8 @@ public:
     // symbol_ms picks the duration per the §15.5 staircase (default = baseline
     // ~25 ms = mid-SNR regime). Each symbol is symbol_ms * Fs / 1000 samples.
     Samples encode(const ToneBurstAckPayload& payload,
-                   uint32_t symbol_ms = kBaselineSymbolMs);
+                   uint32_t symbol_ms = kBaselineSymbolMs,
+                   uint16_t crc_domain = kDataAckCrcDomain);
 
     // Low-level: encode an arbitrary dibit sequence (caller is responsible
     // for prepending the Costas if they want one). Used by tests that probe

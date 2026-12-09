@@ -909,7 +909,7 @@ std::vector<float> StreamingEncoder::encodePing() {
 
 std::vector<float> StreamingEncoder::encodeToneBurstAck(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
-    uint32_t symbol_ms) {
+    uint32_t symbol_ms, uint16_t crc_domain) {
     // PHY_ADAPTATION_DESIGN §15. Build the tone-burst ACK audio by
     // delegating to the standalone ToneBurstEncoder. Local instance: encoder
     // state is just a phase accumulator that wraps every ~850 ms (one burst),
@@ -917,7 +917,7 @@ std::vector<float> StreamingEncoder::encodeToneBurstAck(
     // avoids any cross-call phase leak.
     ultra::waveform::tone_burst_ack::ToneBurstEncoder enc;
     enc.setBand(tone_ack_band_);
-    auto samples = enc.encode(payload, symbol_ms);
+    auto samples = enc.encode(payload, symbol_ms, crc_domain);
     LOG_MODEM(INFO,
               "[%s] ToneBurstAck encoded: group_seq=%u type=%s frame_mask=0x%04X "
               "rate_hint=%u drive_advisory=%u symbol_ms=%u samples=%zu (%.0f ms airtime)",
@@ -938,15 +938,15 @@ std::vector<float> StreamingEncoder::encodeToneBurstAck(
 
 std::vector<float> StreamingEncoder::encodeToneBurstAckWithLeadFill(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms,
-    size_t lead_fill_samples, std::vector<float>& lead_fill) {
+    size_t lead_fill_samples, std::vector<float>& lead_fill, uint16_t crc_domain) {
     namespace tba = ultra::waveform::tone_burst_ack;
     lead_fill.clear();
     const size_t symbol_samples = (static_cast<size_t>(tba::kSampleRate) * symbol_ms) / 1000u;
-    auto samples = encodeToneBurstAck(payload, symbol_ms);
+    auto samples = encodeToneBurstAck(payload, symbol_ms, crc_domain);
     if (lead_fill_samples == 0 || symbol_samples == 0) return samples;
     // The burst again with its first symbol repeated in front: the encoder is phase-continuous, so
     // the repeats run into the burst without a step; the burst's own samples follow unchanged.
-    std::vector<uint8_t> dibits = tba::buildOnAirDibits(payload);
+    std::vector<uint8_t> dibits = tba::buildOnAirDibits(payload, crc_domain);
     if (dibits.empty()) return samples;
     const size_t repeats = (lead_fill_samples + symbol_samples - 1) / symbol_samples;
     dibits.insert(dibits.begin(), repeats, dibits.front());

@@ -400,7 +400,7 @@ DecodeAlignedResult ToneBurstDetector::decodeAlignedAt(SampleSpan samples,
         if (conf < min_conf) min_conf = conf;
     }
     result.min_confidence = min_conf;
-    result.payload = decodePayloadDibits(dibits, result.stats);
+    result.payload = decodePayloadDibits(dibits, result.stats, rungCmdCrcSpanEnabled(), crc_domain_);
     return result;
 }
 

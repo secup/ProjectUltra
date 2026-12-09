@@ -22,8 +22,8 @@ inline float wrapPhase(float p) {
 }  // namespace
 
 Samples ToneBurstEncoder::encode(const ToneBurstAckPayload& payload,
-                                  uint32_t symbol_ms) {
-    return encodeDibits(buildOnAirDibits(payload), symbol_ms);
+                                  uint32_t symbol_ms, uint16_t crc_domain) {
+    return encodeDibits(buildOnAirDibits(payload, crc_domain), symbol_ms);
 }
 
 Samples ToneBurstEncoder::encodeDibits(const std::vector<uint8_t>& dibits,

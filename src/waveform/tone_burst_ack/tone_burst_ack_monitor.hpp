@@ -131,6 +131,9 @@ public:
 
     // Band plan of the ACKs this monitor listens for (ToneBurstDetector::setBand).
     void setBand(ToneAckBand band) { detector_.setBand(band); }
+    // The CRC domain a burst must verify in (ToneBurstDetector::setCrcDomain).
+    void setCrcDomain(uint16_t domain) { detector_.setCrcDomain(domain); }
+    uint16_t crcDomain() const { return detector_.crcDomain(); }
     bool diversity() const { return detector_.diversity(); }
 
     ToneBurstAckMonitor();

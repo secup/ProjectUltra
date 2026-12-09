@@ -119,12 +119,13 @@ inline uint16_t crc12Register(uint64_t value, uint32_t bits, uint16_t init) {
 // (bit-identical on the wire), and only an ACK echoing era 1-3 changes. A changed epoch always
 // changes the field: e(x) x^span is nonzero modulo the generator for e != 0 (x is invertible mod
 // 0x80F, and e has degree < 12).
-inline uint16_t payloadCrc(uint64_t raw, bool cover_rung_cmd) {
+inline uint16_t payloadCrc(uint64_t raw, bool cover_rung_cmd, uint16_t crc_domain) {
     const uint32_t span = crcMessageBits(cover_rung_cmd);
     const uint64_t epoch = getBits(raw, kBitOffsetMoveEpoch, kPayloadMoveEpochBits);
     const uint16_t epoch_term =
         crc12Register(epoch << span, span + kPayloadMoveEpochBits, /*init=*/0);
-    return static_cast<uint16_t>(crc12(crcMessage(raw, cover_rung_cmd), span) ^ epoch_term);
+    return static_cast<uint16_t>(
+        (crc12(crcMessage(raw, cover_rung_cmd), span) ^ epoch_term ^ crc_domain) & 0xFFF);
 }
 
 }  // namespace
@@ -138,7 +139,7 @@ bool rungCmdCrcSpanEnabled() { return true; }
 // Pack / unpack
 // ============================================================================
 
-uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd) {
+uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd, uint16_t crc_domain) {
     ToneBurstAckPayload sanitized = p;
     sanitized.clampToWireWidths();
 
@@ -158,9 +159,13 @@ uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd) {
     raw = putBits(raw, kBitOffsetRungCmd, kPayloadRungCmdBits,
                   sanitized.rung_cmd);
 
-    const uint16_t crc = payloadCrc(raw, cover_rung_cmd);
+    const uint16_t crc = payloadCrc(raw, cover_rung_cmd, crc_domain);
     raw = putBits(raw, kBitOffsetCRC, kPayloadCRCBits, crc);
     return raw;
+}
+
+uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd) {
+    return packPayload(p, cover_rung_cmd, kDataAckCrcDomain);
 }
 
 uint64_t packPayload(const ToneBurstAckPayload& p) {
@@ -194,7 +199,11 @@ uint16_t crc12(uint32_t value, uint32_t bits) {
 }
 
 bool verifyPayloadCRC(uint64_t raw, bool cover_rung_cmd) {
-    const uint16_t expected = payloadCrc(raw, cover_rung_cmd);
+    return verifyPayloadCRC(raw, cover_rung_cmd, kDataAckCrcDomain);
+}
+
+bool verifyPayloadCRC(uint64_t raw, bool cover_rung_cmd, uint16_t crc_domain) {
+    const uint16_t expected = payloadCrc(raw, cover_rung_cmd, crc_domain);
     const uint16_t observed = static_cast<uint16_t>(getBits(raw, kBitOffsetCRC, kPayloadCRCBits));
     return expected == observed;
 }
@@ -347,9 +356,14 @@ uint64_t dibitsToCodedBits(const std::vector<uint8_t>& dibits) {
 
 std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p,
                                          bool cover_rung_cmd) {
+    return encodePayloadDibits(p, cover_rung_cmd, kDataAckCrcDomain);
+}
+
+std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p,
+                                         bool cover_rung_cmd, uint16_t crc_domain) {
     // 44-bit raw payload — exactly the 4-block Hamming info capacity
     // (kHammingInfoBitsTotal == kPayloadBits; no pad remains).
-    const uint64_t info = packPayload(p, cover_rung_cmd);
+    const uint64_t info = packPayload(p, cover_rung_cmd, crc_domain);
 
     auto blocks = splitToHammingBlocks(info);
     uint64_t coded = 0;
@@ -369,6 +383,12 @@ std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p) {
 std::optional<ToneBurstAckPayload> decodePayloadDibits(
     const std::vector<uint8_t>& dibits, PayloadDecodeStats& stats,
     bool cover_rung_cmd) {
+    return decodePayloadDibits(dibits, stats, cover_rung_cmd, kDataAckCrcDomain);
+}
+
+std::optional<ToneBurstAckPayload> decodePayloadDibits(
+    const std::vector<uint8_t>& dibits, PayloadDecodeStats& stats,
+    bool cover_rung_cmd, uint16_t crc_domain) {
     stats.hamming_corrected_blocks = 0;
     stats.crc_ok = false;
 
@@ -392,7 +412,7 @@ std::optional<ToneBurstAckPayload> decodePayloadDibits(
     // Mask to the 44 payload bits (== the 4-block info capacity exactly).
     const uint64_t raw = info & ((1ull << kPayloadBits) - 1ull);
 
-    if (!verifyPayloadCRC(raw, cover_rung_cmd)) {
+    if (!verifyPayloadCRC(raw, cover_rung_cmd, crc_domain)) {
         return std::nullopt;
     }
     stats.crc_ok = true;
@@ -405,12 +425,16 @@ std::optional<ToneBurstAckPayload> decodePayloadDibits(
 }
 
 std::vector<uint8_t> buildOnAirDibits(const ToneBurstAckPayload& p) {
+    return buildOnAirDibits(p, kDataAckCrcDomain);
+}
+
+std::vector<uint8_t> buildOnAirDibits(const ToneBurstAckPayload& p, uint16_t crc_domain) {
     std::vector<uint8_t> on_air;
     on_air.reserve(kTotalSymbols);
     // Costas prefix.
     for (uint8_t d : kCostasPattern) on_air.push_back(d);
     // Payload.
-    auto payload = encodePayloadDibits(p);
+    auto payload = encodePayloadDibits(p, rungCmdCrcSpanEnabled(), crc_domain);
     on_air.insert(on_air.end(), payload.begin(), payload.end());
     assert(on_air.size() == kTotalSymbols);
     return on_air;

@@ -154,14 +154,16 @@ public:
     std::vector<float> encodeToneBurstAck(
         const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
         uint32_t symbol_ms =
-            ultra::waveform::tone_burst_ack::kBaselineSymbolMs);
+            ultra::waveform::tone_burst_ack::kBaselineSymbolMs,
+        uint16_t crc_domain = ultra::waveform::tone_burst_ack::kDataAckCrcDomain);
     // The same ACK with `lead_fill_samples` of VOX trigger fill before it (INV-TX-RELEASE-001): the
     // first symbol's tones run on, phase-continuous, back into the lead-in, so a VOX that keys on the
     // fill and eats its start leaves the Costas header whole (a 12 ms-symbol ACK's whole header is
     // 48 ms: a 50 ms VOX attack took all of it). The fill is returned apart, for postProcessTx.
     std::vector<float> encodeToneBurstAckWithLeadFill(
         const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms,
-        size_t lead_fill_samples, std::vector<float>& lead_fill);
+        size_t lead_fill_samples, std::vector<float>& lead_fill,
+        uint16_t crc_domain = ultra::waveform::tone_burst_ack::kDataAckCrcDomain);
 
     // ========================================================================
     // CONFIGURATION ACCESS (for verification with decoder)

@@ -101,9 +101,16 @@ struct ToneBurstAckPayload {
 // is always true (the receiver's absolute rung command is permanent).
 bool rungCmdCrcSpanEnabled();
 
+// CRC domain (12 bits, XORed into the payload CRC): which message family a burst belongs to. Data
+// ACKs are domain 0 (bit-identical to the pre-domain wire); a tone CONNECT_ACK is
+// connectAckCrcDomain(initiator, responder) (protocol/connect_ack_tone.hpp), so it verifies only for
+// that call and never as a data ACK, nor a data ACK as it (2^-12 by accident).
+inline constexpr uint16_t kDataAckCrcDomain = 0;
+
 // Pack the kPayloadBits (44) raw payload bits (excluding Hamming) into a
 // uint64_t (LSB-first). cover_rung_cmd selects the CRC message span
 // (28 vs 30 bits); the parameter-less overload uses the production span (30).
+uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd, uint16_t crc_domain);
 uint64_t packPayload(const ToneBurstAckPayload& p, bool cover_rung_cmd);
 uint64_t packPayload(const ToneBurstAckPayload& p);
 
@@ -118,6 +125,7 @@ uint16_t crc12(uint32_t value, uint32_t bits);
 
 // Verify the embedded CRC against the rest of the payload. Returns true if
 // the CRC matches. cover_rung_cmd must match the packer's span (lockstep).
+bool verifyPayloadCRC(uint64_t raw, bool cover_rung_cmd, uint16_t crc_domain);
 bool verifyPayloadCRC(uint64_t raw, bool cover_rung_cmd);
 bool verifyPayloadCRC(uint64_t raw);
 
@@ -163,6 +171,8 @@ uint16_t hammingDecode15_11(uint16_t coded_bits, int& corrected_errors);
 // (the encoder prepends that). The explicit-span overload exists for tests;
 // production uses the parameter-less one (production span).
 std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p,
+                                         bool cover_rung_cmd, uint16_t crc_domain);
+std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p,
                                          bool cover_rung_cmd);
 std::vector<uint8_t> encodePayloadDibits(const ToneBurstAckPayload& p);
 
@@ -172,6 +182,9 @@ struct PayloadDecodeStats {
     int hamming_corrected_blocks = 0;   // count of blocks where Hamming corrected 1 bit
     bool crc_ok = false;
 };
+std::optional<ToneBurstAckPayload> decodePayloadDibits(
+    const std::vector<uint8_t>& dibits, PayloadDecodeStats& stats,
+    bool cover_rung_cmd, uint16_t crc_domain);
 std::optional<ToneBurstAckPayload> decodePayloadDibits(
     const std::vector<uint8_t>& dibits, PayloadDecodeStats& stats,
     bool cover_rung_cmd);
@@ -185,6 +198,7 @@ std::optional<ToneBurstAckPayload> decodePayloadDibits(
 // Build the full on-air dibit sequence: [COSTAS] [PAYLOAD]. Length =
 // kTotalSymbols. This is what the modulator consumes.
 std::vector<uint8_t> buildOnAirDibits(const ToneBurstAckPayload& p);
+std::vector<uint8_t> buildOnAirDibits(const ToneBurstAckPayload& p, uint16_t crc_domain);
 
 }  // namespace tone_burst_ack
 }  // namespace waveform

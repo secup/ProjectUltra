@@ -136,6 +136,10 @@ public:
     // Measurement hook: tools/ack_noise_h0 sweeps it on noise; production keeps the default.
     void setNoiseRatioFloor(float floor) { noise_ratio_floor_ = floor > 0.0f ? floor : kCostasNoiseRatioFloor; }
     float noiseRatioFloor() const { return noise_ratio_floor_; }
+    // The CRC domain a payload must verify in (tone_burst_payload.hpp kDataAckCrcDomain: data ACKs;
+    // a tone CONNECT_ACK verifies in its call's domain).
+    void setCrcDomain(uint16_t domain) { crc_domain_ = static_cast<uint16_t>(domain & 0xFFF); }
+    uint16_t crcDomain() const { return crc_domain_; }
     float frequencyHalfWidthHz() const { return freq_halfwidth_hz_; }
     // Half a Goertzel bin, 1 / (2 T): the hypothesis spacing.
     static float frequencyHypothesisStepHz(uint32_t symbol_ms) {
@@ -203,6 +207,7 @@ private:
     float shift_hz_ = 0.0f;  // band plan shift of every tone
     float freq_halfwidth_hz_ = 0.0f;
     float noise_ratio_floor_ = kCostasNoiseRatioFloor;
+    uint16_t crc_domain_ = kDataAckCrcDomain;
 };
 
 }  // namespace tone_burst_ack
