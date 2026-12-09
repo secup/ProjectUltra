@@ -34,6 +34,17 @@ ever longer, never shorter).
 **Test:** `ConnectAckToneStation` (new, `tests/test_connect_ack_tone_station.cpp`): a StationCore station
 hears a tone-capable CONNECT at -3.5 dB in-band (reads -4.9 dB, the 50 ms rung) and keys the 50 ms tone
 (91,200 samples); before the fix the 25 ms one (50,400). Full ctest 169/169.
+GUI gate, 1 KB, 7.3 Hz, main cc4cddf5 vs 7bbe3861 (same seeds, run in pairs; before the fix in brackets):
+
+| case | main | fix | connect main / fix |
+|---|---|---|---|
+| AWGN -10 s42 | 241 s | 243 s (276) | 41.0 / 41.0 s (69) - the frame, as main |
+| AWGN -10 s43 | 241 s | 241 s (272) | 41.0 / 41.0 s (67) |
+| Good -8 s42 | 794 s | 733 s | 73 / 92 s - a 100 ms tone, heard |
+| Good -8 s43 | 623 s | 508 s | 41.1 / 41.1 s |
+
+8/8 PASS; AWGN -10 is main's to the second. Good -8 is two fading pairs (single runs spread 449-794 s): no
+regression shown, no gain claimed.
 
 ## 2026-12-09: The tone CONNECT_ACK is searched at the PONG's carrier offset (INV-HANDSHAKE-TONE-ACK-001 rule 6)
 
