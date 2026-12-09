@@ -804,6 +804,29 @@ and handed over after 12 rejects (~1.2 s), past the next turn's descriptor
 group, wb_poor15 a DATA frame, both found by the structure detector now).
 **Test:** `SyncControllerPhase` (`test_light_search_only_on_a_due_cadence_window`); replay corpus.
 
+### INV-SYNC-STRUCT-007: A fallback lock is a group start only when noise could not have made it (2026-12-09)
+
+**Rule:** in the full-anchor wait, a light-LTS fallback lock (`SyncController::detectFullAnchorFallback`)
+that read the group-start marker keeps it only when its score reaches the score noise reaches once per
+hour of searching: `IWaveform::groupStartMarkerNoiseThreshold(budget)` with the per-pass budget of
+INV-SYNC-STRUCT-004 (`signal_policy::connectedSearchPassFalseLockBudget`). Below it the marker is
+released (`releaseGroupStartMarkerLatch`): the frame is sized and judged as an unmarked frame
+(control-first peek, first-codeword LLR check); the demodulator still undoes the negated LTS1 it saw.
+The threshold is the score's noise law over the geometry, never a tuned number:
+P(max >= t) = R · n · t² · (1 − t²)^(n − 1) (Pickands, H₁ = 1), n = carriers × (FFT + CP) / FFT
+independent complex samples per symbol with the noise confined to the signal's band (the worst case),
+R = `OFDMChirpWaveform::kDataSyncSearchSymbols` (`signal_policy::ltsPairNoiseThreshold`): 0.70 at
+500 Hz, 0.46 wideband.
+**Why:** a marked frame is sliced whole and enters group accumulation without the first-codeword
+check. At 500 Hz behind a 500 Hz IF filter, noise alone scores 0.35-0.62 (median 0.41; 6.5 % of passes
+reach 0.50), against a 0.50 fallback threshold that relaxes to 0.44. Half of those noise locks drew the
+marker's sign and held the receiver for a whole 4.6 s frame plus a phantom group, while the expected
+chirp of the session's first burst went past. The first group was lost, and the ARQ timeout cost
+18-35 s (BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK). The quick rejection of an unmarked noise lock moves
+the search half a preamble.
+**Test:** `StreamingSignalPolicy` (`test_lts_pair_noise_law`: the law against `detectDataSync` on
+in-band noise, both geometries, and no noise pass at the threshold).
+
 ---
 
 ## Tone-Burst ACK Invariants (2026-11-08)

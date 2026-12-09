@@ -137,6 +137,12 @@ public:
 
     // Burst group-start marker: true if last detectDataSync() found negated LTS1
     bool groupStartMarkerLatched() const override { return group_start_marker_latched_; }
+    float groupStartMarkerNoiseThreshold(double budget) const override;
+    void releaseGroupStartMarkerLatch() override { group_start_marker_latched_ = false; }
+    // detectDataSync's search region past the signal start: kDataSyncSearchSymbols symbols
+    // (kDataSyncQuietSearchSymbols when the window opens on quiet audio).
+    static constexpr int kDataSyncSearchSymbols = 8;
+    static constexpr int kDataSyncQuietSearchSymbols = 4;
     float getLastTimingOffsetSamples() const override;
 
     // Pilot spacing for interleaver geometry

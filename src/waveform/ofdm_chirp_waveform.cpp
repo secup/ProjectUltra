@@ -10,6 +10,7 @@
 #include "ultra/phy_diagnostics.hpp"
 #include "ofdm/pilot_pattern.hpp"
 #include "ofdm/lts_cfo_update.hpp"
+#include "sync/signal_policy.hpp"
 #include <algorithm>
 #include <sstream>
 #include <cmath>
@@ -965,7 +966,7 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
     result.has_training = true;
 
     const int symbol_samples = getSamplesPerSymbol();
-    const int search_window = symbol_samples * 4;  // Search first 4 symbols worth
+    const int search_window = symbol_samples * kDataSyncQuietSearchSymbols;
 
     // The LTS pair plus at least one candidate offset. The caller sizes the window (the warm
     // window is its timing uncertainty in samples plus the pair); a fixed "3 symbols" minimum
@@ -1130,7 +1131,7 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
 
     // Keep search local to expected frame start. Scanning the full buffer makes
     // payload autocorrelation peaks compete with LTS and increases false locks.
-    int max_connected_search = std::max(search_window, symbol_samples * 8);
+    int max_connected_search = std::max(search_window, symbol_samples * kDataSyncSearchSymbols);
     int actual_search_window = signal_in_noise ? search_window : max_connected_search;
     int search_end = std::min(static_cast<int>(signal_start) + actual_search_window,
                               static_cast<int>(samples.size()) - symbol_samples * 2);
@@ -1330,6 +1331,18 @@ bool OFDMChirpWaveform::detectDataSync(SampleSpan samples, SyncResult& result,
     return result.detected;
 }
 
+
+// The detectDataSync score noise reaches with probability `budget` per search, over its widest
+// region (kDataSyncSearchSymbols): n_sym = B_occ * T_sym = carriers x (FFT + CP) / FFT
+// independent complex samples per symbol (signal_policy::ltsPairNoiseThreshold). 500 Hz (21
+// carriers, n_sym 23.0) 0.70 and wideband (59, 64.5) 0.46 at the one-per-hour budget.
+float OFDMChirpWaveform::groupStartMarkerNoiseThreshold(double budget) const {
+    const int fft = static_cast<int>(config_.fft_size);
+    if (fft <= 0) return 0.0f;
+    const double n_sym = static_cast<double>(config_.num_carriers) *
+                         static_cast<double>(getSamplesPerSymbol()) / static_cast<double>(fft);
+    return sync::signal_policy::ltsPairNoiseThreshold(n_sym, kDataSyncSearchSymbols, budget);
+}
 
 void OFDMChirpWaveform::setAbsoluteTrainingPosition(size_t pos) {
     absolute_training_start_sample_ = pos;

@@ -1,9 +1,17 @@
 #include "sync/cfo_tracker.hpp"
 #include "sync/signal_policy.hpp"
+#include "ultra/types.hpp"
+#include "waveform/ofdm_chirp_waveform.hpp"
+#include "ultra/dsp.hpp"
 
 #include <cmath>
+#include <algorithm>
+#include <complex>
 #include <iostream>
 #include <limits>
+#include <random>
+#include <string>
+#include <tuple>
 #include <vector>
 
 using namespace ultra::sync::signal_policy;
@@ -593,7 +601,89 @@ void test_cfo_step() {
     }
 }
 
+// BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK: the light-LTS score's noise law and the group-start
+// significance threshold it gives. Pinned against detectDataSync itself on noise confined to the
+// signal's occupied band (the worst case, an IF filter as narrow as the signal): the law has no
+// fitted parameter, so a change in the detector's statistic shows up here.
+void test_lts_pair_noise_law() {
+    const double budget = connectedSearchPassFalseLockBudget(4800, 48000.0);
+    CHECK_CLOSE(budget, 0.1 / 3600.0, 1e-12, "one false group start per hour of 100 ms passes");
+
+    // The tail falls with t and the threshold meets the budget exactly.
+    const double n_narrow = 21.0 * 2240.0 / 2048.0;  // 500 Hz: carriers x (FFT + CP) / FFT
+    const double n_wide = 59.0 * 1120.0 / 1024.0;
+    const float t_narrow = ltsPairNoiseThreshold(n_narrow, 8.0, budget);
+    const float t_wide = ltsPairNoiseThreshold(n_wide, 8.0, budget);
+    CHECK(std::abs(t_narrow - 0.705f) < 0.01f && std::abs(t_wide - 0.461f) < 0.01f,
+          "threshold at one per hour: 500 Hz ~0.70, wideband ~0.46 (got " +
+              std::to_string(t_narrow) + ", " + std::to_string(t_wide) + ")");
+    CHECK(ltsPairNoiseExceedance(t_narrow, n_narrow, 8.0) <= budget * 1.0001 &&
+              ltsPairNoiseExceedance(t_narrow - 0.01, n_narrow, 8.0) > budget,
+          "the threshold is the smallest score inside the budget");
+    CHECK(ltsPairNoiseThreshold(n_narrow, 8.0, budget * 100.0) < t_narrow &&
+              ltsPairNoiseThreshold(n_narrow, 16.0, budget) > t_narrow,
+          "a looser budget lowers it, a wider search raises it");
+
+    for (const auto& [name, cfg, probe] :
+         {std::tuple<const char*, ultra::ModemConfig, float>{"500 Hz", ultra::presets::narrowbandOFDM(), 0.50f},
+          std::tuple<const char*, ultra::ModemConfig, float>{"wideband", ultra::presets::balanced(), 0.30f}}) {
+        ultra::OFDMChirpWaveform w(cfg);
+        const int sym = w.getSamplesPerSymbol();
+        const double n_sym = static_cast<double>(cfg.num_carriers) * sym / cfg.fft_size;
+        CHECK_CLOSE(w.groupStartMarkerNoiseThreshold(budget),
+                    ltsPairNoiseThreshold(n_sym, ultra::OFDMChirpWaveform::kDataSyncSearchSymbols,
+                                          budget),
+                    1e-6, std::string(name) + ": the waveform's threshold is the law over its geometry");
+
+        // Noise in the occupied band: a whole search region plus the LTS pair per pass, rounded
+        // up to the FFT's power of two (the search region is the detector's, not the window's).
+        size_t len = 1;
+        while (len < static_cast<size_t>(sym) *
+                         (ultra::OFDMChirpWaveform::kDataSyncSearchSymbols + 3)) {
+            len *= 2;
+        }
+        const double fs = 48000.0, bin = fs / cfg.fft_size;
+        const double lo = cfg.center_freq - (cfg.num_carriers / 2 + 0.5) * bin;
+        const double hi = cfg.center_freq + ((cfg.num_carriers + 1) / 2 + 0.5) * bin;
+        std::mt19937 rng(7);
+        std::normal_distribution<float> gauss(0.0f, 1.0f);
+        ultra::FFT fft(len);
+        std::vector<ultra::Complex> X(len), t(len);
+        std::vector<float> x(len);
+        constexpr int kPasses = 400;
+        int over_probe = 0, over_threshold = 0;
+        const float threshold = w.groupStartMarkerNoiseThreshold(budget);
+        for (int pass = 0; pass < kPasses; ++pass) {
+            // White Gaussian noise drawn in the band only (Hermitian spectrum, real signal).
+            std::fill(X.begin(), X.end(), ultra::Complex(0.0f, 0.0f));
+            for (size_t k = 1; k < len / 2; ++k) {
+                const double f = static_cast<double>(k) * fs / static_cast<double>(len);
+                if (f < lo || f > hi) continue;
+                X[k] = ultra::Complex(gauss(rng), gauss(rng));
+                X[len - k] = std::conj(X[k]);
+            }
+            fft.inverse(X, t);
+            for (size_t i = 0; i < len; ++i) x[i] = t[i].real();
+            ultra::SyncResult r;
+            w.detectDataSync(ultra::SampleSpan(x.data(), x.size()), r, 0.0f, 0.15f);
+            over_probe += r.correlation >= probe;
+            over_threshold += r.correlation >= threshold;
+        }
+        const double model = ltsPairNoiseExceedance(probe, n_sym, 8.0);
+        const double measured = static_cast<double>(over_probe) / kPasses;
+        std::cout << name << " noise: P(score >= " << probe << ") " << measured << " (law "
+                  << model << "), group-start threshold " << threshold << ", reached "
+                  << over_threshold << "/" << kPasses << "\n";
+        CHECK(measured > model / 3.0 && measured < model * 3.0,
+              std::string(name) + ": noise P(score >= " + std::to_string(probe) + ") measured " +
+                  std::to_string(measured) + " vs the law's " + std::to_string(model));
+        CHECK(over_threshold == 0,
+              std::string(name) + ": no noise pass reaches the group-start threshold");
+    }
+}
+
 int main() {
+    test_lts_pair_noise_law();
     test_mean_abs_llr();
     test_future_training_start_is_deferred_not_clamped();
     test_presync_llr_quality();

@@ -715,7 +715,7 @@ FullAnchorFallbackResult SyncController::detectStructureAnchor(
 FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
     IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
     size_t min_search, bool is_narrowband, bool connected, float corr_detect_threshold,
-    float known_cfo, SyncResult& sync_result) {
+    float known_cfo, double false_alarm_budget, SyncResult& sync_result) {
     FullAnchorFallbackResult result;
 
     // ACK-LISTEN tone-lock guard (see the setter comment in the header). This fallback
@@ -777,6 +777,16 @@ FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
         LOG_MODEM(INFO,
                   "[%s] Full OFDM anchor not found; accepted connected DATA sync fallback (corr=%.2f)",
                   log_prefix_.c_str(), sync_result.correlation);
+        if (waveform->groupStartMarkerLatched()) {
+            const float significant = waveform->groupStartMarkerNoiseThreshold(false_alarm_budget);
+            if (sync_result.correlation < significant) {
+                waveform->releaseGroupStartMarkerLatch();
+                LOG_MODEM(INFO,
+                          "[%s] Fallback lock's group-start marker dropped: corr=%.2f < %.2f, the "
+                          "score noise reaches once an hour; judged as an unmarked frame",
+                          log_prefix_.c_str(), sync_result.correlation, significant);
+            }
+        }
     }
     return result;
 }

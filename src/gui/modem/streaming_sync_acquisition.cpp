@@ -820,10 +820,8 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
         // One search pass per CORRELATION_STEP of new audio: a per-pass false-lock budget of
         // step / (1 h of audio) bounds false group-start locks to one per hour of continuous
         // connected searching (a probability constant; the detector splits it over its tests).
-        constexpr double kStructureFalseLocksPerHour = 1.0;
-        const double false_alarm_budget =
-            kStructureFalseLocksPerHour * static_cast<double>(CORRELATION_STEP) /
-            (3600.0 * static_cast<double>(protocol::connection_policy::kOFDMSampleRate));
+        const double false_alarm_budget = signal_policy::connectedSearchPassFalseLockBudget(
+            CORRELATION_STEP, static_cast<double>(protocol::connection_policy::kOFDMSampleRate));
         auto st = sync_controller_.detectStructureAnchor(
             waveform_.get(), ctx.search_buffer.data(), ctx.search_buffer.size(), connected_,
             cfo_tracker_.tracked(), false_alarm_budget, ctx.sync_result);
@@ -846,7 +844,11 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
                 waveform_.get(), ctx.search_buffer.data() + ctx.pre_floor_lead,
                 ctx.search_buffer.size() - ctx.pre_floor_lead, ctx.search_start,
                 ctx.min_search, is_narrowband, connected_, CORR_DETECT_THRESHOLD,
-                cfo_tracker_.tracked(), ctx.sync_result);
+                cfo_tracker_.tracked(),
+                signal_policy::connectedSearchPassFalseLockBudget(
+                    CORRELATION_STEP,
+                    static_cast<double>(protocol::connection_policy::kOFDMSampleRate)),
+                ctx.sync_result);
             if (fb.found) {
                 ctx.found = true;
                 ctx.used_full_anchor_fallback = fb.used_full_anchor_fallback;

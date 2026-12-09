@@ -198,10 +198,16 @@ public:
     // so real control frames in fading aren't rejected before the robust decoder sees them. The
     // waveform is PASSED; sync_result carries the failed-chirp correlation in (for the sync-failure
     // trace) and the accepted fallback out. The decoder fires its callback when found.
+    // A lock that read the group-start marker keeps it only when its score is significant against
+    // the score's noise law at `false_alarm_budget` per search (waveform
+    // groupStartMarkerNoiseThreshold): a marked frame is sliced whole and enters group
+    // accumulation without the first-codeword LLR check, so a noise lock that drew the marker's
+    // sign (half of them) held the decoder a whole data frame while the expected chirp went past
+    // (BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK). An insignificant lock is judged as an unmarked frame.
     FullAnchorFallbackResult detectFullAnchorFallback(
         IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
         size_t min_search, bool is_narrowband, bool connected, float corr_detect_threshold,
-        float known_cfo, SyncResult& sync_result);
+        float known_cfo, double false_alarm_budget, SyncResult& sync_result);
 
     void setLogPrefix(const std::string& prefix) { log_prefix_ = prefix; }
 

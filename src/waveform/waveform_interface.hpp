@@ -270,6 +270,12 @@ public:
     // Burst group-start marker: true if last detectDataSync() detected negated LTS1
     // Only meaningful for OFDM_CHIRP (uses LTS autocorrelation sign)
     virtual bool groupStartMarkerLatched() const { return false; }
+    // The light-LTS sync score (detectDataSync) noise reaches with probability `budget` per search
+    // (signal_policy::ltsPairNoiseThreshold over this geometry); 0 = no group-start marker here.
+    virtual float groupStartMarkerNoiseThreshold(double /*budget*/) const { return 0.0f; }
+    // Drop the latched marker of the last detectDataSync (the frame is sized and judged as an
+    // unmarked frame); the demodulator still undoes the negated LTS1 it detected.
+    virtual void releaseGroupStartMarkerLatch() {}
 
     // Last LTS-derived timing offset in samples. Positive means start later.
     virtual float getLastTimingOffsetSamples() const { return 0.0f; }
