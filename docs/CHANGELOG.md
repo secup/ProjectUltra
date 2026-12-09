@@ -13,6 +13,48 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The monitor reads a tone CONNECT_ACK (BUG-MONITOR-TONE-CONNECT-ACK, fixed)
+
+**What was missing:** a listen-only monitor (GUI Monitor window, TNC `MONITOR ON`, `ultra prx --monitor`)
+decoded no tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001): it showed the CONNECT, then nothing until the
+session's traffic, and followed the session without the connect pick (each OFDM group's descriptor declares
+its rung, so files still arrived). It never showed that the call was answered, nor with what.
+**Changed:**
+- The monitor's session follower waits for the tone as the initiator does
+  (`SessionFollower::waitForToneConnectAck` / `endToneConnectAckWait`, `monitor_station.cpp:331` / `:341`). A
+  CONNECT with `CONNECT_TONE_ACK_OK` sets the initiator's receiver listening in the call's CRC domain
+  (`connectAckCrcDomain`) on the call's band, at the widest-span candidate floor with the word's
+  field-validity predicate (`makeReceiver`, `:732`). It listens for the initiator's longest window,
+  `connectAckToneWindowMs` (`:125`): the retry interval for the DBPSK handshake frame plus the retry's
+  back-off. Each CONNECT retry it hears restarts the wait; the CONNECT_ACK (tone or frame) or the session's
+  first traffic ends it. A new station action does this, `StationAction::ConnectAckToneWait`
+  (`station_action.cpp:101` -> `ModemEngine::expectConnectAckTone`).
+- A tone the monitor reads is followed as the CONNECT_ACK frame it replaces
+  (`MonitorStation::handleToneConnectAck`, `:1319`, through the new shared `v2::connectAckFrameOf`,
+  `connect_ack_tone.hpp:118`, which `Connection::handleConnectAckTone` now uses too). Both receivers get the
+  pick, the initiator's receiver connects, and the monitor shows `CONNECT_ACK #8EE7AD -> ALPHA (tone, 25 ms
+  symbols): OFDM-CHIRP QPSK R1/2, 8 codewords/frame, peer SNR 14.0 dB`. The responder still appears by its
+  address (or the callbook's `~CALL`) until its first IDENT, which comes at once after a tone answer
+  (INV-STATION-ID-001).
+- No PONG prior for the monitor's search: a bare chirp names no station, so the monitor cannot tell the
+  PONG's reading from the PING's. It searches the whole +-100 Hz range, and the tone seeds no receiver's CFO.
+- Two helpers moved out of `Connection` into `connection_policy`, with unchanged arithmetic:
+  `handshakeControlFrameAirtimeMs` (`connection_policy_timing.hpp:528`) and `connectRetryIntervalMs`
+  (`connection_policy_arq.hpp:143`). The monitor prices a call it heard with them.
+- `tools/monitor_qso_gate.sh` counts tone CONNECT_ACKs separately: keyed by the responder vs read by the
+  monitor (a tone has no frame bytes to match).
+**Measured (`ultra prx --monitor`, main 4f6d54d4 vs this change, the same recorded monitor audio):** 10 calls
+from the tone CONNECT_ACK and early-ID GUI runs: wideband AWGN 20 x 4, 500 Hz AWGN 20 x 4, AWGN 0 (MC-DPSK
+16-FSK-F), ITU Good 10 (21 KB). Each now shows its tone CONNECT_ACK with the pick the responder sent. Every
+other event (type, stations, seq) is identical. The intercepted files are identical too: 9 CRC OK and the
+same 21 KB transfer incomplete in both arms. In two runs the responder's first IDENT is shown from the scout
+instead of from its session receiver. That receiver still decodes it (log: `rx4 ... OFDM control IDENT
+decoded`, CFO certified -7.80 Hz), now in the same 20 ms block as the scout, which reports first.
+**Tests:** `MonitorStation_follower` (the wait armed, re-armed by a retry, ended by the CONNECT_ACK and by
+traffic, no wait without the flag; the window wideband and 500 Hz) and `MonitorStation_tone` (new, end to
+end: a real tone in the call's domain is shown once with its pick; one in another call's domain, a data ACK
+and a tone after a CONNECT without the flag show nothing). ctest 170/170.
+
 ## 2026-12-09: The tone CONNECT_ACK is sized on the CONNECT's reading (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE, fixed)
 
 **What was broken:** the responder keyed its tone CONNECT_ACK on the tone-ACK staircase, which StationCore

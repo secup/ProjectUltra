@@ -521,6 +521,24 @@ inline uint32_t mcDpskBurstAirtimeMs(const MCDPSKFrameTiming& timing,
         std::min<uint64_t>(burst_ms, static_cast<uint64_t>(UINT32_MAX)));
 }
 
+// A handshake control frame's air time (CONNECT / CONNECT_ACK / CONNECT_NAK of `codewords`
+// codewords on the MC-DPSK control profile): the dual-chirp preamble (the 500 Hz call's is 2.2 s),
+// training, the codewords, and an inter-frame guard either side. Connection prices its own call
+// with it (connectControlFrameAirtimeMs), and a monitor prices a call it heard.
+inline uint32_t handshakeControlFrameAirtimeMs(Modulation control_mod, int num_carriers,
+                                               int samples_per_symbol, bool narrowband,
+                                               int codewords) {
+    const auto timing = mcDpskFrameTiming(
+        control_mod, narrowband ? kNarrowMCDPSKControlCarriers : num_carriers,
+        narrowband ? kNarrowMCDPSKControlSamplesPerSymbol : samples_per_symbol,
+        std::max(1, codewords));
+    const uint64_t airtime_ms =
+        static_cast<uint64_t>(mcDpskBurstAirtimeMs(
+            timing, 1, narrowband ? kNarrowMCDPSKDualChirpPreambleMs : kMCDPSKDualChirpPreambleMs)) +
+        2ULL * static_cast<uint64_t>(kMCDPSKInterFrameGuardMs);
+    return static_cast<uint32_t>(std::min<uint64_t>(airtime_ms, 0xFFFFFFFFull));
+}
+
 // Airtime of a narrowband OFDM frame at this rung: the rung's own pilot spacing on the 21
 // narrowband carriers (the waveform's layout, ofdm_link_adaptation::recommendedPilotSpacing),
 // 2 LTS symbols plus the codewords. The control frame (ACK, burst descriptor) rides the control

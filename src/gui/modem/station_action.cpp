@@ -98,6 +98,9 @@ void applyStationAction(ModemEngine& modem, const StationAction& a,
             // own transmission arms it. The arm keeps the later deadline, as ToneBurstAckMonitor::arm.
             modem.armToneBurstAckMonitor(a.window_ms);
             break;
+        case StationAction::Kind::ConnectAckToneWait:
+            modem.expectConnectAckTone(a.crc_domain, a.window_ms, a.enabled);
+            break;
         case StationAction::Kind::RxRungPrior:
             // wireModemToProtocol's RX rung prior (INV-DESC-RUNG-PRIOR-001). A prior from an older
             // log has no codeword count: the rung's frame layout on the session waveform.

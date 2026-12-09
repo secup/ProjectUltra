@@ -556,11 +556,7 @@ bool Connection::handshakeChannelBusy() const {
 }
 
 uint32_t Connection::connectRetryIntervalMs() const {
-    const uint64_t control_ms = std::max<uint32_t>(1, connectControlFrameAirtimeMs());
-    const uint64_t interval_ms =
-        4ULL * control_ms +
-        static_cast<uint64_t>(connection_policy::kCarrierSenseSackCoalesceMs);
-    return static_cast<uint32_t>(std::min<uint64_t>(interval_ms, 0xFFFFFFFFull));
+    return connection_policy::connectRetryIntervalMs(connectControlFrameAirtimeMs());
 }
 
 uint32_t Connection::responderHandshakeFailSafeMs() const {

@@ -8,6 +8,7 @@
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/monitor_seed_book.hpp"
 #include "gui/modem/monitor_utc.hpp"
+#include "protocol/connect_ack_tone.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/ofdm_data_frame.hpp"
@@ -103,6 +104,30 @@ StationAction dataModeAction(Modulation mod, CodeRate rate, int cw) {
     a.has_code_rate = true;
     a.cw_count = cw;
     return a;
+}
+
+// The initiator's wait for a tone CONNECT_ACK (ModemEngine::expectConnectAckTone); the data-ACK
+// domain ends it.
+StationAction connectAckToneWaitAction(uint16_t crc_domain, uint32_t window_ms, bool narrowband) {
+    StationAction a;
+    a.kind = StationAction::Kind::ConnectAckToneWait;
+    a.crc_domain = crc_domain;
+    a.window_ms = window_ms;
+    a.enabled = narrowband;
+    return a;
+}
+
+// How long the initiator waits for the answer to one CONNECT (Connection::expectConnectAckTone):
+// its retry interval on the call's handshake profile, plus the retry's random back-off (up to half
+// an interval; the first CONNECT has none). Neither the CONNECT's control modulation (forced
+// DQPSK / D8PSK frames are shorter) nor the back-off is on the air: the longest of them, so the
+// monitor's wait covers every wait the initiator can be in.
+uint32_t connectAckToneWindowMs(bool narrowband) {
+    const protocol::ConnectionConfig config{};
+    const uint32_t interval_ms = cp::connectRetryIntervalMs(cp::handshakeControlFrameAirtimeMs(
+        Modulation::DBPSK, config.mc_dpsk_num_carriers, config.mc_dpsk_samples_per_symbol,
+        narrowband, v2::kConnectFrameCodewords));
+    return interval_ms + interval_ms / 2u;
 }
 
 StationAction handshakeConfirmedAction() {
@@ -297,10 +322,39 @@ void SessionFollower::applyPick(std::vector<Command>& out, int direction, bool i
     out.push_back(applyCmd(direction, dataModeAction(pick_mod_, pick_rate_, pick_cw_)));
 }
 
+// The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001): a CONNECT that says its sender hears one
+// (CONNECT_TONE_ACK_OK) may be answered by one tone burst, CRC-verified in the call's domain
+// (connectAckCrcDomain of the initiator's and the responder's hashes) and carrying the connect pick
+// but no callsign. The initiator's receiver waits for it as the initiator does - the call's domain,
+// band and window - so a monitor that heard the call reads the pick, at the initiator's false-accept
+// rate (the call's 12-bit CRC and the word's field validity, the widest span's candidate floor).
+void SessionFollower::waitForToneConnectAck(std::vector<Command>& out) {
+    tone_wait_ = true;
+    out.push_back(applyCmd(kHearsResponder,
+                           connectAckToneWaitAction(v2::connectAckCrcDomain(initiator_, responder_),
+                                                    connectAckToneWindowMs(narrowband_),
+                                                    narrowband_)));
+}
+
+// The wait ends as the initiator's does: on the CONNECT_ACK (tone or frame), or on the session's
+// traffic (the CONNECT_ACK missed).
+void SessionFollower::endToneConnectAckWait(std::vector<Command>& out) {
+    if (!tone_wait_) return;
+    tone_wait_ = false;
+    out.push_back(applyCmd(kHearsResponder,
+                           connectAckToneWaitAction(waveform::tone_burst_ack::kDataAckCrcDomain, 0,
+                                                    narrowband_)));
+}
+
 std::vector<SessionFollower::Command> SessionFollower::onConnect(const Heard& f) {
     std::vector<Command> out;
+    const bool tone_ack =
+        f.connect && (f.connect->flags & v2::Flags::CONNECT_TONE_ACK_OK) != 0;
     if (have_receiver_[kHearsInitiator]) {
-        return out;  // a retry: the responder answers from its cached CONNECT_ACK
+        // A retry: the responder answers from its cached CONNECT_ACK - its tone again, when the
+        // first answer went as one: the initiator's receiver waits for it anew.
+        if (tone_ack && !pick_known_ && !connected_[kHearsResponder]) waitForToneConnectAck(out);
+        return out;
     }
     narrowband_ = f.narrowband_call;
     // The responder's PHY mask: both ends advertise PHY_MASK_V1 (the initiator here; every build
@@ -341,6 +395,7 @@ std::vector<SessionFollower::Command> SessionFollower::onConnect(const Heard& f)
         have_receiver_[kHearsResponder] = true;
         out.push_back(applyCmd(kHearsResponder, stateAction(ConnectionState::CONNECTING)));
     }
+    if (tone_ack && !pick_known_ && !connected_[kHearsResponder]) waitForToneConnectAck(out);
     return out;
 }
 
@@ -373,6 +428,7 @@ std::vector<SessionFollower::Command> SessionFollower::onConnectAck(const Heard&
     out.push_back(applyCmd(kHearsResponder, handshakeConfirmedAction()));
     out.push_back(applyCmd(kHearsResponder, dataModeAction(pick_mod_, pick_rate_, pick_cw_)));
     connected_[kHearsResponder] = true;
+    endToneConnectAckWait(out);
 
     // Direction 0: the responder's receiver had the pick from its own CONNECT_ACK. Heard here
     // first (the CONNECT was missed) it is created connected; else the CONNECT's estimate is
@@ -452,6 +508,7 @@ std::vector<SessionFollower::Command> SessionFollower::onFrame(const Heard& f) {
         out.push_back(applyCmd(kHearsResponder, handshakeConfirmedAction()));
         connected_[kHearsResponder] = true;
     }
+    endToneConnectAckWait(out);
 
     if (f.type == v2::FrameType::DISCONNECT) {
         if (!closing_) {
@@ -502,6 +559,11 @@ struct MonitorStation::Report {
     int burst_group = -1;
     int burst_index = -1;
     bool narrowband_call = false;
+    // A tone CONNECT_ACK verified in the call's CRC domain (its 32-bit word), no frame bytes.
+    bool tone_connect_ack = false;
+    uint32_t tone_word = 0;
+    uint16_t tone_domain = 0;
+    uint32_t tone_symbol_ms = 0;
 };
 
 struct MonitorStation::Receiver {
@@ -518,6 +580,10 @@ struct MonitorStation::Receiver {
     std::optional<ModemEngine::SessionCfoState> cfo_checkpoint;
     // A scout's seed book (INV-MONITOR-SEED-001); null on every other receiver.
     std::shared_ptr<MonitorSeedBook> book;
+    // The CRC domain its tone bursts verify in: a call's while the follower waits for a tone
+    // CONNECT_ACK (StationAction::ConnectAckToneWait), else the data ACKs' - which it never reports
+    // (a data ACK names no station).
+    uint16_t tone_domain = waveform::tone_burst_ack::kDataAckCrcDomain;
 };
 
 // A frame of a direction the monitor does not know yet: a seed candidate's frame, held until the
@@ -660,6 +726,26 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
             r->reports.push_back(std::move(rep));
         }
     });
+    // The tone CONNECT_ACK, as the initiator hears it (wireModemToProtocol): a candidate only when
+    // its word is one a responder sends (Connection::isToneBurstAckCandidatePlausible while the
+    // initiator waits), at the widest span's candidate floor (Connection::expectConnectAckTone).
+    m.setToneBurstAckAcceptancePredicate(
+        [r](const waveform::tone_burst_ack::ToneBurstAckPayload& payload) {
+            return r->tone_domain != waveform::tone_burst_ack::kDataAckCrcDomain &&
+                   v2::unpackConnectAckWord(v2::connectAckWordOf(payload)).has_value();
+        });
+    m.setToneBurstAckInFlightSpanProvider([] { return SIZE_MAX; });
+    m.setToneBurstAckCallback([r](const waveform::tone_burst_ack::ToneBurstAckDetection& d) {
+        if (r->tone_domain == waveform::tone_burst_ack::kDataAckCrcDomain) return;
+        Report rep;
+        rep.tone_connect_ack = true;
+        rep.tone_word = v2::connectAckWordOf(d.payload);
+        rep.tone_domain = r->tone_domain;
+        rep.tone_symbol_ms = d.symbol_ms_used;
+        rep.cfo_hz = d.frequency_offset_hz;
+        rep.narrowband_call = r->modem.narrowbandCall();
+        r->reports.push_back(std::move(rep));
+    });
     m.setPingObserver([r](float snr_db, float cfo_hz) {
         Report rep;
         rep.ping = true;
@@ -776,6 +862,9 @@ void MonitorStation::applyCommands(Followed& session,
                     slot->modem.setMonitorCfoPrior(
                         StreamingDecoder::MonitorCfoPrior::WithoutReference);
                     applyStationAction(slot->modem, c.action, f.addresses(c.direction));
+                    if (c.action.kind == StationAction::Kind::ConnectAckToneWait) {
+                        slot->tone_domain = c.action.crc_domain;
+                    }
                     if (c.action.kind == StationAction::Kind::DataMode) {
                         slot->modem.setMonitorRungLadder(false);  // the pick is known
                     }
@@ -1207,9 +1296,83 @@ std::string printablePreview(const Bytes& payload, size_t max_chars) {
     return s;
 }
 
+// The connect pick as a summary line shows it: ": OFDM-CHIRP QPSK R1/2, 8 codewords/frame, peer
+// SNR 12.0 dB".
+std::string pickSummary(const v2::ConnectFrame& ack) {
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), ": %s %s %s, %d codewords/frame, peer SNR %.1f dB",
+                  protocol::waveformModeToString(static_cast<WaveformMode>(ack.negotiated_mode)),
+                  modulationToString(static_cast<Modulation>(ack.initial_modulation)),
+                  codeRateToString(static_cast<CodeRate>(ack.initial_code_rate)),
+                  static_cast<int>(ack.data_frame_cw_count), v2::decodeSNR(ack.measured_snr));
+    return buf;
+}
+
 }  // namespace
 
+// A tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001) the initiator's receiver of a followed call heard
+// in that call's CRC domain: the responder's answer, followed as the CONNECT_ACK frame it replaces
+// (v2::connectAckFrameOf) - the pick on both receivers, the initiator's connected. It names no
+// one: the responder is shown by its address (or the callbook's "~CALL") until its first IDENT,
+// which a station that answered with a tone sends at once (INV-STATION-ID-001). A tone changes no
+// receiver's CFO state (isolateSessionCfo): it carries no chirp and no frame for one to learn from.
+void MonitorStation::handleToneConnectAck(Receiver* by, const Report& rep) {
+    Followed* session = nullptr;
+    for (auto& s : sessions_) {
+        if (!s.follower->ended() && s.rx[SessionFollower::kHearsResponder].get() == by) {
+            session = &s;
+            break;
+        }
+    }
+    if (!session) return;
+    SessionFollower& f = *session->follower;
+    const uint32_t responder = f.responder();
+    const uint32_t initiator = f.initiator();
+    if (rep.tone_domain != v2::connectAckCrcDomain(initiator, responder)) return;
+    const auto ack = v2::unpackConnectAckWord(rep.tone_word);
+    if (!ack) return;
+    const v2::ConnectFrame frame = v2::connectAckFrameOf(*ack, responder, initiator);
+
+    MonitorEvent ev;
+    ev.kind = MonitorEvent::Kind::Frame;
+    ev.t_ms = rep.t_ms;
+    ev.receiver = by->label;
+    ev.cfo_hz = rep.cfo_hz;
+    ev.has_frame_type = true;
+    ev.frame_type = v2::FrameType::CONNECT_ACK;
+    ev.from_hash = responder;
+    ev.to_hash = initiator;
+    ev.frame_bytes = 4;  // the word: the tone's 32 information bits
+    const Bytes key{static_cast<uint8_t>(rep.tone_word), static_cast<uint8_t>(rep.tone_word >> 8),
+                    static_cast<uint8_t>(rep.tone_word >> 16),
+                    static_cast<uint8_t>(rep.tone_word >> 24),
+                    static_cast<uint8_t>(rep.tone_domain), static_cast<uint8_t>(rep.tone_domain >> 8)};
+    ev.frame_fnv = monitorFrameFnv(key);
+    if (duplicateReport(ev.frame_fnv, by)) return;
+
+    SessionFollower::Heard heard;
+    heard.t_ms = rep.t_ms;
+    heard.type = v2::FrameType::CONNECT_ACK;
+    heard.src_hash = responder;
+    heard.dst_hash = initiator;
+    heard.connect = frame;
+    heard.narrowband_call = rep.narrowband_call;
+    applyCommands(*session, f.onFrame(heard), by);
+
+    ev.from = nameOf(responder);
+    ev.to = nameOf(initiator);
+    char tone[48];
+    std::snprintf(tone, sizeof(tone), " (tone, %u ms symbols)", rep.tone_symbol_ms);
+    ev.summary = std::string(v2::frameTypeToString(ev.frame_type)) + " " + ev.from + " -> " + ev.to +
+                 tone + pickSummary(frame);
+    emit(std::move(ev));
+}
+
 void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
+    if (rep.tone_connect_ack) {
+        handleToneConnectAck(by, rep);
+        return;
+    }
     MonitorEvent ev;
     ev.t_ms = rep.t_ms;
     ev.receiver = by->label;
@@ -1330,15 +1493,7 @@ void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
     ev.to = nameOf(header.dst_hash);
     std::string s = std::string(v2::frameTypeToString(header.type)) + " " + ev.from + " -> " + ev.to;
     if (connect && header.type == v2::FrameType::CONNECT_ACK) {
-        const auto neg = static_cast<WaveformMode>(connect->negotiated_mode);
-        char buf[160];
-        std::snprintf(buf, sizeof(buf), ": %s %s %s, %d codewords/frame, peer SNR %.1f dB",
-                      protocol::waveformModeToString(neg),
-                      modulationToString(static_cast<Modulation>(connect->initial_modulation)),
-                      codeRateToString(static_cast<CodeRate>(connect->initial_code_rate)),
-                      static_cast<int>(connect->data_frame_cw_count),
-                      v2::decodeSNR(connect->measured_snr));
-        s += buf;
+        s += pickSummary(*connect);
     } else if (connect && header.type == v2::FrameType::CONNECT) {
         const auto forced = static_cast<WaveformMode>(connect->negotiated_mode);
         if (forced != WaveformMode::AUTO) {

@@ -137,6 +137,15 @@ inline constexpr size_t kBurstGroupFrames = 6;
 
 inline constexpr uint32_t kCarrierSenseSackCoalesceMs = 30;
 
+// The initiator's wait for the CONNECT_ACK to one CONNECT, its retry interval: four handshake
+// frame air times (handshakeControlFrameAirtimeMs) plus the carrier-sense coalescing slot. A
+// monitor waits as long for a tone CONNECT_ACK to a CONNECT it heard.
+inline uint32_t connectRetryIntervalMs(uint32_t control_airtime_ms) {
+    const uint64_t interval_ms = 4ULL * std::max<uint32_t>(1, control_airtime_ms) +
+                                 static_cast<uint64_t>(kCarrierSenseSackCoalesceMs);
+    return static_cast<uint32_t>(std::min<uint64_t>(interval_ms, 0xFFFFFFFFull));
+}
+
 // Primary tone-ACK listen-before-talk decision.  Decoder RX evidence is independent
 // of the carrier sense and the descriptor-derived air-end: it is the only surviving
 // signal in the descriptor/header-loss case where a valid classic DATA member arms

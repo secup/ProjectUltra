@@ -157,20 +157,8 @@ void Connection::handleConnectAckTone(
     const auto ack = v2::unpackConnectAckWord(v2::connectAckWordOf(payload));
     if (!ack) return;  // isToneBurstAckCandidatePlausible already refused it
     // The frame this tone replaces, as the responder would have serialized it.
-    v2::ConnectFrame f;
-    f.type = v2::FrameType::CONNECT_ACK;
-    f.src_hash = v2::hashCallsign(remote_call_);
-    f.dst_hash = v2::hashCallsign(local_call_);
-    f.negotiated_mode = static_cast<uint8_t>(ack->waveform);
-    f.initial_modulation = static_cast<uint8_t>(ack->modulation);
-    f.initial_code_rate = static_cast<uint8_t>(ack->code_rate);
-    f.measured_snr = v2::encodeSNR(ack->snr_db);
-    f.mode_capabilities = v2::encodeFadingIndex(ack->fading_index);
-    f.data_frame_cw_count = static_cast<uint8_t>(ack->cw_count);
-    f.ladder_rung_id = ack->rung;
-    if (ack->forced_profile) f.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
-    if (ack->phy_mask_v1) v2::setPhyMaskV1Capability(f);
-    f.tx_release_10ms = static_cast<uint8_t>(std::min<uint32_t>(255, (ack->tx_release_ms + 9) / 10));
+    const v2::ConnectFrame f =
+        v2::connectAckFrameOf(*ack, v2::hashCallsign(remote_call_), v2::hashCallsign(local_call_));
     LOG_MODEM(INFO,
               "Connection: CONNECT_ACK from %s heard as a tone burst (%u ms symbols): %s %s %s, "
               "%d cw, SNR %.0f dB",

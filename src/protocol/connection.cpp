@@ -1172,28 +1172,15 @@ uint32_t Connection::connectControlFrameAirtimeMs(int codewords) const {
         config_.forced_modulation == Modulation::D8PSK) {
         control_mod = config_.forced_modulation;
     }
-
-    const int connect_cw_count = std::max(1, codewords);
     // A 500 Hz session's handshake rides the narrowband MC-DPSK profile (4 carriers, 2.2 s chirp
     // preamble): its CONNECT is 9.3 s, not the wideband's ~5 s. Priced as wideband, the initiator's
     // CONNECT_ACK wait (4 x airtime) ended ~0.8 s after a prompt ACK arrived, and listen-before-talk
     // watched half a CONNECT (BUG-NARROW-HANDSHAKE-AIRTIME-MODEL).
     const bool narrowband = narrowband_override_ == WaveformMode::OFDM_NARROW ||
                             config_.preferred_mode == WaveformMode::OFDM_NARROW;
-    const auto timing = connection_policy::mcDpskFrameTiming(
-        control_mod,
-        narrowband ? connection_policy::kNarrowMCDPSKControlCarriers : config_.mc_dpsk_num_carriers,
-        narrowband ? connection_policy::kNarrowMCDPSKControlSamplesPerSymbol
-                   : config_.mc_dpsk_samples_per_symbol,
-        connect_cw_count);
-
-    const uint64_t airtime_ms =
-        static_cast<uint64_t>(connection_policy::mcDpskBurstAirtimeMs(
-            timing, 1,
-            narrowband ? connection_policy::kNarrowMCDPSKDualChirpPreambleMs
-                       : connection_policy::kMCDPSKDualChirpPreambleMs)) +
-        2ULL * static_cast<uint64_t>(connection_policy::kMCDPSKInterFrameGuardMs);
-    return static_cast<uint32_t>(std::min<uint64_t>(airtime_ms, 0xFFFFFFFFull));
+    return connection_policy::handshakeControlFrameAirtimeMs(
+        control_mod, config_.mc_dpsk_num_carriers, config_.mc_dpsk_samples_per_symbol, narrowband,
+        codewords);
 }
 
 // =============================================================================

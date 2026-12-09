@@ -112,6 +112,28 @@ inline std::optional<ConnectAckTone> unpackConnectAckWord(uint32_t w) {
     return a;
 }
 
+// The CONNECT_ACK frame a tone replaces, as the responder would have serialized it (its callsign
+// aside: the tone names no one). The initiator enters the session on it (Connection::
+// handleConnectAckTone), and a monitor that heard the call follows the session on it.
+inline ConnectFrame connectAckFrameOf(const ConnectAckTone& ack, uint32_t responder_hash,
+                                      uint32_t initiator_hash) {
+    ConnectFrame f;
+    f.type = FrameType::CONNECT_ACK;
+    f.src_hash = responder_hash;
+    f.dst_hash = initiator_hash;
+    f.negotiated_mode = static_cast<uint8_t>(ack.waveform);
+    f.initial_modulation = static_cast<uint8_t>(ack.modulation);
+    f.initial_code_rate = static_cast<uint8_t>(ack.code_rate);
+    f.measured_snr = encodeSNR(ack.snr_db);
+    f.mode_capabilities = encodeFadingIndex(ack.fading_index);
+    f.data_frame_cw_count = static_cast<uint8_t>(ack.cw_count);
+    f.ladder_rung_id = ack.rung;
+    if (ack.forced_profile) f.flags |= Flags::CONNECT_FORCED_PROFILE;
+    if (ack.phy_mask_v1) setPhyMaskV1Capability(f);
+    f.tx_release_10ms = static_cast<uint8_t>(std::min<uint32_t>(255, (ack.tx_release_ms + 9) / 10));
+    return f;
+}
+
 // The call's CRC domain: a 12-bit mix of the initiator's and the responder's 24-bit callsign hashes
 // (ordered), never the data ACKs' domain.
 inline uint16_t connectAckCrcDomain(uint32_t initiator_hash, uint32_t responder_hash) {

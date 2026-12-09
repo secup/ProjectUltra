@@ -1034,7 +1034,7 @@ target_include_directories(test_monitor_station PRIVATE
 target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
 # One CTest per test: the whole file ran 1121 s under ASan on 2026-12-08 03:58 and timed out at its
 # 1200 s guard (300 x 4, the sanitizer scaling below) on the next run, a runner ~35 % slower.
-foreach(_part follower queue addresses connect seq joinoff join ladder noise callbook)
+foreach(_part follower queue addresses connect seq joinoff join ladder noise callbook tone)
     add_test(NAME MonitorStation_${_part} COMMAND test_monitor_station info ${_part})
     set_tests_properties(MonitorStation_${_part} PROPERTIES TIMEOUT 300)
 endforeach()

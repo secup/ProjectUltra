@@ -1066,7 +1066,17 @@ wait's carrier search (`StreamingDecoder::setToneAckHandshakePrior`, set by `exp
 +- its phantom bound while the decoder's tracker holds no value, as a data ACK's wait searches around an
 uncertified tracker value, not the +-100 Hz acquisition range (at 200 ms symbols ~4 hypotheses instead of
 ~80); a window that expires unheard searches the whole range on the next CONNECT's
-(`consecutiveExpiredWindows`); no PONG reading, the whole range.
+(`consecutiveExpiredWindows`); no PONG reading, the whole range. (7) A monitor that heard a CONNECT with
+the flag waits as the initiator does (`SessionFollower::waitForToneConnectAck`, the station action
+`ConnectAckToneWait` on the initiator's receiver): the call's domain and band, at the widest-span floor
+with the same field-validity predicate, for the initiator's longest window (`connectRetryIntervalMs` of
+the DBPSK handshake frame plus the retry's back-off, half an interval), re-armed by each CONNECT retry it
+hears, ended by the CONNECT_ACK (tone or frame) or the session's first traffic. A tone it reads is the
+CONNECT_ACK frame it replaces (`v2::connectAckFrameOf`, the initiator's own): the pick on both
+receivers, shown as `CONNECT_ACK ... (tone, N ms symbols): <pick>`. No PONG prior: a bare chirp names no
+station, so the monitor cannot tell the PONG's reading from the PING's; it searches the whole range,
+and the tone seeds no receiver's CFO (each direction receiver reads its sender's offset itself,
+`MonitorCfoPrior`).
 **Why:** a CONNECT_ACK frame is 3.3 s (FAST) / 5.0 s wideband and 6.0 / 9.5 s at 500 Hz on the critical
 path of every connect; the tone is 0.4-3.4 s. The CRC domain makes a tone CONNECT_ACK verify only at the
 initiator of that call, never as a data ACK, and a data ACK never as it (2^-12 by accident).
@@ -1074,7 +1084,9 @@ initiator of that call, never as a data ACK, and a data ACK never as it (2^-12 b
 `Protocol` (`test_tone_connect_ack`: the handshake on the tone, the frame fallback, an initiator without
 the flag), `DualListenEngine` (`peerCfoAfterToneConnectAck`: the PONG seed, a contradicted reading, the
 tone alone; `toneConnectAckSearch`: searched at the PONG's 7.3 Hz and heard there, the whole range
-without a PONG).
+without a PONG), `MonitorStation_follower` (rule 7's wait: armed, re-armed, ended; the window) and
+`MonitorStation_tone` (rule 7 end to end: a real tone read in the call's domain; another call's domain, a
+data ACK and a CONNECT without the flag show nothing).
 
 ### INV-HANDSHAKE-COMBINE-001: failed 16-FSK handshake copies are demodulated jointly; a signed frame is not a PING
 

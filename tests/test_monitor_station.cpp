@@ -23,6 +23,12 @@
 //     at another rung through its rung ladder, within the stated bound; without it, the frame is
 //     lost. Wideband (16QAM R2/3) and 500 Hz (QPSK R2/3, on a pilot grid the receiver's own rung
 //     does not use: the frame-structure search must test the ladder's grids to acquire it at all).
+//  9. The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001, BUG-MONITOR-TONE-CONNECT-ACK): a CONNECT
+//     with CONNECT_TONE_ACK_OK sets the initiator's receiver waiting for one in the call's CRC
+//     domain, for the initiator's window (a retry re-arms it); the CONNECT_ACK or the session's
+//     traffic ends the wait. End to end: the monitor reads the pick from a real tone in the call's
+//     domain and shows it; a tone in another call's domain, a data ACK, or a tone after a CONNECT
+//     that did not ask for one shows nothing.
 //  8. The callbook (INV-CALLBOOK-001): a heard CONNECT whose callsign hashes to its address is
 //     learned (its peer, named by hash alone, is not); a later monitor run names a station heard by
 //     its address alone from it, as remembered ("~CALL"), never as a callsign heard.
@@ -32,6 +38,7 @@
 #include "gui/modem/monitor_station.hpp"
 #include "gui/modem/monitor_utc.hpp"
 #include "gui/modem/station_action.hpp"
+#include "protocol/connect_ack_tone.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
@@ -130,6 +137,14 @@ std::vector<std::string> actionsFor(const std::vector<Cmd>& cmds, int dir) {
                         break;
                     case StationAction::Kind::HandshakeConfirmed:
                         out.push_back("confirmed");
+                        break;
+                    case StationAction::Kind::ConnectAckToneWait:
+                        out.push_back(
+                            a.crc_domain == waveform::tone_burst_ack::kDataAckCrcDomain
+                                ? std::string("tonewait:off")
+                                : a.crc_domain == v2::connectAckCrcDomain(kA, kB)
+                                      ? std::string("tonewait:call")
+                                      : std::string("tonewait:other"));
                         break;
                     default:
                         out.push_back("other");
@@ -301,6 +316,70 @@ void testFollowerDerivation() {
         f.onFrame(connectFrom(1000, 0xFF, false, true));
         f.onFrame(heard(9000, v2::FrameType::CONNECT_NAK, kB, kA));
         check(f.ended() && f.endReason() == "CONNECT_NAK", "CONNECT_NAK ends the session");
+    }
+    {
+        // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001): the CONNECT says its sender hears one.
+        auto toneConnect = [](int64_t t_ms, bool narrowband, bool idle) {
+            auto c = connectFrom(t_ms, 0xFF, narrowband, idle);
+            c.connect->flags |= v2::Flags::CONNECT_TONE_ACK_OK;
+            return c;
+        };
+        SessionFollower f(kA, kB, 0);
+        const auto c = f.onFrame(toneConnect(1000, false, true));
+        expectActions(c, SessionFollower::kHearsResponder, "create " + connecting + " tonewait:call",
+                      "CONNECT asking for a tone CONNECT_ACK: the initiator's receiver waits for one "
+                      "in the call's CRC domain");
+        namespace cp = protocol::connection_policy;
+        const protocol::ConnectionConfig config{};
+        auto interval = [&](bool narrowband) {
+            return cp::connectRetryIntervalMs(cp::handshakeControlFrameAirtimeMs(
+                Modulation::DBPSK, config.mc_dpsk_num_carriers, config.mc_dpsk_samples_per_symbol,
+                narrowband, v2::kConnectFrameCodewords));
+        };
+        uint32_t window = 0;
+        bool narrow_flag = true;
+        for (const auto& cmd : c) {
+            if (cmd.kind == Cmd::Kind::Apply &&
+                cmd.action.kind == StationAction::Kind::ConnectAckToneWait) {
+                window = cmd.action.window_ms;
+                narrow_flag = cmd.action.enabled;
+            }
+        }
+        check(window == interval(false) + interval(false) / 2 && !narrow_flag,
+              "...for the initiator's longest wait: its retry interval plus the retry back-off (" +
+                  std::to_string(window) + " ms), on the wideband band");
+        expectActions(f.onFrame(toneConnect(9000, false, false)), SessionFollower::kHearsResponder,
+                      "tonewait:call", "a CONNECT retry re-arms the wait (the cached answer is a tone)");
+        const auto a = f.onFrame(connectAckFrom(12000, WaveformMode::OFDM_CHIRP, Modulation::QPSK,
+                                                CodeRate::R1_2, 8, false));
+        expectActions(a, SessionFollower::kHearsResponder,
+                      wide + " phymask:on " + connected + " confirmed mode:QPSK/R1/2/8 tonewait:off",
+                      "the CONNECT_ACK ends the wait (after the pick: the session's band)");
+        check(f.onFrame(toneConnect(14000, false, false)).empty(),
+              "a CONNECT after the pick: no new wait");
+
+        SessionFollower g(kA, kB, 0);
+        const auto gc = g.onFrame(toneConnect(1000, true, true));
+        for (const auto& cmd : gc) {
+            if (cmd.kind == Cmd::Kind::Apply &&
+                cmd.action.kind == StationAction::Kind::ConnectAckToneWait) {
+                window = cmd.action.window_ms;
+                narrow_flag = cmd.action.enabled;
+            }
+        }
+        check(narrow_flag && window == interval(true) + interval(true) / 2 &&
+                  interval(true) > interval(false),
+              "a 500 Hz call: its band and its longer handshake's window (" +
+                  std::to_string(window) + " ms)");
+        expectActions(g.onFrame(heard(30000, v2::FrameType::TURN_REQUEST, kB, kA)),
+                      SessionFollower::kHearsResponder,
+                      narrow + " phymask:on " + connected + " confirmed tonewait:off",
+                      "the CONNECT_ACK missed: the session's traffic ends the wait");
+
+        SessionFollower h(kA, kB, 0);
+        expectActions(h.onFrame(connectFrom(1000, 0xFF, false, true)), SessionFollower::kHearsResponder,
+                      "create " + connecting,
+                      "a CONNECT that does not ask for a tone CONNECT_ACK: no wait");
     }
     {
         // Silence: the protocol's peer-silent link-loss bound (Connection::peerSilentLinkLostMs) at
@@ -631,7 +710,7 @@ void testSeqShownOnlyWhereMeaningful() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Joining mid-QSO (INV-MONITOR-SEED-001): a monitor that never heard the CONNECT.
+
 Bytes textBytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
 
 struct Collected {
@@ -671,6 +750,72 @@ std::vector<float> airOf(const std::vector<std::vector<float>>& bursts, uint32_t
     std::normal_distribution<double> noise(0.0, 1e-3);
     for (auto& v : air) v += static_cast<float>(noise(rng));
     return air;
+}
+
+// The tone CONNECT_ACK end to end (INV-HANDSHAKE-TONE-ACK-001, BUG-MONITOR-TONE-CONNECT-ACK): the
+// CONNECT, then the responder's answer as one tone burst (25 ms symbols), each from its own
+// transmitter. Only the call's own domain, after a CONNECT that asked for a tone, is the answer.
+void testToneConnectAck() {
+    std::printf("\n--- MonitorStation: a tone CONNECT_ACK read in the call's CRC domain ---\n");
+    namespace tba = waveform::tone_burst_ack;
+    v2::ConnectAckTone pick;
+    pick.waveform = WaveformMode::OFDM_CHIRP;
+    pick.modulation = Modulation::QPSK;
+    pick.code_rate = CodeRate::R1_2;
+    pick.cw_count = 4;
+    pick.rung = protocol::LadderRungId::OFDM_CHIRP;
+    pick.phy_mask_v1 = true;
+    pick.snr_db = 12.0f;
+    pick.fading_index = 0.2f;
+    const uint32_t kW = v2::hashCallsign("W1AW");
+    struct Arm {
+        const char* what;
+        bool asks_for_tone;
+        uint16_t domain;
+        bool shown;
+    };
+    const Arm arms[] = {
+        {"the call's domain", true, v2::connectAckCrcDomain(kA, kB), true},
+        {"another call's domain (VE2ABC -> W1AW)", true, v2::connectAckCrcDomain(kA, kW), false},
+        {"a data ACK (domain 0)", true, tba::kDataAckCrcDomain, false},
+        {"the CONNECT did not ask for a tone", false, v2::connectAckCrcDomain(kA, kB), false},
+    };
+    uint32_t seed = 31;
+    for (const auto& arm : arms) {
+        ModemEngine alpha;
+        auto connect = v2::ConnectFrame::makeConnect(
+            kAlpha, kBravo, protocol::ConnectionConfig{}.mode_capabilities, 0xFF);
+        if (arm.asks_for_tone) connect.flags |= v2::Flags::CONNECT_TONE_ACK_OK;
+        ModemEngine bravo;
+        const auto tone = bravo.transmitConnectAckTone(
+            v2::connectAckTonePayload(v2::packConnectAckWord(pick)), 25, arm.domain, false);
+        MonitorStation monitor;
+        Collected c;
+        feedMonitor(monitor, airOf({alpha.transmit(connect.serialize()), tone}, seed++), c);
+        int acks = 0;
+        std::string summary;
+        for (const auto& ev : c.events) {
+            if (ev.kind == MonitorEvent::Kind::Frame && ev.has_frame_type &&
+                ev.frame_type == v2::FrameType::CONNECT_ACK) {
+                ++acks;
+                summary = ev.summary;
+                check(ev.from_hash == kB && ev.to_hash == kA && ev.frame_bytes == 4 && !ev.has_mode,
+                      std::string(arm.what) + ": from the responder to the initiator, the word's 4 "
+                      "bytes, no frame mode");
+            }
+        }
+        if (arm.shown) {
+            check(acks == 1 && summary.find("(tone, 25 ms symbols)") != std::string::npos &&
+                      summary.find("OFDM-CHIRP QPSK R1/2, 4 codewords/frame, peer SNR 12.0 dB") !=
+                          std::string::npos,
+                  std::string(arm.what) + ": the CONNECT_ACK and its pick shown once (\"" +
+                      summary + "\")");
+        } else {
+            check(acks == 0, std::string(arm.what) + ": no CONNECT_ACK shown (" +
+                                 std::to_string(acks) + ")");
+        }
+        check(monitor.followedSessions() == 1, std::string(arm.what) + ": the call followed");
+    }
 }
 
 void testJoinBySeedThenIdentified() {
@@ -909,6 +1054,7 @@ int main(int argc, char** argv) {
     run("ladder", testLoneFrameRungLadder);
     run("noise", testNoiseShowsNothing);
     run("callbook", testCallbookNames);
+    run("tone", testToneConnectAck);
     if (!matched) {
         std::printf("no test named \"%s\"\n", only.c_str());
         return 2;

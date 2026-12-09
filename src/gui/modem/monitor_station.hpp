@@ -233,6 +233,8 @@ private:
     std::vector<Command> onConnect(const Heard& f);
     std::vector<Command> onConnectAck(const Heard& f);
     void applyPick(std::vector<Command>& out, int direction, bool include_state);
+    void waitForToneConnectAck(std::vector<Command>& out);
+    void endToneConnectAckWait(std::vector<Command>& out);
 
     uint32_t initiator_;
     uint32_t responder_;
@@ -249,6 +251,9 @@ private:
     int64_t end_t_ms_ = 0;
     bool narrowband_ = false;
     bool phy_mask_ = false;
+    // The initiator's receiver listens for a tone CONNECT_ACK in the call's CRC domain (the CONNECT
+    // said its sender hears one: CONNECT_TONE_ACK_OK), as the initiator does.
+    bool tone_wait_ = false;
     // The connect pick (CONNECT_ACK), when heard.
     bool pick_known_ = false;
     protocol::WaveformMode waveform_ = protocol::WaveformMode::OFDM_CHIRP;
@@ -342,6 +347,7 @@ private:
     std::unique_ptr<Receiver> makeReceiver(const std::string& label);
     std::unique_ptr<Receiver> makeScout(protocol::WaveformMode waveform);
     void handleReport(Receiver* by, Report& report, bool isolate = true);
+    void handleToneConnectAck(Receiver* by, const Report& report);
     void noteSeedCandidate(Receiver* by, int64_t t_ms);
     void releaseHeld(PendingSeed& pending, uint32_t src, uint32_t dst);
     void notePairHeard(uint32_t src, uint32_t dst, int64_t t_ms);

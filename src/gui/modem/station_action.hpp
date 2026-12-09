@@ -34,6 +34,10 @@ struct StationAction {
         Crossing,            // waveform follow: crossConnectedWaveform
         ToneAckArm,          // the sender armed its tone-ACK monitor (Connection, after a burst)
         RxRungPrior,         // the rung the station's tone ACK commanded (enabled; else none)
+        // An initiator's wait for a tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001): tone bursts
+        // verified in crc_domain, the call's, on the call's band (enabled: 500 Hz) for window_ms;
+        // the data-ACK domain ends the wait (ModemEngine::expectConnectAckTone).
+        ConnectAckToneWait,
     };
     int64_t t_ms = 0;
     Kind kind = Kind::ConnectionState;
@@ -47,6 +51,7 @@ struct StationAction {
     bool has_code_rate = false;
     int cw_count = 0;
     uint32_t window_ms = 0;
+    uint16_t crc_domain = 0;  // ConnectAckToneWait
     std::string source_event;
 };
 

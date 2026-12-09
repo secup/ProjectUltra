@@ -592,3 +592,7 @@ thread of its own after merging what the file holds; never in a report bundle or
 7. A joined direction's first message (provisional text objects) and remembered callsigns (the callbook). BUILT
    2026-12-08 (above, "Step 7 as built"; INV-MONITOR-TEXT-001, INV-CALLBOOK-001; CTest `MonitorTraffic`,
    `Callbook`, `MonitorStation`, `TNCSession`).
+8. The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001 rule 7, BUG-MONITOR-TONE-CONNECT-ACK). BUILT 2026-12-09: the
+   follower waits for it as the initiator does (the call's CRC domain, band and longest window) and follows a
+   tone it reads as the frame it replaces; shown "(tone, N ms symbols)" with the pick. CTest `MonitorStation`
+   (`follower`, `tone`); 10/10 recorded calls, every other event the same (CHANGELOG 2026-12-09).

@@ -13,7 +13,9 @@
 # DATA and control frames, matched by the FNV-1a 64 of the frame bytes as multisets (a frame sent
 # twice and decoded twice counts twice). Not scored as frames: tone ACKs and burst descriptors (the
 # monitor reports neither), burst pad members (seq 0xFFFE, not traffic) and PINGs (no addresses:
-# counted apart, the stations' against the monitor's). A frame the monitor decoded and the receiving station did
+# counted apart, the stations' against the monitor's). A tone CONNECT_ACK the monitor read
+# (INV-HANDSHAKE-TONE-ACK-001: a 32-bit word, no frame bytes; its line says "(tone, N ms symbols)")
+# is counted apart too, against the tones the responder keyed ("Sent CONNECT_ACK as a tone burst"). A frame the monitor decoded and the receiving station did
 # not is checked against what the sender sent: the same (type, seq) decoded by the station in
 # another transmission (a resend: its burst position, hence its bytes, differ), a DATA seq the
 # sender's log says it sent, or a control frame type the sender's log says it sent (a DISCONNECT the
@@ -187,7 +189,8 @@ def parse(path):
         seq = int(s.group(1)) if s else no_seq(typ)
         a = aid_re.search(line)
         frames.append({"t": float(m.group(1)), "type": typ, "from": frm, "to": to, "seq": seq,
-                       "id": i.group(1), "aid": a.group(1) if a else None, "line": line})
+                       "id": i.group(1), "aid": a.group(1) if a else None, "line": line,
+                       "tone": typ == "CONNECT_ACK" and rest.startswith(" (tone,")})
     return frames, nsessions, pings, headerless, idents, rekeys
 
 def direction_of(frm, to):
@@ -209,8 +212,12 @@ if reference:
             ref_by_aid.setdefault(f["aid"], (direction_of(f["from"], f["to"]), f["id"]))
 monitor = []          # (direction, type, seq, fnv, line)
 placeholder_ident = placeholder_ref = 0
+tone_acks_heard = []  # the tone CONNECT_ACKs the monitor read: (direction, line)
 for f in parsed:
     direction, fnv = direction_of(f["from"], f["to"]), f["id"]
+    if f["tone"]:
+        tone_acks_heard.append((direction, f["line"]))
+        continue
     if f["from"].startswith("?") or f["to"].startswith("?"):
         pair = idents.get((f["from"], f["to"]))
         if pair and fnv in rekeys:
@@ -243,6 +250,14 @@ def sent_control_types(station):
             if mm and mm.group(1) != "DATA":
                 types.add(mm.group(1))
     return types
+
+def tone_connect_acks_keyed(station):
+    # Connection's line for a CONNECT_ACK keyed as a tone (INV-HANDSHAKE-TONE-ACK-001).
+    path = f"{out}/{station}.log"
+    if not os.path.exists(path):
+        return 0
+    return sum(1 for line in open(path, encoding="utf-8", errors="replace")
+               if "Connection: Sent CONNECT_ACK as a tone burst" in line)
 
 rows, env, unexplained, misattributed_lines, coverage = [], {}, [], [], []
 totals = collections.Counter()
@@ -305,6 +320,9 @@ for direction, receiver, sender in (("AB", "bravo", "alpha"), ("BA", "alpha", "b
 env["UNATTRIBUTED_FRAMES"] = sum(1 for f in monitor if f[0] not in ("AB", "BA")) + len(headerless)
 env["UNEXPLAINED"] = totals["unexplained"] + env["UNATTRIBUTED_FRAMES"]
 env["MISATTRIBUTED"] = totals["misattributed"]
+env["TONE_CONNECT_ACK_KEYED"] = tone_connect_acks_keyed("bravo") + tone_connect_acks_keyed("alpha")
+env["TONE_CONNECT_ACK_HEARD"] = len(tone_acks_heard)
+env["TONE_CONNECT_ACK_HEARD_BA"] = sum(1 for d, _ in tone_acks_heard if d == "BA")
 env["MONITOR_SESSIONS"] = sessions
 env["PINGS"] = monitor_pings
 env["PLACEHOLDER_IDENTIFIED"] = placeholder_ident
@@ -372,6 +390,8 @@ print(f"replay vs live (live_only / replay_only): BRAVO {env['AB_REPLAY_LIVE_ONL
       f"  ALPHA {env['BA_REPLAY_LIVE_ONLY']}/{env['BA_REPLAY_ONLY']}")
 print(f"monitor sessions {sessions}, unattributed frames {env['UNATTRIBUTED_FRAMES']}, PINGs: "
       f"monitor {monitor_pings}, BRAVO decoded {env['AB_STATION_PINGS']}, ALPHA {env['BA_STATION_PINGS']}")
+print(f"tone CONNECT_ACK: the responder keyed {env['TONE_CONNECT_ACK_KEYED']}, the monitor read "
+      f"{env['TONE_CONNECT_ACK_HEARD']} ({env['TONE_CONNECT_ACK_HEARD_BA']} BRAVO -> ALPHA)")
 if placeholder_ident or placeholder_ref:
     print(f"placeholder frames: {placeholder_ident} identified (re-keyed), {placeholder_ref} by the "
           f"reference's address-free id")

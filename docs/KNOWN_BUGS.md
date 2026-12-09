@@ -30,7 +30,7 @@ BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
-BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-PING-SSB-FILTER-TRAINING-UNSEEN (P3, NEEDS MEASUREMENT on more seeds). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the unmerged station-id branch). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-PING-SSB-FILTER-TRAINING-UNSEEN (P3, NEEDS MEASUREMENT on more seeds). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
@@ -47,13 +47,6 @@ chirp is still found (base `nb20` s43: 2 fallbacks, anchor at 34.6 s).
 **Next:** a fallback taken while a full anchor is expected must not move the search past audio a chirp
 search has not seen (or the chirp search runs first on the same window); measure the first-group loss rate
 on 20+ seeds before and after.
-
-### BUG-MONITOR-TONE-CONNECT-ACK (open, 2026-12-08) — P4 (monitor): a listen-only monitor does not decode a tone CONNECT_ACK
-It follows the session on (OFDM descriptors; GUI 2026-12-08: 6/6 files CRC OK wideband and 500 Hz) but
-learns neither the responder's pick from the handshake nor its call: the station shows as `#xxxxxx` (or
-`~CALL` from the callbook) until its first IDENT, which INV-STATION-ID-001 makes due at once for a station
-whose CONNECT_ACK went as a tone. Fix: a monitor that heard the CONNECT knows both hashes, so it can verify
-the tone in the call's CRC domain (`connectAckCrcDomain`) and read the word.
 
 ### BUG-PING-SSB-FILTER-TRAINING-UNSEEN (open, 2026-12-08; found measuring the GUI gate's filter check) — P3, NEEDS MEASUREMENT on more seeds: a wideband caller never connects through a 1.2-1.5 kHz IF filter, even with a clean chirp
 A wideband caller (the 300-2700 Hz PING chirp) behind a narrow IF filter at AWGN 20 never connects, although the

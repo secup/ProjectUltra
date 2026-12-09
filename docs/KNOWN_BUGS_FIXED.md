@@ -3,6 +3,18 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MONITOR-TONE-CONNECT-ACK (FIXED 2026-12-09; open since 2026-12-08, the tone CONNECT_ACK's GUI A/B) — P4 (monitor): a listen-only monitor did not decode a tone CONNECT_ACK
+**Symptom:** the monitor followed tone-answered sessions on (OFDM descriptors; GUI 2026-12-08: 6/6 files CRC OK
+wideband and 500 Hz) but showed no CONNECT_ACK and learned no connect pick. The responder appeared as `#xxxxxx` (or
+`~CALL` from the callbook) until its first IDENT.
+**Fix:** the monitor's follower waits for the tone as the initiator does: the call's CRC domain and band, the
+widest-span floor, the initiator's longest window, restarted by each CONNECT retry heard. It follows a tone it
+reads as the CONNECT_ACK frame it replaces (`v2::connectAckFrameOf`) and shows it with the pick
+(INV-HANDSHAKE-TONE-ACK-001 rule 7; CHANGELOG 2026-12-09). The callsign still comes only from the IDENT: the
+tone carries none.
+**Test:** `MonitorStation_tone`, `MonitorStation_follower`. On 10 recorded calls, main vs the fix on the same
+audio: 10/10 tone CONNECT_ACKs shown with their pick, every other event and intercepted file identical.
+
 ### BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (FIXED 2026-12-09; found in the tone CONNECT_ACK's low-SNR GUI A/B, before main) — P2 (connect at the floor): a responder keyed its first tone CONNECT_ACK on the staircase's 25 ms start value, whatever the CONNECT read
 **Symptom:** GUI gate, AWGN -10 dB, 7.3 Hz, 1 KB, seeds 42/43, main cc4cddf5 vs station-id 8e51c31e: the responder
 heard the 16-FSK CONNECT retry (read -15.7 / -15.2 dB), keyed a tone CONNECT_ACK at **25 ms** symbols (850 ms), the
