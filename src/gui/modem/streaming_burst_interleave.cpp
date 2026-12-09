@@ -807,6 +807,11 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     std::vector<float> block(burst_min_block_);
     size_t block_start_pos = burst_next_pos_;
     const size_t abs_burst = copyBurstBlockFromRing(block);
+    // A reset since this pass began rewound the ring under the copy: wait for the boundary, which
+    // applies it (no member from a rewound ring, no group callback on stale state).
+    if (reset_generation_.load(std::memory_order_acquire) != pass_generation_) {
+        return BurstFrameResult::WAITING;
+    }
 
     // Energy check. In a marked burst group, represent a weak/missing physical
     // frame as zero-confidence LLR erasures and keep collecting the rest of the

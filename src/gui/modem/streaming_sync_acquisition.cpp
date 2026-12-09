@@ -484,7 +484,7 @@ void StreamingDecoder::searchForSync() {
     SyncSearchAttempt ctx;
     // Save generation counter - if reset() is called during our search,
     // we'll detect it and discard our results
-    ctx.gen_at_start = reset_generation_.load();
+    ctx.gen_at_start = pass_generation_;  // the boundary's: a reset since it is seen
 
     // Get preamble size from waveform
     size_t preamble = static_cast<size_t>(waveform_->getPreambleSamples());

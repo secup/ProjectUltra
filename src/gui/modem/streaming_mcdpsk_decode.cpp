@@ -889,6 +889,8 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
                 sync_controller_.ring_.wrapRingIndexLocked(mc_burst_next_pos_ + i)];
         }
     }
+    // A reset since this pass began rewound the ring under the copy: the boundary applies it.
+    if (reset_generation_.load(std::memory_order_acquire) != pass_generation_) return;
 
     // The burst is over when the next frame's window reads as this burst's own noise (the same
     // in-band test as the v2 continuation, BUG-RX-ABSOLUTE-LEVEL) - unless the frame before it

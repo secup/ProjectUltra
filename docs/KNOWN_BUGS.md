@@ -81,9 +81,13 @@ and never used). PROVEN: CTest `ResetFeedRace` (`tests/test_reset_feed_race.cpp`
 `setConnected` toggled every 3 ms; Windows Release, 8 runs per arm): `ULTRA_RESET_FEED_MODE=sync` (synchronous decode,
 resets between feeds on one thread - nothing concurrent) 0/8 crashes; `decode` (the engine's decode thread, resets on
 the feeding thread - the main-loop pattern) 4/8 segmentation faults; default (resets on a thread of their own) 7/8.
-Fix not designed (INV-LOCK-ORDER-FEED-001: an engine-level lock between feed and reset recreates the
-BUG-TNC-QUIESCE-DEADLOCK inversion; the shape to evaluate is a reconfiguration recorded and applied by the decoder's
-owning thread at a frame boundary, as `StreamingEncoder::applyPendingNarrowbandControl` does).
+TSan (Mac, 2026-12-08): sync 0 reports, decode 5-6, thread 0-1 (setConnected -> StreamingDecoder::reset / setMode
+against processBuffer, searchForSync, planSyncSearch, the backstop, feedAudio). FIX IN REVIEW (win/reset-feed-race):
+docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md - the decode thread owns its applied state (mode, session, waveform,
+decode state); setters write requested state under the ring mutex and the owner applies it at the top of each pass.
+Commit 1 (setMode/setOFDMConfig/endCallBandwidth) took the crashes to 0/8 in every arm; commit 2 (reset() split,
+atomic anchor flags, boundary generation, cursor re-apply, overflow post) passes all four arms 0/8 and full CTest.
+Open until TSan shows 0 reports in all four arms and the GUI A/A/B passes.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

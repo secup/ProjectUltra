@@ -413,7 +413,7 @@ void StreamingDecoder::decodeCurrentFrame() {
                                 handshake_profile_cleanup);
 
     FrameDecodeAttempt ctx;
-    ctx.gen_at_start = reset_generation_.load(std::memory_order_acquire);
+    ctx.gen_at_start = pass_generation_;  // the boundary's: a reset since it is seen
     ctx.is_ofdm = protocol::isOFDMMode(mode_);
     monitor_candidate_this_frame_ = false;
 

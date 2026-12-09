@@ -98,6 +98,33 @@ Owner context: a setter applies at once (no posting) when the caller is the owne
 run yet (`decode_thread_id_` unset): synchronous mode, construction, and tests that set and inspect on one thread
 behave exactly as before; a setter called by the owner from a callback inside a pass posts (`in_pass_`).
 
+## Commit 2: what the audits found and changed
+
+- reset() split: the ring, the atomics, the stats, the CFO tracker (own mutex) and the anchor-wait flag reset at the
+  call; the decode-owned half (`resetDecodeOwnedLocked`) is posted (`pending_decode_reset_`, the Doppler pool flag
+  OR-composed) and applied at the boundary; the tone-ACK offset (feeder-owned) is cleared by the feeder at
+  `feedAudio` entry (`tone_ack_offset_reset_requested_`). `configureListener`'s reset of the listener goes through the
+  same split. `preserve_anchor_wait` reads the requested session; successive resets AND (a non-preserving one clears
+  the flag the next one reads).
+- Anchor flags (`expect_full_ofdm_anchor_`, `announced_chirp_anchor_`) are `std::atomic<bool>`, not a boundary
+  snapshot: besides the setters, the owner itself writes them mid-pass (ofdm_decode 1718/1729/1827/3331/3356,
+  sync_controller 41/339), so a snapshot would leave writer-writer races. Each read is one decision.
+- Amendment 2 (ring window): no ring access can go out of range (every index is wrapped, or clamped to
+  [oldest, total_fed_]). A position held across a reset reads zeros or wrong-epoch audio. Fixed: the generation the
+  pass checks against is taken at the boundary (`pass_generation_`; the mid-pass snapshots at sync_acquisition 487 and
+  ofdm_decode 416 missed a reset between the boundary and the snapshot); the burst-member copy and the MC-DPSK
+  continuation copy (no check before) abandon on a reset since the boundary; the search cursor and floor computed at the
+  call are re-applied at the boundary (`pending_cursor_abs_`: setMode live audio, reset the epoch start, an overflow
+  moves it forward), so cursor writes the pass made from stale positions do not survive; the boundary also clears the
+  atomics a pass can re-store from stale state (air end, turn end, provisional anchor, last anchor) and the
+  frame-arrival prediction (`clearEpochPositionsLocked`) - a stale air end held ACKs through
+  `burstAirSamplesRemaining`. The feed's overflow path no longer clears decode-owned buffers on the feeding thread: it
+  bumps the generation and posts `pending_overflow_decode_reset_`.
+- Amendment 3 (getter lag): no consumer that gates TX or the protocol reads the applied mode/connected/state:
+  carrier sense reads only the spectral detector; `isSynced` and `getDecoderModulation/CodeRate` feed displays, the
+  monitor and the replay tool. `burstAirSamplesRemaining` / `msSinceLastGroupAnchor` (ACK defer/drop, control retries)
+  were exposed to stale re-stores, fixed above.
+
 ## Proof plan
 
 Commit 1: `mode_`/`connected_`/`waveform_` requested/applied (and `setCarrierLdpcInterleaver` as pending). Commit 2:

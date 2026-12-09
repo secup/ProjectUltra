@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 // SyncController — the OFDM sync STATE and the policy decisions over it: the audio ring and its
 // search cursor / floor, the warm-sync timing prediction (confidence, misses, the derived
 // WarmSyncPhase), the anchor expectations, the light-sync acceptance rule (acceptLightSyncCandidate),
@@ -278,13 +280,16 @@ public:
 
     size_t   next_expected_frame_sample_ = 0;        // predicted next-frame absolute sample
     bool     next_expected_frame_sample_valid_ = false;
-    bool     expect_full_ofdm_anchor_ = false;       // force a full chirp on the next anchor
+    // Atomic: set by the session's setters on other threads (under the ring mutex) and read and
+    // toggled by the decode thread mid-pass (docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md). Each read
+    // is one decision; no pair of fields is read together.
+    std::atomic<bool> expect_full_ofdm_anchor_{false};  // force a full chirp on the next anchor
                                                      // (also toggled by the burst decode path)
     // The last descriptor ANNOUNCED a full chirp+LTS for its data group (BURST_FLAG_CURRENT_GROUP_
     // FULL_ANCHOR: a resend or a mode switch): the chirp is known to be on the air, so a 500 Hz
     // receiver searches for it rather than run the structure detector (StreamingDecoder::
     // searchForSync). Cleared on the next accepted sync.
-    bool     announced_chirp_anchor_ = false;
+    std::atomic<bool> announced_chirp_anchor_{false};
     // BUG-DECODE-BACKLOG load-shed applies ONLY to real-time audio (GUI/rig/
     // OTASim). Batch decode (tests, file tools) legitimately feeds faster than
     // real time and must never shed. Default OFF; the production engine opts in.

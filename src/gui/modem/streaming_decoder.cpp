@@ -404,6 +404,9 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
         }
         // INV-CFO-007 (sender side): an ACK proved the reverse link moved beyond the tracked
         // value's bound; search around it until the tracker catches up (a chirp from the peer).
+        if (tone_ack_offset_reset_requested_.exchange(false, std::memory_order_acq_rel)) {
+            tone_ack_offset_hz_ = std::numeric_limits<float>::quiet_NaN();
+        }
         if (std::isfinite(tone_ack_offset_hz_)) {
             const bool caught_up =
                 cfo_tracker_.established() &&
@@ -487,24 +490,18 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
     if (overflow.overflow) {
         sync_controller_.ring_.correlation_pos_ = overflow.new_correlation_pos;
         sync_controller_.ring_.setSearchFloorLocked(sync_controller_.ring_.ringPosToAbsoluteLocked(sync_controller_.ring_.correlation_pos_));
-        // The saved detector window belongs to audio the overflow policy has
-        // explicitly discarded. It cannot be replayed in the new receive epoch.
-        deferred_future_sync_ = {};
-
-        // Once overloaded, any in-flight frame context is stale. Force a clean
-        // resync from current audio instead of chasing old sync positions.
-        bool reset_decode_state = false;
-        if (state_ != DecoderState::SEARCHING ||
-            sync_controller_.have_burst_descriptor_) {
-            state_ = DecoderState::SEARCHING;
-            pending_total_cw_ = 0;
-            deferActiveBurstDescriptorGeometryResetLocked();
-            burst_soft_buffer_.clear();
-            burst_predecoded_.clear();
-            descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
-            burst_metric_templates_.clear();
-            reset_decode_state = true;
+        // The saved detector window belongs to audio the overflow policy has explicitly discarded,
+        // and any in-flight frame context is stale: the decode thread drops both and resyncs from
+        // current audio at its next boundary (it owns that state; this is the feeding thread).
+        // The pass in flight abandons on the generation.
+        reset_generation_.fetch_add(1);
+        pending_overflow_decode_reset_ = true;
+        if (pending_cursor_) {
+            pending_cursor_abs_ = std::max(pending_cursor_abs_, sync_controller_.ring_.ringPosToAbsoluteLocked(
+                                                                    overflow.new_correlation_pos));
+            pending_floor_valid_ = true;
         }
+        const bool reset_decode_state = true;
 
         overflow_events_++;
         {
@@ -597,6 +594,26 @@ void StreamingDecoder::processBuffer() {
         // The session's requests since the last boundary (setMode / setOFDMConfig / endCallBandwidth /
         // waveform options), before any rebuild below - they may configure the waveform it installs.
         applyPendingModeLocked();
+        if (pending_decode_reset_) {
+            resetDecodeOwnedLocked(pending_decode_reset_doppler_);
+            pending_decode_reset_ = false;
+            pending_decode_reset_doppler_ = false;
+        }
+        if (pending_overflow_decode_reset_) {
+            pending_overflow_decode_reset_ = false;
+            deferred_future_sync_ = {};
+            if (state_ != DecoderState::SEARCHING || sync_controller_.have_burst_descriptor_) {
+                state_ = DecoderState::SEARCHING;
+                pending_total_cw_ = 0;
+                deferActiveBurstDescriptorGeometryResetLocked();
+                burst_soft_buffer_.clear();
+                burst_predecoded_.clear();
+                descriptor_group_size_locked_ = false;
+                burst_metric_templates_.clear();
+            }
+        }
+        applyPendingCursorLocked();
+        pass_generation_ = reset_generation_.load(std::memory_order_acquire);
         // A reset requested off this thread (BUG-DECODER-RESET-MID-DECODE): apply it here, before
         // any pending rebuild below replaces the waveform and before any decode work.
         if (waveform_reset_pending_) {
@@ -1032,6 +1049,9 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     sync_controller_.expect_full_ofdm_anchor_ = false;
     sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.write_pos_;
     sync_controller_.ring_.setSearchFloorLocked(sync_controller_.ring_.total_fed_);
+    pending_cursor_ = true;
+    pending_cursor_abs_ = sync_controller_.ring_.total_fed_;
+    pending_floor_valid_ = true;
     burst_air_end_provisional_.store(false, std::memory_order_relaxed);
     provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
     provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
@@ -1074,6 +1094,7 @@ void StreamingDecoder::applyPendingModeLocked() {
     }
     if (!pending_mode_apply_) return;
     pending_mode_apply_ = false;
+    clearEpochPositionsLocked(/*clear_last_anchor=*/false);
     mode_ = req_mode_;
     connected_ = req_connected_;
     if (pending_mode_connected_changed_) {
@@ -1375,8 +1396,8 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
         waveform_ && waveform_->getPilotSpacing() ==
                          static_cast<int>(config.pilot_spacing);
     const bool preserve_full_anchor = same_grid_reconfig
-        ? sync_controller_.expect_full_ofdm_anchor_
-        : (sync_controller_.expect_full_ofdm_anchor_ ||
+        ? sync_controller_.expect_full_ofdm_anchor_.load()
+        : (sync_controller_.expect_full_ofdm_anchor_.load() ||
            mode == protocol::WaveformMode::OFDM_CHIRP);
 
     mode_ = mode;
@@ -1618,22 +1639,15 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // lost (repeatedly: the re-arm needs 4 light rejects, and the next ACK TX would
     // disarm it again — a long blackout on a calm channel). The ring wipe itself is correct (the capture gap holds no
     // audio); the ARMING must survive the turnaround.
+    // From the REQUESTED session (docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md), at call time. Several
+    // resets before one boundary compose as the AND: a reset that does not preserve clears the wait
+    // (just below), and a later preserving one reads the cleared flag.
     const bool preserve_anchor_wait =
-        connected_ && protocol::isOFDMMode(mode_) &&
+        req_connected_ && protocol::isOFDMMode(req_mode_) &&
         sync_controller_.expect_full_ofdm_anchor_;
 
     sync_controller_.ring_.write_pos_ = 0;
     sync_controller_.ring_.correlation_pos_ = 0;
-    sync_position_ = 0;
-    deferred_future_sync_ = {};
-    pending_handshake_mcdpsk_connect_ = {};
-    sync_correlation_ = 0.0f;
-    sync_gap_error_samples_ = 0.0f;
-    sync_chirp_cfo_hz_ = 0.0f;
-    sync_cfo_step_hypothesis_hz_ = std::numeric_limits<float>::quiet_NaN();
-    mc_burst_step_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
-    mc_step_tried_sync_abs_ = SIZE_MAX;
-    mc_step_tried_rungs_ = 0;
     sync_controller_.ring_.total_fed_ = 0;
     noise_floor_history_.clear();  // keyed by the old epoch's positions
     // Absolute positions restart with total_fed_: a load-shed protection from the previous epoch
@@ -1650,33 +1664,12 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
                   "[%s] ANCHOR-WAIT preserved across reset (connected-OFDM turnaround)",
                   log_prefix_.c_str());
     }
-    sync_from_warm_timed_window_ = false;
     resetFrameArrivalTrackingLocked();
-    state_ = DecoderState::SEARCHING;
-    pending_total_cw_ = 0;
-    mc_handshake_fast_stage_ = false;
-    mc_handshake_fast_frame_.clear();
     // The per-frame truncation-hold episode key is a ring position and must be
     // cleared with the ring (sync_position_ = 0 above would otherwise collide with
     // a stale key of 1).
-    burst_logical_index_ = -1;
-    truncation_hold_sync_pos_ = 0;
     // The other ring-position episode keys too (the same collision).
-    ping_window_checked_sync_pos_ = 0;
-    mc_stage_sync_pos_ = 0;
-    truncation_hold_frame_len_ = 0;
     deferActiveBurstDescriptorGeometryResetLocked();
-    burst_soft_buffer_.clear();
-    burst_predecoded_.clear();
-    descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
-    burst_metric_templates_.clear();
-    last_group_evm_snr_frames_.clear();
-    last_group_frame_carriers_.clear();
-    last_group_temporal_cv_frames_.clear();
-    last_group_evm_carrier_counts_.clear();
-    burst_arm_provenance_ = BurstArmProvenance::NONE;
-    burst_substantive_members_ = 0;
-    burst_unproven_start_abs_ = 0;
     burst_air_end_provisional_.store(false, std::memory_order_relaxed);
     provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
     provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
@@ -1685,21 +1678,13 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // total_fed_ was rewound above, so every absolute-sample backstop identity
     // must rewind with it. An inert stale timestamp is also cleared: a lifecycle
     // reset establishes one self-contained receive epoch, not just an unarmed bit.
-    anchored_burst_backstop_armed_ = false;
-    anchored_burst_backstop_arm_abs_ = 0;
-    anchored_burst_payload_seen_ = false;
-    burst_data_start_abs_ = 0;
-    mc_mfsk_lookahead_pending_ = false;
     external_anchor_valid_ = false;  // its absolute position belongs to the rewound clock
-    delivered_group_lo_abs_ = 0;
-    delivered_group_hi_abs_ = 0;
-    constellation_cache_.clear();
-    constellation_cache_time_ = std::chrono::steady_clock::time_point{};
-    constellation_mod_cache_valid_ = false;
     new_data_available_ = false;
-    last_decoded_sync_pos_ = SIZE_MAX;
     sync_controller_.ring_.search_floor_abs_ = 0;
     sync_controller_.ring_.search_floor_abs_valid_ = false;
+    pending_cursor_ = true;
+    pending_cursor_abs_ = 0;  // the new epoch's start
+    pending_floor_valid_ = false;
 
     std::fill(sync_controller_.ring_.buffer_.begin(), sync_controller_.ring_.buffer_.end(), 0.0f);
     // BUG-DECODER-RESET-MID-DECODE: the decode thread runs waveform_ calls WITHOUT this mutex
@@ -1710,7 +1695,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // applies it at the top of its next iteration (processBuffer), where no waveform call is in
     // flight; on it, at once.
     if (waveform_) {
-        if (decode_thread_id_.load(std::memory_order_acquire) == std::this_thread::get_id()) {
+        if (ownerContextLocked()) {
             waveform_->reset();
         } else {
             waveform_reset_pending_ = true;
@@ -1754,8 +1739,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // the pilot-refined mark, so the first anchor after a decoder reset keeps cold
     // chirp trust.
     cfo_tracker_.reset();
-    cfo_walk_frame_abs_ = std::numeric_limits<size_t>::max();
-    tone_ack_offset_hz_ = std::numeric_limits<float>::quiet_NaN();
+    tone_ack_offset_reset_requested_.store(true, std::memory_order_release);  // feeder applies
     last_fading_index_.store(0.0f);
     last_fading_index_valid_.store(false);
     // Doppler-coherence disc: SLOW per-connection channel-state estimator (needs ~31 per-frame
@@ -1765,13 +1749,95 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // bug that left the discriminator dead on every half-duplex transfer, task #55). Only a true
     // connection/mode reset clears it; clearRxBuffer passes reset_doppler_coherence=false.
     if (reset_doppler_coherence) {
-        doppler_coherence_.reset();
         // The link's static response belongs to this connection (INV-OFDM-FADING-INDEX-001);
         // the decode thread clears the profile at its next use.
         fading_profile_reset_requested_.store(true, std::memory_order_release);
         last_doppler_coherence_score_.store(0.0f);
         last_doppler_hz_.store(0.0f);
         last_doppler_coherence_valid_.store(false);
+    }
+
+    // The decode-owned half: posted, applied by the owner at its boundary (at once in owner context).
+    pending_decode_reset_ = true;
+    pending_decode_reset_doppler_ = pending_decode_reset_doppler_ || reset_doppler_coherence;
+    if (ownerContextLocked()) {
+        resetDecodeOwnedLocked(pending_decode_reset_doppler_);
+        pending_decode_reset_ = false;
+        pending_decode_reset_doppler_ = false;
+    }
+}
+
+void StreamingDecoder::applyPendingCursorLocked() {
+    if (!pending_cursor_) return;
+    pending_cursor_ = false;
+    auto& ring = sync_controller_.ring_;
+    ring.correlation_pos_ = ring.absoluteToRingLocked(pending_cursor_abs_);
+    if (pending_floor_valid_) {
+        ring.setSearchFloorLocked(pending_cursor_abs_);
+    } else {
+        ring.search_floor_abs_ = 0;
+        ring.search_floor_abs_valid_ = false;
+    }
+}
+
+void StreamingDecoder::clearEpochPositionsLocked(bool clear_last_anchor) {
+    burst_air_end_provisional_.store(false, std::memory_order_relaxed);
+    provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
+    provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
+    burst_air_end_abs_.store(0, std::memory_order_relaxed);
+    position_turn_end_abs_.store(0, std::memory_order_relaxed);
+    if (clear_last_anchor) last_anchor_abs_.store(0, std::memory_order_relaxed);
+    resetFrameArrivalTrackingLocked();
+}
+
+// On the owner, under M: reset()'s decode-owned state (docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md).
+void StreamingDecoder::resetDecodeOwnedLocked(bool reset_doppler_coherence) {
+    clearEpochPositionsLocked(/*clear_last_anchor=*/true);
+    sync_position_ = 0;
+    deferred_future_sync_ = {};
+    pending_handshake_mcdpsk_connect_ = {};
+    sync_correlation_ = 0.0f;
+    sync_gap_error_samples_ = 0.0f;
+    sync_chirp_cfo_hz_ = 0.0f;
+    sync_cfo_step_hypothesis_hz_ = std::numeric_limits<float>::quiet_NaN();
+    mc_burst_step_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
+    mc_step_tried_sync_abs_ = SIZE_MAX;
+    mc_step_tried_rungs_ = 0;
+    sync_from_warm_timed_window_ = false;
+    state_ = DecoderState::SEARCHING;
+    pending_total_cw_ = 0;
+    mc_handshake_fast_stage_ = false;
+    mc_handshake_fast_frame_.clear();
+    burst_logical_index_ = -1;
+    truncation_hold_sync_pos_ = 0;
+    ping_window_checked_sync_pos_ = 0;
+    mc_stage_sync_pos_ = 0;
+    truncation_hold_frame_len_ = 0;
+    burst_soft_buffer_.clear();
+    burst_predecoded_.clear();
+    descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
+    burst_metric_templates_.clear();
+    last_group_evm_snr_frames_.clear();
+    last_group_frame_carriers_.clear();
+    last_group_temporal_cv_frames_.clear();
+    last_group_evm_carrier_counts_.clear();
+    burst_arm_provenance_ = BurstArmProvenance::NONE;
+    burst_substantive_members_ = 0;
+    burst_unproven_start_abs_ = 0;
+    anchored_burst_backstop_armed_ = false;
+    anchored_burst_backstop_arm_abs_ = 0;
+    anchored_burst_payload_seen_ = false;
+    burst_data_start_abs_ = 0;
+    mc_mfsk_lookahead_pending_ = false;
+    delivered_group_lo_abs_ = 0;
+    delivered_group_hi_abs_ = 0;
+    constellation_cache_.clear();
+    constellation_cache_time_ = std::chrono::steady_clock::time_point{};
+    constellation_mod_cache_valid_ = false;
+    last_decoded_sync_pos_ = SIZE_MAX;
+    cfo_walk_frame_abs_ = std::numeric_limits<size_t>::max();
+    if (reset_doppler_coherence) {
+        doppler_coherence_.reset();
     }
 }
 

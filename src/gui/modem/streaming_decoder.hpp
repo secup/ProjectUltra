@@ -1772,6 +1772,31 @@ private:
     bool pending_mode_ending_session_ = false;
     bool pending_mode_disconnected_ = false;
     bool pending_waveform_options_ = false;  // carrier mask / LDPC interleaver onto waveform_
+    // reset()'s decode-owned half (sync/stage/burst/group state; the Doppler-coherence pool when a
+    // session reset asked for it), posted like setMode's clears and applied at the boundary. The
+    // ring, the atomics, the stats and the feed-side state are reset at the call, as before.
+    bool pending_decode_reset_ = false;
+    bool pending_decode_reset_doppler_ = false;
+    void resetDecodeOwnedLocked(bool reset_doppler_coherence);
+    // reset() off the feeding thread clears the tone-ACK offset (feeder-owned): applied at feedAudio.
+    std::atomic<bool> tone_ack_offset_reset_requested_{false};
+    // The generation this pass started at (taken at the boundary, after the applies): every
+    // reset_generation_ check in the pass compares to it, so a reset anywhere after the boundary
+    // is seen (a mid-pass snapshot missed one between the boundary and the snapshot). Owner-only.
+    uint32_t pass_generation_ = 0;
+    // Where the search restarts, computed at the call (setMode: live audio; reset: the new epoch's
+    // start; latest wins, an overflow moves it forward) and re-applied at the boundary: positions the
+    // pass wrote meanwhile from its stale state do not survive. Under M.
+    bool pending_cursor_ = false;
+    size_t pending_cursor_abs_ = 0;
+    bool pending_floor_valid_ = false;
+    // The feed's overflow path asks for a clean resync of the decode state (its own thread under M
+    // must not touch the decode-owned buffers); the owner applies it at the boundary. Under M.
+    bool pending_overflow_decode_reset_ = false;
+    void applyPendingCursorLocked();
+    // The atomics a pass may re-store from stale state (air end, turn end, provisional anchor,
+    // last anchor) and the frame-arrival prediction, cleared again at the boundary.
+    void clearEpochPositionsLocked(bool clear_last_anchor);
     // The owner is inside a pass (between the top-of-pass apply and processBuffer's return): a
     // setter it runs from a callback posts instead of applying. Owner-only.
     bool in_pass_ = false;
