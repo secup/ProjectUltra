@@ -355,10 +355,12 @@ public:
     // The tone CONNECT_ACK's carrier-offset prior (INV-HANDSHAKE-TONE-ACK-001): the reverse link's
     // dial offset from the PONG's dual chirp and that reading's multipath phantom bound, searched
     // while the tracker holds no value of its own (it never does before the session). NaN: none
-    // (the +-100 Hz acquisition range). Any thread; applied on the next feed, like the band.
+    // (the +-100 Hz acquisition range). Any thread; applied on the next feed, like the band. The
+    // prior is published with release after its bound, so a feed that acquires a prior reads the
+    // bound stored with it (relaxed, an ARM core could pair it with the previous bound).
     void setToneAckHandshakePrior(float offset_hz, float halfwidth_hz) {
         tone_ack_handshake_halfwidth_hz_.store(halfwidth_hz, std::memory_order_relaxed);
-        tone_ack_handshake_prior_hz_.store(offset_hz, std::memory_order_relaxed);
+        tone_ack_handshake_prior_hz_.store(offset_hz, std::memory_order_release);
     }
 
     void setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) { harq_buffer_ = buffer; }

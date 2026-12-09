@@ -25,7 +25,9 @@ phantom bound: 4.8 Hz wideband, 2.0 Hz at 500 Hz); the tone was checked against 
 - `StreamingDecoder::setToneAckHandshakePrior` (`streaming_decoder.hpp:359`) and the tone prior block of
   `StreamingDecoder::feedAudio` (`streaming_decoder.cpp:397`): with no tracker value, a finite handshake
   prior is searched +- its bound; INV-CFO-007's offset and an expired window's widening apply after it, as
-  before.
+  before. The setter stores the bound, then the prior with release; the feed acquires the prior, then
+  reads the bound (two relaxed stores could reach an ARM feeder out of order: the new prior with the
+  previous bound, 0 Hz on the first call - one hypothesis; found in review).
 - `ModemEngine::expectConnectAckTone` (`modem_engine.cpp:863`) hands every decoder the PONG's reading
   (`last_probe_cfo_hz_`: NaN until a PONG is heard, reset when a session ends) and its phantom bound while
   waiting, NaN when the wait ends; its log line names the search (`searched at X +- Y Hz`).
