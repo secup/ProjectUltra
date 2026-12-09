@@ -216,6 +216,17 @@ void ProtocolEngine::setStationIdLeadCallback(Connection::StationIdLeadCallback 
     connection_.setStationIdLeadCallback(std::move(cb));
 }
 
+void ProtocolEngine::setTransmitConnectAckToneCallback(
+    Connection::TransmitConnectAckToneCallback cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.setTransmitConnectAckToneCallback(std::move(cb));
+}
+
+void ProtocolEngine::setExpectConnectAckToneCallback(Connection::ExpectConnectAckToneCallback cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.setExpectConnectAckToneCallback(std::move(cb));
+}
+
 void ProtocolEngine::setLocalCloseCallback(LocalCloseCallback cb) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     on_local_close_ = std::move(cb);

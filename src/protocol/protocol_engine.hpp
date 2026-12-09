@@ -107,6 +107,9 @@ public:
     // transmission (Connection::StationIdLeadCallback; under the engine lock).
     void setStationIdCallback(Connection::StationIdCallback cb);
     void setStationIdLeadCallback(Connection::StationIdLeadCallback cb);
+    // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001; both fired under the engine lock).
+    void setTransmitConnectAckToneCallback(Connection::TransmitConnectAckToneCallback cb);
+    void setExpectConnectAckToneCallback(Connection::ExpectConnectAckToneCallback cb);
     // Whether the session is in that grace (the peer has closed; only re-ACKs remain).
     bool peerClosedGraceActive() const;
     // A close grace of either kind (the responder's, or a crossed close's): the station hears PINGs

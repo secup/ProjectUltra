@@ -176,6 +176,16 @@ public:
     // burst, or the tone ACK), returning the rendered airtime in ms (0: nothing will be sent).
     // An empty frame withdraws a rendered, unsent one.
     using StationIdLeadCallback = std::function<uint32_t(const Bytes& ident)>;
+    // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001, protocol/connect_ack_tone.hpp).
+    // Responder: key `payload` (CRC in `crc_domain`) on the call's band if it is shorter on the air
+    // than the CONNECT_ACK frame it replaces (robust / FAST airtimes; the frontend knows which form
+    // the reply mirrors). True when the tone was queued; false sends the frame.
+    using TransmitConnectAckToneCallback = std::function<bool(
+        const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint16_t crc_domain,
+        uint32_t robust_frame_ms, uint32_t fast_frame_ms, bool narrowband)>;
+    // Initiator: listen for it in `crc_domain` on the call's band for window_ms; domain 0 ends it.
+    using ExpectConnectAckToneCallback =
+        std::function<void(uint16_t crc_domain, uint32_t window_ms, bool narrowband)>;
     // The interval at which each station sends its callsign (an IDENT at the head of its next
     // transmission once this long has passed since its last). Ten minutes is the usual legal bound
     // (e.g. 47 CFR 97.119(a)); 8 min leaves one transmit cycle of margin. A tone ACK takes the ID only
@@ -362,6 +372,13 @@ public:
     void setPeerClosedCallback(PeerClosedCallback cb) { on_peer_closed_ = std::move(cb); }
     void setStationIdCallback(StationIdCallback cb) { on_station_id_ = std::move(cb); }
     void setStationIdLeadCallback(StationIdLeadCallback cb) { on_station_id_lead_ = std::move(cb); }
+    void setTransmitConnectAckToneCallback(TransmitConnectAckToneCallback cb) {
+        on_transmit_connect_ack_tone_ = std::move(cb);
+    }
+    void setExpectConnectAckToneCallback(ExpectConnectAckToneCallback cb) {
+        on_expect_connect_ack_tone_ = std::move(cb);
+    }
+    bool connectAckToneExpected() const { return connect_ack_tone_expected_; }
     // Shorter interval for tests and gates (never longer than kStationIdIntervalMs); the hard limit
     // scales with it.
     void setStationIdIntervalMs(uint32_t ms) {
@@ -1716,6 +1733,9 @@ private:
     uint32_t disconnectHardTimeoutMs() const;
     int disconnectAckMaxProactiveRepeats() const;
     uint32_t connectControlFrameAirtimeMs() const;
+    // The same frame with `codewords` control codewords (the FAST first CONNECT and its mirrored
+    // reply are one codeword).
+    uint32_t connectControlFrameAirtimeMs(int codewords) const;
     uint32_t connectRetryIntervalMs() const;
     uint32_t responderHandshakeFailSafeMs() const;
 
@@ -1797,6 +1817,27 @@ private:
     LocalCloseCallback on_local_close_;
     StationIdCallback on_station_id_;
     StationIdLeadCallback on_station_id_lead_;
+    TransmitConnectAckToneCallback on_transmit_connect_ack_tone_;
+    ExpectConnectAckToneCallback on_expect_connect_ack_tone_;
+    bool connect_ack_tone_expected_ = false;    // initiator: listening in the call's CRC domain
+    bool peer_hears_connect_ack_tone_ = false;  // responder: the CONNECT carried CONNECT_TONE_ACK_OK
+    bool connect_ack_sent_as_tone_ = false;     // responder: the cached CONNECT_ACK went as a tone
+    ultra::waveform::tone_burst_ack::ToneBurstAckPayload connect_ack_tone_payload_{};
+    uint16_t connect_ack_tone_domain_ = 0;
+    bool connect_ack_tone_narrowband_ = false;
+    // The band the initiator calls on (its CONNECT's chirp): a 500 Hz call or a forced 500 Hz mode.
+    bool callNarrowband() const {
+        return narrowband_override_ == WaveformMode::OFDM_NARROW ||
+               config_.preferred_mode == WaveformMode::OFDM_NARROW;
+    }
+    // Initiator: a CONNECT went out; listen for the tone CONNECT_ACK until the next retry.
+    void expectConnectAckTone();
+    void endConnectAckToneWait();
+    // Initiator: a tone CONNECT_ACK in the call's domain, handled as the frame it replaces.
+    void handleConnectAckTone(const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
+                              uint32_t symbol_ms);
+    // Responder: send (or replay) the cached tone CONNECT_ACK; false when it did not go.
+    bool keyConnectAckTone();
     uint32_t station_id_interval_ms_ = kStationIdIntervalMs;
     uint32_t last_station_id_ms_ = 0;       // connected_time_ms_ of this station's last ID
     uint32_t prev_station_id_ms_ = 0;       // the one before (restored when an ID went unsent)

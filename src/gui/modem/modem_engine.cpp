@@ -812,7 +812,7 @@ void ModemEngine::setRxRungPrior(const std::optional<StreamingDecoder::RungProfi
 
 std::vector<float> ModemEngine::transmitToneBurstAck(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
-    uint32_t symbol_ms) {
+    uint32_t symbol_ms, uint16_t crc_domain) {
     // Delegate to StreamingEncoder::encodeToneBurstAck.
     // Returned samples flow through the same postProcessTx pipeline as every
     // other TX (peak normalization, etc.) so the audio output amplitude
@@ -841,9 +841,10 @@ std::vector<float> ModemEngine::transmitToneBurstAck(
         const uint64_t floor = protocol::connection_policy::txGuardSamplesForMs(
             protocol::connection_policy::kTxRelaySilentFloorMs);
         samples = streaming_encoder_->encodeToneBurstAckWithLeadFill(
-            payload, symbol_ms, lead > floor ? static_cast<size_t>(lead - floor) : 0, vox_fill);
+            payload, symbol_ms, lead > floor ? static_cast<size_t>(lead - floor) : 0, vox_fill,
+            crc_domain);
     } else {
-        samples = streaming_encoder_->encodeToneBurstAck(payload, symbol_ms);
+        samples = streaming_encoder_->encodeToneBurstAck(payload, symbol_ms, crc_domain);
     }
     LOG_MODEM(INFO,
               "[%s] TX ToneBurstAck: group_seq=%u type=%s frame_mask=0x%04X "
@@ -857,6 +858,35 @@ std::vector<float> ModemEngine::transmitToneBurstAck(
               samples.size());
     return postProcessTx(samples, /*lead_in_ms=*/kAckLeadInMs, /*tail_ms=*/-1,
                          vox_fill.empty() ? nullptr : &vox_fill);
+}
+
+void ModemEngine::expectConnectAckTone(uint16_t crc_domain, uint32_t window_ms, bool narrowband) {
+    namespace tba = ultra::waveform::tone_burst_ack;
+    const bool waiting = crc_domain != tba::kDataAckCrcDomain;
+    // Waiting: the call's band. Done: the session waveform's band (setWaveformMode's rule).
+    const bool nb = waiting ? narrowband : waveform_mode_ == protocol::WaveformMode::OFDM_NARROW;
+    const auto band = nb ? tba::ToneAckBand::Narrowband : tba::ToneAckBand::Wideband;
+    forEachRxDecoder([&](StreamingDecoder* d) {
+        d->setToneAckBand(band);
+        d->setToneAckCrcDomain(crc_domain);
+    });
+    if (waiting && window_ms > 0) armToneBurstAckMonitor(window_ms);
+    LOG_MODEM(INFO, "[%s] Tone CONNECT_ACK %s (domain 0x%03X, %s band, %u ms)", log_prefix_.c_str(),
+              waiting ? "expected" : "wait over", static_cast<unsigned>(crc_domain),
+              nb ? "500 Hz" : "wideband", window_ms);
+}
+
+std::vector<float> ModemEngine::transmitConnectAckTone(
+    const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms,
+    uint16_t crc_domain, bool narrowband) {
+    namespace tba = ultra::waveform::tone_burst_ack;
+    if (!streaming_encoder_) return {};
+    const auto session_band = streaming_encoder_->toneAckBand();
+    streaming_encoder_->setToneAckBand(narrowband ? tba::ToneAckBand::Narrowband
+                                                  : tba::ToneAckBand::Wideband);
+    auto samples = transmitToneBurstAck(payload, symbol_ms, crc_domain);
+    streaming_encoder_->setToneAckBand(session_band);
+    return samples;
 }
 
 std::vector<float> ModemEngine::transmitPong() {

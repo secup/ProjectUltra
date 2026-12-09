@@ -588,6 +588,7 @@ void Connection::tickConnecting(uint32_t elapsed_ms) {
                                                                 static_cast<uint8_t>(outbound_forced_modulation_),
                                                                 static_cast<uint8_t>(outbound_forced_code_rate_));
             connect_frame.tx_release_10ms = txRelease10ms();
+            if (on_expect_connect_ack_tone_) connect_frame.flags |= v2::Flags::CONNECT_TONE_ACK_OK;
             transmitFrame(connect_frame.serialize());
             // Random back-off like the PING retry (BUG-SIMULTANEOUS-CONNECT-LOCKSTEP): two
             // stations whose CONNECTs crossed retried on the same fixed interval, each
@@ -595,6 +596,7 @@ void Connection::tickConnecting(uint32_t elapsed_ms) {
             // CONNECTs each, 0.6 s apart, never heard).
             timeout_remaining_ms_ =
                 connectRetryIntervalMs() + retryJitterMs(connectRetryIntervalMs() / 2u);
+            expectConnectAckTone();
         }
     } else {
         timeout_remaining_ms_ -= elapsed_ms;
@@ -1157,6 +1159,10 @@ uint32_t Connection::currentBurstAnchorAirtimeMs() const {
 }
 
 uint32_t Connection::connectControlFrameAirtimeMs() const {
+    return connectControlFrameAirtimeMs(v2::kConnectFrameCodewords);
+}
+
+uint32_t Connection::connectControlFrameAirtimeMs(int codewords) const {
     // The GUI/OTASim cold-call MC-DPSK profile is Robust-Mid DBPSK. Forced
     // MC-DPSK profiles can override this, but AUTO should match the waveform
     // engine's real handshake modulation rather than the connected data default.
@@ -1167,7 +1173,7 @@ uint32_t Connection::connectControlFrameAirtimeMs() const {
         control_mod = config_.forced_modulation;
     }
 
-    const int connect_cw_count = v2::kConnectFrameCodewords;
+    const int connect_cw_count = std::max(1, codewords);
     // A 500 Hz session's handshake rides the narrowband MC-DPSK profile (4 carriers, 2.2 s chirp
     // preamble): its CONNECT is 9.3 s, not the wideband's ~5 s. Priced as wideband, the initiator's
     // CONNECT_ACK wait (4 x airtime) ended ~0.8 s after a prompt ACK arrived, and listen-before-talk

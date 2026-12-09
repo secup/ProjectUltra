@@ -1025,6 +1025,31 @@ names nobody. Keying the IDENT after an ACK would collide with the sender's next
 `ConnectionAdaptive` `test_station_id_leads_the_data_burst`, `MonitorStation_*` (the close's ACK);
 GUI gate with `ULTRA_STATION_ID_INTERVAL_MS` (a gate hook that may only shorten the interval).
 
+### INV-HANDSHAKE-TONE-ACK-001: a CONNECT_ACK may be one tone burst, bound to its call by the CRC domain (2026-12-08)
+
+**Rule:** (1) An initiator whose frontend listens for it sets `Flags::CONNECT_TONE_ACK_OK` (0x80) on every
+CONNECT and, after each, listens for `ExpectConnectAckToneCallback`'s window (until the next retry) with
+every receive decoder verifying tone bursts in the call's CRC domain (`v2::connectAckCrcDomain(initiator
+hash, responder hash)`, never the data ACKs' 0) on the band it called on (`Connection::callNarrowband`),
+at the widest-span candidate floor (`tone_ack_armed_span_` = SIZE_MAX: the word's own predicate - field
+validity, ~1.2 bits - is as weak as a full window's). Entering CONNECTED or DISCONNECTED (or a cancelled
+call) ends the wait: domain 0, the session's band. (2) A responder answering such a CONNECT puts its pick
+in the 32-bit word (`protocol/connect_ack_tone.hpp`: waveform, modulation, rate, codewords, rung, forced,
+PHY mask, its reading in 2 dB, fading in 0.2, its transmit release rounded UP to 40 ms) and keys it as a
+tone burst on the band of the CONNECT it heard (`narrowband_override_`), when every protocol field
+round-trips the word and the tone (staircase rung for its reading, 34 symbols) is shorter on the air than
+the frame the reply would mirror (FAST or robust, `connectControlFrameAirtimeMs(cw)`); else the frame
+goes, as before. A replay (duplicate CONNECT) re-keys the same tone. (3) The initiator handles the word as
+the CONNECT_ACK frame it replaces (`handleConnectAckTone` -> `handleConnectAck`). (4) The responder's
+callsign is not on the air at the connect any more: its first ID is its first IDENT (INV-STATION-ID-001),
+the operator's decision (2026-12-08).
+**Why:** a CONNECT_ACK frame is 3.3 s (FAST) / 5.0 s wideband and 6.0 / 9.5 s at 500 Hz on the critical
+path of every connect; the tone is 0.4-3.4 s. The CRC domain makes a tone CONNECT_ACK verify only at the
+initiator of that call, never as a data ACK, and a data ACK never as it (2^-12 by accident).
+**Test:** `FrameV2` (`test_connect_ack_tone_word`: round trip, invalid codes, domain separation),
+`Protocol` (`test_tone_connect_ack`: the handshake on the tone, the frame fallback, an initiator without
+the flag).
+
 ### INV-HANDSHAKE-COMBINE-001: failed 16-FSK handshake copies are demodulated jointly; a signed frame is not a PING
 
 **Rule:** every M-FSK CONNECT retry of an attempt and every CONNECT_ACK replay is bit-identical

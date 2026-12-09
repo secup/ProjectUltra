@@ -3,6 +3,7 @@
 // Split from connection.cpp (code move only).
 
 #include <chrono>
+#include "connect_ack_tone.hpp"
 #include <atomic>
 #include "connection.hpp"
 #include "link_control_plan.hpp"
@@ -1361,6 +1362,11 @@ void Connection::sendNextFileChunk() {
 // the receiver's rung command; group_seq is 6 bits on the wire (mod 64).
 bool Connection::isToneBurstAckCandidatePlausible(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload) const {
+    // An initiator waiting for a tone CONNECT_ACK verifies in the call's CRC domain; the word must
+    // name a profile a responder sends (INV-HANDSHAKE-TONE-ACK-001).
+    if (state_ == ConnectionState::CONNECTING && connect_ack_tone_expected_) {
+        return v2::unpackConnectAckWord(v2::connectAckWordOf(payload)).has_value();
+    }
     if (state_ != ConnectionState::CONNECTED || disconnect_teardown_active_) {
         return false;
     }
@@ -1488,6 +1494,10 @@ bool Connection::onToneBurstAck(
         LOG_MODEM(WARN, "TXLAT ack_heard us=%lld", static_cast<long long>(now_us));
     }
 
+    if (state_ == ConnectionState::CONNECTING && connect_ack_tone_expected_) {
+        handleConnectAckTone(detection.payload, detection.symbol_ms_used);
+        return true;
+    }
     if (state_ != ConnectionState::CONNECTED) return false;
 
     // WAITING-REBASE voice (BUG-UNANCHORED-SILENCE-ESCAPE, design §5.3): rung_cmd==3 is NOT an ack — it is the unanchored peer's

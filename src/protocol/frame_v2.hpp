@@ -289,6 +289,9 @@ namespace Flags {
     // space. A new initiator uses it to retain the responder's operator-forced rung for
     // the whole QSO; old peers safely ignore unknown CONNECT_ACK flag bits.
     constexpr uint8_t CONNECT_FORCED_PROFILE = 0x40;
+    // CONNECT-only: the initiator hears a tone-burst CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001,
+    // protocol/connect_ack_tone.hpp). A responder answers a CONNECT without it with the frame.
+    constexpr uint8_t CONNECT_TONE_ACK_OK = 0x80;
 }
 
 // MOVE-EPOCH helpers (DATA-frame flags bits 6-7). Pure bit accessors.

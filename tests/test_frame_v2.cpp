@@ -12,6 +12,7 @@
 #include "ultra/fec.hpp"
 #include "../src/fec/ldpc_codec.hpp"
 #include "../src/protocol/frame_v2.hpp"
+#include "../src/protocol/connect_ack_tone.hpp"
 #include "gui/modem/frame_decoder.hpp"
 #include "env_compat.hpp"
 #include "fec/codec_factory.hpp"
@@ -1442,6 +1443,71 @@ void test_station_id_frames() {
     }
 }
 
+// INV-HANDSHAKE-TONE-ACK-001: the CONNECT_ACK word round-trips every responder pick, rejects codes no
+// responder sends, and a burst in one call's CRC domain verifies in no other (nor as a data ACK).
+void test_connect_ack_tone_word() {
+    TEST("tone CONNECT_ACK word: round trip, invalid codes, CRC domain separation") {
+        namespace tba = ultra::waveform::tone_burst_ack;
+        struct Pick { WaveformMode wf; Modulation mod; CodeRate rate; int cw; LadderRungId rung; };
+        const Pick picks[] = {
+            {WaveformMode::MC_DPSK, Modulation::MFSK16, CodeRate::R1_4, 1, LadderRungId::ROBUST_LOW},
+            {WaveformMode::MC_DPSK, Modulation::DQPSK, CodeRate::R1_2, 2, LadderRungId::ROBUST},
+            {WaveformMode::OFDM_CHIRP, Modulation::QAM32, CodeRate::R2_3, 16, LadderRungId::OFDM_CHIRP},
+            {WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R7_8, 4, LadderRungId::OFDM_CHIRP},
+            {WaveformMode::OFDM_NARROW, Modulation::QPSK, CodeRate::R1_2, 8, LadderRungId::OFDM_NARROW},
+        };
+        for (const auto& p : picks) {
+            for (const bool forced : {false, true}) {
+                ConnectAckTone a;
+                a.waveform = p.wf; a.modulation = p.mod; a.code_rate = p.rate; a.cw_count = p.cw;
+                a.rung = p.rung; a.forced_profile = forced; a.phy_mask_v1 = !forced;
+                a.snr_db = 13.0f; a.fading_index = 0.6f; a.tx_release_ms = 510;
+                const uint32_t w = packConnectAckWord(a);
+                const auto back = unpackConnectAckWord(connectAckWordOf(connectAckTonePayload(w)));
+                requireTrue(back.has_value(), "a responder pick unpacks");
+                requireTrue(back->waveform == a.waveform && back->modulation == a.modulation &&
+                                back->code_rate == a.code_rate && back->cw_count == a.cw_count &&
+                                back->rung == a.rung && back->forced_profile == forced &&
+                                back->phy_mask_v1 == !forced,
+                            "every protocol field survives");
+                requireTrue(std::fabs(back->snr_db - 14.0f) < 0.01f, "SNR to the nearest 2 dB step");
+                requireTrue(std::fabs(back->fading_index - 0.6f) < 0.01f, "fading to 0.2");
+                requireTrue(back->tx_release_ms >= 510 && back->tx_release_ms < 550,
+                            "the release rounds UP (never answer inside the peer's VOX hang)");
+            }
+        }
+        requireTrue(!unpackConnectAckWord(3u), "waveform code 3: no responder sends it");
+        requireTrue(!unpackConnectAckWord((9u << 2)), "modulation 9: unused");
+        requireTrue(!unpackConnectAckWord((7u << 6)), "code rate 7: unused");
+        requireTrue(!unpackConnectAckWord((7u << 13)), "rung 7: unused");
+
+        const uint32_t a_hash = hashCallsign("W1ABC");
+        const uint32_t b_hash = hashCallsign("K2DEF");
+        const uint16_t dom = connectAckCrcDomain(a_hash, b_hash);
+        requireTrue(dom != tba::kDataAckCrcDomain, "a call's domain is never the data ACKs'");
+        requireTrue(dom != connectAckCrcDomain(b_hash, a_hash), "the domain is ordered (who called whom)");
+        ConnectAckTone a;
+        a.waveform = WaveformMode::OFDM_CHIRP; a.modulation = Modulation::QAM16;
+        a.code_rate = CodeRate::R2_3; a.cw_count = 8; a.rung = LadderRungId::OFDM_CHIRP;
+        const auto payload = connectAckTonePayload(packConnectAckWord(a));
+        const auto dibits = tba::encodePayloadDibits(payload, tba::rungCmdCrcSpanEnabled(), dom);
+        tba::PayloadDecodeStats stats;
+        requireTrue(tba::decodePayloadDibits(dibits, stats, tba::rungCmdCrcSpanEnabled(), dom).has_value(),
+                    "it verifies in its call's domain");
+        requireTrue(!tba::decodePayloadDibits(dibits, stats).has_value(), "never as a data ACK");
+        requireTrue(!tba::decodePayloadDibits(dibits, stats, tba::rungCmdCrcSpanEnabled(),
+                                              connectAckCrcDomain(a_hash, hashCallsign("G4XYZ")))
+                         .has_value(),
+                    "nor in another call's domain");
+        const auto data_ack = tba::encodePayloadDibits(payload);
+        requireTrue(!tba::decodePayloadDibits(data_ack, stats, tba::rungCmdCrcSpanEnabled(), dom).has_value(),
+                    "a data ACK never verifies as a CONNECT_ACK");
+        PASS();
+    } catch (const std::exception& e) {
+        FAIL(e.what());
+    }
+}
+
 int main() {
     std::cout << "=== ULTRA Protocol v2 Frame Tests ===\n\n";
 
@@ -1482,6 +1548,7 @@ int main() {
     test_codeword_status();
     test_frame_type_helpers();
     test_station_id_frames();
+    test_connect_ack_tone_word();
     test_large_text_message();
 
     // LDPC integration tests

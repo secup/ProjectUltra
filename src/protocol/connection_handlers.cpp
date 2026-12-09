@@ -2,6 +2,7 @@
 // Split from connection.cpp for maintainability
 
 #include "connection.hpp"
+#include "connect_ack_tone.hpp"
 #include "connection_policy.hpp"
 #include "waveform_selection.hpp"  // Shared waveform/rate selection algorithm
 #include "ultra/logging.hpp"
@@ -119,6 +120,8 @@ void Connection::sendFullConnect() {
                                                         static_cast<uint8_t>(outbound_forced_modulation_),
                                                         static_cast<uint8_t>(outbound_forced_code_rate_));
     connect_frame.tx_release_10ms = txRelease10ms();
+    // This station hears a tone CONNECT_ACK when its frontend listens for one.
+    if (on_expect_connect_ack_tone_) connect_frame.flags |= v2::Flags::CONNECT_TONE_ACK_OK;
     Bytes connect_data = connect_frame.serialize();
 
     LOG_MODEM(INFO, "Connection: Sending CONNECT via %s (%zu bytes, forced_mod=%d, forced_rate=%d)",
@@ -126,6 +129,63 @@ void Connection::sendFullConnect() {
               static_cast<int>(outbound_forced_modulation_),
               static_cast<int>(outbound_forced_code_rate_));
     transmitFrame(connect_data);
+    expectConnectAckTone();
+}
+
+void Connection::expectConnectAckTone() {
+    if (!on_expect_connect_ack_tone_ || state_ != ConnectionState::CONNECTING) return;
+    connect_ack_tone_expected_ = true;
+    // The ACK monitor's candidate floor at the widest span (kCostasNoiseRatioFloor): the
+    // CONNECT_ACK's own predicate (field validity, ~1.2 bits) is as weak as a full data window's.
+    tone_ack_armed_span_.store(SIZE_MAX, std::memory_order_relaxed);
+    on_expect_connect_ack_tone_(
+        v2::connectAckCrcDomain(v2::hashCallsign(local_call_), v2::hashCallsign(remote_call_)),
+        timeout_remaining_ms_, callNarrowband());
+}
+
+void Connection::endConnectAckToneWait() {
+    if (!connect_ack_tone_expected_) return;
+    connect_ack_tone_expected_ = false;
+    if (on_expect_connect_ack_tone_) {
+        on_expect_connect_ack_tone_(ultra::waveform::tone_burst_ack::kDataAckCrcDomain, 0,
+                                    callNarrowband());
+    }
+}
+
+void Connection::handleConnectAckTone(
+    const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms) {
+    const auto ack = v2::unpackConnectAckWord(v2::connectAckWordOf(payload));
+    if (!ack) return;  // isToneBurstAckCandidatePlausible already refused it
+    // The frame this tone replaces, as the responder would have serialized it.
+    v2::ConnectFrame f;
+    f.type = v2::FrameType::CONNECT_ACK;
+    f.src_hash = v2::hashCallsign(remote_call_);
+    f.dst_hash = v2::hashCallsign(local_call_);
+    f.negotiated_mode = static_cast<uint8_t>(ack->waveform);
+    f.initial_modulation = static_cast<uint8_t>(ack->modulation);
+    f.initial_code_rate = static_cast<uint8_t>(ack->code_rate);
+    f.measured_snr = v2::encodeSNR(ack->snr_db);
+    f.mode_capabilities = v2::encodeFadingIndex(ack->fading_index);
+    f.data_frame_cw_count = static_cast<uint8_t>(ack->cw_count);
+    f.ladder_rung_id = ack->rung;
+    if (ack->forced_profile) f.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
+    if (ack->phy_mask_v1) v2::setPhyMaskV1Capability(f);
+    f.tx_release_10ms = static_cast<uint8_t>(std::min<uint32_t>(255, (ack->tx_release_ms + 9) / 10));
+    LOG_MODEM(INFO,
+              "Connection: CONNECT_ACK from %s heard as a tone burst (%u ms symbols): %s %s %s, "
+              "%d cw, SNR %.0f dB",
+              remote_call_.c_str(), symbol_ms, waveformModeToString(ack->waveform),
+              modulationToString(ack->modulation), codeRateToString(ack->code_rate),
+              ack->cw_count, ack->snr_db);
+    handleConnectAck(f, remote_call_);
+}
+
+bool Connection::keyConnectAckTone() {
+    if (!connect_ack_sent_as_tone_ || !on_transmit_connect_ack_tone_) return false;
+    return on_transmit_connect_ack_tone_(connect_ack_tone_payload_, connect_ack_tone_domain_,
+                                         connectControlFrameAirtimeMs(v2::kConnectFrameCodewords),
+                                         connectControlFrameAirtimeMs(1),
+                                         connect_ack_tone_narrowband_);
 }
 
 void Connection::cancelOutboundProbe() {
@@ -141,6 +201,7 @@ void Connection::cancelOutboundProbe() {
 
 void Connection::cancelOutboundConnect() {
     LOG_MODEM(INFO, "[CONNECT] Outbound CONNECT canceled by inbound CONNECT");
+    endConnectAckToneWait();
     connect_retry_count_ = 0;
     timeout_remaining_ms_ = 0;
     remote_call_.clear();
@@ -313,7 +374,7 @@ bool Connection::admitInboundConnect(const v2::ConnectFrame& frame, const std::s
             LOG_MODEM(WARN,
                       "Connection: Duplicate CONNECT from %s while responder ACK unconfirmed; re-sending cached CONNECT_ACK",
                       remote_call_.c_str());
-            transmitFrame(connect_ack_frame_);
+            if (!keyConnectAckTone()) transmitFrame(connect_ack_frame_);
             connect_ack_replayed_ = true;
             connect_ack_replayed_at_ms_ = connected_time_ms_;
             return false;
@@ -354,6 +415,7 @@ void Connection::answerConnect(const v2::ConnectFrame& frame, const std::string&
 
     pickConnectEntryRung(p);
     commitConnectEntryMode(frame, p);
+    peer_hears_connect_ack_tone_ = (frame.flags & v2::Flags::CONNECT_TONE_ACK_OK) != 0;
     sendConnectAck(frame, src_call, p);
     const uint32_t responder_handshake_failsafe_ms = responderHandshakeFailSafeMs();
     LOG_MODEM(INFO,
@@ -703,6 +765,41 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         }
         ack.tx_release_10ms = txRelease10ms();
         ack_data = ack.serialize();
+    }
+    // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001): the same answer in one tone burst, to an
+    // initiator that hears one, when every field fits the word and the tone is the shorter.
+    connect_ack_sent_as_tone_ = false;
+    if (peer_hears_connect_ack_tone_ && on_transmit_connect_ack_tone_) {
+        v2::ConnectAckTone a;
+        a.waveform = negotiated_mode_;
+        a.modulation = data_modulation_;
+        a.code_rate = data_code_rate_;
+        a.cw_count = data_frame_cw_count_;
+        a.rung = p.rung_id;
+        a.forced_profile = p.forced_rung;
+        a.phy_mask_v1 = phy_mask_v1_negotiated_;
+        a.snr_db = p.snr_db;
+        a.fading_index = p.entry_fading;
+        a.tx_release_ms = 10u * txRelease10ms();
+        const auto back = v2::unpackConnectAckWord(v2::packConnectAckWord(a));
+        const bool fits = back && back->waveform == a.waveform && back->modulation == a.modulation &&
+                          back->code_rate == a.code_rate && back->cw_count == a.cw_count &&
+                          back->rung == a.rung;
+        if (fits) {
+            connect_ack_tone_payload_ = v2::connectAckTonePayload(v2::packConnectAckWord(a));
+            connect_ack_tone_domain_ =
+                v2::connectAckCrcDomain(frame.src_hash, v2::hashCallsign(local_call_));
+            connect_ack_tone_narrowband_ = narrowband_override_ == WaveformMode::OFDM_NARROW;
+            connect_ack_sent_as_tone_ = true;
+            if (!keyConnectAckTone()) connect_ack_sent_as_tone_ = false;
+        }
+    }
+    connect_ack_frame_ = ack_data;
+    if (connect_ack_sent_as_tone_) {
+        LOG_MODEM(INFO, "Connection: Sent CONNECT_ACK as a tone burst (domain 0x%03X, SNR=%.1f dB (%s))",
+                  static_cast<unsigned>(connect_ack_tone_domain_), p.snr_db,
+                  snrSourceToString(p.snr_source));
+        return;
     }
     LOG_MODEM(INFO, "Connection: Sending CONNECT_ACK (%zu bytes, SNR=%.1f dB (%s))",
               ack_data.size(), p.snr_db, snrSourceToString(p.snr_source));

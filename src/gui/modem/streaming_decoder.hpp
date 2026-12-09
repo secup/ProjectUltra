@@ -346,6 +346,12 @@ public:
     void setToneAckBand(ultra::waveform::tone_burst_ack::ToneAckBand band) {
         tone_ack_band_.store(band, std::memory_order_relaxed);
     }
+    // The CRC domain the tone monitor verifies in (tone_burst_payload.hpp: 0 = data ACKs; a call's
+    // domain while its initiator waits for a tone CONNECT_ACK, INV-HANDSHAKE-TONE-ACK-001). Any
+    // thread; applied on the next feed, like the band.
+    void setToneAckCrcDomain(uint16_t domain) {
+        tone_ack_crc_domain_.store(domain, std::memory_order_relaxed);
+    }
 
     void setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) { harq_buffer_ = buffer; }
 
@@ -2237,6 +2243,7 @@ private:
     ultra::waveform::tone_burst_ack::ToneBurstAckMonitor tone_burst_monitor_;
     std::atomic<ultra::waveform::tone_burst_ack::ToneAckBand> tone_ack_band_{
         ultra::waveform::tone_burst_ack::ToneAckBand::Wideband};
+    std::atomic<uint16_t> tone_ack_crc_domain_{ultra::waveform::tone_burst_ack::kDataAckCrcDomain};
 };
 
 } // namespace gui

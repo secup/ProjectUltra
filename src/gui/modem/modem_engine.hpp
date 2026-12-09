@@ -96,7 +96,8 @@ public:
     std::vector<float> transmitToneBurstAck(
         const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
         uint32_t symbol_ms =
-            ultra::waveform::tone_burst_ack::kBaselineSymbolMs);
+            ultra::waveform::tone_burst_ack::kBaselineSymbolMs,
+        uint16_t crc_domain = ultra::waveform::tone_burst_ack::kDataAckCrcDomain);
 
     // Test signal generation
     std::vector<float> generateTestTone(float duration_sec = 1.0f);
@@ -398,6 +399,18 @@ public:
             streaming_decoder_->rearmToneBurstMonitor(window_ms);
         }
     }
+
+    // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001). An initiator waiting for one: every receive
+    // decoder verifies tone bursts in the call's CRC domain on the band the call is on, and the
+    // monitor is armed for window_ms; domain 0 ends the wait (data-ACK domain, the session's band).
+    void expectConnectAckTone(uint16_t crc_domain, uint32_t window_ms, bool narrowband);
+    // The responder's tone CONNECT_ACK, on the band of the CONNECT it heard.
+    std::vector<float> transmitConnectAckTone(
+        const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms,
+        uint16_t crc_domain, bool narrowband);
+    // The airtime of the handshake reply this station would key instead (the frame mirrors the
+    // peer's last handshake frame: the FAST single codeword is about two thirds of the robust one).
+    bool peerHandshakeFast() const { return peer_handshake_fast_.load(std::memory_order_relaxed); }
 
     // Check if last detected chirp was narrowband (valid after ping callback)
     bool isNarrowbandDetected() const;

@@ -177,7 +177,8 @@ Special value:
 - Bit 4: `MORE_FRAG` (`0x10`)
 - Bit 5: `FINAL` (`0x20`)
 - Bits 6-7: on DATA the 2-bit move epoch (`EPOCH_MASK`, `epochFromFlags` / `epochToFlags`); on
-  CONNECT_ACK bit 6 is `CONNECT_FORCED_PROFILE` (the responder's operator-forced rung). The
+  CONNECT_ACK bit 6 is `CONNECT_FORCED_PROFILE` (the responder's operator-forced rung); on CONNECT
+  bit 7 is `CONNECT_TONE_ACK_OK` (the initiator hears a tone CONNECT_ACK). The
   code-rate-in-flags markers (`RATE_1_4` .. `RATE_3_4`) these bits were reserved for were never
   implemented and no longer exist.
 
@@ -204,6 +205,32 @@ Current practical notes:
 - initial code rate
 - measured SNR
 3. Enters `CONNECTED` as responder.
+
+### Tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001, 2026-12-08)
+
+To a CONNECT carrying `CONNECT_TONE_ACK_OK` the responder answers with one tone burst instead of the
+CONNECT_ACK frame when the tone is the shorter on the air (it is 34 symbols at the staircase rung for
+the responder's reading: 0.4-3.4 s, against a 3.3 / 5.0 s frame wideband and 6.0 / 9.5 s at 500 Hz).
+Its 32 information bits (`protocol/connect_ack_tone.hpp`, LSB first):
+
+| Bits | Field |
+|---|---|
+| 0-1 | waveform: 0 MC_DPSK, 1 OFDM_CHIRP, 2 OFDM_NARROW (3 invalid) |
+| 2-5 | modulation (`Modulation` 0-12; 9 invalid) |
+| 6-8 | code rate (`CodeRate` R1_4..R7_8; 7 invalid) |
+| 9-12 | data-frame codewords - 1 |
+| 13-15 | ladder rung (`LadderRungId` 0-6; 7 invalid) |
+| 16 | operator-forced profile |
+| 17 | PHY_MASK_V1 negotiated |
+| 18-22 | the responder's reading: -20 dB + 2 dB x q |
+| 23-25 | its fading index: 0 unknown, else 0.2 x (q - 1) |
+| 26-31 | its transmit release: 40 ms x q, rounded up |
+
+The word rides the tone ACK payload's 32 CRC-covered information bits (`connectAckTonePayload`), and the
+CRC-12 is computed in the call's domain (`connectAckCrcDomain(initiator hash, responder hash)`, XORed
+into the CRC; data ACKs are domain 0): it verifies only at that call's initiator. The band is the call's
+(500 Hz plan for a 500 Hz call). The responder's callsign is not on the air at the connect; it goes out
+in its first IDENT (Station Identification).
 
 With auto-accept off (GUI "Ask before accepting calls", TNC `LISTEN ASK`) step 1 parks the CONNECT
 for the operator (`Connection::parkInboundConnect`; one call at a time, a second caller is not

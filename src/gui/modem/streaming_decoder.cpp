@@ -423,6 +423,7 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
         // The band plan of the ACKs to expect, set by the owner from the negotiated waveform
         // (setToneAckBand); applied here, on the thread that feeds the monitor.
         tone_burst_monitor_.setBand(tone_ack_band_.load(std::memory_order_relaxed));
+        tone_burst_monitor_.setCrcDomain(tone_ack_crc_domain_.load(std::memory_order_relaxed));
     }
     tone_burst_monitor_.feedAudio(samples, count);
 

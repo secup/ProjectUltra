@@ -144,6 +144,33 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         log("STATION ID: " + callsign);
     });
 
+    // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001). Responder: the staircase rung for the
+    // CONNECT's reading, keyed only when shorter on the air than the frame the reply would mirror.
+    protocol_.setTransmitConnectAckToneCallback(
+        [this](const waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint16_t crc_domain,
+               uint32_t robust_frame_ms, uint32_t fast_frame_ms, bool narrowband) -> bool {
+            const auto staircase = tone_ack_staircase_.choose();
+            const uint32_t tone_ms = staircase.symbol_ms * waveform::tone_burst_ack::kTotalSymbols;
+            const uint32_t frame_ms = modem_.peerHandshakeFast() ? fast_frame_ms : robust_frame_ms;
+            if (tone_ms >= frame_ms) {
+                char buf[160];
+                std::snprintf(buf, sizeof(buf),
+                              "CONNECT_ACK: a %u ms tone (%u ms symbols) is not shorter than the "
+                              "%u ms frame; sending the frame",
+                              tone_ms, staircase.symbol_ms, frame_ms);
+                log(buf);
+                return false;
+            }
+            auto samples = modem_.transmitConnectAckTone(payload, staircase.symbol_ms, crc_domain,
+                                                         narrowband);
+            if (samples.empty()) return false;
+            return fe_.queue_tx(samples, "TX tone CONNECT_ACK audio", false, false);
+        });
+    protocol_.setExpectConnectAckToneCallback(
+        [this](uint16_t crc_domain, uint32_t window_ms, bool narrowband) {
+            modem_.expectConnectAckTone(crc_domain, window_ms, narrowband);
+        });
+
     protocol_.setTransmitToneBurstAckCallback(
         [this](const waveform::tone_burst_ack::ToneBurstAckPayload& payload,
                bool inbound_group_complete) { onToneBurstAck(payload, inbound_group_complete); });

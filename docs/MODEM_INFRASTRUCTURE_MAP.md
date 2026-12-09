@@ -371,6 +371,32 @@ receivers (within 4.5 s, PINGs 1.5 s). `ptx connect-fsk` = the 16-FSK CONNECT re
   burst (5 ms raised-cosine ramp-up), passed to `postProcessTx` as its lead-in fill - as OFDM frames
   (`voxTriggerFill`) and the connect (`settlingLeadInFill`) already did. Test
   `StreamingDecoderToneBurstMonitor` (`test_tone_ack_vox_trigger_fill_survives_attack`). 🟢
+- **Station identification** (2026-12-08, INV-STATION-ID-001): a callsign in a control frame's 6 payload
+  bytes, base 39 (`v2::packCallsign48` / `unpackCallsign48`, `Flags::STATION_ID`), carried by `IDENT`
+  (0x18), the DISCONNECT and the close's ACK (`ControlFrame::makeCloseAck`; `isDisconnectAck` requires it);
+  `v2::stationIdOf` accepts it only when it hashes to the source. Schedule: `Connection::stationIdDue`
+  (`connection_handlers.cpp:218`), 8 min (`kStationIdIntervalMs`); the sender's IDENT ahead of its burst
+  (`flushBurstBuffer`, `connection_arq.cpp:1350`; deadline + IDENT airtime: play head on wideband,
+  `SelectiveRepeatARQ::extendTransmittedDataFrames` `selective_repeat_arq.cpp:1996` elsewhere), the
+  receiver's ahead of a tone ACK where it costs no rung, forced past 9.5 min (`connection.cpp:292`,
+  `publishToneAckAirtimeCap(lead_ms, forced)`). Frontend: `StationCore` lead callback
+  (`station_core.cpp:135`) renders it via `ModemEngine::renderStationIdent` (`modem_engine.cpp:257`: no
+  reply seed, the DISCONNECT-ACK one-shot kept) and keys it at the head of the burst / ACK; a dropped
+  ACK that carried it -> `noteStationIdLeadUnsent`. Received IDs: `STATION ID: <call>` in the station log;
+  the Monitor names and learns from them (`monitor_station.cpp:1272`). Gate hook
+  `ULTRA_STATION_ID_INTERVAL_MS` (`connection.cpp:75`, only shortens). Tests `FrameV2`,
+  `ConnectionAdaptive`, `MonitorStation_*`. 🟢
+- **Tone CONNECT_ACK** (2026-12-08, INV-HANDSHAKE-TONE-ACK-001): `protocol/connect_ack_tone.hpp` (the 32-bit
+  word in the tone payload's info bits; `connectAckCrcDomain`); the tone codec takes a CRC domain
+  (`tone_burst_payload.hpp` `kDataAckCrcDomain` = 0 for data ACKs; `ToneBurstDetector::setCrcDomain`,
+  `StreamingDecoder::setToneAckCrcDomain`). Initiator: `CONNECT_TONE_ACK_OK` on every CONNECT,
+  `Connection::expectConnectAckTone` (`connection_handlers.cpp:135`) -> `ModemEngine::expectConnectAckTone`
+  (`modem_engine.cpp:863`: domain + call band on every decoder, monitor armed); a decoded word ->
+  `handleConnectAckTone` (`:155`) -> `handleConnectAck`. Responder: `sendConnectAck` (`:730`) keys the
+  tone when the CONNECT asked and the tone is shorter than the mirrored frame
+  (`StationCore` callback `station_core.cpp:149`, `ModemEngine::transmitConnectAckTone`
+  `modem_engine.cpp:879`), else the frame; a replay re-keys it (`keyConnectAckTone`, `:183`). Tests
+  `FrameV2`, `Protocol`. 🟢
 - **REMOVED 2026-12-06:** the energy CCA `ChannelBusyDetector` (`src/audio/channel_busy_detector.{hpp,cpp}`,
   config `ratiometricHfCarrierSenseConfig`: in-band RMS over twice its median floor, busy from ~+5 dB,
   consulted only in OFDM sessions), its test `ChannelBusyDetector` and its knob
@@ -594,6 +620,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 | ~~`ULTRA_REL_FADE_ONSET`~~ | **REMOVED 2026-11-29** (cleanup-night): frozen at its code default, the other arm deleted — see CHANGELOG 2026-11-29 | (gone) | — | — |
 | ~~`ULTRA_LLR_MEASURED_NV`~~ | **REMOVED 2026-12-04** (operator decision: defaults are the only path): the measured total-error LLR noise model (§1 row) always runs, end of `equalize()` `channel_equalizer_equalize.cpp:356`, math `measured_llr_noise.hpp`. Was: default ON since 2026-11-08, `=0` opted out; production-geometry A/B (`measure_ack_fer`, 144 frames/cell) 8PSK R3/4 Good @20 20.8 -> 16.0 %, @30 4.2 -> 0.7 %, 8PSK R2/3 Moderate @20 48.6 -> 42.4 %, QPSK/AWGN/ACK neutral | (gone) | `channel_equalizer_equalize.cpp:356` | REMOVED |
 | `ULTRA_DIAG_FORCE_SYNC_CFO` | DIAGNOSTIC genie: force every sync CFO (the frame's decode CFO) to the given value in Hz — the simulator's true CFO, normally `0` — to separate a CFO-estimation error from a channel limit. Built for the 2026-11-08 root-cause A/B (Moderate QPSK R1/2 14.6 % → 0.0 % FER under the genie). Never set on a radio. (`ULTRA_LTS_CFO_SEED_OFF` / `_COH` / `_MIN` / `ULTRA_CFO_DEBUG_LOG`, the 2026-07-29 gate diagnostics, were DELETED with the gate.) | **unset** | `streaming_sync_acquisition.cpp` (post-seed CFO block) | DIAG |
+| `ULTRA_STATION_ID_INTERVAL_MS` | 🟡 GATE HOOK (2026-12-08): a shorter station-ID interval (ms) so a short GUI-gate transfer exercises the mid-session IDENT (INV-STATION-ID-001); `setStationIdIntervalMs` never lets it exceed the 8 min default, the 9.5 min hard limit scales with it | **unset** (8 min) | `connection.cpp:75` | TEST |
 | ~~`ULTRA_DATA_FEC`~~ | **REMOVED 2026-12-04** (operator decision: remove the rig-A/B baselines): turbo is the only OFDM data-frame code; the `ldpc` arm, `v2::ofdmDataFrameFec()` / `DataFrameFec` and `ofdmCompactDataFrameEnabled()` deleted (the compact layout is unconditional inside a session). Was: GUI gate 2026-11-09 turbo vs LDPC, Good@15 +14.5 %, Moderate@20 +23 %, Good@20/AWGN@20 a wash | (gone) | — | — |
 | 500 Hz within-frame steadiness (no knob) | 🟢 (2026-12-04) The 500 Hz dense-rung ceiling and the descriptor skip open only when the last three groups' frames also hold still WITHIN the frame: each frame's channel motion (`ofdm/carrier_motion.hpp`: centred lag-1 autocovariance of each LOGICAL carrier's pilot magnitudes, power-weighted; white impairments and an IF filter's ISI contribute nothing) within a 1 dB dip (0.109, `connection_policy::withinFrameSteady`). Plumbed `OFDMDemodulator::getLastPilotTemporalAutocov` -> `DecodeResult::pilot_temporal_autocov` -> `StreamingDecoder::getLastGroupTemporalCvFrames` -> `ModemEngine` -> shared binding -> `Connection::setBurstFrameTemporalCvs` (`recent_group_max_tcv_`); logged per group ("group within-frame variation"). Separate from the pilot fading stats' temporal CV (`pilot_mag_*`, the spread of each carrier's readings; also per logical carrier since 2026-12-04, BUG-PILOT-TEMPORAL-CV-PER-SLOT fixed; consumers: differential rungs' public fading index, the far-off-timing static-notch corroboration, diagnostics; CTest `PilotFadingStats`) | always | `ofdm/carrier_motion.hpp`; `channel_equalizer_pilot.cpp`; `connection_rate.cpp`; CTest `CarrierMotion` | FEAT |
 | ~~`ULTRA_WIENER_DOPPLER_EST`~~ | **REMOVED 2026-12-04** (operator decision: defaults are the only path): the per-frame Doppler prior always runs in the smoothing pre-pass (`prefillWienerPilots`, `channel_equalizer_pilot.cpp:122`): the real part of the frame's pooled complex lag-1 pilot correlation, inverted through Jakes at the revisit interval, x2 (`kWienerDopplerEstimateMargin`, `wiener_smoothing.hpp:35`), within [0.1, 1] Hz, sets `frame_doppler_prior_hz_`; the confident-Good override still wins. `wienerDopplerEstimateEnabled` / `setWienerDopplerEstimateForTesting` deleted. Was: on by default (2026-12-04, BUG-NARROW-ROBUST-DOPPLER-STILL-EVM, 500 Hz AWGN 20 710 -> 800 bps) | (gone) | `channel_equalizer_pilot.cpp:122` | REMOVED |

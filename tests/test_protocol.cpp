@@ -9,6 +9,7 @@
 #include "env_compat.hpp"
 #include "protocol/protocol_engine.hpp"
 #include "protocol/frame_v2.hpp"
+#include "protocol/connect_ack_tone.hpp"
 #include "protocol/file_transfer.hpp"
 #include "ultra/types.hpp"
 #include "protocol/compression.hpp"
@@ -2100,6 +2101,88 @@ bool test_compression_basic() {
 // Main
 // ============================================================================
 
+// INV-HANDSHAKE-TONE-ACK-001: a responder answers an initiator that hears tone CONNECT_ACKs with one
+// tone burst in the call's CRC domain (no CONNECT_ACK frame); the initiator, listening in that
+// domain, connects on it with the responder's pick. A responder whose tone would not be the shorter
+// sends the frame, and an initiator that does not advertise the tone gets the frame.
+bool test_tone_connect_ack() {
+    TEST("Tone CONNECT_ACK: the handshake on one tone burst, the frame as fallback");
+    namespace tba = ultra::waveform::tone_burst_ack;
+    for (int arm = 0; arm < 3; ++arm) {
+        const bool initiator_hears_tone = arm != 2;
+        const bool responder_keys_tone = arm == 0;
+        ConnectionConfig config;
+        config.auto_accept = true;
+        config.connect_retries = 3;
+        config.mode_capabilities = ModeCapabilities::OFDM_CHIRP;
+        config.preferred_mode = WaveformMode::OFDM_CHIRP;
+        ProtocolEngine stationA(config);
+        ProtocolEngine stationB(config);
+        stationA.setLocalCallsign("W1ABC");
+        stationB.setLocalCallsign("K2DEF");
+        stationB.setMeasuredSNR(20.0f, ultra::SNRSource::OFDM_BROADBAND);
+
+        std::vector<std::pair<uint16_t, uint32_t>> expects;  // (domain, window)
+        if (initiator_hears_tone) {
+            stationA.setExpectConnectAckToneCallback(
+                [&](uint16_t domain, uint32_t window_ms, bool) { expects.push_back({domain, window_ms}); });
+        }
+        int tone_offers = 0;
+        std::optional<tba::ToneBurstAckPayload> tone;
+        uint16_t tone_domain = 0;
+        stationB.setTransmitConnectAckToneCallback(
+            [&](const tba::ToneBurstAckPayload& payload, uint16_t domain, uint32_t robust_ms,
+                uint32_t fast_ms, bool) {
+                ++tone_offers;
+                if (!(robust_ms > fast_ms && fast_ms > 0)) return false;
+                if (!responder_keys_tone) return false;
+                tone = payload;
+                tone_domain = domain;
+                return true;
+            });
+
+        SimulatedChannel channel(stationA, stationB);
+        if (!stationA.connect("K2DEF")) FAIL("connect() returned false");
+        for (int i = 0; i < 50 && !stationB.isConnected(); i++) channel.run(1, 100);
+        if (!stationB.isConnected()) FAIL("the responder did not accept the CONNECT");
+
+        if (!initiator_hears_tone) {
+            if (tone_offers != 0) FAIL("a tone was offered to an initiator that does not hear one");
+        } else if (tone_offers != 1) {
+            FAIL("the responder did not offer the tone exactly once");
+        }
+        if (!responder_keys_tone) {
+            // The frame went: the initiator connects on it as before.
+            for (int i = 0; i < 50 && !stationA.isConnected(); i++) channel.run(1, 100);
+            if (!stationA.isConnected()) FAIL("the initiator did not connect on the CONNECT_ACK frame");
+            if (initiator_hears_tone && (expects.empty() || expects.back().first != 0))
+                FAIL("connected on the frame, the tone wait is not over");
+            continue;
+        }
+        channel.run(5, 100);
+        if (stationA.isConnected()) FAIL("the initiator connected without the tone (a frame went too?)");
+        if (!tone) FAIL("no tone CONNECT_ACK was keyed");
+        if (expects.empty() || expects.back().first != tone_domain || expects.back().second == 0)
+            FAIL("the initiator does not listen in the responder's CRC domain");
+        if (tone_domain != v2::connectAckCrcDomain(v2::hashCallsign("W1ABC"), v2::hashCallsign("K2DEF")))
+            FAIL("the domain is not the call's");
+        if (!stationA.isToneBurstAckCandidatePlausible(*tone))
+            FAIL("the initiator's gate refuses the responder's word");
+        tba::ToneBurstAckDetection d;
+        d.payload = *tone;
+        d.symbol_ms_used = 25;
+        stationA.onToneBurstAck(d);
+        if (!stationA.isConnected()) FAIL("the initiator did not connect on the tone");
+        if (stationA.getDataModulation() != stationB.getDataModulation() ||
+            stationA.getDataCodeRate() != stationB.getDataCodeRate())
+            FAIL("the initiator's data mode differs from the responder's pick");
+        if (expects.back().first != 0) FAIL("connected, the tone wait is not over (domain left set)");
+        // A responder replays its CONNECT_ACK as the tone (a duplicate CONNECT).
+    }
+    PASS();
+    return true;
+}
+
 int main() {
     std::cout << "=== Protocol Test Suite (v2 Frames) ===\n\n";
 
@@ -2113,6 +2196,7 @@ int main() {
 
     std::cout << "\nTwo-Station Simulation:\n";
     test_connection_establishment();
+    test_tone_connect_ack();
     test_disconnect_and_abort_return_to_idle();
     test_forced_modulation_selects_its_waveform();
     test_environment_force_handshake_precedence();

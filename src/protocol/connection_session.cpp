@@ -999,6 +999,7 @@ uint32_t Connection::pingTimeoutMsForCurrentProfile() const {
 
 void Connection::enterConnected(bool automatic_rate_allowed) {
     state_ = ConnectionState::CONNECTED;
+    endConnectAckToneWait();
     connected_time_ms_ = 0;
     // The session's station-ID clock starts at the handshake (the CONNECT named the initiator).
     last_station_id_ms_ = 0;
@@ -1125,6 +1126,9 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
 void Connection::enterDisconnected(const std::string& reason) {
     auto failed_message_records = detachOutboundMessageRecords();
     state_ = ConnectionState::DISCONNECTED;
+    endConnectAckToneWait();
+    peer_hears_connect_ack_tone_ = false;
+    connect_ack_sent_as_tone_ = false;
     resetAdaptiveDecisionState();
     latent_bootstrap_rung_ = kRungIdxNone;  // no connect verdict may cross a QSO boundary
     staged_timeout_batch_.clear();

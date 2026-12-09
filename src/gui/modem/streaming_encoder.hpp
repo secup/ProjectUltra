@@ -151,6 +151,7 @@ public:
     // output ring at the right time after the burst-data turnaround.
     // Tone-burst ACK band plan (tone_burst_constants.hpp ToneAckBand), from the negotiated waveform.
     void setToneAckBand(ultra::waveform::tone_burst_ack::ToneAckBand band) { tone_ack_band_ = band; }
+    ultra::waveform::tone_burst_ack::ToneAckBand toneAckBand() const { return tone_ack_band_; }
     std::vector<float> encodeToneBurstAck(
         const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
         uint32_t symbol_ms =
