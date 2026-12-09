@@ -2086,8 +2086,8 @@ bool StreamingDecoder::connectedLockIsOfdmAnchor(FrameDecodeAttempt& ctx) {
     if (!(g.measured && g.ofdm_anchor)) return false;
     ++ofdm_anchor_locks_dropped_;
     LOG_MODEM(INFO, "[%s] Connected MC-DPSK lock is an OFDM anchor (LTS pair z=%.1f/%.1f, no MC-DPSK "
-              "training) - dropped, re-searching",
-              log_prefix_.c_str(), g.ofdm_z, g.ofdm_threshold);
+              "training) - dropped, re-searching (%s)",
+              log_prefix_.c_str(), g.ofdm_z, g.ofdm_threshold, pingGapNoiseSummary(g).c_str());
     return true;
 }
 
