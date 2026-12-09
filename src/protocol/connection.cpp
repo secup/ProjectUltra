@@ -70,6 +70,11 @@ Connection::Connection(const ConnectionConfig& config)
     data_frame_cw_count_ = v2::sanitizeFixedFrameCodewords(config_.fixed_frame_codewords);
     config_.fixed_frame_codewords = data_frame_cw_count_;
     arq_.setFixedFrameCodewords(data_frame_cw_count_);
+    // Gate/test hook: a shorter station-ID interval, so a short transfer exercises the mid-session
+    // ID (setStationIdIntervalMs never lets it exceed kStationIdIntervalMs).
+    if (const char* env = std::getenv("ULTRA_STATION_ID_INTERVAL_MS")) {
+        setStationIdIntervalMs(static_cast<uint32_t>(std::strtoul(env, nullptr, 10)));
+    }
 
     // Burst transport is THE OFDM-wideband file path, unconditionally. Burst is itself
     // selective-repeat (the tone-burst ACK carries the 16-bit SACK frame_mask).
@@ -284,9 +289,25 @@ Connection::Connection(const ConnectionConfig& config)
                 tba.drive_advisory == ultra::waveform::tone_burst_ack::kDriveAdvisoryHold) {
                 tba.drive_advisory = ultra::waveform::tone_burst_ack::kDriveAdvisorySteadyHold;
             }
-            publishToneAckAirtimeCap();
+            // Station identification (INV-STATION-ID-001): the receiver's IDENT goes at the head of
+            // a group-boundary ACK once the interval has passed, where it costs the ACK no rung
+            // (publishToneAckAirtimeCap); past the hard limit at the head of any ACK, whatever it costs.
+            const bool id_forced = stationIdDue(stationIdHardLimitMs());
+            uint32_t id_lead_ms = 0;
+            if (id_forced ||
+                (tone_ack_group_complete_context_ && stationIdDue(station_id_interval_ms_))) {
+                id_lead_ms = renderStationIdLead();
+            }
+            const bool id_fits = publishToneAckAirtimeCap(id_lead_ms, id_forced);
+            if (id_lead_ms > 0 && !id_fits) {
+                withdrawStationIdLead();
+                id_lead_ms = 0;
+            }
+            tone_ack_station_id_lead_ms_.store(id_lead_ms, std::memory_order_release);
+            if (id_lead_ms > 0) commitStationIdLead(id_lead_ms, "ahead of the tone ACK");
             on_transmit_tone_burst_ack_(
                 tba, tone_ack_group_complete_context_);
+            tone_ack_station_id_lead_ms_.store(0, std::memory_order_release);
         });
     // The protocol callback is installed during construction, before the GUI/TNC
     // supplies its physical tone transmitter. Until then, retain the control-frame ACK/NACK

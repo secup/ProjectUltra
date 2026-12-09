@@ -246,12 +246,22 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
 
     recordTxFrame(data, samples, plan);
     auto processed = shapeTxFrameAudio(samples, plan);
-    if (plan.is_ofdm && streaming_decoder_) {
+    if (plan.is_ofdm && streaming_decoder_ && seed_reply_arrival_) {
         const size_t turn_samples =
             static_cast<size_t>(48000ULL * static_cast<uint64_t>(turnaround_delay_ms_) / 1000ULL);
         streaming_decoder_->seedExpectedFrameArrivalAfterSamples(processed.size() + turn_samples);
     }
     return processed;
+}
+
+std::vector<float> ModemEngine::renderStationIdent(const Bytes& ident) {
+    const bool once = use_connected_waveform_once_;
+    use_connected_waveform_once_ = false;
+    seed_reply_arrival_ = false;
+    auto samples = transmit(ident);
+    seed_reply_arrival_ = true;
+    use_connected_waveform_once_ = once;
+    return samples;
 }
 
 // transmit() step 1: determine the waveform mode (4-way decision), then the one-shot robust

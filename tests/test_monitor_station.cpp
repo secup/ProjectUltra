@@ -615,10 +615,12 @@ void testSeqShownOnlyWhereMeaningful() {
         f.type = v2::FrameType::ACK;
         return f;
     };
-    const auto close_ack = v2::ControlFrame::makeAck(kBravo, kAlpha, v2::DISCONNECT_SEQ);
+    const auto close_ack = v2::ControlFrame::makeCloseAck(kBravo, kAlpha);
     const auto wire = v2::ControlFrame::deserialize(close_ack.serialize());
     check(v2::isDisconnectAck(close_ack) && wire && v2::isDisconnectAck(*wire),
-          "isDisconnectAck: the close's ACK (Connection::handleDisconnect's makeAck), also off the wire");
+          "isDisconnectAck: the close's ACK (Connection::handleDisconnect's makeCloseAck), also off the wire");
+    check(!v2::isDisconnectAck(v2::ControlFrame::makeAck(kBravo, kAlpha, v2::DISCONNECT_SEQ)),
+          "isDisconnectAck: an ACK at DISCONNECT_SEQ that does not identify its sender is not the close's");
     check(!v2::isDisconnectAck(sackAt(v2::DISCONNECT_SEQ, 0)) &&
               !v2::isDisconnectAck(sackAt(v2::DISCONNECT_SEQ, 0x2)) &&
               !v2::isDisconnectAck(sackAt(v2::DISCONNECT_SEQ, 0x30002)),

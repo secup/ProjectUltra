@@ -1993,6 +1993,22 @@ size_t SelectiveRepeatARQ::resumeDeferredTimeoutRetransmits(uint32_t timeout_ms)
     return resumed;
 }
 
+size_t SelectiveRepeatARQ::extendTransmittedDataFrames(
+    const std::vector<Bytes>& frames, uint32_t extra_ms) {
+    size_t extended = 0;
+    for (const auto& frame_data : frames) {
+        const auto header = v2::parseHeader(frame_data);
+        if (!header.valid || header.is_control) continue;
+        auto& slot = tx_window_[seqToSlot(header.seq)];
+        if (slot.active && !slot.acked && slot.seq == header.seq && slot.frame_data == frame_data) {
+            slot.timeout_ms = static_cast<uint32_t>(
+                std::min<uint64_t>(static_cast<uint64_t>(slot.timeout_ms) + extra_ms, UINT32_MAX));
+            ++extended;
+        }
+    }
+    return extended;
+}
+
 size_t SelectiveRepeatARQ::rearmTransmittedDataFrames(
     const std::vector<Bytes>& frames, uint32_t timeout_ms) {
     const uint32_t explicit_timeout_ms = std::max<uint32_t>(timeout_ms, 1u);

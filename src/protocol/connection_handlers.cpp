@@ -154,6 +154,41 @@ void Connection::cancelOutboundConnect() {
 // CONNECT FRAME HANDLERS
 // =============================================================================
 
+bool Connection::stationIdDue(uint32_t limit_ms) {
+    if (state_ != ConnectionState::CONNECTED || disconnect_teardown_active_) return false;
+    if (station_id_lead_unsent_.exchange(false, std::memory_order_acq_rel) && station_ids_sent_ > 0) {
+        // Audio that carried the last ID never reached the transmitter: it is due again.
+        last_station_id_ms_ = prev_station_id_ms_;
+        --station_ids_sent_;
+        LOG_MODEM(INFO, "Connection: Station ID went unsent (its ACK was dropped); due again");
+    }
+    return connected_time_ms_ - last_station_id_ms_ >= limit_ms;
+}
+
+uint32_t Connection::renderStationIdLead() {
+    if (!on_station_id_lead_ || local_call_.empty()) return 0;
+    return on_station_id_lead_(v2::ControlFrame::makeIdent(local_call_, remote_call_).serialize());
+}
+
+void Connection::commitStationIdLead(uint32_t lead_ms, const char* where) {
+    prev_station_id_ms_ = last_station_id_ms_;
+    last_station_id_ms_ = connected_time_ms_;
+    ++station_ids_sent_;
+    LOG_MODEM(INFO, "Connection: Station ID %s %s (%u ms, %u s into the session)",
+              local_call_.c_str(), where, lead_ms, connected_time_ms_ / 1000u);
+}
+
+void Connection::withdrawStationIdLead() {
+    if (on_station_id_lead_) on_station_id_lead_(Bytes{});
+}
+
+void Connection::noteStationId(const v2::ControlFrame& frame) {
+    const auto call = v2::stationIdOf(frame);
+    if (!call) return;
+    LOG_MODEM(INFO, "Connection: Station ID %s (%s)", call->c_str(), v2::frameTypeToString(frame.type));
+    if (on_station_id_) on_station_id_(*call);
+}
+
 void Connection::notePeerTxRelease(const v2::ConnectFrame& frame) {
     peer_tx_release_ms_ = static_cast<uint32_t>(frame.tx_release_10ms) * 10u;
     LOG_MODEM(INFO, "Connection: peer transmit release %u ms", peer_tx_release_ms_);
@@ -809,7 +844,8 @@ void Connection::handleDisconnect(const v2::ControlFrame& frame, const std::stri
 
     LOG_MODEM(INFO, "Connection: Disconnect from %s", remote_call_.c_str());
 
-    auto ack = v2::ControlFrame::makeAck(local_call_, remote_call_, frame.seq);
+    // The close's ACK identifies this station: the session's last word from it (INV-STATION-ID-001).
+    auto ack = v2::ControlFrame::makeCloseAck(local_call_, remote_call_);
     close_.ack_frame = ack.serialize();
 
     if (close_.grace) {

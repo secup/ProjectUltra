@@ -206,6 +206,16 @@ void ProtocolEngine::setPeerClosedCallback(PeerClosedCallback cb) {
     on_peer_closed_ = std::move(cb);
 }
 
+void ProtocolEngine::setStationIdCallback(Connection::StationIdCallback cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.setStationIdCallback(std::move(cb));
+}
+
+void ProtocolEngine::setStationIdLeadCallback(Connection::StationIdLeadCallback cb) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.setStationIdLeadCallback(std::move(cb));
+}
+
 void ProtocolEngine::setLocalCloseCallback(LocalCloseCallback cb) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     on_local_close_ = std::move(cb);

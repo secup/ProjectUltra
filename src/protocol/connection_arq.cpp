@@ -448,6 +448,7 @@ void Connection::onFrameReceived(const Bytes& frame_data,
     // DISCONNECT is not accepted.
     if (header.type == v2::FrameType::DISCONNECT) {
         if (auto ctrl = v2::ControlFrame::deserialize(frame_data)) {
+            noteStationId(*ctrl);
             handleDisconnect(*ctrl, src_call);
             return;
         }
@@ -486,7 +487,11 @@ void Connection::onFrameReceived(const Bytes& frame_data,
         auto ctrl = v2::ControlFrame::deserialize(frame_data);
         if (ctrl) {
             switch (ctrl->type) {
+                case v2::FrameType::IDENT:
+                    noteStationId(*ctrl);
+                    break;
                 case v2::FrameType::ACK:
+                    if (v2::isDisconnectAck(*ctrl)) noteStationId(*ctrl);
                     if (state_ == ConnectionState::DISCONNECTING) {
                         if (v2::isDisconnectAck(*ctrl)) {
                             LOG_MODEM(INFO, "Connection: Disconnect acknowledged (seq=0x%04X)", ctrl->seq);
@@ -1342,10 +1347,33 @@ void Connection::flushBurstBuffer() {
     const bool force_full_group_start = desc_switch_anchor;
     const uint8_t anchor_reason =
         desc_switch_anchor ? kAnchorReasonModeSwitch : kAnchorReasonNone;
+    // Station identification (INV-STATION-ID-001): once the interval has passed, the sender's IDENT
+    // keys at the head of its next data burst, and the round's deadline moves out by its airtime.
+    uint32_t id_lead_ms = 0;
+    if (expects_data_ack && on_transmit_burst_ && stationIdDue(station_id_interval_ms_)) {
+        id_lead_ms = renderStationIdLead();
+    }
+    if (id_lead_ms > 0 && negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
+        // Wide OFDM: the IDENT is airtime ahead of the burst on the play head
+        // (noteDataBurstKeydown's carry turns it into the queue delay of the deadline).
+        const auto now = std::chrono::steady_clock::now();
+        const auto start = (last_data_burst_end_valid_ && last_data_burst_end_ > now)
+                               ? last_data_burst_end_
+                               : now;
+        last_data_burst_end_ = start + std::chrono::milliseconds(id_lead_ms);
+        last_data_burst_end_valid_ = true;
+    }
     const uint32_t queue_delay_ms = noteDataBurstKeydown(
         burst_tx_buffer_, force_full_group_start);
-    const uint32_t round_timeout_ms = finalizeUnifiedBurstWindow(
+    uint32_t round_timeout_ms = finalizeUnifiedBurstWindow(
         burst_tx_buffer_, queue_delay_ms, force_full_group_start);
+    if (id_lead_ms > 0 && round_timeout_ms == 0) {
+        // MC-DPSK / 500 Hz keep a scalar timeout: this round's frames (and the ACK monitor) wait
+        // the IDENT longer; no other slot changes.
+        arq_.extendTransmittedDataFrames(burst_tx_buffer_, id_lead_ms);
+        round_timeout_ms = arq_.ackTimeoutForFrameCount(arq_.txOutstanding()) + id_lead_ms;
+    }
+    if (id_lead_ms > 0) commitStationIdLead(id_lead_ms, "ahead of the data burst");
 
     if (expects_data_ack) {
         // Wide OFDM supplies its exact serialized-round deadline.  Narrow OFDM and

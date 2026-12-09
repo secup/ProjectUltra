@@ -148,6 +148,7 @@ Special value:
 | `DISCONNECT` | `0x15` | Control | Active (20-byte ControlFrame, `seq = DISCONNECT_SEQ`; the ConnectFrame form is neither sent nor accepted since 2026-12-05) |
 | `KEEPALIVE` | `0x16` | Control | Defined, not used in current flow |
 | `MODE_CHANGE` | `0x17` | Control | Active |
+| `IDENT` | `0x18` | Control | Active (station identification: the sender's callsign, `Flags::STATION_ID`; INV-STATION-ID-001) |
 | `ACK` | `0x20` | Control | Active (also built by `makeNack` to carry the SACK bitmap) |
 | `NACK` | `0x21` | Control | Active (whole-frame resend; bitmap 0) |
 | `TURNOVER` | `0x22` | Control | Active (the sender yields the DATA turn) |
@@ -455,6 +456,26 @@ Additional reliability logic present:
 
 One ACK per acknowledgement in every mode: the delayed ACK-repeat queue (a repeat count that was 1 on
 every path) was deleted 2026-12-06.
+
+## Station Identification (INV-STATION-ID-001, 2026-12-08)
+
+A control frame names its sender when it carries `Flags::STATION_ID` (0x10, control frames only): its
+6 payload bytes hold the callsign packed base 39 (`v2::packCallsign48`), big-endian:
+
+- alphabet `A-Z 0-9 / -` (digit = index + 1), digit 0 ends the string, 8 characters at most
+  (`sanitizeCallsign`), most significant character first; 39^8 < 2^43, so byte 0 is below 8 and
+  bytes 0-1 never read 0xFFFF (a SACK's base field)
+- a receiver accepts it only when the unpacked callsign hashes to the frame's `src_hash`
+  (`v2::stationIdOf`)
+
+Frames that carry it: `IDENT` (0x18, seq 0), `DISCONNECT`, and the close's ACK (`makeCloseAck`: an
+ACK at DISCONNECT_SEQ; `isDisconnectAck` requires the ID, so a SACK whose base is 0xFFFF is never one).
+
+In a session each station sends an `IDENT` at the head of its next transmission once 8 minutes have
+passed since its last (`Connection::kStationIdIntervalMs`): the data sender ahead of a burst, in the same
+key-down; the receiver ahead of a tone ACK, in the same key-down, where the ACK keeps its staircase rung,
+and past 9.5 minutes (`kStationIdHardLimitMs`) ahead of any ACK. The sender's round deadline includes the
+IDENT's airtime.
 
 ## Disconnect Hardening
 

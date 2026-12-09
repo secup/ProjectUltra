@@ -1000,6 +1000,11 @@ uint32_t Connection::pingTimeoutMsForCurrentProfile() const {
 void Connection::enterConnected(bool automatic_rate_allowed) {
     state_ = ConnectionState::CONNECTED;
     connected_time_ms_ = 0;
+    // The session's station-ID clock starts at the handshake (the CONNECT named the initiator).
+    last_station_id_ms_ = 0;
+    prev_station_id_ms_ = 0;
+    station_ids_sent_ = 0;
+    station_id_lead_unsent_.store(false, std::memory_order_release);
     turn_request_record_ = {};
     notePeerHeard();  // the handshake frame that got us here; never a previous session's silence
     ms_since_peer_data_ = 0;

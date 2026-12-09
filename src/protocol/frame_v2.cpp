@@ -309,6 +309,7 @@ const char* frameTypeToString(FrameType type) {
         case FrameType::DISCONNECT:  return "DISCONNECT";
         case FrameType::KEEPALIVE:   return "KEEPALIVE";
         case FrameType::MODE_CHANGE: return "MODE_CHANGE";
+        case FrameType::IDENT:       return "IDENT";
         case FrameType::ACK:         return "ACK";
         case FrameType::NACK:        return "NACK";
         case FrameType::TURNOVER:    return "TURNOVER";
@@ -447,11 +448,19 @@ ControlFrame ControlFrame::makeAck(const std::string& src, const std::string& ds
 }
 
 bool isDisconnectAck(const ControlFrame& frame) {
-    if (frame.type != FrameType::ACK || frame.seq != DISCONNECT_SEQ) return false;
-    for (const uint8_t b : frame.payload) {
-        if (b != 0) return false;
-    }
-    return true;
+    return frame.type == FrameType::ACK && frame.seq == DISCONNECT_SEQ &&
+           (frame.flags & Flags::STATION_ID) != 0 && unpackCallsign48(frame.payload).has_value();
+}
+
+std::optional<std::string> stationIdOf(const ControlFrame& frame) {
+    const bool carries = frame.type == FrameType::IDENT ||
+        ((frame.flags & Flags::STATION_ID) != 0 &&
+         (frame.type == FrameType::DISCONNECT ||
+          (frame.type == FrameType::ACK && frame.seq == DISCONNECT_SEQ)));
+    if (!carries) return std::nullopt;
+    auto call = unpackCallsign48(frame.payload);
+    if (!call || hashCallsign(*call) != frame.src_hash) return std::nullopt;
+    return call;
 }
 
 bool isDisconnectTeardownFrame(const Bytes& frame_data) {
@@ -533,6 +542,62 @@ ControlFrame ControlFrame::makeBurstHeader(const std::string& src, const std::st
     return f;
 }
 
+namespace {
+// The station-identification payload: Flags::STATION_ID and the sender's packed callsign. A sender
+// whose callsign packs to nothing (empty) leaves the payload zero and the flag clear.
+void stampStationId(ControlFrame& f, const std::string& src) {
+    std::memset(f.payload, 0, ControlFrame::PAYLOAD_SIZE);
+    if (packCallsign48(src, f.payload)) f.flags |= Flags::STATION_ID;
+}
+constexpr char kCallsignAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-";  // digit = index + 1
+constexpr uint64_t kCallsignBase = 39;
+}  // namespace
+
+bool packCallsign48(const std::string& callsign, uint8_t out[6]) {
+    const std::string call = sanitizeCallsign(callsign);
+    std::memset(out, 0, 6);
+    if (call.empty()) return false;
+    uint64_t v = 0;
+    for (size_t i = 0; i < CALLSIGN_LEN; ++i) {
+        uint64_t digit = 0;
+        if (i < call.size()) {
+            const char* at = std::strchr(kCallsignAlphabet, call[i]);
+            if (!at || *at == '\0') return false;
+            digit = static_cast<uint64_t>(at - kCallsignAlphabet) + 1;
+        }
+        v = v * kCallsignBase + digit;
+    }
+    for (int b = 5; b >= 0; --b) {
+        out[b] = static_cast<uint8_t>(v & 0xFF);
+        v >>= 8;
+    }
+    return true;
+}
+
+std::optional<std::string> unpackCallsign48(const uint8_t in[6]) {
+    uint64_t v = 0;
+    for (int b = 0; b < 6; ++b) v = (v << 8) | in[b];
+    char digits[CALLSIGN_LEN];
+    for (int i = static_cast<int>(CALLSIGN_LEN) - 1; i >= 0; --i) {
+        digits[i] = static_cast<char>(v % kCallsignBase);
+        v /= kCallsignBase;
+    }
+    if (v != 0) return std::nullopt;  // beyond 39^8: no callsign packs to it
+    std::string call;
+    bool ended = false;
+    for (size_t i = 0; i < CALLSIGN_LEN; ++i) {
+        const int d = digits[i];
+        if (d == 0) {
+            ended = true;
+            continue;
+        }
+        if (ended) return std::nullopt;  // a character after the end: not a packed callsign
+        call += kCallsignAlphabet[d - 1];
+    }
+    if (call.empty()) return std::nullopt;
+    return call;
+}
+
 ControlFrame ControlFrame::makeDisconnect(const std::string& src, const std::string& dst) {
     ControlFrame f;
     f.type = FrameType::DISCONNECT;
@@ -540,7 +605,24 @@ ControlFrame ControlFrame::makeDisconnect(const std::string& src, const std::str
     f.seq = DISCONNECT_SEQ;
     f.src_hash = hashCallsign(src);
     f.dst_hash = hashCallsign(dst);
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
+    stampStationId(f, src);
+    return f;
+}
+
+ControlFrame ControlFrame::makeCloseAck(const std::string& src, const std::string& dst) {
+    ControlFrame f = makeAck(src, dst, DISCONNECT_SEQ);
+    stampStationId(f, src);
+    return f;
+}
+
+ControlFrame ControlFrame::makeIdent(const std::string& src, const std::string& dst) {
+    ControlFrame f;
+    f.type = FrameType::IDENT;
+    f.flags = Flags::VERSION_V2;
+    f.seq = 0;
+    f.src_hash = hashCallsign(src);
+    f.dst_hash = hashCallsign(dst);
+    stampStationId(f, src);
     return f;
 }
 

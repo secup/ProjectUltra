@@ -102,6 +102,11 @@ public:
     // Fired (under the engine lock) when this station's host closes the session, before the teardown
     // edge and the DISCONNECT (Connection::LocalCloseCallback).
     void setLocalCloseCallback(LocalCloseCallback cb);
+    // Station identification (INV-STATION-ID-001): a callsign the peer sent (IDENT, DISCONNECT, close
+    // ACK; fired under the engine lock), and this station's IDENT to key at the head of its next
+    // transmission (Connection::StationIdLeadCallback; under the engine lock).
+    void setStationIdCallback(Connection::StationIdCallback cb);
+    void setStationIdLeadCallback(Connection::StationIdLeadCallback cb);
     // Whether the session is in that grace (the peer has closed; only re-ACKs remain).
     bool peerClosedGraceActive() const;
     // A close grace of either kind (the responder's, or a crossed close's): the station hears PINGs
@@ -210,6 +215,9 @@ public:
     // Lock-free (the frontend's tone-ACK callback runs under the engine lock).
     uint32_t toneAckMaxSymbolMs() const { return connection_.toneAckMaxSymbolMs(); }
     uint32_t toneAckPeerRtoMs() const { return connection_.toneAckPeerRtoMs(); }
+    uint32_t toneAckStationIdLeadMs() const { return connection_.toneAckStationIdLeadMs(); }
+    // Lock-free, any thread: audio carrying this station's IDENT was dropped before the transmitter.
+    void noteStationIdLeadUnsent() { connection_.noteStationIdLeadUnsent(); }
 
     ConnectionStats getStats() const;
     void resetStats();

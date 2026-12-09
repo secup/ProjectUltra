@@ -371,6 +371,9 @@ public:
     // slot's timer both up and down.
     size_t rearmTransmittedDataFrames(const std::vector<Bytes>& frames,
                                       uint32_t timeout_ms);
+    // Lengthen the running timeout of exactly these transmitted frames by extra_ms (an IDENT keyed
+    // ahead of them, INV-STATION-ID-001); no other slot changes. Returns the frames matched.
+    size_t extendTransmittedDataFrames(const std::vector<Bytes>& frames, uint32_t extra_ms);
 
     // Set delayed SACK coalescing timer
     void setSackDelay(uint32_t ms) { config_.sack_delay_ms = std::max(1u, ms); }

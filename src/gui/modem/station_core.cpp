@@ -119,9 +119,29 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         const bool in_qso_data = std::any_of(frames.begin(), frames.end(),
                                              [](const Bytes& f) { return isInQsoDataFrame(f); });
         auto samples = modem_.transmitBurst(frames, group_seq, anchor_options);
-        if (!samples.empty()) {
-            fe_.queue_tx(samples, "TX burst audio", in_qso_data, false);
+        // This station's IDENT, when due, keys at the head of the burst (INV-STATION-ID-001).
+        const bool has_station_id = !station_id_lead_.empty();
+        if (has_station_id && !samples.empty()) {
+            samples.insert(samples.begin(), station_id_lead_.begin(), station_id_lead_.end());
         }
+        station_id_lead_.clear();
+        const bool queued =
+            !samples.empty() && fe_.queue_tx(samples, "TX burst audio", in_qso_data, false);
+        if (has_station_id && !queued) protocol_.noteStationIdLeadUnsent();
+    });
+
+    // Station identification (INV-STATION-ID-001): the IDENT the protocol hands over is rendered at
+    // once and keyed at the head of the next burst or tone ACK; the peer's IDs go to the log.
+    protocol_.setStationIdLeadCallback([this](const Bytes& ident) -> uint32_t {
+        if (ident.empty()) {
+            station_id_lead_.clear();
+            return 0;
+        }
+        station_id_lead_ = modem_.renderStationIdent(ident);
+        return static_cast<uint32_t>(station_id_lead_.size() / 48);  // 48 kHz
+    });
+    protocol_.setStationIdCallback([this](const std::string& callsign) {
+        log("STATION ID: " + callsign);
     });
 
     protocol_.setTransmitToneBurstAckCallback(
@@ -341,8 +361,11 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
     const uint32_t model_cap_ms = protocol_.toneAckMaxSymbolMs();
     const int64_t since_anchor_ms = modem_.msSinceLastGroupAnchor();
     const uint32_t peer_rto_ms = protocol_.toneAckPeerRtoMs();
+    // An IDENT keyed ahead of this ACK (INV-STATION-ID-001) delays its start by its airtime.
+    const uint32_t id_lead_ms = protocol_.toneAckStationIdLeadMs();
     const uint32_t anchor_cap_ms = cp::toneAckSymbolMsCapSinceAnchor(
-        since_anchor_ms, peer_rto_ms, waveform::tone_burst_ack::kTotalSymbols);
+        since_anchor_ms >= 0 ? since_anchor_ms + static_cast<int64_t>(id_lead_ms) : since_anchor_ms,
+        peer_rto_ms, waveform::tone_burst_ack::kTotalSymbols);
     const uint32_t symbol_ms = waveform::tone_burst_ack::capSymbolMsToRung(
         staircase.symbol_ms, std::min(model_cap_ms, anchor_cap_ms));
     LOG_MODEM(INFO,
@@ -356,7 +379,15 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
               staircase.snr_current, snrSourceToString(staircase.source), staircase.fading_index,
               staircase.fading_present ? 1 : 0);
     auto samples = modem_.transmitToneBurstAck(payload, symbol_ms);
-    if (samples.empty()) return;
+    const bool has_station_id = id_lead_ms > 0 && !station_id_lead_.empty();
+    if (has_station_id && !samples.empty()) {
+        samples.insert(samples.begin(), station_id_lead_.begin(), station_id_lead_.end());
+    }
+    if (id_lead_ms > 0) station_id_lead_.clear();
+    if (samples.empty()) {
+        if (has_station_id) protocol_.noteStationIdLeadUnsent();
+        return;
+    }
 
     // LISTEN-BEFORE-ACK: keying over the sender's incoming audio blanks our own receive of the
     // group's head. Three independent inbound sensors - the carrier sense, the declared air-end of
@@ -378,6 +409,11 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
                   channel_busy ? "channel busy; " : (rx_evidence ? "decoder RX evidence; " : ""),
                   air_rem > 0 ? "" : "no ", air_rem_ms);
         std::lock_guard<std::mutex> lk(ack_mutex_);
+        // A newer ACK replaces a pending one: an IDENT that one carried has not gone out.
+        if (ack_defer_pending_ && ack_defer_has_station_id_ && !has_station_id) {
+            noteDeferredStationIdLostLocked();
+        }
+        ack_defer_has_station_id_ = has_station_id;
         ack_defer_samples_ = std::move(samples);
         ack_defer_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(defer_ms);
         // A newer cumulative ACK replaces the pending one and starts its quiet confirmation over.
@@ -410,8 +446,15 @@ void StationCore::submitToneAck(const std::vector<float>& samples) {
     }
 }
 
+void StationCore::noteDeferredStationIdLostLocked() {
+    if (ack_defer_has_station_id_) protocol_.noteStationIdLeadUnsent();
+    ack_defer_has_station_id_ = false;
+}
+
 void StationCore::clearDeferredAck() {
     std::lock_guard<std::mutex> lk(ack_mutex_);
+    if (ack_defer_pending_) noteDeferredStationIdLostLocked();
+    ack_defer_has_station_id_ = false;
     ack_defer_pending_ = false;
     ack_defer_samples_.clear();
     ack_defer_deadline_ = {};
@@ -479,6 +522,7 @@ void StationCore::maybeFireDeferredAck() {
             cp::deferredToneAckCannotEndBeforeResend(
                 since_anchor_ms, static_cast<uint32_t>(ack_defer_samples_.size() / 48),
                 peer_resend_ms)) {
+            noteDeferredStationIdLostLocked();
             ack_defer_pending_ = false;
             ack_defer_samples_.clear();
             ack_defer_quiet_ticks_ = 0;
@@ -514,12 +558,14 @@ void StationCore::maybeFireDeferredAck() {
         ack_defer_quiet_ticks_ = 0;
         ack_defer_inbound_group_complete_ = false;
         if (action == cp::DeferredAckAction::DROP) {
+            noteDeferredStationIdLostLocked();
             ack_defer_samples_.clear();
             log("LISTEN-BEFORE-ACK: inbound signal (new decoder evidence/declared airtime) through "
                 "the defer window — ACK DROPPED (RTO covers)");
             return;
         }
         deadline_with_busy = channel_busy;
+        ack_defer_has_station_id_ = false;  // the IDENT goes out with this ACK
         send.swap(ack_defer_samples_);
     }
     log(deadline_with_busy ? "LISTEN-BEFORE-ACK: deadline with carrier-sense-only busy (no decoder "

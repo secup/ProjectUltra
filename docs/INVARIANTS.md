@@ -998,6 +998,33 @@ receiver of an old version cannot read the fast frame and costs the initiator on
 **Test:** `FastHandshake` (both frames, DBPSK-idle decoder, connected listener; the last two fail on the
 first drafts' staging).
 
+### INV-STATION-ID-001: each station sends its callsign at least every 10 minutes and in the close (2026-12-08)
+
+**Rule:** (1) A callsign rides a control frame's 6 payload bytes packed base 39 (`v2::packCallsign48`:
+A-Z 0-9 '/' '-', 8 characters, digit 0 ends the string; 39^8 < 2^43, so bytes 0-1 never read 0xFFFF)
+under `Flags::STATION_ID`, in an `IDENT` (0x18), the `DISCONNECT` and the close's ACK
+(`ControlFrame::makeIdent / makeDisconnect / makeCloseAck`). A receiver takes it only when the callsign
+hashes to the frame's source (`v2::stationIdOf`), and the close's ACK is an ACK at DISCONNECT_SEQ that
+carries one (`v2::isDisconnectAck`: a SACK whose base is 0xFFFF never does). (2) In a session each
+station keys an IDENT at the head of its next transmission once `Connection::kStationIdIntervalMs`
+(8 min) has passed since its last: the sender ahead of its next data burst (`flushBurstBuffer`; the
+round's deadline moves out by the IDENT's airtime: the play head on wideband OFDM, the round's slots
+by `SelectiveRepeatARQ::extendTransmittedDataFrames` elsewhere), the receiver ahead of a group-boundary
+tone ACK when it costs that ACK no staircase rung (`publishToneAckAirtimeCap(lead_ms)`; the frontend's
+measured cap counts it too), and past `kStationIdHardLimitMs` (9.5 min) ahead of any ACK whatever it
+costs. (3) Audio that carried the IDENT and never reached the transmitter (a deferred ACK dropped or
+superseded, a refused burst) makes it due again (`noteStationIdLeadUnsent`). (4) The frontend renders
+the IDENT on the session waveform without the reply-arrival seed and without consuming the
+DISCONNECT-ACK one-shot (`ModemEngine::renderStationIdent`).
+**Why:** amateur rules require a station's call at least every ten minutes and at the end (e.g.
+47 CFR 97.119(a)); before 2026-12-08 a session named its stations only in the CONNECT / CONNECT_ACK,
+so any transfer past ten minutes broke the rule, and a tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001)
+names nobody. Keying the IDENT after an ACK would collide with the sender's next burst, which keys
+~150 ms after the ACK decodes; inside a burst it would break the members' spacing.
+**Test:** `FrameV2` (packing, the three carriers, the source-hash check, the SACK at 0xFFFF),
+`ConnectionAdaptive` `test_station_id_leads_the_data_burst`, `MonitorStation_*` (the close's ACK);
+GUI gate with `ULTRA_STATION_ID_INTERVAL_MS` (a gate hook that may only shorten the interval).
+
 ### INV-HANDSHAKE-COMBINE-001: failed 16-FSK handshake copies are demodulated jointly; a signed frame is not a PING
 
 **Rule:** every M-FSK CONNECT retry of an attempt and every CONNECT_ACK replay is bit-identical

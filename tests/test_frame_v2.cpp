@@ -4,6 +4,9 @@
 #include <cstring>
 #include <cmath>
 #include <initializer_list>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 #include "ultra/fec.hpp"
@@ -1377,6 +1380,68 @@ void test_callsign_hash_never_reserved() {
     }
 }
 
+// Station identification (INV-STATION-ID-001): a callsign in a control frame's 6 payload bytes.
+static void requireTrue(bool ok, const char* what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+void test_station_id_frames() {
+    TEST("station ID: callsign packing, IDENT / DISCONNECT / close ACK, the SACK at 0xFFFF") {
+        for (const char* call : {"W1AW", "VA2XYZ", "G4ABC/M", "K1-A", "VE3ABC/P", "A", "--------", "99999999"}) {
+            uint8_t b[6];
+            requireTrue(packCallsign48(call, b), "a callsign packs");
+            const auto back = unpackCallsign48(b);
+            requireTrue(back && *back == sanitizeCallsign(call), "it unpacks to itself");
+            requireTrue(b[0] < 8, "byte 0 < 8 (39^8 < 2^43): bytes 0-1 never read 0xFFFF");
+        }
+        {
+            uint8_t b[6];
+            requireTrue(packCallsign48("va2xyz", b) && *unpackCallsign48(b) == "VA2XYZ", "lower case packs as upper");
+            requireTrue(packCallsign48("VE3ABC/P9X", b) && *unpackCallsign48(b) == "VE3ABC/P",
+                        "longer than CALLSIGN_LEN: the sanitized 8 characters");
+            requireTrue(!packCallsign48("", b) && !unpackCallsign48(b), "empty: nothing packs, zero unpacks to nothing");
+            const uint8_t all_ff[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+            requireTrue(!unpackCallsign48(all_ff), "beyond 39^8: no callsign");
+            // A character after the end-of-string digit: "A" then end then "B" packs to no callsign.
+            uint64_t v = 0;
+            const uint64_t digits[8] = {1, 0, 2, 0, 0, 0, 0, 0};
+            for (uint64_t d : digits) v = v * 39 + d;
+            uint8_t gap[6];
+            for (int i = 5; i >= 0; --i) { gap[i] = static_cast<uint8_t>(v & 0xFF); v >>= 8; }
+            requireTrue(!unpackCallsign48(gap), "a character after the end: not a packed callsign");
+        }
+        const auto ident = ControlFrame::makeIdent("VA2XYZ", "W1AW");
+        requireTrue(isControlFrame(FrameType::IDENT), "IDENT is a control frame");
+        const auto ident_wire = ControlFrame::deserialize(ident.serialize());
+        requireTrue(ident_wire && ident_wire->type == FrameType::IDENT, "IDENT survives the wire");
+        requireTrue(stationIdOf(*ident_wire) == std::optional<std::string>("VA2XYZ"), "IDENT names its sender");
+
+        const auto disc = ControlFrame::deserialize(ControlFrame::makeDisconnect("VA2XYZ", "W1AW").serialize());
+        requireTrue(disc && (disc->flags & Flags::STATION_ID) && stationIdOf(*disc) == std::optional<std::string>("VA2XYZ"),
+                    "the DISCONNECT identifies its sender");
+        requireTrue(disc->seq == DISCONNECT_SEQ && !isDisconnectAck(*disc), "the DISCONNECT is not its own ACK");
+
+        const auto close_ack = ControlFrame::deserialize(ControlFrame::makeCloseAck("W1AW", "VA2XYZ").serialize());
+        requireTrue(close_ack && isDisconnectAck(*close_ack) && stationIdOf(*close_ack) == std::optional<std::string>("W1AW"),
+                    "the close's ACK is one and identifies its sender");
+
+        // A SACK at base 0xFFFF (SelectiveRepeatARQ::sendSack: a NACK frame typed ACK) is never the
+        // close's ACK and identifies nobody.
+        auto sack = ControlFrame::makeNack("W1AW", "VA2XYZ", DISCONNECT_SEQ, 0);
+        sack.type = FrameType::ACK;
+        requireTrue(!isDisconnectAck(sack) && !stationIdOf(sack), "a SACK at 0xFFFF: no close ACK, no ID");
+        requireTrue(!stationIdOf(ControlFrame::makeAck("W1AW", "VA2XYZ", 42)), "a data ACK identifies nobody");
+
+        // The ID must name the frame's source: a payload whose callsign does not hash to SRC_HASH is refused.
+        auto forged = ControlFrame::makeIdent("VA2XYZ", "W1AW");
+        requireTrue(packCallsign48("K9ZZZ", forged.payload), "repack");
+        requireTrue(!stationIdOf(forged), "an ID that does not match the source hash is refused");
+        PASS();
+    } catch (const std::exception& e) {
+        FAIL(e.what());
+    }
+}
+
 int main() {
     std::cout << "=== ULTRA Protocol v2 Frame Tests ===\n\n";
 
@@ -1416,6 +1481,7 @@ int main() {
     test_frame_sizing_matches_ldpc_codec();
     test_codeword_status();
     test_frame_type_helpers();
+    test_station_id_frames();
     test_large_text_message();
 
     // LDPC integration tests

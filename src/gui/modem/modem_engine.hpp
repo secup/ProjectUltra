@@ -70,6 +70,10 @@ public:
     // ========================================================================
     std::vector<float> transmit(const std::string& text);
     std::vector<float> transmit(const Bytes& data);
+    // This station's IDENT (INV-STATION-ID-001) rendered on the session waveform, for the head of
+    // the next transmission (a data burst or a tone ACK): no reply-arrival seed (the transmission
+    // it heads owns that) and the DISCONNECT-ACK one-shot left as it was.
+    std::vector<float> renderStationIdent(const Bytes& ident);
 
     // Transmit multiple frames as a single waveform burst.
     // Used for connected OFDM and MC-DPSK DATA windows.
@@ -641,6 +645,7 @@ private:
     bool connected_ = false;
     bool handshake_complete_ = false;
     bool use_connected_waveform_once_ = false;
+    bool seed_reply_arrival_ = true;  // false only while renderStationIdent renders an IDENT
     bool robust_waveform_once_ = false;
     bool light_control_once_ = false;
     Modulation robust_waveform_modulation_ = Modulation::MFSK16_FAST;

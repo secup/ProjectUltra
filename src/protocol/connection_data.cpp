@@ -1406,7 +1406,7 @@ bool Connection::isToneBurstAckCandidatePlausible(
 // this end knows the slot the sender left: the timeout for the group's frame count, minus the burst's
 // airtime and the decode/turnaround margin the timeout formula budgets. The ACK's 34 symbols must
 // fit in it; the frontend caps its staircase pick to the longest rung that does.
-void Connection::publishToneAckAirtimeCap() {
+bool Connection::publishToneAckAirtimeCap(uint32_t lead_ms, bool forced) {
     namespace tba = ultra::waveform::tone_burst_ack;
     // The burst this ACK answers: its group size when one arrived since the previous ACK, else the
     // DATA frames delivered since then (a resend that came frame by frame, never through a group -
@@ -1436,7 +1436,7 @@ void Connection::publishToneAckAirtimeCap() {
     } else {
         tone_ack_max_symbol_ms_.store(UINT32_MAX, std::memory_order_release);
         tone_ack_peer_rto_ms_.store(0, std::memory_order_release);
-        return;
+        return true;
     }
     // The deadline the sender commits for such a round: the unified-burst physical timeout on wide
     // OFDM (what finalizeUnifiedBurstWindow arms), the ARQ's per-count table elsewhere.
@@ -1446,7 +1446,18 @@ void Connection::publishToneAckAirtimeCap() {
     const uint64_t margin = 700u + std::max<uint32_t>(700u, frame_ms / 2u);  // as the timeout budgets
     const uint64_t used = static_cast<uint64_t>(burst_ms) + margin;
     const uint64_t slot = rto > used ? rto - used : 0;
-    const uint32_t cap = static_cast<uint32_t>(slot / tba::kTotalSymbols);
+    uint32_t cap = static_cast<uint32_t>(slot / tba::kTotalSymbols);
+    // An IDENT keyed ahead of the ACK (INV-STATION-ID-001) comes out of the same slot. It goes when
+    // the ACK keeps its longest allowed rung, or when the ID can wait no longer.
+    bool lead_fits = true;
+    if (lead_ms > 0) {
+        const uint64_t slot_with = slot > lead_ms ? slot - lead_ms : 0;
+        const uint32_t cap_with = static_cast<uint32_t>(slot_with / tba::kTotalSymbols);
+        const uint32_t longest = tba::kStaircaseSymbolMs.back();
+        lead_fits = forced || tba::capSymbolMsToRung(longest, cap_with) ==
+                                  tba::capSymbolMsToRung(longest, cap);
+        if (lead_fits) cap = cap_with;
+    }
     tone_ack_max_symbol_ms_.store(cap, std::memory_order_release);
     // Only a wideband OFDM group stamps its start on the sample clock (noteGroupStartAbs): for a
     // frame-by-frame resend or a light-LTS singleton the frontend's anchor is an older group's, and
@@ -1456,6 +1467,7 @@ void Connection::publishToneAckAirtimeCap() {
             ? static_cast<uint32_t>(std::min<uint64_t>(rto, UINT32_MAX))
             : 0u,
         std::memory_order_release);
+    return lead_fits;
 }
 
 bool Connection::onToneBurstAck(

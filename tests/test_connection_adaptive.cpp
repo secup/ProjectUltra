@@ -6539,7 +6539,11 @@ void test_sack_at_sentinel_base_is_not_the_close_ack() {
         f.type = v2::FrameType::ACK;
         return f.serialize();
     };
-    const Bytes close_ack = v2::ControlFrame::makeAck("K2DEF", "W1ABC", v2::DISCONNECT_SEQ).serialize();
+    // The close's ACK names its sender (INV-STATION-ID-001); a bare ACK at the sentinel is not one.
+    const Bytes close_ack = v2::ControlFrame::makeCloseAck("K2DEF", "W1ABC").serialize();
+    CHECK(!v2::isDisconnectTeardownFrame(
+              v2::ControlFrame::makeAck("K2DEF", "W1ABC", v2::DISCONNECT_SEQ).serialize()),
+          "a bare ACK at DISCONNECT_SEQ (no station ID) is not the close's ACK");
     CHECK(v2::isDisconnectTeardownFrame(close_ack) &&
               v2::isDisconnectTeardownFrame(v2::ControlFrame::makeDisconnect("K2DEF", "W1ABC").serialize()) &&
               !v2::isDisconnectTeardownFrame(sackAtSentinel("K2DEF", "W1ABC")) &&
@@ -6560,6 +6564,47 @@ void test_sack_at_sentinel_base_is_not_the_close_ack() {
     CHECK(tx.size() == before, "nor does one leave through the teardown quarantine");
     c.onFrameReceived(close_ack, false);
     CHECK(c.getState() == ConnectionState::DISCONNECTED, "the close's ACK completes it");
+}
+
+// Station identification (INV-STATION-ID-001): once the interval has passed, the sender's IDENT is
+// handed to the frontend just before the data burst it heads (one per interval), names this
+// station, and nothing is handed over before the interval.
+void test_station_id_leads_the_data_burst() {
+    for (const bool due : {false, true}) {
+        Connection c;
+        std::vector<std::string> order;
+        std::vector<Bytes> idents;
+        c.setTransmitCallback([](const Bytes&) {});
+        c.setTransmitBurstCallback([&](const std::vector<Bytes>&, uint16_t, uint8_t) {
+            order.push_back("burst");
+        });
+        c.setStationIdLeadCallback([&](const Bytes& ident) -> uint32_t {
+            if (ident.empty()) return 0;
+            idents.push_back(ident);
+            order.push_back("ident");
+            return 400;
+        });
+        ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_2, 20.0f, 0.30f,
+                                                        Modulation::QPSK);
+        if (due) c.setStationIdIntervalMs(0);
+        TempPayloadFile payload(due ? "station_id_due" : "station_id_not_due", 8 * 1024);
+        CHECK(payload.dir.valid() && !payload.path.empty(), "temp payload file should be created");
+        ConnectionAdaptiveTestAccess::startFile(c, payload.path);
+        ConnectionAdaptiveTestAccess::pumpFile(c);
+        CHECK(!order.empty() && order.back() == "burst", "a data burst goes out");
+        if (!due) {
+            CHECK(idents.empty() && c.stationIdsSent() == 0,
+                  "before the interval no IDENT is handed over");
+            continue;
+        }
+        CHECK(idents.size() == 1 && c.stationIdsSent() == 1, "one IDENT for the burst");
+        CHECK(order.size() >= 2 && order[0] == "ident" && order[1] == "burst",
+              "the IDENT is handed over before the burst it heads");
+        const auto frame = v2::ControlFrame::deserialize(idents[0]);
+        CHECK(frame && frame->type == v2::FrameType::IDENT &&
+                  v2::stationIdOf(*frame) == std::optional<std::string>("W1ABC"),
+              "the IDENT names this station");
+    }
 }
 
 int main() {
@@ -6599,6 +6644,7 @@ int main() {
     test_responder_handshake_timer_does_not_false_confirm();
     test_zero_progress_round_counter_g42_protective();
     test_descriptor_switch_commits_locally_at_clean_boundary();
+    test_station_id_leads_the_data_burst();
     test_silent_escape_never_unilaterally_descriptor_switches();
     test_descriptor_adopt_reconfigures_receiver_without_ack();
     test_stale_epoch_tone_ack_has_no_connection_side_effects();

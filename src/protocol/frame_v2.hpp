@@ -225,6 +225,9 @@ enum class FrameType : uint8_t {
     DISCONNECT  = 0x15,  // End connection
     KEEPALIVE   = 0x16,  // Maintain connection
     MODE_CHANGE = 0x17,  // Request modulation/rate change
+    IDENT       = 0x18,  // Station identification: the sender's callsign (packCallsign48 in the
+                         // payload), unacknowledged; due every kStationIdIntervalMs of a session
+                         // (INV-STATION-ID-001)
     ACK         = 0x20,  // Acknowledge frame
     NACK        = 0x21,  // Request retransmit of a frame (selective repeat)
     TURNOVER    = 0x22,  // Current ISS yields DATA turn to peer
@@ -260,6 +263,10 @@ namespace Flags {
     constexpr uint8_t ENCRYPTED  = 0x08;  // (reserved) no encryption is implemented
     constexpr uint8_t MORE_FRAG  = 0x10;  // More fragments follow
     constexpr uint8_t FINAL      = 0x20;  // Final frame of transfer
+    // CONTROL frames only (IDENT, DISCONNECT, the close's ACK): the payload carries the sender's
+    // callsign, packCallsign48 (station identification, INV-STATION-ID-001). On DATA frames the
+    // bit is MORE_FRAG.
+    constexpr uint8_t STATION_ID = MORE_FRAG;
 
     // MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION):
     //
@@ -295,6 +302,14 @@ inline constexpr uint8_t epochToFlags(uint8_t epoch) {
 // 24-bit callsign hash (DJB2). Never returns a reserved address (isAssignableCallsignHash).
 uint32_t hashCallsign(const std::string& callsign);
 
+// A callsign in a control frame's 6 payload bytes (station identification, INV-STATION-ID-001):
+// sanitizeCallsign's alphabet (A-Z, 0-9, '/', '-') in base 39, digit 0 = end of string, the first
+// character most significant; big-endian in the 6 bytes. 39^8 < 2^43, so byte 0 is always < 8 and
+// bytes 0-1 never read 0xFFFF (a selective ACK's echoed base at DISCONNECT_SEQ). Empty -> false.
+bool packCallsign48(const std::string& callsign, uint8_t out[6]);
+// The callsign a packCallsign48 payload holds; nullopt for a payload no callsign packs to.
+std::optional<std::string> unpackCallsign48(const uint8_t in[6]);
+
 // The 24-bit address values no callsign may take: 0 = no address / no session, 0xFFFFFF = broadcast.
 inline constexpr uint32_t kNoAddressHash = 0;
 inline constexpr uint32_t kBroadcastHash = 0xFFFFFF;
@@ -311,7 +326,7 @@ inline bool isControlFrame(FrameType type) {
            type == FrameType::ACK || type == FrameType::NACK ||
            type == FrameType::TURNOVER || type == FrameType::TURN_REQUEST ||
            type == FrameType::FILE_CANCEL ||
-           type == FrameType::DISCONNECT ||
+           type == FrameType::DISCONNECT || type == FrameType::IDENT ||
            type == FrameType::BURST_HEADER ||
            type == FrameType::BEACON;
 }
@@ -487,7 +502,13 @@ struct ControlFrame {
     static ControlFrame makeBurstHeader(const std::string& src, const std::string& dst,
                                         uint16_t seq, uint8_t group_size, uint8_t cw_per_frame,
                                         Modulation mod, CodeRate rate, uint8_t interleave_flags);
+    // The DISCONNECT identifies its sender (Flags::STATION_ID, the packed callsign in the payload).
     static ControlFrame makeDisconnect(const std::string& src, const std::string& dst);
+    // The close's acknowledgement: an ACK at DISCONNECT_SEQ that identifies its sender
+    // (isDisconnectAck).
+    static ControlFrame makeCloseAck(const std::string& src, const std::string& dst);
+    // Station identification (FrameType::IDENT): the sender's callsign, unacknowledged.
+    static ControlFrame makeIdent(const std::string& src, const std::string& dst);
     static ControlFrame makeModeChange(const std::string& src, const std::string& dst,
                                         uint16_t seq, Modulation new_mod, CodeRate new_rate,
                                         float snr_db, float fading_index, uint8_t reason,
@@ -1045,9 +1066,13 @@ static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 <= static_cast<size_t>(kHandsh
 constexpr uint16_t DISCONNECT_SEQ = 0xFFFF;
 
 // The close's acknowledgement: an ACK at DISCONNECT_SEQ as Connection::handleDisconnect builds it
-// (makeAck: the payload all zero). A selective ACK at base 0xFFFF echoes its base in payload bytes
-// 0-1 (NackPayload::frame_seq = 0xFFFF), so it is never one.
+// (makeCloseAck: Flags::STATION_ID, the sender's packed callsign). A selective ACK at base 0xFFFF
+// echoes its base in payload bytes 0-1 (NackPayload::frame_seq = 0xFFFF) and carries no
+// STATION_ID flag, so it is never one.
 bool isDisconnectAck(const ControlFrame& frame);
+// The callsign a control frame identifies its sender with (IDENT, or Flags::STATION_ID on a
+// DISCONNECT / close ACK), checked against the frame's source hash; nullopt otherwise.
+std::optional<std::string> stationIdOf(const ControlFrame& frame);
 // A close transaction's frame on the wire: the DISCONNECT, or its ACK (isDisconnectAck). Read from the
 // frame, never from the seq alone: a SACK at base 0xFFFF shares the close's header
 // (BUG-TEARDOWN-ACK-SEQ-ONLY).

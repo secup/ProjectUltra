@@ -7,6 +7,7 @@
 #include "waveform_agreement.hpp"
 #include "data_turn.hpp"
 #include "close_state.hpp"
+#include <algorithm>
 #include <atomic>
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "latent_rate_controller.hpp"
@@ -167,6 +168,20 @@ public:
     // The peer closed the session: its DISCONNECT arrived and this station entered its re-ACK grace.
     // The session is over for the host now; the grace only answers a retransmitted DISCONNECT.
     using PeerClosedCallback = std::function<void()>;
+    // A station identified itself on the air (INV-STATION-ID-001): an IDENT, a DISCONNECT or the
+    // close's ACK carrying its callsign (v2::stationIdOf), addressed to this station. Display only.
+    using StationIdCallback = std::function<void(const std::string& callsign)>;
+    // Station identification, transmit side (INV-STATION-ID-001): the frontend renders this IDENT
+    // frame on the session waveform and keys it at the head of the next audio it sends (the data
+    // burst, or the tone ACK), returning the rendered airtime in ms (0: nothing will be sent).
+    // An empty frame withdraws a rendered, unsent one.
+    using StationIdLeadCallback = std::function<uint32_t(const Bytes& ident)>;
+    // The interval at which each station sends its callsign (an IDENT at the head of its next
+    // transmission once this long has passed since its last). Ten minutes is the usual legal bound
+    // (e.g. 47 CFR 97.119(a)); 8 min leaves one transmit cycle of margin. A tone ACK takes the ID only
+    // where it costs the ACK no staircase rung, until kStationIdHardLimitMs; then it takes it anyway.
+    static constexpr uint32_t kStationIdIntervalMs = 8u * 60u * 1000u;
+    static constexpr uint32_t kStationIdHardLimitMs = 9u * 60u * 1000u + 30u * 1000u;
     // This station's host closes the session (CONNECTED -> DISCONNECTING), fired before the teardown
     // edge and before the DISCONNECT is handed to the transmitter: what this station still owes the
     // peer for data it has received goes on the air first.
@@ -345,6 +360,23 @@ public:
     void setMessageTxStatusCallback(MessageTxStatusCallback cb);
     void setIncomingCallCallback(IncomingCallCallback cb);
     void setPeerClosedCallback(PeerClosedCallback cb) { on_peer_closed_ = std::move(cb); }
+    void setStationIdCallback(StationIdCallback cb) { on_station_id_ = std::move(cb); }
+    void setStationIdLeadCallback(StationIdLeadCallback cb) { on_station_id_lead_ = std::move(cb); }
+    // Shorter interval for tests and gates (never longer than kStationIdIntervalMs); the hard limit
+    // scales with it.
+    void setStationIdIntervalMs(uint32_t ms) {
+        station_id_interval_ms_ = std::min(ms, kStationIdIntervalMs);
+    }
+    uint32_t stationIdIntervalMs() const { return station_id_interval_ms_; }
+    // The IDENT airtime keyed ahead of the tone ACK being built (0: none). Lock-free for the
+    // frontend's ACK callback, which takes it into its measured resend cap.
+    uint32_t toneAckStationIdLeadMs() const {
+        return tone_ack_station_id_lead_ms_.load(std::memory_order_acquire);
+    }
+    // The frontend dropped audio that carried this station's IDENT (a deferred ACK dropped or
+    // superseded): the ID is due again. Lock-free, any thread.
+    void noteStationIdLeadUnsent() { station_id_lead_unsent_.store(true, std::memory_order_release); }
+    uint32_t stationIdsSent() const { return station_ids_sent_; }
     void setLocalCloseCallback(LocalCloseCallback cb) { on_local_close_ = std::move(cb); }
     void noteRxFrameMcDpsk(bool mcdpsk, Modulation mcdpsk_mod = Modulation::AUTO) {
         last_rx_frame_mcdpsk_ = mcdpsk;
@@ -1763,9 +1795,34 @@ private:
     IncomingCallCallback on_incoming_call_;
     PeerClosedCallback on_peer_closed_;
     LocalCloseCallback on_local_close_;
+    StationIdCallback on_station_id_;
+    StationIdLeadCallback on_station_id_lead_;
+    uint32_t station_id_interval_ms_ = kStationIdIntervalMs;
+    uint32_t last_station_id_ms_ = 0;       // connected_time_ms_ of this station's last ID
+    uint32_t prev_station_id_ms_ = 0;       // the one before (restored when an ID went unsent)
+    uint32_t station_ids_sent_ = 0;
+    std::atomic<uint32_t> tone_ack_station_id_lead_ms_{0};
+    std::atomic<bool> station_id_lead_unsent_{false};
+    // The ID is due: limit_ms (the interval or the hard limit) since this station's last.
+    bool stationIdDue(uint32_t limit_ms);
+    uint32_t stationIdHardLimitMs() const {
+        return station_id_interval_ms_ +
+               static_cast<uint32_t>(static_cast<uint64_t>(station_id_interval_ms_) *
+                                     (kStationIdHardLimitMs - kStationIdIntervalMs) /
+                                     kStationIdIntervalMs);
+    }
+    // Hand the frontend this station's IDENT; returns its airtime (0: no frontend / not rendered).
+    uint32_t renderStationIdLead();
+    void commitStationIdLead(uint32_t lead_ms, const char* where);
+    void withdrawStationIdLead();
+    // A control frame identified its sender (v2::stationIdOf): logged and reported, nothing else.
+    void noteStationId(const v2::ControlFrame& frame);
     std::atomic<uint32_t> tone_ack_max_symbol_ms_{UINT32_MAX};
     std::atomic<uint32_t> tone_ack_peer_rto_ms_{0};
-    void publishToneAckAirtimeCap();
+    // Publishes the ACK's symbol cap; with an IDENT of lead_ms ahead of the ACK, takes it into the
+    // cap and returns whether it fits (it costs no staircase rung, or `forced`). Without a lead,
+    // returns true.
+    bool publishToneAckAirtimeCap(uint32_t lead_ms = 0, bool forced = false);
     DataReceivedCallback on_data_received_;
     FileSentCallback on_file_sent_;
     ModeNegotiatedCallback on_mode_negotiated_;

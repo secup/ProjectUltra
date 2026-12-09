@@ -1268,6 +1268,16 @@ void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
             if (options_.callbook) options_.callbook->learn(call, connect->src_hash, utcNowMs());
         }
     }
+    // ...and so does a station ID (INV-STATION-ID-001: IDENT, DISCONNECT, the close's ACK), whose
+    // callsign must hash to its source (v2::stationIdOf).
+    if (v2::isControlFrame(header.type) && !isHandshakeFrame(header.type)) {
+        if (const auto ctrl = v2::ControlFrame::deserialize(rep.data)) {
+            if (const auto call = v2::stationIdOf(*ctrl)) {
+                names_[ctrl->src_hash] = displaySafeCallsign(*call);  // INV-OFFAIR-001
+                if (options_.callbook) options_.callbook->learn(*call, ctrl->src_hash, utcNowMs());
+            }
+        }
+    }
 
     // A pair named on the air (never a placeholder pair) may own a direction known by its seed
     // alone, or held seed candidates: identified first (Identified, and the held frames released -

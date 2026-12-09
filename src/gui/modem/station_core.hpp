@@ -140,6 +140,13 @@ private:
     bool ack_defer_inbound_group_complete_ = false;
     int64_t ack_defer_armed_substantive_ms_ = 0;
     bool ack_defer_timer_reconfirm_ = false;
+    bool ack_defer_has_station_id_ = false;  // the deferred ACK's audio starts with our IDENT
+
+    // This station's IDENT rendered for the head of its next transmission (INV-STATION-ID-001;
+    // protocol mutex: set by the lead callback, taken by the burst / tone-ACK callbacks).
+    std::vector<float> station_id_lead_;
+    // A deferred ACK that carried the IDENT was dropped or superseded (ack_mutex_ held): due again.
+    void noteDeferredStationIdLostLocked();
 };
 
 }  // namespace ultra::gui
