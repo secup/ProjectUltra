@@ -180,6 +180,15 @@ token repeated after the fade's coherence time.
 (`Connection::lightTurnRequestRetransmitMs`, 3.9 s PTT / 4.4 s at 500 ms VOX) instead of the full-anchor 8.4 s: a
 lost first request 18.7 -> 14.2 s, turn-change time -14.5 % over 266 TNC runs (CHANGELOG 2026-12-08). The token
 still dies in the fade; the losses' rate is unchanged.
+**Lost tokens split (2026-12-09, TNC sweep 29 logs, both arms):** of the light OFDM tokens a station sent, the
+peer decoded 75 of 105 at Good 5 dB, 118 of 124 at Good 10, 123 of 126 at Poor 15 and all 128 at Moderate 15. Of
+the 30 lost at Good 5 dB, 22 were never acquired: no structure lock in the 3 s after the send. The other 8 were
+acquired and failed their codeword. An acquired token that failed read in-band 1.8 dB (`STRUCTURE sync` chi 35.0 at
+T 30.7). Tokens that decoded read 3.0 dB (chi 41.2) and 5.7 dB (chi 78.7). So acquisition (the structure statistic
+crosses its false-alarm threshold at ~1.5-2 dB in-band on this frame) and the R1/4 codeword fail at about the same
+SNR. A more sensitive detector alone (a coherent sum over the lag groups at a residual-CFO hypothesis would gain
+~1 dB in the statistic's threshold) would mostly turn unacquired losses into failed codewords: the token needs
+more energy (a longer or repeated token) or another fade, not a better search.
 
 ### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
 
