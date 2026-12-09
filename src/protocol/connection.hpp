@@ -1340,8 +1340,9 @@ private:
     // [rate_hint(3)|rung_cmd(2)] bits. The sender obeys (descriptor commit); its
     // own mid-transfer drivers are inert. Sender ack-SILENCE
     // escapes stay live (no command crosses a blackout).
-    // RECEIVER: the decoder has measured the OFDM channel this connection
-    // (noteBurstChannelMeasured); no rung is commanded before it.
+    // RECEIVER: the decoder has measured the OFDM channel this connection - an LTS reading
+    // (noteBurstChannelMeasured) or a wire-proven group geometry (updateRxAuthorityCommand); no
+    // rung is commanded before it.
     bool burst_channel_measured_ = false;
     // RECEIVER: canonical rung this end commands (0 = none); re-stamped on every
     // ACK emit until superseded by the next group's verdict.

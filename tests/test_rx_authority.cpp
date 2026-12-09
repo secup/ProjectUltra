@@ -64,6 +64,15 @@ struct ConnectionAdaptiveTestAccess {
     static void verdict(Connection& c, bool all_ok, float quality) {
         c.updateRxAuthorityCommand(all_ok, quality);
     }
+    // A group's verdict with its geometry (k of m delivered, proven or not on the wire) and its
+    // frames' EVM readings (dB, one per frame; empty: none measured).
+    static void groupVerdict(Connection& c, uint8_t k, uint8_t m, bool proven,
+                             const std::vector<float>& evm_db = {}) {
+        c.burst_obs_frame_evm_db_ = evm_db;
+        c.updateRxAuthorityCommand(/*all_ok=*/k == m, /*quality=*/k == m ? 1.0f : 0.0f,
+                                   /*full_crater=*/k == 0,
+                                   static_cast<float>(k) / static_cast<float>(m), k, m, proven);
+    }
     static uint8_t rxCmd(const Connection& c) { return c.rx_authority_cmd_; }
     // GROUP-SIZE gate: drive the clean-round streak and read
     // back the frame budget the airtime ceiling allows.
@@ -157,6 +166,32 @@ static bool test_no_observation_no_command() {
     TA::makeConnectedOFDM(c, CodeRate::R3_4, 20.0f, 0.05f, Modulation::QPSK);
     TA::verdict(c, true, 0.9f);
     if (TA::rxCmd(c) != kRungIdxNone) FAIL("commanded without an observation");
+    PASS();
+    return true;
+}
+
+// A wire-proven group is a CRC-checked OFDM frame of this channel: it measures the channel even when
+// the LTS estimator never reported (BUG-OFDM-FILTER-CHANNEL-UNMEASURED). GUI, AWGN 20 dB behind a
+// 300-1800 Hz IF filter: every member's LTS-pair noise read over half its signal, so no group reached
+// the controller, and two empty QPSK R1/2 groups crossed the session to 16-FSK. With the gate open the
+// first empty group's frames (EVM between QPSK R1/4's and R1/2's thresholds, 3.8 / 4.7 dB) command
+// R1/4, which then delivered 8 of 8.
+static bool test_proven_empty_group_commands_down() {
+    TEST("a wire-proven empty group measures the channel and commands below its rung");
+
+    const std::vector<float> frames(5, 4.2f);
+    Connection c;
+    TA::makeConnectedOFDM(c, CodeRate::R1_2, 20.0f, 0.05f, Modulation::QPSK);
+    TA::groupVerdict(c, /*k=*/0, /*m=*/5, /*proven=*/true, frames);  // no noteBurstChannelMeasured
+    const uint8_t cmd = TA::rxCmd(c);
+    if (cmd == kRungIdxNone) FAIL("a proven empty group commanded nothing");
+    if (cmd != kRungIdxQpskR14) FAIL("a proven empty group did not command QPSK R1/4");
+
+    // A group whose geometry nothing on the wire proved measures nothing.
+    Connection u;
+    TA::makeConnectedOFDM(u, CodeRate::R1_2, 20.0f, 0.05f, Modulation::QPSK);
+    TA::groupVerdict(u, 0, 5, /*proven=*/false, frames);
+    if (TA::rxCmd(u) != kRungIdxNone) FAIL("an unproven group commanded a rung");
     PASS();
     return true;
 }
@@ -323,6 +358,7 @@ int main() {
     ok &= test_busy_defers_up_not_down();
     ok &= test_clean_never_commands_down();
     ok &= test_no_observation_no_command();
+    ok &= test_proven_empty_group_commands_down();
     ok &= test_sender_obeys_and_dedups();
     ok &= test_sender_ignores_none_and_garbage();
     ok &= test_operator_lock_overrides_authority();

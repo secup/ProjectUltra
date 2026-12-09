@@ -204,6 +204,17 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         rx_authority_cmd_ = kRungIdxNone;
         return;
     }
+    if (geometry_proven && group_size > 0) {
+        // A wire-proven group geometry was read from a CRC-checked OFDM frame of this channel (the
+        // group's descriptor, or a member's compact header): the channel is measured, whatever the
+        // LTS estimator reported (BUG-OFDM-FILTER-CHANNEL-UNMEASURED). Behind an IF filter that
+        // removes part of the band (300-1800 Hz: 27 of 59 carriers), the carriers on its skirts
+        // ring past the cyclic prefix and every member's LTS-pair noise read over half its signal;
+        // the estimator reports only above a per-carrier S/N of 1, so it never did, this gate
+        // stayed shut, no group reached the latent controller, and after two empty QPSK R1/2
+        // groups the follow crossed to 16-FSK where QPSK R1/4 carries the filter.
+        burst_channel_measured_ = true;
+    }
     if (!burst_channel_measured_) {
         // The decoder has not measured the OFDM channel yet this connection - command nothing
         // rather than steer on handshake-stale state.
