@@ -48,8 +48,19 @@ thread (TSan on `ResetFeedRaceToneAck`, 2/2 runs: `reset()` against `runSyncDete
 0/8 failures each (before: 0, 4, 7, 2 of 8; toneack is new: the tone heard in 8/8 cycles, 32/32 DATA frames). Full
 CTest 175/175 at 8c63aae5. TSan (Mac) on 8c63aae5: sync, decode, thread, waveform 0 reports; toneack 12-13 (the
 monitor), fixed by commit 8; TSan on a99aa7f0: sync/decode/thread/waveform 0, toneack 1 report in 2/2 runs (the
-reject streak), fixed by commit 9 - TSan on it pending. `ctest -R "ToneBurst|Tone|ResetFeedRace|DualListen|Monitor"` 29/29.
-GUI A/B on the rebased tip pending (Mac).
+reject streak), fixed by commit 9. `ctest -R "ToneBurst|Tone|ResetFeedRace|DualListen|Monitor"` 29/29.
+
+**Verification on the Mac (5a2967dc, commit 9, on main 2bd7eb63):**
+- TSan, all five arms x 2 runs: 0 reports, every run PASS (toneack: the tone heard in 8/8 cycles both runs).
+- Replay corpus: IDENTICAL to main's (every bundle, the same frame sequence and tone-ACK detections).
+- GUI (a99aa7f0 vs main, paired, seeds 41/42, 7.3 Hz): 24/24 PASS, no crash lines, the same mode changes per pair.
+  AWGN 20 1650 / 1640 bps both arms; Good 10 970 / 820 -> 860 / 820; the dip 15 -> -2 -> 15 dB 2010 / 600 ->
+  2020 / 640; 500 Hz AWGN 10 behind its IF filter 310 / 320 -> 320 / 310; AWGN -6 218 / 219 -> 218 / 217 s;
+  Good 0 348 / 359 -> 347 / 462 s (seed 42 crossed to OFDM 20 s later and back 66 s earlier, with 21 resends
+  against 56: the Good 0 spread). Commit 9 changes only who clears the reject streak.
+- TNC sweep 32 (main vs 5a2967dc, 2 seeds x 5 channels x 9 scenarios): 90/90 PASS in both, total 12,082 -> 12,045 s
+  (-0.3 %); every channel within 2.3 %; tone CONNECT_ACK heard 109/109 -> 110/110. The TNC feeds and ticks on
+  threads of its own, the case this ownership is for.
 
 ---
 

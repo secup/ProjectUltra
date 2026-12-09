@@ -2352,6 +2352,32 @@ has its own per-tone law (INV-MFSK-TONE-LLR-001).
 0.07 DBPSK / 0.19 DQPSK of the passed ones', every removed carrier's factor under every passed one's, the
 LLRs' mutual information over 0.4 DBPSK and over 0 DQPSK; flat AWGN 0 / 10 dB: every factor within 0.15 of 1).
 
+### INV-DECODER-OWNER-001: the decode thread owns the StreamingDecoder's decode state; the feeder owns the tone-ACK monitor (2026-12-09)
+**Rule:** a `StreamingDecoder` member that the decode thread reads or writes during a pass is written only by that
+thread. Any other thread only posts:
+- `setMode`, `setOFDMConfig`, the connected OFDM mode, the MC-DPSK config and `reset()` write a REQUESTED copy under
+  the ring mutex. The owner applies requested -> applied at the top of `processBuffer`
+  (`src/gui/modem/streaming_decoder.cpp:658`, `applyPendingModeLocked` first). A caller that is the owner outside a
+  pass (`ownerContextLocked`, `:1131`: synchronous mode, tests, before the decode thread starts) applies at once.
+- `reset()` keeps only the ring (guarded by the mutex on both sides) on the caller's thread. Its decode-owned half
+  (`resetDecodeOwnedLocked`) runs at the owner's next boundary, and a pass checks the generation taken there.
+- The light-sync reject streak is cleared from other threads by `SyncController::requestRejectStreakClear`
+  (`src/sync/sync_controller.hpp:259`), which the owner consumes before every read or read-modify-write.
+- The tone-ACK monitor is the FEEDER's (it buffers and detects inside `feedAudio`). Arms, re-arms and its three hooks
+  are posted under `tone_arm_mutex_` (`postToneMonitorArm`, `:380`) and applied at `feedAudio` entry
+  (`applyPendingToneMonitorArm`, `:397`). Other threads read the armed state and the detection count from atomics.
+
+**Why:** the session changes on whatever thread ends or enters it: the protocol tick, the GUI, the TNC reactor, the
+decode thread delivering a frame, the feeding thread delivering a tone CONNECT_ACK. Writes under the ring mutex did
+not protect state the decode thread uses without it. CTest `ResetFeedRace` crashed 4/8 and 7/8, TSan showed 5-13
+reports per run, and a tone-monitor arm could be lost to the feeder's expiry (BUG-MODEM-RESET-RACES-DECODE,
+BUG-TONE-MONITOR-ARM-CROSS-THREAD).
+
+**Check:** a new member the decode thread touches during a pass: if any other thread can write it, give it a
+requested copy (or an atomic request flag) and apply it at the owner's boundary. Prove with
+`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack> build/tests/test_reset_feed_race` under TSan
+(`docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md`).
+
 ### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)
 **Rule:** the 16-FSK soft metric reads cell (s, m) over the noise n_s g_m and against the signal A_m^2
 (`estimateMfskToneLevels`, `src/psk/multi_carrier_dpsk.cpp:566`).

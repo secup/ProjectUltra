@@ -31,7 +31,10 @@ FEC+framing / protocol+ARQ / TX+waveforms), file:line-verified, not written from
 
 Producer/consumer split: `StreamingDecoder::feedAudio()` (audio thread, ring-buffer write only)
 → `processBuffer()` decode thread, 5-state machine `SEARCHING → SYNC_FOUND → DECODING`
-(+`BURST_ACCUMULATING`, `MCDPSK_BURST_CONTINUING`). Note: `modem_rx_decode.cpp` is **not** DSP —
+(+`BURST_ACCUMULATING`, `MCDPSK_BURST_CONTINUING`). Ownership (INV-DECODER-OWNER-001, 2026-12-09): the decode thread
+owns the decode state and applies other threads' requested mode / session / waveform / reset at the top of
+`processBuffer` (`streaming_decoder.cpp:658`); the feeder owns the tone-ACK monitor (arms and hooks posted,
+applied at `feedAudio` entry, `streaming_decoder.cpp:397`). Note: `modem_rx_decode.cpp` is **not** DSP —
 it's post-decode delivery/routing only.
 
 | Stage | Purpose | Where | When | Class |

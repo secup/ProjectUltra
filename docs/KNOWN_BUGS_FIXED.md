@@ -3,6 +3,43 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MODEM-RESET-RACES-DECODE (FIXED 2026-12-09; open since 2026-12-08, whole-codebase audit, threading) — P2 (crash): a session-end reset on one thread races the modem's decode thread and the feed
+`ModemEngine::setConnected` (and the decoder resets behind it) runs on whatever thread ends a session - the protocol
+tick on the main loop (timeouts, the GUI operator's disconnect, ultra_tnc's tick), the decode thread for a received
+frame - while the engine's own decode thread runs `processBuffer` and the feeding thread runs `feedAudio`
+(`StreamingDecoder::feedAudio` feeds the tone-ACK monitor before its ring-buffer lock; `rx_decode_mutex_` is declared
+and never used). PROVEN: CTest `ResetFeedRace` (`tests/test_reset_feed_race.cpp`, real PINGs fed at 10x real time,
+`setConnected` toggled every 3 ms; Windows Release, 8 runs per arm): `ULTRA_RESET_FEED_MODE=sync` (synchronous decode,
+resets between feeds on one thread - nothing concurrent) 0/8 crashes; `decode` (the engine's decode thread, resets on
+the feeding thread - the main-loop pattern) 4/8 segmentation faults; default (resets on a thread of their own) 7/8.
+TSan (Mac, 2026-12-08): sync 0 reports, decode 5-6, thread 0-1 (setConnected -> StreamingDecoder::reset / setMode
+against processBuffer, searchForSync, planSyncSearch, the backstop, feedAudio). FIX (the decoder-ownership change):
+docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md - the decode thread owns its applied state (mode, session, waveform,
+decode state); setters write requested state under the ring mutex and the owner applies it at the top of each pass.
+Commit 1 (setMode/setOFDMConfig/endCallBandwidth) took the crashes to 0/8 in every arm; commit 2 (reset() split,
+atomic anchor flags, boundary generation, cursor re-apply, overflow post) passes all four arms 0/8 and full CTest.
+TSan (Mac, 2026-12-09, 8c63aae5 on main 2bd7eb63, two runs per arm): sync, decode, thread, waveform 0 reports. The
+fifth arm `toneack` (`ResetFeedRaceToneAck`, the session entered from the feeding thread by a tone CONNECT_ACK)
+0/8 on Windows; under TSan it showed BUG-TONE-MONITOR-ARM-CROSS-THREAD (below, fixed on the same branch). TSan on
+a99aa7f0 (commit 8): the monitor reports gone; one left in toneack, 2/2 runs - `reset()` clearing the light-sync
+reject streak under M while the decode thread reads it outside M (`runSyncDetectors`). Commit 9 posts that clear
+(and the same from `setMode()` / `expectFullOFDMAnchorOnce()`) for the owner, and leaves the warm-sync arrival
+state to the owner's half of the reset. **Fixed:** TSan on commit 9 (5a2967dc): 0 reports in all five arms x 2 runs; GUI A/B 24/24 PASS, neutral; TNC
+sweep 32 90/90 both (-0.3 %); replay IDENTICAL (CHANGELOG 2026-12-09). INV-DECODER-OWNER-001.
+
+### BUG-TONE-MONITOR-ARM-CROSS-THREAD (FIXED 2026-12-09, found the same day; TSan on ResetFeedRaceToneAck, Mac) — P2: the tone-ACK monitor is armed and rewired from other threads while the feeder runs it
+`ToneBurstAckMonitor` buffers and detects inside `StreamingDecoder::feedAudio` (the feeding thread: the GUI loop,
+the TNC tick). `armToneBurstMonitor` / `rearmToneBurstMonitor` ran `arm()` on the caller's thread - the protocol's,
+which in async mode is the decode thread delivering a PONG or a data burst's frames - writing `armed_`, the deadline
+and the scan position while the feeder read and wrote them (TSan: 12-13 reports per run, `arm` against `feedAudio`
+and `runDetectionPass`); the feeder's expiry could overwrite a fresh arm (a missed ACK). The decode thread read
+`isArmed()` too (`streaming_ofdm_decode.cpp`, `streaming_sync_acquisition.cpp`), and the dual-listen role flip
+(`ModemEngine::setWaveformMode` -> `applyStoredDecoderSettings`) re-installed the monitor's callback, acceptance
+predicate and span provider on a decoder being fed. FIXED (commit 8 of the decoder-ownership change): the monitor
+belongs to the feeder; arms and hooks are posted under a mutex of their own (an arm keeps the later deadline, a
+re-arm replaces it, the deadline measured from the samples fed at the call) and applied at `feedAudio` entry, before
+the append; other threads read the armed state and the detection count from atomics the feeder publishes. TSan: 0 reports on the toneack arm (2 of 2 runs).
+
 ### BUG-OFDM-FILTER-CHANNEL-UNMEASURED (fixed 2026-12-09; found tracing BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER) — P3: behind a narrow IF filter the receiver never commanded a rung
 A wideband session behind a 300-1800 Hz IF filter entered OFDM QPSK R1/2. That rung cannot carry the filter: 27 of
 the 59 carriers are removed. The receiver commanded no lower rung, because the rung command is gated on "the OFDM
