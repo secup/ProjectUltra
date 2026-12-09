@@ -44,7 +44,10 @@ GUI gate, 1 KB, 7.3 Hz, main cc4cddf5 vs 7bbe3861 (same seeds, run in pairs; bef
 | Good -8 s43 | 623 s | 508 s | 41.1 / 41.1 s |
 
 8/8 PASS; AWGN -10 is main's to the second. Good -8 is two fading pairs (single runs spread 449-794 s): no
-regression shown, no gain claimed.
+regression shown, no gain claimed. TNC sweep 26 (main cc4cddf5 vs 7bbe3861, 5 channels x 9 scenarios x seeds
+44/45, real time): 90/90 PASS both, total time -3.9 % (12351 -> 11872 s), 110 tone CONNECT_ACKs keyed and 110
+heard; DISCONNECT retransmissions 16 in each arm (as in sweep 25); the largest gaps (AWGN 3 dB +28/+31 s) are a
+DISCONNECT and a data turn lost at the OFDM floor, not ACK length (the new arm's ACKs were the same or shorter).
 
 ## 2026-12-09: The tone CONNECT_ACK is searched at the PONG's carrier offset (INV-HANDSHAKE-TONE-ACK-001 rule 6)
 
