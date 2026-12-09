@@ -186,7 +186,7 @@ void StreamingDecoder::setToneBurstAckCallback(ToneBurstAckCallback cb) {
     // log-only default). Without this, production logs show only the SR-ARQ
     // consumption line — a detection dropped upstream (dedup/epoch/guards) is
     // indistinguishable from a never-detected tone. One line per detection.
-    tone_burst_monitor_.setCallback(
+    ultra::waveform::tone_burst_ack::ToneBurstAckCallback wrapped =
         [this, cb = std::move(cb)](
             const ultra::waveform::tone_burst_ack::ToneBurstAckDetection& d) {
             LOG_MODEM(INFO,
@@ -233,7 +233,10 @@ void StreamingDecoder::setToneBurstAckCallback(ToneBurstAckCallback cb) {
                           tone_ack_offset_halfwidth_hz_);
             }
             if (cb) cb(d);
-        });
+        };
+    std::lock_guard<std::mutex> lock(tone_arm_mutex_);
+    tone_cb_next_ = std::move(wrapped);
+    tone_cb_pending_ = true;
 }
 
 StreamingDecoder::~StreamingDecoder() {
@@ -374,6 +377,62 @@ size_t StreamingDecoder::getOFDMControlFrameSamplesForCurrentMode() const {
 // AUDIO THREAD - Just buffer samples, nothing else
 // ============================================================================
 
+void StreamingDecoder::postToneMonitorArm(uint32_t window_ms, bool rearm) {
+    const uint64_t window_samples =
+        static_cast<uint64_t>(ultra::waveform::tone_burst_ack::kSampleRate) * window_ms / 1000u;
+    const uint64_t deadline = tone_monitor_fed_.load(std::memory_order_acquire) + window_samples;
+    std::lock_guard<std::mutex> lock(tone_arm_mutex_);
+    if (rearm) {
+        tone_rearm_pending_ = true;
+        tone_arm_deadline_ = deadline;
+    } else if (!tone_arm_pending_ || deadline > tone_arm_deadline_) {
+        tone_arm_deadline_ = deadline;
+    }
+    tone_arm_pending_ = true;
+    tone_monitor_armed_.store(true, std::memory_order_release);
+}
+
+// Feeding thread, before the monitor's append: the hooks installed since the last feed, then an
+// arm (its window counts from the call, not from here). Nothing is called under the mutex.
+void StreamingDecoder::applyPendingToneMonitorArm() {
+    bool pending = false, rearm = false;
+    uint64_t deadline = 0;
+    bool cb_set = false, pred_set = false, span_set = false;
+    ultra::waveform::tone_burst_ack::ToneBurstAckCallback cb;
+    ultra::waveform::tone_burst_ack::ToneBurstAckAcceptancePredicate pred;
+    std::function<size_t()> span;
+    {
+        std::lock_guard<std::mutex> lock(tone_arm_mutex_);
+        pending = tone_arm_pending_;
+        rearm = tone_rearm_pending_;
+        deadline = tone_arm_deadline_;
+        tone_arm_pending_ = false;
+        tone_rearm_pending_ = false;
+        if ((cb_set = tone_cb_pending_)) cb = std::move(tone_cb_next_);
+        if ((pred_set = tone_pred_pending_)) pred = std::move(tone_pred_next_);
+        if ((span_set = tone_span_pending_)) span = std::move(tone_span_next_);
+        tone_cb_pending_ = tone_pred_pending_ = tone_span_pending_ = false;
+    }
+    if (cb_set) tone_burst_monitor_.setCallback(std::move(cb));
+    if (pred_set) tone_burst_monitor_.setAcceptancePredicate(std::move(pred));
+    if (span_set) tone_burst_monitor_.setInFlightSpanProvider(std::move(span));
+    if (!pending) return;
+    const uint64_t fed = tone_monitor_fed_.load(std::memory_order_acquire);
+    const size_t window = static_cast<size_t>(deadline > fed ? deadline - fed : 0);
+    if (rearm) {
+        tone_burst_monitor_.rearm(window);
+    } else {
+        tone_burst_monitor_.arm(window);
+    }
+}
+
+void StreamingDecoder::publishToneMonitorState() {
+    tone_monitor_detections_.store(tone_burst_monitor_.detectionsEmitted(), std::memory_order_release);
+    std::lock_guard<std::mutex> lock(tone_arm_mutex_);
+    tone_monitor_armed_.store(tone_burst_monitor_.isArmed() || tone_arm_pending_,
+                              std::memory_order_release);
+}
+
 void StreamingDecoder::feedAudio(const float* samples, size_t count) {
     if (!samples || count == 0) return;
 
@@ -434,8 +493,11 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
         // (setToneAckBand); applied here, on the thread that feeds the monitor.
         tone_burst_monitor_.setBand(tone_ack_band_.load(std::memory_order_relaxed));
         tone_burst_monitor_.setCrcDomain(tone_ack_crc_domain_.load(std::memory_order_relaxed));
+        applyPendingToneMonitorArm();
     }
     tone_burst_monitor_.feedAudio(samples, count);
+    tone_monitor_fed_.fetch_add(count, std::memory_order_acq_rel);
+    publishToneMonitorState();
 
     // Audio-activity instrumentation: detect "transmission arrived" events
     // independent of the chirp-search path. We measure RMS over each incoming

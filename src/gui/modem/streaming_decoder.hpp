@@ -968,19 +968,27 @@ public:
 
     // Replace the tone-burst detection callback. Default callback emits an
     // INFO log line summarizing the detection.
+    // The three monitor hooks are installed by the feeding thread at its next feedAudio, like an
+    // arm: the dual-listen role flip (ModemEngine::setWaveformMode -> applyStoredDecoderSettings)
+    // re-installs them on a decoder that is being fed, and the monitor calls them inside its feed.
+    // Any thread.
     void setToneBurstAckCallback(ToneBurstAckCallback cb);
     void setToneBurstAckAcceptancePredicate(
         ToneBurstAckAcceptancePredicate predicate) {
-        tone_burst_monitor_.setAcceptancePredicate(std::move(predicate));
+        std::lock_guard<std::mutex> lock(tone_arm_mutex_);
+        tone_pred_next_ = std::move(predicate);
+        tone_pred_pending_ = true;
     }
     void setToneBurstAckInFlightSpanProvider(std::function<size_t()> provider) {
-        tone_burst_monitor_.setInFlightSpanProvider(std::move(provider));
+        std::lock_guard<std::mutex> lock(tone_arm_mutex_);
+        tone_span_next_ = std::move(provider);
+        tone_span_pending_ = true;
     }
 
     // For tests + diagnostics: how many tone-burst ACKs the monitor has
     // decoded since construction or last reset.
     uint64_t toneBurstAcksDetected() const {
-        return tone_burst_monitor_.detectionsEmitted();
+        return tone_monitor_detections_.load(std::memory_order_acquire);
     }
 
     // Arm the tone-burst monitor for an expected ACK arrival window. The
@@ -989,19 +997,15 @@ public:
     // either a successful decode fires or the window elapses. Outside the
     // armed window, detection idles and the audio thread carries zero
     // monitor CPU cost (no polling jitter).
-    void armToneBurstMonitor(uint32_t window_ms) {
-        const size_t window_samples =
-            static_cast<size_t>(ultra::waveform::tone_burst_ack::kSampleRate) *
-            window_ms / 1000u;
-        tone_burst_monitor_.arm(window_samples);
-    }
-
-    void rearmToneBurstMonitor(uint32_t window_ms) {
-        const size_t window_samples =
-            static_cast<size_t>(ultra::waveform::tone_burst_ack::kSampleRate) *
-            window_ms / 1000u;
-        tone_burst_monitor_.rearm(window_samples);
-    }
+    // Any thread. The monitor belongs to the feeding thread (it buffers and detects inside
+    // feedAudio): an arm or re-arm is posted with its deadline on the monitor's stream, measured from
+    // the samples fed when it was called, and applied by feedAudio at entry, before the append - an
+    // arm from the protocol's thread wrote armed_ and the deadline while the feeder expired the window
+    // and moved its scan position (TSan, ResetFeedRaceToneAck: a fresh arm could be lost).
+    // Composition before the next feed: arm keeps the later deadline (as ToneBurstAckMonitor::arm);
+    // rearm replaces the window.
+    void armToneBurstMonitor(uint32_t window_ms) { postToneMonitorArm(window_ms, /*rearm=*/false); }
+    void rearmToneBurstMonitor(uint32_t window_ms) { postToneMonitorArm(window_ms, /*rearm=*/true); }
 
 private:
     // ========================================================================
@@ -2320,6 +2324,25 @@ private:
     // Tone-burst ACK monitor, configured for production in the constructor body (armed-only,
     // 100 ms armed cadence, buffer sized for the slowest staircase rung).
     ultra::waveform::tone_burst_ack::ToneBurstAckMonitor tone_burst_monitor_;
+    // The monitor's arm requests (armToneBurstMonitor) and what other threads read of it. The
+    // mutex guards only the request; nothing is called while holding it.
+    std::mutex tone_arm_mutex_;
+    bool tone_arm_pending_ = false;
+    bool tone_rearm_pending_ = false;
+    uint64_t tone_arm_deadline_ = 0;               // on the monitor's stream (samples fed)
+    std::atomic<uint64_t> tone_monitor_fed_{0};    // samples fed to the monitor (feeder writes)
+    std::atomic<bool> tone_monitor_armed_{false};  // armed, or an arm posted (decode-thread reads)
+    std::atomic<uint64_t> tone_monitor_detections_{0};
+    bool tone_cb_pending_ = false;
+    ultra::waveform::tone_burst_ack::ToneBurstAckCallback tone_cb_next_;
+    bool tone_pred_pending_ = false;
+    ultra::waveform::tone_burst_ack::ToneBurstAckAcceptancePredicate tone_pred_next_;
+    bool tone_span_pending_ = false;
+    std::function<size_t()> tone_span_next_;
+    void postToneMonitorArm(uint32_t window_ms, bool rearm);
+    void applyPendingToneMonitorArm();
+    void publishToneMonitorState();
+    bool toneMonitorArmed() const { return tone_monitor_armed_.load(std::memory_order_acquire); }
     std::atomic<ultra::waveform::tone_burst_ack::ToneAckBand> tone_ack_band_{
         ultra::waveform::tone_burst_ack::ToneAckBand::Wideband};
     std::atomic<uint16_t> tone_ack_crc_domain_{ultra::waveform::tone_burst_ack::kDataAckCrcDomain};

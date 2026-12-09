@@ -125,6 +125,16 @@ behave exactly as before; a setter called by the owner from a callback inside a 
   monitor and the replay tool. `burstAirSamplesRemaining` / `msSinceLastGroupAnchor` (ACK defer/drop, control retries)
   were exposed to stale re-stores, fixed above.
 
+## Commit 8: the tone-ACK monitor belongs to the feeder (BUG-TONE-MONITOR-ARM-CROSS-THREAD)
+
+The same rule one level down. `ToneBurstAckMonitor` buffers and detects inside `feedAudio`, so the feeding thread
+owns it. Arms, re-arms and its three hooks (detection callback, acceptance predicate, in-flight span provider) are
+posted under `tone_arm_mutex_` by any thread and applied at `feedAudio` entry, before the append: an arm keeps the
+later deadline, a re-arm replaces it, and the deadline is counted from the samples fed when it was called
+(`tone_monitor_fed_`), so posting does not shorten or lengthen the window. Other threads read the armed state
+(posted or applied) and the detection count from atomics the feeder publishes after each feed. Nothing is called
+under the mutex. Found by TSan on the `toneack` arm (Mac, 2026-12-09); the monitor's own sources are unchanged.
+
 ## Proof plan
 
 Commit 1: `mode_`/`connected_`/`waveform_` requested/applied (and `setCarrierLdpcInterleaver` as pending). Commit 2:

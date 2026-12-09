@@ -19,7 +19,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-MODEM-RESET-RACES-DECODE, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-MODEM-RESET-RACES-DECODE, BUG-TONE-MONITOR-ARM-CROSS-THREAD, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | BUG-DECODER-MOD-GETTER-UNLOCKED, "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
@@ -30,7 +30,7 @@ BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
-BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Added 2026-12-09: BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (P3). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-OFDM-FILTER-CHANNEL-UNMEASURED (added and fixed the same day), BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Added 2026-12-09: BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (P3), BUG-TONE-MONITOR-ARM-CROSS-THREAD (P2, fix in review). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-OFDM-FILTER-CHANNEL-UNMEASURED (added and fixed the same day), BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
 
@@ -95,7 +95,23 @@ docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md - the decode thread owns its applied
 decode state); setters write requested state under the ring mutex and the owner applies it at the top of each pass.
 Commit 1 (setMode/setOFDMConfig/endCallBandwidth) took the crashes to 0/8 in every arm; commit 2 (reset() split,
 atomic anchor flags, boundary generation, cursor re-apply, overflow post) passes all four arms 0/8 and full CTest.
-Open until TSan shows 0 reports in all four arms and the GUI A/A/B passes.
+TSan (Mac, 2026-12-09, 8c63aae5 on main 2bd7eb63, two runs per arm): sync, decode, thread, waveform 0 reports. The
+fifth arm `toneack` (`ResetFeedRaceToneAck`, the session entered from the feeding thread by a tone CONNECT_ACK)
+0/8 on Windows; under TSan it showed BUG-TONE-MONITOR-ARM-CROSS-THREAD (below, fixed on the same branch). Open until
+TSan shows 0 reports in all five arms and the GUI A/B passes.
+
+### BUG-TONE-MONITOR-ARM-CROSS-THREAD (open, 2026-12-09; TSan on ResetFeedRaceToneAck, Mac) — P2: the tone-ACK monitor is armed and rewired from other threads while the feeder runs it
+`ToneBurstAckMonitor` buffers and detects inside `StreamingDecoder::feedAudio` (the feeding thread: the GUI loop,
+the TNC tick). `armToneBurstMonitor` / `rearmToneBurstMonitor` ran `arm()` on the caller's thread - the protocol's,
+which in async mode is the decode thread delivering a PONG or a data burst's frames - writing `armed_`, the deadline
+and the scan position while the feeder read and wrote them (TSan: 12-13 reports per run, `arm` against `feedAudio`
+and `runDetectionPass`); the feeder's expiry could overwrite a fresh arm (a missed ACK). The decode thread read
+`isArmed()` too (`streaming_ofdm_decode.cpp`, `streaming_sync_acquisition.cpp`), and the dual-listen role flip
+(`ModemEngine::setWaveformMode` -> `applyStoredDecoderSettings`) re-installed the monitor's callback, acceptance
+predicate and span provider on a decoder being fed. FIX IN REVIEW (win/reset-feed-race, commit 8): the monitor
+belongs to the feeder; arms and hooks are posted under a mutex of their own (an arm keeps the later deadline, a
+re-arm replaces it, the deadline measured from the samples fed at the call) and applied at `feedAudio` entry, before
+the append; other threads read the armed state and the detection count from atomics the feeder publishes.
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

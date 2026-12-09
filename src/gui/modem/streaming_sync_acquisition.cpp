@@ -479,7 +479,7 @@ void StreamingDecoder::searchForSync() {
     // pass; disarms automatically with the monitor.
     sync_controller_.setAckListenSuppressDataSync(
         connected_ &&
-        protocol::isOFDMMode(mode_) && tone_burst_monitor_.isArmed());
+        protocol::isOFDMMode(mode_) && toneMonitorArmed());
 
     SyncSearchAttempt ctx;
     // Save generation counter - if reset() is called during our search,

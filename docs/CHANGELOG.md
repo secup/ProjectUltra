@@ -13,6 +13,37 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The decode thread owns the StreamingDecoder; the feeder owns the tone-ACK monitor (BUG-MODEM-RESET-RACES-DECODE, BUG-TONE-MONITOR-ARM-CROSS-THREAD)
+
+**What was broken:** `ModemEngine::setConnected` / `setWaveformMode` and the decoder resets behind them run on
+whatever thread changes the session (the protocol tick, the GUI, the TNC reactor, the decode thread delivering a
+frame, the feeding thread delivering a tone CONNECT_ACK) and wrote, under the ring mutex, members the decode thread
+reads and writes with no lock for a whole pass (`waveform_`, `mode_`, `connected_`, the decode state). CTest
+`ResetFeedRace` crashed 4/8 (reset on the feeding thread), 7/8 (reset on a thread of its own) and 2/6 (waveform
+cycled under real OFDM frames). The tone-ACK monitor, fed inside `feedAudio`, was armed (`arm()`), queried
+(`isArmed()`) and re-wired (callback, acceptance predicate, span provider) from other threads: TSan 12-13 reports per
+run on `ResetFeedRaceToneAck`, and an arm could be overwritten by the feeder's expiry.
+
+**What changed:** `docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md`. Every member `setMode`/`reset` write off the decode
+thread has a requested copy (written by the caller under the ring mutex) and an applied copy (the decode thread's);
+the owner applies requested -> applied at the top of `processBuffer`, before any decode work. `reset()` posts its
+decode-owned half; a pass checks the generation taken at that boundary; the search cursor and floor computed at the
+call are re-applied there; the two anchor flags are atomics; the overflow path posts instead of clearing decode
+buffers on the feeding thread. A setter called by the owner outside a pass (synchronous mode, tests) applies at once.
+The monitor (`streaming_decoder.{hpp,cpp}`, `postToneMonitorArm` / `applyPendingToneMonitorArm`): arms, re-arms and
+the three hooks are posted under `tone_arm_mutex_` and applied by the feeder at `feedAudio` entry, before the append
+(an arm keeps the later deadline, a re-arm replaces it, both measured from the samples fed at the call); the decode
+thread reads `toneMonitorArmed()` and tests `toneBurstAcksDetected()` from atomics the feeder publishes. A detection
+callback that re-arms now takes effect at the next chunk (20 ms) instead of inside the detection pass.
+
+**Test verification (Windows Release):** `ResetFeedRace` 8 runs per arm - sync, decode, thread, waveform, toneack -
+0/8 failures each (before: 0, 4, 7, 2 of 8; toneack is new: the tone heard in 8/8 cycles, 32/32 DATA frames). Full
+CTest 175/175 at 8c63aae5. TSan (Mac) on 8c63aae5: sync, decode, thread, waveform 0 reports; toneack 12-13 (the
+monitor), fixed by commit 8 - TSan on it pending. `ctest -R "ToneBurst|Tone|ResetFeedRace|DualListen|Monitor"` 29/29.
+GUI A/B on the rebased tip pending (Mac).
+
+---
+
 ## 2026-12-09: A wire-proven group measures the OFDM channel for the rung command (BUG-OFDM-FILTER-CHANNEL-UNMEASURED)
 
 **What was broken:** the receiver commands no rung until it has measured the OFDM channel. Until now "measured"

@@ -3358,7 +3358,7 @@ void StreamingDecoder::updateFrameArrivalAfterDecode(const FrameDecodeAttempt& c
         // the ACK, so the existing fast demote fires. A genuine receiver decoding
         // real peer OFDM data does NOT arm the monitor -> isArmed()==false ->
         // legitimate crater re-anchoring is untouched. Sender-local, no wire change.
-        const bool ack_listen_self_echo = tone_burst_monitor_.isArmed();
+        const bool ack_listen_self_echo = toneMonitorArmed();
         if (protocol::isOFDMMode(mode_) && !ack_listen_self_echo) {
             resetFrameArrivalTrackingLocked();
             sync_controller_.expect_full_ofdm_anchor_ = true;
