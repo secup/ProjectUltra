@@ -468,9 +468,9 @@ std::vector<SessionFollower::Command> SessionFollower::onFrame(const Heard& f) {
         }
         return out;
     }
-    // The close's ACK (v2::isDisconnectAck: an ACK at DISCONNECT_SEQ with makeAck's zero payload; a
-    // SACK whose base is 0xFFFF - its receiver has nothing in order yet - is not one) from the other
-    // station.
+    // The close's ACK (v2::isDisconnectAck: an ACK at DISCONNECT_SEQ carrying its sender's station ID,
+    // makeCloseAck; a SACK whose base is 0xFFFF - its receiver has nothing in order yet - is not one)
+    // from the other station.
     if (closing_ && f.disconnect_ack && f.src_hash != closing_from_) {
         end(f.t_ms, "DISCONNECT acknowledged");
         return out;

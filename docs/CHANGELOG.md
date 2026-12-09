@@ -34,7 +34,11 @@ wideband, 6.0 / 9.5 s at 500 Hz, and it carries little more than the responder's
   tone alone (half step 21 Hz at 12 ms). `peer_cfo_hz_` / `peer_cfo_known_` are atomics (a tone CONNECT_ACK
   enters the session on the feed thread).
 - The responder's call is no longer on the air at the connect: its first IDENT is due at once
-  (INV-STATION-ID-001 (6)).
+  (INV-STATION-ID-001 (6)). GUI 2026-12-08 (2bffd26b, seed 42, monitor listening): it went ahead of a tone
+  ACK 11 s into the session (AWGN 20 wideband, 1.6 s with the encoder's first chirp), 29 s (500 Hz, 1.3 s),
+  25 s (AWGN 0 MC-DPSK, 5.0 s), 10 s (ITU Good 10, 21 KB); the monitor decoded it in all four and named the
+  pair from then on. Cost on these short files: AWGN 20 36 s (35 without, 37 base), 500 Hz 66 (63 / 67),
+  MC-DPSK 153 (148 / 171): a one-time ~1-5 s.
 **Measured (GUI gate, 2 KB, base a16ae113 vs 30d24d38, paired, seeds 42-44, peak-limited TX; connect = the
 initiator's "Connecting" to "Connected"):**
 
@@ -761,7 +765,7 @@ BUG-STATION-RX-DECOMPRESS-CAP) and off-air text printed raw everywhere (BUG-OFFA
   | wideband AWGN 20 | 42 / 44 | PASS 2330 / 2330 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
   | wideband Good 10 | 42 / 44 | PASS 1500 / 1760 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
   | wideband Moderate 15 | 42 / 44 | PASS 2170 / 2280 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
-  | 500 Hz AWGN 20 (`--rx-filter 1250-1750`) | 42 / 44 | PASS 840 / 830 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
+  | 500 Hz AWGN 20 (`ULTRA_FORCE_WAVEFORM=OFDM_NARROW`, `--rx-filter 1250-1750`; the env is the operator's 500 Hz selection, the filter alone leaves both stations calling wideband and never connects) | 42 / 44 | PASS 840 / 830 bps | crc-ok / crc-ok | 2435/2435 | 0 | yes / yes |
   | MC-DPSK AWGN -3 (886 B) | 42 / 44 | PASS 80 / 80 bps | crc-ok / crc-ok | 487/487 | 0 | yes / yes |
   | wideband AWGN 20, 4 KB binary | 42 | PASS 1790 bps | crc-ok | 4096/4096 | 0 | yes |
 

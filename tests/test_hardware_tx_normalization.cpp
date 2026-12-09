@@ -400,9 +400,10 @@ void proof7_disconnectAckUsesFullAnchor() {
 
     const auto ordinary_ack = engine.transmit(
         v2::ControlFrame::makeAck("BRAVO", "ALPHA", 1).serialize());
+    // The close's ACK as a station sends it: at DISCONNECT_SEQ with its station ID
+    // (INV-STATION-ID-001; a bare ACK there is a SACK at base 0xFFFF, never the teardown's).
     const auto disconnect_ack = engine.transmit(
-        v2::ControlFrame::makeAck(
-            "BRAVO", "ALPHA", v2::DISCONNECT_SEQ).serialize());
+        v2::ControlFrame::makeCloseAck("BRAVO", "ALPHA").serialize());
     const auto disconnect_request = engine.transmit(
         v2::ControlFrame::makeDisconnect("BRAVO", "ALPHA").serialize());
     const auto ordinary_ack_after = engine.transmit(
