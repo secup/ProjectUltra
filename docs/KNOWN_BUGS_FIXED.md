@@ -3,6 +3,32 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (FIXED 2026-12-09; open since 2026-12-08, found in the tone CONNECT_ACK A/B) — P3 (500 Hz session start): the receiver's full-anchor wait accepts noise as DATA sync and loses the first group's chirp
+**Root cause (2026-12-09):** half of the noise fallback locks read the group-start marker's sign. A marked
+lock is sized as a whole burst member, skips the first-codeword LLR check and arms a descriptorless group:
+the receiver spent a 4.6 s frame and a phantom group on noise. An unmarked noise lock costs half a preamble.
+**Fix:** a fallback lock keeps the marker only when its score reaches what noise reaches once per hour of
+searching, from the score's noise law over the geometry (0.70 at 500 Hz, 0.46 wideband;
+`signal_policy::ltsPairNoiseThreshold`, INV-SYNC-STRUCT-007). Under it the marker is released and the frame
+is judged as an unmarked one.
+**Evidence:** the law against `detectDataSync` on in-band noise (`StreamingSignalPolicy`); replay corpus
+IDENTICAL; GUI A/B 25 pairs (500 Hz AWGN 20 / ITU Good 10 behind a 500 Hz filter, wideband Good 5) 50/50 PASS,
+500 Hz -2.2 %, ARQ timeouts 1 -> 0, 48 noise markers released. Neither arm lost a first group in 20 500 Hz runs
+(the loss has become rare since 2026-12-08), so the A/B proves no cost, the law the mechanism (CHANGELOG
+2026-12-09).
+**Symptom:** a 500 Hz session's first data group is not decoded; the sender's ARQ timeout resends it
+(+18-35 s). GUI 2026-12-08, 12 runs at AWGN 20 / ITU Good 10 behind a 500 Hz IF filter, 7.3 Hz / 0 Hz:
+one per arm (base a16ae113 `nbgood10` seed 43; test 30d24d38 `nb20` seed 43), so not the tone CONNECT_ACK.
+**Mechanism (logs):** after the connect the receiver waits for the full chirp+LTS anchor; each noise window
+gives a weak warm-LTS DATA sync (corr 0.35-0.42), and after a streak of rejections the wait lowers its bar
+(0.50 -> 0.44) and accepts one ("Full-anchor wait fell back to weak DATA sync"). Accepted while the real
+chirp is on the air, the false sync consumes it (CW0 peek "likely false sync", then more fallbacks): the
+dual chirp is never found and the group is lost. When the fallbacks land before the chirp arrives, the
+chirp is still found (base `nb20` s43: 2 fallbacks, anchor at 34.6 s).
+**Next:** a fallback taken while a full anchor is expected must not move the search past audio a chirp
+search has not seen (or the chirp search runs first on the same window); measure the first-group loss rate
+on 20+ seeds before and after.
+
 ### BUG-MONITOR-TONE-CONNECT-ACK (FIXED 2026-12-09; open since 2026-12-08, the tone CONNECT_ACK's GUI A/B) — P4 (monitor): a listen-only monitor did not decode a tone CONNECT_ACK
 **Symptom:** the monitor followed tone-answered sessions on (OFDM descriptors; GUI 2026-12-08: 6/6 files CRC OK
 wideband and 500 Hz) but showed no CONNECT_ACK and learned no connect pick. The responder appeared as `#xxxxxx` (or

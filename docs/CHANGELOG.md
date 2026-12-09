@@ -13,6 +13,52 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: A fallback lock is a group start only when noise could not have made it (BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, fixed)
+
+**What was broken:** after the connect a 500 Hz receiver waits for the first burst's full chirp anchor. When
+the dual-chirp search finds nothing, the light-LTS fallback (`SyncController::detectFullAnchorFallback`)
+accepts the best warm-LTS DATA sync over 0.50 (0.44 after a streak of rejections). Behind a 500 Hz IF filter
+noise alone scores 0.35-0.62 there (median 0.41, 6.5 % of passes reach 0.50), and half of those noise locks
+read the group-start marker's sign (the sign of Re(P), a negated LTS1). A latched marker sizes the frame as a
+whole connected burst member (`selectDecodeSampleRequirement` -> `ConnectedOFDMBurst`), skips the
+first-codeword LLR check and arms group accumulation (UNPROVEN_MARKER): the receiver spent a 4.6 s frame and
+a phantom group on noise while the chirp of the session's first burst went by. That group was lost and the ARQ
+timeout cost 18-35 s (GUI 2026-12-08, 2 of 12 runs at 500 Hz). An unmarked noise lock costs half a
+preamble (the control peek rejects it). Census of the GUI logs since 2026-12-07: ~140 500 Hz fallback locks,
+1 of them a real frame (corr 0.99); wideband 184 decoded, 2 real weak-marker groups at 0.46 and 0.48.
+**Changed:**
+- `signal_policy::ltsPairNoiseExceedance` / `ltsPairNoiseThreshold` (`signal_policy.hpp:178-220`): the
+  noise law of the warm-LTS score, P(max >= t) = R n t^2 (1 - t^2)^(n - 1), n = carriers x (FFT + CP) / FFT
+  independent samples per symbol with the noise confined to the signal's band (the worst case: an IF filter
+  as narrow as the signal), R = the symbols searched (`OFDMChirpWaveform::kDataSyncSearchSymbols`, 8). The
+  bar is the score noise reaches once per hour of searching:
+  `connectedSearchPassFalseLockBudget(CORRELATION_STEP, fs)`, one false group start per hour, now shared with
+  the structure detector (INV-SYNC-STRUCT-004; its local constant is gone). 0.703 at 500 Hz (n 22.97), 0.461
+  wideband (n 64.5).
+- `IWaveform::groupStartMarkerNoiseThreshold` / `releaseGroupStartMarkerLatch`
+  (`waveform_interface.hpp:270-278`; OFDM `ofdm_chirp_waveform.cpp:1339`). After a fallback accept
+  (`sync_controller.cpp:780`) a latched marker under the bar is released and logged ("Fallback lock's
+  group-start marker dropped"): the frame is judged as an unmarked one (control peek, first-codeword check).
+  The demodulator still undoes the negated LTS1 it saw. INV-SYNC-STRUCT-007.
+- `detectDataSync` names its search spans (`kDataSyncSearchSymbols` 8, `kDataSyncQuietSearchSymbols` 4,
+  `ofdm_chirp_waveform.hpp:144`), so the law and the search cannot drift apart.
+**Measured:**
+- The law against the real detector (`StreamingSignalPolicy`, `test_lts_pair_noise_law`): 400 passes of
+  `detectDataSync` on in-band noise per geometry. 500 Hz: P(score >= 0.50) 6.3 % measured vs 8.3 % by the law;
+  wideband P(>= 0.30) 17 % vs 12 %. No pass reaches either bar.
+- Real 500 Hz frames clear 0.70 down to about -6 dB in-band. Wideband: of the 1 150+ fallback locks in the
+  GUI logs, 3 fell between the old 0.40 floor and 0.461, two of them real groups (0.46, 0.48).
+- Replay corpus (`tools/replay_corpus.sh`, 7dba3b10 vs this change): IDENTICAL, every bundle decodes to the
+  same frames and tone-ACK detections.
+- GUI A/B, 25 pairs, 7dba3b10 vs this change, seeds 41-50 (wideband 41-45): 500 Hz AWGN 20 dB (7.3 Hz) and
+  ITU Good 10 dB (0 Hz) behind a 500 Hz IF filter, 2 KB, and wideband ITU Good 5 dB. 50/50 PASS. 500 Hz total
+  1 573 -> 1 539 s (-2.2 %), ARQ timeouts 1 -> 0, first group ACKed at 14.8 / 14.9 s mean. The test arm
+  released 48 noise markers; no run lost a first group in either arm (the loss has become rare since
+  2026-12-08), so the A/B shows the change costs nothing. Wideband Good 5 dB 472 -> 484 s, the fix never
+  fired there (0 fallback locks in both arms): fading spread.
+**Tests:** `StreamingSignalPolicy` (the budget, the thresholds, the exceedance at the bar, monotonicity, the
+waveform's bar equals the law, the law against `detectDataSync` on in-band noise). ctest 170/170.
+
 ## 2026-12-09: The monitor reads a tone CONNECT_ACK (BUG-MONITOR-TONE-CONNECT-ACK, fixed)
 
 **What was missing:** a listen-only monitor (GUI Monitor window, TNC `MONITOR ON`, `ultra prx --monitor`)
@@ -59,6 +105,9 @@ read 1, the intercepted file EXACT.
 traffic, no wait without the flag; the window wideband and 500 Hz) and `MonitorStation_tone` (new, end to
 end: a real tone in the call's domain is shown once with its pick, no CFO; one in another call's domain, a
 data ACK and a tone after a CONNECT without the flag show nothing). ctest 170/170.
+TNC sweep 27 (the two stations carry the change too; 5 channels x 9 scenarios x seeds 44/45, main 4f6d54d4 vs
+7dba3b10): 90/90 PASS in both arms, total 11 819 -> 11 969 s (+1.3 %, single runs +-38 s both ways), tone
+CONNECT_ACKs keyed 110 / heard 110 in both, station IDs 309 / 311.
 
 ## 2026-12-09: The tone CONNECT_ACK is sized on the CONNECT's reading (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE, fixed)
 

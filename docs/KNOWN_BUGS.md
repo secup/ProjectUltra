@@ -1,6 +1,6 @@
 # Known Bugs
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 
 ## Purpose
 Track only currently relevant issues that can affect reliability, throughput, or release quality.
@@ -30,23 +30,9 @@ BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
-BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-PING-SSB-FILTER-TRAINING-UNSEEN (P3, NEEDS MEASUREMENT on more seeds). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
+BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-PING-SSB-FILTER-TRAINING-UNSEEN (P3, NEEDS MEASUREMENT on more seeds). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
-
-### BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (open, 2026-12-08; found in the tone CONNECT_ACK A/B) — P3 (500 Hz session start): the receiver's full-anchor wait accepts noise as DATA sync and loses the first group's chirp
-**Symptom:** a 500 Hz session's first data group is not decoded; the sender's ARQ timeout resends it
-(+18-35 s). GUI 2026-12-08, 12 runs at AWGN 20 / ITU Good 10 behind a 500 Hz IF filter, 7.3 Hz / 0 Hz:
-one per arm (base a16ae113 `nbgood10` seed 43; test 30d24d38 `nb20` seed 43), so not the tone CONNECT_ACK.
-**Mechanism (logs):** after the connect the receiver waits for the full chirp+LTS anchor; each noise window
-gives a weak warm-LTS DATA sync (corr 0.35-0.42), and after a streak of rejections the wait lowers its bar
-(0.50 -> 0.44) and accepts one ("Full-anchor wait fell back to weak DATA sync"). Accepted while the real
-chirp is on the air, the false sync consumes it (CW0 peek "likely false sync", then more fallbacks): the
-dual chirp is never found and the group is lost. When the fallbacks land before the chirp arrives, the
-chirp is still found (base `nb20` s43: 2 fallbacks, anchor at 34.6 s).
-**Next:** a fallback taken while a full anchor is expected must not move the search past audio a chirp
-search has not seen (or the chirp search runs first on the same window); measure the first-group loss rate
-on 20+ seeds before and after.
 
 ### BUG-PING-SSB-FILTER-TRAINING-UNSEEN (open, 2026-12-08; found measuring the GUI gate's filter check) — P3, NEEDS MEASUREMENT on more seeds: a wideband caller never connects through a 1.2-1.5 kHz IF filter, even with a clean chirp
 A wideband caller (the 300-2700 Hz PING chirp) behind a narrow IF filter at AWGN 20 never connects, although the
