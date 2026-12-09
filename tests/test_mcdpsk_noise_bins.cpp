@@ -340,6 +340,17 @@ int main() {
         std::printf("== 16-FSK (%zu symbols)\n", f.symbols);
         const Result clean = run(cfg, f, noise_var(80.0), one, flat, rng8);
         const std::vector<float> tones = cfg.getMfskToneFreqs();
+        if (const char* e = std::getenv("NB_MFSK_SWEEP")) {
+            (void)e;
+            for (double snr : {-5.0, 0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0}) {
+                double mi_sum = 0.0;
+                for (int t = 0; t < 4; ++t) {
+                    const Result r = runFiltered(cfg, f, noise_var(snr), 300.0f, 1800.0f, rng8, false);
+                    mi_sum += llrMutualInformation(r.llr, clean.llr);
+                }
+                std::printf("    sweep %5.1f dB: MI %.3f\n", snr, mi_sum / 4.0);
+            }
+        }
         for (bool tx_cut : {false, true}) {
             const Result r = runFiltered(cfg, f, noise_var(20.0), 300.0f, 1800.0f, rng8, tx_cut);
             const double mi = llrMutualInformation(r.llr, clean.llr);
