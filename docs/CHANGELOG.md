@@ -13,6 +13,96 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: Each 16-FSK tone's metric carries its own noise and signal (BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER, its 16-FSK half)
+
+**What was broken:** the 16-FSK soft metric (`MultiCarrierDPSKDemodulator::demodulateMfskSoft`) read one noise
+level per symbol and one signal level per frame for all 16 tones. A tone that a receive filter removes (300-1800 Hz
+takes 6 of the 16 tones at 500-2500 Hz) has a tiny signal and much less noise than the passband tones. A symbol
+sent on it was decided, confidently, as the loudest passband noise tone. The 16-FSK CONNECT retry through
+300-1800 decoded 0-2 times in 30 at any SNR. Through 300-1500 it never decoded, and neither did the session's
+16-FSK-F and R1/2 DATA rungs.
+
+**What changed:** `estimateMfskToneLevels` (`src/psk/multi_carrier_dpsk.cpp:566`) estimates each tone m's own
+level, then each one is shrunk toward the mean by its OWN estimation variance (`shrinkEachByOwnVariance`,
+heteroscedastic empirical Bayes):
+- **Noise gain g_m:** the median over symbols of E / n_s on the cells the tone did not win, divided by ln 2.
+- **Signal A_m^2:** M x (mean over the frame - mean over the cells it did not win). The neighbours' leakage cancels
+  in that difference; the tones are 133 Hz apart on a 21.3 ms symbol, and the nearest leaks -25.6 dB into a tone's
+  correlator. It is used as a shape on the frame's a2.
+
+The metric then uses noise n_s g_m. The amplitude EM (`estimateMfskToneAmplitudes`, `jointMfskSoftBits`) becomes
+a weighted-least-squares ratio estimator: a cell of tone m is weighted by c_m = A_m^2 / (n_m (2 A_m^2 + n_m))
+(`mfskToneWeights`), so a tone that was cut adds nothing. With tones alike, everything reduces exactly to the
+former metric and update. `MfskObservation` carries `tone_g` / `tone_a2` for the DATA combiner.
+INV-MFSK-TONE-LLR-001.
+
+Why the shrinkage weighs each tone by its own variance: a removed tone's near-zero signal estimate is precise. One
+shared variance pulled it up to ~16 % of the mean, over its own noise ~10 dB under the passband's. The LLRs then
+became confidently wrong (mutual information -2.8 bit).
+
+Found on the way: `tools/lowsnr_floor`'s DATA rows never applied `LOW_IF`, so every DATA row "through a filter"
+before this was unfiltered. They now run through the CONNECT's `receiveThroughChannel`, on the same seeds.
+
+**Verification:**
+- `McDpskNoiseBins` case 8, through OTASim's 300-1800 Hz IF filter at 20 dB:
+  - LLR mutual information 0.76 with noise added before the filter (the receiver's IF), 0.7 with noise added
+    after it (a transmitter cut);
+  - the removed tones' SNR is under 0.1 x the passband's;
+  - flat AWGN at -5 / 10 dB: every tone's gain within the derived bounds;
+  - `NB_MFSK_SWEEP` reads 0.70-0.78 from -5 to 30 dB. ctest: 173/173.
+- `tools/lowsnr_floor` (base = the per-carrier DPSK fix, 30-40 trials a cell). 16-FSK CONNECT:
+  - through 300-1800 at 0 / 5 / 10 / 20 dB: 0 / 1 / 2 / 0 -> 28 / 28 / 27 / 22;
+  - through 300-1500: 0 / 0 / 0 / 0 -> 28 / 30 / 29 / 30;
+  - ITU Good through 300-1800 at 5 / 10 / 20 dB: 0 / 0 / 0 -> 25 / 28 / 20;
+  - 300-2100: 30 in both.
+
+  16-FSK DATA, AWGN through 300-1800 at -6..20 dB:
+  - R1/2: 0 everywhere -> 17-28;
+  - 16-FSK-F: 0 / 0 / 0 / 16 / 26 / 18 -> 17 / 17 / 21 / 28 / 27 / 25;
+  - R1/4 at -3 / 0 dB: 10 / 9 -> 17 / 21.
+
+  16-FSK DATA, ITU Good through 300-1800 at 0 / 5 / 10 / 20 dB:
+  - 16-FSK-F: 0 / 0 / 2 / 8 -> 18 / 21 / 23 / 24;
+  - R1/2: 0 -> 11 / 19 / 23 / 24;
+  - R1/4: 12 / 16 / 19 / 26 -> 22 / 22 / 23 / 26.
+
+  Unfiltered, at and across each floor:
+  - CONNECT AWGN -14..-6: identical;
+  - ITU Good -10..-2: 13 / 24 / 32 / 37 / 39 -> 12 / 23 / 32 / 37 / 37 (of 40);
+  - 20 m bed -10 dB: 39 -> 40;
+  - DATA AWGN R1/4 at -14 dB: 13 -> 15 (and 15 -> 14 on a second draw);
+  - ITU Good 0 to +2 per cell; the bed identical.
+
+  The bench's DATA rows behind 300-1500 stay near 0 in both arms. Its bare `StreamingDecoder` has no noise-floor
+  source, so the connected OFDM-anchor test excises the passband and drops the frame (`excised=30 unpassed=0`, now
+  printed on that log line). The GUI and TNC wire the carrier sense's floor in.
+  Open: through 300-1800 the 16-FSK CONNECT falls with SNR, 27 / 25 / 21 of 30 at 10 / 20 / 30 dB (unfiltered
+  and through 300-2100: 30 / 30 / 30), while the LLRs' information barely moves (0.76 / 0.75 / 0.73). At that
+  SNR the removed tones' cells hold their neighbours' leakage rather than noise, which the per-tone
+  exponential noise law does not describe. There the DBPSK CONNECT decodes first (30 of 30).
+- Replay corpus: IDENTICAL (every bundle, the same frame sequence and tone-ACK detections).
+- GUI (seeds 41-43, 1 KB, base = the per-carrier DPSK fix):
+  - Through a narrow SSB filter, where 16-FSK loses tones (the bug), the base completed 1 of 7 runs and the
+    test 6 of 6. AWGN 20 dB behind 300-1800: FAIL / 270 / FAIL -> 40 / 40 / 250 bps. Good 10 dB behind
+    300-1800: FAIL / FAIL -> 50 / 100 bps. AWGN 20 dB behind 300-1500: FAIL / FAIL -> (run killed) / 30 bps.
+    Most base failures are the call itself: 8-10 CONNECTs and no connection, or a connection at 126-189 s.
+    The test connects on the first or second CONNECT. Which waveform carries the data behind 300-1800 then
+    depends on BUG-OFDM-FILTER-CHANNEL-UNMEASURED: when the first OFDM group's members are not acquired, the
+    follow crosses to MC-DPSK. Both arms run that logic, and it moves with each run's noise draw (seed 42's
+    received LTS differs between the arms), so seed 42's 270 -> 40 is that crossing, not this change. Where a
+    session crossed, the base's 16-FSK frames failed (76-96 16-FSK lines, no delivery) and the test delivered.
+    The killed run is a harness fault, cause not yet found: twice (here and in the per-carrier DPSK A/B) a
+    base arm that failed while the test arm still ran took the test arm's stations down within 0.3 s, with
+    no quit line of their own. It is excluded.
+  - Low SNR without a filter: AWGN -10 dB 241 / 241 / 242 s, identical in both arms. ITU Good -6 dB 426 / 694
+    -> 347 / 425 s (20 / 10 -> 30 / 20 bps). Noise bed -10 dB 563 / 606 -> FAIL / 524 s. The seed-41 FAIL is
+    BUG-MCDPSK-TAIL-LOST-NO-ACK (pre-existing: a burst whose last frame is lost gets no ACK and waits for the
+    sender's RTO, about 40 s each; the base has 6 such stalls at Good -6 seed 42), fix in progress separately.
+- TNC sweep 30 (base = the per-carrier DPSK fix, 2 seeds x 5 channels x 9 scenarios): 90/90 PASS in both, total
+  11,925 -> 11,894 s (-0.3 %); every channel within 1 %; tone CONNECT_ACK heard 110/110 in both.
+
+---
+
 ## 2026-12-09: Each MC-DPSK carrier's LLRs carry its own phase noise (BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER, its DBPSK half)
 
 **What was broken:** the DPSK soft bits are phase-only, scale x cos / sin of the differential phase, with one

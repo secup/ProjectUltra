@@ -2346,11 +2346,51 @@ CHEAP_CARD_ROBUSTNESS_PLAN.md lever 2, planned 2026-06-15).
 pi^2/12 (DBPSK: scale 2.2 against the clean carriers' 20) and pi^2/48 (DQPSK: 4.4). The law does not reach an
 erasure; a DQPSK frame with removed carriers keeps ~0.1 bit per coded bit where an erasure would leave ~0.6. A
 concentration (von Mises) law, LLR ~ kappa_c, would - a change of the frame law itself, not made here. 16-FSK
-is untouched: its metric still uses one noise level and one gain for every tone.
+has its own per-tone law (INV-MFSK-TONE-LLR-001).
 **Measured:** (`tools/lowsnr_floor`, the PING fix 523389c5 against this; 30-40 trials a cell): the DBPSK CONNECT through a 300-1800 Hz IF filter at 5 / 10 / 20 dB 0 / 1 / 0 -> 25 / 30 / 30 of 30, 300-1500 0 / 0 / 0 -> 20 / 29 / 30, 300-2100 at 0 / 3 dB 12 / 26 -> 20 / 29, ITU Good through 300-1800 at 5 / 10 / 20 dB 0 / 0 / 0 -> 8 / 19 / 28; unfiltered (AWGN, ITU Good, Moderate, the 20 m noise bed; the CONNECT and DBPSK / DQPSK R1/4 DATA, at and across each floor) every cell equal or 1-3 decodes up. GUI (seeds 41-43, 4 KB, `--narrow-filter-wideband`): AWGN 20 dB behind 300-1800 connects on the first CONNECT (14.9 s; base 58-105 s or never); ITU Good 10 dB behind 300-1800 seed 42 PASS 110 bps (base never connected); unfiltered floors (Good -2, 20 m bed -4, AWGN -3) identical. The file then still fails behind 300-1800 (16-FSK and the OFDM pick, BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER). Replay corpus IDENTICAL.
 **Test:** `McDpskNoiseBins` case 7 (OTASim's IF filter 300-1800 Hz at 20 dB: removed carriers' LLR magnitude
 0.07 DBPSK / 0.19 DQPSK of the passed ones', every removed carrier's factor under every passed one's, the
 LLRs' mutual information over 0.4 DBPSK and over 0 DQPSK; flat AWGN 0 / 10 dB: every factor within 0.15 of 1).
+
+### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)
+**Rule:** the 16-FSK soft metric reads cell (s, m) over the noise n_s g_m and against the signal A_m^2
+(`estimateMfskToneLevels`, `src/psk/multi_carrier_dpsk.cpp:566`).
+- g_m is the median over symbols of E / n_s on the cells tone m did not win, divided by ln 2 (relative variance
+  1 / (n ln^2 2)).
+- A_m^2 is M x (mean over the frame - mean over the cells it did not win), used as a shape on the frame's a2.
+- Each is shrunk toward the tones' mean by its OWN estimation variance (`shrinkEachByOwnVariance`,
+  beta_m = tau^2 / (tau^2 + V_m)).
+- The amplitude EM (`estimateMfskToneAmplitudes`, `jointMfskSoftBits`) weighs a cell of tone m by
+  c_m = A_m^2 / (n_m (2 A_m^2 + n_m)), with n_m = s2 g_m (`mfskToneWeights`). The prior is one typical cell.
+- Tones alike reproduce the former metric and update exactly.
+- `MfskObservation` carries `tone_g` / `tone_a2`; the DATA combiner's cuts keep them.
+
+**Why:** one noise level and one gain for every tone made a filter-removed tone's symbol a confident decision for
+the loudest passband noise tone. Behind 300-1800 Hz (6 of 16 tones removed) the 16-FSK CONNECT retry decoded 0-2 of
+30 at any SNR (BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER, its 16-FSK half).
+
+Three design points are load-bearing:
+- The difference "frame mean - lost mean" matters because the tones are not orthogonal (2.84 bins apart; the
+  nearest leaks -25.6 dB). A removed tone's raw mean energy is its passband neighbour's leakage, which made it win
+  whenever that neighbour was sent.
+- The per-tone shrinkage matters because a shared variance lifted a removed tone's precise near-zero signal to ~16 %
+  of the mean (mutual information -2.8 bit).
+
+**Measured:** `tools/lowsnr_floor`, 16-FSK CONNECT:
+- through 300-1800 at 0 / 5 / 10 / 20 dB: 0 / 1 / 2 / 0 -> 28 / 28 / 27 / 22 of 30;
+- through 300-1500: 0 -> 28-30;
+- ITU Good through 300-1800 at 5 / 10 / 20 dB: 0 -> 25 / 28 / 20.
+
+16-FSK-F DATA through 300-1800:
+- AWGN -6..20 dB: 0 / 0 / 0 / 16 / 26 / 18 -> 17 / 17 / 21 / 28 / 27 / 25;
+- ITU Good 0..20 dB: 0 / 0 / 2 / 8 -> 18 / 21 / 23 / 24.
+
+Unfiltered floors unchanged (CHANGELOG 2026-12-09).
+
+**Test:** `McDpskNoiseBins` case 8 (OTASim's 300-1800 Hz IF filter at 20 dB):
+- LLR mutual information over 0.6, with noise added at the receiver and with the transmitter cut;
+- the removed tones' SNR is under 0.1 x the passband's;
+- flat AWGN at -5 / 10 dB: each tone's gain within its derived bound.
 
 ### INV-TX-LEVEL-001: every OFDM geometry leaves the modulator at the same per-symbol power
 **Rule:** the modulator scales by `output_scale` x N/1024 x sqrt(59/Ncar) (Parseval with the 1/N

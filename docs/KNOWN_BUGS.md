@@ -47,8 +47,11 @@ decided, confidently, as the loudest noise tone. Real-radio relevance: low for t
 >= 1.8 kHz, and 300-2100 connects), but the same phase-only single scale gives a fade's notch, a filter edge or
 a steady QRM carrier full weight. **DBPSK half fixed 2026-12-09** (INV-MCDPSK-CARRIER-LLR-001, each carrier's
 LLRs on its own phase noise): the CONNECT through 300-1800 at 5 / 10 / 20 dB decodes 25 / 30 / 30 of 30 (was
-0 / 1 / 0); in the GUI the call connects on the first CONNECT. Still open: (1) 16-FSK (the CONNECT retry and the
-session's bottom rungs) - per-tone noise and signal, branch mfsk-tone-llr; (2) DQPSK keeps ~0.1 bit per coded bit
+0 / 1 / 0); in the GUI the call connects on the first CONNECT. **16-FSK half fixed 2026-12-09**
+(INV-MFSK-TONE-LLR-001, each tone's own noise and signal). Through 300-1800 the 16-FSK CONNECT decodes 22-28 of 30
+(was 0-2) and 16-FSK-F DATA 17-28 (was 0 at <= 0 dB). Still open: (1) through 300-1800 the 16-FSK CONNECT
+falls with SNR (27 / 25 / 21 of 30 at 10 / 20 / 30 dB; 30 / 30 / 30 unfiltered): the removed tones' cells hold
+neighbour leakage, not exponential noise (the DBPSK CONNECT decodes first there); (2) DQPSK keeps ~0.1 bit per coded bit
 on a removed carrier (the decided error saturates at pi/4: a von Mises law would make it an erasure); (3) a
 wideband session behind the filter enters OFDM on a pick the filter cannot carry (QPSK R1/2 with 46 % of the
 carriers removed) and the receiver, which decodes nothing, commands no lower rung although its per-carrier
