@@ -98,6 +98,9 @@ public:
     // (empty / 0 when unmeasured). The up-step margin test adds noise shaped like it.
     const std::vector<double>& lastNoiseLevels() const { return last_noise_levels_; }
     double lastNoiseVariancePerSample() const { return last_noise_var_per_sample_; }
+    // The last DPSK frame's per-carrier LLR factors (INV-MCDPSK-CARRIER-LLR-001): each carrier's
+    // scale over the frame's, 1 for every carrier on a flat channel.
+    const std::vector<float>& lastCarrierFactors() const { return last_carrier_factors_; }
     // Samples from the start of a frame span (training) to its first data symbol.
     size_t preambleSamples() const { return training_samples_ + ref_samples_; }
     float getPhysicalSNRdB() const { return last_physical_snr_db_; }
@@ -504,6 +507,7 @@ private:
     float noise_bin_mean_snr_db_ = 0.0f;  // the ratio of the means (diagnostic, beside the effective)
     std::vector<double> last_noise_levels_;
     double last_noise_var_per_sample_ = 0.0;
+    std::vector<float> last_carrier_factors_;
 
     // Precomputed sizes
     size_t training_samples_;

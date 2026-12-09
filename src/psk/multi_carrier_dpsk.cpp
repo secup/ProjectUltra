@@ -705,6 +705,7 @@ struct MultiCarrierDPSKDemodulator::DpskFrame {
 
 std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) {
     last_noise_levels_.clear();
+    last_carrier_factors_.clear();
     last_noise_var_per_sample_ = 0.0;
     if (config_.isMfsk()) {
         return demodulateMfskSoft(data);
@@ -1107,7 +1108,50 @@ std::vector<float> MultiCarrierDPSKDemodulator::computeSoftBits(const DpskFrame&
     };
     auto symbol_scale = [&](float frame_scale, int sym) {
         const float w = noise_w.empty() ? 1.0f : static_cast<float>(noise_w[static_cast<size_t>(sym)]);
-        return std::min(frame_scale * std::sqrt(w), 20.0f);
+        return frame_scale * std::sqrt(w);
+    };
+    // Each carrier's LLRs carry its own phase noise too (INV-MCDPSK-CARRIER-LLR-001): a carrier a
+    // receive filter removed, a fade's notch, a filter edge's group delay or a steady QRM carrier
+    // reads a phase no better than its neighbours' leakage, and one scale per frame gave it the
+    // clean carriers' confidence (through a 300-1800 Hz filter 3 of the 8 carriers decided at random
+    // with full weight; CHEAP_CARD_ROBUSTNESS_PLAN.md lever 2). var_c, carrier c's phase-error
+    // variance per unit noise level (the errors weighted by w_k, as the frame's), is shrunk toward
+    // the frame mean by the share of the carriers' spread its estimation does not explain
+    // (noiseLevelProfile, empirical Bayes; r = each carrier's own relative estimation variance,
+    // (m4 / m2^2 - 1) / K over its K symbols). The frame scale's law then gives carrier c
+    // scale x sqrt(mean / var_c). Carriers alike (any flat channel) give beta = 0: a factor of
+    // exactly 1, the former LLRs. Fewer than 8 carriers (the 500 Hz profile) keep one scale.
+    auto carrier_factors = [&](bool tracked) {
+        const int nc = config_.num_carriers;
+        std::vector<float> fac(static_cast<size_t>(std::max(nc, 0)), 1.0f);
+        if (num_symbols < 8 || nc < 8) return fac;
+        std::vector<double> m2(static_cast<size_t>(nc), 0.0), m4(static_cast<size_t>(nc), 0.0);
+        for (int sym = 0; sym < num_symbols; sym++) {
+            const double w = noise_w.empty() ? 1.0 : noise_w[static_cast<size_t>(sym)];
+            for (int c = 0; c < nc; c++) {
+                float phase = cached_phases[sym * nc + c];
+                if (tracked) phase -= theta_c[c] + psi_per_sym[sym];
+                const double e = dpskPhaseError(phase);
+                const double x = e * e * w;
+                m2[static_cast<size_t>(c)] += x;
+                m4[static_cast<size_t>(c)] += x * x;
+            }
+        }
+        const double K = static_cast<double>(num_symbols);
+        double r = 0.0;
+        for (size_t c = 0; c < m2.size(); c++) {
+            m2[c] /= K;
+            m4[c] /= K;
+            if (m2[c] > 0.0) r += (m4[c] / (m2[c] * m2[c]) - 1.0) / K;
+        }
+        r /= static_cast<double>(nc);
+        const NoiseLevelProfile p = noiseLevelProfile(m2, static_cast<size_t>(nc), r);
+        if (!p.valid) return fac;
+        const double mean = std::max(p.mean, 0.01);  // the frame law's phase-noise floor
+        for (size_t c = 0; c < fac.size(); c++) {
+            fac[c] = static_cast<float>(std::sqrt(mean / std::max(p.shrunk[c], 0.01)));
+        }
+        return fac;
     };
 
     untracked_soft_bits_.clear();
@@ -1119,9 +1163,11 @@ std::vector<float> MultiCarrierDPSKDemodulator::computeSoftBits(const DpskFrame&
             weighted_scale(false, std::min(2.0f * std::sqrt(1.0f / var_u), 20.0f));
         untracked_soft_bits_.reserve(static_cast<size_t>(num_symbols) * config_.num_carriers *
                                      config_.bits_per_symbol);
+        const std::vector<float> fac_u = carrier_factors(false);
         for (int sym = 0; sym < num_symbols; sym++) {
-            const float scale_u = symbol_scale(frame_scale_u, sym);
+            const float sym_scale_u = symbol_scale(frame_scale_u, sym);
             for (int c = 0; c < config_.num_carriers; c++) {
+                const float scale_u = std::min(sym_scale_u * fac_u[static_cast<size_t>(c)], 20.0f);
                 float phase = cached_phases[sym * config_.num_carriers + c];
                 while (phase > (float)M_PI) phase -= 2.0f * (float)M_PI;
                 while (phase < -(float)M_PI) phase += 2.0f * (float)M_PI;
@@ -1139,9 +1185,11 @@ std::vector<float> MultiCarrierDPSKDemodulator::computeSoftBits(const DpskFrame&
     // dial+clock per-carrier rotation; psi_per_sym removes the tracked common-phase
     // jitter. Both are zero when their deadband says there is nothing to correct.
     const float frame_scale = weighted_scale(true, scale);
+    last_carrier_factors_ = carrier_factors(true);
     for (int sym = 0; sym < num_symbols; sym++) {
-        scale = symbol_scale(frame_scale, sym);
+        const float sym_scale = symbol_scale(frame_scale, sym);
         for (int c = 0; c < config_.num_carriers; c++) {
+            scale = std::min(sym_scale * last_carrier_factors_[static_cast<size_t>(c)], 20.0f);
             float phase = cached_phases[sym * config_.num_carriers + c]
                           - theta_c[c] - psi_per_sym[sym];
             while (phase > (float)M_PI) phase -= 2.0f * (float)M_PI;

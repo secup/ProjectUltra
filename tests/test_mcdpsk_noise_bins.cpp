@@ -1,10 +1,16 @@
 // INV-MCDPSK-NOISE-BINS-001: the MC-DPSK demodulator measures each symbol's noise in the bins between
 // its carriers, and that noise - not the quiet between atmospheric crashes - is what its fading index
 // subtracts and its LLRs carry.
+// INV-MCDPSK-CARRIER-LLR-001: each carrier's LLRs carry its own phase noise - a carrier the receive
+// filter removed no longer decides with the clean carriers' confidence, and a flat channel keeps one
+// scale.
 #include "ota_channel_core/models.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
+#include <span>
 #include <cstdio>
 #include <random>
 #include <vector>
@@ -52,6 +58,7 @@ struct Result {
     bool snr_valid;
     float snr_db, mean_snr_db, fading, level_cv;
     std::vector<float> llr;
+    std::vector<float> factors;
 };
 
 // Noise of per-sample variance v * level(symbol) on ref + data; the data's amplitude times gain(t).
@@ -74,7 +81,49 @@ Result run(const ultra::MultiCarrierDPSKConfig& cfg, const Frame& f, double v, L
     r.mean_snr_db = demod.getNoiseBinMeanSNRdB();
     r.fading = demod.getTemporalFadingIndex();
     r.level_cv = demod.getNoiseLevelCV();
+    r.factors = demod.lastCarrierFactors();
     return r;
+}
+
+
+// The same frame heard through the receiving radio's IF filter (OTASim's RxBandpassChannelModel, the
+// gate's --rx-filter), the noise added ahead of it as on the air. Noise runs before and after the
+// frame so the filter is in its steady state; its group delay is removed.
+Result runFiltered(const ultra::MultiCarrierDPSKConfig& cfg, const Frame& f, double v, float lo, float hi,
+                   std::mt19937& rng) {
+    using ultra::ota_channel_core::RxBandpassChannelModel;
+    const size_t d = (RxBandpassChannelModel::kTaps - 1) / 2;
+    std::vector<float> x(d + f.ref.size() + f.data.size() + d, 0.0f);
+    std::copy(f.ref.begin(), f.ref.end(), x.begin() + static_cast<std::ptrdiff_t>(d));
+    std::copy(f.data.begin(), f.data.end(), x.begin() + static_cast<std::ptrdiff_t>(d + f.ref.size()));
+    for (auto& s : x) s += static_cast<float>(std::sqrt(v) * gaussian(rng));
+    RxBandpassChannelModel filt(std::make_unique<ultra::ota_channel_core::PassthroughChannelModel>(), lo, hi,
+                                static_cast<uint32_t>(cfg.sample_rate));
+    const std::vector<float> y = filt.process(std::span<const float>(x.data(), x.size()));
+    const auto at = y.begin() + static_cast<std::ptrdiff_t>(2 * d);
+    ultra::Samples ref(at, at + static_cast<std::ptrdiff_t>(f.ref.size()));
+    ultra::Samples data(at + static_cast<std::ptrdiff_t>(f.ref.size()),
+                        at + static_cast<std::ptrdiff_t>(f.ref.size() + f.data.size()));
+    ultra::MultiCarrierDPSKDemodulator demod(cfg);
+    demod.setReference(ultra::SampleSpan(ref.data(), ref.size()));
+    Result r;
+    r.llr = demod.demodulateDataOnly(ultra::SampleSpan(data.data(), data.size()));
+    r.factors = demod.lastCarrierFactors();
+    return r;
+}
+
+// The LLRs' mutual information with the sent bits (the EXIT-chart estimate, bits per coded bit): 1 for
+// a certain decoder input, 0 for none, below 0 when the LLRs are confidently wrong. The sent bits are
+// the signs a noiseless frame demodulates to.
+double llrMutualInformation(const std::vector<float>& llr, const std::vector<float>& sent) {
+    double sum = 0.0;
+    size_t n = 0;
+    for (size_t j = 0; j < llr.size() && j < sent.size(); ++j) {
+        const double t = (sent[j] >= 0.0f ? 1.0 : -1.0) * llr[j];
+        sum += (std::max(-t, 0.0) + std::log1p(std::exp(-std::abs(t)))) / std::log(2.0);
+        ++n;
+    }
+    return n ? 1.0 - sum / static_cast<double>(n) : 0.0;
 }
 
 }  // namespace
@@ -178,6 +227,62 @@ int main() {
             const double ratio = (in_sum / in_n) / (out_sum / out_n);
             std::printf("  crash LLR magnitude / clean: %.2f\n", ratio);
             CHECK(ratio < 0.5, "a crash's symbols are de-weighted");
+        }
+
+        // 7. Through a 300-1800 Hz IF filter (a 1.5 kHz SSB filter; the carriers run 500-2500 Hz) at
+        //    20 dB the carriers above the filter carry only their neighbours' leakage. Their LLRs
+        //    follow the frame law on their own phase noise, 2 / sigma_c, with sigma_c^2 the decided
+        //    error's variance of a uniform phase: pi^2/12 DBPSK (scale 2.2), pi^2/48 DQPSK (4.4; its
+        //    decision region bounds the error at pi/4) against the passed carriers' cap of 20 - under
+        //    a quarter of their magnitude. With one scale (the frame's, ~3.6 DBPSK / ~6.9 DQPSK here)
+        //    the removed carriers decided at random with the passed ones' confidence: the LLRs'
+        //    mutual information ~0.30 DBPSK and ~-0.2 DQPSK (derived); per carrier ~0.5 and ~0.1
+        //    (DQPSK draw to draw 0.08-0.15: three random carriers set it).
+        //    DBPSK (the CONNECT) then carries well over the 0.25 an R1/4 code needs. A flat channel
+        //    (Gaussian noise, no filter) keeps one scale: every factor within the carriers'
+        //    estimation spread of 1. Its own generator: the cases above draw what they drew before.
+        {
+            std::mt19937 rng7(20261209);
+            const Result clean = run(cfg, f, noise_var(80.0), one, flat, rng7);
+            const Result r = runFiltered(cfg, f, noise_var(20.0), 300.0f, 1800.0f, rng7);
+            const std::vector<float> fc = cfg.getCarrierFreqs();
+            const size_t nc = fc.size(), bps = static_cast<size_t>(cfg.bits_per_symbol);
+            double pass_mag = 0.0, cut_mag = 0.0, pass_n = 0.0, cut_n = 0.0;
+            float pass_min_fac = 1e9f, cut_max_fac = 0.0f;
+            for (size_t c = 0; c < nc; ++c) {
+                const bool cut = fc[c] > 1800.0f + 100.0f, pass = fc[c] < 1800.0f - 100.0f;
+                if (!cut && !pass) continue;  // inside the filter's transition band
+                double mag = 0.0, n = 0.0;
+                for (size_t i = c * bps; i < r.llr.size(); i += nc * bps) {
+                    for (size_t b = 0; b < bps; ++b) {
+                        mag += std::abs(r.llr[i + b]);
+                        n += 1.0;
+                    }
+                }
+                (cut ? cut_mag : pass_mag) += mag;
+                (cut ? cut_n : pass_n) += n;
+                const float fac = c < r.factors.size() ? r.factors[c] : 1.0f;
+                if (cut) cut_max_fac = std::max(cut_max_fac, fac);
+                else pass_min_fac = std::min(pass_min_fac, fac);
+            }
+            const double ratio = (cut_mag / std::max(cut_n, 1.0)) / (pass_mag / std::max(pass_n, 1.0));
+            const double mi = llrMutualInformation(r.llr, clean.llr);
+            std::printf("  300-1800 Hz filter, 20 dB: cut / passed LLR magnitude %.3f, factors cut <= %.2f "
+                        "passed >= %.2f, LLR mutual information %.3f\n", ratio, cut_max_fac, pass_min_fac, mi);
+            CHECK(r.factors.size() == nc, "the per-carrier factors are published");
+            CHECK(ratio < 0.25, "a carrier the filter removed decides with little confidence");
+            CHECK(cut_max_fac < pass_min_fac, "every removed carrier weighs less than every passed one");
+            CHECK(mi > (cfg.bits_per_symbol == 2 ? 0.0 : 0.4),
+                  "the filtered frame's LLRs carry information (DBPSK: over an R1/4 code's need)");
+            for (double snr : {0.0, 10.0}) {
+                float dev = 0.0f;
+                for (int t = 0; t < 4; ++t) {
+                    const Result a = run(cfg, f, noise_var(snr), one, flat, rng7);
+                    for (float x : a.factors) dev = std::max(dev, std::abs(x - 1.0f));
+                }
+                std::printf("  flat AWGN %4.0f dB: largest carrier factor deviation from 1: %.3f\n", snr, dev);
+                CHECK(dev < 0.15f, "a flat channel keeps one LLR scale");
+            }
         }
     }
 
