@@ -14,6 +14,10 @@
 //     session sends a window; frames decoded are counted (N per trial).
 //   --seed-base S: offsets every trial's channel seed (independent runs of the same case).
 //   stderr: "# cfo_step redecodes= adopted=" summed over the run.
+// --fast-policy: per trial, the initiator's PONG reading and whether the FAST and the robust first
+//   CONNECT decode on one channel draw (runFastPolicy; ModemEngine::fastHandshakeForFirstConnect's
+//   threshold is judged on it). LOW_NARROW=1 the 500 Hz handshake; LOW_IF=LO-HI the receiving radio's
+//   IF filter (e.g. 1250-1750) in every mode.
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/streaming_encoder.hpp"
@@ -52,6 +56,63 @@ struct Case {
 };
 
 }  // namespace
+
+// The receiver's audio for one keyed transmission (already at the 0.5 peak): the simulated channel at
+// the gate's --snr-db, an optional recorded noise bed (LOW_NOISE_WAV, the channel's own noise 60 dB
+// down, as OTASim's real_hf_loop), the modem band-pass, and the impulse blanker as ModemEngine runs it
+// (LOW_BLANK=0 turns it off).
+static std::vector<float> receiveThroughChannel(std::vector<float> audio, float snr_db,
+                                                ota_channel_core::ChannelType ch_type, float cfo,
+                                                uint64_t seed,
+                                                const std::shared_ptr<const std::vector<float>>& noise_loop,
+                                                uint64_t bed_seed) {
+    ota_channel_core::SimulatedChannel ch;
+    ch.setTxBurstNormalizationEnabled(false);  // keyed at the 0.5 peak: keep it there
+    ch.setSeed(seed);
+    ch.configure(noise_loop ? snr_db + 60.0f : snr_db, ch_type);
+    ch.setTxCFO(cfo);
+    ch.transmitFromA(audio);
+    audio = ch.receiveForB(audio.size());
+    if (noise_loop) {
+        ota_channel_core::RealHfLoopChannelModel bed(snr_db, noise_loop, bed_seed);
+        std::vector<float> y;
+        bed.process(std::span<const float>(audio), 0, y);
+        audio.swap(y);
+    }
+    // LOW_IF=LO-HI: the receiving radio's IF filter (e.g. 1250-1750, a 500 Hz filter), signal and noise
+    // alike, as the gate's --rx-filter (RxBandpassChannelModel).
+    if (const char* f = std::getenv("LOW_IF")) {
+        const float lo = float(std::atof(f));
+        const char* dash = std::strchr(f, '-');
+        const float hi = dash ? float(std::atof(dash + 1)) : 0.0f;
+        if (hi > lo && lo > 0.0f) {
+            ota_channel_core::RxBandpassChannelModel ifil(
+                std::make_unique<ota_channel_core::PassthroughChannelModel>(), lo, hi, 48000u);
+            std::vector<float> y;
+            ifil.process(std::span<const float>(audio.data(), audio.size()), 0, y);
+            audio.swap(y);
+        }
+    }
+    {
+        static const auto taps = ota_channel_core::modemBandpassFirCoefficients();
+        std::vector<float> y(audio.size(), 0.0f);
+        const size_t L = taps.size(), d = L / 2;
+        for (size_t n = 0; n < audio.size(); ++n) {
+            double acc = 0.0;
+            for (size_t k = 0; k < L; ++k) {
+                const long idx = long(n) + long(d) - long(k);
+                if (idx >= 0 && idx < long(audio.size())) acc += double(taps[k]) * audio[size_t(idx)];
+            }
+            y[n] = float(acc);
+        }
+        audio.swap(y);
+    }
+    if (!(std::getenv("LOW_BLANK") && std::getenv("LOW_BLANK")[0] == '0')) {
+        ultra::dsp::ImpulseBlanker blk;
+        blk.process(audio.data(), audio.data(), audio.size());
+    }
+    return audio;
+}
 
 // --connect: the handshake frame (a real ConnectFrame) as DBPSK R1/4 x2 and as the M-FSK handshake
 // frame, keyed by ModemEngine (its TX path: filter, control clip, chirp lift), decoded by a
@@ -111,40 +172,8 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                 audio.resize(audio.size() + 96000, 0.0f);
                 audio.insert(audio.end(), frame.begin(), frame.end());
                 audio.resize(audio.size() + 96000, 0.0f);
-                ota_channel_core::SimulatedChannel ch;
-                ch.setTxBurstNormalizationEnabled(false);  // keyed at the 0.5 peak: keep it there
-                ch.setSeed(uint64_t(t) * 1000 + si);
-                ch.configure(noise_loop ? snrs[si] + 60.0f : snrs[si], ch_type);
-                ch.setTxCFO(cfo);
-                ch.transmitFromA(audio);
-                audio = ch.receiveForB(audio.size());
-                // LOW_NOISE_WAV: a recorded noise bed at the SNR (the channel's own noise 60 dB down),
-                // as OTASim's real_hf_loop; the receiver blanks as ModemEngine does unless LOW_BLANK=0.
-                if (noise_loop) {
-                    ota_channel_core::RealHfLoopChannelModel bed(snrs[si], noise_loop,
-                                                                 uint64_t(t) * 7919 + si + 1);
-                    std::vector<float> y;
-                    bed.process(std::span<const float>(audio), 0, y);
-                    audio.swap(y);
-                }
-                {
-                    static const auto taps = ota_channel_core::modemBandpassFirCoefficients();
-                    std::vector<float> y(audio.size(), 0.0f);
-                    const size_t L = taps.size(), d = L / 2;
-                    for (size_t n = 0; n < audio.size(); ++n) {
-                        double acc = 0.0;
-                        for (size_t k = 0; k < L; ++k) {
-                            const long idx = long(n) + long(d) - long(k);
-                            if (idx >= 0 && idx < long(audio.size())) acc += double(taps[k]) * audio[size_t(idx)];
-                        }
-                        y[n] = float(acc);
-                    }
-                    audio.swap(y);
-                }
-                if (!(std::getenv("LOW_BLANK") && std::getenv("LOW_BLANK")[0] == '0')) {
-                    ultra::dsp::ImpulseBlanker blk;
-                    blk.process(audio.data(), audio.data(), audio.size());
-                }
+                audio = receiveThroughChannel(std::move(audio), snrs[si], ch_type, cfo, uint64_t(t) * 1000 + si,
+                                              noise_loop, uint64_t(t) * 7919 + si + 1);
                 gui::StreamingDecoder dec;
                 dec.setLogPrefix("LOW");
                 dec.setMode(protocol::WaveformMode::MC_DPSK, false);
@@ -191,6 +220,132 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
             std::printf(" %.1f/%d", nphys[i] ? 10.0 * std::log10(phys_sum[i] / nphys[i]) : -99.0, nphys[i]);
         std::printf("\n");
         std::fflush(stdout);
+    }
+    return 0;
+}
+
+// --fast-policy: the FAST first CONNECT's decision as a session takes it, per trial
+// (INV-HANDSHAKE-FAST-001). The initiator keys its PING, then hears the PONG through the channel (its
+// own draw and the opposite dial offset: the other direction, seconds earlier) and records the operator
+// in-band reading ModemEngine::fastHandshakeForFirstConnect compares. The responder hears the PING and
+// then the CONNECT on ONE channel draw, sent once as the FAST frame (one R1/2 codeword) and once as the
+// robust 2-codeword frame (paired). One line per trial, the threshold judged on readings by the caller:
+//   T <snr> <trial> <pong_heard> <reading_valid> <reading_db> <fast_ok> <robust_ok>
+// A trial whose PONG was not heard sends no CONNECT in a session; it is printed and not decoded.
+static bool decodesConnect(const std::vector<float>& audio, const MultiCarrierDPSKConfig& cfg) {
+    gui::StreamingDecoder dec;
+    dec.setLogPrefix("LOW");
+    dec.setMode(protocol::WaveformMode::MC_DPSK, false);
+    dec.setMCDPSKConfig(cfg);
+    dec.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
+    for (size_t pos = 0; pos < audio.size(); pos += 4800) {
+        dec.feedAudio(audio.data() + pos, std::min<size_t>(4800, audio.size() - pos));
+        dec.processBuffer();
+    }
+    while (dec.hasFrame()) {
+        auto r = dec.getFrame();
+        if (r.success && v2::isConnectFrame(r.frame_type)) return true;
+    }
+    return false;
+}
+
+static int runFastPolicy(int trials, float cfo, ota_channel_core::ChannelType ch_type,
+                         const std::vector<float>& snrs, uint64_t seed_base) {
+    const bool narrow = std::getenv("LOW_NARROW") && std::getenv("LOW_NARROW")[0] == '1';
+    auto cfg = ultra::mc_dpsk_presets::level8();
+    cfg.samples_per_symbol = 1024;
+    if (narrow) {
+        cfg = ultra::mc_dpsk_presets::narrowband();
+        cfg.bits_per_symbol = 1;
+    }
+    const Bytes ser = v2::ConnectFrame::makeConnect("ALPHA", "BRAVO", 0x0F, 0xFF).serialize();
+    auto feed = [](gui::ModemEngine& e, const std::vector<float>& a) {
+        for (size_t pos = 0; pos < a.size(); pos += 4800) {
+            e.feedAudio(a.data() + pos, std::min<size_t>(4800, a.size() - pos));
+            e.processRxBuffer();
+        }
+    };
+    auto framed = [](const std::vector<float>& burst, size_t lead, size_t tail) {
+        std::vector<float> a(lead, 0.0f);
+        a.insert(a.end(), burst.begin(), burst.end());
+        a.resize(a.size() + tail, 0.0f);
+        return a;
+    };
+    // The keyed bursts, as ModemEngine's TX path builds them (filter, control clip, chirp lift), each at
+    // the 0.5 peak: the initiator's PING, the responder's PONG, the robust CONNECT an engine with no probe
+    // reading keys and the FAST one an engine that heard a clean PONG keys.
+    std::vector<float> ping_tx, pong_tx, robust, fast;
+    {
+        gui::ModemEngine tx;
+        tx.setLogPrefix("LOWTX");
+        tx.setNarrowbandControl(narrow);
+        ping_tx = tx.transmitPing();
+        robust = tx.transmit(ser);
+    }
+    {
+        gui::ModemEngine peer;
+        peer.setLogPrefix("LOWPEER");
+        peer.setNarrowbandControl(narrow);
+        pong_tx = peer.transmitPong();
+    }
+    (void)sim::normalizeTxBurstForHardware(ping_tx, 0.5f);
+    (void)sim::normalizeTxBurstForHardware(pong_tx, 0.5f);
+    {
+        gui::ModemEngine tx;
+        tx.setLogPrefix("LOWTXF");
+        tx.setNarrowbandControl(narrow);
+        tx.setSynchronousMode(true);
+        (void)tx.transmitPing();
+        feed(tx, receiveThroughChannel(framed(pong_tx, 48000, 96000), 40.0f,
+                                       ota_channel_core::ChannelType::AWGN, -cfo, 1, nullptr, 1));
+        fast = tx.transmit(ser);
+    }
+    (void)sim::normalizeTxBurstForHardware(robust, 0.5f);
+    (void)sim::normalizeTxBurstForHardware(fast, 0.5f);
+    if (fast.size() >= robust.size()) {
+        std::fprintf(stderr, "fast-policy: the FAST frame (%zu samples) is not shorter than the robust "
+                     "one (%zu): the clean PONG did not arm it\n", fast.size(), robust.size());
+        return 2;
+    }
+    std::printf("# fast-policy %s, CFO %.1f Hz, %d trials; air robust %.2f s, fast %.2f s\n",
+                narrow ? "500 Hz" : "wideband", cfo, trials, robust.size() / 48000.0, fast.size() / 48000.0);
+    for (size_t si = 0; si < snrs.size(); ++si) {
+        for (int t = 1; t <= trials; ++t) {
+            const uint64_t seed = seed_base + uint64_t(t) * 1000 + si;
+            bool heard = false, valid = false;
+            float reading = 0.0f;
+            {
+                gui::ModemEngine rx;
+                rx.setLogPrefix("LOWPONG");
+                rx.setNarrowbandControl(narrow);
+                rx.setSynchronousMode(true);
+                (void)rx.transmitPing();
+                rx.setPingReceivedCallback([&](float) {
+                    if (heard) return;
+                    heard = true;
+                    const auto d = gui::selectOperatorSNRDisplay(rx.getStats());
+                    valid = d.valid;
+                    reading = d.snr_db;
+                });
+                feed(rx, receiveThroughChannel(framed(pong_tx, 3 * 48000, 2 * 48000), snrs[si], ch_type,
+                                               -cfo, seed + 500000, nullptr, seed + 700001));
+            }
+            int fast_ok = -1, robust_ok = -1;
+            if (heard) {
+                for (int k = 0; k < 2; ++k) {
+                    std::vector<float> a = framed(ping_tx, 48000, 96000);
+                    const auto& f = k ? robust : fast;
+                    a.insert(a.end(), f.begin(), f.end());
+                    a.resize(a.size() + 96000, 0.0f);
+                    const bool ok = decodesConnect(
+                        receiveThroughChannel(std::move(a), snrs[si], ch_type, cfo, seed, nullptr, seed + 1), cfg);
+                    (k ? robust_ok : fast_ok) = ok ? 1 : 0;
+                }
+            }
+            std::printf("T %.1f %d %d %d %.2f %d %d\n", snrs[si], t, heard ? 1 : 0, valid ? 1 : 0, reading,
+                        fast_ok, robust_ok);
+            std::fflush(stdout);
+        }
     }
     return 0;
 }
@@ -248,6 +403,8 @@ int main(int argc, char** argv) {
         }
     }
     if (connect_mode) return runConnect(trials, cfo, ch_type, snrs);
+    for (int i = 1; i < argc; ++i)
+        if (!std::strcmp(argv[i], "--fast-policy")) return runFastPolicy(trials, cfo, ch_type, snrs, g_seed_base);
     std::printf("Frame decode rate, production encoder/decoder, peak-limited TX (0.5 peak), "
                 "channel %s, CFO %.1f Hz, %d trials\n%-14s %6s |", ch_name.c_str(), cfo, trials,
                 "payload", "air_s");

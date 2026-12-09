@@ -13,6 +13,31 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-08: The FAST first CONNECT's 6 dB threshold measured (`lowsnr_floor --fast-policy`; no behaviour change)
+
+**Question:** at a true AWGN 10 dB the PONG reads 5 dB, under the 6 dB the initiator needs to send its
+first CONNECT as the FAST frame (INV-HANDSHAKE-FAST-001), so every such session pays the robust frame
+(~3.5 s wideband, ~6.9 s at 500 Hz) although the FAST frame decodes down to ~0 dB there. The threshold had
+no measurement behind it.
+**The bound (geometry only):** a FAST exchange saves 2 (T_robust - T_fast) of air; a lost one costs a CONNECT
+retry interval, 4 T_robust (`connectRetryIntervalMs`). FAST pays while its pair fails at most
+(1 - T_fast/T_robust) / 2 more often than the robust pair: 17 % wideband (3.32 / 5.05 s), 18 % at 500 Hz
+(6.05 / 9.5 s).
+**Measured:** `tools/lowsnr_floor --fast-policy` (new): per trial, the initiator's PONG reading through
+the channel (its own draw, opposite dial offset; the operator reading `fastHandshakeForFirstConnect`
+compares) and the FAST and robust CONNECT decoded on ONE channel draw (paired), 60 trials per point,
+peak-limited TX, 7.3 Hz, 6960 trials. Lowest reading from which every 1 dB bin meets the bound in every class:
+wideband 5 dB (AWGN alone from -4 dB; ITU Good / Moderate / Poor exceed it by 13-47 % between readings 0
+and 5), 500 Hz 4 dB, 500 Hz behind a 500 Hz IF filter (`LOW_IF=1250-1750`, new) ~8 dB. Bins hold 20-30
+trials, so each threshold is good to ~1-2 dB.
+**Kept at 6 dB:** it sits in that range and keeps ~1 dB for a link whose two directions hear different
+noise (the PONG measures the reply's direction). An AWGN-only gain does not exist on air. The filtered
+500 Hz case (readings 6-8 on fading, ~3 s expected loss per such call) is a second consumer of the
+over-reading 500 Hz physical reading, filed under BUG-NARROW-CONNECT-PICK-SCATTER (an in-band noise
+reference fixes both). The constant's comment now carries the derivation (`modem_engine.cpp:748-763`).
+**Tool:** `runConnect`'s receive chain is now `receiveThroughChannel` (unchanged order and seeds), shared
+with `runFastPolicy`.
+
 ## 2026-12-08: ultra_tnc's session-end quiesce never blocks (BUG-TNC-QUIESCE-DEADLOCK, fixed)
 
 **What was broken.** The quiesce locked the input-audio mutex under the protocol mutex while the feed path held the

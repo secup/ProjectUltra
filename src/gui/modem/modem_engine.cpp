@@ -747,12 +747,16 @@ void ModemEngine::applyOfdmPeakControl(std::vector<float>& samples, Modulation m
 
 // The FAST handshake frame for this initiator's first CONNECT (handshake_mfsk.hpp): when the probe it heard
 // read at least kFastHandshakeMinProbeSnrDb in band (the operator reading, selectOperatorSNRDisplay - never
-// the chirp-correlation proxy). The PONG and the CONNECT cross
-// the same channel in opposite directions. Measured (GUI, fast forced on both stations): the fast frame
-// decoded at a PONG reading of -5 dB (wideband AWGN 0; 500 Hz AWGN 0 read +3), and the one loss was a fast
-// CONNECT_ACK in an ITU Good 5 dB fade where the PONG gave no reading at all. 6 dB leaves ~11 dB (wideband)
-// and >= 3 dB (500 Hz, whose IF filter lifts the reading ~8 dB) over the working point for fades and a
-// link that is not reciprocal. A miss costs one CONNECT timeout; the retry is the robust frame.
+// the chirp-correlation proxy). The PONG and the CONNECT cross the same channel in opposite directions.
+// The bound: a fast exchange saves 2 (T_robust - T_fast) of air and a lost one costs a CONNECT retry
+// interval, 4 T_robust (connectRetryIntervalMs), so the fast pair may fail at most
+// (1 - T_fast / T_robust) / 2 = 17 % (wideband 3.32 / 5.05 s, 500 Hz 6.05 / 9.5 s) more often than the
+// robust pair. Measured per PONG reading (tools/lowsnr_floor --fast-policy, 2026-12-08, 4680 paired
+// trials, peak-limited TX, 7.3 Hz): AWGN meets it from -4 dB, but ITU Good / Moderate / Poor exceed it
+// (+13..47 %) up to a reading of 5 dB wideband, 4 dB at 500 Hz. 6 dB keeps 1 dB for a link whose two
+// directions hear different noise (the PONG measures the reply's direction, not the CONNECT's). Behind a
+// 500 Hz IF filter the reading runs high and the bound holds from ~8 dB (BUG-NARROW-CONNECT-PICK-SCATTER:
+// an in-band noise reference, not a second threshold).
 bool ModemEngine::fastHandshakeForFirstConnect() const {
     if (!last_probe_snr_valid_.load(std::memory_order_relaxed)) return false;
     constexpr float kFastHandshakeMinProbeSnrDb = 6.0f;

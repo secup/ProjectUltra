@@ -904,6 +904,15 @@ the residual gap to the genie single carrier (6.7 % at 26 dB) is not explained y
 
 ### BUG-NARROW-CONNECT-PICK-SCATTER (partly fixed 2026-12-03, AWGN class) — P2: the narrowband session's start rate came from a distortion-capped CONNECT reading
 
+**UPDATE 2026-12-08 (a second consumer):** the FAST first CONNECT's threshold
+(`ModemEngine::fastHandshakeForFirstConnect`, 6 dB) reads the same physical PONG reading. Measured with
+`tools/lowsnr_floor --fast-policy` (paired FAST vs robust CONNECT per PONG reading, 60 trials per point):
+the pair-excess bound (1 - T_fast/T_robust)/2 = 18 % holds from a reading of ~4 dB on a 500 Hz call
+without an IF filter, ~8 dB behind one (`LOW_IF=1250-1750`: AWGN 10 reads 12.6 there, 5.8 without), so a
+filtered 500 Hz call on ITU Good / Moderate at a reading of 6-8 dB sends a FAST CONNECT that fails
++0.27 more often than the robust one (~3 s expected loss per such call). An in-band (500 Hz) noise
+reference fixes both consumers; no second threshold.
+
 **UPDATE 2026-12-06 (triage):** AWGN-class rule in code (`connection_policy_connect_snr.hpp:499-502`).
 Still open: the physical reading's noise reference is the 50-2950 Hz power
 (`streaming_sync_acquisition.cpp:1005-1017`, signal `multi_carrier_dpsk.cpp:1239-1244`), so it
