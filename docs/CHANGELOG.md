@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a session peer that calls again gets a new session (BUG-PEER-RECALL-GETS-BUSY, A3)
+
+**What was broken:** once a session's handshake confirmed, a CONNECT from its peer (restarted, or past its own
+link-lost bound) got the busy NAK, and the idle dead session never ended.
+**What changed (INV-PEER-RECALL-001):** past the receive ring's 50 s (no copy of the session's own CONNECT
+can be decoded later), such a CONNECT ends our session, the host is told, and it is taken as a new call.
+Also found: `ModemEngine::MAX_PENDING_SAMPLES` is never read (CLAUDE.md calls it an invariant).
+**Test verification:** Protocol `test_session_peer_calling_again_starts_a_new_session` (failed before the fix;
+its stale-copy check fails with the window removed); Protocol 42/42; full ctest.
+
+---
+
 ## 2026-12-10: a third station's CONNECT no longer cancels our call (BUG-THIRD-CALLER-CANCELS-OUR-CALL, A2)
 
 **What was broken:** while our call was out, any CONNECT addressed to us ran the call-collision tie-break. A

@@ -1401,6 +1401,17 @@ runs on; a CONNECT to the station ends it and becomes a session on its bandwidth
 CONNECT's own SNR; a CONNECT to another station does not), `ConnectionAdaptive` (`test_call_ends_close_grace`: every waveform, crossed close, a
 closer, not taking calls, another station's call), `UltraGuiOtaClient`.
 
+### INV-PEER-RECALL-001: a session peer that calls again ends the session and is answered as a new call (2026-12-10)
+
+**Rule:** in an established session (we initiated it, or its handshake confirmed), a CONNECT from the session
+peer heard more than `Connection::staleConnectCopyWindowMs()` into the session (the receive ring's span,
+`SyncRingBuffer::kDefaultBufferSamples` at 48 kHz = 50 s) ends the session (`enterDisconnected`, the host told)
+and is admitted as a new inbound call under the station's own call settings. Before the window it is the
+session's own CONNECT decoded late, never a new call.
+**Why:** the peer holds no session; ours was dead, and it refused the peer busy forever
+(BUG-PEER-RECALL-GETS-BUSY, A3).
+**Test:** Protocol `test_session_peer_calling_again_starts_a_new_session`.
+
 ### INV-CALL-COLLISION-001: while our call is out, only the station we call makes a call collision (2026-12-10)
 
 **Rule:** in CONNECTING, a CONNECT from our call's target (by callsign, or by hash) is a call collision: the
