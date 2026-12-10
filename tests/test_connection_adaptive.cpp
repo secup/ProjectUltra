@@ -547,6 +547,10 @@ struct ConnectionAdaptiveTestAccess {
         return c.file_transfer_.getState() == FileTransferState::SENDING;
     }
 
+    static bool fileControllerReceiving(const Connection& c) {
+        return c.file_transfer_.getState() == FileTransferState::RECEIVING;
+    }
+
     static uint8_t activeFileTransferId(const Connection& c) {
         return c.file_transfer_.activeTransferId();
     }
@@ -3514,6 +3518,46 @@ void test_midwindow_binary_geometry_change_regrids_block() {
 // link crossing every 30-40 s a 900-byte TNC block never completed. The sender now resumes from the
 // prefix it saw retired in order, and the receiver keeps that prefix across the move-epoch change.
 // Fragments whose first byte is 0x02 also pin BUG-FRAGMENT-ROUTED-AS-FILE.
+// BUG-MESSAGE-FRAGMENT-EATEN-BY-STALE-FILE: the sender abandoned a file (its FILE_CANCEL lost on the
+// air) and sent a binary block; the receiver, still RECEIVING, offered the block's fragments to the file
+// layer (the fragment guard stood down while a file was received): one starting 0x02 was taken as
+// FILE_DATA, one starting 0x01 as a FILE_START that opened a phantom receive. The block arrived short.
+void test_object_after_abandoned_file_is_delivered_whole() {
+    Connection rx;
+    rx.setTransmitCallback([](const Bytes&) {});
+    std::vector<Bytes> got;
+    rx.setDataReceivedCallback([&](const Bytes& data, bool) { got.push_back(data); });
+    std::vector<std::string> file_results;
+    rx.setFileReceivedCallback([&](const std::string&, bool ok, const std::string& error) {
+        file_results.push_back(ok ? std::string("ok") : error);
+    });
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(rx, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+    // FILE_START of transfer 7: 1000 bytes, a CRC, a name; then the sender cancels and the cancel is lost.
+    const Bytes start = {0x01, 0x00, 7, 0x00, 0x03, 0xE8, 0x12, 0x34, 0x56, 0x78, 'a', '.', 'b', 'i', 'n'};
+    ConnectionAdaptiveTestAccess::deliverDataPayload(rx, start, false);
+    CHECK(ConnectionAdaptiveTestAccess::fileControllerReceiving(rx), "the file receive is open");
+
+    // The block, three fragments: the second's first byte reads FILE_DATA of transfer 7, the third's
+    // a full FILE_START.
+    const Bytes f0 = {static_cast<uint8_t>(PayloadType::BINARY_OBJECT), 3, 'h', 'e', 'a', 'd'};
+    const Bytes f1 = {0x02, 7, 0x00, 0x00, 0x00, 'm', 'i', 'd', 'd', 'l', 'e'};
+    const Bytes f2 = {0x01, 0x00, 9, 0x00, 0x00, 0x10, 0xAA, 0xBB, 0xCC, 0xDD, 't', 'a', 'i', 'l'};
+    ConnectionAdaptiveTestAccess::deliverDataPayload(rx, f0, true);
+    ConnectionAdaptiveTestAccess::deliverDataPayload(rx, f1, true);
+    ConnectionAdaptiveTestAccess::deliverDataPayload(rx, f2, false);
+    Bytes want(f0.begin() + 2, f0.end());
+    want.insert(want.end(), f1.begin(), f1.end());
+    want.insert(want.end(), f2.begin(), f2.end());
+    std::cout << "  block after an abandoned file: " << got.size() << " delivered ("
+              << (got.empty() ? 0 : got.front().size()) << " of " << want.size() << " bytes), file results "
+              << file_results.size() << (file_results.empty() ? "" : " (" + file_results.front() + ")")
+              << ", receiving " << ConnectionAdaptiveTestAccess::fileControllerReceiving(rx) << "\n";
+    CHECK(got.size() == 1 && got.front() == want, "the block must arrive whole, every fragment content");
+    CHECK(file_results.size() == 1 && file_results.front() == "Transfer cancelled",
+          "the abandoned file is reported cancelled, once");
+    CHECK(!ConnectionAdaptiveTestAccess::fileControllerReceiving(rx), "no receive stays open (no phantom)");
+}
+
 void test_binary_geometry_regrid_resumes_from_confirmed_prefix() {
     Connection c;
     std::vector<Bytes> transmitted;
@@ -6890,6 +6934,7 @@ int main() {
     test_ping_answered_only_when_taking_calls();
     test_midwindow_binary_geometry_change_regrids_block();
     test_binary_geometry_regrid_resumes_from_confirmed_prefix();
+    test_object_after_abandoned_file_is_delivered_whole();
     test_mcdpsk_message_fragments_burst();
     test_orphaned_data_turn_is_granted();
     test_receiver_declares_lost_peer_only_past_the_retry_budget();

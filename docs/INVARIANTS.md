@@ -453,7 +453,10 @@ SAVE budget); `src/main.cpp` (prx); `src/diagnostics/redaction.cpp` (`jsonEscape
 sender's own statement that what it sent before is over. A receiver RECEIVING X that is delivered, in order, the
 FILE_START of an unfinished Y != X reports X cancelled, records X finished (its late frames dropped, its START
 never reopens) and opens Y; chunks of Y that arrived first stay staged for it. Decided by delivery order, never by
-id order (ids wrap at 255). A FILE_START outside the in-order delivery - the below-window salvage
+id order (ids wrap at 255). The same holds for an in-order payload the file layer does not own (a message's or
+binary object's first fragment, or a single-frame one): the sender starts one only after its file stopped SENDING
+with nothing in flight, so it ends a stale receive the same way (2026-12-10, BUG-MESSAGE-FRAGMENT-EATEN-BY-STALE-FILE);
+and inside an object's reassembly a fragment is content even while a file is received. A FILE_START outside the in-order delivery - the below-window salvage
 (`SelectiveRepeatARQ::salvageBelowWindowFileFrame`, flagged by `lastRxWasBelowWindowSalvage()`) - never opens or
 switches a receive: it can only repeat the active transfer's START on a re-grid (BUG-ARQ-SEQ-COLLISION).
 

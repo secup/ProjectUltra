@@ -1440,13 +1440,26 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
     // Only a frame that can start a payload is the file layer's: inside a message's reassembly a
     // fragment's first byte is content, and one that reads 0x01-0x03 would be taken as a FILE_*
     // frame and cut out of the object (BUG-FRAGMENT-ROUTED-AS-FILE: ~1 % of binary fragments).
-    const bool mid_object = rx_reassembly_active_ &&
-                            file_transfer_.getState() != FileTransferState::RECEIVING;
-    if (!binary_payload && !mid_object && file_transfer_.processPayload(payload, more_data,
-                                                                    !arq_.lastRxWasBelowWindowSalvage())) {
+    // That holds while a file is being received too (until 2026-12-10 the guard stood down then, and
+    // a message sent after a file whose FILE_CANCEL was lost lost its 0x01/0x02 fragments to the
+    // stale receive - and a 0x01 one opened a phantom receive; BUG-MESSAGE-FRAGMENT-EATEN-BY-STALE-FILE).
+    const bool mid_object = rx_reassembly_active_;
+    const bool in_order = !arq_.lastRxWasBelowWindowSalvage();
+    if (!binary_payload && !mid_object && file_transfer_.processPayload(payload, more_data, in_order)) {
         LOG_MODEM(DEBUG, "Connection: Processed file transfer payload (%zu bytes)",
                   payload.size());
         return;
+    }
+    // The sender runs one operation at a time: a message or binary object starts only once its file
+    // is no longer SENDING and every frame of it was acknowledged (hasLocalOutboundDataTurn), and no
+    // file starts while an object's fragments are pending. So an in-order payload the file layer does
+    // not own, arriving while a file is being received, is the sender's statement that the file is
+    // over - abandoned, its FILE_CANCEL lost: reported cancelled, its late frames dropped
+    // (INV-FILE-START-ORDER-001, as an in-order FILE_START of another transfer).
+    if (in_order && file_transfer_.getState() == FileTransferState::RECEIVING) {
+        LOG_MODEM(INFO, "Connection: in-order %s while receiving a file: the sender abandoned the file",
+                  mid_object ? "object fragment" : "payload");
+        file_transfer_.abandonReceive();
     }
 
     if (more_data) {
