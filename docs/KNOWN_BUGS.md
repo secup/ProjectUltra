@@ -32,7 +32,47 @@ gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3, fixed 2026-12-10); from file interception:
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
 BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Added 2026-12-09: BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (P3). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MCDPSK-TAIL-LOST-NO-ACK (added and fixed the same day); BUG-MODEM-RESET-RACES-DECODE, BUG-TONE-MONITOR-ARM-CROSS-THREAD (added and fixed the same day), BUG-OFDM-FILTER-CHANNEL-UNMEASURED (added and fixed the same day), BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
-BUG-OFFAIR-TEXT-DISPLAY-INJECTION.
+BUG-OFFAIR-TEXT-DISPLAY-INJECTION. Added 2026-12-10: BUG-PING-ANSWERED-BY-ANY-STATION (P3; fix before a wider public release).
+
+### BUG-PING-ANSWERED-BY-ANY-STATION (open, 2026-12-10; found in the third-caller pool measurement) — P3 (fix before a wider public release): every idle station answers every PING, and a PONG proves nobody's presence
+
+A PING is the bare MC-DPSK chirp preamble (PROTOCOL_V2 "Raw Ping/Pong": no data, no address, no source),
+and a PONG is the same waveform. StationCore's `setPingReceivedCallback` answers every PING heard while
+DISCONNECTED (`Connection::onPongReceived` -> `on_ping_received_`); the GUI always has `answer_probes` on,
+the TNC while LISTEN. A PROBING station takes ANY bare chirp as its PONG and sends the CONNECT. On a
+frequency with several modem stations idle-listening (a calling or gateway frequency):
+- every PING keys every idle station's transmitter at once: colliding PONGs, QRM, unattended PA key-ups
+  answering strangers;
+- a PONG proves nobody's presence: the caller CONNECTs to an absent or busy target and spends its
+  retries (each a 3-10 s MC-DPSK CONNECT at the floor);
+- each such PONG is an unattended transmission without identification.
+BUG-TNC-PENDING-ONLY-AT-CONNECTED (closed 2026-11-23, by design) noted the missing callsign, not these
+consequences.
+
+**Evidence:** GUI gate on Windows, `gui_qso_scenario.sh --channel awgn --snr-db 0 --seed 42 --file-kb 2
+--third-caller 20:40` (2e572811; CHARLIE a third station heard 20 dB stronger, set to call BRAVO at
+40 s): CHARLIE, idle, heard ALPHA's PING to BRAVO and keyed a PONG at 7.1 s ("Received incoming PING while
+disconnected, firing PONG TX callback", "TX PONG (same as PING)"). With `--third-caller 20:6`, CHARLIE
+heard BRAVO's PONG to ALPHA's PING, took it as its own, CONNECTed and took BRAVO from ALPHA (ALPHA's
+transfer FAILED). Not yet measured: a fourth idle station's PONG sending a caller's CONNECT to a busy
+target (the only route by which a non-peer reading enters a busy station's connect SNR pool).
+
+**Priority:** P3 (operator decision, 2026-12-10): it bites only when other idle modem stations share the
+frequency, rare at today's user count, and a connected session is unaffected. A fix to make before a wider
+public release.
+
+**Fix options (not designed yet):**
+- **An addressed PING.** The chirp stays (presence, the SNR that picks the fast first CONNECT, the CFO
+  seed, wide vs 500 Hz), followed by a short tone word in the target's CRC domain (the tone codec, as the
+  tone CONNECT_ACK verifies in `connectAckCrcDomain`): only the target verifies it and answers, and its
+  PONG answers in the (caller, target) domain, so it proves that station is there. Costs the tone word's
+  airtime on every PING (0.4 s to 6.8 s on the staircase; the floor needs the long rungs) and must account
+  for the 12-bit CRC's deterministic per-pair collisions.
+- **Opening with the CONNECT** (no PING/PONG; the CONNECT already carries both calls). Loses the PONG's
+  SNR for the fast-first choice, the PONG chirp's CFO seed for the tone CONNECT_ACK search (+-4.8 Hz
+  today), and the noise-gap PING verdict; a call to an absent target costs a 4.9 s 16-FSK CONNECT per
+  attempt instead of a 1.39 s PING.
+Proof rig for either: `--third-caller` plus an idle bystander.
 
 ### BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (open, 2026-12-09; found in BUG-OFDM-FILTER-CHANNEL-UNMEASURED's GUI A/B) — P3: after an empty first QPSK R1/2 group the receiver commands R1/4 and holds it where R1/2 decodes
 **Symptom:** GUI, AWGN 10 dB behind a 300-2100 Hz IF filter, 2 KB, seeds 41/42. In both arms QPSK R1/2 is marginal
