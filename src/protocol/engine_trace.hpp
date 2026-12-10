@@ -9,12 +9,14 @@
 // body}. Bodies are little-endian, built with BodyWriter and read back with BodyReader.
 //
 // Privacy: a trace never holds user content. DATA frames are written through redactDataFrame (the
-// structure the protocol reads is kept, the content zeroed, the CRC recomputed); a message or file
+// structure the protocol reads is kept, the content zeroed, the frame CRC recomputed; a file's own
+// CRC32 is content and is zeroed too); a message or file
 // the operator sends is recorded by its size only.
 
 #include "ultra/types.hpp"
 
 #include <condition_variable>
+#include <functional>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
@@ -41,14 +43,20 @@ enum class Kind : uint16_t {
     Disconnect = 6,
     Abort = 7,
     AbortTxNow = 8,
-    SendMessage = 9,   // u32 bytes
+    SendTextMessage = 9,  // u32 bytes (not "SendMessage": a windows.h macro)
     SendBinary = 10,   // u32 bytes
     SendFile = 11,     // u32 bytes
     CancelFile = 12,
     Reset = 13,
     ResetStats = 14,
-    EndCloseGrace = 15,
+    EndCloseGrace = 15,       // u32 dst_hash (endCloseGraceForCall), u8 answer
     StationIdLeadUnsent = 16,
+    Tick = 17,                // a run of ticks: encodeTickRun (count, then each elapsed_ms, LEB128)
+    Environment = 18,         // str: the non-default environment switches (env_registry.hpp)
+    CallbackInstalled = 19,   // u16 slot (the output Kind it fires), u8 installed
+    // tone payload, u8 the engine's answer: the one query that reads the clock
+    // (isToneBurstAckCandidatePlausible -> Connection::isCrossingLaunchAckCopy), so it is replayed
+    ToneAckCandidate = 20,
     // Inputs: the receive path.
     RxData = 32,
     DataSyncAccepted = 33,
@@ -78,6 +86,10 @@ enum class Kind : uint16_t {
     QueryTxActive = 64,
     QueryChannelBusy = 65,
     QueryRxActivity = 66,  // u32 within_ms, u8 answer
+    QuerySteadyClock = 67, // u64 nanoseconds since the clock's epoch (Connection::steadyNow)
+    // The two inputs other threads write lock-free, recorded where the engine reads them:
+    QueryTxPaprOffset = 68,     // f32 (setTxPaprOffsetDb's latest value, as read)
+    QueryIdLeadUnsent = 69,     // u8 (noteStationIdLeadUnsent since the last read)
     // Outputs.
     OutTxData = 96,
     OutBurst = 97,
@@ -92,11 +104,32 @@ enum class Kind : uint16_t {
     OutPeerTxRelease = 106,
     OutRxRungPrior = 107,
     OutSessionAddresses = 108,
-    // Content outputs: what the peer's objects decoded to. A replay rebuilds DATA frames with
-    // zeroed content, so these are recorded for the reader and never compared.
+    OutTeardown = 109,              // u8 active
+    OutIncomingCall = 110,          // u8 parked (a name), 0: withdrawn
+    OutPeerClosed = 111,
+    OutLocalClose = 112,
+    OutStationId = 113,             // str callsign
+    OutStationIdLead = 114,         // bytes ident frame, u32 the front end's answer (ms)
+    OutConnectAckTone = 115,        // tone payload, u16 domain, u32 robust, u32 fast, u8 narrow, u8 answer
+    OutExpectConnectAckTone = 116,  // u16 domain, u32 window_ms, u8 narrow
+    OutModeNegotiated = 117,        // u8 WaveformMode
+    OutConnectWaveform = 118,       // u8 WaveformMode
+    OutPhyMaskV1 = 119,             // u8 enabled
+    // Content outputs (120-127): what the peer's objects decoded to. A replay rebuilds DATA frames
+    // with zeroed content, so these are recorded for the reader and never compared.
     OutContentMessage = 120,  // u32 bytes
     OutContentData = 121,     // u32 bytes, u8 more
     OutContentFile = 122,     // u8 ok
+    OutMessageTxStatus = 123, // u8 status, u16 first_seq, u16 last_seq, u8 seq_valid, u32 bytes, u8 binary
+    OutFileProgress = 124,    // u32 total, u32 transferred, u32 received, u8 sending
+    OutFileSent = 125,        // u8 ok
+    // More outputs.
+    OutHandshakeConfirmed = 128,
+    OutDataTurnAcquired = 129,
+    OutFullAnchorExpected = 130,
+    OutOutboundCallStart = 131,
+    OutToneAckPlausible = 133,      // u8 isToneBurstAckCandidatePlausible's answer
+    OutSessionCallsigns = 132,      // u32 local_hash, u32 peer_hash (callsigns: the config records them)
 };
 
 const char* kindName(Kind kind);
@@ -155,11 +188,46 @@ private:
 
 // A v2 DATA frame with its content zeroed: the 17-byte header and the payload length stay, and so
 // does the structure the receiver parses at the head of an object (its payload type and object id,
-// FILE_START's flags, size and CRC with the filename masked to 'f', FILE_DATA's transfer and offset,
-// OBJECT_RESUME's header); the frame CRC is recomputed. A frame that is not a valid v2 DATA frame is
+// FILE_START's flags and size with its CRC32 zeroed and the filename masked to 'f', FILE_DATA's
+// transfer and offset, OBJECT_RESUME's header); the frame CRC is recomputed. A frame that is not a valid v2 DATA frame is
 // returned unchanged (control frames carry no user content). Stateless: a continuation fragment
 // whose first byte happens to read as a payload type keeps that type's few header bytes.
 Bytes redactDataFrame(const Bytes& frame);
+// A buffer the modem handed the engine: exactly one valid v2 control or CONNECT frame is kept, one
+// valid v2 DATA frame goes through redactDataFrame, and anything else (a compact session frame,
+// whose content its structure cannot tell apart, or frames run together) is zeroed, its length
+// kept. Zeros hold no v2 magic, so the engine reads them as it read the original: no frame.
+Bytes redactRxBytes(const Bytes& data);
+
+// A Tick record's body: the run's tick count, then each tick's elapsed_ms, LEB128 (a GUI tick of
+// ~16 ms is one byte; its interval jitters, so runs of one value would not coalesce).
+Bytes encodeTickRun(const std::vector<uint32_t>& elapsed_ms);
+bool decodeTickRun(const Bytes& body, std::vector<uint32_t>& elapsed_ms);
+
+// The tap's end of a trace: stamps each record with the engine's tick clock (the sum of the
+// elapsed_ms the engine was ticked with) and hands it to the sink. The ticks between two records
+// are one Tick record, stamped at the run's first tick. Thread-safe: the engine records under its
+// own mutex, and its few lock-free entry points through this one.
+class EngineTap {
+public:
+    using Sink = std::function<void(uint64_t t_ms, Kind kind, const Bytes& body)>;
+    explicit EngineTap(Sink sink) : sink_(std::move(sink)) {}
+    ~EngineTap() { flush(); }
+    EngineTap(const EngineTap&) = delete;
+    EngineTap& operator=(const EngineTap&) = delete;
+
+    void record(Kind kind, const Bytes& body);
+    void tick(uint32_t elapsed_ms);
+    void flush();  // the pending tick run (call before closing the sink)
+
+private:
+    void flushRunLocked();
+    std::mutex mutex_;
+    Sink sink_;
+    uint64_t clock_ms_ = 0;
+    uint64_t run_start_ms_ = 0;
+    std::vector<uint32_t> run_;  // the pending run's elapsed_ms values
+};
 
 // Serializes records to a file off the caller's thread: append() copies the record into a pending
 // buffer under a short lock; a writer thread does the file I/O. Nothing on the caller's thread waits

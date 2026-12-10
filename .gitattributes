@@ -8,6 +8,7 @@
 # Binary: never converted or diffed as text.
 *.wav binary
 *.f32 binary
+*.uetr binary
 *.raw binary
 *.jpg binary
 *.jpeg binary

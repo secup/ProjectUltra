@@ -1502,3 +1502,16 @@ add_executable(test_engine_trace test_engine_trace.cpp)
 target_include_directories(test_engine_trace PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_engine_trace PRIVATE ultra_core)
 add_test(NAME EngineTrace COMMAND test_engine_trace)
+
+add_executable(test_engine_trace_replay test_engine_trace_replay.cpp)
+target_include_directories(test_engine_trace_replay PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_engine_trace_replay PRIVATE ultra_core)
+target_compile_definitions(test_engine_trace_replay PRIVATE ULTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME EngineTraceReplay COMMAND test_engine_trace_replay)
+# Recorded GUI-gate sessions (tools/gui_qso_scenario.sh --engine-trace) replay record for record:
+# a change to the protocol engine's behaviour shows up as the first record it moves.
+file(GLOB ULTRA_ENGINE_TRACE_FIXTURES ${CMAKE_SOURCE_DIR}/tests/fixtures/engine_trace/*.uetr)
+foreach(fixture ${ULTRA_ENGINE_TRACE_FIXTURES})
+    get_filename_component(fixture_name ${fixture} NAME_WE)
+    add_test(NAME EngineTraceFixture_${fixture_name} COMMAND test_engine_trace_replay ${fixture})
+endforeach()

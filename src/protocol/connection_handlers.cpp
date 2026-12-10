@@ -169,7 +169,9 @@ void Connection::cancelOutboundConnect() {
 
 bool Connection::stationIdDue(uint32_t limit_ms) {
     if (state_ != ConnectionState::CONNECTED || disconnect_teardown_active_) return false;
-    if (station_id_lead_unsent_.exchange(false, std::memory_order_acq_rel) && station_ids_sent_ > 0) {
+    bool lead_unsent = station_id_lead_unsent_.exchange(false, std::memory_order_acq_rel);
+    if (id_lead_unsent_read_) lead_unsent = id_lead_unsent_read_(lead_unsent);
+    if (lead_unsent && station_ids_sent_ > 0) {
         // Audio that carried the last ID never reached the transmitter: it is due again.
         last_station_id_ms_ = prev_station_id_ms_;
         --station_ids_sent_;

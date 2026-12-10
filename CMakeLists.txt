@@ -462,6 +462,7 @@ add_library(ultra_core STATIC
     src/protocol/protocol_engine.cpp
     src/protocol/file_transfer.cpp
     src/protocol/engine_trace.cpp
+    src/protocol/engine_trace_replay.cpp
     src/protocol/off_air_file.cpp
     src/protocol/compression.cpp
     src/gui/image_util.cpp
@@ -629,6 +630,10 @@ if(ULTRA_BUILD_TOOLS)
     add_executable(ack_noise_h0 tools/ack_noise_h0.cpp)
     target_include_directories(ack_noise_h0 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(ack_noise_h0 PRIVATE ultra_core)
+    # Replays an ultra_gui --engine-trace file through this build's ProtocolEngine (N2).
+    add_executable(engine_trace_replay tools/engine_trace_replay.cpp)
+    target_include_directories(engine_trace_replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(engine_trace_replay PRIVATE ultra_core)
 
     add_executable(measure_ack_fer
         tools/measure_ack_fer.cpp

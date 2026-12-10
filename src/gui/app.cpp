@@ -371,6 +371,20 @@ App::App() : App(Options{}) {}
 
 App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_sim) {
     guiLog("=== GUI Started ===");
+    // The engine trace attaches first, to a pristine engine: every setting below is in it. The tap's
+    // sink owns the writer, so the file outlives the engine's last record.
+    if (!options_.engine_trace_path.empty()) {
+        auto writer = std::make_shared<protocol::trace::TraceWriter>();
+        if (writer->open(options_.engine_trace_path)) {
+            protocol_.attachTrace(std::make_shared<protocol::trace::EngineTap>(
+                [writer](uint64_t t_ms, protocol::trace::Kind kind, const Bytes& body) {
+                    writer->append(t_ms, kind, body);
+                }));
+            guiLog("Engine trace: %s", options_.engine_trace_path.c_str());
+        } else {
+            guiLog("Engine trace: cannot open '%s'", options_.engine_trace_path.c_str());
+        }
+    }
     if (options_.record_audio) {
         recording_enabled_ = true;
         guiLog("Recording enabled (-rec): base path '%s'", options_.record_path.c_str());
