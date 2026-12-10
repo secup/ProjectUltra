@@ -484,6 +484,15 @@ chunks before the START survive the switch), `Protocol` ("Next file after a lost
 `SelectiveRepeat` ("Below-window FILE frames salvaged", unchanged).
 ---
 
+### INV-SESSION-PEER-001: a bound session acts only on its peer's frames (2026-12-10)
+
+**Rule:** while a session is bound (state not DISCONNECTED, peer callsign known), a frame addressed to this
+station whose `src_hash` is not the peer's is dropped before any handler or ARQ window, on every receive path
+(`Connection::isThirdStationFrame`, `onFrameReceived` and `onBurstGroupReceived`). The CONNECT family is the
+only exception: a call from another station is the handshake's to answer.
+**Why:** a stranger's DISCONNECT closed the session and its DATA entered the window
+(BUG-THIRD-STATION-FRAMES-IN-SESSION). **Test:** WaveformFollow `test_session_handles_only_its_peers_frames`.
+
 ### INV-OBJECT-EPOCH-001: a message/binary object lives in one move epoch (2026-12-10)
 
 **Rule:** every fragment of an object carries the move epoch it started in. The receiver ends a half-reassembled

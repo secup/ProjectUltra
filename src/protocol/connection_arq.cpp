@@ -192,6 +192,11 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
                       hdr.seq, hdr.dst_hash);
             continue;  // burst pad — addressed to the pad callsign
         }
+        if (hdr.valid && isThirdStationFrame(hdr)) {
+            LOG_MODEM(WARN, "Connection: burst frame seq=%u SKIPPED: from %06X, not the session peer",
+                      hdr.seq, hdr.src_hash);
+            continue;
+        }
         if (isAuthoritativeResponderHandshakeFrame(hdr)) {
             maybeConfirmResponderHandshake(
                 "first CRC-valid burst frame from established initiator");
@@ -366,6 +371,14 @@ size_t Connection::sendNextFragment() {
 // FRAME DISPATCHING
 // =============================================================================
 
+bool Connection::isThirdStationFrame(const v2::HeaderInfo& header) const {
+    if (state_ == ConnectionState::DISCONNECTED || remote_call_.empty() ||
+        v2::isConnectFrame(header.type)) {
+        return false;
+    }
+    return header.src_hash != v2::hashCallsign(remote_call_);
+}
+
 void Connection::onFrameReceived(const Bytes& frame_data,
                                  bool physical_turn_complete) {
     MessageTxStatusDeferralGuard status_guard(*this);
@@ -391,6 +404,11 @@ void Connection::onFrameReceived(const Bytes& frame_data,
     uint32_t our_hash = v2::hashCallsign(local_call_);
     if (header.dst_hash != our_hash && header.dst_hash != 0xFFFFFF) {
         LOG_MODEM(TRACE, "Connection: Ignoring frame for different station");
+        return;
+    }
+    if (isThirdStationFrame(header)) {
+        LOG_MODEM(INFO, "Connection: Ignoring %s seq=%u from %06X: not the session peer",
+                  v2::frameTypeToString(header.type), header.seq, header.src_hash);
         return;
     }
 

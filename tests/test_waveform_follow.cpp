@@ -2028,6 +2028,53 @@ static void test_injected_clock_drives_burst_end_model() {
     CHECK(since == 750, "listening time follows the injected clock (" << since << " ms, want 750)");
 }
 
+// A1 (ARCHITECTURE_PLAN): a connected station handles only its peer's frames. A frame addressed to
+// it by a third station - a DISCONNECT retry from a station it worked before, another QSO's DATA
+// for the same callsign - must not end the session or enter its ARQ window. Each case is run from
+// the peer too, so the fixture is shown to act on the frame when the sender is right.
+static Bytes messageObjectFrame(const std::string& src, const std::string& dst, const std::string& text) {
+    Bytes payload{static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT), 0x11};
+    payload.insert(payload.end(), text.begin(), text.end());
+    return v2::DataFrame::makeData(src, dst, 0, payload).serialize();
+}
+
+void test_session_handles_only_its_peers_frames() {
+    std::printf("\n[A1: a session handles only its peer's frames]\n");
+    for (const char* sender : {"N3XYZ", "W1ABC"}) {
+        const bool peer = std::string(sender) == "W1ABC";
+        // DISCONNECT addressed to K2DEF.
+        {
+            Connection b;
+            ConnectionAdaptiveTestAccess::makeConnectedOFDMPeer(b, CodeRate::R1_2, Modulation::QPSK);
+            b.onFrameReceived(v2::ControlFrame::makeDisconnect(sender, "K2DEF").serialize());
+            if (peer) {
+                CHECK(b.isDisconnectTeardownActive(), "control: the peer's DISCONNECT closes the session");
+            } else {
+                CHECK(!b.isDisconnectTeardownActive() && b.getState() == ConnectionState::CONNECTED,
+                      "a third station's DISCONNECT must not close the session");
+            }
+        }
+        // A one-frame text message addressed to K2DEF, classic path and burst path.
+        for (const bool burst : {false, true}) {
+            Connection b;
+            ConnectionAdaptiveTestAccess::makeConnectedOFDMPeer(b, CodeRate::R1_2, Modulation::QPSK);
+            std::vector<std::string> delivered;
+            b.setMessageReceivedCallback([&](const std::string& t) { delivered.push_back(t); });
+            const Bytes frame = messageObjectFrame(sender, "K2DEF", "not yours");
+            if (burst) {
+                b.onBurstGroupReceived(1, {frame}, true, 1.0f, 0x0001, 1, true);
+            } else {
+                b.onFrameReceived(frame, true);
+            }
+            if (peer) {
+                CHECK(delivered.size() == 1, "control: the peer's message is delivered");
+            } else {
+                CHECK(delivered.empty(), "a third station's DATA must not reach the session's window");
+            }
+        }
+    }
+}
+
 void test_stop_tx_between_bursts_never_stitches_objects() {
     Connection a, b;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(a, CodeRate::R1_2, 15.0f, 0.4f, Modulation::QPSK);
@@ -2120,6 +2167,7 @@ int main() {
     test_two_station_message_survives_mid_object_crossing();
     test_stop_tx_between_bursts_never_stitches_objects();
     test_injected_clock_drives_burst_end_model();
+    test_session_handles_only_its_peers_frames();
     test_up_crossing_frames_fit_the_ofdm_frame();
     test_robust_control_targets_the_peer_mcdpsk_decoder();
     test_mcdpsk_turn_request_step_down_rederives_the_window();

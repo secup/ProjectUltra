@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a session acts only on its peer's frames (BUG-THIRD-STATION-FRAMES-IN-SESSION, A1)
+
+**What was broken:** a connected station handled every frame addressed to it, whoever sent it: a third
+station's DISCONNECT closed the session, and its DATA entered the session's ARQ window.
+
+**What changed:** `Connection::isThirdStationFrame` drops a non-CONNECT frame whose sender is not the
+session peer, on the classic and burst receive paths (INV-SESSION-PEER-001).
+
+**Test verification:** WaveformFollow `test_session_handles_only_its_peers_frames` fails without the fix, and
+each receive path is checked on its own. Full ctest 189/189 (Windows, Release).
+
 ## 2026-12-10: the connection's wall clock can be injected (N3 seam, ARCHITECTURE_PLAN step 1)
 
 **What was missing:** Connection read `std::chrono::steady_clock` directly for the sender's burst-end
