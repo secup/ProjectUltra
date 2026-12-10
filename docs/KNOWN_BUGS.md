@@ -35,7 +35,19 @@ BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DEC
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION. Added 2026-12-10: BUG-PING-ANSWERED-BY-ANY-STATION (P3, fixed the same day: the CONNECT opens the call),
 BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT-UNKEYABLE (P3, simulator fidelity),
 BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE (P4, the receiver rebuild removes it),
+BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
+
+### BUG-SESSION-REPORT-ZERO-ARQ (open, 2026-12-10) — P4: the operator's session report says no frame was sent after a good transfer
+**Symptom:** GUI gate, AWGN 20, 4 KB, CRC OK (land-c, `diagnostics/alpha/sessions/session-*.txt`). The report reads
+"ARQ: 0 frames sent, 0 retx, 0 timeouts, 0 failed", "Channel: not measured", "Session outcome: CONNECTED",
+"Disconnect: session stopped". It is the report an operator would send after a bad session, and it states nothing true
+about the link.
+**Mechanism (not verified):** the ARQ line is read only from `session.stats`, which `ProtocolEngine` emits from the
+disconnect callback with `SelectiveRepeatARQ`'s counters (`protocol_engine.cpp`, `selective_repeat_arq.cpp`
+`frames_sent++`). Either the OFDM burst transport sends without those counters, or the gate ended the GUI before the
+event was written. "Channel" needs events no code emits.
+**Fix:** with N4: the per-frame TX/RX journal events that the scored replay needs feed the report too.
 
 ### BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE (open, 2026-12-10; TNC sweep 38 `cancel` at AWGN 3) — P4: a connected MC-DPSK receiver reads a handshake-profile frame only after a session frame's span fails
 **Symptom:** a call cancelled after its CONNECT went out (AWGN 3 dB, seeds 44-46). BRAVO answered, and its session
