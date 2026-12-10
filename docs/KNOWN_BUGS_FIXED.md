@@ -3,6 +3,14 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MONITOR-GATE-WINDOWS (FIXED 2026-12-10; found running the MC-DPSK join's gate) — P4 (tool, Windows): `tools/monitor_qso_gate.sh` could not score on Windows
+**Root cause:** the script waited for the stations with `pgrep` (absent in Git Bash: `set -e` ended it after the QSO),
+ran `build/ultra_replay` and `build/ultra` (MSVC: `build/Release`), and `make_replay_bundle.sh` ran `python3`.
+**Fix:** BIN and Python found as `gui_qso_scenario.sh` finds them; the `pgrep` wait skipped where there is none (the
+gate waits for the stations itself). macOS/Linux unchanged.
+**Evidence:** `--score-only` on the two Windows MC-DPSK QSOs of BUG-MONITOR-MCDPSK-NO-JOIN: score tables, replays and
+the intercepted file written.
+
 ### BUG-MONITOR-MCDPSK-NO-JOIN (FIXED 2026-12-10; open since 2026-12-07, the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session was joined only by a frame that names the pair
 **Symptom:** a monitor that tuned in on an MC-DPSK session showed almost none of its DATA: corpus cuts 0 of 115 DATA
 frames after the cut, mixed-audio cuts 22 of 448 (only the control frames naming the pair, and what followed them).

@@ -48,8 +48,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Windows (Git Bash / MSYS2): MSVC puts the binaries in build/Release (as gui_qso_scenario.sh
+# finds them), Python is often only `python`, and there is no pgrep that sees Windows processes
+# (the gate itself waits for the stations to exit, stop_bin_processes).
+BIN="$ROOT/build"
+PYTHON=python3
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    [[ -x "$ROOT/build/Release/ultra.exe" ]] && BIN="$ROOT/build/Release"
+    command -v python3 >/dev/null 2>&1 || PYTHON=python ;;
+esac
 # The monitor's decoder: MONITOR_GATE_ULTRA=/path/to/ultra A/Bs a monitor change on the same audio.
-ULTRA="${MONITOR_GATE_ULTRA:-$ROOT/build/ultra}"
+ULTRA="${MONITOR_GATE_ULTRA:-$BIN/ultra}"
 OUT=""
 DIAL="4.1"
 SCORE_ONLY=0
@@ -77,6 +87,7 @@ if [[ "$SCORE_ONLY" -eq 0 ]]; then
     --out "$OUT" >"$OUT/gate.log" 2>&1 || true
   # The gate's exit trap stops the stations; each writes its -rec audio as it exits.
   for _ in $(seq 1 120); do
+    command -v pgrep >/dev/null 2>&1 || break
     pgrep -f "$ROOT/build/ultra_[g]ui" >/dev/null || break
     sleep 1
   done
@@ -86,7 +97,7 @@ fi
 if [[ "$SCORE_ONLY" -eq 0 || ! -s "$OUT/alpha.replay.json" || ! -s "$OUT/bravo.replay.json" ]]; then
   "$ROOT/tools/make_replay_bundle.sh" "$OUT" --dest "$OUT/replay_bundles" >"$OUT/bundle.log" 2>&1
   for st in alpha bravo; do
-    nice -n 5 "$ROOT/build/ultra_replay" --bundle "$OUT/replay_bundles/$st.zip" \
+    nice -n 5 "$BIN/ultra_replay" --bundle "$OUT/replay_bundles/$st.zip" \
       --json "$OUT/$st.replay.json" >"$OUT/$st.replay.log" 2>&1 || echo "replay of $st failed" >&2
   done
 fi
@@ -99,7 +110,7 @@ while [[ -e "$SAVE_DIR" ]]; do n=$((n + 1)); SAVE_DIR="$OUT/intercepted${TAG}_$n
 nice -n 5 "$ULTRA" prx --monitor ${START_ARGS[@]+"${START_ARGS[@]}"} --save-files "$SAVE_DIR" \
   "$OUT/monitor_rx.f32" >"$OUT/monitor$TAG.txt" 2>"$OUT/monitor$TAG.err"
 
-python3 -I - "$OUT" "$TAG" "$START" "$REFERENCE" "$SAVE_DIR" >"$OUT/monitor_score$TAG.txt" <<'PY'
+"$PYTHON" -I - "$OUT" "$TAG" "$START" "$REFERENCE" "$SAVE_DIR" >"$OUT/monitor_score$TAG.txt" <<'PY'
 import collections, hashlib, json, os, re, sys
 
 out, tag, start, reference, save_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]

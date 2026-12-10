@@ -60,8 +60,11 @@ case "$STATIONS" in
 esac
 mkdir -p "$DEST"
 
+# Windows (Git Bash): Python is often only `python`.
+PYTHON=python3
+command -v python3 >/dev/null 2>&1 || PYTHON=python
 # shellcheck disable=SC2086
-python3 -I - "$OUT" "$DEST" $STATIONS <<'PY'
+"$PYTHON" -I - "$OUT" "$DEST" $STATIONS <<'PY'
 import calendar
 import glob
 import json
