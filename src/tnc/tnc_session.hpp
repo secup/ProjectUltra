@@ -26,6 +26,9 @@ public:
     // False while a connected session's staging buffer is at its ceiling: the server stops reading
     // the data socket, so TCP holds the host's writer until the modem drains it.
     size_t stagedDataBytes() const { return data_tx_buffer_.size(); }
+    // Where bulk units are staged (default: the system temp directory). Tests point it at a
+    // directory that cannot be written to inject a staging failure.
+    void setTxStagingDirForTesting(std::string dir) { tx_staging_dir_ = std::move(dir); }
     bool acceptsDataBytes() const {
         return state_ != State::CONNECTED || data_tx_buffer_.size() < kDataTxFlushSizeBytes;
     }
@@ -135,6 +138,7 @@ private:
     // a unit the other instance rewrote before startSend read it would go out with the wrong bytes
     // and a CRC that matches them (BUG-TNC-TEMP-NAME-COLLISION).
     std::string tx_temp_token_;
+    std::string tx_staging_dir_;  // empty: std::filesystem::temp_directory_path()
     static constexpr size_t kKeptTxTempUnits = 4;
     void cmdSendMsg(std::string_view args);
     void cmdSendFile(std::string_view args);

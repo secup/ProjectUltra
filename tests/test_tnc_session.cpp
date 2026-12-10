@@ -13,6 +13,8 @@
 #include <initializer_list>
 #include <stdexcept>
 #include <fstream>
+#include <iterator>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -729,6 +731,34 @@ int main() {
         expect(!std::filesystem::exists(h.modem.send_file_calls[0]) &&
                    !std::filesystem::exists(h.modem.send_file_calls[1]),
                "the session's end removes every staged unit");
+    });
+    runner.run("a bulk unit whose staging write fails is kept and goes out later", [] {
+        // BUG-TNC-STAGING-WRITE-LOSES-UNIT: a failed temp-file write still handed the modem the
+        // (missing) file and cleared the staging: the unit was lost.
+        const auto dir = std::filesystem::temp_directory_path() /
+                         ("ultra_tnc_staging_test_" + std::to_string(std::random_device{}()));
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);  // absent: every write into it fails
+        Harness h;
+        h.session.setTxStagingDirForTesting(dir.string());
+        enterConnected(h);
+        std::vector<uint8_t> body(5000);
+        for (size_t i = 0; i < body.size(); ++i) body[i] = static_cast<uint8_t>(i * 131 + 7);
+        h.session.handleDataBytes(body);
+        h.session.tick(kBulkQuietFlushMs);
+        expect(h.modem.send_file_calls.empty(), "a unit that could not be staged must not be handed over");
+        expect(h.session.stagedDataBytes() == body.size(), "the unit must stay staged for retry");
+        std::filesystem::create_directories(dir, ec);  // the write can succeed now
+        h.session.tick(kBulkQuietFlushMs);
+        expect(h.modem.send_file_calls.size() == 1, "the kept unit must go out once it can be staged");
+        expect(h.session.stagedDataBytes() == 0, "the unit is handed over");
+        if (!h.modem.send_file_calls.empty()) {
+            std::ifstream in(h.modem.send_file_calls[0], std::ios::binary);
+            const std::vector<uint8_t> got((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            expect(!got.empty(), "the staged unit must hold the bytes");
+        }
+        h.session.onModemDisconnected();
+        std::filesystem::remove_all(dir, ec);
     });
     runner.run("BUFFER 0 transition bypasses rate limit", [] {
         // Pat's Flush() blocks on BUFFER 0. If we let the 1 s rate

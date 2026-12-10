@@ -757,16 +757,30 @@ void TNCSession::flushDataTxBuffer() {
         if (std::isalnum(static_cast<unsigned char>(ch)) == 0 && ch != '-') ch = '_';
     }
     const std::string temp_path =
-        (std::filesystem::temp_directory_path() /
+        ((tx_staging_dir_.empty() ? std::filesystem::temp_directory_path()
+                                  : std::filesystem::path(tx_staging_dir_)) /
          ("ultra_tnc_tx_" + call + "_" + tx_temp_token_ + "_" +
           std::to_string(tx_file_counter_++) + ".bin"))
             .string();
+    bool staged = false;
     {
         std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
         if (out.good()) {
             out.write(reinterpret_cast<const char*>(wire.data()),
                       static_cast<std::streamsize>(wire.size()));
+            out.flush();
+            staged = out.good();
         }
+    }
+    if (!staged) {
+        // The unit could not be written (disk full, staging directory gone): handing the modem a
+        // missing or partial file lost it. Keep data_tx_buffer_ and retry at the next quiet-period
+        // flush, as for a refusal (BUG-TNC-STAGING-WRITE-LOSES-UNIT).
+        std::fprintf(stderr, "[TNC] staging a %zu-byte unit to %s failed; kept for retry\n",
+                     wire.size(), temp_path.c_str());
+        std::filesystem::remove(temp_path, ec);
+        data_tx_quiet_ms_ = 0;
+        return;
     }
     if (modem_.sendFile(temp_path)) {
         tx_units_.push_back({data_tx_buffer_.size(), wire.size()});
