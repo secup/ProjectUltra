@@ -61,6 +61,15 @@ module, round_timing).
 byte-identical). GUI gate on (b), seed 42, 7.3 Hz: AWGN 20 PASS 1630 bps, Good 10 PASS 760, AWGN -6
 PASS 50, Good 15 VOX 50:500 PASS 1010 (S2: 1640 / 760 / 50 / 1010).
 
+**Review follow-ups.** The deleted hole tests had carried the only check of duplicate-ACK dedup; tone
+ACKs repeat, and a duplicate that counted as a second heard round would inflate `heard_miss_count`,
+the rate controller's evidence: `test_duplicate_tone_ack_is_suppressed_and_not_a_heard_round` (one
+duplicate suppressed, the miss count stays 1). An empty `if (cause == TIMEOUT) {}` left by the fast
+retransmit's deletion is gone. With one data-ACK transport a front end that never installs the tone
+transmitter loses every data ACK: that is now an ERROR naming the wiring bug, in both the ARQ and
+Connection (it was a WARN in one and silent in the other). No debug assert: unit tests (call setup,
+collision, TNC) build Connections without one. SelectiveRepeat 40/40.
+
 ## 2026-12-10: CallSetup, the Layer 8 call state machine; Connection's call code deleted (ARCHITECTURE_PLAN Step 4, S1 + S2)
 
 **What:** calling, answering, call collisions, the operator's parked call, the responder's CONNECT_ACK replay copy

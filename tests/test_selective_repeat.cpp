@@ -440,6 +440,39 @@ bool test_receive_ack() {
     return true;
 }
 
+// Tone ACKs repeat (the receiver re-sends its ACK, the monitor can hear one twice). A duplicate inside
+// the dedup window is suppressed: it must not count as a second heard round, because a slot's
+// heard_miss_count is the rate controller's evidence of a frame the peer did not receive.
+bool test_duplicate_tone_ack_is_suppressed_and_not_a_heard_round() {
+    TEST("Duplicate tone ACK is suppressed and leaves heard_miss_count alone");
+
+    ARQConfig config;
+    config.window_size = 4;
+    SelectiveRepeatARQ tx(config);
+    tx.setCallsigns("TX1", "RX1");
+    tx.setTransmitCallback([](const Bytes&) {});
+    for (int i = 0; i < 4; i++) {
+        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
+            FAIL("Failed to fill TX window at seq=" + std::to_string(i));
+    }
+
+    // Nothing cumulative (base-1 = 0xFFFF), seq 1 received: seq 0, 2, 3 missed once.
+    if (!toneAck(tx, 0xFFFF, 0x2)) FAIL("First tone ACK not accepted");
+    if (tx.maxInFlightHeardMissCount() != 1)
+        FAIL("First ACK should count one heard miss, got " +
+             std::to_string(tx.maxInFlightHeardMissCount()));
+    toneAck(tx, 0xFFFF, 0x2);
+
+    auto stats = tx.getStats();
+    if (stats.duplicate_acks_ignored != 1)
+        FAIL("Expected one duplicate suppressed, got " + std::to_string(stats.duplicate_acks_ignored));
+    if (tx.maxInFlightHeardMissCount() != 1)
+        FAIL("A duplicate ACK counted as a second heard round: heard_miss_count " +
+             std::to_string(tx.maxInFlightHeardMissCount()));
+    PASS();
+    return true;
+}
+
 bool test_stale_ack_older_than_base_minus_one_is_ignored() {
     TEST("Stale ACK older than base-1 is ignored without freeing TX slots");
 
@@ -2017,6 +2050,7 @@ int main() {
     std::cout << "\nStream-Aware SACK Timer Tests:\n";
 
     std::cout << "\nARQ Boundary/Property Tests:\n";
+    test_duplicate_tone_ack_is_suppressed_and_not_a_heard_round();
     test_stale_ack_older_than_base_minus_one_is_ignored();
     test_future_ack_too_far_ahead_is_ignored();
     test_duplicate_data_is_not_delivered_twice_and_sends_recovery_sack();
