@@ -484,6 +484,25 @@ chunks before the START survive the switch), `Protocol` ("Next file after a lost
 `SelectiveRepeat` ("Below-window FILE frames salvaged", unchanged).
 ---
 
+### INV-OBJECT-EPOCH-001: a message/binary object lives in one move epoch (2026-12-10)
+
+**Rule:** every fragment of an object carries the move epoch it started in. The receiver ends a half-reassembled
+object on any in-order frame of another epoch (its prefix kept for an OBJECT_RESUME; a below-window salvage
+excepted, `Connection::handleDataPayload`). So every sender path that stops sending a started object changes the
+epoch: a geometry change that cannot wait for the object re-grids it (`applyDataMode`: forced bump, then
+OBJECT_RESUME from the acknowledged prefix, or byte 0), a terminal ARQ failure and Stop TX fail it with a forced
+bump (`drainDeferredArqFailureAbort`, `abortTxNow` once its first fragments went out); every other geometry
+change waits for the object (`hasGeometryBoundDataOperation`), and the MC-DPSK rung changes keep the epoch (same
+rate and codewords, the frames go on).
+
+**Why:** the receiver used to cut only on the EPOCH_REBASE frame: an unanchored salvage's file chunk completed a
+dead message (BUG-SALVAGE-COMPLETES-STALE-OBJECT). Stop TX between two bursts kept the epoch, and the next message
+was delivered appended to the stopped one's prefix (BUG-STOP-TX-STITCHES-OBJECTS).
+
+**Test:** `ConnectionAdaptive` `test_salvaged_file_frame_never_completes_a_stale_object`; `WaveformFollow`
+`test_two_station_message_survives_mid_object_rate_change` / `_crossing`,
+`test_stop_tx_between_bursts_never_stitches_objects`.
+
 ### INV-FILE-CANCEL-ID-001: a FILE_CANCEL names the transfer it cancels and acts on no other (2026-12-10)
 
 **Rule:** FILE_CANCEL's `payload[0]` is the transfer id (the FILE_START / FILE_DATA id) of the transfer it cancels;

@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: Stop TX between bursts no longer stitches two messages (BUG-STOP-TX-STITCHES-OBJECTS)
+
+**What was broken:** Stop TX while a multi-burst message waited between bursts (first burst acknowledged,
+nothing in flight) failed the message on the sender but kept the move epoch; the receiver delivered the next
+message appended to the stopped one's prefix.
+
+**What changed:** `Connection::abortTxNow` (`connection_session.cpp`) forces the move-epoch bump when the
+object's first fragments already went out.
+
+**Test verification:** `WaveformFollow` `test_stop_tx_between_bursts_never_stitches_objects`: one 1230-byte
+stitched message before, the 14-byte message alone after. Also, for 81d7a1ae's premise (every mid-object epoch
+change resumes or fails the object): two-station tests with a receiver-commanded down-step and a waveform
+crossing mid-object, each delivered whole and once with the move epoch changed while the object's frames were
+in flight (`test_two_station_message_survives_mid_object_rate_change` / `_crossing`).
+
 ## 2026-12-10: a salvaged file frame never completes a dead message (BUG-SALVAGE-COMPLETES-STALE-OBJECT)
 
 **What was broken:** after a sender gave up a part-delivered message and started a small file whose era-base
