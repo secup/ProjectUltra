@@ -15,8 +15,9 @@ the ceiling; the server then polls the data socket without POLLIN and stops its 
 so a closed socket is seen). The ceiling flush is gone: the burst-worth flush already waits for a free modem, as the
 tick's flush does. The rest of the host's write waits in TCP.
 **Evidence:** `TNCServer` "a busy modem holds the data-port writer back" (4 MiB written while the modem is busy): before,
-the TNC staged 4194304 bytes after 1009 refused staging attempts; after, 65536 bytes and 0 refused; the writer
-finishes once the modem is free. ctest 186/186 (Windows Release).
+the TNC staged 4194304 bytes after 1009 refused staging attempts; after, 65536 bytes and 0 refused. Liveness: the
+modem then frees up and every byte reaches it - 1009 units carry all 4194304 bytes in order, none lost or repeated
+(5/5 runs). ctest 186/186 (Windows Release).
 
 ### BUG-TNC-LISTEN-OUTLIVES-HOST (FIXED 2026-12-10; found in the Windows bug sweep's TNC audit) — P2 (TNC, headless): a host's LISTEN ON outlived the host
 **Root cause:** when the command client left (or was replaced), `TNCServer::evictCmdClient` aborted the session and
