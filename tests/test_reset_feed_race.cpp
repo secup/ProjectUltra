@@ -96,6 +96,42 @@ int main() {
         return 0;
     }
 
+    if (mode == "callsign") {
+        // BUG-FILTER-CALLSIGN-CROSS-THREAD: deliverFrame (on the decode thread) matches every decoded
+        // frame against the live callsign, which the GUI's settings or the TNC host's MYCALL change
+        // at runtime (ModemEngine::setLocalCallsign). Here a host thread changes it, to a value past
+        // the small-string buffer and back, while the decode thread delivers PINGs.
+        ModemEngine m;
+        m.setLogPrefix("BRAVO");
+        m.setLocalCallsign("BRAVO");
+        m.setSynchronousMode(false);
+        std::atomic<int> heard{0};
+        m.setPingReceivedCallback([&](float) { heard.fetch_add(1); });
+        std::atomic<bool> done{false};
+        std::atomic<int> changes{0};
+        std::thread host([&] {
+            int k = 0;
+            while (!done.load()) {
+                m.setLocalCallsign(k++ % 2 ? "BRAVO" : "BRAVO-A-HOST-MYCALL-LONGER-THAN-SSO");
+                changes.fetch_add(1);
+                std::this_thread::sleep_for(std::chrono::microseconds(300));
+            }
+        });
+        for (int pass = 0; pass < 3; ++pass) {
+            for (size_t i = 0; i < air.size(); i += kChunk) {
+                m.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        done.store(true);
+        host.join();
+        const bool ok = heard.load() > 0;
+        std::printf("%s PINGs delivered while the host changed the callsign %d times: %d\n",
+                    ok ? "[PASS]" : "[FAIL]", changes.load(), heard.load());
+        return ok ? 0 : 1;
+    }
+
     if (mode == "listener") {
         // BUG-LISTENER-SETTINGS-CROSS-THREAD: every session start (setConnected -> updateDualListen)
         // and every dual-listen role flip (setWaveformMode) re-applies the engine's stored decoder

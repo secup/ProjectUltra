@@ -22,7 +22,7 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
     // label: a label used as the address filter dropped frames addressed to the operator's current
     // callsign once it diverged from the label (BUG-CALLSIGN-FILTER), and every frame not addressed
     // to a monitor receiver named for its log (BUG-LOG-LABEL-ADDRESS-FILTER). No callsign: no filter.
-    const std::string& local_call = filter_callsign_;
+    const std::string local_call = filter_callsign_.str();
     auto header = v2::parseHeader(frame_data);
     if (header.valid && !v2::isAddressedToCallsign(header, local_call)) {
         LOG_MODEM(TRACE, "[%s] deliverFrame: dropping frame for different station",
