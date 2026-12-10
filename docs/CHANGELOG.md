@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a TNC bulk unit that cannot be staged is kept, not lost (BUG-TNC-STAGING-WRITE-LOSES-UNIT)
+
+**What was broken:** a failed temp-file write still handed the modem the missing / partial file and cleared the
+staging: the host's bytes were lost.
+
+**What changed:** `TNCSession` flush checks the write; on failure it removes the file, keeps the staging and retries
+at the next quiet-period flush (`src/tnc/tnc_session.cpp`; test hook `setTxStagingDirForTesting`).
+
+**Test verification:** `TNCSession` staging-failure case fails before, passes after. Full ctest 186/186 (Windows,
+Release).
+
 ## 2026-12-10: the TNC takes a portable callsign (BUG-TNC-PORTABLE-CALL-REFUSED)
 
 **What was broken:** MYCALL / CONNECT with a '/' callsign (VE3ABC/P) answered WRONG, though the wire, the GUI and

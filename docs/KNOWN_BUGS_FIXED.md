@@ -3,6 +3,18 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-STAGING-WRITE-LOSES-UNIT (FIXED 2026-12-10; found with BUG-TNC-PORTABLE-CALL-REFUSED) — P3 (TNC): a bulk unit that could not be staged was lost
+**Root cause:** `TNCSession` stages each bulk data unit (> the interactive size) as a temp file the modem reads at
+transfer start. The flush wrote it only `if (out.good())` and then handed the path to `modem_.sendFile` regardless:
+on a failed or short write (disk full, staging directory gone) the modem got a missing or partial file, the staging
+was cleared and BUFFER fell as if sent - the host's bytes lost without an error.
+**Fix:** the write is checked (`flush()` and `good()`); a failed one removes the partial file, keeps
+`data_tx_buffer_` and returns - the refusal path's keep-and-retry at the next quiet-period flush. A test hook
+(`setTxStagingDirForTesting`) points the staging at a chosen directory.
+**Evidence:** `TNCSession` "a bulk unit whose staging write fails is kept and goes out later" (staging dir absent,
+then created): before, the missing file was handed over at once; after, nothing is handed over, the 5000 bytes stay
+staged, and once the directory exists the unit goes out as one file. ctest 186/186 (Windows Release).
+
 ### BUG-TNC-PORTABLE-CALL-REFUSED (FIXED 2026-12-10) — P3 (TNC): a portable callsign ('/') was refused
 **Root cause:** the wire's callsign alphabet is `A-Z 0-9 / -` (`packCallsign48`, `sanitizeCallsign`,
 `isValidCallsign`), and the GUI, the callbook and the TNC console all take '/'. The TNC's own `isValidCallsignToken`
