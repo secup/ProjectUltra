@@ -3,6 +3,23 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-SHUTDOWN-ORDER (FIXED 2026-12-10; threading sweep) — P3: at exit ultra_tnc closed its audio and the server's wakeup socket while the decode thread could still key or post
+**Root cause:** `main` stops `server` -> `bridge` -> `station`, but the ModemEngine's decode thread lives until the
+station's destructor joins it. Meanwhile a frame it decodes can still:
+- key through `UltraTNCStation::queueTx` (a burst or tone ACK inside `onRxData`) while `stop()` on the main thread
+  closes and resets `ota_audio_` (a `unique_ptr`: use-after-free) or the sound device, and clears `output_enabled_`
+  (a plain bool StationCore's `tx_active` also reads on the decode thread);
+- post a modem event to the server (`enqueueModemEvent` -> `wakeReactor`, unlocked read of `wakeup_write_fd_`) while
+  the reactor, exiting, closes that socket in `closeServerFds` - a write to a closed descriptor the OS may already have
+  handed to something else.
+**Fix:** `UltraTNCStation::tx_gate_mutex_`: `queueTx` holds it for its whole body and refuses once `running_` is
+false; `stop()` takes it before closing the audio, so it waits out a transmission in progress and turns away every
+later one. `output_enabled_` is atomic. `TNCServer::wakeup_write_mutex_` orders `wakeReactor` against the pipe's
+open and close. Lock order: protocol mutex -> TX gate -> `tx_state_mutex_` (leaf); the wakeup lock is a leaf.
+**Evidence:** code reading (thread audit of the TNC host path; the decode thread's lifetime from ModemEngine's
+destructor, the exit order in `main`). No CTest reaches the exit path under traffic; full ctest (TNC tests included)
+passes.
+
 ### BUG-TNC-TX-STATE-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P3: ultra_tnc's TX bookkeeping and OTASim status were shared by three threads with no lock
 **Root cause:** `UltraTNCStation::queueTx` (`tools/ultra_tnc.cpp`) runs on whichever thread keys: the main loop's
 `ProtocolEngine::tick` (queued frames, sent outside the protocol mutex), a decode thread (a burst or tone ACK keyed

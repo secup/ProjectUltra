@@ -117,6 +117,9 @@ private:
     socket_t cmd_client_fd_ = kInvalidSocket;
     socket_t data_client_fd_ = kInvalidSocket;
     socket_t wakeup_read_fd_ = kInvalidSocket;
+    // Written to by wakeReactor on any thread that posts (a decode thread's modem event, the main
+    // loop), closed by the reactor as it exits: this orders the two (BUG-TNC-SHUTDOWN-ORDER).
+    std::mutex wakeup_write_mutex_;
     socket_t wakeup_write_fd_ = kInvalidSocket;
 
     std::string cmd_line_buffer_;

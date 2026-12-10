@@ -460,7 +460,11 @@ public:
             return;
         }
 
-        // ModemEngine owns + joins its decode thread in its destructor; nothing to stop here.
+        // ModemEngine owns + joins its decode thread in its destructor, so until then a frame it
+        // decodes can still key (a burst or tone ACK through queueTx). The gate waits out a
+        // transmission in progress and turns every later one away (running_ is false) before the
+        // audio it would use is closed (BUG-TNC-SHUTDOWN-ORDER).
+        std::lock_guard<std::mutex> gate(tx_gate_mutex_);
 
         if (cfg_.sim_audio) {
             if (ota_audio_) {
@@ -709,7 +713,12 @@ private:
     // playing, +100 ms tail (the GUI's keyedUntilAfterQueuing). StationCore's tx_active.
     std::atomic<int64_t> tx_keyed_until_ms_{0};
     bool input_enabled_ = false;
-    bool output_enabled_ = false;
+    // Read by StationCore's tx_active on a decode thread; written by start / stop on the main loop.
+    std::atomic<bool> output_enabled_{false};
+    // queueTx (any keying thread) against stop() closing the audio it uses. Taken under the
+    // protocol mutex (a decode thread keying inside onRxData) and alone; takes only the leaf
+    // tx_state_mutex_ under it (BUG-TNC-SHUTDOWN-ORDER).
+    std::mutex tx_gate_mutex_;
     std::unique_ptr<OtaAudioBackend> ota_audio_;
     OtaAudioConnectionState last_ota_state_ = OtaAudioConnectionState::Disconnected;
     std::string last_ota_text_;
@@ -982,7 +991,9 @@ private:
     }
 
     bool queueTx(std::vector<float> samples, bool disconnect_control = false) {
-        if (samples.empty() || !output_enabled_) {
+        // Whole body under the gate: stop() closes the audio this uses (BUG-TNC-SHUTDOWN-ORDER).
+        std::lock_guard<std::mutex> gate(tx_gate_mutex_);
+        if (samples.empty() || !running_.load() || !output_enabled_.load()) {
             return false;
         }
         if (monitor_requested_.load(std::memory_order_acquire)) {
