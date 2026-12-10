@@ -478,7 +478,7 @@ void test_connect_frame_roundtrip_and_crc() {
         assert(serialized.size() == DataFrame::HEADER_SIZE + ConnectFrame::PAYLOAD_SIZE + DataFrame::CRC_SIZE);
         // 36 bytes in a fixed 2-codeword R1/4 frame (40 bytes of capacity; the destination
         // callsign is carried as dst_hash only).
-        assert(serialized.size() == 36);
+        assert(serialized.size() == 34);  // 17 + 15 (call64 8) + 2 (INV-CALLSIGN-CODEC-001)
         assert(serialized.size() <= kConnectFrameCodewords * getBytesPerCodeword(CodeRate::R1_4));
         assert(serialized[12] == kConnectFrameCodewords);
 
@@ -1404,32 +1404,10 @@ void test_callsign_hash_never_reserved() {
 static void requireTrue(bool ok, const char* what) {
     if (!ok) throw std::runtime_error(what);
 }
+static void requireTrue(bool ok, const std::string& what) { requireTrue(ok, what.c_str()); }
 
 void test_station_id_frames() {
     TEST("station ID: callsign packing, IDENT / DISCONNECT / close ACK, the SACK at 0xFFFF") {
-        for (const char* call : {"W1AW", "VA2XYZ", "G4ABC/M", "K1-A", "VE3ABC/P", "A", "--------", "99999999"}) {
-            uint8_t b[6];
-            requireTrue(packCallsign48(call, b), "a callsign packs");
-            const auto back = unpackCallsign48(b);
-            requireTrue(back && *back == sanitizeCallsign(call), "it unpacks to itself");
-            requireTrue(b[0] < 8, "byte 0 < 8 (39^8 < 2^43): bytes 0-1 never read 0xFFFF");
-        }
-        {
-            uint8_t b[6];
-            requireTrue(packCallsign48("va2xyz", b) && *unpackCallsign48(b) == "VA2XYZ", "lower case packs as upper");
-            requireTrue(packCallsign48("VE3ABC/P9X", b) && *unpackCallsign48(b) == "VE3ABC/P",
-                        "longer than CALLSIGN_LEN: the sanitized 8 characters");
-            requireTrue(!packCallsign48("", b) && !unpackCallsign48(b), "empty: nothing packs, zero unpacks to nothing");
-            const uint8_t all_ff[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-            requireTrue(!unpackCallsign48(all_ff), "beyond 39^8: no callsign");
-            // A character after the end-of-string digit: "A" then end then "B" packs to no callsign.
-            uint64_t v = 0;
-            const uint64_t digits[8] = {1, 0, 2, 0, 0, 0, 0, 0};
-            for (uint64_t d : digits) v = v * 39 + d;
-            uint8_t gap[6];
-            for (int i = 5; i >= 0; --i) { gap[i] = static_cast<uint8_t>(v & 0xFF); v >>= 8; }
-            requireTrue(!unpackCallsign48(gap), "a character after the end: not a packed callsign");
-        }
         const auto ident = ControlFrame::makeIdent("VA2XYZ", "W1AW");
         requireTrue(isControlFrame(FrameType::IDENT), "IDENT is a control frame");
         const auto ident_wire = ControlFrame::deserialize(ident.serialize());
@@ -1454,8 +1432,98 @@ void test_station_id_frames() {
 
         // The ID must name the frame's source: a payload whose callsign does not hash to SRC_HASH is refused.
         auto forged = ControlFrame::makeIdent("VA2XYZ", "W1AW");
-        requireTrue(packCallsign48("K9ZZZ", forged.payload), "repack");
+        const auto other = ControlFrame::makeIdent("K9ZZZ", "W1AW");
+        forged.seq = other.seq;
+        std::memcpy(forged.payload, other.payload, ControlFrame::PAYLOAD_SIZE);
         requireTrue(!stationIdOf(forged), "an ID that does not match the source hash is refused");
+        PASS();
+    } catch (const std::exception& e) {
+        FAIL(e.what());
+    }
+}
+
+// INV-CALLSIGN-CODEC-001: every path carries a callsign exactly - base up to 11 of A-Z 0-9 '/', SSID
+// -0..-15 its own field - or refuses it; nothing is cut (8P/VE2ABC left as 8P/VE2AB until 2026-12-10).
+void test_callsign_codec() {
+    TEST("callsign codec: parse rules, call64 / call48 bounds, every frame at 8-11 characters, SSID recovery") {
+        // Parse: what is refused, and the exact text of what is accepted.
+        for (const char* bad : {"", "AB", "/VE3ABC", "VE3ABC/", "VE3//ABC", "K1-A", "W1AW-16", "W1AW-07",
+                                "W1AW-", "W1AW-1-2", "VE3/W1ABC/PX", "W1_AW", "--------"}) {
+            const auto r = parseCallsign(bad);
+            requireTrue(!r.call && !r.reason.empty(), std::string("refused with a reason: ") + bad);
+            requireTrue(!isValidCallsign(bad), std::string("not valid: ") + bad);
+        }
+        requireTrue(parseCallsign(" va2mvr/p ").call->text() == "VA2MVR/P", "case and blanks only");
+        requireTrue(parseCallsign("W1AW-0").call->ssid == 0 && parseCallsign("W1AW").call->ssid == -1,
+                    "-0 is not none");
+        requireTrue(sanitizeCallsign("VP2V/VE2ABC-15") == "VP2V/VE2ABC-15", "sanitize never cuts");
+
+        // Bounds: the largest call64 fits 64 bits (in fact 62); call48 and its marker fit 48 bits and
+        // never read 0xFFFF in bytes 0-1 (the SACK echo at DISCONNECT_SEQ).
+        {
+            uint8_t b[8];
+            requireTrue(packCallsign64("//////////", b) == false, "invalid never packs");
+            requireTrue(packCallsign64("9/99999/999-15", b), "the largest digits pack");
+            requireTrue(b[0] < 0x40, "call64 < 2^62");
+            requireTrue(unpackCallsign64(b) == std::optional<std::string>("9/99999/999-15"), "and unpack");
+            const uint8_t all_ff[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+            requireTrue(!unpackCallsign64(all_ff), "beyond 38^11 x 17: no callsign");
+            uint8_t c[6];
+            requireTrue(packCallsignBase48("999999999", c), "a 9-character base packs to call48");
+            requireTrue(!(c[0] == 0xFF && c[1] == 0xFF), "call48 bytes 0-1 never 0xFFFF");
+            requireTrue(!packCallsignBase48("VA2MVR/QRP", c), "a 10-character base does not");
+            packLongCallsignMarker48(c);
+            requireTrue(isLongCallsignMarker48(c) && !(c[0] == 0xFF && c[1] == 0xFF) &&
+                            !unpackCallsignBase48(c), "the marker: no base, never 0xFFFF");
+            // A character after the end digit is no callsign: "AB" + end + "C" in call64.
+            uint64_t v = 0;
+            for (uint64_t d : {1, 2, 0, 3, 0, 0, 0, 0, 0, 0, 0}) v = v * 38 + d;
+            v *= 17;
+            uint8_t gap[8];
+            for (int k = 7; k >= 0; --k) { gap[k] = static_cast<uint8_t>(v & 0xFF); v >>= 8; }
+            requireTrue(!unpackCallsign64(gap), "a character after the end: not a packed callsign");
+        }
+
+        // Every frame that carries callsign text, at 8, 9, 10 and 11 characters, with and without SSID.
+        const char* calls[] = {"W1ABC/MM", "W1ABC/MM-0", "8P/VE2ABC", "8P/VE2ABC-7", "VA2MVR/QRP",
+                               "VA2MVR/QRP-0", "VP2V/VE2ABC", "VP2V/VE2ABC-15", "W1AW", "W1AW-0"};
+        for (const char* call : calls) {
+            const std::string want(call);
+            const auto parsed = *parseCallsign(call).call;
+            const bool long_base = parsed.base.size() > kMaxCallsign48BaseChars;
+            for (const auto& made : {ConnectFrame::makeConnect(want, "W1AW", ModeCapabilities::ALL, 0xFF),
+                                     ConnectFrame::makeConnectAck(want, "W1AW", static_cast<uint8_t>(WaveformMode::OFDM_CHIRP), Modulation::QPSK,
+                                                                  CodeRate::R1_2, 10.0f, 0.2f, 4),
+                                     ConnectFrame::makeConnectNak(want, "W1AW")}) {
+                const auto wire = made.serialize();
+                requireTrue(wire.size() == 34, "the CONNECT frames are 34 bytes");
+                const auto back = ConnectFrame::deserialize(wire);
+                requireTrue(back && back->getSrcCallsign() == want && back->src_hash == hashCallsign(want),
+                            "a CONNECT frame carries " + want + " exactly");
+            }
+            const auto ident = ControlFrame::deserialize(ControlFrame::makeIdent(want, "W1AW").serialize());
+            requireTrue(ident && stationIdOf(*ident) == std::optional<std::string>(want),
+                        "IDENT carries " + want + " exactly");
+            const auto disc = ControlFrame::deserialize(ControlFrame::makeDisconnect(want, "W1AW").serialize());
+            const auto ack = ControlFrame::deserialize(ControlFrame::makeCloseAck(want, "W1AW").serialize());
+            requireTrue(disc && ack && (disc->flags & Flags::STATION_ID) && isDisconnectAck(*ack),
+                        "DISCONNECT / close ACK of " + want + " stay recognisable");
+            if (long_base) {
+                requireTrue(isLongCallsignMarker48(disc->payload) && !stationIdOf(*disc) && !stationIdOf(*ack),
+                            want + ": a 10-11 character base marks the close (the IDENT lead names it)");
+                requireTrue(callsignNeedsTeardownIdentLead(want), want + " needs the teardown IDENT lead");
+            } else {
+                // The SSID is recovered from the source hash: -0 and none stay apart.
+                requireTrue(stationIdOf(*disc) == std::optional<std::string>(want) &&
+                                stationIdOf(*ack) == std::optional<std::string>(want),
+                            "DISCONNECT / close ACK name " + want + " (SSID from the hash)");
+                requireTrue(!callsignNeedsTeardownIdentLead(want), want + " needs no lead");
+            }
+        }
+        // A callsign the codec cannot carry is never cut into one it can: the frame names nobody.
+        const auto too_long = ConnectFrame::deserialize(
+            ConnectFrame::makeConnect("VP2V/VE2ABCD", "W1AW", ModeCapabilities::ALL, 0xFF).serialize());
+        requireTrue(too_long && too_long->getSrcCallsign().empty(), "a 12-character base is not cut to 11");
         PASS();
     } catch (const std::exception& e) {
         FAIL(e.what());
@@ -1567,6 +1635,7 @@ int main() {
     test_codeword_status();
     test_frame_type_helpers();
     test_station_id_frames();
+    test_callsign_codec();
     test_connect_ack_tone_word();
     test_large_text_message();
 

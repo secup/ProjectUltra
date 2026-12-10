@@ -449,7 +449,8 @@ ControlFrame ControlFrame::makeAck(const std::string& src, const std::string& ds
 
 bool isDisconnectAck(const ControlFrame& frame) {
     return frame.type == FrameType::ACK && frame.seq == DISCONNECT_SEQ &&
-           (frame.flags & Flags::STATION_ID) != 0 && unpackCallsign48(frame.payload).has_value();
+           (frame.flags & Flags::STATION_ID) != 0 &&
+           (unpackCallsignBase48(frame.payload).has_value() || isLongCallsignMarker48(frame.payload));
 }
 
 std::optional<std::string> stationIdOf(const ControlFrame& frame) {
@@ -458,9 +459,23 @@ std::optional<std::string> stationIdOf(const ControlFrame& frame) {
          (frame.type == FrameType::DISCONNECT ||
           (frame.type == FrameType::ACK && frame.seq == DISCONNECT_SEQ)));
     if (!carries) return std::nullopt;
-    auto call = unpackCallsign48(frame.payload);
-    if (!call || hashCallsign(*call) != frame.src_hash) return std::nullopt;
-    return call;
+    if (frame.type == FrameType::IDENT) {
+        uint8_t call64[8];
+        call64[0] = static_cast<uint8_t>(frame.seq >> 8);
+        call64[1] = static_cast<uint8_t>(frame.seq & 0xFF);
+        std::memcpy(call64 + 2, frame.payload, ControlFrame::PAYLOAD_SIZE);
+        auto call = unpackCallsign64(call64);
+        if (!call || hashCallsign(*call) != frame.src_hash) return std::nullopt;
+        return call;
+    }
+    // A DISCONNECT / close ACK names the base (call48); the SSID is the one the source hash is of.
+    const auto base = unpackCallsignBase48(frame.payload);
+    if (!base) return std::nullopt;
+    for (int ssid = -1; ssid <= kMaxCallsignSsid; ++ssid) {
+        const std::string text = Callsign{*base, ssid}.text();
+        if (hashCallsign(text) == frame.src_hash) return text;
+    }
+    return std::nullopt;
 }
 
 bool isDisconnectTeardownFrame(const Bytes& frame_data) {
@@ -545,59 +560,127 @@ ControlFrame ControlFrame::makeBurstHeader(const std::string& src, const std::st
 }
 
 namespace {
-// The station-identification payload: Flags::STATION_ID and the sender's packed callsign. A sender
-// whose callsign packs to nothing (empty) leaves the payload zero and the flag clear.
-void stampStationId(ControlFrame& f, const std::string& src) {
-    std::memset(f.payload, 0, ControlFrame::PAYLOAD_SIZE);
-    if (packCallsign48(src, f.payload)) f.flags |= Flags::STATION_ID;
+constexpr char kCallsignBaseAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/";  // digit = index + 1
+constexpr uint64_t kCallsignRadix = 38;
+constexpr uint64_t kCallsignSsidStates = kMaxCallsignSsid + 2;  // none, -0..-15
+constexpr uint64_t callsignRadixPow(size_t n) {
+    uint64_t v = 1;
+    for (size_t i = 0; i < n; ++i) v *= kCallsignRadix;
+    return v;
 }
-constexpr char kCallsignAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-";  // digit = index + 1
-constexpr uint64_t kCallsignBase = 39;
-}  // namespace
+constexpr uint64_t kCall48Limit = callsignRadixPow(kMaxCallsign48BaseChars);
+constexpr uint64_t kLongCallsignMarker48Value = kCall48Limit;
+static_assert(callsignRadixPow(kMaxCallsignBaseChars) * kCallsignSsidStates - 1 < (uint64_t{1} << 62),
+              "call64: 11 base characters and the SSID fit 64 bits");
+static_assert(kLongCallsignMarker48Value < (uint64_t{1} << 48), "call48 and its marker fit 48 bits");
+static_assert((kLongCallsignMarker48Value >> 32) < 0xFFFFu,
+              "call48 bytes 0-1 never read 0xFFFF (a SACK's echoed base at DISCONNECT_SEQ)");
 
-bool packCallsign48(const std::string& callsign, uint8_t out[6]) {
-    const std::string call = sanitizeCallsign(callsign);
-    std::memset(out, 0, 6);
-    if (call.empty()) return false;
+uint64_t baseDigitsValue(const std::string& base, size_t positions) {
     uint64_t v = 0;
-    for (size_t i = 0; i < CALLSIGN_LEN; ++i) {
+    for (size_t i = 0; i < positions; ++i) {
         uint64_t digit = 0;
-        if (i < call.size()) {
-            const char* at = std::strchr(kCallsignAlphabet, call[i]);
-            if (!at || *at == '\0') return false;
-            digit = static_cast<uint64_t>(at - kCallsignAlphabet) + 1;
+        if (i < base.size()) {
+            const char* at = std::strchr(kCallsignBaseAlphabet, base[i]);
+            digit = static_cast<uint64_t>(at - kCallsignBaseAlphabet) + 1;  // parseCallsign checked it
         }
-        v = v * kCallsignBase + digit;
+        v = v * kCallsignRadix + digit;
     }
-    for (int b = 5; b >= 0; --b) {
-        out[b] = static_cast<uint8_t>(v & 0xFF);
-        v >>= 8;
-    }
-    return true;
+    return v;
 }
 
-std::optional<std::string> unpackCallsign48(const uint8_t in[6]) {
-    uint64_t v = 0;
-    for (int b = 0; b < 6; ++b) v = (v << 8) | in[b];
-    char digits[CALLSIGN_LEN];
-    for (int i = static_cast<int>(CALLSIGN_LEN) - 1; i >= 0; --i) {
-        digits[i] = static_cast<char>(v % kCallsignBase);
-        v /= kCallsignBase;
+// The base `positions` digits of v hold; v keeps what lies above them.
+std::optional<std::string> baseFromDigits(uint64_t& v, size_t positions) {
+    char digits[kMaxCallsignBaseChars] = {};
+    for (size_t k = positions; k-- > 0;) {
+        digits[k] = static_cast<char>(v % kCallsignRadix);
+        v /= kCallsignRadix;
     }
-    if (v != 0) return std::nullopt;  // beyond 39^8: no callsign packs to it
-    std::string call;
+    std::string base;
     bool ended = false;
-    for (size_t i = 0; i < CALLSIGN_LEN; ++i) {
-        const int d = digits[i];
+    for (size_t k = 0; k < positions; ++k) {
+        const int d = digits[k];
         if (d == 0) {
             ended = true;
             continue;
         }
-        if (ended) return std::nullopt;  // a character after the end: not a packed callsign
-        call += kCallsignAlphabet[d - 1];
+        if (ended) return std::nullopt;  // a character after the end: no callsign packs to it
+        base += kCallsignBaseAlphabet[d - 1];
     }
-    if (call.empty()) return std::nullopt;
-    return call;
+    return base;
+}
+
+void putBigEndian(uint64_t v, uint8_t* out, size_t n) {
+    for (size_t b = n; b-- > 0;) {
+        out[b] = static_cast<uint8_t>(v & 0xFF);
+        v >>= 8;
+    }
+}
+uint64_t getBigEndian(const uint8_t* in, size_t n) {
+    uint64_t v = 0;
+    for (size_t b = 0; b < n; ++b) v = (v << 8) | in[b];
+    return v;
+}
+
+// The station-identification payload of a DISCONNECT / close ACK: Flags::STATION_ID and the base
+// (call48), or the long-callsign marker for a base call48 cannot hold. A sender with no valid callsign
+// leaves the payload zero and the flag clear.
+void stampStationId(ControlFrame& f, const std::string& src) {
+    std::memset(f.payload, 0, ControlFrame::PAYLOAD_SIZE);
+    if (packCallsignBase48(src, f.payload)) {
+        f.flags |= Flags::STATION_ID;
+    } else if (isValidCallsign(src)) {
+        packLongCallsignMarker48(f.payload);
+        f.flags |= Flags::STATION_ID;
+    }
+}
+}  // namespace
+
+bool packCallsign64(const std::string& callsign, uint8_t out[8]) {
+    std::memset(out, 0, 8);
+    const auto parsed = parseCallsign(callsign);
+    if (!parsed.call) return false;
+    const uint64_t v = baseDigitsValue(parsed.call->base, kMaxCallsignBaseChars) * kCallsignSsidStates +
+                       static_cast<uint64_t>(parsed.call->ssid + 1);
+    putBigEndian(v, out, 8);
+    return true;
+}
+
+std::optional<std::string> unpackCallsign64(const uint8_t in[8]) {
+    uint64_t v = getBigEndian(in, 8);
+    const int ssid_code = static_cast<int>(v % kCallsignSsidStates);
+    v /= kCallsignSsidStates;
+    const auto base = baseFromDigits(v, kMaxCallsignBaseChars);
+    if (!base || v != 0) return std::nullopt;
+    Callsign call{*base, ssid_code - 1};
+    const std::string text = call.text();
+    const auto parsed = parseCallsign(text);
+    if (!parsed.call || parsed.call->text() != text) return std::nullopt;
+    return text;
+}
+
+bool packCallsignBase48(const std::string& callsign, uint8_t out[6]) {
+    std::memset(out, 0, 6);
+    const auto parsed = parseCallsign(callsign);
+    if (!parsed.call || parsed.call->base.size() > kMaxCallsign48BaseChars) return false;
+    putBigEndian(baseDigitsValue(parsed.call->base, kMaxCallsign48BaseChars), out, 6);
+    return true;
+}
+
+std::optional<std::string> unpackCallsignBase48(const uint8_t in[6]) {
+    uint64_t v = getBigEndian(in, 6);
+    if (v >= kCall48Limit) return std::nullopt;  // the long-callsign marker, or no callsign
+    const auto base = baseFromDigits(v, kMaxCallsign48BaseChars);
+    if (!base) return std::nullopt;
+    const auto parsed = parseCallsign(*base);
+    if (!parsed.call || parsed.call->ssid >= 0) return std::nullopt;
+    return base;
+}
+
+void packLongCallsignMarker48(uint8_t out[6]) { putBigEndian(kLongCallsignMarker48Value, out, 6); }
+
+bool isLongCallsignMarker48(const uint8_t in[6]) {
+    return getBigEndian(in, 6) == kLongCallsignMarker48Value;
 }
 
 ControlFrame ControlFrame::makeDisconnect(const std::string& src, const std::string& dst) {
@@ -624,7 +707,13 @@ ControlFrame ControlFrame::makeIdent(const std::string& src, const std::string& 
     f.seq = 0;
     f.src_hash = hashCallsign(src);
     f.dst_hash = hashCallsign(dst);
-    stampStationId(f, src);
+    std::memset(f.payload, 0, PAYLOAD_SIZE);
+    uint8_t call64[8];
+    if (packCallsign64(src, call64)) {
+        f.seq = static_cast<uint16_t>((call64[0] << 8) | call64[1]);
+        std::memcpy(f.payload, call64 + 2, PAYLOAD_SIZE);
+        f.flags |= Flags::STATION_ID;
+    }
     return f;
 }
 
@@ -993,8 +1082,7 @@ ConnectFrame ConnectFrame::makeConnect(const std::string& src, const std::string
     f.dst_hash = hashCallsign(dst);
 
     // Copy callsigns (null-terminated, max 9 chars)
-    std::strncpy(f.src_callsign, src.c_str(), MAX_CALLSIGN_LEN - 1);
-    f.src_callsign[MAX_CALLSIGN_LEN - 1] = '\0';
+    f.setSrcCallsign(src);
 
     f.mode_capabilities = mode_caps;
     f.negotiated_mode = forced_waveform;        // 0xFF = AUTO, else forced
@@ -1019,8 +1107,7 @@ ConnectFrame ConnectFrame::makeConnectAck(const std::string& src, const std::str
     f.src_hash = hashCallsign(src);
     f.dst_hash = hashCallsign(dst);
 
-    std::strncpy(f.src_callsign, src.c_str(), MAX_CALLSIGN_LEN - 1);
-    f.src_callsign[MAX_CALLSIGN_LEN - 1] = '\0';
+    f.setSrcCallsign(src);
 
     // CONNECT_ACK reuses this byte to carry responder fading index.
     f.mode_capabilities = encodeFadingIndex(fading_index);
@@ -1044,8 +1131,7 @@ ConnectFrame ConnectFrame::makeConnectNak(const std::string& src, const std::str
     f.src_hash = hashCallsign(src);
     f.dst_hash = hashCallsign(dst);
 
-    std::strncpy(f.src_callsign, src.c_str(), MAX_CALLSIGN_LEN - 1);
-    f.src_callsign[MAX_CALLSIGN_LEN - 1] = '\0';
+    f.setSrcCallsign(src);
 
     f.mode_capabilities = 0;
     f.negotiated_mode = 0;
@@ -1066,8 +1152,7 @@ ConnectFrame ConnectFrame::makeConnectAckByHash(const std::string& src, uint32_t
     f.src_hash = hashCallsign(src);
     f.dst_hash = dst_hash & 0xFFFFFF;
 
-    std::strncpy(f.src_callsign, src.c_str(), MAX_CALLSIGN_LEN - 1);
-    f.src_callsign[MAX_CALLSIGN_LEN - 1] = '\0';
+    f.setSrcCallsign(src);
 
     f.mode_capabilities = encodeFadingIndex(fading_index);
     f.negotiated_mode = neg_mode;
@@ -1090,8 +1175,7 @@ ConnectFrame ConnectFrame::makeConnectNakByHash(const std::string& src, uint32_t
     f.src_hash = hashCallsign(src);
     f.dst_hash = dst_hash & 0xFFFFFF;
 
-    std::strncpy(f.src_callsign, src.c_str(), MAX_CALLSIGN_LEN - 1);
-    f.src_callsign[MAX_CALLSIGN_LEN - 1] = '\0';
+    f.setSrcCallsign(src);
 
     f.mode_capabilities = 0;
     f.negotiated_mode = 0;
@@ -1100,7 +1184,7 @@ ConnectFrame ConnectFrame::makeConnectNakByHash(const std::string& src, uint32_t
 }
 
 Bytes ConnectFrame::serialize() const {
-    // DATA frame format: header (17B) + payload (17B) + CRC (2B) = 36 bytes, sent as a fixed
+    // DATA frame format: header (17B) + payload (15B) + CRC (2B) = 34 bytes, sent as a fixed
     // kConnectFrameCodewords R1/4 frame with frame-level interleaving.
     Bytes out;
     out.reserve(DataFrame::HEADER_SIZE + PAYLOAD_SIZE + DataFrame::CRC_SIZE);
@@ -1135,11 +1219,11 @@ Bytes ConnectFrame::serialize() const {
     out.push_back((hcrc >> 8) & 0xFF);
     out.push_back(hcrc & 0xFF);
 
-    // Payload: src_callsign (10B) + caps (1B) + wfmode (1B) + mod (1B) + rate (1B)
-    //          + snr (1B) + cw_count (1B) + tx release (1B) = 17B. The destination is dst_hash only.
-    for (int i = 0; i < MAX_CALLSIGN_LEN; i++) {
-        out.push_back(static_cast<uint8_t>(src_callsign[i]));
-    }
+    // Payload: src_callsign (call64, 8B) + caps (1B) + wfmode (1B) + mod (1B) + rate (1B)
+    //          + snr (1B) + cw_count (1B) + tx release (1B) = 15B. The destination is dst_hash only.
+    uint8_t call64[CALLSIGN_WIRE_BYTES];
+    packCallsign64(getSrcCallsign(), call64);  // all zero: no callsign
+    out.insert(out.end(), call64, call64 + CALLSIGN_WIRE_BYTES);
     out.push_back(mode_capabilities);
     out.push_back(negotiated_mode);
     out.push_back(initial_modulation);
@@ -1206,12 +1290,14 @@ std::optional<ConnectFrame> ConnectFrame::deserialize(ByteSpan data) {
 
     // Parse payload (starts at offset 17)
     size_t payload_offset = DataFrame::HEADER_SIZE;
-    for (int i = 0; i < MAX_CALLSIGN_LEN; i++) {
-        f.src_callsign[i] = static_cast<char>(data[payload_offset + i]);
+    const uint8_t* call64 = data.data() + payload_offset;
+    if (std::any_of(call64, call64 + CALLSIGN_WIRE_BYTES, [](uint8_t b) { return b != 0; })) {
+        const auto call = unpackCallsign64(call64);
+        if (!call) return std::nullopt;  // no callsign packs to it
+        std::memcpy(f.src_callsign, call->c_str(), call->size() + 1);
     }
-    f.src_callsign[MAX_CALLSIGN_LEN - 1] = '\0';  // Ensure null-terminated
 
-    size_t field_offset = payload_offset + MAX_CALLSIGN_LEN;
+    size_t field_offset = payload_offset + CALLSIGN_WIRE_BYTES;
     f.mode_capabilities = data[field_offset];
     f.negotiated_mode = data[field_offset + 1];
     f.initial_modulation = data[field_offset + 2];
@@ -1238,7 +1324,15 @@ std::optional<ConnectFrame> ConnectFrame::deserialize(ByteSpan data) {
 }
 
 std::string ConnectFrame::getSrcCallsign() const {
-    return std::string(src_callsign);
+    return std::string(src_callsign, ::strnlen(src_callsign, MAX_CALLSIGN_LEN));
+}
+
+void ConnectFrame::setSrcCallsign(const std::string& call) {
+    std::memset(src_callsign, 0, MAX_CALLSIGN_LEN);
+    // A callsign the codec cannot carry stays empty (the frame then names no sender), never cut.
+    if (call.size() < MAX_CALLSIGN_LEN && isValidCallsign(call)) {
+        std::memcpy(src_callsign, call.data(), call.size());
+    }
 }
 
 
@@ -1873,5 +1967,61 @@ DataFrame makeFixedDataFrame(const std::string& src, const std::string& dst,
 }
 
 } // namespace v2
+
+namespace {
+constexpr char kParseCallsignAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/";  // = v2's call64 base alphabet
+}  // namespace
+
+CallsignParse parseCallsign(std::string_view text) {
+    CallsignParse r;
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
+    if (text.empty()) {
+        r.reason = "no callsign";
+        return r;
+    }
+    std::string up;
+    up.reserve(text.size());
+    for (char c : text) up += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    const size_t dash = up.find('-');
+    Callsign call;
+    call.base = up.substr(0, dash);
+    if (dash != std::string::npos) {
+        const std::string ssid = up.substr(dash + 1);
+        if (ssid.empty() || ssid.size() > 2 || !std::all_of(ssid.begin(), ssid.end(), [](char c) {
+                return c >= '0' && c <= '9';
+            }) || (ssid.size() == 2 && ssid[0] == '0')) {
+            r.reason = "the SSID after '-' must be 0 to 15 (no leading zero)";
+            return r;
+        }
+        call.ssid = std::stoi(ssid);
+        if (call.ssid > kMaxCallsignSsid) {
+            r.reason = "the SSID after '-' must be 0 to 15";
+            return r;
+        }
+    }
+    for (char c : call.base) {
+        if (!std::strchr(kParseCallsignAlphabet, c) || c == '\0') {
+            r.reason = std::string("'") + c + "' is not a callsign character (A-Z, 0-9, '/', one '-SSID')";
+            return r;
+        }
+    }
+    if (call.base.size() < kMinCallsignBaseChars) {
+        r.reason = "a callsign has at least 3 characters";
+        return r;
+    }
+    if (call.base.size() > kMaxCallsignBaseChars) {
+        r.reason = "a callsign has at most 11 characters before its -SSID";
+        return r;
+    }
+    if (call.base.front() == '/' || call.base.back() == '/' ||
+        call.base.find("//") != std::string::npos) {
+        r.reason = "'/' goes between two parts of a callsign";
+        return r;
+    }
+    r.call = std::move(call);
+    return r;
+}
+
 } // namespace protocol
 } // namespace ultra

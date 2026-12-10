@@ -1014,6 +1014,39 @@ void testCallbookNames() {
     check(book->nameFor(kB) == kBravo && book->size() == 2, "BRAVO learned from its own NAK");
 }
 
+void testLongCallsignNames() {
+    std::printf("\n--- An 11-character callsign with SSID: the monitor names both stations in full ---\n");
+    // INV-CALLSIGN-CODEC-001: nothing cut (8P/VE2ABC was shown as 8P/VE2AB until 2026-12-10).
+    const std::string kLong = "VP2V/VE2ABC-15";
+    const std::string kShort = "W1AW";
+    const uint32_t long_hash = v2::hashCallsign(kLong);
+    const uint32_t short_hash = v2::hashCallsign(kShort);
+    ModemEngine tx;
+    MonitorStation monitor;
+    Collected c;
+    const auto connect = v2::ConnectFrame::makeConnect(kLong, kShort,
+                                                       protocol::ConnectionConfig{}.mode_capabilities, 0xFF);
+    const auto ack = v2::ConnectFrame::makeConnectAck(kShort, kLong, static_cast<uint8_t>(protocol::WaveformMode::MC_DPSK), Modulation::DBPSK, CodeRate::R1_4,
+                                                      10.0f, 0.2f, 1);
+    feedMonitor(monitor,
+                airOf({tx.transmit(connect.serialize()), tx.transmit(ack.serialize()),
+                       tx.transmit(v2::ControlFrame::makeIdent(kLong, kShort).serialize())},
+                      33),
+                c);
+    bool connect_named = false, ack_named = false, ident_named = false;
+    for (const auto& ev : c.events) {
+        if (ev.kind != MonitorEvent::Kind::Frame || !ev.has_frame_type) continue;
+        if (ev.frame_type == v2::FrameType::CONNECT) connect_named = ev.from == kLong;
+        if (ev.frame_type == v2::FrameType::CONNECT_ACK) ack_named = ev.from == kShort && ev.to == kLong;
+        if (ev.frame_type == v2::FrameType::IDENT) ident_named = ev.from == kLong;
+    }
+    check(connect_named && ack_named, "the CONNECT and its ACK show both full callsigns");
+    check(ident_named, "the IDENT shows the full callsign");
+    check(monitor.nameOf(long_hash) == kLong && monitor.nameOf(short_hash) == kShort,
+          "both stations named in full ('" + monitor.nameOf(long_hash) + "', '" +
+              monitor.nameOf(short_hash) + "')");
+}
+
 void testNoiseShowsNothing() {
     std::printf("\n--- A joining monitor on noise: nothing shown ---\n");
     MonitorStation monitor;
@@ -1128,6 +1161,7 @@ int main(int argc, char** argv) {
     run("ladder", testLoneFrameRungLadder);
     run("noise", testNoiseShowsNothing);
     run("callbook", testCallbookNames);
+    run("long callsigns", testLongCallsignNames);
     run("tone0", [] { testToneConnectAck(0); });
     run("tone1", [] { testToneConnectAck(1); });
     run("tone2", [] { testToneConnectAck(2); });

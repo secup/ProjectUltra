@@ -1,6 +1,7 @@
 #include "tnc/tnc_session.hpp"
 
 #include "protocol/compression.hpp"
+#include "protocol/frame_v2.hpp"
 #include "ultra/display_safe.hpp"
 #include "ultra/version.hpp"
 
@@ -87,50 +88,10 @@ bool parseNonNegativeInt(std::string_view value, int& out) {
 }
 
 bool isValidCallsignToken(std::string_view raw) {
-    if (raw.empty() || raw.size() > 15) {
-        return false;
-    }
-
-    const size_t dash = raw.find('-');
-    if (dash != std::string_view::npos && raw.find('-', dash + 1) != std::string_view::npos) {
-        return false;
-    }
-
-    const std::string_view base = dash == std::string_view::npos ? raw : raw.substr(0, dash);
-    if (base.size() < 3 || base.size() > 10) {
-        return false;
-    }
-    // A portable or prefixed call carries '/' (VE3ABC/P, VE3/W1ABC): the wire's callsign alphabet
-    // has it (packCallsign48, sanitizeCallsign), so the TNC takes it too - between two parts, never
-    // at an end or doubled (BUG-TNC-PORTABLE-CALL-REFUSED).
-    if (base.front() == '/' || base.back() == '/' || base.find("//") != std::string_view::npos) {
-        return false;
-    }
-    for (char ch : base) {
-        if (std::isalnum(static_cast<unsigned char>(ch)) == 0 && ch != '/') {
-            return false;
-        }
-    }
-
-    if (dash == std::string_view::npos) {
-        return true;
-    }
-
-    const std::string_view ssid = raw.substr(dash + 1);
-    if (ssid.empty() || ssid.size() > 2) {
-        return false;
-    }
-    for (char ch : ssid) {
-        if (std::isdigit(static_cast<unsigned char>(ch)) == 0) {
-            return false;
-        }
-    }
-
-    int ssid_value = 0;
-    if (!parseNonNegativeInt(ssid, ssid_value)) {
-        return false;
-    }
-    return ssid_value <= 15;
+    // The protocol's callsign rule, exactly what the wire carries (INV-CALLSIGN-CODEC-001): a base of
+    // 3-11 of A-Z 0-9 '/' ('/' between two parts, BUG-TNC-PORTABLE-CALL-REFUSED) and an optional
+    // -SSID 0-15. Refused, never cut.
+    return protocol::parseCallsign(raw).call.has_value();
 }
 
 std::vector<std::string> parseCallsignList(std::string_view args) {

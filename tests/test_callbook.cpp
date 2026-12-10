@@ -66,11 +66,11 @@ void testLearn() {
     check(b.learn("N0CALL", v2::hashCallsign("N0CALL"), kT0 + 1000), "a later one: refreshed");
     // Not callsigns: their hash matches, the alphabet or the length does not (one with a bidi
     // override, U+202E, inside: "N0" U+202E "CALL").
-    const char* bad[] = {"AB", "ABCDEFGHIJ", "N0 CALL", "N0CALL\x1B[2J", "N0\xE2\x80\xAE\x43\x41LL",
+    const char* bad[] = {"AB", "ABCDEFGHIJKL", "VP2V/VE2ABC-16", "/VE2ABC", "N0 CALL", "N0CALL\x1B[2J", "N0\xE2\x80\xAE\x43\x41LL",
                          "N0CALL\n", "N0_CALL", "N0CALL~", "#ABCDEF", "?1", ""};
     bool none = true;
     for (const char* s : bad) none = none && !b.learn(s, v2::hashCallsign(s), kT0);
-    check(none && b.size() == 1, "outside the callsign alphabet or 3..9 characters: never learned");
+    check(none && b.size() == 1, "outside the protocol's callsign rule (INV-CALLSIGN-CODEC-001): never learned");
     check(b.learn("VK2ABC/P", v2::hashCallsign("VK2ABC/P"), kT0) &&
               b.learn("VK2-15", v2::hashCallsign("VK2-15"), kT0),
           "'/' and '-' are callsign characters");
@@ -94,6 +94,20 @@ void testAmbiguous() {
     check(again.size() == 2 && again.nameFor(h).empty(), "read back: still ambiguous");
 }
 
+void testLongCallsigns() {
+    std::printf("\n--- every callsign the protocol carries (INV-CALLSIGN-CODEC-001) ---\n");
+    Callbook b;
+    bool all = true;
+    for (const char* call : {"VP2V/VE2ABC-15", "VP2V/VE2ABC", "8P/VE2ABC", "W1AW-0"}) {
+        all = all && b.learn(call, v2::hashCallsign(call), kT0) && b.nameFor(v2::hashCallsign(call)) == call;
+    }
+    check(all, "11-character bases and SSIDs (-0 too) learned and named exactly");
+    Callbook again;
+    again.mergeText(b.text());
+    check(again.size() == 4 && again.nameFor(v2::hashCallsign("VP2V/VE2ABC-15")) == "VP2V/VE2ABC-15",
+          "read back from the file exactly");
+}
+
 void testHostileFile() {
     std::printf("\n--- the file read back strictly ---\n");
     std::string text = "# a comment\n\n";
@@ -110,7 +124,7 @@ void testHostileFile() {
     text += "VE2ABC 2025-12-07 19:33:50Z\n";                 // another time format
     text += "VE2ABC 1969-12-31T23:59:59Z\n";                 // before the epoch
     text += "VE2ABC 2024-02-29T12:00:00Z\n";                 // a leap day: good (older, no change)
-    text += "ABCDEFGHIJ 2025-12-07T19:33:50Z\n";             // ten characters
+    text += "ABCDEFGHIJKL 2025-12-07T19:33:50Z\n";           // a twelve-character base
     text += std::string(5000, 'A') + " 2025-12-07T19:33:50Z\n";  // overlong
     text += "VE2QQQ 2025-12-07T19:33:50Z";                   // no final newline: still a line
     Callbook b;
@@ -335,6 +349,7 @@ void testSessionCallsigns() {
 int main() {
     testLearn();
     testAmbiguous();
+    testLongCallsigns();
     testHostileFile();
     testRoundTrip();
     testEviction();

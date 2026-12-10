@@ -284,8 +284,10 @@ bool applyConfigKey(const std::string& key, const std::string& value, Config& cf
     } else if (key == "bind" || key == "bind_address") {
         cfg.bind_address = value;
     } else if (key == "callsign") {
-        cfg.callsign = ultra::protocol::sanitizeCallsign(value);
-        if (cfg.callsign.empty()) return false;
+        // Carried exactly or refused, never cut (INV-CALLSIGN-CODEC-001).
+        const auto parsed = ultra::protocol::parseCallsign(value);
+        if (!parsed.call) return false;
+        cfg.callsign = parsed.call->text();
     } else if (key == "snr" || key == "snr_db") {
         auto parsed = parseFloat(value);
         if (!parsed) return false;
@@ -547,11 +549,12 @@ bool parseArgs(int argc, char** argv, Config& cfg) {
         } else if (arg == "--callsign") {
             auto value = requireValue("--callsign");
             if (!value) return false;
-            cfg.callsign = ultra::protocol::sanitizeCallsign(*value);
-            if (cfg.callsign.empty()) {
-                std::cerr << "Invalid --callsign value\n";
+            const auto parsed = ultra::protocol::parseCallsign(*value);
+            if (!parsed.call) {
+                std::cerr << "Invalid --callsign value: " << parsed.reason << "\n";
                 return false;
             }
+            cfg.callsign = parsed.call->text();
         } else if (arg == "--snr") {
             auto value = requireValue("--snr");
             auto parsed = value ? parseFloat(*value) : std::nullopt;

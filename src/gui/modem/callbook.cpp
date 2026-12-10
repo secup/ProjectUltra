@@ -68,20 +68,14 @@ bool readBounded(const std::string& path, std::string& text, bool& truncated, bo
 }  // namespace
 
 std::string Callbook::normalize(std::string_view call) {
-    if (call.size() < kMinCallsignChars || call.size() > kMaxCallsignChars) return {};
-    std::string out;
-    out.reserve(call.size());
+    // The protocol's own callsign rule (INV-CALLSIGN-CODEC-001): what it carries, exactly.
+    if (call.size() > kMaxCallsignChars) return {};
     for (char c : call) {
         const auto u = static_cast<unsigned char>(c);
-        if (u >= 'a' && u <= 'z') {
-            out += static_cast<char>(u - 'a' + 'A');
-        } else if ((u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '/' || u == '-') {
-            out += c;
-        } else {
-            return {};  // a control, a space, a bidi or any other byte: not a callsign
-        }
+        if (u <= ' ' || u >= 0x7F) return {};  // a control, a space, a bidi or any other byte
     }
-    return out;
+    const auto parsed = protocol::parseCallsign(call);
+    return parsed.call ? parsed.call->text() : std::string{};
 }
 
 bool Callbook::learn(std::string_view call, uint32_t hash, int64_t utc_ms) {

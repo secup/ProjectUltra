@@ -67,7 +67,7 @@ There are 4 practical families on air.
 
 1. Raw Ping/Pong (no LDPC frame container)
 2. ControlFrame (20 bytes)
-3. ConnectFrame (serialized as Data-style frame, 36 bytes)
+3. ConnectFrame (serialized as Data-style frame, 34 bytes)
 4. DataFrame (variable serialized size; inside a session it goes on the air in a compact layout,
    below)
 
@@ -97,13 +97,14 @@ Used by frame types where `v2::isControlFrame(type)` is true:
 Layout:
 - `MAGIC(2) TYPE(1) FLAGS(1) SEQ(2) SRC_HASH(3) DST_HASH(3) TOTAL_CW(1) LEN(2) HCRC(2) PAYLOAD(LEN) FCRC(2)`
 
-### ConnectFrame (36 bytes serialized)
+### ConnectFrame (34 bytes serialized)
 
 ConnectFrame uses DataFrame-style header + fixed payload (INV-HANDSHAKE-001):
-- Header: 17 bytes (`TOTAL_CW` = `kConnectFrameCodewords` = 2, `LEN` = 17)
-- Payload: 17 bytes (`ConnectFrame::PAYLOAD_SIZE`)
+- Header: 17 bytes (`TOTAL_CW` = `kConnectFrameCodewords` = 2, `LEN` = 15)
+- Payload: 15 bytes (`ConnectFrame::PAYLOAD_SIZE`; 17 with a 10-byte ASCII callsign until 2026-12-10)
 - Frame CRC: 2 bytes
-- Total serialized bytes: 36 (35 until the transmit-release byte, 2026-11-30), sent over MC-DPSK as
+- Total serialized bytes: 34 (36 until the call64 callsign, 2026-12-10 - WIRE BREAK; 35 until the transmit-release
+  byte, 2026-11-30), 6 spare in the 40 the frame holds, sent over MC-DPSK as
   a fixed 2-codeword R1/4 frame with frame-level interleaving (4.8 s of DBPSK airtime; 45 bytes in
   4 codewords, 8.3 s, before 2026-11-10). The same bytes also go as ONE R1/2 codeword
   (`kHandshakeMfskRate`, `kHandshakeMfskCodewords`, `gui/modem/handshake_mfsk.hpp`): over 16-FSK
@@ -111,8 +112,9 @@ ConnectFrame uses DataFrame-style header + fixed payload (INV-HANDSHAKE-001):
   when the PONG read >= 6 dB (INV-HANDSHAKE-FAST-001). The receiver tries the span every way.
 
 Payload fields:
-- `SRC_CALL[10]` — the SENDER's callsign (station identification: CONNECT carries the
-  initiator's, CONNECT_ACK the responder's). The destination is `DST_HASH` only.
+- `SRC_CALL[8]` — the SENDER's callsign, call64 (see Callsigns below; station identification: CONNECT
+  carries the initiator's, CONNECT_ACK the responder's), all zero for none. The destination is
+  `DST_HASH` only. Until 2026-12-10: 10 bytes of ASCII, every callsign cut to 8 characters.
 - `mode_capabilities[1]` (CONNECT_ACK: the responder's fading index)
 - `negotiated_mode[1]`
 - `initial_modulation[1]`
@@ -484,19 +486,38 @@ Additional reliability logic present:
 One ACK per acknowledgement in every mode: the delayed ACK-repeat queue (a repeat count that was 1 on
 every path) was deleted 2026-12-06.
 
+## Callsigns (INV-CALLSIGN-CODEC-001, 2026-12-10 - WIRE BREAK)
+
+A callsign is a BASE of 3-11 characters `A-Z 0-9 /` ('/' only between two parts: `VE3ABC/P`,
+`VP2V/VE2ABC`, `VE3/W1ABC/P`) and an optional SSID `-0`..`-15` as written (`-0` is not "none", no
+leading zero). `protocol::parseCallsign` is the rule at every entry (GUI, TNC MYCALL/CONNECT, the
+console, `ultra_tnc --callsign`, the callbook); what it refuses is refused with its reason, never cut.
+The hash (`hashCallsign`) covers the full text, unchanged for every callsign of 8 characters or fewer.
+
+Codec (big-endian, base characters digits 1..37 of base 38 in alphabet order `A-Z 0-9 /`, 0 = past the
+end, first character most significant):
+
+| Form | Bytes | Value | Carries | Frames |
+|------|-------|-------|---------|--------|
+| call64 | 8 | 11 base digits x 17 + SSID code (0 none, 1..16 = -0..-15); < 2^62 | the full callsign | CONNECT / CONNECT_ACK / CONNECT_NAK `SRC_CALL`; IDENT (`SEQ` + payload) |
+| call48 | 6 | 9 base digits; < 38^9 < 2^47.3 (bytes 0-1 never 0xFFFF) | a base of <= 9, no SSID | DISCONNECT, the close's ACK |
+| marker | 6 | exactly 38^9 | "a 10-11 character base: see the IDENT keyed ahead" | DISCONNECT, the close's ACK |
+
 ## Station Identification (INV-STATION-ID-001, 2026-12-08)
 
-A control frame names its sender when it carries `Flags::STATION_ID` (0x10, control frames only): its
-6 payload bytes hold the callsign packed base 39 (`v2::packCallsign48`), big-endian:
+A control frame names its sender when it carries `Flags::STATION_ID` (0x10, control frames only):
 
-- alphabet `A-Z 0-9 / -` (digit = index + 1), digit 0 ends the string, 8 characters at most
-  (`sanitizeCallsign`), most significant character first; 39^8 < 2^43, so byte 0 is below 8 and
-  bytes 0-1 never read 0xFFFF (a SACK's base field)
-- a receiver accepts it only when the unpacked callsign hashes to the frame's `src_hash`
-  (`v2::stationIdOf`)
-
-Frames that carry it: `IDENT` (0x18, seq 0), `DISCONNECT`, and the close's ACK (`makeCloseAck`: an
-ACK at DISCONNECT_SEQ; `isDisconnectAck` requires the ID, so a SACK whose base is 0xFFFF is never one).
+- `IDENT` (0x18): the full callsign, call64 over its `SEQ` (2) and payload (6) bytes (until 2026-12-10:
+  seq 0, the payload base 39, 8 characters)
+- `DISCONNECT` and the close's ACK (`makeCloseAck`: an ACK at DISCONNECT_SEQ): the base, call48; the SSID
+  is not part of a licensed callsign, and `v2::stationIdOf` recovers it as the one of {none, -0..-15}
+  whose text hashes to `src_hash`. A base of 10-11 characters puts the marker there instead and keys an
+  IDENT ahead of EVERY copy of the frame, in the same key-down (`Connection::renderTeardownIdentLeadIfNeeded`):
+  one more control key-down, which the close's retry, ACK-repeat and hard-timeout timers count on the side
+  that pays it (`disconnectControlKeydownMs` / `peerDisconnectControlKeydownMs`)
+- a receiver accepts an ID only when it hashes to the frame's `src_hash` (`v2::stationIdOf`), and
+  `isDisconnectAck` requires the flag with a call48 or the marker, so a SACK whose base is 0xFFFF is
+  never one
 
 In a session each station sends an `IDENT` at the head of its next transmission once 8 minutes have
 passed since its last (`Connection::kStationIdIntervalMs`): the data sender ahead of a burst, in the same

@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CALLSIGN-CUT-TO-8 (FIXED 2026-12-10; WIRE BREAK; found with BUG-TNC-PORTABLE-CALL-REFUSED) — P2 (protocol, legal identification): every callsign was cut to 8 characters
+**Root cause:** `sanitizeCallsign` stopped at `CALLSIGN_LEN` = 8, applied wherever a callsign enters the protocol
+(`Connection::setLocalCallsign`, `connect`, the ARQ, the TNC bridge, `ultra_tnc --callsign`) and in the station-ID
+packing (base 39 in 6 bytes, 8 characters). The station-ID frames are the legal identification: 8P/VE2ABC identified
+as 8P/VE2AB - another station - and VA2MVR-15 as VA2MVR-1 (the same station on air as VA2MVR-1). The TNC accepted up
+to 15 characters it then altered silently; the CONNECT's 10-byte ASCII field held 9.
+**Fix:** INV-CALLSIGN-CODEC-001. One rule, `protocol::parseCallsign` (base 3-11 of A-Z 0-9 '/', SSID -0..-15), at every
+entry, with a reason, never cut. On the air: call64 (8 bytes) in the CONNECT frames (36 -> 34 bytes, still 2 x R1/4 =
+1 x R1/2: zero airtime) and an IDENT (seq + payload: zero airtime); call48 (base <= 9, SSID recovered from the source
+hash) in a DISCONNECT / close ACK, or a marker and an IDENT keyed ahead of each copy for a 10-11 character base (one
+control key-down, only those stations, only at the close; the close's timers count it). Hashes unchanged for every
+callsign of <= 8 characters.
+**Evidence:** `FrameV2` `test_callsign_codec` (parse refusals with reasons; call64 < 2^62, call48 and its marker < 2^48
+with bytes 0-1 never 0xFFFF; CONNECT / CONNECT_ACK / CONNECT_NAK, IDENT, DISCONNECT / close ACK round trips at 8, 9, 10
+and 11 characters with and without SSID, -0 vs none; SSID recovery; a 12-character base not cut). `Protocol` "An
+11-character callsign with SSID": VP2V/VE2ABC-15 and W1AW connect, B knows its peer as VP2V/VE2ABC-15, the message
+arrives from it, A's DISCONNECT keys behind its IDENT (B hears the full call), W1AW's close ACK names it, both close;
+without the lead: "the long callsign's DISCONNECT went without its IDENT". `MonitorStation` "long callsigns" (real
+audio): the CONNECT, CONNECT_ACK and IDENT show both full calls. `Callbook`, `TNCSession` (MYCALL VP2V/VE2ABC-15 OK
+uncut; VP2V/VE2ABCD, W1AW-07, K1-A WRONG). ctest 186/186 (Windows Release).
+
 ### BUG-TNC-STAGING-WRITE-LOSES-UNIT (FIXED 2026-12-10; found with BUG-TNC-PORTABLE-CALL-REFUSED) — P3 (TNC): a bulk unit that could not be staged was lost
 **Root cause:** `TNCSession` stages each bulk data unit (> the interactive size) as a temp file the modem reads at
 transfer start. The flush wrote it only `if (out.good())` and then handed the path to `modem_.sendFile` regardless:
@@ -28,8 +49,7 @@ unit's name maps every character but letters, digits and '-' to '_'.
 VE3//ABC still WRONG) and "a portable call's bulk unit stages to a real file" (with the validator fixed and the name
 not, the staged file does not exist). The wire already round-trips VA2MVR/P (`FrameV2`: CONNECT, CONNECT_ACK, hash,
 station ID). ctest 186/186 (Windows Release).
-**Not changed (reported):** every path cuts a callsign to 8 characters (`CALLSIGN_LEN`) while the TNC accepts up to
-15, so VE3/W1ABC leaves as VE3/W1AB and VA2MVR-15 as VA2MVR-1 (both ends cut alike, so a session still works).
+**Then:** the cut to 8 characters (VE3/W1ABC left as VE3/W1AB) is BUG-CALLSIGN-CUT-TO-8, fixed the same day.
 
 ### BUG-FILE-CANCEL-NAMES-NO-TRANSFER (FIXED 2026-12-10; found verifying BUG-QUEUED-FILE-DROPPED-SILENTLY) — P3 (protocol): a cancel's confirmation killed the next file
 **Root cause:** FILE_CANCEL named no transfer, so a confirmation of an earlier cancel and a new cancel were the same

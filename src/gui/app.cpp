@@ -4228,7 +4228,9 @@ void App::renderOperateTab() {
     // ========================================
     // Connection Row: Callsign input + buttons
     // ========================================
-    bool has_callsign = boundedCStringLen(settings_.callsign) >= 3;
+    // A callsign the protocol carries exactly (INV-CALLSIGN-CODEC-001); anything else is refused, never cut.
+    bool has_callsign = protocol::isValidCallsign(
+        std::string(settings_.callsign, boundedCStringLen(settings_.callsign)));
     auto conn_state = protocol_.getState();
 
     // Status line
@@ -4312,12 +4314,17 @@ void App::renderOperateTab() {
     ImGui::SetNextItemWidth(120);
     ImGui::InputText("##remotecall", remote_callsign_, sizeof(remote_callsign_),
                      ImGuiInputTextFlags_CharsUppercase);
+    const auto remote_parse =
+        protocol::parseCallsign(std::string_view(remote_callsign_, boundedCStringLen(remote_callsign_)));
+    if (!remote_parse.call && boundedCStringLen(remote_callsign_) > 0 && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", remote_parse.reason.c_str());
+    }
     ImGui::SameLine();
 
     float btn_w = 80;
     const bool ota_ready = !simulation_enabled_ || (ota_audio_ && ota_audio_->isConnected());
     ImGui::BeginDisabled(conn_state != protocol::ConnectionState::DISCONNECTED ||
-                         !has_callsign || boundedCStringLen(remote_callsign_) < 3 ||
+                         !has_callsign || !remote_parse.call ||
                          !ota_ready || monitor_ != nullptr);
     if (ImGui::Button("Connect", ImVec2(btn_w, 0))) {
         guiLog("Connect clicked: simulation=%d, remote='%s'", simulation_enabled_, remote_callsign_);

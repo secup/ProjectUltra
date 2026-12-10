@@ -428,7 +428,8 @@ bool Connection::tickDisconnectResponderGrace(uint32_t elapsed_ms) {
             if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
                 const uint64_t safe_finish_ms =
                     static_cast<uint64_t>(close_.ack_epoch_elapsed_ms) +
-                    2ULL * static_cast<uint64_t>(disconnectControlKeydownMs()) +
+                    static_cast<uint64_t>(disconnectControlKeydownMs()) +
+                    static_cast<uint64_t>(peerDisconnectControlKeydownMs()) +
                     static_cast<uint64_t>(
                         connection_policy::kCarrierSenseSackCoalesceMs);
                 if (safe_finish_ms >= disconnectRetryIntervalMs()) {
@@ -1082,6 +1083,7 @@ void Connection::transmitFrame(const Bytes& frame_data) {
     }
     LOG_MODEM(DEBUG, "Connection: TX %zu bytes", frame_data.size());
     const bool teardown_control = isDisconnectTeardownWireFrame(frame_data);
+    if (teardown_control) renderTeardownIdentLeadIfNeeded(frame_data);
     const bool can_expect_peer_reply =
         state_ == ConnectionState::CONNECTED ||
         (state_ == ConnectionState::DISCONNECTING && teardown_control);

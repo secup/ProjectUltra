@@ -13,6 +13,27 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: callsigns carried exactly, up to 11 characters and an SSID - WIRE BREAK (BUG-CALLSIGN-CUT-TO-8)
+
+**What was broken:** every path cut a callsign to 8 characters, the legal station ID included (8P/VE2ABC identified as
+8P/VE2AB, VA2MVR-15 as VA2MVR-1); the TNC accepted 15 and altered them silently.
+
+**What changed (WIRE BREAK - not interoperable with builds before it):** INV-CALLSIGN-CODEC-001.
+- `protocol::parseCallsign` (`frame_v2`) is the rule at every entry - GUI (`app.cpp`, `settings.cpp`, with the reason),
+  TNC (`isValidCallsignToken`), console (`callRefusal`), `ultra_tnc_config`, callbook (`Callbook::normalize`,
+  14 characters) - and `sanitizeCallsign` no longer shortens (`CALLSIGN_LEN` deleted).
+- ConnectFrame `SRC_CALL` = call64, 8 bytes (frame 36 -> 34 bytes; airtime unchanged). IDENT = call64 over seq + payload.
+  DISCONNECT / close ACK = call48 base (SSID from the source hash) or the long-base marker; a 10-11 character base keys
+  an IDENT ahead of each copy (`Connection::renderTeardownIdentLeadIfNeeded`, `StationCore`'s TxData path), and the
+  close's retry / ACK-repeat / hard timeout count it per side (`disconnectControlKeydownMs` /
+  `peerDisconnectControlKeydownMs`).
+- Hashes unchanged for callsigns of <= 8 characters. Recordings with the old CONNECT layout no longer decode their
+  CONNECT callsign (the frame fails the call64 check): replay fixtures need re-recording if they assert it.
+
+**Test verification:** `FrameV2` codec + every frame at 8-11 characters; `Protocol` two-station VP2V/VE2ABC-15 vs W1AW
+(connect, data, close with the IDENT lead; fails without it); `MonitorStation` long callsigns (real audio); `Callbook`;
+`TNCSession`. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: a TNC bulk unit that cannot be staged is kept, not lost (BUG-TNC-STAGING-WRITE-LOSES-UNIT)
 
 **What was broken:** a failed temp-file write still handed the modem the missing / partial file and cleared the
