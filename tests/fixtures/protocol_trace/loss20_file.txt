@@ -1,0 +1,62 @@
+    1.000 A tx CONNECT mcdpsk 5048 ms
+    1.000 A state CONNECTING TEST2B
+    6.200 B rx CONNECT
+    6.200 B tx connect-ack-tone 850 ms
+    6.200 B mode OFDM-CHIRP
+    6.200 B state CONNECTED TEST1A
+    6.200 B data-mode QPSK R1/2 cw8
+    7.200 A rx connect-ack-tone
+    7.200 A mode OFDM-CHIRP
+    7.200 A state CONNECTED TEST2B
+    7.200 A data-mode QPSK R1/2 cw8
+    9.250 A send file 8192 bytes
+    9.250 A tx burst w8000 x5 QPSK R1/2 cw8 anchor0 7560 ms
+   16.960 B rx burst g0 4/5
+   16.960 B tx tone-ack g3 mask 0000 rung 4 408 ms
+   17.520 A rx tone-ack g3 mask 0000
+   17.520 A tx burst w8004 x5 QPSK R1/2 cw8 anchor0 7560 ms
+   25.230 B rx burst g4 3/5
+   25.230 B tx tone-ack g4 mask 000a rung 4 408 ms
+   25.790 A rx tone-ack g4 mask 000a
+   25.790 A tx burst w8005 x5 QPSK R1/2 cw8 anchor0 7560 ms
+   33.500 B rx burst g5 5/5
+   33.500 B tx tone-ack g11 mask 0000 rung 4 408 ms
+   34.060 A rx tone-ack g11 mask 0000
+   34.060 A data-mode 64QAM R3/4 cw16
+   34.060 A tx burst w800c x6 64QAM R3/4 cw16 anchor0 6816 ms
+   41.030 B rx burst g12 5/6
+   41.030 B data-mode 64QAM R3/4 cw16
+   41.030 B tx tone-ack g14 mask 0006 rung 0 408 ms
+   41.590 A lost tone-ack: loss
+   50.720 A tx burst w800c x6 64QAM R3/4 cw16 anchor1 6816 ms
+   57.690 B rx burst g12 5/6
+   57.690 B file-received ok
+   57.690 B tx tone-ack g17 mask 0000 rung 4 408 ms
+   58.250 A lost tone-ack: loss
+   67.390 A tx burst w800c x6 64QAM R3/4 cw16 anchor1 6816 ms
+   74.360 B rx burst g12 6/6
+   74.360 B tx tone-ack g17 mask 0000 rung 2 408 ms
+   74.920 A rx tone-ack g17 mask 0000
+   74.920 A file-sent ok
+   74.920 A tx MODE_CHANGE ofdm 1416 ms
+   76.490 B rx MODE_CHANGE
+   76.490 B data-mode QPSK R1/2 cw8
+   76.490 B tx ACK ofdm 1416 ms
+   76.920 A disconnect
+   76.920 A tx DISCONNECT ofdm 1416 ms
+   76.920 A state DISCONNECTING 
+   78.060 A lost ACK: deaf (own transmitter)
+   79.480 B lost DISCONNECT: deaf (own transmitter)
+   84.920 A tx DISCONNECT mcdpsk 3320 ms
+   88.390 B cross MC-DPSK 16FSK-F R1/4
+   88.390 B data-mode 16FSK-F R1/4 cw3
+   88.390 B rx DISCONNECT
+   88.390 B tx ACK mcdpsk 3141 ms
+   91.690 A rx ACK
+   91.690 A state DISCONNECTED Disconnect complete
+   93.460 B tx ACK mcdpsk 3141 ms
+   96.760 A rx ACK
+   98.540 B tx ACK mcdpsk 3141 ms
+  101.840 A rx ACK
+  170.030 B state DISCONNECTED Remote disconnected
+  170.030 - end
