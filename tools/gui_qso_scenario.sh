@@ -81,6 +81,7 @@ RX_GAIN_DB=""
 SNR_PROFILE=""
 FULL_DUPLEX=0
 VOX=""
+RADIO_PATH=0
 # --monitor-listener[=DIAL_HZ]: a third, listen-only station (OTASim id MONITOR) at its own dial
 # (default 4.1 Hz, off both ends' +-CFO/2) records what it hears to OUT/monitor_rx.f32.
 MONITOR_LISTENER=0
@@ -157,6 +158,9 @@ usage() {
   printf '                                 sample, piecewise linear, both directions), e.g. 0:-3,120:-3,150:20.\n'
   printf '                                 The noise floor stays put and the signal rises and falls; sets\n'
   printf '                                 --snr-db to the profile'"'"'s maximum (default: none = fixed SNR)\n'
+  printf '  --radio-path                   Each station runs the radio path'"'"'s receive side at every TX:\n'
+  printf '                                 capture stopped until the key-down ends, the decoders'"'"'\n'
+  printf '                                 turnaround reset (default: fed the blanked audio, no reset)\n'
   printf '  --vox ATTACK_MS:HANG_MS        VOX-keyed radios: the first ATTACK_MS of a transmission never\n'
   printf '                                 reaches the air; the transmitter holds HANG_MS after the audio\n'
   printf '  --manual-accept[=DELAY_MS]     BRAVO asks before accepting calls; its scripted Accept clicks\n'
@@ -318,6 +322,7 @@ while [[ $# -gt 0 ]]; do
     --monitor-listener) MONITOR_LISTENER=1; shift ;;
     --monitor-listener=*) MONITOR_LISTENER=1; MONITOR_DIAL_HZ="${1#*=}"; shift ;;
     --vox) VOX="$2"; shift 2 ;;
+    --radio-path) RADIO_PATH=1; shift ;;
     --vox-unannounced) VOX_UNANNOUNCED=1; shift ;;
     --manual-accept) ACCEPT_DELAY_MS=0; shift ;;
     --manual-accept=*) ACCEPT_DELAY_MS="${1#*=}"; shift ;;
@@ -929,6 +934,7 @@ write_summary() {
       echo "MONITOR_RX=$OUT/monitor_rx.f32"
     fi
     echo "VOX=${VOX:-ptt}"
+    echo "RADIO_PATH=$RADIO_PATH"
     echo "MANUAL_ACCEPT_DELAY_MS=$([[ "$ACCEPT_DELAY_MS" == "-1" ]] && echo off || echo "$ACCEPT_DELAY_MS")"
     echo "SEED=$SEED"
     echo "ENV_NONDEFAULT='${ENV_NONDEFAULT:-}'"
@@ -1185,6 +1191,9 @@ fi
 if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
   BRAVO_ARGS+=(--vox-delay-ms "${VOX##*:}")   # the operator sets the radio's VOX delay
 fi
+if [[ "$RADIO_PATH" -eq 1 ]]; then
+  BRAVO_ARGS+=(--radio-path)
+fi
 if [[ "$ACCEPT_DELAY_MS" != "-1" ]]; then
   # The call waits for BRAVO's operator; --auto-accept (above) is the scripted Accept click.
   BRAVO_ARGS+=(--ask-before-accept --accept-delay-ms "$ACCEPT_DELAY_MS")
@@ -1224,6 +1233,9 @@ fi
 if [[ -n "$SCREENSHOTS" ]]; then
   ALPHA_ARGS+=(--screenshot "$OUT/alpha" --screenshot-at "$SCREENSHOTS")
 fi
+if [[ "$RADIO_PATH" -eq 1 ]]; then
+  ALPHA_ARGS+=(--radio-path)
+fi
 if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
   ALPHA_ARGS+=(--vox-delay-ms "${VOX##*:}")
 fi
@@ -1241,6 +1253,9 @@ if [[ -n "$THIRD_CALLER" ]]; then
   )
   if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
     CHARLIE_ARGS+=(--vox-delay-ms "${VOX##*:}")
+  fi
+  if [[ "$RADIO_PATH" -eq 1 ]]; then
+    CHARLIE_ARGS+=(--radio-path)
   fi
   HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/charlie" "$BIN/ultra_gui" "${CHARLIE_ARGS[@]}" >/dev/null 2>&1 &
 fi

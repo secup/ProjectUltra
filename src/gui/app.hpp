@@ -67,6 +67,13 @@ public:
         bool ask_before_accept = false;
         int accept_delay_ms = 0;
         int vox_delay_ms = -1;                // --vox-delay-ms: overrides the setting (-1 = setting)
+        // --radio-path (with -sim): each transmission runs the receive side of the radio path
+        // (doQueueRealTxSamples' hardware branch): the unread captured audio dropped, the decoders'
+        // turnaround reset (ModemEngine::clearRxBuffer(for_tx_echo)), and nothing fed to the
+        // receiver until the key-down ends (+ the PTT tail when PTT keys the radio), as a stopped
+        // capture device delivers nothing. Off: the receiver is fed the server's blanked audio while
+        // keyed, with no reset - a path no radio runs (B1, C2 in docs/ARCHITECTURE_PLAN.md).
+        bool sim_radio_path = false;
         std::string auto_send_file;           // file to send once CONNECTED (fires once)
         std::string auto_send_message;        // message to send once CONNECTED (fires once)
         int auto_message_start_delay_sec = 0; // wait N s after CONNECTED before first auto-message
@@ -157,8 +164,9 @@ private:
     // this frame's length from now (otherwise a MODE_CHANGE queued behind a long burst clears
     // tx_in_progress_ early and its retry deadline, held while keyed, runs out before the peer's
     // ACK can be decoded). +100 ms tail margin once.
+    static constexpr auto kKeyedTailMargin = std::chrono::milliseconds(100);
     std::chrono::steady_clock::time_point keyedUntilAfterQueuing(size_t duration_ms) const {
-        constexpr auto kTailMargin = std::chrono::milliseconds(100);
+        constexpr auto kTailMargin = kKeyedTailMargin;
         const auto now = std::chrono::steady_clock::now();
         auto start = now;
         if (tx_in_progress_.load(std::memory_order_relaxed) && tx_end_time_ - kTailMargin > now) {
@@ -481,6 +489,15 @@ private:
     void initOtaAudio();
     void stopOtaAudio();
     void pollOtaRx();
+    // --radio-path: the sim's receive feed stopped as the radio path stops capture (see
+    // Options::sim_radio_path). Main thread only (doQueueRealTxSamples, pollOtaRx).
+    void beginSimRadioTurnaround();
+    void armSimRadioCaptureRestart();
+    bool sim_rx_paused_ = false;
+    bool sim_rx_resume_armed_ = false;
+    std::chrono::steady_clock::time_point sim_rx_paused_at_{};
+    std::chrono::steady_clock::time_point sim_rx_resume_at_{};
+    size_t sim_rx_dropped_samples_ = 0;
     void appendRxLogLine(const std::string& msg);
     std::deque<std::string> snapshotRxLog() const;
     void clearRxLog();
