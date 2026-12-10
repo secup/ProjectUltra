@@ -420,6 +420,11 @@ add_executable(test_selective_repeat test_selective_repeat.cpp)
 target_link_libraries(test_selective_repeat PRIVATE ultra_core)
 add_test(NAME SelectiveRepeatARQ COMMAND test_selective_repeat)
 
+# L6 round_timing (T1): one DATA round, term by term, on ultra::airtime; the old model's table.
+add_executable(test_round_timing test_round_timing.cpp)
+target_link_libraries(test_round_timing PRIVATE ultra_core)
+add_test(NAME RoundTiming COMMAND test_round_timing)
+
 add_executable(test_selective_repeat_policy test_selective_repeat_policy.cpp)
 target_link_libraries(test_selective_repeat_policy PRIVATE ultra_core)
 add_test(NAME SelectiveRepeatPolicy COMMAND test_selective_repeat_policy)

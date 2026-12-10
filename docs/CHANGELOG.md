@@ -13,6 +13,31 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: L6 round_timing T1 - one DATA round, term by term, on the airtime model (no behaviour change)
+
+**Why.** The sender's retransmission timeouts are built on the protocol's own copies of the
+geometry (BUG-AIRTIME-MODELS-DRIFT). The wideband burst RTO (`unifiedBurstAckTimeoutMs`) prices the
+descriptor's chirp on every burst and reserves a second full anchor (2 x 1.2 s the encoder does not
+send on a warm burst), and prices the returning ACK as a ~0.2 s control frame, while the tone ACK it
+waits for is 0.4-6.8 s. The receiver caps its ACK to what the RTO leaves
+(`toneAckSymbolMsCapSinceAnchor`), so the phantom anchors have been paying for the ACK.
+
+**What.** `src/protocol/round_timing.{hpp,cpp}`: `dataRound(BurstShape, Keying, ack_symbol_ms)` and
+`dataRoundForSamples(...)` (a built burst's actual samples) return the round's terms - burst (airtime,
+keyed), receiver response envelope, decode lag, tone ACK, guard - and the RTO as their sum. No consumer
+reads it yet. CTest `RoundTiming`: the identities, and the table of every wideband rung (recommended
+codewords, the airtime-capped burst): round_timing with a warm descriptor and a 25 ms ACK prices
+1766 ms less than the old model on every rung; with the ACK at 100 ms (3.4 s, T2's no-regression arm)
+784 ms more.
+
+**Measured (for the guard; `ack_tail.py` over 93 GUI gate logs, 195 wideband rounds that pair a seeded
+burst end with a detected ACK):** ACK start after the burst's end p50 277 ms, p99 1970, max 2022 (incl.
+the receiver's lead-in and the VOX hang of the VOX runs); slack left before the window's end min 3.44 s;
+0 ACKs ended within 1.2 s of the deadline. 144 windows expired with no ACK (lost ACKs, not timing).
+n = 195 is too small for a p99.9; MC-DPSK and 500 Hz rounds are not paired by this parser yet.
+
+**Verification.** `RoundTiming` 18/18.
+
 ## 2026-12-10: foundation 4 - one airtime model, equal to the engine's output (no behaviour change)
 
 **What broke.** Nothing computed what the transmitter puts on the air from the transmitter's own
