@@ -169,28 +169,14 @@ inline bool latentStartupProbeAllowedByOperator() {
 // class-dependent spacing above): the posterior settles where it still looks as good as QPSK
 // R3/4. With structure acquisition, turbo data frames and the EVM climb (the production stack) that costs no
 // throughput. Measured comparisons: docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md.
-inline constexpr float kLatentSlopePerDbMeasured = 0.41f;  // median of the 8 usable measured fits
+inline constexpr float kLatentSlopePerDbMeasured = rung::kThetaSlopeWidePerDb;  // median of the 8 usable measured fits
                                                             // (0.37-0.49; 16QAM R3/4's 0.13 = floor)
 inline float latentSlopePerDb() { return kLatentSlopePerDbMeasured; }
 
 inline float latentThetaForRung(uint8_t idx) {
-    switch (idx) {  // measured for every rung (table above)
-        case kRungIdxQpskR14: return  4.9f;
-        case kRungIdxQpskR12: return  7.3f;
-        case kRungIdxQpskR23: return 10.3f;
-        case kRungIdxQpskR34: return 12.3f;
-        case kRungIdxQam8R23: return 14.7f;
-        case kRungIdxQam8R34: return 17.1f;
-        case kRungIdxQam16R12: return 13.7f;
-        case kRungIdxQam16R23: return 17.8f;
-        case kRungIdxQam16R34: return 19.5f;  // turbo: 16QAM R2/3 + 1.7 (LDPC: 22.0, floor)
-        case kRungIdxQam32R23: return 22.3f;  // turbo: 16QAM R2/3 + 4.5
-        // 16QAM R2/3 + the ITU Good spacing measured in one sweep (16QAM R2/3
-        // 12.1, 64QAM R2/3 18.8, R3/4 20.0 dB 50 %-FER points): +6.7 and +7.9 dB.
-        case kRungIdxQam64R23: return 24.5f;
-        case kRungIdxQam64R34: return 25.7f;
-        default: return 99.0f;
-    }
+    // measured for every rung (table above), held in the catalog (rung_catalog.hpp)
+    const rung::OfdmRung* r = rung::ofdm(idx);
+    return r != nullptr ? r->theta_wide_db : rung::kNoRungDb;
 }
 
 // PRIOR SEED. The connect-time automatic pick is a rung the ladder expects to WORK: its anchors
@@ -245,23 +231,11 @@ inline float latentSeedXForRung(uint8_t idx) {
 // FER falls one decade per 10 dB (logistic slope ln(10)/10 = 0.23 /dB in the tail) - QPSK R1/4
 // loses 40 % at 0 dB where the Rayleigh outage of its threshold predicts ~36 %. One lost frame in a
 // group therefore says less about x than on wideband, and the posterior moves less per group.
-inline constexpr float kLatentSlopePerDbNarrow = 0.29f;
+inline constexpr float kLatentSlopePerDbNarrow = rung::kThetaSlopeNarrowPerDb;
 inline float latentNarrowThetaForRung(uint8_t idx) {
-    switch (idx) {
-        case kRungIdxQpskR14: return -2.0f;
-        case kRungIdxQpskR12: return  0.2f;
-        case kRungIdxQpskR23: return  2.8f;
-        case kRungIdxQpskR34: return  4.4f;
-        case kRungIdxQam8R23: return  7.4f;
-        case kRungIdxQam8R34: return  9.4f;
-        case kRungIdxQam16R12: return  7.8f;
-        case kRungIdxQam16R23: return 11.0f;
-        case kRungIdxQam16R34: return 13.0f;
-        case kRungIdxQam32R23: return 17.8f;
-        case kRungIdxQam64R23: return 19.6f;
-        case kRungIdxQam64R34: return 22.0f;
-        default: return 99.0f;
-    }
+    // the table above, held in the catalog (rung_catalog.hpp)
+    const rung::OfdmRung* r = rung::ofdm(idx);
+    return r != nullptr ? r->theta_narrow_db : rung::kNoRungDb;
 }
 
 enum class LatentLinkGeometry : uint8_t { Wideband = 0, Narrowband = 1 };

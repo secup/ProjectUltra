@@ -614,6 +614,18 @@ sizing, Tc derivation), which read the raw value.
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
 
+- **QUEUED 2026-12-10 (with L7's RateController). The rate selector's switch-anchor pricing, never
+  true.** `Connection::latentRateCandidateGeometryFor(mod, rate, force_full_group_start)`
+  (`connection_arq.cpp:1128`): only `rateSwitchCarriesAnchor` sets the flag (`connection_rate.cpp:369`),
+  it is true only on OFDM_NARROW, and the 500 Hz branch clears it before returning, so the wideband
+  terms that price it (`force_full_group_start ? kWideOFDMFullAnchorExtraMs : 0u`, the
+  `+= kWideOFDMFullAnchorExtraMs`) never run and `candidate_full_anchor` (`connection_rate.cpp:353`) is
+  always false - its one reader is a log field (`:740`). Found by win dev's L7 read (2026-12-10), checked
+  by hand. **Scope:** the parameter, the two wideband terms, `candidate_full_anchor` and its log field.
+  **KEEP:** `rateSwitchCarriesAnchor` itself (the 500 Hz send path reads it, `connection_arq.cpp:1445`:
+  a switch to QPSK R1/4-R2/3 keeps the chirp anchor) and the send-side `force_full_group_start`
+  (`:1446`, `:1721`), which is live.
+
 - **R24 — DONE 2026-12-05. Test-only protocol API left by the protocol dead-helper sweep** (CHANGELOG
   2026-12-05). Each test moved onto the entry production uses, then the API went:
   - `Connection::setMessageSentCallback` / `on_message_sent_` and its 10 call sites: the 7

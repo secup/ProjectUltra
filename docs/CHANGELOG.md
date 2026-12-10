@@ -13,6 +13,43 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: Q6 R1 - the rung catalog, one record per data rung
+
+**What was wrong.** Each property of a data rung lived in its own `switch (rung)`. A reading of the code
+found the same rungs restated in 61 places. Splits found by reading,
+none changed here:
+- "dense" means canonical index >= 8PSK R2/3 for the burst-ceiling escalation and code rate >= R2/3
+  for the 16-frame window.
+- 16QAM R2/3's ITU Good 50 % point is 14.3 dB in one theta-offset base and 12.1 in another.
+- `coherentRungLocallyEnabled` reads the wideband ladder on a 500 Hz session too.
+- The canonical index is not monotone in theta (16QAM R1/2 13.7 dB below 8PSK R2/3's 14.7). Harmless
+  only while 16QAM R1/2 stays disabled.
+
+**What changed.** `src/protocol/rung_catalog.hpp` (new, INV-RUNG-001) holds one record per rung:
+- OFDM, in canonical order: (mod, rate), EVM threshold, MI code gap (and whether it was measured),
+  latent theta wideband / 500 Hz, TX crest gap;
+- MC-DPSK (words 13..15): modulation and up-step margin;
+- the shared constants: theta slopes, the joint MI gap, the 6.02 dB DPSK step.
+
+The canonical index `kRungIdx*` moved there from `waveform_selection.hpp`. These functions now read
+the record, each down to a couple of lines:
+- `evmDecodeThresholdDb`, `miCodeGapBits`;
+- `latentThetaForRung`, `latentNarrowThetaForRung`, the slopes;
+- `tx_level::ofdmBelowHandshakeDb`;
+- `coherentRungIndexFor`, `coherentRungFromIndex`;
+- `kMcDpskRungModulations`, `kMcDpskUpMarginDb`, `mcDpskUpMarginDbFor`, the MC-DPSK word base.
+
+No behaviour change. Next (R1b): frame geometry, ladder anchors and "enabled" per geometry, and
+up/down neighbours. Then each split settled on evidence.
+
+**Test:** `RungCatalog` (new). Every replaced table is frozen as it stood (ffc62d65) and must be equal
+for every input: all 256 rung words, every modulation x code rate. Also the catalog's order and
+round trips.
+**Test verification:** full ctest 208/208. `RungCatalog` 2079 checks, 0 failures. The TX golden
+vectors (`TxGolden`), engine traces (`EngineTrace`, `EngineTraceReplay`) and `Replay` are unchanged,
+so the change is an identity on the air and in the protocol. No GUI run: nothing a session computes
+can differ.
+
 ## 2026-12-10: L6 round_timing T2 - the wideband RTOs priced through round_timing (identity, no behaviour change)
 
 **What.** `computeWideOFDMAckTimeoutMs` (windowed round) and `unifiedBurstAckTimeoutFromPhysicalGeometryMs`

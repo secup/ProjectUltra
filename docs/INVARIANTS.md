@@ -1667,6 +1667,21 @@ group-boundary ACK and the VOX release - read the single-frame test, in every mo
 
 ## Rate Selection Invariants (2026-11-09)
 
+### INV-RUNG-001: every per-rung property lives in the rung's catalog record (2026-12-10)
+**Rule:** a data rung's properties are held once, in its record in the rung catalog
+(`src/protocol/rung_catalog.hpp`): the OFDM rungs in canonical order (`rung::kOfdm`, `rung::ofdm(id)`,
+`rung::ofdmId(mod, rate)`; the canonical index `kRungIdx*` is defined there) with their EVM decode
+threshold, MI code gap, wideband and 500 Hz latent 50 %-FER points and TX crest gap, and the MC-DPSK
+rungs (`rung::kMcDpsk`, session rung words 13..15) with their up-step margins. A function that answers
+a per-rung question reads the record; a new per-rung property is a new record field, never a new
+`switch (rung)`. Each column's measurement stays documented with its model (the header lists where).
+Not yet in the record (ARCHITECTURE_PLAN Q6 R1b): the frame geometry (codewords, pilot grid, ARQ
+window, "dense"), the connect ladders' anchors and "enabled", the up/down neighbours.
+**Why:** the same rung's numbers were restated in 61 places,
+each its own switch; two "dense" definitions and two 16QAM R2/3 Good 50 % points drifted apart unseen.
+**Test:** `RungCatalog` (every function the catalog replaced, frozen as it stood, equal for every input;
+the catalog's order and round trips).
+
 ### INV-RATE-EVM-001: EVM decode thresholds belong to ONE PHY configuration
 
 **Rule:** `evmDecodeThresholdDb` is the per-frame EVM SNR at which each rung's frame decodes half

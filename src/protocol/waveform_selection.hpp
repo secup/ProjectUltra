@@ -7,6 +7,7 @@
 #pragma once
 
 #include "protocol/frame_v2.hpp"  // WaveformMode
+#include "protocol/rung_catalog.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/types.hpp"        // CodeRate
 
@@ -292,31 +293,7 @@ inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
     return {Modulation::QPSK, CodeRate::R1_4};
 }
 
-// ═══════════ RX-AUTHORITY canonical rung index ═══════════
-// A WIRE-STABLE absolute index for every coherent wideband (mod, rate) rung —
-// knob-INDEPENDENT (unlike a ladder-array index, which depends on the ladder's
-// order) and NOT LadderRungId (a 3-bit waveform-level id; the whole
-// coherent family collapses to one value there). Carried in the tone-burst ACK's
-// reinterpreted [rate_hint|rung_cmd] bits (RX authority): the
-// RECEIVER measures the channel and commands the sender's next rung outright
-// (single decision-maker, sitting where the information is). 0 = no command.
-// Values fit 5 bits (1..31).
-enum : uint8_t {
-    kRungIdxNone = 0,
-    kRungIdxQpskR14 = 1,
-    kRungIdxQpskR12 = 2,
-    kRungIdxQpskR23 = 3,
-    kRungIdxQpskR34 = 4,
-    kRungIdxQam8R23 = 5,
-    kRungIdxQam8R34 = 6,
-    kRungIdxQam16R12 = 7,
-    kRungIdxQam16R23 = 8,
-    kRungIdxQam16R34 = 9,
-    kRungIdxQam32R23 = 10,  // rectangular 4 x 8 32QAM, cw16
-    kRungIdxQam64R23 = 11,  // square 64QAM, cw16
-    kRungIdxQam64R34 = 12,
-    kRungIdxCount = 13,  // first unassigned
-};
+// The canonical rung index (kRungIdx*) and every per-rung property: rung_catalog.hpp.
 
 // The authority field is five bits wide while canonical rung indices occupy only the
 // low nibble. Bit 4 marks the bounded R1/2->R2/3 startup command as a one-shot physical
@@ -329,49 +306,13 @@ static_assert(kRungIdxCount <= kRungAuthorityStartupProbeFlag,
 
 // (mod, rate) -> canonical index; kRungIdxNone when the pair is not a coherent rung.
 inline uint8_t coherentRungIndexFor(Modulation mod, CodeRate rate) {
-    if (mod == Modulation::QPSK) {
-        switch (rate) {
-            case CodeRate::R1_4: return kRungIdxQpskR14;
-            case CodeRate::R1_2: return kRungIdxQpskR12;
-            case CodeRate::R2_3: return kRungIdxQpskR23;
-            case CodeRate::R3_4: return kRungIdxQpskR34;
-            default: return kRungIdxNone;
-        }
-    }
-    if (mod == Modulation::QAM8) {
-        if (rate == CodeRate::R2_3) return kRungIdxQam8R23;
-        if (rate == CodeRate::R3_4) return kRungIdxQam8R34;
-        return kRungIdxNone;
-    }
-    if (mod == Modulation::QAM16) {
-        if (rate == CodeRate::R1_2) return kRungIdxQam16R12;
-        if (rate == CodeRate::R2_3) return kRungIdxQam16R23;
-        if (rate == CodeRate::R3_4) return kRungIdxQam16R34;
-        return kRungIdxNone;
-    }
-    if (mod == Modulation::QAM32 && rate == CodeRate::R2_3) return kRungIdxQam32R23;
-    if (mod == Modulation::QAM64 && rate == CodeRate::R2_3) return kRungIdxQam64R23;
-    if (mod == Modulation::QAM64 && rate == CodeRate::R3_4) return kRungIdxQam64R34;
-    return kRungIdxNone;
+    return rung::ofdmId(mod, rate);
 }
 
 // canonical index -> (mod, rate); QPSK R1/4 floor for anything unknown.
 inline CoherentPick coherentRungFromIndex(uint8_t idx) {
-    switch (idx) {
-        case kRungIdxQpskR14: return {Modulation::QPSK, CodeRate::R1_4};
-        case kRungIdxQpskR12: return {Modulation::QPSK, CodeRate::R1_2};
-        case kRungIdxQpskR23: return {Modulation::QPSK, CodeRate::R2_3};
-        case kRungIdxQpskR34: return {Modulation::QPSK, CodeRate::R3_4};
-        case kRungIdxQam8R23: return {Modulation::QAM8, CodeRate::R2_3};
-        case kRungIdxQam8R34: return {Modulation::QAM8, CodeRate::R3_4};
-        case kRungIdxQam16R12: return {Modulation::QAM16, CodeRate::R1_2};
-        case kRungIdxQam16R23: return {Modulation::QAM16, CodeRate::R2_3};
-        case kRungIdxQam16R34: return {Modulation::QAM16, CodeRate::R3_4};
-        case kRungIdxQam32R23: return {Modulation::QAM32, CodeRate::R2_3};
-        case kRungIdxQam64R23: return {Modulation::QAM64, CodeRate::R2_3};
-        case kRungIdxQam64R34: return {Modulation::QAM64, CodeRate::R3_4};
-        default: return {Modulation::QPSK, CodeRate::R1_4};
-    }
+    if (const rung::OfdmRung* r = rung::ofdm(idx)) return {r->mod, r->rate};
+    return {Modulation::QPSK, CodeRate::R1_4};
 }
 
 // Parse the live measurement overrides atomically.  A present-but-invalid field makes

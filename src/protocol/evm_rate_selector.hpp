@@ -121,24 +121,10 @@ namespace protocol {
 // higher than QPSK frames. Below ~15 dB thermal noise dominates and the rungs agree to within
 // 0.1-0.3 dB — and every threshold above sits there — so a frame measured on one rung predicts
 // another's waterfall without a per-rung correction where the decision is made.
-inline float evmDecodeThresholdDb(uint8_t rung) {
-    switch (rung) {
-        case kRungIdxQpskR14: return 3.8f;
-        case kRungIdxQpskR12: return 4.7f;
-        case kRungIdxQpskR23: return 6.05f;
-        case kRungIdxQpskR34: return 6.65f;
-        case kRungIdxQam8R23: return 9.1f;
-        case kRungIdxQam8R34: return 10.0f;
-        case kRungIdxQam16R12: return 10.85f;
-        case kRungIdxQam16R23: return 11.75f;
-        case kRungIdxQam16R34: return 12.3f;   // 16QAM R2/3 + 0.55, measured
-        case kRungIdxQam32R23: return 15.5f;   // 16QAM R2/3 + 3.76, measured
-        // 64QAM, measured the same way (decoded frames' EVM at the 50 %-FER SNR,
-        // relative to 16QAM R2/3; that sweep reproduces 32QAM's +3.76 exactly): +5.65 / +6.20.
-        case kRungIdxQam64R23: return 17.4f;
-        case kRungIdxQam64R34: return 17.95f;
-        default: return 99.0f;
-    }
+inline float evmDecodeThresholdDb(uint8_t id) {
+    // eta per rung: the catalog (rung_catalog.hpp), measured as described above.
+    const rung::OfdmRung* r = rung::ofdm(id);
+    return r != nullptr ? r->evm_eta_db : rung::kNoRungDb;
 }
 
 // CROSS-CONSTELLATION THRESHOLDS. Each eta_r above is measured on rung r's OWN frames,
@@ -181,22 +167,12 @@ inline constexpr float kEvmDecodeSlopePerDb = 3.0f;
 // In this domain the IF filter moves no rung's threshold by more than 0.2 dB (the pooled EVM's moved up
 // to 1.2), and the group outcomes' log-loss over the five F rungs is 2252 with per-rung pooled-EVM
 // thresholds, 1550 with one joint gap and 1504 per rung.
-inline constexpr double kMiCodeGapJointBits = 0.045;
+inline constexpr double kMiCodeGapJointBits = rung::kMiGapJointBits;
 inline constexpr double kMiWaterfallBits = 0.012;
-inline double miCodeGapBits(uint8_t rung) {
-    switch (rung) {
-        case kRungIdxQpskR14: return 0.090;
-        case kRungIdxQpskR12: return 0.050;
-        case kRungIdxQpskR23: return 0.040;
-        case kRungIdxQpskR34: return 0.035;
-        case kRungIdxQam8R23: return 0.055;
-        case kRungIdxQam16R23: return 0.040;
-        case kRungIdxQam16R34: return 0.035;
-        case kRungIdxQam32R23: return 0.050;
-        case kRungIdxQam64R23: return 0.030;
-        case kRungIdxQam64R34: return 0.030;
-        default: return kMiCodeGapJointBits;
-    }
+inline double miCodeGapBits(uint8_t id) {
+    // gap per rung: the catalog (rung_catalog.hpp), measured as described above.
+    const rung::OfdmRung* r = rung::ofdm(id);
+    return r != nullptr ? r->mi_gap_bits : kMiCodeGapJointBits;
 }
 inline double exactCodeRate(CodeRate rate) {
     switch (rate) {

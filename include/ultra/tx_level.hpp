@@ -21,6 +21,7 @@
 // sessions); the GUI then learned an average over whatever rungs it had sent. The rungs span
 // -3.1 dB (QPSK R1/4) to +1.0 dB (64QAM R3/4).
 
+#include "protocol/rung_catalog.hpp"
 #include "ultra/peak_control.hpp"
 #include "ultra/types.hpp"
 
@@ -36,22 +37,10 @@ inline float ofdmBelowHandshakeDb(Modulation mod, CodeRate rate) {
     // GUI-gate TX recordings with whitened control frames (2026-11-10). A diagnostic switch
     // (ULTRA_PEAK_CONTROL=0), not re-measured per rung.
     if (!peak_control::enabled()) return 1.0f;
-    struct Row {
-        Modulation mod;
-        CodeRate rate;
-        float db;
-    };
-    // CTest TxLevelModel, 2026-12-10 (VE2ABC -> W1AW, three full frames per burst, second burst).
-    static constexpr Row kRows[] = {
-        {Modulation::QAM64, CodeRate::R3_4, 0.93f},  {Modulation::QAM64, CodeRate::R2_3, 0.96f},
-        {Modulation::QAM32, CodeRate::R2_3, -0.01f}, {Modulation::QAM16, CodeRate::R3_4, -0.96f},
-        {Modulation::QAM16, CodeRate::R2_3, -1.03f}, {Modulation::QAM8, CodeRate::R3_4, -1.71f},
-        {Modulation::QAM8, CodeRate::R2_3, -1.73f},  {Modulation::QAM16, CodeRate::R1_2, -1.07f},
-        {Modulation::QPSK, CodeRate::R3_4, -2.31f},  {Modulation::QPSK, CodeRate::R2_3, -2.86f},
-        {Modulation::QPSK, CodeRate::R1_2, -2.83f},  {Modulation::QPSK, CodeRate::R1_4, -3.13f},
-    };
-    for (const auto& r : kRows) {
-        if (r.mod == mod && r.rate == rate) return r.db;
+    // CTest TxLevelModel, 2026-12-10 (VE2ABC -> W1AW, three full frames per burst, second burst);
+    // held in the rung catalog.
+    if (const auto* r = protocol::rung::ofdm(protocol::rung::ofdmId(mod, rate))) {
+        return r->tx_crest_below_handshake_db;
     }
     return std::numeric_limits<float>::quiet_NaN();
 }
