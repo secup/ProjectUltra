@@ -328,6 +328,18 @@ if(SDL2_FOUND)
     target_compile_definitions(test_audio_device_policy PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(test_audio_device_policy PRIVATE ultra_core)
     add_test(NAME AudioDevicePolicy COMMAND test_audio_device_policy)
+
+    # INV-TX-AIR-END-001: a transmission ends when its last sample is on the air.
+    add_executable(test_audio_tx_playout
+        test_audio_tx_playout.cpp
+        ../src/gui/audio_engine.cpp
+    )
+    target_include_directories(test_audio_tx_playout PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    )
+    target_compile_definitions(test_audio_tx_playout PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(test_audio_tx_playout PRIVATE ultra_core)
+    add_test(NAME AudioTxPlayout COMMAND test_audio_tx_playout)
 else()
     message(STATUS "test_tnc_bridge disabled: SDL2 not found")
 endif()

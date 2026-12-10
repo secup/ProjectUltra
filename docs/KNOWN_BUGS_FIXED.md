@@ -3,6 +3,30 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-PTT-RELEASE-BEFORE-AIR-END (FIXED 2026-12-10, found the same day; ARCHITECTURE_PLAN C1) — P1 on a rig with fast PTT: the end of every transmission was cut off the air
+**Symptom (measured, no rig):** the GUI dropped PTT `tx_tail_ms` (50 ms) after the transmit queue emptied. Through
+a loopback (CoreAudio -> BlackHole 2ch -> capture, 2026-12-10), a sample handed out at position k of an output
+callback's buffer is heard callback + one period + k/rate + 15-26 ms: at the default 8192-sample period the
+transmission's last sample left the device ~100-275 ms after the PTT release. Every transmission ends with 50 ms
+of silence (`kDefaultTxTailMs`); the rest was signal: up to ~225 ms of the last OFDM frame, or about half a
+12 ms-symbol tone ACK (0.41 s), never transmitted on a rig that unkeys at once (serial RTS/DTR PTT). CAT PTT
+(100-500 ms through rigctld) hid it; no gate runs a sound card. The TNC keyed from a queue-time sample count
++ 100 ms or a non-empty queue, then a 200 ms tail: up to a few tens of ms cut at the default period.
+**Root cause:** "the queue is empty" was read as "the transmission is over". SDL double-buffers the device: the
+callback that empties the queue hands its buffer out one buffer ahead of the air.
+**Fix:** INV-TX-AIR-END-001. `AudioEngine::renderOutput` (the output callback's body) records where the last
+handed-out TX sample airs (callback + (buffer + its position) / rate); `isTxPlayedOut()` = queue empty and that
+time reached. The GUI ends `tx_in_progress_` (StationCore's `tx_active`) there, then the PTT tail and the
+receiver's release; the TNC's PTT (`TNCBridge::tick`), `tx_active` and receive blanking use it. The TNC's 200 ms
+tail stays (now longer than needed; C4).
+**Test:** CTest `AudioTxPlayout` drives `renderOutput` with its own clock: a 10000-sample transmission empties the
+queue in the second callback and is played out only one buffer + 1808 samples later; back-to-back transmissions
+extend it; a Stop TX keeps the buffer already handed out. `tools/measure_tx_playout` measures a platform's
+device against the estimate (loopback device or cable). On CoreAudio -> BlackHole 2ch (2026-12-10), clean bursts
+only: period 8192 - tone end heard 313.7-325.5 ms after the queue emptied, 14.9-25.7 ms beyond the estimate
+(7 bursts); 4096 - 143.0-154.8, 14.9-25.6 (9); 1024 - 36.5-48.2, 15.0-25.7 (10). The estimate holds at every
+period; the 50 ms PTT tail covers what remains.
+
 ### BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED (FIXED 2026-12-10) — P2 (the target holds a dead session for 240 s): a call cancelled after its CONNECT went out never told the target
 **Symptom:** CTest TncScenarioSessions, scenario `cancel` (AWGN 10, seed 42), failed once the PING removal
 (88a17abc) made the CONNECT the call's first frame: BRAVO decoded ALPHA's CONNECT, answered it and went

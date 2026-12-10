@@ -4526,7 +4526,11 @@ void App::renderOperateTab() {
             if (std::chrono::steady_clock::now() >= tx_end_time_) {
                 tx_in_progress_ = false;
             }
-        } else if (audio_.isTxQueueEmpty()) {
+        } else if (audio_.isTxPlayedOut()) {
+            // The transmission is over when its last sample is on the air, not when the queue
+            // empties: up to two device periods later (INV-TX-AIR-END-001; at the default period
+            // the queue rule dropped PTT ~100-275 ms before the audio ended,
+            // BUG-PTT-RELEASE-BEFORE-AIR-END). The PTT tail covers the device's own latency.
             tx_in_progress_ = false;
             if (ptt_active_) {
                 ptt_release_pending_ = true;

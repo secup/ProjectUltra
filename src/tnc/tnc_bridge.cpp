@@ -902,7 +902,8 @@ void TNCBridge::tick(uint32_t elapsed_ms) {
         audio_.clearTxQueue();
         tx_queue_last_size_ = 0;
     }
-    onAudioQueueState(!audio_.isTxQueueEmpty(), elapsed_ms);
+    // Keyed until the last sample is on the air, then the PTT tail (INV-TX-AIR-END-001).
+    onAudioQueueState(!audio_.isTxPlayedOut(), elapsed_ms);
 
     if (failed_receive_disconnect_.exchange(false, std::memory_order_acq_rel) &&
         engine_.getState() == protocol::ConnectionState::CONNECTED) {
