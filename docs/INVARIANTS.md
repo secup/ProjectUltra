@@ -1244,7 +1244,7 @@ frame sends, learned by encoding random frames), (2) demodulates it jointly with
 (`MultiCarrierDPSKDemodulator::jointMfskSoftBits`: the posterior of the sent tone is shared, each
 copy's amplitude re-estimated from it; summing per-copy BIT LLRs instead loses ~2 dB at 4 copies),
 all held copies then each leave-one-out, at most 8 copies within 150 s of the decoder's monotonic
-sample clock (`lifetime_fed_`; `reset()` restarts `total_fed_` on every TX echo clear), and accepts a
+sample clock (`lifetime_fed_`; `reset()` restarts `total_fed_`), and accepts a
 combined decode only if the NEW copy's PARITY tones agree with the decoded codeword
 (`handshake_mfsk::parityAgreementZ` >= 3), (3) treats a copy whose parity tones match an
 already-decoded frame's beyond 5 sigma of the 1/16 chance rate as that frame again, so a responder
@@ -1850,6 +1850,28 @@ keyed for its VOX delay after its audio stops, so every answer inside it was nev
 release is not observable from the far side (an SSB transmitter with no audio radiates nothing), so
 the station that knows it announces it.
 
+### INV-RX-KEYED-001: a keyed station's receiver is fed zeros at its sample clock, never a gap, and no decoder is reset for a transmission (2026-12-10)
+
+**Rule:** while this station transmits, and for the receiver's recovery after the release
+(`AudioEngine::receiveRecoveryMs`: the 20 ms T/R recovery OTASim models + one capture buffer), the
+receiver is fed digital silence, sample for sample, from a capture that keeps running
+(`AudioEngine::setRxKeyed`; the GUI keys it in `doQueueRealTxSamples` and releases it with the
+transmission: at the TX queue's end, or after the PTT tail when PTT keys the radio; `ultra_tnc`'s
+`receiveBlankedWhileKeyed` uses the same hold). Nothing is dropped and no decoder is reset for a
+transmission (`ModemEngine::clearRxBuffer` is for a file cancel's drain and the monitor handing the
+receiver back). The simulator's half-duplex blanking feeds the same zeros; `gui_qso_scenario.sh
+--radio-path` runs the GUI radio path's keying in the sim.
+
+**Why:** everything that times the air counts fed samples: the tone ACK monitor's 1 s duplicate window,
+the warm-sync arrival seeded from our own transmission, the reply windows, the combiner's clock. With the
+capture stopped for each transmission (the GUI until 2026-12-10), fed time ran short by every key-down,
+and the sender dropped the peer's next 12 ms tone ACK as a duplicate of the last one (ACK + turnaround +
+reply ~0.9 s of FED audio however long the burst between them): AWGN 20, 490 bps with 3 ACK timeouts on
+the radio path, 880 with none on the sim path (BUG-GUI-RADIO-TX-CAPTURE-GAP). The per-transmission reset
+cost the MC-DPSK decoders their CFO tracker and the sender-side tone-ACK re-centre (INV-CFO-007) at every
+key-down. Zeros keep the own-TX echo out as the capture stop did (f569d25d: a laptop speaker into its
+microphone decoded its own PING).
+
 ### INV-LONE-RATE-001: a DATA frame sent on its own rides the lowest rate on the session's pilot grid that holds it
 
 **Rule:** a wideband OFDM DATA frame encoded on its own (`encodeFrame` / `encodeFrameLight`, not a burst
@@ -2201,8 +2223,8 @@ to its own, both ways. Control frames are narrowband when the operator asks (`se
 the current call is narrowband (the PING / PONG and handshake frames heard while not connected); the
 protocol's OFDM_NARROW override follows each PING / PONG while idle or probing. A call ends at every
 DISCONNECTED (StationCore), a session's end, a connection reset and our own PING (`ModemEngine::endCall`,
-`StreamingDecoder::endCallBandwidth`): detection WIDE, idle waveform wideband. Never on the turnaround's
-echo-clear reset.
+`StreamingDecoder::endCallBandwidth`): detection WIDE, idle waveform wideband. Never on
+`ModemEngine::clearRxBuffer`'s reset (a file cancel's drain, the monitor handing the receiver back).
 **Why:** a narrowband reading that nothing undid made every later caller narrowband until restart and left
 the idle receiver deaf to wideband chirps (BUG-STICKY-NARROWBAND-DETECTION, BUG-FALSE-NARROWBAND-LOCK).
 **Test:** `CallBandwidth` (ModemEngine and StationCore; narrowband then wideband callers, receive gain

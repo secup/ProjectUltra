@@ -102,7 +102,20 @@ public:
     void resumeInput();
     bool isCapturing() const { return capturing_; }
     void clearRxBuffer();  // Clear captured audio buffer
-    void setRxMuted(bool muted) { rx_muted_ = muted; }  // Prevent callback from firing
+    // Half duplex: while the transmitter is keyed the captured audio is delivered as zeros, sample
+    // for sample, and for receiveRecoveryMs() after the release. Capture keeps running, so the
+    // receiver's timeline keeps the device clock (every fed-sample timing counts real time) and
+    // nothing this station transmits reaches it - the received audio of a keyed transceiver, and
+    // what the simulator's half-duplex blanking feeds (BUG-GUI-RADIO-TX-CAPTURE-GAP: until
+    // 2026-12-10 the GUI stopped capture while keyed). ultra_tnc blanks with the same hold.
+    void setRxKeyed(bool keyed);
+    bool rxKeyed() const { return rx_keyed_.load(std::memory_order_acquire); }
+    // After the transmitter releases, the received audio is still ours for the receiver's T/R
+    // recovery (kRxRecoveryMs, the figure OTASim's half-duplex model uses; real rigs 5-30 ms) plus
+    // the capture path's buffering (one device buffer): samples recorded while keyed are read up to
+    // that much later.
+    static constexpr int kRxRecoveryMs = 20;
+    int receiveRecoveryMs() const;
     SDL_AudioStatus getInputStatus() const;
     Uint32 getQueuedInputBytes() const;
 
@@ -149,7 +162,8 @@ private:
     // State
     std::atomic<bool> capturing_{false};
     std::atomic<bool> resume_capture_after_pause_{false};
-    std::atomic<bool> rx_muted_{false};  // Prevent RX callback from firing during TX
+    std::atomic<bool> rx_keyed_{false};  // setRxKeyed: captured audio delivered as zeros
+    std::atomic<int64_t> rx_keyed_hold_until_ns_{0};  // steady_clock: zeros after the release
     bool initialized_ = false;
     bool owns_audio_subsystem_ = false;
 

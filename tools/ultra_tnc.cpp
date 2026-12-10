@@ -534,9 +534,9 @@ public:
     }
 
     // Receive is blanked from the moment our own audio is queued until the PTT tail has run out
-    // (TNCBridge::kPttTailMs: the output path is still playing), plus the receiver's T/R recovery
-    // (20 ms, the figure OTASim's half-duplex model uses) and the capture path's buffering (one
-    // device buffer): samples recorded while keyed can be read up to that much later.
+    // (TNCBridge::kPttTailMs: the output path is still playing), plus the receiver's recovery
+    // (AudioEngine::receiveRecoveryMs: T/R recovery + one capture buffer, the GUI's hold too):
+    // samples recorded while keyed can be read up to that much later.
     bool receiveBlankedWhileKeyed() {
         const auto now = std::chrono::steady_clock::now();
         const bool queue_busy = !audio_.isTxQueueEmpty();
@@ -550,9 +550,8 @@ public:
             if (!tx_audio_seen_) return false;
             last_tx = last_tx_audio_;
         }
-        const double capture_ms = 1000.0 * static_cast<double>(audio_.getBufferSize()) / kSampleRate;
         const auto hold = std::chrono::milliseconds(
-            ultra::tnc::TNCBridge::kPttTailMs + kRxRecoveryMs + static_cast<int>(std::ceil(capture_ms)));
+            static_cast<int>(ultra::tnc::TNCBridge::kPttTailMs) + audio_.receiveRecoveryMs());
         return now - last_tx < hold;
     }
 
@@ -699,8 +698,6 @@ private:
         }
         return true;
     }
-    // Half-duplex receive blanking (receiveBlankedWhileKeyed).
-    static constexpr int kRxRecoveryMs = 20;
     // queueTx runs on whichever thread keys: the main loop's tick, a decode thread (a burst or tone
     // ACK keyed inside onRxData), the TNC server's reactor (a host CONNECT / DISCONNECT keys from
     // inside the command). This leaf lock (no other lock taken under it) orders the TX bookkeeping

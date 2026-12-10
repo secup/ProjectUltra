@@ -39,7 +39,7 @@ and whatever arrives is decoded. A wrong choice costs one burst; there is no sta
   listener can acquire it cold.
 - **Shared across the two decoders:** the tone-ACK monitor runs on the primary only (ACKs are the same
   tones for both waveforms); the listen-before-ACK air-end gate and carrier sense take the larger /
-  either; the TX echo clear applies to both; per-frame measurements (SNR, fading, physical SNR) are
+  either; the TX echo clear applied to both (gone 2026-12-10: a keyed receiver is fed zeros and no decoder is reset, INV-RX-KEYED-001); per-frame measurements (SNR, fading, physical SNR) are
   answered by the decoder that delivered the frame.
 
 ## What it replaces (dual-listen on)
