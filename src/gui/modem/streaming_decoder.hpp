@@ -381,6 +381,7 @@ public:
 
     // Burst group size (frames per physical group) when no descriptor declares it.
     void setBurstGroupSize(int size);
+    void applyPendingBurstGroupSizeLocked();
     // BURST_HEADER consume path — the wire descriptor group size always wins
     // immediately; the config setter above is the descriptor-missed FALLBACK,
     // ignored while a descriptor-declared group is mid-collection (a policy
@@ -2316,6 +2317,10 @@ private:
     // descriptor-switch adopt fires ~2 ms after header consume, BEFORE any frame is
     // collected, so a buffer test would let the policy overwrite the group size.
     bool descriptor_group_size_locked_ = false;
+    // setBurstGroupSize's request (any thread, under M), applied by the owner at its boundary
+    // (applyPendingBurstGroupSizeLocked; BUG-BURST-GROUP-SIZE-CROSS-THREAD).
+    int req_burst_group_size_ = 8;
+    bool pending_burst_group_size_ = false;
     static constexpr int BURST_TIMEOUT_MS_BASE = 8000;  // 4 frames × ~0.7s + margin
 
     // MC-DPSK continuous burst state. The first frame is decoded through the

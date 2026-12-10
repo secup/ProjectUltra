@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The decoder's burst group size is the decode thread's (BUG-BURST-GROUP-SIZE-CROSS-THREAD)
+
+**What was broken:** `ModemEngine::setDataMode`, on whatever thread changes the session, set the decoder's fallback
+burst group size directly: it read the decode thread's descriptor lock and wrote the size the decode thread collects
+groups by (TSan, toneack).
+
+**What changed:** `streaming_decoder.{hpp,cpp}`: `setBurstGroupSize` posts a request under the ring mutex; the owner
+applies it (`applyPendingBurstGroupSizeLocked`) at its boundary after the geometry reset, keeping the
+descriptor-declared-group-in-flight rule.
+
+**Test verification:** CTest `ResetFeedRaceGroupSize` (new arm; MSVC passes before and after, the fail-before is
+the TSan report). Full ctest 181/181 (Windows Release).
+
 ## 2026-12-09: One thread at a time uses the TX encoder (BUG-ENCODER-CROSS-THREAD)
 
 **What was broken:** the protocol tick keys queued frames from the main loop outside the protocol's mutex
@@ -23,7 +36,11 @@ could run on a freed waveform (MSVC: heap corruption / access violation, 3/3).
 **What changed:** `modem_engine.{hpp,cpp}`, `modem_mode.cpp`: `ModemEngine::tx_mutex_` (recursive), held by every
 function that touches the encoder or the TX configuration. Lock order protocol -> TX -> decoder ring.
 
-**Test verification:** CTest `ResetFeedRaceEncoder` (new arm): before 3/3 crash, after 5/5 pass. Full ctest
+**Test verification:** CTest `ResetFeedRaceEncoder` (new arm): before 3/3 crash, after 5/5 pass. Longest hold of `tx_mutex_` (Windows
+Release, this workstation): one burst encode, ~270 ms for 16 OFDM frames (QPSK R1/4 or 32QAM R2/3), ~620 ms for three
+MC-DPSK frames (16-FSK or DQPSK R1/4, 22 s of audio). Bursts and tone ACKs are encoded inside the protocol's mutex
+already, so a thread that takes it waited that long before; the one new waiter is the tick's queued-frame send on the
+main loop, which waits at most one such encode - as long as the main loop spends keying a burst from its own tick. Full ctest
 180/180 (Windows Release). TSan on the Mac pending.
 
 ## 2026-12-09: The RX address filter's callsign is safe to change while frames are delivered (BUG-FILTER-CALLSIGN-CROSS-THREAD)

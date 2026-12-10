@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-BURST-GROUP-SIZE-CROSS-THREAD (FIXED 2026-12-09; threading sweep, found by TSan on toneack) — P3: the decoder's fallback burst group size was set off the decode thread
+**Root cause:** `ModemEngine::setDataMode` (any thread that changes the session: the feeder in a tone CONNECT_ACK
+callback, the main loop's tick, a decode thread delivering a frame) called `StreamingDecoder::setBurstGroupSize`,
+which read `descriptor_group_size_locked_` and wrote `burst_group_size_` with no lock. Both are the decode thread's:
+it sets the lock on a BURST_HEADER, clears it at every group end, and collects groups by the size (TSan, Mac, toneack
+rep 3: the read in setBurstGroupSize against the write in processBuffer under the ring mutex). A bool and an int; no
+crash path found: the size is sanitized, and a torn decision could at worst apply the fallback size to a group in flight
+(phantom frames / misplaced deinterleaving, the failure the lock exists to stop).
+**Fix:** requested/applied, as INV-DECODER-OWNER-001: `setBurstGroupSize` posts `req_burst_group_size_` under the ring
+mutex; `applyPendingBurstGroupSizeLocked` applies it on the owner (at once when `ownerContextLocked()`, else at the
+boundary right after `applyPendingActiveBurstDescriptorGeometryReset`), where the descriptor-lock rule is decided on
+the thread that owns the lock. Every other decoder setter reached from `setDataMode` / `setConnected` /
+`setWaveformMode` was checked: atomics, the ring mutex, or the CFO tracker's own lock.
+**Evidence:** CTest `ResetFeedRaceGroupSize` (`ULTRA_RESET_FEED_MODE=groupsize`, new): the engine's decode thread
+decodes descriptor-led OFDM bursts while a session thread calls `ModemEngine::setDataMode` (~1300 times), then the
+thread stops and the last two bursts must deliver whole groups (3/3 PASS). On MSVC the arm passes before and after (no
+TSan); its fail-before is the toneack TSan report. TSan of the new arm on the Mac pending.
+Seen while writing it (not fixed, not proven harmful in a session): in a connected OFDM session every
+`ModemEngine::setDataMode`, even to the mode in force, goes through `setConnectedOFDMMode` and rebuilds the decoder,
+which loses a burst in flight (the arm loses all four it races over).
+
 ### BUG-ENCODER-CROSS-THREAD (FIXED 2026-12-09; threading sweep) — P1: two threads used the TX encoder at once; a session change freed the waveform an encode was using
 **Root cause:** `StreamingEncoder` has no thread of its own and no lock; `ModemEngine` let any thread use it. The
 protocol keys a queued frame from the main loop OUTSIDE its mutex (`ProtocolEngine::tick`: `on_tx_data_` ->

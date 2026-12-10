@@ -289,7 +289,20 @@ void StreamingDecoder::applyPendingActiveBurstDescriptorGeometryReset() {
     clearActiveBurstDescriptorGeometry();
 }
 
+// Any thread (ModemEngine::setDataMode runs on whichever thread changes the session): the size is
+// posted under M and applied by the decode thread at its boundary, where the descriptor lock below is
+// its own state (BUG-BURST-GROUP-SIZE-CROSS-THREAD).
 void StreamingDecoder::setBurstGroupSize(int size) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    req_burst_group_size_ = ofdm_link_adaptation::sanitizeBurstGroupSize(size);
+    pending_burst_group_size_ = true;
+    if (ownerContextLocked()) applyPendingBurstGroupSizeLocked();
+}
+
+// On the owner, under M.
+void StreamingDecoder::applyPendingBurstGroupSizeLocked() {
+    if (!pending_burst_group_size_) return;
+    pending_burst_group_size_ = false;
     // While a group is mid-collection the size in force came from THAT group's
     // own BURST_HEADER descriptor — the receiver self-describes from the wire and
     // must NOT be overwritten by a config/policy write racing in between
@@ -298,7 +311,7 @@ void StreamingDecoder::setBurstGroupSize(int size) {
     // whose noise-vs-noise "SNR" poisons the ACK staircase; a mismatched size
     // also scrambles deinterleaving). Drop the config value while locked; the
     // next group's descriptor overrides it anyway.
-    const int sanitized = ofdm_link_adaptation::sanitizeBurstGroupSize(size);
+    const int sanitized = req_burst_group_size_;
     if (descriptor_group_size_locked_) {
         // Dropped, not stashed: every multi-frame group's own descriptor re-declares
         // the size (the config value is only the descriptor-missed fallback), so a
@@ -689,6 +702,7 @@ void StreamingDecoder::processBuffer() {
         // Retire descriptor-owned Z before any queued waveform rebuild. This
         // covers lifecycle/overflow resets requested off the decode thread.
         applyPendingActiveBurstDescriptorGeometryReset();
+        applyPendingBurstGroupSizeLocked();
         // Connected-OFDM-mode rebuild MUST run before descriptor-driven rate
         // change (it constructs the waveform_ that the rate change then
         // reconfigures). Both routes through deferred pending so RX never
