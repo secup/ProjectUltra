@@ -13,6 +13,32 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: Mac verification of the second threading landing (eleven thread fixes and `ultra prx`'s session DATA)
+
+The commits below (written on Windows: BUG-BURST-GROUP-SIZE-CROSS-THREAD to BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD, and
+BUG-PRX-NO-SESSION-OFDM-DATA) landed together on main 4d26983f, the base of every A/B below. The landed code is the
+Windows tip 395c3f21's, plus main's packaging script.
+- Full ctest 184/184 on the landed tree. Replay corpus: IDENTICAL.
+- ThreadSanitizer per commit (macOS, `test_reset_feed_race` arms, 0 warnings): groupsize x3 (after its wait was bounded
+  by work: under TSan its first 5 s wall-clock wait decoded nothing), crossing x3, connectrx x3, rxtime x3, plus
+  toneack, encoder, listener, callsign, thread and sync on each. The App, TNC and AudioEngine commits have no CTest
+  that reaches them: reviewed (lock order, no join or protocol call under the new locks; the TNC's TX gate holds
+  across the audio teardown, whose threads only move samples).
+- GUI paired A/B, seeds 41-44, 7.3 Hz CFO, two lanes: 48/48 PASS in both arms, no crash in any log. Totals base ->
+  test: AWGN 20 dB (4 KB, monitor listener) 152 -> 151 s; Good 10 (4 KB) 220 -> 222; Good 0 (2 KB) 1545 -> 1614; 500 Hz
+  AWGN 10 behind its filter 309 -> 313; AWGN -6 (1 KB) 876 -> 874; Good -6 (1 KB) 1127 -> 1235. Good -6 was slower on
+  all four seeds: traced on seed 44, the arms ran the same events until a tone ACK's staircase read -13.3 dB in one
+  and -13.6 in the other (the frame decoded 0.1 s apart, so its reading saw other samples) and chose 100 ms vs 200 ms
+  symbols (3.4 vs 6.8 s of ACK); the readings differ from the first ACK on (seed 41: -15.1 vs -12.4 dB) and their
+  mean offset changes sign across seeds. That is the fading met at other instants, not a change: nothing in this
+  landing touches an SNR reading or the staircase.
+- TNC sweep 35 (the 90 scenarios of sweep 33): 90/90 PASS in both arms, total 11989 -> 11913 s (-0.6 %); tone
+  CONNECT_ACKs keyed = heard 110/110 in both. The TNC's new TX gate serializes its keying threads at no measured cost.
+- `ultra prx` on the monitor listener's recordings of the four AWGN 20 runs: before, 4 lines each (PINGs, CONNECT,
+  IDENT); after, 13, the 9 more being every OFDM DATA frame BRAVO delivered (seed 41: two groups, 5 + 4), on all four.
+
+---
+
 ## 2026-12-10: `ultra prx` decodes a session's OFDM DATA (BUG-PRX-NO-SESSION-OFDM-DATA)
 
 **What was broken:** `ultra prx` ("decode every frame") joins each receiver to a connected session from the
