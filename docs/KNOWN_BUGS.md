@@ -33,7 +33,25 @@ monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FAL
 BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Added 2026-12-09: BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (P3). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MCDPSK-TAIL-LOST-NO-ACK (added and fixed the same day); BUG-MODEM-RESET-RACES-DECODE, BUG-TONE-MONITOR-ARM-CROSS-THREAD (added and fixed the same day), BUG-OFDM-FILTER-CHANNEL-UNMEASURED (added and fixed the same day), BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION. Added 2026-12-10: BUG-PING-ANSWERED-BY-ANY-STATION (P3, fixed the same day: the CONNECT opens the call),
-BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT-UNKEYABLE (P3, simulator fidelity).
+BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT-UNKEYABLE (P3, simulator fidelity),
+BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4).
+
+### BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (open, 2026-12-10; found by win dev in TncScenarioSessions "cancel") — P4: one handshake-waveform frame delivered by two decoders, answered twice
+**Symptom:** a half-open responder on an OFDM session (tnc_cancel4, AWGN 10, seed 42) received the cancel's one
+DISCONNECT twice: at 20.8 s from the primary decoder's half-open MC-DPSK fallback
+(`StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect`), and at 24.7 s from the dual-listen MC-DPSK listener,
+running 5.7 s behind live, which decoded the same air as a 2-codeword handshake span. Connection took the second
+as the initiator's retransmit and keyed a second close ACK ("Re-sent disconnect ACK (retransmit detected)").
+**Mechanism:** the primary runs the MC-DPSK demodulator on the handshake span only through that fallback; the
+listener runs it on everything. `wireDecoderCoreCallbacks` delivers each decoder's frames as they come, with no
+test that another decoder already delivered the same transmission. Only this fallback lets the two decoders
+decode the same waveform; a CONNECT retry heard by both is the other case (the cached CONNECT_ACK replayed
+twice). Zero fallback recoveries in the 2026-12-10 GUI proofs (40+ runs): the path is rare.
+**Cost:** one extra close ACK (or CONNECT_ACK replay) key-down, inside a window the initiator is not using.
+**Fix (not designed):** a delivered frame carries its position on one engine-wide sample clock (each decoder's
+`streamPosOfAbs` is per decoder); the engine drops a frame whose bytes and air span match one another decoder
+delivered: one transmission is one span, and a half-duplex peer's retransmission starts after it ends. Never a
+time window on equal bytes: a real retransmit is bit-identical.
 
 ### BUG-OTASIM-TX-NOT-UNKEYABLE (open, 2026-12-10; found by win dev in TncScenarioSessions "cancel" after the PING removal) — P3, simulator fidelity: a station on OTASim cannot unkey a burst it already queued
 **Symptom:** a host that cancels a call while its CONNECT is on the air (TNC `DISCONNECT` while calling,
