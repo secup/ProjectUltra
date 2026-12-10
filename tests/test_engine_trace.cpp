@@ -3,6 +3,7 @@
 // and CRC intact).
 
 #include "protocol/engine_trace.hpp"
+#include "protocol/engine_trace_codec.hpp"
 #include "protocol/file_transfer.hpp"
 #include "protocol/frame_v2.hpp"
 
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <utility>
 
 using namespace ultra;
 using namespace ultra::protocol;
@@ -153,11 +155,136 @@ static void testKindClasses() {
     CHECK(std::string(kindName(Kind::OutToneAck)) == "OutToneAck", "names");
 }
 
+// The number of top-level members of an aggregate (brace-initializable by N convertibles).
+namespace field_count {
+struct Any {
+    template <class T> operator T() const;
+};
+template <class T, class... A>
+constexpr size_t count() {
+    if constexpr (requires { T{A{}..., Any{}}; }) return count<T, A..., Any>();
+    else return sizeof...(A);
+}
+}  // namespace field_count
+
+// A field added to either config must be added to encodeConnectionConfig/decodeConnectionConfig
+// (a replay would otherwise start from a default the live station did not run), then here.
+static_assert(field_count::count<ConnectionConfig>() == 12,
+              "ConnectionConfig changed: update the engine trace codec");
+static_assert(field_count::count<ARQConfig>() == 5,
+              "ARQConfig changed: update the engine trace codec");
+
+static void testCodecRoundTrips() {
+    ConnectionConfig c;
+    c.arq.ack_timeout_ms = 1234;
+    c.arq.max_retries = 3;
+    c.arq.window_size = 16;
+    c.arq.sack_delay_ms = 77;
+    c.arq.ack_batch_size = 2;
+    c.disconnect_timeout_ms = 999;
+    c.connect_retries = 4;
+    c.auto_accept = false;
+    c.answer_probes = false;
+    c.mode_capabilities = 0x05;
+    c.preferred_mode = WaveformMode::OFDM_NARROW;
+    c.forced_modulation = Modulation::QAM16;
+    c.forced_code_rate = CodeRate::R2_3;
+    c.fixed_frame_codewords = 8;
+    c.mc_dpsk_num_carriers = 4;
+    c.mc_dpsk_samples_per_symbol = 2048;
+    BodyWriter w;
+    encodeConnectionConfig(w, c);
+    const Bytes b = w.take();
+    BodyReader r(b);
+    const ConnectionConfig d = decodeConnectionConfig(r);
+    CHECK(r.ok() && r.atEnd(), "config body read exactly");
+    CHECK(d.arq.ack_timeout_ms == 1234 && d.arq.max_retries == 3 && d.arq.window_size == 16 &&
+              d.arq.sack_delay_ms == 77 && d.arq.ack_batch_size == 2 &&
+              d.disconnect_timeout_ms == 999 && d.connect_retries == 4 && !d.auto_accept &&
+              !d.answer_probes && d.mode_capabilities == 0x05 &&
+              d.preferred_mode == WaveformMode::OFDM_NARROW &&
+              d.forced_modulation == Modulation::QAM16 && d.forced_code_rate == CodeRate::R2_3 &&
+              d.fixed_frame_codewords == 8 && d.mc_dpsk_num_carriers == 4 &&
+              d.mc_dpsk_samples_per_symbol == 2048,
+          "config round trip");
+
+    waveform::tone_burst_ack::ToneBurstAckDetection det;
+    det.payload.group_seq = 41;
+    det.payload.frame_mask = 0xA5F0;
+    det.payload.rate_hint = 5;
+    det.payload.type = waveform::tone_burst_ack::AckType::Nack;
+    det.payload.drive_advisory = 2;
+    det.payload.move_epoch = 3;
+    det.payload.rung_cmd = 1;
+    det.detected_stream_offset = 123456789012ull;
+    det.correlation_peak = 0.75f;
+    det.noise_ratio = 11.5f;
+    det.min_symbol_confidence = 2.25f;
+    det.hamming_corrected_blocks = 2;
+    det.symbol_ms_used = 40;
+    det.frequency_offset_hz = -7.3f;
+    det.frequency_prior_hz = -7.0f;
+    BodyWriter wd;
+    encodeToneDetection(wd, det);
+    const Bytes bd = wd.take();
+    BodyReader rd(bd);
+    const auto dd = decodeToneDetection(rd);
+    CHECK(rd.ok() && rd.atEnd(), "detection body read exactly");
+    CHECK(dd.payload.group_seq == 41 && dd.payload.frame_mask == 0xA5F0 && dd.payload.rate_hint == 5 &&
+              dd.payload.type == waveform::tone_burst_ack::AckType::Nack &&
+              dd.payload.drive_advisory == 2 && dd.payload.move_epoch == 3 && dd.payload.rung_cmd == 1 &&
+              dd.detected_stream_offset == 123456789012ull && dd.correlation_peak == 0.75f &&
+              dd.noise_ratio == 11.5f && dd.min_symbol_confidence == 2.25f &&
+              dd.hamming_corrected_blocks == 2 && dd.symbol_ms_used == 40 &&
+              dd.frequency_offset_hz == -7.3f && dd.frequency_prior_hz == -7.0f,
+          "tone detection round trip");
+
+    std::vector<FrameCarrierReadings> frames(2);
+    frames[0].frame_mod = Modulation::QPSK;
+    frames[0].carriers = {{12.125, 0.5}, {-3.0, 1.0 / 3.0}};
+    BodyWriter wc;
+    encodeCarrierReadings(wc, frames);
+    encodeFloats(wc, {1.5f, NAN, -2.0f});
+    const Bytes bc = wc.take();
+    BodyReader rc(bc);
+    const auto fc = decodeCarrierReadings(rc);
+    const auto fl = decodeFloats(rc);
+    CHECK(rc.ok() && rc.atEnd(), "carrier body read exactly");
+    CHECK(fc.size() == 2 && fc[0].frame_mod == Modulation::QPSK && fc[0].carriers.size() == 2 &&
+              fc[0].carriers[1].weight == 1.0 / 3.0 && fc[0].carriers[0].reading_db == 12.125 &&
+              !fc[1].measured(),
+          "carrier readings round trip, doubles exact");
+    CHECK(fl.size() == 3 && fl[0] == 1.5f && std::isnan(fl[1]) && fl[2] == -2.0f, "floats");
+
+    BurstGroupObs g;
+    g.group_seq = 300;
+    Bytes text{static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT), 0x01, 'h', 'i'};
+    g.frames = {dataFrame(text, 4), v2::ControlFrame::makeAck("W1ABC", "K2DEF", 3).serialize()};
+    g.all_ok = true;
+    g.quality = 0.5f;
+    g.frame_mask = 0x0003;
+    g.group_size = 2;
+    g.geometry_proven = true;
+    BodyWriter wg;
+    g.encode(wg);
+    const Bytes bg = wg.take();
+    BodyReader rg(bg);
+    const auto gg = BurstGroupObs::decode(rg);
+    CHECK(rg.ok() && rg.atEnd(), "group body read exactly");
+    CHECK(gg.group_seq == 300 && gg.frames.size() == 2 && gg.all_ok && gg.quality == 0.5f &&
+              gg.frame_mask == 3 && gg.group_size == 2 && gg.geometry_proven,
+          "group round trip");
+    CHECK(gg.frames[0] == redactDataFrame(g.frames[0]) && gg.frames[0] != g.frames[0],
+          "group DATA frames are redacted");
+    CHECK(gg.frames[1] == g.frames[1], "group control frames are whole");
+}
+
 int main() {
     testBodyRoundTrip();
     testWriterFileAndParse();
     testRedaction();
     testKindClasses();
+    testCodecRoundTrips();
     if (g_failures == 0) std::printf("EngineTrace: all checks passed\n");
     return g_failures == 0 ? 0 : 1;
 }
