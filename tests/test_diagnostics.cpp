@@ -190,12 +190,12 @@ void test_recorder_writes_journal_and_summary() {
     {
         std::ifstream in(summary.journal_path, std::ios::binary);
         const std::string journal((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        const size_t at = journal.find("app.env");
-        CHECK(at != std::string::npos, "journal should carry the app.env switch record");
-        const std::string line = journal.substr(at, journal.find('\n', at) - at);
-        CHECK(line.find("\"ULTRA_LOCK_RATE\":\"1\"") != std::string::npos,
+        CHECK(journal.find("\"switches_set\":2") != std::string::npos,
+              "app.env should count the switches set");
+        CHECK(journal.find("\"name\":\"ULTRA_LOCK_RATE\",\"value\":\"1\"") != std::string::npos,
               "app.env should name a set switch with its value");
-        CHECK(line.find("\"ULTRA_DIAGNOSTICS_DIR\":\"(set)\"") != std::string::npos,
+        CHECK(journal.find("\"name\":\"ULTRA_DIAGNOSTICS_DIR\",\"value\":\"(set)\"") !=
+                  std::string::npos,
               "app.env should name a path switch without its value");
     }
     recorder.stop();
