@@ -12,12 +12,12 @@
     9.630 A send file 2048 bytes
     9.630 A tx burst w8000 x5 QPSK R1/2 cw8 anchor0 7560 ms
    17.340 B rx burst g0 5/5
-   17.340 B tx tone-ack g4 mask 0000 rung 0 408 ms
+   17.340 B tx tone-ack g4 mask 0000 word 4 408 ms
    18.280 A rx tone-ack g4 mask 0000
    18.280 A tx burst w8005 x3 QPSK R1/2 cw8 anchor0 5016 ms
    23.860 B rx burst g5 3/3
    23.860 B file-received ok
-   23.860 B tx tone-ack g7 mask 0000 rung 2 408 ms
+   23.860 B tx tone-ack g7 mask 0000 word 2 408 ms
    24.800 A rx tone-ack g7 mask 0000
    24.800 A file-sent ok
    26.800 A disconnect
