@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: ResetFeedRaceCallsign delivered half its CONNECTs by design (test only)
+
+**What was broken:** the land-c CI's ASan job failed `ResetFeedRaceCallsign` ("CONNECTs delivered ... : 0"). Its
+host thread slept 300 us on each of two callsigns, so a CONNECT addressed to BRAVO was dropped by the address
+filter half the time; under ASan two CONNECTs decode, and both missed about one run in four. Before the PING
+removal (b5c89447) the test counted PINGs, which carry no address.
+**What changed:** the host flips to the long callsign and straight back, then sleeps on BRAVO: the writes still
+race the delivery across the small-string boundary, and a CONNECT is dropped only if it lands inside the flip.
+**Test verification:** `ResetFeedRaceCallsign` 5/5 locally; CI ASan on land-c.
+
+---
+
 ## 2026-12-10: three tests that outran their CI time bounds split or bounded (no code change)
 
 **What was broken:** CI went red on time bounds, not on results. `McDpskAnchorVerdict` (slow label, one 900 s

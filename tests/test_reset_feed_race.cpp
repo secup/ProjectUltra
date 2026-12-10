@@ -409,7 +409,11 @@ int main() {
         // BUG-FILTER-CALLSIGN-CROSS-THREAD: deliverFrame (on the decode thread) matches every decoded
         // frame against the live callsign, which the GUI's settings or the TNC host's MYCALL change
         // at runtime (ModemEngine::setLocalCallsign). Here a host thread changes it, to a value past
-        // the small-string buffer and back, while the decode thread delivers CONNECTs.
+        // the small-string buffer and back, while the decode thread delivers CONNECTs. The host
+        // flips to the long callsign and straight back, and sleeps on BRAVO: the writes keep racing
+        // the delivery, and a CONNECT addressed to BRAVO is delivered unless it lands inside the flip
+        // (sleeping on each value half the time let only half the CONNECTs through: under ASan two
+        // decode, and the test failed one run in four once the CONNECT replaced the unaddressed PING).
         ModemEngine m;
         m.setLogPrefix("BRAVO");
         m.setLocalCallsign("BRAVO");
@@ -419,10 +423,10 @@ int main() {
         std::atomic<bool> done{false};
         std::atomic<int> changes{0};
         std::thread host([&] {
-            int k = 0;
             while (!done.load()) {
-                m.setLocalCallsign(k++ % 2 ? "BRAVO" : "BRAVO-A-HOST-MYCALL-LONGER-THAN-SSO");
-                changes.fetch_add(1);
+                m.setLocalCallsign("BRAVO-A-HOST-MYCALL-LONGER-THAN-SSO");
+                m.setLocalCallsign("BRAVO");
+                changes.fetch_add(2);
                 std::this_thread::sleep_for(std::chrono::microseconds(300));
             }
         });
