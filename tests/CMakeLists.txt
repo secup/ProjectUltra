@@ -1074,10 +1074,15 @@ target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
 # and timed out at 1200 s on a slower runner (CI 2026-12-09).
 # The MC-DPSK join is two CTests (the join, the seed-solve CPU bound): together they ran 960 s under
 # ASan and timed out at 1200 s on the next run (CI 2026-12-10).
+# The seed-solve bound alone then ran 1095 s under ASan and timed out at 1200 s on the next runner
+# (CI 2026-12-10): it decodes four MC-DPSK frames and 10 s of silence through a monitor, ~36x slower
+# under ASan than in Release (~30 s). The two MC-DPSK join parts keep a 600 s guard (2400 s under
+# ASan): still a hang guard, no longer a runner-speed test.
 foreach(_part follower queue addresses connect seq joinoff join mcjoin mcbehind ladder noise callbook tone0 tone1 tone2 tone3)
     add_test(NAME MonitorStation_${_part} COMMAND test_monitor_station info ${_part})
     set_tests_properties(MonitorStation_${_part} PROPERTIES TIMEOUT 300)
 endforeach()
+set_tests_properties(MonitorStation_mcjoin MonitorStation_mcbehind PROPERTIES TIMEOUT 600)
 
 # The callbook (INV-CALLBOOK-001): learned only from a callsign that hashes to its address, an
 # ambiguous hash names nobody, the file read back strictly (hostile lines, 100 000 lines), the
