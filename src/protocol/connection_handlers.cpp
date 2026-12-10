@@ -232,8 +232,12 @@ void Connection::notePeerTxRelease(const v2::ConnectFrame& frame) {
 }
 
 void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
-    // Before anything is answered: the CONNECT_ACK must not start inside the caller's release.
-    notePeerTxRelease(frame);
+    // Before anything is answered: the CONNECT_ACK must not start inside the caller's release. Only a
+    // CONNECT we may answer sets it - an idle station's caller, or our own peer or target: a third
+    // station refused busy must not replace the session peer's (INV-TX-RELEASE-001, A5).
+    if (state_ == ConnectionState::DISCONNECTED || isFromSessionPeer(frame, src_call)) {
+        notePeerTxRelease(frame);
+    }
     // A CONNECT from the very station we are calling is the session we asked for: accept it even
     // when this station takes no unsolicited calls. A TNC turns acceptance off while it places a
     // call, so in a call collision both sides cancelled their own attempt in favour of the other's

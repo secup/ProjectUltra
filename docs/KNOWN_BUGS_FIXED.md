@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-PEER-TX-RELEASE-NOT-SESSION-SCOPED (FIXED 2026-12-10) — P3 (replies keyed into a VOX peer's hang, or needless waits): a third station rewrote our peer's transmit release, and a new call inherited the last peer's (A5)
+**Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A5), confirmed by a test. In a session with a peer whose
+radio holds 500 ms after its audio (VOX), a third station's CONNECT (1500 ms release), refused busy, set the
+release our replies wait out to 1500 ms. One with a shorter release than the peer's sets it shorter, and our
+replies key into the peer's hang (INV-TX-RELEASE-001). The value then outlived the session: a new call waited
+out the last peer's release until its target's CONNECT_ACK.
+**Root cause:** `Connection::handleConnect` noted the release of every CONNECT heard before deciding whether to
+answer it, and nothing reset it at a call boundary.
+**Fix:** only a CONNECT we may answer sets the release: an idle station's caller, or our own session peer or
+call target. A refused third station leaves it alone. `connect()` clears it (0, the modem told): the target's
+CONNECT_ACK gives the new value. The session's end does not clear it: its last ACKs still wait it out. A busy
+NAK to a third caller therefore waits our peer's release, not the caller's (a lost NAK costs the caller one retry).
+**Test:** Protocol `test_peer_tx_release_is_the_sessions` (failed before the fix: "a third station's CONNECT
+replaced the peer's release (1500 ms)"). The engine-trace fixtures on the caller side moved by the new call-start
+output (OutPeerTxRelease 0) and were re-recorded.
+
 ### BUG-PEER-RECALL-GETS-BUSY (FIXED 2026-12-10) — P2 (a station that restarts can't reach its last peer; the dead session lingers): a session peer calling again got the busy NAK (A3)
 **Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A3), confirmed by a test. TEST1A and TEST2B are in a session
 whose handshake confirmed. One station restarts (or declares the link lost) and calls the other again. The

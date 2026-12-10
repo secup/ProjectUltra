@@ -43,6 +43,10 @@ bool Connection::connect(const std::string& remote_call) {
     outbound_forced_code_rate_ = CodeRate::AUTO;
     // This station's own call: a call parked for the operator will not be answered.
     releaseParkedCall("this station places its own call");
+    // The call's target has told us no transmit release yet (its CONNECT_ACK will): the last
+    // session's peer's does not carry over (A5).
+    peer_tx_release_ms_ = 0;
+    if (on_peer_tx_release_) on_peer_tx_release_(0);
 
     LOG_MODEM(INFO, "Connection: Connecting to %s", remote_call_.c_str());
 
