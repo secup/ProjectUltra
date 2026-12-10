@@ -269,20 +269,20 @@ void DiagnosticsRecorder::start(SessionMeta meta) {
     emitText("session", "session.state", "{\"state\":\"started\"}");
     {
         // The environment switches this process runs with (include/ultra/env_registry.hpp): a
-        // journal that does not say them cannot be reproduced. Path values are not journalled.
-        std::string fields = "{\"switches\":{";
-        bool first = true;
-        for (const auto& e : env::nonDefaultEnvironment()) {
-            if (!first) fields += ',';
-            first = false;
-            fields += '"';
-            fields += e.sw->name;
-            fields += "\":\"";
-            fields += e.sw->cls == env::EnvClass::Path ? std::string("(set)") : jsonEscape(e.value);
-            fields += '"';
+        // journal that does not say them cannot be reproduced. One record per switch (an event's
+        // fields hold 320 characters); path values are not journalled. A count record first, so
+        // a journal with none set still says so.
+        const auto set = env::nonDefaultEnvironment();
+        char count[64];
+        std::snprintf(count, sizeof(count), "{\"switches_set\":%zu}", set.size());
+        emitText("app", "app.env", count);
+        for (const auto& e : set) {
+            const std::string value =
+                e.sw->cls == env::EnvClass::Path ? std::string("(set)") : jsonEscape(e.value);
+            const std::string fields = std::string("{\"name\":\"") + e.sw->name +
+                                       "\",\"value\":\"" + value.substr(0, 200) + "\"}";
+            emitText("app", "app.env", fields.c_str());
         }
-        fields += "}}";
-        emitText("app", "app.env", fields.c_str());
     }
     writer_thread_ = std::thread(&DiagnosticsRecorder::writerLoop, this);
     cleanupStorage();

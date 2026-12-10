@@ -21,7 +21,8 @@ waveform or peak control off.
 
 **What changed:** `include/ultra/env_registry.hpp` lists every switch the product reads (43): name, class
 (operator, bench, force, simulator, diagnostic, path), default and purpose. Each station's diagnostics
-journal now starts with an `app.env` record naming the switches set, with path values hidden.
+journal now starts with `app.env` records: the count of switches set, then one record per switch
+(an event holds 320 characters of fields), with path values hidden.
 `gui_qso_scenario.sh` writes `ENV_NONDEFAULT='...'` into summary.env: the switches every station inherits,
 without the per-station paths the script sets. No switch was added or removed, and no behaviour changed.
 
