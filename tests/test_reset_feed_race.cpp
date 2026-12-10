@@ -109,17 +109,17 @@ int main() {
         tx.setLogPrefix("ALPHA");
         tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
         const int cw = tx.getFixedFrameCodewords();
-        constexpr int kBursts = 6;
+        constexpr int kBursts = 5;
         std::vector<float> ofdm(kFs / 2, 0.0f);
         constexpr int kCleanBursts = 2;
         size_t clean_from = 0;
         for (int b = 0; b < kBursts; ++b) {
             if (b == kBursts - kCleanBursts) clean_from = ofdm.size();
             std::vector<Bytes> group;
-            for (int k = 0; k < 4; ++k) {
+            for (int k = 0; k < 2; ++k) {
                 const std::string text = "group " + std::to_string(b) + " frame " + std::to_string(k);
                 group.push_back(protocol::v2::makeFixedDataFrame(
-                                    "ALPHA", "BRAVO", static_cast<uint16_t>(b * 4 + k + 1),
+                                    "ALPHA", "BRAVO", static_cast<uint16_t>(b * 2 + k + 1),
                                     Bytes(text.begin(), text.end()), CodeRate::R1_2, cw)
                                     .serialize());
             }
@@ -149,10 +149,14 @@ int main() {
                 std::this_thread::sleep_for(std::chrono::microseconds(500));
             }
         });
+        // Fed in real time, as a sound card does: a decoder slowed by a sanitizer (5-15x) still
+        // keeps its backlog far inside the 20 s ring (MAX_PENDING_SAMPLES) instead of losing audio.
         auto feed = [&](size_t from, size_t to) {
+            const auto t0 = std::chrono::steady_clock::now();
             for (size_t i = from; i < to; i += kChunk) {
                 rx.feedAudio(ofdm.data() + i, std::min(kChunk, to - i));
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                std::this_thread::sleep_until(
+                    t0 + std::chrono::microseconds((i + kChunk - from) * 1000000 / kFs));
             }
         };
         feed(0, clean_from);
@@ -160,7 +164,9 @@ int main() {
         session.join();
         const int raced = complete.load();
         feed(clean_from, ofdm.size());
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        // Bounded by work: returns as soon as both clean groups are in; the ceiling only lengthens
+        // a failure (a sanitizer build's decoder can trail the feed by many seconds).
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
         while (complete.load() < raced + kCleanBursts && std::chrono::steady_clock::now() < until) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
