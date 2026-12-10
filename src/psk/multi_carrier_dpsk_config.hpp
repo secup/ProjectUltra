@@ -108,6 +108,19 @@ struct MultiCarrierDPSKConfig {
         return getSymbolRate() * static_cast<float>(bitsPerSymbolTime());
     }
 
+    // The constellation a modulation runs on this geometry: M-FSK sends one of 16 tones per symbol
+    // time (log2 16 = 4 bits), DPSK puts bits_per_symbol on every carrier. The one mapping every
+    // MC-DPSK path applies (waveform configure, the engine's profile, the airtime model).
+    static constexpr int kMfskDataTones = 16;
+    static int bitsPerSymbolFor(Modulation mod) {
+        if (mod == Modulation::DBPSK || isMfskModulation(mod)) return 1;
+        return mod == Modulation::D8PSK ? 3 : 2;
+    }
+    void setModulation(Modulation mod) {
+        mfsk_tones = isMfskModulation(mod) ? kMfskDataTones : 0;
+        bits_per_symbol = bitsPerSymbolFor(mod);
+    }
+
     // Get chirp config for sync
     sync::ChirpConfig getChirpConfig() const {
         sync::ChirpConfig cfg;
@@ -115,7 +128,7 @@ struct MultiCarrierDPSKConfig {
         cfg.f_start = chirp_f_start;
         cfg.f_end = chirp_f_end;
         cfg.duration_ms = chirp_duration_ms;
-        cfg.gap_ms = 100.0f;  // Gap between up and down chirps
+        cfg.gap_ms = band_plan::kChirpGapMs;
         cfg.tx_cfo_hz = tx_cfo_hz;  // Pass TX CFO for simulation
         return cfg;
     }

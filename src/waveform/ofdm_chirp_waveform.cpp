@@ -219,16 +219,18 @@ bool OFDMChirpWaveform::ensureDataSyncTemplate(int symbol_samples) {
     return true;
 }
 
-sync::ChirpConfig OFDMChirpWaveform::getChirpConfig() const {
+sync::ChirpConfig OFDMChirpWaveform::chirpConfigFor(const ModemConfig& config) {
     sync::ChirpConfig cfg;
-    cfg.sample_rate = static_cast<float>(config_.sample_rate);
-    cfg.f_start = config_.chirp_f_start;      // 300 Hz (wide) or 1250 Hz (narrow)
-    cfg.f_end = config_.chirp_f_end;          // 2700 Hz (wide) or 1750 Hz (narrow)
-    cfg.duration_ms = config_.chirp_duration_ms; // 500ms (wide) or 1000ms (narrow)
-    cfg.gap_ms = 100.0f;
-    cfg.tx_cfo_hz = config_.tx_cfo_hz;  // Pass TX CFO for simulation
+    cfg.sample_rate = static_cast<float>(config.sample_rate);
+    cfg.f_start = config.chirp_f_start;           // the geometry's band (wide or 500 Hz)
+    cfg.f_end = config.chirp_f_end;
+    cfg.duration_ms = config.chirp_duration_ms;
+    cfg.gap_ms = band_plan::kChirpGapMs;
+    cfg.tx_cfo_hz = config.tx_cfo_hz;  // Pass TX CFO for simulation
     return cfg;
 }
+
+sync::ChirpConfig OFDMChirpWaveform::getChirpConfig() const { return chirpConfigFor(config_); }
 
 WaveformCapabilities OFDMChirpWaveform::getCapabilities() const {
     WaveformCapabilities caps;

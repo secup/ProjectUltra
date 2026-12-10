@@ -146,7 +146,7 @@ std::unique_ptr<ModemEngine> freshEngine(bool vox) {
 void joinMcDpsk(ModemEngine& m, cp::LadderRung rung) {
     const Modulation mod = rung.modulation;
     m.setMCDPSKProfile(rung.num_carriers, rung.samples_per_symbol,
-                       (mod == Modulation::DBPSK || isMfskModulation(mod)) ? 1 : 2);
+                       MultiCarrierDPSKConfig::bitsPerSymbolFor(mod));
     m.joinConnectedSession(protocol::WaveformMode::MC_DPSK, mod, rung.code_rate);
     m.setDataMode(mod, rung.code_rate);
     m.setFixedFrameCodewords(rung.cw_count);

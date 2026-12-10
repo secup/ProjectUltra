@@ -111,9 +111,7 @@ MultiCarrierDPSKConfig sessionProfile(Modulation mod) {
     c.chirp_duration_ms = 500.0f;
     c.num_carriers = 8;
     c.samples_per_symbol = 1024;
-    c.bits_per_symbol = (mod == Modulation::DBPSK || isMfskModulation(mod)) ? 1
-                        : mod == Modulation::D8PSK                          ? 3
-                                                                            : 2;
+    c.bits_per_symbol = MultiCarrierDPSKConfig::bitsPerSymbolFor(mod);
     return c;
 }
 

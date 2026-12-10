@@ -2,6 +2,7 @@
 
 #include "mc_dpsk_waveform.hpp"
 #include "protocol/mcdpsk_frame.hpp"
+#include "ultra/airtime.hpp"
 #include "ultra/logging.hpp"
 #include <algorithm>
 #include <cmath>
@@ -59,14 +60,7 @@ void MCDPSKWaveform::configure(Modulation mod, CodeRate rate) {
     // Update demodulator if modulation changed. 16-FSK keeps the profile's geometry (sps, band)
     // and sends one of 16 tones per symbol time (MultiCarrierDPSKConfig::mfsk_tones).
     // MFSK16_FAST is the same PHY; only a compact DATA frame's length differs.
-    config_.mfsk_tones = isMfskModulation(modulation_) ? 16 : 0;
-    if (modulation_ == Modulation::DBPSK || isMfskModulation(modulation_)) {
-        config_.bits_per_symbol = 1;
-    } else if (modulation_ == Modulation::D8PSK) {
-        config_.bits_per_symbol = 3;
-    } else {
-        config_.bits_per_symbol = 2;  // DQPSK default
-    }
+    config_.setModulation(modulation_);
 
     // Reinitialize with new config. The decoder's noise reference for the frame in hand (the
     // burst's inter-chirp gap) survives: a receiver re-demodulating the same frame at another
@@ -366,15 +360,13 @@ int MCDPSKWaveform::getMinSamplesForFrame() const {
 }
 
 int MCDPSKWaveform::getCompactDataSamplesAt(Modulation mod, int num_cw) const {
-    const int air_bits = protocol::mcdpsk_frame::airBitsFor(std::max(1, num_cw), mod);
-    int bps = 0;
-    if (isMfskModulation(mod)) {
-        bps = 4;  // log2(16): one tone per symbol time
-    } else {
-        const int per_carrier = mod == Modulation::DBPSK ? 1 : mod == Modulation::D8PSK ? 3 : 2;
-        bps = std::max(1, config_.num_carriers) * per_carrier;
-    }
-    return (air_bits + bps - 1) / bps * config_.samples_per_symbol;
+    airtime::FrameShape f;
+    f.waveform = airtime::Waveform::McDpsk;
+    f.modulation = mod;
+    f.codewords = num_cw;
+    f.mc_dpsk_carriers = config_.num_carriers;
+    f.mc_dpsk_samples_per_symbol = config_.samples_per_symbol;
+    return static_cast<int>(airtime::frameSamples(f));
 }
 
 int MCDPSKWaveform::getCompactFrameSamplesAt(Modulation mod, int num_cw) const {

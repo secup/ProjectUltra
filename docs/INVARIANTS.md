@@ -2431,6 +2431,31 @@ is deaf anyway; the GUI's no-RX-data watchdog reports it).
 same last-hit time; release and last-hit timing on sample positions), `ProtocolHarness` (the protocol on
 an injected clock).
 
+### INV-AIRTIME-001: one airtime model, equal to what the engine emits (2026-12-10)
+**Rule:** a frame's, a burst's, an anchor's and a tone ACK's length in samples is computed in ONE
+place, `ultra::airtime` (`include/ultra/airtime.hpp`, `src/waveform/airtime.cpp`), from the geometry
+the encoder builds on: the OFDM presets (FFT + CP, carriers, the rung's pilot grid,
+`ofdm_link_adaptation::minSamplesForCWCountExplicit`), the MC-DPSK rung geometry and the one
+modulation -> constellation mapping (`MultiCarrierDPSKConfig::setModulation` / `bitsPerSymbolFor`),
+the chirp configs (`ChirpSync::totalSamplesFor`, `OFDMChirpWaveform::chirpConfigFor`,
+`band_plan::kChirpGapMs`), the control profile (`ultra/control_profile.hpp`) and the tone ACK's 34
+symbols. It is for what is not yet sent; a burst already queued is priced by its actual samples
+(whether its descriptor carries the chirp depends on the encoder's history). Engine facts the model
+encodes (each pinned): a joined session's first descriptor and a data turn's first descriptor take the
+full anchor while the group start stays light (`forceNextFrameFullPreamble` is consumed by the
+descriptor); the descriptor drops its chirp only warm after warm; a steady 500 Hz group drops its
+descriptor; a light turn token exists only on wideband OFDM (a 500 Hz control frame keeps its chirp);
+MC-DPSK control frames in a session ride the session's constellation (16-FSK, DQPSK), only the handshake
+rides DBPSK; an MC-DPSK burst is one preamble (chirp, 8 training, 1 reference symbol) and every frame's
+data symbols.
+**Why:** the protocol priced airtime with hand-typed copies of the geometry (1152-sample wideband
+symbols where the wire sends 1120, a phantom descriptor chirp on warm bursts, control frames at the data
+rung, MC-DPSK codewords rounded one by one, a tone ACK priced as a control frame, "the longest ACK" at
+half the staircase's): timeouts and window budgets drifted from the air.
+**Test:** `Airtime` (188 shapes through ModemEngine, exact sample counts: every wideband and 500 Hz OFDM
+rung's session bursts, turn and resend bursts, lone and control frames; every MC-DPSK rung's bursts of 1-3
+frames and control frame; the wideband and 500 Hz CONNECT; the tone ACK at every staircase step).
+
 ### INV-NOISE-FLOOR-001: the receiver has one noise floor, the carrier sense's (2026-12-10)
 **Rule:** the station's in-band noise power is ONE quantity, learned in ONE place: the carrier sense's
 per-bin floors (`SpectralCarrierSense`, fed every receive chunk by `ModemEngine::feedAudio`) through the

@@ -222,9 +222,7 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         // bits per symbol sent DQPSK frames labelled 16-FSK-F, BUG-MCDPSK-REBUILD-DROPS-MODULATION).
         if (mc_dpsk_num_carriers > 0 && mc_dpsk_samples_per_symbol > 0) {
             modem_.setMCDPSKProfile(mc_dpsk_num_carriers, mc_dpsk_samples_per_symbol,
-                                    (mod == Modulation::DBPSK || isMfskModulation(mod)) ? 1
-                                    : mod == Modulation::D8PSK                           ? 3
-                                                                                         : 2);
+                                    MultiCarrierDPSKConfig::bitsPerSymbolFor(mod));
         }
         modem_.setDataMode(mod, rate);
         // The negotiated codeword count from the wire (CONNECT_ACK / MODE_CHANGE). Never re-enter

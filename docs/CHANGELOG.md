@@ -13,6 +13,43 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: foundation 4 - one airtime model, equal to the engine's output (no behaviour change)
+
+**What broke.** Nothing computed what the transmitter puts on the air from the transmitter's own
+geometry. The protocol kept hand-typed copies: CP lengths, the 1.2 s chirp, the 8+1 MC-DPSK training
+symbols, a 100 ms chirp gap typed in two places, and the MC-DPSK modulation -> constellation mapping in
+eight places (tx_golden's mapped D8PSK to 2 bits). CTest `Airtime` confirms several copies disagree with the air (BUG-AIRTIME-MODELS-DRIFT).
+
+**What changed (INV-AIRTIME-001).** `ultra::airtime` (`include/ultra/airtime.hpp`,
+`src/waveform/airtime.cpp`) prices frames, bursts, anchors, control frames and tone ACKs in samples, from:
+- the OFDM presets and the rung's pilot grid;
+- the MC-DPSK rung geometry, through one modulation mapping (`MultiCarrierDPSKConfig::setModulation` /
+  `bitsPerSymbolFor`, replacing eight copies);
+- the chirp configs (`ChirpSync::totalSamplesFor`, `OFDMChirpWaveform::chirpConfigFor`,
+  `band_plan::kChirpGapMs`);
+- the control profile (`include/ultra/control_profile.hpp`, moved down from the GUI layer);
+- the tone ACK's 34 symbols.
+
+`MCDPSKWaveform::getCompactDataSamplesAt` now reads it. A stale comment in `chooseTxPreamble` is
+corrected: a 500 Hz control frame keeps its chirp, but 500 Hz data bursts do not. The protocol's models
+move onto it with L6's round_timing.
+
+**Engine facts it pins** (found by the test, not assumed):
+- A joined session's first descriptor, and a data turn's, takes the full anchor. The group start stays
+  light: `forceNextFrameFullPreamble` is consumed by the descriptor.
+- The descriptor drops its chirp only on a warm burst after a warm one.
+- A light turn token exists only on wideband OFDM.
+- MC-DPSK control frames in a session ride the session's constellation. Only the handshake rides DBPSK.
+
+**Test:** `Airtime` (new): 188 shapes through ModemEngine, exact sample counts.
+**Test verification:**
+- `Airtime` 188/188.
+- `TxGolden` unchanged: every transmission bit for bit, including tx_golden's MC-DPSK mapping now read
+  from `bitsPerSymbolFor`.
+- Replay corpus 32/32 identical to its base, 64a7cbbb.
+- Targeted ctest 28/28: MC-DPSK, the tone ACK, engine traces, `CliLoopback`, waveform and connection
+  policy.
+
 ## 2026-12-10: foundation 3 - one receiver noise floor (the carrier sense's)
 
 **What broke.** The receiver measured its noise floor three ways: the carrier sense's per-bin floors (for

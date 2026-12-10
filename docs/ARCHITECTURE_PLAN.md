@@ -234,7 +234,8 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
 1. The tables:
    - `wire/` (every bit layout);
    - `RungCatalog` (one entry per rung);
-   - `LinkTiming` (one airtime model);
+   - `LinkTiming` (one airtime model; its TX half, `ultra::airtime`, landed 2026-12-10 as foundation 4,
+     INV-AIRTIME-001 - the protocol's models move onto it with L6's round_timing);
    - `SnrScale` (every cross-scale constant, pinned by tests).
 2. Explicit state:
    - `FrameState`, `CallState`, `SessionState`, reset by assignment;

@@ -38,6 +38,27 @@ BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
 
+### BUG-AIRTIME-MODELS-DRIFT (open, 2026-12-10; L6 round_timing removes it) — P3: the protocol's timing models price airtime the encoder does not send
+**Symptom:** found by an encoder-vs-model inventory and confirmed against ModemEngine by CTest `Airtime`
+(INV-AIRTIME-001). The protocol's own copies of the geometry disagree with the air:
+- `wideOFDMFrameTimingForCodewords` / `wideOFDMBurstAirtimeMs` price wideband symbols at 1152 samples
+  (long CP). The wire sends 1120: data_ms runs +2.9 %. `wideOFDMBurstAirtimeMs` also leaves out the
+  10,080-sample descriptor.
+- `wideOFDMWireBurstSamples`, `physicalDataRoundTiming` and `wideOFDMBurstAirtimeMs` count the
+  descriptor's 57,600-sample chirp on every burst. The encoder drops it on a warm burst after a warm one.
+  The 500 Hz models add the 1.2 s anchor always, though steady groups also drop the descriptor.
+- The OFDM `ack_ms` prices a 1-codeword frame at the DATA rung. Control frames ride QPSK R1/4: 9
+  symbols wideband, 23 at 500 Hz, for every rung.
+- `mcDpskFrameTiming` rounds each codeword up to a whole symbol. The modulator rounds the whole frame.
+Found by reading, consumers to check when replaced:
+- the ACK timeouts price the returning tone ACK as a control frame's `ack_ms`;
+- `kLongestAckMs` is 34 x 100 ms, though the staircase reaches 200 ms;
+- `currentBurstAnchorAirtimeMs` is 0 on OFDM_NARROW;
+- `kDefaultTxLeadInMs` is used as a constant, so the lead-in override is ignored there.
+**Not removed blindly:** the phantom warm-burst chirp is slack that 1.6 % of ACKs land in (2026-12-04).
+round_timing must carry a derived decode/ACK margin before the phantom goes.
+**Fix:** L6's round_timing reads `ultra::airtime` and a queued burst's actual samples; the copies go.
+
 ### BUG-SESSION-REPORT-ZERO-ARQ (open, 2026-12-10) — P4: the operator's session report says no frame was sent after a good transfer
 **Symptom:** GUI gate, AWGN 20, 4 KB, CRC OK (land-c, `diagnostics/alpha/sessions/session-*.txt`). The report reads
 "ARQ: 0 frames sent, 0 retx, 0 timeouts, 0 failed", "Channel: not measured", "Session outcome: CONNECTED",
