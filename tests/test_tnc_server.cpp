@@ -127,13 +127,25 @@ struct FakeModemAdapter : ModemAdapter {
     bool sendBinary(const std::vector<uint8_t>& bytes) override {
         std::lock_guard<std::mutex> lock(mutex);
         send_binary_calls.push_back(bytes);
+        accepted_units.push_back(bytes);
         return true;
     }
 
     bool sendFile(const std::string& path) override {
         std::lock_guard<std::mutex> lock(mutex);
         send_file_calls.push_back(path);
-        return !busy;  // the engine refuses a file while one is in transfer
+        if (busy) return false;  // the engine refuses a file while one is in transfer
+        // Read the staged unit now: the session deletes it a few units later.
+        std::ifstream in(path, std::ios::binary);
+        accepted_units.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return true;
+    }
+
+    // Every unit the modem accepted, in order, as wire bytes (a 1-byte marker + body).
+    std::vector<std::vector<uint8_t>> accepted_units;
+    std::vector<std::vector<uint8_t>> acceptedUnits() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return accepted_units;
     }
 
     int getTxBackloggBytes() const override {
@@ -723,13 +735,31 @@ int main() {
         const size_t refused = harness.modem.sendFileCount();
         std::printf("    4 MiB to a busy modem: the TNC staged %zu bytes, %zu refused staging attempts\n",
                     staged, refused);
-        harness.modem.setBusy(false);
-        waitUntil([&] { return written.load(); }, 20000, "the writer never finished once the modem was free");
-        writer.join();
         expect(staged <= 64u * 1024u + 4096u,
                "the TNC must stage at most its ceiling plus one read (" + std::to_string(staged) + ")");
         expect(refused <= 2, "a busy modem must not be offered the buffer again for every chunk (" +
                                  std::to_string(refused) + " refused)");
+
+        // Liveness: the modem frees up, and the reads resume until every byte of the host's write
+        // has reached it - in order, nothing lost, nothing twice (raw marker 0x00: compression off).
+        harness.modem.setBusy(false);
+        std::vector<uint8_t> delivered;
+        auto collect = [&] {
+            delivered.clear();
+            for (const auto& unit : harness.modem.acceptedUnits()) {
+                if (!unit.empty() && unit[0] == 0x00) delivered.insert(delivered.end(), unit.begin() + 1, unit.end());
+            }
+            return delivered.size() >= body.size();
+        };
+        waitUntil(collect, 30000, "the host's write did not all reach the modem once it was free");
+        writer.join();
+        std::printf("    then free: %zu units carried %zu bytes\n", harness.modem.acceptedUnits().size(),
+                    delivered.size());
+        expect(written.load(), "the writer must finish");
+        for (const auto& unit : harness.modem.acceptedUnits()) {
+            expect(!unit.empty() && unit[0] == 0x00, "every unit must be a raw unit (compression off)");
+        }
+        expect(delivered == body, "the modem must receive the host's bytes in order, none lost or repeated");
     });
 
     runner.run("data socket bytes reach modem only while connected", [] {

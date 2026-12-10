@@ -23,7 +23,8 @@ socket only while it is true (`src/tnc/tnc_server.cpp`), so TCP holds the host's
 `handleDataBytes` is removed (the burst-worth flush waits for a free modem).
 
 **Test verification:** `TNCServer` "a busy modem holds the data-port writer back": staged 4194304 B / 1009 refused
-attempts -> 65536 B / 0. Full ctest 186/186 (Windows, Release).
+attempts -> 65536 B / 0; then, the modem free, all 4194304 bytes reach it in order (1009 units, none lost or
+repeated). Full ctest 186/186 (Windows, Release).
 
 ## 2026-12-10: a TNC host's LISTEN ON ends with the host (BUG-TNC-LISTEN-OUTLIVES-HOST)
 
