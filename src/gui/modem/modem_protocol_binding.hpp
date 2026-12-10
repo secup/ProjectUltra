@@ -59,12 +59,15 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // dip a returned frame reading 5.7 dB, physical 17.6, would stay below the AWGN floor).
             const float fading = modem.getFadingIndex();
             const float measured_fading = modem.hasFadingIndex() ? fading : NAN;
-            const bool use_quality = protocol.shouldUseRxFrameForChannelQuality(data);
+            // A reading of a stranger's frame (another QSO, a third station in ours) is not a reading
+            // of this link: it sets no SNR and enters no pool (A4).
+            const bool our_link = protocol.rxFrameMeasuresOurLink(data);
+            const bool use_quality = our_link && protocol.shouldUseRxFrameForChannelQuality(data);
             const bool snr_data_aided = stats.mcdpsk_snr_routed_data_aided;
             // One SNR feed per frame: setChannelQuality sets the same scalar and adds the frame's
             // pool reading with its fading and physical SNR; calling both entered a quality frame
             // twice (BUG-CONNECT-POOL-DOUBLE-INSERT).
-            if (!use_quality) {
+            if (our_link && !use_quality) {
                 protocol.setMeasuredSNR(snr_db, snr_source, snr_data_aided);
             }
             {

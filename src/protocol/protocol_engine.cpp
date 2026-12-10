@@ -1038,8 +1038,7 @@ void ProtocolEngine::noteBurstChannelMeasured() {
 bool ProtocolEngine::shouldUseRxFrameForChannelQuality(const Bytes& data) const {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     const auto header = v2::parseHeader(data);
-    if (!header.valid ||
-        !v2::isAddressedToCallsign(header, connection_.getLocalCallsign())) {
+    if (!header.valid || !connection_.rxFrameMeasuresOurLink(data)) {
         return false;
     }
 
@@ -1048,6 +1047,11 @@ bool ProtocolEngine::shouldUseRxFrameForChannelQuality(const Bytes& data) const 
     }
 
     return v2::isDataFrame(header.type);
+}
+
+bool ProtocolEngine::rxFrameMeasuresOurLink(const Bytes& data) const {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.rxFrameMeasuresOurLink(data);
 }
 
 float ProtocolEngine::getFadingIndex() const {

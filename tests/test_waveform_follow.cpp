@@ -102,6 +102,7 @@ struct ConnectionAdaptiveTestAccess {
         return c.noteDataBurstKeydown(frames, /*force_full_group_start=*/false);
     }
     static uint32_t sinceBurstEndMs(const Connection& c) { return c.elapsedSinceLastDataBurstEndMs(); }
+    static uint32_t& msSincePeerHeard(Connection& c) { return c.ms_since_peer_heard_; }
     static size_t nextFragmentIdx(const Connection& c) { return c.next_fragment_idx_; }
 
     static void makeConnectedNarrowOFDM(Connection& c) {
@@ -2075,6 +2076,42 @@ void test_session_handles_only_its_peers_frames() {
     }
 }
 
+// A4: what measures this station's link. An SNR reading or a liveness reset comes only from a frame
+// of the link: a compact frame (its CRC is seeded by the session pair), or a v2 frame addressed to
+// this station that the session's sender filter keeps (A1). A stranger's frames, heard while a
+// session is up or not, must neither enter the connect SNR pool nor keep a dead link alive.
+void test_only_our_link_measures_it() {
+    std::printf("\n[A4: only our link's frames measure it]\n");
+    const Bytes compact{0x12, 0x34, 0x56, 0x78};  // no v2 magic: a compact session frame
+    const auto ctrl = [](const char* src, const char* dst) {
+        return v2::ControlFrame::makeAck(src, dst, 1).serialize();
+    };
+    {
+        Connection idle;
+        idle.setLocalCallsign("K2DEF");
+        CHECK(idle.rxFrameMeasuresOurLink(ctrl("N3XYZ", "K2DEF")), "idle: a caller's frame to us measures the link to it");
+        CHECK(!idle.rxFrameMeasuresOurLink(ctrl("N3XYZ", "W1ABC")), "idle: another QSO's frame does not");
+    }
+    Connection b;
+    ConnectionAdaptiveTestAccess::makeConnectedOFDMPeer(b, CodeRate::R1_2, Modulation::QPSK);
+    CHECK(b.rxFrameMeasuresOurLink(ctrl("W1ABC", "K2DEF")), "session: the peer's frame to us does");
+    CHECK(b.rxFrameMeasuresOurLink(compact), "session: a compact frame does");
+    CHECK(!b.rxFrameMeasuresOurLink(ctrl("N3XYZ", "K2DEF")), "session: a third station's frame to us does not");
+    CHECK(!b.rxFrameMeasuresOurLink(ctrl("W1ABC", "N3XYZ")), "session: the peer's frame to someone else does not");
+
+    // Liveness: a stranger's frames do not reset the silence that ends a dead link.
+    auto& silent = ConnectionAdaptiveTestAccess::msSincePeerHeard(b);
+    silent = 50000;
+    b.onFrameReceived(ctrl("N3XYZ", "K2DEF"));
+    CHECK(silent == 50000, "a third station's frame must not reset the peer's silence");
+    b.onFrameReceived(ctrl("N3XYZ", "W1ABC"));
+    CHECK(silent == 50000, "a frame for another station must not reset the peer's silence");
+    b.onBurstGroupReceived(2, {messageObjectFrame("N3XYZ", "K2DEF", "x")}, true, 1.0f, 0x0001, 1, true);
+    CHECK(silent == 50000, "a burst of a third station's frames must not reset the peer's silence");
+    b.onFrameReceived(ctrl("W1ABC", "K2DEF"));
+    CHECK(silent == 0, "control: the peer's frame resets it");
+}
+
 void test_stop_tx_between_bursts_never_stitches_objects() {
     Connection a, b;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(a, CodeRate::R1_2, 15.0f, 0.4f, Modulation::QPSK);
@@ -2168,6 +2205,7 @@ int main() {
     test_stop_tx_between_bursts_never_stitches_objects();
     test_injected_clock_drives_burst_end_model();
     test_session_handles_only_its_peers_frames();
+    test_only_our_link_measures_it();
     test_up_crossing_frames_fit_the_ofdm_frame();
     test_robust_control_targets_the_peer_mcdpsk_decoder();
     test_mcdpsk_turn_request_step_down_rederives_the_window();

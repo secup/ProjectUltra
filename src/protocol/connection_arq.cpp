@@ -70,7 +70,13 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
                                       bool all_ok, float quality, uint16_t frame_mask,
                                       uint8_t group_size,
                                       bool geometry_proven) {
-    notePeerHeard();
+    // A group proves the peer alive when one of its frames is of our link (A4); a group with no
+    // decoded frame is judged by its descriptor, which carries no address.
+    if (frames.empty() ||
+        std::any_of(frames.begin(), frames.end(),
+                    [this](const Bytes& f) { return rxFrameMeasuresOurLink(f); })) {
+        notePeerHeard();
+    }
     if (disconnect_teardown_active_) {
         return;
     }
@@ -379,6 +385,21 @@ bool Connection::isThirdStationFrame(const v2::HeaderInfo& header) const {
     return header.src_hash != v2::hashCallsign(remote_call_);
 }
 
+bool Connection::rxFrameMeasuresOurLink(const Bytes& data) const {
+    if (data.size() < 2) {
+        return false;
+    }
+    // The receive path delivers only CRC-valid frames: one without the v2 magic is a compact session
+    // frame, whose CRC the session pair's callsign hashes seed.
+    const uint16_t magic = static_cast<uint16_t>((data[0] << 8) | data[1]);
+    if (magic != v2::MAGIC_V2) {
+        return true;
+    }
+    const auto header = v2::parseHeader(data);
+    return header.valid && v2::isAddressedToCallsign(header, local_call_) &&
+           !isThirdStationFrame(header);
+}
+
 void Connection::onFrameReceived(const Bytes& frame_data,
                                  bool physical_turn_complete) {
     MessageTxStatusDeferralGuard status_guard(*this);
@@ -392,7 +413,6 @@ void Connection::onFrameReceived(const Bytes& frame_data,
         LOG_MODEM(TRACE, "Connection: Ignoring frame with wrong magic");
         return;
     }
-    notePeerHeard();
 
     auto header = v2::parseHeader(frame_data);
     if (!header.valid) {
@@ -411,6 +431,9 @@ void Connection::onFrameReceived(const Bytes& frame_data,
                   v2::frameTypeToString(header.type), header.seq, header.src_hash);
         return;
     }
+    // Only a frame of our link proves the peer alive (A4): a stranger's traffic on the frequency must
+    // not hold a dead session open.
+    notePeerHeard();
 
     // A responder remains logically CONNECTED during its close-recovery grace,
     // so ConnectionState alone cannot protect this boundary.  Once teardown is

@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: only our link's frames measure it (BUG-STRANGER-FRAMES-MEASURE-OUR-LINK, A4)
+
+**What was broken:** another QSO's frames, or a third station's frames in ours, set the SNR scalar, entered the
+connect pool and reset the silence clock that ends a dead session.
+
+**What changed:** `Connection::rxFrameMeasuresOurLink`: true for a compact frame, and for a v2 frame addressed
+to us that passes the session's sender filter (A1). The binding feeds SNR only when it holds. Liveness resets
+only behind it, on the classic and burst paths (INV-SESSION-PEER-001).
+
+**Test verification:** WaveformFollow `test_only_our_link_measures_it` fails with the old behaviour.
+Full ctest 189/189 (Windows, Release).
+
 ## 2026-12-10: a session acts only on its peer's frames (BUG-THIRD-STATION-FRAMES-IN-SESSION, A1)
 
 **What was broken:** a connected station handled every frame addressed to it, whoever sent it: a third

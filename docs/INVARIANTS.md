@@ -490,6 +490,9 @@ chunks before the START survive the switch), `Protocol` ("Next file after a lost
 station whose `src_hash` is not the peer's is dropped before any handler or ARQ window, on every receive path
 (`Connection::isThirdStationFrame`, `onFrameReceived` and `onBurstGroupReceived`). The CONNECT family is the
 only exception: a call from another station is the handshake's to answer.
+The same filter decides what measures the link (`Connection::rxFrameMeasuresOurLink`, A4): only a frame of
+our link, compact or passing the filter, feeds the SNR scalar and the connect pool, and resets the silence clock
+that ends a dead session.
 **Why:** a stranger's DISCONNECT closed the session and its DATA entered the window
 (BUG-THIRD-STATION-FRAMES-IN-SESSION). **Test:** WaveformFollow `test_session_handles_only_its_peers_frames`.
 
