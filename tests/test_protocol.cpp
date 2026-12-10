@@ -26,6 +26,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <memory>
+#include <utility>
 
 using namespace ultra::protocol;
 using ultra::Bytes;
@@ -494,6 +496,98 @@ bool test_disconnect_and_abort_return_to_idle() {
 // went on the air leaves the target exactly one DISCONNECT, keyed after the target's answer window
 // (3 CONNECT airtimes from keying) on a clear channel; a CONNECT still held by carrier sense, an
 // ABORT, and a new call key nothing of it.
+// A3: a CONNECT from our session's peer after the handshake proves the peer holds no session (its
+// station restarted, or it declared the link lost): our session is over, the host is told, and the
+// CONNECT is answered as the new call it is. Until 2026-12-10 it got the busy NAK and our dead
+// session stayed up (an idle session never ends). A copy of the CONNECT the session was built on,
+// decoded late, is not a new call: inside the receive chain's backlog bound it changes nothing.
+bool test_session_peer_calling_again_starts_a_new_session() {
+    TEST("A session peer that calls again gets a new session, not a busy NAK");
+
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.connect_retries = 3;
+    struct Link {
+        std::unique_ptr<ProtocolEngine> a, b;
+        std::vector<Bytes> to_a, to_b;
+        std::vector<ConnectionState> a_states, b_states;
+        void wire(ProtocolEngine& e, std::vector<Bytes>& out, std::vector<ConnectionState>& states) {
+            e.setTxDataCallback([&out](const Bytes& f, bool) { out.push_back(f); });
+            e.setConnectionChangedCallback(
+                [&states](ConnectionState st, const std::string&) { states.push_back(st); });
+        }
+        void step(int n) {
+            for (int i = 0; i < n; ++i) {
+                for (auto& f : std::exchange(to_b, {})) b->onRxData(f);
+                for (auto& f : std::exchange(to_a, {})) a->onRxData(f);
+                a->tick(100);
+                b->tick(100);
+            }
+        }
+    };
+    auto makeEngine = [&](const char* call) {
+        auto e = std::make_unique<ProtocolEngine>(config);
+        e->setLocalCallsign(call);
+        return e;
+    };
+    // `restart_initiator`: which station loses its session and calls again.
+    for (const bool restart_initiator : {false, true}) {
+        Link L;
+        L.a = makeEngine("TEST1A");
+        L.b = makeEngine("TEST2B");
+        L.wire(*L.a, L.to_b, L.a_states);
+        L.wire(*L.b, L.to_a, L.b_states);
+        if (!L.a->connect("TEST2B")) FAIL("connect() refused");
+        for (int i = 0; i < 200 && !(L.a->isConnected() && L.b->isConnected()); ++i) L.step(1);
+        if (!L.a->isConnected() || !L.b->isConnected()) FAIL("the first session did not connect");
+        const Bytes first_connect_copy = [&] {
+            ProtocolEngine c(config);
+            c.setLocalCallsign("TEST1A");
+            Bytes f;
+            c.setTxDataCallback([&f](const Bytes& d, bool) { f = d; });
+            c.connect("TEST2B");
+            return f;
+        }();
+        L.a->sendMessage("confirm");
+        L.step(50);  // the handshake confirms on the session's first frame
+        // The stale copy: the CONNECT the session was built on, decoded late (5 s in, inside the
+        // receive chain's backlog bound).
+        ProtocolEngine& survivor = restart_initiator ? *L.b : *L.a;
+        const char* restarter_call = restart_initiator ? "TEST1A" : "TEST2B";
+        const char* survivor_call = restart_initiator ? "TEST2B" : "TEST1A";
+        if (restart_initiator) {
+            L.b_states.clear();
+            L.b->onRxData(first_connect_copy);
+            L.step(1);
+            if (!L.b->isConnected() || !L.b_states.empty())
+                FAIL("a late copy of the session's own CONNECT ended the session");
+        }
+        // The restart: the station comes back with no session and calls its old peer.
+        L.step(600);  // past the stale-copy window (the receive ring's 50 s)
+        auto& restarter = restart_initiator ? L.a : L.b;
+        auto& restarter_out = restart_initiator ? L.to_b : L.to_a;
+        auto& survivor_states = restart_initiator ? L.b_states : L.a_states;
+        restarter = makeEngine(restarter_call);
+        L.wire(*restarter, restarter_out, restart_initiator ? L.a_states : L.b_states);
+        survivor_states.clear();
+        if (!restarter->connect(survivor_call)) FAIL("the restarted station's call was refused locally");
+        for (int i = 0; i < 300 && !(restarter->isConnected() && survivor.isConnected() &&
+                                     !survivor_states.empty());
+             ++i) {
+            L.step(1);
+        }
+        const bool told = std::find(survivor_states.begin(), survivor_states.end(),
+                                    ConnectionState::DISCONNECTED) != survivor_states.end();
+        if (!told) FAIL("the survivor's host was not told its old session ended");
+        if (!restarter->isConnected() || !survivor.isConnected())
+            FAIL(std::string("the ") + (restart_initiator ? "initiator" : "responder") +
+                 " that called again got no new session");
+        if (survivor.isInitiator()) FAIL("the survivor answered the new call, so it is its responder");
+    }
+    PASS();
+    return true;
+}
+
 // A2: only a CONNECT from the station we call is a call collision. Another station's CONNECT while
 // our call is out gets the busy NAK every non-idle state gives, and our call goes on: until
 // 2026-12-10 a caller with the lower callsign silently cancelled our call (the host never told) and
@@ -2596,6 +2690,7 @@ int main() {
     test_tone_connect_ack();
     test_disconnect_and_abort_return_to_idle();
     test_third_station_connect_does_not_cancel_our_call();
+    test_session_peer_calling_again_starts_a_new_session();
     test_cancelled_call_disconnects_its_target();
     test_forced_modulation_selects_its_waveform();
     test_environment_force_handshake_precedence();

@@ -2164,6 +2164,9 @@ private:
     void cancelOutboundConnect();
     // A CONNECT from the station our call is out to (a call collision), by callsign or hash.
     bool isFromStationWeCall(const v2::ConnectFrame& frame, const std::string& src_call) const;
+    // A CONNECT from our session's peer, by callsign or hash.
+    bool isFromSessionPeer(const v2::ConnectFrame& frame, const std::string& src_call) const;
+    static uint32_t staleConnectCopyWindowMs();
     // forced_mod: a forced data modulation (the CONNECT's, else this station's environment) names the
     // waveform family where no waveform preference stands.
     WaveformMode negotiateMode(uint8_t remote_caps, WaveformMode remote_pref,

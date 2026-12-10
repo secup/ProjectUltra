@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-PEER-RECALL-GETS-BUSY (FIXED 2026-12-10) — P2 (a station that restarts can't reach its last peer; the dead session lingers): a session peer calling again got the busy NAK (A3)
+**Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A3), confirmed by a test. TEST1A and TEST2B are in a session
+whose handshake confirmed. One station restarts (or declares the link lost) and calls the other again. The
+survivor answered CONNECT_NAK (busy) to every attempt and kept its session, which nothing ends while it is
+idle (link supervision acts only while data is owed, `Connection::tickPeerSilence`).
+**Root cause:** `Connection::admitInboundConnect` in CONNECTED recognised the session peer only to replay a
+cached CONNECT_ACK before the handshake confirmed. After confirmation the cache is cleared, and the peer fell
+through to the busy NAK. An initiator never recognised it at all.
+**Fix (INV-PEER-RECALL-001):** a CONNECT from the session peer, in a session that is established (we
+initiated it, or its handshake confirmed), heard later into the session than the receive ring's span
+(`staleConnectCopyWindowMs`, 50 s: older audio is overwritten and never decoded), was keyed after our session
+began. The peer holds no session, so ours ends (`enterDisconnected`, the host is told) and the CONNECT is
+taken as a new call (`answer_calls`, auto-accept or the parked prompt, as any call). Inside the window it is
+treated as before (busy NAK).
+**Found on the way:** `ModemEngine::MAX_PENDING_SAMPLES` (960000, "the 20 s testing invariant" in CLAUDE.md)
+is declared and never read; nothing enforces it. The receive bound in force is the sync ring's 50 s.
+**Test:** Protocol `test_session_peer_calling_again_starts_a_new_session`: the restarted responder and the
+restarted initiator each get a new session, the survivor's host is told; a late copy of the session's own
+CONNECT 5 s in changes nothing (fails with the window removed). Failed before the fix ("the survivor's host
+was not told its old session ended"). Full ctest.
+
 ### BUG-THIRD-CALLER-CANCELS-OUR-CALL (FIXED 2026-12-10) — P2 (an operator's call dropped without a word): a third station's CONNECT cancelled our outgoing call (A2)
 **Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A2), confirmed by a test. TEST5M calls TEST7Q. TEST1A calls
 TEST5M while that call is out. TEST5M dropped its call to TEST7Q and answered TEST1A (auto-accept) or parked it.

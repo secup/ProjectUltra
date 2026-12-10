@@ -6,6 +6,7 @@
 #include "connection_policy.hpp"
 #include "waveform_selection.hpp"  // Shared waveform/rate selection algorithm
 #include "ultra/logging.hpp"
+#include "sync/sync_ring_buffer.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -289,6 +290,20 @@ void Connection::answerInboundConnect(const v2::ConnectFrame& frame, const std::
 
 // The CONNECT against this station's state: a call collision settles who answers, a duplicate
 // of the CONNECT already answered replays the cached CONNECT_ACK, a busy station NAKs.
+bool Connection::isFromSessionPeer(const v2::ConnectFrame& frame, const std::string& src_call) const {
+    return (!src_call.empty() && src_call == remote_call_) ||
+           (frame.src_hash != 0 && frame.src_hash == v2::hashCallsign(remote_call_)) ||
+           (remote_hash_ != 0 && frame.src_hash == remote_hash_);
+}
+
+// How late a copy of a CONNECT can still be decoded: the receive ring's span. Audio older than the
+// ring is overwritten and never decoded, so a CONNECT heard later than this into a session was keyed
+// after the session began.
+uint32_t Connection::staleConnectCopyWindowMs() {
+    return static_cast<uint32_t>(sync::SyncRingBuffer::kDefaultBufferSamples * 1000u /
+                                 connection_policy::kOFDMSampleRate);  // the modem's audio rate
+}
+
 bool Connection::isFromStationWeCall(const v2::ConnectFrame& frame, const std::string& src_call) const {
     return state_ == ConnectionState::CONNECTING &&
            ((!src_call.empty() && src_call == remote_call_) ||
@@ -337,11 +352,20 @@ bool Connection::admitInboundConnect(const v2::ConnectFrame& frame, const std::s
             transmitFrame(nak.serialize());
             return false;
         }
+    } else if (state_ == ConnectionState::CONNECTED && (is_initiator_ || handshake_confirmed_) &&
+               isFromSessionPeer(frame, src_call) &&
+               connected_time_ms_ > staleConnectCopyWindowMs()) {
+        // Our peer calls again: it holds no session (its station restarted, or it declared the link
+        // lost), so ours is over (INV-PEER-RECALL-001). Past the stale-copy window this CONNECT was
+        // keyed after our session began. The host is told, and the call is a new inbound one.
+        LOG_MODEM(WARN,
+                  "Connection: %s called again %u ms into our session - its session is gone; "
+                  "ending ours and taking the call",
+                  remote_call_.c_str(), connected_time_ms_);
+        enterDisconnected("Peer called again (its session ended)");
+        return config_.answer_calls;
     } else if (state_ == ConnectionState::CONNECTED && !is_initiator_) {
-        const bool same_peer =
-            (!src_call.empty() && src_call == remote_call_) ||
-            (frame.src_hash != 0 && frame.src_hash == v2::hashCallsign(remote_call_)) ||
-            (remote_hash_ != 0 && frame.src_hash == remote_hash_);
+        const bool same_peer = isFromSessionPeer(frame, src_call);
         if (same_peer && !connect_ack_frame_.empty()) {
             responder_quiet_ms_ = 0;  // the initiator is still retrying: it lacks the ACK
             // One replay per peer CONNECT transmission. A half-open wideband responder runs two
