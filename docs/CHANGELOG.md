@@ -13,6 +13,30 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: Mac verification of the threading landing (the seven fixes below, BUG-DECODER-MOD-GETTER-UNLOCKED to BUG-ENCODER-CROSS-THREAD)
+
+The seven fixes below (written on Windows) landed together on main f486b44a (the MC-DPSK tail ACK + repair and the
+Windows packaging fix). Proven on the Mac at 47fc99bd, the same source: the rebase onto f486b44a adds only the
+packaging script. Base for every A/B: 0e9d4b72 (the tail landing, the same code as f486b44a).
+- Full ctest 180/180 at 47fc99bd; 180/180 on the landed tree. Replay corpus: IDENTICAL (every bundle decodes to
+  the same frame sequence and tone-ACK detections).
+- GUI paired A/B, seeds 41-44, 7.3 Hz CFO, two lanes: 48/48 PASS in both arms, no crash in any log. Totals base ->
+  test: AWGN 20 dB (4 KB, with a monitor listener) 152 -> 152 s; Good 10 (4 KB) 215 -> 224; Good 0 (2 KB) 1523 -> 1320;
+  500 Hz AWGN 10 behind its filter (2 KB) 313 -> 309; AWGN -6 (1 KB) 874 -> 870; Good -6 (1 KB) 1186 -> 1298 (seed 42
+  351 -> 458 s, seed 41 306 -> 281: the low-SNR fading spread, both directions).
+- TNC sweep 34 (the 90 scenarios of sweep 33): 90/90 PASS in both arms, total 11953 -> 11883 s (-0.6 %); tone
+  CONNECT_ACKs keyed = heard 110/110 in both.
+- ThreadSanitizer (macOS, `test_reset_feed_race` arms, 0 warnings unless stated): getters x3 (~43 M reads each),
+  callsign x3 (~14 k changes each), encoder x3 (32-36 session changes per run), listener x3, toneack 4 of 5 at the
+  stack tip (the fifth found the pre-existing BUG-BURST-GROUP-SIZE-CROSS-THREAD, fixed separately), sync, decode,
+  thread, waveform. The genie-trace race (toneack, before 7bbe7e6c) did not recur in 5 runs.
+- BUG-CONNECTED-DATAMODE-OVERTAKEN does not occur in the GUI station's order (it applies the connect pick after
+  setConnected's idle request): the GUI A/B of that fix alone (40/40, neutral) shows the same "deferred descriptor
+  rate change ... -> 16FSK-F R1/4" lines in both arms, the MC-DPSK listener's; its CTest is the order the monitor,
+  replay and StationCore use.
+
+---
+
 ## 2026-12-09: One thread at a time uses the TX encoder (BUG-ENCODER-CROSS-THREAD)
 
 **What was broken:** the protocol tick keys queued frames from the main loop outside the protocol's mutex
