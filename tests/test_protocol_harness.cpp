@@ -10,6 +10,7 @@
 //   test_protocol_harness                 check every scenario
 //   test_protocol_harness --update        re-record the golden traces
 //   test_protocol_harness --print NAME    print one scenario's trace
+//   test_protocol_harness --phy           print the PHY model (EVM reading, decode probability per rung)
 
 #include "protocol_harness.hpp"
 
@@ -39,6 +40,7 @@ struct Outcome {
     bool sent_ok = false;
     bool both_disconnected = false;
     uint64_t transfer_ms = 0;
+    std::string speed;
 };
 
 fs::path writeFile(size_t n) {
@@ -84,6 +86,7 @@ Outcome runScenario(const Scenario& sc) {
         a.sendFile(file.string());
         h.runUntil([&] { return received && sent; }, sc.limit_ms);
         out.transfer_ms = h.nowMs() - t0;
+        out.speed = h.speedSummary(0, t0);
         h.run(2000);
         h.log('A', "disconnect");
         a.disconnect();
@@ -170,6 +173,22 @@ std::string firstDifference(const std::string& want, const std::string& got) {
 
 int main(int argc, char** argv) {
     const bool update = argc > 1 && std::strcmp(argv[1], "--update") == 0;
+    if (argc > 1 && std::strcmp(argv[1], "--phy") == 0) {
+        // The PHY model's table: each rung's EVM reading and decode probability at a true SNR.
+        for (float x = 10.0f; x <= 22.0f; x += 1.0f) {
+            std::printf("true %4.1f:", x);
+            for (uint8_t r = protocol::kRungIdxQpskR14; r < protocol::kRungIdxCount; ++r) {
+                const auto p = protocol::coherentRungFromIndex(r);
+                const double e = dd_evm::expectedReadingDb(p.mod, x);
+                const float eta = protocol::evmDecodeThresholdDb(r);
+                const double ps = 1.0 / (1.0 + std::exp(-3.0 * (e - eta)));
+                std::printf(" %u:%.1f/%.2f", static_cast<unsigned>(r), e, ps);
+            }
+            std::printf("  | 64QAM R3/4 eta on QPSK frames %.2f\n",
+                        protocol::evmThresholdOnFramesDb(protocol::kRungIdxQam64R34, Modulation::QPSK));
+        }
+        return 0;
+    }
     if (argc > 2 && std::strcmp(argv[1], "--print") == 0) {
         for (const auto& sc : scenarios())
             if (std::strcmp(sc.name, argv[2]) == 0) std::cout << runScenario(sc).trace;
@@ -197,7 +216,7 @@ int main(int argc, char** argv) {
         }
         if (why.empty()) {
             std::cout << "PASS (" << o.transfer_ms / 1000.0 << " s transfer"
-                      << (update ? ", recorded" : "") << ")\n";
+                      << (update ? ", recorded" : "") << ")\n      " << o.speed << "\n";
         } else {
             std::cout << "FAIL: " << why << "\n";
             ++failed;
