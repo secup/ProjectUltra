@@ -373,6 +373,12 @@ private:
     // File transfer state
     char file_path_buffer_[512] = "";
     std::string last_received_file_;  // Path of last received file
+    // The file-transfer clock and goodput below: written by the protocol's file callbacks (on a decode
+    // thread: the GUI decodes asynchronously, and the protocol emits them on the thread that handed
+    // it the frame), and by the render thread (startFileSend, the incoming-burst clock, the stats
+    // line it draws every frame). Leaf lock: never held across protocol_, appendRxLogLine or the
+    // cancel drain (BUG-APP-FILE-STATS-CROSS-THREAD).
+    mutable std::mutex file_stats_mutex_;
     int last_progress_milestone_ = 0;  // Last logged milestone (0, 25, 50, 75)
     std::chrono::steady_clock::time_point file_transfer_start_time_;  // For duration display
     bool rx_transfer_clock_armed_ = false;  // RX throughput clock started (at first burst, not FILE_START)

@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: The GUI's file-transfer stats are locked (BUG-APP-FILE-STATS-CROSS-THREAD)
+
+**What was broken:** the protocol's file callbacks (on a decode thread) and the render thread wrote and read the
+GUI's transfer clock, goodput and its label (`std::string`), and the pending send's path, with no lock.
+
+**What changed:** `app.{hpp,cpp}`: `file_stats_mutex_` (leaf) around every access; callbacks snapshot under it and log
+after; `startFileSend` records the pending send before starting it.
+
+**Test verification:** code reading (no CTest reaches `App`); `ultra_gui` builds clean. Full ctest 184/184 (Windows Release).
+
 ## 2026-12-10: The last decode's time is atomic (BUG-RX-COMPLETE-TIME-CROSS-THREAD)
 
 **What was broken:** `ModemEngine::last_rx_complete_time_`, written by the decode threads and read when a frame is
