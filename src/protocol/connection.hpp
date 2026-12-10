@@ -1358,6 +1358,10 @@ private:
     // The predicate prevents a mere PHY sync, an empty/failed group, or a frame from
     // another station from confirming a half-open responder session.
     bool isAuthoritativeResponderHandshakeFrame(const v2::HeaderInfo& header) const;
+    // A frame addressed to this station by someone other than its session peer, while a session is
+    // bound (A1): dropped before it reaches a handler or the ARQ window. Calls (the CONNECT family)
+    // are the handshake's to answer.
+    bool isThirdStationFrame(const v2::HeaderInfo& header) const;
     void maybeConfirmResponderHandshake(const char* evidence);
 
     // ── RX-AUTHORITY ────────────────────────────────────────────────────────────

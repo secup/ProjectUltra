@@ -3,6 +3,23 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-THIRD-STATION-FRAMES-IN-SESSION (FIXED 2026-12-10; A1 of docs/ARCHITECTURE_PLAN.md) — P2 (a stranger ends or feeds the session): a connected station acted on any frame addressed to it, whoever sent it
+**Root cause:** `Connection::onFrameReceived` checked only a frame's destination (`dst_hash` == ours or
+broadcast), never its source, and the burst path (`onBurstGroupReceived`) did the same. In a session, a
+DISCONNECT addressed to us by any station closed it (`handleDisconnect` looks at no sender): a retry from a
+station worked earlier whose close ACK faded, or another QSO's station for the same callsign. A third station's
+DATA, ACK or MODE_CHANGE addressed to us entered the session's ARQ window and handlers.
+**Fix:** `Connection::isThirdStationFrame`: while a session is bound (not DISCONNECTED, peer known), a frame
+whose `src_hash` is not the peer's is dropped on both paths before any handler. The CONNECT family is excluded:
+a call is the handshake's to answer (A2/A3). Compact DATA frames are unaffected: the decoder rebuilds them with
+the source of the session pair whose CRC seed verified them.
+**Evidence:** WaveformFollow `test_session_handles_only_its_peers_frames`. A connected K2DEF receives a DISCONNECT,
+a one-frame message on the classic path and the same message on the burst path, each from N3XYZ and from its
+peer W1ABC. Before the fix, N3XYZ's DISCONNECT closed the session. With only the burst-path check removed,
+N3XYZ's message was delivered. The peer's frames act in both builds. Full ctest 189/189 (Windows, Release).
+**Not covered here:** A4 (liveness and the SNR pool still count frames not addressed to us: `notePeerHeard` runs
+before the destination check) and A2/A3 (calls from a third station).
+
 ### BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (FIXED 2026-12-10; found by mac dev in an AWGN -6 dB GUI run, seed 42) — P3 (one RTO resend in ~64 runs): a connected 16-FSK first frame was dropped as an OFDM anchor
 **Root cause:** `StreamingDecoder::connectedLockIsOfdmAnchor` drops a connected MC-DPSK lock whose training span
 reads as an OFDM anchor's LTS pair (`ping_gap_spectral::evaluate`), judged only where the frame does not visibly
