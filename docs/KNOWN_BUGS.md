@@ -18,7 +18,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 
 | P | entries |
 |---|---|
-| P1 | none |
+| P1 | BUG-GUI-RADIO-TX-CAPTURE-GAP |
 | P2 | BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
@@ -34,7 +34,31 @@ BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION. Added 2026-12-10: BUG-PING-ANSWERED-BY-ANY-STATION (P3, fixed the same day: the CONNECT opens the call),
 BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT-UNKEYABLE (P3, simulator fidelity),
-BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4).
+BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4),
+BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, hardware path; reproduced with `gui_qso_scenario.sh --radio-path`).
+
+### BUG-GUI-RADIO-TX-CAPTURE-GAP (open, 2026-12-10; ARCHITECTURE_PLAN B1 + C2, reproduced with the new `--radio-path`) — P1, real radios only: the GUI's receiver loses its timeline at every transmission, and the sender drops the peer's next tone ACK as a duplicate
+**Symptom (sim radio path, AWGN 20, 2 KB, seed 42, same build):** `--radio-path` 490 bps / 48 s with 3 ACK timeouts,
+the sim path 880 bps / 34 s with none. Every lost ACK was fed whole (the decoder read RMS 0.25 at 20 dB) and never
+reported.
+**Mechanism:** on a radio the GUI stops the capture device for every transmission (`doQueueRealTxSamples`:
+`setRxMuted(true)`, `stopCapture()`, `AudioEngine::clearRxBuffer()`, `ModemEngine::clearRxBuffer(for_tx_echo)`) and
+restarts it after the key-down, so the receiver is fed nothing for the transmission's length. Everything that counts
+time in fed samples then runs short by it. The tone ACK monitor drops a detection within
+`suppress_window_samples` (1 s) of the previous one (`ToneBurstAckMonitor::suppressRepeatedDetection`): ACK N's
+length (0.41 s at 12 ms symbols) + the sender's turnaround + the peer's reply latency is ~0.9 s of FED audio however
+long the burst between them was, so at the 12 ms rung every ACK that follows a burst is suppressed, silently, and the
+sender resends after its timeout. (25 ms ACKs, 0.85 s long, escape it.) The same gap moves every other fed-sample
+timing: the warm-sync arrival seeded from local TX (`delay` = the TX length, which was never fed), the reply windows
+(C2). And `clearRxBuffer(for_tx_echo)` resets the MC-DPSK decoders, the listener and the idle receiver at every
+transmission (B1: the CFO tracker, the tone-ACK re-centre of INV-CFO-007). The capture stop dates from 2026-01-30
+(f569d25d: a laptop speaker looped into its microphone and the modem decoded its own PING).
+**Why the gates never saw it:** the sim path returns before all of it (`doQueueRealTxSamples`) and feeds the
+receiver the server's half-duplex blanking, zeros at the sample clock: the timeline stays continuous. The TNC never
+stops capture.
+**Fix (designed):** the radio path keeps capturing while keyed and feeds zeros at the device clock (as the sim's
+blanking), and resets no decoder: no own-TX audio reaches the receiver, and every fed-sample timing counts real time.
+Then `--radio-path` and the sim path must agree (paired GUI A/B).
 
 ### BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (open, 2026-12-10; found by win dev in TncScenarioSessions "cancel") — P4: one handshake-waveform frame delivered by two decoders, answered twice
 **Symptom:** a half-open responder on an OFDM session (tnc_cancel4, AWGN 10, seed 42) received the cancel's one

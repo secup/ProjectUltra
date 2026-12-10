@@ -1409,9 +1409,61 @@ void App::pollMonitor() {
     }
 }
 
+void App::beginSimRadioTurnaround() {
+    // The radio path at each transmission: audio_.setRxMuted(true) + stopCapture() +
+    // clearRxBuffer() - the captured audio not yet read is dropped and the device delivers nothing
+    // more until capture restarts - then modem_.clearRxBuffer(/*for_tx_echo=*/true).
+    if (ota_audio_) {
+        while (true) {
+            const std::vector<float> unread = ota_audio_->getRxSamples(2048);
+            if (unread.empty()) break;
+            sim_rx_dropped_samples_ += unread.size();
+        }
+    }
+    modem_.clearRxBuffer(/*for_tx_echo=*/true);
+    if (!sim_rx_paused_) {
+        sim_rx_paused_at_ = std::chrono::steady_clock::now();
+        LOG_MODEM(INFO, "Radio path: capture stopped for TX (decoders' turnaround reset)");
+    }
+    sim_rx_paused_ = true;
+    sim_rx_resume_armed_ = false;  // a transmission queued before the restart re-arms it
+}
+
+void App::armSimRadioCaptureRestart() {
+    // The radio path restarts capture when the transmit queue is empty - the last sample handed
+    // to the sound card, the air end less the device's latency - and, when PTT keys the radio,
+    // after the PTT tail (releasePtt). Here: the transmission's estimated air end (tx_end_time_
+    // without its margin) plus the tail; the server's half-duplex blanking (PTT tail + T/R
+    // recovery) covers what a radio's receiver misses after it.
+    const bool ptt_keyed = pttConfigFromSettings(settings_).mode != ptt::PttMode::None;
+    sim_rx_resume_at_ = tx_end_time_ - kKeyedTailMargin +
+                        std::chrono::milliseconds(ptt_keyed ? std::max(0, settings_.tx_tail_ms) : 0);
+    sim_rx_resume_armed_ = true;
+}
+
 void App::pollOtaRx() {
     if (!ota_audio_) {
         return;
+    }
+
+    // --radio-path: capture restarts at the time armSimRadioCaptureRestart set (a transmission
+    // that failed to queue armed none: restarted once nothing is keyed).
+    if (sim_rx_paused_) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!sim_rx_resume_armed_ && !tx_in_progress_.load()) {
+            sim_rx_resume_at_ = now;
+            sim_rx_resume_armed_ = true;
+        }
+        if (sim_rx_resume_armed_ && now >= sim_rx_resume_at_) {
+            sim_rx_paused_ = false;
+            sim_rx_resume_armed_ = false;
+            LOG_MODEM(INFO, "Radio path: capture restarted after %lld ms (%zu samples never fed)",
+                      static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                 now - sim_rx_paused_at_)
+                                                 .count()),
+                      sim_rx_dropped_samples_);
+            sim_rx_dropped_samples_ = 0;
+        }
     }
 
     // Shared OTASim RX drain — the SAME discipline the headless ultra_tnc uses
@@ -1419,6 +1471,10 @@ void App::pollOtaRx() {
     // filler. GUI-specific per-chunk work (record, waterfall, monitor) lives in the
     // consumer below; the drain loop itself is shared so it cannot drift.
     ultra::otasim_client::drainOtaRx(*ota_audio_, [this](const std::vector<float>& samples) {
+        if (sim_rx_paused_) {
+            sim_rx_dropped_samples_ += samples.size();  // a stopped capture device: never captured
+            return;
+        }
         if (recording_enabled_) {
             recorded_rx_samples_.insert(recorded_rx_samples_.end(), samples.begin(), samples.end());
         }
@@ -3347,6 +3403,8 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
             return false;
         }
 
+        if (options_.sim_radio_path) beginSimRadioTurnaround();
+
         std::vector<float> sim_samples(samples.begin(), samples.end());
         // SIMULATOR FIDELITY (ULTRA_SIM_PAPR_PENALTY, default off): by default the sim TX
         // RMS-normalizes every burst to the fixed in-band reference, so high-PAPR coherent
@@ -3401,6 +3459,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
         const size_t tx_duration_ms = (sim_samples.size() * 1000) / 48000;
         tx_end_time_ = keyedUntilAfterQueuing(tx_duration_ms);
         tx_in_progress_ = true;
+        if (options_.sim_radio_path) armSimRadioCaptureRestart();
 
         if (waterfall_) {
             waterfall_->addSamples(sim_samples.data(), sim_samples.size());
@@ -3414,7 +3473,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
         std::string error;
         noteTxBurstLevelForPapr(sim_samples, context);
         if (!ota_audio_->queueTxSamples(sim_samples, &error)) {
-            tx_in_progress_ = false;
+            tx_in_progress_ = false;  // --radio-path: pollOtaRx resumes the receive feed
             guiLog("%s: OTASim TX failed: %s",
                    context ? context : "TX audio",
                    error.c_str());

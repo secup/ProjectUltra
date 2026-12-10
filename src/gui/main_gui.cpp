@@ -204,6 +204,8 @@ void printGuiUsage(const char* prog) {
     std::printf("  --ask-before-accept           Ask before accepting calls, this run only (not saved)\n");
     std::printf("  --accept-delay-ms <ms>        --auto-accept clicks Accept this long after the prompt\n"
                 "                                appears (default 0)\n");
+    std::printf("  --radio-path                  With -sim: each TX runs the radio path's receive side\n"
+                "                                (capture stopped, decoders' turnaround reset)\n");
     std::printf("  --vox-delay-ms <ms>           The radio keys by VOX and holds TX this long after the\n"
                 "                                audio (overrides the setting); the peer waits it out\n");
     std::printf("  --auto-send-file <path>       Send file once CONNECTED\n");
@@ -594,6 +596,8 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             opts.accept_delay_ms = std::max(0, std::atoi(argv[++i]));
+        } else if (arg == "--radio-path") {
+            opts.sim_radio_path = true;
         } else if (arg == "--vox-delay-ms" && i + 1 < argc) {
             opts.vox_delay_ms = std::clamp(std::atoi(argv[++i]), 0, 2500);
         } else if (arg == "--auto-send-file") {
