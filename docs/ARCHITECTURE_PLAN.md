@@ -32,6 +32,10 @@ Status of the work: `docs/STATUS.md` (now / next / done).
   - 5 research toolkit
   - 6 one wire upgrade, then a release (the release is the operator's call)
   - Features are frozen throughout; bug fixes are still allowed.
+- **Rebuild, don't patch (operator, 2026-12-10).** Where the design is known to be wrong, build the new module clean
+  and swap it in when it scores equal or better on the nets. Old code is fixed only for bugs that hurt on air today;
+  anything the new design removes waits for it. The old code is deleted in the swap's own change: never two live
+  copies (the `cli_simulator` drifted from the real receiver for months).
 - **Split:** the Mac takes the receiver side, Windows the call side. No file has two owners at once (§9).
 - **Goal for new methods:** as fast or better than the best existing systems, with ideas of our own. Inspiration is fine; copies are not (§4).
 
@@ -197,6 +201,12 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
   - rate decision trace (rate);
   - protocol trace (session and link);
   - plus ctest, and the TNC sweep for protocol or simulator changes.
+- A **rebuild** slice replaces a module whose design is known to be wrong (Step 4):
+  - the new module is written clean, to the layer card, not translated from the old one;
+  - it is judged on the same nets as the old one and swaps in when it scores **equal or better**
+    (scored replay for the receiver, golden vectors for the transmitter, the traces for rate and protocol);
+  - where it scores differently, the difference is explained and gated as a behaviour slice;
+  - the old module is deleted in the same change.
 - A **behaviour** slice needs:
   - a failing test first;
   - a GUI paired A/B with an A/A arm, on several seeds, across the whole matrix;
@@ -228,9 +238,13 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
 
   This is a behaviour change, with its own gates.
 
-**Step 3: bugs, test first.** §3, most dangerous first: A1, A2, B2, B1, A4, C1.
+**Step 3: bugs, test first.** §3, most dangerous first: A1, A2, B2, B1, A4, C1. Only bugs that hurt on air today are
+fixed in the old code; a bug the Step 4 rebuild removes by design waits for it.
 
-**Step 4: split by layer** (neutral; pure tables first, because they unblock the rest)
+**Step 4: rebuild by layer** (pure tables first, because they unblock the rest; the tables are neutral, the modules
+below are rebuild slices where their design is wrong, neutral splits where it is only tangled). First rebuilds:
+the Mac's transmit chain + audio/PTT (item 5: the GUI and the TNC each had their own, so B1 and C1 were fixed twice)
+and the receiver orchestration (item 4, judged on the scored replay, N4); Windows' `Connection` split (item 4).
 1. The tables:
    - `wire/` (every bit layout);
    - `RungCatalog` (one entry per rung);

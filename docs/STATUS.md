@@ -18,10 +18,17 @@ Updated 2026-12-10.
   radio path, AWGN 20: 490 vs 880 bps). Now a keyed receiver gets zeros, like the TNC. New test option
   `gui_qso_scenario.sh --radio-path`. Proof running (radio path vs sim path, 7 cells x 3 seeds).
 
+- B1 proven: paired GUI A/B, 7 cells x 3 seeds - the fixed radio path equals the sim path (21/21 PASS); before, the
+  radio path lost 31 % and an MC-DPSK session at -3 dB through a CFO step failed on every seed.
+- C1 fixed on `tx-air-end`: PTT stays down until the last sample is on the air (measured through a loopback: the GUI
+  released ~100-275 ms early). Windows' engine record/replay (N2 tap) is ready. Both land as `land-d` after `land-c`.
+
 ## Next
-- Mac: scored replay (N4); re-record the corpus without PINGs.
-- Bugs: A2 (a third station's CONNECT cancels our call, Windows), C1 (PTT timing),
-  BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY, BUG-OTASIM-TX-NOT-UNKEYABLE.
+- Plan change (operator): **rebuild, don't patch.** Where a design is wrong, build the new module and swap it in when
+  it scores equal or better; old code gets only bugs that hurt on air today.
+- Mac: scored replay (N4, the judge for a rebuilt receiver); then rebuild the transmit chain + audio/PTT as one module
+  for GUI, TNC and tools; then the receiver orchestration.
+- Windows: protocol harness (N3), A2, then the `Connection` rebuild.
 
 ## Done (latest first)
 - 2026-12-10: nine-layer architecture review; plan written.
