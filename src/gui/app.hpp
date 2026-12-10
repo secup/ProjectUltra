@@ -385,7 +385,6 @@ private:
     // Ask before accepting calls (the setting, or --ask-before-accept for this run): the protocol's
     // auto-accept off, every call waits for Accept / Reject.
     void applyCallAcceptance();
-    uint32_t last_tick_time_ = 0;
 
     // File transfer state
     char file_path_buffer_[512] = "";

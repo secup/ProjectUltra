@@ -98,33 +98,35 @@ struct NoiseFloorShape {
     std::vector<float> floor;  // the noise power per bin (mean of a bin's noise periodogram)
 };
 
+// Time is the station's receive-sample clock (ultra/station_clock.hpp): observe() takes the position
+// just after its chunk, the tests take the position "now". A hit is stamped at the end of the frame or
+// block that made it, so the decisions follow the audio, not when it happened to be fed.
 class SpectralCarrierSense {
 public:
-    using Clock = std::chrono::steady_clock;
-
     explicit SpectralCarrierSense(SpectralCarrierSenseConfig config = {});
     ~SpectralCarrierSense();
     SpectralCarrierSense(const SpectralCarrierSense&) = delete;
     SpectralCarrierSense& operator=(const SpectralCarrierSense&) = delete;
 
-    // The receive audio, in order (one thread).
-    void observe(const float* samples, size_t count, Clock::time_point now = Clock::now());
+    // The receive audio, in order (one thread); end_sample = the clock's position after the chunk.
+    void observe(const float* samples, size_t count, uint64_t end_sample);
 
-    // Any thread.
+    // Any thread; now_sample = the clock's position.
     // The block test (four averaged periodograms, the sensitive one): a hit within the hang.
-    bool busy(Clock::time_point now = Clock::now()) const;
-    bool idleFor(std::chrono::milliseconds guard, Clock::time_point now = Clock::now()) const;
+    bool busy(uint64_t now_sample) const;
+    bool idleFor(uint32_t guard_ms, uint64_t now_sample) const;
     // The single-frame test: the newest periodogram alone over the floors, at the thresholds the same
     // noise budget gives a single periodogram (per bin exponential, shape 1; over the band the sum's
     // law). It answers "on the air now", holding two hops (the next decision is a hop away and audio
     // arrives in chunks of up to a hop: 43 ms) - it lets go ~65 ms after the audio ends, where the
     // block test holds a block span plus its hang (~0.36 s). Less sensitive than the block test:
     // OFDM from ~-1 dB in-band, a steady tone from ~-6 dB.
-    bool active(Clock::time_point now = Clock::now()) const;
-    // When each test last hit (Clock::time_point{} if never): a hit is stamped when the frame or
-    // block that made it is complete, so the audio in it ended no later than that instant.
-    Clock::time_point lastBusyAt() const;
-    Clock::time_point lastActiveAt() const;
+    bool active(uint64_t now_sample) const;
+    // When each test last hit, in ms on the clock (kNever if never): the end of the frame or block
+    // that made it, so the audio in it ended no later than that.
+    static constexpr int64_t kNever = std::numeric_limits<int64_t>::min();
+    int64_t lastBusyAtMs() const { return last_hit_ms_.load(std::memory_order_relaxed); }
+    int64_t lastActiveAtMs() const { return last_activity_ms_.load(std::memory_order_relaxed); }
     bool ready() const { return ready_.load(std::memory_order_relaxed); }
     // The learned floors (any thread): a copy published each time the floors learn once ready; null
     // before. The PING verdict reads its bins against it (BUG-PING-SSB-FILTER-TRAINING-UNSEEN).
@@ -158,10 +160,9 @@ public:
     static double gammaQ(double a, double x);
 
 private:
-    void processFrame(const float* frame, Clock::time_point now);
+    void processFrame(const float* frame, int64_t now_ms);
     void learn(int64_t now_ms);
     void updateBandThresholds();
-    static int64_t toMs(Clock::time_point t);
 
     SpectralCarrierSenseConfig config_;
     std::unique_ptr<FFT> fft_;

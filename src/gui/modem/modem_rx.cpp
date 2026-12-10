@@ -163,6 +163,8 @@ void ModemEngine::stopRxListenerThread() {
 
 void ModemEngine::feedAudio(const float* samples, size_t count) {
     if (count == 0 || samples == nullptr) return;
+    // THE station's time (ultra/station_clock.hpp): this chunk is now heard.
+    clock_.advance(count);
 
     // INV-RX-BLANKER-001: atmospheric / man-made bursts are cut before anything reads the audio
     // (sync, noise and SNR estimates, fading index, demodulation, carrier sense).
@@ -220,15 +222,15 @@ void ModemEngine::feedAudio(const float* samples, size_t count) {
     }
 
     // Carrier sense (listen-before-talk, INV-CS-SPECTRAL-001): every RX chunk, every mode.
-    spectral_carrier_sense_.observe(samples, count);
+    spectral_carrier_sense_.observe(samples, count, clock_.samples());
     cca_samples_since_log_ += count;
     if (cca_samples_since_log_ >= 48000) {  // ~1 s at 48 kHz
         cca_samples_since_log_ = 0;
         LOG_MODEM(INFO, "[%s] CCA: spectral=%s active=%d peak=%.1f thr=%.1f band=%.2f thr=%.2f",
                   log_prefix_.c_str(),
                   !spectral_carrier_sense_.ready() ? "learning"
-                      : (spectral_carrier_sense_.busy() ? "busy" : "idle"),
-                  spectral_carrier_sense_.active() ? 1 : 0,
+                      : (spectral_carrier_sense_.busy(clock_.samples()) ? "busy" : "idle"),
+                  spectral_carrier_sense_.active(clock_.samples()) ? 1 : 0,
                   spectral_carrier_sense_.lastPeakRatio(),
                   spectral_carrier_sense_.lastThreshold(),
                   spectral_carrier_sense_.lastBandRatio(),

@@ -106,7 +106,7 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
             ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
                 "phy", "decode.fail", fields);
         }
-        last_rx_complete_time_ = std::chrono::steady_clock::now();
+        last_rx_complete_ms_ = clock_.ms();
     });
 
     // §14.27: forward a decoded interleaved burst (delivered as a unit) to the
@@ -127,7 +127,7 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
                 burst_group_callback_(group_seq, frames, all_ok, quality, frame_mask,
                                       group_size, geometry_proven);
             }
-            last_rx_complete_time_ = std::chrono::steady_clock::now();
+            last_rx_complete_ms_ = clock_.ms();
         });
 
     decoder->setDataSyncAcceptedCallback([this, decoder](float sync_correlation) {
@@ -178,6 +178,7 @@ void ModemEngine::setIdleReceiveReason(std::atomic<bool>& reason, bool active, c
     if (reason.load(std::memory_order_acquire)) return;
     if (!idle_rx_) {
         idle_rx_ = std::make_unique<StreamingDecoder>();
+        idle_rx_->setStationClock(&clock_);
         idle_rx_->setRealTimeAudio(true);
         idle_rx_->setNoiseFloorSource(&spectral_carrier_sense_);
         idle_rx_->setLogPrefix(log_prefix_.str() + "/idle");
@@ -425,6 +426,7 @@ void ModemEngine::updateDualListen() {
     if (listener == nullptr) {
         streaming_decoder_.setSlot(listener_slot, std::make_unique<StreamingDecoder>());
         listener = streaming_decoder_.slot(listener_slot);
+        listener->setStationClock(&clock_);
         listener->setNoiseFloorSource(&spectral_carrier_sense_);
         wireDecoderCoreCallbacks(listener);
         wireDecoderRoleCallbacks();

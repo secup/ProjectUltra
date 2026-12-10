@@ -448,6 +448,7 @@ void StreamingDecoder::publishToneMonitorState() {
 
 void StreamingDecoder::feedAudio(const float* samples, size_t count) {
     if (!samples || count == 0) return;
+    if (!station_clock_) own_clock_.advance(count);
 
     // Feed the tone-burst ACK monitor (it buffers always, detects only while armed). Runs
     // BEFORE the OFDM sync_controller_.ring_.buffer_mutex_ lock so the monitor never blocks OFDM decode

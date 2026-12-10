@@ -3,6 +3,7 @@
 #include "audio/spectral_carrier_sense.hpp"
 
 #include "ultra/dsp.hpp"
+#include "ultra/station_clock.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -357,12 +358,9 @@ double SpectralCarrierSense::activityThresholdFor(size_t history_blocks) const {
     return activity_thresholds_[history_blocks];
 }
 
-int64_t SpectralCarrierSense::toMs(Clock::time_point t) {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count();
-}
-
-void SpectralCarrierSense::observe(const float* samples, size_t count, Clock::time_point now) {
+void SpectralCarrierSense::observe(const float* samples, size_t count, uint64_t end_sample) {
     if (samples == nullptr || count == 0) return;
+    const uint64_t first = end_sample >= count ? end_sample - count : 0;
     // At most one frame is held between frames: a caller may hand over a whole recording at once.
     size_t at = 0;
     while (at < count) {
@@ -370,13 +368,13 @@ void SpectralCarrierSense::observe(const float* samples, size_t count, Clock::ti
         pending_.insert(pending_.end(), samples + at, samples + at + take);
         at += take;
         if (pending_.size() == config_.fft_size) {
-            processFrame(pending_.data(), now);
+            processFrame(pending_.data(), StationClock::samplesToMs(static_cast<int64_t>(first + at)));
             pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(config_.hop));
         }
     }
 }
 
-void SpectralCarrierSense::processFrame(const float* frame, Clock::time_point now) {
+void SpectralCarrierSense::processFrame(const float* frame, int64_t now_ms) {
     const size_t n = config_.fft_size;
     const size_t bins = bandBins();
     const size_t frames = config_.block_frames;
@@ -389,7 +387,6 @@ void SpectralCarrierSense::processFrame(const float* frame, Clock::time_point no
     fft_->forwardReal(windowed_.data(), spectrum_.data());
     float* power = frame_power_.data() + frame_slot_ * bins;
     for (size_t k = 0; k < bins; ++k) power[k] = std::norm(spectrum_[bin_lo_ + k]);
-    const int64_t now_ms = toMs(now);
     // The single-frame test: this periodogram alone over the floors, in some bin or over the band.
     if (!silent && ready_.load(std::memory_order_relaxed)) {
         bool hit = false;
@@ -546,40 +543,27 @@ std::shared_ptr<const NoiseFloorShape> SpectralCarrierSense::noiseFloorShape() c
     return floor_shape_;
 }
 
-bool SpectralCarrierSense::busy(Clock::time_point now) const {
+bool SpectralCarrierSense::busy(uint64_t now_sample) const {
     if (!ready_.load(std::memory_order_relaxed)) return false;
     const int64_t last = last_hit_ms_.load(std::memory_order_relaxed);
-    if (last == std::numeric_limits<int64_t>::min()) return false;
-    return toMs(now) - last < static_cast<int64_t>(config_.hang_ms);
+    if (last == kNever) return false;
+    return StationClock::samplesToMs(static_cast<int64_t>(now_sample)) - last <
+           static_cast<int64_t>(config_.hang_ms);
 }
 
-bool SpectralCarrierSense::active(Clock::time_point now) const {
+bool SpectralCarrierSense::active(uint64_t now_sample) const {
     if (!ready_.load(std::memory_order_relaxed)) return false;
     const int64_t last = last_activity_ms_.load(std::memory_order_relaxed);
-    if (last == std::numeric_limits<int64_t>::min()) return false;
-    return toMs(now) - last < static_cast<int64_t>(activity_hang_ms_);
+    if (last == kNever) return false;
+    return StationClock::samplesToMs(static_cast<int64_t>(now_sample)) - last <
+           static_cast<int64_t>(activity_hang_ms_);
 }
 
-namespace {
-SpectralCarrierSense::Clock::time_point fromMs(int64_t ms) {
-    if (ms == std::numeric_limits<int64_t>::min()) return SpectralCarrierSense::Clock::time_point{};
-    return SpectralCarrierSense::Clock::time_point{std::chrono::milliseconds(ms)};
-}
-}  // namespace
-
-SpectralCarrierSense::Clock::time_point SpectralCarrierSense::lastBusyAt() const {
-    return fromMs(last_hit_ms_.load(std::memory_order_relaxed));
-}
-
-SpectralCarrierSense::Clock::time_point SpectralCarrierSense::lastActiveAt() const {
-    return fromMs(last_activity_ms_.load(std::memory_order_relaxed));
-}
-
-bool SpectralCarrierSense::idleFor(std::chrono::milliseconds guard, Clock::time_point now) const {
+bool SpectralCarrierSense::idleFor(uint32_t guard_ms, uint64_t now_sample) const {
     const int64_t last = last_hit_ms_.load(std::memory_order_relaxed);
-    if (last == std::numeric_limits<int64_t>::min()) return true;
-    const int64_t quiet = std::max<int64_t>(guard.count(), config_.hang_ms);
-    return toMs(now) - last >= quiet;
+    if (last == kNever) return true;
+    const int64_t quiet = std::max<int64_t>(guard_ms, config_.hang_ms);
+    return StationClock::samplesToMs(static_cast<int64_t>(now_sample)) - last >= quiet;
 }
 
 }  // namespace ultra::audio

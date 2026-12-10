@@ -532,7 +532,7 @@ std::shared_ptr<const audio::NoiseFloorShape> learnedFloor(std::mt19937& rng, do
     for (float& v : x) v = static_cast<float>(n01(rng));
     if (lo > 0.0) x = brickWall(x, lo, hi);
     audio::SpectralCarrierSense cs;
-    cs.observe(x.data(), x.size());
+    cs.observe(x.data(), x.size(), x.size());
     return cs.noiseFloorShape();
 }
 

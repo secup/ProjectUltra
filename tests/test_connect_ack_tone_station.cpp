@@ -98,8 +98,7 @@ void responderKeysTheToneOnTheConnectsRung() {
     for (size_t i = 0; i < air.size(); i += kChunk) {
         m.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
         m.processRxBuffer();
-        p.tick(static_cast<uint32_t>(kChunk * 1000 / kFs));
-        core.tick();
+        core.tick();  // ticks the protocol on the station clock (the audio fed)
     }
     check(p.getState() == ConnectionState::CONNECTED, "the station answers the CONNECT at -3.5 dB");
 
