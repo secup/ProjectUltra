@@ -15,8 +15,11 @@ with a WARN, drops that object's fragments to its final one (`rx_reassembly_over
 `kMaxObjectBytes` is the same constant.
 **Evidence:** `ConnectionAdaptive` `test_object_size_bound_on_both_ends`: a payload of exactly the bound is accepted,
 one byte more refused; 16 MiB + 256 KiB of MORE_FRAG peaks the buffer at 16 MiB, delivers nothing, and the next
-object arrives whole. Without the receiver bound: 17,039,360 bytes held and the oversized object delivered; without
-the sender's, the over-limit payload accepted. ctest 186/186 (Windows Release).
+object arrives whole; in 65,537-byte fragments (not a divisor) nothing past the bound is held or delivered, a
+FINAL fragment that would take a held object one byte past it discards the object, and an object of exactly the
+bound arrives whole (the receiver tests held + incoming before appending, on both paths). Without the receiver
+bound: 17,039,360 bytes held and the oversized object delivered; with the bound tested after the append only, the
+one-byte-over object was delivered; without the sender's, the over-limit payload accepted. ctest 186/186 (Windows Release).
 
 ### BUG-MESSAGE-FRAGMENT-EATEN-BY-STALE-FILE (FIXED 2026-12-10; receive-path audit) — P2 (protocol): a block sent after an abandoned file vanished
 **Root cause:** the BUG-FRAGMENT-ROUTED-AS-FILE guard (inside an object's reassembly a fragment is content) stood down
