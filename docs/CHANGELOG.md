@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a burst descriptor's codeword count is bounded (BUG-DESCRIPTOR-CW-UNBOUNDED)
+
+**What was broken:** a BURST_HEADER's codewords-per-frame byte went raw into the size the receiver waits for
+(`pending_total_cw_`, `streaming_ofdm_decode.cpp` `applyBurstDescriptor`) and into the hop's codeword count; only
+`setFixedFrameCodewords` clamped it. A descriptor declaring 255 (no sender sends more than 16) left the receiver
+waiting for a frame longer than its ring: a following group without its own descriptor was lost (0/3 frames).
+
+**What changed:** `ControlFrame::deserialize` (`src/protocol/frame_v2.cpp`) refuses a BURST_HEADER whose codeword
+count is outside 1..16 (`kMinFixedFrameCodewords`..`kMaxFixedFrameCodewords`), as it already refused one naming no
+wire data mode (INV-OFFAIR-001: off-air values are bounded where they are parsed).
+
+**Test verification:** new CTest `BurstForgedDescriptor` (`test_burst_stale_geometry --forged-descriptor`): forged
+cw=255 then a group with no descriptor, 0/3 -> 3/3; the other three arms 3/3 before and after. `FrameV2`: 0, 17,
+255 refused; 1, 16 accepted. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: the monitor's gate runs on Windows (BUG-MONITOR-GATE-WINDOWS)
 
 **What was broken:** `tools/monitor_qso_gate.sh` stopped after the QSO on Windows (Git Bash has no `pgrep`; `set -e`

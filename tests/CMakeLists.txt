@@ -628,6 +628,8 @@ add_test(NAME BurstStaleGeometry COMMAND test_burst_stale_geometry)
 # A member found by frame-structure acquisition (the production default) after a lost group head
 # is not a standalone frame: it keeps the air gate; the marked tail ends the turn.
 add_test(NAME BurstStructureMemberAnchor COMMAND test_burst_stale_geometry --structure-member-only)
+# BUG-DESCRIPTOR-CW-UNBOUNDED: a descriptor declaring 255 codewords per frame is refused.
+add_test(NAME BurstForgedDescriptor COMMAND test_burst_stale_geometry --forged-descriptor)
 set_tests_properties(BurstStructureMemberAnchor PROPERTIES TIMEOUT 120)
 # Its trials run the handshake-less receiver's chirp group-start search (selected in main).
 set_tests_properties(BurstStaleGeometry PROPERTIES TIMEOUT 180)

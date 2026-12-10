@@ -1310,6 +1310,14 @@ void test_wire_data_mode_validation() {
         require(bh(Modulation::QAM64, CodeRate::R3_4).has_value(), "valid descriptor refused");
         require(!bh(Modulation::QPSK, CodeRate::R1_3).has_value(), "descriptor with R1/3 accepted");
         require(!bh(undefined_mod, CodeRate::R1_2).has_value(), "descriptor with modulation 9 accepted");
+        // payload[1] codewords per frame: the sanitized range only (BUG-DESCRIPTOR-CW-UNBOUNDED).
+        auto bhcw = [](uint8_t cw) {
+            return ControlFrame::deserialize(ControlFrame::makeBurstHeader(
+                "VA2MVR", "W1AW", 1, 8, cw, Modulation::QPSK, CodeRate::R1_2, 0).serialize());
+        };
+        require(bhcw(1).has_value() && bhcw(16).has_value(), "descriptor with 1 or 16 codewords refused");
+        require(!bhcw(0).has_value(), "descriptor with 0 codewords accepted");
+        require(!bhcw(17).has_value() && !bhcw(255).has_value(), "descriptor with 17 / 255 codewords accepted");
 
         // Other control frames carry no mode: their payload bytes are not judged as one.
         // The SACK (selective_repeat_arq.cpp): a NACK-built frame retyped to ACK, payload
