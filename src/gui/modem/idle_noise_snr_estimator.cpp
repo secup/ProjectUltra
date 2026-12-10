@@ -5,33 +5,18 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numeric>
 
 namespace ultra {
 namespace gui {
-
-namespace {
-
-double safePositive(double value, double fallback) {
-    return value > 0.0 && std::isfinite(value) ? value : fallback;
-}
-
-}  // namespace
 
 IdleNoiseSNREstimator::IdleNoiseSNREstimator()
     : IdleNoiseSNREstimator(Config{}) {}
 
 IdleNoiseSNREstimator::IdleNoiseSNREstimator(const Config& config)
     : config_(config),
-      filter_(FIRFilter::bandpass(
-          static_cast<size_t>(std::max(3, config.filter_taps)),
-          config.band_low_hz,
-          config.band_high_hz,
-          config.sample_rate)) {
-    fir_energy_ = safePositive(coefficientEnergy(filter_), 1.0);
-    equivalent_noise_bandwidth_hz_ = 0.5 * static_cast<double>(config_.sample_rate) *
-                                     fir_energy_;
-}
+      filter_(in_band::filter(config.sample_rate)),
+      fir_energy_(in_band::noisePowerFraction(config.sample_rate)),
+      equivalent_noise_bandwidth_hz_(in_band::noiseBandwidthHz(config.sample_rate)) {}
 
 void IdleNoiseSNREstimator::reset() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -157,15 +142,6 @@ IdleNoiseSNREstimator::Snapshot IdleNoiseSNREstimator::snapshot() const {
     out.equivalent_noise_bandwidth_hz = equivalent_noise_bandwidth_hz_;
     out.windows_observed = windows_observed_;
     return out;
-}
-
-double IdleNoiseSNREstimator::coefficientEnergy(const FIRFilter& filter) {
-    const auto& coeffs = filter.coefficients();
-    return std::accumulate(coeffs.begin(), coeffs.end(), 0.0,
-                           [](double sum, float h) {
-                               return sum + static_cast<double>(h) *
-                                            static_cast<double>(h);
-                           });
 }
 
 }  // namespace gui

@@ -71,6 +71,7 @@
 #include "ofdm/pilot_pattern.hpp"
 #include "psk/multi_carrier_dpsk_config.hpp"
 #include "ultra/dsp.hpp"
+#include "ultra/in_band.hpp"
 #include "ultra/types.hpp"
 
 #include <algorithm>
@@ -442,8 +443,8 @@ inline double maskedSum(const std::vector<double>& v, const std::vector<char>& k
 // `prime` samples before it, or on the span's own first taps).
 inline std::vector<double> inBandSubSlotPowers(const float* x, size_t len, const float* prime,
                                                size_t prime_len, double fs) {
-    constexpr size_t kTaps = 101;
-    FIRFilter fir = FIRFilter::bandpass(kTaps, 50.0f, 2950.0f, static_cast<float>(fs));
+    constexpr size_t kTaps = in_band::kTaps;
+    FIRFilter fir = in_band::filter(fs);
     size_t start = 0;
     if (prime && prime_len >= kTaps) {
         for (size_t i = prime_len - kTaps; i < prime_len; ++i) fir.process(prime[i]);

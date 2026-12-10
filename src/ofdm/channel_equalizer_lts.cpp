@@ -8,7 +8,7 @@
 #include <cstdio>
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"
-#include "sim/channel_calibration.hpp"
+#include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
 #include "ofdm/frequency_selectivity.hpp"
 #include "ofdm/genie_true_h.hpp"
@@ -120,7 +120,7 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
         //       SNR_broadband = per_carrier * (2*Ncar / N)
         //     with NO reference-power or CP term (the CP is a signal copy —
         //     continuous signal power is unchanged by it; noise persists
-        //     through it identically). broadbandToInBandSnrDb then applies
+        //     through it identically). in_band::broadbandToInBandDb then applies
         //     the shared 50-2950 Hz convention (net +0.26 dB at 59/1024).
         //     Level-invariant by construction — pure measured ratio.
         const float broadband_snr_db =
@@ -128,7 +128,7 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
             10.0f * std::log10(2.0f * static_cast<float>(config.num_carriers) /
                                static_cast<float>(config.fft_size));
         const float in_band_snr_db =
-            sim::broadbandToInBandSnrDb(broadband_snr_db);
+            broadband_snr_db + static_cast<float>(in_band::broadbandToInBandDb());
 
         if (!std::isfinite(in_band_snr_db)) {
             return;
@@ -179,7 +179,7 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
         10.0f * std::log10(2.0f * static_cast<float>(config.num_carriers) /
                            static_cast<float>(config.fft_size));
     const float in_band_snr_db =
-        sim::broadbandToInBandSnrDb(broadband_snr_db);
+        broadband_snr_db + static_cast<float>(in_band::broadbandToInBandDb());
 
     if (!std::isfinite(in_band_snr_db)) {
         return;

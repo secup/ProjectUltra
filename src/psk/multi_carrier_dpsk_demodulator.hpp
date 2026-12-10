@@ -310,7 +310,7 @@ private:
     //     dof) is corrected analytically.
     //   * in-band basis: each carrier's symbol correlator has noise bandwidth
     //     = symbol_rate and the TX power splits across num_carriers, so
-    //     SNR_inband = rho * num_carriers * symbol_rate / B (B = inBandNoiseBandwidthHz, same 50-2950 Hz
+    //     SNR_inband = rho * num_carriers * symbol_rate / B (B = in_band::noiseBandwidthHz, same 50-2950 Hz
     //     passband convention as updateTrainingSNREstimate / the AWGN truth).
     // Hard-decision bias: see tests/test_mcdpsk_snr_calibration.cpp.
     void updateDataAidedSNREstimate(const std::vector<float>& cached_phases,

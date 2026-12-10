@@ -15,6 +15,7 @@
 //   --seed-base S: offsets every trial's channel seed (independent runs of the same case).
 //   stderr: "# cfo_step redecodes= adopted=" summed over the run.
 // LOW_IF=LO-HI: the receiving radio's IF filter (e.g. 1250-1750) in every mode.
+#include "ultra/in_band.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/streaming_encoder.hpp"
@@ -91,7 +92,7 @@ static std::vector<float> receiveThroughChannel(std::vector<float> audio, float 
         }
     }
     {
-        static const auto taps = ota_channel_core::modemBandpassFirCoefficients();
+        const auto& taps = ultra::in_band::coefficients();
         std::vector<float> y(audio.size(), 0.0f);
         const size_t L = taps.size(), d = L / 2;
         for (size_t n = 0; n < audio.size(); ++n) {

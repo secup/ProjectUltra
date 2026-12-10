@@ -1,4 +1,5 @@
 #include "ultra/peak_control.hpp"
+#include "ultra/in_band.hpp"
 
 #define POCKETFFT_CACHE_SIZE 16
 #if defined(__APPLE__) || defined(__unix__)
@@ -67,8 +68,10 @@ float mcDpskToneBandThresholdDb(bool dqpsk, int carriers, int samples_per_symbol
     constexpr float kDqpskOverDbpskDb = 2.5f;     // connection_policy.hpp: BPSK->QPSK gap
     const float baud = 48000.0f / static_cast<float>(samples_per_symbol);
     const float tone_bw = static_cast<float>(carriers) * 2.0f * baud;
+    // The floor is an in-band SNR: its noise is the in-band filter's B (2606 Hz), not 3000 Hz (which
+    // read +0.61 dB; the chosen headroom is the same either way, h = 0 for DBPSK and DQPSK).
     return kDbpskInBandFloorDb + (dqpsk ? kDqpskOverDbpskDb : 0.0f) +
-           10.0f * std::log10(3000.0f / tone_bw);
+           static_cast<float>(10.0 * std::log10(in_band::noiseBandwidthHz() / tone_bw));
 }
 
 Choice chooseHeadroom(float eta_db) { return chooseHeadroomOnCurve(wideband5PassCurve(), eta_db); }

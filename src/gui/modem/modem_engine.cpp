@@ -39,9 +39,9 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     // The profile carries the wideband chirp, so TX and RX build the same one: a dual 300-2700 Hz
     // sweep of 500 ms each way (the up/down pair measures the CFO).
     mc_dpsk_config_ = mc_dpsk_config;
-    mc_dpsk_config_.chirp_f_start = 300.0f;
-    mc_dpsk_config_.chirp_f_end = 2700.0f;
-    mc_dpsk_config_.chirp_duration_ms = 500.0f;
+    mc_dpsk_config_.chirp_f_start = band_plan::kWideChirp.low_hz;
+    mc_dpsk_config_.chirp_f_end = band_plan::kWideChirp.high_hz;
+    mc_dpsk_config_.chirp_duration_ms = band_plan::kWideChirpDurationMs;
     // Note: Actual MC-DPSK modulation is done by IWaveform via StreamingDecoder
 
     // Initialize StreamingEncoder (unified TX path)
@@ -150,7 +150,7 @@ void ModemEngine::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
 
 void ModemEngine::rebuildFilters() {
     // The TX bandpass. The receive path has no band filter: the 50-2950 Hz in-band SNR is a
-    // noise-referencing convention (ota_channel_core modemBandpassFirCoefficients), not a stage.
+    // noise-referencing convention (ultra/in_band.hpp), not a stage.
     float sample_rate = static_cast<float>(config_.sample_rate);
     float low = filter_config_.lowFreq();
     float high = filter_config_.highFreq();

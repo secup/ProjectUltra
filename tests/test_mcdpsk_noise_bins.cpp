@@ -6,6 +6,7 @@
 // scale.
 // INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal levels - a tone
 // the receive filter or the transmitter removed is no longer excluded when it was sent.
+#include "ultra/in_band.hpp"
 #include "ota_channel_core/models.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 
@@ -151,11 +152,15 @@ double llrMutualInformation(const std::vector<float>& llr, const std::vector<flo
 
 int main() {
     std::mt19937 rng(20261201);
-    {   // 0. One in-band convention: the modem's reference FIR is the simulator's dial (2606 Hz).
-        const double b = ultra::inBandNoiseBandwidthHz(48000.0);
-        const double sim = ultra::ota_channel_core::kModemInBandNoisePowerFraction * 24000.0;
-        std::printf("in-band noise bandwidth %.2f Hz (simulator %.2f Hz)\n", b, sim);
-        CHECK(std::abs(b - sim) < 1e-3 * sim, "modem and simulator share one in-band convention");
+    {   // 0. One in-band convention: the simulator's dial leaves its SNR in the modem's B (2606 Hz).
+        const double b = ultra::in_band::noiseBandwidthHz(48000.0);
+        const double sigma = ultra::ota_channel_core::modemReferenceNoiseStddev(10.0f);
+        const double in_band_snr_db =
+            10.0 * std::log10(ultra::ota_channel_core::kModemReferencePower /
+                              (sigma * sigma * b / 24000.0));
+        std::printf("in-band noise bandwidth %.2f Hz; a 10 dB dial reads %.4f dB in it\n", b,
+                    in_band_snr_db);
+        CHECK(std::abs(in_band_snr_db - 10.0) < 1e-3, "modem and simulator share one in-band convention");
     }
     const auto one = [](size_t) { return 1.0; };
     const auto flat = [](double) { return 1.0; };
@@ -168,7 +173,7 @@ int main() {
         // B / (fs/2) of white noise, B = its noise bandwidth.
         const auto noise_var = [&](double snr_db) {
             return ps / std::pow(10.0, snr_db / 10.0) /
-                   (ultra::inBandNoiseBandwidthHz(cfg.sample_rate) / (cfg.sample_rate / 2.0));
+                   (ultra::in_band::noiseBandwidthHz(cfg.sample_rate) / (cfg.sample_rate / 2.0));
         };
         std::printf("== %s (%zu symbols)\n", name, f.symbols);
 
@@ -210,7 +215,7 @@ int main() {
             CHECK(r.level_cv > 1.0, "crashes: the per-symbol noise level swings");
             // Mean SNR: the true 0 dB. Effective: 7/8 of the symbols at 2.125x the mean SNR, 1/8 at
             // 0.2125x; per cell gamma_mean = B/(nc Rs) -> 2^(7/8 log2(1+2.125 g) + 1/8 log2(1+0.2125 g)) - 1.
-            const double g = ultra::inBandNoiseBandwidthHz(cfg.sample_rate) /
+            const double g = ultra::in_band::noiseBandwidthHz(cfg.sample_rate) /
                              (cfg.num_carriers * cfg.getSymbolRate());
             const double ge = std::exp2(7.0 / 8.0 * std::log2(1.0 + 2.125 * g) +
                                         1.0 / 8.0 * std::log2(1.0 + 0.2125 * g)) - 1.0;
@@ -335,7 +340,7 @@ int main() {
         const double ps = power(f.data);
         const auto noise_var = [&](double snr_db) {
             return ps / std::pow(10.0, snr_db / 10.0) /
-                   (ultra::inBandNoiseBandwidthHz(cfg.sample_rate) / (cfg.sample_rate / 2.0));
+                   (ultra::in_band::noiseBandwidthHz(cfg.sample_rate) / (cfg.sample_rate / 2.0));
         };
         std::printf("== 16-FSK (%zu symbols)\n", f.symbols);
         const Result clean = run(cfg, f, noise_var(80.0), one, flat, rng8);

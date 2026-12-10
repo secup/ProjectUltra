@@ -1,3 +1,4 @@
+#include "ultra/in_band.hpp"
 #include "ota_channel_core/models.hpp"
 
 #include <algorithm>
@@ -54,34 +55,8 @@ double varianceOf(const std::vector<float>& samples, double mean) {
     return sum / static_cast<double>(samples.size());
 }
 
-std::vector<float> modemBandpassFirCoefficients() {
-    constexpr size_t taps = 101;
-    constexpr float low_hz = 50.0f;
-    constexpr float high_hz = 2950.0f;
-    std::vector<float> coeffs(taps);
-    const float fc_low = low_hz / static_cast<float>(kSampleRate);
-    const float fc_high = high_hz / static_cast<float>(kSampleRate);
-    const int midpoint = static_cast<int>((taps - 1) / 2);
-
-    for (int n = 0; n < static_cast<int>(taps); ++n) {
-        if (n == midpoint) {
-            coeffs[static_cast<size_t>(n)] = 2.0f * (fc_high - fc_low);
-        } else {
-            const float x = kPi * static_cast<float>(n - midpoint);
-            coeffs[static_cast<size_t>(n)] =
-                (std::sin(2.0f * fc_high * x) -
-                 std::sin(2.0f * fc_low * x)) / x;
-        }
-        const float w = 2.0f * kPi * static_cast<float>(n) /
-                        static_cast<float>(taps - 1);
-        coeffs[static_cast<size_t>(n)] *=
-            0.42f - 0.5f * std::cos(w) + 0.08f * std::cos(2.0f * w);
-    }
-    return coeffs;
-}
-
 double inBandPowerOf(const std::vector<float>& samples) {
-    const std::vector<float> coeffs = modemBandpassFirCoefficients();
+    const std::vector<float>& coeffs = ultra::in_band::coefficients();
     std::vector<float> delay_line(coeffs.size(), 0.0f);
     size_t delay_idx = 0;
     double sum_sq = 0.0;

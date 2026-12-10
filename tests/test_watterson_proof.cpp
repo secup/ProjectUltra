@@ -19,6 +19,7 @@
 //   PART K — production Hilbert response with frozen taps
 //   PART L — per-direction fading independence
 
+#include "ultra/in_band.hpp"
 #include <cstdio>
 #include <vector>
 #include <string>
@@ -31,7 +32,6 @@
 
 using ultra::ota_channel_core::WattersonChannel;
 using ultra::ota_channel_core::kModemReferenceInBandRms;
-using ultra::ota_channel_core::kModemBroadbandToInBandSnrOffsetDb;
 namespace itu = ultra::ota_channel_core::itu_r_f1487;
 
 constexpr double kPi = 3.14159265358979323846;
@@ -355,7 +355,7 @@ void partE_SNRCalibration() {
         // modemReferenceNoiseStddev() does:
         //   broadband_stddev = ref_in_band_rms / 10^((snr_db - 9.64) / 20)
         // so the output RMS we measure is exactly that broadband stddev.
-        double expected = kModemReferenceInBandRms / std::pow(10.0, (snr - kModemBroadbandToInBandSnrOffsetDb)/20.0);
+        double expected = kModemReferenceInBandRms / std::pow(10.0, (snr - ultra::in_band::broadbandToInBandDb())/20.0);
         check(std::string("broadband noise stddev at in-band SNR=")+std::to_string(int(snr))+" dB",
               measured, expected, 0.005);
         printf("  SNR=%2.0f  measured=%.6f  expected=%.6f  err=%+.2f%%\n",

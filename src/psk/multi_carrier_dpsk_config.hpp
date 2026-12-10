@@ -2,6 +2,7 @@
 
 // multi_carrier_dpsk_config.hpp - MC-DPSK configuration, the 16-FSK reading offset, the presets.
 
+#include "ultra/band_plan.hpp"
 #include "sync/chirp_sync.hpp"
 #include <algorithm>
 #include <vector>
@@ -14,7 +15,7 @@ namespace ultra {
 // 16-FSK (constant envelope at the peak) 0.4-0.7 dB above it at -12..-8 dB. Its readings are reported less
 // this, so every MC-DPSK threshold calibrated on DPSK readings holds. (tools/lowsnr_floor, which peak-
 // normalizes a frame without the TX chain's filter and level stages, measures only 1.9 dB.)
-// Readings are taken on the reference FIR's noise bandwidth (inBandNoiseBandwidthHz), on which the
+// Readings are taken on the reference FIR's noise bandwidth (in_band::noiseBandwidthHz), on which the
 // measured spread is 6.2-7.0 dB; a nominal 2900 Hz would read 16-FSK 0.46 dB low against DBPSK.
 inline constexpr float kMfskOverDbpskReadingDb = 6.5f;
 
@@ -46,9 +47,9 @@ struct MultiCarrierDPSKConfig {
     int training_symbols = 8;       // Training symbols for sync
 
     // Chirp sync config
-    float chirp_f_start = 300.0f;
-    float chirp_f_end = 2700.0f;
-    float chirp_duration_ms = 500.0f;  // 500ms each for up/down chirps
+    float chirp_f_start = band_plan::kWideChirp.low_hz;
+    float chirp_f_end = band_plan::kWideChirp.high_hz;
+    float chirp_duration_ms = band_plan::kWideChirpDurationMs;  // each way (up, then down)
 
     // TX CFO for simulation (simulates radio tuning error)
     float tx_cfo_hz = 0.0f;
@@ -190,8 +191,8 @@ inline MultiCarrierDPSKConfig narrowband() {
     cfg.freq_low = 1500.0f - 1.5f * spacing;
     cfg.freq_high = 1500.0f + 1.5f * spacing;
     cfg.bits_per_symbol = 2;       // DQPSK
-    cfg.chirp_f_start = 1250.0f;
-    cfg.chirp_f_end = 1750.0f;
+    cfg.chirp_f_start = band_plan::kNarrowChirp.low_hz;
+    cfg.chirp_f_end = band_plan::kNarrowChirp.high_hz;
     cfg.chirp_duration_ms = 1000.0f;
     return cfg;
 }

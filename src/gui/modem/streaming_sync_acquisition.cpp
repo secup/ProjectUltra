@@ -6,6 +6,7 @@
 #include "sync/signal_policy.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
+#include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
 #include "protocol/connection_policy.hpp"  // kCoherence{Good,Moderate}Threshold (single source of truth)
 #include "ofdm/lts_cfo_update.hpp"         // kEvidenceChi (the fading index's LTS evidence)
@@ -1114,20 +1115,10 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
             ctx.search_buffer.size() - gs);
         const size_t skip = glen / 5;
         if (glen > 2 * skip + 480) {  // >=10 ms usable
-            FIRFilter ref_filter =
-                FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-            for (size_t i = gs; i < gs + skip; ++i) {
-                ref_filter.process(ctx.search_buffer[i]);
-            }
-            double sum_sq = 0.0;
-            const size_t meas_end = gs + glen - skip;
-            for (size_t i = gs + skip; i < meas_end; ++i) {
-                const float y = ref_filter.process(ctx.search_buffer[i]);
-                sum_sq += static_cast<double>(y) * static_cast<double>(y);
-            }
-            sync_noise_ref_rms_ = static_cast<float>(
-                std::sqrt(sum_sq / static_cast<double>(meas_end - gs - skip)));
-            sync_noise_ref_samples_ = meas_end - gs - skip;
+            const in_band::Power gap = in_band::spanPower(
+                std::span<const float>(ctx.search_buffer.data() + gs, glen - skip), skip);
+            sync_noise_ref_rms_ = static_cast<float>(std::sqrt(gap.mean));
+            sync_noise_ref_samples_ = gap.samples;
             noteChirpSpanPowerSample(ctx);
             // Hand THIS frame's burst-time noise reference to
             // the waveform so its training-span decode computes the
@@ -1156,7 +1147,7 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
                       "[%s] burst-noise ref: rms=%.4f idle_floor=%.4f used=%.4f "
                       "gap=[%zu+%zu..%zu) of buf=%zu",
                       log_prefix_.c_str(), sync_noise_ref_rms_, idle_floor, used_ref, gs,
-                      skip, meas_end, ctx.search_buffer.size());
+                      skip, gs + glen - skip, ctx.search_buffer.size());
         }
     }
 }
@@ -1186,19 +1177,10 @@ void StreamingDecoder::noteChirpSpanPowerSample(const SyncSearchAttempt& ctx) {
                                 : 0),
             ctx.search_buffer.size() - cs);
         if (clen > 4800) {  // >=0.1 s of chirp
-            FIRFilter chirp_filter =
-                FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-            const size_t skip = clen / 10;
-            for (size_t i = cs; i < cs + skip; ++i) {
-                chirp_filter.process(ctx.search_buffer[i]);
-            }
-            double sum_sq = 0.0;
-            for (size_t i = cs + skip; i < cs + clen; ++i) {
-                const float y = chirp_filter.process(ctx.search_buffer[i]);
-                sum_sq += static_cast<double>(y) * y;
-            }
             const double p_c =
-                sum_sq / static_cast<double>(clen - skip);
+                in_band::spanPower(std::span<const float>(ctx.search_buffer.data() + cs, clen),
+                                   clen / 10)
+                    .mean;
             const double p_n =
                 static_cast<double>(sync_noise_ref_rms_) *
                 static_cast<double>(sync_noise_ref_rms_);
@@ -1238,18 +1220,11 @@ void StreamingDecoder::noteChirpSpanPowerSample(const SyncSearchAttempt& ctx) {
                     const size_t tskip = training_len / 10;
                     if (ts + training_len <= ctx.search_buffer.size() &&
                         training_len > 2 * tskip) {
-                        FIRFilter train_filter =
-                            FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-                        for (size_t i = ts; i < ts + tskip; ++i) {
-                            train_filter.process(ctx.search_buffer[i]);
-                        }
-                        double t_sq = 0.0;
-                        for (size_t i = ts + tskip; i < ts + training_len; ++i) {
-                            const float y = train_filter.process(ctx.search_buffer[i]);
-                            t_sq += static_cast<double>(y) * y;
-                        }
                         const double p_t =
-                            t_sq / static_cast<double>(training_len - tskip);
+                            in_band::spanPower(std::span<const float>(
+                                                   ctx.search_buffer.data() + ts, training_len),
+                                               tskip)
+                                .mean;
                         if (p_t > 1.5 * p_n) {
                             const double design = static_cast<double>(carriers) / 4.0;
                             const double measured = (p_c - p_n) / (p_t - p_n);

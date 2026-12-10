@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ultra/dsp.hpp"
+#include "ultra/in_band.hpp"
 
 #include <array>
 #include <cstddef>
@@ -19,9 +20,6 @@ public:
         float sample_rate = 48000.0f;
         size_t window_samples = 9600;  // 200 ms at 48 kHz
         float ema_alpha = 0.30f;
-        int filter_taps = 101;
-        float band_low_hz = 50.0f;
-        float band_high_hz = 2950.0f;
     };
 
     struct Snapshot {
@@ -65,8 +63,6 @@ public:
     Snapshot snapshot() const;
 
 private:
-    static double coefficientEnergy(const FIRFilter& filter);
-
     Config config_;
     FIRFilter filter_;
     double fir_energy_ = 1.0;

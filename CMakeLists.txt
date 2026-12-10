@@ -356,6 +356,14 @@ else()
     message(STATUS "SDL2 not found: ultra_tnc live-audio mode will be unavailable")
 endif()
 
+# The FIR and THE in-band convention (include/ultra/in_band.hpp): the base both the modem and its
+# simulator read, so the simulator's noise calibration and the receiver's estimators are one filter.
+add_library(ultra_dsp_base STATIC
+    src/dsp/filters.cpp
+    src/dsp/in_band.cpp
+)
+target_include_directories(ultra_dsp_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 add_library(ota_channel_core STATIC
     src/sim/tx_burst_normalization.cpp
     src/sim/papr_reduction.cpp
@@ -374,7 +382,7 @@ target_include_directories(ota_channel_core PUBLIC
 target_include_directories(ota_channel_core PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
 )
-target_link_libraries(ota_channel_core PUBLIC Threads::Threads)
+target_link_libraries(ota_channel_core PUBLIC Threads::Threads ultra_dsp_base)
 
 add_library(ota_simulator_service STATIC
     src/ota_simulator_service/auth_allowlist.cpp
@@ -443,7 +451,6 @@ add_library(ultra_core STATIC
     src/fec/soft_combine.cpp
     src/fec/turbo_codec.cpp
     src/dsp/fft.cpp
-    src/dsp/filters.cpp
     src/dsp/resampler.cpp
     src/psk/multi_carrier_dpsk.cpp
     src/audio/spectral_carrier_sense.cpp
@@ -509,6 +516,7 @@ target_include_directories(ultra_core PUBLIC
 
 target_link_libraries(ultra_core PUBLIC
     Threads::Threads
+    ultra_dsp_base
 )
 
 if(WIN32)

@@ -23,8 +23,8 @@ samples. Do not add synthetic AWGN on both TX and RX.
 reference measured from `StreamingEncoder::encodePing()` output: broadband RMS
 `0.3180724`, then receiver-FIR in-band RMS `0.30482664`. Configured `snr_db` is
 operator-facing in-band SNR: the generated broadband white-noise sigma is
-increased by `1 / sqrt(kModemInBandNoisePowerFraction)` so the 50-2950 Hz
-receive FIR leaves the requested in-band noise power.
+increased by `1 / sqrt(in_band::noisePowerFraction())` (`ultra/in_band.hpp`) so the
+50-2950 Hz in-band filter leaves the requested in-band noise power.
 
 **Why:** Real HF receivers hear band noise continuously. A simulator that is
 quiet between bursts lets sync, PING detection, SNR estimation, and decode
@@ -2397,16 +2397,20 @@ guard, a +40 dB keying station and a mid-block +9 dB onset never blanked, tone a
 never blanked, digital silence untouched).
 
 ### INV-INBAND-001: one in-band convention (2026-12-01)
-**Rule:** an in-band power is power through the reference 101-tap 50-2950 Hz FIR
-(`FIRFilter::bandpass`, the simulator's dial filter), and any estimator converting a per-symbol or
-per-carrier Es/N0 to in-band SNR divides by that filter's noise bandwidth `inBandNoiseBandwidthHz()`
-(sum h^2 x fs/2 = 2606.1 Hz at 48 kHz). No literal bandwidth anywhere.
+**Rule:** an in-band power is power through the reference 101-tap 50-2950 Hz FIR, and any estimator
+converting a per-symbol or per-carrier Es/N0 to in-band SNR divides by that filter's noise bandwidth
+(sum h^2 x fs/2 = 2606.1 Hz at 48 kHz). The filter, B and the broadband-to-in-band offset have ONE home,
+`include/ultra/in_band.hpp` (`in_band::filter`, `spanPower`, `noiseBandwidthHz`, `broadbandToInBandDb`,
+since 2026-12-10): the receiver's estimators and the simulator's noise sizing both read it, and the
+simulator's convention never feeds the PHY (the OFDM SNR read its 9.642 dB from a simulator header
+until 2026-12-10). No literal band, tap count or bandwidth anywhere.
 **Why:** three conventions coexisted (FIR powers, a nominal "2900 Hz", OFDM per-carrier); the 2900
 estimators read 0.46 dB low against every FIR-measured power, and the MC-DPSK data-aided SNR carried a
 flat "+0.5 dB residual calibration" that was that gap, while 16-FSK did not (so the measured
 16-FSK/DBPSK offset absorbed it).
-**Test:** `McDpskNoiseBins` (modem bandwidth = simulator's `kModemInBandNoisePowerFraction` x fs/2; the
-noise-bin SNR reads the FIR-referenced truth to 0.1 dB), `MCDPSKSnrCalibration`.
+**Test:** `McDpskNoiseBins` (the simulator's 10 dB dial reads 10 dB in the modem's B; the noise-bin SNR
+reads the FIR-referenced truth to 0.1 dB), `ChannelNoiseContract` (the filter keeps
+`noisePowerFraction()` of white noise), `MCDPSKSnrCalibration`.
 
 ### INV-FADING-CLASS-001: the fading index classes AWGN or fading; Moderate is the coherence verdict's (2026-12-06)
 
