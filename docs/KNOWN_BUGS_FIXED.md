@@ -3,6 +3,18 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-GATE-RECORD-WINDOWS-NO-FILES (FIXED 2026-12-10; found recording sessions for BUG-PRX-NO-SESSION-OFDM-DATA) — P3 (tool, Windows): `gui_qso_scenario.sh --record` wrote no recording on Windows
+**Root cause:** a station writes its `-rec` files (OUT/<station>_{rx,tx}.f32) in its clean exit. The gate stops the
+stations with `stop_bin_processes ultra_gui`: `pkill` on macOS/Linux, a SIGTERM that SDL turns into SDL_QUIT (clean
+exit); `Stop-Process -Force` on Windows, which terminates the process: no exit path, no recording, unflushed logs.
+**Fix:** on Windows `ultra_gui` creates a manual-reset event `Local\ultra_gui_quit_<pid>` and its main loop tests it
+once per frame with a zero timeout (a kernel object test: no IO, never waits; the render loop's isolation rule) and
+ends the loop as SDL_QUIT does (`main_gui.cpp`). The gate sets each station's event, waits up to 20 s for it to exit,
+then forces what is left. macOS/Linux unchanged.
+**Evidence:** Windows, AWGN 20, 2 KB, `--record`: before, no `.f32` (Good 20 run of 2026-12-10); after, all four files
+("Recording saved" in both logs), and `ultra prx --monitor OUT/bravo_rx.f32` decodes 8 of the 8 DATA frames bravo
+delivered.
+
 ### BUG-PRX-NO-SESSION-OFDM-DATA (FIXED 2026-12-10) — P3 (tool): `ultra prx` decoded almost no session OFDM DATA
 **Fix:** `ultra prx` without `-w` / `-m` / `-r` runs the monitor station (`MonitorStation`, the session follower `prx
 --monitor` runs: a `ModemEngine` per followed direction, set up by the session events heard on the air) over the
