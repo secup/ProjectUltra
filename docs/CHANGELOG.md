@@ -13,6 +13,15 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: The capture device is locked against a session end's quiesce (BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD)
+
+**What was broken:** the render thread closed / reopened the capture device while a session's end paused, drained and
+resumed it from a protocol thread; the device id and the pause/resume pair were unsynchronized.
+
+**What changed:** `audio_engine.{hpp,cpp}`: `input_device_mutex_` (recursive) around every input-device use.
+
+**Test verification:** code reading; `ultra_gui` and `ultra_tnc` build clean. Full ctest 184/184 (Windows Release).
+
 ## 2026-12-10: ultra_tnc's exit waits out a transmission (BUG-TNC-SHUTDOWN-ORDER)
 
 **What was broken:** at exit the TNC closed its audio (`ota_audio_` reset) and the server's wakeup socket while the

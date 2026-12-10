@@ -3,6 +3,21 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P4: the capture device's id was closed and reopened on one thread while a session's end paused it on another
+**Root cause:** `AudioEngine::input_device_` / `input_queue_mode_` were plain fields. The render thread closes and
+reopens the capture device (the GUI's audio reset, `app.cpp` settings callback; its input recovery; `startRadioRx` /
+`stopRadioRx`; ultra_tnc's start / stop on its main loop) and dequeues from it (`getRxSamples`, queue mode). The
+station's quiesce hook (`StationFrontend::quiesce_input`, StationCore at a session's end, under the protocol mutex on
+a decode / feed / tick thread) calls `pauseInput` / `drainInput` / `resumeInput`, which read the id and run a
+two-step pause/resume on `capturing_` / `resume_capture_after_pause_`. Unordered: a quiesce racing a reopen could act
+on the closed id or, as SDL2 reuses device slots, pause the newly opened device. The output device crosses no thread
+(opened, started and stopped on the render / main loop only).
+**Fix:** `AudioEngine::input_device_mutex_` (recursive: `openInput` closes first) around every use of the input
+device and its mode, the pause/resume pair included. SDL's capture callback never takes it, so holding it across
+`SDL_CloseAudioDevice` (which waits for that callback) cannot deadlock; the RX callback the capture thread could call
+is unset everywhere.
+**Evidence:** code reading (no CTest opens an SDL device). `ultra_gui` / `ultra_tnc` build clean.
+
 ### BUG-TNC-SHUTDOWN-ORDER (FIXED 2026-12-10; threading sweep) — P3: at exit ultra_tnc closed its audio and the server's wakeup socket while the decode thread could still key or post
 **Root cause:** `main` stops `server` -> `bridge` -> `station`, but the ModemEngine's decode thread lives until the
 station's destructor joins it. Meanwhile a frame it decodes can still:

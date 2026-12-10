@@ -85,7 +85,10 @@ public:
 
     // Input capture backend selection (for Linux USB edge cases)
     void setInputCaptureMode(InputCaptureMode mode) { input_capture_mode_ = mode; }
-    bool isInputQueueMode() const { return input_queue_mode_; }
+    bool isInputQueueMode() const {
+        std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);
+        return input_queue_mode_;
+    }
 
     // Playback control
     void startPlayback();
@@ -124,6 +127,12 @@ private:
     void appendCapturedSamples(const float* input, size_t samples);
 
     SDL_AudioDeviceID output_device_ = 0;
+    // The input device and its mode: opened / closed / recovered on the render thread (the GUI's audio
+    // reset and input recovery; ultra_tnc's start / stop), paused / drained / resumed by the station's
+    // quiesce hook on a protocol thread at a session's end. Recursive (openInput closes first). SDL's
+    // capture callback never takes it, so holding it across SDL_CloseAudioDevice (which waits for that
+    // callback) cannot deadlock (BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD).
+    mutable std::recursive_mutex input_device_mutex_;
     SDL_AudioDeviceID input_device_ = 0;
     bool input_queue_mode_ = false;
     bool last_input_open_no_endpoint_ = false;

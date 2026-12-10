@@ -140,6 +140,7 @@ bool AudioEngine::openOutput(const std::string& device) {
 }
 
 bool AudioEngine::openInput(const std::string& device) {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     last_input_open_no_endpoint_ = false;
     if (!initialized_) {
         if (!initialize()) return false;
@@ -215,6 +216,7 @@ void AudioEngine::closeOutput() {
 }
 
 void AudioEngine::closeInput() {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     if (input_device_ != 0) {
         SDL_CloseAudioDevice(input_device_);
         input_device_ = 0;
@@ -264,6 +266,7 @@ size_t AudioEngine::getTxQueueSize() const {
 }
 
 std::vector<float> AudioEngine::getRxSamples(size_t max_samples) {
+    std::unique_lock<std::recursive_mutex> input_lock(input_device_mutex_);
     if (input_queue_mode_ && input_device_ != 0) {
         // Dequeue capture data in main thread (no SDL callback thread).
         Uint32 queued_bytes = SDL_GetQueuedAudioSize(input_device_);
@@ -283,6 +286,7 @@ std::vector<float> AudioEngine::getRxSamples(size_t max_samples) {
         }
     }
 
+    input_lock.unlock();
     std::lock_guard<AudioEngineMutex> lock(rx_mutex_);
 
     size_t count = std::min(max_samples, rx_buffer_.size());
@@ -310,6 +314,7 @@ void AudioEngine::stopPlayback() {
 }
 
 void AudioEngine::startCapture() {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     if (input_device_ != 0) {
         SDL_PauseAudioDevice(input_device_, 0);
         capturing_ = true;
@@ -318,6 +323,7 @@ void AudioEngine::startCapture() {
 }
 
 void AudioEngine::stopCapture() {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     if (input_device_ != 0) {
         SDL_PauseAudioDevice(input_device_, 1);
         capturing_ = false;
@@ -326,6 +332,7 @@ void AudioEngine::stopCapture() {
 }
 
 void AudioEngine::pauseInput() {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     if (input_device_ == 0) {
         resume_capture_after_pause_ = false;
         return;
@@ -337,6 +344,7 @@ void AudioEngine::pauseInput() {
 }
 
 void AudioEngine::drainInput() {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     if (input_device_ != 0 && input_queue_mode_) {
         SDL_ClearQueuedAudio(input_device_);
     }
@@ -344,6 +352,7 @@ void AudioEngine::drainInput() {
 }
 
 void AudioEngine::resumeInput() {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     if (input_device_ == 0) {
         resume_capture_after_pause_ = false;
         return;
@@ -361,6 +370,7 @@ void AudioEngine::clearRxBuffer() {
 }
 
 SDL_AudioStatus AudioEngine::getInputStatus() const {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     if (input_device_ == 0) {
         return SDL_AUDIO_STOPPED;
     }
@@ -368,6 +378,7 @@ SDL_AudioStatus AudioEngine::getInputStatus() const {
 }
 
 Uint32 AudioEngine::getQueuedInputBytes() const {
+    std::lock_guard<std::recursive_mutex> input_lock(input_device_mutex_);  // BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD
     if (!input_queue_mode_ || input_device_ == 0) {
         return 0;
     }
