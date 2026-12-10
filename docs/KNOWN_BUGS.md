@@ -35,6 +35,30 @@ BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DEC
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION. Added 2026-12-10: BUG-PING-ANSWERED-BY-ANY-STATION (P3, fixed the same day: the CONNECT opens the call),
 BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT-UNKEYABLE (P3, simulator fidelity).
 
+### BUG-FAILED-PROBE-CAPS-EVM-CLIMB (open, 2026-12-10; A6, found by reading; the RateController rebuild removes it) — P3: a failed startup probe caps the measured EVM climb at QPSK R1/2 for the QSO
+`Connection::updateRxAuthorityCommand` (`connection_rate.cpp`, `latent_startup_probe_failed_`) clamps EVERY later rung
+command to QPSK R1/2 once the one-shot startup probe failed or its outcome was unknown - the EVM window's measured climb
+too, not only the latent posterior's exploration the ceiling exists to stop. Inert unless a probe fails: none of 16 GUI
+sessions (Good 10/15 dB seeds 1-3, the five engine-trace fixture cells) failed one, so no on-air harm is measured; a
+one-line fix (`&& !evm_decided`) was written and dropped under the rebuild rule. **Rebuild removes it:** the
+RateController binds an exploration ceiling to exploration only. Test: RxAuthority
+`test_failed_startup_probe_does_not_cap_evm_climb` (red today; the rebuild enables it).
+
+### BUG-ESCAPE-OFF-LADDER (open, 2026-12-10; A6, found by reading; the RateController rebuild removes it) — P3: the stuck-frame escape from 32QAM/64QAM R2/3 asks for R1/2 of the same constellation, no rung
+`Connection::executeEscapeDrop` takes 8PSK/16QAM to fixed exits and every other constellation through the code-rate
+walk (`moreRobustOfdmCodeRate`), keeping it: 32QAM R2/3 -> 32QAM R1/2, 64QAM R2/3 -> 64QAM R1/2, neither a ladder rung
+(`coherentRungIndexFor` names none), so the authority and the descriptor have no rung for the mode it asks for. Not seen
+on air: an AWGN 30 dB session stepped to 12 dB and to 4 dB (3 + 1 seeds, all PASS) never escaped - the receiver's commands
+step down first. **Rebuild removes it:** the RateController steps on `RungCatalog` entries only. Test: RxAuthority
+`test_escape_lands_on_an_enabled_rung` (red today: "32QAM R2/3 asked for 32QAM R1/2").
+
+### BUG-LATENT-BINS-TOP-25 (open, 2026-12-10; A6, found by reading; the RateController rebuild removes it) — P3: the latent posterior's grid stops at x = 25 dB, below the dense rungs' operating points
+`LatentRateController` bins x over [-5, +25] (`kBins = 61`, `kBinLo = -5`, `kBinStep = 0.5`), while 64QAM R3/4's
+50 %-FER point is theta 25.7 and the seed/credit points of 32QAM R2/3 and 64QAM (theta + logit(0.9)/slope, +5.4 dB)
+sit at ~27.7-31 dB: the posterior can never place the link where those rungs are credited at the 0.9 cap, so its
+command for them rests on the clamp, not the evidence. Not measured on air (the EVM selector carries the dense climb).
+**Rebuild removes it:** the RateController derives its grid from its rung table (the top theta plus the credit margin).
+
 ### BUG-OTASIM-TX-NOT-UNKEYABLE (open, 2026-12-10; found by win dev in TncScenarioSessions "cancel" after the PING removal) — P3, simulator fidelity: a station on OTASim cannot unkey a burst it already queued
 **Symptom:** a host that cancels a call while its CONNECT is on the air (TNC `DISCONNECT` while calling,
 4 s into a 5 s 2-codeword CONNECT): the CONNECT still plays out whole, the target decodes it and connects.
