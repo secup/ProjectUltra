@@ -279,7 +279,10 @@ private:
     uint32_t tx_queue_stall_ms_ = 0;
 
 public:
-    // PTT stays keyed this long after the last queued sample (the output path still plays it).
+    // PTT stays keyed this long after the last sample is on the air (AudioEngine::isTxPlayedOut,
+    // INV-TX-AIR-END-001). Until 2026-12-10 it ran from the queue's end and stood for the device's
+    // playout; the device's own latency past the air-end model measures 15-26 ms (CoreAudio,
+    // tools/measure_tx_playout), so 200 ms is now longer than needed (ARCHITECTURE_PLAN C4).
     static constexpr uint32_t kPttTailMs = 200;
     // Queued TX audio that has not drained for this long means the output device stopped.
     static constexpr uint32_t kTxStallMs = 1000;

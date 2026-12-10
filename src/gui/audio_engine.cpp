@@ -385,34 +385,63 @@ Uint32 AudioEngine::getQueuedInputBytes() const {
     return SDL_GetQueuedAudioSize(input_device_);
 }
 
+namespace {
+int64_t steadyNowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+}  // namespace
+
+bool AudioEngine::isTxPlayedOut() const { return isTxPlayedOut(steadyNowNs()); }
+
+bool AudioEngine::isTxPlayedOut(int64_t now_ns) const {
+    std::lock_guard<AudioEngineMutex> lock(tx_mutex_);
+    return tx_queue_.empty() && now_ns >= tx_air_end_ns_;
+}
+
+int64_t AudioEngine::txAirEndNs() const {
+    std::lock_guard<AudioEngineMutex> lock(tx_mutex_);
+    return tx_air_end_ns_;
+}
+
 void AudioEngine::outputCallback(void* userdata, Uint8* stream, int len) {
     AudioEngine* engine = static_cast<AudioEngine*>(userdata);
+    engine->renderOutput(reinterpret_cast<float*>(stream), len / static_cast<int>(sizeof(float)),
+                         steadyNowNs());
+}
 
-    float* output = reinterpret_cast<float*>(stream);
-    int samples = len / sizeof(float);
-
-    std::lock_guard<AudioEngineMutex> lock(engine->tx_mutex_);
+void AudioEngine::renderOutput(float* output, int samples, int64_t now_ns) {
+    std::lock_guard<AudioEngineMutex> lock(tx_mutex_);
 
     // TXLAT: the empty->playing transition is when audio ACTUALLY starts leaving for the
     // DAC. queue_submit -> first_out is the queue+phase latency the operator is asking about.
     static bool txlat_was_playing = false;
-    if (!engine->tx_queue_.empty() && !txlat_was_playing && std::getenv("ULTRA_TXLAT_DIAG")) {
+    if (!tx_queue_.empty() && !txlat_was_playing && std::getenv("ULTRA_TXLAT_DIAG")) {
         const auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         LOG_MODEM(WARN, "TXLAT first_out us=%lld queued=%zu",
-                  static_cast<long long>(now_us), engine->tx_queue_.size());
+                  static_cast<long long>(now_us), tx_queue_.size());
     }
-    txlat_was_playing = !engine->tx_queue_.empty();
+    txlat_was_playing = !tx_queue_.empty();
 
+    int handed_out = 0;
     for (int i = 0; i < samples; ++i) {
         float out = 0.0f;
-        if (!engine->tx_queue_.empty()) {
-            out = engine->tx_queue_.front();  // TX drive is embedded per burst: unity output
-            engine->tx_queue_.pop();
+        if (!tx_queue_.empty()) {
+            out = tx_queue_.front();  // TX drive is embedded per burst: unity output
+            tx_queue_.pop();
+            handed_out = i + 1;
         } else {
             out = 0.0f;  // Silence when no data
         }
         output[i] = std::clamp(out, -1.0f, 1.0f);
+    }
+    // The queue is always handed out from the buffer's start, so the last TX sample is sample
+    // handed_out - 1; it airs after the buffer ahead of this one has played (INV-TX-AIR-END-001).
+    if (handed_out > 0) {
+        tx_air_end_ns_ = now_ns + static_cast<int64_t>(samples + handed_out) * 1'000'000'000LL /
+                                      static_cast<int64_t>(sample_rate_);
     }
 }
 

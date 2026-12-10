@@ -1856,7 +1856,8 @@ the station that knows it announces it.
 (`AudioEngine::receiveRecoveryMs`: the 20 ms T/R recovery OTASim models + one capture buffer), the
 receiver is fed digital silence, sample for sample, from a capture that keeps running
 (`AudioEngine::setRxKeyed`; the GUI keys it in `doQueueRealTxSamples` and releases it with the
-transmission: at the TX queue's end, or after the PTT tail when PTT keys the radio; `ultra_tnc`'s
+transmission: when its last sample is on the air (INV-TX-AIR-END-001), or after the PTT tail when PTT
+keys the radio; `ultra_tnc`'s
 `receiveBlankedWhileKeyed` uses the same hold). Nothing is dropped and no decoder is reset for a
 transmission (`ModemEngine::clearRxBuffer` is for a file cancel's drain and the monitor handing the
 receiver back). The simulator's half-duplex blanking feeds the same zeros; `gui_qso_scenario.sh
@@ -1871,6 +1872,27 @@ the radio path, 880 with none on the sim path (BUG-GUI-RADIO-TX-CAPTURE-GAP). Th
 cost the MC-DPSK decoders their CFO tracker and the sender-side tone-ACK re-centre (INV-CFO-007) at every
 key-down. Zeros keep the own-TX echo out as the capture stop did (f569d25d: a laptop speaker into its
 microphone decoded its own PING).
+
+### INV-TX-AIR-END-001: a transmission ends when its last sample is on the air, not when the transmit queue empties (2026-12-10)
+
+**Rule:** the output device plays a callback's buffer one buffer after the callback hands it out, so the
+last transmitted sample airs at callback + (buffer + its position) / rate (`AudioEngine::renderOutput`
+records it, `txAirEndNs`; the queue is handed out from a buffer's start). A frontend keeps its transmitter
+keyed and its receiver blanked until `AudioEngine::isTxPlayedOut()` - the queue empty AND that time
+reached - then runs its PTT tail (GUI `tx_tail_ms`, default 50; TNC `TNCBridge::kPttTailMs`, 200), which
+covers the device's own latency past the model. The GUI's `tx_in_progress_` (the station's `tx_active`:
+retry deadlines held while keyed) ends there too. On OTASim the frontends' sample-count estimate stands
+(`tx_end_time_`, `tx_keyed_until_ms_`): no device.
+
+**Why:** both frontends ended a transmission at the queue's end. At the default 8192-sample period (170.7 ms)
+the last sample was still up to two periods from the air: measured through a loopback (CoreAudio, BlackHole,
+2026-12-10), the sample k of a callback's buffer is heard callback + one period + k/rate + 15-26 ms, at 8192,
+4096 and 1024 alike (`tools/measure_tx_playout`). The GUI dropped PTT 50 ms after the queue emptied: ~100-275
+ms before the audio ended, of which only the 50 ms silent tail of every transmission (`kDefaultTxTailMs`) was
+spare, so a rig with fast PTT (serial RTS/DTR) lost up to ~225 ms of signal from the end of every
+transmission - the last OFDM frame's symbols, half a 12 ms tone ACK (BUG-PTT-RELEASE-BEFORE-AIR-END). CAT
+PTT's own latency (100-500 ms through rigctld) hid it; no gate runs a sound card. Measure each platform's
+backend with `tools/measure_tx_playout` (a loopback device or cable): only CoreAudio is measured.
 
 ### INV-LONE-RATE-001: a DATA frame sent on its own rides the lowest rate on the session's pilot grid that holds it
 

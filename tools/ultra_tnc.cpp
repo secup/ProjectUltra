@@ -533,13 +533,14 @@ public:
         station_.tick();
     }
 
-    // Receive is blanked from the moment our own audio is queued until the PTT tail has run out
-    // (TNCBridge::kPttTailMs: the output path is still playing), plus the receiver's recovery
+    // Receive is blanked from the moment our own audio is queued until its last sample is on the air
+    // (AudioEngine::isTxPlayedOut) and the PTT tail has run out (TNCBridge::kPttTailMs), plus the
+    // receiver's recovery
     // (AudioEngine::receiveRecoveryMs: T/R recovery + one capture buffer, the GUI's hold too):
     // samples recorded while keyed can be read up to that much later.
     bool receiveBlankedWhileKeyed() {
         const auto now = std::chrono::steady_clock::now();
-        const bool queue_busy = !audio_.isTxQueueEmpty();
+        const bool queue_busy = !audio_.isTxPlayedOut();  // on the air until its last sample is
         std::chrono::steady_clock::time_point last_tx;
         {
             std::lock_guard<std::mutex> lock(tx_state_mutex_);
@@ -861,7 +862,7 @@ private:
         };
         fe.tx_active = [this] {
             return steadyMs() < tx_keyed_until_ms_.load(std::memory_order_relaxed) ||
-                   (!cfg_.sim_audio && output_enabled_ && !audio_.isTxQueueEmpty());
+                   (!cfg_.sim_audio && output_enabled_ && !audio_.isTxPlayedOut());
         };
         // The capture path stops while the modem resets at a session's end; what queued
         // meanwhile is drained (BUG-TNC-SESSION-001). This runs under the protocol mutex: it only

@@ -78,6 +78,18 @@ public:
     void clearTxQueue();
     bool isTxQueueEmpty() const;
     size_t getTxQueueSize() const;
+    // A transmission ends when its last sample is on the air, not when the queue empties
+    // (INV-TX-AIR-END-001): the device plays a callback's buffer one buffer after the callback
+    // hands it out, so the last sample handed out airs at callback + (buffer + its position) /
+    // rate. Measured on CoreAudio through a loopback (tools/measure_tx_playout): the device adds
+    // 15-26 ms beyond that, which the PTT tail covers. Until 2026-12-10 both frontends ended the
+    // transmission at the queue's end (BUG-PTT-RELEASE-BEFORE-AIR-END).
+    bool isTxPlayedOut() const;
+    bool isTxPlayedOut(int64_t now_ns) const;  // steady_clock nanoseconds
+    int64_t txAirEndNs() const;                 // 0 before any transmission
+    // The output callback's body on the given steady_clock time (outputCallback passes now; tests
+    // drive it with their own clock): `samples` samples of the queue, silence after it.
+    void renderOutput(float* output, int samples, int64_t now_ns);
 
     // RX: Get captured samples (for real input mode)
     std::vector<float> getRxSamples(size_t max_samples);
@@ -154,6 +166,7 @@ private:
     // TX buffer (samples waiting to be played)
     std::queue<float> tx_queue_;
     mutable AudioEngineMutex tx_mutex_;
+    int64_t tx_air_end_ns_ = 0;  // under tx_mutex_: the last handed-out TX sample's air time
 
     // RX buffer (captured samples)
     std::vector<float> rx_buffer_;

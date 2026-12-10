@@ -625,6 +625,14 @@ if(ULTRA_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
     target_link_libraries(measure_ack_staircase PRIVATE ultra_core ota_channel_core)
+    # INV-TX-AIR-END-001: when a transmission's last sample reaches the output device, against
+    # AudioEngine's air-end estimate (needs a loopback device or cable; run per platform/backend).
+    if(SDL2_FOUND)
+        add_executable(measure_tx_playout tools/measure_tx_playout.cpp src/gui/audio_engine.cpp)
+        target_include_directories(measure_tx_playout PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_definitions(measure_tx_playout PRIVATE SDL_MAIN_HANDLED)
+        target_link_libraries(measure_tx_playout PRIVATE ultra_core)
+    endif()
     # Tone-ACK false-alarm measurement on noise only (the detector's candidate floor and CRC-12).
     add_executable(ack_noise_h0 tools/ack_noise_h0.cpp)
     target_include_directories(ack_noise_h0 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

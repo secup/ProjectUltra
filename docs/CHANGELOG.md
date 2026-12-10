@@ -13,6 +13,33 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a transmission ends when its last sample is on the air (BUG-PTT-RELEASE-BEFORE-AIR-END)
+
+**What was broken:** on a sound card (never in a gate) both frontends took the transmit queue's end for the
+transmission's end. SDL double-buffers the output: the callback that empties the queue hands its buffer out one
+buffer ahead of the air. Measured through a loopback (CoreAudio, BlackHole): a sample at position k of a
+callback's buffer is heard callback + one period + k/rate + 15-26 ms. At the default 8192-sample period the GUI
+dropped PTT ~100-275 ms before its audio ended; past the 50 ms silent tail every transmission carries, a rig
+with fast PTT lost up to ~225 ms of signal from the end of every transmission. The GUI's `tx_in_progress_`
+(StationCore's `tx_active`, which holds the retry deadlines) ended as early.
+**What changed:**
+- `AudioEngine::renderOutput` (the output callback's body, `outputCallback` passes the clock) records where the
+  last handed-out TX sample airs: callback + (buffer + its position) / rate (`txAirEndNs`).
+  `isTxPlayedOut()` = queue empty and that time reached.
+- GUI: `tx_in_progress_` ends at `isTxPlayedOut()`, then the PTT tail (`tx_tail_ms`) and the receiver's release.
+- TNC: PTT (`TNCBridge::tick` -> `onAudioQueueState`), StationCore's `tx_active` and the receive blanking
+  (`receiveBlankedWhileKeyed`) use it; `kPttTailMs` stays 200 ms (now longer than needed, ARCHITECTURE_PLAN C4).
+- `tools/measure_tx_playout`: plays tone bursts through `AudioEngine` into a loopback device or cable and
+  reports when each was heard against the queue's end and against the estimate, per platform and period.
+- INV-TX-AIR-END-001; MAP row "Transmission end", `ULTRA_AUDIO_BUFFER` row.
+**Test verification:** CTest `AudioTxPlayout` (19 checks: ends one buffer + its samples after the queue empties,
+back-to-back extends, Stop TX keeps the handed-out buffer, idle is played out); `measure_tx_playout` on
+CoreAudio -> BlackHole (clean bursts): the tone's end heard 313.7-325.5 ms after the queue emptied at 8192
+(143-155 at 4096, 36.5-48.2 at 1024) and 14.9-25.7 ms beyond the estimate at all three periods. OTASim runs no device (the frontends' sample-count estimate stands), so no gate
+covers this; the targeted CTests (TNC bridge/session/scenarios) pass.
+
+---
+
 ## 2026-12-10: a keyed GUI station's receiver is fed zeros, not stopped (BUG-GUI-RADIO-TX-CAPTURE-GAP)
 
 **What was broken:** on a real radio (never in a gate) the GUI stopped its capture device for every
