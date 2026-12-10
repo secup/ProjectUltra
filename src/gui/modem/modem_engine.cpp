@@ -128,12 +128,14 @@ void ModemEngine::setFilterConfig(const FilterConfig& config) {
 }
 
 void ModemEngine::setPaprReductionEnabled(bool enabled) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     if (streaming_encoder_) {
         streaming_encoder_->setPaprReductionEnabled(enabled);
     }
 }
 
 void ModemEngine::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     mc_dpsk_config_ = config;
     if (streaming_decoder_) {
         streaming_decoder_->setMCDPSKConfig(mc_dpsk_config_);
@@ -175,6 +177,7 @@ void ModemEngine::rebuildFilters() {
 // ============================================================================
 
 std::vector<float> ModemEngine::transmit(const std::string& text) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     Bytes data(text.begin(), text.end());
     return transmit(data);
 }
@@ -203,6 +206,7 @@ struct ModemEngine::TxFramePlan {
 // encoder configured, the frame classified by its header, its preamble chosen, encoded, logged and
 // shaped for the transmitter.
 std::vector<float> ModemEngine::transmit(const Bytes& data) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     if (data.empty()) {
         return {};
     }
@@ -299,6 +303,7 @@ void ModemEngine::selectTxWaveform(TxFramePlan& plan) {
 // transmit() step 2: determine the modulation and code rate (the session's once connected, the
 // listener's rung for the robust once).
 void ModemEngine::selectTxModulationAndRate(TxFramePlan& plan) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     plan.modulation = protocol::isOFDMMode(plan.waveform_mode)
         ? Modulation::DQPSK
         : mcDpskModulationForConfig(mc_dpsk_config_);
@@ -406,6 +411,7 @@ void ModemEngine::chooseTxPreamble(TxFramePlan& plan) {
 // frame to build - M-FSK for an attempt's retries, FAST for a first CONNECT with margin, a reply
 // mirroring the peer's last handshake frame.
 void ModemEngine::armHandshakeFrameEncoding(const Bytes& data, TxFramePlan& plan) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     plan.handshake_frame =
         !plan.is_ofdm && plan.header.valid && data.size() > protocol::v2::ControlFrame::SIZE &&
         (plan.header.type == protocol::v2::FrameType::CONNECT ||
@@ -431,6 +437,7 @@ void ModemEngine::armHandshakeFrameEncoding(const Bytes& data, TxFramePlan& plan
 // transmit(): the frame encoded behind the chosen preamble; the MC-DPSK chirp's span is kept for
 // the chirp lift (shapeTxFrameAudio).
 std::vector<float> ModemEngine::encodeTxFrame(const Bytes& data, TxFramePlan& plan) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     auto samples = plan.use_light ? streaming_encoder_->encodeFrameLight(data)
                                   : streaming_encoder_->encodeFrame(data);
     // What went on the air: the 500 Hz profile has no M-FSK frame and keeps DBPSK (handshake_mfsk::fits).
@@ -479,6 +486,7 @@ void ModemEngine::recordTxFrame(const Bytes& data, const std::vector<float>& sam
 // TX filter and scale, the frame's peak control, and the MC-DPSK chirp lifted to the burst's peak.
 std::vector<float> ModemEngine::shapeTxFrameAudio(const std::vector<float>& samples,
                                                   const TxFramePlan& plan) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     // Our radio keys by VOX: it loses the first tens of ms of a transmission while the VOX keys,
     // which wrecks the sync of a short (light-preamble) frame. Fill the lead-in after the silent
     // relay floor with settling symbols - the VOX keys on them and the frame starts intact.
@@ -539,6 +547,7 @@ std::vector<float> ModemEngine::transmitBurst(
     const std::vector<Bytes>& frame_data_list,
     uint16_t group_seq,
     BurstAnchorOptions anchor_options) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     if (frame_data_list.empty()) return {};
     // §14.27: stamp the group sequence into the burst descriptor so the RX can
     // whole-burst-ACK the right group. 0 for single-shot callers.
@@ -787,6 +796,7 @@ std::vector<float> ModemEngine::transmitPing() {
 }
 
 std::vector<float> ModemEngine::transmitChirpProbe() {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     handshake_connect_tx_count_.store(0, std::memory_order_relaxed);
     auto samples = streaming_encoder_->encodePing();
     const size_t mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
@@ -814,6 +824,7 @@ void ModemEngine::setRxRungPrior(const std::optional<StreamingDecoder::RungProfi
 std::vector<float> ModemEngine::transmitToneBurstAck(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
     uint32_t symbol_ms, uint16_t crc_domain) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     // Delegate to StreamingEncoder::encodeToneBurstAck.
     // Returned samples flow through the same postProcessTx pipeline as every
     // other TX (peak normalization, etc.) so the audio output amplitude
@@ -919,6 +930,7 @@ void ModemEngine::noteConnectAckToneHeard(float tone_offset_hz, uint32_t symbol_
 std::vector<float> ModemEngine::transmitConnectAckTone(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms,
     uint16_t crc_domain, bool narrowband) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     namespace tba = ultra::waveform::tone_burst_ack;
     if (!streaming_encoder_) return {};
     const auto session_band = streaming_encoder_->toneAckBand();
@@ -949,6 +961,7 @@ std::vector<float> ModemEngine::transmitPong() {
 // Settling symbols for the lead-in after the silent T/R-relay floor, when our radio keys by VOX
 // (INV-TX-RELEASE-001): its VOX keys on them, so the frame that follows reaches the air whole.
 std::vector<float> ModemEngine::voxTriggerFill() {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     if (!own_vox_keying_.load(std::memory_order_relaxed) || !streaming_encoder_) return {};
     const size_t lead = static_cast<size_t>(protocol::connection_policy::txGuardSamplesForMs(
         protocol::connection_policy::configuredTxLeadInMs()));
@@ -1100,6 +1113,7 @@ std::vector<float> ModemEngine::generateTestTone(float duration_sec) {
 }
 
 std::vector<float> ModemEngine::transmitTestPattern(int pattern) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     Bytes test_data(21);
 
     switch (pattern) {
@@ -1347,6 +1361,7 @@ void ModemEngine::setCallNarrowband(bool narrowband) {
 }
 
 void ModemEngine::applyControlBandwidth(bool force) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     std::lock_guard<std::mutex> lock(control_bandwidth_mutex_);
     const bool narrow = operator_narrowband_control_.load(std::memory_order_acquire) ||
                         call_narrowband_.load(std::memory_order_acquire);

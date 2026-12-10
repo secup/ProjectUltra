@@ -2384,6 +2384,9 @@ thread. Any other thread only posts:
   interned string, readable from any thread) - BUG-LISTENER-SETTINGS-CROSS-THREAD.
 - A label the operator can change at runtime and a decode thread reads (the log prefixes, the RX address filter's
   callsign) is an `AtomicLabel`, never a plain `std::string` (BUG-FILTER-CALLSIGN-CROSS-THREAD).
+- The TX encoder has no thread: every `ModemEngine` function that touches it (or the TX config it reads) holds
+  `tx_mutex_`. Lock order: protocol mutex -> `tx_mutex_` -> a decoder's ring mutex; nothing under `tx_mutex_` calls the
+  protocol (BUG-ENCODER-CROSS-THREAD).
 
 **Why:** the session changes on whatever thread ends or enters it: the protocol tick, the GUI, the TNC reactor, the
 decode thread delivering a frame, the feeding thread delivering a tone CONNECT_ACK. Writes under the ring mutex did
@@ -2393,7 +2396,7 @@ BUG-TONE-MONITOR-ARM-CROSS-THREAD).
 
 **Check:** a new member the decode thread touches during a pass: if any other thread can write it, give it a
 requested copy (or an atomic request flag) and apply it at the owner's boundary. Prove with
-`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters|listener|callsign> build/tests/test_reset_feed_race` under TSan
+`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters|listener|callsign|encoder> build/tests/test_reset_feed_race` under TSan
 (`docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md`).
 
 ### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)

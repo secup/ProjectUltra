@@ -3,6 +3,26 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-ENCODER-CROSS-THREAD (FIXED 2026-12-09; threading sweep) — P1: two threads used the TX encoder at once; a session change freed the waveform an encode was using
+**Root cause:** `StreamingEncoder` has no thread of its own and no lock; `ModemEngine` let any thread use it. The
+protocol keys a queued frame from the main loop OUTSIDE its mutex (`ProtocolEngine::tick`: `on_tx_data_` ->
+`StationCore` -> `ModemEngine::transmit` -> `StreamingEncoder::setMode` / `setDataMode` / `encodeFrame`), while a
+frame or tone ACK delivered on a decode or feeding thread runs the protocol under that mutex and, from inside it,
+changes the session (`setConnected` / `setWaveformMode` / `setDataMode` -> `StreamingEncoder::setMode` /
+`setOFDMConfig`, which call `createWaveform()` and replace `waveform_`) or keys a burst (`transmitBurst`). The
+protocol's mutex orders those callers against each other, never against the tick's send. An encode on the main loop
+could run on a waveform another thread had just freed.
+**Fix:** `ModemEngine::tx_mutex_` (recursive), held by every `ModemEngine` function that touches the encoder or the
+TX configuration it reads (the `transmit*` family and its steps, `setConnected`, `setWaveformMode`, `setDataMode`,
+`setMcDpskSessionAddresses`, `setFixedFrameCodewords`, `setCarrierLdpcInterleaver`, `setOFDMConfig`,
+`setMCDPSKConfig`, `setPaprReductionEnabled`, `forceNextFrameFullPreamble`, `applyControlBandwidth`,
+`voxTriggerFill`). Lock order: protocol mutex -> TX mutex -> a decoder's ring mutex; nothing holding the TX mutex
+calls the protocol, no thread takes it while holding a ring mutex, and only the destructor joins threads.
+**Evidence:** CTest `ResetFeedRaceEncoder` (`ULTRA_RESET_FEED_MODE=encoder`, new): one thread transmits fixed data
+frames as the tick does, another changes the session (waveform, data mode, CONNECTED off/on + handshake). Before, MSVC
+Release: 3/3 crashed (0xC0000374 heap corruption, 0xC0000005 access violation; 8/8 crashed across the first probe
+runs). After: 5/5 pass, ~600 frames encoded against ~100-300 session changes a run. TSan on the Mac pending.
+
 ### BUG-FILTER-CALLSIGN-CROSS-THREAD (FIXED 2026-12-09; threading sweep, code reading) — P2: the RX address filter's callsign was reassigned under the decode thread
 **Root cause:** `ModemEngine::deliverFrame` runs on a decode thread (the decoder's frame callback, inside its pass) and
 bound a reference to `filter_callsign_`, a `std::string`, to match every decoded frame's address.

@@ -42,6 +42,7 @@ static const char* getModeDescription(Modulation mod, CodeRate rate) {
 }
 
 void ModemEngine::setWaveformMode(protocol::WaveformMode mode) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     if (waveform_mode_ == mode) return;
 
     LOG_MODEM(INFO, "Switching waveform mode: %d -> %d",
@@ -237,6 +238,7 @@ void ModemEngine::setConnectWaveform(protocol::WaveformMode mode) {
 }
 
 void ModemEngine::setConnected(bool connected) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     LOG_MODEM(INFO, "[%s] setConnected(%d) called, was connected_=%d",
               log_prefix_.c_str(), connected ? 1 : 0, connected_ ? 1 : 0);
 
@@ -385,6 +387,7 @@ void ModemEngine::setHandshakeComplete(bool complete) {
 }
 
 void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     data_modulation_ = mod;
     data_code_rate_ = rate;
 
