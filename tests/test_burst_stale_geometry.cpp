@@ -1050,6 +1050,75 @@ void report(const char* name, const BurstResult& r) {
 
 }  // namespace
 
+// ============================================================================
+// TEST (F): a descriptor declaring a codeword count the protocol never sends
+// (BUG-DESCRIPTOR-CW-UNBOUNDED). Anyone can transmit (INV-OFFAIR-001): a BURST_HEADER
+// with cw_per_frame = 255 sized the next frame at 255 codewords (pending_total_cw_,
+// raw), past the decoder's 960000-sample ring: the next group sent without a descriptor
+// (missed, or skipped by a steady 500 Hz sender) was lost, 0 of 3 frames (cw 8: 3 of 3).
+// Arms: the forged descriptor declares `forged_cw`; then the real burst (QPSK R1/2 cw8)
+// with or without its own descriptor. The real group must decode in every arm.
+// ============================================================================
+struct ForgedDescriptorResult {
+    int callbacks = 0;
+    int frames_recovered = 0;
+    int max_pending_cw = 0;           // the largest frame size the decoder was told to wait for
+    uint64_t descriptors_consumed = 0;
+};
+
+ForgedDescriptorResult runForgedDescriptorTrial(uint8_t forged_cw, bool real_descriptor) {
+    constexpr int kGroup = 3;
+    constexpr int kCw = 8;
+    const auto geo = ofdmGeometry(Modulation::QPSK, CodeRate::R1_2);
+    StreamingEncoder enc;
+    enc.setMode(protocol::WaveformMode::OFDM_CHIRP);
+    enc.setOFDMConfig(geo);
+    enc.setDataMode(Modulation::QPSK, CodeRate::R1_2);
+    enc.setFixedFrameCodewords(kCw);
+    enc.setBurstGroupSize(kGroup);
+    enc.setBurstDescriptorEnabled(true);
+    const auto forged = v2::ControlFrame::makeBurstHeader("ALPHA", "BRAVO", 0, kGroup, forged_cw,
+                                                          Modulation::QPSK, CodeRate::R1_2, 0);
+    std::vector<float> audio(48000, 0.0f);
+    const auto forged_air = enc.encodeFrame(forged.serialize());
+    audio.insert(audio.end(), forged_air.begin(), forged_air.end());
+    audio.resize(audio.size() + 2 * 48000, 0.0f);
+    const auto frames = makeGroupFrames(kGroup, CodeRate::R1_2, kCw);
+    enc.setBurstDescriptorEnabled(real_descriptor);  // off: the real group's descriptor missed
+    const auto burst =
+        enc.encodeBurstLight(frames, BurstAnchorOptions{/*force_full_group_start=*/true});
+    audio.insert(audio.end(), burst.begin(), burst.end());
+    audio.resize(audio.size() + 6 * 48000, 0.0f);
+
+    StreamingDecoder dec;
+    dec.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, geo, Modulation::QPSK,
+                             CodeRate::R1_2);
+    dec.setFixedFrameCodewords(kCw);
+    dec.setBurstGroupSize(kGroup);
+    dec.applyPendingConfigForTesting();
+    ForgedDescriptorResult r;
+    dec.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>& got, bool, float, uint16_t,
+                                  uint8_t, bool) {
+        ++r.callbacks;
+        for (const auto& want : frames) {
+            for (const auto& g : got) {
+                if (sameLogicalDataFrame(g, want)) {
+                    ++r.frames_recovered;
+                    break;
+                }
+            }
+        }
+    });
+    constexpr size_t kChunk = 4800;
+    for (size_t pos = 0; pos < audio.size(); pos += kChunk) {
+        dec.feedAudio(audio.data() + pos, std::min(kChunk, audio.size() - pos));
+        dec.processBuffer();
+        r.max_pending_cw = std::max(r.max_pending_cw, dec.pendingTotalCodewordsForTesting());
+    }
+    r.descriptors_consumed = dec.descriptorsConsumedForTesting();
+    return r;
+}
+
 int main(int argc, char** argv) {
     LogLevel level = LogLevel::ERROR;
     if (const char* env = std::getenv("ULTRA_LOG_LEVEL")) {
@@ -1060,6 +1129,21 @@ int main(int argc, char** argv) {
     // Own CTest entry (BurstStructureMemberAnchor): the production structure acquisition. Every
     // other trial here runs the chirp group-start search of a handshake-less receiver (`ultra prx`,
     // the GUI monitor; sync::chirpGroupAcquisition), selected below once per process.
+    if (argc > 1 && std::strcmp(argv[1], "--forged-descriptor") == 0) {
+        // The production structure acquisition (a session's receiver), not the chirp-only mode.
+        for (const bool real_descriptor : {true, false})
+        for (const uint8_t cw : {uint8_t{8}, uint8_t{255}}) {
+            const ForgedDescriptorResult f = runForgedDescriptorTrial(cw, real_descriptor);
+            std::fprintf(stderr, "real group %s descriptor, forged descriptor cw=%u: group callbacks=%d, real frames %d/3, "
+                         "descriptors consumed %llu, largest pending frame %d codewords\n",
+                         real_descriptor ? "with its" : "WITHOUT its",
+                         static_cast<unsigned>(cw), f.callbacks, f.frames_recovered,
+                         static_cast<unsigned long long>(f.descriptors_consumed), f.max_pending_cw);
+            EXPECT(f.frames_recovered == 3);
+        }
+        std::fprintf(stderr, "%s: %d failure(s)\n", g_failures == 0 ? "PASS" : "FAIL", g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
     const bool structure_member_only =
         argc > 1 && std::strcmp(argv[1], "--structure-member-only") == 0;
     if (!structure_member_only) ultra::sync::preferChirpAcquisitionWithoutHandshake();

@@ -788,6 +788,13 @@ std::optional<ControlFrame> ControlFrame::deserialize(ByteSpan data) {
                         static_cast<CodeRate>(f.payload[3]))) {
         return std::nullopt;
     }
+    // ... and a frame size it has (every sender sanitizes it, sanitizeFixedFrameCodewords): the
+    // receiver sizes the next frame from it, raw - a forged 255 waited for a frame longer than its
+    // ring and lost the group after it (BUG-DESCRIPTOR-CW-UNBOUNDED, INV-OFFAIR-001).
+    if (f.type == FrameType::BURST_HEADER &&
+        (f.payload[1] < kMinFixedFrameCodewords || f.payload[1] > kMaxFixedFrameCodewords)) {
+        return std::nullopt;
+    }
 
     return f;
 }

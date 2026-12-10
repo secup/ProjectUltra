@@ -3,6 +3,19 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-DESCRIPTOR-CW-UNBOUNDED (FIXED 2026-12-10; found in the Windows bug sweep's off-air parsing audit) — P3 (robustness, INV-OFFAIR-001): a burst descriptor's codeword count was taken raw
+**Root cause:** `ControlFrame::deserialize` refused a BURST_HEADER naming no wire data mode, but not one naming a
+frame size no sender sends: `payload[1]` (codewords per frame, every sender sanitizes it to 1..16) went raw into
+`pending_total_cw_` (`StreamingDecoder::applyBurstDescriptor`, which sizes the next frame) and `desc.hop_cw`, while
+`setFixedFrameCodewords` clamped the same byte. A descriptor declaring 255 (anyone can transmit; the descriptor CRC
+is integrity, not authenticity) made the receiver wait for a 255-codeword frame, longer than its 20 s ring.
+**Fix:** `ControlFrame::deserialize` refuses a BURST_HEADER whose codeword count is outside
+`[kMinFixedFrameCodewords, kMaxFixedFrameCodewords]`, as it refuses one naming no wire mode.
+**Evidence:** CTest `BurstForgedDescriptor` (real encoder -> real decoder, clean channel): a forged descriptor, then
+a QPSK R1/2 cw8 group of 3. Before: forged cw=255 and the group without its own descriptor (missed, or skipped by a
+steady 500 Hz sender) -> pending frame 255 codewords, 0/3 frames; with cw=8 3/3. After: the forged descriptor
+refused (0 consumed), 3/3 in all four arms. `FrameV2` pins 0 / 17 / 255 refused, 1 / 16 accepted.
+
 ### BUG-MONITOR-GATE-WINDOWS (FIXED 2026-12-10; found running the MC-DPSK join's gate) — P4 (tool, Windows): `tools/monitor_qso_gate.sh` could not score on Windows
 **Root cause:** the script waited for the stations with `pgrep` (absent in Git Bash: `set -e` ended it after the QSO),
 ran `build/ultra_replay` and `build/ultra` (MSVC: `build/Release`), and `make_replay_bundle.sh` ran `python3`.
