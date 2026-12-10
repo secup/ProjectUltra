@@ -167,7 +167,15 @@ Connection::Connection(const ConnectionConfig& config)
     arq_.setEmitToneBurstSackCallback(
         [this](uint16_t base_seq, uint32_t bitmap, bool has_final,
                uint8_t move_epoch) {
-            if (disconnect_teardown_active_ || !on_transmit_tone_burst_ack_) {
+            if (disconnect_teardown_active_) {
+                return;
+            }
+            if (!on_transmit_tone_burst_ack_) {
+                // Data ACKs have one transport (BUG-CONTROL-ACK-RETIRES-DATA): a front end that
+                // never installed it loses every data ACK. StationCore (GUI, TNC) and the trace
+                // replay install it; anything else is a wiring bug.
+                LOG_MODEM(ERROR, "Connection: data ACK base=%u LOST - no tone ACK transmitter "
+                                 "installed (setTransmitToneBurstAckCallback)", base_seq);
                 return;
             }
             // The startup UP command is valid only on the synchronous ACK of a

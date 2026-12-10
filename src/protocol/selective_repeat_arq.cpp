@@ -1183,10 +1183,6 @@ void SelectiveRepeatARQ::performRetransmitFrame(
     size_t slot, RetransmitCause cause,
     std::vector<Bytes>* deferred_timeout_batch) {
     TXSlot& s = tx_window_[slot];
-    if (cause == RetransmitCause::TIMEOUT) {
-        // New timeout epoch: permit another cycle of hole-based fast retransmits.
-    }
-
     // Karn's algorithm: once retransmitted, do not use this frame for RTT sampling.
     s.rtt_sample_eligible = false;
 
@@ -1541,7 +1537,9 @@ void SelectiveRepeatARQ::sendSack() {
     // window (kToneBurstAckWindowCapFrames). A station without a tone transmitter
     // has no data-ACK path (none runs: GUI and TNC both install it).
     if (!on_emit_tone_burst_sack_) {
-        LOG_MODEM(WARN, "SR-ARQ: no tone ACK transport wired, ACK base=%d dropped", base_seq);
+        // A wiring bug, not a channel event: every data ACK this station owes is lost and the
+        // sender retransmits until it gives up. Loud, so it cannot pass as a fading run.
+        LOG_MODEM(ERROR, "SR-ARQ: no tone ACK transport wired - data ACK base=%d LOST (front-end wiring bug)", base_seq);
         return;
     }
     {
