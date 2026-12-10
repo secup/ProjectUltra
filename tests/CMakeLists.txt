@@ -1483,3 +1483,10 @@ add_executable(test_data_turn test_data_turn.cpp)
 target_include_directories(test_data_turn PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(test_data_turn PRIVATE ultra_core)
 add_test(NAME DataTurn COMMAND test_data_turn)
+
+# N5: every ULTRA_* switch the product reads has a row in include/ultra/env_registry.hpp, and every
+# row is still read.
+add_executable(test_env_registry test_env_registry.cpp)
+target_include_directories(test_env_registry PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(test_env_registry PRIVATE ULTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME EnvRegistry COMMAND test_env_registry)
