@@ -583,6 +583,19 @@ int main() {
         expectLine(cmd, versionLine());
     });
 
+    // BUG-TNC-OVERLONG-LINE-TAIL-RUNS: a command line past the 4096-byte limit was cut silently and its
+    // tail - the host's message text - collected into a new line that ran as a command at the CR.
+    runner.run("an overlong command line is refused whole, its tail never runs", [] {
+        ServerHarness harness;
+        TestClient cmd(harness.server.getCmdPort());
+        enterConnected(harness, cmd);
+        // 4096 bytes fill the line; the 4097th is where the limit struck; "DISCONNECT" follows.
+        const std::string line = "SENDMSG " + std::string(4088, 'a') + "x" + "DISCONNECT";
+        expect(command(cmd, line) == "WRONG\r", "an overlong line must get one WRONG");
+        expect(command(cmd, "VERSION") == versionLine(), "the next command must get its own reply");
+        expect(harness.modem.disconnectCallCount() == 0, "the overlong line's tail ran as DISCONNECT");
+    });
+
     runner.run("MYCALL reaches modem adapter through reactor", [] {
         ServerHarness harness;
         TestClient cmd(harness.server.getCmdPort());

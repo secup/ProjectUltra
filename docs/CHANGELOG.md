@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the TNC refuses an overlong command line whole (BUG-TNC-OVERLONG-LINE-TAIL-RUNS)
+
+**What was broken:** a TNC command line over 4096 bytes was cut silently at the limit and its tail - the host's
+text - ran as a command of its own at the CR (a SENDMSG body ending in `DISCONNECT` disconnected the link).
+
+**What changed:** `TNCServer::processControlBytes` (`src/tnc/tnc_server.cpp`) discards an overlong line to its CR
+and answers it with one WRONG (`cmd_line_overflow_`, cleared with the line buffer on every client change).
+
+**Test verification:** `TNCServer` "an overlong command line is refused whole, its tail never runs" fails before
+(the tail ran), passes after. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: Stop TX keeps a half-open responder's CONNECT_ACK replay (BUG-STOP-TX-NAKS-OWN-PEER)
 
 **What was broken:** Stop TX (`abortTxNow`) on a responder whose handshake was not yet confirmed cleared the cached

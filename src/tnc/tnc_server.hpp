@@ -123,6 +123,7 @@ private:
     socket_t wakeup_write_fd_ = kInvalidSocket;
 
     std::string cmd_line_buffer_;
+    bool cmd_line_overflow_ = false;  // the current line passed kMaxControlLine: discard to its CR
     std::vector<uint8_t> cmd_tx_buffer_;
     std::vector<uint8_t> data_tx_buffer_;
 
