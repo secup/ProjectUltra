@@ -3,6 +3,19 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-LBT-HOLD-COUNTS-POLLS-NOT-TIME (FIXED 2026-12-10) — P3 (a call on a busy channel stalls about 2 min per CONNECT): the CONNECT's listen-before-talk hold counted carrier-sense polls, not time
+**Symptom:** found from reading while moving the call into CallSetup, and confirmed by its test. On a channel that
+reads busy without a break, a due CONNECT is meant to be held at most one retry interval (INV-CONNECT-LBT-001), then
+keyed anyway. It was held interval × poll ÷ tick instead: about 125 s at the GUI's 60 Hz tick and about 200 s at the
+N3 harness's 10 ms tick.
+**Root cause:** `Connection::tickConnecting` added the hold time (`connect_defer_ms_ += elapsed_ms`) only on ticks
+that polled the channel, which happens once every 100 ms poll (`kCarrierSenseSackCoalesceMs`). Each poll therefore
+added one tick of time.
+**Fix:** `CallSetup::tickCalling` adds every tick's elapsed time while a CONNECT is due and held. The carrier sense is
+still read once per poll.
+**Test:** `CallSetup` "a busy hold is bounded": a channel that never clears is keyed over after 20 s
+(interval + jitter + one interval of hold), with at most one carrier-sense read per poll.
+
 ### BUG-PEER-TX-RELEASE-NOT-SESSION-SCOPED (FIXED 2026-12-10) — P3 (replies keyed into a VOX peer's hang, or needless waits): a third station rewrote our peer's transmit release, and a new call inherited the last peer's (A5)
 **Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A5), confirmed by a test. In a session with a peer whose
 radio holds 500 ms after its audio (VOX), a third station's CONNECT (1500 ms release), refused busy, set the

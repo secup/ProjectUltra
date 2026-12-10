@@ -119,11 +119,13 @@ Sender CallSetup::senderOf(const RxConnectFrame& rx, const SessionView& session)
 
 // ── our call ──────────────────────────────────────────────────────────────────
 
-Actions CallSetup::placeCall(const PlaceCall& call, const Settings& s, const HandshakeTiming& t,
-                             const Env& env) {
+Actions CallSetup::placeCall(const PlaceCall& call) {
     Actions out;
     // This station's own call: a call parked for the operator will not be answered.
     releaseParked(out, "this station places its own call");
+    // The call's target has told us no transmit release yet (its CONNECT_ACK will): the last
+    // session's peer's does not carry over (A5).
+    out.push_back(act(Action::Kind::PeerTxRelease));
     LOG_MODEM(INFO, "Connection: Connecting to %s", call.target.c_str());
     out.push_back(act(Action::Kind::ConnectWaveform));
     // The modem's per-call state starts afresh: the call's CONNECT count, its bandwidth, the
@@ -139,16 +141,10 @@ Actions CallSetup::placeCall(const PlaceCall& call, const Settings& s, const Han
     calling_ = c;
     cancel_ = Cancel{};  // this call supersedes a cancelled one's DISCONNECT
 
-    // INV-CONNECT-LBT-001: listen before keying the first CONNECT too, as every retry does. The
-    // tick keys it once the channel reads clear, held at most one retry interval.
-    if (env.channel_busy && env.channel_busy()) {
-        LOG_MODEM(INFO, "Connection: channel busy - the first CONNECT waits for it to clear "
-                        "(listen before talk)");
-        calling_.first_pending = true;
-        calling_.timer_ms = t.poll_ms;
-        return out;
-    }
-    keyConnect(out, s, t, env, /*retry=*/false);
+    // INV-CONNECT-LBT-001: listen before keying the first CONNECT too, as every retry does. It is
+    // due now; the tick keys it once the channel reads clear, held at most one retry interval.
+    calling_.first_pending = true;
+    calling_.timer_ms = 0;
     return out;
 }
 
@@ -202,6 +198,10 @@ void CallSetup::tickCalling(Actions& out, uint32_t elapsed_ms, const Settings& s
         env.channel_busy()) {
         // Listen before keying a CONNECT (INV-CONNECT-LBT-001): no retry budget spent; bounded by
         // one retry interval per CONNECT.
+        if (c.first_pending && !c.due) {
+            LOG_MODEM(INFO, "Connection: channel busy - the first CONNECT waits for it to clear "
+                            "(listen before talk)");
+        }
         c.due = true;
         c.timer_ms = t.poll_ms;
         return;
@@ -214,7 +214,7 @@ void CallSetup::tickCalling(Actions& out, uint32_t elapsed_ms, const Settings& s
     c.due = false;
     if (c.first_pending) {
         c.first_pending = false;
-        LOG_MODEM(INFO, "Connection: channel clear - sending the first CONNECT");
+        if (c.due) LOG_MODEM(INFO, "Connection: channel clear - sending the first CONNECT");
         keyConnect(out, s, t, env, /*retry=*/false);
         return;
     }
@@ -286,15 +286,6 @@ Actions CallSetup::onConnect(const RxConnectFrame& rx, const SessionView& sessio
     const Sender sender = senderOf(rx, session);
     const std::string name = displayName(rx.src_call, frame.src_hash);
 
-    // Before anything is answered: the CONNECT_ACK must not start inside the caller's release. Only a
-    // CONNECT we may answer sets it - an idle station's caller, our target or our session peer
-    // (INV-TX-RELEASE-001, A5).
-    if (phase == CallPhase::Idle || sender != Sender::Other) {
-        Action a = act(Action::Kind::PeerTxRelease);
-        a.ms = static_cast<uint32_t>(frame.tx_release_10ms) * 10u;
-        out.push_back(std::move(a));
-    }
-
     ConnectFacts f;
     f.phase = phase;
     f.sender = sender;
@@ -307,6 +298,16 @@ Actions CallSetup::onConnect(const RxConnectFrame& rx, const SessionView& sessio
         answered_.replayed &&
         session.age_ms - answered_.replayed_at_ms < t.retry_interval_ms / 2u;
     const ConnectVerdict v = classifyConnect(f);
+
+    // Before anything is answered: the CONNECT_ACK must not start inside the caller's release. Only a
+    // CONNECT we may answer sets it - an idle station's caller, our target or our session peer
+    // (INV-TX-RELEASE-001, A5). A peer calling again is noted when its CONNECT is classified anew.
+    if ((phase == CallPhase::Idle || sender != Sender::Other) &&
+        v != ConnectVerdict::PeerCalledAgain) {
+        Action a = act(Action::Kind::PeerTxRelease);
+        a.ms = static_cast<uint32_t>(frame.tx_release_10ms) * 10u;
+        out.push_back(std::move(a));
+    }
 
     const auto nak = [&] {
         out.push_back(key(v2::ConnectFrame::makeConnectNakByHash(s.local_call, frame.src_hash).serialize()));
@@ -374,15 +375,17 @@ Actions CallSetup::onConnect(const RxConnectFrame& rx, const SessionView& sessio
             answered_.replayed_at_ms = session.age_ms;
             return out;
         }
-        case ConnectVerdict::PeerCalledAgain:
+        case ConnectVerdict::PeerCalledAgain: {
             // Our peer calls again: it holds no session, so ours is over (INV-PEER-RECALL-001); the
-            // call is then a new inbound one under this station's own call settings.
+            // call is then a new inbound one under this station's own call settings: the session's
+            // owner ends the session and hands the CONNECT back (Idle row).
             LOG_MODEM(WARN, "Connection: %s called again %u ms into our session - its session is "
                             "gone; ending ours and taking the call", name.c_str(), session.age_ms);
-            out.push_back(text(Action::Kind::EndSession, "Peer called again (its session ended)"));
-            if (!s.answer_calls) return out;
-            admit = true;
-            break;
+            Action a = text(Action::Kind::EndSession, "Peer called again (its session ended)");
+            a.rx = rx;
+            out.push_back(std::move(a));
+            return out;
+        }
     }
     if (!admit) return out;
 

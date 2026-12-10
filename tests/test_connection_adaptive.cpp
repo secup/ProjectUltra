@@ -102,12 +102,13 @@ struct ConnectionAdaptiveTestAccess {
         c.turn_.setLocalHolds(false);
         c.responder_half_open_ms_ = 0;
         c.responder_quiet_ms_ = 0;
-        c.connect_ack_frame_ = Bytes(35, 0x01);
+        c.call_.answered(Bytes(35, 0x01), std::nullopt, 0, false);
     }
     static uint32_t connectRetryIntervalMs(const Connection& c) { return c.connectRetryIntervalMs(); }
     static uint32_t connectControlAirtimeMs(const Connection& c) { return c.connectControlFrameAirtimeMs(); }
-    static void makeRetryDueNow(Connection& c) { c.timeout_remaining_ms_ = 1; }
-    static int connectRetryCount(const Connection& c) { return c.connect_retry_count_; }
+    // The next CONNECT is 1 ms away (the call's own clock run forward).
+    static void makeRetryDueNow(Connection& c) { c.tick(c.call_.msToNextConnect() - 1); }
+    static int connectRetryCount(const Connection& c) { return c.call_.retries(); }
     static uint32_t publishToneAckCap(Connection& c, size_t frames) {
         c.last_rx_group_frames_ = frames;
         c.tone_ack_burst_frames_ = frames;
@@ -196,7 +197,8 @@ struct ConnectionAdaptiveTestAccess {
         // What the session commits (QPSK on OFDM, DQPSK on MC-DPSK).
         c.data_modulation_ = connection_policy::committedModulationFor(mode, Modulation::DQPSK);
         c.data_code_rate_ = CodeRate::R1_4;
-        c.connect_ack_frame_ = Bytes{0x55, 0x4C, static_cast<uint8_t>(v2::FrameType::CONNECT_ACK)};
+        c.call_.answered(Bytes{0x55, 0x4C, static_cast<uint8_t>(v2::FrameType::CONNECT_ACK)},
+                         std::nullopt, 0, false);
     }
 
     static void makeConnectedInitiator(Connection& c, WaveformMode mode) {
@@ -248,8 +250,8 @@ struct ConnectionAdaptiveTestAccess {
         c.local_call_ = "W1ABC";
         c.remote_call_ = "K2DEF";
         c.state_ = ConnectionState::CONNECTING;
-        c.outbound_forced_modulation_ = mod;
-        c.outbound_forced_code_rate_ = rate;
+        // Our call, its forces on, its first CONNECT held (a busy channel): nothing is keyed.
+        c.call_.placeCall({"K2DEF", mod, rate});
     }
 
     static void handleConnectAck(Connection& c, const v2::ConnectFrame& frame) {
@@ -346,7 +348,7 @@ struct ConnectionAdaptiveTestAccess {
     }
 
     static bool connectAckCached(const Connection& c) {
-        return !c.connect_ack_frame_.empty();
+        return c.call_.hasAckCopy();
     }
 
     static void startFile(Connection& c, const std::string& path) {

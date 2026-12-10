@@ -97,6 +97,14 @@ SessionView session(const std::string& peer, bool initiator, bool confirmed, uin
     v.age_ms = age_ms;
     return v;
 }
+// Our call, and the tick right after it that keys the first CONNECT (as Connection runs it).
+Actions place(CallSetup& c, const PlaceCall& call, const Settings& s, const HandshakeTiming& t,
+              FakeEnv& fe) {
+    Actions a = c.placeCall(call);
+    Actions b = c.tick(0, s, t, fe.env());
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
 // Tick until an action of kind k appears (or limit_ms passes); returns the elapsed time.
 uint32_t tickUntil(CallSetup& c, K k, const Settings& s, const HandshakeTiming& t, FakeEnv& fe,
                    uint32_t limit_ms, Actions* got = nullptr) {
@@ -181,7 +189,7 @@ void first_connect_listens_before_talk() {
     HandshakeTiming t = timing();
     FakeEnv fe;
     fe.busy = true;
-    Actions a = c.placeCall({"TEST7Q"}, s, t, fe.env());
+    Actions a = place(c, {"TEST7Q"}, s, t, fe);
     CHECK(c.calling(), "the call is out");
     CHECK(count(a, K::Key) == 0, "no CONNECT keyed over a busy channel");
     CHECK(count(a, K::OutboundCallStart) == 1 && count(a, K::ConnectWaveform) == 1,
@@ -199,7 +207,7 @@ void connect_frame_is_the_wire_frame() {
     CallSetup c;
     Settings s = settings();
     FakeEnv fe;
-    Actions a = c.placeCall({"TEST7Q", Modulation::QPSK, CodeRate::R1_2}, s, timing(), fe.env());
+    Actions a = place(c, {"TEST7Q", Modulation::QPSK, CodeRate::R1_2}, s, timing(), fe);
     const Action* k = find(a, K::Key);
     CHECK(k != nullptr, "the first CONNECT keys on a clear channel");
     auto want = v2::ConnectFrame::makeConnect("TEST5M", "TEST7Q", 0x07, 0x01,
@@ -221,7 +229,7 @@ void retry_budget_and_spacing() {
     Settings s = settings();
     HandshakeTiming t = timing();
     FakeEnv fe;
-    Actions a = c.placeCall({"TEST7Q"}, s, t, fe.env());
+    Actions a = place(c, {"TEST7Q"}, s, t, fe);
     int connects = count(a, K::Key);
     uint32_t since = 0;
     bool ended = false;
@@ -250,7 +258,7 @@ void busy_hold_is_bounded() {
     Settings s = settings();
     HandshakeTiming t = timing();
     FakeEnv fe;
-    c.placeCall({"TEST7Q"}, s, t, fe.env());
+    place(c, {"TEST7Q"}, s, t, fe);
     fe.busy = true;
     const uint32_t at = tickUntil(c, K::Key, s, t, fe, 100000);
     CHECK(at != UINT32_MAX, "a channel that never clears is keyed over");
@@ -263,7 +271,7 @@ void collision_tie_break() {
     // Our target calls us at once: the higher callsign yields and answers.
     CallSetup hi;
     FakeEnv fe;
-    hi.placeCall({"TEST1A"}, settings("TEST9Z"), timing(), fe.env());
+    place(hi, {"TEST1A"}, settings("TEST9Z"), timing(), fe);
     Settings off = settings("TEST9Z");
     off.answer_calls = false;
     Actions a = hi.onConnect(connectFrom("TEST1A", "TEST9Z"), idle(), off, timing());
@@ -273,7 +281,7 @@ void collision_tie_break() {
     CHECK(!hi.calling(), "our call is gone");
 
     CallSetup lo;
-    lo.placeCall({"TEST9Z"}, settings("TEST1A"), timing(), fe.env());
+    place(lo, {"TEST9Z"}, settings("TEST1A"), timing(), fe);
     Actions b = lo.onConnect(connectFrom("TEST9Z", "TEST1A"), idle(), settings("TEST1A"), timing());
     CHECK(count(b, K::Key) == 0 && count(b, K::Answer) == 0, "ours wins: ignored");
     CHECK(lo.calling(), "our call goes on");
@@ -283,7 +291,7 @@ void third_caller_is_refused_and_our_call_goes_on() {
     CallSetup c;
     FakeEnv fe;
     Settings s = settings("TEST5M");
-    c.placeCall({"TEST7Q"}, s, timing(), fe.env());
+    place(c, {"TEST7Q"}, s, timing(), fe);
     Actions a = c.onConnect(connectFrom("TEST1A", "TEST5M", 50), idle(), s, timing());
     const Action* k = find(a, K::Key);
     CHECK(k && keyedType(*k) == v2::FrameType::CONNECT_NAK, "the third caller gets the busy NAK");
@@ -384,10 +392,14 @@ void peer_calling_again() {
     Settings s = settings();
     {
         CallSetup c;
-        Actions a = c.onConnect(connectFrom("TEST7Q", "TEST5M"), session("TEST7Q", true, true, 60000), s, t);
-        CHECK(count(a, K::EndSession) == 1 && count(a, K::Answer) == 1,
-              "past the stale window: ours ends, the call is answered (A3)");
-        CHECK(find(a, K::EndSession) < find(a, K::Answer), "in that order");
+        Actions a = c.onConnect(connectFrom("TEST7Q", "TEST5M", 40), session("TEST7Q", true, true, 60000), s, t);
+        const Action* e = find(a, K::EndSession);
+        CHECK(e && e->rx && count(a, K::Answer) == 0 && count(a, K::PeerTxRelease) == 0,
+              "past the stale window: ours ends, the CONNECT handed back (A3)");
+        c.sessionEnded();
+        Actions b = c.onConnect(*e->rx, idle(), s, t);
+        CHECK(count(b, K::Answer) == 1 && find(b, K::PeerTxRelease)->ms == 400,
+              "classified anew against the idle station, it is answered");
     }
     {
         CallSetup c;
@@ -399,8 +411,9 @@ void peer_calling_again() {
         Settings off = s;
         off.answer_calls = false;
         Actions a = c.onConnect(connectFrom("TEST7Q", "TEST5M"), session("TEST7Q", true, true, 60000), off, t);
-        CHECK(count(a, K::EndSession) == 1 && count(a, K::Answer) == 0,
-              "a station taking no calls ends the dead session only");
+        CHECK(count(a, K::EndSession) == 1, "a station taking no calls ends the dead session");
+        Actions b = c.onConnect(*find(a, K::EndSession)->rx, idle(), off, t);
+        CHECK(count(b, K::Answer) == 0 && count(b, K::Key) == 0, "and does not answer the call");
     }
 }
 
@@ -411,7 +424,7 @@ void cancel_after_connect_sends_one_disconnect() {
     Settings s = settings();
     HandshakeTiming t = timing();
     FakeEnv fe;
-    c.placeCall({"TEST7Q"}, s, t, fe.env());
+    place(c, {"TEST7Q"}, s, t, fe);
     for (int i = 0; i < 300; ++i) c.tick(10, s, t, fe.env());  // 3 s after the CONNECT
     Actions a = c.cancel(s, t);
     const Action* e = find(a, K::CallEnded);
@@ -431,7 +444,7 @@ void cancel_before_connect_sends_nothing() {
     HandshakeTiming t = timing();
     FakeEnv fe;
     fe.busy = true;
-    c.placeCall({"TEST7Q"}, s, t, fe.env());
+    place(c, {"TEST7Q"}, s, t, fe);
     c.cancel(s, t);
     c.sessionEnded();
     CHECK(!c.cancelPending(), "a CONNECT never on the air leaves nothing to undo");
@@ -442,7 +455,7 @@ void a_new_session_drops_the_cancel() {
     Settings s = settings();
     HandshakeTiming t = timing();
     FakeEnv fe;
-    c.placeCall({"TEST7Q"}, s, t, fe.env());
+    place(c, {"TEST7Q"}, s, t, fe);
     c.cancel(s, t);
     c.sessionEnded();
     c.sessionStarted();
@@ -455,7 +468,7 @@ void tone_wait_lifecycle() {
     CallSetup c;
     Settings s = settings();
     FakeEnv fe;
-    c.placeCall({"TEST7Q"}, s, timing(), fe.env());
+    place(c, {"TEST7Q"}, s, timing(), fe);
     RxConnectFrame ack;
     ack.frame = v2::ConnectFrame::makeConnect("TEST7Q", "TEST5M", 0, 0, 0, 0);
     ack.src_call = "TEST7Q";
@@ -473,7 +486,7 @@ void nak_ends_the_call() {
     CallSetup c;
     Settings s = settings();
     FakeEnv fe;
-    c.placeCall({"TEST7Q"}, s, timing(), fe.env());
+    place(c, {"TEST7Q"}, s, timing(), fe);
     RxConnectFrame nak;
     nak.frame = v2::ConnectFrame::makeConnectNakByHash("TEST7Q", v2::hashCallsign("TEST5M"));
     Actions a = c.onConnectNak(nak, s);

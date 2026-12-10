@@ -1393,7 +1393,7 @@ bool Connection::isToneBurstAckCandidatePlausible(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload) const {
     // An initiator waiting for a tone CONNECT_ACK verifies in the call's CRC domain; the word must
     // name a profile a responder sends (INV-HANDSHAKE-TONE-ACK-001).
-    if (state_ == ConnectionState::CONNECTING && connect_ack_tone_expected_) {
+    if (state_ == ConnectionState::CONNECTING && call_.connectAckToneExpected()) {
         return v2::unpackConnectAckWord(v2::connectAckWordOf(payload)).has_value();
     }
     if (state_ != ConnectionState::CONNECTED || disconnect_teardown_active_) {
@@ -1523,7 +1523,7 @@ bool Connection::onToneBurstAck(
         LOG_MODEM(WARN, "TXLAT ack_heard us=%lld", static_cast<long long>(now_us));
     }
 
-    if (state_ == ConnectionState::CONNECTING && connect_ack_tone_expected_) {
+    if (state_ == ConnectionState::CONNECTING && call_.connectAckToneExpected()) {
         handleConnectAckTone(detection.payload, detection.symbol_ms_used);
         return true;
     }

@@ -39,37 +39,10 @@ bool Connection::connect(const std::string& remote_call) {
         return false;
     }
 
-    outbound_forced_modulation_ = Modulation::AUTO;
-    outbound_forced_code_rate_ = CodeRate::AUTO;
-    // This station's own call: a call parked for the operator will not be answered.
-    releaseParkedCall("this station places its own call");
-    // The call's target has told us no transmit release yet (its CONNECT_ACK will): the last
-    // session's peer's does not carry over (A5).
-    peer_tx_release_ms_ = 0;
-    if (on_peer_tx_release_) on_peer_tx_release_(0);
-
-    LOG_MODEM(INFO, "Connection: Connecting to %s", remote_call_.c_str());
-
-    // Use current connect_waveform_ (can be pre-set via setInitialConnectWaveform)
-    // Notify the modem of the waveform to use
-    if (on_connect_waveform_changed_) {
-        on_connect_waveform_changed_(connect_waveform_);
-    }
-    // The modem's per-call state starts afresh: the call's CONNECT count (its first CONNECT is the
-    // DBPSK form, every retry the M-FSK one), the call's bandwidth, the reverse link's tone reading.
-    // A presence probe (PING) did this until 2026-12-10; the CONNECT now opens the call.
-    if (on_outbound_call_start_) {
-        on_outbound_call_start_();
-    }
-
-    state_ = ConnectionState::CONNECTING;
-    connect_retry_count_ = 0;
-    connect_defer_ms_ = 0;
-    first_connect_pending_ = false;
-    call_connect_keyed_ = false;
-    call_cancel_frame_.clear();  // this call supersedes a cancelled one's DISCONNECT
-    outbound_forced_modulation_ = config_.forced_modulation;
-    outbound_forced_code_rate_ = config_.forced_code_rate;
+    call::PlaceCall call;
+    call.target = remote_call_;
+    call.forced_modulation = config_.forced_modulation;
+    call.forced_code_rate = config_.forced_code_rate;
     const EnvironmentForcedDataProfile environment_force = forcedDataProfileFromEnvironment();
     if (environment_force.malformed) {
         LOG_MODEM(ERROR,
@@ -78,28 +51,17 @@ bool Connection::connect(const std::string& remote_call) {
     }
     if (environment_force.forced()) {
         if (environment_force.modulation != Modulation::AUTO) {
-            outbound_forced_modulation_ = environment_force.modulation;
+            call.forced_modulation = environment_force.modulation;
         }
         if (environment_force.code_rate != CodeRate::AUTO) {
-            outbound_forced_code_rate_ = environment_force.code_rate;
+            call.forced_code_rate = environment_force.code_rate;
         }
     }
-
-    // INV-CONNECT-LBT-001: listen before keying the FIRST CONNECT too, as every retry does
-    // (BUG-SIMULTANEOUS-PING-LOCKSTEP). A half-duplex station that is transmitting hears nothing:
-    // a CONNECT keyed over its frame is lost whole or loses its chirp, and the call waits a retry
-    // interval (20-38 s) for the next one. The usual case is a redial straight after a session: the
-    // peer, in its close grace, is still keying its proactive DISCONNECT ACK copies
-    // (BUG-DISCONNECT-GRACE-DEAF-TO-PING). The CONNECTING tick keys it once the channel reads clear,
-    // held at most one retry interval (a channel that never reads quiet is keyed over).
-    if (handshakeChannelBusy()) {
-        LOG_MODEM(INFO, "Connection: channel busy - the first CONNECT waits for it to clear "
-                        "(listen before talk)");
-        first_connect_pending_ = true;
-        timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
-        return true;
-    }
-    sendCallConnect(/*retry=*/false);
+    // The station is CONNECTING from the call's first action on: the CONNECT (or its
+    // listen-before-talk hold, INV-CONNECT-LBT-001) goes out from that state.
+    state_ = ConnectionState::CONNECTING;
+    executeCall(call_.placeCall(call));
+    executeCall(call_.tick(0, callSettings(), handshakeTiming(), callEnv()));  // the first CONNECT
     return true;
 }
 
@@ -107,205 +69,152 @@ bool Connection::connect(const std::string& remote_call) {
 // MANUAL CALL ACCEPT (auto_accept off: "Ask before accepting calls", TNC LISTEN ASK)
 // =============================================================================
 
-// The name a parked call is shown by: its callsign, else its 24-bit hash. Shown only (the operator's
-// prompt, TNC INCOMING, logs; the answer goes by the parked frame's hashes): the callsign off the air in
-// the callsign alphabet, anything else escaped (INV-OFFAIR-001).
-std::string Connection::callDisplayName(const std::string& src_call, uint32_t src_hash) {
-    if (!src_call.empty()) {
-        return displaySafeCallsign(src_call);
-    }
-    char hash_name[16];
-    std::snprintf(hash_name, sizeof(hash_name), "0x%06X",
-                  static_cast<unsigned>(src_hash & 0xFFFFFFu));
-    return hash_name;
+// The handshake numbers CallSetup runs on (HandshakeTiming in call_setup.hpp explains each): the
+// CONNECT retry interval, the CONNECT's airtime A, the carrier-sense poll, the receive ring's span.
+call::HandshakeTiming Connection::handshakeTiming() const {
+    call::HandshakeTiming t;
+    t.retry_interval_ms = connectRetryIntervalMs();
+    t.connect_airtime_ms = connectControlFrameAirtimeMs();
+    t.poll_ms = connection_policy::kCarrierSenseSackCoalesceMs;
+    t.stale_copy_window_ms = staleConnectCopyWindowMs();
+    return t;
 }
 
-// How long after receiving a parked CONNECT an answer still reaches its caller. The caller
-// (tickConnecting, connection.cpp) keys a CONNECT, arms its retry timer then for
-// connectRetryIntervalMs() plus a random 0..interval/2, and keys the next CONNECT when the timer
-// runs out. A CONNECT is received at its end, at most one handshake-frame airtime A after the caller
-// armed that timer (A = connectControlFrameAirtimeMs: the FAST first CONNECT is half of it, an M-FSK
-// retry the same span). An answer keyed s ms after reception is heard whole before the earliest
-// retry (no jitter) when
-//     A (the CONNECT heard) + s + A (the CONNECT_ACK / CONNECT_NAK) + latencies <= interval,
-// latencies being both stations' TX start, the caller's announced transmit release (waited out
-// before the answer keys, INV-TX-RELEASE-001) and both decoders' delay - one more A bounds them
-// (seconds; the handshake frame is ~5 s wideband, ~9 s at 500 Hz):
-//     s <= interval - 3A.
-// With interval = 4A + one carrier-sense poll that is A + 30 ms, ~5 s after the CONNECT wideband.
-// Later, the caller may already be keying its retry, and a half-duplex station keying would hear
-// neither: the answer waits for that retry and goes on its reception, as auto-accept answers.
 uint32_t Connection::parkedCallAnswerWindowMs() const {
-    const uint64_t interval_ms = connectRetryIntervalMs();
-    const uint64_t three_frames_ms = 3ULL * connectControlFrameAirtimeMs();
-    return interval_ms > three_frames_ms ? static_cast<uint32_t>(interval_ms - three_frames_ms)
-                                         : 0u;
+    return handshakeTiming().parkedAnswerWindowMs();
 }
 
-// The longest the caller of a parked call stays silent while it still calls (tickConnecting): its
-// retry comes interval + up to interval/2 of jitter after the previous one; listen-before-talk holds
-// a retry while the channel reads busy, at most one more interval (connect_defer_ms_ < interval,
-// polled every kCarrierSenseSackCoalesceMs); and a CONNECT is received at its end, so a retry longer
-// than the frame before it (a full frame after the FAST first CONNECT) ends up to one airtime A
-// later. Silence past 1.5 x interval + (interval + one poll) + A means the caller gave up (its retry
-// budget, a NAK, its operator). One retry lost in a fade is ridden out unless the gaps around it
-// both drew long jitter (~1 in 8: 2 x 1.5 x interval exceeds the limit); the next CONNECT then parks
-// the call afresh and the operator is asked again.
 uint32_t Connection::parkedCallSilenceLimitMs() const {
-    const uint64_t interval_ms = connectRetryIntervalMs();
-    const uint64_t limit_ms =
-        interval_ms + interval_ms / 2u +
-        interval_ms + static_cast<uint64_t>(connection_policy::kCarrierSenseSackCoalesceMs) +
-        static_cast<uint64_t>(connectControlFrameAirtimeMs());
-    return static_cast<uint32_t>(std::min<uint64_t>(limit_ms, 0xFFFFFFFFull));
+    return handshakeTiming().parkedSilenceLimitMs();
 }
 
-// An admitted CONNECT with auto_accept off: park it for the operator, or refresh the parked call
-// with its caller's retry (and answer that retry on reception when the operator already decided).
-void Connection::parkInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
-    if (parked_call_ && frame.src_hash != parked_call_->frame.src_hash) {
-        // One call at a time: the operator is deciding on the first, and answering a second caller
-        // would key over the first one's retries. The second caller keeps retrying.
-        LOG_MODEM(INFO,
-                  "Connection: CONNECT from %s while the call from %s waits for the operator - "
-                  "not answered",
-                  callDisplayName(src_call, frame.src_hash).c_str(),
-                  callDisplayName(parked_call_->src_call, parked_call_->frame.src_hash).c_str());
-        return;
+call::Settings Connection::callSettings() const {
+    call::Settings s;
+    s.local_call = local_call_;
+    s.answer_calls = config_.answer_calls;
+    s.auto_accept = config_.auto_accept;
+    s.connect_retries = config_.connect_retries;
+    s.mode_capabilities = config_.mode_capabilities;
+    s.preferred_mode = static_cast<uint8_t>(config_.preferred_mode);
+    s.tx_release_10ms = txRelease10ms();
+    s.hears_connect_ack_tone = static_cast<bool>(on_expect_connect_ack_tone_);
+    s.call_narrowband = callNarrowband();
+    return s;
+}
+
+call::Env Connection::callEnv() {
+    call::Env e;
+    e.channel_busy = [this] { return handshakeChannelBusy(); };
+    e.jitter = [this](uint32_t span_ms) { return retryJitterMs(span_ms); };
+    return e;
+}
+
+call::SessionView Connection::callSessionView() const {
+    call::SessionView v;
+    switch (state_) {
+        case ConnectionState::CONNECTED: v.phase = call::SessionView::Phase::Session; break;
+        case ConnectionState::DISCONNECTING: v.phase = call::SessionView::Phase::Closing; break;
+        default: v.phase = call::SessionView::Phase::None; break;
     }
-    if (!parked_call_) {
-        ParkedCall call;
-        call.frame = frame;
-        call.src_call = src_call;
-        parked_call_ = std::move(call);
-        pending_remote_call_ = src_call;
-        pending_remote_hash_ = frame.src_hash;
-        const std::string name = callDisplayName(src_call, frame.src_hash);
-        LOG_MODEM(INFO,
-                  "Connection: Incoming call from %s parked for the operator (an answer within "
-                  "%u ms of a CONNECT goes at once; the call is dropped after %u ms of silence)",
-                  name.c_str(), parkedCallAnswerWindowMs(), parkedCallSilenceLimitMs());
-        if (on_incoming_call_) {
-            on_incoming_call_(name);
+    v.initiator = is_initiator_;
+    v.handshake_confirmed = handshake_confirmed_;
+    v.peer_call = remote_call_;
+    v.peer_hash = remote_hash_;
+    v.age_ms = connected_time_ms_;
+    return v;
+}
+
+// CallSetup's actions, in order. Each is what the code it replaced did at that point.
+void Connection::executeCall(const call::Actions& actions) {
+    using K = call::Action::Kind;
+    for (const call::Action& a : actions) {
+        switch (a.kind) {
+            case K::Key:
+                transmitFrame(a.frame);
+                break;
+            case K::KeyConnectAck:
+                if (!(a.tone && keyConnectAckTone(*a.tone, a.domain, a.narrowband))) {
+                    transmitFrame(a.frame);
+                }
+                break;
+            case K::ExpectConnectAckTone:
+                if (!on_expect_connect_ack_tone_) break;
+                // The ACK monitor's candidate floor at the widest span (kCostasNoiseRatioFloor): the
+                // CONNECT_ACK's own predicate (field validity, ~1.2 bits) is as weak as a full data
+                // window's.
+                tone_ack_armed_span_.store(SIZE_MAX, std::memory_order_relaxed);
+                on_expect_connect_ack_tone_(a.domain, a.ms, a.narrowband);
+                break;
+            case K::EndConnectAckToneWait:
+                if (on_expect_connect_ack_tone_) {
+                    on_expect_connect_ack_tone_(ultra::waveform::tone_burst_ack::kDataAckCrcDomain, 0,
+                                                callNarrowband());
+                }
+                break;
+            case K::PeerTxRelease:
+                peer_tx_release_ms_ = a.ms;
+                LOG_MODEM(INFO, "Connection: peer transmit release %u ms", peer_tx_release_ms_);
+                if (on_peer_tx_release_) on_peer_tx_release_(peer_tx_release_ms_);
+                break;
+            case K::ConnectWaveform:
+                // The call's handshake waveform (pre-set by setInitialConnectWaveform).
+                if (on_connect_waveform_changed_) on_connect_waveform_changed_(connect_waveform_);
+                break;
+            case K::OutboundCallStart:
+                if (on_outbound_call_start_) on_outbound_call_start_();
+                break;
+            case K::IncomingCall:
+                if (on_incoming_call_) on_incoming_call_(a.text);
+                break;
+            case K::Answer:
+                answerInboundConnect(a.rx->frame, a.rx->src_call);
+                break;
+            case K::CallConnected:
+                completeOutboundCall(a.rx->frame, a.rx->src_call);
+                break;
+            case K::CallEnded:
+                if (a.failed) stats_.connects_failed++;
+                enterDisconnected(a.text);
+                break;
+            case K::CallYielded:
+                // Our call gave way to our target's (INV-CALL-COLLISION-001): no session was ever
+                // up, so the host is not told of a disconnect - the answer that follows opens one.
+                LOG_MODEM(INFO, "[CONNECT] Outbound CONNECT canceled by inbound CONNECT");
+                timeout_remaining_ms_ = 0;
+                remote_call_.clear();
+                remote_hash_ = 0;
+                state_ = ConnectionState::DISCONNECTED;
+                break;
+            case K::EndSession:
+                enterDisconnected(a.text);
+                if (a.rx) executeCall(call_.onConnect(*a.rx, callSessionView(), callSettings(),
+                                                      handshakeTiming()));
+                break;
+            case K::HalfOpenPeerHeard:
+                responder_quiet_ms_ = 0;  // the initiator is still retrying: it lacks the ACK
+                break;
         }
-        return;
     }
-    // The caller's retry of the parked CONNECT: its freshest frame, received now.
-    ParkedCall& call = *parked_call_;
-    call.frame = frame;
-    if (!src_call.empty()) {
-        call.src_call = src_call;
-        pending_remote_call_ = src_call;
-    }
-    call.since_heard_ms = 0;
-    if (call.decision == ParkedCall::Decision::PENDING) {
-        LOG_MODEM(INFO, "Connection: CONNECT retry from %s - the call still waits for the operator",
-                  callDisplayName(call.src_call, call.frame.src_hash).c_str());
-        return;
-    }
-    LOG_MODEM(INFO, "Connection: CONNECT retry from %s - answering the operator's %s now",
-              callDisplayName(call.src_call, call.frame.src_hash).c_str(),
-              call.decision == ParkedCall::Decision::ACCEPT ? "accept" : "reject");
-    answerParkedCallNow(call.decision);
 }
 
 bool Connection::acceptCall() {
-    if (state_ != ConnectionState::DISCONNECTED || !parked_call_) {
+    if (state_ != ConnectionState::DISCONNECTED || !call_.hasParkedCall()) {
         LOG_MODEM(WARN, "Connection: No parked call to accept");
         return false;
     }
-    return decideParkedCall(ParkedCall::Decision::ACCEPT);
+    bool ok = false;
+    executeCall(call_.acceptCall(callSettings(), handshakeTiming(), ok));
+    return ok;
 }
 
 bool Connection::rejectCall() {
-    if (state_ != ConnectionState::DISCONNECTED || !parked_call_) {
+    if (state_ != ConnectionState::DISCONNECTED || !call_.hasParkedCall()) {
         LOG_MODEM(WARN, "Connection: No parked call to reject");
         return false;
     }
-    return decideParkedCall(ParkedCall::Decision::REJECT);
-}
-
-// The operator's decision on the parked call: at once while its caller still listens for the
-// CONNECT it last sent (parkedCallAnswerWindowMs), else on the reception of its next CONNECT.
-bool Connection::decideParkedCall(ParkedCall::Decision decision) {
-    ParkedCall& call = *parked_call_;
-    const bool accept = decision == ParkedCall::Decision::ACCEPT;
-    const std::string name = callDisplayName(call.src_call, call.frame.src_hash);
-    const uint32_t window_ms = parkedCallAnswerWindowMs();
-    if (call.since_heard_ms <= window_ms) {
-        LOG_MODEM(INFO,
-                  "Connection: %s the call from %s %u ms after its CONNECT (the caller listens "
-                  "%u ms): answering now",
-                  accept ? "Accepting" : "Rejecting", name.c_str(), call.since_heard_ms, window_ms);
-        // The answer must not start inside the caller's transmit release (INV-TX-RELEASE-001):
-        // a CONNECT from another station since may have replaced the release noted on reception.
-        notePeerTxRelease(call.frame);
-        answerParkedCallNow(decision);
-        return true;
-    }
-    call.decision = decision;
-    LOG_MODEM(INFO,
-              "Connection: %s the call from %s %u ms after its CONNECT - past the caller's %u ms "
-              "listening window: answering its next CONNECT on reception",
-              accept ? "Accepting" : "Rejecting", name.c_str(), call.since_heard_ms, window_ms);
-    return true;
-}
-
-// Answer the parked call now: accept through the auto-accept answer path, reject with a CONNECT_NAK
-// addressed by the caller's hash (a hash-only caller has no callsign to address). The call is no
-// longer parked once answered, and the front end is told after the answer (a session it starts is
-// reported first).
-void Connection::answerParkedCallNow(ParkedCall::Decision decision) {
-    const ParkedCall call = std::move(*parked_call_);
-    parked_call_.reset();
-    pending_remote_call_.clear();
-    pending_remote_hash_ = 0;
-    if (decision == ParkedCall::Decision::ACCEPT) {
-        answerInboundConnect(call.frame, call.src_call);
-    } else {
-        auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, call.frame.src_hash);
-        Bytes nak_data = nak.serialize();
-        LOG_MODEM(INFO, "Connection: Sending CONNECT_NAK to %s (%zu bytes)",
-                  callDisplayName(call.src_call, call.frame.src_hash).c_str(), nak_data.size());
-        transmitFrame(nak_data);
-    }
-    if (on_incoming_call_) {
-        on_incoming_call_(std::string());
-    }
-}
-
-// Modem time since the parked CONNECT was received; a caller silent past its longest retry gap
-// gave up.
-void Connection::tickParkedCall(uint32_t elapsed_ms) {
-    if (!parked_call_) {
-        return;
-    }
-    ParkedCall& call = *parked_call_;
-    call.since_heard_ms = call.since_heard_ms > UINT32_MAX - elapsed_ms
-        ? UINT32_MAX
-        : call.since_heard_ms + elapsed_ms;
-    const uint32_t limit_ms = parkedCallSilenceLimitMs();
-    if (call.since_heard_ms > limit_ms) {
-        char why[96];
-        std::snprintf(why, sizeof(why), "its caller silent %u ms, past its longest retry gap %u ms",
-                      call.since_heard_ms, limit_ms);
-        releaseParkedCall(why);
-    }
-}
-
-// Drop the parked call and tell the front end (an empty name: its prompt goes away).
-void Connection::releaseParkedCall(const char* why) {
-    if (!parked_call_) {
-        return;
-    }
-    LOG_MODEM(INFO, "Connection: The call from %s no longer waits for the operator (%s)",
-              callDisplayName(parked_call_->src_call, parked_call_->frame.src_hash).c_str(), why);
-    parked_call_.reset();
-    pending_remote_call_.clear();
-    pending_remote_hash_ = 0;
-    if (on_incoming_call_) {
-        on_incoming_call_(std::string());
-    }
+    bool ok = false;
+    executeCall(call_.rejectCall(callSettings(), handshakeTiming(), ok));
+    return ok;
 }
 
 bool Connection::isDisconnectTeardownWireFrame(const Bytes& frame_data) {
@@ -369,33 +278,7 @@ void Connection::disconnect() {
     // a target busy with another station ignores it (INV-SESSION-PEER-001). A CONNECT still held by
     // carrier sense was never on the air: nothing to undo.
     if (state_ == ConnectionState::CONNECTING) {
-        Bytes cancel;
-        uint32_t answer_wait_ms = 0;
-        if (call_connect_keyed_ && !remote_call_.empty()) {
-            cancel = v2::ControlFrame::makeDisconnect(local_call_, remote_call_).serialize();
-            // The target's answer to the last CONNECT is on the air within 3A of keying it: the
-            // CONNECT (A), the CONNECT_ACK frame or tone (at most A), and the latencies (TX start,
-            // our announced release, its decode: one more A) - the bound the retry interval is
-            // built on (connectRetryIntervalMs, the manual-accept window comment above). Keyed
-            // inside it, the DISCONNECT lands on a target that is transmitting its answer and
-            // hears nothing; our own carrier sense is still relearning the band after our CONNECT
-            // and cannot see the answer start (TncScenarioSessions cancel, 2026-12-10).
-            const uint32_t since_keyed = call_connect_armed_ms_ > timeout_remaining_ms_
-                                             ? call_connect_armed_ms_ - timeout_remaining_ms_
-                                             : 0u;
-            const uint32_t answer_window_ms = 3u * connectControlFrameAirtimeMs();
-            answer_wait_ms = answer_window_ms > since_keyed ? answer_window_ms - since_keyed : 0u;
-        }
-        const std::string target = remote_call_;
-        enterDisconnected("Cancelled");
-        if (!cancel.empty()) {
-            call_cancel_frame_ = std::move(cancel);
-            call_cancel_wait_ms_ = answer_wait_ms;
-            call_cancel_hold_ms_ = 0;
-            LOG_MODEM(INFO, "Connection: call to %s cancelled after its CONNECT went out - one "
-                            "DISCONNECT to it after its answer window (%u ms) and a clear channel",
-                      target.c_str(), answer_wait_ms);
-        }
+        executeCall(call_.cancel(callSettings(), handshakeTiming()));
         return;
     }
 
@@ -467,7 +350,7 @@ void Connection::abort() {
 
 void Connection::abortTxNow() {
     const bool aborting_disconnect_teardown = disconnect_teardown_active_;
-    call_cancel_frame_.clear();  // a hard stop never keys again (INV-CALL-CANCEL-001)
+    call_.dropCancel();  // a hard stop never keys again (INV-CALL-CANCEL-001)
     auto failed_message_records = detachOutboundMessageRecords();
 
     // Cancel all outbound ARQ activity (data retransmit timers, delayed ACK repeats,
@@ -511,9 +394,6 @@ void Connection::abortTxNow() {
     desc_switch_full_anchor_pending_ = false;
     close_.reset();
     timeout_remaining_ms_ = 0;
-    connect_retry_count_ = 0;
-    connect_defer_ms_ = 0;
-    first_connect_pending_ = false;
     // A half-open responder keeps its cached CONNECT_ACK (and its wait): it is replayed only for the
     // peer's own CONNECT retry, never on a timer, so Stop TX has nothing to stop there; cleared, the
     // retry of the session's own peer was NAKed (BUG-STOP-TX-NAKS-OWN-PEER). Every path that leaves
@@ -572,10 +452,11 @@ bool Connection::isAuthoritativeResponderHandshakeFrame(
 
     const uint32_t remote_call_hash =
         remote_call_.empty() ? 0 : v2::hashCallsign(remote_call_);
-    const uint32_t pending_call_hash =
-        pending_remote_call_.empty() ? 0 : v2::hashCallsign(pending_remote_call_);
+    const std::string& parked_call = call_.parkedCallsign();
+    const uint32_t parked_hash = call_.parkedHash();
+    const uint32_t pending_call_hash = parked_call.empty() ? 0 : v2::hashCallsign(parked_call);
     return (remote_hash_ != 0 && header.src_hash == remote_hash_) ||
-           (pending_remote_hash_ != 0 && header.src_hash == pending_remote_hash_) ||
+           (parked_hash != 0 && header.src_hash == parked_hash) ||
            (remote_call_hash != 0 && header.src_hash == remote_call_hash) ||
            (pending_call_hash != 0 && header.src_hash == pending_call_hash);
 }
@@ -588,7 +469,7 @@ void Connection::maybeConfirmResponderHandshake(const char* evidence) {
     // Authoritative peer traffic makes cached reactive CONNECT_ACK recovery
     // obsolete. Clear it before the callback so a re-entrant application cannot
     // observe or replay stale handshake bytes.
-    connect_ack_frame_.clear();
+    call_.handshakeConfirmed();
     handshake_confirmed_ = true;
     responder_handshake_wait_ms_ = 0;
     if (on_handshake_confirmed_) {
@@ -1037,7 +918,7 @@ uint32_t Connection::retryJitterMs(uint32_t span_ms) {
 
 void Connection::enterConnected(bool automatic_rate_allowed) {
     state_ = ConnectionState::CONNECTED;
-    endConnectAckToneWait();
+    executeCall(call_.sessionStarted());
     connected_time_ms_ = 0;
     // The session's station-ID clock starts at the handshake (the CONNECT named the initiator).
     last_station_id_ms_ = 0;
@@ -1045,7 +926,7 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     station_ids_sent_ = 0;
     station_id_lead_unsent_.store(false, std::memory_order_release);
     // The CONNECT named the initiator, the CONNECT_ACK frame the responder; a tone names nobody.
-    station_id_first_early_ = connect_ack_sent_as_tone_;
+    station_id_first_early_ = call_.ackWentAsTone();
     turn_request_record_ = {};
     notePeerHeard();  // the handshake frame that got us here; never a previous session's silence
     ms_since_peer_data_ = 0;
@@ -1053,7 +934,6 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     // session this station answers would be released on its first tick.
     responder_half_open_ms_ = 0;
     responder_quiet_ms_ = 0;
-    connect_ack_replayed_ = false;  // this session's CONNECT_ACK has not been replayed yet
     file_transfer_.beginSession();  // the peer's transfer identities start over
     // The modem needs the session's two addresses to decode compact MC-DPSK DATA frames (their
     // CRC is seeded from them, mcdpsk_frame.hpp) and to rebuild the v2 frame it hands back.
@@ -1167,25 +1047,19 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
 void Connection::enterDisconnected(const std::string& reason) {
     auto failed_message_records = detachOutboundMessageRecords();
     state_ = ConnectionState::DISCONNECTED;
-    endConnectAckToneWait();
-    peer_hears_connect_ack_tone_ = false;
-    connect_ack_sent_as_tone_ = false;
+    // The call, its tone wait, a parked call and the CONNECT_ACK replay copy end with the session.
+    executeCall(call_.sessionEnded());
     resetAdaptiveDecisionState();
     latent_bootstrap_rung_ = kRungIdxNone;  // no connect verdict may cross a QSO boundary
     staged_timeout_batch_.clear();
     arq_tick_in_progress_ = false;
     is_initiator_ = false;
     handshake_confirmed_ = false;
-    call_connect_keyed_ = false;
     burst_activity_ = BurstActivity{};  // clear the "incoming burst" GUI indicator
     setPhyMaskV1Negotiated(false);
     narrowband_override_ = WaveformMode::AUTO;  // Clear session-scoped narrowband override
     std::string old_remote = remote_call_;
     remote_call_.clear();
-    releaseParkedCall("session reset");
-    pending_remote_call_.clear();
-    outbound_forced_modulation_ = Modulation::AUTO;
-    outbound_forced_code_rate_ = CodeRate::AUTO;
     mode_change_pending_ = false;
     desc_switch_full_anchor_pending_ = false;
     rebase_voice_event_seq_ = 0;
@@ -1206,7 +1080,6 @@ void Connection::enterDisconnected(const std::string& reason) {
     tone_ack_alc_group_context_ = false;
     tone_ack_group_has_decoded_data_context_ = false;
     responder_handshake_wait_ms_ = 0;
-    connect_ack_frame_.clear();
     turn_.reset(/*local_holds=*/false);
     resetDataTurnFairness();
     data_turn_tx_guard_ms_ = 0;

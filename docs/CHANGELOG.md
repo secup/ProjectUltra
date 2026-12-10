@@ -13,6 +13,34 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: CallSetup, the Layer 8 call state machine; Connection's call code deleted (ARCHITECTURE_PLAN Step 4, S1 + S2)
+
+**What:** calling, answering, call collisions, the operator's parked call, the responder's CONNECT_ACK replay copy
+and the cancelled call's DISCONNECT moved out of Connection into `protocol::call::CallSetup`
+(`src/protocol/call_setup.{hpp,cpp}`). It is a pure state machine: plain-data events in (a call placed, a handshake
+frame, the operator's answer, `tick(elapsed)`), plain-data actions out, which Connection executes in order
+(`Connection::executeCall`). It reads no clock. Timing comes through `HandshakeTiming`; carrier sense and the retry
+jitter come through `Env`, read only when a CONNECT or the cancel is due. Its state is one struct per lifetime
+(`Calling`, `Parked`, `Answered`, `Cancel`), each replaced whole by assignment, with no reset lists. Which handshake
+frame each call phase takes, and what follows, is one table: `classifyConnect` for CONNECT and `classifyConnectReply`
+for CONNECT_ACK/NAK. Rows are Idle / Calling / SessionHalfOpen / Session / Closing; columns are the sender (Target /
+SessionPeer / Other).
+Deleted from Connection: 23 call-scoped fields and 14 methods (`admitInboundConnect`, `parkInboundConnect`,
+`decideParkedCall`, `answerParkedCallNow`, `tickParkedCall`, `releaseParkedCall`, `tickConnecting`, `tickCallCancel`,
+`sendCallConnect`, `cancelOutboundConnect`, `isFromStationWeCall`, `isFromSessionPeer`, `expectConnectAckTone`,
+`endConnectAckToneWait`), together with the four hand-written reset lists that cleared those fields.
+The wire is unchanged: the CONNECT CallSetup builds is byte-identical, pinned by CTest `CallSetup`.
+A peer that calls again now gets `EndSession` carrying its CONNECT. Connection ends the session, then classifies the
+CONNECT again as an idle station, so a parked call the old order would have cleared survives.
+**One behaviour change (BUG-LBT-HOLD-COUNTS-POLLS-NOT-TIME):** the CONNECT's listen-before-talk hold now counts time.
+**Verification:**
+- CTest `CallSetup`: the accept table row by row and each lifetime against its invariant, 17 cases.
+- The 10 N2 engine-trace fixtures are byte-identical. A first cut read the carrier sense inside `placeCall`, before
+  the call-start outputs; the fixtures caught it at record 40. `placeCall` now reads nothing, and the first CONNECT
+  keys from a `tick(0)` right after it.
+- The N3 protocol-trace goldens are unchanged.
+- Full ctest 204/204.
+
 ## 2026-12-10: N3, the protocol trace harness (two engines, one clock, a frame channel)
 
 **What:** `tests/protocol_harness.hpp` runs two real `ProtocolEngine`s, wired as `modem_protocol_binding.hpp` and

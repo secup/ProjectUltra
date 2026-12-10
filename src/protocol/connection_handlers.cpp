@@ -81,53 +81,6 @@ void Connection::noteInboundCallBandwidth(const Bytes& frame, bool narrowband) {
     narrowband_override_ = mode;
 }
 
-void Connection::sendCallConnect(bool retry) {
-    // Random back-off on every wait (BUG-SIMULTANEOUS-CONNECT-LOCKSTEP): two stations whose
-    // CONNECTs crossed retried on the same fixed interval, each keyed over the other's every time
-    // (TNC simultaneous, ITU Good 8 dB: 10 CONNECTs each, 0.6 s apart, never heard). Two stations
-    // calling each other at the same moment draw it on the first wait too.
-    timeout_remaining_ms_ = connectRetryIntervalMs() + retryJitterMs(connectRetryIntervalMs() / 2u);
-
-    auto connect_frame = v2::ConnectFrame::makeConnect(local_call_, remote_call_,
-                                                        config_.mode_capabilities,
-                                                        static_cast<uint8_t>(config_.preferred_mode),
-                                                        static_cast<uint8_t>(outbound_forced_modulation_),
-                                                        static_cast<uint8_t>(outbound_forced_code_rate_));
-    connect_frame.tx_release_10ms = txRelease10ms();
-    // This station hears a tone CONNECT_ACK when its frontend listens for one.
-    if (on_expect_connect_ack_tone_) connect_frame.flags |= v2::Flags::CONNECT_TONE_ACK_OK;
-    Bytes connect_data = connect_frame.serialize();
-
-    LOG_MODEM(INFO, "Connection: Sending CONNECT%s via %s (%zu bytes, forced_mod=%d, forced_rate=%d)",
-              retry ? " retry" : "", waveformModeToString(connect_waveform_), connect_data.size(),
-              static_cast<int>(outbound_forced_modulation_),
-              static_cast<int>(outbound_forced_code_rate_));
-    transmitFrame(connect_data);
-    call_connect_keyed_ = true;
-    call_connect_armed_ms_ = timeout_remaining_ms_;
-    expectConnectAckTone();
-}
-
-void Connection::expectConnectAckTone() {
-    if (!on_expect_connect_ack_tone_ || state_ != ConnectionState::CONNECTING) return;
-    connect_ack_tone_expected_ = true;
-    // The ACK monitor's candidate floor at the widest span (kCostasNoiseRatioFloor): the
-    // CONNECT_ACK's own predicate (field validity, ~1.2 bits) is as weak as a full data window's.
-    tone_ack_armed_span_.store(SIZE_MAX, std::memory_order_relaxed);
-    on_expect_connect_ack_tone_(
-        v2::connectAckCrcDomain(v2::hashCallsign(local_call_), v2::hashCallsign(remote_call_)),
-        timeout_remaining_ms_, callNarrowband());
-}
-
-void Connection::endConnectAckToneWait() {
-    if (!connect_ack_tone_expected_) return;
-    connect_ack_tone_expected_ = false;
-    if (on_expect_connect_ack_tone_) {
-        on_expect_connect_ack_tone_(ultra::waveform::tone_burst_ack::kDataAckCrcDomain, 0,
-                                    callNarrowband());
-    }
-}
-
 void Connection::handleConnectAckTone(
     const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint32_t symbol_ms) {
     const auto ack = v2::unpackConnectAckWord(v2::connectAckWordOf(payload));
@@ -144,24 +97,13 @@ void Connection::handleConnectAckTone(
     handleConnectAck(f, remote_call_);
 }
 
-bool Connection::keyConnectAckTone() {
-    if (!connect_ack_sent_as_tone_ || !on_transmit_connect_ack_tone_) return false;
-    return on_transmit_connect_ack_tone_(connect_ack_tone_payload_, connect_ack_tone_domain_,
+bool Connection::keyConnectAckTone(
+    const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload, uint16_t domain,
+    bool narrowband) {
+    if (!on_transmit_connect_ack_tone_) return false;
+    return on_transmit_connect_ack_tone_(payload, domain,
                                          connectControlFrameAirtimeMs(v2::kConnectFrameCodewords),
-                                         connectControlFrameAirtimeMs(1),
-                                         connect_ack_tone_narrowband_);
-}
-
-void Connection::cancelOutboundConnect() {
-    LOG_MODEM(INFO, "[CONNECT] Outbound CONNECT canceled by inbound CONNECT");
-    endConnectAckToneWait();
-    connect_retry_count_ = 0;
-    timeout_remaining_ms_ = 0;
-    remote_call_.clear();
-    remote_hash_ = 0;
-    pending_remote_call_.clear();
-    pending_remote_hash_ = 0;
-    state_ = ConnectionState::DISCONNECTED;
+                                         connectControlFrameAirtimeMs(1), narrowband);
 }
 
 // =============================================================================
@@ -231,42 +173,10 @@ void Connection::notePeerTxRelease(const v2::ConnectFrame& frame) {
     if (on_peer_tx_release_) on_peer_tx_release_(peer_tx_release_ms_);
 }
 
+// A CONNECT addressed to this station: CallSetup's accept table decides (call_setup.hpp).
 void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
-    // Before anything is answered: the CONNECT_ACK must not start inside the caller's release. Only a
-    // CONNECT we may answer sets it - an idle station's caller, or our own peer or target: a third
-    // station refused busy must not replace the session peer's (INV-TX-RELEASE-001, A5).
-    if (state_ == ConnectionState::DISCONNECTED || isFromSessionPeer(frame, src_call)) {
-        notePeerTxRelease(frame);
-    }
-    // A CONNECT from the very station we are calling is the session we asked for: accept it even
-    // when this station takes no unsolicited calls. A TNC turns acceptance off while it places a
-    // call, so in a call collision both sides cancelled their own attempt in favour of the other's
-    // CONNECT and then neither accepted it (BUG-SIMULTANEOUS-CALL-LOCKSTEP).
-    const bool from_station_we_call = isFromStationWeCall(frame, src_call);
-    // A station that takes no calls (TNC LISTEN OFF) keys nothing for one: the caller's CONNECTs go
-    // unanswered, as an absent station's do (BUG-TNC-ANSWERS-WHILE-NOT-LISTENING; the PING gate
-    // until 2026-12-10).
-    if (!config_.answer_calls && !from_station_we_call && state_ == ConnectionState::DISCONNECTED) {
-        LOG_MODEM(INFO, "Connection: CONNECT from %s while not taking calls - not answered",
-                  callDisplayName(src_call, frame.src_hash).c_str());
-        return;
-    }
-    if (!admitInboundConnect(frame, src_call)) {
-        return;
-    }
-
-    if (config_.auto_accept || from_station_we_call) {
-        answerInboundConnect(frame, src_call);
-        // A call parked before auto-accept was turned back on: answered now, or superseded by this
-        // session.
-        if (parked_call_) {
-            releaseParkedCall(frame.src_hash == parked_call_->frame.src_hash
-                                  ? "answered automatically"
-                                  : "this station answered another call");
-        }
-    } else {
-        parkInboundConnect(frame, src_call);
-    }
+    executeCall(call_.onConnect(call::RxConnectFrame{frame, src_call}, callSessionView(),
+                                callSettings(), handshakeTiming()));
 }
 
 void Connection::answerInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
@@ -292,13 +202,6 @@ void Connection::answerInboundConnect(const v2::ConnectFrame& frame, const std::
     answerConnect(frame, src_call, remote_caps, remote_pref);
 }
 
-// The CONNECT against this station's state: a call collision settles who answers, a duplicate
-// of the CONNECT already answered replays the cached CONNECT_ACK, a busy station NAKs.
-bool Connection::isFromSessionPeer(const v2::ConnectFrame& frame, const std::string& src_call) const {
-    return (!src_call.empty() && src_call == remote_call_) ||
-           (frame.src_hash != 0 && frame.src_hash == v2::hashCallsign(remote_call_)) ||
-           (remote_hash_ != 0 && frame.src_hash == remote_hash_);
-}
 
 // How late a copy of a CONNECT can still be decoded: the receive ring's span. Audio older than the
 // ring is overwritten and never decoded, so a CONNECT heard later than this into a session was keyed
@@ -308,110 +211,6 @@ uint32_t Connection::staleConnectCopyWindowMs() {
                                  connection_policy::kOFDMSampleRate);  // the modem's audio rate
 }
 
-bool Connection::isFromStationWeCall(const v2::ConnectFrame& frame, const std::string& src_call) const {
-    return state_ == ConnectionState::CONNECTING &&
-           ((!src_call.empty() && src_call == remote_call_) ||
-            (!remote_call_.empty() && frame.src_hash == v2::hashCallsign(remote_call_)));
-}
-
-// Returns true when the CONNECT is a new inbound call to answer.
-bool Connection::admitInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
-    // While our call is out, only the station we call makes a call collision (INV-CALL-COLLISION-001).
-    // Anyone else is refused busy, as in every other non-idle state, and our call goes on: until
-    // 2026-12-10 a third caller with the lower callsign silently cancelled our call (A2).
-    if (state_ == ConnectionState::CONNECTING && !isFromStationWeCall(frame, src_call)) {
-        LOG_MODEM(WARN, "Connection: Rejecting CONNECT from %s (busy calling %s)",
-                  callDisplayName(src_call, frame.src_hash).c_str(), remote_call_.c_str());
-        auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, frame.src_hash);
-        transmitFrame(nak.serialize());
-        return false;
-    }
-    if (state_ == ConnectionState::CONNECTING) {
-        if (src_call.empty()) {
-            LOG_MODEM(WARN, "Connection: Simultaneous CONNECT without callsign, rejecting");
-            auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, frame.src_hash);
-            transmitFrame(nak.serialize());
-            return false;
-        }
-
-        if (local_call_ < src_call) {
-            LOG_MODEM(INFO,
-                      "Connection: Simultaneous CONNECT, local %s < remote %s, "
-                      "keeping our connect attempt",
-                      local_call_.c_str(), src_call.c_str());
-            return false;
-        }
-
-        if (local_call_ > src_call) {
-            LOG_MODEM(INFO,
-                      "Connection: Simultaneous CONNECT, local %s > remote %s, "
-                      "abandoning local and accepting inbound",
-                      local_call_.c_str(), src_call.c_str());
-            cancelOutboundConnect();
-        } else {
-            LOG_MODEM(WARN,
-                      "Connection: Simultaneous CONNECT with identical callsign %s, rejecting",
-                      local_call_.c_str());
-            auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, frame.src_hash);
-            transmitFrame(nak.serialize());
-            return false;
-        }
-    } else if (state_ == ConnectionState::CONNECTED && (is_initiator_ || handshake_confirmed_) &&
-               isFromSessionPeer(frame, src_call) &&
-               connected_time_ms_ > staleConnectCopyWindowMs()) {
-        // Our peer calls again: it holds no session (its station restarted, or it declared the link
-        // lost), so ours is over (INV-PEER-RECALL-001). Past the stale-copy window this CONNECT was
-        // keyed after our session began. The host is told, and the call is a new inbound one.
-        LOG_MODEM(WARN,
-                  "Connection: %s called again %u ms into our session - its session is gone; "
-                  "ending ours and taking the call",
-                  remote_call_.c_str(), connected_time_ms_);
-        enterDisconnected("Peer called again (its session ended)");
-        return config_.answer_calls;
-    } else if (state_ == ConnectionState::CONNECTED && !is_initiator_) {
-        const bool same_peer = isFromSessionPeer(frame, src_call);
-        if (same_peer && !connect_ack_frame_.empty()) {
-            responder_quiet_ms_ = 0;  // the initiator is still retrying: it lacks the ACK
-            // One replay per peer CONNECT transmission. A half-open wideband responder runs two
-            // decoders that both read the retry (the MC-DPSK listener and the OFDM primary's
-            // half-open fallback), so one reception can be delivered twice, seconds apart; a second
-            // replay would key while the initiator, holding the first, starts its first frame. The
-            // peer's next retry comes a full CONNECT retry interval after its previous transmission
-            // (the same formula on both stations): a copy within half of one of the last replay
-            // is the transmission already answered.
-            if (connect_ack_replayed_ &&
-                connected_time_ms_ - connect_ack_replayed_at_ms_ < connectRetryIntervalMs() / 2u) {
-                LOG_MODEM(INFO,
-                          "Connection: Duplicate CONNECT from %s %llu ms after the last CONNECT_ACK "
-                          "replay: the same transmission (heard twice), not replayed again",
-                          remote_call_.c_str(),
-                          static_cast<unsigned long long>(connected_time_ms_ -
-                                                          connect_ack_replayed_at_ms_));
-                return false;
-            }
-            LOG_MODEM(WARN,
-                      "Connection: Duplicate CONNECT from %s while responder ACK unconfirmed; re-sending cached CONNECT_ACK",
-                      remote_call_.c_str());
-            if (!keyConnectAckTone()) transmitFrame(connect_ack_frame_);
-            connect_ack_replayed_ = true;
-            connect_ack_replayed_at_ms_ = connected_time_ms_;
-            return false;
-        }
-
-        LOG_MODEM(WARN, "Connection: Rejecting CONNECT (busy, state=%s)",
-                  connectionStateToString(state_));
-        auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, frame.src_hash);
-        transmitFrame(nak.serialize());
-        return false;
-    } else if (state_ != ConnectionState::DISCONNECTED) {
-        LOG_MODEM(WARN, "Connection: Rejecting CONNECT (busy, state=%s)",
-                  connectionStateToString(state_));
-        auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, frame.src_hash);
-        transmitFrame(nak.serialize());
-        return false;
-    }
-    return true;
-}
 
 // Answer an accepted CONNECT: negotiate the waveform and pick the entry rung from the
 // handshake's readings and the forces, commit them, send the CONNECT_ACK and enter CONNECTED.
@@ -433,7 +232,6 @@ void Connection::answerConnect(const v2::ConnectFrame& frame, const std::string&
 
     pickConnectEntryRung(p);
     commitConnectEntryMode(frame, p);
-    peer_hears_connect_ack_tone_ = (frame.flags & v2::Flags::CONNECT_TONE_ACK_OK) != 0;
     sendConnectAck(frame, src_call, p);
     const uint32_t responder_handshake_failsafe_ms = responderHandshakeFailSafeMs();
     LOG_MODEM(INFO,
@@ -785,9 +583,13 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         ack_data = ack.serialize();
     }
     // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001): the same answer in one tone burst, to an
-    // initiator that hears one, when every field fits the word and the tone is the shorter.
-    connect_ack_sent_as_tone_ = false;
-    if (peer_hears_connect_ack_tone_ && on_transmit_connect_ack_tone_) {
+    // initiator that hears one (its CONNECT carried CONNECT_TONE_ACK_OK), when every field fits the
+    // word and the tone is the shorter.
+    std::optional<ultra::waveform::tone_burst_ack::ToneBurstAckPayload> tone;
+    uint16_t tone_domain = 0;
+    const bool tone_narrowband = narrowband_override_ == WaveformMode::OFDM_NARROW;
+    const bool peer_hears_tone = (frame.flags & v2::Flags::CONNECT_TONE_ACK_OK) != 0;
+    if (peer_hears_tone && on_transmit_connect_ack_tone_) {
         v2::ConnectAckTone a;
         a.waveform = negotiated_mode_;
         a.modulation = data_modulation_;
@@ -804,38 +606,35 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
                           back->code_rate == a.code_rate && back->cw_count == a.cw_count &&
                           back->rung == a.rung;
         if (fits) {
-            connect_ack_tone_payload_ = v2::connectAckTonePayload(v2::packConnectAckWord(a));
-            connect_ack_tone_domain_ =
-                v2::connectAckCrcDomain(frame.src_hash, v2::hashCallsign(local_call_));
-            connect_ack_tone_narrowband_ = narrowband_override_ == WaveformMode::OFDM_NARROW;
-            connect_ack_sent_as_tone_ = true;
-            if (!keyConnectAckTone()) connect_ack_sent_as_tone_ = false;
+            tone = v2::connectAckTonePayload(v2::packConnectAckWord(a));
+            tone_domain = v2::connectAckCrcDomain(frame.src_hash, v2::hashCallsign(local_call_));
+            if (!keyConnectAckTone(*tone, tone_domain, tone_narrowband)) tone.reset();
         }
     }
-    connect_ack_frame_ = ack_data;
-    if (connect_ack_sent_as_tone_) {
+    // Cache the ACK for collision-safe reactive replay (CallSetup's Answered copy). Never key this
+    // full 8.3 s control frame on a timer: it overlaps the initiator's CONNECT retry on a
+    // half-duplex channel. A decoded duplicate CONNECT is the only proof that the peer's retry
+    // body has ended and replay is safe.
+    call_.answered(ack_data, tone, tone_domain, tone_narrowband);
+    if (tone) {
         LOG_MODEM(INFO, "Connection: Sent CONNECT_ACK as a tone burst (domain 0x%03X, SNR=%.1f dB (%s))",
-                  static_cast<unsigned>(connect_ack_tone_domain_), p.snr_db,
-                  snrSourceToString(p.snr_source));
+                  static_cast<unsigned>(tone_domain), p.snr_db, snrSourceToString(p.snr_source));
         return;
     }
     LOG_MODEM(INFO, "Connection: Sending CONNECT_ACK (%zu bytes, SNR=%.1f dB (%s))",
               ack_data.size(), p.snr_db, snrSourceToString(p.snr_source));
     transmitFrame(ack_data);
-
-    // Cache the ACK for collision-safe reactive replay.  Never key this full
-    // 8.3 s control frame on a timer: it overlaps the initiator's CONNECT
-    // retry on a half-duplex channel. A decoded duplicate CONNECT is the
-    // only proof that the peer's retry body has ended and replay is safe.
-    connect_ack_frame_ = ack_data;
 }
 
 void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::string& src_call) {
-    if (state_ != ConnectionState::CONNECTING) {
-        LOG_MODEM(DEBUG, "Connection: Ignoring CONNECT_ACK (state=%s)",
-                  connectionStateToString(state_));
-        return;
-    }
+    executeCall(call_.onConnectAck(call::RxConnectFrame{frame, src_call}, callSettings()));
+}
+
+void Connection::completeOutboundCall(const v2::ConnectFrame& frame, const std::string& src_call) {
+    // The forces our CONNECT carried: the ACK must echo every one (read before the session's start
+    // ends the call).
+    const Modulation outbound_forced_modulation = call_.forcedModulation();
+    const CodeRate outbound_forced_code_rate = call_.forcedCodeRate();
 
     // BUG-MC-RETRY-SPURIOUS: new session on the initiator side — clear the
     // MODE_CHANGE dedup tuple (see handleConnect for the responder-side clear).
@@ -857,17 +656,17 @@ void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::stri
     // The responder commits what the negotiated waveform carries (a differential force runs as
     // QPSK on OFDM); compare against the same rule, not the raw request.
     const bool forced_mod_conflict =
-        outbound_forced_modulation_ != Modulation::AUTO &&
-        init_mod != connection_policy::committedModulationFor(mode, outbound_forced_modulation_);
+        outbound_forced_modulation != Modulation::AUTO &&
+        init_mod != connection_policy::committedModulationFor(mode, outbound_forced_modulation);
     const bool forced_rate_conflict =
-        outbound_forced_code_rate_ != CodeRate::AUTO &&
-        init_rate != outbound_forced_code_rate_;
+        outbound_forced_code_rate != CodeRate::AUTO &&
+        init_rate != outbound_forced_code_rate;
     if (forced_mod_conflict || forced_rate_conflict) {
         LOG_MODEM(ERROR,
                   "Connection: CONNECT_ACK conflicts with explicit outbound profile "
                   "(requested=%s %s, acknowledged=%s %s); aborting to prevent PHY split",
-                  modulationToString(outbound_forced_modulation_),
-                  codeRateToString(outbound_forced_code_rate_),
+                  modulationToString(outbound_forced_modulation),
+                  codeRateToString(outbound_forced_code_rate),
                   modulationToString(init_mod), codeRateToString(init_rate));
         enterDisconnected("CONNECT_ACK forced-profile conflict");
         return;
@@ -914,8 +713,8 @@ void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::stri
     responder_handshake_wait_ms_ = 0;
 
     const bool outbound_forced_rung =
-        outbound_forced_modulation_ != Modulation::AUTO ||
-        outbound_forced_code_rate_ != CodeRate::AUTO;
+        outbound_forced_modulation != Modulation::AUTO ||
+        outbound_forced_code_rate != CodeRate::AUTO;
     const bool responder_forced_rung =
         (frame.flags & v2::Flags::CONNECT_FORCED_PROFILE) != 0;
     if (responder_forced_rung && !outbound_forced_rung) {
@@ -937,13 +736,7 @@ void Connection::handleConnectAck(const v2::ConnectFrame& frame, const std::stri
 }
 
 void Connection::handleConnectNak(const v2::ConnectFrame& frame, const std::string& src_call) {
-    if (state_ != ConnectionState::CONNECTING) {
-        return;
-    }
-
-    LOG_MODEM(WARN, "Connection: Connection rejected by %s", remote_call_.c_str());
-    stats_.connects_failed++;
-    enterDisconnected("Connection rejected");
+    executeCall(call_.onConnectNak(call::RxConnectFrame{frame, src_call}, callSettings()));
 }
 
 // =============================================================================
