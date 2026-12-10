@@ -31,6 +31,7 @@
 namespace {
 
 constexpr int kFs = 48000;
+constexpr double kPi = 3.14159265358979323846;
 constexpr double kToneSec = 0.30;
 constexpr float kLoud = 0.05f;            // the tone is 0.5 peak; the loopback's silence is digital
 constexpr int64_t kEndSilenceNs = 100'000'000;  // the end: 100 ms with nothing above kLoud
@@ -136,7 +137,7 @@ int main(int argc, char** argv) {
 
     std::vector<float> tone(static_cast<size_t>(kToneSec * kFs));
     for (size_t i = 0; i < tone.size(); ++i) {
-        tone[i] = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 1000.0 * static_cast<double>(i) / kFs));
+        tone[i] = 0.5f * static_cast<float>(std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / kFs));
     }
     std::vector<double> beyond, after_queue;
     int glitched = 0;
