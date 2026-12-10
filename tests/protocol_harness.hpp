@@ -25,6 +25,8 @@
 #include "protocol/connection_policy.hpp"
 #include "protocol/connection_policy_timing.hpp"
 #include "protocol/descriptor_window_anchor.hpp"
+#include "protocol/evm_rate_selector.hpp"
+#include "ofdm/dd_evm_model.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/protocol_engine.hpp"
 #include "gui/modem/tone_ack_staircase.hpp"
@@ -65,6 +67,23 @@ struct ChannelSetup {
     uint32_t seed = 1;
     struct Outage { uint64_t from_ms, to_ms; };
     std::vector<Outage> outages;  // anything on the air in [from, to) is lost
+    // Where the decoder's MC-DPSK reading sits against snr_db (the OFDM readings sit on it). On a
+    // peak-limited TX the MC-DPSK CONNECT reads ~6 dB under the dial (GUI land-c: AWGN 20 reads 14.2,
+    // -6 reads -11.3); 0 reads every frame at snr_db. The default is that measured gap.
+    float mcdpsk_reading_offset_db = -5.8f;
+    // The OFDM data frame's decode (the effective-SNR link abstraction, evm_rate_selector.hpp): a frame
+    // at true SNR x on rung r = (m, R) reads EVM e = reading_m(x), the decision-directed reading of its
+    // constellation (ofdm/dd_evm_model.hpp, measured within 0.3 dB on AWGN), decodes with
+    // logistic(kEvmDecodeSlopePerDb * (e - eta_r)), eta_r the measured per-rung threshold on the rung's
+    // own frames (7131 GUI-gate frames, the same on AWGN, Good and Moderate), and the receiver is given
+    // e. Off: every frame decodes (only the loss rules take one) and reads x.
+    bool phy_model = true;
+    // Per-frame fading of x: 0 = none (AWGN); k >= 1 = a Rayleigh fade with k-branch diversity (the
+    // frame's power over k independent exponential draws, mean 1): wideband OFDM spreads a frame over
+    // its band (k ~ 2-4 on ITU Good), a 500 Hz channel fades flat (k = 1). Drawn per frame: a frame
+    // (~1 s) spans a fair part of a Good coherence time (Tc ~4 s), so neighbours are not independent -
+    // this model is kinder to a rate controller than a real fade.
+    int fading_diversity = 0;
 };
 
 // OTASim's half-duplex blanking (CLAUDE.md, simulator fidelity 7).
@@ -198,6 +217,47 @@ public:
 private:
     friend class Station;
     struct InFlight { int from; Station::Air air; };
+public:
+    // Speed readout: every burst on the air (rung, frames, airtime).
+    struct BurstRecord {
+        int from;
+        uint64_t start, end;
+        bool mcdpsk;
+        Modulation mod;
+        CodeRate rate;
+        size_t frames;
+    };
+    const std::vector<BurstRecord>& bursts() const { return bursts_; }
+    // "QPSK R1/2 x1 7.6 s, 16QAM R2/3 x1 6.3 s; 13.9 s on the air in 2 bursts" for station `from`'s
+    // bursts since `since_ms`, rungs in the order first used.
+    std::string speedSummary(int from, uint64_t since_ms) const {
+        struct Row { std::string rung; int n = 0; uint64_t ms = 0; };
+        std::vector<Row> rows;
+        uint64_t total = 0;
+        int n = 0;
+        for (const auto& b : bursts_) {
+            if (b.from != from || b.start < since_ms) continue;
+            const std::string rung = std::string(modulationToString(b.mod)) +
+                                     (b.mcdpsk ? "" : std::string(" ") + codeRateToString(b.rate));
+            auto it = std::find_if(rows.begin(), rows.end(), [&](const Row& r) { return r.rung == rung; });
+            if (it == rows.end()) it = rows.insert(rows.end(), Row{rung});
+            ++it->n;
+            it->ms += b.end - b.start;
+            total += b.end - b.start;
+            ++n;
+        }
+        std::string s;
+        char buf[96];
+        for (const auto& r : rows) {
+            std::snprintf(buf, sizeof(buf), "%s%s x%d %.1f s", s.empty() ? "" : ", ", r.rung.c_str(), r.n,
+                          static_cast<double>(r.ms) / 1000.0);
+            s += buf;
+        }
+        std::snprintf(buf, sizeof(buf), "; %.1f s on the air in %d bursts",
+                      static_cast<double>(total) / 1000.0, n);
+        return s + buf;
+    }
+private:
 
     void step() {
         now_ms_ += kStepMs;
@@ -205,6 +265,9 @@ private:
         for (auto& s : stations_) s->eng_->tick(kStepMs);
     }
     void put(int from, Station::Air a) {
+        if (a.kind == Station::AirKind::Burst) {
+            bursts_.push_back({from, a.start, a.end, a.mcdpsk, a.mod, a.rate, a.frames.size()});
+        }
         last_air_end_[from] = std::max(last_air_end_[from], a.end);
         air_.push_back({from, std::move(a)});
     }
@@ -213,6 +276,31 @@ private:
         rng_ ^= rng_ >> 17;
         rng_ ^= rng_ << 5;
         return rng_;
+    }
+    // The frame's SNR on the air (dB): the channel's, through the per-frame fade.
+    float frameSnrDb() {
+        if (ch_.fading_diversity <= 0) return ch_.snr_db;
+        double p = 0.0;
+        for (int i = 0; i < ch_.fading_diversity; ++i) {
+            const double u = (static_cast<double>(nextRandom() % 1000000u) + 0.5) / 1e6;
+            p += -std::log(u);
+        }
+        p /= static_cast<double>(ch_.fading_diversity);
+        return ch_.snr_db + static_cast<float>(10.0 * std::log10(p));
+    }
+    // The frame's EVM reading at true SNR x on constellation m.
+    float frameEvmDb(float x_db, Modulation mod) const {
+        if (!ch_.phy_model || !dd_evm::modelled(mod)) return x_db;
+        const double e = dd_evm::expectedReadingDb(mod, x_db);
+        return std::isfinite(e) ? static_cast<float>(e) : x_db;
+    }
+    bool frameDecodes(float evm_db, Modulation mod, CodeRate rate) {
+        if (!ch_.phy_model) return true;
+        const uint8_t idx = protocol::coherentRungIndexFor(mod, rate);
+        const float eta = protocol::evmDecodeThresholdDb(idx);
+        const double ps = 1.0 / (1.0 + std::exp(-static_cast<double>(protocol::kEvmDecodeSlopePerDb) *
+                                                 static_cast<double>(evm_db - eta)));
+        return static_cast<double>(nextRandom() % 1000000u) / 1e6 < ps;
     }
     bool frameLost() {
         if (ch_.frame_loss <= 0.0f) return false;
@@ -235,6 +323,7 @@ private:
     std::vector<InFlight> air_;
     std::array<uint64_t, 2> last_air_end_{{0, 0}};
     std::vector<std::string> trace_;
+    std::vector<BurstRecord> bursts_;
 };
 
 // ── naming ─────────────────────────────────────────────────────────────────────
@@ -386,9 +475,11 @@ inline void Station::install() {
                                              eng_->toneAckMaxSymbolMs());
         a.end = a.symbol_ms * tba::kTotalSymbols;
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "tx tone-ack g%u mask %04x rung %u%s %u ms",
+        // The receiver's absolute rung word: [rate_hint(3) | rung_cmd(2)] (Connection's SACK emit).
+        std::snprintf(buf, sizeof(buf), "tx tone-ack g%u mask %04x word %u%s %u ms",
                       static_cast<unsigned>(p.group_seq), static_cast<unsigned>(p.frame_mask),
-                      static_cast<unsigned>(p.rate_hint), complete ? "" : " partial",
+                      static_cast<unsigned>((p.rate_hint & 7u) | ((p.rung_cmd & 3u) << 3)),
+                      complete ? "" : " partial",
                       static_cast<unsigned>(a.end));
         h_.log(tag(), buf);
         queueAir(std::move(a));
@@ -478,12 +569,13 @@ inline void Harness::feedFrameSnr(Station& rx, const Bytes& frame, bool mcdpsk) 
     auto& e = *rx.eng_;
     const SNRSource src = mcdpsk ? SNRSource::MCDPSK_IN_BAND : SNRSource::OFDM_BROADBAND;
     const float fading = mcdpsk ? NAN : ch_.fading_index;
-    rx.staircase_.noteFrame(ch_.snr_db, src, fading);
+    const float reading = ch_.snr_db + (mcdpsk ? ch_.mcdpsk_reading_offset_db : 0.0f);
+    rx.staircase_.noteFrame(reading, src, fading);
     if (!e.rxFrameMeasuresOurLink(frame)) return;
     if (e.shouldUseRxFrameForChannelQuality(frame)) {
-        e.setChannelQuality(ch_.snr_db, fading, src, mcdpsk, mcdpsk ? NAN : ch_.snr_db);
+        e.setChannelQuality(reading, fading, src, mcdpsk, mcdpsk ? NAN : ch_.snr_db);
     } else {
-        e.setMeasuredSNR(ch_.snr_db, src, mcdpsk);
+        e.setMeasuredSNR(reading, src, mcdpsk);
     }
 }
 
@@ -565,7 +657,15 @@ inline void Harness::deliver(Station& rx, const Station::Air& a) {
     }
     // A burst.
     std::vector<bool> ok(a.frames.size());
-    for (size_t i = 0; i < a.frames.size(); ++i) ok[i] = !frameLost();
+    std::vector<float> evm(a.frames.size(), ch_.snr_db);
+    for (size_t i = 0; i < a.frames.size(); ++i) {
+        if (!a.mcdpsk) {
+            evm[i] = frameEvmDb(frameSnrDb(), a.mod);
+            ok[i] = !frameLost() && frameDecodes(evm[i], a.mod, a.rate);
+        } else {
+            ok[i] = !frameLost();
+        }
+    }
     const size_t n_ok = static_cast<size_t>(std::count(ok.begin(), ok.end(), true));
     // The descriptor (streaming_ofdm_decode.cpp): its anchor word names the sender's window; the
     // group's seq is the anchor's base, mod 64.
@@ -611,7 +711,7 @@ inline void Harness::deliver(Station& rx, const Station::Air& a) {
     const bool all_ok = n_ok == a.frames.size();
     rx.staircase_.noteFrame(ch_.snr_db, SNRSource::OFDM_BROADBAND, ch_.fading_index);
     e.noteBurstChannelMeasured();
-    e.setBurstFrameEvms(std::vector<float>(n_ok, ch_.snr_db));
+    e.setBurstFrameEvms(evm);  // one per physical frame, failed ones included (the decoder's form)
     e.setBurstFrameTemporalCvs({});
     e.onBurstGroupReceived(group_seq, frames, all_ok, all_ok ? 0.9f : 0.0f, mask,
                            static_cast<uint8_t>(a.frames.size()), true);
