@@ -48,7 +48,28 @@ because peak control keeps more of a dense rung's crest. Three faults followed:
 
 **Test:** `TxLevelModel` (new): every table entry re-measured from ModemEngine (0.25 dB), and the
 model's arithmetic.
-**Test verification:** see the proof line below.
+**Test verification:** c398c715 against foundation 3's build (64a7cbbb; airtime between them is
+TX golden bit for bit).
+- Full ctest 206/206; `TxLevelModel` all 12 rungs within 0.01 dB.
+- GUI pairs, seed 43, base -> test bps (the connect pick read -2.9 -> -3.1 dB):
+
+  | case | base | test |
+  |---|---|---|
+  | AWGN 3, 2 KB | 260 | 260 |
+  | Good 5, 2 KB | 340 | 350 |
+  | AWGN 20 | 1640 | 1640 |
+  | 15 dB, dip, back to 3 dB (seeds 43, 44) | 2620 / 2630 | 2630 / 2640 |
+
+  The 12 KB file was done before the dip.
+- Follow check: 15 dB, a -4 dB dip at 32-80 s, back at 1 dB, 8 KB. Base 421 / 477 / 499 s (seeds
+  43 / 44 / 45). Test seed 43 FAILED at the 524 s ceiling, then PASSED in 421 s on a rerun; seeds
+  44 / 45 took 420 / 181 s.
+  - The failed run was not the offset. Both arms crossed to MC-DPSK in the dip and neither crossed
+    back. The receiver's follow pick read sel -4.6 / -5.5 dB, which puts OFDM near -2 dB in both arms,
+    far below its floor.
+  - The arms diverged at 33 s, before the dip. This is the 1 dB MC-DPSK spread (cf.
+    `feedback_low_snr_fading_variance`).
+- TNC: short Good 10, 78 -> 77 s; ping-pong AWGN 10, 81 -> 81 s; all PASS, no crash lines.
 
 ## 2026-12-10: foundation 4 - one airtime model, equal to the engine's output (no behaviour change)
 
