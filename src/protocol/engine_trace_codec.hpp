@@ -37,7 +37,7 @@ inline void encodeConnectionConfig(BodyWriter& w, const ConnectionConfig& c) {
     w.u32(c.arq.ack_timeout_ms).i32(c.arq.max_retries).u64(c.arq.window_size)
         .u32(c.arq.sack_delay_ms).u32(c.arq.ack_batch_size);
     w.u32(c.disconnect_timeout_ms).i32(c.connect_retries).boolean(c.auto_accept)
-        .boolean(c.answer_probes).u8(c.mode_capabilities)
+        .boolean(c.answer_calls).u8(c.mode_capabilities)
         .u8(static_cast<uint8_t>(c.preferred_mode)).u8(static_cast<uint8_t>(c.forced_modulation))
         .u8(static_cast<uint8_t>(c.forced_code_rate)).i32(c.fixed_frame_codewords)
         .i32(c.mc_dpsk_num_carriers).i32(c.mc_dpsk_samples_per_symbol);
@@ -53,7 +53,7 @@ inline ConnectionConfig decodeConnectionConfig(BodyReader& r) {
     c.disconnect_timeout_ms = r.u32();
     c.connect_retries = r.i32();
     c.auto_accept = r.boolean();
-    c.answer_probes = r.boolean();
+    c.answer_calls = r.boolean();
     c.mode_capabilities = r.u8();
     c.preferred_mode = static_cast<WaveformMode>(r.u8());
     c.forced_modulation = static_cast<Modulation>(r.u8());

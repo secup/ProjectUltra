@@ -984,7 +984,7 @@ int Connection::disconnectAckMaxProactiveRepeats() const {
 uint32_t Connection::retryJitterMs(uint32_t span_ms) {
     if (retry_jitter_rng_state_ == 0) {
         const uint64_t clock = static_cast<uint64_t>(
-            std::chrono::steady_clock::now().time_since_epoch().count());
+            steadyNow().time_since_epoch().count());
         retry_jitter_rng_state_ =
             (clock ^ (static_cast<uint64_t>(v2::hashCallsign(local_call_)) << 20)) | 1ULL;
     }

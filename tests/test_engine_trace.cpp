@@ -184,7 +184,7 @@ static void testCodecRoundTrips() {
     c.disconnect_timeout_ms = 999;
     c.connect_retries = 4;
     c.auto_accept = false;
-    c.answer_probes = false;
+    c.answer_calls = false;
     c.mode_capabilities = 0x05;
     c.preferred_mode = WaveformMode::OFDM_NARROW;
     c.forced_modulation = Modulation::QAM16;
@@ -201,7 +201,7 @@ static void testCodecRoundTrips() {
     CHECK(d.arq.ack_timeout_ms == 1234 && d.arq.max_retries == 3 && d.arq.window_size == 16 &&
               d.arq.sack_delay_ms == 77 && d.arq.ack_batch_size == 2 &&
               d.disconnect_timeout_ms == 999 && d.connect_retries == 4 && !d.auto_accept &&
-              !d.answer_probes && d.mode_capabilities == 0x05 &&
+              !d.answer_calls && d.mode_capabilities == 0x05 &&
               d.preferred_mode == WaveformMode::OFDM_NARROW &&
               d.forced_modulation == Modulation::QAM16 && d.forced_code_rate == CodeRate::R2_3 &&
               d.fixed_frame_codewords == 8 && d.mc_dpsk_num_carriers == 4 &&
