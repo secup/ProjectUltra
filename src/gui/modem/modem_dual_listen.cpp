@@ -222,7 +222,7 @@ void ModemEngine::setIdleReceiveReason(std::atomic<bool>& reason, bool active, c
         idle_rx_ = std::make_unique<StreamingDecoder>();
         idle_rx_->setRealTimeAudio(true);
         idle_rx_->setNoiseFloorSource(&spectral_carrier_sense_);
-        idle_rx_->setLogPrefix(log_prefix_ + "/idle");
+        idle_rx_->setLogPrefix(log_prefix_.str() + "/idle");
         // Every decoded result passes onIdleReceiverFrame, which keeps what a reason asks for (a PING
         // emits the frame callback before the PING callback, with its verdict's evidence).
         idle_rx_->setFrameCallback([this](const DecodeResult& r) { onIdleReceiverFrame(r); });
@@ -358,8 +358,8 @@ void ModemEngine::wireDecoderRoleCallbacks() {
 
 void ModemEngine::applyStoredDecoderSettings(StreamingDecoder* decoder) {
     decoder->setRealTimeAudio(true);
-    decoder->setLogPrefix(decoder == streaming_decoder_.slot(1) ? log_prefix_ + "/listen"
-                                                                 : log_prefix_);
+    decoder->setLogPrefix(decoder == streaming_decoder_.slot(1) ? log_prefix_.str() + "/listen"
+                                                                 : log_prefix_.str());
     if (soft_combine_buffer_) decoder->setSoftCombineBuffer(soft_combine_buffer_);
     if (tone_ack_cb_) decoder->setToneBurstAckCallback(tone_ack_cb_);
     if (tone_ack_predicate_) decoder->setToneBurstAckAcceptancePredicate(tone_ack_predicate_);

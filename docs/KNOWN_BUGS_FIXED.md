@@ -3,6 +3,31 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-LISTENER-SETTINGS-CROSS-THREAD (FIXED 2026-12-09; Mac TSan, `ResetFeedRaceToneAck`) — P2: the engine re-applied its decoder settings to a running listener
+**Root cause:** `ModemEngine::applyStoredDecoderSettings` runs on every session start (`setConnected` ->
+`updateDualListen`) and every dual-listen role flip (`setWaveformMode`), on whatever thread made the call - the
+feeder inside a tone CONNECT_ACK's callback, the protocol tick, the GUI. Its target is the listener, whose decode
+thread is already running. The ownership change (INV-DECODER-OWNER-001) missed the members it writes:
+`burst_transport_rx_`, `harq_buffer_`, `use_carrier_ldpc_interleaver_` (written under the ring mutex, read by the pass
+without it), `real_time_audio_` (plain bool), and the log prefix: a `std::string` every thread of the decoder prints,
+which a runtime callsign change reassigns (`App` settings -> `ModemEngine::setLogPrefix`). A reassigned string can
+free the buffer a logging thread is reading: a crash risk. TSan (Mac): `ResetFeedRaceToneAck` 1 race,
+`setBurstTransportRxEnabled` (feeder) vs `checkIfReadyToDecode` (the listener's thread), present on main.
+**Fix:**
+- `burst_transport_rx_`, `harq_buffer_`, `use_carrier_ldpc_interleaver_`: a requested copy under the ring mutex,
+  applied by the owner at its boundary (`applyPendingModeLocked`). The decode thread's own carrier-LDPC call (the
+  burst descriptor's flag) still takes effect at once.
+- `real_time_audio_`: `std::atomic<bool>`.
+- Log prefixes (`StreamingDecoder`, `SyncController`, `ModemEngine`): `LogPrefix` (`include/ultra/log_prefix.hpp`),
+  an atomic pointer to an interned, never-freed string - any thread reads it, an assignment is one store.
+- Already safe and unchanged: session addresses, the monitor CFO prior and rung ladder (atomics), the seed book
+  (`monitor_mutex_`), the tone-ACK hooks (posted to the feeder, commit 8), `configureListener`'s setters.
+**Evidence:** CTest `ResetFeedRaceListener` (`ULTRA_RESET_FEED_MODE=listener`, new): a session thread cycles
+connect / role flip / end and changes the log prefix (past the small-string buffer), the HARQ buffer, the
+carrier-LDPC flag and burst transport while both decoders run (~5500 cycles a run). MSVC Release does not crash
+with or without the fix (3/3 each): the race verdict is TSan's (Mac, pending; before the fix `ResetFeedRaceToneAck`
+reported it).
+
 ### BUG-CONNECTED-DATAMODE-OVERTAKEN (FIXED 2026-12-09; found building the monitor 2026-12-07) — P3: a connected OFDM receiver's data mode is overtaken by an older idle data-mode request
 **Root cause:** the decoder has two request channels for its data mode: the connected OFDM mode
 (`setConnectedOFDMMode`) and the descriptor channel (`pending_descriptor_*`), and the owner applies the connected

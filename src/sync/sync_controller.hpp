@@ -12,6 +12,7 @@
 // and reports frame arrivals back (noteFrameArrival*, seedArrivalAfterDelay, noteGroupDelivered).
 // Design: docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md §7, docs/SYNC_SUBSYSTEM_AUDIT_2026_05_29.md §9.
 
+#include "ultra/log_prefix.hpp"
 #include "waveform/waveform_interface.hpp"   // IWaveform, SyncResult, SampleSpan
 #include "protocol/frame_v2.hpp"             // protocol::WaveformMode
 #include "sync/frame_arrival_policy.hpp"     // WarmSyncPhase + warm-sync timing helpers
@@ -311,7 +312,8 @@ public:
     // BUG-DECODE-BACKLOG load-shed applies ONLY to real-time audio (GUI/rig/
     // OTASim). Batch decode (tests, file tools) legitimately feeds faster than
     // real time and must never shed. Default OFF; the production engine opts in.
-    bool     real_time_audio_ = false;
+    // Set by the engine on any thread (applyStoredDecoderSettings), read by the search.
+    std::atomic<bool> real_time_audio_{false};
     // A decoded descriptor fixes where its group starts: the search resumes there, and the LOAD-SHED
     // below must not skip the group's anchor span even when the descriptor was decoded late and the
     // cursor sits far behind live (BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP). Set under the ring lock by
@@ -362,7 +364,7 @@ private:
 
     // Log prefix mirrored from StreamingDecoder (e.g. "[BRAVO]") so the warm-sync log lines
     // emitted from here keep their station tag.
-    std::string log_prefix_ = "StreamingDecoder";
+    LogPrefix log_prefix_{"StreamingDecoder"};  // any thread reads it (BUG-LISTENER-SETTINGS-CROSS-THREAD)
 };
 
 }  // namespace sync

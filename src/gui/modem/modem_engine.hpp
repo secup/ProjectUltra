@@ -5,6 +5,7 @@
 
 #include "modem_types.hpp"
 #include "ultra/types.hpp"
+#include "ultra/log_prefix.hpp"
 #include "dsp/impulse_blanker.hpp"
 #include <algorithm>
 #include "ultra/dsp.hpp"  // FIRFilter
@@ -661,7 +662,7 @@ private:
     void applyOfdmGeometryFor(protocol::WaveformMode mode);
     DecodeObserver decode_observer_;
     PingObserver ping_observer_;
-    std::string log_prefix_ = "MODEM";
+    LogPrefix log_prefix_{"MODEM"};  // a callsign change rewrites it while the decode threads log
     // Live local callsign for the RX address filter (deliverFrame). Empty => no filter (a listener,
     // a tool); the log label is never an address (BUG-LOG-LABEL-ADDRESS-FILTER).
     std::string filter_callsign_;

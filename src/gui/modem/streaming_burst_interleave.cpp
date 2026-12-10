@@ -96,7 +96,7 @@ void StreamingDecoder::beginBurstDiagnosticsGroup(size_t abs_start_sample,
 
     std::ostringstream oss;
     oss << "event=burst_group_begin"
-        << " station=" << log_prefix_
+        << " station=" << log_prefix_.c_str()
         << " group=" << burst_diag_group_index_
         << " group_size=" << std::max(2, burst_group_size_)
         << " cw=" << fixed_frame_codewords_
@@ -147,7 +147,7 @@ void StreamingDecoder::appendBurstPhysicalDiagnostics(size_t abs_start_sample,
 
     std::ostringstream oss;
     oss << "event=burst_phys"
-        << " station=" << log_prefix_
+        << " station=" << log_prefix_.c_str()
         << " group=" << burst_diag_group_index_
         << " phys=" << physical_index
         << " abs=" << diag.abs_start_sample
@@ -173,7 +173,7 @@ void StreamingDecoder::logBurstDiagnosticsAbort(const char* reason,
     }
     std::ostringstream oss;
     oss << "event=burst_group_abort"
-        << " station=" << log_prefix_
+        << " station=" << log_prefix_.c_str()
         << " group=" << burst_diag_group_index_
         << " reason=" << (reason ? reason : "-")
         << " collected=" << collected_frames
@@ -1539,7 +1539,7 @@ void StreamingDecoder::logBurstLogicalFrameDiag(int i, const std::vector<float>&
         soft.size());
     std::ostringstream oss;
     oss << "event=burst_logical"
-        << " station=" << log_prefix_
+        << " station=" << log_prefix_.c_str()
         << " group=" << burst_diag_group_index_
         << " logical=" << i
         << " success=" << boolDigit(result.success)
@@ -1672,7 +1672,7 @@ void StreamingDecoder::logBurstGroupEndDiag(int logical_ok, int logical_fail,
                                             float min_physical_llr) {
     std::ostringstream oss;
     oss << "event=burst_group_end"
-        << " station=" << log_prefix_
+        << " station=" << log_prefix_.c_str()
         << " group=" << burst_diag_group_index_
         << " logical_ok=" << logical_ok
         << " logical_fail=" << logical_fail
