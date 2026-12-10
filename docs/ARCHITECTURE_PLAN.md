@@ -36,6 +36,16 @@ Status of the work: `docs/STATUS.md` (now / next / done).
   and swap it in when it scores equal or better on the nets. Old code is fixed only for bugs that hurt on air today;
   anything the new design removes waits for it. The old code is deleted in the swap's own change: never two live
   copies (the `cli_simulator` drifted from the real receiver for months).
+- **Every layer to one standard (operator, 2026-12-10).** The whole codebase, all nine layers, so that a forgotten flag
+  cannot cause a bug and an issue the sim finds has one place to fix:
+  1. explicit state: one struct per lifetime (frame, burst, call, session), replaced by assignment at its boundary,
+     with no loose flags and no hand-written reset lists;
+  2. one owner per decision, and one explicit table where the knowledge is scattered today (e.g. which frames each
+     state accepts);
+  3. one computation per quantity: every layer reads the shared foundations (wire layouts, `RungCatalog`,
+     `LinkTiming`/`RadioTiming`, `SnrScale`, `NoiseFloor`, the CFO owner, the in-band filter), which are built first;
+  4. one injected clock;
+  5. plain-data inputs and outputs at layer seams.
 - **Split:** the Mac takes the receiver side, Windows the call side. No file has two owners at once (§9).
 - **Goal for new methods:** as fast or better than the best existing systems, with ideas of our own. Inspiration is fine; copies are not (§4).
 
