@@ -1542,6 +1542,12 @@ foreach(fixture ${ULTRA_ENGINE_TRACE_FIXTURES})
     add_test(NAME EngineTraceFixture_${fixture_name} COMMAND test_engine_trace_replay ${fixture})
 endforeach()
 
+# Layer 8 CallSetup on its own: the accept table and each call lifetime (src/protocol/call_setup.hpp).
+add_executable(test_call_setup test_call_setup.cpp)
+target_include_directories(test_call_setup PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_call_setup PRIVATE ultra_core)
+add_test(NAME CallSetup COMMAND test_call_setup)
+
 # N3: two protocol engines over a frame channel (airtime, half-duplex, VOX, loss), each scenario's
 # event trace pinned against tests/fixtures/protocol_trace/ (tests/protocol_harness.hpp).
 add_executable(test_protocol_harness test_protocol_harness.cpp)
