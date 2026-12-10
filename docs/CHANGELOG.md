@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a failed startup probe no longer caps the measured EVM climb (BUG-FAILED-PROBE-CAPS-EVM-CLIMB, A6)
+
+**What was broken:** once the one-shot startup probe failed (or its outcome was unknown), every later rung
+command was clamped to QPSK R1/2 for the QSO, the EVM window's measured climbs included.
+**What changed:** the ceiling binds the latent posterior's command only (`!evm_decided`), the exploration it
+exists to stop; the frames' measured margin is not exploration.
+**Test verification:** RxAuthority `test_failed_startup_probe_does_not_cap_evm_climb` (failed before the fix);
+RxAuthority 11/11; full ctest 202/202, the engine-trace fixtures unchanged. GUI: the path is inert unless a
+probe failed, which none of 16 sessions did (Good 10/15 dB seeds 1-3: all PASS).
+
+---
+
 ## 2026-12-10: the peer's transmit release is the session's (BUG-PEER-TX-RELEASE-NOT-SESSION-SCOPED, A5)
 
 **What was broken:** every CONNECT heard, a refused third station's too, replaced the transmit release our

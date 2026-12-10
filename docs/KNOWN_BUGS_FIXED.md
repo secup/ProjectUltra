@@ -3,6 +3,20 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-FAILED-PROBE-CAPS-EVM-CLIMB (FIXED 2026-12-10) — P2 (a whole QSO held at QPSK R1/2): one failed startup probe capped the measured EVM climb too (A6)
+**Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A6), confirmed by a test. Once the one-shot startup probe
+failed or its outcome was unknown (`failClosedLatentStartupProbeUnknown`, or the peer's probe-timeout verdict),
+`Connection::updateRxAuthorityCommand` clamped every later command to QPSK R1/2 for the rest of the QSO. That
+held even when the EVM window had decided a climb from its frames: six clean groups whose frames read 24 dB
+EVM SNR still commanded R1/2.
+**Root cause:** the ceiling's purpose (its comment) is to stop the latent posterior from recreating the
+exploration promised to happen once. It was applied after the EVM decision, so it also bound measured
+evidence, which is no exploration: the EVM thresholds are per rung and the same on every channel
+(docs/EVM_RATE_SELECTION_2026_11_08.md).
+**Fix:** the ceiling binds the posterior's command only (`!evm_decided`).
+**Test:** RxAuthority `test_failed_startup_probe_does_not_cap_evm_climb` (failed before the fix: "capped at
+QPSK R1/2 (cmd 2)"); the posterior alone still does not climb past the ceiling. GUI: the path is inert unless a probe failed, and none of 16 GUI sessions here failed one (Good 10 and 15 dB seeds 1-3, the five fixture cells): those run the same code; all passed (Good 10: 1010/880/780 bps, Good 15: 1630/1140/1510).
+
 ### BUG-PEER-TX-RELEASE-NOT-SESSION-SCOPED (FIXED 2026-12-10) — P3 (replies keyed into a VOX peer's hang, or needless waits): a third station rewrote our peer's transmit release, and a new call inherited the last peer's (A5)
 **Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A5), confirmed by a test. In a session with a peer whose
 radio holds 500 ms after its audio (VOX), a third station's CONNECT (1500 ms release), refused busy, set the

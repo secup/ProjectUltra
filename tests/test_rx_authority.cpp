@@ -96,6 +96,11 @@ struct ConnectionAdaptiveTestAccess {
     static bool startupWaiting(const Connection& c) {
         return c.latent_startup_probe_waiting_;
     }
+    static void failStartupProbe(Connection& c) {
+        c.latent_startup_probe_waiting_ = false;
+        c.latent_startup_probe_spent_ = true;
+        c.latent_startup_probe_failed_ = true;
+    }
     static bool startupFailed(const Connection& c) {
         return c.latent_startup_probe_failed_;
     }
@@ -192,6 +197,37 @@ static bool test_proven_empty_group_commands_down() {
     TA::makeConnectedOFDM(u, CodeRate::R1_2, 20.0f, 0.05f, Modulation::QPSK);
     TA::groupVerdict(u, 0, 5, /*proven=*/false, frames);
     if (TA::rxCmd(u) != kRungIdxNone) FAIL("an unproven group commanded a rung");
+    PASS();
+    return true;
+}
+
+// A6: a failed startup probe caps the posterior's exploration, not the frames' measured margin. One
+// lost probe group (a fade at that moment) held the whole QSO at QPSK R1/2 even while every frame's
+// EVM rated far denser rungs reliable (connection_rate.cpp, the QSO-scoped ceiling).
+static bool test_failed_startup_probe_does_not_cap_evm_climb() {
+    TEST("after a failed startup probe the EVM window still climbs past QPSK R1/2");
+
+    Connection c;
+    TA::makeConnectedOFDM(c, CodeRate::R1_2, 25.0f, 0.05f, Modulation::QPSK);
+    TA::failStartupProbe(c);
+    const std::vector<float> clean(8, 24.0f);  // every frame far above 16QAM R2/3's threshold
+    uint8_t cmd = kRungIdxNone;
+    for (int g = 0; g < 6; ++g) {
+        TA::groupVerdict(c, 8, 8, /*proven=*/true, clean);
+        cmd = TA::rxCmd(c);
+    }
+    if (!TA::startupFailed(c)) FAIL("the test lost its failed-probe state");
+    if (cmd == kRungIdxNone) FAIL("clean measured groups commanded nothing");
+    if (cmd <= kRungIdxQpskR12)
+        FAIL("the measured window was capped at QPSK R1/2 (cmd " + std::to_string(cmd) + ")");
+
+    // Without measured frames the cap still stands: the posterior alone does not re-explore.
+    Connection p;
+    TA::makeConnectedOFDM(p, CodeRate::R1_2, 25.0f, 0.05f, Modulation::QPSK);
+    TA::failStartupProbe(p);
+    for (int g = 0; g < 20; ++g) TA::groupVerdict(p, 8, 8, /*proven=*/true);
+    if (TA::rxCmd(p) != kRungIdxNone && TA::rxCmd(p) > kRungIdxQpskR12)
+        FAIL("the posterior alone climbed past the failed probe's ceiling");
     PASS();
     return true;
 }
@@ -364,6 +400,7 @@ int main() {
     ok &= test_operator_lock_overrides_authority();
     ok &= test_group_size_gate_streak();
     ok &= test_startup_probe_wire_tail_and_async_safety();
+    ok &= test_failed_startup_probe_does_not_cap_evm_climb();
     ok &= test_identical_ack_authority_revisions_are_downward_only();
     std::cout << tests_passed << "/" << tests_run << " passed\n";
     return (ok && tests_passed == tests_run) ? 0 : 1;

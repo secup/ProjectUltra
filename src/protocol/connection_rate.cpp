@@ -513,10 +513,12 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
         // outcome-only estimator; a 500 Hz climb reads that margin from the frames (above).
         latent_startup_probe_spent_ = true;
     }
-    if (latent_startup_probe_failed_ && lat_cmd > kRungIdxQpskR12) {
-        // A failed/unknown one-shot establishes a QSO-scoped safety ceiling.  The
-        // posterior may recover after clean base groups, but it may not silently
-        // recreate the exploration that was promised to happen only once.
+    if (latent_startup_probe_failed_ && !evm_decided && lat_cmd > kRungIdxQpskR12) {
+        // A failed/unknown one-shot establishes a QSO-scoped safety ceiling on the POSTERIOR: it
+        // may not silently recreate the exploration that was promised to happen only once. A
+        // decision of the EVM window is no exploration - its frames measured the margin - so the
+        // ceiling does not bind it: one probe group lost to a fade held the whole QSO at QPSK R1/2
+        // while every frame rated denser rungs reliable (A6).
         lat_cmd = kRungIdxQpskR12;
     }
 
