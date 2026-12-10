@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The equalize tracer and the pass context are per decode thread (BUG-GENIE-TRACE-GLOBAL-RACE)
+
+**What was broken:** `genie::eqTrace()` and `genie::passContext()` were process-wide; every OFDM decode path writes
+`eqTrace().site` (tracer on or off), and dual-listen's two decode threads did so at once (TSan, `ResetFeedRaceToneAck`).
+
+**What changed:** `src/ofdm/genie_tx_capture.hpp`: both instances `static thread_local`; the tracer's ordinals count
+per thread. Diagnostic only; no decode behaviour reads them with the tracer and genie capture off.
+
+**Test verification:** TSan `ResetFeedRaceToneAck` x5 on the Mac (pending); Windows full ctest 178/178.
+
 ## 2026-12-09: The engine's decoder settings reach a running listener through its boundary (BUG-LISTENER-SETTINGS-CROSS-THREAD)
 
 **What was broken:** every session start and dual-listen role flip re-applied the engine's stored decoder settings
