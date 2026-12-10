@@ -40,8 +40,11 @@ namespace connection_policy {
 //   DQPSK R1/4      0    0   0   0   1                0   0   1   1   3  11  (AWGN -2: 16, 0: 20)
 // DBPSK never beats 16-FSK at its rate on a peak-limited transmitter; it stays the control profile
 // (handshake frames, INV-MCDPSK-HANDSHAKE-001), not a data rung.
-inline constexpr Modulation kMcDpskRungModulations[] = {Modulation::MFSK16, Modulation::MFSK16_FAST,
-                                                         Modulation::DQPSK};
+// The rungs and their margins below are held in the rung catalog (rung_catalog.hpp, rung::kMcDpsk).
+inline constexpr Modulation kMcDpskRungModulations[] = {rung::kMcDpsk[0].mod, rung::kMcDpsk[1].mod,
+                                                         rung::kMcDpsk[2].mod};
+static_assert(static_cast<int>(sizeof(kMcDpskRungModulations) / sizeof(kMcDpskRungModulations[0])) == rung::kMcDpskCount,
+              "one MC-DPSK rung per catalog record");
 // Up-step margins (dB), indexed by the LOWER rung: how much more noise the lower rung's frame must
 // survive for the upper rung to decode on this channel. The test is one decode of the lower rung's
 // frame with that much more noise (StreamingDecoder::mcDpskUpperRungMarginTest), which passes about
@@ -56,11 +59,11 @@ inline constexpr Modulation kMcDpskRungModulations[] = {Modulation::MFSK16, Modu
 //     run slower; the gap from -12.5 to ~-1.5 is 11 dB. tools/lowsnr_floor (LOW_COMPACT) reads the
 //     same rungs ~1.5-2 dB apart from the GUI scale (no TX chain), so the GUI gap decides.
 // A DPSK constellation step (DBPSK -> DQPSK) uses 6.02 dB: the phase decision distance halves.
-inline constexpr float kMcDpskUpMarginDb[] = {3.0f, 11.0f};
+inline constexpr float kMcDpskUpMarginDb[] = {rung::kMcDpsk[0].up_margin_db, rung::kMcDpsk[1].up_margin_db};
 inline float mcDpskUpMarginDbFor(Modulation lower) {
     if (lower == Modulation::MFSK16) return kMcDpskUpMarginDb[0];
     if (lower == Modulation::MFSK16_FAST) return kMcDpskUpMarginDb[1];
-    return 6.02f;  // a DPSK constellation step (DBPSK -> DQPSK): the decision distance halves
+    return rung::kDpskConstellationStepDb;  // a DPSK constellation step (DBPSK -> DQPSK)
 }
 inline constexpr int kMcDpskRungCount =
     static_cast<int>(sizeof(kMcDpskRungModulations) / sizeof(kMcDpskRungModulations[0]));
@@ -81,7 +84,7 @@ inline int mcDpskRungIndexFor(Modulation mod) {
 //            geometry
 // So an MC-DPSK session reads an OFDM value as an up-crossing and an OFDM session reads an MC-DPSK
 // value as a down-crossing (waveform follow); a constellation change stays within 13..15.
-inline constexpr uint8_t kSessionRungWordMcDpskBase = 13;
+inline constexpr uint8_t kSessionRungWordMcDpskBase = rung::kMcDpskWordBase;
 static_assert(kSessionRungWordMcDpskBase >= kRungIdxCount &&
                   kSessionRungWordMcDpskBase + kMcDpskRungCount - 1 <= kRungAuthorityIndexMask,
               "MC-DPSK rung words sit above the OFDM rungs, inside the 4-bit index");

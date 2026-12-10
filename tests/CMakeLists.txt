@@ -473,6 +473,11 @@ add_executable(test_waveform_policy test_waveform_policy.cpp)
 target_link_libraries(test_waveform_policy PRIVATE ultra_core)
 add_test(NAME WaveformPolicy COMMAND test_waveform_policy)
 
+# The rung catalog (INV-RUNG-001): every per-rung table it replaced, frozen, against it.
+add_executable(test_rung_catalog test_rung_catalog.cpp)
+target_link_libraries(test_rung_catalog PRIVATE ultra_core)
+add_test(NAME RungCatalog COMMAND test_rung_catalog)
+
 add_executable(test_latent_rate_controller test_latent_rate_controller.cpp)
 target_link_libraries(test_latent_rate_controller PRIVATE ultra_core)
 add_test(NAME LatentRateController COMMAND test_latent_rate_controller)

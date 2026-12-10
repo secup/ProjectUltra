@@ -233,7 +233,12 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
 **Step 4: split by layer** (neutral; pure tables first, because they unblock the rest)
 1. The tables:
    - `wire/` (every bit layout);
-   - `RungCatalog` (one entry per rung);
+   - `RungCatalog` (one entry per rung; landed 2026-12-10 as `src/protocol/rung_catalog.hpp`,
+     INV-RUNG-001, with the measured per-rung tables - EVM threshold, MI gap, latent thetas, TX crest
+     gap, MC-DPSK margins. Next, R1b: frame geometry (cw, pilot grid, window, "dense"), the connect
+     ladders' anchors and "enabled" per geometry, up/down neighbours over enabled rungs; then each
+     found split settled on evidence - two "dense" rules, two 16QAM R2/3 Good 50 % points, the
+     500 Hz session reading the wideband "enabled");
    - `LinkTiming` (one airtime model; its TX half, `ultra::airtime`, landed 2026-12-10 as foundation 4,
      INV-AIRTIME-001 - the protocol's models move onto it with L6's round_timing);
    - `SnrScale` (every cross-scale constant, pinned by tests).
