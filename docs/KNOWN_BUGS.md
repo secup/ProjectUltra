@@ -116,6 +116,19 @@ twice). Zero fallback recoveries in the 2026-12-10 GUI proofs (40+ runs): the pa
 delivered: one transmission is one span, and a half-duplex peer's retransmission starts after it ends. Never a
 time window on equal bytes: a real retransmit is bit-identical.
 
+### BUG-VOX-ATTACK-EATS-TONE-ACK (open, 2026-12-10; found by win dev in a CallSetup GUI gate) — P3: a VOX radio whose attack is longer than ~130 ms never gets a tone CONNECT_ACK on the air whole
+**Symptom:** `gui_qso_scenario.sh --channel good --snr-db 15 --vox 300:500` fails with no session, on the build
+before CallSetup (seeds 42 and 7) and after it (seed 42). BRAVO decodes ALPHA's CONNECT and answers with a tone
+CONNECT_ACK. It replays the ACK to each retry its listener decodes (35.5 s, 60.9 s, ...). ALPHA hears none of them
+and times out after 6 CONNECTs. The documented `--vox 50:500` passes on both seeds (1010 and 1250 bps).
+**Cause (from the log, not yet proven by an A/B):** a VOX radio drops the first ATTACK_MS of a transmission. The
+modem puts a VOX trigger fill ahead of a tone ACK: the lead-in minus the silent relay floor, about 130 ms
+(`ModemEngine` tone-ACK path, `encodeToneBurstAckWithLeadFill`; `voxTriggerFill`). A 300 ms attack therefore cuts
+about 170 ms of the tone's Costas header. A station is told its radio's VOX delay (the hang, `--vox-delay-ms`) but
+never its attack. The long CONNECT chirp survives the same cut.
+**Open question:** whether real VOX attack times reach 300 ms. Measure them, or find them in radio manuals, before
+sizing the fill from an attack setting.
+
 ### BUG-FAILED-PROBE-CAPS-EVM-CLIMB (open, 2026-12-10; A6, found by reading; the RateController rebuild removes it) — P3: a failed startup probe caps the measured EVM climb at QPSK R1/2 for the QSO
 `Connection::updateRxAuthorityCommand` (`connection_rate.cpp`, `latent_startup_probe_failed_`) clamps EVERY later rung
 command to QPSK R1/2 once the one-shot startup probe failed or its outcome was unknown - the EVM window's measured climb
