@@ -27,8 +27,9 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
   an IDENT ahead of each copy (`Connection::renderTeardownIdentLeadIfNeeded`, `StationCore`'s TxData path), and the
   close's retry / ACK-repeat / hard timeout count it per side (`disconnectControlKeydownMs` /
   `peerDisconnectControlKeydownMs`).
-- Hashes unchanged for callsigns of <= 8 characters. Recordings with the old CONNECT layout no longer decode their
-  CONNECT callsign (the frame fails the call64 check): replay fixtures need re-recording if they assert it.
+- Hashes unchanged for callsigns of <= 8 characters. An old-layout CONNECT no longer decodes (its ASCII fails the
+  call64 check), but the replay corpus is IDENTICAL on all 34 station recordings (Mac, 2026-12-10): its bundles replay
+  from a connected session with calls of <= 8 characters, so no CONNECT enters a fingerprint. No re-record.
 
 **Test verification:** `FrameV2` codec + every frame at 8-11 characters; `Protocol` two-station VP2V/VE2ABC-15 vs W1AW
 (connect, data, close with the IDENT lead; fails without it); `MonitorStation` long callsigns (real audio); `Callbook`;
