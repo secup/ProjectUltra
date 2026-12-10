@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: ultra_tnc's exit waits out a transmission (BUG-TNC-SHUTDOWN-ORDER)
+
+**What was broken:** at exit the TNC closed its audio (`ota_audio_` reset) and the server's wakeup socket while the
+decode thread, joined only later, could still key a burst / tone ACK or post a modem event.
+
+**What changed:** `tools/ultra_tnc.cpp`: `tx_gate_mutex_` around `queueTx` and `stop()`'s teardown, `queueTx` refuses
+after `stop()`, `output_enabled_` atomic. `src/tnc/tnc_server.{hpp,cpp}`: `wakeup_write_mutex_` around the wakeup
+pipe's write and close.
+
+**Test verification:** code reading; `ultra_tnc` builds clean. Full ctest 184/184 (Windows Release), its TNC tests included.
+
 ## 2026-12-10: ultra_tnc's TX state is locked (BUG-TNC-TX-STATE-CROSS-THREAD)
 
 **What was broken:** the TNC keys on three threads (main-loop tick, decode thread, the server's reactor for a host

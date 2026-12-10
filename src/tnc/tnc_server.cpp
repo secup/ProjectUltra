@@ -699,6 +699,7 @@ bool TNCServer::openListeners() {
 }
 
 bool TNCServer::openWakeupPipe() {
+    std::lock_guard<std::mutex> wake_lock(wakeup_write_mutex_);
     closeFd(wakeup_read_fd_);
     closeFd(wakeup_write_fd_);
 
@@ -724,8 +725,11 @@ void TNCServer::closeServerFds() {
     closeClientFd(data_client_fd_);
     closeFd(cmd_listener_fd_);
     closeFd(data_listener_fd_);
-    closeFd(wakeup_read_fd_);
-    closeFd(wakeup_write_fd_);
+    {
+        std::lock_guard<std::mutex> wake_lock(wakeup_write_mutex_);
+        closeFd(wakeup_read_fd_);
+        closeFd(wakeup_write_fd_);
+    }
     cmd_line_buffer_.clear();
     cmd_tx_buffer_.clear();
     data_tx_buffer_.clear();
@@ -753,6 +757,7 @@ void TNCServer::enqueueModemEvent(TNCEvent event) {
 }
 
 void TNCServer::wakeReactor() {
+    std::lock_guard<std::mutex> wake_lock(wakeup_write_mutex_);
     if (isInvalidSocket(wakeup_write_fd_)) {
         return;
     }
