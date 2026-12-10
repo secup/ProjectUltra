@@ -588,6 +588,14 @@ add_test(NAME OFDMWienerInterpolator COMMAND test_ofdm_wiener_interpolator)
 # Clean baseband loopback for maintained OFDM waveform wrappers. This verifies
 # sync detection, training handoff, demodulation, and soft-bit extraction without
 # involving ARQ or hardware audio.
+# The CFO phase origin of a frame at any stream position (BUG-CFO-PHASE-WRAP-HANG, 2026-12-10): a
+# float wrap loop that never ended once the phase passed 2^27 rad. A hang is the failure: TIMEOUT 60.
+add_executable(test_ofdm_cfo_phase_origin test_ofdm_cfo_phase_origin.cpp)
+target_link_libraries(test_ofdm_cfo_phase_origin PRIVATE ultra_core)
+ultra_enable_test_warnings(test_ofdm_cfo_phase_origin.cpp)
+add_test(NAME OfdmCfoPhaseOrigin COMMAND test_ofdm_cfo_phase_origin)
+set_tests_properties(OfdmCfoPhaseOrigin PROPERTIES TIMEOUT 60)
+
 add_executable(test_waveform_loopback test_waveform_loopback.cpp)
 target_link_libraries(test_waveform_loopback PRIVATE ultra_core)
 add_test(NAME WaveformLoopback COMMAND test_waveform_loopback)

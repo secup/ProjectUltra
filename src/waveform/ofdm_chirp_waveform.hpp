@@ -52,6 +52,11 @@ public:
     void configure(Modulation mod, CodeRate rate) override;
     void setFrequencyOffset(float cfo_hz) override;
     void setTxFrequencyOffset(float cfo_hz) override;
+    // The CFO phase a frame's demodulation starts from at absolute stream sample n:
+    // -2*pi*frac(cfo*n/fs) in [-pi, pi]. n counts every sample since the decoder started, so it
+    // grows for as long as the station runs; formed in double with no loop, the phase stays exact and
+    // its cost constant (BUG-CFO-PHASE-WRAP-HANG: a float wrap loop that never ended past 2^27 rad).
+    static float cfoPhaseAtSample(float cfo_hz, uint64_t n, float sample_rate);
     Modulation getModulation() const override { return config_.modulation; }
     CodeRate getCodeRate() const override { return config_.code_rate; }
     float getFrequencyOffset() const override { return cfo_hz_; }

@@ -1344,6 +1344,14 @@ float OFDMChirpWaveform::groupStartMarkerNoiseThreshold(double budget) const {
     return sync::signal_policy::ltsPairNoiseThreshold(n_sym, kDataSyncSearchSymbols, budget);
 }
 
+float OFDMChirpWaveform::cfoPhaseAtSample(float cfo_hz, uint64_t n, float sample_rate) {
+    if (!(sample_rate > 0.0f)) return 0.0f;
+    const double cycles =
+        static_cast<double>(cfo_hz) * static_cast<double>(n) / static_cast<double>(sample_rate);
+    const double frac = cycles - std::floor(cycles);  // [0, 1)
+    return static_cast<float>(std::remainder(-2.0 * M_PI * frac, 2.0 * M_PI));
+}
+
 void OFDMChirpWaveform::setAbsoluteTrainingPosition(size_t pos) {
     absolute_training_start_sample_ = pos;
     has_absolute_training_start_sample_ = true;
@@ -1366,11 +1374,8 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
         phase_ref_sample = absolute_training_start_sample_;
     }
 
-    float initial_phase_rad = -2.0f * M_PI * cfo_hz_ * phase_ref_sample / config_.sample_rate;
-
-    // Wrap to [-π, π]
-    while (initial_phase_rad > M_PI) initial_phase_rad -= 2.0f * M_PI;
-    while (initial_phase_rad < -M_PI) initial_phase_rad += 2.0f * M_PI;
+    const float initial_phase_rad =
+        cfoPhaseAtSample(cfo_hz_, static_cast<uint64_t>(phase_ref_sample), config_.sample_rate);
 
     LOG_MODEM(INFO, "OFDMChirpWaveform::process(): samples=%zu, cfo=%.1f, training_start=%zu, abs_start=%zu",
               samples.size(), cfo_hz_, training_start_sample_,

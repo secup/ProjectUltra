@@ -3,6 +3,32 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CFO-PHASE-WRAP-HANG (FIXED 2026-12-10; found by the architecture review's sync reader) — P2 (RX, every front end): an OFDM decode that never returned after long uptime
+**Root cause:**
+- `OFDMChirpWaveform::process` starts each frame's CFO removal from the frame's absolute stream position:
+  phase = -2*pi*cfo*n/fs.
+- n counts every sample the decoder was fed since it started, so it grows for as long as the station runs.
+- The phase was formed as a float and wrapped to [-pi, pi] by subtracting 2*pi in a loop. That is O(n) per frame.
+  Once |phase| passed 2^27 rad, float's spacing exceeds 2*pi and the subtraction no longer changes the value,
+  so the loop never ends:
+  - ~59 h of uptime at a 100 Hz CFO;
+  - ~12 days at 20 Hz;
+  - ~34 days at 7.3 Hz.
+
+  An idle or monitor station that runs that long would freeze its decoder at its next OFDM frame. Before that,
+  the float phase was off by up to half its spacing (~0.004 rad after 35 min at 7.3 Hz); the LTS channel estimate
+  absorbed it.
+
+**Fix:** `OFDMChirpWaveform::cfoPhaseAtSample` computes -2*pi*frac(cfo*n/fs) in double, with no loop.
+
+**Evidence:**
+- A probe built on the unfixed library timed `process()` at a 100 Hz CFO: 28 ms at 1 day of uptime; at 60 h it
+  had not returned when the probe's 20 s alarm ended it.
+- With the fix: CTest `OfdmCfoPhaseOrigin`:
+  - `process()` at 2^40 samples returns in ~15 ms;
+  - the phase is within 3.3e-6 rad of the exact value over 48 cases up to 2^44 samples.
+- Replay corpus IDENTICAL.
+
 ### BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (FIXED 2026-12-10; found by mac dev in an AWGN -6 dB GUI run, seed 42) — P3 (one RTO resend in ~64 runs): a connected 16-FSK first frame was dropped as an OFDM anchor
 **Root cause:** `StreamingDecoder::connectedLockIsOfdmAnchor` drops a connected MC-DPSK lock whose training span
 reads as an OFDM anchor's LTS pair (`ping_gap_spectral::evaluate`), judged only where the frame does not visibly
