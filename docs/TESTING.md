@@ -42,6 +42,21 @@ cmake -S . -B build-hw -DULTRA_BUILD_HARDWARE_TESTS=ON   # or ULTRA_HARDWARE_TES
 ctest --test-dir build-hw -R HardwareSmoke --output-on-failure
 ```
 
+## Transmitter fingerprint (TX golden)
+
+The replay corpus checks only the receiver. `build/tx_golden` renders every transmission the modem
+keys (each TX entry point × waveform × rung × VOX, plus the frontends' level normalizers) and prints
+one line per case: samples, peak, RMS and a hash of the audio.
+
+```bash
+ctest --test-dir build -R TxGolden          # counts exact, peak/RMS within tolerance, deterministic
+tools/tx_golden_compare.sh OLD/build/tx_golden NEW/build/tx_golden   # same machine, hashes included
+build/tx_golden > tests/data/tx_golden_reference.txt                 # a deliberate TX change
+```
+
+A behaviour-neutral change must leave the same-machine compare IDENTICAL. A deliberate TX change
+regenerates the reference in the same commit, so the review shows which transmissions moved.
+
 ## Full-protocol gate
 
 Two real `ultra_gui -sim` stations over a live `ota_simulator serve` channel: PING/PONG →
