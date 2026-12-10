@@ -68,7 +68,25 @@ and fed the server's half-duplex blanking: zeros at the sample clock.
   (`App::beginSimRadioTurnaround`, `armSimRadioCaptureRestart`); its first form (ca493b96) reproduced the bug.
 - INV-RX-KEYED-001 (new); MAP rows "Idle receiver beside a session", "Dual-listen", the half-duplex and
   `--radio-path` sim rows.
-**Test verification:** PROOF_PENDING
+**Test verification:** paired GUI A/B, 7 cells x 3 seeds (42-44), the fixed binary on the sim path and on
+`--radio-path`, and the pre-fix binary (ca493b96) on `--radio-path`, all concurrently per cell (`rp_ab.sh`):
+
+| cell | sim path | radio path, fixed | radio path, before |
+|---|---|---|---|
+| AWGN 20, 4 KB | 1647 bps, 0 resends | 1643, 0 | 890, 4 timeouts each |
+| Good 10, 4 KB | 653 | 827 | 697 |
+| 500 Hz AWGN 10, 2 KB | 320 | 317 | 230, 2 timeouts each |
+| Good 10 VOX 30:500, 2 KB | 583 | 570 | 580 |
+| AWGN -6 (MC-DPSK), 1 KB | 50 | 50 | 50 |
+| AWGN 15, CFO 7.3 -> 20 Hz at 40 s, 12 KB | 1630, 1 timeout each | 1960 (1620, 2630, 1630) | 930, 13 timeouts each |
+| AWGN -3 (MC-DPSK), CFO 7.3 -> 20 Hz at 60 s, 1 KB | 47 | 47 | **0/3: FAIL** |
+
+Fixed radio path = sim path: 21/21 PASS, every cell level (Good 10 and the 15 dB step differ by one seed's
+fading or climb, both in the radio path's favour). Before: -31 % in total; the MC-DPSK session could not
+follow a CFO step (every transmission reset the decoders and their tone-ACK re-centre) and failed every seed.
+Smoke at seed 42 AWGN 20 2 KB: 880 bps / 34 s / 0 timeouts, identical to the sim path (before 490 / 48 / 3).
+CTest: 21 targeted tests pass (TNC bridge/session/server/scenarios, half-duplex, audio, CliLoopback); the
+whole suite with C1 and the N2 tap on top: 203/203.
 
 ---
 

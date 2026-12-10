@@ -27,6 +27,31 @@ only: period 8192 - tone end heard 313.7-325.5 ms after the queue emptied, 14.9-
 (7 bursts); 4096 - 143.0-154.8, 14.9-25.6 (9); 1024 - 36.5-48.2, 15.0-25.7 (10). The estimate holds at every
 period; the 50 ms PTT tail covers what remains.
 
+### BUG-GUI-RADIO-TX-CAPTURE-GAP (FIXED 2026-12-10, found the same day; ARCHITECTURE_PLAN B1 + C2, reproduced with the new `--radio-path`) — P1, real radios only: the GUI's receiver loses its timeline at every transmission, and the sender drops the peer's next tone ACK as a duplicate
+**Symptom (sim radio path, AWGN 20, 2 KB, seed 42, same build):** `--radio-path` 490 bps / 48 s with 3 ACK timeouts,
+the sim path 880 bps / 34 s with none. Every lost ACK was fed whole (the decoder read RMS 0.25 at 20 dB) and never
+reported.
+**Mechanism:** on a radio the GUI stops the capture device for every transmission (`doQueueRealTxSamples`:
+`setRxMuted(true)`, `stopCapture()`, `AudioEngine::clearRxBuffer()`, `ModemEngine::clearRxBuffer(for_tx_echo)`) and
+restarts it after the key-down, so the receiver is fed nothing for the transmission's length. Everything that counts
+time in fed samples then runs short by it. The tone ACK monitor drops a detection within
+`suppress_window_samples` (1 s) of the previous one (`ToneBurstAckMonitor::suppressRepeatedDetection`): ACK N's
+length (0.41 s at 12 ms symbols) + the sender's turnaround + the peer's reply latency is ~0.9 s of FED audio however
+long the burst between them was, so at the 12 ms rung every ACK that follows a burst is suppressed, silently, and the
+sender resends after its timeout. (25 ms ACKs, 0.85 s long, escape it.) The same gap moves every other fed-sample
+timing: the warm-sync arrival seeded from local TX (`delay` = the TX length, which was never fed), the reply windows
+(C2). And `clearRxBuffer(for_tx_echo)` resets the MC-DPSK decoders, the listener and the idle receiver at every
+transmission (B1: the CFO tracker, the tone-ACK re-centre of INV-CFO-007). The capture stop dates from 2026-01-30
+(f569d25d: a laptop speaker looped into its microphone and the modem decoded its own PING).
+**Why the gates never saw it:** the sim path returns before all of it (`doQueueRealTxSamples`) and feeds the
+receiver the server's half-duplex blanking, zeros at the sample clock: the timeline stays continuous. The TNC never
+stops capture.
+**Fix (7e2746d0):** the radio path keeps capturing while keyed and feeds zeros at the device clock
+(`AudioEngine::setRxKeyed`, + `receiveRecoveryMs()` after the release, the TNC's hold), and resets no decoder for a
+transmission (INV-RX-KEYED-001). Proof: paired GUI A/B, 7 cells x 3 seeds - the fixed radio path equals the sim path in every cell (21/21 PASS);
+the pre-fix radio path lost 31 % in total (AWGN 20 -46 %, 500 Hz -28 %, a CFO step at 15 dB -43 %), and an
+MC-DPSK session at -3 dB through a CFO step failed on all 3 seeds (CHANGELOG 2026-12-10 has the table).
+
 ### BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED (FIXED 2026-12-10) — P2 (the target holds a dead session for 240 s): a call cancelled after its CONNECT went out never told the target
 **Symptom:** CTest TncScenarioSessions, scenario `cancel` (AWGN 10, seed 42), failed once the PING removal
 (88a17abc) made the CONNECT the call's first frame: BRAVO decoded ALPHA's CONNECT, answered it and went
