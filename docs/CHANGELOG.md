@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a third station's CONNECT no longer cancels our call (BUG-THIRD-CALLER-CANCELS-OUR-CALL, A2)
+
+**What was broken:** while our call was out, any CONNECT addressed to us ran the call-collision tie-break. A
+caller with a lower callsign than ours made us drop our call silently and answer it.
+**What changed (INV-CALL-COLLISION-001):** only a CONNECT from the station we call is a collision
+(`Connection::isFromStationWeCall`, now shared with `handleConnect`). Anyone else gets the busy CONNECT_NAK.
+**Test verification:** Protocol `test_third_station_connect_does_not_cancel_our_call` (failed before the fix);
+Protocol 41/41; full ctest.
+
+---
+
 ## 2026-12-10: the protocol engine records and replays itself (N2 tap, replay, fixtures)
 
 **What was missing:** no test pinned what the protocol engine (Connection behind ProtocolEngine: ARQ, rate,

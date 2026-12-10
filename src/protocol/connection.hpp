@@ -2162,6 +2162,8 @@ private:
     void enterDisconnected(const std::string& reason);
     void sendCallConnect(bool retry);  // the call's CONNECT (first, or a retry)
     void cancelOutboundConnect();
+    // A CONNECT from the station our call is out to (a call collision), by callsign or hash.
+    bool isFromStationWeCall(const v2::ConnectFrame& frame, const std::string& src_call) const;
     // forced_mod: a forced data modulation (the CONNECT's, else this station's environment) names the
     // waveform family where no waveform preference stands.
     WaveformMode negotiateMode(uint8_t remote_caps, WaveformMode remote_pref,

@@ -3,6 +3,20 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-THIRD-CALLER-CANCELS-OUR-CALL (FIXED 2026-12-10) — P2 (an operator's call dropped without a word): a third station's CONNECT cancelled our outgoing call (A2)
+**Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A2), confirmed by a test. TEST5M calls TEST7Q. TEST1A calls
+TEST5M while that call is out. TEST5M dropped its call to TEST7Q and answered TEST1A (auto-accept) or parked it.
+Its host was never told the call it placed had ended. A caller with a higher callsign than ours was refused.
+**Root cause:** `Connection::admitInboundConnect` in CONNECTING treated every CONNECT addressed to us as a call
+collision: the callsign tie-break (lower callsign wins) ran for any caller, and `cancelOutboundConnect` dropped
+our call silently. `handleConnect` already knew which CONNECT was the collision (`from_station_we_call`, for
+BUG-SIMULTANEOUS-CALL-LOCKSTEP), but the admit path did not use it.
+**Fix (INV-CALL-COLLISION-001):** `Connection::isFromStationWeCall` (callsign or hash of our call's target) gates
+the tie-break. Any other caller gets the busy CONNECT_NAK every non-idle state gives, and our call goes on.
+**Test:** Protocol `test_third_station_connect_does_not_cancel_our_call`: callers below and above our callsign
+are refused busy, our call keeps its target and retries; the collision with the station we call still
+resolves to its session. Failed before the fix ("a CONNECT from TEST1A ended our call to TEST7Q"). Full ctest.
+
 ### BUG-PTT-RELEASE-BEFORE-AIR-END (FIXED 2026-12-10, found the same day; ARCHITECTURE_PLAN C1) — P1 on a rig with fast PTT: the end of every transmission was cut off the air
 **Symptom (measured, no rig):** the GUI dropped PTT `tx_tail_ms` (50 ms) after the transmit queue emptied. Through
 a loopback (CoreAudio -> BlackHole 2ch -> capture, 2026-12-10), a sample handed out at position k of an output
