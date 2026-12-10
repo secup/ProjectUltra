@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: ultra_tnc's TX state is locked (BUG-TNC-TX-STATE-CROSS-THREAD)
+
+**What was broken:** the TNC keys on three threads (main-loop tick, decode thread, the server's reactor for a host
+CONNECT / DISCONNECT). Its key-down time, the OTASim status (`std::string`) and the key-down extension were shared
+with the main loop's receive blanking and status poll, unlocked.
+
+**What changed:** `tools/ultra_tnc.cpp`: `tx_state_mutex_` (leaf) around them.
+
+**Test verification:** code reading; `ultra_tnc` builds clean. Full ctest 184/184 (Windows Release), its TNC tests included.
+
 ## 2026-12-10: The ALC callbacks read a published TX drive (BUG-APP-TX-DRIVE-CROSS-THREAD)
 
 **What was broken:** `resetSoftwareAlc` / `handleDriveAdvisory` (protocol threads) read `settings_.tx_drive`, which

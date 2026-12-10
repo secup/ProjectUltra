@@ -535,15 +535,21 @@ public:
     // device buffer): samples recorded while keyed can be read up to that much later.
     bool receiveBlankedWhileKeyed() {
         const auto now = std::chrono::steady_clock::now();
-        if (!audio_.isTxQueueEmpty()) {
-            last_tx_audio_ = now;
-            tx_audio_seen_ = true;
+        const bool queue_busy = !audio_.isTxQueueEmpty();
+        std::chrono::steady_clock::time_point last_tx;
+        {
+            std::lock_guard<std::mutex> lock(tx_state_mutex_);
+            if (queue_busy) {
+                last_tx_audio_ = now;
+                tx_audio_seen_ = true;
+            }
+            if (!tx_audio_seen_) return false;
+            last_tx = last_tx_audio_;
         }
-        if (!tx_audio_seen_) return false;
         const double capture_ms = 1000.0 * static_cast<double>(audio_.getBufferSize()) / kSampleRate;
         const auto hold = std::chrono::milliseconds(
             ultra::tnc::TNCBridge::kPttTailMs + kRxRecoveryMs + static_cast<int>(std::ceil(capture_ms)));
-        return now - last_tx_audio_ < hold;
+        return now - last_tx < hold;
     }
 
 
@@ -691,6 +697,12 @@ private:
     }
     // Half-duplex receive blanking (receiveBlankedWhileKeyed).
     static constexpr int kRxRecoveryMs = 20;
+    // queueTx runs on whichever thread keys: the main loop's tick, a decode thread (a burst or tone
+    // ACK keyed inside onRxData), the TNC server's reactor (a host CONNECT / DISCONNECT keys from
+    // inside the command). This leaf lock (no other lock taken under it) orders the TX bookkeeping
+    // below and the OTASim status fields between them and the main loop's readers
+    // (BUG-TNC-TX-STATE-CROSS-THREAD).
+    std::mutex tx_state_mutex_;
     std::chrono::steady_clock::time_point last_tx_audio_{};
     bool tx_audio_seen_ = false;
     // Our transmitter's key-down end (steady ms): the queued audio's length after what is still
@@ -748,6 +760,8 @@ private:
     void noteTxQueued(size_t samples) {
         constexpr int64_t kTailMarginMs = 100;
         const int64_t now = steadyMs();
+        // Read-modify-write: two keying threads must not lose each other's extension.
+        std::lock_guard<std::mutex> lock(tx_state_mutex_);
         const int64_t until = tx_keyed_until_ms_.load(std::memory_order_relaxed);
         const int64_t start = (until - kTailMarginMs > now) ? until - kTailMarginMs : now;
         tx_keyed_until_ms_.store(start + static_cast<int64_t>(samples * 1000 / kSampleRate) +
@@ -1040,8 +1054,11 @@ private:
                      measurement.target_peak);
         }
 
-        last_tx_audio_ = std::chrono::steady_clock::now();
-        tx_audio_seen_ = true;
+        {
+            std::lock_guard<std::mutex> lock(tx_state_mutex_);
+            last_tx_audio_ = std::chrono::steady_clock::now();
+            tx_audio_seen_ = true;
+        }
         noteTxQueued(samples.size());
         audio_.queueTxSamples(samples);
         // No external expected-arrival seed: ModemEngine seeds it internally on transmit
@@ -1065,14 +1082,17 @@ private:
             return;
         }
         const auto status = ota_audio_->status();
-        if (!force && ota_status_seen_ &&
-            status.state == last_ota_state_ &&
-            status.text == last_ota_text_) {
-            return;
+        {
+            std::lock_guard<std::mutex> lock(tx_state_mutex_);
+            if (!force && ota_status_seen_ &&
+                status.state == last_ota_state_ &&
+                status.text == last_ota_text_) {
+                return;
+            }
+            ota_status_seen_ = true;
+            last_ota_state_ = status.state;
+            last_ota_text_ = status.text;
         }
-        ota_status_seen_ = true;
-        last_ota_state_ = status.state;
-        last_ota_text_ = status.text;
         std::cerr << "[otasim] " << status.text << "\n";
         LOG_INFO("AUDIO", "OTASim: %s", status.text.c_str());
     }
