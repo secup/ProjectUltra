@@ -34,7 +34,20 @@ BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION. Added 2026-12-10: BUG-PING-ANSWERED-BY-ANY-STATION (P3, fixed the same day: the CONNECT opens the call),
 BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT-UNKEYABLE (P3, simulator fidelity),
-BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4).
+BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE (P4, the receiver rebuild removes it).
+
+### BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE (open, 2026-12-10; TNC sweep 38 `cancel` at AWGN 3) — P4: a connected MC-DPSK receiver reads a handshake-profile frame only after a session frame's span fails
+**Symptom:** a call cancelled after its CONNECT went out (AWGN 3 dB, seeds 44-46). BRAVO answered, and its session
+opened on MC-DPSK 16-FSK-F. ALPHA's one DISCONNECT keyed at 15.7 s, a 1-codeword DBPSK frame of 3.1 s. BRAVO
+found its chirp at 17.1 s but decoded it only at 24.4 s, ending the session 20.3 s after the cancel.
+`sc_cancel` checked at a fixed cancel + 20 s and failed 2/2 (it now waits for the line, up to 30 s).
+**Mechanism:** a connected MC-DPSK decoder demodulates every synced frame at its session rung first
+(`peekMcDpskFirstCodeword`). Only when that rung's first-codeword span fails does it switch to the handshake profile
+(DBPSK) and wait for the 2-codeword CONNECT, whose codeword 0 also reads a 1-codeword control frame
+(`decodeMCDPSKFrame`). A frame from a station outside the session (a CONNECT retry, a cancelled call's DISCONNECT)
+therefore waits one session-rung span: ~6 s at 16-FSK-F.
+**Fix:** none in the old decoder. The receiver rebuild (docs/ARCHITECTURE_PLAN.md Step 4) tries every frame a station
+outside the session can send as soon as its span is in, beside the session rung, not after it.
 
 ### BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (open, 2026-12-10; found by win dev in TncScenarioSessions "cancel") — P4: one handshake-waveform frame delivered by two decoders, answered twice
 **Symptom:** a half-open responder on an OFDM session (tnc_cancel4, AWGN 10, seed 42) received the cancel's one

@@ -799,7 +799,16 @@ def sc_cancel(rig):
     rig.log(f"BRAVO after the cancelled call: {lines_b}")
     if any(l.startswith("CONNECTED") for _, l in lines_b) and not any(
             l == "DISCONNECTED" for _, l in lines_b):
-        raise Fail("BRAVO left CONNECTED after ALPHA cancelled the call")
+        # BRAVO answered: the cancel's DISCONNECT keys after the call's answer window, and a target
+        # whose session opened on an MC-DPSK rung reads it only once a session frame's span at that
+        # rung has failed (16-FSK-F: ~24 s after the cancel at AWGN 3 dB). Wait for the line, not a
+        # fixed time; the target's own release would take 240 s.
+        try:
+            tb, _ = b.wait_line(lambda l: l == "DISCONNECTED", 30, start=mb,
+                                what="DISCONNECTED (the cancelled call's DISCONNECT)")
+        except Fail:
+            raise Fail("BRAVO left CONNECTED after ALPHA cancelled the call")
+        rig.metric("cancel_target_released_s", f"{tb - t:.1f}")
     connect(rig, label="connect_after_cancel")
     deliver(rig, a, b, msg_bytes(30, 1001), "after_cancel_a2b_30B", rig.args.msg_timeout)
     disconnect(rig, a)

@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: sc_cancel waits for the target's DISCONNECTED (test only; BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE)
+
+**What was broken:** the TNC scenario `cancel` checked BRAVO's state at a fixed 20 s after ALPHA cancelled. At
+AWGN 3 dB BRAVO answers, and its session opens on MC-DPSK 16-FSK-F. It reads the cancel's DISCONNECT only after a
+16-FSK-F frame span fails (BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE) and released at cancel + 20.3 s, so TNC
+sweep 38 failed 2/2 there.
+**What changed:** when BRAVO answered, `sc_cancel` waits up to 30 s for its DISCONNECTED line and reports
+`cancel_target_released_s`. A target that never releases still fails (its own release would take 240 s).
+**Test verification:** `cancel` at AWGN 3, seeds 44-46, on the land-c binaries: 3/3 PASS,
+`cancel_target_released_s` 20.3 each.
+
+---
+
 ## 2026-12-10: ResetFeedRaceCallsign delivered half its CONNECTs by design (test only)
 
 **What was broken:** the land-c CI's ASan job failed `ResetFeedRaceCallsign` ("CONNECTs delivered ... : 0"). Its
@@ -148,8 +161,21 @@ not taking calls is not; a call ends the close grace; the first CONNECT waits fo
 retry interval), `ConnectionCallCollision` (a CONNECT heard before our first CONNECT left is answered),
 `CloseGraceCall` (3 bandwidth combinations, 30 checks, incl. the session negotiated on the CONNECT's SNR: failed
 before `deliverIdleReceiverFrame`), `CallBandwidth`, `DualListenEngine`, `EncoderRebuildRace`, `ResetFeedRace`,
-`StationTxThread`, `CliLoopback` (the CONNECT now carries the 48 kHz WAV case), `TNCConsole`. Proof (replay
-corpus, GUI A/B, third-caller cells, TNC sweep): see below.
+`StationTxThread`, `CliLoopback` (the CONNECT now carries the 48 kHz WAV case), `TNCConsole`.
+
+**Proof (land-c 798715ef against main 9455a66c, with landings 4+5, B2, N1-N5, A1, A4 and the cancel fix):**
+- Replay corpus: 32/32 recordings identical apart from their PING lines.
+- GUI pairs, seeds 43-44: AWGN 20 1640 -> 1640/1650 bps, 500 Hz 320/310 -> 310/310, 500 Hz VOX 610/750 -> 640/670,
+  AWGN -6 50 -> 50, Good 10 920/940 -> 970/410. The Good 10 seed-44 run met a fade the base run did not: with no
+  PING the transfer starts 4 s earlier (connected at 11.6 s, was 15.7 s), and its burst at 24.5 s lost its
+  descriptor (max |LLR| 3.3) and every member to the fade.
+- Third caller (`--third-caller`): at 6 s CHARLIE seized BRAVO on main (FAIL), and the call now completes (PASS);
+  at 40 s main keyed CHARLIE's PING and PONG before its call, and now it keys nothing before its call.
+- TNC sweep 38 (10 scenarios x 5 channels x seeds 44-45, 100 pairs): 98/100 PASS (main 100/100), total time
+  -0.5 %. Channels -4.7 % (Good 5) to +5.6 % (Poor 15). PINGs keyed 493 -> 0. The 64 CONNECT retries are
+  `not_listening` (50: the target does not answer, where main repeated PINGs) and `simultaneous` (14: both call).
+  The 2 FAILs were `cancel` at AWGN 3: `sc_cancel` checked at a fixed 20 s, and the target released at 20.3 s
+  (the `sc_cancel` entry above).
 
 ## 2026-12-10: TX golden - a fingerprint of every transmission (safety net N1)
 
