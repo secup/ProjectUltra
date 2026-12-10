@@ -13,6 +13,29 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: Mac verification of the third landing (MC-DPSK monitor join, descriptor bound, file and Stop TX fixes)
+
+The commits below (BUG-GATE-RECORD-WINDOWS-NO-FILES to BUG-STOP-TX-NAKS-OWN-PEER, written on Windows) landed together
+on main caf92a57, the base of every A/B below; the landed code is the Windows tip 597d2a5e's.
+- Full ctest 186/186 on the landed tree. Replay corpus: IDENTICAL (34 station recordings).
+- The monitor's MC-DPSK join, reproduced on the Mac (`tools/monitor_qso_gate.sh`, forced MC-DPSK, 1 KB, 7.3 Hz; the
+  same audio scored with each arm's `ultra`): a monitor tuned in at 45 s decodes AWGN -6 dB seed 61 DATA 0/17 -> 17/17
+  and ITU Good -6 seed 62 0 -> 14 of 17; following from the start, unchanged (17/17, 15/17); 0 unexplained,
+  misattributed or unattributed frames in every score.
+- GUI paired A/B, seeds 41-44, 7.3 Hz CFO, two lanes: 48/48 PASS in both arms, no crash in any log. Totals base ->
+  test: AWGN 20 dB (4 KB, monitor listener) 152 -> 152 s; Good 10 (4 KB) 226 -> 224; Good 0 (2 KB) 1590 -> 1497; 500 Hz
+  AWGN 10 behind its filter 311 -> 311; AWGN -6 (1 KB) 875 -> 920; Good -6 (1 KB) 1094 -> 1314.
+  - AWGN -6 seed 42 (264 s vs 217-220 in every other run): BRAVO dropped a 16-FSK-F burst's first frame as an OFDM
+    anchor (LTS pair z 10.5 over 8.0, while its 16-FSK statistic read 67.8 over 28.9) and waited out an RTO. That
+    test is unchanged by this landing; it fired once in ~64 recent -6 dB runs (BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR).
+  - Good -6: the same seeds with the arms' trees swapped (this landing in the base trees, main in the test trees)
+    gave 1318 vs 1087 s: the difference followed the code, not the tree. Its slow runs lost time in a missed tone ACK
+    and a burst ended after its lost first frame, neither in code this landing touches, and 8 fresh seeds (45-52)
+    gave this landing 2180 s against main's 2515 (resends 22 vs 43). Over the 12 swapped seeds: 3498 vs 3602 s.
+    Low-SNR fading runs take another path for a small timing change; no regression.
+- TNC sweep 36 (the 90 scenarios of sweep 33): 90/90 PASS in both arms, total 11844 -> 11866 s (+0.2 %); tone
+  CONNECT_ACKs keyed = heard 110/110 in both. Its `cancel` scenario covers the queued-file result.
+
 ## 2026-12-10: Stop TX keeps a half-open responder's CONNECT_ACK replay (BUG-STOP-TX-NAKS-OWN-PEER)
 
 **What was broken:** Stop TX (`abortTxNow`) on a responder whose handshake was not yet confirmed cleared the cached
