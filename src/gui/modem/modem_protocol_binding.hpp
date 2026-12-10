@@ -61,7 +61,12 @@ inline void wireModemToProtocol(ModemEngine& modem,
             const float measured_fading = modem.hasFadingIndex() ? fading : NAN;
             const bool use_quality = protocol.shouldUseRxFrameForChannelQuality(data);
             const bool snr_data_aided = stats.mcdpsk_snr_routed_data_aided;
-            protocol.setMeasuredSNR(snr_db, snr_source, snr_data_aided);
+            // One SNR feed per frame: setChannelQuality sets the same scalar and adds the frame's
+            // pool reading with its fading and physical SNR; calling both entered a quality frame
+            // twice (BUG-CONNECT-POOL-DOUBLE-INSERT).
+            if (!use_quality) {
+                protocol.setMeasuredSNR(snr_db, snr_source, snr_data_aided);
+            }
             {
                 // §6: fade-averaged physical channel stats (decoder ring) — the
                 // physics ceiling for the entry pick.

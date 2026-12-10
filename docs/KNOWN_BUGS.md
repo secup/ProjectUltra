@@ -543,23 +543,6 @@ on the follow itself: a forced-MC-DPSK arm is NOT pure MC-DPSK (the follow still
 control scale and measure its crossover (sessions held on MC-DPSK by a follow-only force, against OFDM
 from the start), then use one floor table.
 
-### BUG-CONNECT-POOL-DOUBLE-INSERT (open, 2026-12-01) — P3: every qualifying frame enters the connect SNR pool twice
-
-**UPDATE 2026-12-06 (triage):** unchanged: the binding still calls `setMeasuredSNR`
-(`modem_protocol_binding.hpp:64`) and `setChannelQuality` (`:73`), both of which add a pool reading
-(`connection.hpp:589`, `:611`); `ConnectSnrPool::kCapacity` = 8
-(`connection_policy_connect_snr.hpp:91`). Fix as written: one insert per frame and capacity 4 in the
-same change (identical aggregates).
-
-The binding's raw-data callback (`modem_protocol_binding.hpp`) calls `setMeasuredSNR` (scalar + pool reading
-without fading or physical SNR) and then `setChannelQuality` (scalar + pool reading WITH them) for the same
-frame. The clustered SNR mean, the fading and physical aggregates and the cluster counts are unchanged (the
-two entries are 0 ms apart and the fading/physical aggregates skip the entry without them), but the
-8-reading pool holds ~4 frames. A one-call fix doubles the horizon every pool consumer (entry pick, wire
-SNR, decisionSnrDb, the follow's burst window) was tuned on; tried 2026-12-01 inside a larger candidate,
-fading OFDM sessions on the GUI were 0-35 % slower in 3-4 of 7 pairs (inside this zone's spread, not
-attributed). Fix with the capacity halved (identical aggregates) or as its own A/B.
-
 ### BUG-BLANKER-FADE-UP-LAG (open, 2026-12-01) — P3: a fast fade-up can outrun the blanker's envelope
 
 **UPDATE 2026-12-06 (triage):** unchanged: `kEnvelopeTimeConstantS` 0.085 and the 2x level-step re-seed

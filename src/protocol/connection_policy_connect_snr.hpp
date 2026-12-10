@@ -71,9 +71,15 @@ struct ConnectSnrReading {
     SNRSource source = SNRSource::NONE;
 };
 
-class ConnectSnrPool {
+// Capacity is in decoded frames: the binding feeds ONE reading per frame (setChannelQuality for a
+// frame that measures the channel, else setMeasuredSNR). Until 2026-12-10 a channel-quality frame
+// entered twice (both calls, the first without its fading and physical SNR) into 8 slots: 4 frames.
+// 4 single readings keep that horizon and every aggregate (BUG-CONNECT-POOL-DOUBLE-INSERT); the
+// template parameter exists so a test can build the old form beside it.
+template <size_t Capacity>
+class BasicConnectSnrPool {
 public:
-    static constexpr size_t kCapacity = 8;
+    static constexpr size_t kCapacity = Capacity;
 
     void clear() { count_ = 0; }
     size_t size() const { return count_; }
@@ -242,6 +248,7 @@ private:
     ConnectSnrReading readings_[kCapacity] = {};
     size_t count_ = 0;
 };
+using ConnectSnrPool = BasicConnectSnrPool<4>;
 
 // Wire stale sentinel: wire byte 0 = the SNR byte's floor (v2::kSnrByteFloorDb), which the receiver
 // renders as "peer SNR n/a". Physically collision-free: no frame decodes at a true -20 dB effective SNR

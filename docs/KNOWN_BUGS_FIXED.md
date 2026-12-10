@@ -3,6 +3,25 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CONNECT-POOL-DOUBLE-INSERT (FIXED 2026-12-10, open since 2026-12-01) — P3: a channel-quality frame entered the connect SNR pool twice
+**Root cause:** the binding's raw-data callback (`modem_protocol_binding.hpp`) called `setMeasuredSNR` (scalar + a
+pool reading without fading or physical SNR) and then, for a frame that measures the channel (`use_quality`:
+addressed to this station; once connected, a DATA frame), `setChannelQuality` (the same scalar + a reading WITH
+them). The 8-slot `ConnectSnrPool` held ~4 such frames; the aggregates were unchanged (the pair is 0 ms apart, same
+SNR; the fading and physical aggregates skip the half without them), but the horizon was half what the capacity said.
+**Fix:** one feed per frame - `setChannelQuality` for a quality frame, `setMeasuredSNR` otherwise (both set the same
+scalar) - and `ConnectSnrPool` = `BasicConnectSnrPool<4>`: the horizon every consumer was tuned on (entry pick,
+wire SNR, decisionSnrDb, the follow's burst window), kept by identity, not re-tuned.
+**Evidence:** `ConnectionPolicy` `test_connect_snr_pool_single_insert_is_identity`: 4000 random frames (SNR, the four
+source / data-aided populations, fading and physical present or absent, ages, connection boundaries) through the old
+form (double insert, `BasicConnectSnrPool<8>`) and the new (single, capacity 4), compared after every frame for Tc
+1 ms..UINT32_MAX, handshake-only or not, no age gate / 2.5 s / 12.7 s: clustered SNR mean, fading, physical mean and
+count, N_eff - 96,000 aggregate sets, 0 differ (worst SNR difference 0 dB). The old form at capacity 6 differs in
+49,004. Not identity, by design: a frame the binding feeds only through `setMeasuredSNR` (connected control frames,
+frames for another station) was ONE slot of 8 beside two-slot quality frames (half a quality frame's weight in its
+Tc cluster, and a longer horizon in frames when such frames dominate); it now weighs as a frame. ctest 186/186
+(Windows Release).
+
 ### BUG-REASSEMBLY-UNBOUNDED (FIXED 2026-12-10; receive-path audit) — P4 (robustness): a peer could grow a station's reassembly without limit
 **Root cause:** `Connection::rx_reassembly_buffer_` appended every MORE_FRAG fragment with no bound, against
 INV-OFFAIR-001 (whatever comes off the air is bounded). A connected peer streaming MORE_FRAG frames (a fault or
