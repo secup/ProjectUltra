@@ -317,6 +317,15 @@ public:
         tx_active_provider_ = std::move(provider);
     }
 
+    // The clock the connection reads its wall time from (the sender's burst-end model, the
+    // crossing launch window, message timing). Unset: std::chrono::steady_clock. A protocol harness
+    // that runs faster than real time sets its own (N3, docs/ARCHITECTURE_PLAN.md step 1).
+    using SteadyClockFn = std::function<std::chrono::steady_clock::time_point()>;
+    void setSteadyClock(SteadyClockFn clock) { steady_clock_ = std::move(clock); }
+    std::chrono::steady_clock::time_point steadyNow() const {
+        return steady_clock_ ? steady_clock_() : std::chrono::steady_clock::now();
+    }
+
     // Channel-busy query: returns true when a burst is currently arriving / the
     // channel is busy, so control retries never key over an inbound burst. Both the
     // GUI and the TNC set it from the modem (channelBusyForTx ||
@@ -1322,6 +1331,7 @@ private:
     uint32_t retx_pace_hold_ms_ = 0;
     // Modeled end time of the last OFDM data-burst key-down (see noteDataBurstKeydown).
     std::chrono::steady_clock::time_point last_data_burst_end_{};
+    SteadyClockFn steady_clock_;
     bool last_data_burst_end_valid_ = false;
     // Always true in production; unit tests clear it (ConnectionAdaptiveTestAccess::
     // disableAdaptiveRate) to hold the rate still while they drive other machinery.

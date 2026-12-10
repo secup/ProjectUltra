@@ -246,7 +246,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     //
     // No dwell, no ratchet, no penalty array, no crater trigger: stability belongs in the
     // estimator and not in the actuator.
-    const auto now_tp = std::chrono::steady_clock::now();
+    const auto now_tp = steadyNow();
     float group_s = 10.0f;
     if (goodput_last_verdict_valid_) {
         const auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1288,7 +1288,7 @@ uint32_t Connection::noteDataBurstKeydown(
     // flushes (e.g. RTO resend + escape re-encode ms apart) under-model the second
     // burst's end and the ARQ slot RTO — armed from SUBMIT time — can fire while
     // its own burst is still ON AIR (a whole doomed duplicate burst).
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = steadyNow();
     const auto start = (last_data_burst_end_valid_ && last_data_burst_end_ > now)
                            ? last_data_burst_end_
                            : now;
@@ -1309,7 +1309,7 @@ uint32_t Connection::elapsedSinceLastDataBurstEndMs() const {
     if (!last_data_burst_end_valid_) {
         return 0;
     }
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = steadyNow();
     if (now <= last_data_burst_end_) {
         return 0;  // still (modeled as) keyed down — no listening time elapsed yet
     }
@@ -1522,14 +1522,14 @@ void Connection::ladderTelemetryStart() {
     ladder_telemetry_active_ = true;
     ladder_moves_ = 0;
     ladder_rung_stats_.clear();
-    ladder_transfer_start_ = ladder_rung_start_ = std::chrono::steady_clock::now();
+    ladder_transfer_start_ = ladder_rung_start_ = steadyNow();
     ladder_cur_mod_ = data_modulation_;
     ladder_cur_rate_ = data_code_rate_;
 }
 
 void Connection::ladderTelemetryNoteRung(Modulation mod, CodeRate rate, bool count_move) {
     if (!ladder_telemetry_active_) return;
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = steadyNow();
     const double seconds = std::chrono::duration<double>(now - ladder_rung_start_).count();
     bool found = false;
     for (auto& s : ladder_rung_stats_) {

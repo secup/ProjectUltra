@@ -1431,7 +1431,7 @@ void Connection::flushBurstBuffer() {
     if (id_lead_ms > 0 && negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
         // Wide OFDM: the IDENT is airtime ahead of the burst on the play head
         // (noteDataBurstKeydown's carry turns it into the queue delay of the deadline).
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = steadyNow();
         const auto start = (last_data_burst_end_valid_ && last_data_burst_end_ > now)
                                ? last_data_burst_end_
                                : now;

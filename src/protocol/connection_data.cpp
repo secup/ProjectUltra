@@ -247,7 +247,7 @@ void Connection::emitMessageTxStatus(const OutboundMessageTxRecord& record,
     event.text = record.text;
     event.binary = record.binary;
     if (record.first_seq_valid) {
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = steadyNow();
         event.elapsed_ms = static_cast<uint32_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - record.submitted_at).count());
@@ -296,7 +296,7 @@ void Connection::handleArqFrameSubmitted(uint16_t seq) {
             // first_seq_valid to re-cut the object, and restarting the clock there
             // would under-report how long the operator actually waited.
             if (!record.submitted_reported) {
-                record.submitted_at = std::chrono::steady_clock::now();
+                record.submitted_at = steadyNow();
             }
         }
         record.last_seq = seq;

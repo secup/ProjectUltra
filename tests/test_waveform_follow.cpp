@@ -98,6 +98,10 @@ struct ConnectionAdaptiveTestAccess {
 
     static size_t pendingFragments(const Connection& c) { return c.pending_tx_fragments_.size(); }
     static void armTurnGuard(Connection& c, uint32_t ms) { c.armDataTurnTxGuard(ms); }
+    static uint32_t noteKeydown(Connection& c, const std::vector<Bytes>& frames) {
+        return c.noteDataBurstKeydown(frames, /*force_full_group_start=*/false);
+    }
+    static uint32_t sinceBurstEndMs(const Connection& c) { return c.elapsedSinceLastDataBurstEndMs(); }
     static size_t nextFragmentIdx(const Connection& c) { return c.next_fragment_idx_; }
 
     static void makeConnectedNarrowOFDM(Connection& c) {
@@ -1998,6 +2002,32 @@ void test_two_station_message_survives_mid_object_crossing() { runTwoStationMess
 // Stop TX between two bursts of an object (the first burst acknowledged, nothing in flight, the
 // object's later fragments not yet sent): the sender fails the object, so the receiver's partial
 // copy is dead too. The next payload must not be appended to it.
+
+// N3 clock seam: the connection reads its wall time through setSteadyClock, so a harness that runs
+// faster than real time keeps the sender's burst-end model (and with it the ARQ deadlines) on its
+// own clock. Without the seam every keydown modeled its end in real time.
+static void test_injected_clock_drives_burst_end_model() {
+    std::printf("\n[injected clock drives the burst-end model]\n");
+    Connection c;
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_2, 15.0f, 0.05f, Modulation::QPSK);
+    auto fake = std::chrono::steady_clock::time_point{} + std::chrono::hours(1);
+    c.setSteadyClock([&fake]() { return fake; });
+    std::vector<Bytes> frames;
+    for (uint16_t i = 0; i < 4; ++i) {
+        frames.push_back(v2::DataFrame::makeData("W1ABC", "K2DEF", i, Bytes(40, 0x55)).serialize());
+    }
+    CHECK(ConnectionAdaptiveTestAccess::noteKeydown(c, frames) == 0, "first burst queues behind nothing");
+    // A second burst submitted at the same instant queues behind the whole first one: its delay is
+    // the first burst's modeled airtime, read on the injected clock.
+    const uint32_t airtime = ConnectionAdaptiveTestAccess::noteKeydown(c, frames);
+    CHECK(airtime > 100, "the second burst queues behind the first (" << airtime << " ms)");
+    CHECK(ConnectionAdaptiveTestAccess::sinceBurstEndMs(c) == 0, "still keyed down on the injected clock");
+    // Hours of real time could pass here: only the injected clock counts.
+    fake += std::chrono::milliseconds(2 * airtime + 750);
+    const uint32_t since = ConnectionAdaptiveTestAccess::sinceBurstEndMs(c);
+    CHECK(since == 750, "listening time follows the injected clock (" << since << " ms, want 750)");
+}
+
 void test_stop_tx_between_bursts_never_stitches_objects() {
     Connection a, b;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(a, CodeRate::R1_2, 15.0f, 0.4f, Modulation::QPSK);
@@ -2089,6 +2119,7 @@ int main() {
     test_two_station_message_survives_mid_object_rate_change();
     test_two_station_message_survives_mid_object_crossing();
     test_stop_tx_between_bursts_never_stitches_objects();
+    test_injected_clock_drives_burst_end_model();
     test_up_crossing_frames_fit_the_ofdm_frame();
     test_robust_control_targets_the_peer_mcdpsk_decoder();
     test_mcdpsk_turn_request_step_down_rederives_the_window();

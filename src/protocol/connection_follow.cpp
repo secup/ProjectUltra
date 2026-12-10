@@ -664,7 +664,7 @@ bool Connection::isCrossingLaunchAckCopy(
            probation_.sender() &&
            payload.group_seq == probation_.launchAckSeq() &&
            payload.frame_mask == probation_.launchAckMask() && last_data_burst_end_valid_ &&
-           std::chrono::steady_clock::now() < last_data_burst_end_;
+           steadyNow() < last_data_burst_end_;
 }
 
 void Connection::endCrossingProbe() {
