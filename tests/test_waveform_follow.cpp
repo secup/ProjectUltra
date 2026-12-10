@@ -352,6 +352,11 @@ struct ConnectionAdaptiveTestAccess {
     static bool sendFixedData(Connection& c, const Bytes& payload, uint8_t flags) {
         return c.arq_.sendFixedDataWithFlags(payload, flags);
     }
+    // The QSO-scoped operator pin (forced CONNECT fields: enterConnected(false)).
+    static void pinDataProfile(Connection& c) { c.latent_startup_probe_allowed_ = false; }
+    static void fallBackOnTimeout(Connection& c, uint32_t elapsed_ms) {
+        c.maybeFallBackMcDpskRungOnTimeout(elapsed_ms);
+    }
     // The sender right after obeying an up-crossing launched by the ACK (seq, mask), its first
     // OFDM group on air for another on_air_ms (negative: already off the air).
     static void armCrossingLaunch(Connection& c, uint8_t seq, uint16_t mask, int on_air_ms) {
@@ -1689,6 +1694,61 @@ void test_mcdpsk_turn_request_step_down_rederives_the_window() {
           "16-FSK-F: the retry keeps the rung and its window");
 }
 
+// BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED: an operator's forced profile gates every actuator - the OFDM
+// ladder and the waveform follow yielded to it, the MC-DPSK rung moves did not. A pinned DQPSK session
+// stays DQPSK through the receiver's rung command, a silent retransmission timeout and a TURN_REQUEST
+// retry into silence; the same session unpinned takes each step (the control).
+void test_forced_mcdpsk_profile_holds_its_rung() {
+    const int kMfsk = connection_policy::mcDpskRungIndexFor(Modulation::MFSK16);
+    for (bool pinned : {false, true}) {
+        const std::string arm = pinned ? "pinned: " : "unpinned: ";
+        // The receiver's command.
+        Connection c;
+        ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
+        ConnectionAdaptiveTestAccess::setDataMode(c, Modulation::DQPSK, CodeRate::R1_4);
+        ConnectionAdaptiveTestAccess::setDataFrameCodewords(c, 4);
+        if (pinned) ConnectionAdaptiveTestAccess::pinDataProfile(c);
+        ConnectionAdaptiveTestAccess::obeyMcDpskRung(c, kMfsk, 5);
+        CHECK((ConnectionAdaptiveTestAccess::dataModulation(c) == Modulation::DQPSK) == pinned,
+              arm + "the receiver's 16-FSK command " + (pinned ? "is not obeyed" : "is obeyed"));
+
+        // A silent retransmission timeout (DQPSK steps to 16-FSK-F on the first).
+        Connection t;
+        ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(t);
+        ConnectionAdaptiveTestAccess::setDataMode(t, Modulation::DQPSK, CodeRate::R1_4);
+        ConnectionAdaptiveTestAccess::setDataFrameCodewords(t, 4);
+        if (pinned) ConnectionAdaptiveTestAccess::pinDataProfile(t);
+        CHECK(ConnectionAdaptiveTestAccess::sendFixedData(t, Bytes(40, 0x5A), v2::Flags::MORE_FRAG),
+              arm + "a frame in flight");
+        ConnectionAdaptiveTestAccess::fallBackOnTimeout(
+            t, ConnectionAdaptiveTestAccess::ackTimeoutMs(t) + 1);
+        CHECK((ConnectionAdaptiveTestAccess::dataModulation(t) == Modulation::DQPSK) == pinned,
+              arm + "a silent timeout " + (pinned ? "keeps DQPSK" : "steps down"));
+
+        // A TURN_REQUEST retry into silence (R8 steps DQPSK to 16-FSK-F).
+        Connection r;
+        std::vector<Modulation> at_request;
+        r.setTransmitCallback([&](const Bytes& f) {
+            const auto h = v2::parseHeader(f);
+            if (h.valid && h.type == v2::FrameType::TURN_REQUEST) {
+                at_request.push_back(ConnectionAdaptiveTestAccess::dataModulation(r));
+            }
+        });
+        ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(r);
+        ConnectionAdaptiveTestAccess::setDataMode(r, Modulation::DQPSK, CodeRate::R1_4);
+        ConnectionAdaptiveTestAccess::setDataFrameCodewords(r, 4);
+        if (pinned) ConnectionAdaptiveTestAccess::pinDataProfile(r);
+        ConnectionAdaptiveTestAccess::makeLocalIrsWaitingForTurn(r);
+        static_cast<void>(r.sendMessage("after the peer's turn"));
+        for (int i = 0; i < 4000 && at_request.size() < 2; ++i) r.tick(100);
+        CHECK(at_request.size() >= 2, arm + "the request is retried into silence");
+        if (at_request.size() >= 2) {
+            CHECK((at_request[1] == Modulation::DQPSK) == pinned,
+                  arm + "the retry " + (pinned ? "keeps DQPSK" : "steps down"));
+        }
+    }
+}
+
 // BUG-MCDPSK-CLOSE-STUCK-ON-UNPROVEN-RUNG: an unanswered MC-DPSK close steps one rung down per retry.
 void test_mcdpsk_close_retries_step_down() {
     Connection c;
@@ -1829,6 +1889,7 @@ int main() {
     test_robust_control_targets_the_peer_mcdpsk_decoder();
     test_mcdpsk_turn_request_step_down_rederives_the_window();
     test_mcdpsk_close_retries_step_down();
+    test_forced_mcdpsk_profile_holds_its_rung();
     test_waveform_follow_receiver_empty_floor_commands_down();
     test_waveform_follow_down_crossing_forgets_stale_evidence();
     test_waveform_follow_mid_burst_acks_are_no_verdict();

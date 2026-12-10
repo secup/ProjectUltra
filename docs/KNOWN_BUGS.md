@@ -21,7 +21,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P1 | none |
 | P2 | BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
-| P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
+| P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
@@ -176,16 +176,6 @@ crosses its false-alarm threshold at ~1.5-2 dB in-band on this frame) and the R1
 SNR. A more sensitive detector alone (a coherent sum over the lag groups at a residual-CFO hypothesis would gain
 ~1 dB in the statistic's threshold) would mostly turn unacquired losses into failed codewords: the token needs
 more energy (a longer or repeated token) or another fade, not a better search.
-
-### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (open, 2026-12-06; found in review) — P4: a forced MC-DPSK profile still changes rung
-
-`Connection::rateAdaptationActive()` says an operator's forced profile (CONNECT fields or the environment)
-"must gate every actuator", and it freezes the OFDM controllers. The MC-DPSK rung actuators do not read it:
-the sender's timeout fallback (`maybeFallBackMcDpskRungOnTimeout`), the receiver's rung command
-(`maybeObeyMcDpskRungCommand`) and the TURN_REQUEST retry step-down all move a forced DQPSK session to
-16-FSK-F / 16-FSK. Harmless since BUG-MCDPSK-FAST-RUNG-RATE-THROW (a rung that cannot carry the block is
-refused), but a forced MC-DPSK measurement is not pinned. Decide whether the MC-DPSK survival fallbacks
-should yield to the operator's pin (the OFDM ones do), then gate them in one place.
 
 ### BUG-NARROW-CLOSE-TIMED-ON-DATA-RTO (open, 2026-12-06) — P3 (close latency, 500 Hz): the 500 Hz close is timed on the DATA frame's ARQ timeout, and its key-down leaves out the chirp anchor
 

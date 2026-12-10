@@ -21,6 +21,12 @@ bool Connection::applyMcDpskTxModulation(Modulation mod, const char* reason) {
         mod == data_modulation_ || connection_policy::mcDpskRungIndexFor(mod) < 0) {
         return false;
     }
+    // Every MC-DPSK rung move (the receiver's command, the timeout fallback, the TURN_REQUEST
+    // retry's step) passes here: an operator-pinned profile stays where it was pinned, as the
+    // OFDM ladder and the waveform follow do (BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED).
+    if (dataProfilePinned()) {
+        return false;
+    }
     // Every rung carries the session's information block; 16-FSK-F's half-length frame cannot at a
     // (forced) session rate of R1/2 or above (mcdpsk_frame::carries). Stay: the frame layer would
     // refuse every frame at it.
@@ -70,7 +76,8 @@ size_t Connection::mcDpskTxInFlightCap() const {
 }
 
 void Connection::maybeFallBackMcDpskRungOnTimeout(uint32_t elapsed_ms) {
-    if (negotiated_mode_ != WaveformMode::MC_DPSK || state_ != ConnectionState::CONNECTED) {
+    if (negotiated_mode_ != WaveformMode::MC_DPSK || state_ != ConnectionState::CONNECTED ||
+        dataProfilePinned()) {
         return;
     }
     const int rung = connection_policy::mcDpskRungIndexFor(data_modulation_);
@@ -233,7 +240,7 @@ bool Connection::waveformFollowActive() const {
            // are not in CONNECT_ACK), and a peer that cannot follow does not obey - the probation
            // then returns the end that commanded.
            (config_.mode_capabilities & mc) != 0 && (config_.mode_capabilities & ofdm) != 0 &&
-           !environmentForcesDataProfile() && !operatorLocksRate();
+           !dataProfilePinned();
 }
 
 Connection::SessionPick Connection::sessionLadderPick() const {

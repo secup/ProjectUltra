@@ -3,6 +3,21 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (FIXED 2026-12-09; found in review 2026-12-06) — P4: a forced MC-DPSK profile still changed rung
+**Root cause:** `Connection::rateAdaptationActive()` freezes the OFDM controllers under an operator's forced profile
+(CONNECT fields, an environment force, `ULTRA_LOCK_RATE`), and `waveformFollowActive()` read the environment half of
+it, but the MC-DPSK rung actuators read neither: the sender's timeout fallback (`maybeFallBackMcDpskRungOnTimeout`),
+the receiver's rung command (`maybeObeyMcDpskRungCommand`) and the TURN_REQUEST retry step-down moved a forced DQPSK
+session to 16-FSK-F / 16-FSK. A forced MC-DPSK measurement was not pinned.
+**Decision (Mac, 2026-12-09):** the MC-DPSK survival moves yield to the operator's pin, as the OFDM ladder and the
+follow do; a close retry keeps stepping down (control, the session is ending).
+**Fix:** one predicate, `Connection::dataProfilePinned()` (adaptation off, the CONNECT-fields pin, an environment
+force, `ULTRA_LOCK_RATE`), read by `rateAdaptationActive`, `waveformFollowActive` (which now also honours the
+CONNECT-fields pin through it, as `waveform_follow_allowed_` already did), `applyMcDpskTxModulation` (every MC-DPSK
+rung move), `maybeFallBackMcDpskRungOnTimeout` and the TURN_REQUEST retry's step.
+**Evidence:** CTest `WaveformFollow` (`test_forced_mcdpsk_profile_holds_its_rung`): a DQPSK session, pinned and
+unpinned, through the receiver's 16-FSK command, a silent timeout and a TURN_REQUEST retry into silence. Before: all
+three pinned cases moved the rung; after: pinned holds DQPSK, unpinned steps as before.
 ### BUG-GENIE-TRACE-GLOBAL-RACE (FIXED 2026-12-09; Mac TSan, `ResetFeedRaceToneAck` rep 3) — P4: two decode threads wrote one process-wide diagnostic struct
 **Root cause:** `ultra::genie::eqTrace()` (`src/ofdm/genie_tx_capture.hpp`) was one process-wide `EqTrace`, and every
 OFDM decode path tags its `.site` unconditionally (11 sites in `streaming_ofdm_decode.cpp` and

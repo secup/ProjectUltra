@@ -42,17 +42,21 @@ bool Connection::entryRateCapsApply() const {
     return negotiated_mode_ == WaveformMode::OFDM_CHIRP;
 }
 
-bool Connection::rateAdaptationActive() const {
-    if (!adaptive_rate_enabled_) return false;
+bool Connection::dataProfilePinned() const {
+    if (!adaptive_rate_enabled_) return true;
     // enterConnected(false) is the QSO-scoped operator-profile pin established by
     // either serialized CONNECT fields or a valid environment force.  It must gate
-    // every actuator (receiver authority and escapes), not just
+    // every actuator (receiver authority, escapes, the MC-DPSK rung moves), not just
     // the latent startup probe.  Keep the live env check too so a force applied while
     // connected fails closed; an invalid value is AUTO and does not freeze anything.
-    if (!latent_startup_probe_allowed_ || environmentForcesDataProfile()) return false;
-    if (operatorLocksRate()) return false;  // operator pin always wins
+    if (!latent_startup_probe_allowed_ || environmentForcesDataProfile()) return true;
+    return operatorLocksRate();  // operator pin always wins
+}
+
+bool Connection::rateAdaptationActive() const {
+    if (dataProfilePinned()) return false;
     // Connected wideband and narrowband OFDM adapt (the fade-riding ladder).
-    // MC-DPSK has its own rung commands.
+    // MC-DPSK has its own rung commands (gated on the same pin, applyMcDpskTxModulation).
     return ofdmRateLadderActive();
 }
 
