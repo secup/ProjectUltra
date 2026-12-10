@@ -313,6 +313,9 @@ public:
     // group's ACK.
     void noteBurstChannelMeasured();
     bool shouldUseRxFrameForChannelQuality(const Bytes& data) const;
+    // Whether a received frame's SNR is a reading of this station's link (Connection::
+    // rxFrameMeasuresOurLink, A4): no reading of a stranger's frame sets the SNR or enters the pool.
+    bool rxFrameMeasuresOurLink(const Bytes& data) const;
     float getFadingIndex() const;
     // Connection::expectedPeerResendMs (the listen-before-ACK deadline's sender RTO).
     uint32_t expectedPeerResendMs() const;

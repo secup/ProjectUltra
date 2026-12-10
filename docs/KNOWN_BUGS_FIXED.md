@@ -3,6 +3,29 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-STRANGER-FRAMES-MEASURE-OUR-LINK (FIXED 2026-12-10; A4 of docs/ARCHITECTURE_PLAN.md) — P3 (a wrong entry pick, a dead session held open): the SNR pool and link liveness counted frames not of our link
+**Root cause:** two feeds took any CRC-valid frame the decoder delivered.
+- The binding fed every frame's SNR. A frame not addressed to us still went through `setMeasuredSNR`, which sets
+  the SNR scalar and adds a connect-pool reading. So another QSO's frames, heard before or during our call, moved
+  the scalar and the entry pick by a stranger's path.
+- `Connection::notePeerHeard`, the clock that ends a silent session at `peerSilentLinkLostMs`, was reset by every
+  v2 frame before its destination was read, and by every burst group. A third station's traffic on the
+  frequency kept a dead session open.
+The plan's "every frame enters the pool twice" no longer holds: one SNR feed per frame since
+BUG-CONNECT-POOL-DOUBLE-INSERT.
+**Fix:** `Connection::rxFrameMeasuresOurLink` says whether a frame is of our link:
+- a compact frame is (the session pair's callsign hashes seed its CRC);
+- a v2 frame is when it is addressed to us and passes the session's sender filter (`isThirdStationFrame`, A1).
+Users of the predicate:
+- The binding feeds a frame's SNR only when it holds.
+- The quality path (`shouldUseRxFrameForChannelQuality`) is built on it.
+- Liveness resets only behind it: `onFrameReceived` after the address and sender filters, and a burst group
+  when one of its frames is of our link. A group with no decoded frame still counts: its descriptor carries no
+  address (B4).
+**Evidence:** WaveformFollow `test_only_our_link_measures_it`. The predicate is checked idle and in session, for the
+peer, a third station and a compact frame. Liveness is checked on the classic and burst paths. It failed with the
+old behaviour stubbed in ("idle: another QSO's frame does not"). Full ctest 189/189 (Windows, Release).
+
 ### BUG-THIRD-STATION-FRAMES-IN-SESSION (FIXED 2026-12-10; A1 of docs/ARCHITECTURE_PLAN.md) — P2 (a stranger ends or feeds the session): a connected station acted on any frame addressed to it, whoever sent it
 **Root cause:** `Connection::onFrameReceived` checked only a frame's destination (`dst_hash` == ours or
 broadcast), never its source, and the burst path (`onBurstGroupReceived`) did the same. In a session, a

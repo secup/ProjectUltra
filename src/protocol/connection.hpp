@@ -699,6 +699,11 @@ public:
         connect_snr_pool_.addReading(snr_db, source, data_aided);
     }
     float getMeasuredSNR() const { return measured_snr_db_; }
+    // Whether a received frame measures this station's link (A4): its SNR may set the scalar and
+    // enter the connect pool, and it proves the peer alive. A compact frame does (its CRC is seeded
+    // by the session pair); a v2 frame does when it is addressed to this station and, in a bound
+    // session, comes from the peer (isThirdStationFrame).
+    bool rxFrameMeasuresOurLink(const Bytes& data) const;
     SNRSource getMeasuredSNRSource() const { return measured_snr_source_; }
 
     // Set channel quality including fading detection
