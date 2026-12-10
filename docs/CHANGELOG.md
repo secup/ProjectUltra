@@ -47,8 +47,14 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
   DBPSK and DQPSK under both: worked from `mcDpsk8x1024Curve`).
 - The carrier-sense band comment said every waveform lies in 200-2900 Hz; 3 of the 59 OFDM carriers do
   not. The band stays (SSB skirt, mains-hum harmonics) and the comment says so.
+- CTest `PeakControl` pinned the tone-band thresholds computed with 3000 Hz (0.02 / 2.52 dB); at B they
+  read -0.59 / 1.91 dB and the same headroom (h = 0) is chosen.
 
-**Test verification:** see the proof line below.
+**Test verification:** full ctest 204/204 (after the `PeakControl` update); replay corpus 32/32 identical
+to the base (land-d code); GUI pairs seed 43 vs base, both PASS: AWGN 20 1650 / 1650 bps (36 s each),
+500 Hz AWGN 10 behind the IF filter 320 / 320 bps (72 s each), ITU Good 10 820 -> 990 bps (a real-time
+fading pair; the replay is the deterministic check). The OFDM offset and the simulator's noise sigma
+were checked float-identical by a probe.
 
 ---
 
