@@ -1619,6 +1619,7 @@ void StreamingDecoder::applyBurstDescriptor(const FrameDecodeAttempt& ctx,
             pending_descriptor_mod_ = bi.modulation;
             pending_descriptor_rate_ = bi.code_rate;
             pending_descriptor_rate_change_ = true;
+            pending_descriptor_from_air_ = true;
             // DESC-SWITCH: same differ-condition = the hop.
             desc.mode_hop = true;
             desc.hop_mod = bi.modulation;

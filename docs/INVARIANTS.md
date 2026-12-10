@@ -2375,6 +2375,10 @@ thread. Any other thread only posts:
   (modulation, rate) is one atomic word the owner stores after its boundary's applies and at the end of each pass
   (`publishDataModeLocked`), so a rung tried and restored inside a pass is never seen and the pair never tears
   (BUG-DECODER-MOD-GETTER-UNLOCKED); a reader that needs both calls `getDataMode` / `getDecoderDataMode`.
+- Requests apply in the order they were made, whatever channel carries them: a connected-mode request
+  (`setConnectedOFDMMode`) supersedes a session data-mode request posted before it on the descriptor channel; a
+  descriptor read off the air (the intercept, `pending_descriptor_from_air_`) is not a request and still applies
+  after it (BUG-CONNECTED-DATAMODE-OVERTAKEN).
 
 **Why:** the session changes on whatever thread ends or enters it: the protocol tick, the GUI, the TNC reactor, the
 decode thread delivering a frame, the feeding thread delivering a tone CONNECT_ACK. Writes under the ring mutex did

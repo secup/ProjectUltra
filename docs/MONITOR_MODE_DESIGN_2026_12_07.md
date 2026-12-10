@@ -336,7 +336,7 @@ is in the CONNECT_ACK - the other direction. With both directions heard (the two
 pick: 159 of 160) these are expected back; that is the mixed-audio gate of step 3.
 
 **Found, not changed.**
-- BUG-CONNECTED-DATAMODE-OVERTAKEN: a data mode applied to a connected OFDM receiver AFTER `setConnected` is overtaken by the one `setConnected`
+- BUG-CONNECTED-DATAMODE-OVERTAKEN (fixed 2026-12-09, `docs/KNOWN_BUGS_FIXED.md`): a data mode applied to a connected OFDM receiver AFTER `setConnected` is overtaken by the one `setConnected`
   queued: `ModemEngine::setDataMode` (connected OFDM) goes through `StreamingDecoder::setConnectedOFDMMode`, while
   `setConnected` queued the engine's idle modulation (DBPSK) on the descriptor channel
   (`StreamingDecoder::setDataMode` -> `pending_descriptor_*`), and `processBuffer` applies the descriptor channel
