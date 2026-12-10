@@ -461,6 +461,7 @@ add_library(ultra_core STATIC
     src/protocol/connection_follow.cpp
     src/protocol/protocol_engine.cpp
     src/protocol/file_transfer.cpp
+    src/protocol/engine_trace.cpp
     src/protocol/off_air_file.cpp
     src/protocol/compression.cpp
     src/gui/image_util.cpp

@@ -1490,3 +1490,9 @@ add_executable(test_env_registry test_env_registry.cpp)
 target_include_directories(test_env_registry PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_compile_definitions(test_env_registry PRIVATE ULTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME EnvRegistry COMMAND test_env_registry)
+
+# N2: the protocol-engine trace format (record round trips, writer thread, DATA redaction).
+add_executable(test_engine_trace test_engine_trace.cpp)
+target_include_directories(test_engine_trace PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_engine_trace PRIVATE ultra_core)
+add_test(NAME EngineTrace COMMAND test_engine_trace)
