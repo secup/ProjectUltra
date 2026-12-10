@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ultra/control_profile.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/types.hpp"
 
@@ -19,7 +20,7 @@ inline OFDMControlProfile profileForDataMode(Modulation /*data_mod*/) {
     // payload. Differential modulation
     // lives in MC-DPSK, which has its own control path and does not use this
     // profile (CONNECT/CONNECT_ACK ride MC-DPSK control, a separate decoder).
-    return {Modulation::QPSK, CodeRate::R1_4};
+    return {control_profile::kOfdm.modulation, control_profile::kOfdm.rate};
 }
 
 // MC-DPSK control/handshake frames (CONNECT/CONNECT_ACK) ride a
@@ -30,7 +31,7 @@ inline OFDMControlProfile profileForDataMode(Modulation /*data_mod*/) {
 // always decode the handshake regardless of the negotiated DATA constellation (DQPSK
 // rungs). Without it the CONNECT_ACK shipped at the data mod and the initiator stranded.
 inline OFDMControlProfile profileForMCDPSK() {
-    return {Modulation::DBPSK, CodeRate::R1_4};
+    return {control_profile::kMcDpsk.modulation, control_profile::kMcDpsk.rate};
 }
 
 inline int pilotSpacingForProfile(const OFDMControlProfile& profile) {

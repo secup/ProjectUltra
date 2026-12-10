@@ -60,7 +60,7 @@ public:
     //   [UP-CHIRP: 300→2700 Hz] [GAP] [DOWN-CHIRP: 2700→300 Hz] [GAP]
     // The pair separates CFO from timing (an up-chirp alone couples them).
     Samples generate() const {
-        size_t chirp_samples = static_cast<size_t>(config_.sample_rate * config_.duration_ms / 1000.0f);
+        size_t chirp_samples = getChirpSamples();
         size_t gap_samples = static_cast<size_t>(config_.sample_rate * config_.gap_ms / 1000.0f);
 
         Samples output(getTotalSamples(), 0.0f);
@@ -321,18 +321,18 @@ public:
     }
 
     // Get expected chirp duration in samples
-    size_t getChirpSamples() const {
-        return static_cast<size_t>(config_.sample_rate * config_.duration_ms / 1000.0f);
-    }
+    size_t getChirpSamples() const { return chirpSamplesFor(config_); }
 
-    // Get total signal duration in samples (including gaps)
-    // This matches the output of generate() exactly
-    size_t getTotalSamples() const {
-        size_t chirp_samples = getChirpSamples();
-        size_t gap_samples = static_cast<size_t>(config_.sample_rate * config_.gap_ms / 1000.0f);
-        // [up-chirp][gap][down-chirp][gap]
-        return 2 * chirp_samples + 2 * gap_samples;
+    // One sweep, and the whole dual chirp [up][gap][down][gap] as generate() emits it, for any
+    // config (the airtime model prices anchors with these, INV-AIRTIME-001).
+    static size_t chirpSamplesFor(const ChirpConfig& c) {
+        return static_cast<size_t>(c.sample_rate * c.duration_ms / 1000.0f);
     }
+    static size_t totalSamplesFor(const ChirpConfig& c) {
+        const size_t gap_samples = static_cast<size_t>(c.sample_rate * c.gap_ms / 1000.0f);
+        return 2 * chirpSamplesFor(c) + 2 * gap_samples;
+    }
+    size_t getTotalSamples() const { return totalSamplesFor(config_); }
 
     const ChirpConfig& getConfig() const { return config_; }
 

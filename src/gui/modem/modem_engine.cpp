@@ -334,9 +334,7 @@ void ModemEngine::selectTxModulationAndRate(TxFramePlan& plan) {
         const Modulation mod = isMcDpskModulation(robust_waveform_modulation_)
                                    ? robust_waveform_modulation_
                                    : rung.modulation;
-        mc.bits_per_symbol = (mod == Modulation::DBPSK || isMfskModulation(mod))
-                                 ? 1
-                                 : mod == Modulation::D8PSK ? 3 : 2;
+        mc.bits_per_symbol = MultiCarrierDPSKConfig::bitsPerSymbolFor(mod);
         streaming_encoder_->setMCDPSKConfig(mc);
         plan.modulation = mod;
         plan.code_rate = rung.code_rate;
@@ -392,7 +390,8 @@ void ModemEngine::classifyTxFrame(const Bytes& data, TxFramePlan& plan) {
 // re-acquire.
 // A turn token to a warm peer (the protocol says so: a TURNOVER answering the request it just
 // decoded, a first-try TURN_REQUEST) rides the light preamble on wideband OFDM, 0.21 s instead
-// of 1.41 s. Narrowband keeps its chirp on every burst (no structure acquisition there).
+// of 1.41 s. A 500 Hz turn token keeps its chirp (its data bursts go chirp-less since
+// 2026-12-03; its control frames do not).
 void ModemEngine::chooseTxPreamble(TxFramePlan& plan) {
     const bool light_turn_token = light_control_once_ && plan.is_turn_negotiation &&
                                   plan.waveform_mode == protocol::WaveformMode::OFDM_CHIRP;

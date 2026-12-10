@@ -225,9 +225,7 @@ void joinMcDpskSessionRung(ModemEngine& modem, const protocol::connection_policy
                            uint32_t local_hash, uint32_t peer_hash) {
     const Modulation mod = rung.modulation;
     modem.setMCDPSKProfile(rung.num_carriers, rung.samples_per_symbol,
-                           (mod == Modulation::DBPSK || isMfskModulation(mod)) ? 1
-                           : mod == Modulation::D8PSK                          ? 3
-                                                                               : 2);
+                           MultiCarrierDPSKConfig::bitsPerSymbolFor(mod));
     modem.joinConnectedSession(protocol::WaveformMode::MC_DPSK, mod, rung.code_rate);
     modem.setDataMode(mod, rung.code_rate);
     modem.setFixedFrameCodewords(rung.cw_count);

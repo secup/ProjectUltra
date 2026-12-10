@@ -20,4 +20,7 @@ inline constexpr float kWideChirpDurationMs = 500.0f;
 // centre of a 500 Hz CW/data IF filter. Each waveform sets its own sweep time.
 inline constexpr Band kNarrowChirp{1250.0f, 1750.0f};
 
+// The silence after each sweep of a dual chirp ([up][gap][down][gap]), every waveform.
+inline constexpr float kChirpGapMs = 100.0f;
+
 }  // namespace ultra::band_plan

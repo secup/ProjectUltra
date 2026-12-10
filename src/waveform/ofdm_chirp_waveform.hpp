@@ -161,6 +161,9 @@ public:
 
     Symbol getLastDataCarrierSymbolsForTesting() const;
 
+    // The dual chirp an OFDM geometry sends (the airtime model reads it, INV-AIRTIME-001).
+    static sync::ChirpConfig chirpConfigFor(const ModemConfig& config);
+
 private:
     void initComponents();
     sync::ChirpConfig getChirpConfig() const;

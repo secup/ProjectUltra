@@ -694,6 +694,15 @@ if(TARGET ultra_modem_engine_tools)
     set_tests_properties(PingGapSpectral PROPERTIES LABELS slow TIMEOUT 600)
 endif()
 
+# The airtime model (INV-AIRTIME-001) against ModemEngine's output, sample for sample: every
+# wideband and 500 Hz OFDM rung's session bursts, every MC-DPSK rung, the CONNECT, the tone ACK.
+if(TARGET ultra_modem_engine_tools)
+    add_executable(test_airtime test_airtime.cpp)
+    target_link_libraries(test_airtime PRIVATE ultra_modem_engine_tools)
+    add_test(NAME Airtime COMMAND test_airtime)
+    set_tests_properties(Airtime PROPERTIES LABELS tx TIMEOUT 300)
+endif()
+
 add_executable(test_streaming_signal_policy test_streaming_signal_policy.cpp
     ../src/sync/cfo_tracker.cpp)
 target_include_directories(test_streaming_signal_policy PRIVATE
