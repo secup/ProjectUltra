@@ -3,6 +3,23 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-APP-FILE-STATS-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P3: the GUI's file-transfer clock and goodput were written on a decode thread and read by the render thread
+**Root cause:** the GUI decodes asynchronously (`app.cpp`: `setSynchronousMode(false)`), and the protocol emits its
+file callbacks on the thread that handed it the frame - a decode thread. `App`'s FileProgress / FileReceived /
+FileSent callbacks wrote `last_effective_goodput_bps_`, `last_goodput_label_` (a `std::string`),
+`last_received_file_`, the transfer clock (`file_transfer_start_time_`, `rx_transfer_clock_armed_`,
+`last_progress_milestone_`) and the pending send (`pending_file_tx_path_`, a `std::string`, and its byte count). The
+render thread reads the goodput and its label every frame (`App::render`, the stats line), arms the transfer clock at
+an incoming burst (`renderOperateTab`) and sets the pending send (`startFileSend`). No lock: concurrent `std::string`
+write and read (the labels fit the small-string buffer, so a use-after-free was unlikely; a torn label or clock
+was not), and `startFileSend` stored the pending path only after `sendFile` returned.
+**Fix:** `App::file_stats_mutex_`, a leaf lock around every access to those fields (never held across `protocol_`,
+`appendRxLogLine` or the cancel drain); the callbacks take a snapshot under it and build their log lines after;
+`startFileSend` records the pending send before `sendFile` and clears it if the send does not start.
+**Evidence:** code reading (the GUI's async decode + the protocol's emit-on-caller-thread dispatch + the per-frame
+render read). No CTest: `App` needs the SDL/ImGui front end. Full ctest unchanged (the GUI path is not under it);
+`ultra_gui` builds clean.
+
 ### BUG-RX-COMPLETE-TIME-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P4: the last decode's time was a plain time_point shared by the decode threads and the keying thread
 **Root cause:** `ModemEngine::last_rx_complete_time_` is written by the decode threads - the primary's and, under
 dual-listen, the listener's - as they deliver frames (`deliverFrame`, `notePingHeard`, the core callbacks in

@@ -847,21 +847,30 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     protocol_.setFileProgressCallback([this](const protocol::FileTransferProgress& p) {
         // Start timing on first progress (for receiving files) — unless the RX clock
         // was already armed earlier at the first incoming burst (the honest start).
-        if (!rx_transfer_clock_armed_ && last_progress_milestone_ == 0 && !p.is_sending &&
-            p.transferred_bytes == 0) {
-            file_transfer_start_time_ = std::chrono::steady_clock::now();
-            rx_transfer_clock_armed_ = true;
-            if (p.total_bytes > 0 && p.transferred_bytes == 0) {
-                appendRxLogLine("[FILE] Receiving " + p.filename + " (" +
-                                std::to_string(p.total_bytes) + " bytes)...");
+        bool announce_receive = false;
+        int milestone = 0;
+        bool new_milestone = false;
+        {
+            std::lock_guard<std::mutex> lock(file_stats_mutex_);
+            if (!rx_transfer_clock_armed_ && last_progress_milestone_ == 0 && !p.is_sending &&
+                p.transferred_bytes == 0) {
+                file_transfer_start_time_ = std::chrono::steady_clock::now();
+                rx_transfer_clock_armed_ = true;
+                announce_receive = p.total_bytes > 0;
+            }
+            // Progress milestones (25%, 50%, 75%)
+            const int pct = static_cast<int>(p.percentage());
+            milestone = (pct / 25) * 25;  // Round down to 25, 50, 75
+            if (milestone > 0 && milestone < 100 && milestone > last_progress_milestone_) {
+                last_progress_milestone_ = milestone;
+                new_milestone = true;
             }
         }
-
-        // Log progress milestones (25%, 50%, 75%)
-        int pct = static_cast<int>(p.percentage());
-        int milestone = (pct / 25) * 25;  // Round down to 25, 50, 75
-        if (milestone > 0 && milestone < 100 && milestone > last_progress_milestone_) {
-            last_progress_milestone_ = milestone;
+        if (announce_receive) {
+            appendRxLogLine("[FILE] Receiving " + p.filename + " (" +
+                            std::to_string(p.total_bytes) + " bytes)...");
+        }
+        if (new_milestone) {
             std::string msg = "[FILE] " + std::string(p.is_sending ? "TX" : "RX") +
                               " " + std::to_string(p.transferred_bytes) + "/" +
                               std::to_string(p.total_bytes) + " bytes (" +
@@ -875,18 +884,29 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         // Receive completion means the final ACK has only been queued; it does not prove
         // the sender consumed that ACK. Completion-driven scenario teardown is therefore
         // armed only by the caller's successful FileSent callback below.
-        last_progress_milestone_ = 0;  // Reset for next transfer
-        rx_transfer_clock_armed_ = false;  // re-arm RX clock on the next incoming burst
-        auto duration = std::chrono::steady_clock::now() - file_transfer_start_time_;
-        float seconds = std::chrono::duration<float>(duration).count();
         uint32_t file_bytes = success ? safeFileSizeBytes(path) : 0;
+        float seconds = 0.0f;
+        float goodput_bps = 0.0f;
+        bool goodput_is_rx = false;
+        {
+            std::lock_guard<std::mutex> lock(file_stats_mutex_);
+            last_progress_milestone_ = 0;  // Reset for next transfer
+            rx_transfer_clock_armed_ = false;  // re-arm RX clock on the next incoming burst
+            seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() -
+                                                   file_transfer_start_time_).count();
+            if (success) {
+                if (seconds > 0.0f && file_bytes > 0) {
+                    last_effective_goodput_bps_ = (8.0f * static_cast<float>(file_bytes)) / seconds;
+                    last_goodput_label_ = "RX file";
+                }
+                last_received_file_ = path;
+            }
+            goodput_bps = last_effective_goodput_bps_;
+            goodput_is_rx = last_goodput_label_ == "RX file";
+        }
 
         std::string msg;
         if (success) {
-            if (seconds > 0.0f && file_bytes > 0) {
-                last_effective_goodput_bps_ = (8.0f * static_cast<float>(file_bytes)) / seconds;
-                last_goodput_label_ = "RX file";
-            }
             char fields[512];
             std::snprintf(fields, sizeof(fields),
                           "{\"direction\":\"rx\",\"path\":\"%s\",\"bytes\":%u,"
@@ -897,9 +917,9 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
                 "protocol", "file.transfer", fields);
             char buf[360];
-            if (last_goodput_label_ == "RX file" && last_effective_goodput_bps_ > 0.0f) {
+            if (goodput_is_rx && goodput_bps > 0.0f) {
                 snprintf(buf, sizeof(buf), "[FILE] Received %s (%u bytes, CRC ok, %.1fs, %.2f kbps)",
-                         path.c_str(), file_bytes, seconds, last_effective_goodput_bps_ / 1000.0f);
+                         path.c_str(), file_bytes, seconds, goodput_bps / 1000.0f);
             } else {
                 snprintf(buf, sizeof(buf), "[FILE] Received %s (%u bytes, CRC ok, %.1fs)",
                          path.c_str(), file_bytes, seconds);
@@ -911,7 +931,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                        "authenticated (callsigns can be faked); it was saved quarantined and is "
                        "never opened by the modem";
             }
-            last_received_file_ = path;
         } else if (error == "Transfer cancelled") {
             beginFileCancelAudioDrain("peer sender cancel");
             msg = "[FILE] Transfer cancelled";
@@ -937,31 +956,44 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         if (success && options_.disconnect_on_file_done && scenario_active_) {
             file_done_disconnect_pending_.store(true, std::memory_order_relaxed);
         }
-        last_progress_milestone_ = 0;  // Reset for next transfer
-        rx_transfer_clock_armed_ = false;  // re-arm RX clock on the next incoming burst
-        auto duration = std::chrono::steady_clock::now() - file_transfer_start_time_;
-        float seconds = std::chrono::duration<float>(duration).count();
+        float seconds = 0.0f;
+        float goodput_bps = 0.0f;
+        bool goodput_is_tx = false;
+        uint32_t tx_bytes = 0;
+        std::string tx_path;
+        {
+            std::lock_guard<std::mutex> lock(file_stats_mutex_);
+            last_progress_milestone_ = 0;  // Reset for next transfer
+            rx_transfer_clock_armed_ = false;  // re-arm RX clock on the next incoming burst
+            seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() -
+                                                   file_transfer_start_time_).count();
+            tx_bytes = pending_file_tx_payload_bytes_;
+            tx_path = pending_file_tx_path_;
+            if (success && seconds > 0.0f && tx_bytes > 0) {
+                last_effective_goodput_bps_ = (8.0f * static_cast<float>(tx_bytes)) / seconds;
+                last_goodput_label_ = "TX file";
+            }
+            goodput_bps = last_effective_goodput_bps_;
+            goodput_is_tx = last_goodput_label_ == "TX file";
+            pending_file_tx_payload_bytes_ = 0;
+            pending_file_tx_path_.clear();
+        }
 
         std::string msg;
         if (success) {
-            if (seconds > 0.0f && pending_file_tx_payload_bytes_ > 0) {
-                last_effective_goodput_bps_ =
-                    (8.0f * static_cast<float>(pending_file_tx_payload_bytes_)) / seconds;
-                last_goodput_label_ = "TX file";
-            }
             char fields[512];
             std::snprintf(fields, sizeof(fields),
                           "{\"direction\":\"tx\",\"path\":\"%s\",\"bytes\":%u,"
                           "\"seconds\":%.1f,\"success\":true}",
-                          ultra::diagnostics::jsonEscape(pending_file_tx_path_).c_str(),
-                          pending_file_tx_payload_bytes_,
+                          ultra::diagnostics::jsonEscape(tx_path).c_str(),
+                          tx_bytes,
                           seconds);
             ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
                 "protocol", "file.transfer", fields);
             char buf[196];
-            if (last_goodput_label_ == "TX file" && last_effective_goodput_bps_ > 0.0f) {
+            if (goodput_is_tx && goodput_bps > 0.0f) {
                 snprintf(buf, sizeof(buf), "[FILE] Transfer complete (%.1fs, %.2f kbps)",
-                         seconds, last_effective_goodput_bps_ / 1000.0f);
+                         seconds, goodput_bps / 1000.0f);
             } else {
                 snprintf(buf, sizeof(buf), "[FILE] Transfer complete (%.1fs)", seconds);
             }
@@ -982,8 +1014,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                 "fault", "fault.triggered",
                 "{\"reason\":\"file_transfer_failed\",\"policy\":\"emit_only\"}");
         }
-        pending_file_tx_payload_bytes_ = 0;
-        pending_file_tx_path_.clear();
         appendRxLogLine(msg);
     });
 
@@ -1706,18 +1736,25 @@ void App::logOperatorEventStats(const char* reason) {
 }
 
 bool App::startFileSend(const std::string& file_path, const std::string& success_log) {
-    last_progress_milestone_ = 0;
-    file_transfer_start_time_ = std::chrono::steady_clock::now();
     const uint32_t file_bytes = safeFileSizeBytes(file_path);
-    if (protocol_.sendFile(file_path)) {
+    {
+        // Set before the send starts: its completion callback reads them on a decode thread.
+        std::lock_guard<std::mutex> lock(file_stats_mutex_);
+        last_progress_milestone_ = 0;
+        file_transfer_start_time_ = std::chrono::steady_clock::now();
         pending_file_tx_payload_bytes_ = file_bytes;
         pending_file_tx_path_ = file_path;
+    }
+    if (protocol_.sendFile(file_path)) {
         appendRxLogLine(success_log);
         return true;
     }
 
-    pending_file_tx_payload_bytes_ = 0;
-    pending_file_tx_path_.clear();
+    {
+        std::lock_guard<std::mutex> lock(file_stats_mutex_);
+        pending_file_tx_payload_bytes_ = 0;
+        pending_file_tx_path_.clear();
+    }
     appendRxLogLine("[FILE] Failed to start transfer");
     return false;
 }
@@ -2288,9 +2325,16 @@ void App::render() {
     auto dstats = defer_monitoring ? DecoderStats{} : modem_.getDecoderStats();
     const char* mode_str = simulation_enabled_ ? "OTASIM" : (ptt_active_ ? "TX" : (radio_rx_enabled_ ? "RX" : "IDLE"));
     char goodput_text[96];
-    if (last_effective_goodput_bps_ > 0.0f) {
+    float goodput_bps = 0.0f;
+    std::string goodput_label;
+    {
+        std::lock_guard<std::mutex> lock(file_stats_mutex_);
+        goodput_bps = last_effective_goodput_bps_;
+        goodput_label = last_goodput_label_;
+    }
+    if (goodput_bps > 0.0f) {
         snprintf(goodput_text, sizeof(goodput_text), "%.2f kbps (%s)",
-                 last_effective_goodput_bps_ / 1000.0f, last_goodput_label_.c_str());
+                 goodput_bps / 1000.0f, goodput_label.c_str());
     } else {
         snprintf(goodput_text, sizeof(goodput_text), "n/a");
     }
@@ -4620,9 +4664,12 @@ void App::renderOperateTab() {
             if (burst.active) {
                 // Start the RX throughput clock HERE — at the first burst — not at the
                 // late FILE_START decode, so the receiver's kbps measures the real window.
-                if (!rx_transfer_clock_armed_) {
-                    file_transfer_start_time_ = std::chrono::steady_clock::now();
-                    rx_transfer_clock_armed_ = true;
+                {
+                    std::lock_guard<std::mutex> lock(file_stats_mutex_);
+                    if (!rx_transfer_clock_armed_) {
+                        file_transfer_start_time_ = std::chrono::steady_clock::now();
+                        rx_transfer_clock_armed_ = true;
+                    }
                 }
                 const float pulse =
                     0.55f + 0.45f * std::sin(static_cast<float>(ImGui::GetTime()) * 5.0f);
