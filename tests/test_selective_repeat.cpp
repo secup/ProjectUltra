@@ -100,6 +100,32 @@ static v2::ControlFrame makeSackAck(uint16_t seq, uint32_t bitmap) {
     return sack;
 }
 
+// A data ACK as every production station sends it: a tone burst, delivered by the sender's ACK
+// monitor as the cumulative base's low 6 bits, the 16-bit frame mask and the move epoch. (The
+// control-frame SACK is the fallback of a station without a tone transmitter; none runs one.)
+static bool toneAck(SelectiveRepeatARQ& tx, uint16_t base_seq, uint32_t bitmap,
+                    uint8_t epoch = 0) {
+    return tx.onToneBurstAck(static_cast<uint8_t>(base_seq & 0x3F), bitmap & 0xFFFFu, epoch);
+}
+
+// The receiver's ACKs as it emits them on the tone transport, recorded; delivered to `tx` too when
+// one is given.
+struct ToneAckRecord {
+    uint16_t base;
+    uint32_t bitmap;
+    bool final;
+    uint8_t epoch;
+};
+static void wireToneAcks(SelectiveRepeatARQ& rx, std::vector<ToneAckRecord>& sent,
+                         SelectiveRepeatARQ* tx = nullptr) {
+    rx.setEmitToneBurstSackCallback(
+        [&sent, tx](uint16_t base, uint32_t bitmap, bool final, uint8_t epoch) {
+            sent.push_back({base, bitmap, final, epoch});
+            if (tx) toneAck(*tx, base, bitmap, epoch);
+        });
+    rx.setToneBurstSackTransportReady(true);
+}
+
 static bool expectDataSeq(const Bytes& frame_data, uint16_t expected_seq,
                           const std::string& context) {
     auto parsed = v2::DataFrame::deserialize(frame_data);
@@ -332,9 +358,7 @@ bool test_heard_misses_count_ack_rounds_not_timeouts() {
     // The peer answers: seq 1 arrived, seq 0 did not (nothing in order -> ACK seq 0xFFFF; SACK bit
     // i is seq 0xFFFF + 1 + i, so bit 1 = seq 1). Each fresh ACK is one heard round, seq 0 missing.
     for (int round = 1; round <= 3; ++round) {
-        auto ack = v2::ControlFrame::makeNack("RX1", "TX1", 0xFFFF, 0x2);
-        ack.type = v2::FrameType::ACK;
-        tx.onFrameReceived(ack.serialize());
+        toneAck(tx, 0xFFFF, 0x2);
         if (tx.maxInFlightHeardMissCount() != round) {
             std::cout << "(heard misses " << tx.maxInFlightHeardMissCount() << ", round " << round
                       << ") ";
@@ -409,9 +433,7 @@ bool test_receive_ack() {
     channel.clear();
 
     // ACK first frame
-    auto ack = v2::ControlFrame::makeAck("RX1", "TX1", 0);
-    Bytes ack_data = ack.serialize();
-    tx.onFrameReceived(ack_data);
+    toneAck(tx, 0, 0);
 
     // Should have 1 completion
     if (completions != 1)
@@ -449,8 +471,7 @@ bool test_stale_ack_older_than_base_minus_one_is_ignored() {
     if (tx.getAvailableSlots() != 0)
         FAIL("Expected full TX window before ACK setup");
 
-    auto ack1 = v2::ControlFrame::makeAck("RX1", "TX1", 1);
-    tx.onFrameReceived(ack1.serialize());
+    toneAck(tx, 1, 0);
     if (completions != 2)
         FAIL("Setup ACK should complete seq=0..1, got completions=" +
              std::to_string(completions));
@@ -460,8 +481,7 @@ bool test_stale_ack_older_than_base_minus_one_is_ignored() {
     const size_t slots_before = tx.getAvailableSlots();
     const int completions_before = completions;
 
-    auto stale = makeSackAck(0, 0x0Cu);
-    tx.onFrameReceived(stale.serialize());
+    toneAck(tx, 0, 0x0Cu);
 
     if (tx.getAvailableSlots() != slots_before)
         FAIL("Stale ACK advanced/free'd TX window slots");
@@ -471,9 +491,11 @@ bool test_stale_ack_older_than_base_minus_one_is_ignored() {
         FAIL("Stale ACK unexpectedly triggered a retransmission");
 
     auto stats = tx.getStats();
-    if (stats.stale_acks_ignored != 1)
-        FAIL("Expected stale_acks_ignored=1, got " +
-             std::to_string(stats.stale_acks_ignored));
+    // A tone ACK outside the sent window [base-1, next-1] is refused by its support check before
+    // the ACK path (BUG-TONEACK-FABRICATION).
+    if (stats.fabricated_acks_dropped != 1)
+        FAIL("Expected fabricated_acks_dropped=1, got " +
+             std::to_string(stats.fabricated_acks_dropped));
     if (stats.sacks_received != 1)
         FAIL("Rejected stale ACK must not inflate the one accepted setup SACK");
 
@@ -503,8 +525,7 @@ bool test_future_ack_too_far_ahead_is_ignored() {
             FAIL("Failed to fill TX window at seq=" + std::to_string(i));
     }
 
-    auto future = makeSackAck(6, 0x0Fu);
-    tx.onFrameReceived(future.serialize());
+    toneAck(tx, 6, 0x0Fu);
 
     if (tx.getAvailableSlots() != 0)
         FAIL("Future ACK advanced/free'd TX window slots");
@@ -514,9 +535,11 @@ bool test_future_ack_too_far_ahead_is_ignored() {
         FAIL("Future ACK unexpectedly triggered a retransmission");
 
     auto stats = tx.getStats();
-    if (stats.future_acks_ignored != 1)
-        FAIL("Expected future_acks_ignored=1, got " +
-             std::to_string(stats.future_acks_ignored));
+    // A tone ACK outside the sent window [base-1, next-1] is refused by its support check before
+    // the ACK path (BUG-TONEACK-FABRICATION).
+    if (stats.fabricated_acks_dropped != 1)
+        FAIL("Expected fabricated_acks_dropped=1, got " +
+             std::to_string(stats.fabricated_acks_dropped));
     if (stats.sacks_received != 0)
         FAIL("Rejected future ACK must not count as an accepted SACK");
     if (stats.acks_received != 0)
@@ -654,20 +677,25 @@ bool test_rx_in_order() {
     SelectiveRepeatARQ rx(config);
     rx.setCallsigns("RX1", "TX1");
 
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
+    std::vector<ToneAckRecord> acks;
+    wireToneAcks(rx, acks);
 
     std::vector<Bytes> received;
     rx.setDataReceivedCallback([&](const Bytes& data) {
         received.push_back(data);
     });
 
-    // Receive frames in order
+    // Receive one decoded group in order, as the modem delivers a burst: its frames, then the
+    // group boundary.
+    rx.beginGroupReceive();
     for (int i = 0; i < 3; i++) {
         auto frame = v2::DataFrame::makeData("TX1", "RX1", i, Bytes{static_cast<uint8_t>(i)});
         Bytes frame_data = frame.serialize();
         rx.onFrameReceived(frame_data);
     }
+    if (!acks.empty())
+        FAIL("No ACK may leave inside a group");
+    rx.endGroupReceiveAndAck();
 
     // All 3 should be delivered
     if (received.size() != 3)
@@ -678,10 +706,9 @@ bool test_rx_in_order() {
             FAIL("Wrong payload for frame " + std::to_string(i));
     }
 
-    // Default ACK batching sends a SACK at window threshold (4 frames), not
-    // after every in-order frame. Three frames should only arm the tail timer.
-    if (channel.size() != 0)
-        FAIL("Expected no immediate SACK before default batch threshold");
+    // Exactly one tone ACK for the group: everything through seq 2, no holes.
+    if (acks.size() != 1 || acks[0].base != 2 || acks[0].bitmap != 0)
+        FAIL("Expected one cumulative ACK through seq 2 at the group boundary");
 
     PASS();
     return true;
@@ -697,8 +724,8 @@ bool test_duplicate_data_is_not_delivered_twice_and_sends_recovery_sack() {
     SelectiveRepeatARQ rx(config);
     rx.setCallsigns("RX1", "TX1");
 
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
+    std::vector<ToneAckRecord> acks;
+    wireToneAcks(rx, acks);
 
     std::vector<Bytes> received;
     rx.setDataReceivedCallback([&](const Bytes& data) {
@@ -710,25 +737,24 @@ bool test_duplicate_data_is_not_delivered_twice_and_sends_recovery_sack() {
 
     if (received.size() != 1)
         FAIL("Initial DATA seq=0 should be delivered once");
-    if (channel.size() != 0)
-        FAIL("Initial in-order frame should only arm delayed SACK at this batch size");
+    if (acks.size() != 1)
+        FAIL("A lone in-order frame is a tail: one ACK at once");
 
     rx.onFrameReceived(f0.serialize());
 
     if (received.size() != 1)
         FAIL("Duplicate DATA seq=0 was delivered twice");
-    if (channel.size() != 1)
+    if (acks.size() != 2)
         FAIL("Duplicate delivered DATA should send one recovery SACK, got " +
-             std::to_string(channel.size()));
+             std::to_string(acks.size() - 1));
 
-    auto ack = v2::ControlFrame::deserialize(channel.receive());
-    if (!ack || ack->type != v2::FrameType::ACK || ack->seq != 0)
+    if (acks.back().base != 0)
         FAIL("Duplicate DATA recovery SACK should cumulatively ACK seq=0");
-    if (v2::NackPayload::decode(ack->payload).cw_bitmap != 0)
+    if (acks.back().bitmap != 0)
         FAIL("Duplicate DATA recovery SACK should have empty current-window bitmap");
 
     rx.tick(config.sack_delay_ms);
-    if (channel.size() != 0)
+    if (acks.size() != 2)
         FAIL("Duplicate DATA left a stale delayed SACK pending");
 
     auto stats = rx.getStats();
@@ -759,8 +785,8 @@ bool test_below_window_file_salvage() {
     SelectiveRepeatARQ rx(config);
     rx.setCallsigns("RX1", "TX1");
 
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
+    std::vector<ToneAckRecord> acks;
+    wireToneAcks(rx, acks);
     std::vector<Bytes> received;
     rx.setDataReceivedCallback([&](const Bytes& data) { received.push_back(data); });
 
@@ -768,8 +794,8 @@ bool test_below_window_file_salvage() {
     rx.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, file_chunk_a).serialize());
     if (received.size() != 1)
         FAIL("In-order FILE_DATA seq=0 should deliver once");
-    if (channel.size() != 0)
-        FAIL("In-order frame below batch threshold should not SACK yet");
+    if (acks.size() != 1)
+        FAIL("A lone in-order frame is a tail: one ACK at once");
 
     // Below-window FILE_DATA (seq=0 again, DIFFERENT bytes — the regrid case):
     // must be salvaged up the delivery callback AND still emit the recovery SACK.
@@ -778,13 +804,8 @@ bool test_below_window_file_salvage() {
         FAIL("Below-window FILE_DATA was not salvaged");
     if (received[1] != file_chunk_b)
         FAIL("Salvaged payload does not match the below-window frame");
-    if (channel.size() != 1)
+    if (acks.size() != 2)
         FAIL("Salvage must not suppress the out-of-window recovery SACK");
-    {
-        auto ack = v2::ControlFrame::deserialize(channel.receive());
-        if (!ack || ack->type != v2::FrameType::ACK)
-            FAIL("Out-of-window recovery frame should still be a SACK");
-    }
 
     // Below-window FILE_START is salvaged too (idempotent at the file layer).
     rx.onFrameReceived(v2::DataFrame::makeData("TX1", "RX1", 0, file_start).serialize());
@@ -940,8 +961,8 @@ bool test_move_epoch_regrid_resend_accepted() {
     SelectiveRepeatARQ rx(config);
     rx.setCallsigns("RX1", "TX1");
 
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
+    std::vector<ToneAckRecord> acks;
+    wireToneAcks(rx, acks);
     std::vector<Bytes> received;
     rx.setDataReceivedCallback([&](const Bytes& data) { received.push_back(data); });
 
@@ -952,7 +973,7 @@ bool test_move_epoch_regrid_resend_accepted() {
     }
     if (received.size() != 3)
         FAIL("Era-0 frames should deliver in order");
-    channel.clear();
+    acks.clear();
 
     // Era 1 regrid: the sender rewound to ITS stale base 0 and re-chunked
     // DIFFERENT bytes under the retired seqs (TEXT — the payload type the interim
@@ -971,18 +992,12 @@ bool test_move_epoch_regrid_resend_accepted() {
 
     // Flush the delayed SACK and verify the epoch echo (bitmap bits 16-17 == 1).
     rx.tick(config.sack_delay_ms);
-    if (channel.size() < 1)
+    if (acks.size() < 1)
         FAIL("Expected a SACK after the delayed timer");
-    {
-        auto ack = v2::ControlFrame::deserialize(channel.receive());
-        if (!ack || ack->type != v2::FrameType::ACK)
-            FAIL("Expected an ACK-type SACK");
-        const uint32_t bitmap = v2::NackPayload::decode(ack->payload).cw_bitmap;
-        if (((bitmap >> 16) & 0x3u) != 1u)
-            FAIL("SACK must echo the adopted epoch in bitmap bits 16-17");
-        if (ack->seq != 1)
-            FAIL("SACK cumulative base should be rx_base-1 = 1 in the new era");
-    }
+    if (acks.back().epoch != 1u)
+        FAIL("SACK must echo the adopted epoch");
+    if (acks.back().base != 1)
+        FAIL("SACK cumulative base should be rx_base-1 = 1 in the new era");
 
     PASS();
     return true;
@@ -1058,33 +1073,33 @@ bool test_move_epoch_unanchored_wait_for_rebase() {
     SelectiveRepeatARQ rx(config);
     rx.setCallsigns("RX1", "TX1");
 
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
+    std::vector<ToneAckRecord> acks;
+    wireToneAcks(rx, acks);
     std::vector<Bytes> received;
     rx.setDataReceivedCallback([&](const Bytes& data) { received.push_back(data); });
 
     // Era 0 anchor point.
     rx.onFrameReceived(makeEpochData(0, Bytes{0x00}, 0, true));
     if (received.size() != 1) FAIL("Era-0 frame should deliver");
-    channel.clear();
+    acks.clear();
 
     // Era 1 arrives WITHOUT the rebase anchor (head lost): adopt, but stay silent.
     rx.onFrameReceived(makeEpochData(5, Bytes{0x00, 0x55}, 1, /*rebase=*/false));
     if (received.size() != 1)
         FAIL("Unanchored TEXT frame must not be delivered");
-    if (channel.size() != 0)
+    if (acks.size() != 0)
         FAIL("Unanchored receiver must not emit any SACK (fabrication hazard)");
 
     // FILE payloads are salvaged during the interregnum (offset-idempotent layer).
     rx.onFrameReceived(makeEpochData(6, file_chunk, 1, /*rebase=*/false));
     if (received.size() != 2 || received[1] != file_chunk)
         FAIL("Unanchored FILE frame should be salvage-delivered");
-    if (channel.size() != 0)
+    if (acks.size() != 0)
         FAIL("FILE salvage while unanchored must stay ack-silent");
 
     // Delayed timers must not leak an ack either.
     rx.tick(config.sack_delay_ms * 2);
-    if (channel.size() != 0)
+    if (acks.size() != 0)
         FAIL("No delayed SACK may fire while unanchored");
 
     // The era base arrives on the sender's RTO resend: anchor + deliver in order.
@@ -1097,7 +1112,7 @@ bool test_move_epoch_unanchored_wait_for_rebase() {
     if (received.size() != 4)
         FAIL("Post-anchor frame should deliver in order");
     rx.tick(config.sack_delay_ms);
-    if (channel.size() < 1)
+    if (acks.size() < 1)
         FAIL("Ack flow should resume after anchoring");
 
     PASS();
@@ -1264,8 +1279,8 @@ bool test_rx_out_of_order() {
     SelectiveRepeatARQ rx(config);
     rx.setCallsigns("RX1", "TX1");
 
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
+    std::vector<ToneAckRecord> acks;
+    wireToneAcks(rx, acks);
 
     std::vector<Bytes> received;
     rx.setDataReceivedCallback([&](const Bytes& data) {
@@ -1364,8 +1379,7 @@ bool test_timeout_repair_retransmits_only_missing_slot_and_resets_timer() {
         FAIL("Expected three initial DATA transmissions");
 
     // Cumulatively ACK seq=0 and SACK seq=2, leaving only seq=1 as a hole.
-    auto sack_seq2 = makeSackAck(0, 0x02u);
-    tx.onFrameReceived(sack_seq2.serialize());
+    toneAck(tx, 0, 0x02u);
 
     const size_t before_timeout_tx = transmitted.size();
     tx.tick(101);
@@ -1593,7 +1607,7 @@ bool test_ack_progress_accessor_counts_and_dedups() {
 
     // Fresh ack: cumulative through seq=1 (retires seq 0,1 -> base=2) + SACK bit1
     // (= seq 3 after the advance) -> progress = 2 + 1 = 3.
-    tx.onFrameReceived(makeSackAck(1, 0x02u).serialize());
+    toneAck(tx, 1, 0x02u);
     if (tx.lastAckProgressFrames() != 3)
         FAIL("expected progress 3 (2 retired + 1 new SACK bit), got " +
              std::to_string(tx.lastAckProgressFrames()));
@@ -1605,13 +1619,13 @@ bool test_ack_progress_accessor_counts_and_dedups() {
 
     // The identical ack re-heard inside the dedup window is SUPPRESSED by the existing
     // ack-signature dedup -> it must NOT publish a fresh (phantom-round) reading.
-    tx.onFrameReceived(makeSackAck(1, 0x02u).serialize());
+    toneAck(tx, 1, 0x02u);
     if (tx.lastAckProgressFrames() != -1)
         FAIL("duplicate ack must not publish a progress reading (phantom round)");
 
     // A fresh ZERO-progress ack (base-1 cumulative, no new SACK bit) publishes 0 —
     // the §1.1 zero-progress round signal.
-    tx.onFrameReceived(makeSackAck(1, 0x00u).serialize());
+    toneAck(tx, 1, 0x00u);
     if (tx.lastAckProgressFrames() != 0)
         FAIL("fresh no-advance/no-new-bit ack should publish progress 0, got " +
              std::to_string(tx.lastAckProgressFrames()));
@@ -1720,10 +1734,9 @@ bool test_full_exchange() {
         rx.onFrameReceived(data);
     });
 
-    // Connect RX -> TX
-    rx.setTransmitCallback([&](const Bytes& data) {
-        tx.onFrameReceived(data);
-    });
+    // Connect RX -> TX: its ACKs go back as tone bursts, as on air.
+    std::vector<ToneAckRecord> acks;
+    wireToneAcks(rx, acks, &tx);
 
     std::vector<Bytes> received;
     rx.setDataReceivedCallback([&](const Bytes& data) {
@@ -1747,9 +1760,7 @@ bool test_full_exchange() {
     if (received.size() != 10)
         FAIL("Expected 10 received, got " + std::to_string(received.size()));
 
-    // The last partial batch is intentionally ACKed by the delayed SACK timer.
-    rx.tick(config.sack_delay_ms);
-
+    // Each lone frame is a tail and is acknowledged at once.
     if (completions != 10)
         FAIL("Expected 10 completions, got " + std::to_string(completions));
 
@@ -2023,8 +2034,7 @@ bool test_transmit_round_timeout_shrinks_live_tail_after_rtt_sample() {
     if (!tx.sendDataWithFlags(Bytes{0x11}, v2::Flags::NONE))
         FAIL("failed to send RTT-training frame");
     tx.tick(200);
-    auto first_ack = v2::ControlFrame::makeAck("RX1", "TX1", 0);
-    tx.onFrameReceived(first_ack.serialize());
+    toneAck(tx, 0, 0);
 
     if (!tx.sendDataWithFlags(Bytes{0x22}, v2::Flags::NONE))
         FAIL("failed to send tail frame");
@@ -2072,7 +2082,7 @@ bool test_changed_ack_timeout_restarts_rtt_estimator() {
     if (!tx.sendDataWithFlags(Bytes{0x11}, v2::Flags::NONE))
         FAIL("failed to send RTT-training frame");
     tx.tick(200);
-    tx.onFrameReceived(v2::ControlFrame::makeAck("RX1", "TX1", 0).serialize());
+    toneAck(tx, 0, 0);
     if (tx.ackTimeoutForFrameCount(1) != 1000)
         FAIL("legacy RTO must sit at the configured timeout after a sample");
 
@@ -2162,8 +2172,7 @@ bool test_transmitted_round_suspends_wrapped_window_slots() {
     for (uint16_t seq = 0; seq < 14; ++seq) {
         if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(seq)}, v2::Flags::NONE))
             FAIL("failed to advance the TX base for wrapped-slot setup");
-        auto ack = v2::ControlFrame::makeAck("RX1", "TX1", seq);
-        tx.onFrameReceived(ack.serialize());
+        toneAck(tx, seq, 0);
     }
     if (!tx.sendDataWithFlags(Bytes{0xA0}, v2::Flags::NONE) || !tx.sendDataWithFlags(Bytes{0xB0}, v2::Flags::NONE))
         FAIL("failed to seed wrapped live slots seq14/15");
