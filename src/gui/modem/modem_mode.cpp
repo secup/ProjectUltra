@@ -197,6 +197,7 @@ void ModemEngine::joinConnectedSession(protocol::WaveformMode mode, Modulation m
 void ModemEngine::crossConnectedWaveform(protocol::WaveformMode mode, Modulation mod,
                                          CodeRate rate, int cw_count, int mc_dpsk_num_carriers,
                                          int mc_dpsk_samples_per_symbol) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-TX-PLAN-FIELDS-CROSS-THREAD
     LOG_MODEM(INFO, "[%s] Waveform crossing: %s -> %s %s %s cw=%d", log_prefix_.c_str(),
               protocol::waveformModeToString(waveform_mode_), protocol::waveformModeToString(mode),
               modulationToString(mod), codeRateToString(rate), cw_count);
@@ -227,6 +228,7 @@ void ModemEngine::crossConnectedWaveform(protocol::WaveformMode mode, Modulation
 }
 
 void ModemEngine::setConnectWaveform(protocol::WaveformMode mode) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-TX-PLAN-FIELDS-CROSS-THREAD
     LOG_MODEM(INFO, "Switching connect waveform: %s -> %s",
               protocol::waveformModeToString(connect_waveform_),
               protocol::waveformModeToString(mode));
@@ -371,6 +373,7 @@ void ModemEngine::setConnected(bool connected) {
 }
 
 void ModemEngine::setHandshakeComplete(bool complete) {
+    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-TX-PLAN-FIELDS-CROSS-THREAD
     if (handshake_complete_ == complete) return;
 
     handshake_complete_ = complete;

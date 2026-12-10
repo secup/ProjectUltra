@@ -2386,7 +2386,8 @@ thread. Any other thread only posts:
   callsign) is an `AtomicLabel`, never a plain `std::string` (BUG-FILTER-CALLSIGN-CROSS-THREAD).
 - The TX encoder has no thread: every `ModemEngine` function that touches it (or the TX config it reads) holds
   `tx_mutex_`. Lock order: protocol mutex -> `tx_mutex_` -> a decoder's ring mutex; nothing under `tx_mutex_` calls the
-  protocol (BUG-ENCODER-CROSS-THREAD).
+  protocol (BUG-ENCODER-CROSS-THREAD). So does every writer of a field the TX plan reads (data mode, `config_`,
+  the one-shot TX flags, the handshake state): a crossing is one step to a transmit (BUG-TX-PLAN-FIELDS-CROSS-THREAD).
 - `StreamingDecoder::setBurstGroupSize` is a request: the owner applies it, and decides the descriptor lock there
   (BUG-BURST-GROUP-SIZE-CROSS-THREAD).
 
@@ -2398,7 +2399,7 @@ BUG-TONE-MONITOR-ARM-CROSS-THREAD).
 
 **Check:** a new member the decode thread touches during a pass: if any other thread can write it, give it a
 requested copy (or an atomic request flag) and apply it at the owner's boundary. Prove with
-`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters|listener|callsign|encoder|groupsize> build/tests/test_reset_feed_race` under TSan
+`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters|listener|callsign|encoder|groupsize|crossing> build/tests/test_reset_feed_race` under TSan
 (`docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md`).
 
 ### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)

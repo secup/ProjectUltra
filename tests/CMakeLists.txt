@@ -1179,6 +1179,10 @@ set_tests_properties(ResetFeedRaceEncoder PROPERTIES TIMEOUT 300
 add_test(NAME ResetFeedRaceGroupSize COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceGroupSize PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=groupsize")
+# A waveform crossing while the tick keys a queued frame (BUG-TX-PLAN-FIELDS-CROSS-THREAD).
+add_test(NAME ResetFeedRaceCrossing COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceCrossing PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=crossing")
 
 # BUG-CONNECTED-DATAMODE-OVERTAKEN: the connect pick, set after CONNECTED, is what the receiver runs.
 add_executable(test_connected_datamode_order
