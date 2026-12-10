@@ -2371,6 +2371,10 @@ thread. Any other thread only posts:
 - The tone-ACK monitor is the FEEDER's (it buffers and detects inside `feedAudio`). Arms, re-arms and its three hooks
   are posted under `tone_arm_mutex_` (`postToneMonitorArm`, `:380`) and applied at `feedAudio` entry
   (`applyPendingToneMonitorArm`, `:397`). Other threads read the armed state and the detection count from atomics.
+- Cross-thread reads go through published copies, never the owner's working fields. The decode profile
+  (modulation, rate) is one atomic word the owner stores after its boundary's applies and at the end of each pass
+  (`publishDataModeLocked`), so a rung tried and restored inside a pass is never seen and the pair never tears
+  (BUG-DECODER-MOD-GETTER-UNLOCKED); a reader that needs both calls `getDataMode` / `getDecoderDataMode`.
 
 **Why:** the session changes on whatever thread ends or enters it: the protocol tick, the GUI, the TNC reactor, the
 decode thread delivering a frame, the feeding thread delivering a tone CONNECT_ACK. Writes under the ring mutex did
@@ -2380,7 +2384,7 @@ BUG-TONE-MONITOR-ARM-CROSS-THREAD).
 
 **Check:** a new member the decode thread touches during a pass: if any other thread can write it, give it a
 requested copy (or an atomic request flag) and apply it at the owner's boundary. Prove with
-`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack> build/tests/test_reset_feed_race` under TSan
+`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters> build/tests/test_reset_feed_race` under TSan
 (`docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md`).
 
 ### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)

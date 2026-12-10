@@ -3971,8 +3971,7 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
             // from the negotiated baseline (data_mod / data_rate), highlight the
             // drop in yellow so the operator can SEE the modem adapting in real
             // time — restores to normal color when it climbs back.
-            const Modulation live_mod = modem_.getDecoderModulation();
-            const CodeRate live_rate = modem_.getDecoderCodeRate();
+            const auto [live_mod, live_rate] = modem_.getDecoderDataMode();
             const bool adapted = (live_mod != data_mod) || (live_rate != data_rate);
             if (adapted) {
                 ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.2f, 1.0f),

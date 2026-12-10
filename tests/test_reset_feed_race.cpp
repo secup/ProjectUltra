@@ -96,6 +96,85 @@ int main() {
         return 0;
     }
 
+    if (mode == "getters") {
+        // BUG-DECODER-MOD-GETTER-UNLOCKED: the GUI's RX panel (app.cpp), the monitor and replay read
+        // the decoder's modulation / code rate while the decode thread writes them (applies at its
+        // boundary, rung trials, the monitor rung ladder inside a pass). Here a session thread
+        // moves the data mode between two profiles while the engine's decode thread decodes OFDM
+        // frames, and a third thread polls the getters. Every pair read must be one the decoder
+        // was at - never one profile's modulation with the other's rate. Under TSan the unlocked
+        // field reads reported; the published word does not.
+        ModemEngine tx;
+        tx.setLogPrefix("ALPHA");
+        tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        const int cw = tx.getFixedFrameCodewords();
+        std::vector<float> ofdm(kFs / 2, 0.0f);
+        for (int k = 0; k < 16; ++k) {
+            const std::string text = "getter frame " + std::to_string(k);
+            const auto frame = tx.transmit(protocol::v2::makeFixedDataFrame(
+                                               "ALPHA", "BRAVO", static_cast<uint16_t>(k + 1),
+                                               Bytes(text.begin(), text.end()), CodeRate::R1_2, cw)
+                                               .serialize());
+            ofdm.insert(ofdm.end(), frame.begin(), frame.end());
+            ofdm.insert(ofdm.end(), kFs / 4, 0.0f);
+        }
+        for (auto& v : ofdm) v += static_cast<float>(noise(rng));
+        ModemEngine rx;
+        rx.setLogPrefix("BRAVO");
+        rx.setSynchronousMode(false);
+        rx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        const std::pair<Modulation, CodeRate> a{Modulation::QPSK, CodeRate::R1_2};
+        const std::pair<Modulation, CodeRate> b{Modulation::QAM16, CodeRate::R2_3};
+        const auto start = rx.getDecoderDataMode();
+        std::atomic<bool> done{false};
+        std::atomic<long long> reads{0}, seen_a{0}, seen_b{0}, foreign{0};
+        std::thread session([&] {
+            int k = 0;
+            while (!done.load()) {
+                const auto& p = (k++ % 2) ? b : a;
+                rx.setDataMode(p.first, p.second);
+                std::this_thread::sleep_for(std::chrono::milliseconds(7));
+            }
+        });
+        std::thread poller([&] {
+            while (!done.load()) {
+                const auto p = rx.getDecoderDataMode();
+                const Modulation m = rx.getDecoderModulation();
+                const CodeRate r = rx.getDecoderCodeRate();
+                (void)m;
+                (void)r;
+                reads.fetch_add(1);
+                if (p == a) {
+                    seen_a.fetch_add(1);
+                } else if (p == b) {
+                    seen_b.fetch_add(1);
+                } else if (p != start) {
+                    if (foreign.fetch_add(1) < 5) {
+                        std::printf("  read %s %s - neither profile set\n", modulationToString(p.first),
+                                    codeRateToString(p.second));
+                    }
+                }
+                std::this_thread::yield();
+            }
+        });
+        for (int pass = 0; pass < 2; ++pass) {
+            for (size_t i = 0; i < ofdm.size(); i += kChunk) {
+                rx.feedAudio(ofdm.data() + i, std::min(kChunk, ofdm.size() - i));
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        done.store(true);
+        session.join();
+        poller.join();
+        rx.setConnected(false);
+        const bool ok = foreign.load() == 0 && seen_a.load() > 0 && seen_b.load() > 0;
+        std::printf("%s decoder data-mode getters polled from a third thread: %lld reads, %lld at "
+                    "QPSK R1/2, %lld at 16QAM R2/3, %lld neither\n",
+                    ok ? "[PASS]" : "[FAIL]", reads.load(), seen_a.load(), seen_b.load(),
+                    foreign.load());
+        return ok ? 0 : 1;
+    }
+
     if (mode == "toneack") {
         // The session STARTS on the feeding thread: a tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001)
         // is detected by the tone monitor inside ModemEngine::feedAudio, and its callback

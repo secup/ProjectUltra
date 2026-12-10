@@ -21,7 +21,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P1 | none |
 | P2 | BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
-| P4 | BUG-DECODER-MOD-GETTER-UNLOCKED, "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
+| P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK, BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED |
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
@@ -84,14 +84,6 @@ OFDM pick behind the filter (QPSK R1/2 with 46 % of the carriers removed) - **fi
 demodulated, and R1/4 carries the filter; GUI 2 of 3 seeds 40 -> 250 bps). When the members are not even acquired
 (the third seed) nothing reads the channel and the follow still crosses to MC-DPSK. An operator behind a narrow
 filter still does best at 500 Hz.
-
-### BUG-DECODER-MOD-GETTER-UNLOCKED (open, 2026-12-08; whole-codebase audit, threading, code reading) — P4: the decoder's modulation/rate getters read the decode thread's fields without a lock
-`ModemEngine::getDecoderModulation` / `getDecoderCodeRate` (`modem_engine.hpp:516-521`) read the primary decoder's
-`current_modulation_` / `code_rate_` (plain) while the decode thread writes them at apply (e.g.
-`streaming_ofdm_decode.cpp:4378`): a formal data race. Consumers are display (`app.cpp:3974`), the monitor
-(`monitor_station.cpp:622`, never transmits) and the replay tool (`replay_runner.cpp:47`); no TX or protocol decision
-reads them. Fix shape: the owner publishes them (with the rest of the receiver's results) in a small struct under the
-ring mutex at its boundary (docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md, "Cross-thread getters").
 
 ### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
 A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after

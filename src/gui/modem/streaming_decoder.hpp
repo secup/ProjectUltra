@@ -65,6 +65,7 @@
 #include <limits>
 #include <chrono>
 #include <optional>
+#include <utility>
 
 namespace ultra {
 class MCDPSKWaveform;
@@ -312,11 +313,18 @@ public:
     // Called when connection is established with negotiated settings
     void setDataMode(Modulation mod, CodeRate rate);
 
-    // §14.36 live GUI display: the decoder's CURRENT rate/modulation, including
-    // any mid-transfer descriptor-driven switch (applyDataModeUnlocked). Reads
-    // are safe without a lock (single-word atomics-equivalent on assignment).
-    CodeRate getCodeRate() const { return code_rate_; }
-    Modulation getModulation() const { return current_modulation_; }
+    // §14.36 live GUI display: the decoder's rate/modulation as of its last completed pass,
+    // including any mid-transfer descriptor-driven switch (applyDataModeUnlocked). Any thread:
+    // they read the owner's published pair (publishDataModeLocked), never current_modulation_ /
+    // code_rate_, which the decode thread writes - a monitor rung trial and its restore inside one
+    // pass are never seen, and the pair never tears (BUG-DECODER-MOD-GETTER-UNLOCKED).
+    CodeRate getCodeRate() const { return publishedDataMode().rate; }
+    Modulation getModulation() const { return publishedDataMode().mod; }
+    // Both from one load: a reader that needs the pair (the RX panel) calls this, not the two above.
+    std::pair<Modulation, CodeRate> getDataMode() const {
+        const DataModePair p = publishedDataMode();
+        return {p.mod, p.rate};
+    }
 
     // Set FEC codec type (for dynamic codec switching based on SNR)
     // Recreates the codec if type changes
@@ -1849,8 +1857,30 @@ private:
     MultiCarrierDPSKConfig mc_dpsk_config_ = mc_dpsk_presets::level8();
     int ofdm_carriers_ = 30;    // OFDM carrier count (default 30 for standard mode)
     int ofdm_data_carriers_ = 30;  // Data carriers after pilot allocation
+    // The decode profile: the decode thread's (INV-DECODER-OWNER-001) - it moves inside a pass
+    // (rung trials, the monitor rung ladder). Other threads read published_data_mode_.
     Modulation current_modulation_ = Modulation::DQPSK;  // Current data modulation
     CodeRate code_rate_ = CodeRate::R1_4;  // Code rate for FEC decode
+    // (modulation << 8 | rate): one word, so a reader never pairs one profile's modulation with
+    // another's rate. Stored by the owner only (publishDataModeLocked) - at the end of each
+    // processBuffer pass and after an apply made in owner context.
+    static constexpr uint16_t packDataMode(Modulation mod, CodeRate rate) {
+        return static_cast<uint16_t>((static_cast<uint16_t>(mod) << 8) |
+                                     static_cast<uint16_t>(rate));
+    }
+    std::atomic<uint16_t> published_data_mode_{packDataMode(Modulation::DQPSK, CodeRate::R1_4)};
+    struct DataModePair {
+        Modulation mod;
+        CodeRate rate;
+    };
+    DataModePair publishedDataMode() const {
+        const uint16_t w = published_data_mode_.load(std::memory_order_acquire);
+        return {static_cast<Modulation>(w >> 8), static_cast<CodeRate>(w & 0xFF)};
+    }
+    void publishDataModeLocked() {
+        published_data_mode_.store(packDataMode(current_modulation_, code_rate_),
+                                   std::memory_order_release);
+    }
 
     // The FEC codec lives in frame_decoder_ (.codec_).
     uint64_t carrier_mask_ = UINT64_MAX;

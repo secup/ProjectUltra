@@ -704,6 +704,8 @@ void StreamingDecoder::processBuffer() {
             endRungTrialLocked();
         }
         syncStructurePriorGridLocked();
+        // The boundary's applies, visible to other threads' getters (BUG-DECODER-MOD-GETTER-UNLOCKED).
+        publishDataModeLocked();
 
         // BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV: release waveforms retired by a
         // setMode() swap on the protocol/GUI thread. THIS is the only safe point —
@@ -715,10 +717,16 @@ void StreamingDecoder::processBuffer() {
     // From here to the return this decoder's pass is in flight: a setter called on this thread from
     // a callback posts instead of applying (ownerContextLocked).
     in_pass_ = true;
+    // At the pass's end, on every return: the decode profile it leaves is published (a monitor rung
+    // trial and its restore inside the pass never were, BUG-DECODER-MOD-GETTER-UNLOCKED). The
+    // profile is this thread's; reading it here needs no lock.
     struct PassEnd {
-        bool& flag;
-        ~PassEnd() { flag = false; }
-    } pass_end{in_pass_};
+        StreamingDecoder& self;
+        ~PassEnd() {
+            self.publishDataModeLocked();
+            self.in_pass_ = false;
+        }
+    } pass_end{*this};
 
     // BUG-HALFOPEN-CONNECT: a responder switches its primary decoder to OFDM
     // immediately after sending CONNECT_ACK.  If that ACK was lost, the peer's
@@ -1317,6 +1325,7 @@ void StreamingDecoder::applyPendingConfigForTesting() {
     applyPendingConnectedOFDMMode();
     applyPendingMCDPSKConfig();
     applyPendingDescriptorDataMode();
+    publishDataModeLocked();
 }
 
 void StreamingDecoder::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
@@ -1676,7 +1685,7 @@ std::vector<std::complex<float>> StreamingDecoder::getConstellationSymbols() con
 
 Modulation StreamingDecoder::getConstellationModulation() const {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    return constellation_mod_cache_valid_ ? constellation_mod_cache_ : current_modulation_;
+    return constellation_mod_cache_valid_ ? constellation_mod_cache_ : publishedDataMode().mod;
 }
 
 // The receiver's floor learned before absolute sample `abs` (the newest snapshot taken at or before

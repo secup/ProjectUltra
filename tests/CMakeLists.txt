@@ -1158,6 +1158,10 @@ set_tests_properties(ResetFeedRace PROPERTIES TIMEOUT 300)
 add_test(NAME ResetFeedRaceToneAck COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceToneAck PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=toneack")
+# The decoder's data-mode getters polled from a third thread (BUG-DECODER-MOD-GETTER-UNLOCKED).
+add_test(NAME ResetFeedRaceGetters COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceGetters PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=getters")
 
 # Idle-noise SNR calibration — needs the idle-noise estimator, not SimulatedStation.
 add_executable(test_idle_noise_snr_calibration

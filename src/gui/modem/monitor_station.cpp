@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <tuple>
 #include <utility>
 
 namespace ultra {
@@ -685,8 +686,7 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
     m.setDecodeObserver([r](const DecodeResult& result) { r->last = result; });
     auto modeOf = [r](Report& rep, const DecodeResult* result) {
         rep.waveform = r->modem.getWaveformMode();
-        rep.modulation = r->modem.getDecoderModulation();
-        rep.code_rate = r->modem.getDecoderCodeRate();
+        std::tie(rep.modulation, rep.code_rate) = r->modem.getDecoderDataMode();
         if (result && result->decoded_mcdpsk) {
             rep.waveform = WaveformMode::MC_DPSK;
             if (result->decoded_mcdpsk_mod != Modulation::AUTO) {

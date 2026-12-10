@@ -19,6 +19,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 #include <cmath>
 #include <mutex>
@@ -548,6 +549,11 @@ public:
     }
     Modulation getDecoderModulation() const {
         return streaming_decoder_ ? streaming_decoder_->getModulation() : Modulation::DQPSK;
+    }
+    // The pair from one published word (BUG-DECODER-MOD-GETTER-UNLOCKED): any thread.
+    std::pair<Modulation, CodeRate> getDecoderDataMode() const {
+        return streaming_decoder_ ? streaming_decoder_->getDataMode()
+                                  : std::pair<Modulation, CodeRate>{Modulation::DQPSK, CodeRate::AUTO};
     }
     void setMCDPSKConfig(const MultiCarrierDPSKConfig& config);
     void setMCDPSKProfile(int num_carriers, int samples_per_symbol, int bits_per_symbol) {
