@@ -72,7 +72,7 @@ mic / rig audio input
 | StreamingDecoder circular buffer | 480,000 samples (~10 s) | Advance read/search position and count overflow event |
 
 Notes:
-- `ModemEngine` keeps `MAX_PENDING_SAMPLES` as a guard constant, but RX decode is handled by `StreamingDecoder`.
+- RX decode is handled by `StreamingDecoder`, whose sync ring holds 50 s (`SyncRingBuffer::kDefaultBufferSamples`).
 
 ---
 

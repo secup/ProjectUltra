@@ -13,6 +13,15 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the never-read MAX_PENDING_SAMPLES deleted (no behaviour change)
+
+`ModemEngine::MAX_PENDING_SAMPLES` (960000, "20 s") was read by no code, yet CLAUDE.md listed it as the testing
+invariant "Buffer limit" (found by win dev with A3). The receiver's real bound is the sync ring's 50 s
+(`SyncRingBuffer::kDefaultBufferSamples`). The constant is deleted, and CLAUDE.md, AUDIO_SYSTEM.md, the MAP's monitor-runner
+row and `MonitorRunner::kAudioQueueSamples`' comment now state the real bounds. Build only.
+
+---
+
 ## 2026-12-10: the peer's transmit release is the session's (BUG-PEER-TX-RELEASE-NOT-SESSION-SCOPED, A5)
 
 **What was broken:** every CONNECT heard, a refused third station's too, replaced the transmit release our

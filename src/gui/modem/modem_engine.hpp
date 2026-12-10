@@ -822,9 +822,6 @@ private:
     void notifyFrameParsed(const Bytes& frame_data, protocol::v2::FrameType frame_type);
     void updateStats(std::function<void(LoopbackStats&)> updater);
 
-    // Buffer limit
-    static constexpr size_t MAX_PENDING_SAMPLES = 960000;
-
     // Statistics
     LoopbackStats stats_;
     mutable std::mutex stats_mutex_;

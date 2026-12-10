@@ -37,8 +37,8 @@ namespace gui {
 
 class MonitorRunner {
 public:
-    // The audio the ring holds: the 20 s a station's own receiver may hold pending
-    // (ModemEngine::MAX_PENDING_SAMPLES, 960000 samples at 48 kHz - the testing invariant).
+    // The audio the ring holds: 20 s at 48 kHz (a station's own receiver holds 50 s,
+    // SyncRingBuffer::kDefaultBufferSamples).
     static constexpr size_t kAudioQueueSamples = 960000;
     // The block the monitor station is fed: 20 ms at 48 kHz, as `ultra prx --monitor` and the
     // replay feed it (the corpus gate's block alignment).

@@ -93,7 +93,8 @@ results; see docs/CHANGELOG.md):
 
 **Testing invariants:**
 - SINGLE ModemEngine instance for the entire audio stream (continuous RX)
-- Buffer limit: `MAX_PENDING_SAMPLES = 960000` (20 s at 48 kHz)
+- Receive buffer: the decoder's sync ring holds 50 s at 48 kHz (`SyncRingBuffer::kDefaultBufferSamples` = 2400000).
+  (`ModemEngine::MAX_PENDING_SAMPLES`, "20 s", was never read and was deleted 2026-12-10.)
 - `ultra_gui` feeds RX audio from its render loop, so that loop must never wait on the display: no
   vsync, self-paced at ~60 Hz (BUG-GUI-DISPLAY-SLEEP-STALL, fixed 2026-11-09 — with vsync, a sleeping
   display froze the receiver). The gate script still holds `caffeinate -dimsu -w $$`
