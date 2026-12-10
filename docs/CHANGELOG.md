@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a message after an abandoned file arrives whole (BUG-MESSAGE-FRAGMENT-EATEN-BY-STALE-FILE)
+
+**What was broken:** after a file whose FILE_CANCEL was lost, the receiver stayed RECEIVING and offered the next
+message's / data block's fragments to the file layer: 0x02 fragments were cut out, a 0x01 one opened a phantom receive.
+
+**What changed:** `Connection::handleDataPayload` (`connection_handlers.cpp`): the inside-an-object guard holds while a
+file is received too, and an in-order non-file payload during a receive abandons it (`abandonReceive`; the sender is
+serial). INV-FILE-START-ORDER-001 extended.
+
+**Test verification:** `ConnectionAdaptive` `test_object_after_abandoned_file_is_delivered_whole`: 0 of 29 bytes and a
+phantom receive before, the whole block and one "Transfer cancelled" after. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: callsigns carried exactly, up to 11 characters and an SSID - WIRE BREAK (BUG-CALLSIGN-CUT-TO-8)
 
 **What was broken:** every path cut a callsign to 8 characters, the legal station ID included (8P/VE2ABC identified as

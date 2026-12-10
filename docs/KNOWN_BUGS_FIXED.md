@@ -3,6 +3,24 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MESSAGE-FRAGMENT-EATEN-BY-STALE-FILE (FIXED 2026-12-10; receive-path audit) — P2 (protocol): a block sent after an abandoned file vanished
+**Root cause:** the BUG-FRAGMENT-ROUTED-AS-FILE guard (inside an object's reassembly a fragment is content) stood down
+while a file was being received (`mid_object = rx_reassembly_active_ && state != RECEIVING`). A sender cancels a file
+and the one FILE_CANCEL is lost: the receiver stays RECEIVING (the sender holds the turn, so no TURNOVER; nothing
+re-asserts the cancel to it). The sender's next text message or TNC data-port block then had every fragment offered
+to the file layer: one starting 0x02 was taken as FILE_DATA (cut out of the object), one starting 0x01 as an in-order
+FILE_START of another transfer - the stale receive reported cancelled (a TNC ends its session) and a PHANTOM receive
+opened with a garbage size and name, which went on eating fragments. Random binary: ~0.8 % per fragment per byte.
+**Fix:** the guard holds in every state. And since the sender runs one operation at a time (a message starts only
+once its file stopped SENDING with nothing in flight, `hasLocalOutboundDataTurn`; a file never starts with fragments
+pending), an in-order payload the file layer does not own, arriving while RECEIVING, ends the stale receive
+(`FileTransferController::abandonReceive`: reported cancelled, its late frames dropped) - INV-FILE-START-ORDER-001's
+rule for an in-order FILE_START, extended.
+**Evidence:** `ConnectionAdaptive` `test_object_after_abandoned_file_is_delivered_whole` (FILE_START of transfer 7,
+then a 3-fragment binary block whose fragments start 0x05 / 0x02 / 0x01): before, 0 of 29 bytes delivered and a
+phantom receive left open; after, the block whole, "Transfer cancelled" once, no receive open. ctest 186/186
+(Windows Release).
+
 ### BUG-CALLSIGN-CUT-TO-8 (FIXED 2026-12-10; WIRE BREAK; found with BUG-TNC-PORTABLE-CALL-REFUSED) — P2 (protocol, legal identification): every callsign was cut to 8 characters
 **Root cause:** `sanitizeCallsign` stopped at `CALLSIGN_LEN` = 8, applied wherever a callsign enters the protocol
 (`Connection::setLocalCallsign`, `connect`, the ARQ, the TNC bridge, `ultra_tnc --callsign`) and in the station-ID
