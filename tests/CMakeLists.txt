@@ -1162,6 +1162,10 @@ set_tests_properties(ResetFeedRaceToneAck PROPERTIES TIMEOUT 300
 add_test(NAME ResetFeedRaceGetters COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceGetters PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=getters")
+# The engine's stored decoder settings re-applied to a running listener (BUG-LISTENER-SETTINGS-CROSS-THREAD).
+add_test(NAME ResetFeedRaceListener COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceListener PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=listener")
 
 # BUG-CONNECTED-DATAMODE-OVERTAKEN: the connect pick, set after CONNECTED, is what the receiver runs.
 add_executable(test_connected_datamode_order

@@ -96,6 +96,75 @@ int main() {
         return 0;
     }
 
+    if (mode == "listener") {
+        // BUG-LISTENER-SETTINGS-CROSS-THREAD: every session start (setConnected -> updateDualListen)
+        // and every dual-listen role flip (setWaveformMode) re-applies the engine's stored decoder
+        // settings (applyStoredDecoderSettings) to the listener, whose decode thread is running:
+        // the log prefix (a std::string its threads print), the HARQ buffer, burst transport, the
+        // carrier-LDPC flag, real-time audio. Here a session thread cycles connect / flip / end and
+        // changes those settings (the log prefix as a runtime callsign change does, longer than the
+        // small-string buffer so it reallocates) while the feeding thread drives both decoders.
+        ModemEngine tx;
+        tx.setLogPrefix("ALPHA");
+        tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        const int cw = tx.getFixedFrameCodewords();
+        std::vector<float> ofdm(kFs / 2, 0.0f);
+        for (int k = 0; k < 16; ++k) {
+            const std::string text = "listener frame " + std::to_string(k);
+            const auto frame = tx.transmit(protocol::v2::makeFixedDataFrame(
+                                               "ALPHA", "BRAVO", static_cast<uint16_t>(k + 1),
+                                               Bytes(text.begin(), text.end()), CodeRate::R1_2, cw)
+                                               .serialize());
+            ofdm.insert(ofdm.end(), frame.begin(), frame.end());
+            ofdm.insert(ofdm.end(), kFs / 4, 0.0f);
+            if (k % 4 == 3) ofdm.insert(ofdm.end(), air.begin(), air.begin() + air.size() / 6);
+        }
+        for (auto& v : ofdm) v += static_cast<float>(noise(rng));
+        ModemEngine rx;
+        rx.setLogPrefix("BRAVO");
+        rx.setSynchronousMode(false);
+        fec::SoftCombineBuffer harq_a, harq_b;
+        rx.setSoftCombineBuffer(&harq_a);
+        rx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        std::atomic<bool> done{false};
+        std::atomic<int> cycles{0};
+        std::thread session([&] {
+            int k = 0;
+            while (!done.load()) {
+                rx.setLogPrefix(k % 2 ? "BRAVO" : "BRAVO-AFTER-A-CALLSIGN-CHANGE-" + std::to_string(k % 7));
+                rx.setSoftCombineBuffer(k % 2 ? &harq_a : &harq_b);
+                rx.setCarrierLdpcInterleaver(k % 3 == 0);
+                rx.setBurstTransportRxEnabled(k % 5 != 0);
+                // A role flip (modem_mode.cpp, applyStoredDecoderSettings on the new listener).
+                rx.setWaveformMode(k % 2 ? protocol::WaveformMode::MC_DPSK
+                                         : protocol::WaveformMode::OFDM_CHIRP);
+                if (k % 4 == 3) {
+                    // A session ends and the next starts: updateDualListen re-applies to the
+                    // listener whose thread is still running.
+                    rx.setConnected(false);
+                    rx.setWaveformMode(protocol::WaveformMode::OFDM_CHIRP);
+                    rx.setConnected(true);
+                }
+                ++k;
+                cycles.fetch_add(1);
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            }
+        });
+        for (int pass = 0; pass < 2; ++pass) {
+            for (size_t i = 0; i < ofdm.size(); i += kChunk) {
+                rx.feedAudio(ofdm.data() + i, std::min(kChunk, ofdm.size() - i));
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        done.store(true);
+        session.join();
+        rx.setConnected(false);
+        std::printf("[PASS] listener settings re-applied %d times while both decoders ran (no "
+                    "crash; run under TSan for the race verdict)\n",
+                    cycles.load());
+        return 0;
+    }
+
     if (mode == "getters") {
         // BUG-DECODER-MOD-GETTER-UNLOCKED: the GUI's RX panel (app.cpp), the monitor and replay read
         // the decoder's modulation / code rate while the decode thread writes them (applies at its

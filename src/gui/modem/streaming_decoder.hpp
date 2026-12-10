@@ -33,6 +33,7 @@
 //   // Shutdown:
 //   decoder.stop();  // Wakes decode thread to exit
 
+#include "ultra/log_prefix.hpp"
 #include "waveform/waveform_interface.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "ofdm/doppler_coherence_estimator.hpp"
@@ -373,7 +374,10 @@ public:
         tone_ack_handshake_prior_hz_.store(offset_hz, std::memory_order_release);
     }
 
-    void setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) { harq_buffer_ = buffer; }
+    // Posted (a requested copy under the ring mutex), applied by the owner at its boundary - the
+    // engine re-applies its stored settings to a decoder whose thread is running
+    // (applyStoredDecoderSettings, BUG-LISTENER-SETTINGS-CROSS-THREAD).
+    void setSoftCombineBuffer(fec::SoftCombineBuffer* buffer);
 
     // Burst group size (frames per physical group) when no descriptor declares it.
     void setBurstGroupSize(int size);
@@ -433,7 +437,7 @@ public:
     // Enable §14.27 burst-transport RX: finalizeBurstGroup emits the group as a
     // unit via the burst-group callback and suppresses per-frame queue delivery
     // (so the file group does not also double-process through the SR-ARQ path).
-    void setBurstTransportRxEnabled(bool enabled) { burst_transport_rx_ = enabled; }
+    void setBurstTransportRxEnabled(bool enabled);  // posted, as setSoftCombineBuffer
     void setPingCallback(StreamingPingCallback callback) { ping_callback_ = callback; }
     void setDataSyncAcceptedCallback(DataSyncAcceptedCallback callback) { data_sync_accepted_callback_ = callback; }
     // #70 stage 2: handshake-stage gate for the robust idle PING. TRUE when the
@@ -1889,7 +1893,9 @@ private:
 
     // The FEC codec lives in frame_decoder_ (.codec_).
     uint64_t carrier_mask_ = UINT64_MAX;
-    bool use_carrier_ldpc_interleaver_ = false;
+    bool use_carrier_ldpc_interleaver_ = false;  // applied: the decode pass reads it
+    // Requested (ring mutex). The owner's own call (the descriptor intercept, mid-pass) writes both.
+    bool req_use_carrier_ldpc_interleaver_ = false;
     // Written by the engine's thread (setFixedFrameCodewords), read by the decode thread to size
     // every fixed and compact frame (ThreadSanitizer: a plain int raced, EngineConcurrency).
     std::atomic<int> fixed_frame_codewords_{v2::kDefaultFixedFrameCodewords};
@@ -1937,8 +1943,10 @@ private:
     // file path, so every StreamingDecoder owner (GUI ModemEngine, raw ultra_tnc/
     // measure_ack_fer) gets it without a separate enable call.
     bool burst_transport_rx_ = true;
+    bool req_burst_transport_rx_ = true;  // requested (ring mutex); applied in applyPendingModeLocked
 
     fec::SoftCombineBuffer* harq_buffer_ = nullptr;  // Non-owning; Connection owns lifecycle.
+    fec::SoftCombineBuffer* req_harq_buffer_ = nullptr;  // requested (ring mutex), as above
     // Turbo whole-frame HARQ same-reception guard: the timing-retry path re-demodulates
     // and re-decodes the SAME reception within milliseconds; combining it again would
     // double-count one noise realization. A genuine ARQ retransmission of the same seq
@@ -2131,7 +2139,7 @@ private:
     bool new_data_available_ = false;  // Flag to wake decode thread immediately
 
     // Logging
-    std::string log_prefix_ = "StreamingDecoder";
+    LogPrefix log_prefix_{"StreamingDecoder"};  // any thread reads it (BUG-LISTENER-SETTINGS-CROSS-THREAD)
     int feed_iter_ = 0;         // Feed counter (per-instance)
 
     // Burst accumulation state (valid only in BURST_ACCUMULATING)

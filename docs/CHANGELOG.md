@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The engine's decoder settings reach a running listener through its boundary (BUG-LISTENER-SETTINGS-CROSS-THREAD)
+
+**What was broken:** every session start and dual-listen role flip re-applied the engine's stored decoder settings
+(`applyStoredDecoderSettings`) to the listener while its decode thread ran: plain fields the pass reads without a lock
+(burst transport, the HARQ buffer, the carrier-LDPC flag, real-time audio) and the log prefix, a `std::string` that
+a runtime callsign change reassigns under every logging thread (crash risk). TSan: `ResetFeedRaceToneAck`, 1 race.
+
+**What changed:** `streaming_decoder.{hpp,cpp}`: `setSoftCombineBuffer`, `setBurstTransportRxEnabled` and
+`setCarrierLdpcInterleaver` post a requested copy, applied in `applyPendingModeLocked` (the decode thread's own
+carrier-LDPC call applies at once); `sync_controller.hpp`: `real_time_audio_` atomic; new
+`include/ultra/log_prefix.hpp` (`LogPrefix`: an atomic pointer to an interned string) for the decoder's, the sync
+controller's and the engine's prefix.
+
+**Test verification:** CTest `ResetFeedRaceListener` (new arm). TSan on the Mac pending. Full ctest 178/178 (Windows Release).
+
 ## 2026-12-09: A connected receiver runs the connect pick, not an older idle data-mode request (BUG-CONNECTED-DATAMODE-OVERTAKEN)
 
 **What was broken:** a receiver set up in the station's order (CONNECTED, waveform, PHY mask, then the pick) could

@@ -1154,7 +1154,23 @@ void StreamingDecoder::installRequestedWaveformLocked(std::unique_ptr<IWaveform>
 
 // On the owner, under M: what setMode / setOFDMConfig / endCallBandwidth / the waveform options
 // asked for since the last boundary.
+void StreamingDecoder::setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    req_harq_buffer_ = buffer;
+    if (ownerContextLocked()) applyPendingModeLocked();
+}
+
+void StreamingDecoder::setBurstTransportRxEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    req_burst_transport_rx_ = enabled;
+    if (ownerContextLocked()) applyPendingModeLocked();
+}
+
 void StreamingDecoder::applyPendingModeLocked() {
+    // The engine's stored settings (BUG-LISTENER-SETTINGS-CROSS-THREAD): read by the decode pass.
+    harq_buffer_ = req_harq_buffer_;
+    burst_transport_rx_ = req_burst_transport_rx_;
+    use_carrier_ldpc_interleaver_ = req_use_carrier_ldpc_interleaver_;
     if (pending_waveform_) {
         if (waveform_) retired_waveforms_.push_back(std::move(waveform_));
         waveform_ = std::move(pending_waveform_);
@@ -1222,7 +1238,14 @@ void StreamingDecoder::setCarrierMask(uint64_t active_mask) {
 
 void StreamingDecoder::setCarrierLdpcInterleaver(bool enable) {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    use_carrier_ldpc_interleaver_ = enable;
+    req_use_carrier_ldpc_interleaver_ = enable;
+    // The decode thread's own call (the burst descriptor's flag) takes effect at once, as it
+    // always did; any other thread's is applied at the owner's boundary
+    // (BUG-LISTENER-SETTINGS-CROSS-THREAD: the engine re-applies it to a running listener).
+    const std::thread::id owner = decode_thread_id_.load(std::memory_order_acquire);
+    if (owner == std::thread::id{} || owner == std::this_thread::get_id()) {
+        use_carrier_ldpc_interleaver_ = enable;
+    }
     if (pending_waveform_) pending_waveform_->setCarrierLdpcInterleaverEnabled(enable);
     pending_waveform_options_ = true;
     if (ownerContextLocked()) applyPendingModeLocked();

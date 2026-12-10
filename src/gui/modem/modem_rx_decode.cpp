@@ -88,7 +88,8 @@ void ModemEngine::notifyFrameParsed(const Bytes& frame_data, protocol::v2::Frame
         // The frame names only its sender; the receiver is this station (hash-addressed CONNECT_ACK
         // / NAK carry no destination callsign): its log prefix, else UNKNOWN.
         const std::string dst =
-            (!log_prefix_.empty() && log_prefix_ != "MODEM") ? log_prefix_ : std::string("UNKNOWN");
+            (log_prefix_.str() != "" && log_prefix_.str() != "MODEM") ? log_prefix_.str()
+                                                                      : std::string("UNKNOWN");
 
         status_callback_("[" + type_str + "] " + src + " -> " + dst);
         return;
