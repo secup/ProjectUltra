@@ -1036,7 +1036,7 @@ target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
 # 1200 s guard (300 x 4, the sanitizer scaling below) on the next run, a runner ~35 % slower.
 # The tone CONNECT_ACK test is one CTest per arm: its four arms ran 654-918 s together under ASan
 # and timed out at 1200 s on a slower runner (CI 2026-12-09).
-foreach(_part follower queue addresses connect seq joinoff join ladder noise callbook tone0 tone1 tone2 tone3)
+foreach(_part follower queue addresses connect seq joinoff join mcjoin ladder noise callbook tone0 tone1 tone2 tone3)
     add_test(NAME MonitorStation_${_part} COMMAND test_monitor_station info ${_part})
     set_tests_properties(MonitorStation_${_part} PROPERTIES TIMEOUT 300)
 endforeach()

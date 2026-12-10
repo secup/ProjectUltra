@@ -58,6 +58,17 @@ Position unpackPosition(uint8_t byte);
 // CRC seed for the direction src -> dst (24-bit callsign hashes); never 0, and distinct from the
 // MC-DPSK compact frame's seed for the same pair.
 uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash);
+// The OFDM seed of the direction whose MC-DPSK seed (mcdpsk_frame::sessionCrcSeed) is `mcdpsk_seed`,
+// and back: sessionCrcSeed is the MC-DPSK seed XOR this constant ("OFDM"). A monitor keeps every
+// direction in the OFDM seed space, so one session's OFDM and MC-DPSK frames confirm each other
+// (BUG-MONITOR-MCDPSK-NO-JOIN). The 0 -> 1 remap both seeds share makes the inverse ambiguous for
+// one seed in 2^32.
+inline constexpr uint32_t kOfdmSeedTweak = 0x4F46444Du;
+inline uint32_t ofdmSeedOfMcDpskSeed(uint32_t mcdpsk_seed) {
+    const uint32_t seed = mcdpsk_seed ^ kOfdmSeedTweak;
+    return seed != 0 ? seed : 1u;
+}
+inline uint32_t mcDpskSeedOfOfdmSeed(uint32_t ofdm_seed) { return ofdm_seed ^ kOfdmSeedTweak; }
 
 // Information bytes of the turbo codeword (the CRC-32C excluded): identical to the v2 turbo frame.
 size_t infoBytesFor(CodeRate rate, int cw_count);

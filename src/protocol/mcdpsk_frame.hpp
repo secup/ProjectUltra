@@ -86,6 +86,42 @@ DecodeResult decode(std::span<const float> air_llrs, int codewords, CodeRate rat
 DecodeResult decode(std::span<const float> air_llrs, int codewords, CodeRate rate, Modulation mod,
                     uint32_t src_hash, uint32_t dst_hash);
 
+// ─── Monitor only (joining an MC-DPSK session mid-QSO; INV-MONITOR-SEED-001, BUG-MONITOR-MCDPSK-NO-JOIN) ───
+// A listener that holds no session addresses decodes against the direction seeds it knows and, where
+// none verifies, solves the frame's own seed (fec::turbo DecodeOptions::solve_crc_seed). A station
+// never calls these.
+
+// The v2 DATA frame a compact frame's information bytes carry, addressed src -> dst (decode()'s
+// rebuild). nullopt when the bytes are not a frame of `codewords` at `rate`.
+std::optional<Bytes> rebuildFrame(const Bytes& info, int codewords, CodeRate rate, uint32_t src_hash,
+                                  uint32_t dst_hash);
+
+// The candidate test a solved seed must pass, all a compact frame carries without its CRC (it has no
+// header CRC): the v2 flags byte's VERSION_V2 bit, a length that fits, and every byte after the
+// payload zero (the encoder's pad). Measured 2026-12-10 (tools/mcdpsk_seed_junk): it rejected every
+// converged wrong codeword (112 of 112, 0 of ~23,000 junk decodes passed).
+bool candidateFrameShape(const Bytes& info, int codewords, CodeRate rate);
+
+struct SeedHypothesis {
+    uint32_t seed = 0;      // sessionCrcSeed(src, dst) (MC-DPSK)
+    uint32_t src_hash = 0;  // the hashes a verified frame is rebuilt with (placeholders allowed)
+    uint32_t dst_hash = 0;
+};
+
+struct SeedSearchResult {
+    DecodeResult decoded;       // ok: verified with hypotheses[matched]
+    int matched = -1;
+    bool candidate = false;     // converged, no hypothesis verified, candidateFrameShape holds
+    uint32_t candidate_seed = 0;
+    Bytes candidate_info;       // de-whitened information bytes (header, payload, pad)
+};
+
+// One turbo decode testing every hypothesis; with `solve`, a converged codeword that none verifies
+// and that passes candidateFrameShape is returned as a candidate (never as a decode).
+SeedSearchResult decodeSeedSearch(std::span<const float> air_llrs, int codewords, CodeRate rate,
+                                  Modulation mod, std::span<const SeedHypothesis> hypotheses,
+                                  bool solve);
+
 }  // namespace mcdpsk_frame
 }  // namespace protocol
 }  // namespace ultra

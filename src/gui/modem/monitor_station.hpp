@@ -302,7 +302,14 @@ public:
         uint64_t ladder_demodulations = 0;
         uint64_t ladder_decodes = 0;
         uint64_t ladder_recovered = 0;
+        // MC-DPSK join (BUG-MONITOR-MCDPSK-NO-JOIN): first frames whose seed solve the CPU bound
+        // skipped (setSeedSolveAllowed), and chirps whose hypotheses disagreed on the seed.
+        uint64_t mcdpsk_solve_skipped = 0;
+        uint64_t mcdpsk_ambiguous = 0;
     };
+    // The live monitor's CPU bound on the MC-DPSK seed solve (MonitorRunner: false while its audio
+    // backlog is past its bound). Any thread.
+    void setSeedSolveAllowed(bool allowed);
     MonitorStation();
     explicit MonitorStation(const Options& options);
     ~MonitorStation();
@@ -388,7 +395,11 @@ private:
     // Joining mid-QSO (INV-MONITOR-SEED-001).
     Options options_;
     std::array<std::unique_ptr<Receiver>, 2> scouts_;   // [0] wideband, [1] 500 Hz
-    std::vector<std::unique_ptr<PendingSeed>> pending_;  // seed candidates, frames held
+    // Seed candidates, frames held: [0] OFDM, [1] MC-DPSK. Each waveform holds its own, with its own
+    // bound, so one waveform's junk never evicts the other's real candidates
+    // (BUG-MONITOR-MCDPSK-NO-JOIN); a seed held in both still confirms across them (one 32-bit seed
+    // space, ofdm_frame::ofdmSeedOfMcDpskSeed).
+    std::array<std::vector<std::unique_ptr<PendingSeed>>, 2> pending_;
     std::vector<SeedDirection> anonymous_;               // confirmed by seed alone
     struct HeardPair {
         uint32_t src = 0;

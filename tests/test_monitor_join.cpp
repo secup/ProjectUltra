@@ -21,8 +21,15 @@
 //     (2^-16) x a length that fits and the PRBS pad after it (sum over lengths ~2^-16) ~ 2^-32;
 //     MonitorStation then needs an independent 32-bit match (a second frame of the seed with
 //     another seq, or a heard pair's seed) before anything is shown.
+//  4. mcdpsk_frame::decodeSeedSearch (BUG-MONITOR-MCDPSK-NO-JOIN), at every MC-DPSK rung: verified
+//     with a hypothesis -> the station's frame bit for bit; no hypothesis -> a candidate carrying
+//     the MC-DPSK seed, rebuilt to the station's frame; solve off -> nothing; the frame-shape test
+//     (VERSION_V2, a length that fits, the zero pad) fails on one pad bit; and the MC-DPSK seed maps
+//     to the direction's OFDM seed (one seed space for the monitor's book). Noise and other
+//     sessions' frames: nothing verifies, every candidate is the frame that was sent.
 #include "fec/turbo_codec.hpp"
 #include "protocol/frame_v2.hpp"
+#include "protocol/mcdpsk_frame.hpp"
 #include "protocol/ofdm_data_frame.hpp"
 #include "ultra/types.hpp"
 
@@ -339,12 +346,117 @@ void testFalseAccept() {
               std::to_string(other_cand) + ")");
 }
 
+// ---------------------------------------------------------------------------------------------
+void testMcDpskSeedSearch() {
+    std::printf("\n--- mcdpsk_frame::decodeSeedSearch: verified, candidate, shape, seed space ---\n");
+    namespace mf = ultra::protocol::mcdpsk_frame;
+    std::mt19937_64 rng(31);
+    const uint32_t S = mf::sessionCrcSeed(kA, kB);
+    check(of::ofdmSeedOfMcDpskSeed(S) == of::sessionCrcSeed(kA, kB) &&
+              of::mcDpskSeedOfOfdmSeed(of::sessionCrcSeed(kA, kB)) == S,
+          "the MC-DPSK seed maps to the direction's OFDM seed and back");
+    const mf::SeedHypothesis hyps[] = {{mf::sessionCrcSeed(kC, kD), kC, kD},
+                                       {mf::sessionCrcSeed(kB, kA), kB, kA},
+                                       {S, kA, kB}};
+    struct G {
+        Modulation mod;
+        int cw;
+    };
+    const G geos[] = {{Modulation::MFSK16, 3}, {Modulation::MFSK16_FAST, 3}, {Modulation::DQPSK, 4},
+                      {Modulation::DQPSK, 3}};
+    int cases = 0, verified = 0, candidates = 0, rebuilt = 0, nothing = 0, shapes = 0;
+    for (const G& g : geos) {
+        const size_t cap = mf::payloadCapacity(g.cw, CodeRate::R1_4);
+        for (size_t len : {cap, cap / 3, size_t{1}}) {
+            ++cases;
+            const auto frame =
+                v2::DataFrame::makeData("ALPHA", "BRAVO", 0x0203, randomBytes(rng, len)).serialize();
+            const auto air = mf::encode(frame, g.cw, CodeRate::R1_4, g.mod);
+            if (!air) continue;
+            const auto llr = clean(*air, static_cast<size_t>(mf::airBitsFor(g.cw, g.mod)));
+            const auto station = mf::decode(llr, g.cw, CodeRate::R1_4, g.mod, kA, kB);
+            const auto v = mf::decodeSeedSearch(llr, g.cw, CodeRate::R1_4, g.mod, hyps, true);
+            if (station.ok && v.decoded.ok && v.matched == 2 && !v.candidate &&
+                v.decoded.v2_frame == station.v2_frame) {
+                ++verified;
+            }
+            const auto c = mf::decodeSeedSearch(llr, g.cw, CodeRate::R1_4, g.mod,
+                                                std::span<const mf::SeedHypothesis>(hyps, 2), true);
+            if (!c.decoded.ok && c.candidate && c.candidate_seed == S) {
+                ++candidates;
+                if (mf::rebuildFrame(c.candidate_info, g.cw, CodeRate::R1_4, kA, kB) == station.v2_frame) {
+                    ++rebuilt;
+                }
+                Bytes bad = c.candidate_info;
+                bad.back() ^= 0x01;
+                Bytes nov2 = c.candidate_info;
+                nov2[0] &= static_cast<uint8_t>(~v2::Flags::VERSION_V2);
+                if (len < cap && mf::candidateFrameShape(c.candidate_info, g.cw, CodeRate::R1_4) &&
+                    !mf::candidateFrameShape(bad, g.cw, CodeRate::R1_4) &&
+                    !mf::candidateFrameShape(nov2, g.cw, CodeRate::R1_4)) {
+                    ++shapes;
+                }
+            }
+            const auto n = mf::decodeSeedSearch(llr, g.cw, CodeRate::R1_4, g.mod,
+                                                std::span<const mf::SeedHypothesis>(hyps, 2), false);
+            if (!n.decoded.ok && !n.candidate) ++nothing;
+        }
+    }
+    const auto frac = [&](int n) { return " (" + std::to_string(n) + "/" + std::to_string(cases) + ")"; };
+    check(cases == 12 && verified == cases, "a hypothesis verifies: the station's frame, bit for bit" + frac(verified));
+    check(candidates == cases, "no hypothesis: a candidate carrying the MC-DPSK seed" + frac(candidates));
+    check(rebuilt == cases, "the candidate rebuilt with the right addresses is the station's frame" + frac(rebuilt));
+    check(nothing == cases, "solve off: no frame, no candidate" + frac(nothing));
+    check(shapes == 8, "frame shape: one pad bit or the VERSION_V2 bit off fails (" +
+                           std::to_string(shapes) + "/8 partly filled frames)");
+
+    // Noise, and another session's frames near the waterfall: nothing verifies with a wrong seed,
+    // every candidate is the frame that was sent (its own seed, its own bytes).
+    std::vector<mf::SeedHypothesis> wrong;
+    for (int i = 0; i < 64; ++i) {
+        wrong.push_back({static_cast<uint32_t>(rng() | 1u), kC, kD});
+    }
+    int noise_ok = 0, noise_cand = 0, other_ok = 0, other_bad_cand = 0, other_cand = 0;
+    std::normal_distribution<double> nd(0.0, 1.0);
+    for (int t = 0; t < 40; ++t) {
+        const G& g = geos[static_cast<size_t>(t) % 4];
+        std::vector<float> llr(static_cast<size_t>(mf::airBitsFor(g.cw, g.mod)));
+        for (auto& x : llr) x = static_cast<float>(4.0 * nd(rng));
+        const auto r = mf::decodeSeedSearch(llr, g.cw, CodeRate::R1_4, g.mod, wrong, true);
+        if (r.decoded.ok) ++noise_ok;
+        if (r.candidate) ++noise_cand;
+        const size_t len = 1 + static_cast<size_t>(rng() % mf::payloadCapacity(g.cw, CodeRate::R1_4));
+        const auto air = mf::encode(
+            v2::DataFrame::makeData("CHARLIE", "DELTA", static_cast<uint16_t>(t), randomBytes(rng, len))
+                .serialize(),
+            g.cw, CodeRate::R1_4, g.mod);
+        if (!air) continue;
+        const auto noisy = awgn(*air, static_cast<size_t>(mf::airBitsFor(g.cw, g.mod)), 0.35, rng);
+        const auto o = mf::decodeSeedSearch(noisy, g.cw, CodeRate::R1_4, g.mod,
+                                            std::span<const mf::SeedHypothesis>(hyps + 1, 2), true);
+        if (o.decoded.ok) ++other_ok;
+        if (o.candidate) {
+            ++other_cand;
+            const auto sent = mf::decode(clean(*air, noisy.size()), g.cw, CodeRate::R1_4, g.mod, kC, kD);
+            if (o.candidate_seed != mf::sessionCrcSeed(kC, kD) ||
+                mf::rebuildFrame(o.candidate_info, g.cw, CodeRate::R1_4, kC, kD) != sent.v2_frame) {
+                ++other_bad_cand;
+            }
+        }
+    }
+    check(noise_ok == 0 && noise_cand == 0, "noise (40 blocks, 64 wrong seeds, solving): nothing");
+    check(other_ok == 0, "another session's frames never verify with these seeds");
+    check(other_cand > 0 && other_bad_cand == 0, "...and each of their " + std::to_string(other_cand) +
+                                   " candidates is the frame that was sent, with its own seed");
+}
+
 }  // namespace
 
 int main() {
     testTurboSeeds();
     testSeedSearch();
     testFalseAccept();
+    testMcDpskSeedSearch();
     std::printf("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

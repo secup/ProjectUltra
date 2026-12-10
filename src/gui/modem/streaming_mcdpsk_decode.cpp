@@ -5,6 +5,8 @@
 #include "handshake_mfsk.hpp"
 #include "protocol/connection_policy.hpp"  // MC-DPSK data constellations
 #include "protocol/mcdpsk_frame.hpp"
+#include "protocol/ofdm_data_frame.hpp"
+#include "gui/modem/monitor_seed_book.hpp"
 #include "streaming_decode_policy.hpp"
 #include "streaming_frame_policy.hpp"
 #include "sync/signal_policy.hpp"
@@ -21,6 +23,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <utility>
 #include "streaming_decode_internal.hpp"
 
 namespace ultra {
@@ -249,6 +252,10 @@ bool StreamingDecoder::continueMcDpskCompactBurstAfterLostFirstFrame(size_t fram
                                                                      float decode_cfo,
                                                                      size_t resume_pos,
                                                                      size_t resume_abs) {
+    // A monitor scout's seed candidate (BUG-MONITOR-MCDPSK-NO-JOIN) is a compact DATA frame proven
+    // by its converged codeword and frame shape, demodulated at its own rung and geometry: the two
+    // lost-frame tests below (is this lock our burst at all?) are answered.
+    const bool candidate = std::exchange(mc_monitor_candidate_frame_, false);
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
     if (!mc || !mcDpskCompactActive()) {
         return false;
@@ -259,12 +266,12 @@ bool StreamingDecoder::continueMcDpskCompactBurstAfterLostFirstFrame(size_t fram
     // showed; otherwise the continuation held the search for the window's frames and hid the robust
     // frame behind it (TNC Good 5 dB: a DISCONNECT 8 s behind a faded OFDM DISCONNECT,
     // BUG-LISTENER-CONTINUES-FADED-ANCHOR). A primary's lock in an MC-DPSK session is the peer's burst.
-    if (!lockIsMcDpskFrameForThisRole(frame_sync_abs)) {
+    if (!candidate && !lockIsMcDpskFrameForThisRole(frame_sync_abs)) {
         return false;
     }
     // A first frame that failed with its own span strong in-band (an OFDM frame's dual chirp on this
     // decoder, interference) is not a fade of a burst of ours: no continuation, no delayed search.
-    if (mc_lost_first_frame_strong_) return false;
+    if (!candidate && mc_lost_first_frame_strong_) return false;
     // The frame was demodulated at the configured rung (the retry restored it): the burst's other
     // frames sit at that rung's fixed positions. A sender on another rung puts noise or another
     // frame there; the continuation's CRC and burst-tail test end it.
@@ -327,9 +334,7 @@ bool StreamingDecoder::retryMcDpskContinuationAtCfoStep(
     mc->restoreContinuation(before, step_cfo);
     if (mc->processDataOnly(SampleSpan(window.data(), window.size()))) {
         const auto soft = mc->getSoftBits();
-        auto step_decoded = protocol::mcdpsk_frame::decode(
-            soft, codewords, code_rate_, mc->getModulation(), mc_compact_peer_hash_.load(),
-            mc_compact_local_hash_.load());
+        auto step_decoded = decodeMcDpskCompactFrame(soft, codewords, mc->getModulation(), nullptr);
         if (step_decoded.ok) {
             adoptCrcProvenCfoStep(step_cfo, mc_burst_cfo_, "MC-DPSK burst frame", "chirp");
             mc_burst_cfo_ = step_cfo;
@@ -349,8 +354,89 @@ bool StreamingDecoder::retryMcDpskContinuationAtCfoStep(
 // ─────────────── Compact MC-DPSK DATA frames (protocol/mcdpsk_frame.hpp) ───────────────
 
 bool StreamingDecoder::mcDpskCompactActive() const {
-    return connected_ && mode_ == protocol::WaveformMode::MC_DPSK &&
-           mc_compact_local_hash_.load() != 0 && mc_compact_peer_hash_.load() != 0;
+    if (!connected_ || mode_ != protocol::WaveformMode::MC_DPSK) return false;
+    if (mcDpskSessionAddressed()) return true;
+    std::lock_guard<std::mutex> lock(monitor_mutex_);
+    return monitor_seed_book_ != nullptr;
+}
+
+protocol::mcdpsk_frame::DecodeResult StreamingDecoder::decodeMcDpskCompactFrame(
+    std::span<const float> soft, int codewords, Modulation mod,
+    std::vector<McDpskSeedCandidate>* candidates) {
+    if (mcDpskSessionAddressed()) {
+        return protocol::mcdpsk_frame::decode(soft, codewords, code_rate_, mod,
+                                              mc_compact_peer_hash_.load(),
+                                              mc_compact_local_hash_.load());
+    }
+    std::shared_ptr<MonitorSeedBook> book;
+    {
+        std::lock_guard<std::mutex> lock(monitor_mutex_);
+        book = monitor_seed_book_;
+    }
+    if (!book) return {};
+    mc_seed_search_decodes_.fetch_add(1, std::memory_order_relaxed);
+    // The book keeps every direction in the OFDM seed space (ofdmSeedOfMcDpskSeed).
+    bool solve = false;
+    std::vector<protocol::mcdpsk_frame::SeedHypothesis> hyps;
+    for (const auto& h : book->hypotheses(solve)) {
+        hyps.push_back({protocol::ofdm_frame::mcDpskSeedOfOfdmSeed(h.seed), h.src_hash, h.dst_hash});
+    }
+    // The CPU bound: past it, a frame is decoded against the known seeds only (the first frame
+    // counts the skip, decodeMcDpskCompactFirstFrame).
+    if (solve && !book->mcDpskSolveAllowed()) solve = false;
+    auto r = protocol::mcdpsk_frame::decodeSeedSearch(
+        soft, codewords, code_rate_, mod,
+        std::span<const protocol::mcdpsk_frame::SeedHypothesis>(hyps.data(), hyps.size()), solve);
+    if (r.candidate) {
+        McDpskSeedCandidate c{r.candidate_seed, std::move(r.candidate_info), codewords, mod};
+        if (candidates) {
+            candidates->push_back(std::move(c));
+        } else {
+            std::vector<McDpskSeedCandidate> one;
+            one.push_back(std::move(c));
+            reportMcDpskSeedCandidates(one);
+        }
+    }
+    return std::move(r.decoded);
+}
+
+std::optional<std::pair<Modulation, int>> StreamingDecoder::reportMcDpskSeedCandidates(
+    std::vector<McDpskSeedCandidate>& candidates) {
+    if (candidates.empty()) return std::nullopt;
+    std::shared_ptr<MonitorSeedBook> book;
+    {
+        std::lock_guard<std::mutex> lock(monitor_mutex_);
+        book = monitor_seed_book_;
+    }
+    if (!book) return std::nullopt;
+    const uint32_t seed = candidates.front().mcdpsk_seed;
+    const bool agree = std::all_of(candidates.begin(), candidates.end(),
+                                   [&](const McDpskSeedCandidate& c) { return c.mcdpsk_seed == seed; });
+    if (!agree) {
+        book->noteMcDpskAmbiguous();
+        LOG_MODEM(DEBUG, "[%s] MC-DPSK seed candidates of one chirp disagree (%zu): none reported",
+                  log_prefix_.c_str(), candidates.size());
+        candidates.clear();
+        return std::nullopt;
+    }
+    McDpskSeedCandidate& c = candidates.front();
+    const auto agreed = std::make_pair(c.modulation, c.codewords);
+    MonitorSeedBook::Candidate out;
+    out.mcdpsk = true;
+    out.seed = protocol::ofdm_frame::ofdmSeedOfMcDpskSeed(c.mcdpsk_seed);
+    out.header.flags = c.info.size() > 0 ? c.info[0] : 0;
+    out.header.seq = c.info.size() > 2 ? static_cast<uint16_t>((c.info[1] << 8) | c.info[2]) : 0;
+    out.header.length = c.info.size() > 3 ? c.info[3] : 0;
+    out.info = std::move(c.info);
+    out.rate = code_rate_;
+    out.cw_count = c.codewords;
+    out.modulation = c.modulation;
+    out.waveform = protocol::WaveformMode::MC_DPSK;
+    out.snr_db = sync_snr_;
+    out.cfo_hz = sync_cfo_;
+    book->reportCandidate(std::move(out));
+    candidates.clear();
+    return agreed;
 }
 
 int StreamingDecoder::mcDpskCompactCodewords() const {
@@ -498,6 +584,8 @@ uint64_t StreamingDecoder::streamPosOfAbs(uint64_t frame_abs) {
 
 std::optional<Bytes> StreamingDecoder::recoverMcDpskDataFrame(const std::vector<float>& soft,
                                                               uint64_t stream_pos) {
+    // The combiner matches receptions under the session's seed: a monitor scout has none.
+    if (!mcDpskSessionAddressed()) return std::nullopt;
     if (mc_data_combiner_clear_requested_.exchange(false, std::memory_order_acq_rel)) {
         mc_data_combiner_.clear();
     }
@@ -558,8 +646,17 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
         return std::nullopt;
     }
     const int configured_cw = mcDpskCompactCodewords();
-    const uint32_t peer = mc_compact_peer_hash_.load();
-    const uint32_t local = mc_compact_local_hash_.load();
+    // A monitor scout's seed candidates over every hypothesis of this chirp (judged together:
+    // reportMcDpskSeedCandidates). A station never fills it.
+    std::vector<McDpskSeedCandidate> seed_candidates;
+    if (!mcDpskSessionAddressed()) {
+        std::lock_guard<std::mutex> lock(monitor_mutex_);
+        if (monitor_seed_book_ && !monitor_seed_book_->mcDpskSolveAllowed() &&
+            mc_solve_skip_counted_sync_ != sync_position_ + 1) {
+            mc_solve_skip_counted_sync_ = sync_position_ + 1;  // once a chirp, not once a stage
+            monitor_seed_book_->noteMcDpskSolveSkipped();
+        }
+    }
     // The frame sizes the peer may send (BUG-MCDPSK-FALLBACK-GEOMETRY-UNHEARD): the session's, and
     // the other MC-DPSK ladder geometries'. A sender whose OFDM burst went unacknowledged falls back
     // to the follow's down target (ROBUST_MID: 3 codewords) whatever its MC-DPSK geometry was
@@ -569,8 +666,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     const auto codeword_hypotheses = mcDpskCompactCodewordHypotheses();
     auto attempt = [&](const std::vector<float>& bits, int& decoded_cw) {
         for (const int cw : codeword_hypotheses) {
-            auto d = protocol::mcdpsk_frame::decode(bits, cw, code_rate_, mc->getModulation(),
-                                                    peer, local);
+            auto d = decodeMcDpskCompactFrame(bits, cw, mc->getModulation(), &seed_candidates);
             if (d.ok) {
                 decoded_cw = cw;
                 return d;
@@ -668,6 +764,16 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
                       "and at its chirp's reading %.2f Hz: no step",
                       log_prefix_.c_str(), decode_cfo, step_cfo);
         }
+    }
+    // Monitor only: no hypothesis decoded, and the chirp's candidates name its rung and geometry.
+    if (const auto agreed = reportMcDpskSeedCandidates(seed_candidates)) {
+        mc->configure(agreed->first, code_rate_);
+        mc->setFrequencyOffset(decode_cfo);
+        adoptGeometry(agreed->second);
+        processWaveformForCodewords(frame, 1);
+        soft_bits = mc->getSoftBits();
+        mc_monitor_candidate_frame_ = true;
+        return std::nullopt;
     }
     mc->configure(configured, code_rate_);
     mc->setFrequencyOffset(decode_cfo);
@@ -980,9 +1086,7 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
         return;
     }
     const auto soft = mc->getSoftBits();
-    auto decoded = protocol::mcdpsk_frame::decode(soft, codewords, code_rate_, mc->getModulation(),
-                                                  mc_compact_peer_hash_.load(),
-                                                  mc_compact_local_hash_.load());
+    auto decoded = decodeMcDpskCompactFrame(soft, codewords, mc->getModulation(), nullptr);
     const size_t frame_pos = mc_burst_next_pos_;
     const size_t frame_abs = mc_burst_next_abs_;
     if (!decoded.ok) {

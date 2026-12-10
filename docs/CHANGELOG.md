@@ -13,6 +13,37 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the monitor joins an MC-DPSK session by its CRC seed (BUG-MONITOR-MCDPSK-NO-JOIN)
+
+**What was broken:** a monitor that tuned in on an MC-DPSK session showed none of its DATA until a frame named the
+pair (a file transfer's tone ACKs never do): the seed solve covered compact OFDM frames only.
+
+**What changed:**
+- `src/protocol/mcdpsk_frame.{hpp,cpp}`: `decodeSeedSearch`, `candidateFrameShape`, `rebuildFrame`. `decode()`
+  rebuilds through `rebuildFrame` (same bytes).
+- `src/protocol/ofdm_data_frame.{hpp,cpp}`: `ofdmSeedOfMcDpskSeed` / `mcDpskSeedOfOfdmSeed`; `sessionCrcSeed`
+  uses the first (same values).
+- `src/gui/modem/streaming_mcdpsk_decode.cpp`, `streaming_decoder.hpp`: `decodeMcDpskCompactFrame` (the station's
+  decode with addresses; the seed search only with a seed book and none), `reportMcDpskSeedCandidates` (one seed per
+  chirp), `mcDpskSeedSearchDecodes()`; a scout's agreed candidate sets the burst's rung and geometry and continues
+  the burst (`continueMcDpskCompactBurstAfterLostFirstFrame`); the combiner is off without addresses.
+  `streaming_ofdm_decode.cpp`: a candidate first frame is final in both first-frame paths.
+- `monitor_seed_book.hpp`, `monitor_station.{hpp,cpp}`: `Candidate::mcdpsk`; one candidate hold per waveform;
+  release rebuilds MC-DPSK frames; a heard pair joins an MC-DPSK session as MC-DPSK; `setSeedSolveAllowed`,
+  `JoinStats::mcdpsk_solve_skipped` / `mcdpsk_ambiguous`.
+- `monitor_runner.{hpp,cpp}`: the CPU bound (`kSeedSolveBacklogSamples`, 2 s) and `seedSolvesSkipped()`.
+- `modem_engine.hpp`: `mcDpskSeedSearchDecodes()`. `main.cpp`: the prx stats line.
+- Tests: `tests/test_monitor_join.cpp` (MC-DPSK codec section), `tests/test_monitor_station.cpp` (`mcjoin`, the
+  station counter), `tests/CMakeLists.txt` (`MonitorStation_mcjoin`).
+
+**How it's properly fixed:** the same evidence chain as OFDM (INV-MONITOR-SEED-001): a converged codeword, its frame
+shape, one seed per chirp, then an independent 32-bit confirmation. A station's receiver never enters the search
+(no seed book; the counter stays 0).
+
+**Test verification:** GUI MC-DPSK sessions (AWGN -6, Good -6) with a listen-only monitor tuned in after the CONNECT:
+0 -> 17/17 and 0 -> 14/17 DATA seqs (= the full follow), 0 false frames; CPU per audio second unchanged within 3 %.
+Full ctest 185/185 (Windows Release). Details in `docs/KNOWN_BUGS_FIXED.md`.
+
 ## 2026-12-10: measurement tool for an MC-DPSK join by seed (BUG-MONITOR-MCDPSK-NO-JOIN, design step (e))
 
 **What changed:** `tools/mcdpsk_seed_junk.cpp` (+ CMake target): after every chirp the production MC-DPSK waveform

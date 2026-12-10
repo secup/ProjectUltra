@@ -1053,6 +1053,8 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso,
     std::cerr << "  Rung ladder: " << js.ladder_frames << " lone frames, "
               << js.ladder_demodulations << " demodulations, " << js.ladder_decodes
               << " decodes, " << js.ladder_recovered << " recovered\n";
+    std::cerr << "  MC-DPSK seed solves skipped (CPU bound): " << js.mcdpsk_solve_skipped
+              << "; ambiguous chirps: " << js.mcdpsk_ambiguous << "\n";
     std::cerr << "  PINGs: " << pings << "\n";
     std::cerr << "  Receivers (most at once): " << peak_receivers << "\n";
     std::cerr << "  Files: " << files_verified << " complete with the sender's CRC, " << files_failed

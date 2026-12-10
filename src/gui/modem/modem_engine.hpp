@@ -641,6 +641,13 @@ public:
     // Monitor mode only (monitor_station.hpp; every station leaves these at their defaults): the
     // decoders' seed book (INV-MONITOR-SEED-001), CFO prior and foreign-group drop
     // (StreamingDecoder::setMonitorSeedBook, setMonitorCfoPrior, abandonBurstGroupForMonitor).
+    // Compact MC-DPSK frames this engine's receivers decoded by the monitor's seed search: 0 on
+    // every station (StreamingDecoder::mcDpskSeedSearchDecodes; CTest MonitorStation_addresses).
+    uint64_t mcDpskSeedSearchDecodes() {
+        uint64_t n = 0;
+        forEachRxDecoder([&](StreamingDecoder* d) { n += d->mcDpskSeedSearchDecodes(); });
+        return n;
+    }
     void setMonitorSeedBook(std::shared_ptr<MonitorSeedBook> book) {
         monitor_seed_book_ = book;
         forEachRxDecoder([&](StreamingDecoder* d) { d->setMonitorSeedBook(book); });

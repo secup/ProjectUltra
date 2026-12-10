@@ -24,6 +24,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <atomic>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -44,6 +45,10 @@ public:
         float snr_db = NAN;
         float cfo_hz = NAN;
         int burst_index = -1;          // the member's index in its declared group, -1: lone
+        // A compact MC-DPSK DATA frame (mcdpsk_frame::decodeSeedSearch; BUG-MONITOR-MCDPSK-NO-JOIN):
+        // `seed` is still the direction's OFDM seed (ofdmSeedOfMcDpskSeed), `header` carries only
+        // its flags, seq and length, `info` is rebuilt with mcdpsk_frame::rebuildFrame.
+        bool mcdpsk = false;
     };
 
     // Monitor side.
@@ -71,6 +76,18 @@ public:
         if (candidates_.size() < kMaxPendingCandidates) candidates_.push_back(std::move(candidate));
     }
 
+    // The MC-DPSK seed solve's CPU bound (MonitorStation::setSeedSolveAllowed): a live monitor
+    // whose audio backlog grew past its bound lets a chirp go unsolved rather than fall further
+    // behind real time; each skipped first frame is counted. Ambiguous: a chirp whose hypotheses
+    // (rung x codeword count) gave candidates of two different seeds - none is reported (one chirp
+    // carries one frame).
+    void setMcDpskSolveAllowed(bool allowed) { mcdpsk_solve_allowed_.store(allowed); }
+    bool mcDpskSolveAllowed() const { return mcdpsk_solve_allowed_.load(); }
+    void noteMcDpskSolveSkipped() { mcdpsk_solve_skipped_.fetch_add(1); }
+    void noteMcDpskAmbiguous() { mcdpsk_ambiguous_.fetch_add(1); }
+    uint64_t mcDpskSolveSkipped() const { return mcdpsk_solve_skipped_.load(); }
+    uint64_t mcDpskAmbiguous() const { return mcdpsk_ambiguous_.load(); }
+
     // Candidates held between two drains (a memory bound; a 20 ms block decodes at most one
     // burst group, 16 members).
     static constexpr size_t kMaxPendingCandidates = 64;
@@ -80,6 +97,9 @@ private:
     std::vector<protocol::ofdm_frame::SeedHypothesis> hypotheses_;
     bool solve_ = false;
     std::vector<Candidate> candidates_;
+    std::atomic<bool> mcdpsk_solve_allowed_{true};
+    std::atomic<uint64_t> mcdpsk_solve_skipped_{0};
+    std::atomic<uint64_t> mcdpsk_ambiguous_{0};
 };
 
 }  // namespace gui

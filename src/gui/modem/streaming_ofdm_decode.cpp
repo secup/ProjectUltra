@@ -20,6 +20,7 @@
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/timing_profiler.hpp"
 #include <algorithm>
+#include <utility>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -2131,6 +2132,15 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
                                                ctx.gen_at_start);
                 return true;
             }
+            if (mc_monitor_candidate_frame_) {  // cleared by the continuation
+                // A monitor scout's seed candidate (BUG-MONITOR-MCDPSK-NO-JOIN): the frame is
+                // final - a compact DATA frame, no control frame to wait for - and its burst
+                // continues at the candidate's rung, as after a lost first frame.
+                ctx.mc_lost_compact_first_frame = true;
+                ctx.result_ready = true;
+                advancePastDecodedFrame(ctx);
+                return true;
+            }
             mc_stage_index_ = mcDpskStageIndex() + 1;
             mc_stage_sync_pos_ = sync_position_ + 1;
             state_ = DecoderState::SYNC_FOUND;
@@ -2156,6 +2166,15 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
                 }
                 deliverMcDpskCompactFirstFrame(std::move(*compact), ctx.frame_sync_abs,
                                                ctx.gen_at_start);
+                return true;
+            }
+            if (mc_monitor_candidate_frame_) {  // cleared by the continuation
+                // A monitor scout's seed candidate (BUG-MONITOR-MCDPSK-NO-JOIN): the frame is
+                // final - a compact DATA frame, no control frame to wait for - and its burst
+                // continues at the candidate's rung, as after a lost first frame.
+                ctx.mc_lost_compact_first_frame = true;
+                ctx.result_ready = true;
+                advancePastDecodedFrame(ctx);
                 return true;
             }
         }
