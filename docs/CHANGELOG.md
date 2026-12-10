@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: The engine's session flags are atomic (BUG-ENGINE-SESSION-FLAGS-CROSS-THREAD)
+
+**What was broken:** `ModemEngine::connected_` / `handshake_complete_` were plain bools the decode thread (handshake
+frame delivery) and the GUI read while the session thread wrote them.
+
+**What changed:** `modem_engine.hpp`: both `std::atomic<bool>`; writers unchanged (under `tx_mutex_`).
+
+**Test verification:** CTest `ResetFeedRaceConnectRx` (new sanitizer arm; MSVC passes before and after, fail-before
+not observed here, TSan pending). Full ctest 183/183 (Windows Release).
+
 ## 2026-12-10: A waveform crossing is atomic to the TX path (BUG-TX-PLAN-FIELDS-CROSS-THREAD)
 
 **What was broken:** `ModemEngine::crossConnectedWaveform` and six other setters of the fields the TX plan reads did

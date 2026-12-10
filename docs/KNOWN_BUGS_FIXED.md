@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-ENGINE-SESSION-FLAGS-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P4: the decode thread read the engine's connected flag while the session thread wrote it
+**Root cause:** `ModemEngine::connected_` and `handshake_complete_` were plain bools. `setConnected` /
+`setHandshakeComplete` write them on whichever thread moves the session (under `tx_mutex_` since
+BUG-ENCODER-CROSS-THREAD), while the decode thread reads `connected_` outside that lock when it delivers a handshake
+frame (`modem_dual_listen.cpp`: a CONNECT heard while not connected names the call's bandwidth,
+`setCallNarrowband`), and the GUI polls `isConnected()` from the render thread. The decode thread's read is ordered
+after a write by the decoder's ring mutex (the setter's decoder calls take it), but nothing orders it before the next
+write: an unsynchronized pair (UB). Practical effect bounded: a CONNECT heard during a session edge could take the
+bandwidth decision on either side of it.
+**Fix:** both are `std::atomic<bool>`; their writers stay under `tx_mutex_`, so the TX path still sees a session
+change as one step.
+**Evidence:** CTest `ResetFeedRaceConnectRx` (`ULTRA_RESET_FEED_MODE=connectrx`, new): CONNECTs decode on the engine's
+decode thread and, right after each delivery, another thread toggles connected + handshake. MSVC passes before and
+after (4/4 delivered, 4 toggles); the arm is a sanitizer probe, and its fail-before was not observed here. TSan on
+the Mac pending.
+
 ### BUG-TX-PLAN-FIELDS-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P2: a frame keyed during a waveform crossing went out on one waveform at the other's constellation
 **Root cause:** BUG-ENCODER-CROSS-THREAD put the encoder and its session setters (`setConnected`, `setWaveformMode`,
 `setDataMode`) under `ModemEngine::tx_mutex_`, but other writers of the fields the TX plan reads did not take it:
