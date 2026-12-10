@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: A waveform crossing is atomic to the TX path (BUG-TX-PLAN-FIELDS-CROSS-THREAD)
+
+**What was broken:** `ModemEngine::crossConnectedWaveform` and six other setters of the fields the TX plan reads did
+not hold `tx_mutex_` (BUG-ENCODER-CROSS-THREAD's lock). A frame the tick keyed mid-crossing went out on the old
+waveform at the new constellation (OFDM at 16-FSK-F, ~30 % of frames in the stress arm).
+
+**What changed:** `modem_mode.cpp` (`crossConnectedWaveform`, `setConnectWaveform`, `setHandshakeComplete`) and
+`modem_engine.hpp` (`setMCDPSKProfile`, `transmitNextOnRobustWaveform`, `transmitNextLight`,
+`setBurstTransportRxEnabled`) take `tx_mutex_`; test accessor `lastTxPlanForTesting`.
+
+**Test verification:** CTest `ResetFeedRaceCrossing` (new arm): before 3/3 FAIL (326-374 mixed frames), after 3/3
+PASS (0). Full ctest 182/182 (Windows Release).
+
 ## 2026-12-09: The decoder's burst group size is the decode thread's (BUG-BURST-GROUP-SIZE-CROSS-THREAD)
 
 **What was broken:** `ModemEngine::setDataMode`, on whatever thread changes the session, set the decoder's fallback

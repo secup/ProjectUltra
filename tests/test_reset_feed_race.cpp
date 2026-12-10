@@ -96,6 +96,59 @@ int main() {
         return 0;
     }
 
+    if (mode == "crossing") {
+        // The waveform follow's crossing (ModemEngine::crossConnectedWaveform, from a protocol callback
+        // on a decode thread or the tick) writes the data mode and OFDM config the TX plan reads, then
+        // switches the waveform; the tick's queued-frame send (ModemEngine::transmit, outside the
+        // protocol's mutex) reads them. Every frame transmit returns must be one of the two
+        // profiles the session crosses between - never one waveform keyed at the other's
+        // constellation.
+        ModemEngine m;
+        m.setLogPrefix("ALPHA");
+        m.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        m.setMcDpskSessionAddresses(protocol::v2::hashCallsign("ALPHA"), protocol::v2::hashCallsign("BRAVO"));
+        std::atomic<bool> done{false};
+        std::atomic<int> crossings{0};
+        std::thread session([&] {
+            int k = 0;
+            while (!done.load()) {
+                if (k++ % 2) {
+                    m.crossConnectedWaveform(protocol::WaveformMode::MC_DPSK, Modulation::MFSK16_FAST,
+                                             CodeRate::R1_4, 3, 8, 1024);
+                } else {
+                    m.crossConnectedWaveform(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK,
+                                             CodeRate::R1_2, 0, 0, 0);
+                }
+                crossings.fetch_add(1);
+                std::this_thread::sleep_for(std::chrono::microseconds(300));
+            }
+        });
+        int sent = 0, foreign = 0;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (std::chrono::steady_clock::now() < until) {
+            const auto audio = m.transmit(
+                protocol::v2::DataFrame::makeData("ALPHA", "BRAVO", static_cast<uint16_t>(sent + 1), "x")
+                    .serialize());
+            if (audio.empty()) continue;
+            ++sent;
+            const auto plan = m.lastTxPlanForTesting();
+            const bool ofdm_ok = plan.first == protocol::WaveformMode::OFDM_CHIRP &&
+                                 plan.second == Modulation::QPSK;
+            const bool mc_ok = plan.first == protocol::WaveformMode::MC_DPSK &&
+                               plan.second == Modulation::MFSK16_FAST;
+            if (!ofdm_ok && !mc_ok && foreign++ < 5) {
+                std::printf("  frame keyed on %s at %s\n", protocol::waveformModeToString(plan.first),
+                            modulationToString(plan.second));
+            }
+        }
+        done.store(true);
+        session.join();
+        const bool ok = foreign == 0 && sent > 0;
+        std::printf("%s %d frames sent across %d crossings, %d on a mixed profile\n",
+                    ok ? "[PASS]" : "[FAIL]", sent, crossings.load(), foreign);
+        return ok ? 0 : 1;
+    }
+
     if (mode == "groupsize") {
         // BUG-BURST-GROUP-SIZE-CROSS-THREAD: ModemEngine::setDataMode runs on whichever thread changes
         // the session (the feeder in a tone CONNECT_ACK callback, the main loop's tick, a decode

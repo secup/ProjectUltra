@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TX-PLAN-FIELDS-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P2: a frame keyed during a waveform crossing went out on one waveform at the other's constellation
+**Root cause:** BUG-ENCODER-CROSS-THREAD put the encoder and its session setters (`setConnected`, `setWaveformMode`,
+`setDataMode`) under `ModemEngine::tx_mutex_`, but other writers of the fields the TX plan reads did not take it:
+`crossConnectedWaveform` (the waveform follow's crossing: writes `data_modulation_`, `data_code_rate_` and `config_`,
+then switches the waveform), `setHandshakeComplete`, `setConnectWaveform`, `setMCDPSKProfile`,
+`transmitNextOnRobustWaveform`, `transmitNextLight`, `setBurstTransportRxEnabled`. The crossing runs from a protocol
+callback (a decode thread or the tick, under the protocol's mutex); the tick's queued-frame send
+(`ModemEngine::transmit`) runs outside that mutex. A frame planned between the crossing's data-mode write and its
+waveform switch was keyed on the old waveform at the new waveform's constellation - an OFDM frame at 16-FSK-F, which no
+receiver decodes.
+**Fix:** those writers hold `tx_mutex_`; a transmit now sees the crossing before it or after it, never inside it.
+**Evidence:** CTest `ResetFeedRaceCrossing` (`ULTRA_RESET_FEED_MODE=crossing`, new): one thread transmits as the tick
+does while another crosses OFDM QPSK R1/2 <-> MC-DPSK 16-FSK-F R1/4. Before (MSVC Release): 3/3 FAIL, 326-374 of
+~1100-1260 frames keyed on OFDM at 16-FSK-F. After: 3/3 PASS, 0 of ~1400-1800 frames across ~400-570 crossings.
+(`ModemEngine::lastTxPlanForTesting` reports the plan each `transmit` keyed.) TSan on the Mac pending.
+
 ### BUG-BURST-GROUP-SIZE-CROSS-THREAD (FIXED 2026-12-09; threading sweep, found by TSan on toneack) — P3: the decoder's fallback burst group size was set off the decode thread
 **Root cause:** `ModemEngine::setDataMode` (any thread that changes the session: the feeder in a tone CONNECT_ACK
 callback, the main loop's tick, a decode thread delivering a frame) called `StreamingDecoder::setBurstGroupSize`,

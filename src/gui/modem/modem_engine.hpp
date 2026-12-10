@@ -185,6 +185,11 @@ public:
     void setKnownCFO(float cfo_hz);
     // The peer CFO setConnected seeds the session's decoders with (the last delivered frame's).
     float peerCfoHzForTesting() const { return peer_cfo_hz_.load(); }
+    // The waveform and constellation the last transmit() keyed its frame on (CTest ResetFeedRaceCrossing).
+    std::pair<protocol::WaveformMode, Modulation> lastTxPlanForTesting() const {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);
+        return {last_tx_waveform_, last_tx_modulation_};
+    }
     bool peerCfoKnownForTesting() const { return peer_cfo_known_.load(); }
     // The receiver's session CFO knowledge: each decoder slot's CFO tracker (a dual-listen flip
     // swaps roles, not objects; a sender's offset is the link's, whatever waveform it uses) and
@@ -299,6 +304,7 @@ public:
         wireDecoderRoleCallbacks();
     }
     void setBurstTransportRxEnabled(bool enabled) {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-TX-PLAN-FIELDS-CROSS-THREAD
         burst_transport_rx_enabled_ = enabled;
         forEachRxDecoder([&](StreamingDecoder* d) { d->setBurstTransportRxEnabled(enabled); });
     }
@@ -489,12 +495,16 @@ public:
     // The next connected frame goes out on MC-DPSK at the dual-listen listener's geometry
     // (ROBUST_MID: 16-FSK-F, 8 carriers, 1024 samples/symbol), whatever the session runs.
     void transmitNextOnRobustWaveform(Modulation mod) {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-TX-PLAN-FIELDS-CROSS-THREAD
         robust_waveform_once_ = true;
         robust_waveform_modulation_ = mod;
     }
     // The next connected frame, if it is a turn token on wideband OFDM, goes behind the light
     // preamble: its peer is warm (Connection::setLightControlOnceCallback).
-    void transmitNextLight() { light_control_once_ = true; }
+    void transmitNextLight() {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-TX-PLAN-FIELDS-CROSS-THREAD
+        light_control_once_ = true;
+    }
     // The peer's transmit release (INV-TX-RELEASE-001, from its CONNECT / CONNECT_ACK): its radio
     // stays keyed - deaf - this long after its audio ends. No transmission starts its audio inside
     // it: the TX lead-in grows to cover what is left (postProcessTx).
@@ -559,6 +569,7 @@ public:
     }
     void setMCDPSKConfig(const MultiCarrierDPSKConfig& config);
     void setMCDPSKProfile(int num_carriers, int samples_per_symbol, int bits_per_symbol) {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-TX-PLAN-FIELDS-CROSS-THREAD
         if (mc_dpsk_config_.num_carriers == num_carriers &&
             mc_dpsk_config_.samples_per_symbol == samples_per_symbol &&
             mc_dpsk_config_.bits_per_symbol == bits_per_symbol) {
@@ -705,6 +716,8 @@ private:
     // recursive, as they call each other. Nothing holding it calls the protocol, and no thread
     // takes it while holding a decoder's ring mutex (BUG-ENCODER-CROSS-THREAD).
     mutable std::recursive_mutex tx_mutex_;
+    protocol::WaveformMode last_tx_waveform_ = protocol::WaveformMode::MC_DPSK;  // under tx_mutex_
+    Modulation last_tx_modulation_ = Modulation::DBPSK;                         // under tx_mutex_
 
     // RX chain: streaming_decoder_ (its own waveform and codec); no separate demodulator here.
 

@@ -250,6 +250,8 @@ std::vector<float> ModemEngine::transmit(const Bytes& data) {
     }
 
     recordTxFrame(data, samples, plan);
+    last_tx_waveform_ = plan.waveform_mode;
+    last_tx_modulation_ = plan.modulation;
     auto processed = shapeTxFrameAudio(samples, plan);
     if (plan.is_ofdm && streaming_decoder_ && seed_reply_arrival_) {
         const size_t turn_samples =
