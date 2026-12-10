@@ -3558,6 +3558,47 @@ void test_object_after_abandoned_file_is_delivered_whole() {
     CHECK(!ConnectionAdaptiveTestAccess::fileControllerReceiving(rx), "no receive stays open (no phantom)");
 }
 
+// BUG-REASSEMBLY-UNBOUNDED: one bound on a message / binary object, kMaxObjectWireBytes (what
+// OBJECT_RESUME's 24-bit offset addresses), on both ends. The sender refuses past it; a receiver whose
+// peer streams MORE_FRAG past it discards the object, stays bounded and goes on.
+void test_object_size_bound_on_both_ends() {
+    {
+        Connection tx;
+        tx.setTransmitCallback([](const Bytes&) {});
+        ConnectionAdaptiveTestAccess::makeConnectedOFDM(tx, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+        CHECK(Connection::kMaxPayloadObjectBytes + kMessageObjectPrefixBytes == kMaxObjectWireBytes,
+              "the payload bound is the wire object bound less its prefix");
+        CHECK(!tx.sendBinary(Bytes(Connection::kMaxPayloadObjectBytes + 1, 0x41)),
+              "a payload one byte past the bound is refused");
+        CHECK(tx.sendBinary(Bytes(Connection::kMaxPayloadObjectBytes, 0x41)),
+              "a payload of exactly the bound is accepted");
+    }
+    Connection rx;
+    rx.setTransmitCallback([](const Bytes&) {});
+    std::vector<Bytes> got;
+    rx.setDataReceivedCallback([&](const Bytes& data, bool) { got.push_back(data); });
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(rx, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+    Bytes fragment(64 * 1024, 0x5A);
+    fragment[0] = static_cast<uint8_t>(PayloadType::BINARY_OBJECT);
+    fragment[1] = 9;
+    size_t peak = 0;
+    for (size_t sent = 0; sent < kMaxObjectWireBytes + 4 * fragment.size(); sent += fragment.size()) {
+        ConnectionAdaptiveTestAccess::deliverDataPayload(rx, fragment, true);
+        fragment[0] = fragment[1] = 0x5A;  // continuation fragments are content
+        peak = std::max(peak, ConnectionAdaptiveTestAccess::rxReassemblyBytes(rx));
+    }
+    ConnectionAdaptiveTestAccess::deliverDataPayload(rx, Bytes(100, 0x5A), false);  // its final fragment
+    std::cout << "  streamed MORE_FRAG past the bound: peak buffer " << peak << " bytes, delivered "
+              << got.size() << "\n";
+    CHECK(peak <= kMaxObjectWireBytes, "the reassembly never holds more than the bound");
+    CHECK(got.empty(), "the oversized object is discarded, never delivered");
+    const Bytes next = {static_cast<uint8_t>(PayloadType::BINARY_OBJECT), 10, 'o', 'k'};
+    ConnectionAdaptiveTestAccess::deliverDataPayload(rx, next, false);
+    CHECK(got.size() == 1 && got.front() == Bytes({'o', 'k'}) &&
+              rx.getState() == ConnectionState::CONNECTED,
+          "the session goes on: the next object arrives whole");
+}
+
 void test_binary_geometry_regrid_resumes_from_confirmed_prefix() {
     Connection c;
     std::vector<Bytes> transmitted;
@@ -6935,6 +6976,7 @@ int main() {
     test_midwindow_binary_geometry_change_regrids_block();
     test_binary_geometry_regrid_resumes_from_confirmed_prefix();
     test_object_after_abandoned_file_is_delivered_whole();
+    test_object_size_bound_on_both_ends();
     test_mcdpsk_message_fragments_burst();
     test_orphaned_data_turn_is_granted();
     test_receiver_declares_lost_peer_only_past_the_retry_budget();

@@ -1385,6 +1385,7 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
         }
         rx_reassembly_buffer_.clear();
         rx_reassembly_active_ = false;
+        rx_reassembly_overflow_ = false;
         rx_reassembly_binary_ = false;
     }
     // The first frame of a resumed object: rebuild its wire bytes from the kept prefix and go on
@@ -1470,14 +1471,26 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
                       rx_reassembly_buffer_.size());
             rx_reassembly_buffer_.clear();
             rx_reassembly_active_ = false;
+            rx_reassembly_overflow_ = false;
         }
         if (!rx_reassembly_active_) {
             rx_reassembly_active_ = true;
             rx_reassembly_binary_ = binary_payload;
             rx_reassembly_epoch_ = frame_epoch;
         }
-        // Fragment with MORE_FRAG - accumulate
+        // Fragment with MORE_FRAG - accumulate, up to the largest object a sender makes.
+        if (rx_reassembly_overflow_) return;
         rx_reassembly_buffer_.insert(rx_reassembly_buffer_.end(), payload.begin(), payload.end());
+        if (rx_reassembly_buffer_.size() > kMaxObjectWireBytes) {
+            LOG_MODEM(WARN,
+                      "Connection: RX object past %zu bytes (no sender makes one); discarding it, "
+                      "its remaining fragments dropped",
+                      kMaxObjectWireBytes);
+            rx_reassembly_buffer_.clear();
+            rx_reassembly_buffer_.shrink_to_fit();
+            rx_reassembly_overflow_ = true;
+            return;
+        }
         LOG_MODEM(DEBUG, "Connection: Accumulated fragment (%zu bytes, buffer now %zu bytes)",
                   payload.size(), rx_reassembly_buffer_.size());
         return;
@@ -1491,6 +1504,15 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
     burst_activity_ = BurstActivity{};
 
     // Final or single frame
+    if (rx_reassembly_active_ && rx_reassembly_overflow_) {
+        LOG_MODEM(WARN, "Connection: final fragment of an oversized RX object; discarded");
+        rx_reassembly_buffer_.clear();
+        rx_reassembly_active_ = false;
+        rx_reassembly_overflow_ = false;
+        rx_reassembly_binary_ = false;
+        rx_reassembly_epoch_ = 0;
+        return;
+    }
     Bytes complete_payload;
     if (rx_reassembly_active_ && rx_reassembly_binary_ != binary_payload) {
         LOG_MODEM(WARN,
@@ -1498,6 +1520,7 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
                   rx_reassembly_buffer_.size());
         rx_reassembly_buffer_.clear();
         rx_reassembly_active_ = false;
+        rx_reassembly_overflow_ = false;
     }
     if (!rx_reassembly_buffer_.empty()) {
         // Last fragment - stitch into a fresh buffer to avoid aliasing/overflow false positives.
@@ -1508,11 +1531,13 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
         complete_payload.insert(complete_payload.end(), payload.begin(), payload.end());
         rx_reassembly_buffer_.clear();
         rx_reassembly_active_ = false;
+        rx_reassembly_overflow_ = false;
         LOG_MODEM(INFO, "Connection: Reassembled %zu-byte %s from fragments",
                   complete_payload.size(), binary_payload ? "binary payload" : "message");
     } else {
         // Single-frame message (backwards compatible)
         rx_reassembly_active_ = false;
+        rx_reassembly_overflow_ = false;
         complete_payload = payload;
     }
     rx_reassembly_binary_ = false;

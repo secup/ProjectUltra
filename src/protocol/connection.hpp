@@ -248,6 +248,10 @@ public:
 
     bool sendMessage(const std::string& text);
     bool sendBinary(const Bytes& data);
+    // The largest payload sendMessage / sendBinary take: an object of kMaxObjectWireBytes, its
+    // {type, object_id} prefix included (BUG-REASSEMBLY-UNBOUNDED). A larger one is refused.
+    static constexpr size_t kMaxPayloadObjectBytes = kMaxObjectWireBytes - kMessageObjectPrefixBytes;
+    static constexpr bool payloadFitsObject(size_t bytes) { return bytes <= kMaxPayloadObjectBytes; }
     bool isReadyToSend() const;
     size_t getTxBacklogBytes() const;
 
@@ -1146,6 +1150,9 @@ private:
     // Message reassembly (RX) - accumulates fragments into complete messages
     Bytes rx_reassembly_buffer_;
     bool rx_reassembly_active_ = false;
+    // The object being reassembled grew past kMaxObjectWireBytes: its fragments are dropped until
+    // its final one, and the object is discarded, never delivered.
+    bool rx_reassembly_overflow_ = false;
     bool rx_reassembly_binary_ = false;
     uint8_t rx_reassembly_epoch_ = 0;
     // The partial prefix of the object a move-epoch change interrupted ({type, id, content...}),

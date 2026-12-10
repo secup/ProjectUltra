@@ -3,6 +3,21 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-REASSEMBLY-UNBOUNDED (FIXED 2026-12-10; receive-path audit) — P4 (robustness): a peer could grow a station's reassembly without limit
+**Root cause:** `Connection::rx_reassembly_buffer_` appended every MORE_FRAG fragment with no bound, against
+INV-OFFAIR-001 (whatever comes off the air is bounded). A connected peer streaming MORE_FRAG frames (a fault or
+a hostile station) grew it for the whole session (~2 MB/h at HF rates), and no sender-side bound existed either:
+an object past 2^24 bytes could not even be resumed (OBJECT_RESUME's offset is 24 bits). The monitor alone had a cap.
+**Fix:** one constant, `protocol::kMaxObjectWireBytes` (2^24, prefix included), on every end. `sendPayload`
+refuses a payload past `Connection::kMaxPayloadObjectBytes` (no entry point reaches it today: GUI 256 B, TNC
+control line 4 KiB, data-port interactive unit 4 KiB); the receiver discards a reassembly that passes the bound
+with a WARN, drops that object's fragments to its final one (`rx_reassembly_overflow_`) and goes on; the monitor's
+`kMaxObjectBytes` is the same constant.
+**Evidence:** `ConnectionAdaptive` `test_object_size_bound_on_both_ends`: a payload of exactly the bound is accepted,
+one byte more refused; 16 MiB + 256 KiB of MORE_FRAG peaks the buffer at 16 MiB, delivers nothing, and the next
+object arrives whole. Without the receiver bound: 17,039,360 bytes held and the oversized object delivered; without
+the sender's, the over-limit payload accepted. ctest 186/186 (Windows Release).
+
 ### BUG-MESSAGE-FRAGMENT-EATEN-BY-STALE-FILE (FIXED 2026-12-10; receive-path audit) — P2 (protocol): a block sent after an abandoned file vanished
 **Root cause:** the BUG-FRAGMENT-ROUTED-AS-FILE guard (inside an object's reassembly a fragment is content) stood down
 while a file was being received (`mid_object = rx_reassembly_active_ && state != RECEIVING`). A sender cancels a file

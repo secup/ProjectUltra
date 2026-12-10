@@ -403,7 +403,11 @@ into its receive directory and the monitor's interception, ONE implementation (`
   inflates to at most its declared size (`Compression::decompress(data, declared)` stops at its cap) and must be
   exactly that size, CRC32 matching, to be kept; bytes at or
   past the declared size are dropped on arrival; chunks ahead of a gap at most the size + 256 KiB; staging before
-  FILE_START 256 KiB. A receive holds about twice its declared size at most.
+  FILE_START 256 KiB. A receive holds about twice its declared size at most. A message / binary object is at most
+  `kMaxObjectWireBytes` (2^24, prefix included: what OBJECT_RESUME's 24-bit offset addresses), on every end: the
+  sender refuses a larger payload (`Connection::payloadFitsObject`), a station's reassembly discards an object that
+  grows past it and drops its remaining fragments (the session goes on), the monitor drops it (2026-12-10,
+  BUG-REASSEMBLY-UNBOUNDED).
 - **Sanitized.** A name off the air reaches the file system only through `sanitizeOffAirFileName` (an ASCII
   allowlist `[A-Za-z0-9._ -]`, one `_` per other character - tabs, bidi, zero-width, C1, invalid UTF-8 included -,
   space and dot runs made one, the basename, no leading dot, dash or space, no trailing dot or space, Windows device

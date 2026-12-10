@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: one bound on a message object, both ends (BUG-REASSEMBLY-UNBOUNDED)
+
+**What was broken:** a station's message/binary reassembly had no bound (a peer streaming MORE_FRAG grew it for the
+session), and no sender refused an object OBJECT_RESUME's 24-bit offset cannot address.
+
+**What changed:** `protocol::kMaxObjectWireBytes` = 2^24 (`file_transfer.hpp`), shared by `Connection::sendPayload`
+(refuses past `kMaxPayloadObjectBytes`), `Connection::handleDataPayload` (discards an oversized reassembly, drops its
+remaining fragments, `rx_reassembly_overflow_`) and the monitor (`MonitorTraffic::kMaxObjectBytes`). INV-OFFAIR-001.
+
+**Test verification:** `ConnectionAdaptive` `test_object_size_bound_on_both_ends` (limit accepted, limit+1 refused;
+MORE_FRAG past the bound held at 16 MiB, nothing delivered, the next object whole); each half fails with its check
+disabled. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: a message after an abandoned file arrives whole (BUG-MESSAGE-FRAGMENT-EATEN-BY-STALE-FILE)
 
 **What was broken:** after a file whose FILE_CANCEL was lost, the receiver stayed RECEIVING and offered the next

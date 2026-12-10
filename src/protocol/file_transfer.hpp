@@ -53,6 +53,11 @@ constexpr size_t kMessageObjectPrefixBytes = 2;
 // {OBJECT_RESUME, type, object_id, offset[3]} — see PayloadType::OBJECT_RESUME.
 constexpr size_t kObjectResumeHeaderBytes = 6;
 constexpr uint32_t kObjectResumeMaxOffset = 0xFFFFFFu;
+// The largest message / binary object on the wire, its {type, object_id} prefix included: what
+// OBJECT_RESUME's 24-bit offset can address (a file stops at 16 MiB too). A sender refuses a larger
+// one; a receiver discards a reassembly that grows past it (a peer streaming MORE_FRAG) and goes on;
+// the monitor drops one (BUG-REASSEMBLY-UNBOUNDED, INV-OFFAIR-001).
+constexpr size_t kMaxObjectWireBytes = size_t{1} << 24;
 // Leads the bytes of an object that cannot be resumed (its prefix is gone): no payload type, so
 // the completed "object" is discarded as an unknown discriminator, and never re-enters the resume.
 constexpr uint8_t kUnresumableObjectMarker = 0xFF;
