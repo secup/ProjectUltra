@@ -67,6 +67,16 @@ constexpr uint32_t kFileTransferFieldMask = 0x00FFFFFFu;
 constexpr uint32_t kFileTransferMaxBytes = kFileTransferFieldMask;
 inline uint8_t fileTransferIdOf(uint32_t field) { return static_cast<uint8_t>(field >> 24); }
 inline uint32_t fileTransferValueOf(uint32_t field) { return field & kFileTransferFieldMask; }
+// The transfer a FILE_START / FILE_DATA payload belongs to (0: not a file frame, or an older sender's).
+inline uint8_t filePayloadTransferId(const std::vector<uint8_t>& payload) {
+    if (payload.size() >= 6 && payload[0] == static_cast<uint8_t>(PayloadType::FILE_START)) {
+        return payload[2];  // type, flags, id
+    }
+    if (payload.size() >= 5 && payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA)) {
+        return payload[1];  // type, id
+    }
+    return 0;
+}
 
 // File transfer flags (in FILE_START payload)
 namespace FileFlags {
@@ -228,6 +238,12 @@ public:
     }
     FileTransferProgress getProgress() const;
     bool isBusy() const;
+    // The transfer in flight (sent or received), 0 when none or an older sender's.
+    uint8_t activeTransferId() const {
+        return state_ == FileTransferState::SENDING     ? tx_transfer_id_
+               : state_ == FileTransferState::RECEIVING ? rx_transfer_id_
+                                                        : 0;
+    }
 
     // True when decoded FILE_DATA was safely STAGED ahead of FILE_START (and within
     // bounds). The connection may then ACK those frames instead of NACKing the whole

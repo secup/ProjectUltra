@@ -497,7 +497,12 @@ struct ControlFrame {
                                   uint16_t seq, uint32_t cw_bitmap);
     static ControlFrame makeTurnover(const std::string& src, const std::string& dst);
     static ControlFrame makeTurnRequest(const std::string& src, const std::string& dst);
-    static ControlFrame makeFileCancel(const std::string& src, const std::string& dst);
+    // FILE_CANCEL names the transfer it cancels (payload[0], the FILE_START/FILE_DATA transfer id;
+    // 0 = unnamed, an older peer): a confirmation of an earlier cancel never cancels the next file
+    // (BUG-FILE-CANCEL-NAMES-NO-TRANSFER).
+    static ControlFrame makeFileCancel(const std::string& src, const std::string& dst,
+                                       uint8_t transfer_id = 0);
+    uint8_t fileCancelTransferId() const { return payload[0]; }
     // Burst descriptor (§14.17): declares the decode params of the data group that follows.
     // interleave_flags: bit0 reserved (0), bit1 = carrier-LDPC interleave, bit2 = next
     // descriptor is light, bit3 = following DATA group starts with a full chirp+LTS anchor. payload[5] always carries 27 (the

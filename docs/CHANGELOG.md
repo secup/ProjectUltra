@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: FILE_CANCEL names the transfer it cancels (BUG-FILE-CANCEL-NAMES-NO-TRANSFER)
+
+**What was broken:** a next file sent right after a cancel was killed by the peer's confirmation of that cancel
+(queued or in flight), and the receiver's 5 s post-cancel drain dropped its first frames: FILE_CANCEL named no
+transfer, so a confirmation and a new cancel were the same frame.
+
+**What changed:** FILE_CANCEL `payload[0]` = the cancelled transfer's id (`makeFileCancel(src, dst, id)`,
+`fileCancelTransferId`; 0 = unnamed, an older peer). `Connection::file_cancel_id_` names our cancel, re-asserts and
+confirmation; `handleFileCancel` acts only on the transfer it names, never on the queued file; a FILE_START /
+FILE_DATA of another id ends the drain (`connection_arq.cpp`, `filePayloadTransferId`). INV-FILE-CANCEL-ID-001;
+PROTOCOL_V2 FILE_CANCEL row.
+
+**Test verification:** `Protocol` two-station case: A "cancelled; cancelled", B 0 received -> "cancelled; ok", B 1;
+the lost-sender-cancel test without its 5 s wait; `ConnectionAdaptive` id rules; `FrameV2` round trip. Full ctest
+186/186 (Windows, Release).
+
 ## 2026-12-10: a TNC host's BW500 ends with the host (BUG-TNC-BW-OUTLIVES-HOST)
 
 **What was broken:** a headless TNC host that said BW500 and left left the station at 500 Hz for every next host.

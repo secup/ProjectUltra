@@ -1089,6 +1089,7 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     file_cancel_rx_drain_ms_ = 0;
     clearFileCancelReassertion();
     file_cancel_confirm_pending_ = false;
+    file_cancel_id_ = 0;
     if (turn_.localHolds()) {
         armDataTurnTxGuard(dataTurnConnectGuardMs());
     }
@@ -1172,6 +1173,7 @@ void Connection::enterDisconnected(const std::string& reason) {
     file_cancel_rx_drain_ms_ = 0;
     clearFileCancelReassertion();
     file_cancel_confirm_pending_ = false;
+    file_cancel_id_ = 0;
     pending_ladder_rung_id_ = LadderRungId::UNKNOWN;
     arq_callback_defer_refill_ = false;
     deferred_file_refill_ = false;

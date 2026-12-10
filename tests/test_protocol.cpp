@@ -1908,6 +1908,69 @@ bool test_file_transfer_receiver_cancel_propagates_and_frees_link() {
     return true;
 }
 
+// BUG-PEER-CANCEL-DROPS-QUEUED-FILE: a peer FILE_CANCEL acts on the transfer in flight only. The sender
+// cancels its file and at once submits the next one, which waits in the queue (the cancel's guard). The
+// receiver's FILE_CANCEL confirming the first cancel then arrives with no transfer in flight - it is a
+// confirmation, and the queued file was counted as an active transfer and killed by it.
+bool test_peer_cancel_keeps_our_queued_file() {
+    TEST("Next file right after our cancel survives the peer's confirmation");
+
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.arq.ack_timeout_ms = 200;
+    ProtocolEngine stationA(config);
+    ProtocolEngine stationB(config);
+    stationA.setLocalCallsign("W1ABC");
+    stationB.setLocalCallsign("K2DEF");
+
+    ultra::test::TempDir temp_dir("ultra_protocol_peer_cancel_queued");
+    if (!temp_dir.valid()) FAIL("Could not create temp test directory");
+    const auto& test_dir = temp_dir.path();
+    std::string first = createPseudoRandomTestFile(test_dir, "first.bin", 32768);
+    std::string second = createPseudoRandomTestFile(test_dir, "second.bin", 4000);
+    if (first.empty() || second.empty()) FAIL("Could not create test files");
+    std::string rx_dir = (test_dir / "rx").string();
+    std::filesystem::create_directories(rx_dir);
+    stationB.setReceiveDirectory(rx_dir);
+
+    bool receive_started = false;
+    int sent_ok = 0, sent_failed = 0, received_ok = 0;
+    stationB.setFileProgressCallback([&](const FileTransferProgress& p) {
+        if (!p.is_sending && p.total_bytes > 0) receive_started = true;
+    });
+    stationB.setFileReceivedCallback([&](const std::string&, bool success, const std::string&) {
+        if (success) ++received_ok;
+    });
+    std::string results;
+    stationA.setFileSentCallback([&](bool success, const std::string& error) {
+        (success ? sent_ok : sent_failed)++;
+        results += (success ? "ok;" : error + ";");
+    });
+
+    SimulatedChannel channel(stationA, stationB);
+    stationA.connect("K2DEF");
+    channel.run(30, 100);
+    if (!stationA.isConnected() || !stationB.isConnected()) FAIL("Connection not established");
+    if (!stationA.sendFile(first)) FAIL("A sendFile(first) returned false");
+    for (int i = 0; i < 400 && !receive_started; i++) channel.run(1, 50);
+    if (!receive_started) FAIL("B did not start receiving the first file");
+
+    stationA.cancelFileTransfer();
+    if (sent_failed != 1) FAIL("A's cancel did not report the first file cancelled");
+    if (!stationA.sendFile(second)) FAIL("A's next file was not accepted");
+    for (int i = 0; i < 2400 && (sent_ok + sent_failed == 1 || received_ok == 0); i++) {
+        channel.run(1, 50);
+    }
+    std::printf("[A file results: %s received=%d, B cancels=%d] ", results.c_str(), received_ok,
+                channel.getFileCancelCountB());
+    if (sent_failed != 1) FAIL("the peer's cancel confirmation failed the queued next file");
+    if (sent_ok != 1) FAIL("the queued next file did not complete exactly once");
+    if (received_ok != 1) FAIL("B did not receive the next file");
+
+    PASS();
+    return true;
+}
+
 // Audit 2026-12-08: the sender cancels and its FILE_CANCEL is lost on the air. The receiver is
 // still receiving the cancelled transfer when the sender's next file arrives: the next file must
 // reach the receiver, never be reported sent while the receiver drops it.
@@ -1955,7 +2018,8 @@ bool test_file_transfer_next_file_after_lost_sender_cancel() {
 
     channel.dropNextFileCancelAToB();
     stationA.cancelFileTransfer();
-    channel.run(100, 50);  // the sender's cancel guard passes
+    // The next file at once: it waits in the queue for the cancel's guard, and its transfer id tells
+    // the receiver it is not the cancelled one (BUG-FILE-CANCEL-NAMES-NO-TRANSFER).
     if (!stationA.sendFile(second)) FAIL("A sendFile(second) returned false");
     for (int i = 0; i < 2400 && (sent_ok == 0 || received_ok == 0); i++) channel.run(1, 50);
 
@@ -2303,6 +2367,7 @@ int main() {
     test_file_transfer_receiver_cancel_propagates_and_frees_link();
     test_file_transfer_sender_cancel_propagates_and_frees_link();
     test_file_transfer_next_file_after_lost_sender_cancel();
+    test_peer_cancel_keeps_our_queued_file();
     test_file_transfer_receiver_recovers_after_lost_cancel_without_next_file();
     test_file_transfer_live_receive_with_queued_message_sends_no_standalone_request();
 

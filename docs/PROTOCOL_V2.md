@@ -153,7 +153,7 @@ Special value:
 | `NACK` | `0x21` | Control | Active (whole-frame resend; bitmap 0) |
 | `TURNOVER` | `0x22` | Control | Active (the sender yields the DATA turn) |
 | `TURN_REQUEST` | `0x23` | Control | Active (the receiver asks for the next DATA turn) |
-| `FILE_CANCEL` | `0x24` | Control | Active (abort the file transfer on both peers) |
+| `FILE_CANCEL` | `0x24` | Control | Active (abort the file transfer on both peers; `payload[0]` = the cancelled transfer's id, 0 = unnamed - INV-FILE-CANCEL-ID-001) |
 | `BURST_HEADER` | `0x25` | Control | Active (the burst descriptor before an OFDM data group) |
 | (reserved) | `0x26` | — | Formerly `GROUP_ACK`; removed 2026-12-05 (no sender; the burst transport is acknowledged by tone ACKs) |
 | (reserved) | `0x27` | — | Formerly `GROUP_NACK`; removed 2026-12-05 (no sender) |

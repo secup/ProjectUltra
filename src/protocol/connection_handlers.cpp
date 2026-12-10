@@ -1211,37 +1211,41 @@ void Connection::handleTurnRequest(const v2::ControlFrame& frame, const std::str
 }
 
 void Connection::handleFileCancel(const v2::ControlFrame& frame, const std::string& src_call) {
-    (void)frame;
     if (state_ != ConnectionState::CONNECTED) {
         return;
     }
 
-    LOG_MODEM(INFO, "Connection: RX FILE_CANCEL from %s",
-              src_call.empty() ? remote_call_.c_str() : src_call.c_str());
+    // A FILE_CANCEL acts on the transfer in flight that it names (its id; 0 from an older peer names
+    // whatever is in flight) - never on our not-yet-started queued file, which the peer knows nothing
+    // of. One naming another transfer is a confirmation of an earlier cancel: the next file, already
+    // started or still queued, is left alone (BUG-FILE-CANCEL-NAMES-NO-TRANSFER).
+    const uint8_t named = frame.fileCancelTransferId();
+    const bool in_flight = file_transfer_.isBusy();
+    const uint8_t active = file_transfer_.activeTransferId();
+    LOG_MODEM(INFO, "Connection: RX FILE_CANCEL from %s (transfer %u; in flight: %u)",
+              src_call.empty() ? remote_call_.c_str() : src_call.c_str(),
+              static_cast<unsigned>(named), static_cast<unsigned>(active));
 
-    const bool had_active_transfer =
-        file_transfer_.isBusy() || queued_file_path_.has_value();
-    if (!had_active_transfer && file_cancel_reassert_ms_ > 0) {
-        LOG_MODEM(INFO, "Connection: RX FILE_CANCEL confirmation; cancel reassertion cleared");
-        clearFileCancelReassertion();
-        file_cancel_rx_drain_ms_ = 0;
-        file_cancel_confirm_pending_ = false;
-        return;
-    }
-    if (!had_active_transfer) {
-        LOG_MODEM(INFO, "Connection: RX duplicate FILE_CANCEL with no active transfer; ignoring");
+    const bool names_in_flight = in_flight && (named == 0 || active == 0 || named == active);
+    if (!names_in_flight) {
+        if (file_cancel_reassert_ms_ > 0 && (named == 0 || named == file_cancel_id_)) {
+            LOG_MODEM(INFO, "Connection: RX FILE_CANCEL confirmation; cancel reassertion cleared");
+            clearFileCancelReassertion();
+            file_cancel_rx_drain_ms_ = 0;
+            file_cancel_confirm_pending_ = false;
+        } else {
+            LOG_MODEM(INFO, "Connection: RX FILE_CANCEL of no transfer in flight; ignoring");
+        }
         return;
     }
 
     const bool was_local_iss = turn_.localHolds();
-    if (file_transfer_.isBusy()) {
-        file_transfer_.cancel("Transfer cancelled");
-    }
-    failQueuedFile("Transfer cancelled by peer");
+    file_cancel_id_ = named != 0 ? named : active;  // our confirmation names it
+    file_transfer_.cancel("Transfer cancelled");
     clearFileTransferArqState();
     file_cancel_rx_drain_ms_ = FILE_CANCEL_RX_DRAIN_MS;
     armDataTurnTxGuard(fileCancelTxGuardMs());
-    file_cancel_confirm_pending_ = had_active_transfer;
+    file_cancel_confirm_pending_ = true;
     turn_.setYieldPending(false);
     resetDataTurnFairness();
 
