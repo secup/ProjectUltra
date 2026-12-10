@@ -102,6 +102,8 @@ void Connection::sendCallConnect(bool retry) {
               static_cast<int>(outbound_forced_modulation_),
               static_cast<int>(outbound_forced_code_rate_));
     transmitFrame(connect_data);
+    call_connect_keyed_ = true;
+    call_connect_armed_ms_ = timeout_remaining_ms_;
     expectConnectAckTone();
 }
 

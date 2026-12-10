@@ -3,6 +3,43 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED (FIXED 2026-12-10) — P2 (the target holds a dead session for 240 s): a call cancelled after its CONNECT went out never told the target
+**Symptom:** CTest TncScenarioSessions, scenario `cancel` (AWGN 10, seed 42), failed once the PING removal
+(88a17abc) made the CONNECT the call's first frame: BRAVO decoded ALPHA's CONNECT, answered it and went
+CONNECTED, while ALPHA's host had sent DISCONNECT at 4.5 s and was told DISCONNECTED. Nothing ever reached
+BRAVO, which held the session until its half-open release. Before the removal the cancel landed in the PING
+phase, before any CONNECT was on the air.
+**Root cause:** two gaps.
+- `Connection::disconnect()` in CONNECTING went straight to DISCONNECTED: no frame to the target, which may
+  already hold a session from the CONNECT. A cancel after the CONNECT finished leaves that on a real radio too.
+  In the sim the CONNECT also plays out whole: OTASim ships each burst at once, so the TNC's unkey drops
+  nothing. Mac files that sim-fidelity gap separately.
+- A half-open responder's MC-DPSK fallback (`StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect`)
+  decoded the DISCONNECT and dropped it as "not a CONNECT". The MC-DPSK listener did not deliver it either.
+**Fix (INV-CALL-CANCEL-001):**
+- `Connection` records that a CONNECT of the call reached the transmitter (`call_connect_keyed_`). The
+  cancel then holds one DISCONNECT to the target. The DISCONNECTED tick keys it once the target's answer
+  window is over, 3A after the last CONNECT keyed (the bound the retry interval is built on), and the channel
+  reads clear (bounded by one retry interval, INV-CONNECT-LBT-001).
+- Without the window it keyed 1.1 s after the cancel, into BRAVO's 850 ms tone CONNECT_ACK. ALPHA's carrier
+  sense was still relearning the band after its own CONNECT, and BRAVO, keyed, heard nothing.
+- No retries, no ACK wait. The host hears DISCONNECTED at once, and a new CONNECT is accepted at once
+  (GitHub #38).
+- A CONNECT still held by listen-before-talk was never on the air: nothing is sent. ABORT (`abortTxNow`),
+  a new call and a new session drop the held frame.
+- TNC: DISCONNECT while CONNECTING calls `ModemAdapter::cancelCall()` (TNCBridge: unkey, then
+  `engine.disconnect()`), no longer the silent hard abort.
+- Decoder: the half-open fallback also delivers a DISCONNECT. Connection checks its address and sender
+  (INV-SESSION-PEER-001, so a cancel cannot close a session the target holds with another station).
+**Tests:**
+- Protocol `test_cancelled_call_disconnects_its_target`: one DISCONNECT, none inside the answer window, held
+  while busy, none for an LBT-held CONNECT, none after ABORT or a new call, the target leaves the session.
+- DualListenEngine "a half-open responder hears the cancelled call's DISCONNECT": 0 deliveries before the
+  decoder fix.
+- TncSession "DISCONNECT from CONNECTING cancels the call, not ABORT"; TncBridge "cancelCall unkeys and
+  disconnects, never aborts the engine".
+- TncScenarioSessions `cancel` PASS: BRAVO's host is told DISCONNECTED at 20.8 s, and the new call connects.
+
 ### BUG-STRANGER-FRAMES-MEASURE-OUR-LINK (FIXED 2026-12-10; A4 of docs/ARCHITECTURE_PLAN.md) — P3 (a wrong entry pick, a dead session held open): the SNR pool and link liveness counted frames not of our link
 **Root cause:** two feeds took any CRC-valid frame the decoder delivered.
 - The binding fed every frame's SNR. A frame not addressed to us still went through `setMeasuredSNR`, which sets

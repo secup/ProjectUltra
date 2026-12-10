@@ -154,6 +154,7 @@ public:
     void startConnect(const std::string& src, const std::string& dst) override;
     void disconnect() override;
     void abort() override;
+    void cancelCall() override;
     bool sendBinary(const std::vector<uint8_t>& bytes) override;
     bool sendFile(const std::string& path) override;
     int sendMessage(const std::string& text) override;

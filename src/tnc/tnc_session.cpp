@@ -1051,9 +1051,10 @@ void TNCSession::cmdConnect(std::string_view args) {
 
 void TNCSession::cmdDisconnect() {
     // DISCONNECT during the call setup cancels it (rather than WRONG with the session then
-    // completing anyway, GitHub #38). The bridge reports DISCONNECTED when the link is down.
+    // completing anyway, GitHub #38). The bridge reports DISCONNECTED when the link is down. Not
+    // ABORT: a CONNECT already on the air leaves the target a DISCONNECT (INV-CALL-CANCEL-001).
     if (state_ == State::CONNECTING) {
-        modem_.abort();
+        modem_.cancelCall();
         emitOK();
         endSessionForHost();
         return;

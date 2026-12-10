@@ -546,6 +546,21 @@ void TNCBridge::abort() {
     state_.store(State::READY, std::memory_order_release);
 }
 
+void TNCBridge::cancelCall() {
+    // Unkey as abort() does: the CONNECT still queued is dropped, on a real sound card cut short.
+    audio_.clearTxQueue();
+    {
+        std::lock_guard<std::mutex> lock(ptt_mutex_);
+        postPTT(false);
+        ptt_tail_ms_ = 0;
+    }
+    // Then the call's cancel, not the hard abort: DISCONNECTED now (a new CONNECT is accepted at
+    // once, GitHub #38), and if a CONNECT of the call reached the air, the target that may have
+    // answered it hears one DISCONNECT once the channel clears (INV-CALL-CANCEL-001).
+    engine_.disconnect();
+    state_.store(State::READY, std::memory_order_release);
+}
+
 bool TNCBridge::sendBinary(const std::vector<uint8_t>& bytes) {
     if (bytes.empty()) {
         // Nothing to send is a no-op success — the caller has nothing

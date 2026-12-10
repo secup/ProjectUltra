@@ -1401,6 +1401,24 @@ runs on; a CONNECT to the station ends it and becomes a session on its bandwidth
 CONNECT's own SNR; a CONNECT to another station does not), `ConnectionAdaptive` (`test_call_ends_close_grace`: every waveform, crossed close, a
 closer, not taking calls, another station's call), `UltraGuiOtaClient`.
 
+### INV-CALL-CANCEL-001: a call cancelled after its CONNECT went out sends the target one DISCONNECT (2026-12-10)
+
+**Rule:** a host DISCONNECT while CONNECTING ends the call at once (DISCONNECTED, a new CONNECT accepted,
+GitHub #38).
+- If a CONNECT of the call reached the transmitter, one DISCONNECT to the target follows, keyed from idle on
+  the call's handshake waveform and band.
+- It keys after the target's answer window (3 CONNECT airtimes from the last CONNECT keyed, the
+  retry-interval bound) on a clear channel (INV-CONNECT-LBT-001).
+- No retries, no ACK wait.
+- A CONNECT held by listen-before-talk (never on the air) sends nothing. ABORT is silent and drops a held
+  DISCONNECT; so do a new call and a new session.
+- A half-open responder's MC-DPSK fallback delivers that DISCONNECT. Connection takes it only from the session
+  peer (INV-SESSION-PEER-001).
+
+**Why:** the target that answered the CONNECT holds a session only the caller knows is dead; it sat half-open
+until its 240 s release (BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED).
+**Test:** Protocol `test_cancelled_call_disconnects_its_target`, DualListenEngine, TncScenarioSessions `cancel`.
+
 ### INV-CONNECT-LBT-001: a call's first CONNECT listens before it keys, as its retries do (2026-12-10; was INV-PING-LBT-001, 2026-12-06)
 
 **Rule:** `Connection::connect` keys the first CONNECT only when `handshakeChannelBusy()` reads clear

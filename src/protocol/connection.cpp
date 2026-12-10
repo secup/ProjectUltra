@@ -484,7 +484,15 @@ void Connection::tick(uint32_t elapsed_ms) {
     // A call parked for the operator ages on the same clock (DISCONNECTED only; nothing else parks).
     tickParkedCall(elapsed_ms);
 
+    // A cancelled call's DISCONNECT belongs to the idle station only: a session started meanwhile
+    // (an inbound call answered) drops it.
+    if (state_ != ConnectionState::DISCONNECTED) call_cancel_frame_.clear();
+
     switch (state_) {
+        case ConnectionState::DISCONNECTED:
+            tickCallCancel(elapsed_ms);
+            break;
+
         case ConnectionState::CONNECTING:
             tickConnecting(elapsed_ms);
             break;
@@ -500,6 +508,27 @@ void Connection::tick(uint32_t elapsed_ms) {
         default:
             break;
     }
+}
+
+// DISCONNECTED: a cancelled call's DISCONNECT (INV-CALL-CANCEL-001) keys once the target's answer
+// to our last CONNECT is over (a half-duplex target keying its CONNECT_ACK hears nothing) and the
+// channel reads clear, held by carrier sense at most one CONNECT retry interval, as a CONNECT is
+// (INV-CONNECT-LBT-001).
+void Connection::tickCallCancel(uint32_t elapsed_ms) {
+    if (call_cancel_frame_.empty()) return;
+    if (call_cancel_wait_ms_ > 0) {
+        call_cancel_wait_ms_ -= std::min(call_cancel_wait_ms_, elapsed_ms);
+        return;
+    }
+    if (call_cancel_hold_ms_ < connectRetryIntervalMs() && handshakeChannelBusy()) {
+        call_cancel_hold_ms_ += elapsed_ms;
+        return;
+    }
+    Bytes frame = std::move(call_cancel_frame_);
+    call_cancel_frame_.clear();
+    LOG_MODEM(INFO, "Connection: Sending the cancelled call's DISCONNECT (held %u ms)",
+              call_cancel_hold_ms_);
+    transmitFrame(frame);
 }
 
 // CONNECTING: the CONNECT retries (held by carrier sense) until the peer answers or the budget
@@ -1265,6 +1294,8 @@ void Connection::reset() {
     arq_tick_in_progress_ = false;
     is_initiator_ = false;
     handshake_confirmed_ = false;
+    call_connect_keyed_ = false;
+    call_cancel_frame_.clear();
     setPhyMaskV1Negotiated(false);
     remote_call_.clear();
     releaseParkedCall("connection reset");

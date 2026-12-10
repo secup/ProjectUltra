@@ -43,6 +43,9 @@ public:
     virtual void startConnect(const std::string& src, const std::string& dst) = 0;
     virtual void disconnect() = 0;
     virtual void abort() = 0;
+    // DISCONNECT while calling: unkey and end the call at once, but unlike abort() leave the target
+    // one DISCONNECT when a CONNECT already went out (INV-CALL-CANCEL-001). Default for fakes: abort().
+    virtual void cancelCall() { abort(); }
     // Returns true if the bytes were accepted into the engine's TX
     // pipeline. False means the engine refused (queue full, not in
     // CONNECTED, etc.); the caller should keep its staging buffer and

@@ -490,6 +490,125 @@ bool test_disconnect_and_abort_return_to_idle() {
     return true;
 }
 
+// INV-CALL-CANCEL-001 (BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED): a call cancelled after its CONNECT
+// went on the air leaves the target exactly one DISCONNECT, keyed after the target's answer window
+// (3 CONNECT airtimes from keying) on a clear channel; a CONNECT still held by carrier sense, an
+// ABORT, and a new call key nothing of it.
+bool test_cancelled_call_disconnects_its_target() {
+    TEST("A call cancelled after its CONNECT went out sends the target one DISCONNECT");
+
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.connect_retries = 3;
+    const uint32_t target_hash = v2::hashCallsign("TEST2B");
+    auto isDisconnectTo = [&](const Bytes& f, uint32_t dst) {
+        const auto h = v2::parseHeader(f);
+        return h.valid && h.type == v2::FrameType::DISCONNECT && h.dst_hash == dst;
+    };
+    auto countDisconnects = [&](const std::vector<Bytes>& sent) {
+        return std::count_if(sent.begin(), sent.end(),
+                             [&](const Bytes& f) { return v2::parseHeader(f).type == v2::FrameType::DISCONNECT; });
+    };
+
+    // 1. Keyed CONNECT, then the cancel: the host is DISCONNECTED at once, one DISCONNECT follows.
+    //    The target, which answered the CONNECT, leaves the session it holds from it.
+    {
+        ProtocolEngine a(config), b(config);
+        a.setLocalCallsign("TEST1A");
+        b.setLocalCallsign("TEST2B");
+        std::vector<Bytes> a_sent;
+        a.setTxDataCallback([&](const Bytes& f, bool) { a_sent.push_back(f); });
+        b.setTxDataCallback([](const Bytes&, bool) {});
+        if (!a.connect("TEST2B")) FAIL("connect() refused");
+        if (a_sent.size() != 1 || v2::parseHeader(a_sent[0]).type != v2::FrameType::CONNECT)
+            FAIL("the call's CONNECT did not go out");
+        b.onRxData(a_sent[0]);
+        if (b.getState() != ConnectionState::CONNECTED) FAIL("the target did not answer the CONNECT");
+        a.disconnect();
+        if (a.getState() != ConnectionState::DISCONNECTED) FAIL("the cancel did not end the call at once");
+        for (int i = 0; i < 20; ++i) a.tick(100);
+        if (countDisconnects(a_sent) != 0) FAIL("the DISCONNECT was keyed into the target's answer window");
+        for (int i = 0; i < 300; ++i) a.tick(100);
+        if (countDisconnects(a_sent) != 1) FAIL("the cancel must key exactly one DISCONNECT");
+        if (!isDisconnectTo(a_sent.back(), target_hash)) FAIL("the DISCONNECT is not addressed to the target");
+        b.onRxData(a_sent.back());
+        for (int i = 0; i < 1200 && b.getState() != ConnectionState::DISCONNECTED; ++i) b.tick(100);
+        if (b.getState() != ConnectionState::DISCONNECTED) FAIL("the target stayed in the cancelled call's session");
+    }
+
+    // 2. The channel is busy when the cancel comes (our CONNECT still on the air, or the target's
+    //    answer): the DISCONNECT waits for it to clear, then keys once.
+    {
+        ProtocolEngine a(config);
+        a.setLocalCallsign("TEST1A");
+        std::vector<Bytes> a_sent;
+        bool busy = false;
+        a.setTxDataCallback([&](const Bytes& f, bool) { a_sent.push_back(f); });
+        a.setChannelBusyQuery([&] { return busy; });
+        if (!a.connect("TEST2B") || a_sent.size() != 1) FAIL("the CONNECT did not go out on a clear channel");
+        busy = true;
+        a.disconnect();
+        for (int i = 0; i < 200; ++i) a.tick(100);  // past the answer window, the channel still busy
+        if (countDisconnects(a_sent) != 0) FAIL("the DISCONNECT was keyed over a busy channel");
+        busy = false;
+        a.tick(100);
+        if (countDisconnects(a_sent) != 1) FAIL("the DISCONNECT did not key once the channel cleared");
+    }
+
+    // 3. The first CONNECT still held by listen-before-talk never reached the air: nothing to undo.
+    {
+        ProtocolEngine a(config);
+        a.setLocalCallsign("TEST1A");
+        std::vector<Bytes> a_sent;
+        a.setTxDataCallback([&](const Bytes& f, bool) { a_sent.push_back(f); });
+        a.setChannelBusyQuery([] { return true; });
+        if (!a.connect("TEST2B")) FAIL("connect() refused");
+        if (!a_sent.empty()) FAIL("the first CONNECT was keyed over a busy channel");
+        a.disconnect();
+        a.setChannelBusyQuery([] { return false; });
+        for (int i = 0; i < 400; ++i) a.tick(100);
+        if (!a_sent.empty()) FAIL("a call that never keyed sent something after its cancel");
+    }
+
+    // 4. ABORT is silent: before or after the cancel, nothing more is keyed.
+    for (const bool cancel_first : {false, true}) {
+        ProtocolEngine a(config);
+        a.setLocalCallsign("TEST1A");
+        std::vector<Bytes> a_sent;
+        bool busy = false;
+        a.setTxDataCallback([&](const Bytes& f, bool) { a_sent.push_back(f); });
+        a.setChannelBusyQuery([&] { return busy; });
+        if (!a.connect("TEST2B")) FAIL("connect() refused");
+        busy = true;  // the cancel's DISCONNECT is still held when the ABORT comes
+        if (cancel_first) a.disconnect();
+        a.abort();
+        busy = false;
+        for (int i = 0; i < 400; ++i) a.tick(100);
+        if (countDisconnects(a_sent) != 0) FAIL("ABORT keyed a DISCONNECT");
+    }
+
+    // 5. A new call supersedes the cancelled one's held DISCONNECT.
+    {
+        ProtocolEngine a(config);
+        a.setLocalCallsign("TEST1A");
+        std::vector<Bytes> a_sent;
+        bool busy = false;
+        a.setTxDataCallback([&](const Bytes& f, bool) { a_sent.push_back(f); });
+        a.setChannelBusyQuery([&] { return busy; });
+        if (!a.connect("TEST2B")) FAIL("connect() refused");
+        busy = true;
+        a.disconnect();
+        if (!a.connect("TEST3C")) FAIL("a new CONNECT was refused right after the cancel");
+        busy = false;
+        for (int i = 0; i < 400; ++i) a.tick(100);
+        if (countDisconnects(a_sent) != 0) FAIL("the new call keyed the old call's DISCONNECT");
+        a.abort();
+    }
+
+    PASS();
+    return true;
+}
+
 // BUG-FORCE-DATA-MOD-QPSK-MCDPSK: a forced data modulation names its waveform family. A QPSK force on
 // a link whose SNR picks MC-DPSK negotiates OFDM (it ran "MC-DPSK QPSK"); a DQPSK force on a strong
 // link negotiates MC-DPSK.
@@ -2411,6 +2530,7 @@ int main() {
     test_connection_establishment();
     test_tone_connect_ack();
     test_disconnect_and_abort_return_to_idle();
+    test_cancelled_call_disconnects_its_target();
     test_forced_modulation_selects_its_waveform();
     test_environment_force_handshake_precedence();
     test_nonphysical_snr_sources_do_not_drive_negotiation();

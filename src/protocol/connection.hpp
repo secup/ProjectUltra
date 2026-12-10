@@ -2110,6 +2110,16 @@ private:
     // it goes out from the CONNECTING tick once the channel clears.
     bool first_connect_pending_ = false;
     uint32_t connect_defer_ms_ = 0;  // CONNECT retry held by carrier sense (bounded)
+    // A cancelled call (INV-CALL-CANCEL-001): a CONNECT of it reached the transmitter, so the target
+    // may hold a session from it. disconnect() in CONNECTING then leaves one DISCONNECT to the target,
+    // keyed from the DISCONNECTED tick once the target's answer to that CONNECT is over, under the
+    // CONNECT's listen-before-talk; ABORT, a new call or a new session drops it.
+    bool call_connect_keyed_ = false;
+    uint32_t call_connect_armed_ms_ = 0;  // the retry timer the last CONNECT armed
+    Bytes call_cancel_frame_;
+    uint32_t call_cancel_wait_ms_ = 0;    // until the answer window of the last CONNECT ends
+    uint32_t call_cancel_hold_ms_ = 0;    // then held by carrier sense (bounded)
+    void tickCallCancel(uint32_t elapsed_ms);
     bool peer_turn_request_mcdpsk_ = false;
     Modulation peer_turn_request_mod_ = Modulation::AUTO;  // the pending TURN_REQUEST arrived on MC-DPSK
     void answerOnArrivalWaveform(ControlKind kind, bool arrived_mcdpsk, const char* what,

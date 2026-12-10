@@ -904,7 +904,13 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
         /*snr=*/0.0f, candidate.cfo_hz, mc_waveform.get());
     const auto hdr = result.success ? v2::parseHeader(result.frame_data)
                                     : v2::HeaderInfo{};
-    if (!result.success || !hdr.valid || hdr.type != v2::FrameType::CONNECT) {
+    // The initiator's frames on the handshake waveform while it has not confirmed the session: a
+    // CONNECT retry (the cached ACK is replayed), or the DISCONNECT of a call it cancelled
+    // (INV-CALL-CANCEL-001) - keyed from idle, so DBPSK on this span; dropped here, it left the
+    // responder half-open until its 240 s release. Connection checks the addresses and the sender.
+    const bool initiator_frame =
+        hdr.valid && (hdr.type == v2::FrameType::CONNECT || hdr.type == v2::FrameType::DISCONNECT);
+    if (!result.success || !initiator_frame) {
         LOG_MODEM(INFO,
                   "[%s] Half-open CONNECT fallback body rejected "
                   "(success=%d type=%s cw=%d/%d)",
@@ -925,11 +931,11 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
         return false;
     }
 
-    // This path exists only to recover a duplicate handshake request.  Its MC
-    // demod metrics are not an OFDM link-adaptation observation; keep the routed
-    // SNR explicitly empty.  The complete fixed frame is also exact proof that
-    // the peer has finished this physical turn, so Connection may replay the
-    // cached ACK without colliding with the CONNECT body.
+    // This path exists only to recover the unconfirmed initiator's duplicate CONNECT or its
+    // cancel's DISCONNECT.  Its MC demod metrics are not an OFDM link-adaptation observation; keep
+    // the routed SNR explicitly empty.  The complete fixed frame is also exact proof that the peer
+    // has finished this physical turn, so Connection may answer it (the cached ACK, the close ACK)
+    // without colliding with its body.
     result.snr_db = 0.0f;
     result.snr_source = SNRSource::NONE;
     result.sync_quality_db = 0.0f;
@@ -958,9 +964,10 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
     }
 
     LOG_MODEM(WARN,
-              "[%s] Half-open CONNECT recovered through MC-DPSK fallback; "
-              "delivering duplicate CONNECT for collision-safe cached ACK replay",
-              log_prefix_.c_str());
+              "[%s] Half-open %s recovered through MC-DPSK fallback; delivering it%s",
+              log_prefix_.c_str(), v2::frameTypeToString(hdr.type),
+              hdr.type == v2::FrameType::CONNECT ? " for collision-safe cached ACK replay"
+                                                 : " (the initiator cancelled its call)");
     if (frame_callback_) {
         frame_callback_(result);
     }

@@ -62,6 +62,8 @@ bool Connection::connect(const std::string& remote_call) {
     connect_retry_count_ = 0;
     connect_defer_ms_ = 0;
     first_connect_pending_ = false;
+    call_connect_keyed_ = false;
+    call_cancel_frame_.clear();  // this call supersedes a cancelled one's DISCONNECT
     outbound_forced_modulation_ = config_.forced_modulation;
     outbound_forced_code_rate_ = config_.forced_code_rate;
     const EnvironmentForcedDataProfile environment_force = forcedDataProfileFromEnvironment();
@@ -353,11 +355,43 @@ void Connection::disconnect() {
         return;
     }
 
-    // A connect attempt that has not reached CONNECTED is cancelled outright: there is no peer
-    // session to close. A host that hangs up or sends DISCONNECT while we are still calling must
-    // not leave the retries running and every later CONNECT refused (GitHub #38).
+    // A connect attempt that has not reached CONNECTED is cancelled at once: a host that hangs up
+    // or sends DISCONNECT while we are still calling must not leave the retries running and every
+    // later CONNECT refused (GitHub #38). The host hears DISCONNECTED now. If a CONNECT of the call
+    // reached the transmitter the target may have answered it and hold a session we will never
+    // confirm (half-open until its 240 s release): one DISCONNECT goes to it, keyed when the channel
+    // clears (INV-CALL-CANCEL-001, BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED). No retries, no ACK
+    // wait; a target that never answered ignores it (handleDisconnect returns when DISCONNECTED), and
+    // a target busy with another station ignores it (INV-SESSION-PEER-001). A CONNECT still held by
+    // carrier sense was never on the air: nothing to undo.
     if (state_ == ConnectionState::CONNECTING) {
+        Bytes cancel;
+        uint32_t answer_wait_ms = 0;
+        if (call_connect_keyed_ && !remote_call_.empty()) {
+            cancel = v2::ControlFrame::makeDisconnect(local_call_, remote_call_).serialize();
+            // The target's answer to the last CONNECT is on the air within 3A of keying it: the
+            // CONNECT (A), the CONNECT_ACK frame or tone (at most A), and the latencies (TX start,
+            // our announced release, its decode: one more A) - the bound the retry interval is
+            // built on (connectRetryIntervalMs, the manual-accept window comment above). Keyed
+            // inside it, the DISCONNECT lands on a target that is transmitting its answer and
+            // hears nothing; our own carrier sense is still relearning the band after our CONNECT
+            // and cannot see the answer start (TncScenarioSessions cancel, 2026-12-10).
+            const uint32_t since_keyed = call_connect_armed_ms_ > timeout_remaining_ms_
+                                             ? call_connect_armed_ms_ - timeout_remaining_ms_
+                                             : 0u;
+            const uint32_t answer_window_ms = 3u * connectControlFrameAirtimeMs();
+            answer_wait_ms = answer_window_ms > since_keyed ? answer_window_ms - since_keyed : 0u;
+        }
+        const std::string target = remote_call_;
         enterDisconnected("Cancelled");
+        if (!cancel.empty()) {
+            call_cancel_frame_ = std::move(cancel);
+            call_cancel_wait_ms_ = answer_wait_ms;
+            call_cancel_hold_ms_ = 0;
+            LOG_MODEM(INFO, "Connection: call to %s cancelled after its CONNECT went out - one "
+                            "DISCONNECT to it after its answer window (%u ms) and a clear channel",
+                      target.c_str(), answer_wait_ms);
+        }
         return;
     }
 
@@ -429,6 +463,7 @@ void Connection::abort() {
 
 void Connection::abortTxNow() {
     const bool aborting_disconnect_teardown = disconnect_teardown_active_;
+    call_cancel_frame_.clear();  // a hard stop never keys again (INV-CALL-CANCEL-001)
     auto failed_message_records = detachOutboundMessageRecords();
 
     // Cancel all outbound ARQ activity (data retransmit timers, delayed ACK repeats,
@@ -1137,6 +1172,7 @@ void Connection::enterDisconnected(const std::string& reason) {
     arq_tick_in_progress_ = false;
     is_initiator_ = false;
     handshake_confirmed_ = false;
+    call_connect_keyed_ = false;
     burst_activity_ = BurstActivity{};  // clear the "incoming burst" GUI indicator
     setPhyMaskV1Negotiated(false);
     narrowband_override_ = WaveformMode::AUTO;  // Clear session-scoped narrowband override

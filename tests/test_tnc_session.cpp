@@ -101,6 +101,11 @@ struct FakeModemAdapter : ModemAdapter {
         ++abort_calls;
     }
 
+    int cancel_calls = 0;
+    void cancelCall() override {
+        ++cancel_calls;
+    }
+
     bool send_binary_should_fail = false;
     bool sendBinary(const std::vector<uint8_t>& bytes) override {
         send_binary_calls.push_back(bytes);
@@ -560,6 +565,15 @@ int main() {
         h.session.handleControlLine("DISCONNECT");
         expectLines(h, {"OK\r"});
         expect(h.modem.disconnect_calls == 1, "disconnect should not be called twice");
+    });
+    runner.run("DISCONNECT from CONNECTING cancels the call, not ABORT", [] {
+        Harness h;
+        enterConnecting(h);
+        h.session.handleControlLine("DISCONNECT");
+        expectLines(h, {"OK\r", "DISCONNECTED\r"});
+        expectState(h.session.getState(), State::READY, "state should be READY");
+        expect(h.modem.cancel_calls == 1, "the call should be cancelled");
+        expect(h.modem.abort_calls == 0, "a cancel is not an ABORT (INV-CALL-CANCEL-001)");
     });
     runner.run("ABORT from CONNECTING returns READY", [] {
         Harness h;

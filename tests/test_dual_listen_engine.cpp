@@ -411,6 +411,42 @@ HalfOpenHeard halfOpenResponderHearsMfskConnectRetry() {
     return heard;
 }
 
+// INV-CALL-CANCEL-001: an initiator that cancels its call after the CONNECT went out keys one
+// DISCONNECT from idle - the DBPSK control frame, on the handshake waveform. The target that answered
+// the CONNECT is half-open (connected on OFDM_CHIRP, its CONNECT_ACK sent). Its half-open fallback
+// decoded that DISCONNECT and dropped it as "not a CONNECT", so the target sat in the session until
+// its 240 s release (TncScenarioSessions cancel, 2026-12-10). Returns the DISCONNECT deliveries.
+int halfOpenResponderHearsCancelDisconnect() {
+    ModemEngine initiator;  // idle: the call was cancelled
+    initiator.setLogPrefix("ALPHA");
+    const std::vector<float> disc =
+        initiator.transmit(v2::ControlFrame::makeDisconnect("ALPHA", "BRAVO").serialize());
+
+    ModemEngine rx;
+    rx.setLogPrefix("BRAVO");
+    rx.setSynchronousMode(true);
+    rx.setDataMode(Modulation::QPSK, CodeRate::R1_4);
+    rx.setWaveformMode(WaveformMode::OFDM_CHIRP);
+    rx.setConnected(true);  // handshake not complete: the responder is half-open
+    rx.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
+    int disconnects = 0;
+    rx.setDecodeObserver([&](const DecodeResult& r) {
+        if (r.success && r.frame_type == v2::FrameType::DISCONNECT) ++disconnects;
+    });
+    std::vector<float> air(24000, 0.0f);
+    air.insert(air.end(), disc.begin(), disc.end());
+    air.insert(air.end(), 4 * 48000, 0.0f);
+    std::mt19937 rng(31);
+    std::normal_distribution<double> bg(0.0, 1e-3);
+    for (auto& v : air) v += static_cast<float>(bg(rng));
+    constexpr size_t kChunk = 960;
+    for (size_t i = 0; i < air.size(); i += kChunk) {
+        rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+        rx.processRxBuffer();
+    }
+    return disconnects;
+}
+
 // BUG-LISTENER-KEEPS-SESSION-PROFILE: a session that connected on MC-DPSK Robust (DQPSK, 4 codewords)
 // follows the sender up to OFDM - the MC-DPSK decoder flips to listener - and the sender's OFDM
 // attempt fails: it falls back to the down-crossing target, ROBUST_MID (DBPSK, 3 codewords). The
@@ -752,6 +788,11 @@ int main() {
                     half_open.connects, half_open.mfsk);
         check(half_open.connects >= 1 && half_open.mfsk == half_open.connects,
               "a half-open responder hears the initiator's 16-FSK CONNECT retry");
+        const int cancel_heard = halfOpenResponderHearsCancelDisconnect();
+        std::printf("half-open responder, a cancelled call's DISCONNECT: %d delivery(ies)\n",
+                    cancel_heard);
+        check(cancel_heard >= 1,
+              "a half-open responder hears the cancelled call's DISCONNECT (INV-CALL-CANCEL-001)");
     }
     const SenderAudio audio = senderAudio();
     check(!audio.mcdpsk.empty() && !audio.ofdm.empty(), "the sender produced both bursts");

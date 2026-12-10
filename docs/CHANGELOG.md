@@ -13,6 +13,28 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a cancelled call sends its target one DISCONNECT (BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED)
+
+**What was broken:** DISCONNECT while calling ended the call silently. After the PING removal the CONNECT is
+the call's first frame, so a cancel at 4.5 s left a target that had answered the CONNECT holding a half-open
+session (TncScenarioSessions `cancel` red). The target's half-open MC-DPSK fallback also dropped any
+DISCONNECT as "not a CONNECT".
+
+**What changed (INV-CALL-CANCEL-001):**
+- `Connection::disconnect()` in CONNECTING still reaches DISCONNECTED at once.
+- When a CONNECT of the call reached the transmitter, it holds one DISCONNECT to the target. `tickCallCancel`
+  keys it after the answer window (3A from the last CONNECT keyed) on a clear channel (bounded hold).
+- ABORT, a new call and a new session drop it.
+- TNC DISCONNECT while CONNECTING calls `ModemAdapter::cancelCall()` (TNCBridge: unkey, then disconnect).
+- `StreamingDecoder`'s half-open fallback delivers a DISCONNECT as well as a CONNECT.
+
+**Test verification:**
+- Protocol `test_cancelled_call_disconnects_its_target` fails with the tick stubbed.
+- DualListenEngine (the new check fails without the decoder change).
+- TncSession and TncBridge (new cases).
+- TncScenarioSessions `cancel` PASS on Windows.
+- Full ctest 186/186 (Windows, Release, on 88a17abc).
+
 ## 2026-12-10: only our link's frames measure it (BUG-STRANGER-FRAMES-MEASURE-OUR-LINK, A4)
 
 **What was broken:** another QSO's frames, or a third station's frames in ours, set the SNR scalar, entered the

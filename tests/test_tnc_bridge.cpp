@@ -486,6 +486,21 @@ int main() {
         expect(h.engine.abort_calls == 1, "abortTxNow not called");
     });
 
+    // INV-CALL-CANCEL-001: DISCONNECT while calling unkeys like ABORT but reaches the engine as a
+    // disconnect (the cancel that leaves the target a DISCONNECT), never as the silent hard abort.
+    runner.run("cancelCall unkeys and disconnects, never aborts the engine", [] {
+        Harness h;
+        h.bridge.start();
+        h.audio.queueTxSamples({0.1f, 0.2f, 0.3f});
+        h.bridge.tick(0);
+        expect(h.sink.ptt == std::vector<bool>({true}), "PTT ON missing");
+        h.bridge.cancelCall();
+        expect(h.audio.isTxQueueEmpty(), "the queued CONNECT audio was not dropped");
+        expect(h.sink.ptt == std::vector<bool>({true, false}), "PTT not released at once");
+        expect(h.engine.disconnect_calls == 1, "the engine was not told to disconnect");
+        expect(h.engine.abort_calls == 0, "a cancel must not hard-abort the engine");
+    });
+
     runner.run("Outbound CONNECTED line lists us first (initiator)", [] {
         Harness h;
         h.bridge.setMyCall({"VK2A"});
