@@ -28,8 +28,10 @@
 // sits. Its payload concentrates nowhere the tests above look, so the training span is tested for the
 // LTS pair itself: the carriers' pair products B_k conj(A_k) share ONE phase (the CFO's over a symbol),
 // whatever the channel; noise gives iid uniform phases (Rayleigh's test, ltsPairStatistic). The test
-// shares the false-alarm budget and, like the broadband guard below, judges only a frame whose span
-// does not visibly carry the MC-DPSK training; a span that reads as an LTS pair is a frame, not a PING.
+// shares the false-alarm budget and, like the broadband guard below, judges only a frame that does not
+// visibly carry the MC-DPSK family (its training, or its window's 16-FSK payload: a 16-FSK frame's
+// training does not show below ~0 dB, BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR); a span that reads as an
+// LTS pair is a frame, not a PING.
 //
 // Two things a per-symbol shape test cannot see, handled from the frame's own SILENT spans (the
 // inter-chirp gap and the gap after the down chirp, both silence on the air, read by the decoder):
@@ -51,7 +53,8 @@
 //     that are NOT MC-DPSK frames: a frame whose
 //     training span visibly carries the MC-DPSK training (its DPSK statistic over every training
 //     symbol clears the same false-alarm quantile) is one - a PING, or a frame whose payload
-//     concentrates where the first test looks - and its own training would hold the span's level up.
+//     concentrates where the first test looks - and its own training would hold the span's level up;
+//     so is a frame whose window's 16-FSK statistic clears its test (a 16-FSK payload).
 //     Measured on the recorded beds (their noise swells and ebbs over tenths of a second): on PING
 //     frames whose training is not visible it trips on ~1.6 % of 80 m QRN frames, ~0.2 % of 40 m
 //     power-line ones, never on stationary noise; a broadband payload 6 dB in-band over the noise
@@ -285,6 +288,10 @@ struct Verdict {
     double training_visible_x = 0.0;  // ... of every training symbol, as received
     double noise_window_over_training = 1.0;  // the spans' median noise-bin powers
     bool training_visible = false;    // the frame visibly carries the MC-DPSK training
+    // The frame visibly carries the MC-DPSK family: its DPSK training shows, or its window's 16-FSK
+    // statistic clears the test (BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR). The OFDM-anchor test and
+    // the broadband guard judge only a frame where neither shows.
+    bool mcdpsk_visible = false;
     double level_ratio = 0.0; // quietest training-span sub-slot over the louder span's median one
     bool concentrated = false;      // a DPSK or 16-FSK payload's energy is there
     double ofdm_z = 0.0;            // the LTS-pair Rayleigh statistic at the training start
@@ -578,9 +585,14 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
         v.training_visible = v.training_visible_x >
                              fisherThreshold(static_cast<int>(t.size()), kFalseAlarmProbability / tests);
     }
+    // A 16-FSK frame's training is the 8-carrier DPSK training, under its payload's level: below ~0 dB
+    // in-band it shows on few frames while the payload (one tone at the full PEP) shows from ~-9 dB.
+    // Its statistic, the loudest tone bin over the 16 bins' sum per slot, is scale-free, and an OFDM
+    // symbol fills those bins alike at any level: an OFDM anchor's window does not clear it.
+    v.mcdpsk_visible = v.training_visible || (mfsk_test && v.mfsk_x > v.threshold);
 
-    // The OFDM anchor test, for a frame that does not visibly carry the MC-DPSK training (as the
-    // broadband guard below): a visible training makes the frame an MC-DPSK frame, and the training's
+    // The OFDM anchor test, for a frame that does not visibly carry the MC-DPSK family (as the
+    // broadband guard below): a visible training or 16-FSK payload makes the frame an MC-DPSK frame, and the training's
     // own 8 tones - restarting each symbol, the pair windows straddling symbols - leave deterministic
     // phasors in the bins around them (a clean PING's span reads Z up to ~8 at a lock 50 Hz off).
     // Under noise the gate changes nothing (its false-alarm share is the test's own).
@@ -591,10 +603,10 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
         const auto [z, used] = ltsPairStatistic(p, cfo_hz, training, training_len, &bn_o.passed);
         v.ofdm_z = z;
         v.ofdm_threshold = std::log(static_cast<double>(tests) / kFalseAlarmProbability);
-        v.ofdm_anchor = !v.training_visible && used >= 2 && z > v.ofdm_threshold;
+        v.ofdm_anchor = !v.mcdpsk_visible && used >= 2 && z > v.ofdm_threshold;
     }
 
-    // Broadband excess, for a frame that does not visibly carry the MC-DPSK training: the quietest
+    // Broadband excess, for a frame that does not visibly carry the MC-DPSK family: the quietest
     // sub-slot of the training span against the louder silent span's median sub-slot.
     const auto frame_powers =
         detail::inBandSubSlotPowers(training, training_len, nullptr, 0, p.sample_rate);
@@ -608,7 +620,7 @@ inline Verdict evaluate(const Plan& p, double cfo_hz, const float* training, siz
         ? 0.0 : *std::min_element(frame_powers.begin(), frame_powers.end());
     v.level_ratio = silent_level > 0.0 ? frame_quietest / silent_level : 0.0;
     v.broadband_excess =
-        !v.training_visible && (!(silent_level > 0.0) || v.level_ratio > 1.0);
+        !v.mcdpsk_visible && (!(silent_level > 0.0) || v.level_ratio > 1.0);
 
     // Informative: the training's symbols, their signal taken down by the margin AND to the window's
     // own noise level, carry enough evidence per symbol that the window's k symbols at that level would

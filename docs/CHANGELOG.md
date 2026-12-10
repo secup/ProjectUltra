@@ -13,6 +13,20 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a 16-FSK first frame is never dropped as an OFDM anchor (BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR)
+
+**What was broken:** the connected MC-DPSK decoder's OFDM-anchor test judged every frame whose DPSK training did
+not show; a 16-FSK frame's training does not show below ~0 dB, and one in ~64 low-SNR runs dropped a 16-FSK first
+frame whose payload plainly showed (an RTO resend).
+
+**What changed:** `ping_gap_spectral::evaluate` gates the OFDM-anchor test and the broadband guard on the MC-DPSK
+family being visible: training OR the window's 16-FSK statistic (`Verdict::mcdpsk_visible`). The drop's log line
+names both.
+
+**Test verification:** new `McDpskAnchorVerdict` (slow label): 16-FSK frames read as anchors with the payload
+visible 2 -> 0 of 32,000 (the 4 left: nothing shows, under the noise share); OFDM anchors keep their verdict (the
+16-FSK statistic visible on 9 of 21,000 OFDM windows, its null rate). Full ctest 187/187 (Windows, Release).
+
 ## 2026-12-10: Stop TX between bursts no longer stitches two messages (BUG-STOP-TX-STITCHES-OBJECTS)
 
 **What was broken:** Stop TX while a multi-burst message waited between bursts (first burst acknowledged,

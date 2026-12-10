@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (FIXED 2026-12-10; found by mac dev in an AWGN -6 dB GUI run, seed 42) — P3 (one RTO resend in ~64 runs): a connected 16-FSK first frame was dropped as an OFDM anchor
+**Root cause:** `StreamingDecoder::connectedLockIsOfdmAnchor` drops a connected MC-DPSK lock whose training span
+reads as an OFDM anchor's LTS pair (`ping_gap_spectral::evaluate`), judged only where the frame does not visibly
+carry MC-DPSK - and "visibly" was the DPSK training's statistic alone. A 16-FSK frame's training is the 8-carrier
+DPSK training: below ~0 dB in-band it does not show on most frames (AWGN -6 dB: 95 %), while the payload, one
+tone at full PEP, shows from ~-9 dB. The LTS-pair test then judged frames that plainly carried the MC-DPSK family;
+the training's own tones raise its Z near the threshold there (up to 7.7 against 8.0 at -6 dB). BRAVO at 141.1 s:
+`LTS pair z=10.5/8.0 ... mfsk_x=67.8 thr=28.9` - the payload's statistic 2.3x its threshold; an RTO resend.
+**Fix:** the frame visibly carries the MC-DPSK family when its training OR its window's 16-FSK statistic clears
+its test (`Verdict::mcdpsk_visible`); the OFDM-anchor test and the broadband guard judge only where neither
+shows. The PING verdict and the listener's `lockIsMcDpskFrameForThisRole` keep the training alone (unchanged
+meaning).
+**Evidence:** `McDpskAnchorVerdict` (new), the verdict on real peak-limited encoder audio, lock timing +-48
+samples and CFO +-1 Hz, 1000 frames per cell. 16-FSK and 16-FSK-F first frames, AWGN and ITU Good, -12 to
++20 dB (32,000 frames): 6 read as anchors before, 2 of them in a cell whose payload showed on 999/1000 frames
+(AWGN -6 dB, 16-FSK-F); after, 4, none with the payload visible - the residue is frames where nothing shows
+(-12 to -6 dB), the noise hypothesis's, under the test's false-alarm share (10.7 expected). Wideband OFDM anchors,
+AWGN/Good/Moderate -3 to +30 dB: the 16-FSK statistic read an OFDM window visible on 9 of 21,000 (its null rate; 0 of 1,050 in the run with the fading model's 903-947-sample delay taken out),
+so the guard (BUG-LISTENER-LOCKS-OFDM-CHIRP) loses nothing it had; every anchor from 20 dB is still dropped.
+500 Hz has no anchor test. End to end through a connected decoder: 0 of 32 first frames dropped.
+
 ### BUG-STOP-TX-STITCHES-OBJECTS (FIXED 2026-12-10; found tracing 81d7a1ae's epoch sites) — P2 (data integrity): after Stop TX between two bursts of a message, the next message is delivered appended to the stopped one's prefix
 **Root cause:** `Connection::abortTxNow` (Stop TX, GUI and TNC) called `SelectiveRepeatARQ::abortPendingTx()`
 unforced: it changes the move epoch only when frames are in flight or unacknowledged. Between two bursts of a

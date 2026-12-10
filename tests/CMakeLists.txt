@@ -720,6 +720,20 @@ target_include_directories(test_streaming_mc_dpsk PRIVATE
 target_link_libraries(test_streaming_mc_dpsk PRIVATE ultra_core ota_channel_core)
 add_test(NAME StreamingMCDPSK COMMAND test_streaming_mc_dpsk)
 
+# BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR / BUG-LISTENER-LOCKS-OFDM-CHIRP: the connected MC-DPSK
+# decoder's OFDM-anchor verdict on real 16-FSK frames and real OFDM anchors.
+add_executable(test_mcdpsk_anchor_verdict
+    test_mcdpsk_anchor_verdict.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_mcdpsk_anchor_verdict PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_link_libraries(test_mcdpsk_anchor_verdict PRIVATE ultra_core ota_channel_core)
+add_test(NAME McDpskAnchorVerdict COMMAND test_mcdpsk_anchor_verdict)
+set_tests_properties(McDpskAnchorVerdict PROPERTIES LABELS slow TIMEOUT 900)
+
 # INV-HANDSHAKE-COMBINE-001: joint 16-FSK demodulation of K copies of the handshake frame
 # (bit-identical for one copy; four copies buy >= 4 dB).
 add_executable(test_mfsk_joint_combining test_mfsk_joint_combining.cpp)

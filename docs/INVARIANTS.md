@@ -1478,9 +1478,14 @@ The arm runs only while a bare chirp is plausible (`bare_chirp_expected_`); unme
    Rayleigh's test on the unit phasors B_k conj(A_k)/|B_k A_k| (one phase on every carrier whatever
    the channel; iid uniform under noise of any level or spectrum, a crash in one window included):
    Z = |sum u_k|^2 / n against ln(tests / kFalseAlarmProbability) (P(Z >= z) <= e^-z at these n). It
-   shares the false-alarm budget and judges only frames whose training does not visibly show (a PING's
-   8 restarting tones line phasors up: Z ~8 at some lock errors). A frame that reads as an LTS pair is
-   a payload: not a noise gap, not a silent window.
+   shares the false-alarm budget and judges only frames that do not visibly carry the MC-DPSK family:
+   neither the training shows (a PING's 8 restarting tones line phasors up: Z ~8 at some lock errors) nor
+   the window's 16-FSK statistic clears its test (since 2026-12-10, BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR:
+   a 16-FSK frame's training does not show below ~0 dB on most frames while its payload does; the
+   statistic's max-over-sum is scale-free and reads an OFDM window visible at its null rate only). The
+   broadband guard shares the gate; the PING verdict's own training test and the listener's
+   `lockIsMcDpskFrameForThisRole` keep the training alone. A frame that reads as an LTS pair is a
+   payload: not a noise gap, not a silent window.
 7. **First contact weighs the window against a payload of THIS frame** (2026-12-06,
    BUG-PING-FIRST-CONTACT-NOISE-QUANTILE). Where no CONNECT can be on the air (no PONG sent, no own
    PING keyed: the `!connect_plausible` branch of `pingVerdictBeforeDecodeAllowed`), a payload would be
