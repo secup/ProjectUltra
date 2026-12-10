@@ -694,8 +694,11 @@ private:
     protocol::WaveformMode connect_waveform_ = protocol::WaveformMode::MC_DPSK;
 
     protocol::WaveformMode disconnect_waveform_ = protocol::WaveformMode::MC_DPSK;  // Saved for ACK
-    bool connected_ = false;
-    bool handshake_complete_ = false;
+    // Written under tx_mutex_ (setConnected / setHandshakeComplete); atomic because the decode thread
+    // reads them outside it (a handshake frame's delivery, modem_dual_listen.cpp) and the GUI polls
+    // isConnected() (BUG-ENGINE-SESSION-FLAGS-CROSS-THREAD).
+    std::atomic<bool> connected_{false};
+    std::atomic<bool> handshake_complete_{false};
     bool use_connected_waveform_once_ = false;
     bool seed_reply_arrival_ = true;  // false only while renderStationIdent renders an IDENT
     bool robust_waveform_once_ = false;

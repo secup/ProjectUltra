@@ -2399,7 +2399,7 @@ BUG-TONE-MONITOR-ARM-CROSS-THREAD).
 
 **Check:** a new member the decode thread touches during a pass: if any other thread can write it, give it a
 requested copy (or an atomic request flag) and apply it at the owner's boundary. Prove with
-`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters|listener|callsign|encoder|groupsize|crossing> build/tests/test_reset_feed_race` under TSan
+`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters|listener|callsign|encoder|groupsize|crossing|connectrx> build/tests/test_reset_feed_race` under TSan
 (`docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md`).
 
 ### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)

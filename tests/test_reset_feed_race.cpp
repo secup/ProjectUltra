@@ -96,6 +96,69 @@ int main() {
         return 0;
     }
 
+    if (mode == "connectrx") {
+        // The decode thread delivering a handshake frame reads the engine's session state
+        // (ModemEngine::connected_: a CONNECT heard while not connected names the call's bandwidth,
+        // modem_dual_listen.cpp) while the session thread sets it (setConnected / setHandshakeComplete).
+        // Here CONNECTs decode on the engine's decode thread while a thread toggles both. Under TSan
+        // the plain bool reported.
+        std::vector<float> rx_air(kFs / 2, 0.0f);
+        for (int k = 0; k < 4; ++k) {
+            ModemEngine c;
+            c.setLogPrefix("ALPHA");
+            const auto f = c.transmit(protocol::v2::ConnectFrame::makeConnect(
+                                          "ALPHA", "BRAVO",
+                                          protocol::ModeCapabilities::ALL |
+                                              protocol::ModeCapabilities::PHY_MASK_V1,
+                                          static_cast<uint8_t>(protocol::WaveformMode::AUTO))
+                                          .serialize());
+            rx_air.insert(rx_air.end(), f.begin(), f.end());
+            rx_air.insert(rx_air.end(), kFs / 2, 0.0f);
+        }
+        for (auto& v : rx_air) v += static_cast<float>(noise(rng));
+        ModemEngine rx;
+        rx.setLogPrefix("BRAVO");
+        rx.setLocalCallsign("BRAVO");
+        rx.setSynchronousMode(false);
+        std::atomic<int> connects{0};
+        rx.setRawDataCallback([&](const Bytes& d, bool) {
+            if (protocol::v2::parseHeader(d).type == protocol::v2::FrameType::CONNECT) connects.fetch_add(1);
+        });
+        std::atomic<bool> done{false};
+        std::atomic<long long> toggles{0};
+        std::thread session([&] {
+            // Right after each delivered CONNECT (the decode thread's read), the session state moves
+            // (a write no lock orders after that read). Toggling between CONNECTs, not during one: a
+            // toggle resets the decoder and would cost the CONNECT in flight.
+            int seen = 0;
+            while (!done.load()) {
+                if (connects.load() > seen) {
+                    seen = connects.load();
+                    rx.setConnected(true);
+                    rx.setHandshakeComplete(true);
+                    rx.setHandshakeComplete(false);
+                    rx.setConnected(false);
+                    toggles.fetch_add(1);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+        const auto t0 = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < rx_air.size(); i += kChunk) {
+            rx.feedAudio(rx_air.data() + i, std::min(kChunk, rx_air.size() - i));
+            std::this_thread::sleep_until(t0 + std::chrono::microseconds((i + kChunk) * 1000000 / kFs));
+        }
+        done.store(true);
+        session.join();
+        rx.setConnected(false);
+        // A delivered CONNECT is the read under test and a toggle follows it; a toggle's decoder
+        // reset may cost the next CONNECT's start, so one delivery and one toggle show the path ran.
+        const bool ok = connects.load() > 0 && toggles.load() > 0;
+        std::printf("%s %d of 4 CONNECTs delivered while the session state toggled %lld times\n",
+                    ok ? "[PASS]" : "[FAIL]", connects.load(), toggles.load());
+        return ok ? 0 : 1;
+    }
+
     if (mode == "crossing") {
         // The waveform follow's crossing (ModemEngine::crossConnectedWaveform, from a protocol callback
         // on a decode thread or the tick) writes the data mode and OFDM config the TX plan reads, then
