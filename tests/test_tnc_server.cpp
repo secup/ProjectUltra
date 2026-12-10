@@ -102,6 +102,12 @@ struct FakeModemAdapter : ModemAdapter {
         set_listen_calls.push_back(on);
     }
 
+    // The listening state the modem was last told (-1: never told).
+    int lastListen() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return set_listen_calls.empty() ? -1 : (set_listen_calls.back() ? 1 : 0);
+    }
+
     void startConnect(const std::string& src, const std::string& dst) override {
         std::lock_guard<std::mutex> lock(mutex);
         start_connect_calls.push_back({src, dst});
@@ -767,6 +773,23 @@ int main() {
         }
         waitUntil([&] { return harness.modem.abortCallCount() == 1; }, 1000,
                   "modem abort not called when the command client hung up");
+    });
+
+    // BUG-TNC-LISTEN-OUTLIVES-HOST: a host that said LISTEN ON and left kept the modem answering PINGs and
+    // accepting CONNECTs with no host attached (and for a next host that never says LISTEN ON).
+    runner.run("a host that leaves takes its LISTEN ON with it", [] {
+        ServerHarness harness;
+        {
+            TestClient cmd(harness.server.getCmdPort());
+            expect(command(cmd, "MYCALL VK2XYZ") == "OK\r", "MYCALL failed");
+            expect(command(cmd, "LISTEN ON") == "OK\r", "LISTEN ON failed");
+            waitUntil([&] { return harness.modem.lastListen() == 1; }, 500, "LISTEN ON not applied");
+            cmd.close();
+        }
+        waitUntil([&] { return harness.modem.abortCallCount() == 1; }, 1000, "host exit not seen");
+        // The listening state follows the abort on the reactor thread: wait for it, not just the abort.
+        waitUntil([&] { return harness.modem.lastListen() == 0; }, 1000,
+                  "the modem still listens after its host left");
     });
 
     runner.run("new command client replacing a connected one aborts its session", [] {

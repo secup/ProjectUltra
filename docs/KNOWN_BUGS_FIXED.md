@@ -3,6 +3,21 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-LISTEN-OUTLIVES-HOST (FIXED 2026-12-10; found in the Windows bug sweep's TNC audit) — P2 (TNC, headless): a host's LISTEN ON outlived the host
+**Root cause:** when the command client left (or was replaced), `TNCServer::evictCmdClient` aborted the session and
+`resetSession` built a fresh `TNCSession` (not listening) but told the modem only `setMonitor(false)`: nothing said
+`setListen(false)`, so the engine kept auto-accept and probe answers on. With no host attached the station kept
+answering PINGs and accepting CONNECTs the new session ignores (a link carrying data to nobody); a next host that
+never says LISTEN ON got a modem taking calls it is never told about (the BUG-TNC-ANSWERS-WHILE-NOT-LISTENING case)
+and, if the modem was holding an orphaned call, its own CONNECT refused. The console build escaped it (it re-posts its
+settings); headless hosts hit it on every exit.
+**Fix:** `resetSession` tells the modem `setListen(false)`, the state a fresh session starts in (and the TNCBridge's
+own default); the console still re-applies its LISTEN after it.
+**Evidence:** `TNCServer` "a host that leaves takes its LISTEN ON with it": MYCALL, LISTEN ON, the host closes. Before:
+the modem's last listen state stays ON; after: OFF. ctest 186/186 (Windows Release).
+**Not changed (open):** a host's BW500 also persists to the next host; resetting the bandwidth here would override the
+GUI's own 500 Hz selector when the TNC runs inside the GUI, so it is left to a decision.
+
 ### BUG-TNC-OVERLONG-LINE-TAIL-RUNS (FIXED 2026-12-10; found in the Windows bug sweep's TNC audit) — P2 (TNC): the tail of an overlong command line ran as a command
 **Root cause:** `TNCServer::processControlBytes` capped a command line at 4096 bytes by calling
 `handleControlLine("")` (which answers nothing), clearing the buffer and dropping the byte that struck the limit -
