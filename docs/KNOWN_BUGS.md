@@ -93,8 +93,8 @@ first-frame hypothesis 16-FSK / 16-FSK-F / DQPSK x cw 3 / 4 after each chirp `de
 PING + 10 tone ACKs: 0 converged in 20,160 hypothesis decodes (95 % bound 1.5e-4 per hypothesis); tone ACKs alone
 trigger no chirp detection; PING + digital silence 0; PING + 1500 Hz carrier: DQPSK cw3 / cw4 converge
 (deterministic, 1 of 1 each). The one structured junk source: a real 16-FSK-F frame read at the 16-FSK hypotheses
-(cw3 46/793, cw4 43/793 converged, all at 10-20 dB, 2 seeds repeated x46 / x43: deterministic per frame content).
-Every junk convergence (93) FAILED the local test (VERSION_V2 flag, length <= capacity, zero pad): 0 local-passing
+(100-trial run: cw3 46/793, cw4 43/793 converged, all at 10-20 dB, 2 seeds repeated x46 / x43: deterministic per frame content; 20-trial run 11 + 10).
+Every junk convergence (112: 89 + 21 from the 16-FSK-F frames, 2 from the carrier) FAILED the local test (VERSION_V2 flag, length <= capacity, zero pad): 0 local-passing
 junk candidates. CPU: 0.24 s per chirp for all 6 hypotheses on one desktop core (max 0.25 s, low SNR included: the
 turbo's early stop), 1.7 % of the longest hypothesis frame's 14 s; a Pi not measured.
 
