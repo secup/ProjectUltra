@@ -45,7 +45,20 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 - Wall time stays where the CPU or a device is the subject: the decode-stall arms (frame wait, drain
   budget, MC-DPSK burst stall), the TX stall watchdog, TXLAT diagnostics.
 
-**Test verification:** see the proof line below.
+**Test verification:** c52d5a38 against foundation 1 (92db851a), same seed:
+- ctest 204/204.
+- Replay corpus: 32/32 identical.
+- GUI, seed 43:
+  - AWGN 20: 1650/1650 bps.
+  - Good 10: 990/990 bps.
+  - 500 Hz behind a 500 Hz filter: 310 -> 320 bps.
+  - VOX 300:500: FAIL in both arms (BUG-VOX-ATTACK-EATS-TONE-ACK: the 300 ms attack eats the tone
+    CONNECT_ACK's start).
+- TNC:
+  - short Good 10: 78 -> 77 s.
+  - ping-pong AWGN 10: 81/81 s.
+  - abort AWGN 10: 228 -> 226 s.
+  - bulk with VOX 300:500: FAIL in both arms (same bug).
 
 ---
 
