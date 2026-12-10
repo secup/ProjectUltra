@@ -13,6 +13,29 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: L6 round_timing T2 - the wideband RTOs priced through round_timing (identity, no behaviour change)
+
+**What.** `computeWideOFDMAckTimeoutMs` (windowed round) and `unifiedBurstAckTimeoutFromPhysicalGeometryMs`
+(burst round; `unifiedBurstAckTimeoutMs` and `Connection::physicalDataRoundTiming` reach it) now return
+`round_timing::wideWindowRoundAsPricedToday` / `wideBurstRoundAsPricedToday`: every term of the old
+formula is a named field, the ones T2b will replace labelled `legacy_*` - the ACK priced as a control
+frame (`legacy_control_ack_ms`), the second full anchor reserved on a multi-frame burst
+(`legacy_anchor_slack_ms`), the window form's SACK hold and 8 s floor. The receiver's tone-ACK cap
+(`Connection` connection_data.cpp) reads its decode margin from `round_timing::decodeLagFromMs`, the
+RTO's own decode term, instead of a third copy of `700 + max(700, frame / 2)`.
+
+**Why identity first.** The measured response tail that will replace the legacy slack covers only
+clean channels so far (195 wideband rounds: 120 with 12 ms ACK symbols, 70 at 25, 5 at 50, none at
+100-200 ms), and the low-SNR rounds - multi-second tone ACKs the receiver's cap squeezes into the RTO -
+are where a 2026-12-04 scan of 5996 rounds found 1.6 % of ACKs ending inside the phantom anchor's
+1.2 s. The slack stays until the batch that covers AWGN 0-3, Good 0-5, the 500 Hz floor and VOX
+derives the guard (T2b, GUI pairs).
+
+**Verification.** CTest `RoundTiming` 20/20: a frozen copy of both pre-T2 formulas against the new path
+over every wideband rung x 1-16 codewords x 1-16 frames x QPSK/BPSK control x three SACK delays, plus
+a sweep of the physical-geometry entry's ms inputs - 18592 cases, 0 mismatches (a 1 ms change to the
+guard gives 18560). Full ctest 206/206, EngineTrace fixtures byte-identical.
+
 ## 2026-12-10: L6 round_timing T1 - one DATA round, term by term, on the airtime model (no behaviour change)
 
 **Why.** The sender's retransmission timeouts are built on the protocol's own copies of the

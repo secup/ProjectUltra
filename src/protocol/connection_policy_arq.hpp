@@ -6,6 +6,7 @@
 #include "connection_policy_timing.hpp"
 #include "connection_policy_tx.hpp"
 #include "frame_v2.hpp"
+#include "round_timing.hpp"
 #include "waveform_selection.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/types.hpp"
@@ -333,19 +334,13 @@ inline uint32_t computeWideOFDMAckTimeoutMs(Modulation mod,
     const uint32_t physical_sack_hold_ms = std::max<uint32_t>(
         sack_delay_ms,
         wideOFDMSackDelayMs(mod, rate, window_frames, sanitized_cw_count));
-    const uint32_t ack_path_ms = timing.ack_ms + physical_sack_hold_ms;
-
-    constexpr uint32_t audio_chain_rtt_margin_ms = 700;
-    const uint32_t decode_jitter_margin_ms = std::max<uint32_t>(700, timing.data_ms / 2)
-                                             + audio_chain_rtt_margin_ms;
-
-    // tx_burst_ms spans the actual multi-frame OFDM burst, including the full
-    // chirp anchor on the first frame. The SACK path must also include that
-    // receiver holdoff because a half-duplex peer cannot ACK until the burst
-    // has physically cleared.
-    const uint32_t timeout_ms = tx_burst_ms + ack_path_ms + decode_jitter_margin_ms;
-
-    return std::max<uint32_t>(timeout_ms, kWideOFDMAckTimeoutFloorMs);
+    // tx_burst_ms spans the actual multi-frame OFDM burst, including the full chirp anchor on the
+    // first frame; a half-duplex peer cannot ACK until the burst has physically cleared. The round
+    // is priced term by term in round_timing (L6 T2, identity).
+    return round_timing::wideWindowRoundAsPricedToday(tx_burst_ms, timing.ack_ms,
+                                                      physical_sack_hold_ms, timing.data_ms,
+                                                      kWideOFDMAckTimeoutFloorMs)
+        .rto_ms;
 }
 
 // Burst-transport (unified SR-ARQ) ACK timeout: the deadline the sender waits for the prompt
@@ -372,17 +367,14 @@ inline uint32_t unifiedBurstAckTimeoutFromPhysicalGeometryMs(
         uint32_t max_data_frame_ms,
         Modulation control_mod,
         uint32_t reliability_extra_anchor_ms) {
+    // Term by term in round_timing (L6 T2, identity): the ACK is still priced as the control
+    // frame and the extra anchor is labelled slack until T2b derives the guard.
     const OFDMFrameTiming control_timing =
         wideOFDMFrameTiming(control_mod, CodeRate::R1_4);
-    const uint32_t rx_response_ms = remaining_data_ms / 2u + 3000u;
-    const uint32_t decode_margin_ms =
-        std::max<uint32_t>(700, max_data_frame_ms / 2u) + 700u;
-    const uint32_t ack_return_ms = control_timing.ack_ms;
-    constexpr uint32_t kRoundTripSlackMs = 1500;
-    const uint64_t total = static_cast<uint64_t>(burst_ms) + rx_response_ms +
-                           decode_margin_ms + ack_return_ms +
-                           kRoundTripSlackMs + reliability_extra_anchor_ms;
-    return static_cast<uint32_t>(std::min<uint64_t>(total, 0xFFFFFFFFull));
+    return round_timing::wideBurstRoundAsPricedToday(burst_ms, remaining_data_ms,
+                                                     max_data_frame_ms, control_timing.ack_ms,
+                                                     reliability_extra_anchor_ms)
+        .rto_ms;
 }
 
 inline uint32_t unifiedBurstAckTimeoutMs(Modulation data_mod,

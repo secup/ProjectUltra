@@ -18,13 +18,11 @@ uint32_t saturatingSum(uint64_t total) {
 }  // namespace
 
 uint32_t receiverResponseMs(uint64_t remaining_data_samples) {
-    return saturatingSum(static_cast<uint64_t>(ceilMs(remaining_data_samples)) / 2u +
-                         kReceiverResponseFixedMs);
+    return receiverResponseFromMs(ceilMs(remaining_data_samples));
 }
 
 uint32_t decodeLagMs(uint64_t longest_frame_samples) {
-    return std::max<uint32_t>(kDecodeLagFloorMs, ceilMs(longest_frame_samples) / 2u) +
-           kAudioChainRoundTripMs;
+    return decodeLagFromMs(ceilMs(longest_frame_samples));
 }
 
 uint32_t toneAckMs(uint32_t ack_symbol_ms) {
