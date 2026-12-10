@@ -654,14 +654,6 @@ uint32_t Connection::robustControlRoundTripMs(Modulation mod) const {
         4ULL * frame_on_air_ms + kTurnaroundMarginMs, 0xFFFFFFFFull));
 }
 
-uint32_t Connection::turnRequestAckEmbeddedRetransmitMs() const {
-    const uint64_t guard_ms =
-        static_cast<uint64_t>(turnRequestRetransmitMs()) +
-        static_cast<uint64_t>(dataTurnControlGuardMs());
-    return static_cast<uint32_t>(
-        std::min<uint64_t>(guard_ms, 0xFFFFFFFFull));
-}
-
 uint32_t Connection::fileCancelTxGuardMs() const {
     const uint64_t guard_ms =
         static_cast<uint64_t>(dataTurnControlGuardMs()) +

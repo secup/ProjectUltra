@@ -416,14 +416,6 @@ struct ConnectionAdaptiveTestAccess {
         return c.arq_.getSackDelay();
     }
 
-    static uint32_t arqSackDelayShort(const Connection& c) {
-        return c.arq_.getSackDelayShort();
-    }
-
-    static bool arqSackDelaySlidesOnData(const Connection& c) {
-        return c.arq_.getSackDelaySlidesOnData();
-    }
-
     static uint32_t arqAckTimeout(const Connection& c) {
         return c.arq_.getAckTimeout();
     }
@@ -1240,29 +1232,22 @@ void test_duplicate_mode_change_single_reack_no_reapply() {
           "same seq with a different mode tuple must notify (it is a new request)");
 }
 
-void test_wide_ofdm_configures_short_tail_sack_delay() {
+void test_wide_ofdm_prices_the_receiver_ack_hold() {
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_4, 10.0f, 0.05f);
 
     const uint32_t sliding_delay = ConnectionAdaptiveTestAccess::arqSackDelay(c);
-    const uint32_t tail_delay = ConnectionAdaptiveTestAccess::arqSackDelayShort(c);
     const uint32_t physical_delay = connection_policy::wideOFDMSackDelayMs(
         Modulation::QPSK, CodeRate::R1_4,
         ConnectionAdaptiveTestAccess::arqWindow(c), v2::kDefaultFixedFrameCodewords);
 
-    CHECK(tail_delay == connection_policy::wideOFDMSackTailDelayMs(),
-          "wide OFDM should use the derived short SACK delay at stream tail");
-    CHECK(tail_delay == connection_policy::kCarrierSenseSackCoalesceMs,
-          "wide OFDM tail SACK delay should be carrier-sense coalescing only");
     const auto r14_timing =
         connection_policy::wideOFDMFrameTiming(Modulation::QPSK, CodeRate::R1_4);
     CHECK(sliding_delay ==
               r14_timing.data_ms + r14_timing.ack_ms + connection_policy::kCarrierSenseSackCoalesceMs,
           "wide OFDM in-stream SACK delay should be a data/ACK-airtime-derived quiet interval");
-    CHECK(ConnectionAdaptiveTestAccess::arqSackDelaySlidesOnData(c),
-          "wide OFDM should re-arm the SACK quiet timer on each decoded DATA frame");
-    CHECK(physical_delay > sliding_delay && sliding_delay > tail_delay,
-          "wide OFDM should retain physical RTO coverage while ACKing burst tails promptly");
+    CHECK(physical_delay > sliding_delay,
+          "wide OFDM should retain physical RTO coverage");
     CHECK(ConnectionAdaptiveTestAccess::arqAckTimeout(c) ==
               connection_policy::computeWideOFDMAckTimeoutMs(
                   Modulation::QPSK, CodeRate::R1_4,
@@ -4678,32 +4663,27 @@ void test_arq_control_feedback_does_not_arm_data_ack_monitor() {
     Connection c;
     std::vector<Bytes> transmitted;
     std::vector<uint32_t> ack_monitor_windows;
+    size_t tone_acks = 0;
     c.setTransmitCallback(
         [&](const Bytes& frame) { transmitted.push_back(frame); });
+    c.setTransmitToneBurstAckCallback([&](const ToneBurstAckPayload&) { ++tone_acks; });
     c.setArmToneBurstAckMonitorCallback(
         [&](uint32_t window_ms) { ack_monitor_windows.push_back(window_ms); });
 
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
-    // Exercise the ARQ's serialized-control callback rather than calling
-    // Connection::transmitFrame() directly. Connection has installed its protocol-side
-    // tone callback, but this fixture deliberately has no physical tone-TX callback.
-    // It must therefore retain the legacy plane: explicit frame NACK plus cumulative
-    // SACK. Neither control frame may replace/extend the sender's DATA listen window.
+    // A FINAL frame past a hole: the receiver answers with one tone ACK (the hole in its
+    // bitmap) and no control frame. Its own ACK must not replace/extend a sender's DATA
+    // listen window.
     auto final_out_of_order = v2::makeFixedDataFrame(
         "K2DEF", "W1ABC", 1, Bytes{0x42}, CodeRate::R2_3);
     final_out_of_order.flags |= v2::Flags::FINAL;
     c.onFrameReceived(final_out_of_order.serialize());
 
-    CHECK(transmitted.size() == 2,
-          "legacy final-gap feedback should emit explicit NACK plus cumulative SACK");
-    for (const auto& frame : transmitted) {
-        const auto header = v2::parseHeader(frame);
-        CHECK(header.valid && header.is_control,
-              "legacy final-gap feedback must consist only of control frames");
-    }
+    CHECK(tone_acks == 1, "a final gap is answered by one tone ACK");
+    CHECK(transmitted.empty(), "a final gap queues no control frame (no frame NACK, no SACK frame)");
     CHECK(ack_monitor_windows.empty(),
-          "ARQ control feedback must not arm the DATA tone-ACK monitor");
+          "ARQ ACK feedback must not arm the DATA tone-ACK monitor");
 }
 
 void test_data_ack_monitor_arms_before_synchronous_transport_callback() {
@@ -4749,6 +4729,32 @@ void test_data_ack_monitor_arms_before_synchronous_transport_callback() {
           "synchronous ACK must not leave a second stale monitor arm after transport returns");
     CHECK(ConnectionAdaptiveTestAccess::arqInFlightBytes(c) == 0,
           "synchronous cumulative ACK should retire the transmitted DATA identity");
+}
+
+// BUG-CONTROL-ACK-RETIRES-DATA: a control ACK frame (a MODE_CHANGE's late duplicate re-ACK, seq 1,
+// 2, ...: the same small numbers as the session's first DATA seqs) is not a data ACK. Data ACKs are
+// tone bursts; the ARQ must never read a control frame's seq as a cumulative data base.
+void test_control_ack_frame_does_not_retire_data() {
+    Connection c;
+    c.setTransmitCallback([](const Bytes&) {});
+    c.setTransmitToneBurstAckCallback([](const ToneBurstAckPayload&) {});
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(
+        c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::disableAdaptiveRate(c);
+
+    for (uint8_t i = 0; i < 3; ++i) {
+        CHECK(ConnectionAdaptiveTestAccess::sendFixedData(
+                  c, Bytes{static_cast<uint8_t>(0x60 + i)}, v2::Flags::MORE_FRAG),
+              "DATA should enter the ARQ sender");
+    }
+    const size_t in_flight = ConnectionAdaptiveTestAccess::arqInFlightBytes(c);
+    CHECK(in_flight > 0, "precondition: DATA seqs 0..2 in flight");
+
+    // The peer's duplicate re-ACK of MODE_CHANGE seq 1, arriving after the change committed.
+    c.onFrameReceived(v2::ControlFrame::makeAck("K2DEF", "W1ABC", 1).serialize());
+
+    CHECK(ConnectionAdaptiveTestAccess::arqInFlightBytes(c) == in_flight,
+          "a control ACK frame must not retire DATA seqs 0..1 that the peer never acknowledged");
 }
 
 void test_full_repair_timing_uses_encoder_samples_and_respects_ceiling() {
@@ -7000,7 +7006,8 @@ int main() {
     test_remote_mode_change_ack_is_single_by_default();
     test_mode_change_retry_holds_while_tx_keyed();
     test_duplicate_mode_change_single_reack_no_reapply();
-    test_wide_ofdm_configures_short_tail_sack_delay();
+    test_wide_ofdm_prices_the_receiver_ack_hold();
+    test_control_ack_frame_does_not_retire_data();
     test_accepted_ofdm_data_sync_keeps_reactive_ack_without_proactive_tx();
     test_accepted_ofdm_data_sync_does_not_clear_non_ofdm_cache();
     test_all_failed_burst_group_is_not_handshake_evidence();

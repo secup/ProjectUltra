@@ -21,11 +21,9 @@ struct ARQConfig {
 
     // Selective Repeat specific
     size_t window_size = 4;             // TX window size (SR only)
-    uint32_t sack_delay_ms = 2000;      // Delay before sending SACK (wait for burst to complete)
-    // ACK batch size: send SACK after this many in-order data frames received.
-    // 0 = "track window_size". Must be <= window_size
-    // when nonzero; setWindowSize() clamps it down on shrink.
-    uint32_t ack_batch_size = 0;
+    // The receiver's ACK hold the ACK-timeout models price (connection_arq.cpp). The ARQ itself
+    // times its tone ACKs from the group boundary and setToneBurstPartialSackDelayMs.
+    uint32_t sack_delay_ms = 2000;
 };
 
 // ARQ statistics
@@ -36,15 +34,12 @@ struct ARQStats {
     int acks_received = 0;
     int retransmissions = 0;
     int retransmissions_timeout = 0;
-    int retransmissions_fast_hole = 0;
-    int retransmissions_hole_probe = 0;
     int retransmissions_nack = 0;
     int timeouts = 0;
     int failed = 0;                     // Exceeded max retries
     int out_of_order = 0;               // Out-of-order frames (SR)
     int sacks_sent = 0;                 // Selective ACKs sent (SR)
     int sacks_received = 0;             // Sender-valid ACK/SACKs received, incl. valid duplicates (SR)
-    int hole_events = 0;                // ACK hole indications observed
     int stale_acks_ignored = 0;         // ACK rejected as too old
     int future_acks_ignored = 0;        // ACK rejected as implausibly ahead
     int fabricated_acks_dropped = 0;    // ack referenced a seq NEVER SENT — corrupt/aliased/foreign, dropped
@@ -52,9 +47,9 @@ struct ARQStats {
     // SACK trigger-reason counters (instrumentation, exclusive bumps —
     // each SACK send increments exactly one of these so the four sum equals
     // sacks_sent). Used to identify the dominant trigger before tuning.
-    int sack_trigger_threshold = 0;     // frames_since_ack reached batch limit
-    int sack_trigger_out_of_order = 0;  // hole detected (immediate, safety valve)
-    int sack_trigger_timer = 0;         // sack_delay_ms timer flushed pending
+    int sack_trigger_threshold = 0;     // in-order tail / filled hole / window's worth
+    int sack_trigger_out_of_order = 0;  // the same, on an out-of-order frame
+    int sack_trigger_timer = 0;         // partial-burst SACK timer flushed pending
     int sack_trigger_out_of_window = 0; // DATA arrived outside RX window
     int stale_epoch_acks_ignored = 0;   // ACK ignored: move-epoch != current TX epoch
                                         // (BUG-ARQ-SEQ-COLLISION)
@@ -126,7 +121,7 @@ public:
     bool lastRxWasBelowWindowSalvage() const { return rx_below_window_salvage_; }
 
     // §RETX-PACING (docs/RETX_PACING_DESIGN_2026_07_03.md §1.1): forward progress of the
-    // most recent FRESH ack processed by handleAckFrame = (frames retired by the cumulative
+    // most recent FRESH ack processed by handleAck = (frames retired by the cumulative
     // base advance) + (newly-set SACK bits). −1 = no fresh ack since the last
     // consumeAckProgress() — stale/future/DUPLICATE acks (the existing ack-signature dedup)
     // return early and never touch this, so re-heard SACK copies cannot fabricate a phantom
@@ -182,15 +177,18 @@ public:
     void setEmitToneBurstSackCallback(ToneBurstSackCallback cb) {
         on_emit_tone_burst_sack_ = std::move(cb);
     }
-    // A callback can be wired before the host has installed a physical tone
-    // transmitter.  Keep the control-frame plane alive until that transport is
-    // genuinely ready; otherwise a tail gap can suppress its only usable feedback.
-    void setToneBurstSackTransportReady(bool ready) {
-        tone_burst_sack_transport_ready_ = ready;
-    }
+    // A data ACK as the sender reads it: the receiver's cumulative base (the highest seq it holds
+    // in order, rx_base-1), the frames past it it also holds (bit i = base+1+i, the tone ACK's
+    // 16-bit frame mask) and its move-epoch echo. Built only from a tone ACK whose 6-bit base has
+    // been placed in the sent window (onToneBurstAck); no control frame is ever read as one.
+    struct AckReport {
+        uint16_t base = 0;
+        uint32_t frame_mask = 0;
+        uint8_t epoch = 0;
+    };
     // Sender side: consume an incoming tone-burst ACK. Reconstructs the full 16-bit
-    // ack base from the 6-bit group_seq (nearest to tx_base-1) and drives the standard
-    // ack path (handleAckFrame), so selective-repeat behaves identically to a SACK.
+    // ack base from the 6-bit group_seq (inside the sent window) and drives the
+    // ack path (handleAck) with the AckReport.
     // move_epoch is the payload's epoch echo (bits 40-41).
     // Returns false only when the payload is outside the sent-window/epoch support and
     // therefore must not drive Connection-level rate, ALC, or refill side effects. A valid
@@ -284,11 +282,6 @@ public:
     void setWindowSize(size_t size) {
         size = selective_repeat_arq_policy::clampWindowSize(size, MAX_WINDOW);
         config_.window_size = size;
-        // Clamp ack_batch_size if it would exceed the new window — protects
-        // against setter ordering where Connection::enterConnected() shrinks
-        // the window after a wider batch was previously configured.
-        config_.ack_batch_size = selective_repeat_arq_policy::clampAckBatchSize(
-            config_.ack_batch_size, config_.window_size, MAX_WINDOW);
     }
     size_t getWindowSize() const { return config_.window_size; }
     // Frames this end puts in flight at most (0 = the window). Transmit side only: the receive
@@ -311,16 +304,6 @@ public:
     size_t txOutstanding() const {
         return static_cast<size_t>(static_cast<uint16_t>((tx_next_seq_ - tx_base_seq_) & 0xFFFF));
     }
-    // ACK batch size: send SACK after this many in-order data frames received.
-    // 0 (default) means "track window_size". Nonzero values must be
-    // <= window_size; otherwise ALPHA can
-    // saturate the window before BRAVO ACKs and stall on the sack_delay
-    // fallback timer.
-    void setAckBatchSize(uint32_t n) {
-        config_.ack_batch_size = selective_repeat_arq_policy::clampAckBatchSize(
-            n, config_.window_size, MAX_WINDOW);
-    }
-    uint32_t getAckBatchSize() const { return config_.ack_batch_size; }
 
     // Set ACK timeout (adaptive based on waveform frame duration)
     // In-flight-aware timeout table. Index = frames outstanding, 1..kMaxWindow; entry [window]
@@ -379,38 +362,9 @@ public:
     // ahead of them, INV-STATION-ID-001); no other slot changes. Returns the frames matched.
     size_t extendTransmittedDataFrames(const std::vector<Bytes>& frames, uint32_t extra_ms);
 
-    // Set delayed SACK coalescing timer
+    // The receiver ACK hold the ACK-timeout models price (ARQConfig::sack_delay_ms).
     void setSackDelay(uint32_t ms) { config_.sack_delay_ms = std::max(1u, ms); }
     uint32_t getSackDelay() const { return config_.sack_delay_ms; }
-
-    // Stream-aware tail-of-burst override: when set to nonzero, frames
-    // explicitly marked FINAL arm the SACK timer at this shorter delay instead
-    // of sack_delay_ms. Ordinary MORE_FRAG=0 message boundaries are not enough:
-    // a multi-message physical burst can contain several such frames.
-    // Sentinel 0 (default): every frame uses sack_delay_ms.
-    void setSackDelayShort(uint32_t ms) { sack_delay_short_ms_ = ms; }
-    uint32_t getSackDelayShort() const { return sack_delay_short_ms_; }
-
-    // OFDM burst streams need a quiet-interval SACK timer: each decoded DATA
-    // frame proves the physical burst is still arriving, so the delayed SACK
-    // timer should slide forward until an airtime-derived burst-tail interval
-    // has passed.
-    // Disabled by default: the earliest timer wins.
-    void setSackDelaySlidesOnData(bool enabled) { sack_delay_slides_on_data_ = enabled; }
-    bool getSackDelaySlidesOnData() const { return sack_delay_slides_on_data_; }
-
-    // MC-DPSK continuous bursts decode several DATA frames from one physical
-    // waveform. Once the ACK batch threshold is reached, transmitting a SACK
-    // no longer risks colliding with a per-frame preamble still in flight.
-    // Leave disabled for OFDM streams, where MORE_FRAG is still the guard.
-    void setAckBatchThroughMoreFrag(bool enabled) { ack_batch_through_more_frag_ = enabled; }
-
-    // Immediate out-of-order SACKs are the default recovery safety valve. OFDM
-    // physical-hold profiles can defer in-burst hole reports until the sender's
-    // burst airtime has cleared, avoiding a control turn inside DATA.
-    void setImmediateOutOfOrderSackEnabled(bool enabled) {
-        immediate_out_of_order_sack_enabled_ = enabled;
-    }
 
     // Set max retries before giving up on a frame
     void setMaxRetries(int retries) { config_.max_retries = std::max(1, retries); }
@@ -450,19 +404,13 @@ public:
     void setTxFrameFailedCallback(TxFrameFailedCallback cb) {
         on_tx_frame_failed_ = std::move(cb);
     }
-    using TurnRequestCallback = std::function<bool()>;
-    void setTurnRequestCallback(TurnRequestCallback cb) {
-        should_request_turn_ = std::move(cb);
-    }
 
 private:
     friend struct SelectiveRepeatARQTestAccess;
 
     enum class RetransmitCause : uint8_t {
         TIMEOUT,
-        FAST_HOLE,
-        HOLE_PROBE,
-        NACK
+        NACK  // the in-flight resend of a burst's holes (retransmitInFlightUnacked)
     };
 
     // TX state per frame in window
@@ -487,12 +435,6 @@ private:
         // round that drew nothing says nothing about the frame (INV-RATE-EVIDENCE-001).
         int heard_miss_count = 0;
         bool acked = false;         // ACK received (waiting for earlier frames)
-        int hole_ack_count = 0;     // Consecutive ACKs showing this frame as gap
-        int fast_retx_count = 0;    // Number of fast retransmits for current hole context
-        uint32_t fast_retx_cooldown_ms = 0; // Prevent ACK-repeat storms from immediate re-retransmit
-        bool hole_probe_armed = false;      // Timer armed for progress-based probe retx
-        uint32_t hole_probe_timer_ms = 0;   // Countdown to hole probe retx
-        int hole_probe_count = 0;           // Number of hole-probe retransmits in current epoch
     };
 
     // RX state per frame in receive window
@@ -540,11 +482,6 @@ private:
     // Delayed SACK for half-duplex (wait for burst to complete)
     bool sack_pending_ = false;     // SACK waiting to be sent
     uint32_t sack_timer_ms_ = 0;    // Time until SACK is sent
-    // Stream-aware tail override (0 = "use sack_delay_ms for both legs").
-    uint32_t sack_delay_short_ms_ = 0;
-    bool sack_delay_slides_on_data_ = false;
-    bool ack_batch_through_more_frag_ = false;
-    bool immediate_out_of_order_sack_enabled_ = true;
 
     // ==================== MOVE-EPOCH (BUG-ARQ-SEQ-COLLISION) ====================
     // The seq collision it prevents:
@@ -570,9 +507,8 @@ private:
     //     invariant that stays true for the frame's whole life, since only a
     //     setCodeRate rewind could put an older seq back on air and that clears the
     //     slot + bumps the epoch). Retransmits re-send the serialized bytes, so both
-    //     stamps ride along. GATE: handleAckFrame extracts the ACK's epoch echo
-    //     (SACK bitmap bits 16-17, or the tone-burst payload epoch folded in by
-    //     onToneBurstAck) and IGNORES any ACK whose epoch != tx_epoch_ (stale era —
+    //     stamps ride along. GATE: handleAck reads the ACK's epoch echo
+    //     (the tone-burst payload epoch, AckReport::epoch) and IGNORES any ACK whose epoch != tx_epoch_ (stale era —
     //     formed against a pre-abort grid; retiring anything on it is the
     //     phantom-retire). Ignoring an ACK is always protocol-safe (= ACK lost).
     //     It also keeps a late stale ACK from advancing tx_base past the rewound
@@ -600,9 +536,8 @@ private:
     //     frame heard is NOT the sender's base (head loss), anchoring to it makes the
     //     next cumulative ACK claim the lost head frames -> sender retires them ->
     //     their bytes become permanently unresendable — the very hole the epoch
-    //     prevents. ECHO: sendSack stamps rx_epoch_ into SACK bitmap bits 16-17 (window
-    //     <= 16 occupies bits 0-15; bits 24-31 must stay 0 for the decodeSackBitmap
-    //     legacy-8-bit shim) / the tone-burst callback epoch argument.
+    //     prevents. ECHO: sendSack passes rx_epoch_ as the tone-burst callback's epoch
+    //     argument (the tone ACK payload's move_epoch).
     //
     // Residual (documented, accepted): mod-4 wrap — 4 TX aborts with ZERO frames
     // decoded in between return to the same epoch value (below-window frames then
@@ -643,20 +578,14 @@ private:
     TransmitBatchCallback on_transmit_batch_;
     bool deferred_timeout_commit_enabled_ = false;
     ToneBurstSackCallback on_emit_tone_burst_sack_;
-    bool tone_burst_sack_transport_ready_ = true;
     DataReceivedCallback on_data_received_;
     SendCompleteCallback on_send_complete_;
     ReceiveWindowAdvancedCallback on_rx_window_advanced_;
     TxFrameSubmittedCallback on_tx_frame_submitted_;
     TxBaseAdvancedCallback on_tx_base_advanced_;
     TxFrameFailedCallback on_tx_frame_failed_;
-    TurnRequestCallback should_request_turn_;
 
     // Internal helpers
-    bool toneBurstSackTransportReady() const {
-        return static_cast<bool>(on_emit_tone_burst_sack_) &&
-               tone_burst_sack_transport_ready_;
-    }
     size_t seqToSlot(uint16_t seq) const;
     // TX-side span to walk/accept: the frames actually outstanding, at least the window.
     // A rate step down shrinks the timing-derived window with frames still in flight
@@ -685,8 +614,8 @@ private:
     void transmitDataBatch(const std::vector<Bytes>& frames);
     void handleDataFrame(const v2::DataFrame& frame);
     // handleDataFrame's steps. An in-window frame is stored (storeInWindowDataFrame), traced,
-    // then ACKed: the tail-gap NACK, the plan (planInWindowAck), and the immediate SACK or the
-    // delayed SACK timer. An out-of-window frame is salvaged when it is a below-window FILE
+    // then ACKed: the plan (planInWindowAck), and the immediate tone ACK or the partial-burst
+    // SACK timer. An out-of-window frame is salvaged when it is a below-window FILE
     // frame, then reported and SACKed.
     struct InWindowDataRx {
         uint16_t expected_seq = 0;  // the receive base before this frame
@@ -696,7 +625,7 @@ private:
         int rx_base_advance = 0;    // how far the receive window moved on this frame
     };
     struct InWindowAckPlan {
-        bool out_of_order_sack_allowed = false;
+        bool out_of_order = false;  // the frame that triggers it (trigger-reason counter)
         bool immediate_ack = false;
         bool arm_delayed_timer = false;
     };
@@ -705,23 +634,18 @@ private:
     InWindowDataRx storeInWindowDataFrame(const v2::DataFrame& frame, uint16_t seq);
     void traceInWindowDataRx(const v2::DataFrame& frame, uint16_t seq, const InWindowDataRx& rx,
                              bool frame_more_frag, bool frame_final) const;
-    void maybeSendTailGapNack(uint16_t expected_seq, bool out_of_order, bool frame_more_frag,
-                              bool frame_final);
     InWindowAckPlan planInWindowAck(const InWindowDataRx& rx, bool frame_more_frag,
-                                    bool frame_final, bool batch_threshold_reached,
-                                    bool batch_ack_allowed) const;
-    void sendOrArmInWindowSack(const InWindowAckPlan& plan, bool frame_final);
+                                    bool frame_final) const;
+    void sendOrArmInWindowSack(const InWindowAckPlan& plan);
     void handleOutOfWindowDataFrame(const v2::DataFrame& frame, uint16_t seq);
     void salvageBelowWindowFileFrame(const v2::DataFrame& frame, uint16_t seq);
-    bool handleAckFrame(const v2::ControlFrame& frame);
-    // handleAckFrame's steps. ackAdmissible: false (reason counted) for an ACK from another era,
+    bool handleAck(const AckReport& report);
+    // handleAck's steps. ackAdmissible: false (reason counted) for an ACK from another era,
     // stale, implausibly far ahead, or acking a seq never sent. The two retire steps add the
     // frames they confirm to ack_progress_frames.
     bool ackAdmissible(uint16_t seq, uint32_t bitmap, uint8_t ack_epoch);
     void retireCumulativelyAckedFrames(uint16_t seq, int& ack_progress_frames);
     void markSackedFrames(uint32_t bitmap, int& ack_progress_frames);
-    void maybeFastRetransmitBaseHole(uint16_t seq, uint32_t bitmap);
-    void handleNackFrame(const v2::ControlFrame& frame);
 
     void retransmitFrame(size_t slot,
                          RetransmitCause cause,
@@ -734,7 +658,6 @@ private:
     void notifyTXBaseAdvanced(uint16_t base_before);
     void advanceRXWindow();
     void sendSack();
-    void sendFrameNack(uint16_t seq);
     void maybeSampleRTT(TXSlot& slot);
     uint32_t currentAckTimeoutMs() const;
     uint32_t ackTimeoutForFrames(size_t frames) const;

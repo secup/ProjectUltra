@@ -94,12 +94,6 @@ private:
     std::queue<Bytes> queue_;
 };
 
-static v2::ControlFrame makeSackAck(uint16_t seq, uint32_t bitmap) {
-    auto sack = v2::ControlFrame::makeNack("RX1", "TX1", seq, bitmap);
-    sack.type = v2::FrameType::ACK;
-    return sack;
-}
-
 // A data ACK as every production station sends it: a tone burst, delivered by the sender's ACK
 // monitor as the cumulative base's low 6 bits, the 16-bit frame mask and the move epoch. (The
 // control-frame SACK is the fallback of a station without a tone transmitter; none runs one.)
@@ -123,7 +117,6 @@ static void wireToneAcks(SelectiveRepeatARQ& rx, std::vector<ToneAckRecord>& sen
             sent.push_back({base, bitmap, final, epoch});
             if (tx) toneAck(*tx, base, bitmap, epoch);
         });
-    rx.setToneBurstSackTransportReady(true);
 }
 
 static bool expectDataSeq(const Bytes& frame_data, uint16_t expected_seq,
@@ -544,125 +537,6 @@ bool test_future_ack_too_far_ahead_is_ignored() {
         FAIL("Rejected future ACK must not count as an accepted SACK");
     if (stats.acks_received != 0)
         FAIL("Future ACK should not count as a received cumulative ACK");
-
-    PASS();
-    return true;
-}
-
-bool test_duplicate_sack_hole_is_suppressed_without_duplicate_retx_accounting() {
-    TEST("Duplicate SACK hole is suppressed without duplicate retransmission accounting");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.ack_timeout_ms = 1000;
-
-    SelectiveRepeatARQ tx(config);
-    tx.setCallsigns("TX1", "RX1");
-
-    std::vector<Bytes> transmitted;
-    tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
-
-    for (int i = 0; i < 3; i++) {
-        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
-            FAIL("Failed to send DATA seq=" + std::to_string(i));
-    }
-    if (tx.getAvailableSlots() != 1)
-        FAIL("Expected one free slot before SACK-hole test setup");
-
-    // ACK base-1 with bit1 set: receiver is missing seq=0 but has seq=1.
-    auto base_hole = makeSackAck(0xFFFF, 0x02u);
-    tx.onFrameReceived(base_hole.serialize());
-
-    auto after_first = tx.getStats();
-    if (after_first.hole_events != 1)
-        FAIL("First base-hole SACK should record one hole event");
-    if (after_first.retransmissions != 0)
-        FAIL("First hole indication should not retransmit before two confirmations");
-    if (tx.getAvailableSlots() != 1)
-        FAIL("Base-hole SACK should not free the missing base slot");
-
-    tx.onFrameReceived(base_hole.serialize());
-
-    auto stats = tx.getStats();
-    if (stats.duplicate_acks_ignored != 1)
-        FAIL("Expected duplicate_acks_ignored=1, got " +
-             std::to_string(stats.duplicate_acks_ignored));
-    if (stats.hole_events != 1)
-        FAIL("Duplicate SACK should not double-count hole events");
-    if (stats.retransmissions != 0 ||
-        stats.retransmissions_fast_hole != 0 ||
-        stats.retransmissions_timeout != 0)
-        FAIL("Duplicate SACK caused retransmission accounting");
-    if (transmitted.size() != 3)
-        FAIL("Duplicate SACK unexpectedly transmitted a repair frame");
-
-    PASS();
-    return true;
-}
-
-bool test_hole_probe_not_rearmed_while_fast_hole_in_flight() {
-    TEST("hole-probe is not re-armed while a fast-hole retx is in flight");
-
-    // Regression for the faithful-clock (GUI/hardware) double-retx: a base hole
-    // is repaired by a fast-hole retransmit, but subsequent hole-confirmation
-    // SACKs still show the gap (the repair hasn't landed + been ACKed across the
-    // half-duplex turnaround yet). Before the fix, that re-armed the hole-probe,
-    // which then fired a redundant retransmit of a frame the fast-hole already
-    // recovered. The fix suppresses re-arming while fast_retx_cooldown_ms > 0.
-    // ack_timeout=5000 keeps the per-slot RTO (5000ms) well clear of the
-    // hole-probe timer (clamp(2500,1200,2500)=2500ms) so this test exercises the
-    // probe path, not the RTO. fast-hole cooldown = clamp(833,300,1200)=833ms.
-    ARQConfig config;
-    config.window_size = 8;
-    config.ack_timeout_ms = 5000;
-
-    SelectiveRepeatARQ tx(config);
-    tx.setCallsigns("TX1", "RX1");
-
-    std::vector<Bytes> transmitted;
-    tx.setTransmitCallback([&](const Bytes& data) { transmitted.push_back(data); });
-
-    for (int i = 0; i < 8; i++) {
-        if (!tx.sendDataWithFlags(Bytes{static_cast<uint8_t>(i)}, v2::Flags::NONE))
-            FAIL("Failed to send DATA seq=" + std::to_string(i));
-    }
-    if (transmitted.size() != 8)
-        FAIL("Expected 8 initial transmits");
-
-    // Evolving base-hole SACKs (seq0 missing throughout): distinct bitmaps so
-    // each counts as a fresh hole confirmation (not a dedup'd duplicate).
-    tx.onFrameReceived(makeSackAck(0xFFFF, 0x02u).serialize());  // confirm #1 -> arm probe
-    tx.tick(50);
-    tx.onFrameReceived(makeSackAck(0xFFFF, 0x06u).serialize());  // confirm #2 -> fast-hole fires, disarm probe
-
-    auto mid = tx.getStats();
-    if (mid.retransmissions_fast_hole != 1)
-        FAIL("Expected exactly one fast-hole repair, got " +
-             std::to_string(mid.retransmissions_fast_hole));
-
-    // Third confirmation arrives while the fast-hole repair is still in flight
-    // (cooldown active). With the fix this must NOT re-arm the hole-probe.
-    tx.tick(100);  // cooldown 833 -> 733, still active
-    tx.onFrameReceived(makeSackAck(0xFFFF, 0x0Eu).serialize());  // confirm #3 (cooldown still > 0)
-
-    // Tick past the hole-probe timer (2500ms) but short of the RTO (5000ms):
-    // if the probe had been re-armed it would fire a redundant retransmit here.
-    tx.tick(2600);
-
-    auto stats = tx.getStats();
-    if (stats.retransmissions_hole_probe != 0)
-        FAIL("Hole-probe redundantly retransmitted a frame the fast-hole repair "
-             "already covered (retransmissions_hole_probe=" +
-             std::to_string(stats.retransmissions_hole_probe) + ")");
-    if (stats.retransmissions_timeout != 0)
-        FAIL("RTO should not fire within the window (got timeout retx=" +
-             std::to_string(stats.retransmissions_timeout) + ")");
-    if (stats.retransmissions_fast_hole != 1)
-        FAIL("Fast-hole repair count changed unexpectedly: " +
-             std::to_string(stats.retransmissions_fast_hole));
-    if (transmitted.size() != 9)  // 8 initial + 1 fast-hole; NO probe/timeout retx
-        FAIL("Expected 9 transmits (8 + 1 fast-hole), got " +
-             std::to_string(transmitted.size()));
 
     PASS();
     return true;
@@ -1778,103 +1652,6 @@ bool test_full_exchange() {
 // ack_batch_size decoupling tests (Phase 1b)
 // ============================================================================
 
-bool test_ack_batch_threshold_independent() {
-    TEST("ack_batch_size threshold fires independently of window_size");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 10000;  // Large so timer doesn't interfere
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setAckBatchSize(2);  // ACK every 2 frames, not every 4
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    // Feed 4 in-order frames; expect SACK after frames 2 and 4 = 2 SACKs total.
-    // Without the decoupling (or with ack_batch_size=0), we'd get either zero
-    // (timer didn't fire) or one (after frame 4).
-    for (int i = 0; i < 4; i++) {
-        auto frame = v2::DataFrame::makeData("TX1", "RX1", i, Bytes{static_cast<uint8_t>(i)});
-        rx.onFrameReceived(frame.serialize());
-    }
-
-    if (channel.size() != 2)
-        FAIL("Expected 2 SACKs at batch=2 over 4 frames, got " + std::to_string(channel.size()));
-
-    PASS();
-    return true;
-}
-
-bool test_ack_batch_out_of_order_safety_valve() {
-    TEST("Out-of-order frame triggers immediate SACK regardless of batch state");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 10000;
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setAckBatchSize(4);  // High batch — without safety valve, no SACK until 4 frames
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    // Feed seq=0 (in order, frames_since_ack=1), then seq=2 (hole at seq=1 →
-    // out-of-order). Out-of-order MUST short-circuit the batch threshold and
-    // fire SACK immediately.
-    auto f0 = v2::DataFrame::makeData("TX1", "RX1", 0, Bytes{0});
-    rx.onFrameReceived(f0.serialize());
-    if (channel.size() != 0)
-        FAIL("Did not expect SACK after 1st in-order frame at batch=4, got " + std::to_string(channel.size()));
-
-    auto f2 = v2::DataFrame::makeData("TX1", "RX1", 2, Bytes{2});
-    rx.onFrameReceived(f2.serialize());
-    if (channel.size() != 1)
-        FAIL("Expected immediate SACK on out-of-order seq=2, got " + std::to_string(channel.size()));
-
-    PASS();
-    return true;
-}
-
-bool test_legacy_final_out_of_order_frame_sends_explicit_frame_nack() {
-    TEST("legacy FINAL out-of-order frame sends explicit frame NACK plus SACK");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 10000;
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    auto f1 = v2::DataFrame::makeData("TX1", "RX1", 1, Bytes{1});
-    f1.flags |= v2::Flags::FINAL;
-    rx.onFrameReceived(f1.serialize());
-
-    if (channel.size() != 2)
-        FAIL("Expected frame NACK and SACK for FINAL out-of-order gap, got " +
-             std::to_string(channel.size()));
-
-    auto nack = v2::ControlFrame::deserialize(channel.receive());
-    if (!nack || nack->type != v2::FrameType::NACK || nack->seq != 0)
-        FAIL("First control should be explicit NACK for missing seq=0");
-    if (v2::NackPayload::decode(nack->payload).cw_bitmap != 0)
-        FAIL("Frame NACK should carry cw bitmap=0 for full-frame retransmit");
-
-    auto sack = v2::ControlFrame::deserialize(channel.receive());
-    if (!sack || sack->type != v2::FrameType::ACK || sack->seq != 0xFFFF)
-        FAIL("Second control should be SACK at base-1 for the same hole");
-    if (v2::NackPayload::decode(sack->payload).cw_bitmap != 0x2)
-        FAIL("SACK bitmap should confirm seq=1 while seq=0 is missing");
-
-    PASS();
-    return true;
-}
-
 bool test_tone_sack_final_gap_uses_one_feedback_plane() {
     TEST("tone-SACK FINAL gap emits one tone response and no legacy frame NACK");
 
@@ -1927,47 +1704,6 @@ bool test_tone_sack_final_gap_uses_one_feedback_plane() {
         FAIL("tone SACK did not report base-1 plus the surviving FINAL frame");
     if (tone_acks[0].has_final)
         FAIL("out-of-order FINAL must not claim final delivery before the hole closes");
-
-    PASS();
-    return true;
-}
-
-bool test_unready_tone_sack_transport_falls_back_to_legacy() {
-    TEST("unready tone-SACK transport retains legacy tail-gap feedback");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 10000;
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    ByteChannel legacy_control;
-    rx.setTransmitCallback([&](const Bytes& data) { legacy_control.send(data); });
-
-    size_t tone_ack_count = 0;
-    rx.setEmitToneBurstSackCallback(
-        [&](uint16_t, uint32_t, bool, uint8_t) { ++tone_ack_count; });
-    // The protocol callback exists, but the host has not supplied a physical tone
-    // transmitter. This is Connection's construction-time state.
-    rx.setToneBurstSackTransportReady(false);
-
-    auto final = v2::DataFrame::makeData("TX1", "RX1", 1, Bytes{1});
-    final.flags |= v2::Flags::FINAL;
-    rx.onFrameReceived(final.serialize());
-
-    if (tone_ack_count != 0)
-        FAIL("unready tone transport must not consume/drop the feedback event");
-    if (legacy_control.size() != 2)
-        FAIL("expected legacy explicit NACK plus cumulative SACK fallback");
-
-    auto explicit_nack = v2::ControlFrame::deserialize(legacy_control.receive());
-    auto cumulative_sack = v2::ControlFrame::deserialize(legacy_control.receive());
-    if (!explicit_nack || explicit_nack->type != v2::FrameType::NACK ||
-        explicit_nack->seq != 0)
-        FAIL("fallback explicit NACK did not identify missing base seq0");
-    if (!cumulative_sack || cumulative_sack->type != v2::FrameType::ACK ||
-        cumulative_sack->seq != 0xFFFF)
-        FAIL("fallback cumulative SACK did not retain the base-1 identity");
 
     PASS();
     return true;
@@ -2224,207 +1960,6 @@ bool test_waiting_rebase_unsuspends_near_expiry_base() {
     return true;
 }
 
-bool test_more_frag_out_of_order_uses_sack_without_explicit_frame_nack() {
-    TEST("MORE_FRAG out-of-order frame keeps guarded SACK-only path");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 10000;
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    auto f1 = v2::DataFrame::makeData("TX1", "RX1", 1, Bytes{1});
-    f1.flags |= v2::Flags::MORE_FRAG;
-    rx.onFrameReceived(f1.serialize());
-
-    if (channel.size() != 1)
-        FAIL("Expected only SACK for MORE_FRAG out-of-order gap, got " +
-             std::to_string(channel.size()));
-
-    auto sack = v2::ControlFrame::deserialize(channel.receive());
-    if (!sack || sack->type != v2::FrameType::ACK)
-        FAIL("MORE_FRAG out-of-order control should remain a SACK");
-
-    PASS();
-    return true;
-}
-
-bool test_explicit_frame_nack_retransmits_before_long_rto() {
-    TEST("explicit frame NACK retransmits before long RTO");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.ack_timeout_ms = 15000;
-    config.sack_delay_ms = 10000;
-
-    SelectiveRepeatARQ tx(config);
-    tx.setCallsigns("TX1", "RX1");
-
-    ByteChannel channel;
-    tx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    if (!tx.sendDataWithFlags(Bytes{0}, v2::Flags::FINAL))
-        FAIL("failed to send seq=0");
-    if (!tx.sendDataWithFlags(Bytes{1}, v2::Flags::FINAL))
-        FAIL("failed to send seq=1");
-
-    if (channel.size() != 2)
-        FAIL("expected two original DATA frames");
-    (void)channel.receive();
-    (void)channel.receive();
-
-    auto nack = v2::ControlFrame::makeNack("RX1", "TX1", 0, 0);
-    tx.onFrameReceived(nack.serialize());
-
-    if (channel.size() != 1)
-        FAIL("explicit NACK should immediately enqueue one retransmission");
-    if (!expectDataSeq(channel.receive(), 0, "explicit NACK retx"))
-        return false;
-
-    auto stats = tx.getStats();
-    if (stats.timeouts != 0)
-        FAIL("NACK retransmit should occur before timeout accounting");
-    if (stats.retransmissions_nack != 1 || stats.retransmissions != 1)
-        FAIL("Expected exactly one NACK retransmission");
-    if (stats.retransmissions_fast_hole != 0 || stats.retransmissions_hole_probe != 0)
-        FAIL("Explicit NACK should not count as fast_hole or hole_probe");
-
-    PASS();
-    return true;
-}
-
-bool test_ack_batch_setter_clamping() {
-    TEST("setWindowSize() clamps ack_batch_size when shrinking below");
-
-    ARQConfig config;
-    config.window_size = 8;
-
-    SelectiveRepeatARQ rx(config);
-    rx.setAckBatchSize(6);
-
-    if (rx.getAckBatchSize() != 6)
-        FAIL("Expected ack_batch_size=6 after setAckBatchSize(6), got " + std::to_string(rx.getAckBatchSize()));
-
-    // Shrink window below batch_size. Batch should clamp down.
-    rx.setWindowSize(4);
-
-    if (rx.getAckBatchSize() != 4)
-        FAIL("Expected ack_batch_size clamped to 4 after window shrink, got " + std::to_string(rx.getAckBatchSize()));
-
-    // Default (batch_size = 0) should NOT be touched by setWindowSize — sentinel
-    // 0 means "track window_size implicitly".
-    rx.setAckBatchSize(0);
-    rx.setWindowSize(2);
-    if (rx.getAckBatchSize() != 0)
-        FAIL("Expected ack_batch_size=0 sentinel preserved after window change");
-
-    PASS();
-    return true;
-}
-
-bool test_ack_batch_default_matches_window() {
-    TEST("ack_batch_size=0 (default) tracks window_size — bit-identical to prior code");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 10000;
-    // ack_batch_size = 0 by default
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    // Feed exactly window_size=4 in-order frames. Threshold path should fire 1 SACK.
-    for (int i = 0; i < 4; i++) {
-        auto frame = v2::DataFrame::makeData("TX1", "RX1", i, Bytes{static_cast<uint8_t>(i)});
-        rx.onFrameReceived(frame.serialize());
-    }
-
-    if (channel.size() != 1)
-        FAIL("Expected 1 SACK at threshold (default = window_size = 4), got " + std::to_string(channel.size()));
-
-    PASS();
-    return true;
-}
-
-bool test_ack_batch_defers_more_frag_until_tail() {
-    TEST("ack_batch_size threshold defers MORE_FRAG frames until stream tail");
-
-    ARQConfig config;
-    config.window_size = 8;
-    config.sack_delay_ms = 5000;
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setAckBatchSize(4);
-    rx.setSackDelayShort(50);
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    for (int i = 0; i < 4; i++) {
-        auto frame = v2::DataFrame::makeData("TX1", "RX1", i, Bytes{static_cast<uint8_t>(i)});
-        frame.flags |= v2::Flags::MORE_FRAG;
-        rx.onFrameReceived(frame.serialize());
-    }
-
-    if (channel.size() != 0)
-        FAIL("MORE_FRAG batch threshold sent a mid-stream SACK");
-
-    rx.tick(1000);
-    if (channel.size() != 0)
-        FAIL("Long in-stream SACK timer fired too early");
-
-    auto tail = v2::DataFrame::makeData("TX1", "RX1", 4, Bytes{4});
-    rx.onFrameReceived(tail.serialize());
-    if (channel.size() != 1)
-        FAIL("Stream-tail threshold did not send immediate SACK");
-
-    auto ack = v2::ControlFrame::deserialize(channel.receive());
-    if (!ack || ack->type != v2::FrameType::ACK || ack->seq != 4)
-        FAIL("Tail SACK did not cumulatively acknowledge seq=4");
-
-    PASS();
-    return true;
-}
-
-bool test_ack_batch_can_fire_through_more_frag_for_mc_dpsk() {
-    TEST("ack_batch_size threshold can fire through MORE_FRAG when enabled");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 10000;
-
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setAckBatchThroughMoreFrag(true);
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    for (int i = 0; i < 4; i++) {
-        auto frame = v2::DataFrame::makeData("TX1", "RX1", i, Bytes{static_cast<uint8_t>(i)});
-        frame.flags |= v2::Flags::MORE_FRAG;
-        rx.onFrameReceived(frame.serialize());
-    }
-
-    if (channel.size() != 1)
-        FAIL("Expected threshold SACK through MORE_FRAG, got " + std::to_string(channel.size()));
-
-    auto ack = v2::ControlFrame::deserialize(channel.receive());
-    if (!ack || ack->type != v2::FrameType::ACK || ack->seq != 3)
-        FAIL("Threshold SACK through MORE_FRAG did not cumulatively acknowledge seq=3");
-
-    PASS();
-    return true;
-}
-
 bool test_wide_sack_bitmap_serializes_beyond_8_frames() {
     TEST("SACK bitmap preserves bits beyond 8-frame legacy window");
 
@@ -2435,291 +1970,21 @@ bool test_wide_sack_bitmap_serializes_beyond_8_frames() {
     SelectiveRepeatARQ rx(config);
     rx.setCallsigns("RX1", "TX1");
 
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
+    std::vector<ToneAckRecord> acks;
+    wireToneAcks(rx, acks);
 
     // An out-of-order frame at seq=10 must be represented as bit 10 in the
     // SACK bitmap. The old 8-bit path truncated this information.
     auto f10 = v2::DataFrame::makeData("TX1", "RX1", 10, Bytes{10});
     rx.onFrameReceived(f10.serialize());
 
-    if (channel.size() != 1)
-        FAIL("Expected one immediate SACK for out-of-order seq=10");
+    if (acks.size() != 1)
+        FAIL("Expected one immediate SACK for the tail frame seq=10");
 
-    auto ctrl = v2::ControlFrame::deserialize(channel.receive());
-    if (!ctrl)
-        FAIL("Serialized SACK did not parse as a control frame");
-
-    auto np = v2::NackPayload::decode(ctrl->payload);
     const uint32_t expected = 1u << 10;
-    if (np.cw_bitmap != expected)
+    if (acks[0].bitmap != expected)
         FAIL("Expected SACK bitmap 0x" + std::to_string(expected) +
-             ", got " + std::to_string(np.cw_bitmap));
-
-    PASS();
-    return true;
-}
-
-// ============================================================================
-// Stream-aware SACK timer tests (post-Phase 3 plan)
-// ============================================================================
-
-bool test_sack_timer_final_short_collapses_long() {
-    TEST("FINAL frame collapses long timer to short via std::min");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 500;
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setSackDelayShort(50);
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    // Frame 0 with MORE_FRAG=1 → timer arms at 500ms
-    auto f0 = v2::DataFrame::makeData("TX1", "RX1", 0, Bytes{0});
-    f0.flags |= v2::Flags::MORE_FRAG;
-    rx.onFrameReceived(f0.serialize());
-    rx.tick(60);  // 440ms remaining
-    if (channel.size() != 0)
-        FAIL("Long timer fired prematurely after 60ms");
-
-    // Frame 1 with FINAL → pick_ms=50, std::min(440, 50) = 50
-    auto f1 = v2::DataFrame::makeData("TX1", "RX1", 1, Bytes{1});
-    f1.flags |= v2::Flags::FINAL;
-    rx.onFrameReceived(f1.serialize());
-    rx.tick(60);  // 50 - 60 ≤ 0 → fires
-    if (channel.size() != 1)
-        FAIL("Short-collapsed timer did not fire after 60ms tick (got " +
-             std::to_string(channel.size()) + " SACKs)");
-
-    PASS();
-    return true;
-}
-
-bool test_sack_timer_message_boundary_uses_long_without_final() {
-    TEST("MORE_FRAG=0 message boundary uses long timer unless FINAL is set");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 500;
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setSackDelayShort(50);
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    auto f0 = v2::DataFrame::makeData("TX1", "RX1", 0, Bytes{0});
-    f0.flags |= v2::Flags::MORE_FRAG;
-    rx.onFrameReceived(f0.serialize());
-    rx.tick(60);  // 440ms remaining on the long timer
-
-    auto f1 = v2::DataFrame::makeData("TX1", "RX1", 1, Bytes{1});
-    // No MORE_FRAG, but also no FINAL: this can be an ordinary message
-    // boundary inside a multi-message physical burst.
-    rx.onFrameReceived(f1.serialize());
-    rx.tick(60);
-    if (channel.size() != 0)
-        FAIL("Non-FINAL message boundary incorrectly used short SACK timer");
-
-    rx.tick(400);
-    if (channel.size() != 1)
-        FAIL("Long SACK timer did not fire for non-FINAL message boundary");
-
-    PASS();
-    return true;
-}
-
-bool test_out_of_order_sack_can_defer_until_physical_hold() {
-    TEST("out-of-order SACK can defer until physical hold clears");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 500;
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setImmediateOutOfOrderSackEnabled(false);
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    auto f1 = v2::DataFrame::makeData("TX1", "RX1", 1, Bytes{1});
-    f1.flags |= v2::Flags::MORE_FRAG;
-    rx.onFrameReceived(f1.serialize());
-    if (channel.size() != 0)
-        FAIL("Out-of-order MORE_FRAG frame sent immediate SACK despite physical hold");
-
-    rx.tick(499);
-    if (channel.size() != 0)
-        FAIL("Deferred out-of-order SACK fired before physical hold");
-
-    rx.tick(1);
-    if (channel.size() != 1)
-        FAIL("Deferred out-of-order SACK did not fire after physical hold");
-
-    auto sack = v2::ControlFrame::deserialize(channel.receive());
-    if (!sack || sack->seq != 65535)
-        FAIL("Deferred out-of-order SACK did not report base-1 for missing seq=0");
-    if (v2::NackPayload::decode(sack->payload).cw_bitmap == 0)
-        FAIL("Deferred out-of-order SACK should carry a hole bitmap");
-
-    PASS();
-    return true;
-}
-
-bool test_sack_timer_more_frag_does_not_extend() {
-    TEST("MORE_FRAG=1 subsequent frames do not extend long timer");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 500;
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setSackDelayShort(50);
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    auto f0 = v2::DataFrame::makeData("TX1", "RX1", 0, Bytes{0});
-    f0.flags |= v2::Flags::MORE_FRAG;
-    rx.onFrameReceived(f0.serialize());
-    rx.tick(450);  // ~50ms remaining
-
-    auto f1 = v2::DataFrame::makeData("TX1", "RX1", 1, Bytes{1});
-    f1.flags |= v2::Flags::MORE_FRAG;
-    rx.onFrameReceived(f1.serialize());
-    // pick_ms = 500, but std::min(50, 500) keeps 50 — does NOT extend
-    rx.tick(60);
-    if (channel.size() != 1)
-        FAIL("Timer did not fire on schedule with subsequent MORE_FRAG=1 frame (extended unexpectedly?)");
-
-    PASS();
-    return true;
-}
-
-bool test_sack_timer_slides_on_more_frag_when_enabled() {
-    TEST("MORE_FRAG=1 subsequent frames slide quiet SACK timer when enabled");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 500;
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    rx.setSackDelayShort(50);
-    rx.setSackDelaySlidesOnData(true);
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    auto f0 = v2::DataFrame::makeData("TX1", "RX1", 0, Bytes{0});
-    f0.flags |= v2::Flags::MORE_FRAG;
-    rx.onFrameReceived(f0.serialize());
-    rx.tick(450);  // ~50ms remaining on the first quiet timer
-
-    auto f1 = v2::DataFrame::makeData("TX1", "RX1", 1, Bytes{1});
-    f1.flags |= v2::Flags::MORE_FRAG;
-    rx.onFrameReceived(f1.serialize());
-    rx.tick(60);
-    if (channel.size() != 0)
-        FAIL("Sliding quiet timer fired before the newest MORE_FRAG frame's delay elapsed");
-
-    rx.tick(450);
-    if (channel.size() != 1)
-        FAIL("Sliding quiet timer did not fire after the re-armed SACK delay");
-
-    auto ack = v2::ControlFrame::deserialize(channel.receive());
-    if (!ack || ack->type != v2::FrameType::ACK || ack->seq != 1)
-        FAIL("Sliding quiet timer SACK did not cumulatively acknowledge the newest frame");
-
-    PASS();
-    return true;
-}
-
-bool test_sack_delay_short_zero_sentinel_preserves_legacy() {
-    TEST("sack_delay_short=0 sentinel uses sack_delay_ms even for FINAL");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.sack_delay_ms = 120;
-    SelectiveRepeatARQ rx(config);
-    rx.setCallsigns("RX1", "TX1");
-    // Do NOT call setSackDelayShort — sack_delay_short_ms_ stays 0 (sentinel)
-
-    ByteChannel channel;
-    rx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    // FINAL frame — under sentinel should arm at 120ms (sack_delay_ms), not
-    // at 0 or any short-override value.
-    auto f0 = v2::DataFrame::makeData("TX1", "RX1", 0, Bytes{0});
-    f0.flags |= v2::Flags::FINAL;
-    rx.onFrameReceived(f0.serialize());
-    rx.tick(50);
-    if (channel.size() != 0)
-        FAIL("Timer fired too early under sentinel (50ms < 120ms expected)");
-    rx.tick(80);
-    if (channel.size() != 1)
-        FAIL("Timer did not fire after 130ms total under sentinel");
-
-    PASS();
-    return true;
-}
-
-// A NACK asks for the whole frame. Until 2026-12-04 a NACK carrying a nonzero codeword bitmap drew
-// a DATA_REPAIR (the failed codewords of an MC-DPSK v2 DATA chain) and suppressed the full-frame
-// resend while it was in flight; that path is deleted (no v2 DATA chain goes on the air), so any
-// NACK, whatever its bitmap, resends the frame itself, at once, and nothing holds the RTO back.
-bool test_nack_with_bitmap_resends_the_whole_frame() {
-    TEST("NACK with a nonzero bitmap resends the whole frame (no codeword repair)");
-
-    ARQConfig config;
-    config.window_size = 4;
-    config.ack_timeout_ms = 1000;
-
-    SelectiveRepeatARQ tx(config);
-    tx.setCallsigns("TX1", "RX1");
-
-    ByteChannel channel;
-    tx.setTransmitCallback([&](const Bytes& data) { channel.send(data); });
-
-    if (!tx.sendDataWithFlags(Bytes(50, 0x24), v2::Flags::NONE)) {
-        FAIL("initial send failed");
-    }
-    if (channel.size() != 1) {
-        FAIL("initial DATA was not transmitted");
-    }
-    const Bytes original = channel.receive();
-
-    auto nack = v2::ControlFrame::makeNack("RX1", "TX1", 0, 0x0A);
-    tx.onFrameReceived(nack.serialize());
-    if (channel.size() != 1) {
-        FAIL("a NACK must resend exactly one frame");
-    }
-    const Bytes resent = channel.receive();
-    if (resent != original) {
-        FAIL("a NACK must resend the original DATA frame byte for byte");
-    }
-    if (resent.size() >= 3 && resent[2] == 0x34) {
-        FAIL("frame type 0x34 (the deleted DATA_REPAIR) was sent");
-    }
-    auto stats = tx.getStats();
-    if (stats.retransmissions_nack != 1 || stats.retransmissions != 1) {
-        FAIL("expected exactly one NACK retransmission");
-    }
-
-    // No repair guard: the slot's RTO runs from the resend, a full ACK timeout.
-    tx.tick(999);
-    if (channel.size() != 0) {
-        FAIL("resent before the ACK timeout");
-    }
-    tx.tick(10000);
-    if (channel.size() != 1) {
-        FAIL("the RTO did not resend the frame after the NACK resend");
-    }
-    if (channel.receive() != original) {
-        FAIL("the RTO resend is not the original frame");
-    }
+             ", got " + std::to_string(acks[0].bitmap));
 
     PASS();
     return true;
@@ -2740,39 +2005,20 @@ int main() {
     test_heard_misses_count_ack_rounds_not_timeouts();
 
     std::cout << "ack_batch_size Decoupling Tests (Phase 1b):\n";
-    test_ack_batch_threshold_independent();
-    test_ack_batch_out_of_order_safety_valve();
-    test_legacy_final_out_of_order_frame_sends_explicit_frame_nack();
     test_tone_sack_final_gap_uses_one_feedback_plane();
-    test_unready_tone_sack_transport_falls_back_to_legacy();
     test_single_fixed_tail_retry_preserves_12cw_geometry();
     test_transmit_round_timeout_shrinks_live_tail_after_rtt_sample();
     test_changed_ack_timeout_restarts_rtt_estimator();
     test_transmitted_frame_timeout_does_not_rearm_unsent_hole();
     test_transmitted_round_suspends_wrapped_window_slots();
     test_waiting_rebase_unsuspends_near_expiry_base();
-    test_more_frag_out_of_order_uses_sack_without_explicit_frame_nack();
-    test_explicit_frame_nack_retransmits_before_long_rto();
-    test_ack_batch_setter_clamping();
-    test_ack_batch_default_matches_window();
-    test_ack_batch_defers_more_frag_until_tail();
-    test_ack_batch_can_fire_through_more_frag_for_mc_dpsk();
     test_wide_sack_bitmap_serializes_beyond_8_frames();
 
     std::cout << "\nStream-Aware SACK Timer Tests:\n";
-    test_sack_timer_final_short_collapses_long();
-    test_sack_timer_message_boundary_uses_long_without_final();
-    test_out_of_order_sack_can_defer_until_physical_hold();
-    test_sack_timer_more_frag_does_not_extend();
-    test_sack_timer_slides_on_more_frag_when_enabled();
-    test_sack_delay_short_zero_sentinel_preserves_legacy();
 
     std::cout << "\nARQ Boundary/Property Tests:\n";
-    test_nack_with_bitmap_resends_the_whole_frame();
     test_stale_ack_older_than_base_minus_one_is_ignored();
     test_future_ack_too_far_ahead_is_ignored();
-    test_duplicate_sack_hole_is_suppressed_without_duplicate_retx_accounting();
-    test_hole_probe_not_rearmed_while_fast_hole_in_flight();
     test_duplicate_data_is_not_delivered_twice_and_sends_recovery_sack();
     test_timeout_repair_retransmits_only_missing_slot_and_resets_timer();
     test_timeout_window_retransmits_as_one_batch_when_callback_present();

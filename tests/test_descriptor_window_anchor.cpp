@@ -173,7 +173,6 @@ struct Link {
             [this](uint16_t base, uint32_t bitmap, bool, uint8_t epoch) {
                 sacks.push_back({base, bitmap, epoch});
             });
-        rx.setToneBurstSackTransportReady(true);
         rx.setDataReceivedCallback([](const Bytes&) {});
     }
     // Era 0: frames 0 and 1 delivered and acknowledged; then frames 2 and 3 sent and lost, and the

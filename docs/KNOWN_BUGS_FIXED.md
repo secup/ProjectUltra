@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CONTROL-ACK-RETIRES-DATA (FIXED 2026-12-10) — P2 (file bytes lost, no error): a control ACK frame was read as a cumulative data ACK
+**Symptom:** found from reading during L6 (c), confirmed by a test that fails on the old routing. In a session, an ACK
+control frame that did not answer the pending MODE_CHANGE (a late duplicate re-ACK: `handleModeChange` sends one per
+duplicate MODE_CHANGE it hears) went to the ARQ as a data SACK. `mode_change_seq_` counts 1, 2, ... - the same small
+numbers as a session's first DATA seqs - and the ACK frame's payload decodes to bitmap 0, epoch 0. A seq-1 re-ACK with
+DATA 0..2 in flight retired 0 and 1 as delivered; `on_send_complete(true)` pops them from the file ledger, so they are
+never resent and the file arrives short (the receiver waits on a hole the sender has forgotten).
+**Root cause:** Connection's ACK case sent every non-MODE_CHANGE ACK frame in CONNECTED to `processArqFrame` as a
+"regular data ACK", and `SelectiveRepeatARQ::onFrameReceived` read any ACK frame's seq as a cumulative base. Data ACKs
+have been tone bursts since the Transport Merge; nothing else should feed that path.
+**Fix:** the ARQ ignores control frames; its only ACK input is `onToneBurstAck`, which places the 6-bit base in the
+sent window and passes a typed `AckReport{base, frame_mask, epoch}` to `handleAck` (the fabricated ControlFrame is
+gone). Connection keeps the TURN_REQUEST-on-ACK handling for other ACK frames and no longer forwards them.
+**Test:** ConnectionAdaptive `test_control_ack_frame_does_not_retire_data` (fails with the old routing restored:
+"a control ACK frame must not retire DATA seqs 0..1"); ArqToneburstFabrication "control ACK frames never retire DATA".
+
 ### BUG-LBT-HOLD-COUNTS-POLLS-NOT-TIME (FIXED 2026-12-10) — P3 (a call on a busy channel stalls about 2 min per CONNECT): the CONNECT's listen-before-talk hold counted carrier-sense polls, not time
 **Symptom:** found from reading while moving the call into CallSetup, and confirmed by its test. On a channel that
 reads busy without a break, a due CONNECT is meant to be held at most one retry interval (INV-CONNECT-LBT-001), then

@@ -334,6 +334,15 @@ and merges one frame reported by two receivers (within 4.5 s; 1.5 s from one rec
   duplicate-ACK window `arq_policy::ackDedupWindowMs(basis)` (`SelectiveRepeatARQ::setAckDedupBasisMs`,
   wideband OFDM: one control ACK's airtime + 60 ms; 80 ms default) and the DISCONNECT ACK's proactive
   repeats (`CloseState::ack_repeat_count`, a separate live mechanism). 🟢
+- **Data ACKs are tone bursts only** (2026-12-10, L6): `SelectiveRepeatARQ::sendSack` emits through
+  `setEmitToneBurstSackCallback` and has no other transport (no callback: a WARN and no ACK). The
+  control-frame SACK, the tail-gap frame NACK and its receive path, the hole fast retransmit / hole
+  probe, ACK batching and the frame SACK timers are deleted (REMOVAL_BACKLOG, completed 2026-12-10).
+  Receiver ACK timing: one ACK at the group boundary (`endGroupReceiveAndAck`), or outside a group
+  at a tail / filled hole / a window's worth of frames, or the partial-burst timer
+  (`setToneBurstPartialSackDelayMs`) after an out-of-order frame. `ARQConfig::sack_delay_ms` now only
+  feeds the ACK-timeout models. The sender's only ACK input is `onToneBurstAck` -> typed `AckReport` ->
+  `handleAck`; the ARQ ignores control frames (BUG-CONTROL-ACK-RETIRES-DATA). 🟢
 - **The OFDM file/message burst** = TX framing (`sendNextFileChunk`/`sendNextFragment` →
   `flushBurstBuffer` → `transmitFrameBatch` → `encodeBurstLight` + BURST_HEADER descriptor) + RX
   group assembly (`burst_transport_rx_` collector, default `true` → `onBurstGroupReceived` →

@@ -35,7 +35,7 @@ enum class ConfigKey : uint8_t {
 
 inline void encodeConnectionConfig(BodyWriter& w, const ConnectionConfig& c) {
     w.u32(c.arq.ack_timeout_ms).i32(c.arq.max_retries).u64(c.arq.window_size)
-        .u32(c.arq.sack_delay_ms).u32(c.arq.ack_batch_size);
+        .u32(c.arq.sack_delay_ms).u32(0);  // reserved: the retired ACK batch size
     w.u32(c.disconnect_timeout_ms).i32(c.connect_retries).boolean(c.auto_accept)
         .boolean(c.answer_calls).u8(c.mode_capabilities)
         .u8(static_cast<uint8_t>(c.preferred_mode)).u8(static_cast<uint8_t>(c.forced_modulation))
@@ -49,7 +49,7 @@ inline ConnectionConfig decodeConnectionConfig(BodyReader& r) {
     c.arq.max_retries = r.i32();
     c.arq.window_size = static_cast<size_t>(r.u64());
     c.arq.sack_delay_ms = r.u32();
-    c.arq.ack_batch_size = r.u32();
+    (void)r.u32();  // reserved: the retired ACK batch size
     c.disconnect_timeout_ms = r.u32();
     c.connect_retries = r.i32();
     c.auto_accept = r.boolean();

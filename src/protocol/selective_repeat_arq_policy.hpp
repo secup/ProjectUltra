@@ -13,45 +13,9 @@ namespace protocol {
 namespace selective_repeat_arq_policy {
 
 inline constexpr size_t kMaxWindow = 16;
-inline constexpr int kMaxFastRetransmitsPerHole = 1;
-inline constexpr int kMinHoleConfirmations = 2;
-inline constexpr int kMaxHoleProbeRetransmits = 1;
 
 inline size_t clampWindowSize(size_t size, size_t max_window = kMaxWindow) {
     return std::clamp<size_t>(size, 1, max_window);
-}
-
-inline uint32_t clampAckBatchSize(uint32_t ack_batch_size,
-                                  size_t window_size,
-                                  size_t max_window = kMaxWindow) {
-    ack_batch_size = std::min<uint32_t>(ack_batch_size, static_cast<uint32_t>(max_window));
-    if (ack_batch_size > 0 && ack_batch_size > static_cast<uint32_t>(window_size)) {
-        return static_cast<uint32_t>(window_size);
-    }
-    return ack_batch_size;
-}
-
-inline uint32_t effectiveAckBatchThreshold(uint32_t ack_batch_size, size_t window_size) {
-    return ack_batch_size > 0 ? ack_batch_size : static_cast<uint32_t>(window_size);
-}
-
-inline uint32_t decodeSackBitmap(const uint8_t* payload) {
-    if (!payload) {
-        return 0;
-    }
-
-    const uint32_t bitmap = v2::NackPayload::decode(payload).cw_bitmap;
-
-    // Compatibility with the legacy 8-bit SACK encoding used before the
-    // wider-window path: makeNack() placed the bitmap in payload[5], then the
-    // ARQ code also copied it into payload[2] and read only payload[2].
-    const uint8_t legacy = payload[2];
-    const uint32_t legacy_shape = (static_cast<uint32_t>(legacy) << 24) | legacy;
-    if (legacy != 0 && bitmap == legacy_shape) {
-        return legacy;
-    }
-
-    return bitmap;
 }
 
 inline bool seqInWindow(uint16_t seq, uint16_t base_seq, size_t window_size) {
@@ -96,63 +60,6 @@ inline bool shouldSuppressDuplicateAck(bool last_signature_valid,
 
 inline uint32_t ackDedupWindowMs(uint32_t ack_dedup_basis_ms) {
     return std::clamp(ack_dedup_basis_ms + 40u, 80u, 500u);
-}
-
-inline uint32_t sackDelayForFrame(uint32_t sack_delay_ms,
-                                  uint32_t sack_delay_short_ms,
-                                  bool use_short_delay) {
-    uint32_t pick_ms = sack_delay_ms;
-    if (sack_delay_short_ms != 0 && use_short_delay) {
-        pick_ms = sack_delay_short_ms;
-    }
-    return pick_ms;
-}
-
-inline uint32_t sackTimerForFrame(uint32_t current_timer_ms,
-                                  uint32_t sack_delay_ms,
-                                  uint32_t sack_delay_short_ms,
-                                  bool use_short_delay) {
-    const uint32_t pick_ms =
-        sackDelayForFrame(sack_delay_ms, sack_delay_short_ms, use_short_delay);
-
-    if (current_timer_ms == 0) {
-        return pick_ms;
-    }
-    return std::min(current_timer_ms, pick_ms);
-}
-
-inline bool isAlignedBaseHoleAck(uint16_t ack_seq,
-                                 uint16_t tx_base_seq,
-                                 uint32_t bitmap) {
-    const bool is_aligned = (ack_seq == ((tx_base_seq - 1) & 0xFFFF));
-    const bool has_hole = (bitmap & 0x01u) == 0 && (bitmap & ~0x01u) != 0;
-    return is_aligned && has_hole;
-}
-
-inline uint32_t holeProbeInitialTimerMs(uint32_t ack_timeout_ms) {
-    return std::clamp(ack_timeout_ms / 2, 1200u, 2500u);
-}
-
-inline uint32_t holeProbeNextTimerMs(uint32_t ack_timeout_ms) {
-    return std::clamp((ack_timeout_ms * 2) / 3, 1800u, 3000u);
-}
-
-inline uint32_t fastRetransmitCooldownMs(uint32_t ack_timeout_ms) {
-    return std::clamp(ack_timeout_ms / 6, 300u, 1200u);
-}
-
-inline bool shouldFastRetransmitHole(int hole_ack_count,
-                                     int fast_retx_count,
-                                     uint32_t fast_retx_cooldown_ms) {
-    return hole_ack_count >= kMinHoleConfirmations &&
-           fast_retx_count < kMaxFastRetransmitsPerHole &&
-           fast_retx_cooldown_ms == 0;
-}
-
-inline bool shouldSendImmediateFrameNackForGap(bool out_of_order,
-                                               bool more_frag,
-                                               bool final_frame) {
-    return out_of_order && final_frame && !more_frag;
 }
 
 inline uint32_t rttSampleMs(uint64_t now_ms, uint64_t first_tx_ms) {

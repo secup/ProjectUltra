@@ -148,9 +148,6 @@ Connection::Connection(const ConnectionConfig& config)
     arq_.setTxFrameFailedCallback([this](uint16_t seq) {
         handleArqFrameFailed(seq);
     });
-    arq_.setTurnRequestCallback([this]() {
-        return noteTurnRequestOnAckIfNeeded();
-    });
     // A rate/CW-change abort re-sends SACKed FILE ranges too (a SACK mark can be
     // era-corrupted); the receiver dedups them by offset.
     // COMPLETION GATE: the ARQ is the completion ground truth.
@@ -308,10 +305,6 @@ Connection::Connection(const ConnectionConfig& config)
                 tba, tone_ack_group_complete_context_);
             tone_ack_station_id_lead_ms_.store(0, std::memory_order_release);
         });
-    // The protocol callback is installed during construction, before the GUI/TNC
-    // supplies its physical tone transmitter. Until then, retain the control-frame ACK/NACK
-    // plane instead of silently suppressing feedback into an unwired callback.
-    arq_.setToneBurstSackTransportReady(false);
 
     arq_.setSendCompleteCallback([this](bool success) {
         if (deferred_arq_failure_abort_) {

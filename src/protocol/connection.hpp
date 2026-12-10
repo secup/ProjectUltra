@@ -345,8 +345,6 @@ public:
 
     void setTransmitToneBurstAckCallback(TransmitToneBurstAckCallback cb) {
         on_transmit_tone_burst_ack_ = std::move(cb);
-        arq_.setToneBurstSackTransportReady(
-            static_cast<bool>(on_transmit_tone_burst_ack_));
     }
     void setTransmitToneBurstAckCallback(LegacyTransmitToneBurstAckCallback cb) {
         setTransmitToneBurstAckCallback(
@@ -1764,7 +1762,6 @@ private:
     // The outstanding TURN_REQUEST went out on the light preamble: its retry is priced on the
     // light exchange (lightTurnRequestRetransmitMs), and so is the retry's peer-silence test (R3).
     bool turn_request_light_ = false;
-    uint32_t turnRequestAckEmbeddedRetransmitMs() const;
     uint32_t robustControlRoundTripMs(Modulation mod) const;
     uint32_t fileCancelTxGuardMs() const;
     uint32_t fileCancelConfirmDataGuardMs() const;
@@ -2066,8 +2063,6 @@ private:
     bool hasLocalDataWaitingForTurn() const;
     bool dataTurnFairBudgetMet() const;
     bool shouldPauseLocalDataForPeerRequest() const;
-    bool shouldRequestDataTurnOnAck() const;
-    bool noteTurnRequestOnAckIfNeeded();
     void resetDataTurnFairness();
     void noteDataTurnPayloadStarted(size_t payload_bytes);
     void sendTurnRequestIfNeeded(bool retry = false);

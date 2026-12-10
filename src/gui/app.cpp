@@ -4141,13 +4141,12 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
         // Two compact lines so every counter is visible in the narrow left panel
         // (TextColored does not wrap; a single line clips nack/dupACK/fail).
         char arq_l1[128];
-        snprintf(arq_l1, sizeof(arq_l1), "ARQ retx:%d to:%d fast:%d",
-                 arq.retransmissions, arq.timeouts, arq.retransmissions_fast_hole);
+        snprintf(arq_l1, sizeof(arq_l1), "ARQ retx:%d to:%d",
+                 arq.retransmissions, arq.timeouts);
         ImGui::TextColored(arq_color, "%s", arq_l1);
         char arq_l2[128];
-        snprintf(arq_l2, sizeof(arq_l2), "  probe:%d nack:%d dup:%d fail:%d",
-                 arq.retransmissions_hole_probe, arq.retransmissions_nack,
-                 arq.duplicate_acks_ignored, arq.failed);
+        snprintf(arq_l2, sizeof(arq_l2), "  holes:%d dup:%d fail:%d",
+                 arq.retransmissions_nack, arq.duplicate_acks_ignored, arq.failed);
         ImVec4 arq_l2_color = (arq.failed > 0) ? ImVec4(1.0f, 0.3f, 0.3f, 1.0f) : arq_color;
         ImGui::TextColored(arq_l2_color, "%s", arq_l2);
         if (arq.failed > diagnostics_last_arq_failed_) {

@@ -55,12 +55,30 @@ struct Station {
     std::shared_ptr<EngineTap> tap;
     std::vector<Record> records;
     std::vector<Bytes> outbox;
+    // Data ACKs go as tone bursts, as every production station sends them.
+    std::vector<waveform::tone_burst_ack::ToneBurstAckPayload> tone_outbox;
 };
+
+// A tone ACK reaches the peer's ACK monitor: the plausibility predicate, then the decode.
+void deliverTones(Station& from, ProtocolEngine& to) {
+    for (const auto& payload : std::exchange(from.tone_outbox, {})) {
+        if (!to.isToneBurstAckCandidatePlausible(payload)) continue;
+        waveform::tone_burst_ack::ToneBurstAckDetection d;
+        d.payload = payload;
+        d.symbol_ms_used = 25;
+        d.noise_ratio = 10.0f;
+        to.onToneBurstAck(d);
+    }
+}
 
 // Every slot a front end fills, so the trace carries their outputs and the replay installs them.
 void wireFrontEnd(Station& s, const fs::path& rx_dir, uint32_t& clock_ms) {
     ProtocolEngine& e = s.engine;
     e.setTxDataCallback([&s](const Bytes& data, bool) { s.outbox.push_back(data); });
+    e.setTransmitToneBurstAckCallback(
+        [&s](const waveform::tone_burst_ack::ToneBurstAckPayload& p, bool) {
+            s.tone_outbox.push_back(p);
+        });
     e.setReceiveDirectory(rx_dir.string());
     // Providers whose answers move: the replay must take them from the trace.
     e.setTxActiveProvider([&clock_ms] { return (clock_ms / 700) % 5 == 0; });
@@ -115,6 +133,8 @@ Session recordSession(const fs::path& dir) {
         for (int i = 0; i < n; ++i) {
             for (auto& f : std::exchange(a.outbox, {})) b.engine.onRxData(f);
             for (auto& f : std::exchange(b.outbox, {})) a.engine.onRxData(f);
+            deliverTones(a, b.engine);
+            deliverTones(b, a.engine);
             clock_ms += 100;
             a.engine.tick(100);
             b.engine.tick(100);
