@@ -3,6 +3,17 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-APP-TX-DRIVE-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P4: the software-ALC callbacks read the operator's TX drive while the settings window wrote it
+**Root cause:** the settings window edits `App::settings_` in place on the render thread (`settings_window_.render(
+settings_)`; the TX drive slider writes `settings_.tx_drive`). The software-ALC callbacks read that value as their
+baseline on the protocol's threads (under its mutex: `resetSoftwareAlc` on a connection change, `handleDriveAdvisory`
+on a tone ACK's drive advisory - decode, feed or tick thread). An unsynchronized float read (UB; on x86 it cannot tear,
+so no wrong drive was seen). The TX queue's own read (`effectiveTxDriveForContext`) is not affected: off-thread TX is
+posted to the render thread (`applyStationTx` -> `posted_tx_`).
+**Fix:** `App::tx_drive_baseline_` (atomic), published by the render thread at load and after every settings draw;
+the two ALC callbacks load it. Render-thread readers keep `settings_.tx_drive`.
+**Evidence:** code reading (no CTest reaches `App`); `ultra_gui` builds clean.
+
 ### BUG-APP-FILE-STATS-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P3: the GUI's file-transfer clock and goodput were written on a decode thread and read by the render thread
 **Root cause:** the GUI decodes asynchronously (`app.cpp`: `setSynchronousMode(false)`), and the protocol emits its
 file callbacks on the thread that handed it the frame - a decode thread. `App`'s FileProgress / FileReceived /

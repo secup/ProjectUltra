@@ -429,6 +429,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
                cb.rejected > 0 ? " - lines not in its format ignored" : "");
         callbook_writer_.attach(callbook_, callbook_path);
     }
+    tx_drive_baseline_.store(settings_.tx_drive, std::memory_order_relaxed);
     LOG_INFO("AUDIO",
              "TX drive (tx_drive=%.3f) now controls per-burst peak target, "
              "not post-mix attenuation. Previous tx_drive = 0.8 behavior is "
@@ -2384,6 +2385,7 @@ void App::render() {
         settings_window_.output_devices = audio_.getOutputDevices();
     }
     settings_window_.render(settings_);
+    tx_drive_baseline_.store(settings_.tx_drive, std::memory_order_relaxed);
 
     if (show_monitor_window_) {
         MonitorWindow::Activity activity;
@@ -2984,7 +2986,7 @@ void App::tickScenario() {
 // ─── Software-ALC (closed-loop TX drive, BUG-QAM16-RIG-LEVEL-BUDGET) ───
 
 void App::resetSoftwareAlc(const char* reason) {
-    const float baseline = settings_.tx_drive;
+    const float baseline = tx_drive_baseline_.load(std::memory_order_relaxed);
     const float prev = alc_tx_drive_.exchange(baseline, std::memory_order_relaxed);
     alc_last_group_seq_ = -1;
     alc_last_advisory_ = 0;
@@ -3010,7 +3012,7 @@ void App::handleDriveAdvisory(uint8_t advisory, uint8_t group_seq) {
     alc_last_group_seq_ = static_cast<int>(group_seq);
     alc_last_advisory_ = advisory;
 
-    const float baseline = settings_.tx_drive;
+    const float baseline = tx_drive_baseline_.load(std::memory_order_relaxed);
     // ALC ceiling: per-hardware tunable. A cheap sound card compresses above ~0.70
     // digital drive (dense-rung craters cluster there), and the walk has no natural
     // DOWN on TX-side compression (no RX clip signature), so the code ceiling IS the
