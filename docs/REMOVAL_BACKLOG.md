@@ -563,6 +563,46 @@ reached through the coherence verdict. `kRepresentativeGoodFadingIndex` /
 `kRepresentativeModerateFadingIndex`. The numeric `fading_index_` consumers (window and file-block
 sizing, Tc derivation), which read the raw value.
 
+### R26. PING / PONG, the PROBING state and the receiver's PING verdict — `DONE 2026-12-10`; follow-ups `QUEUED`
+
+> **DONE 2026-12-10 (branch ping-removal).** A call opens with its CONNECT. Deleted: `ConnectionState::PROBING`
+> (value 1 stays unused: logs and the replay bundle maker read the numbers), the PING tick / timeouts /
+> `onPongReceived` / `cancelOutboundProbe`, `ModemEngine::transmitPing` / `transmitPong` /
+> `transmitChirpProbe` / `notePingHeard` / `fastHandshakeForFirstConnect` / the PING observer and callbacks,
+> `ProtocolEngine` PING API, the decoder's PING verdict (`preparePingWindow` -> `prepareLockWindow`,
+> `decidePingAtWindow`, `evaluatePingDecision`, `emitPingFrame`, `tryEmitPingByChirpLock`,
+> `emitPingAfterFailedDecode`, `pingWindowSamples` and the early release in `streaming_sync_acquisition.cpp`,
+> `connect_frame_plausible_`, `own_ping_keyed_`, `bare_chirp_expected_`, `last_handshake_signature_z_`),
+> `frame_policy` PING items (`evaluatePingFrame`, `PingFrameDecision`, `payloadAbsenceProvenBeforeDecode`,
+> `pingVerdictBeforeDecodeAllowed`, `medianSubSlotRms`, the PING constants), `DecodeResult::is_ping` and the
+> `ping_*` diagnostics, `v2::PingFrame` and `FrameType::PING/PONG` (0x01/0x02 reserved), `StationAction::PongSent`,
+> the monitor's PING event (GUI rows, `MONITOR PING`, console), `ultra ptx ping`, `tools/ping_verdict_bench`,
+> `lowsnr_floor --fast-policy`; tests `PingDetector` (and its on-air captures `tests/fixtures/ota_ping/*`),
+> `ConnectionPongCarrierSenseCallback`, `CloseGracePingBench` (a CONNECT carries its CRC and destination:
+> the peer's DISCONNECT cannot pass for one), `PingGapSpectral`'s end-to-end PING part and the
+> StreamingMCDPSK PING verdict delays. Renamed: `encodePing` -> `encodeChirpPreamble` (the AWGN calibration
+> reference), `answer_probes` -> `answer_calls`, `PingGapNoise` -> `LockGapReading`.
+>
+> **KEEP:** `ping_gap_spectral.hpp` and `readLockGap` - the connected MC-DPSK decoder's OFDM-anchor test
+> (`connectedLockIsOfdmAnchor`) runs on them; `chirpSignatureReal` (the connected MC-DPSK burst test);
+> `setNoiseFloorSource` / `noise_floor_history_` (the gap reading's per-bin noise, item 8); the
+> close-grace idle receiver (now hears CONNECTs, INV-CLOSE-GRACE-CALL-001); the 16-FSK handshake retry
+> and its combining.
+
+**Follow-ups (QUEUED):**
+- **R26a. The FAST handshake frame's receive half and the reply mirror** (INV-HANDSHAKE-FAST-001 (2),
+  (3)): no station sends a fast first CONNECT any more (the choice read the PONG). Scope:
+  `mc_handshake_fast_stage_` / `mc_handshake_fast_frame_` and the fixed-CONNECT wait's fast stage
+  (`streaming_ofdm_decode.cpp` `peekMcDpskFirstCodeword`), `DecodeResult::handshake_fast`,
+  `ModemEngine::armHandshakeFrameEncoding`'s fast mirror and `peer_handshake_fast_`, the encoder's fast
+  arm, `test_fast_handshake.cpp`. KEEP: the M-FSK handshake frame (16-FSK retry) and its combiner.
+  Blocker: none (wire break unreleased); prove with the replay corpus (no fast frames in it after re-record).
+- **R26b. Rename and prune the gap reading:** `ping_gap_spectral.hpp` -> a lock-gap module; drop the
+  outputs only the PING verdict read (`gap_is_noise`, `gap_is_noise_first_contact`, `informative`,
+  `first_contact_threshold`, items 4/5/7 of INV-PING-SPECTRAL-001) and keep `ofdm_anchor`,
+  `training_visible`, the excision, the broadband guard and item 8. Prove with `PingGapSpectral`'s
+  anchor half and the corpus.
+
 ## Dead code — audit-confirmed (verify no test-tool dependency, then cut)
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):

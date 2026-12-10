@@ -66,7 +66,7 @@ struct FrameObservation {
 // What the station's protocol layer did to its modem, in time order: the replay runner applies
 // these to its ModemEngine the way StationCore / wireModemToProtocol do in ultra_gui and ultra_tnc
 // (gui::applyStationAction, src/gui/modem/station_action.hpp - shared with the monitor's session
-// followers). Parsed from the journal (session.state, waveform.negotiated, ping.tx) and from the
+// followers). Parsed from the journal (session.state, waveform.negotiated) and from the
 // "replay" events tools/make_replay_bundle.sh adds from the station's GUI log (phy_mask,
 // handshake.confirmed, connect_waveform, waveform.crossing, tone_ack.arm), which the journal does
 // not record.

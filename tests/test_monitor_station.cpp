@@ -669,7 +669,6 @@ void testSeqShownOnlyWhereMeaningful() {
         {FT::DISCONNECT, v2::DISCONNECT_SEQ, false},                   {FT::CONNECT, 0, false},
         {FT::CONNECT_ACK, 0, false},   {FT::CONNECT_NAK, 0, false},   {FT::KEEPALIVE, 0, false},
         {FT::PROBE, 0, false},         {FT::PROBE_ACK, 0, false},     {FT::BEACON, 0, false},
-        {FT::PING, 0, false},          {FT::PONG, 0, false},
     };
     int right = 0;
     for (const auto& c : cases) {

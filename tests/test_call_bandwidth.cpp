@@ -1,15 +1,16 @@
 // Call bandwidth (BUG-STICKY-NARROWBAND-DETECTION): the bandwidth a station answers on is a property
-// of the CALL - decided by the chirp of the PING (or handshake frame) it heard - not of the station.
-// One genuine 500 Hz caller made every later PING read narrowband until restart: the decoder's
-// detected bandwidth could go NARROW but never back, the encoder's narrowband control frames were
-// switched on per narrowband PING and never off, and the idle decoder kept the narrowband MC-DPSK
-// waveform, whose search finds no wideband chirp (the deafness of BUG-FALSE-NARROWBAND-LOCK).
+// of the CALL - decided by the chirp of the CONNECT it heard (the CONNECT opens the call since
+// 2026-12-10; it was the PING) - not of the station. One genuine 500 Hz caller made every later call
+// read narrowband until restart: the decoder's detected bandwidth could go NARROW but never back, the
+// encoder's narrowband control frames were switched on per narrowband call and never off, and the
+// idle decoder kept the narrowband MC-DPSK waveform, whose search finds no wideband chirp (the
+// deafness of BUG-FALSE-NARROWBAND-LOCK).
 //
 // Three stations stand in for a busy channel, each frame built by its own ModemEngine in the state
 // that sends it: a 500 Hz caller (narrowband control, as the operator's 500 Hz selection sets it), a
-// wideband caller, and the answering station under test - a bare ModemEngine (the PONG / CONNECT_ACK
-// it would key) and a StationCore station (ModemEngine + ProtocolEngine, the GUI's and the TNC's
-// shared core) that answers on its own.
+// wideband caller, and the answering station under test - a bare ModemEngine (the CONNECT_ACK it
+// would key) and a StationCore station (ModemEngine + ProtocolEngine, the GUI's and the TNC's shared
+// core) that answers on its own.
 
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/station_core.hpp"
@@ -81,37 +82,6 @@ double narrowShare(const std::vector<float>& s) {
 bool narrowAudio(const std::vector<float>& s) { return !s.empty() && narrowShare(s) > 0.8; }
 bool wideAudio(const std::vector<float>& s) { return !s.empty() && narrowShare(s) < 0.6; }
 
-// A fresh station that hears the burst: did its decoder take it as a narrowband chirp?
-struct Probe {
-    int pings = 0;
-    bool narrow = false;
-};
-Probe heardByFreshStation(const std::vector<float>& burst, uint32_t seed) {
-    ModemEngine rx;
-    rx.setLogPrefix("PROBE");
-    rx.setSynchronousMode(true);
-    Probe p;
-    rx.setPingReceivedCallback([&](float) {
-        ++p.pings;
-        p.narrow = rx.isNarrowbandDetected();
-    });
-    hear(rx, onAir(burst, seed));
-    return p;
-}
-
-std::vector<float> narrowPing() {
-    ModemEngine caller;
-    caller.setLogPrefix("NARROW");
-    caller.setNarrowbandControl(true);  // the operator's 500 Hz selection
-    return caller.transmitPing();
-}
-
-std::vector<float> widePing() {
-    ModemEngine caller;
-    caller.setLogPrefix("WIDE");
-    return caller.transmitPing();
-}
-
 Bytes connectFrom(const std::string& from) {
     return v2::ConnectFrame::makeConnect(from, "BRAVO",
                                          protocol::ModeCapabilities::ALL | protocol::ModeCapabilities::PHY_MASK_V1,
@@ -133,81 +103,92 @@ Bytes connectAckTo(const std::string& to) {
         .serialize();
 }
 
-// The answering engine: a narrowband PING, then a wideband one. Each PONG follows its PING.
-void narrowThenWidePing(const std::vector<float>& nping, const std::vector<float>& wping,
+// A station's decoded handshake frames and the bandwidth its decoder read for the last one.
+struct Heard {
+    int frames = 0;
+    bool narrow = false;
+};
+void listen(ModemEngine& rx, Heard& h) {
+    rx.setRawDataCallback([&rx, &h](const Bytes& data, bool) {
+        if (data.size() < 3) return;
+        const auto type = static_cast<v2::FrameType>(data[2]);
+        if (type == v2::FrameType::CONNECT || type == v2::FrameType::CONNECT_ACK) {
+            ++h.frames;
+            h.narrow = rx.isNarrowbandDetected();
+        }
+    });
+}
+
+// A fresh station that hears the burst: did its decoder take it as a narrowband chirp?
+Heard heardByFreshStation(const std::vector<float>& burst, uint32_t seed) {
+    ModemEngine rx;
+    rx.setLogPrefix("PROBE");
+    rx.setSynchronousMode(true);
+    Heard h;
+    listen(rx, h);
+    hear(rx, onAir(burst, seed));
+    return h;
+}
+
+// The answering engine: a 500 Hz CONNECT, then a wideband one. Each CONNECT_ACK follows its CONNECT.
+void narrowThenWideCall(const std::vector<float>& ncall, const std::vector<float>& wcall,
                         double rx_gain_db) {
     std::printf("-- receive gain %+.0f dB\n", rx_gain_db);
     ModemEngine b;
     b.setLogPrefix("BRAVO");
     b.setLocalCallsign("BRAVO");
     b.setSynchronousMode(true);
-    int pings = 0;
-    bool last_narrow = false;
-    b.setPingReceivedCallback([&](float) {
-        ++pings;
-        last_narrow = b.isNarrowbandDetected();
-    });
+    Heard heard;
+    listen(b, heard);
 
-    hear(b, onAir(nping, 11, 3.0, rx_gain_db));
-    check(pings == 1 && last_narrow, "engine: the 500 Hz PING is heard as narrowband");
-    const auto pong1 = b.transmitPong();
-    check(narrowAudio(pong1), "engine: the PONG to the 500 Hz caller is narrowband");
+    hear(b, onAir(ncall, 11, 4.0, rx_gain_db));
+    check(heard.frames == 1 && heard.narrow && b.narrowbandCall(),
+          "engine: the 500 Hz CONNECT is heard as narrowband");
+    check(narrowAudio(b.transmit(connectAckTo("ALPHA"))),
+          "engine: the CONNECT_ACK to the 500 Hz caller is narrowband");
 
-    hear(b, onAir(wping, 12, 3.0, rx_gain_db));
-    check(pings == 2, "engine: the wideband PING after a 500 Hz call is heard (not deaf)");
-    check(pings == 2 && !last_narrow, "engine: the wideband PING is heard as wideband");
-    const auto pong2 = b.transmitPong();
-    check(wideAudio(pong2), "engine: the PONG to the wideband caller is wideband");
-    const Probe p = heardByFreshStation(pong2, 13);
-    check(p.pings == 1 && !p.narrow, "engine: a fresh station hears that PONG as wideband");
+    hear(b, onAir(wcall, 12, 4.0, rx_gain_db));
+    check(heard.frames == 2, "engine: the wideband CONNECT after a 500 Hz call is heard (not deaf)");
+    check(heard.frames == 2 && !heard.narrow && !b.narrowbandCall(),
+          "engine: the wideband CONNECT is heard as wideband");
+    const auto ack2 = b.transmit(connectAckTo("CHARLY"));
+    check(wideAudio(ack2), "engine: the CONNECT_ACK to the wideband caller is wideband");
+    const Heard p = heardByFreshStation(ack2, 13);
+    check(p.frames == 1 && !p.narrow, "engine: a fresh station hears that CONNECT_ACK as wideband");
 
     // And back: the bandwidth follows each call, both ways.
-    hear(b, onAir(nping, 14, 3.0, rx_gain_db));
-    check(pings == 3 && last_narrow, "engine: a third (500 Hz) PING is narrowband again");
-    check(narrowAudio(b.transmitPong()), "engine: ... and answered narrowband");
+    hear(b, onAir(ncall, 14, 4.0, rx_gain_db));
+    check(heard.frames == 3 && heard.narrow, "engine: a third (500 Hz) CONNECT is narrowband again");
+    check(narrowAudio(b.transmit(connectAckTo("ALPHA"))), "engine: ... and answered narrowband");
 }
 
-// The answering engine: a 500 Hz session, its end, then a wideband caller's PING and CONNECT.
-void narrowSessionThenWideCaller(const std::vector<float>& nping, const std::vector<float>& wping) {
+// The answering engine: a 500 Hz session, its end, then a wideband caller's CONNECT.
+void narrowSessionThenWideCaller(const std::vector<float>& ncall, const std::vector<float>& wcall) {
     ModemEngine b;
     b.setLogPrefix("BRAVO");
     b.setLocalCallsign("BRAVO");
     b.setSynchronousMode(true);
-    int pings = 0;
-    bool last_narrow = false;
-    b.setPingReceivedCallback([&](float) {
-        ++pings;
-        last_narrow = b.isNarrowbandDetected();
-    });
-    int connects = 0;
-    b.setRawDataCallback([&](const Bytes& data, bool) {
-        if (data.size() >= 3 && static_cast<v2::FrameType>(data[2]) == v2::FrameType::CONNECT) {
-            ++connects;
-        }
-    });
+    Heard heard;
+    listen(b, heard);
 
-    hear(b, onAir(nping, 21));
-    check(pings == 1 && last_narrow, "session: the 500 Hz PING is heard as narrowband");
+    hear(b, onAir(ncall, 21, 4.0));
+    check(heard.frames == 1 && heard.narrow, "session: the 500 Hz CONNECT is heard as narrowband");
     // The 500 Hz session, then its end as StationCore drives it at DISCONNECTED.
     b.joinConnectedSession(WaveformMode::OFDM_NARROW, Modulation::QPSK, CodeRate::R1_2);
     b.setConnected(false);
     b.setWaveformMode(WaveformMode::OFDM_CHIRP);
     b.setConnectWaveform(WaveformMode::MC_DPSK);
 
-    hear(b, onAir(wping, 22));
-    check(pings == 2 && !last_narrow,
-          "session: after a 500 Hz session ends, a wideband PING is heard as wideband");
-    check(wideAudio(b.transmitPong()), "session: ... and answered with a wideband PONG");
-
-    hear(b, onAir(connectBurst("CHARLY", false), 23, 4.0));
-    check(connects == 1, "session: the wideband caller's CONNECT is decoded");
-    const auto ack = b.transmit(connectAckTo("CHARLY"));
-    check(wideAudio(ack), "session: the CONNECT_ACK to the wideband caller is wideband");
+    hear(b, onAir(wcall, 23, 4.0));
+    check(heard.frames == 2 && !heard.narrow,
+          "session: after a 500 Hz session ends, the wideband caller's CONNECT is heard as wideband");
+    check(wideAudio(b.transmit(connectAckTo("CHARLY"))),
+          "session: the CONNECT_ACK to the wideband caller is wideband");
 }
 
 // The whole station (StationCore + ProtocolEngine): it answers on its own.
-void stationAnswersEachCallOnItsBandwidth(const std::vector<float>& nping,
-                                          const std::vector<float>& wping) {
+void stationAnswersEachCallOnItsBandwidth(const std::vector<float>& ncall,
+                                          const std::vector<float>& wcall) {
     ModemEngine m;
     m.setLogPrefix("BRAVO");
     m.setLocalCallsign("BRAVO");
@@ -228,25 +209,19 @@ void stationAnswersEachCallOnItsBandwidth(const std::vector<float>& nping,
     fe.on_mode_negotiated = [&](WaveformMode mode) { negotiated = mode; };
     core.install(std::move(fe));
 
-    // The 500 Hz call: PING -> PONG, CONNECT -> CONNECT_ACK, a 500 Hz session.
-    hear(m, onAir(nping, 31), &p, &core);
+    // The 500 Hz call: CONNECT -> CONNECT_ACK, a 500 Hz session.
+    hear(m, onAir(ncall, 32, 6.0), &p, &core);
     check(keyed.size() == 1 && narrowAudio(keyed.back()),
-          "station: the 500 Hz PING is answered with a narrowband PONG");
-    hear(m, onAir(connectBurst("ALPHA", true), 32, 6.0), &p, &core);
-    check(keyed.size() == 2 && narrowAudio(keyed.back()),
           "station: the 500 Hz CONNECT is answered with a narrowband CONNECT_ACK");
     check(p.getState() == ConnectionState::CONNECTED && negotiated == WaveformMode::OFDM_NARROW,
           "station: the 500 Hz call becomes an OFDM_NARROW session");
     p.abort();
     check(p.getState() == ConnectionState::DISCONNECTED, "station: the 500 Hz session ends");
 
-    // The next call is wideband: so is every answer to it, and its session.
+    // The next call is wideband: so is the answer to it, and its session.
     const size_t before = keyed.size();
-    hear(m, onAir(wping, 33), &p, &core);
+    hear(m, onAir(wcall, 34, 6.0), &p, &core);
     check(keyed.size() == before + 1 && wideAudio(keyed.back()),
-          "station: the next (wideband) PING is answered with a wideband PONG");
-    hear(m, onAir(connectBurst("CHARLY", false), 34, 4.0), &p, &core);
-    check(keyed.size() == before + 2 && wideAudio(keyed.back()),
           "station: the wideband CONNECT is answered with a wideband CONNECT_ACK");
     check(p.getState() == ConnectionState::CONNECTED && negotiated != WaveformMode::OFDM_NARROW,
           "station: the wideband call's session is not OFDM_NARROW");
@@ -293,7 +268,6 @@ void connectRetryStaysOnTheCallBandwidth() {
     fe.on_mode_negotiated = [&](WaveformMode mode) { negotiated = mode; };
     core.install(std::move(fe));
 
-    hear(m, onAir(narrowPing(), 41), &p, &core);
     hear(m, onAir(first, 42, 6.0), &p, &core);
     check(p.getState() == ConnectionState::CONNECTED && negotiated == WaveformMode::OFDM_NARROW &&
               !keyed.empty() && narrowAudio(keyed.back()),
@@ -326,18 +300,18 @@ int main(int argc, char** argv) {
         std::printf("no part named \"%s\"\n", only.c_str());
         return 2;
     }
-    const auto nping = narrowPing();
-    const auto wping = widePing();
-    // The audio measure itself, on the two callers' PINGs.
+    const auto ncall = connectBurst("ALPHA", true);
+    const auto wcall = connectBurst("CHARLY", false);
+    // The audio measure itself, on the two callers' CONNECTs.
     if (audio) {
-        check(narrowAudio(nping), "the 500 Hz caller's PING is narrowband audio");
-        check(wideAudio(wping), "the wideband caller's PING is wideband audio");
+        check(narrowAudio(ncall), "the 500 Hz caller's CONNECT is narrowband audio");
+        check(wideAudio(wcall), "the wideband caller's CONNECT is wideband audio");
     }
     if (gain) {
-        for (const double rx_gain_db : {-40.0, 0.0, 10.0}) narrowThenWidePing(nping, wping, rx_gain_db);
+        for (const double rx_gain_db : {-40.0, 0.0, 10.0}) narrowThenWideCall(ncall, wcall, rx_gain_db);
     }
-    if (session) narrowSessionThenWideCaller(nping, wping);
-    if (station) stationAnswersEachCallOnItsBandwidth(nping, wping);
+    if (session) narrowSessionThenWideCaller(ncall, wcall);
+    if (station) stationAnswersEachCallOnItsBandwidth(ncall, wcall);
     if (retry) connectRetryStaysOnTheCallBandwidth();
 
     std::printf("%s\n", failures == 0 ? "CallBandwidth: PASS" : "CallBandwidth: FAIL");

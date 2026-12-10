@@ -4,7 +4,7 @@
 // thread may be inside ModemEngine::feedAudio. StreamingDecoder::feedAudio feeds the tone-ACK
 // monitor before its ring-buffer lock ("no mutex needed", one feeder assumed); rx_decode_mutex_ is
 // declared and never used. Nothing visible orders a reset against a feed. This test runs both on two
-// threads: one feeds real PINGs in 20 ms chunks (the decoders work on them), the other flips the
+// threads: one feeds real CONNECTs in 20 ms chunks (the decoders work on them), the other flips the
 // connected state. Run it under a sanitizer (-fsanitize=thread; /fsanitize=address on MSVC) for a
 // deterministic report; a plain build may crash. It checks that feeding still decodes afterwards.
 
@@ -24,11 +24,23 @@
 using namespace ultra;
 using namespace ultra::gui;
 
+namespace {
+// Counts the CONNECTs an engine delivers (the frame that opens a call).
+void countConnects(ModemEngine& m, std::atomic<int>& heard) {
+    m.setRawDataCallback([&heard](const Bytes& data) {
+        if (data.size() >= 3 &&
+            static_cast<protocol::v2::FrameType>(data[2]) == protocol::v2::FrameType::CONNECT) {
+            heard.fetch_add(1);
+        }
+    });
+}
+}  // namespace
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     // "waveform": the receiver in a connected OFDM session decoding real OFDM DATA frames while a
     // thread of its own cycles the waveform (MC-DPSK / OFDM_CHIRP / OFDM_NARROW) and the session
-    // (setConnected) - the waveform swap is the riskiest path, and PINGs never reach OFDM decode.
+    // (setConnected) - the waveform swap is the riskiest path, and CONNECTs never reach OFDM decode.
     // ULTRA_RESET_FEED_MODE: "sync" - the control: synchronous decode, resets on the feeding thread
     // between feeds (nothing concurrent; must never fail); "decode" - the engine's own decode thread,
     // resets on the feeding thread (reset vs decode); default - resets on a thread of their own
@@ -39,15 +51,21 @@ int main() {
     constexpr size_t kFs = 48000;
     constexpr size_t kChunk = kFs / 50;
 
+    // A caller's CONNECT and five retries (the first DBPSK, the retries 16-FSK: both decode paths).
     ModemEngine caller;
     caller.setLogPrefix("ALPHA");
+    const Bytes call = protocol::v2::ConnectFrame::makeConnect(
+                           "ALPHA", "BRAVO",
+                           protocol::ModeCapabilities::ALL | protocol::ModeCapabilities::PHY_MASK_V1,
+                           static_cast<uint8_t>(protocol::WaveformMode::AUTO))
+                           .serialize();
     std::vector<float> air;
     std::mt19937 rng(11);
     std::normal_distribution<double> noise(0.0, 1e-3);
     for (int k = 0; k < 6; ++k) {
         air.resize(air.size() + kFs / 2, 0.0f);
-        const auto ping = caller.transmitPing();
-        air.insert(air.end(), ping.begin(), ping.end());
+        const auto connect = caller.transmit(call);
+        air.insert(air.end(), connect.begin(), connect.end());
     }
     for (auto& v : air) v += static_cast<float>(noise(rng));
 
@@ -100,7 +118,7 @@ int main() {
         // The last completed decode's time (ModemEngine::last_rx_complete_time_) is written by the
         // decode threads as they deliver frames and read on the TX path (postProcessTx ->
         // peerTxReleaseRemainingMs: a peer whose VOX still holds its transmitter keyed stretches our
-        // lead-in) by whichever thread keys a frame. Here PINGs decode on the engine's decode thread
+        // lead-in) by whichever thread keys a frame. Here CONNECTs decode on the engine's decode thread
         // while another thread keys frames with a peer release announced. Under TSan the plain
         // time_point reported.
         ModemEngine rx;
@@ -108,7 +126,7 @@ int main() {
         rx.setSynchronousMode(false);
         rx.setPeerTxReleaseMs(400);
         std::atomic<int> heard{0};
-        rx.setPingReceivedCallback([&](float) { heard.fetch_add(1); });
+        countConnects(rx, heard);
         std::atomic<bool> done{false};
         std::atomic<int> keyed{0};
         std::thread tx([&] {
@@ -135,7 +153,7 @@ int main() {
         done.store(true);
         tx.join();
         const bool ok = heard.load() > 0 && keyed.load() > 0;
-        std::printf("%s %d of 6 PINGs heard while %d frames were keyed from another thread\n",
+        std::printf("%s %d of 6 CONNECTs heard while %d frames were keyed from another thread\n",
                     ok ? "[PASS]" : "[FAIL]", heard.load(), keyed.load());
         return ok ? 0 : 1;
     }
@@ -391,13 +409,13 @@ int main() {
         // BUG-FILTER-CALLSIGN-CROSS-THREAD: deliverFrame (on the decode thread) matches every decoded
         // frame against the live callsign, which the GUI's settings or the TNC host's MYCALL change
         // at runtime (ModemEngine::setLocalCallsign). Here a host thread changes it, to a value past
-        // the small-string buffer and back, while the decode thread delivers PINGs.
+        // the small-string buffer and back, while the decode thread delivers CONNECTs.
         ModemEngine m;
         m.setLogPrefix("BRAVO");
         m.setLocalCallsign("BRAVO");
         m.setSynchronousMode(false);
         std::atomic<int> heard{0};
-        m.setPingReceivedCallback([&](float) { heard.fetch_add(1); });
+        countConnects(m, heard);
         std::atomic<bool> done{false};
         std::atomic<int> changes{0};
         std::thread host([&] {
@@ -418,7 +436,7 @@ int main() {
         done.store(true);
         host.join();
         const bool ok = heard.load() > 0;
-        std::printf("%s PINGs delivered while the host changed the callsign %d times: %d\n",
+        std::printf("%s CONNECTs delivered while the host changed the callsign %d times: %d\n",
                     ok ? "[PASS]" : "[FAIL]", changes.load(), heard.load());
         return ok ? 0 : 1;
     }
@@ -577,9 +595,9 @@ int main() {
         // (wireModemToProtocol: noteConnectAckToneHeard, then Connection::onToneBurstAck ->
         // enterConnected -> applyConnectionStateToModem / the Waveform and DataMode actions) runs
         // setConnected(true) and the session's waveform on that thread, while the engine's decode
-        // thread works on the PONG before it and the OFDM frames after it, and the main loop (a
-        // thread of its own here) ends the previous session and arms the next CONNECT_ACK wait.
-        // Each cycle: silence, PONG, the tone CONNECT_ACK, OFDM DATA frames of the session.
+        // thread works on the OFDM frames after it, and the main loop (a thread of its own here) ends
+        // the previous session and arms the next CONNECT_ACK wait. Each cycle: silence (our CONNECT
+        // on the air), the tone CONNECT_ACK, OFDM DATA frames of the session.
         namespace tba = ultra::waveform::tone_burst_ack;
         const uint16_t domain = protocol::v2::connectAckCrcDomain(
             protocol::v2::hashCallsign("ALPHA"), protocol::v2::hashCallsign("BRAVO"));
@@ -599,10 +617,7 @@ int main() {
         std::vector<size_t> cycle_start, tone_start;
         for (int c = 0; c < kCycles; ++c) {
             cycle_start.push_back(cycle_air.size());
-            cycle_air.insert(cycle_air.end(), kFs / 2, 0.0f);
-            const auto pong = responder.transmitPong();
-            cycle_air.insert(cycle_air.end(), pong.begin(), pong.end());
-            cycle_air.insert(cycle_air.end(), kFs / 2, 0.0f);
+            cycle_air.insert(cycle_air.end(), kFs, 0.0f);
             tone_start.push_back(cycle_air.size());
             const auto tone = responder.transmitConnectAckTone(
                 protocol::v2::connectAckTonePayload(protocol::v2::packConnectAckWord(word)), 100,
@@ -633,7 +648,6 @@ int main() {
             // On the feeding thread, inside feedAudio: the connect path of a tone CONNECT_ACK.
             rx.noteConnectAckToneHeard(d.frequency_offset_hz, d.symbol_ms_used);
             rx.setConnected(true);
-            rx.setBareChirpExpected(false);
             rx.setWaveformMode(protocol::WaveformMode::OFDM_CHIRP);
             rx.setDataMode(Modulation::QPSK, CodeRate::R1_2);
             rx.setFixedFrameCodewords(cw);
@@ -641,7 +655,7 @@ int main() {
             tones_heard.fetch_add(1);
         });
         // The main loop: the previous session ends at the cycle's start (DISCONNECTED's actions),
-        // the CONNECT_ACK wait is armed when the CONNECT would have gone out (after the PONG).
+        // the CONNECT_ACK wait is armed when our CONNECT has gone out.
         std::atomic<int> end_session{0}, arm_wait{0};
         std::atomic<bool> done{false};
         std::thread main_loop([&] {
@@ -650,7 +664,6 @@ int main() {
                 if (end_session.load() > ended) {
                     ++ended;
                     rx.setConnected(false);
-                    rx.setBareChirpExpected(true);
                     rx.setWaveformMode(protocol::WaveformMode::OFDM_CHIRP);
                     rx.setConnectWaveform(protocol::WaveformMode::MC_DPSK);
                     rx.endCall();
@@ -691,8 +704,8 @@ int main() {
     m.setLogPrefix("BRAVO");
     m.setLocalCallsign("BRAVO");
     m.setSynchronousMode(mode == "sync");  // otherwise as the GUI and ultra_tnc run it
-    std::atomic<int> pings_heard{0};
-    m.setPingReceivedCallback([&](float) { pings_heard.fetch_add(1); });
+    std::atomic<int> connects_heard{0};
+    countConnects(m, connects_heard);
 
     std::atomic<bool> stop{false};
     if (same_thread) stop.store(true);
@@ -705,7 +718,7 @@ int main() {
         }
         m.setConnected(false);
     });
-    // Paced at 10x real time so the decode thread keeps up and the decoders work on every PING.
+    // Paced at 10x real time so the decode thread keeps up and the decoders work on every CONNECT.
     for (int pass = 0; pass < 3; ++pass) {
         for (size_t i = 0; i < air.size(); i += kChunk) {
             m.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
@@ -718,17 +731,17 @@ int main() {
     resetter.join();
     m.setConnected(false);
 
-    // Afterwards, undisturbed: the receiver still hears a PING.
-    const int before = pings_heard.load();
+    // Afterwards, undisturbed: the receiver still hears a CONNECT.
+    const int before = connects_heard.load();
     for (size_t i = 0; i < air.size(); i += kChunk) {
         m.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
         if (mode == "sync") m.processRxBuffer();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    const bool hears = pings_heard.load() > before;
-    std::printf("%s the receiver still hears PINGs after feeds raced the session-end reset "
+    const bool hears = connects_heard.load() > before;
+    std::printf("%s the receiver still hears CONNECTs after feeds raced the session-end reset "
                 "(%d during, %d after)\n",
-                hears ? "[PASS]" : "[FAIL]", before, pings_heard.load() - before);
+                hears ? "[PASS]" : "[FAIL]", before, connects_heard.load() - before);
     return hears ? 0 : 1;
 }

@@ -549,7 +549,6 @@ std::vector<SessionFollower::Command> SessionFollower::onFrame(const Heard& f) {
 // MonitorStation
 // ============================================================================
 struct MonitorStation::Report {
-    bool ping = false;
     Bytes data;
     int64_t t_ms = 0;
     float snr_db = NAN;
@@ -743,14 +742,6 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
         rep.tone_word = v2::connectAckWordOf(d.payload);
         rep.tone_domain = r->tone_domain;
         rep.tone_symbol_ms = d.symbol_ms_used;
-        rep.narrowband_call = r->modem.narrowbandCall();
-        r->reports.push_back(std::move(rep));
-    });
-    m.setPingObserver([r](float snr_db, float cfo_hz) {
-        Report rep;
-        rep.ping = true;
-        rep.snr_db = snr_db;
-        rep.cfo_hz = cfo_hz;
         rep.narrowband_call = r->modem.narrowbandCall();
         r->reports.push_back(std::move(rep));
     });
@@ -959,8 +950,7 @@ void MonitorStation::expireDuplicateMemory() {
 bool MonitorStation::joinable(const v2::HeaderInfo& header) const {
     if (!options_.join_mid_qso || !header.valid) return false;
     if (isHandshakeFrame(header.type) || header.type == v2::FrameType::BURST_HEADER ||
-        header.type == v2::FrameType::BEACON || header.type == v2::FrameType::PING ||
-        header.type == v2::FrameType::PONG) {
+        header.type == v2::FrameType::BEACON) {
         return false;
     }
     if (!v2::isAssignableCallsignHash(header.src_hash) ||
@@ -1408,15 +1398,6 @@ void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
     ev.snr_db = rep.snr_db;
     ev.cfo_hz = rep.cfo_hz;
     ev.evm_db = rep.evm_db;
-    if (rep.ping) {
-        if (!by->idle) return;  // a session receiver's chirp lock is a frame's preamble
-        ev.kind = MonitorEvent::Kind::Ping;
-        ev.summary = rep.narrowband_call ? "PING (500 Hz chirp)" : "PING";
-        ev.narrowband = rep.narrowband_call;
-        emit(std::move(ev));
-        return;
-    }
-
     const auto header = v2::parseHeader(rep.data);
     if (header.valid && v2::isOFDMBurstPadHeader(header)) return;  // a burst's padding member
     // Every receiver's decode names the sender, the repeats of a frame included (the event is

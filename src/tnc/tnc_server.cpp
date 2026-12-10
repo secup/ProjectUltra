@@ -753,7 +753,7 @@ void TNCServer::resetSession() {
     modem_.setMonitor(false);
     modem_.setMonitorSaveDirectory("");  // nor writes intercepted files anywhere
     // Nor takes calls: a TNCSession starts not listening, so the modem must too. A host that said
-    // LISTEN ON and left kept the station answering PINGs and accepting CONNECTs for nobody
+    // LISTEN ON and left kept the station answering and accepting CONNECTs for nobody
     // (BUG-TNC-LISTEN-OUTLIVES-HOST; the console re-applies its own LISTEN after this).
     modem_.setListen(false);
     // Nor at the last host's bandwidth: a host's BWxxx ends with the host and the station returns to

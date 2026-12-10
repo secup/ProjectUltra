@@ -22,7 +22,7 @@ namespace gui {
 // transfer times out. Centralizing the binding makes that whole divergence class
 // structurally impossible: add a forwarding here once, both frontends get it.
 //
-// Frontend-specific REACTIONS are deliberately NOT in this binding — ping/status callbacks
+// Frontend-specific REACTIONS are deliberately NOT in this binding — status callbacks
 // stay frontend-owned (GUI: UI log lines; TNC: operator log), and the optional
 // `after_rx_data` hook lets a frontend observe each decoded frame AFTER the core protocol
 // forwarding (GUI: monitor-mode log + adaptive advisory) without re-implementing the core;
@@ -105,6 +105,11 @@ inline void wireModemToProtocol(ModemEngine& modem,
             if (modem.getWaveformMode() == protocol::WaveformMode::MC_DPSK) {
                 protocol.noteRxMcDpskModulation(modem.lastMcDpskRxModulation());
             }
+            // A CONNECT to this station opens the call on its chirp's bandwidth (the modem took it
+            // from the decoder that heard it, before this delivery): the CONNECT_ACK and the
+            // negotiation follow it (BUG-STICKY-NARROWBAND-DETECTION; the PING's chirp did this
+            // until 2026-12-10).
+            protocol.noteInboundCallBandwidth(data, modem.narrowbandCall());
             if (hooks.before_rx_data) {
                 hooks.before_rx_data(data, snr_db, measured_fading, snr_source, use_quality);
             }

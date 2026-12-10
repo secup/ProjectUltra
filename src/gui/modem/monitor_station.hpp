@@ -43,7 +43,6 @@ namespace gui {
 // ============================================================================
 struct MonitorEvent {
     enum class Kind : uint8_t {
-        Ping,          // a bare dual chirp (PING or PONG): the idle receiver's probe detection
         Frame,         // a decoded frame
         SessionStart,  // a session the monitor now follows (CONNECT or CONNECT_ACK heard)
         SessionEnd,    // DISCONNECT, CONNECT_NAK, the peers' silence past the protocol's link-loss
@@ -85,7 +84,6 @@ struct MonitorEvent {
     // Front-end additions (2026-12-07). Frame: the decoded frame's bytes (passive reassembly reads
     // the DATA payloads; MonitorRunner clears them before the front end sees the event).
     Bytes frame;
-    bool narrowband = false;           // Ping: a 500 Hz chirp
     std::string text;                  // Message: the text; SessionEnd: why it ended
     std::string file_name;             // FileProgress: from FILE_START ("" while not heard)
     uint32_t file_size = 0;            // FileProgress: the file's size (FILE_START; 0 not heard)

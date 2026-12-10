@@ -4,7 +4,6 @@
 // event of the monitor station (docs/TNC_INTERFACE.md, "Monitoring the frequency"). Pure: CTest
 // pins the format.
 //
-//   MONITOR PING  <utc> snr=<dB|-> cfo=<Hz|-> bw=<2300|500>
 //   MONITOR START <utc> <initiator> <responder>
 //   MONITOR END   <utc> <initiator> <responder> copied=<n|-> missed=<n|-> dur=<s|-> <reason>
 //   MONITOR FRAME <utc> <from> <to> <type> seq=<n> bytes=<n> mode=<waveform> mod=<m> rate=<r>

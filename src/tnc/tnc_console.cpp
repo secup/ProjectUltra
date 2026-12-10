@@ -67,16 +67,6 @@ std::string formatMonitor(std::string_view body) {
     const auto [event, after_event] = splitFirst(body);
     const auto [t, after_t] = splitFirst(after_event);
     const std::string when = "[monitor " + std::string(t) + "] ";  // UTC, HH:MM:SSZ
-    if (event == "PING") {
-        std::string snr = "?";
-        std::string_view rest = after_t;
-        while (!rest.empty()) {
-            const auto [tok, more] = splitFirst(rest);
-            if (auto v = valueOf(tok, "snr"); !v.empty()) snr = std::string(v);
-            rest = more;
-        }
-        return "  " + when + "PING, SNR " + snr + " dB";
-    }
     if (event == "LOST") return "  " + when + "fell behind: " + std::string(after_t);
     const auto [from, after_from] = splitFirst(after_t);
     const auto [to, rest] = splitFirst(after_from);

@@ -529,7 +529,7 @@ public:
 
         drainMonitor();
         bridge_.tick(elapsed_ms);
-        // StationCore: listen-before-ACK for a deferred tone ACK, the responder's PING re-arm.
+        // StationCore: listen-before-ACK for a deferred tone ACK.
         station_.tick();
     }
 
@@ -936,15 +936,6 @@ private:
             if (mode == WaveformMode::OFDM_NARROW) {
                 modem_.setNarrowbandControl(true);
             }
-        };
-        fe.on_ping_heard = [this](float snr_db) {
-            char fields[176];
-            std::snprintf(fields, sizeof(fields), "{\"sync_corr_snr_db\":%.1f}", snr_db);
-            ultra::diagnostics::DiagnosticsRecorder::instance().emitText("protocol", "ping.rx",
-                                                                         fields);
-            // The chirp's bandwidth is the call's: ModemEngine switches the control frames and
-            // StationCore the protocol's OFDM_NARROW override, per call (setNarrowbandControl here
-            // set the OPERATOR's bandwidth for good, BUG-STICKY-NARROWBAND-DETECTION).
         };
 
         // The TNC's own reaction to a decoded frame: success telemetry (frame.rx). StationCore

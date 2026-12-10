@@ -159,7 +159,6 @@ float measureEvmSNR(float snr_db, uint32_t seed, const Bytes& payload,
     int n = 0;
     while (decoder.hasFrame()) {
         auto result = decoder.getFrame();
-        if (result.is_ping) continue;
         if (result.has_evm_snr_db && std::isfinite(result.evm_snr_db)) {
             sum += result.evm_snr_db;
             ++n;

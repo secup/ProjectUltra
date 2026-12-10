@@ -1445,7 +1445,6 @@ DecodeResult StreamingDecoder::decodeHandshakeMfskFrame(const DecodeResult& fixe
                                         v2::kHandshakeMfskCodewords);
     if (!mstatus.allSuccess()) {
         const double sig_z = handshake_mfsk::signatureZ(mc->lastMfskObservation());
-        last_handshake_signature_z_ = std::max(last_handshake_signature_z_, sig_z);
         const std::vector<float> combined =
             sig_z >= handshake_mfsk::kSignatureStoreZ
                 ? combineHandshakeMfskCopies(mfsk_bits, mc->lastMfskObservation())

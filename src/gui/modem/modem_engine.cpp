@@ -64,12 +64,12 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     streaming_decoder_->setNoiseFloorSource(&spectral_carrier_sense_);
 
     // The callbacks every decoder slot gets (modem_dual_listen.cpp): the frame, burst-group,
-    // data-sync and PING paths into the engine.
+    // data-sync paths into the engine.
     wireDecoderCoreCallbacks(streaming_decoder_.slot(0));
     wireDecoderRoleCallbacks();
 
     // Sync StreamingDecoder with initial waveform mode
-    // When disconnected, use MC_DPSK for PING detection (chirp-based sync)
+    // When disconnected, use MC_DPSK for the handshake (chirp-based sync)
     // When connected, use the negotiated waveform
     protocol::WaveformMode decoder_mode = connected_ ? waveform_mode_.load() : protocol::WaveformMode::MC_DPSK;
     if (connected_ || decoder_mode != protocol::WaveformMode::MC_DPSK) {
@@ -410,8 +410,8 @@ void ModemEngine::chooseTxPreamble(TxFramePlan& plan) {
 }
 
 // transmit(): an MC-DPSK CONNECT / CONNECT_ACK / CONNECT_NAK tells the encoder which handshake
-// frame to build - M-FSK for an attempt's retries, FAST for a first CONNECT with margin, a reply
-// mirroring the peer's last handshake frame.
+// frame to build - DBPSK for a call's first CONNECT, M-FSK for its retries, a reply mirroring the
+// peer's last handshake frame.
 void ModemEngine::armHandshakeFrameEncoding(const Bytes& data, TxFramePlan& plan) {
     std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     plan.handshake_frame =
@@ -426,11 +426,11 @@ void ModemEngine::armHandshakeFrameEncoding(const Bytes& data, TxFramePlan& plan
         const bool mfsk = plan.header.type == protocol::v2::FrameType::CONNECT
             ? connect_tx_index >= 1
             : peer_handshake_mfsk_.load(std::memory_order_relaxed);
-        // FAST frame: an initiator's first CONNECT on a link with margin; a reply mirrors the peer.
-        const bool fast = !mfsk &&
-            (plan.header.type == protocol::v2::FrameType::CONNECT
-                 ? connect_tx_index == 0 && fastHandshakeForFirstConnect()
-                 : peer_handshake_fast_.load(std::memory_order_relaxed));
+        // FAST frame: a reply mirrors a peer that sent one. No first CONNECT is FAST since the CONNECT
+        // opens the call (2026-12-10): its choice read the PONG's SNR, and with no reading the robust
+        // frame is the one that cannot cost a 20-38 s retry interval on a weak link.
+        const bool fast = !mfsk && plan.header.type != protocol::v2::FrameType::CONNECT &&
+                          peer_handshake_fast_.load(std::memory_order_relaxed);
         streaming_encoder_->setHandshakeMfskOnce(mfsk);
         streaming_encoder_->setHandshakeFastOnce(fast);
     }
@@ -540,10 +540,6 @@ void ModemEngine::applyControlPeakControl(std::vector<float>& samples) const {
                   log_prefix_.c_str(), kMcDpskControlHeadroomDb, r.pre_crest_db, r.post_crest_db);
     }
 }
-
-// ============================================================================
-// PING/PONG PROBE (minimal presence check)
-// ============================================================================
 
 std::vector<float> ModemEngine::transmitBurst(
     const std::vector<Bytes>& frame_data_list,
@@ -767,49 +763,14 @@ void ModemEngine::applyOfdmPeakControl(std::vector<float>& samples, Modulation m
     }
 }
 
-// The FAST handshake frame for this initiator's first CONNECT (handshake_mfsk.hpp): when the probe it heard
-// read at least kFastHandshakeMinProbeSnrDb in band (the operator reading, selectOperatorSNRDisplay - never
-// the chirp-correlation proxy). The PONG and the CONNECT cross the same channel in opposite directions.
-// The bound: a fast exchange saves 2 (T_robust - T_fast) of air and a lost one costs a CONNECT retry
-// interval, 4 T_robust (connectRetryIntervalMs), so the fast pair may fail at most
-// (1 - T_fast / T_robust) / 2 = 17 % (wideband 3.32 / 5.05 s, 500 Hz 6.05 / 9.5 s) more often than the
-// robust pair. Measured per PONG reading (tools/lowsnr_floor --fast-policy, 2026-12-08, 4680 paired
-// trials, peak-limited TX, 7.3 Hz): AWGN meets it from -4 dB, but ITU Good / Moderate / Poor exceed it
-// (+13..47 %) up to a reading of 5 dB wideband, 4 dB at 500 Hz. 6 dB keeps 1 dB for a link whose two
-// directions hear different noise (the PONG measures the reply's direction, not the CONNECT's). Behind a
-// 500 Hz IF filter the reading runs high and the bound holds from ~8 dB (BUG-NARROW-CONNECT-PICK-SCATTER:
-// an in-band noise reference, not a second threshold).
-bool ModemEngine::fastHandshakeForFirstConnect() const {
-    if (!last_probe_snr_valid_.load(std::memory_order_relaxed)) return false;
-    constexpr float kFastHandshakeMinProbeSnrDb = 6.0f;
-    return last_probe_snr_db_.load(std::memory_order_relaxed) >= kFastHandshakeMinProbeSnrDb;
-}
-
-std::vector<float> ModemEngine::transmitPing() {
-    // Our PING starts a call of our own, on the operator's bandwidth (a previous caller's does not
-    // carry over, BUG-STICKY-NARROWBAND-DETECTION).
+void ModemEngine::beginOutboundCall() {
+    // Our call starts on the operator's bandwidth (a previous caller's does not carry over,
+    // BUG-STICKY-NARROWBAND-DETECTION).
     setCallNarrowband(false);
-    // Both decode slots: either may judge the reply (the dual-listen listener decodes handshake
-    // frames too, and the primary can flip).
-    for (int k = 0; k < 2; ++k) {
-        if (StreamingDecoder* d = streaming_decoder_.slot(k)) d->noteOwnPingKeyed();
-    }
-    return transmitChirpProbe();
-}
-
-std::vector<float> ModemEngine::transmitChirpProbe() {
-    std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
     handshake_connect_tx_count_.store(0, std::memory_order_relaxed);
-    auto samples = streaming_encoder_->encodePing();
-    const size_t mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
-
-    LOG_MODEM(INFO, "[%s] TX PING (chirp): %zu samples",
-              log_prefix_.c_str(), samples.size());
-
-    size_t lead_in_samples = 0;
-    auto processed = postProcessTx(samples, -1, -1, nullptr, &lead_in_samples);
-    liftMcDpskChirpToBurstPeak(processed, mcdpsk_chirp_span, lead_in_samples);
-    return processed;
+    reverse_tone_cfo_hz_.store(std::numeric_limits<float>::quiet_NaN());
+    reverse_tone_cfo_halfwidth_hz_.store(0.0f);
+    LOG_MODEM(INFO, "[%s] Outbound call: handshake state begins afresh", log_prefix_.c_str());
 }
 
 void ModemEngine::setRxRungPrior(const std::optional<StreamingDecoder::RungProfile>& prior) {
@@ -880,21 +841,20 @@ void ModemEngine::expectConnectAckTone(uint16_t crc_domain, uint32_t window_ms, 
     // Waiting: the call's band. Done: the session waveform's band (setWaveformMode's rule).
     const bool nb = waiting ? narrowband : waveform_mode_ == protocol::WaveformMode::OFDM_NARROW;
     const auto band = nb ? tba::ToneAckBand::Narrowband : tba::ToneAckBand::Wideband;
-    // Searched around the PONG's chirp reading, the reverse link's dial offset to within its
-    // phantom bound (the reading noteConnectAckToneHeard checks the tone against): the
-    // hypotheses of a data ACK's wait, not the +-100 Hz acquisition range's - at 200 ms symbols 4
-    // instead of 80, twenty times fewer chances for noise to pass the call's CRC or to outscore the
-    // tone (the candidate floor is the widest span's either way). A window that expires unheard
-    // searches the whole range on the next CONNECT's (consecutiveExpiredWindows).
-    const float probe_hz = waiting ? last_probe_cfo_hz_.load() : std::numeric_limits<float>::quiet_NaN();
-    const float probe_bound_hz = last_probe_cfo_bound_hz_.load();
+    // The reverse link's dial offset as this call's tone CONNECT_ACK read it (NaN before one is heard:
+    // the wait searches the +-100 Hz acquisition range, the range the chirp sync guarantees). After
+    // it, the session's tone ACKs are searched there - at 200 ms symbols 2 hypotheses instead of 80 -
+    // until the decoders' CFO tracker is established (a chirp from the peer; the tracker then
+    // wins). A window that expires unheard searches the whole range (consecutiveExpiredWindows).
+    const float probe_hz = reverse_tone_cfo_hz_.load();
+    const float probe_bound_hz = reverse_tone_cfo_halfwidth_hz_.load();
     forEachRxDecoder([&](StreamingDecoder* d) {
         d->setToneAckBand(band);
         d->setToneAckCrcDomain(crc_domain);
         d->setToneAckHandshakePrior(probe_hz, probe_bound_hz);
     });
     if (waiting && window_ms > 0) armToneBurstAckMonitor(window_ms);
-    LOG_MODEM(INFO, "[%s] Tone CONNECT_ACK %s (domain 0x%03X, %s band, %u ms, searched at %.2f +- %.1f Hz)",
+    LOG_MODEM(INFO, "[%s] Tone CONNECT_ACK %s (domain 0x%03X, %s band, %u ms, tone ACKs searched at %.2f +- %.1f Hz)",
               log_prefix_.c_str(), waiting ? "expected" : "wait over",
               static_cast<unsigned>(crc_domain), nb ? "500 Hz" : "wideband", window_ms,
               std::isfinite(probe_hz) ? probe_hz : 0.0f,
@@ -904,29 +864,20 @@ void ModemEngine::expectConnectAckTone(uint16_t crc_domain, uint32_t window_ms, 
 void ModemEngine::noteConnectAckToneHeard(float tone_offset_hz, uint32_t symbol_ms) {
     namespace tba = ultra::waveform::tone_burst_ack;
     // The tone decoded at a CRC-verified carrier hypothesis: the reverse link's dial offset to within
-    // half a hypothesis step (1000 / (2 T) Hz: 21 Hz at 12 ms symbols, 2.5 Hz at 200 ms). The PONG
-    // that started this call is a dual chirp from the same station over the same link - the reading
-    // the CONNECT_ACK frame's chirp gave before - good to its multipath phantom bound. It seeds the
-    // session when the tone agrees with it. A reading the tone contradicts (a false lock, another
-    // station's PING) seeds nothing, nor does the coarse tone alone: a seed off by more than the
-    // LTS correction's phantom bound loses the link (BUG-CFO-REVOKE-TO-ZERO); without one the first
-    // group's chirp anchor measures it, as for any unseeded session.
+    // half a hypothesis step (1000 / (2 T) Hz: 21 Hz at 12 ms symbols, 2.5 Hz at 200 ms). It narrows
+    // the session's tone-ACK search (expectConnectAckTone applies it when the wait ends). It seeds no
+    // session CFO: a seed off by more than the LTS correction's phantom bound (4.8 Hz wideband, 2.0 Hz
+    // at 500 Hz) loses the link (BUG-CFO-REVOKE-TO-ZERO), and the coarse tone does not guarantee that;
+    // the peer's first chirp-anchored group measures it, as for any unseeded session (its first
+    // data group after the session starts carries the chirp).
+    if (!std::isfinite(tone_offset_hz)) return;
     const float half_step = 0.5f * tba::ToneBurstDetector::frequencyHypothesisStepHz(symbol_ms);
-    const float probe_hz = last_probe_cfo_hz_.load();
-    const float bound_hz = last_probe_cfo_bound_hz_.load();
-    const bool agree = std::isfinite(probe_hz) && std::isfinite(tone_offset_hz) &&
-                       std::abs(probe_hz - tone_offset_hz) <= half_step + bound_hz;
-    if (agree) {
-        peer_cfo_hz_.store(probe_hz);
-        peer_cfo_known_.store(true);
-    }
+    reverse_tone_cfo_hz_.store(tone_offset_hz);
+    reverse_tone_cfo_halfwidth_hz_.store(half_step);
     LOG_MODEM(INFO,
-              "[%s] Tone CONNECT_ACK at %.1f Hz (+-%.1f Hz): session CFO %s (PONG chirp %.2f Hz, "
-              "phantom bound %.1f Hz)",
-              log_prefix_.c_str(), tone_offset_hz, half_step,
-              agree ? "from the PONG" : (std::isfinite(probe_hz) ? "unseeded: the tone disagrees"
-                                                                 : "unseeded: no PONG reading"),
-              probe_hz, bound_hz);
+              "[%s] Tone CONNECT_ACK at %.1f Hz (+-%.1f Hz): the session's tone ACKs are searched "
+              "there; session CFO unseeded until the peer's first chirp",
+              log_prefix_.c_str(), tone_offset_hz, half_step);
 }
 
 std::vector<float> ModemEngine::transmitConnectAckTone(
@@ -941,19 +892,6 @@ std::vector<float> ModemEngine::transmitConnectAckTone(
     auto samples = transmitToneBurstAck(payload, symbol_ms, crc_domain);
     streaming_encoder_->setToneAckBand(session_band);
     return samples;
-}
-
-std::vector<float> ModemEngine::transmitPong() {
-    // Pong is identical to ping - context determines meaning
-    // (Ping = initiator probe, Pong = responder reply)
-    LOG_MODEM(INFO, "[%s] TX PONG (same as PING)", log_prefix_.c_str());
-    // The caller's CONNECT may follow: every decoder that can hear it decodes it before calling it a
-    // PING (INV-HALF-DUPLEX-REPLY-001). The decoder that called the PING knows already; one that did
-    // not - the primary, when the close grace's idle receiver heard the PING - learns it here.
-    for (int k = 0; k < 2; ++k) {
-        if (StreamingDecoder* d = streaming_decoder_.slot(k)) d->noteConnectMayFollow();
-    }
-    return transmitChirpProbe();
 }
 
 // ============================================================================

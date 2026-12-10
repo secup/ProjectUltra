@@ -27,7 +27,6 @@ struct StationAction {
         ConnectionState,     // state: protocol::ConnectionState as int
         Waveform,            // the negotiated waveform (setModeNegotiatedCallback)
         DataMode,            // modulation/rate/cw (setDataModeChangedCallback)
-        PongSent,            // the responder PONGed: bare-chirp PING reception off
         PhyMask,             // PHY_MASK_V1 negotiated: carrier-LDPC interleaver
         HandshakeConfirmed,  // setHandshakeComplete(true)
         ConnectWaveform,     // CONNECT retries moved to 16-FSK (MFSK) or back (MC_DPSK)
@@ -68,15 +67,14 @@ struct StationAddresses {
 StationAddresses stationAddressesFor(const std::string& local_call, const std::string& peer_call);
 
 // What StationCore and wireModemToProtocol do to the modem for one protocol event. The station's
-// own TX side (PONG, ACKs, CONNECT_ACK) is not here: only its receiver.
+// own TX side (ACKs, CONNECT_ACK) is not here: only its receiver.
 void applyStationAction(ModemEngine& modem, const StationAction& action,
                         const StationAddresses& addresses);
 
 // The modem's side of a connection-state change (StationCore::onConnectionChanged): the idle
 // receiver's session reasons off at the end, control-only receive through the close (and while the
-// station tears down: `teardown_active`), connected through DISCONNECTING, bare-chirp PING reception
-// while a bare chirp is what comes next (idle or PROBING), and at DISCONNECTED the idle waveforms and
-// the end of the call's bandwidth. `quiesce_input` (may be empty) brackets the decoder reset of an
+// station tears down: `teardown_active`), connected through DISCONNECTING, and at DISCONNECTED the
+// idle waveforms and the end of the call's bandwidth. `quiesce_input` (may be empty) brackets the decoder reset of an
 // ended session: the live front end stops taking capture audio meanwhile.
 void applyConnectionStateToModem(ModemEngine& modem, protocol::ConnectionState state,
                                  bool teardown_active,

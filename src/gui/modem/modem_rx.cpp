@@ -48,7 +48,7 @@ void ModemEngine::drainDecodedFrames(StreamingDecoder* decoder) {
                 copyDecodeSnrMetrics(s, result);
                 s.synced = true;
             });
-        } else if (primary && !result.is_ping && result.codewords_failed > 0) {
+        } else if (primary && result.codewords_failed > 0) {
             updateStats([](LoopbackStats& s) { s.frames_failed++; });
         }
     }

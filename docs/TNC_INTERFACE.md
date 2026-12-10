@@ -198,8 +198,8 @@ VERSION 0.6.4.1
 
 ## Session behavior
 
-- **LISTEN** is off when `ultra_tnc` starts. Until the host sends `LISTEN ON` the TNC neither accepts
-  calls nor answers a PING probe, so it never keys the transmitter on its own. `LISTEN ON` stays in
+- **LISTEN** is off when `ultra_tnc` starts. Until the host sends `LISTEN ON` the TNC answers no
+  call, so it never keys the transmitter on its own. `LISTEN ON` stays in
   force until `LISTEN OFF`: after a session (inbound or outbound) the TNC listens again. (Before
   2026-11-23 a TNC answered every PING whatever LISTEN said, and dropped back to not listening after
   its first session while the modem kept accepting calls.)
@@ -217,16 +217,17 @@ VERSION 0.6.4.1
 - **A block that fails its integrity check** at the receiver (never expected; a guard against a
   protocol fault) ends the session: both hosts get `DISCONNECTED` instead of a silent gap in the
   data, and retry.
-- **PENDING** arrives with `CONNECTED` on an inbound call: the CONNECT is the first frame that names
-  this station (a PING probe carries no callsign), and a listening TNC accepts it at once.
+- **PENDING** arrives with `CONNECTED` on an inbound call: the CONNECT is the call's first frame, and a
+  listening TNC accepts it at once. A CONNECT addressed to another station is never answered (until
+  2026-12-10 a call opened with a PING probe, which carried no callsign: every listening station on
+  the frequency answered it).
 - **LISTEN ASK**: see below; `LISTEN ON`, `OFF` and `CQ` behave as described above.
 - **DISCONNECT** during call setup cancels the attempt: `OK`, then `DISCONNECTED`.
 - **STATS** outside a session reports `rate=none mod=none mode=none snr=none bps=0`.
 
 ## Asking before accepting a call (LISTEN ASK)
 
-`LISTEN ASK` (ProjectUltra extension) listens like `LISTEN ON` - it answers PING probes, so callers
-find the station - but the host decides on each call:
+`LISTEN ASK` (ProjectUltra extension) listens like `LISTEN ON`, but the host decides on each call:
 
 | Line | Direction | Meaning |
 |---|---|---|
@@ -247,9 +248,9 @@ drops it. After a session the TNC returns to `LISTEN ASK`.
 ## Monitoring the frequency (MONITOR)
 
 `MONITOR ON` (ProjectUltra extension, 2026-12-07) turns the TNC into a listener: it decodes every
-station it hears on the frequency - PING probes, the CONNECT handshake, every frame of every session,
+station it hears on the frequency - the CONNECT handshake, every frame of every session,
 in MC-DPSK, wideband OFDM and 500 Hz OFDM alike - and reports it on the command port. A monitoring
-TNC never transmits: it answers no PING and no call, takes no command that would key the radio, and
+TNC never transmits: it answers no call, takes no command that would key the radio, and
 drops any audio that reached its transmit queue before PTT could follow.
 
 | Command | Reply |
@@ -267,7 +268,6 @@ them back on when it takes over again.
 Each event is one line on the command port, ending in `\r` like every TNC line:
 
 ```text
-MONITOR PING  <utc> snr=<dB|-> cfo=<Hz|-> bw=<2300|500>
 MONITOR START <utc> <initiator> <responder> [JOINED]
 MONITOR IDENT <utc> <alias-from> <alias-to> <from> <to>
 MONITOR END   <utc> <initiator> <responder> copied=<n|-> missed=<n|-> dur=<s|-> <reason>

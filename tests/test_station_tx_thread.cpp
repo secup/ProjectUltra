@@ -1,16 +1,17 @@
 // Audit 2026-12-08 (threading): App::deferred_tx_ (src/gui/app.hpp, "touched only on the main
 // thread") is pushed by App::queueRealTxSamples, which is the StationFrontend's queue_tx. In the
-// GUI the modem decodes on its own thread (setSynchronousMode(false), app.cpp), and a PING heard
-// there is answered with a PONG from the same thread: ModemEngine's ping callback ->
-// ProtocolEngine::onPingReceived (no TX deferral) -> the PONG lambda -> queue_tx. The render loop
+// GUI the modem decodes on its own thread (setSynchronousMode(false), app.cpp), and a CONNECT heard
+// there is answered with a CONNECT_ACK from the same thread: the binding -> ProtocolEngine::onRxData
+// -> the transmit callback -> queue_tx (a PING / PONG until 2026-12-10). The render loop
 // flushes deferred_tx_ meanwhile. The fix: App takes queue_tx through a MainThreadInbox (applied
 // on the main thread, posted from any other). This test runs the station as the GUI does
 // (asynchronous decode, audio fed and the protocol ticked from the main thread, the inbox drained
-// each frame) and checks that the PONG is called from the decode thread and applied on the main one.
+// each frame) and checks that the reply is called from the decode thread and applied on the main one.
 
 #include "gui/modem/main_thread_inbox.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/station_core.hpp"
+#include "protocol/frame_v2.hpp"
 #include "protocol/protocol_engine.hpp"
 
 #include <atomic>
@@ -31,8 +32,10 @@ int main() {
     ModemEngine caller;
     caller.setLogPrefix("ALPHA");
     std::vector<float> air(kFs / 2, 0.0f);
-    const auto ping = caller.transmitPing();
-    air.insert(air.end(), ping.begin(), ping.end());
+    const auto call = caller.transmit(protocol::v2::ConnectFrame::makeConnect(
+        "ALPHA", "BRAVO", protocol::ModeCapabilities::ALL,
+        static_cast<uint8_t>(protocol::WaveformMode::AUTO)).serialize());
+    air.insert(air.end(), call.begin(), call.end());
     air.resize(air.size() + 4 * kFs, 0.0f);
     std::mt19937 rng(7);
     std::normal_distribution<double> noise(0.0, 1e-3);
@@ -90,7 +93,7 @@ int main() {
     for (const auto& id : keyed_on) all_main = all_main && (id == main_thread);
     bool called_off_main = false;
     for (const auto& id : called_on) called_off_main = called_off_main || (id != main_thread);
-    std::printf("PONG keyed: %s; queue_tx called %zu time(s)%s; applied %zu time(s), %s\n",
+    std::printf("CONNECT_ACK keyed: %s; queue_tx called %zu time(s)%s; applied %zu time(s), %s\n",
                 keyed ? "yes" : "no", called_on.size(),
                 called_off_main ? " (from the decode thread)" : "", keyed_on.size(),
                 all_main ? "all on the main thread" : "NOT all on the main thread");

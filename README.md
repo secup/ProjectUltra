@@ -219,15 +219,16 @@ before transmitting, use the minimum power needed, and be ready to move.
 
 ## How it works
 
-1. **PING / PONG.** A short presence probe before committing to a connection.
-2. **CONNECT.** Callsign exchange over MC-DPSK, with each side's measured SNR and fading.
-3. **MODE CHANGE.** Both stations switch to the waveform and rate the channel supports: wideband
+1. **CONNECT.** The call's first frame names both stations: only the called station answers, with
+   its measured SNR and fading. The caller listens before keying, and repeats on a robust 16-FSK
+   frame if the first CONNECT goes unanswered.
+2. **MODE CHANGE.** Both stations switch to the waveform and rate the channel supports: wideband
    OFDM from about 3 dB peak SNR on a clean channel and about 2.5 dB on Good fading (higher on
    Moderate fading), MC-DPSK below that or on heavy multipath, narrowband OFDM on a 500 Hz channel. During the transfer the link
    keeps moving between MC-DPSK and OFDM as the channel changes.
-4. **DATA.** Bursts of frames with selective-repeat ARQ. The receiver commands the rate for the
+3. **DATA.** Bursts of frames with selective-repeat ARQ. The receiver commands the rate for the
    next burst from what it measured on this one.
-5. **DISCONNECT.** Graceful teardown with callsign identification.
+4. **DISCONNECT.** Graceful teardown with callsign identification.
 
 | Parameter | MC-DPSK | Wideband OFDM | Narrowband OFDM |
 |---|---:|---:|---:|

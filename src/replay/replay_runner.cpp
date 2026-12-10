@@ -226,17 +226,6 @@ ReplayTimeline runReplay(const Bundle& bundle,
             ack.hamming_corrected_blocks = d.hamming_corrected_blocks;
             replay.tone_acks.push_back(ack);
         });
-    modem.setPingObserver([&](float snr_db, float cfo_hz) {
-        FrameObservation frame;
-        frame.origin = FrameObservation::Origin::Replay;
-        frame.t_ms = now_ms;
-        frame.mode = modeOf(modem, now_ms, nullptr, /*mcdpsk=*/true);  // a PING is the connect chirp
-        frame.source_event = "replay.ping";
-        frame.frame_type = "PING";
-        frame.snr_db = snr_db;
-        frame.cfo_hz = cfo_hz;
-        replay.frames.push_back(std::move(frame));
-    });
 
     // A session already connected when the audio starts (a fixture, a mid-session capture):
     // join it as the GUI's --monitor mode does.

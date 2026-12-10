@@ -14,46 +14,32 @@ namespace ultra {
 namespace gui {
 namespace streaming_frame_policy {
 
-inline constexpr size_t kPingTrainingSkipSamples = 4608;
-inline constexpr size_t kPingRMSCheckSamples = 5000;
-// Digital silence: unwritten ring memory reads exactly 0. Was 0.001 RMS ("a live receiver's floor is
-// 0.009-0.011", true of one rig at one AF setting): a PING heard ~48 dB under the transmit level read
-// as unwritten memory. Now one 24-bit converter step, like signal_policy::kDigitalSilenceRms
-// (INV-RX-LEVEL-001).
-inline constexpr float kMinTrainingRMSForPingRatio = 1.0e-7f;
-inline constexpr float kPingMaxDataToTrainingRMSRatio = 0.5f;
-// The noise arm (INV-PING-SPECTRAL-001, ping_gap_spectral.hpp) judges the window after the chirp on
-// its spectrum, symbol by symbol, against the frame's own silent spans. A noise-reading window
-// proves "no payload" only where a payload WOULD have stood out (BUG-PONG-JAMS-
-// WEAK-CONNECT): the MC-DPSK CONNECT decodes from its full frame far under the level a few symbols can
-// show (-6 dB AWGN / -3 dB Good), and a PING verdict reached before the frame could have ended keys the
-// PONG over the rest of a weak CONNECT (a half-duplex radio is deaf while keyed: at -4.5 dB in-band
-// every CONNECT retry was destroyed by the responder's own PONG). The frame's own training is the
-// yardstick - same transmitter, same channel moment, the payload's per-carrier power: the test is
-// informative when the training, its signal power taken down by this margin, still clears the window's
-// DPSK test. 3 dB = ~1 dB for the spread of the training's own reading + ~2 dB for the fade moving
-// between training and window (~0.1-0.2 s apart; 1 Hz Doppler on ITU Poor). Below it the receiver
-// decodes the full frame first and classifies a PING only after that decode fails, so the PONG
-// leaves after the frame did.
-inline constexpr float kPingGapInformativeMarginDb = 3.0f;
+// The window after a lock's training that the gap reading looks at (lock_gap_spectral reading,
+// StreamingDecoder::prepareLockWindow): at least 5000 samples, or three symbols of the profile.
+inline constexpr size_t kLockGapCheckSamples = 5000;
+// The gap reading (ping_gap_spectral.hpp) calls the training visible when it, its signal power taken
+// down by this margin, still clears the window's DPSK test: 3 dB = ~1 dB for the spread of the
+// training's own reading + ~2 dB for the fade moving between training and window (~0.1-0.2 s apart;
+// 1 Hz Doppler on ITU Poor).
+inline constexpr float kGapInformativeMarginDb = 3.0f;
 // A chirp signature is real when the sync detector accepted it: both chirps cleared the detector's
 // threshold (the larger of its fixed floor and the noise-referenced level, about one false lock per
 // hour of noise, BUG-NB-CHIRP-FALSE-LOCK-FILTERED) and the up/down spacing implies a CFO inside the
 // acquisition range. No second, fixed correlation floor here: it would refuse chirps the detector
-// had proven (a wideband chirp reads ~0.28 at -6 dB and ~0.19 at -10 dB in-band, so a 0.30 floor
-// leaves the responder unable to PONG below about -5 dB). 0 = no chirp detected.
-inline constexpr float kPingCorrFloor = 0.0f;
+// had proven (a wideband chirp reads ~0.28 at -6 dB and ~0.19 at -10 dB in-band). 0 = no chirp
+// detected.
+inline constexpr float kChirpCorrFloor = 0.0f;
 // A real dual chirp's up/down spacing implies a CFO inside the modem's acquisition range
 // (sync/cfo_acquisition.hpp: +/-100 Hz wideband, +/-50 Hz narrowband; the caller passes its chirp's).
 // The bound is in HERTZ because the same offset moves the pair by 2·CFO·fs/chirp_rate samples: 10
 // samples/Hz on the wideband chirp (2400 Hz in 500 ms) but 96 on the narrowband handshake chirp (500
-// Hz in 1 s). A sample bound would be +/-50 Hz on wideband but ~+/-5 Hz on narrowband, losing the
-// low-SNR PING path on a 7.3 Hz narrowband link (BUG-NARROW-PING-GAP); a fixed 50 Hz bound on the
-// wideband chirp would leave a link 73 Hz off unanswered (BUG-CFO-ACQUISITION-50HZ).
-inline constexpr float kPingMaxChirpCfoHz = sync::kCfoAcquisitionRangeHz;
+// Hz in 1 s). A sample bound would be +/-50 Hz on wideband but ~+/-5 Hz on narrowband
+// (BUG-NARROW-PING-GAP); a fixed 50 Hz bound on the wideband chirp would leave a link 73 Hz off
+// unheard (BUG-CFO-ACQUISITION-50HZ).
+inline constexpr float kChirpMaxCfoHz = sync::kCfoAcquisitionRangeHz;
 inline bool chirpSignatureReal(float chirp_corr, float chirp_cfo_hz,
-                               float acquisition_range_hz = kPingMaxChirpCfoHz) {
-    return chirp_corr > kPingCorrFloor && std::abs(chirp_cfo_hz) <= acquisition_range_hz;
+                               float acquisition_range_hz = kChirpMaxCfoHz) {
+    return chirp_corr > kChirpCorrFloor && std::abs(chirp_cfo_hz) <= acquisition_range_hz;
 }
 inline constexpr size_t kDefaultFalseLockAdvanceSamples = 1024;
 inline constexpr size_t kMinFalseLockAdvanceSamples = 512;
@@ -88,40 +74,12 @@ inline float rms(const float* samples, size_t count) {
     return std::sqrt(sum / static_cast<float>(count));
 }
 
-// The silence test's level of a span: the median of its 5 ms sub-slot powers, as an RMS. A crash
-// lifts the sub-slots it covers, not the median: compared on whole-span RMS, a crash in a CONNECT's
-// TRAINING read its payload as a silent window and called it a PING while it was on the air (80 m
-// QRN bed, after a PONG; BUG-PING-CLASSIFIER-CRASH). On a steady span it equals the RMS.
-inline constexpr size_t kPingLevelSubSlotSamples = 240;  // 5 ms at 48 kHz
-inline float medianSubSlotRms(const std::vector<double>& sub_slot_powers) {
-    if (sub_slot_powers.empty()) return 0.0f;
-    std::vector<double> v = sub_slot_powers;
-    const size_t m = v.size() / 2;
-    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m), v.end());
-    double med = v[m];
-    if (v.size() % 2 == 0) {
-        med = 0.5 * (med + *std::max_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m)));
-    }
-    return static_cast<float>(std::sqrt(std::max(0.0, med)));
-}
-inline float medianSubSlotRms(const float* samples, size_t count) {
-    if (!samples || count == 0) return 0.0f;
-    std::vector<double> powers;
-    for (size_t s = 0; s + kPingLevelSubSlotSamples <= count; s += kPingLevelSubSlotSamples) {
-        double acc = 0.0;
-        for (size_t i = s; i < s + kPingLevelSubSlotSamples; ++i) {
-            acc += static_cast<double>(samples[i]) * static_cast<double>(samples[i]);
-        }
-        powers.push_back(acc / static_cast<double>(kPingLevelSubSlotSamples));
-    }
-    if (powers.empty()) return rms(samples, count);  // shorter than one sub-slot
-    return medianSubSlotRms(powers);
-}
-
-// The spectral reading of the frame after the chirp (ping_gap_spectral::evaluate, INV-PING-SPECTRAL-001),
-// with what it measured for the log. spectral = the frame's training, window and silent spans were all
-// read; measured = the noise arm may also decide on it (a bare chirp is plausible).
-struct PingGapNoise {
+// The spectral reading of the frame after a lock's chirp (ping_gap_spectral::evaluate), with what it
+// measured for the log. The connected MC-DPSK decoder's OFDM-anchor test reads it
+// (StreamingDecoder::connectedLockIsOfdmAnchor); the noise-verdict fields fed the PING verdict, deleted
+// with PING/PONG on 2026-12-10, and are log content only. spectral = measured = the frame's training,
+// window and silent spans were all read.
+struct LockGapReading {
     bool spectral = false;
     bool training_visible = false;  // the training shows on the DPSK carriers
     bool concentrated = false;      // the window shows a payload's concentration
@@ -144,203 +102,6 @@ struct PingGapNoise {
     int excised = 0;            // frequencies the silence showed occupied
     int silence_slots = 0;
 };
-
-struct PingFrameDecision {
-    float training_rms = 0.0f;
-    float data_rms = 0.0f;
-    // The gap's level over the training's, each the median of its 5 ms sub-slots (medianSubSlotRms).
-    float ratio = 0.0f;
-    // The same ratio through the signal-band FIR (0 = not measured): out-of-band noise does not count.
-    float inband_ratio = 0.0f;
-    float chirp_corr = 0.0f;
-    float chirp_cfo_hz = std::numeric_limits<float>::infinity();  // CFO implied by the dual chirp's spacing
-    bool ldpc_decode_attempted = false;
-    bool ldpc_decode_succeeded = false;
-    bool ldpc_magic_valid = false;
-    bool ping_by_silence = false;
-    bool ping_by_chirp_lock = false;
-    bool is_ping = true;
-    // The gap's and the training's levels through the in-band FIR, each the median of its 5 ms
-    // sub-slots as an RMS (medianSubSlotRms; 0 = not measured).
-    float data_inband_rms = 0.0f;
-    float training_inband_rms = 0.0f;
-    PingGapNoise gap_noise;
-    bool gap_is_noise = false;     // the noise arm measured the window and found no payload
-    // A payload at the training's level would have stood out, so gap_is_noise means "no payload"
-    // and not "a payload too weak to see" (kPingGapInformativeMarginDb).
-    bool gap_test_informative = false;
-    // First contact: the noise arm against a payload at the frame's own level (the DPSK test's
-    // threshold raised to what such a payload clears; pingVerdictBeforeDecodeAllowed).
-    bool gap_is_noise_first_contact = false;
-    // BUG-SYNC-CURSOR-AHEAD: the training window read digital silence, which a live RX
-    // path cannot produce at any level. Means the slice covered unwritten ring memory — the
-    // decode is invalid, not a PING.
-    bool buffer_invalid = false;
-};
-
-using PingRMSDecision = PingFrameDecision;
-
-inline PingFrameDecision evaluatePingFrame(
-    const float* samples, size_t count,
-    size_t training_skip_samples = kPingTrainingSkipSamples,
-    size_t rms_check_samples = kPingRMSCheckSamples,
-    float chirp_corr = 0.0f,
-    float chirp_cfo_hz = std::numeric_limits<float>::infinity(),
-    bool ldpc_decode_succeeded = false,
-    bool ldpc_magic_valid = false,
-    bool ldpc_decode_attempted = false,
-    const PingGapNoise& gap_noise = {},
-    float data_inband_rms = 0.0f,
-    float training_inband_rms = 0.0f,
-    float acquisition_range_hz = kPingMaxChirpCfoHz) {
-    PingFrameDecision decision;
-
-    const size_t train_len = std::min(training_skip_samples, count);
-    decision.training_rms = rms(samples, train_len);
-
-    const size_t check_start = std::min(training_skip_samples, count);
-    const size_t check_len = std::min(count - check_start, rms_check_samples);
-    decision.data_rms = rms(samples ? samples + check_start : nullptr, check_len);
-
-    // BUG-SYNC-CURSOR-AHEAD: DIGITAL SILENCE IS UNWRITTEN MEMORY, NOT A PING.
-    //
-    // A training window whose RMS is at or below kMinTrainingRMSForPingRatio (one 24-bit
-    // converter step, not a level) cannot come from a live receiver:
-    // even a disconnected input carries dither. The only way to read ~0.0 is to slice ring
-    // memory that was never written — reset() zero-fills the whole 50 s buffer.
-    //
-    // Taken as ratio = 0.0, that condition would be the STRONGEST POSSIBLE PING EVIDENCE
-    // (ping_by_silence = ratio < threshold): the one observation that proves the buffer is
-    // invalid would read as proof of a valid PING. On the rig a real chirp locked at
-    // corr=0.837, the decoder sliced past the write head into zeroes, and a fabricated PING
-    // (ratio=0.000) set a search floor walling off the genuine CONNECT_ACK for 2.5 s.
-    //
-    // It must be the strongest possible REJECT instead. Keyed on training_rms specifically:
-    // the low-SNR PING path (#70) deliberately accepts weak/flooded payloads via data_rms and
-    // PATH2, and near-zero DATA rms is physically ordinary (a genuine silent gap). Near-zero
-    // TRAINING rms is not — the training symbols are what the transmitter just sent.
-    decision.buffer_invalid = (decision.training_rms <= kMinTrainingRMSForPingRatio);
-    // The ratio of the two spans' median 5 ms levels (medianSubSlotRms): crash-robust. A training whose
-    // typical 5 ms is digital silence proves nothing about the window: not silent.
-    const float training_level = medianSubSlotRms(samples, train_len);
-    const float data_level = medianSubSlotRms(samples ? samples + check_start : nullptr, check_len);
-    decision.ratio = !(decision.training_rms > kMinTrainingRMSForPingRatio)
-        ? 0.0f
-        : (training_level > kMinTrainingRMSForPingRatio ? data_level / training_level
-                                                         : std::numeric_limits<float>::infinity());
-    decision.chirp_corr = chirp_corr;
-    decision.chirp_cfo_hz = chirp_cfo_hz;
-    decision.ldpc_decode_attempted = ldpc_decode_attempted;
-    decision.ldpc_decode_succeeded = ldpc_decode_succeeded;
-    decision.ldpc_magic_valid = ldpc_magic_valid;
-
-    // An invalid buffer can never be evidence FOR a ping. Suppress both ping paths and
-    // the final verdict; the caller then treats this as "no frame here" and keeps searching
-    // real audio instead of fabricating one and walling off the region behind a search floor.
-    // Silence, ratiometric, on the raw samples OR in the signal band. The raw ratio counts every
-    // out-of-band noise watt the receive path lets through: an unfiltered audio path (an SDR, a wide
-    // sound-card path, the OTASim wideband default) put a silent PING gap at 0.58-0.95 of the training
-    // at 20 dB in-band SNR, the pre-decode verdict failed, and every wideband PING / PONG waited a
-    // codeword for PATH2 (~1.6 s at each end of the handshake). In the band a silent gap reads
-    // 1/sqrt(1 + SNR) of the training (under 0.5 from ~5 dB); a payload at the training's level reads
-    // ~1. This pre-decode verdict is consulted only while a bare chirp is plausible: after a PONG the
-    // full CONNECT is decoded before any PING verdict (INV-HALF-DUPLEX-REPLY-001).
-    if (data_inband_rms > 0.0f && training_inband_rms > kMinTrainingRMSForPingRatio) {
-        decision.inband_ratio = data_inband_rms / training_inband_rms;
-    }
-    // A silent window is a training followed by nothing. Where the spectral reading exists it must
-    // agree: the training's level must be the training's (it shows on the DPSK carriers) - atmospheric
-    // noise swells and ebbs over tenths of a second, and a swell over the training span read a
-    // CONNECT's buried payload as a silent window (80 m QRN bed, after a PONG) - and the window must
-    // show no payload's concentration, the training span no OFDM anchor's LTS pair
-    // (INV-PING-SPECTRAL-001).
-    const bool spectral_agrees =
-        !gap_noise.spectral ||
-        (gap_noise.training_visible && !gap_noise.concentrated && !gap_noise.ofdm_anchor);
-    decision.ping_by_silence =
-        !decision.buffer_invalid && spectral_agrees &&
-        (decision.ratio < kPingMaxDataToTrainingRMSRatio ||
-         (decision.inband_ratio > 0.0f && decision.inband_ratio < kPingMaxDataToTrainingRMSRatio));
-    const bool chirp_signature_real =
-        chirpSignatureReal(chirp_corr, chirp_cfo_hz, acquisition_range_hz);
-    const bool no_valid_frame = !ldpc_decode_succeeded || !ldpc_magic_valid;
-    // PATH2 is for chirp-only probes whose payload area was too weak/noisy to
-    // justify an LDPC decode. Once a full LDPC attempt has been made on a
-    // data-bearing MC-DPSK frame, a failure is a frame failure, not evidence
-    // that the peer sent a PING. This keeps faded CONNECT frames from eliciting
-    // false PONGs while preserving low-SNR PING acquisition.
-    //
-    // NOTE: this classifier also runs AFTER the full fixed CONNECT decode has FAILED
-    // (streaming_ofdm_decode PATH2). The *pre*-decode WAIT decision gates on
-    // ping_by_silence (ratiometric) and the noise gap only, never on an absolute
-    // level, so a low-level-but-real CONNECT is still decoded.
-    // Payload absence, both level-free: (a) ratiometric silence, (b) the noise arm - the window's
-    // spectrum, symbol by symbol, holds no payload's concentration and no broadband excess over the
-    // frame's own silence (the discriminator that works when broadband noise and atmospheric
-    // crashes flood the window at low SNR, where (a) fails). No absolute level (INV-RX-LEVEL-001).
-    decision.data_inband_rms = data_inband_rms;
-    decision.training_inband_rms = training_inband_rms;
-    decision.gap_noise = gap_noise;
-    decision.gap_is_noise = gap_noise.measured && gap_noise.gap_is_noise;
-    decision.gap_is_noise_first_contact =
-        gap_noise.measured && gap_noise.gap_is_noise_first_contact;
-    decision.gap_test_informative = gap_noise.measured && gap_noise.informative;
-    // AFTER a full decode attempt this verdict may stand on the gap alone: the frame is over, so a
-    // PONG for a frame that was really a weak CONNECT costs airtime but destroys nothing.
-    const bool payload_energy_absent = decision.ping_by_silence || decision.gap_is_noise;
-    decision.ping_by_chirp_lock =
-        chirp_signature_real && no_valid_frame &&
-        (!ldpc_decode_attempted || payload_energy_absent);
-    // BUG-SYNC-CURSOR-AHEAD: suppressing ping_by_silence alone is NOT enough. The chirp-lock
-    // path reaches the same verdict by a different route: the chirp signature is genuinely
-    // real (corr=0.837 >= kPingCorrFloor on the rig), no LDPC frame validates, and zero-filled
-    // memory trivially meets payload_energy_absent. So an unwritten slice would still be
-    // classified as a PING through ping_by_chirp_lock.
-    //
-    // An invalid slice must yield NO verdict in either direction. The chirp detection itself
-    // remains real information (it is what put us here), but nothing can be concluded about a
-    // payload that was never read; the caller must keep searching real audio rather than
-    // fabricate a frame and wall the region off behind a search floor.
-    if (decision.buffer_invalid) {
-        decision.ping_by_chirp_lock = false;
-        decision.is_ping = false;
-        return decision;
-    }
-    decision.is_ping = decision.ping_by_silence || decision.ping_by_chirp_lock;
-    return decision;
-}
-
-// "No payload follows", proven while the frame may still be on the air - the only basis on which a
-// receiver may skip the full CONNECT decode and answer at once (INV-HALF-DUPLEX-REPLY-001). Either the
-// gap is ratiometrically silent, or it reads as noise where a payload would have stood out. A gap that
-// reads as noise under a weak training proves nothing: the first symbols of a CONNECT that its full
-// frame still decodes read the same.
-inline bool payloadAbsenceProvenBeforeDecode(const PingFrameDecision& d) {
-    return d.ping_by_silence || (d.gap_is_noise && d.gap_test_informative);
-}
-
-// The pre-decode PING verdict. An initiator sends CONNECT only after a PONG, so until this receiver
-// has itself called a frame a PING (and so PONGed it) no CONNECT can be on the air: a noise-level gap
-// is enough and first contact keeps its immediate PONG. Once it has, a CONNECT is expected, and the
-// verdict needs proof (payloadAbsenceProvenBeforeDecode) or the full decode - decode-first costs the
-// PONG ~3.4 s at low SNR, which first contact need not pay (AWGN -3..3 dB: connect 17 s against
-// 21 s when every PING waited). First contact also weighs the window against a payload at the
-// frame's own level (gap_is_noise_first_contact): a noise realization that clears the bare noise
-// quantile (1e-3) but reads far under anything a payload of this frame would show no longer costs
-// the caller a PING cycle (BUG-PING-FIRST-CONTACT-NOISE-QUANTILE).
-inline bool pingVerdictBeforeDecodeAllowed(const PingFrameDecision& d, bool connect_plausible) {
-    return payloadAbsenceProvenBeforeDecode(d) ||
-           (!connect_plausible && d.gap_is_noise_first_contact);
-}
-
-inline PingRMSDecision evaluatePingRMS(
-    const float* samples, size_t count,
-    size_t training_skip_samples = kPingTrainingSkipSamples,
-    size_t rms_check_samples = kPingRMSCheckSamples) {
-    return evaluatePingFrame(samples, count, training_skip_samples, rms_check_samples,
-                             0.0f, std::numeric_limits<float>::infinity(),
-                             true, true);
-}
 
 inline size_t falseOFDMLockAdvanceSamples(size_t frame_len, int data_preamble_samples) {
     size_t advance = kDefaultFalseLockAdvanceSamples;

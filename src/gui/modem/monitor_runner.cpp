@@ -91,7 +91,7 @@ void MonitorRunner::run() {
         batch.clear();
         MonitorEvent ev;
         while (station.events().pop(ev)) {
-            if (ev.kind == MonitorEvent::Kind::Frame || ev.kind == MonitorEvent::Kind::Ping) {
+            if (ev.kind == MonitorEvent::Kind::Frame) {
                 last_decode_ms_.store(ev.t_ms, std::memory_order_relaxed);
             }
             tally.onEvent(ev);

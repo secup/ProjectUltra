@@ -7,7 +7,7 @@
 //                      notifyConnectionChanged -> StationCore::onConnectionChanged -> an ended session's
 //                      fe.quiesce_input(true) -> input_audio_mutex_.lock() (tools/ultra_tnc.cpp).
 // This test keeps the engine's real lock (an engine API that ends a call under its mutex: abort from
-// PROBING) and runs ultra_tnc's quiesce shape from a station callback: the InputQuiesceGate it uses
+// CONNECTING) and runs ultra_tnc's quiesce shape from a station callback: the InputQuiesceGate it uses
 // since 2026-12-08 (until then quiesce locked the input mutex itself, and this test deadlocked), against
 // a feeder that holds the input mutex and asks the protocol, as the tone-ACK monitor does. A deadlock
 // shows as a timeout. A second case checks the gate's order: no feed between begin and end, the

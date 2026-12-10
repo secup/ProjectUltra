@@ -452,25 +452,22 @@ bool test_connection_establishment() {
 }
 
 bool test_disconnect_and_abort_return_to_idle() {
-    TEST("DISCONNECT while pinging and ABORT while connected return to idle (GitHub #38)");
+    TEST("DISCONNECT while calling and ABORT while connected return to idle (GitHub #38)");
 
     ConnectionConfig config;
     config.auto_accept = true;
     config.connect_retries = 3;
 
-    // 1. DISCONNECT in the PING phase cancels the attempt (it was a no-op in PROBING, so the
+    // 1. DISCONNECT while calling cancels the attempt (in the old PING phase it was a no-op, so the
     //    retries ran on and every later CONNECT was refused).
     {
         ProtocolEngine a(config);
         a.setLocalCallsign("TEST1A");
-        int pings = 0;
-        a.setPingTxCallback([&] { ++pings; });  // a station with a PING sender starts in PROBING
         if (!a.connect("TEST2B")) FAIL("connect() refused from idle");
-        if (pings != 1) FAIL("no PING sent");
-        if (a.getState() != ConnectionState::PROBING) FAIL("not PROBING after connect()");
+        if (a.getState() != ConnectionState::CONNECTING) FAIL("not CONNECTING after connect()");
         a.disconnect();
-        if (a.getState() != ConnectionState::DISCONNECTED) FAIL("DISCONNECT left the PING phase running");
-        if (!a.connect("TEST2B")) FAIL("CONNECT refused after cancelling the PING phase");
+        if (a.getState() != ConnectionState::DISCONNECTED) FAIL("DISCONNECT left the call running");
+        if (!a.connect("TEST2B")) FAIL("CONNECT refused after cancelling the call");
         a.abort();
     }
 

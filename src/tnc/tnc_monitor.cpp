@@ -85,9 +85,6 @@ std::string formatMonitorLine(const MonitorEvent& ev) {
     const std::string from = station(ev.from, ev.from_hash);
     const std::string to = station(ev.to, ev.to_hash);
     switch (ev.kind) {
-        case MonitorEvent::Kind::Ping:
-            return "MONITOR PING " + t + " snr=" + decibelsOrDash(ev.snr_db) +
-                   " cfo=" + decibelsOrDash(ev.cfo_hz) + " bw=" + (ev.narrowband ? "500" : "2300");
         case MonitorEvent::Kind::SessionStart:
             // JOINED: the monitor heard none of the session's handshake (joined mid-QSO).
             return "MONITOR START " + t + " " + from + " " + to + (ev.joined ? " JOINED" : "");

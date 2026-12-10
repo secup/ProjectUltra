@@ -86,8 +86,10 @@ bool noConnectFailures(const ProtocolEngine& station_a, const ProtocolEngine& st
            station_b.getStats().connects_failed == 0;
 }
 
-bool test_connect_during_probing_is_accepted() {
-    TEST("CONNECT during PROBING is accepted");
+// The station being called calls us first: our own first CONNECT is still held by carrier sense
+// (INV-CONNECT-LBT-001; until 2026-12-10 the call sat in a PING phase). Its CONNECT is accepted.
+bool test_connect_before_our_first_connect_is_accepted() {
+    TEST("CONNECT from the called station before our first CONNECT is accepted");
 
     ConnectionConfig config;
     config.auto_accept = true;
@@ -99,16 +101,17 @@ bool test_connect_during_probing_is_accepted() {
 
     SimulatedChannel channel(station_a, station_b);
 
-    station_a.setPingTxCallback([]() {
-        // Keep ALPHA in PROBING; this test injects BRAVO's CONNECT directly.
-    });
+    bool a_busy = true;  // ALPHA hears the channel busy: its first CONNECT waits
+    station_a.setChannelBusyQuery([&] { return a_busy; });
 
     if (!station_a.connect("BRAVO")) {
-        FAIL("ALPHA failed to enter PROBING");
+        FAIL("ALPHA failed to start its call");
     }
-    if (station_a.getState() != ConnectionState::PROBING) {
-        FAIL("ALPHA should be PROBING before inbound CONNECT");
+    if (station_a.getState() != ConnectionState::CONNECTING ||
+        channel.frameCount(v2::FrameType::CONNECT) != 0) {
+        FAIL("ALPHA should be CONNECTING with its first CONNECT held");
     }
+    a_busy = false;
 
     if (!station_b.connect("ALPHA")) {
         FAIL("BRAVO failed to send CONNECT");
@@ -120,7 +123,7 @@ bool test_connect_during_probing_is_accepted() {
     channel.run(10, 100);
 
     if (!station_a.isConnected()) {
-        FAIL("ALPHA did not accept inbound CONNECT while PROBING");
+        FAIL("ALPHA did not accept the inbound CONNECT while calling");
     }
     if (!station_b.isConnected()) {
         FAIL("BRAVO did not receive CONNECT_ACK");
@@ -129,7 +132,7 @@ bool test_connect_during_probing_is_accepted() {
         FAIL("expected exactly one CONNECT_ACK");
     }
     if (!noConnectFailures(station_a, station_b)) {
-        FAIL("connects_failed incremented during PROBING call collision");
+        FAIL("connects_failed incremented during the call collision");
     }
 
     PASS();
@@ -184,7 +187,7 @@ bool test_simultaneous_connect_uses_callsign_tiebreaker() {
 int main() {
     std::cout << "=== Connection Call-Collision Tests ===\n\n";
 
-    test_connect_during_probing_is_accepted();
+    test_connect_before_our_first_connect_is_accepted();
     test_simultaneous_connect_uses_callsign_tiebreaker();
 
     std::cout << "\n=== Results: " << tests_passed << "/" << tests_run

@@ -96,7 +96,7 @@ ProtocolEngine::ProtocolEngine(const ConnectionConfig& config)
         }
     });
 
-    // Forward internal state changes (like PROBING → CONNECTING)
+    // Forward internal state changes
     connection_.setStateChangedCallback([this](ConnectionState state, const std::string& info) {
         notifyConnectionChanged(state, info);
     });
@@ -142,9 +142,9 @@ void ProtocolEngine::setAutoAccept(bool auto_accept) {
     connection_.setAutoAccept(auto_accept);
 }
 
-void ProtocolEngine::setAnswerProbes(bool answer) {
+void ProtocolEngine::setAnswerCalls(bool answer) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.setAnswerProbes(answer);
+    connection_.setAnswerCalls(answer);
 }
 
 bool ProtocolEngine::getAutoAccept() const {
@@ -247,9 +247,9 @@ bool ProtocolEngine::awaitingConnectAckConfirmation() const {
     return connection_.awaitingConnectAckConfirmation();
 }
 
-bool ProtocolEngine::endCloseGraceForPing() {
+bool ProtocolEngine::endCloseGraceForCall(uint32_t dst_hash) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    return connection_.endCloseGraceForPing();
+    return connection_.endCloseGraceForCall(dst_hash);
 }
 
 void ProtocolEngine::setDataReceivedCallback(DataReceivedCallback cb) {
@@ -321,8 +321,8 @@ bool ProtocolEngine::connect(const std::string& remote_call) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     bool result = connection_.connect(remote_call);
     if (result) {
-        // Connection now starts with PROBING state (fast presence check)
-        notifyConnectionChanged(ConnectionState::PROBING, remote_call);
+        // The CONNECT opens the call (or waits for the channel to clear).
+        notifyConnectionChanged(ConnectionState::CONNECTING, remote_call);
     }
     return result;
 }
@@ -851,6 +851,11 @@ void ProtocolEngine::setNarrowbandOverride(WaveformMode mode) {
     connection_.setNarrowbandOverride(mode);
 }
 
+void ProtocolEngine::noteInboundCallBandwidth(const Bytes& frame, bool narrowband) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    connection_.noteInboundCallBandwidth(frame, narrowband);
+}
+
 void ProtocolEngine::setForcedModulation(Modulation mod) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     connection_.setForcedModulation(mod);
@@ -1080,19 +1085,9 @@ void ProtocolEngine::setTransmitBurstCallback(TransmitBurstCallback cb) {
     connection_.setTransmitBurstCallback(std::move(cb));
 }
 
-void ProtocolEngine::setPingTxCallback(PingTxCallback cb) {
+void ProtocolEngine::setOutboundCallStartCallback(OutboundCallStartCallback cb) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.setPingTxCallback(std::move(cb));
-}
-
-void ProtocolEngine::setPingReceivedCallback(PingReceivedCallback cb) {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.setPingReceivedCallback(std::move(cb));
-}
-
-void ProtocolEngine::onPingReceived() {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    connection_.onPongReceived();
+    connection_.setOutboundCallStartCallback(std::move(cb));
 }
 
 } // namespace protocol

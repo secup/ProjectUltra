@@ -49,7 +49,7 @@ diverged from the production ModemEngine PHY wrapper and kept producing misleadi
 results; see docs/CHANGELOG.md):
 - `tools/gui_qso_scenario.sh` — **PRIMARY full-protocol + faithful fade/throughput gate.**
   Two real `ultra_gui -sim` instances over a live `ota_simulator serve` channel:
-  PING/PONG → CONNECT → MODE_CHANGE → ALPHA→BRAVO file transfer → DISCONNECT, real-time.
+  CONNECT → MODE_CHANGE → ALPHA→BRAVO file transfer → DISCONNECT, real-time.
   `tools/gui_qso_scenario.sh --channel good --snr-db 20 --seed 42 --expect-rate R3/4 --file-kb 21 --out /tmp/X`
   → reads `summary.env` (`RESULT=PASS`, `FILE_CRC_OK_COUNT`, `GOODPUT_BPS`). Run in background.
 - `ctest --test-dir build --output-on-failure -j4` — unit/regression gate (the real PHY,
@@ -125,9 +125,12 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 - DATA frames in a session are compact (2026-11-11, INV-MCDPSK-FRAME-001; the only path since its switch `ULTRA_MCDPSK_COMPACT_FRAME` was frozen 2026-11-29, 8fe92b8f):
   one turbo codeword of the session's codewords x 648 bits, 4-byte header, CRC seeded from the two
   callsign hashes; fixed length, so a failed frame no longer ends the burst. Control frames stay v2.
-- Fast first CONNECT (2026-12-04; auto is the only behaviour since its switch `ULTRA_FAST_HANDSHAKE` was deleted the same day): when the PONG read >= 6 dB the
-  initiator's first CONNECT is one R1/2 codeword on DBPSK (half the symbols); retries robust, replies mirror,
-  every receiver tries it (INV-HANDSHAKE-FAST-001). Connect 14.4 -> 11.0 s wideband, 24.9 -> 18.0 s 500 Hz.
+- The CONNECT opens the call (2026-12-10; PING/PONG and `ConnectionState::PROBING` removed,
+  BUG-PING-ANSWERED-BY-ANY-STATION: a bare chirp carried no address, so every idle station answered every
+  PING). The first CONNECT is the robust 2-codeword DBPSK frame, keyed after listen-before-talk
+  (INV-CONNECT-LBT-001); retries are the 16-FSK frame, jittered, `connect_retries` 6. The fast first CONNECT
+  (one R1/2 codeword, INV-HANDSHAKE-FAST-001) read the PONG and is no longer sent; receivers still try it
+  (REMOVAL_BACKLOG R26a). A close grace ends on a CONNECT addressed to the station (INV-CLOSE-GRACE-CALL-001).
 - Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–3, capped by `kMcDpskMaxWindow`)** via `mcDpskWindowSizeForTiming` (not fixed window=1). DATA frames are compact (see above); the variable-codeword v2 DATA chain was deleted 2026-12-04. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in `streaming_mcdpsk_decode.cpp`.
 
 ### Mode 2: OFDM (wideband; entry floors: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)
@@ -178,11 +181,10 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   The floor (2026-12-04): a 500 Hz session now carries data at AWGN -3..0 dB (it connected there and then
   died): until the EVM window decides, a climb goes only to what the measured frames rate reliable; a
   descriptor decoded late protects its group from the search's load-shed; a switch to QPSK R1/4-R2/3 keeps
-  the chirp anchor (`rateSwitchCarriesAnchor`); the noise-gap PING verdict is taken at the PING window
-  (not by a station that keyed its own PING: call collisions).
+  the chirp anchor (`rateSwitchCarriesAnchor`).
 
 ### Mode Selection Flow
-1. Connection starts in MC-DPSK for PING/PONG/CONNECT (wideband or narrowband chirp).
+1. Connection starts in MC-DPSK for CONNECT/CONNECT_ACK (wideband or narrowband chirp).
 2. Dual-listen detects chirp type → sets BandwidthMode (WIDE/NARROW).
 3. After CONNECT_ACK, SNR measured, mode negotiated on the selection SNR (`connectSelectionSnrDb`: the reading, plus the fading basis bounded by the physical measurement): below the class floor (AWGN 0.5 / Good 2.0 / Moderate 14, judged after the 2.9 dB PAPR correction: OFDM from dial ~3 dB on AWGN, ~2.5 dB on Good; the follow's up-crossing keeps 2.5 / 5 on its data-scale readings, BUG-FOLLOW-ENTRY-TWO-SCALES) stay MC-DPSK, at or above → OFDM_CHIRP; narrowband → OFDM_NARROW. The fading index cannot tell ITU Poor from Good (it reads ~0.5-0.65), so a Poor 15 dB channel selects ~17 dB and runs OFDM QPSK R1/2 (GUI 2026-11-13: 5/5 seeds, ~390 bps, the same with an 8 dB Good floor). Nor Good from Moderate: since 2026-12-06 the index classes AWGN or fading only, and Moderate comes from the Doppler-coherence verdict alone (INV-FADING-CLASS-001; one faded 16-FSK CONNECT reading 0.99 had held a Good 5 dB session on MC-DPSK).
 4. Waveform follow (2026-11-11, INV-FOLLOW-001, dual-listen; always on since 2026-12-04, when crossing by agreement and then the `ULTRA_WAVEFORM_FOLLOW` switch were deleted): a connected wideband session
@@ -252,7 +254,8 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   burst channel observation, whose value nothing read, and was deleted 2026-12-06 (the binding
   now only tells the receiver the OFDM channel has been measured, `noteBurstChannelMeasured`;
   docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §3).
-- AWGN calibration: `SimulatedChannel` AWGN sized from `encodePing()` in-band RMS
+- AWGN calibration: `SimulatedChannel` AWGN sized from the MC-DPSK chirp preamble's
+  (`StreamingEncoder::encodeChirpPreamble()`, `encodePing()` until 2026-12-10) in-band RMS
   `0.3048` — a NOISE-REFERENCING CONVENTION defined over the 50-2950 Hz band, **not** a filter
   in the RX signal path: the RX path has no band filter (the never-applied `rx_filter_` was
   deleted 2026-12-06); only `tx_filter_` is applied (`modem_engine.cpp:962`). OTASim dial offset: `gui_qso_scenario.sh
@@ -515,7 +518,7 @@ mkdir build && cd build && cmake .. && make -j4
 ./ultra_gui -sim -rec  # with audio recording
 
 # CLI
-./ultra ptx ping -s MYCALL | aplay -f FLOAT_LE -r 48000      # PING probe
+./ultra ptx connect -s MYCALL -d THEIRCALL | aplay -f FLOAT_LE -r 48000  # CONNECT
 ./ultra ptx "Hello" -s MYCALL -d THEIRCALL -m 16qam -r r3_4 -o msg.wav  # DATA as a session sends it
 ./ultra prx recording.wav          # decode every frame: MC-DPSK + every OFDM rung + the monitor station (a session's OFDM DATA), any WAV rate
 # ptx/prx run ModemEngine (joinConnectedSession), the GUI's modem path; CTest CliLoopback
@@ -537,7 +540,7 @@ src/gui/modem/   ModemEngine — TX/RX audio processing
 src/ofdm/        OFDM modulator/demodulator/equalizer
 src/psk/         Multi-carrier DPSK (the single-carrier module was deleted 2026-12-04, 9201193b)
 src/fec/         LDPC encoder/decoder
-src/protocol/    Protocol v2 (PING/CONNECT/DATA/DISCONNECT), waveform selection
+src/protocol/    Protocol v2 (CONNECT/DATA/DISCONNECT), waveform selection
 src/sync/        ChirpSync, CFO/SCO trackers, SyncController
 src/waveform/    IWaveform interface + implementations
 tools/           gui_qso_scenario.sh (faithful gate), measure_ack_fer, ota_simulator
@@ -592,7 +595,7 @@ Selection (connect pick, then the waveform follow): below the class floor (AWGN 
 4. File transfer: DATA_START/DATA_END not fully implemented.
 
 ## Protocol v2 Flow
-PING/PONG (DPSK) → CONNECT/CONNECT_ACK (DPSK) → MODE_CHANGE/ACK (SNR-negotiated) → DATA/ACK (negotiated waveform) → DISCONNECT/ACK. Full frame formats: `docs/PROTOCOL_V2.md`.
+CONNECT/CONNECT_ACK (DPSK; PING/PONG removed 2026-12-10) → MODE_CHANGE/ACK (SNR-negotiated) → DATA/ACK (negotiated waveform) → DISCONNECT/ACK. Full frame formats: `docs/PROTOCOL_V2.md`.
 
 ---
 

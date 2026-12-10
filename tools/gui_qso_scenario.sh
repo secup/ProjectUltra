@@ -7,7 +7,8 @@
 # Drives two real `ultra_gui -sim` instances (ALPHA, BRAVO) through a live
 # `ota_simulator serve` channel. The default remains the full connected one-way
 # file-transfer scenario:
-# PING/PONG -> CONNECT -> MODE_CHANGE -> ALPHA->BRAVO file transfer -> DISCONNECT.
+# CONNECT -> MODE_CHANGE -> ALPHA->BRAVO file transfer -> DISCONNECT (the CONNECT opens the call; a
+# PING / PONG probe preceded it until 2026-12-10).
 # `--message-only` selects the interactive-message scenario instead: ALPHA sends
 # one or more numbered messages, BRAVO optionally replies once, and PASS requires
 # exact application-text delivery plus terminal DELIVERED status on each sender.
@@ -383,7 +384,7 @@ esac
 # src/sync/chirp_sync.hpp; CONNECT carriers and tones 500-2500 Hz). Measured 2026-12-08 (Windows, AWGN 20,
 # seed 42, 4 KB): 300-2100 (75 % of the sweep) PASS; 300-1800 (62.5 %), 300-1500 and 900-2100 (50 %) and
 # 1250-1750 (21 %) never connected - no PONG (BUG-PING-SSB-FILTER-TRAINING-UNSEEN). Since 2026-12-09 the
-# PING is answered there; the CONNECT then rarely decodes (300-1800 / 300-1500 / 900-2100, 2 seeds each: 1
+# PING was answered there; the CONNECT then rarely decodes (300-1800 / 300-1500 / 900-2100, 2 seeds each: 1
 # of 6 connected, BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER). Below 70 % of the sweep (1680 Hz) only a 500 Hz
 # station connects: an operator with that filter selects 500 Hz. --narrow-filter-wideband measures the edge.
 if [[ -n "$RX_FILTER" ]]; then
@@ -397,7 +398,7 @@ if [[ -n "$RX_FILTER" ]]; then
   (( overlap < 0 )) && overlap=0
   if (( overlap * 100 < 70 * (chirp_hi - chirp_lo) )) && [[ "$BANDWIDTH" != "500" ]] \
      && (( ! NARROW_FILTER_WIDEBAND )); then
-    echo "--rx-filter $RX_FILTER passes $overlap of the 2400 Hz wideband PING chirp (300-2700 Hz); below"          "1680 Hz (70 %) a wideband CONNECT rarely decodes (measured: 300-2100 passes, 300-1800 connected"          "1 of 2). Add --bandwidth 500, widen the filter, or --narrow-filter-wideband to measure it." >&2
+    echo "--rx-filter $RX_FILTER passes $overlap of the 2400 Hz wideband handshake chirp (300-2700 Hz); below"          "1680 Hz (70 %) a wideband CONNECT rarely decodes (measured: 300-2100 passes, 300-1800 connected"          "1 of 2). Add --bandwidth 500, widen the filter, or --narrow-filter-wideband to measure it." >&2
     exit 2
   fi
 fi
@@ -1238,7 +1239,7 @@ if [[ -n "$THIRD_CALLER" ]]; then
 fi
 
 sleep 12
-if ! grep -Eq 'searchForSync|CCA:|Connection state changed|Sending PING|auto-connecting|configured for' "$ALPHA_LOG" 2>/dev/null; then
+if ! grep -Eq 'searchForSync|CCA:|Connection state changed|Sending CONNECT|auto-connecting|configured for' "$ALPHA_LOG" 2>/dev/null; then
   echo "RESULT=FAIL reason=freeze_guard alpha_log=$ALPHA_LOG bravo_log=$BRAVO_LOG" | tee -a "$SUMMARY"
   exit 1
 fi

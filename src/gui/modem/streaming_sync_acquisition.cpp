@@ -1655,16 +1655,6 @@ void StreamingDecoder::checkIfReadyToDecode() {
                       static_cast<unsigned long long>(lock_abs));
         }
     }
-    // EARLY PING VERDICT: a disconnected MC-DPSK frame is first released once its PING window
-    // has arrived (PATH1's silence test reads nothing else), so a bare chirp is answered ~1.6 s
-    // sooner. decodeCurrentFrame holds anything that is not a silent PING for the full
-    // requirement (ping_window_checked_sync_pos_), so no other decision sees fewer samples.
-    if (!connected_ && mode_ == protocol::WaveformMode::MC_DPSK && pending_total_cw_ == 0 &&
-        requirement.mode == decode_policy::DecodeSampleMode::ControlPeek &&
-        ping_window_checked_sync_pos_ != sync_position_ + 1) {
-        requirement.samples = std::min(requirement.samples, pingWindowSamples());
-    }
-
     static constexpr int kAudioSampleRateHz = 48000;
     const int required_audio_ms = static_cast<int>(
         (requirement.samples * 1000 + kAudioSampleRateHz - 1) / kAudioSampleRateHz);

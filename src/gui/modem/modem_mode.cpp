@@ -97,7 +97,7 @@ void ModemEngine::setWaveformMode(protocol::WaveformMode mode) {
     }
 
     // Update StreamingDecoder to use the new waveform
-    // When disconnected, always use MC_DPSK for PING detection (chirp-based sync)
+    // When disconnected, always use MC_DPSK for the handshake (chirp-based sync)
     if (streaming_decoder_ && !flip) {
         protocol::WaveformMode decoder_mode = connected_ ? mode : protocol::WaveformMode::MC_DPSK;
         if (connected_ && protocol::isOFDMMode(mode)) {
@@ -332,7 +332,7 @@ void ModemEngine::setConnected(bool connected) {
         // ModemEngine across multiple sessions must perform the same RX/TX
         // state reset on disconnect that ultra_tnc does, otherwise the next
         // session's first CONNECT_ACK gets rejected at the early
-        // `cw_ok=0/cw_fail=0/is_ping=0` path because stale negotiated
+        // `cw_ok=0/cw_fail=0` path because stale negotiated
         // modulation/code-rate, encoder mode, and cached peer CFO survive
         // the session boundary. Audio-engine pause/drain/resume is handled
         // by the App layer around this call (see app.cpp connection-changed
@@ -356,7 +356,13 @@ void ModemEngine::setConnected(bool connected) {
         data_code_rate_ = CodeRate::R1_4;
         peer_cfo_hz_ = 0.0f;
         peer_cfo_known_ = false;
-        last_probe_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
+        // The call's tone reading ends with it: the decoders' tone-ACK search falls back to the
+        // acquisition range (the next call's CONNECT_ACK wait), never this session's reverse link.
+        reverse_tone_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
+        reverse_tone_cfo_halfwidth_hz_ = 0.0f;
+        forEachRxDecoder([](StreamingDecoder* d) {
+            d->setToneAckHandshakePrior(std::numeric_limits<float>::quiet_NaN(), 0.0f);
+        });
         // The session's call is over: the next one decides its own bandwidth (the decoder's half
         // ran in its reset and setMode above).
         setCallNarrowband(false);

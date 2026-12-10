@@ -350,10 +350,6 @@ add_executable(test_connection_call_collision test_connection_call_collision.cpp
 target_link_libraries(test_connection_call_collision PRIVATE ultra_core)
 add_test(NAME ConnectionCallCollision COMMAND test_connection_call_collision)
 
-add_executable(test_connection_pong_delay test_connection_pong_delay.cpp)
-target_link_libraries(test_connection_pong_delay PRIVATE ultra_core)
-add_test(NAME ConnectionPongCarrierSenseCallback COMMAND test_connection_pong_delay)
-
 add_executable(test_tnc_lock_order test_tnc_lock_order.cpp)
 target_link_libraries(test_tnc_lock_order PRIVATE ultra_core)
 add_test(NAME TncLockOrder COMMAND test_tnc_lock_order)
@@ -655,22 +651,9 @@ target_include_directories(test_streaming_frame_policy PRIVATE
 target_link_libraries(test_streaming_frame_policy PRIVATE ultra_core)
 add_test(NAME StreamingFramePolicy COMMAND test_streaming_frame_policy)
 
-add_executable(test_ping_detector
-    test_ping_detector.cpp
-    ${ULTRA_STREAMING_DECODER_SOURCES}
-)
-target_include_directories(test_ping_detector PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src
-)
-target_compile_definitions(test_ping_detector PRIVATE
-    PROJECT_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-)
-target_link_libraries(test_ping_detector PRIVATE ultra_core)
-add_test(NAME PingDetector COMMAND test_ping_detector)
-
-# INV-PING-SPECTRAL-001 (BUG-PING-CLASSIFIER-CRASH): the PING verdict's noise arm - its exact
+# INV-PING-SPECTRAL-001 (BUG-PING-CLASSIFIER-CRASH): the lock gap reading (the connected MC-DPSK OFDM-anchor test) - its exact
 # false-alarm rate on noise with and without an atmospheric crash, level-free, interferer excision,
-# the broadband guard - and end to end through ModemEngine at receive gains -40/0/+10 dB.
+# the broadband guard, the OFDM LTS-pair test, a receive filter narrower than the chirp.
 if(TARGET ultra_modem_engine_tools)
     add_executable(test_ping_gap_spectral test_ping_gap_spectral.cpp)
     target_link_libraries(test_ping_gap_spectral PRIVATE ultra_modem_engine_tools)
@@ -1098,26 +1081,20 @@ target_link_libraries(test_monitor_traffic PRIVATE ultra_core ota_channel_core)
 add_test(NAME MonitorTraffic COMMAND test_monitor_traffic)
 set_tests_properties(MonitorTraffic PROPERTIES TIMEOUT 300)
 
-# The close grace hears PINGs (BUG-DISCONNECT-GRACE-DEAF-TO-PING, INV-CLOSE-GRACE-PING-001): a
-# StationCore station ends its grace on a PING and answers it on the PING's bandwidth, still
-# re-acknowledges a repeated DISCONNECT, and the peer's DISCONNECT at low SNR never ends a grace.
-add_executable(test_close_grace_ping
-    test_close_grace_ping.cpp
+# The close grace hears calls (BUG-DISCONNECT-GRACE-DEAF-TO-PING, INV-CLOSE-GRACE-CALL-001): a
+# StationCore station ends its grace on a CONNECT to it and answers it on the CONNECT's bandwidth,
+# still re-acknowledges a repeated DISCONNECT, and ignores a CONNECT to another station.
+add_executable(test_close_grace_call
+    test_close_grace_call.cpp
     ${ULTRA_MODEM_ENGINE_SOURCES}
 )
-target_include_directories(test_close_grace_ping PRIVATE
+target_include_directories(test_close_grace_call PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
 )
-target_link_libraries(test_close_grace_ping PRIVATE ultra_core ota_channel_core)
-add_test(NAME CloseGracePing COMMAND test_close_grace_ping)
-set_tests_properties(CloseGracePing PROPERTIES TIMEOUT 600)
-# The bench half (the peer's DISCONNECT at -3..6 dB never ends a grace; a PING at 10 dB always does):
-# 160 fresh receivers, 26 of the sanitizer job's 60 minutes (CI 2026-12-05 timed out twice on it).
-# Label "slow" like the other Monte-Carlo gates: every Release test job runs it; the grace gate's
-# code runs under ASan in CloseGracePing.
-add_test(NAME CloseGracePingBench COMMAND test_close_grace_ping --bench)
-set_tests_properties(CloseGracePingBench PROPERTIES LABELS slow TIMEOUT 600)
+target_link_libraries(test_close_grace_call PRIVATE ultra_core ota_channel_core)
+add_test(NAME CloseGraceCall COMMAND test_close_grace_call)
+set_tests_properties(CloseGraceCall PROPERTIES TIMEOUT 600)
 
 # The GUI main thread reconfiguring a receiving engine while its decode thread runs (the race check
 # under ThreadSanitizer; a smoke test otherwise).
@@ -1346,8 +1323,7 @@ if(TARGET ota_simulator)
     # ULTRA_RUN_SLOW_SCENARIO_TESTS) were removed 2026-11-23: their runner drove the retired
     # SimulatedStation and was deleted with it on 2026-05-30, so they could not run at all. What
     # they covered runs on the production stations now: tools/tnc_scenario.py (two real ultra_tnc
-    # over OTASim; the TncScenario* tests below), tools/gui_qso_scenario.sh, and the real-radio
-    # PING captures in CTest PingDetector.
+    # over OTASim; the TncScenario* tests below) and tools/gui_qso_scenario.sh.
 endif()
 
 ultra_enable_test_warnings(
@@ -1411,7 +1387,6 @@ ultra_enable_test_warnings(
     test_streaming_decode_policy.cpp
     test_burst_stale_geometry.cpp
     test_streaming_frame_policy.cpp
-    test_ping_detector.cpp
     test_streaming_signal_policy.cpp
     test_sync_controller_phase.cpp
     test_snr_source_routing.cpp

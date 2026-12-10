@@ -71,7 +71,7 @@ constexpr int kCp = 128;          // cyclic prefix samples
 constexpr int kStride = kNfft + kCp;            // 1152 samples / OFDM symbol
 constexpr float kTsym = static_cast<float>(kStride) / kFs;  // 0.024 s
 constexpr float kDfHz = static_cast<float>(kFs) / kNfft;    // 46.875 Hz/bin
-constexpr float kTargetRms = 0.3048f;           // matches encodePing() in-band RMS
+constexpr float kTargetRms = 0.3048f;           // the AWGN calibration convention: the chirp preamble's in-band RMS
 
 struct ProbeResult {
     float sigma_cplx_hz = 0.0f;   // Doppler RMS from complex-autocorr regression

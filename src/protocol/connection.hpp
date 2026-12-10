@@ -29,12 +29,14 @@ namespace ultra {
 namespace protocol {
 
 // Connection states
+// The values are what the GUI log prints ("Connection state changed: N") and the replay bundle maker
+// reads back (tools/make_replay_bundle.sh STATE_VALUE): 1 was PROBING (the PING phase, removed
+// 2026-12-10) and stays unused, so a recorded log still reads right.
 enum class ConnectionState {
-    DISCONNECTED,
-    PROBING,       // Sending PING, waiting for PONG (fast presence check)
-    CONNECTING,    // Received PONG, sending full CONNECT
-    CONNECTED,
-    DISCONNECTING
+    DISCONNECTED = 0,
+    CONNECTING = 2,    // Sending CONNECT, waiting for CONNECT_ACK (the CONNECT opens the call)
+    CONNECTED = 3,
+    DISCONNECTING = 4
 };
 
 const char* connectionStateToString(ConnectionState state);
@@ -57,15 +59,19 @@ struct BurstActivity {
 struct ConnectionConfig {
     ARQConfig arq;
     uint32_t disconnect_timeout_ms = 30000;
-    int connect_retries = 10;  // Robust MC-DPSK control attempts
+    // CONNECT attempts per call. The CONNECT opens the call (no presence probe since 2026-12-10), so
+    // this budget is also what a call to an absent station keys: 6 attempts, ~30 s of air over
+    // ~2.5 min wideband (5.05 s frames, 20.2 s + 0..10.1 s retry interval) - the order of the five
+    // PINGs it replaced (100-150 s), and never the 10 x 5 s that would load a frequency for 4 min.
+    int connect_retries = 6;
     // Answer an inbound CONNECT at once. Off ("Ask before accepting calls", TNC LISTEN ASK): the
     // CONNECT is parked and the operator answers it with acceptCall() / rejectCall().
     bool auto_accept = true;
-    // Answer a PING probe with a PONG. A station that takes no calls must not key its
-    // transmitter for one: a TNC host's LISTEN OFF clears this with auto_accept
-    // (BUG-TNC-ANSWERS-WHILE-NOT-LISTENING). The GUI leaves it on (its operator can accept a
-    // call by hand).
-    bool answer_probes = true;
+    // Take calls: an idle station answers (or parks) a CONNECT addressed to it. A station that
+    // takes no calls must not key its transmitter for one: a TNC host's LISTEN OFF clears this
+    // with auto_accept (BUG-TNC-ANSWERS-WHILE-NOT-LISTENING); its CONNECTs go unanswered, as an
+    // absent station's do. The GUI leaves it on (its operator can accept a call by hand).
+    bool answer_calls = true;
 
     uint8_t mode_capabilities = ModeCapabilities::ALL | ModeCapabilities::PHY_MASK_V1;
     WaveformMode preferred_mode = WaveformMode::AUTO;  // Forced waveform (0xFF=AUTO)
@@ -198,11 +204,11 @@ public:
     using LocalCloseCallback = std::function<void()>;
     using DataReceivedCallback = std::function<void(const Bytes& data, bool more_data)>;
 
-    // Ping/Pong callbacks (for fast presence check before full CONNECT)
-    using PingTxCallback = std::function<void()>;  // Request modem to transmit ping
-    using PingReceivedCallback = std::function<void()>;  // Called when receiver detects our ping (incoming call)
+    // A call of this station's own starts (connect()): the frontend begins the modem's per-call
+    // state afresh (ModemEngine::beginOutboundCall) before the first CONNECT is built.
+    using OutboundCallStartCallback = std::function<void()>;
 
-    // State change callback (for internal state transitions like PROBING → CONNECTING)
+    // State change callback (internal state transitions)
     using StateChangedCallback = std::function<void(ConnectionState state, const std::string& info)>;
 
     // File transfer callbacks
@@ -220,7 +226,7 @@ public:
 
     void setAutoAccept(bool auto_accept) { config_.auto_accept = auto_accept; }
     bool getAutoAccept() const { return config_.auto_accept; }
-    void setAnswerProbes(bool answer) { config_.answer_probes = answer; }
+    void setAnswerCalls(bool answer) { config_.answer_calls = answer; }
 
     // --- Connection Control ---
 
@@ -419,25 +425,23 @@ public:
         return close_.grace && state_ == ConnectionState::CONNECTED;
     }
     // In a close grace of either kind: the peer's DISCONNECT is in hand (the responder's, or a crossed
-    // close's) and this station only re-acknowledges a repeat of it. The station hears PINGs there
-    // too (INV-CLOSE-GRACE-PING-001).
+    // close's) and this station only re-acknowledges a repeat of it. The station hears calls there
+    // too (INV-CLOSE-GRACE-CALL-001).
     bool closeGraceActive() const { return close_.grace; }
     // A responder whose CONNECT_ACK the initiator has not yet confirmed: it replays the cached ACK to a
     // repeated CONNECT from its caller (INV-HANDSHAKE-HALFOPEN-001).
     bool awaitingConnectAckConfirmation() const {
         return state_ == ConnectionState::CONNECTED && !is_initiator_ && !connect_ack_frame_.empty();
     }
-    // A PING heard during that grace: its sender is idle - a peer still owed our DISCONNECT ACK
-    // repeats its DISCONNECT, it does not call - so the grace ends here, and the caller answers the
-    // PING as an idle station does. True when this station is idle now (DISCONNECTED).
-    bool endCloseGraceForPing();
+    // A CONNECT addressed to this station heard during that grace (the idle receiver beside the
+    // session decodes it): its sender is idle - a peer still owed our DISCONNECT ACK repeats its
+    // DISCONNECT, it does not call - so the grace ends here, and the CONNECT is answered as an idle
+    // station answers one. True when this station is idle now (DISCONNECTED).
+    bool endCloseGraceForCall(uint32_t dst_hash);
     void setDataReceivedCallback(DataReceivedCallback cb);
 
-    // Ping/Pong (fast presence check)
-    void setPingTxCallback(PingTxCallback cb) { on_ping_tx_ = cb; }
-    void setPingReceivedCallback(PingReceivedCallback cb) { on_ping_received_ = cb; }
+    void setOutboundCallStartCallback(OutboundCallStartCallback cb) { on_outbound_call_start_ = cb; }
     void setStateChangedCallback(StateChangedCallback cb) { on_state_changed_ = cb; }
-    void onPongReceived();  // Call when modem detects response to our PING
 
     // Hand a decoded tone-burst ACK to the protocol. No
     // OFDM frame parse — the payload is already decoded by the receiver's
@@ -484,6 +488,11 @@ public:
     // Session-scoped narrowband override (cleared on disconnect/reset)
     // Set when responder detects narrowband chirp — overrides config_.preferred_mode for this session only
     void setNarrowbandOverride(WaveformMode mode) { narrowband_override_ = mode; }
+    // A CONNECT to this station heard idle or while calling opens the call on its chirp's bandwidth
+    // (BUG-STICKY-NARROWBAND-DETECTION: a narrowband call negotiates OFDM_NARROW, a wideband one does
+    // not, whatever an earlier call was). Any other frame, or a CONNECT inside a session, changes
+    // nothing: a stray call must not re-price a handshake or a session.
+    void noteInboundCallBandwidth(const Bytes& frame, bool narrowband);
 
     // Forced data mode - operator can override SNR-based selection
     // A value the protocol has no mode for (a hand-edited settings.ini) means AUTO: forced onto the
@@ -1025,7 +1034,7 @@ private:
     uint8_t pending_cw_count_ = 0;  // 0 = use applyDataMode's default
     LadderRungId pending_ladder_rung_id_ = LadderRungId::UNKNOWN;
     // The current MODE_CHANGE retry's carrier-sense hold since it came due (bounded by one retry
-    // interval, INV-PING-LBT-001).
+    // interval, INV-CONNECT-LBT-001).
     bool mode_change_busy_holding_ = false;
     uint32_t mode_change_busy_hold_ms_ = 0;
     float pending_snr_db_ = 15.0f;
@@ -1186,7 +1195,7 @@ private:
     static constexpr uint32_t DISCONNECT_ACK_RETRANSMIT_FLOOR_MS = 2000;
     static constexpr int DISCONNECT_ACK_MAX_PROACTIVE_REPEATS_CAP = 2;
 
-    // Calling waveform for PING/CONNECT control frames.
+    // Calling waveform for the CONNECT.
     WaveformMode connect_waveform_ = WaveformMode::MC_DPSK;
 
     // Statistics
@@ -1665,9 +1674,8 @@ private:
     // a deterministic changeover via ACK flag or TURN_REQUEST control.
     // Time since this station yielded its DATA turn with the peer silent (the wait above).
     uint32_t yielded_turn_wait_ms_ = 0;
-    // PING retry jitter (BUG-SIMULTANEOUS-CALL-LOCKSTEP): xorshift state, seeded on first use.
-    uint64_t ping_jitter_rng_state_ = 0;
-    uint32_t pingRetryJitterMs();
+    // Retry jitter (BUG-SIMULTANEOUS-CALL-LOCKSTEP): xorshift state, seeded on first use.
+    uint64_t retry_jitter_rng_state_ = 0;
     uint32_t retryJitterMs(uint32_t span_ms);
     // Audio time since anything was heard from the peer (a frame, a burst group, a tone ACK, an
     // accepted DATA sync): the receiver's link supervision (BUG-IRS-NEVER-NOTICES-LOST-PEER).
@@ -1779,7 +1787,6 @@ private:
     bool drainDeferredArqFailureAbort();
     void configureArqForCurrentDataMode();
     void configureSoftCombineHARQBounds();
-    uint32_t pingTimeoutMsForCurrentProfile() const;
     bool usesBoundedVariableMCDPSKFrames() const;
     LatentRateCandidateGeometry latentRateCandidateGeometryFor(
         Modulation mod, CodeRate rate, bool force_full_group_start) const;
@@ -1939,15 +1946,8 @@ private:
     HandshakeConfirmedCallback on_handshake_confirmed_;
     FullOFDMAnchorExpectedCallback on_full_ofdm_anchor_expected_;
     DataTurnAcquiredCallback on_data_turn_acquired_;
-    PingTxCallback on_ping_tx_;
-    PingReceivedCallback on_ping_received_;
+    OutboundCallStartCallback on_outbound_call_start_;
     StateChangedCallback on_state_changed_;
-
-    // Probing state (PING/PONG fast presence check)
-    int ping_retry_count_ = 0;
-    static constexpr int MAX_PING_RETRIES = 5;  // Try 5 pings before giving up
-    static constexpr uint32_t PING_TIMEOUT_MS = 8000;  // 8 seconds per ping (PING=3.3s + PONG=3.3s + margin)
-    static constexpr uint32_t ROBUST_LOW_PING_TIMEOUT_MS = 20000;
 
     // Handshake state - responder waits for first frame before confirming
     bool is_initiator_ = false;           // True if we initiated the connection
@@ -2023,7 +2023,6 @@ private:
     bool tickDisconnectResponderGrace(uint32_t elapsed_ms);
     // tick()'s per-state steps (connection.cpp). tickConnected runs the CONNECTED stages in
     // order; a stage returning true ended the session, and the tick stops there.
-    void tickProbing(uint32_t elapsed_ms);
     void tickConnecting(uint32_t elapsed_ms);
     void tickConnected(uint32_t elapsed_ms);
     void tickConnectedHoldTimers(uint32_t elapsed_ms);
@@ -2088,10 +2087,9 @@ private:
     // The frame being processed was demodulated as MC-DPSK (set by the frontend before delivery).
     bool last_rx_frame_mcdpsk_ = false;
     Modulation last_rx_frame_mcdpsk_mod_ = Modulation::AUTO;  // its MC-DPSK rung
-    uint32_t probe_defer_ms_ = 0;  // PING retry held by carrier sense (bounded)
-    // The call's first PING is held by carrier sense (bounded like a retry, INV-PING-LBT-001): it
-    // goes out from the PROBING tick once the channel clears.
-    bool first_ping_pending_ = false;
+    // The call's first CONNECT is held by carrier sense (bounded like a retry, INV-CONNECT-LBT-001):
+    // it goes out from the CONNECTING tick once the channel clears.
+    bool first_connect_pending_ = false;
     uint32_t connect_defer_ms_ = 0;  // CONNECT retry held by carrier sense (bounded)
     bool peer_turn_request_mcdpsk_ = false;
     Modulation peer_turn_request_mod_ = Modulation::AUTO;  // the pending TURN_REQUEST arrived on MC-DPSK
@@ -2121,8 +2119,7 @@ private:
     void transmitFrame(const Bytes& frame_data);
     void enterConnected(bool automatic_rate_allowed = true);
     void enterDisconnected(const std::string& reason);
-    void sendFullConnect();  // Send full CONNECT frame after successful PING/PONG
-    void cancelOutboundProbe();
+    void sendCallConnect(bool retry);  // the call's CONNECT (first, or a retry)
     void cancelOutboundConnect();
     // forced_mod: a forced data modulation (the CONNECT's, else this station's environment) names the
     // waveform family where no waveform preference stands.

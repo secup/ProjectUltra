@@ -417,8 +417,6 @@ SessionSummaryResult summarizeSessionJsonl(const std::string& jsonl,
     bool saw_timeout = false;
     bool saw_mode_change_failure = false;
     std::string disconnect_reason;
-    int ping_tx = 0;
-    int pong_rx = 0;
     double last_rx_snr = std::numeric_limits<double>::quiet_NaN();
 
     ModeState mode;
@@ -533,13 +531,6 @@ SessionSummaryResult summarizeSessionJsonl(const std::string& jsonl,
             fault_reasons.push_back(reason);
             if (lowerCopy(reason).find("mode_change") != std::string::npos) {
                 saw_mode_change_failure = true;
-            }
-        } else if (e.event == "ping.tx") {
-            ++ping_tx;
-        } else if (e.event == "ping.rx") {
-            ++pong_rx;
-            if (auto snr = jsonNumberValue(e.fields, "snr_db")) {
-                last_rx_snr = *snr;
             }
         } else if (e.event == "ptt.opened") {
             ptt_opened = true;
@@ -666,22 +657,18 @@ SessionSummaryResult summarizeSessionJsonl(const std::string& jsonl,
 
     std::vector<std::string> suggestions;
     if (!saw_connected && (saw_probing || saw_connecting)) {
-        std::string ping_text = ping_tx > 0 ? "PINGed " + std::to_string(ping_tx) + " times" :
-                                "Connection attempt did not complete";
+        // (An old journal's PROBING state - the PING phase, removed 2026-12-10 - counts as an attempt.)
+        std::string attempt_text = "Connection attempt did not complete";
         if (wall_s > 0.0) {
-            ping_text += " over " + oneDecimal(wall_s) + " s";
+            attempt_text += " over " + oneDecimal(wall_s) + " s";
         }
-        if (pong_rx == 0) {
-            ping_text += ", no PONG received.";
-        } else {
-            ping_text += ", PONG received but CONNECT did not complete.";
-        }
+        attempt_text += ", no CONNECT_ACK received.";
         if (std::isfinite(last_rx_snr)) {
-            ping_text += " Last RX SNR estimate: " + oneDecimal(last_rx_snr) + " dB.";
+            attempt_text += " Last RX SNR estimate: " + oneDecimal(last_rx_snr) + " dB.";
         } else {
-            ping_text += " Last RX SNR estimate: -inf (no chirp detected).";
+            attempt_text += " Last RX SNR estimate: -inf (nothing heard).";
         }
-        suggestions.push_back(ping_text);
+        suggestions.push_back(attempt_text);
         suggestions.push_back("Suggested next steps: verify peer is listening, verify audio path.");
     }
     if (saw_connected && mode.waveform == "MC_DPSK" && !snr_values.empty()) {

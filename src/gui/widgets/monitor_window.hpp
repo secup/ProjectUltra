@@ -88,7 +88,7 @@ public:
     size_t keptFileBytes() const { return kept_bytes_; }
 
 private:
-    enum class RowKind : uint8_t { Frame, Ping, Session, Message, Data, File };
+    enum class RowKind : uint8_t { Frame, Session, Message, Data, File };
     struct Row {
         uint64_t id = 0;
         RowKind kind = RowKind::Frame;

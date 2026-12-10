@@ -58,15 +58,9 @@ Outcome sendConnect(const MultiCarrierDPSKConfig& cfg, bool fast, float snr_db, 
     // A wideband idle decoder in the GUI already runs DBPSK, so the CONNECT wait never switches profile.
     if (decoder_on_dbpsk) decoder.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
 
-    // As on air: the responder first hears (and answers) the initiator's PING, so a CONNECT is expected
-    // - a first-contact receiver may call a sub-1 dB payload a PING at its window (INV-HANDSHAKE-002).
-    StreamingEncoder pinger;
-    pinger.setMode(protocol::WaveformMode::MC_DPSK);
-    pinger.setMCDPSKConfig(cfg);
-    const auto ping = pinger.encodePing();
+    // The CONNECT opens the call (since 2026-12-10 no PING precedes it; the FAST frame is no longer
+    // sent, and its receive half goes with REMOVAL_BACKLOG R26a).
     std::vector<float> audio(2 * 48000, 0.0f);
-    audio.insert(audio.end(), ping.begin(), ping.end());
-    audio.resize(audio.size() + 3 * 48000 / 2, 0.0f);
     const size_t frame_start = audio.size();
     audio.insert(audio.end(), samples.begin(), samples.end());
     audio.resize(audio.size() + 8 * 48000, 0.0f);

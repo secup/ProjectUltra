@@ -892,19 +892,16 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     return result;
 }
 
-std::vector<float> StreamingEncoder::encodePing() {
+std::vector<float> StreamingEncoder::encodeChirpPreamble() {
     applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
-    // PING is just the preamble (chirp) with no data
-    // Always use MC-DPSK waveform for PING
     if (!control_waveform_) {
         control_waveform_ = WaveformFactory::createMCDPSK(mc_dpsk_config_);
     }
-
     auto preamble = control_waveform_->generatePreamble();
-    std::vector<float> ping(preamble.begin(), preamble.end());
+    std::vector<float> out(preamble.begin(), preamble.end());
     last_mcdpsk_chirp_span_ = mcDpskChirpSpan(*control_waveform_);
-    return ping;
+    return out;
 }
 
 std::vector<float> StreamingEncoder::encodeToneBurstAck(

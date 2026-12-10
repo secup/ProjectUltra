@@ -107,6 +107,7 @@ struct ConnectionAdaptiveTestAccess {
     static uint32_t connectRetryIntervalMs(const Connection& c) { return c.connectRetryIntervalMs(); }
     static uint32_t connectControlAirtimeMs(const Connection& c) { return c.connectControlFrameAirtimeMs(); }
     static void makeRetryDueNow(Connection& c) { c.timeout_remaining_ms_ = 1; }
+    static int connectRetryCount(const Connection& c) { return c.connect_retry_count_; }
     static uint32_t publishToneAckCap(Connection& c, size_t frames) {
         c.last_rx_group_frames_ = frames;
         c.tone_ack_burst_frames_ = frames;
@@ -1052,7 +1053,7 @@ void test_mode_change_retry_waits_for_clear_channel_without_spending_budget() {
     CHECK(ConnectionAdaptiveTestAccess::modeChangeRetryCount(c) == 1,
           "only committed clear-channel egress should consume retry budget");
 
-    // Held at most one retry interval (INV-PING-LBT-001): a channel that never reads quiet - a
+    // Held at most one retry interval (INV-CONNECT-LBT-001): a channel that never reads quiet - a
     // carrier, a QRM station, a carrier sense that cannot tell - is keyed over, as the handshake's
     // retries are, instead of stalling the session.
     channel_busy = true;
@@ -1481,8 +1482,8 @@ void test_connect_retry_interval_is_control_airtime_derived() {
         tx_frames.push_back(data);
     });
 
-    CHECK(c.connect("K2DEF"), "connect should start without a ping callback");
-    CHECK(tx_frames.size() == 1, "connect fallback should send initial CONNECT");
+    CHECK(c.connect("K2DEF"), "connect should start the call");
+    CHECK(tx_frames.size() == 1, "connect should send the initial CONNECT");
 
     const uint32_t retry_ms = ConnectionAdaptiveTestAccess::connectRetryInterval(c);
     CHECK(retry_ms > 0, "CONNECT retry interval should be derived from control airtime");
@@ -1490,8 +1491,15 @@ void test_connect_retry_interval_is_control_airtime_derived() {
     c.tick(retry_ms - 1);
     CHECK(tx_frames.size() == 1, "CONNECT should not retry before the airtime-derived interval");
 
-    c.tick(1);
-    CHECK(tx_frames.size() == 2, "CONNECT should retry at the airtime-derived interval");
+    // Every wait, the first included, adds a random back-off of up to half the interval
+    // (BUG-SIMULTANEOUS-CONNECT-LOCKSTEP: two stations calling each other at the same moment).
+    uint32_t waited_ms = retry_ms - 1;
+    while (tx_frames.size() == 1 && waited_ms <= retry_ms + retry_ms / 2u + 100u) {
+        c.tick(100);
+        waited_ms += 100;
+    }
+    CHECK(tx_frames.size() == 2 && waited_ms <= retry_ms + retry_ms / 2u + 100u,
+          "CONNECT should retry within the airtime-derived interval plus its back-off");
 }
 
 void test_disconnect_lost_ack_recovers_without_retry_grace_phase_lock() {
@@ -5044,19 +5052,51 @@ void test_mcdpsk_ack_answering_the_round_repairs_its_lost_tail() {
 }
 
 // BUG-TNC-ANSWERS-WHILE-NOT-LISTENING: a station that takes no calls must not key up to answer a
-// PING; the GUI default (answer) is unchanged.
-void test_ping_answered_only_when_taking_calls() {
-    Connection c;
-    int pongs = 0;
-    c.setPingReceivedCallback([&]() { ++pongs; });
-    c.onPongReceived();
-    CHECK(pongs == 1, "by default an idle station answers a PING");
-    c.setAnswerProbes(false);
-    c.onPongReceived();
-    CHECK(pongs == 1, "a station not taking calls must not answer a PING");
-    c.setAnswerProbes(true);
-    c.onPongReceived();
-    CHECK(pongs == 2, "answering resumes when the station takes calls again");
+// CONNECT (since 2026-12-10 the CONNECT opens the call; it was the PING); the GUI default (answer)
+// is unchanged.
+void test_connect_answered_only_when_taking_calls() {
+    const Bytes call = v2::ConnectFrame::makeConnect(
+        "K2DEF", "W1ABC", ModeCapabilities::ALL, static_cast<uint8_t>(WaveformMode::AUTO)).serialize();
+    auto answered = [](const std::vector<Bytes>& sent) {
+        for (const auto& f : sent) {
+            const auto h = v2::parseHeader(f);
+            if (h.valid && h.type == v2::FrameType::CONNECT_ACK) return true;
+        }
+        return false;
+    };
+    {
+        Connection c;
+        c.setLocalCallsign("W1ABC");
+        std::vector<Bytes> sent;
+        c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
+        c.setAnswerCalls(false);
+        c.onFrameReceived(call);
+        CHECK(sent.empty() && c.getState() == ConnectionState::DISCONNECTED,
+              "a station not taking calls must not answer a CONNECT");
+        c.setAnswerCalls(true);
+        c.onFrameReceived(call);
+        CHECK(answered(sent) && c.getState() == ConnectionState::CONNECTED,
+              "answering resumes when the station takes calls again");
+    }
+    {
+        Connection c;
+        c.setLocalCallsign("W1ABC");
+        std::vector<Bytes> sent;
+        c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
+        c.onFrameReceived(call);
+        CHECK(answered(sent), "by default an idle station answers a CONNECT to it");
+    }
+    {
+        // A CONNECT to another station keys nothing (a PING was answered by every idle station,
+        // BUG-PING-ANSWERED-BY-ANY-STATION).
+        Connection c;
+        c.setLocalCallsign("N0XYZ");
+        std::vector<Bytes> sent;
+        c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
+        c.onFrameReceived(call);
+        CHECK(sent.empty() && c.getState() == ConnectionState::DISCONNECTED,
+              "a CONNECT to another station is not answered");
+    }
 }
 
 // BUG-IRS-NEVER-NOTICES-LOST-PEER: a receiver owed more of a transfer by a peer it no longer hears
@@ -5160,8 +5200,6 @@ void test_unconfirmed_responder_asks_for_turn() {
 // BUG-RTO-SHORTER-THAN-PEER-ACK (receiver side): a one-frame OFDM round leaves the sender an ~8.4 s
 // deadline from key-up; the ACK the receiver keys must end inside it. The 6.8 s rung does not fit
 // after a 2.4 s frame, the 3.4 s rung does.
-// BUG-SIMULTANEOUS-PING-LOCKSTEP: a PING retry waits while the channel is busy (the peer calling us
-// at the same moment), without spending a retry, and keys anyway after one PING timeout of busy.
 // BUG-SIMULTANEOUS-CALL-FADING: a CONNECT retry waits while the channel is busy (the peer's own
 // CONNECT on the air), without spending a retry, and keys anyway after one retry interval of busy.
 void test_connect_retry_listens_before_talking() {
@@ -5173,9 +5211,9 @@ void test_connect_retry_listens_before_talking() {
     });
     bool busy = false;
     c.setChannelBusyQuery([&] { return busy; });
-    c.connect("K2DEF");
-    c.onPongReceived();  // the probe answered: CONNECTING, first CONNECT sent
-    CHECK(c.getState() == ConnectionState::CONNECTING, "a PONG moves the call to CONNECTING");
+    c.connect("K2DEF");  // the CONNECT opens the call: CONNECTING, first CONNECT sent
+    CHECK(c.getState() == ConnectionState::CONNECTING && connects == 1,
+          "connect() sends the first CONNECT on an idle channel");
     const int first = connects;
     const uint32_t interval = ConnectionAdaptiveTestAccess::connectRetryIntervalMs(c);
     ConnectionAdaptiveTestAccess::makeRetryDueNow(c);
@@ -5205,7 +5243,6 @@ void test_connect_retry_hears_the_peer_through_the_decoder() {
         return chirp_recent;
     });
     c.connect("K2DEF");
-    c.onPongReceived();
     const int first = connects;
     const uint32_t interval = ConnectionAdaptiveTestAccess::connectRetryIntervalMs(c);
     ConnectionAdaptiveTestAccess::makeRetryDueNow(c);
@@ -5217,26 +5254,6 @@ void test_connect_retry_hears_the_peer_through_the_decoder() {
     chirp_recent = false;
     for (int i = 0; i < 8 && connects == first; ++i) c.tick(250);
     CHECK(connects > first, "the retry goes out once the peer's frame is over");
-}
-
-void test_ping_retry_listens_before_talking() {
-    Connection c;
-    c.setLocalCallsign("W1ABC");
-    int pings = 0;
-    c.setPingTxCallback([&]() { ++pings; });
-    bool busy = false;
-    c.setChannelBusyQuery([&] { return busy; });
-    c.connect("K2DEF");
-    const int first = pings;
-    CHECK(first == 1, "connect sends the first PING");
-    busy = true;
-    for (int i = 0; i < 60; ++i) c.tick(500);  // 30 s busy: the retry falls due inside it
-    const int during_busy = pings - first;
-    CHECK(during_busy <= 1, "a busy channel holds the PING retry (bounded: at most one keyed over)");
-    busy = false;
-    for (int i = 0; i < 40 && pings - first == during_busy; ++i) c.tick(500);
-    CHECK(pings - first > during_busy, "the retry goes out once the channel clears");
-    CHECK(c.getState() == ConnectionState::PROBING, "no retry budget was spent waiting");
 }
 
 void test_tone_ack_capped_to_sender_deadline() {
@@ -5317,20 +5334,26 @@ void test_peer_closed_reported_at_grace_start() {
     CHECK(acked, "the redial must get a CONNECT_ACK");
 }
 
-// BUG-DISCONNECT-GRACE-DEAF-TO-PING (INV-CLOSE-GRACE-PING-001): a PING heard during the close grace
-// ends it - its sender is idle; a peer still owed the DISCONNECT ACK repeats its DISCONNECT - and is
-// answered as by an idle station. A repeated DISCONNECT is still re-acknowledged. On every waveform;
-// a closer that holds no DISCONNECT of the peer's keeps waiting.
-void test_ping_ends_close_grace() {
+// BUG-DISCONNECT-GRACE-DEAF-TO-PING (INV-CLOSE-GRACE-CALL-001): a CONNECT to this station heard during
+// the close grace ends it - its sender is idle; a peer still owed the DISCONNECT ACK repeats its
+// DISCONNECT - and is answered as by an idle station. A repeated DISCONNECT is still re-acknowledged,
+// and a CONNECT to another station changes nothing. On every waveform; a closer that holds no
+// DISCONNECT of the peer's keeps waiting.
+void test_call_ends_close_grace() {
     const Bytes disc = v2::ControlFrame::makeDisconnect("K2DEF", "W1ABC").serialize();
-    auto acks = [](const std::vector<Bytes>& sent) {
+    const uint32_t us = v2::hashCallsign("W1ABC");
+    const uint32_t other = v2::hashCallsign("N0XYZ");
+    const Bytes redial = v2::ConnectFrame::makeConnect(
+        "K2DEF", "W1ABC", ModeCapabilities::ALL, static_cast<uint8_t>(WaveformMode::AUTO)).serialize();
+    auto count = [](const std::vector<Bytes>& sent, v2::FrameType type, bool disconnect_seq) {
         size_t n = 0;
         for (const auto& f : sent) {
             const auto h = v2::parseHeader(f);
-            if (h.valid && h.type == v2::FrameType::ACK && h.seq == v2::DISCONNECT_SEQ) ++n;
+            if (h.valid && h.type == type && (!disconnect_seq || h.seq == v2::DISCONNECT_SEQ)) ++n;
         }
         return n;
     };
+    auto acks = [&](const std::vector<Bytes>& sent) { return count(sent, v2::FrameType::ACK, true); };
     enum class Fixture { WideOFDM, NarrowOFDM, MCDPSK };
     for (const Fixture fixture : {Fixture::WideOFDM, Fixture::NarrowOFDM, Fixture::MCDPSK}) {
         const std::string name = fixture == Fixture::WideOFDM     ? "wide OFDM"
@@ -5338,10 +5361,8 @@ void test_ping_ends_close_grace() {
                                                                   : "MC-DPSK";
         Connection c;
         std::vector<Bytes> sent;
-        int pongs = 0;
         std::string reason;
         c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
-        c.setPingReceivedCallback([&]() { ++pongs; });
         c.setDisconnectedCallback([&](const std::string& r) { reason = r; });
         if (fixture == Fixture::WideOFDM) {
             ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_2, 15.0f, 0.10f,
@@ -5351,9 +5372,9 @@ void test_ping_ends_close_grace() {
         } else {
             ConnectionAdaptiveTestAccess::makeConnectedMCDPSK(c);
         }
-        CHECK(!c.closeGraceActive() && !c.endCloseGraceForPing() &&
+        CHECK(!c.closeGraceActive() && !c.endCloseGraceForCall(us) &&
                   c.getState() == ConnectionState::CONNECTED,
-              name + ": a PING in a live session (no close grace) must not end it");
+              name + ": a call in a live session (no close grace) must not end it");
 
         c.onFrameReceived(disc, /*physical_turn_complete=*/true);
         CHECK(c.closeGraceActive() && c.peerClosedGraceActive() && acks(sent) == 1,
@@ -5362,21 +5383,20 @@ void test_ping_ends_close_grace() {
         c.onFrameReceived(disc, /*physical_turn_complete=*/true);
         CHECK(c.closeGraceActive() && acks(sent) == 2,
               name + ": a repeated DISCONNECT in the grace is still re-acknowledged");
-        // While the grace runs, the PING path itself answers nothing (the session is not idle).
-        c.onPongReceived();
-        CHECK(pongs == 0 && c.closeGraceActive(),
-              name + ": a PING handed up without ending the grace is not answered");
+        CHECK(!c.endCloseGraceForCall(other) && c.closeGraceActive(),
+              name + ": a CONNECT to another station must not end the grace");
 
-        CHECK(c.endCloseGraceForPing(), name + ": a PING in the grace leaves the station idle");
+        CHECK(c.endCloseGraceForCall(us), name + ": a CONNECT to us in the grace leaves the station idle");
         CHECK(c.getState() == ConnectionState::DISCONNECTED && !c.closeGraceActive() &&
                   reason == "Remote disconnected",
               name + ": the grace ends at once, as its timeout would end it");
-        c.onPongReceived();
-        CHECK(pongs == 1, name + ": the PING is then answered like any idle PING");
         const size_t acks_at_end = acks(sent);
         c.tick(10000);
-        c.onFrameReceived(disc, /*physical_turn_complete=*/true);
-        CHECK(acks(sent) == acks_at_end, name + ": nothing of the old close is keyed afterwards");
+        CHECK(acks(sent) == acks_at_end && c.getState() == ConnectionState::DISCONNECTED,
+              name + ": nothing of the old close is keyed afterwards");
+        c.onFrameReceived(redial);
+        CHECK(count(sent, v2::FrameType::CONNECT_ACK, false) == 1,
+              name + ": the CONNECT is then answered like any idle CONNECT");
     }
 
     // A station that does not take calls has nothing to answer: its grace runs on.
@@ -5386,13 +5406,13 @@ void test_ping_ends_close_grace() {
         c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
         ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R1_2, 15.0f, 0.10f,
                                                         Modulation::QPSK);
-        c.setAnswerProbes(false);
+        c.setAnswerCalls(false);
         c.onFrameReceived(disc, /*physical_turn_complete=*/true);
-        CHECK(!c.endCloseGraceForPing() && c.closeGraceActive(),
-              "not taking calls: a PING must not end the grace");
+        CHECK(!c.endCloseGraceForCall(us) && c.closeGraceActive(),
+              "not taking calls: a CONNECT must not end the grace");
     }
 
-    // A crossed close holds the peer's DISCONNECT too: its grace ends on a PING.
+    // A crossed close holds the peer's DISCONNECT too: its grace ends on a CONNECT to us.
     {
         Connection c;
         std::vector<Bytes> sent;
@@ -5404,64 +5424,74 @@ void test_ping_ends_close_grace() {
         c.disconnect();
         CHECK(c.getState() == ConnectionState::DISCONNECTING && !c.closeGraceActive(),
               "a closer is not in a grace before the peer's DISCONNECT");
-        CHECK(!c.endCloseGraceForPing() && c.getState() == ConnectionState::DISCONNECTING,
-              "a closer without the peer's DISCONNECT keeps waiting for its ACK on a PING");
+        CHECK(!c.endCloseGraceForCall(us) && c.getState() == ConnectionState::DISCONNECTING,
+              "a closer without the peer's DISCONNECT keeps waiting for its ACK on a call");
         c.onFrameReceived(disc, /*physical_turn_complete=*/true);
         CHECK(c.closeGraceActive() && c.getState() == ConnectionState::DISCONNECTING,
               "the peer's crossed DISCONNECT starts the mutual-close grace");
-        CHECK(c.endCloseGraceForPing() && c.getState() == ConnectionState::DISCONNECTED &&
+        CHECK(c.endCloseGraceForCall(us) && c.getState() == ConnectionState::DISCONNECTED &&
                   reason == "Mutual disconnect complete",
-              "a PING ends the mutual-close grace");
+              "a CONNECT to us ends the mutual-close grace");
     }
 }
 
-// INV-PING-LBT-001: a call's first PING listens before it keys, as its retries do. A redial straight
-// after a session keyed its PING over the peer's proactive DISCONNECT ACK copy, and the peer - half
-// duplex - never heard it (BUG-DISCONNECT-GRACE-DEAF-TO-PING).
-void test_first_ping_listens_before_keying() {
+// INV-CONNECT-LBT-001: a call's first CONNECT listens before it keys, as its retries do. A redial
+// straight after a session keyed its first frame over the peer's proactive DISCONNECT ACK copy, and
+// the peer - half duplex - never heard it (BUG-DISCONNECT-GRACE-DEAF-TO-PING).
+void test_first_connect_listens_before_keying() {
+    auto connectsIn = [](const std::vector<Bytes>& sent) {
+        int n = 0;
+        for (const auto& f : sent) {
+            const auto h = v2::parseHeader(f);
+            if (h.valid && h.type == v2::FrameType::CONNECT) ++n;
+        }
+        return n;
+    };
     {
         Connection c;
         c.setLocalCallsign("W1ABC");
-        int pings = 0;
+        std::vector<Bytes> sent;
         bool busy = true;
-        c.setPingTxCallback([&] { ++pings; });
+        c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
         c.setChannelBusyQuery([&] { return busy; });
-        CHECK(c.connect("K2DEF") && c.getState() == ConnectionState::PROBING && pings == 0,
-              "a busy channel holds the call's first PING");
+        CHECK(c.connect("K2DEF") && c.getState() == ConnectionState::CONNECTING && connectsIn(sent) == 0,
+              "a busy channel holds the call's first CONNECT");
         for (int i = 0; i < 20; ++i) c.tick(100);
-        CHECK(pings == 0 && c.getState() == ConnectionState::PROBING,
-              "the first PING stays held while the channel is busy");
+        CHECK(connectsIn(sent) == 0 && c.getState() == ConnectionState::CONNECTING,
+              "the first CONNECT stays held while the channel is busy");
         busy = false;
         c.tick(100);
-        CHECK(pings == 1, "the first PING is keyed as soon as the channel clears");
-        for (int i = 0; i < 75; ++i) c.tick(100);
-        CHECK(pings == 1 && c.getState() == ConnectionState::PROBING,
-              "the PING timeout runs from the PING keyed, not from the call");
+        c.tick(100);
+        CHECK(connectsIn(sent) == 1, "the first CONNECT is keyed as soon as the channel clears");
+        CHECK(ConnectionAdaptiveTestAccess::connectRetryCount(c) == 0,
+              "the held first CONNECT spends no retry");
     }
     {
-        // A channel that never reads clear is keyed over after one PING timeout.
+        // A channel that never reads clear is keyed over after one retry interval.
         Connection c;
         c.setLocalCallsign("W1ABC");
-        int pings = 0;
-        c.setPingTxCallback([&] { ++pings; });
+        std::vector<Bytes> sent;
+        c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
         c.setChannelBusyQuery([] { return true; });
-        CHECK(c.connect("K2DEF") && pings == 0, "an always-busy channel holds the first PING");
+        CHECK(c.connect("K2DEF") && connectsIn(sent) == 0, "an always-busy channel holds the first CONNECT");
+        const uint32_t interval = ConnectionAdaptiveTestAccess::connectRetryIntervalMs(c);
         uint32_t held_ms = 0;
-        while (pings == 0 && held_ms < 60000) {
+        while (connectsIn(sent) == 0 && held_ms < 120000) {
             c.tick(100);
             held_ms += 100;
         }
-        CHECK(pings == 1 && held_ms >= 7900 && held_ms <= 20200,
-              "the hold is bounded by one PING timeout (" + std::to_string(held_ms) + " ms)");
+        CHECK(connectsIn(sent) == 1 && held_ms + 200 >= interval && held_ms <= interval + 300,
+              "the hold is bounded by one retry interval (" + std::to_string(held_ms) + " of " +
+                  std::to_string(interval) + " ms)");
     }
     {
-        // An idle channel: the PING goes at once, as before.
+        // An idle channel: the CONNECT goes at once.
         Connection c;
         c.setLocalCallsign("W1ABC");
-        int pings = 0;
-        c.setPingTxCallback([&] { ++pings; });
+        std::vector<Bytes> sent;
+        c.setTransmitCallback([&](const Bytes& f) { sent.push_back(f); });
         c.setChannelBusyQuery([] { return false; });
-        CHECK(c.connect("K2DEF") && pings == 1, "an idle channel keys the first PING at once");
+        CHECK(c.connect("K2DEF") && connectsIn(sent) == 1, "an idle channel keys the first CONNECT at once");
     }
 }
 
@@ -7036,7 +7066,7 @@ int main() {
     test_mcdpsk_ack_answering_the_round_repairs_its_lost_tail();
     test_synchronous_burst_ack_cannot_overwrite_outer_committed_frames();
     test_single_frame_message_carries_turn_end_marker();
-    test_ping_answered_only_when_taking_calls();
+    test_connect_answered_only_when_taking_calls();
     test_midwindow_binary_geometry_change_regrids_block();
     test_binary_geometry_regrid_resumes_from_confirmed_prefix();
     test_object_after_abandoned_file_is_delivered_whole();
@@ -7047,11 +7077,10 @@ int main() {
     test_receiver_declares_lost_peer_only_past_the_retry_budget();
     test_sender_declares_lost_peer_on_total_silence();
     test_peer_closed_reported_at_grace_start();
-    test_ping_ends_close_grace();
-    test_first_ping_listens_before_keying();
+    test_call_ends_close_grace();
+    test_first_connect_listens_before_keying();
     test_tx_backlog_counts_caller_bytes();
     test_tone_ack_capped_to_sender_deadline();
-    test_ping_retry_listens_before_talking();
     test_connect_retry_listens_before_talking();
     test_connect_retry_hears_the_peer_through_the_decoder();
     test_unconfirmed_responder_asks_for_turn();

@@ -197,11 +197,10 @@ std::string fileStateText(MonitorEvent::FileState state, uint32_t received, uint
 
 ImVec4 colorOf(uint8_t kind) {
     switch (kind) {
-        case 1: return ImVec4(0.55f, 0.75f, 1.0f, 1.0f);  // Ping
-        case 2: return ImVec4(1.0f, 0.85f, 0.35f, 1.0f);  // Session
-        case 3: return ImVec4(0.45f, 1.0f, 0.45f, 1.0f);  // Message
-        case 4: return ImVec4(0.75f, 0.9f, 0.75f, 1.0f);  // Data
-        case 5: return ImVec4(0.6f, 1.0f, 0.9f, 1.0f);    // File
+        case 1: return ImVec4(1.0f, 0.85f, 0.35f, 1.0f);  // Session
+        case 2: return ImVec4(0.45f, 1.0f, 0.45f, 1.0f);  // Message
+        case 3: return ImVec4(0.75f, 0.9f, 0.75f, 1.0f);  // Data
+        case 4: return ImVec4(0.6f, 1.0f, 0.9f, 1.0f);    // File
         default: return ImVec4(0.85f, 0.85f, 0.85f, 1.0f);
     }
 }
@@ -345,15 +344,6 @@ void MonitorWindow::addEvent(const MonitorEvent& ev) {
     row.from = nameOf(ev.from, ev.from_hash);
     row.to = nameOf(ev.to, ev.to_hash);
     switch (ev.kind) {
-        case MonitorEvent::Kind::Ping:
-            row.kind = RowKind::Ping;
-            row.from.clear();
-            row.to.clear();
-            row.what = ev.narrowband ? "PING 500 Hz" : "PING";
-            row.snr = oneDecimal(ev.snr_db, " dB");
-            row.cfo = oneDecimal(ev.cfo_hz, " Hz");
-            row.details = "a station is looking for a peer";
-            break;
         case MonitorEvent::Kind::Frame: {
             row.kind = RowKind::Frame;
             row.what = ev.has_frame_type ? protocol::v2::frameTypeToString(ev.frame_type) : "frame";
@@ -780,7 +770,7 @@ std::string MonitorWindow::logText(int64_t saved_utc_ms) const {
             "details\n";
     text.reserve(text.size() + rows_.size() * 128);
     for (const Row& r : rows_) {
-        if (!show_frames_ && (r.kind == RowKind::Frame || r.kind == RowKind::Ping)) continue;
+        if (!show_frames_ && r.kind == RowKind::Frame) continue;
         text += "  " + padded(utcDateTime(r.utc_ms), 20) + padded(r.from, 9) + padded(r.to, 9) +
                 padded(r.what, 12) + padded(r.mode, 20) + padded(r.snr, 8) + padded(r.cfo, 9) +
                 r.details + "\n";
@@ -822,7 +812,7 @@ void MonitorWindow::renderLog(float height) {
     std::vector<const Row*> shown;
     shown.reserve(rows_.size());
     for (const Row& r : rows_) {
-        if (!show_frames_ && (r.kind == RowKind::Frame || r.kind == RowKind::Ping)) continue;
+        if (!show_frames_ && r.kind == RowKind::Frame) continue;
         shown.push_back(&r);
     }
     ImGuiListClipper clipper;

@@ -666,7 +666,7 @@ def sc_noanswer(rig):
 
 
 def count_tx(rig, station):
-    """Transmissions a station keyed, from its log (PING/PONG, frames, bursts, tone ACKs)."""
+    """Transmissions a station keyed, from its log (frames, bursts, tone ACKs)."""
     path = os.path.join(rig.out, f"{station}.log")
     tag = f"[{station.upper()}] TX"
     with open(path, errors="replace") as f:

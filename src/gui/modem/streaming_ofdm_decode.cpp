@@ -135,12 +135,6 @@ static bool hasInvalidOFDMTraining(IWaveform* waveform, bool is_ofdm, bool conne
         is_ofdm, connected, lts_signal_power, lts_channel_mag);
 }
 
-size_t StreamingDecoder::pingWindowSamples() const {
-    const size_t sps = waveform_ ? static_cast<size_t>(std::max(1, waveform_->getSamplesPerSymbol()))
-                                 : 512;
-    return 9 * sps + std::max(frame_policy::kPingRMSCheckSamples, 3 * sps);
-}
-
 // Robust single-CW LDPC decode with decoder diversity (up to 4 retries)
 // Uses standalone LDPCDecoder for setMinSumFactor (not available via ICodec interface)
 // Pattern matches decodeFixedFrame()'s decoder diversity (frame_v2.cpp)
@@ -340,10 +334,9 @@ struct StreamingDecoder::FrameDecodeAttempt {
     size_t frame_sync_abs = 0;
     bool frame_truncated = false;
     float decode_cfo = 0.0f;
-    // The PING window (preparePingWindow).
-    bool allow_ping_detection = false;
-    size_t ping_training_skip = 0;
-    size_t ping_check_samples = 0;
+    // The lock's training and the window after it (prepareLockWindow), for the gap reading.
+    size_t lock_training_skip = 0;
+    size_t lock_check_samples = 0;
     // The data demodulation (demodulateDataFrame).
     std::chrono::steady_clock::time_point decode_start;
     int expected_codewords = 0;
@@ -393,7 +386,7 @@ struct StreamingDecoder::BurstDescriptorRx {
 // Decodes the frame at sync_position_: slices it from the ring, then runs the stages below in
 // order. Any stage may finish the frame (delivered, consumed, rejected, or held at SYNC_FOUND for
 // more audio); one that falls through leaves the frame to the next. The order is the receiver's
-// hypothesis order: PING window, connected OFDM control frame, MC-DPSK first frame, false lock,
+// hypothesis order: connected OFDM control frame, MC-DPSK first frame, false lock,
 // handshake / burst-start / peek escalation, then the full frame decode and its recoveries.
 void StreamingDecoder::decodeCurrentFrame() {
     if (!waveform_) {
@@ -428,10 +421,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     if (sliceFrameFromRing(ctx)) {
         return;
     }
-    preparePingWindow(ctx);
-    if (decidePingAtWindow(ctx)) {
-        return;
-    }
+    prepareLockWindow(ctx);
     if (runControlFirstOfdmPeek(ctx)) {
         return;
     }
@@ -491,9 +481,6 @@ void StreamingDecoder::decodeCurrentFrame() {
     recoverFrameAtNearbySync(ctx);
     recoverFrameAtCfoStep(ctx);
     undoFailedFrameCfoWalk(ctx);
-    if (emitPingAfterFailedDecode(ctx)) {
-        return;
-    }
 
     recordDecodeTimeAndMetrics(ctx);
     ctx.is_non_data_frame = frame_policy::isNonDataFrame(
@@ -768,42 +755,20 @@ void StreamingDecoder::advancePastFalseOFDMLock(const FrameDecodeAttempt& ctx) {
     }
 }
 
-// The PING classifier's window (a disconnected MC-DPSK decoder only): the training span and the
-// data-gap span the silence and noise-gap tests read.
-void StreamingDecoder::preparePingWindow(FrameDecodeAttempt& ctx) {
-    // PING is a disconnected MC-DPSK chirp-only presence probe. Do not run this
-    // RMS heuristic for connected OFDM light-preamble frames: valid data/control
-    // frames must be accepted or rejected by the demodulator + CRC/FEC path.
-    ctx.allow_ping_detection = !connected_ && mode_ == protocol::WaveformMode::MC_DPSK;
-
-    // ROBUST LOW-SNR IDLE PING (#70): the ping/connect classifier is level/ratio-based
-    // (kPingMaxDataToTrainingRMSRatio = 0.5). A bare PING is just a chirp with a SILENT
-    // data region; at low SNR the broadband noise floods that region (data/train RMS
-    // ratio rises to 0.68-0.88) so a real PING reads as a faded CONNECT and is sent to
-    // wait for a 4-CW frame that never comes -> no PONG -> never connects. A solid
-    // chirp-lock (corr >= floor, gap OK) therefore emits the PING on the chirp signature
-    // alone, independent of the data-region level. Only frames that ALREADY tripped the
-    // pre-LDPC false-lock reject (low LLR) reach the robust emit, so a cleanly decodable
-    // CONNECT/CONNECT_ACK is never short-circuited. Both starvation directions are gated:
-    // initiator #27 by bare_chirp_expected_=FALSE during CONNECTING, responder by the
-    // noise arm's payload test (INV-PING-SPECTRAL-001: strong high-SNR false syncs on a
-    // payload show its concentration and are rejected by the same test).
-    // Every MC-DPSK lock reads its window at the profile's symbol length: the idle PING verdict, and
-    // the connected decoder's OFDM-anchor test (connectedLockIsOfdmAnchor).
+// The lock's training span and the window after it, at the MC-DPSK profile's symbol length: the gap
+// reading (readLockGap) the connected decoder's OFDM-anchor test runs on (connectedLockIsOfdmAnchor).
+void StreamingDecoder::prepareLockWindow(FrameDecodeAttempt& ctx) {
     const size_t mc_dpsk_symbol_samples =
         (!ctx.is_ofdm && waveform_)
             ? static_cast<size_t>(std::max(1, waveform_->getSamplesPerSymbol()))
             : 512;
-    ctx.ping_training_skip = 9 * mc_dpsk_symbol_samples;
-    ctx.ping_check_samples = std::max(
-        frame_policy::kPingRMSCheckSamples, 3 * mc_dpsk_symbol_samples);
-    // pingWindowSamples() must equal this span (the readiness gate releases the frame there).
-    assert(!ctx.allow_ping_detection ||
-           ctx.ping_training_skip + ctx.ping_check_samples == pingWindowSamples());
+    ctx.lock_training_skip = 9 * mc_dpsk_symbol_samples;
+    ctx.lock_check_samples = std::max(
+        frame_policy::kLockGapCheckSamples, 3 * mc_dpsk_symbol_samples);
 }
 
-// The noise arm's measurements for a PING-check log line.
-static std::string pingGapNoiseSummary(const frame_policy::PingGapNoise& g) {
+// The gap reading's measurements for a log line.
+static std::string lockGapSummary(const frame_policy::LockGapReading& g) {
     if (!g.spectral) return "spectral=unread";
     char buf[256];
     std::snprintf(buf, sizeof(buf),
@@ -816,13 +781,13 @@ static std::string pingGapNoiseSummary(const frame_policy::PingGapNoise& g) {
     return buf;
 }
 
-// The noise arm's verdict on this frame's window (INV-PING-SPECTRAL-001): the training, the window
-// after it and the frame's two silent spans - the gap between the chirps and the gap after the down
-// chirp, read from the ring, kSilenceGuardMs trimmed at each end - judged by ping_gap_spectral.
-frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDecodeAttempt& ctx) {
-    frame_policy::PingGapNoise out;
+// The gap reading of this frame's window: the training, the window after it and the frame's two
+// silent spans - the gap between the chirps and the gap after the down chirp, read from the ring,
+// kSilenceGuardMs trimmed at each end - judged by ping_gap_spectral.
+frame_policy::LockGapReading StreamingDecoder::readLockGap(const FrameDecodeAttempt& ctx) {
+    frame_policy::LockGapReading out;
     const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
-    if (!mc || ctx.frame_buffer.size() < ctx.ping_training_skip + ctx.ping_check_samples) {
+    if (!mc || ctx.frame_buffer.size() < ctx.lock_training_skip + ctx.lock_check_samples) {
         return out;
     }
     const MultiCarrierDPSKConfig& profile = mc->getConfig();
@@ -864,9 +829,9 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     std::vector<std::pair<const float*, size_t>> silence;
     for (const auto& s : spans) silence.emplace_back(s.data(), s.size());
     const auto v = ping_gap_spectral::evaluate(
-        plan, static_cast<double>(sync_cfo_), ctx.frame_buffer.data(), ctx.ping_training_skip,
-        ctx.frame_buffer.data() + ctx.ping_training_skip, ctx.ping_check_samples, silence,
-        static_cast<double>(frame_policy::kPingGapInformativeMarginDb), noise_floor.get());
+        plan, static_cast<double>(sync_cfo_), ctx.frame_buffer.data(), ctx.lock_training_skip,
+        ctx.frame_buffer.data() + ctx.lock_training_skip, ctx.lock_check_samples, silence,
+        static_cast<double>(frame_policy::kGapInformativeMarginDb), noise_floor.get());
     out.spectral = v.valid;
     out.training_visible = v.valid && v.training_visible;
     out.concentrated = v.valid && v.concentrated;
@@ -887,254 +852,6 @@ frame_policy::PingGapNoise StreamingDecoder::evaluatePingGapNoise(const FrameDec
     out.unpassed = v.unpassed;
     out.silence_slots = v.silence_slots;
     return out;
-}
-
-// The PING verdict on this frame (frame_policy::evaluatePingFrame): the in-band RMS of the training
-// and of the window for the silence test, and the noise arm's verdict.
-frame_policy::PingFrameDecision StreamingDecoder::evaluatePingDecision(
-    const FrameDecodeAttempt& ctx, bool ldpc_attempted, bool ldpc_decode_succeeded,
-    bool ldpc_magic_valid) {
-    float data_inband_rms = 0.0f;
-    float training_inband_rms = 0.0f;
-    // The spectral reading, in every state: the silence test reads its training visibility and
-    // payload concentration too.
-    frame_policy::PingGapNoise gap_noise = evaluatePingGapNoise(ctx);
-    // PROTOCOL-STATE GATE: the noise arm may only classify PING when a bare chirp is PLAUSIBLE
-    // (idle / probing — bare_chirp_expected_). While CONNECTING the only chirp-locked frame we
-    // expect is the CONNECT_ACK; a deep fade makes its payload read as noise, and PONGing it away
-    // destroys the handshake the peer is retrying (a PONG'd faded CONNECT_ACK -> CONNECT retries ->
-    // half-open). With the arm off the frame is a plain decode failure -> retries/HARQ do their
-    // job. Applied at the single choke point (an unmeasured arm is no noise verdict).
-    if (!bare_chirp_expected_.load(std::memory_order_relaxed)) {
-        gap_noise.measured = false;
-        gap_noise.gap_is_noise = false;
-        gap_noise.gap_is_noise_first_contact = false;
-        gap_noise.informative = false;
-    } else {
-        if (!ctx.frame_buffer.empty()) {
-            // The silence test's in-band ratio: training and window through the signal-band FIR,
-            // one pass over [0, check_end) (the training span settles the filter for the window),
-            // each span's level the median of its 5 ms sub-slot powers (crash-robust,
-            // frame_policy::medianSubSlotRms).
-            FIRFilter gap_filter = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-            const size_t check_start =
-                std::min(ctx.ping_training_skip, ctx.frame_buffer.size());
-            const size_t check_len =
-                std::min(ctx.frame_buffer.size() - check_start, ctx.ping_check_samples);
-            // The first 101 outputs are the filter's own start-up transient.
-            constexpr size_t kGapFilterSettle = 101;
-            constexpr size_t kSub = frame_policy::kPingLevelSubSlotSamples;
-            std::vector<double> train_powers, data_powers;
-            double acc = 0.0;
-            size_t in_sub = 0;
-            for (size_t i = 0; i < check_start; ++i) {
-                const float y = gap_filter.process(ctx.frame_buffer[i]);
-                if (i < kGapFilterSettle) continue;
-                acc += static_cast<double>(y) * static_cast<double>(y);
-                if (++in_sub == kSub) {
-                    train_powers.push_back(acc / static_cast<double>(kSub));
-                    acc = 0.0;
-                    in_sub = 0;
-                }
-            }
-            acc = 0.0;
-            in_sub = 0;
-            for (size_t i = check_start; i < check_start + check_len; ++i) {
-                const float y = gap_filter.process(ctx.frame_buffer[i]);
-                acc += static_cast<double>(y) * static_cast<double>(y);
-                if (++in_sub == kSub) {
-                    data_powers.push_back(acc / static_cast<double>(kSub));
-                    acc = 0.0;
-                    in_sub = 0;
-                }
-            }
-            training_inband_rms = frame_policy::medianSubSlotRms(train_powers);
-            data_inband_rms = frame_policy::medianSubSlotRms(data_powers);
-        }
-    }
-    return frame_policy::evaluatePingFrame(
-        ctx.frame_buffer.data(), ctx.frame_buffer.size(), ctx.ping_training_skip,
-        ctx.ping_check_samples, sync_correlation_, sync_chirp_cfo_hz_,
-        ldpc_decode_succeeded, ldpc_magic_valid, ldpc_attempted,
-        gap_noise, data_inband_rms, training_inband_rms, cfoAcquisitionRangeHz());
-}
-
-// Delivers this frame as a PING (queue, frame and ping callbacks, stats) and resumes the search
-// past it, never past live audio.
-void StreamingDecoder::emitPingFrame(const FrameDecodeAttempt& ctx,
-                                     const frame_policy::PingFrameDecision& ping_decision,
-                                     bool ldpc_attempted) {
-    // A PONG follows (the connection answers a PING while disconnected): from here the
-    // initiator's CONNECT may be on the air, and a pre-decode PING verdict needs proof.
-    connect_frame_plausible_.store(true, std::memory_order_relaxed);
-    LOG_MODEM(INFO, "[%s] PING detected: path1=%d path2=%d ratio=%.3f "
-              "chirp_corr=%.3f gap_error=%.1f chirp_cfo=%.2f Hz ldpc_attempted=%d "
-              "ldpc_ok=%s magic=%s "
-              "SNR=%.1f dB (%s) CFO=%.1f Hz",
-              log_prefix_.c_str(), ping_decision.ping_by_silence ? 1 : 0,
-              ping_decision.ping_by_chirp_lock ? 1 : 0,
-              ping_decision.ratio, ping_decision.chirp_corr,
-              sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
-              ldpc_attempted ? 1 : 0,
-              ldpc_attempted
-                  ? (ping_decision.ldpc_decode_succeeded ? "1" : "0")
-                  : "skipped",
-              ldpc_attempted
-                  ? (ping_decision.ldpc_magic_valid ? "1" : "0")
-                  : "skipped",
-              sync_snr_, snrSourceToString(SNRSource::SYNC_QUALITY), sync_cfo_);
-
-    DecodeResult ping;
-    ping.success = true;
-    ping.is_ping = true;
-    ping.frame_type = v2::FrameType::PING;
-    ping.snr_db = sync_snr_;
-    ping.snr_source = SNRSource::SYNC_QUALITY;
-    ping.sync_quality_db = sync_snr_;
-    ping.cfo_hz = sync_cfo_;
-    ping.sync_correlation = sync_correlation_;
-    ping.ping_training_rms = ping_decision.training_rms;
-    ping.ping_data_rms = ping_decision.data_rms;
-    ping.ping_data_to_training_ratio = ping_decision.ratio;
-    ping.ping_chirp_corr = ping_decision.chirp_corr;
-    ping.ping_gap_error_samples = sync_gap_error_samples_;
-    ping.ping_by_silence = ping_decision.ping_by_silence;
-    ping.ping_by_chirp_lock = ping_decision.ping_by_chirp_lock;
-    ping.ping_payload_absence_proven = frame_policy::payloadAbsenceProvenBeforeDecode(ping_decision);
-    ping.ping_ldpc_attempted = ldpc_attempted;
-    ping.ping_ldpc_decode_succeeded = ping_decision.ldpc_decode_succeeded;
-    ping.ping_ldpc_magic_valid = ping_decision.ldpc_magic_valid;
-
-    {
-        std::lock_guard<std::mutex> qlock(queue_mutex_);
-        frame_queue_.push(ping);
-    }
-
-    if (frame_callback_) {
-        frame_callback_(ping);
-        if (resetDuringDecode(ctx)) {
-            return;
-        }
-    }
-    if (ping_callback_) {
-        ping_callback_(sync_snr_, sync_cfo_);
-        if (resetDuringDecode(ctx)) {
-            return;
-        }
-    }
-
-    {
-        std::lock_guard<std::mutex> slock(stats_mutex_);
-        stats_.pings_received++;
-    }
-
-    // Skip past the PING - but never past live audio. A verdict at the PING window comes before
-    // a codeword's span has arrived; parking the cursor there put it ahead of the write head and
-    // tripped the search's CURSOR-AHEAD guard (an ERROR and a re-anchor on every early verdict).
-    {
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        size_t min_frame = static_cast<size_t>(waveform_->getMinSamplesForFrame());
-        const size_t live_abs = sync_controller_.ring_.total_fed_;
-        const size_t park_abs = std::min(ctx.frame_sync_abs + min_frame, live_abs);
-        sync_controller_.ring_.correlation_pos_ =
-            sync_controller_.ring_.absoluteToRingLocked(park_abs);
-        sync_controller_.ring_.setSearchFloorLocked(park_abs);
-        last_decoded_sync_pos_ = sync_position_;
-    }
-
-    state_ = DecoderState::SEARCHING;
-}
-
-// PATH 2 on the chirp signature: a PING when the frame's chirp lock alone makes it one. True when
-// a PING was emitted.
-bool StreamingDecoder::tryEmitPingByChirpLock(const FrameDecodeAttempt& ctx, const char* reason,
-                                              bool ldpc_attempted) {
-    const auto ping_decision = evaluatePingDecision(ctx, ldpc_attempted, false, false);
-
-    LOG_MODEM(INFO, "[%s] PING check PATH2: ratio=%.3f, "
-              "chirp_corr=%.3f (floor=%.2f), gap_error=%.1f chirp_cfo=%.2f Hz (max=%.0f Hz), "
-              "valid_frame=0, reason=%s, %s "
-              "gap_is_noise=%d informative=%d, path1=%d, path2=%d",
-              log_prefix_.c_str(), ping_decision.ratio,
-              ping_decision.chirp_corr, frame_policy::kPingCorrFloor,
-              sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
-              cfoAcquisitionRangeHz(),
-              reason,
-              pingGapNoiseSummary(ping_decision.gap_noise).c_str(),
-              ping_decision.gap_is_noise ? 1 : 0,
-              ping_decision.gap_test_informative ? 1 : 0,
-              ping_decision.ping_by_silence ? 1 : 0,
-              ping_decision.ping_by_chirp_lock ? 1 : 0);
-
-    if (ping_decision.ping_by_chirp_lock) {
-        emitPingFrame(ctx, ping_decision, ldpc_attempted);
-        return true;
-    }
-    return false;
-}
-
-// The PING checks at the PING window, before any decode: PATH 1 (a silent data gap) and the
-// noise-gap verdict; a slice that is only the window and no PING waits for the full control
-// requirement. True when the frame is finished here (a PING emitted, or held for more audio).
-bool StreamingDecoder::decidePingAtWindow(FrameDecodeAttempt& ctx) {
-    if (ctx.allow_ping_detection) {
-        // PATH 1: clean-cable/AWGN silence after training. LDPC inputs are set
-        // true here only to keep the PATH 2 fallback disabled until LDPC has
-        // actually been attempted below.
-        const auto ping_decision = evaluatePingDecision(ctx, false, true, true);
-
-        LOG_MODEM(INFO, "[%s] PING check: RMS=%.4f, train_RMS=%.4f, "
-                  "ratio=%.3f in-band=%.3f (threshold=%.1f), chirp_corr=%.3f, "
-                  "gap_error=%.1f, path1=%d, skip=%zu, sync_pos=%zu, %s",
-                  log_prefix_.c_str(), ping_decision.data_rms,
-                  ping_decision.training_rms, ping_decision.ratio, ping_decision.inband_ratio,
-                  frame_policy::kPingMaxDataToTrainingRMSRatio,
-                  ping_decision.chirp_corr, sync_gap_error_samples_,
-                  ping_decision.ping_by_silence ? 1 : 0,
-                  ctx.ping_training_skip, sync_position_,
-                  pingGapNoiseSummary(ping_decision.gap_noise).c_str());
-
-        if (ping_decision.ping_by_silence) {
-            emitPingFrame(ctx, ping_decision, false);
-            return true;
-        }
-        // The noise arm's verdict on the same window, without waiting a codeword for it: the gap
-        // reads as noise (INV-PING-SPECTRAL-001), and either no CONNECT can be on the air yet (this
-        // receiver has neither PONGed nor keyed a PING of its own - in a call collision the peer may
-        // answer our PING with a CONNECT) or a payload would have stood out above it. Waiting for
-        // the CW0 slice to fail instead would hold every PING and PONG below the silence ratio's
-        // reach (training under ~5 dB in its band, AWGN <= ~10 dB) one handshake codeword more -
-        // 3.4 s per side on 500 Hz, 1.6 s on wideband (BUG-PING-NOISE-VERDICT-AFTER-CW0).
-        {
-            const auto noise_gap = evaluatePingDecision(ctx, false, false, false);
-            const bool connect_may_be_on_air =
-                connect_frame_plausible_.load(std::memory_order_relaxed) ||
-                own_ping_keyed_.load(std::memory_order_relaxed);
-            if (frame_policy::pingVerdictBeforeDecodeAllowed(noise_gap, connect_may_be_on_air) &&
-                frame_policy::chirpSignatureReal(noise_gap.chirp_corr, noise_gap.chirp_cfo_hz,
-                                                 cfoAcquisitionRangeHz())) {
-                LOG_MODEM(INFO, "[%s] PING by noise gap at the window (%s informative=%d)",
-                          log_prefix_.c_str(), pingGapNoiseSummary(noise_gap.gap_noise).c_str(),
-                          noise_gap.gap_test_informative ? 1 : 0);
-                if (!ctx.frame_truncated) ping_window_checked_sync_pos_ = 0;
-                emitPingFrame(ctx, noise_gap, false);
-                return true;
-            }
-        }
-        // EARLY PING VERDICT: this slice is only the PING window. Not a silent PING, so hold
-        // the frame (sync_position_ untouched) for the full control requirement; the CW0 /
-        // fixed-CONNECT decode and PATH2 then run exactly as before on the full slice.
-        if (ctx.frame_truncated && pending_total_cw_ == 0 &&
-            ping_window_checked_sync_pos_ != sync_position_ + 1) {
-            ping_window_checked_sync_pos_ = sync_position_ + 1;
-            state_ = DecoderState::SYNC_FOUND;
-            return true;
-        }
-        // Full slice: the episode is over. Clear the ring-position key so a later sync at the
-        // same ring index (after a wrap) gets its own early check.
-        if (!ctx.frame_truncated) ping_window_checked_sync_pos_ = 0;
-    }
-    return false;
 }
 
 // Connected OFDM control-first hypothesis: the slice is demodulated at the control profile and its
@@ -1930,7 +1647,6 @@ bool StreamingDecoder::demodulateDataFrame(FrameDecodeAttempt& ctx) {
     waveform_->setFrequencyOffset(ctx.decode_cfo);
 
     ctx.decode_start = std::chrono::steady_clock::now();
-    last_handshake_signature_z_ = 0.0;  // set by this frame's M-FSK handshake attempt, if any
     ctx.expected_codewords = expectedOFDMCodewordsForSamples(ctx.frame_buffer.size());
     ultra::genie::eqTrace().site = "data-main";
     bool ok = processWaveformForCodewords(
@@ -2066,14 +1782,14 @@ void StreamingDecoder::retryBurstMarkerFrameTiming(FrameDecodeAttempt& ctx) {
 // MC-DPSK rate change: the sender changes constellation between bursts (on the receiver's
 // command, or by itself after a timeout) and a lost command leaves either one on the air. A
 // first frame whose first codeword fails here is re-demodulated at the other constellation
-// BEFORE the false-lock and PING verdicts: a DBPSK frame read as DQPSK has near-zero soft
+// BEFORE the false-lock verdict: a DBPSK frame read as DQPSK has near-zero soft
 // bits and would be thrown away as a false lock.
 // True when the frame is finished here (delivered, or waiting for the next stage or the 16-FSK
 // look-ahead); a lost compact DATA first frame is marked for the burst continuation.
 // BUG-LISTENER-LOCKS-OFDM-CHIRP: a connected MC-DPSK decoder - the dual-listen listener in an OFDM
 // session, or the primary while the peer crosses to OFDM - locks every wideband OFDM anchor, whose
 // dual chirp is the MC-DPSK profile's. Its training span then starts with the anchor's LTS pair and
-// carries no MC-DPSK training: the PING verdict's OFDM-anchor test (INV-PING-SPECTRAL-001 item 6,
+// carries no MC-DPSK training: the gap reading's OFDM-anchor test (INV-PING-SPECTRAL-001 item 6,
 // Rayleigh's test on the pair, judged only where the training does not show; 1e-3 on noise). Until
 // 2026-12-06 the decoder staged toward a CONNECT-sized span, failed every decode and shed 4.9 s of
 // audio per anchor, during which a robust frame from the peer went unheard.
@@ -2082,14 +1798,14 @@ bool StreamingDecoder::connectedLockIsOfdmAnchor(FrameDecodeAttempt& ctx) {
         mcDpskStageIndex() != 0) {
         return false;
     }
-    const frame_policy::PingGapNoise g = evaluatePingGapNoise(ctx);
+    const frame_policy::LockGapReading g = readLockGap(ctx);
     mc_lock_training_visible_ = g.measured && g.training_visible;
     mc_lock_training_judged_abs_ = ctx.frame_sync_abs;
     if (!(g.measured && g.ofdm_anchor)) return false;
     ++ofdm_anchor_locks_dropped_;
     LOG_MODEM(INFO, "[%s] Connected MC-DPSK lock is an OFDM anchor (LTS pair z=%.1f/%.1f, no MC-DPSK training "
               "or 16-FSK payload) - dropped, re-searching (%s)",
-              log_prefix_.c_str(), g.ofdm_z, g.ofdm_threshold, pingGapNoiseSummary(g).c_str());
+              log_prefix_.c_str(), g.ofdm_z, g.ofdm_threshold, lockGapSummary(g).c_str());
     return true;
 }
 
@@ -2149,7 +1865,7 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
     } else if (!ctx.is_ofdm && connected_ && mode_ == protocol::WaveformMode::MC_DPSK &&
         !ctx.soft_bits.empty()) {
         // Compact DATA frame first (one turbo codeword, fixed length); anything else — a control
-        // frame, a PING, a lost frame — goes on to the v2 path with the constellation retry.
+        // frame, a lost frame — goes on to the v2 path with the constellation retry.
         if (mcDpskCompactActive()) {
             if (auto compact = decodeMcDpskCompactFirstFrame(ctx.frame_buffer, ctx.decode_cfo,
                                                              ctx.soft_bits)) {
@@ -2238,69 +1954,19 @@ bool StreamingDecoder::rejectUnusableSoftBits(FrameDecodeAttempt& ctx) {
 // confidence is a reliable false-lock signature. A near-zero population is
 // only decisive when it dominates the CW; valid short/tail DATA frames can
 // show a modest near-zero tail after a strong LTS and still decode cleanly.
-// A data-bearing MC-DPSK frame (a CONNECT still arriving) and the full anchor this receiver armed
-// (a faded group) are held; a noise-flooded bare PING is emitted on its chirp lock. True when the
-// frame is finished here.
+// A disconnected MC-DPSK lock (a CONNECT still arriving) and the full anchor this receiver armed
+// (a faded group) are held. True when the frame is finished here.
 bool StreamingDecoder::rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx) {
     const auto llr_quality = signal_policy::evaluatePreSyncLLR(
         ctx.soft_bits.data(), ctx.soft_bits.size(), v2::LDPC_CODEWORD_BITS);
     if (llr_quality.reject_as_false_lock) {
-        // RATIOMETRIC guard (same principle as the 06-14 CONNECT-as-PING fix at
-        // the wait gate ~line 1290): a weak 1-CW peek is only PING/false-lock
-        // evidence when the frame is ratiometrically SILENT. For MC-DPSK, a weak
-        // 1-CW peek on a DATA-BEARING frame (data_rms ~ training_rms, ratio not
-        // silent) is almost always a multi-CW CONNECT/CONNECT_ACK we simply
-        // cannot decode from a single CW yet — NOT a bare-chirp PING. Emitting a
-        // PING here (tryEmitPingByChirpLock runs with ldpc_attempted=false, whose
-        // ping_by_chirp_lock short-circuits to true) fires BEFORE the ratiometric
-        // 4-CW wait gate, so on a quieter analog chain (real soundcards/IONOS) the
-        // initiator PONGed the Pi5's low-level CONNECT_ACK instead of decoding it.
-        // Let a data-bearing MC-DPSK frame fall through to the wait gate (full 4-CW
-        // decode); a genuine silent PING still pings, and OFDM keeps the original
-        // false-lock rejection.
-        bool data_bearing_mcdpsk = false;
-        if (!ctx.is_ofdm && ctx.allow_ping_detection) {
-            const auto reject_ping = evaluatePingDecision(ctx, false, false, false);
-            data_bearing_mcdpsk = !reject_ping.ping_by_silence;
-            // When the data region only LOOKS data-bearing because low-SNR
-            // noise floods a bare PING's silent gap, a solid chirp signature is the
-            // trustworthy discriminator (it carries the chirp's processing gain).
-            // Emit the PING on chirp-lock alone instead of waiting for a CONNECT.
-            // HIGH-SNR-SAFE GATE: the data/train RATIO cannot separate a flooded
-            // PING from a strong false-sync-on-data (BOTH read ratio ~1.0), and an
-            // absolute data-region level breaks on real radios (RX level varies).
-            // The noise arm does (INV-PING-SPECTRAL-001): a bare PING's window holds
-            // noise, spread over every frequency of each symbol at any level, crashes
-            // included; a CONNECT's payload concentrates on its carriers or tones, and
-            // a high-SNR spurious lock on a payload shows that too - both rejected by
-            // the same test. Level-free and crash-blind by construction.
-            // BUG-PONG-JAMS-WEAK-CONNECT: only where the gap test can see a payload.
-            // Under a weak training a CONNECT's payload reads as noise too, and this
-            // emit fires while the frame is still on the air.
-            if (data_bearing_mcdpsk &&
-                frame_policy::pingVerdictBeforeDecodeAllowed(
-                    reject_ping, connect_frame_plausible_.load(std::memory_order_relaxed)) &&
-                frame_policy::chirpSignatureReal(reject_ping.chirp_corr,
-                                                 reject_ping.chirp_cfo_hz,
-                                                 cfoAcquisitionRangeHz())) {
-                LOG_MODEM(INFO, "[%s] robust idle PING by chirp-lock "
-                          "(ratio=%.2f corr=%.2f chirp_cfo=%.2f Hz %s) — gap is NOISE, not data",
-                          log_prefix_.c_str(), reject_ping.ratio,
-                          reject_ping.chirp_corr, reject_ping.chirp_cfo_hz,
-                          pingGapNoiseSummary(reject_ping.gap_noise).c_str());
-                emitPingFrame(ctx, reject_ping, false);
-                return true;
-            }
-            if (data_bearing_mcdpsk) {
-                LOG_MODEM(INFO, "[%s] MC-DPSK weak 1-CW LLRs but data-bearing "
-                          "(ratio=%.2f >= silence, gap_is_noise=%d informative=%d %s) — not a "
-                          "PING yet; falling through to fixed-frame wait",
-                          log_prefix_.c_str(), reject_ping.ratio,
-                          reject_ping.gap_is_noise ? 1 : 0,
-                          reject_ping.gap_test_informative ? 1 : 0,
-                          pingGapNoiseSummary(reject_ping.gap_noise).c_str());
-            }
-        }
+        // A disconnected MC-DPSK lock is a CONNECT until its full frame fails: a weak 1-CW peek
+        // proves nothing about a frame of two DBPSK codewords (or the FAST one at R1/2, or the
+        // 16-FSK retry) at low SNR, so it goes on to the fixed-CONNECT wait. The chirp detector's
+        // noise-referenced threshold (about one false lock per hour of noise) bounds what that
+        // wait costs. Until 2026-12-10 a ratiometrically silent window was a PING here instead.
+        const bool data_bearing_mcdpsk =
+            !ctx.is_ofdm && !connected_ && mode_ == protocol::WaveformMode::MC_DPSK;
         // EXPECTED-ANCHOR IMMUNITY: this gate exists to kill false
         // chirp locks during IDLE search. A strong chirp match found by the
         // full-anchor search WE ARMED (sender resend expected at exactly
@@ -2331,10 +1997,6 @@ bool StreamingDecoder::rejectFalseLockOnWeakLlrs(FrameDecodeAttempt& ctx) {
                       llr_quality.mean_abs,
                       llr_quality.near_zero_fraction * 100.0f);
         } else if (!data_bearing_mcdpsk) {
-            if (ctx.allow_ping_detection &&
-                tryEmitPingByChirpLock(ctx, "pre_ldpc_llr_reject", false)) {
-                return true;
-            }
             LOG_MODEM(INFO, "[%s] False chirp lock rejected: |llr|_avg=%.2f, "
                       "near_zero=%zu/%zu (%.1f%%), soft_bits=%zu — re-searching",
                       log_prefix_.c_str(), llr_quality.mean_abs,
@@ -2566,7 +2228,7 @@ void StreamingDecoder::feedBackOfdmPilotCfo() {
 }
 
 // CW0 peek for MC-DPSK (a 1-CW slice): a frame header declaring more codewords than the slice holds
-// waits for them; a failed CW0 with data energy waits for the fixed CONNECT frame (its FAST
+// waits for them; a failed CW0 waits for the fixed CONNECT frame (its FAST
 // one-codeword stage first on a disconnected decoder). True when the frame waits here.
 bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
     constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
@@ -2596,82 +2258,39 @@ bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
                 }
             }
         } else {
-            const bool wait_for_fixed_connect = [&]() {
-                if (!ctx.allow_ping_detection) {
-                    return true;
-                }
-                const auto ping_decision = evaluatePingDecision(ctx, true, false, false);
-                // Gate the fixed CONNECT decode on the RATIOMETRIC silence test
-                // only — NOT the full is_ping (which also fires on an absolute
-                // data_rms<=0.16 floor via ping_by_chirp_lock). A real CONNECT on
-                // a quieter analog chain (real soundcards/IONOS deliver ~half the
-                // OTASim-calibrated in-band RMS) has data_rms~=training_rms (not
-                // silent) yet a low absolute level; gating on is_ping skipped its
-                // 4-CW decode entirely and PONGed it as a ping, so the handshake
-                // never completed on hardware. A genuine bare-chirp PING is
-                // ratiometrically silent (ping_by_silence), so it still short-
-                // circuits here; an ambiguous low-level frame instead ATTEMPTS the
-                // 4-CW decode, and the post-decode PATH2 fallback (which keeps the
-                // absolute floor) re-classifies it as a ping only if that decode
-                // also fails. Correctness (try to decode) over a fast false PONG.
-                //
-                // gap_is_noise is the noise arm (INV-PING-SPECTRAL-001): the window's
-                // symbols show no payload's concentration on the carriers or tones and
-                // no broadband excess over the frame's own silence, i.e. there is
-                // nothing to decode. Level-free, so it does NOT re-create the hardware
-                // regression above: a real low-level CONNECT still concentrates on its
-                // carriers, fails this test, and proceeds to the full decode. Without
-                // this arm, every noise-flooded probe (ratio > 0.5 once broadband noise
-                // fills the gap, ~10 dB and below) costs the full multi-second wait
-                // before PATH2 can classify it — the responder half of the #70
-                // handshake floor.
-                //
-                // BUG-PONG-JAMS-WEAK-CONNECT: the noise arm decides here only where it
-                // can see a payload (gap_test_informative). A few symbols of a weak
-                // CONNECT read as noise; skipping the decode
-                // would put the PING verdict ~3.4 s into a 4.8 s CONNECT, and the PONG would
-                // key over its last 1.6 s - the responder deafening itself to the frame it is
-                // judging, on every retry. Under a weak training the full frame is decoded
-                // first; PATH2 after that decode still calls a payload-free frame a PING,
-                // and its PONG leaves after the frame did (INV-HALF-DUPLEX-REPLY-001). Until
-                // this receiver has PONGed, no CONNECT can be on the air: first contact keeps
-                // the immediate PONG (pingVerdictBeforeDecodeAllowed).
-                return !frame_policy::pingVerdictBeforeDecodeAllowed(
-                    ping_decision, connect_frame_plausible_.load(std::memory_order_relaxed));
-            }();
-            if (wait_for_fixed_connect) {
-                pending_total_cw_ = v2::kConnectFrameCodewords;
-                // The CONNECT rides the handshake's control profile (#72): size and demodulate it
-                // there, whatever constellation this decoder holds. Not only while connected: after
-                // a session the decoder that ran OFDM becomes the idle MC-DPSK primary still on its
-                // own default constellation (DQPSK), which would size the CONNECT at 90 symbols
-                // instead of 171 and never decode the next caller's
-                // (BUG-SECOND-SESSION-CONNECT-GEOMETRY).
-                const auto handshake = streaming_control_profile::profileForMCDPSK();
-                if (auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
-                    mc && mc->getModulation() != handshake.modulation) {
-                    mc_handshake_saved_waveform_mod_ = mc->getModulation();
-                    mc_handshake_saved_session_mod_ = current_modulation_;
-                    mc->configure(handshake.modulation, handshake.rate);
-                    mc_handshake_profile_frame_ = true;
-                }
-                // FAST handshake frame first (handshake_mfsk.hpp): one R1/2 codeword on
-                // the same DBPSK carriers is due at the first codeword's span; the 2-CW frame after.
-                // Only on a disconnected decoder: only an initiator's FIRST CONNECT goes fast, and a
-                // connected listener waits for CONNECT retries (half-open replay) - staged there, the
-                // stage would be dropped and the retry never decoded (a faded fast CONNECT_ACK
-                // would leave every 16-FSK retry unanswered).
-                if (!connected_) {
-                    pending_total_cw_ = v2::kHandshakeMfskCodewords;
-                    mc_handshake_fast_stage_ = true;
-                }
-                state_ = DecoderState::SYNC_FOUND;
-                LOG_MODEM(INFO,
-                          "[%s] MC-DPSK CW0 failed with data energy; waiting for %d-CW fixed CONNECT frame (%d samples)",
-                          log_prefix_.c_str(), pending_total_cw_,
-                          waveform_->getMinSamplesForCWCount(pending_total_cw_));
-                return true;
+            // CW0 failed: the lock is the fixed CONNECT frame (a caller at a disconnected decoder, a
+            // half-open CONNECT retry at a connected one) until that frame fails too.
+            pending_total_cw_ = v2::kConnectFrameCodewords;
+            // The CONNECT rides the handshake's control profile (#72): size and demodulate it
+            // there, whatever constellation this decoder holds. Not only while connected: after
+            // a session the decoder that ran OFDM becomes the idle MC-DPSK primary still on its
+            // own default constellation (DQPSK), which would size the CONNECT at 90 symbols
+            // instead of 171 and never decode the next caller's
+            // (BUG-SECOND-SESSION-CONNECT-GEOMETRY).
+            const auto handshake = streaming_control_profile::profileForMCDPSK();
+            if (auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+                mc && mc->getModulation() != handshake.modulation) {
+                mc_handshake_saved_waveform_mod_ = mc->getModulation();
+                mc_handshake_saved_session_mod_ = current_modulation_;
+                mc->configure(handshake.modulation, handshake.rate);
+                mc_handshake_profile_frame_ = true;
             }
+            // FAST handshake frame first (handshake_mfsk.hpp): one R1/2 codeword on
+            // the same DBPSK carriers is due at the first codeword's span; the 2-CW frame after.
+            // Only on a disconnected decoder: only an initiator's FIRST CONNECT goes fast, and a
+            // connected listener waits for CONNECT retries (half-open replay) - staged there, the
+            // stage would be dropped and the retry never decoded (a faded fast CONNECT_ACK
+            // would leave every 16-FSK retry unanswered).
+            if (!connected_) {
+                pending_total_cw_ = v2::kHandshakeMfskCodewords;
+                mc_handshake_fast_stage_ = true;
+            }
+            state_ = DecoderState::SYNC_FOUND;
+            LOG_MODEM(INFO,
+                      "[%s] MC-DPSK CW0 failed with data energy; waiting for %d-CW fixed CONNECT frame (%d samples)",
+                      log_prefix_.c_str(), pending_total_cw_,
+                      waveform_->getMinSamplesForCWCount(pending_total_cw_));
+            return true;
         }
     }
     return false;
@@ -3079,55 +2698,6 @@ void StreamingDecoder::recordSyncRecoveryStats(uint64_t recovery_attempts, bool 
     }
 }
 
-// PATH 2 after the decode: a chirp-locked frame that decoded to no valid frame is a PING, unless it
-// carries the M-FSK handshake signature (a handshake frame that did not decode). True when a PING
-// was emitted.
-bool StreamingDecoder::emitPingAfterFailedDecode(FrameDecodeAttempt& ctx) {
-    const DecodeResult& result = ctx.result;
-    if (ctx.allow_ping_detection && !result.success) {
-        // PATH 2: real chirp lock plus no valid LDPC frame. This uses only
-        // discriminator signals the receiver has already computed: the chirp
-        // matched-filter lock/gap and the binary LDPC frame outcome.
-        const bool ldpc_decode_succeeded = result.success;
-        const bool ldpc_magic_valid =
-            ldpc_decode_succeeded && result.frame_data.size() >= 2 &&
-            result.frame_data[0] == 0x55 && result.frame_data[1] == 0x4C;
-        const auto ping_decision =
-            evaluatePingDecision(ctx, true, ldpc_decode_succeeded, ldpc_magic_valid);
-
-        LOG_MODEM(INFO, "[%s] PING check PATH2: ratio=%.3f, "
-                  "chirp_corr=%.3f (floor=%.2f), gap_error=%.1f chirp_cfo=%.2f Hz (max=%.0f Hz), "
-                  "ldpc_ok=%d, magic=%d, %s "
-                  "gap_is_noise=%d informative=%d, path1=%d, path2=%d",
-                  log_prefix_.c_str(), ping_decision.ratio,
-                  ping_decision.chirp_corr, frame_policy::kPingCorrFloor,
-                  sync_gap_error_samples_, ping_decision.chirp_cfo_hz,
-                  cfoAcquisitionRangeHz(),
-                  ping_decision.ldpc_decode_succeeded ? 1 : 0,
-                  ping_decision.ldpc_magic_valid ? 1 : 0,
-                  pingGapNoiseSummary(ping_decision.gap_noise).c_str(),
-                  ping_decision.gap_is_noise ? 1 : 0,
-                  ping_decision.gap_test_informative ? 1 : 0,
-                  ping_decision.ping_by_silence ? 1 : 0,
-                  ping_decision.ping_by_chirp_lock ? 1 : 0);
-
-        // A frame that carries the M-FSK handshake signature is a handshake frame that failed to
-        // decode (a weak CONNECT / CONNECT_ACK, kept for combining), not a PING: no PONG for it
-        // (INV-HANDSHAKE-COMBINE-001). In the decoder, so the GUI, the TNC and the tools all agree;
-        // the GUI's 20 s responder window (app.cpp) covered only the GUI and only one retry.
-        if (ping_decision.is_ping &&
-            last_handshake_signature_z_ >= handshake_mfsk::kSignatureFrameZ) {
-            LOG_MODEM(INFO, "[%s] Not a PING: the frame carries the M-FSK handshake signature "
-                            "(z=%.1f) - a handshake frame that did not decode",
-                      log_prefix_.c_str(), last_handshake_signature_z_);
-        } else if (ping_decision.is_ping) {
-            emitPingFrame(ctx, ping_decision, true);
-            return true;
-        }
-    }
-    return false;
-}
-
 // The frame's decode time and outcome into the stats, and its quality metrics into the result.
 void StreamingDecoder::recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx) {
     DecodeResult& result = ctx.result;
@@ -3279,8 +2849,8 @@ bool StreamingDecoder::deliverDecodedFrame(FrameDecodeAttempt& ctx) {
                       result.snr_db, snrSourceToString(result.snr_source), result.cfo_hz);
         }
     } else {
-        LOG_MODEM(WARN, "[%s] StreamingDecoder: Decode failed (cw_ok=%d, cw_fail=%d, is_ping=%d)",
-                  log_prefix_.c_str(), result.codewords_ok, result.codewords_failed, result.is_ping ? 1 : 0);
+        LOG_MODEM(WARN, "[%s] StreamingDecoder: Decode failed (cw_ok=%d, cw_fail=%d)",
+                  log_prefix_.c_str(), result.codewords_ok, result.codewords_failed);
     }
     return false;
 }
@@ -3335,7 +2905,7 @@ size_t StreamingDecoder::samplesConsumedByFrame(const FrameDecodeAttempt& ctx) {
     // hide the frames after it - an MC-DPSK DISCONNECT 5 s behind an OFDM control frame would never
     // be searched (BUG-MCDPSK-FAILED-SPAN-SKIP, StreamingMCDPSK runControlFrameAtListener). Starting past the
     // training start cannot re-lock the same chirp (it precedes the training).
-    if (!ctx.is_ofdm && !result.success && !result.is_ping && mode_ == protocol::WaveformMode::MC_DPSK) {
+    if (!ctx.is_ofdm && !result.success && mode_ == protocol::WaveformMode::MC_DPSK) {
         const size_t past_training = std::min<size_t>(consumed, CORRELATION_STEP);
         if (past_training < consumed) {
             LOG_MODEM(DEBUG, "[%s] Failed MC-DPSK decode: resuming the search %zu samples past "

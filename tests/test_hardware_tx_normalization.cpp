@@ -148,15 +148,6 @@ struct BurstSpec {
     std::function<std::vector<float>()> build;
 };
 
-std::vector<float> modemPing() {
-    gui::ModemEngine engine;
-    return engine.transmitPing();
-}
-
-std::vector<float> modemPong() {
-    gui::ModemEngine engine;
-    return engine.transmitPong();
-}
 
 std::vector<BurstSpec> operationalBursts() {
     constexpr auto ofdm = protocol::WaveformMode::OFDM_CHIRP;
@@ -166,8 +157,6 @@ std::vector<BurstSpec> operationalBursts() {
         protocol::connection_policy::recommendCWCount(ultra::CodeRate::R1_2, ofdm);
 
     return {
-        {"PING", modemPing},
-        {"PONG", modemPong},
         {"CONNECT", connectFrame},
         {"OFDM data R1/4", [=] { return connectedData(ultra::CodeRate::R1_4, r14_cw); }},
         {"OFDM data R1/2", [=] { return connectedData(ultra::CodeRate::R1_2, r12_cw); }},
@@ -423,7 +412,7 @@ void proof7_disconnectAckUsesFullAnchor() {
 // INV-MCDPSK-CHIRP-PEAK-001: an MC-DPSK burst's dual chirp sits at the peak of the rest of the
 // burst on the final waveform. Before, a PING's chirp rode 6.0 dB under its training's peak and a
 // DBPSK CONNECT's 3.8 dB under its payload's, which cost every handshake that much on a
-// peak-limited transmitter.
+// peak-limited transmitter. (The PING was removed 2026-12-10: the CONNECT opens the call.)
 void proof8_mcDpskChirpAtBurstPeak() {
     const size_t lead = static_cast<size_t>(protocol::connection_policy::txGuardSamplesForMs(
         protocol::connection_policy::configuredTxLeadInMs()));
@@ -449,20 +438,16 @@ void proof8_mcDpskChirpAtBurstPeak() {
         CHECK(std::fabs(step_db) <= 0.3,
               label + " chirp halves at one level (up - down " + std::to_string(step_db) + " dB)");
     };
+    const auto connect = v2::ConnectFrame::makeConnect("ALPHA", "BRAVO", 0xFF, 0x00).serialize();
     {
         gui::ModemEngine engine;
-        check("Proof8 PING", engine.transmitPing());
+        check("Proof8 DBPSK CONNECT", engine.transmit(connect));
+        check("Proof8 16-FSK CONNECT retry", engine.transmit(connect));
     }
     {
         gui::ModemEngine engine;
         engine.setNarrowbandControl(true);
-        check("Proof8 narrowband PING", engine.transmitPing(), 2 * 48000 + 2 * 4800);
-    }
-    {
-        gui::ModemEngine engine;
-        const auto connect = v2::ConnectFrame::makeConnect("ALPHA", "BRAVO", 0xFF, 0x00).serialize();
-        check("Proof8 DBPSK CONNECT", engine.transmit(connect));
-        check("Proof8 16-FSK CONNECT retry", engine.transmit(connect));
+        check("Proof8 narrowband CONNECT", engine.transmit(connect), 2 * 48000 + 2 * 4800);
     }
 }
 

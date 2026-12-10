@@ -13,6 +13,40 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a call opens with its CONNECT; PING/PONG removed (BUG-PING-ANSWERED-BY-ANY-STATION)
+
+**What was broken:** a call opened with a PING, the bare MC-DPSK chirp preamble: no address, no source. Every idle
+station on the frequency answered every PING with a PONG (the GUI always, the TNC while LISTEN), and a calling
+station took ANY bare chirp as its PONG. On a shared frequency every PING keyed every idle transmitter, a PONG
+proved nobody's presence, and a third station could take a PONG meant for another caller and seize the target
+(GUI gate, `--third-caller 20:6`: CHARLIE CONNECTed on BRAVO's PONG to ALPHA and ALPHA's transfer FAILED).
+
+**What changed (wire break, unreleased):** the CONNECT, which names both stations and carries its CRC, is the
+call's first frame. `ConnectionState::PROBING` is gone (value 1 unused), with the PING tick, the PONG handler, the
+engine's PING/PONG transmitters, the decoder's PING verdict, `v2::PingFrame` / `FrameType::PING/PONG` (0x01/0x02
+reserved), the monitor's PING event (`MONITOR PING`), `ultra ptx ping`, `tools/ping_verdict_bench` and
+`lowsnr_floor --fast-policy` (full list: `docs/REMOVAL_BACKLOG.md` R26). What the PING did is now done by the
+CONNECT:
+- the first CONNECT listens before it keys, as its retries do (INV-CONNECT-LBT-001); it is the robust 2-codeword
+  DBPSK frame (the fast 1-codeword frame needed the PONG's SNR), the retries 16-FSK with their random back-off;
+- only a station that takes calls answers, and only a CONNECT addressed to it (`answer_probes` -> `answer_calls`);
+- the call's bandwidth is the CONNECT's own chirp (`setCallNarrowband` on each handshake frame heard while not
+  connected, `Connection::noteInboundCallBandwidth`);
+- a close grace ends on a CRC-verified CONNECT addressed to the station (INV-CLOSE-GRACE-CALL-001, was
+  INV-CLOSE-GRACE-PING-001), answered from the grace's idle receiver. Found while converting its test: that
+  answer was negotiated on a 0 dB "none" reading (the idle receiver delivered the frame without its SNR, the
+  primary decoder having just been reset), so every call answered in a grace opened on MC-DPSK 16-FSK-F at 28 dB.
+  `ModemEngine::deliverIdleReceiverFrame` now delivers it with the evidence a session decoder's frame carries;
+- the tone CONNECT_ACK is searched over +-100 Hz when no PONG seeded the peer's CFO.
+
+**Test verification:** `ConnectionAdaptive` (a CONNECT to another station is never answered; one to us while
+not taking calls is not; a call ends the close grace; the first CONNECT waits for a clear channel, bounded by the
+retry interval), `ConnectionCallCollision` (a CONNECT heard before our first CONNECT left is answered),
+`CloseGraceCall` (3 bandwidth combinations, 30 checks, incl. the session negotiated on the CONNECT's SNR: failed
+before `deliverIdleReceiverFrame`), `CallBandwidth`, `DualListenEngine`, `EncoderRebuildRace`, `ResetFeedRace`,
+`StationTxThread`, `CliLoopback` (the CONNECT now carries the 48 kHz WAV case), `TNCConsole`. Proof (replay
+corpus, GUI A/B, third-caller cells, TNC sweep): see below.
+
 ## 2026-12-10: a 16-FSK first frame is never dropped as an OFDM anchor (BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR)
 
 **What was broken:** the connected MC-DPSK decoder's OFDM-anchor test judged every frame whose DPSK training did

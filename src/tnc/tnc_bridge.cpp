@@ -43,8 +43,8 @@ public:
         engine_.setAutoAccept(auto_accept);
     }
 
-    void setAnswerProbes(bool answer) override {
-        engine_.setAnswerProbes(answer);
+    void setAnswerCalls(bool answer) override {
+        engine_.setAnswerCalls(answer);
     }
 
     bool acceptCall() override { return engine_.acceptCall(); }
@@ -330,12 +330,12 @@ TNCBridge::TNCBridge(ProtocolEnginePort& engine, gui::AudioEngine& audio)
 }
 
 // A TNC takes calls only after its host says LISTEN ON (TNCSession starts not listening). The
-// engine defaults to auto-accept and answering probes, as the GUI wants: without this, a TNC whose
-// host never said LISTEN ON would key up for every PING it hears and accept a CONNECT the host is
+// engine defaults to auto-accept and answering calls, as the GUI wants: without this, a TNC whose
+// host never said LISTEN ON would key up for every CONNECT it hears and accept a call the host is
 // never told about (BUG-TNC-ANSWERS-WHILE-NOT-LISTENING).
 void TNCBridge::applyListen(bool on) {
     engine_.setAutoAccept(on);
-    engine_.setAnswerProbes(on);
+    engine_.setAnswerCalls(on);
     if (!on) {
         engine_.dropParkedCall();  // a call parked under LISTEN ASK is not answered once OFF
     }
@@ -459,7 +459,7 @@ bool TNCBridge::setListenAsk() {
         return false;
     }
     engine_.setAutoAccept(false);
-    engine_.setAnswerProbes(true);
+    engine_.setAnswerCalls(true);
     state_.store(State::LISTENING, std::memory_order_release);
     return true;
 }
@@ -500,10 +500,10 @@ void TNCBridge::startConnect(const std::string& src, const std::string& dst) {
     // already, so the call ends the grace (quietly - the state is READY) and goes out at once. The
     // only cost is to a peer whose ACK faded: it retries its DISCONNECT and gives up on its own.
     if (engine_.peerClosedGraceActive()) {
-        // Drop a queued DISCONNECT-ACK copy with it: left in the TX queue, it delays the PING by
-        // its own airtime, the peer's PONG then meets this station's transmit-to-receive edge and
-        // its first chirp is lost - every quick redial takes a 20 s PING retry (35 s connects
-        // instead of 15 s).
+        // Drop a queued DISCONNECT-ACK copy with it: left in the TX queue, it delays the CONNECT by
+        // its own airtime, the peer's reply then meets this station's transmit-to-receive edge and
+        // its first chirp is lost - every quick redial takes a 20 s retry (35 s connects instead of
+        // 15 s, measured with the PING the CONNECT replaced).
         audio_.clearTxQueue();
         {
             std::lock_guard<std::mutex> lock(ptt_mutex_);
@@ -957,8 +957,7 @@ void TNCBridge::onConnectionChanged(protocol::ConnectionState state, const std::
         local = local_call_;
         if (state == protocol::ConnectionState::CONNECTED) {
             remote_call_ = info;
-        } else if (state == protocol::ConnectionState::PROBING ||
-                   state == protocol::ConnectionState::CONNECTING) {
+        } else if (state == protocol::ConnectionState::CONNECTING) {
             remote_call_ = info;
         }
         remote = remote_call_;
@@ -1215,7 +1214,6 @@ State TNCBridge::toTNCState(protocol::ConnectionState state) {
     switch (state) {
     case protocol::ConnectionState::DISCONNECTED:
         return State::READY;
-    case protocol::ConnectionState::PROBING:
     case protocol::ConnectionState::CONNECTING:
         return State::CONNECTING;
     case protocol::ConnectionState::CONNECTED:
