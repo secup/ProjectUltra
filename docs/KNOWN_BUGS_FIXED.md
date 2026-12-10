@@ -16,6 +16,9 @@ on the closed id or, as SDL2 reuses device slots, pause the newly opened device.
 device and its mode, the pause/resume pair included. SDL's capture callback never takes it, so holding it across
 `SDL_CloseAudioDevice` (which waits for that callback) cannot deadlock; the RX callback the capture thread could call
 is unset everywhere.
+**Cost:** `quiesce_input` runs under the protocol mutex; one that meets a render-thread reopen now waits out
+`SDL_OpenAudioDevice` (~50-300 ms on CoreAudio) with that mutex held, stalling the decode thread holding it for as long.
+Rare (a session's end during a device reset) and inside the 20 s receive ring; the price of ordering the two.
 **Evidence:** code reading (no CTest opens an SDL device). `ultra_gui` / `ultra_tnc` build clean.
 
 ### BUG-TNC-SHUTDOWN-ORDER (FIXED 2026-12-10; threading sweep) — P3: at exit ultra_tnc closed its audio and the server's wakeup socket while the decode thread could still key or post
