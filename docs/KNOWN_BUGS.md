@@ -25,7 +25,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
-Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
+Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA (fixed 2026-12-10),
 BUG-CONNECTED-DATAMODE-OVERTAKEN (P3, fixed 2026-12-09); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
@@ -110,24 +110,6 @@ members all went unsynced never finalizes (its drops count toward it only when m
 lone frame - a message, a turn's first frame - is eaten. Seen on the monitor (BUG-MONITOR-FOREIGN-DESCRIPTOR: the
 group was 23 s old). On a station it needs a peer group lost whole after its descriptor decoded, then a lone frame:
 measure before changing (replay corpus, GUI two-way message gate on Good 5-10 dB).
-
-### BUG-PRX-NO-SESSION-OFDM-DATA (open, 2026-12-07) — P3 (tool): `ultra prx` decodes almost no session OFDM DATA
-`ultra prx` ("decode every frame") decoded 7 of 46 OFDM DATA frames on four corpus recordings (wideband Good 20 /
-Good 5 / Moderate 15, 500 Hz AWGN 20: 1 / 6 / 0 / 0 of the stations' 12 / 20 / 8 / 6), all through the OFDM decoder
-its MC-DPSK session receivers run beside theirs: they alone had the session addresses (a session's compact OFDM
-frames seed their CRC from the two callsign hashes since 2026-11-12). Its OFDM receivers got the addresses and
-PHY_MASK_V1 on 2026-12-07 (`src/main.cpp`, with `-s/-d`; a descriptor also sets the interleaver per group): still 7.
-The cause: each receiver is joined to a connected session from the first sample, locks on the PING / handshake
-chirps as OFDM anchors, and its state never follows the session's. A receiver driven by the events a listener can derive from the
-air decodes them (replay with the journal cut to the connect pick, PHY mask and session state: 159 of 160 DATA
-frames over 12 corpus sessions). Fix: `prx` becomes the monitor's session follower over a file
-(`docs/MONITOR_MODE_DESIGN_2026_12_07.md`). The GUI's `--monitor-ofdm` developer flags joined the same way (removed
-2026-12-07: the GUI's Monitor mode follows sessions like `prx --monitor`).
-**UPDATE 2026-12-07:** `ultra prx --monitor` is that follower (`MonitorStation`, CHANGELOG "Monitor mode steps 1-2"):
-264 of 279 corpus DATA frames from the two recordings of each case, the one-direction replay bound, 0 false. prx's
-default receiver set is unchanged; close this when the default becomes the monitor (with the GUI / TNC monitor,
-step 4). Step 4 (the GUI / TNC monitor) landed 2026-12-07 on the same `MonitorStation`; prx's default is still the
-brute-force set (CTest `CliLoopback` runs it).
 
 ### BUG-TONE-ACK-ERRORED-CRC-PASS (open, 2026-12-08; found in the staircase sweep; measured under the production predicate the same day) — P3 (silent false ACK, low SNR): a real ACK decoded with symbol errors can pass Hamming + CRC-12; production's ARQ test has rejected every one so far
 The 2026-12-08 staircase sweep (tools/measure_ack_staircase monitor, ~37k trials over every rung, a LOOSE bench
