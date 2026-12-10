@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a TNC host's BW500 ends with the host (BUG-TNC-BW-OUTLIVES-HOST)
+
+**What was broken:** a headless TNC host that said BW500 and left left the station at 500 Hz for every next host.
+
+**What changed:** `TNCServer::resetSession` (`src/tnc/tnc_server.cpp`) calls `modem_.setBandwidth(
+TNCSession::kDefaultBandwidthHz)` (2300 Hz, the station's own; `src/tnc/tnc_session.hpp` names the session default).
+
+**Test verification:** `TNCServer` "a host that leaves takes its BW500 with it" fails before, passes after. Full
+ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: the TNC's data port has backpressure (BUG-TNC-DATA-CEILING-UNBOUNDED)
 
 **What was broken:** past its 64 KiB "ceiling" the TNC's data-port staging buffer re-compressed and re-staged itself
@@ -32,7 +42,7 @@ repeated). Full ctest 186/186 (Windows, Release).
 CONNECTs with no host attached, and kept doing so for a next host that never said LISTEN ON.
 
 **What changed:** `TNCServer::resetSession` (`src/tnc/tnc_server.cpp`) also calls `modem_.setListen(false)`, matching
-the fresh session's state; the console re-applies its own LISTEN afterwards. A host's BW500 still persists (open).
+the fresh session's state; the console re-applies its own LISTEN afterwards. A host's BW500: next entry.
 
 **Test verification:** `TNCServer` "a host that leaves takes its LISTEN ON with it" fails before, passes after.
 Full ctest 186/186 (Windows, Release).

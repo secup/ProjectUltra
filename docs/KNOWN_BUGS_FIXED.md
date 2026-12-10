@@ -3,6 +3,16 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-BW-OUTLIVES-HOST (FIXED 2026-12-10; follow-up of BUG-TNC-LISTEN-OUTLIVES-HOST) — P3 (TNC, headless): a host's BW500 outlived the host
+**Root cause:** `TNCServer::resetSession` built a fresh `TNCSession` (2300 Hz) but never told the modem: a host that
+said BW500 and left left the station at 500 Hz - its preferred waveform OFDM_NARROW - for every next host, which
+never asked for it (and whose `CONNECTED ... 2300` the session reported from its own default).
+**Fix:** `resetSession` returns the modem to the station's own bandwidth, `TNCSession::kDefaultBandwidthHz` (2300,
+what `ultra_tnc` starts at; the session's default now names it). Only `ultra_tnc` runs a TNCServer (the GUI embeds
+none), and its console sets no bandwidth, so there is nothing to re-apply.
+**Evidence:** `TNCServer` "a host that leaves takes its BW500 with it": MYCALL, BW500, the host closes. Before: the
+modem stays at 500; after: 2300. ctest 186/186 (Windows Release).
+
 ### BUG-TNC-DATA-CEILING-UNBOUNDED (FIXED 2026-12-10; found in the Windows bug sweep's TNC audit) — P3 (TNC): the data port's 64 KiB "ceiling" bounded nothing
 **Root cause:** the server read the data socket whatever the session held. Past `kDataTxFlushSizeBytes` (64 KiB)
 `TNCSession::handleDataBytes` flushed on EVERY chunk with no check that the modem could take it: the whole buffer
@@ -31,8 +41,7 @@ settings); headless hosts hit it on every exit.
 own default); the console still re-applies its LISTEN after it.
 **Evidence:** `TNCServer` "a host that leaves takes its LISTEN ON with it": MYCALL, LISTEN ON, the host closes. Before:
 the modem's last listen state stays ON; after: OFF. ctest 186/186 (Windows Release).
-**Not changed (open):** a host's BW500 also persists to the next host; resetting the bandwidth here would override the
-GUI's own 500 Hz selector when the TNC runs inside the GUI, so it is left to a decision.
+A host's BW500 persisted the same way: BUG-TNC-BW-OUTLIVES-HOST.
 
 ### BUG-TNC-OVERLONG-LINE-TAIL-RUNS (FIXED 2026-12-10; found in the Windows bug sweep's TNC audit) — P2 (TNC): the tail of an overlong command line ran as a command
 **Root cause:** `TNCServer::processControlBytes` capped a command line at 4096 bytes by calling

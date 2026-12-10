@@ -756,6 +756,9 @@ void TNCServer::resetSession() {
     // LISTEN ON and left kept the station answering PINGs and accepting CONNECTs for nobody
     // (BUG-TNC-LISTEN-OUTLIVES-HOST; the console re-applies its own LISTEN after this).
     modem_.setListen(false);
+    // Nor at the last host's bandwidth: a host's BWxxx ends with the host and the station returns to
+    // its own (BUG-TNC-BW-OUTLIVES-HOST; the console sets no bandwidth).
+    modem_.setBandwidth(TNCSession::kDefaultBandwidthHz);
     session_ = std::make_unique<TNCSession>(
         modem_,
         [this](std::string_view line) { emitToCmdClient(line); },
