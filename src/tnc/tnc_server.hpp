@@ -78,7 +78,7 @@ private:
     void onCmdListenerReady();
     void onDataListenerReady();
     void onCmdClientReady();
-    void onDataClientReady();
+    void onDataClientReady(bool hangup = false);
     void onTimerTick(uint32_t elapsed_ms);
 
     void evictCmdClient(bool host_left = true);

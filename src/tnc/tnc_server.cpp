@@ -348,8 +348,10 @@ void TNCServer::reactorLoop() {
                static_cast<short>(POLLIN |
                                   (cmd_tx_buffer_.empty() ? 0 : POLLOUT)),
                PollTarget::CmdClient);
+        // Backpressure: no read while the session's staging buffer is full (acceptsDataBytes); a
+        // hang-up is still reported in revents.
         add_fd(data_client_fd_,
-               static_cast<short>(POLLIN |
+               static_cast<short>((session_->acceptsDataBytes() ? POLLIN : 0) |
                                   (data_tx_buffer_.empty() ? 0 : POLLOUT)),
                PollTarget::DataClient);
         add_fd(wakeup_read_fd_, POLLIN, PollTarget::Wakeup);
@@ -411,7 +413,7 @@ void TNCServer::reactorLoop() {
             case PollTarget::DataClient:
                 if (poll_fds[i].fd == data_client_fd_) {
                     if (events & (POLLIN | POLLHUP)) {
-                        onDataClientReady();
+                        onDataClientReady((events & POLLHUP) != 0);
                     }
                     if (poll_fds[i].fd == data_client_fd_ && (events & POLLOUT)) {
                         if (!flushClientOutput(data_client_fd_, data_tx_buffer_)) {
@@ -525,9 +527,13 @@ void TNCServer::onCmdClientReady() {
     }
 }
 
-void TNCServer::onDataClientReady() {
+void TNCServer::onDataClientReady(bool hangup) {
     uint8_t buffer[kReadBufferSize];
-    while (!isInvalidSocket(data_client_fd_)) {
+    // A full staging buffer stops the reads (backpressure); a hang-up still reads once, so the
+    // closed socket is seen instead of reported on every poll.
+    bool read_once = hangup;
+    while (!isInvalidSocket(data_client_fd_) &&
+           (session_->acceptsDataBytes() || std::exchange(read_once, false))) {
         const socket_io_result_t n = recvSocket(data_client_fd_, buffer, sizeof(buffer), 0);
         if (n > 0) {
             session_->handleDataBytes(std::vector<uint8_t>(buffer, buffer + static_cast<std::ptrdiff_t>(n)));

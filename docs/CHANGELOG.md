@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the TNC's data port has backpressure (BUG-TNC-DATA-CEILING-UNBOUNDED)
+
+**What was broken:** past its 64 KiB "ceiling" the TNC's data-port staging buffer re-compressed and re-staged itself
+to disk for every chunk while the modem was busy, and grew without bound (4 MiB: ~2 GB staged, 2.7 s of reactor).
+
+**What changed:** `TNCSession::acceptsDataBytes()` (`src/tnc/tnc_session.hpp`); `TNCServer` polls/reads the data
+socket only while it is true (`src/tnc/tnc_server.cpp`), so TCP holds the host's writer; the ceiling flush in
+`handleDataBytes` is removed (the burst-worth flush waits for a free modem).
+
+**Test verification:** `TNCServer` "a busy modem holds the data-port writer back": staged 4194304 B / 1009 refused
+attempts -> 65536 B / 0. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: a TNC host's LISTEN ON ends with the host (BUG-TNC-LISTEN-OUTLIVES-HOST)
 
 **What was broken:** a headless TNC whose host said LISTEN ON and then left kept answering PINGs and accepting
