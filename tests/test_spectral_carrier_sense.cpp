@@ -44,7 +44,6 @@
 #include <vector>
 
 using ultra::audio::SpectralCarrierSense;
-using Clock = SpectralCarrierSense::Clock;
 
 namespace {
 int failures = 0;
@@ -113,7 +112,6 @@ struct Run {
 Run feed(SpectralCarrierSense& cs, double seconds, const std::function<float(size_t)>& sample,
          double watch_from_s = 0.0, double count_from_s = 0.0) {
     Run r;
-    const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(1);
     const size_t total = static_cast<size_t>(seconds * kFs), chunk = 960;
     std::vector<float> buf(chunk);
     bool was_busy = false;
@@ -121,7 +119,7 @@ Run feed(SpectralCarrierSense& cs, double seconds, const std::function<float(siz
         const size_t n = std::min(chunk, total - at);
         for (size_t i = 0; i < n; ++i) buf[i] = sample(at + i);
         const double t_s = static_cast<double>(at + n) / kFs;
-        const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>(t_s * 1e6));
+        const uint64_t now = at + n;  // the station clock: samples heard
         cs.observe(buf.data(), n, now);
         const bool busy = cs.busy(now);
         if (busy && !was_busy && t_s >= count_from_s) ++r.episodes;
@@ -136,7 +134,6 @@ Run feed(SpectralCarrierSense& cs, double seconds, const std::function<float(siz
 std::vector<bool> busyAt(SpectralCarrierSense& cs, double seconds, const std::function<float(size_t)>& sample,
                          const std::vector<double>& probes) {
     std::vector<bool> out(probes.size(), false);
-    const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(3);
     const size_t total = static_cast<size_t>(seconds * kFs), chunk = 960;
     std::vector<float> buf(chunk);
     size_t next = 0;
@@ -144,7 +141,7 @@ std::vector<bool> busyAt(SpectralCarrierSense& cs, double seconds, const std::fu
         const size_t n = std::min(chunk, total - at);
         for (size_t i = 0; i < n; ++i) buf[i] = sample(at + i);
         const double t_s = static_cast<double>(at + n) / kFs;
-        const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>(t_s * 1e6));
+        const uint64_t now = at + n;
         cs.observe(buf.data(), n, now);
         while (next < probes.size() && t_s >= probes[next]) out[next++] = cs.busy(now);
     }
@@ -526,14 +523,20 @@ int main() {
             audio[i] = noise.next() + (i > audio.size() - 4800 ? 0.3f * static_cast<float>(std::sin(0.2 * i)) : 0.0f);
         }
         SpectralCarrierSense chunked, whole;
-        const Clock::time_point t = Clock::time_point{} + std::chrono::hours(2);
         for (size_t at = 0; at < audio.size(); at += 960) {
-            chunked.observe(audio.data() + at, std::min<size_t>(960, audio.size() - at), t);
+            const size_t n = std::min<size_t>(960, audio.size() - at);
+            chunked.observe(audio.data() + at, n, at + n);
         }
-        whole.observe(audio.data(), audio.size(), t);
+        whole.observe(audio.data(), audio.size(), audio.size());
         std::printf("chunked vs whole: peak %.3f / %.3f\n", chunked.lastPeakRatio(), whole.lastPeakRatio());
         CHECK(chunked.ready() && whole.ready() && chunked.lastPeakRatio() == whole.lastPeakRatio(),
               "one call and 20 ms chunks process the same frames (the same last peak ratio)");
+        // Each frame is stamped at its own end sample, not at the end of the call that carried it.
+        std::printf("chunked vs whole: last hit %lld / %lld ms\n", static_cast<long long>(chunked.lastBusyAtMs()),
+                    static_cast<long long>(whole.lastBusyAtMs()));
+        CHECK(chunked.lastBusyAtMs() != SpectralCarrierSense::kNever &&
+                  chunked.lastBusyAtMs() == whole.lastBusyAtMs(),
+              "one call and 20 ms chunks stamp the last hit at the same audio time");
     }
 
     // 7. The single-frame test (active()): a signal on the air now, let go once it ends.
@@ -541,14 +544,13 @@ int main() {
         // Noise alone: the same budget, 6 false hits per hour (1 expected in 600 s).
         SpectralCarrierSense cs;
         NoiseSource noise(13, 1.0);
-        const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(4);
         const size_t total = static_cast<size_t>(600.0 * kFs), chunk = 960;
         std::vector<float> buf(chunk);
         int episodes = 0;
         bool was = false;
         for (size_t at = 0; at < total; at += chunk) {
             for (auto& x : buf) x = noise.next();
-            const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>((at + chunk) / kFs * 1e6));
+            const uint64_t now = at + chunk;
             cs.observe(buf.data(), chunk, now);
             const bool a = cs.active(now);
             if (a && !was && static_cast<double>(at) / kFs >= 3.0) ++episodes;
@@ -566,13 +568,12 @@ int main() {
         const auto burst = broadband(2.0, 21);
         const double g = std::sqrt(kInBandFraction * 10.0 / meanPower(burst));
         const double amp = std::sqrt(2.0 * kInBandFraction * std::pow(10.0, 0.3) / 8.0);
-        const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(5);
         const size_t total = static_cast<size_t>(18.0 * kFs), chunk = 960;
         std::vector<float> buf(chunk);
         bool through_burst = true, through_carriers = true;
         double burst_release = -1.0, carrier_release = -1.0;
         bool block_held_after_burst = false;
-        Clock::time_point burst_last_active{};
+        int64_t burst_last_active = SpectralCarrierSense::kNever;
         for (size_t at = 0; at < total; at += chunk) {
             for (size_t i = 0; i < chunk; ++i) {
                 const size_t n = at + i;
@@ -587,7 +588,7 @@ int main() {
                 buf[i] = x;
             }
             const double t_s = static_cast<double>(at + chunk) / kFs;
-            const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>(t_s * 1e6));
+            const uint64_t now = at + chunk;
             cs.observe(buf.data(), chunk, now);
             const bool a = cs.active(now);
             if (t_s >= 8.1 && t_s < 10.0 && !a) through_burst = false;
@@ -595,12 +596,12 @@ int main() {
             if (t_s >= 10.0 && t_s < 12.0 && !a && burst_release < 0) {
                 burst_release = t_s - 10.0;
                 block_held_after_burst = cs.busy(now);
-                burst_last_active = cs.lastActiveAt();
+                burst_last_active = cs.lastActiveAtMs();
             }
             if (t_s >= 16.0 && !a && carrier_release < 0) carrier_release = t_s - 16.0;
         }
         const double last_active_s =
-            std::chrono::duration<double>(burst_last_active - (t0 + std::chrono::seconds(10))).count();
+            static_cast<double>(burst_last_active - 10000) / 1000.0;
         std::printf("single-frame test: through burst %d, carriers %d; let go %.3f s / %.3f s after; "
                     "block test still busy %d; last hit %+.3f s from the burst's end\n",
                     (int)through_burst, (int)through_carriers, burst_release, carrier_release,
@@ -634,12 +635,11 @@ int main() {
                 const double g = std::sqrt(kInBandFraction * std::pow(10.0, c.snr / 10.0) / meanPower(ofdm));
                 const size_t s0 = static_cast<size_t>(8.0 * kFs);
                 const double end_s = 8.0 + static_cast<double>(ofdm.size()) / kFs;
-                const Clock::time_point t0 = Clock::time_point{} + std::chrono::hours(6 + seed);
                 const size_t total = static_cast<size_t>((end_s + 2.0) * kFs), chunk = 960;
                 std::vector<float> buf(chunk);
                 bool through = true;
                 double release = -1.0;
-                Clock::time_point last_active{};
+                int64_t last_active = SpectralCarrierSense::kNever;
                 for (size_t at = 0; at + chunk <= total; at += chunk) {
                     for (size_t i = 0; i < chunk; ++i) {
                         const size_t n = at + i;
@@ -648,17 +648,16 @@ int main() {
                         buf[i] = x;
                     }
                     const double t_s = static_cast<double>(at + chunk) / kFs;
-                    const auto now = t0 + std::chrono::microseconds(static_cast<int64_t>(t_s * 1e6));
+                    const uint64_t now = at + chunk;
                     cs.observe(buf.data(), chunk, now);
                     const bool a = cs.active(now);
                     if (t_s >= 8.1 && t_s < end_s && !a) through = false;
                     if (t_s >= end_s && !a && release < 0) {
                         release = t_s - end_s;
-                        last_active = cs.lastActiveAt();
+                        last_active = cs.lastActiveAtMs();
                     }
                 }
-                const double last_s = std::chrono::duration<double>(
-                    last_active - (t0 + std::chrono::microseconds(static_cast<int64_t>(end_s * 1e6)))).count();
+                const double last_s = static_cast<double>(last_active) / 1000.0 - end_s;
                 std::printf("single-frame test, %s at %+.0f dB (seed %u): through %d, let go %.3f s after, "
                             "last hit %+.3f s\n", c.name, c.snr, seed, (int)through, release, last_s);
                 CHECK(through, "%s at %+.0f dB reads active through it (seed %u)", c.name, c.snr, seed);

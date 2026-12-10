@@ -80,8 +80,7 @@ int main() {
 
     for (size_t i = 0; i < air.size(); i += kChunk) {
         m.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
-        p.tick(static_cast<uint32_t>(kChunk * 1000 / kFs));
-        core.tick();
+        core.tick();  // ticks the protocol on the station clock (the audio fed)
         inbox.drain(apply);  // render()'s drainPostedTx
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

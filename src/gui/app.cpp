@@ -1484,14 +1484,17 @@ void App::pollOtaRx() {
             if (recording_enabled_) {
                 recorded_rx_samples_.insert(recorded_rx_samples_.end(), keyed.begin(), keyed.end());
             }
-            if (!isFileCancelAudioDrainActive()) feedReceiver(keyed);
+            feedReceiver(keyed);
             return;
         }
         if (recording_enabled_) {
             recorded_rx_samples_.insert(recorded_rx_samples_.end(), samples.begin(), samples.end());
         }
         if (isFileCancelAudioDrainActive()) {
-            return;  // drain the medium but don't feed the modem during a cancel
+            // A cancel drains the medium: the modem hears digital silence, not a gap, so the
+            // station clock (ultra/station_clock.hpp) keeps the sound card's time.
+            feedReceiver(std::vector<float>(samples.size(), 0.0f));
+            return;
         }
         feedReceiver(samples);
         if (waterfall_) {
@@ -2221,11 +2224,7 @@ void App::render() {
         }
     }
 
-    // Protocol engine tick (our protocol always ticks in main thread for UI responsiveness)
-    // Virtual station's protocol ticks in its own thread (virtualProtocolLoop)
-    uint32_t now = SDL_GetTicks();
-    uint32_t elapsed = (last_tick_time_ == 0) ? 0 : (now - last_tick_time_);
-    last_tick_time_ = now;
+    // The protocol ticks in StationCore::tick (below) on the station clock.
 
     // This station's transmit release, announced in CONNECT / CONNECT_ACK (INV-TX-RELEASE-001):
     // the radio's VOX delay when it keys on our audio, else nothing to wait for.
@@ -2244,9 +2243,6 @@ void App::render() {
         }
     }
 
-    if (elapsed > 0 && elapsed < 1000) {
-        protocol_.tick(elapsed);
-    }
 
     // Scenario scripting: drive the real connect/accept/send actions.
     tickScenario();
@@ -3803,6 +3799,8 @@ void App::pollRadioRx() {
             recorded_rx_samples_.insert(recorded_rx_samples_.end(), samples.begin(), samples.end());
         }
         if (isFileCancelAudioDrainActive()) {
+            // Silence, not a gap: the station clock keeps the sound card's time.
+            feedReceiver(std::vector<float>(samples.size(), 0.0f));
             continue;
         }
         feedReceiver(samples);

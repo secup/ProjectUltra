@@ -460,12 +460,15 @@ public:
     //    this: that transmission has ended, and the block test still reads its tail for a block span
     //    plus the hang (~0.36 s). Decoder evidence is ignored there for the same reason.
     bool channelIdleForTx(std::chrono::milliseconds guard = std::chrono::milliseconds(0)) const {
-        return spectral_carrier_sense_.idleFor(guard);
+        return spectral_carrier_sense_.idleFor(static_cast<uint32_t>(guard.count()), clock_.samples());
     }
     bool channelBusyForTx() const {
         return !channelIdleForTx();
     }
-    bool channelActiveForTx() const { return spectral_carrier_sense_.active(); }
+    bool channelActiveForTx() const { return spectral_carrier_sense_.active(clock_.samples()); }
+    // THE station's time (ultra/station_clock.hpp): the receive audio fed so far. StationCore, the
+    // protocol and the carrier sense read it; feedAudio alone advances it.
+    const StationClock& clock() const { return clock_; }
     // The last block decision: the largest bin over its floor, and its threshold (logs).
     float channelPeakRatio() const { return spectral_carrier_sense_.lastPeakRatio(); }
     float channelThreshold() const { return spectral_carrier_sense_.lastThreshold(); }
@@ -841,13 +844,15 @@ private:
     // Written by the decode threads (primary and listener) as they deliver frames, read on the TX path
     // (postProcessTx -> peerTxReleaseRemainingMs) by whichever thread keys a frame
     // (BUG-RX-COMPLETE-TIME-CROSS-THREAD).
-    std::atomic<std::chrono::steady_clock::time_point> last_rx_complete_time_{};
+    // In clock ms (kNever: no decode yet).
+    std::atomic<int64_t> last_rx_complete_ms_{ultra::audio::SpectralCarrierSense::kNever};
     uint32_t turnaround_delay_ms_ = 200;
     std::atomic<uint32_t> peer_tx_release_ms_{0};
     std::atomic<bool> own_vox_keying_{false};
     std::vector<float> voxTriggerFill();
 
     // The carrier sense (see channelIdleForTx), fed every RX chunk; every mode.
+    StationClock clock_;  // THE station's time: advanced by feedAudio only
     ultra::audio::SpectralCarrierSense spectral_carrier_sense_;
     uint64_t cca_samples_since_log_ = 0;
     // Impulse blanker on everything received (INV-RX-BLANKER-001); ULTRA_RX_BLANKER=0 turns it

@@ -13,6 +13,42 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: foundation 2 - one station clock (the receive audio's time)
+**What was wrong:** one data round ran on several clocks (docs/SHARED_FOUNDATIONS_MAP_2026_12_10.md, Q9):
+- the protocol's countdowns were ticked by each front end with its own wall-clock rule: the GUI threw away
+  any tick of 1 s or more (`SDL_GetTicks`, `elapsed < 1000`), the TNC kept only the first second of it
+  (`clamp(elapsed, 1, 1000)`). The same stall ran the same protocol two ways, and in neither did a timeout
+  wait for the audio still in the feed;
+- the carrier sense, the decoder's evidence stamps (signal, substantive, backstop), StationCore's deferred
+  tone-ACK deadline and the peer-release estimate (`last_rx_complete_time_`) read `steady_clock::now()`:
+  after a feed stall, "quiet for 250 ms" could be decided before that audio was processed, and every frame
+  of a chunk was stamped with the chunk's feed time (a whole recording handed over at once: one instant);
+- the protocol's own steady time (`Connection::steadyNow`: the sender's burst-end model, the goodput
+  verdict spacing) was a third clock.
+
+**What changed:**
+- `include/ultra/station_clock.hpp`: `StationClock`, the receive samples fed at 48 kHz (`samples()`,
+  `ms()`, `timePoint()`, `samplesToMs`/`msToSamples`). `ModemEngine` owns one, advanced at the top of
+  `feedAudio` and nowhere else (`ModemEngine::clock()`). The feed is continuous: a keyed receiver is fed
+  zeros (INV-RX-KEYED-001), and the GUI's file-cancel drain now feeds zeros too instead of skipping.
+- `SpectralCarrierSense` takes sample positions: `observe(samples, count, end_sample)` stamps each frame
+  at its own last sample; `busy/active/idleFor(…, now_sample)`; `lastBusyAtMs/lastActiveAtMs` (`kNever`).
+  The monitor runner drives its sensor on its own audio count.
+- `StreamingDecoder::setStationClock`: the evidence stamps (`rxSignalActiveWithin`, `stampRxSignal`,
+  `stampRxSubstantive`, `stampAnchoredBackstop`) read the station clock (a decoder used alone counts its
+  own feed). `last_rx_complete_ms_` and `peerTxReleaseRemainingMs` too.
+- `StationCore`: `setSteadyClock(clock.timePoint())` at install; `tick()` ticks the protocol by the clock
+  ms since its last tick, then polls the deferred ACK, whose deadline is in clock ms. Deleted: the GUI's
+  `last_tick_time_` tick and the TNC's `engine_.tick`; the TNC's wall tick remains for `TNCBridge::tick`
+  alone (the output-device stall watchdog, a wall-clock fact). `ProtocolEngine::tick(elapsed_ms)` and
+  `setSteadyClock` are unchanged.
+- Wall time stays where the CPU or a device is the subject: the decode-stall arms (frame wait, drain
+  budget, MC-DPSK burst stall), the TX stall watchdog, TXLAT diagnostics.
+
+**Test verification:** see the proof line below.
+
+---
+
 ## 2026-12-10: foundation 1 - one in-band filter, one band plan (no behaviour change)
 **What was wrong:** the in-band measurement (the 101-tap 50-2950 Hz FIR and its noise bandwidth B =
 2606.1 Hz) had no single home (docs/SHARED_FOUNDATIONS_MAP_2026_12_10.md, Q4):

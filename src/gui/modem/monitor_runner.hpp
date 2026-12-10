@@ -85,7 +85,7 @@ public:
     // Channel activity: the spectral carrier sense's block test (the station's channelBusyForTx
     // sensor), the audio time its current busy span began (-1: idle), and of the last frame or
     // PING decoded (-1: none). Busy since before the last decode = something on the air decodes.
-    bool channelBusy() const { return carrier_sense_.busy(); }
+    bool channelBusy() const { return channel_busy_.load(std::memory_order_relaxed); }
     int64_t busySinceMs() const { return busy_since_ms_.load(std::memory_order_relaxed); }
     int64_t lastDecodeMs() const { return last_decode_ms_.load(std::memory_order_relaxed); }
 
@@ -100,6 +100,7 @@ private:
     std::atomic<size_t> ring_head_{0};  // consumer: next sample to take
     std::atomic<size_t> ring_tail_{0};  // producer: next sample to write
     std::atomic<uint64_t> dropped_samples_{0};
+    std::atomic<bool> channel_busy_{false};  // the carrier sense at the last block, on audio time
 
     std::atomic<bool> stop_{false};
     std::atomic<bool> finished_{false};

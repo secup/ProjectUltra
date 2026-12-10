@@ -16,7 +16,7 @@
 //  - the modem's side of every connection-state change (connected, control-only receive,
 //    the session-end reset) and its diagnostics session events;
 //  - the callbook's learning from this station's own sessions (StationFrontend::callbook);
-//  - tick(): the deferred ACK's listen-before-ACK poll.
+//  - tick(): the protocol's tick on the station clock, then the deferred ACK's listen-before-ACK poll.
 //
 // Threading: protocol callbacks run with the ProtocolEngine mutex held (on the decode thread or the
 // front end's tick); the core never calls the ProtocolEngine from them, and neither may a front-end
@@ -109,7 +109,7 @@ private:
     void clearDeferredAck();
     void maybeFireDeferredAck();
     void log(const std::string& line) const;
-    static int64_t nowMs();
+    int64_t nowMs() const;  // the station clock (ModemEngine::clock), ms
 
     ModemEngine& modem_;
     protocol::ProtocolEngine& protocol_;
@@ -125,7 +125,8 @@ private:
     std::mutex ack_mutex_;
     bool ack_defer_pending_ = false;
     std::vector<float> ack_defer_samples_;
-    std::chrono::steady_clock::time_point ack_defer_deadline_{};
+    int64_t ack_defer_deadline_ms_ = 0;  // station clock
+    int64_t last_protocol_tick_ms_ = -1;  // tick(): the clock at the last protocol tick
     int ack_defer_quiet_ticks_ = 0;
     bool ack_defer_inbound_group_complete_ = false;
     int64_t ack_defer_armed_substantive_ms_ = 0;

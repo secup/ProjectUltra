@@ -57,6 +57,7 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     // Initialize StreamingDecoder (primary RX path)
     // ========================================================================
     streaming_decoder_.setSlot(0, std::make_unique<StreamingDecoder>());
+    streaming_decoder_.slot(0)->setStationClock(&clock_);
     // Production engine = real-time audio: enable the search load-shed
     // (BUG-DECODE-BACKLOG). Batch decoders (tests/tools) construct
     // StreamingDecoder directly and never shed.

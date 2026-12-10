@@ -2412,6 +2412,25 @@ flat "+0.5 dB residual calibration" that was that gap, while 16-FSK did not (so 
 reads the FIR-referenced truth to 0.1 dB), `ChannelNoiseContract` (the filter keeps
 `noisePowerFraction()` of white noise), `MCDPSKSnrCalibration`.
 
+### INV-CLOCK-001: the station's time is the receive audio's (2026-12-10)
+**Rule:** every receive-side and protocol timing decision reads ONE clock, `StationClock`
+(`include/ultra/station_clock.hpp`): the receive samples fed at 48 kHz, advanced by
+`ModemEngine::feedAudio` alone (`ModemEngine::clock()`). The protocol's steady time is its `timePoint()`
+(`StationCore::install` -> `setSteadyClock`), its countdowns tick by the clock's ms (`StationCore::tick`),
+the carrier sense stamps each frame at its own last sample, and the decoder's evidence stamps, the
+deferred tone-ACK deadline and the peer-release estimate are in clock ms. A front end feeds digital
+silence where it has no audio to give (keyed, a cancel drain), never a gap, and never ticks the protocol
+itself. Wall time only where the CPU or a device is the subject (decode-stall arms, the TX output
+watchdog, latency diagnostics).
+**Why:** the GUI dropped protocol ticks of 1 s or more and the TNC clamped them to 1 s; the carrier
+sense and the evidence stamps read wall time while the audio they judged could still be queued, so after
+a stall a "quiet for 250 ms" verdict could precede that audio's processing.
+**Consequence:** no receive audio, no time: a station whose input died does not time out its calls (it
+is deaf anyway; the GUI's no-RX-data watchdog reports it).
+**Test:** `SpectralCarrierSense` (frames stamped at their own sample: one call and 20 ms chunks give the
+same last-hit time; release and last-hit timing on sample positions), `ProtocolHarness` (the protocol on
+an injected clock).
+
 ### INV-FADING-CLASS-001: the fading index classes AWGN or fading; Moderate is the coherence verdict's (2026-12-06)
 
 **Rule:** a fading index reading decides only AWGN vs fading. At or above `kFadingGoodMax` it enters

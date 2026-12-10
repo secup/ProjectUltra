@@ -55,14 +55,18 @@ std::vector<float> onAir(const std::vector<float>& burst, uint32_t seed, double 
     return air;
 }
 
-// The audio thread and the protocol tick, 20 ms at a time.
+// The audio thread and the protocol tick, 20 ms at a time: a station's StationCore ticks its protocol
+// on the station clock (the audio fed); a bare protocol is ticked here.
 void hear(ModemEngine& rx, const std::vector<float>& air, protocol::ProtocolEngine* protocol = nullptr,
           StationCore* core = nullptr) {
     for (size_t i = 0; i < air.size(); i += kChunk) {
         rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
         rx.processRxBuffer();
-        if (protocol) protocol->tick(static_cast<uint32_t>(kChunk * 1000 / kFs));
-        if (core) core->tick();
+        if (core) {
+            core->tick();
+        } else if (protocol) {
+            protocol->tick(static_cast<uint32_t>(kChunk * 1000 / kFs));
+        }
     }
 }
 

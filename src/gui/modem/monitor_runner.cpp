@@ -84,8 +84,8 @@ void MonitorRunner::run() {
 
         station.setSeedSolveAllowed(available() < kSeedSolveBacklogSamples);
         station.feedAudio(block.data(), block.size());
-        carrier_sense_.observe(block.data(), block.size());
         samples_done += block.size();
+        carrier_sense_.observe(block.data(), block.size(), samples_done);  // the monitor's audio clock
         const int64_t now_ms = static_cast<int64_t>(samples_done * 1000 / kSampleRate);
 
         batch.clear();
@@ -120,7 +120,8 @@ void MonitorRunner::run() {
             events_.push(std::move(p));
         }
 
-        const bool busy = carrier_sense_.busy();
+        const bool busy = carrier_sense_.busy(samples_done);
+        channel_busy_.store(busy, std::memory_order_relaxed);
         if (busy && !was_busy) busy_since_ms_.store(now_ms, std::memory_order_relaxed);
         if (!busy) busy_since_ms_.store(-1, std::memory_order_relaxed);
         was_busy = busy;

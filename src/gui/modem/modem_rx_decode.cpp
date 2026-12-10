@@ -57,7 +57,7 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
         raw_data_callback_(frame_data, result.physical_turn_complete);
     }
 
-    last_rx_complete_time_ = std::chrono::steady_clock::now();
+    last_rx_complete_ms_ = clock_.ms();
     return true;
 }
 

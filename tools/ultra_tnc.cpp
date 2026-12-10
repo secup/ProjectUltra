@@ -490,7 +490,6 @@ public:
     }
 
     void tick(uint32_t elapsed_ms) {
-        engine_.tick(elapsed_ms);
         updateMonitor();
         // Callsigns learned since the last write: written on the writer's own thread (this loop
         // feeds the receiver and never waits on a disk).
@@ -529,7 +528,8 @@ public:
 
         drainMonitor();
         bridge_.tick(elapsed_ms);
-        // StationCore: listen-before-ACK for a deferred tone ACK.
+        // StationCore: the protocol's tick on the station clock (after this loop's audio), then
+        // listen-before-ACK for a deferred tone ACK.
         station_.tick();
     }
 
@@ -1307,6 +1307,8 @@ int main(int argc, char** argv) {
         const auto now = std::chrono::steady_clock::now();
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_tick).count();
         last_tick = now;
+        // Wall time, for the bridge's output-device stall watchdog alone (a stuck sound card is a
+        // wall-clock fact); the protocol runs on the station clock (StationCore::tick).
         const uint32_t elapsed_ms = static_cast<uint32_t>(std::clamp<int64_t>(elapsed, 1, 1000));
         station.tick(elapsed_ms);
         if (console && !console->pump(server)) {

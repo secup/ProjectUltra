@@ -33,11 +33,7 @@ bool StationCore::isDisconnectTeardownControlFrame(const Bytes& frame) {
     return protocol::v2::isDisconnectTeardownFrame(frame);
 }
 
-int64_t StationCore::nowMs() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now().time_since_epoch())
-        .count();
-}
+int64_t StationCore::nowMs() const { return modem_.clock().ms(); }
 
 void StationCore::log(const std::string& line) const {
     if (fe_.log) {
@@ -49,6 +45,9 @@ void StationCore::log(const std::string& line) const {
 
 void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks rx_hooks) {
     fe_ = std::move(frontend);
+    // The protocol's time is the station clock (ultra/station_clock.hpp): its timeouts and the
+    // sender's burst-end model read the receive audio's time, as the modem's evidence does.
+    protocol_.setSteadyClock([this] { return modem_.clock().timePoint(); });
 
     // Modem -> protocol: the shared binding. Every decoded frame's SNR and fading feed the tone-ACK
     // staircase (lock-free readings the ACK callback picks its symbol duration from, never the
@@ -388,7 +387,7 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
     const bool channel_busy = inbound_group_complete ? modem_.channelActiveForTx()
                                                      : modem_.channelBusyForTx();
     if (cp::shouldDeferToneBurstAck(channel_busy, air_rem, rx_evidence, inbound_group_complete)) {
-        const uint32_t air_rem_ms = static_cast<uint32_t>(air_rem / 48);  // 48 kHz
+        const uint32_t air_rem_ms = static_cast<uint32_t>(StationClock::samplesToMs(air_rem));
         const uint32_t defer_ms = cp::deferredToneAckBudgetMs(air_rem);
         LOG_MODEM(INFO, "ToneBurstAck: deferring up to %u ms (%s%s%u ms of burst still arriving)",
                   defer_ms,
@@ -401,7 +400,7 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
         }
         ack_defer_has_station_id_ = has_station_id;
         ack_defer_samples_ = std::move(samples);
-        ack_defer_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(defer_ms);
+        ack_defer_deadline_ms_ = nowMs() + defer_ms;
         // A newer cumulative ACK replaces the pending one and starts its quiet confirmation over.
         ack_defer_quiet_ticks_ = 0;
         ack_defer_inbound_group_complete_ = inbound_group_complete;
@@ -443,12 +442,21 @@ void StationCore::clearDeferredAck() {
     ack_defer_has_station_id_ = false;
     ack_defer_pending_ = false;
     ack_defer_samples_.clear();
-    ack_defer_deadline_ = {};
+    ack_defer_deadline_ms_ = 0;
     ack_defer_quiet_ticks_ = 0;
     ack_defer_inbound_group_complete_ = false;
 }
 
 void StationCore::tick() {
+    // The protocol's countdowns advance by the audio heard since the last tick (the frontend calls
+    // this after feeding its audio): a render or scheduling stall delays them with the audio, it
+    // never lets a timeout run ahead of a frame still in the feed.
+    const int64_t now = nowMs();
+    if (last_protocol_tick_ms_ < 0) last_protocol_tick_ms_ = now;
+    if (now > last_protocol_tick_ms_) {
+        protocol_.tick(static_cast<uint32_t>(now - last_protocol_tick_ms_));
+        last_protocol_tick_ms_ = now;
+    }
     // INV-CLOSE-GRACE-CALL-001: while a close grace runs (the peer's DISCONNECT is in hand and only a
     // repeat of it is still answered), the station hears calls too - the modem's idle receiver beside
     // the session's control receiver. Polled here, outside the protocol lock: a crossed close enters
@@ -529,7 +537,7 @@ void StationCore::maybeFireDeferredAck() {
         }
         const auto action =
             cp::decideDeferredToneAck(air_arriving, channel_busy, new_inbound, ack_defer_quiet_ticks_,
-                                      std::chrono::steady_clock::now() >= ack_defer_deadline_);
+                                      nowMs() >= ack_defer_deadline_ms_);
         if (action == cp::DeferredAckAction::HOLD) return;
         ack_defer_pending_ = false;
         ack_defer_quiet_ticks_ = 0;

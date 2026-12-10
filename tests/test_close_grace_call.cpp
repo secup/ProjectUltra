@@ -123,13 +123,12 @@ struct Station {
         core.install(std::move(fe));
     }
 
-    // The audio thread, the protocol tick and the station tick, 20 ms at a time.
+    // The audio thread and the station tick (which ticks the protocol by the audio fed), 20 ms at a time.
     void hear(const std::vector<float>& air) {
         for (size_t i = 0; i < air.size(); i += kChunk) {
             m.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
             m.processRxBuffer();
-            p.tick(static_cast<uint32_t>(kChunk * 1000 / kFs));
-            core.tick();
+            core.tick();  // ticks the protocol on the station clock (the audio fed)
         }
     }
     void quiet(double seconds, uint32_t seed) { hear(onAir({}, seed, seconds)); }

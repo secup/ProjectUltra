@@ -34,6 +34,7 @@
 
 #include "audio/spectral_carrier_sense.hpp"  // the receiver's learned noise floor (lock gap reading)
 #include "ultra/log_prefix.hpp"
+#include "ultra/station_clock.hpp"
 #include "waveform/waveform_interface.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "ofdm/doppler_coherence_estimator.hpp"
@@ -577,23 +578,21 @@ public:
         return last_ofdm_broadband_snr_db_valid_.load();
     }
 
-    // Decoder-evidence RX activity (see last_rx_signal_ms_).
+    // The station's clock (ultra/station_clock.hpp): ModemEngine hands every decoder its own, so the
+    // evidence stamps below are on the time its StationCore and carrier sense read. Unset (a decoder
+    // used alone): the decoder counts the audio it is fed.
+    void setStationClock(const StationClock* clock) { station_clock_ = clock; }
+    int64_t clockMs() const { return station_clock_ ? station_clock_->ms() : own_clock_.ms(); }
+
+    // Decoder-evidence RX activity (see last_rx_signal_ms_), in clock ms.
     bool rxSignalActiveWithin(int64_t within_ms) const {
-        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now().time_since_epoch())
-                             .count();
-        return (now - last_rx_signal_ms_.load()) <= within_ms;
+        return (clockMs() - last_rx_signal_ms_.load()) <= within_ms;
     }
     // Raw stamp accessor — consumers comparing against an ARM time (repeat
     // cancel must count only evidence NEWER than the arm, not the decode of the
     // very group whose ack armed it).
     int64_t lastRxSignalMs() const { return last_rx_signal_ms_.load(); }
-    void stampRxSignal() const {
-        last_rx_signal_ms_.store(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch())
-                .count());
-    }
+    void stampRxSignal() const { last_rx_signal_ms_.store(clockMs()); }
     // SUBSTANTIVE evidence — proof a peer transmission is genuinely
     // arriving (accepted sync, consumed descriptor, codewords decoding), as
     // opposed to the broad stamp above, which fires on every decode ATTEMPT
@@ -603,16 +602,11 @@ public:
     // "inbound transmission in progress" with nothing on the air. The broad
     // stamp stays for listen-before-ACK, where conservative deferral is right.
     int64_t lastRxSubstantiveMs() const { return last_rx_substantive_ms_.load(); }
-    // Steady-clock ms when the anchored-burst backstop last fired. Its re-confirm ACK is
+    // Clock ms when the anchored-burst backstop last fired. Its re-confirm ACK is
     // emitted synchronously from that callback, so a tone ACK produced within
     // kBackstopAckProvenanceMs of this stamp is timer-driven (INV-TONE-ACK-005).
     int64_t lastAnchoredBackstopMs() const { return last_anchored_backstop_ms_.load(); }
-    void stampAnchoredBackstop() const {
-        last_anchored_backstop_ms_.store(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch())
-                .count());
-    }
+    void stampAnchoredBackstop() const { last_anchored_backstop_ms_.store(clockMs()); }
     bool hasLastPhysicalSnr() const { return last_physical_snr_valid_.load(); }
     // MC-DPSK rate change: the constellation the last decoded MC-DPSK frame used.
     Modulation lastMcDpskRxModulation() const {
@@ -836,9 +830,7 @@ public:
         burst_outcome_unknown_callback_ = std::move(cb);
     }
     void stampRxSubstantive() const {
-        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now().time_since_epoch())
-                             .count();
+        const int64_t now = clockMs();
         last_rx_substantive_ms_.store(now);
         last_rx_signal_ms_.store(now);  // substantive implies signal
     }
@@ -1944,6 +1936,8 @@ private:
     // the DECODER syncs before a self-TX collision would happen.
     // Level-independent processing-gain evidence; consumers ask
     // rxSignalActiveWithin(~1600ms) — one frame interval plus slack.
+    const StationClock* station_clock_ = nullptr;
+    StationClock own_clock_;  // advanced by feedAudio while no station clock is set
     mutable std::atomic<int64_t> last_rx_signal_ms_{-1000000};
     mutable std::atomic<int64_t> last_rx_substantive_ms_{-1000000};  // substantive evidence
     mutable std::atomic<int64_t> last_anchored_backstop_ms_{-1000000};
