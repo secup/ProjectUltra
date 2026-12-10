@@ -868,6 +868,87 @@ bool test_disconnect() {
     return true;
 }
 
+// INV-CALLSIGN-CODEC-001: an 11-character base with an SSID (VP2V/VE2ABC-15) is carried exactly
+// through the CONNECT, the data and the close; its DISCONNECT, which cannot hold the base, keys behind
+// its IDENT; the short peer's close ACK still names it (SSID-free here) from the frame.
+bool test_long_callsign_session() {
+    TEST("An 11-character callsign with SSID: connect, data, close with its IDENT");
+    const std::string kLong = "VP2V/VE2ABC-15";
+    const std::string kShort = "W1AW";
+    ConnectionConfig config;
+    config.auto_accept = true;
+    ProtocolEngine stationA(config);
+    ProtocolEngine stationB(config);
+    stationA.setLocalCallsign(kLong);
+    stationB.setLocalCallsign(kShort);
+
+    bool a_disconnected = false, b_disconnected = false;
+    stationA.setConnectionChangedCallback([&](ConnectionState st, const std::string&) {
+        if (st == ConnectionState::DISCONNECTED) a_disconnected = true;
+    });
+    stationB.setConnectionChangedCallback([&](ConnectionState st, const std::string&) {
+        if (st == ConnectionState::DISCONNECTED) b_disconnected = true;
+    });
+    std::vector<std::string> a_heard_ids, b_heard_ids;
+    stationA.setStationIdCallback([&](const std::string& call) { a_heard_ids.push_back(call); });
+    stationB.setStationIdCallback([&](const std::string& call) { b_heard_ids.push_back(call); });
+    // The transmitter's stand-in: an IDENT handed over is keyed ahead of the next frame (here: handed
+    // to the peer at once); an empty one withdraws it.
+    std::vector<Bytes> a_leads;
+    bool a_closing = false;
+    int a_teardown_leads = 0, b_leads = 0;
+    stationA.setStationIdLeadCallback([&](const Bytes& ident) -> uint32_t {
+        if (ident.empty()) return 0;
+        a_leads.push_back(ident);
+        if (a_closing) ++a_teardown_leads;
+        return 1800;
+    });
+    stationB.setStationIdLeadCallback([&](const Bytes& ident) -> uint32_t {
+        if (!ident.empty()) ++b_leads;
+        return ident.empty() ? 0 : 1800;
+    });
+    std::vector<std::pair<std::string, std::string>> received;
+    stationB.setMessageReceivedCallback([&](const std::string& from, const std::string& text) {
+        received.emplace_back(from, text);
+    });
+
+    SimulatedChannel channel(stationA, stationB);
+    stationA.connect(kShort);
+    channel.run(80, 100);
+    if (!stationA.isConnected() || !stationB.isConnected()) FAIL("not connected");
+    if (stationB.getRemoteCallsign() != kLong) FAIL("B knows its peer as '" + stationB.getRemoteCallsign() + "'");
+    if (stationA.getRemoteCallsign() != kShort) FAIL("A knows its peer as '" + stationA.getRemoteCallsign() + "'");
+
+    if (!stationA.sendMessage("hello")) FAIL("sendMessage() returned false");
+    for (int i = 0; i < 1500 && received.empty(); ++i) channel.run(1, 25);
+    if (received.size() != 1 || received.front().first != kLong || received.front().second != "hello") {
+        FAIL("the message did not arrive from the full callsign");
+    }
+
+    a_closing = true;
+    const size_t leads_before = a_leads.size();
+    stationA.disconnect();
+    for (size_t k = leads_before; k < a_leads.size(); ++k) stationB.onRxData(a_leads[k]);  // keyed ahead
+    for (int i = 0; i < 300 && !(a_disconnected && b_disconnected); ++i) channel.run(10, 100);
+
+    std::printf("[A teardown IDENT leads=%d, B leads=%d, B heard:", a_teardown_leads, b_leads);
+    for (const auto& c : b_heard_ids) std::printf(" %s", c.c_str());
+    std::printf("; A heard:");
+    for (const auto& c : a_heard_ids) std::printf(" %s", c.c_str());
+    std::printf("] ");
+    if (a_teardown_leads < 1) FAIL("the long callsign's DISCONNECT went without its IDENT");
+    if (b_leads != 0) FAIL("the short callsign keyed a teardown IDENT it does not need");
+    if (std::find(b_heard_ids.begin(), b_heard_ids.end(), kLong) == b_heard_ids.end()) {
+        FAIL("B never heard the full callsign identify");
+    }
+    if (std::find(a_heard_ids.begin(), a_heard_ids.end(), kShort) == a_heard_ids.end()) {
+        FAIL("A never heard W1AW's close ACK identify it");
+    }
+    if (!a_disconnected || !b_disconnected) FAIL("the close did not complete");
+    PASS();
+    return true;
+}
+
 bool test_disconnected_disconnect_does_not_emit_stale_state() {
     TEST("Disconnected close request does not emit stale DISCONNECTING state");
 
@@ -2337,6 +2418,7 @@ int main() {
     test_environment_force_handshake_precedence();
     test_nonphysical_snr_sources_do_not_drive_negotiation();
     test_disconnect();
+    test_long_callsign_session();
     test_disconnected_disconnect_does_not_emit_stale_state();
     test_teardown_purges_earlier_deferred_protocol_tx();
     test_crossed_disconnect_converges_without_acks();

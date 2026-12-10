@@ -224,6 +224,21 @@ uint32_t Connection::renderStationIdLead() {
     return on_station_id_lead_(v2::ControlFrame::makeIdent(local_call_, remote_call_).serialize());
 }
 
+void Connection::renderTeardownIdentLeadIfNeeded(const Bytes& frame_data) {
+    // A DISCONNECT / close ACK holds a callsign base of 9 characters at most (call48). A longer base
+    // (VP2V/VE2ABC) marks the frame, and every copy of it is keyed behind this station's IDENT: the
+    // close still identifies the station in full (INV-CALLSIGN-CODEC-001, INV-STATION-ID-001).
+    const auto ctrl = v2::ControlFrame::deserialize(frame_data);
+    if (!ctrl || (ctrl->flags & v2::Flags::STATION_ID) == 0 || !v2::isLongCallsignMarker48(ctrl->payload)) {
+        return;
+    }
+    const uint32_t lead_ms = renderStationIdLead();
+    if (lead_ms > 0) {
+        LOG_MODEM(INFO, "Connection: Station ID %s ahead of the %s (%u ms)", local_call_.c_str(),
+                  v2::frameTypeToString(ctrl->type), lead_ms);
+    }
+}
+
 void Connection::commitStationIdLead(uint32_t lead_ms, const char* where) {
     prev_station_id_ms_ = last_station_id_ms_;
     last_station_id_ms_ = connected_time_ms_;

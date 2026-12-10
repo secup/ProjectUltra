@@ -1076,11 +1076,39 @@ receiver of an old version cannot read the fast frame and costs the initiator on
 **Test:** `FastHandshake` (both frames, DBPSK-idle decoder, connected listener; the last two fail on the
 first drafts' staging).
 
+### INV-CALLSIGN-CODEC-001: a callsign is carried exactly or refused with its reason, never cut (2026-12-10)
+
+**Rule:** a callsign is a base of 3-11 characters `A-Z 0-9 /` ('/' only between two parts) and an optional
+SSID -0..-15 as written (-0 distinct from none, no leading zero). `protocol::parseCallsign` decides at every
+entry - the GUI's own and remote callsign, TNC MYCALL / CONNECT (`isValidCallsignToken`), the console
+(`callRefusal`), `ultra_tnc --callsign` / the config file, the callbook (`Callbook::normalize`) - and what it
+refuses is refused with its reason; `sanitizeCallsign` only upper-cases and filters, it never shortens. On the
+air: call64 (8 bytes: 11 base-38 digits x 17 + the SSID code) in the CONNECT frames and an IDENT (its seq +
+payload); call48 (6 bytes: the base of <= 9, no SSID - not part of the licensed call; `stationIdOf` recovers
+it from the source hash) in a DISCONNECT and the close's ACK, or the marker 38^9 for a 10-11 character base,
+whose station keys an IDENT ahead of every copy of those frames, budgeted in the close's timers on the side
+that pays it. `hashCallsign` covers the full text (unchanged for every callsign of <= 8 characters).
+
+**Why:** the station-ID frames are the legal identification. Every path cut a callsign to 8 characters
+(`CALLSIGN_LEN`): 8P/VE2ABC identified as 8P/VE2AB (another station), VA2MVR-15 as VA2MVR-1, and the TNC
+accepted 15 characters it then altered. Prefix calls (VP2V/VE2ABC, 11) are where the long calls come from.
+
+**Where:** `src/protocol/frame_v2.hpp:126` (limits), `:136` (`CallsignParse`), `:160`
+(`callsignNeedsTeardownIdentLead`); `frame_v2.cpp:639-683` (call64 / call48 / marker), `:628`
+(`stampStationId`), `:703` (`makeIdent`), `:450` (`isDisconnectAck`), `:456` (`stationIdOf`), `:1330`
+(`ConnectFrame::setSrcCallsign`), `:1975` (`parseCallsign`); `connection_handlers.cpp:227`
+(`renderTeardownIdentLeadIfNeeded`, called from `Connection::transmitFrame`, `connection.cpp:1086`);
+`connection_session.cpp:811-830` (the close key-downs); `station_core.cpp:99` (the lead ahead of a close
+frame). Tests: `FrameV2` (`test_callsign_codec`: parse rules, bounds, every frame at 8-11 characters with and
+without SSID, SSID recovery), `Protocol` ("An 11-character callsign with SSID"), `MonitorStation` ("long
+callsigns"), `Callbook`, `TNCSession`.
+---
+
 ### INV-STATION-ID-001: each station sends its callsign at least every 10 minutes and in the close (2026-12-08)
 
-**Rule:** (1) A callsign rides a control frame's 6 payload bytes packed base 39 (`v2::packCallsign48`:
-A-Z 0-9 '/' '-', 8 characters, digit 0 ends the string; 39^8 < 2^43, so bytes 0-1 never read 0xFFFF)
-under `Flags::STATION_ID`, in an `IDENT` (0x18), the `DISCONNECT` and the close's ACK
+**Rule:** (1) A callsign rides a control frame under `Flags::STATION_ID` (the codec: INV-CALLSIGN-CODEC-001 -
+the full call64 over an IDENT's seq + payload; the base, call48, or the long-base marker in a DISCONNECT /
+close ACK, whose station then keys an IDENT ahead of each copy), in an `IDENT` (0x18), the `DISCONNECT` and the close's ACK
 (`ControlFrame::makeIdent / makeDisconnect / makeCloseAck`). A receiver takes it only when the callsign
 hashes to the frame's source (`v2::stationIdOf`), and the close's ACK is an ACK at DISCONNECT_SEQ that
 carries one (`v2::isDisconnectAck`: a SACK whose base is 0xFFFF never does). (2) In a session each

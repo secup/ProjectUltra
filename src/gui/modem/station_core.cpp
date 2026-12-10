@@ -96,6 +96,12 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
             return;
         }
         auto samples = modem_.transmit(data);
+        // A DISCONNECT / close ACK of a station whose callsign base the frame cannot hold keys behind
+        // its IDENT (INV-CALLSIGN-CODEC-001); no other frame here carries a lead.
+        if (disconnect_control && !station_id_lead_.empty() && !samples.empty()) {
+            samples.insert(samples.begin(), station_id_lead_.begin(), station_id_lead_.end());
+        }
+        if (disconnect_control) station_id_lead_.clear();
         if (!samples.empty()) {
             fe_.queue_tx(samples, "TX audio", in_qso_data, disconnect_control);
             if (expect_full_ofdm_anchor_after_tx) {

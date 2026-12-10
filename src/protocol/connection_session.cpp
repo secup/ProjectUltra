@@ -809,6 +809,18 @@ uint32_t Connection::modeChangeRetryMs() const {
 }
 
 uint32_t Connection::disconnectControlKeydownMs() const {
+    const uint64_t base = controlKeydownBaseMs();
+    const uint64_t lead = callsignNeedsTeardownIdentLead(local_call_) ? base : 0;
+    return static_cast<uint32_t>(std::min<uint64_t>(base + lead, 0xFFFFFFFFull));
+}
+
+uint32_t Connection::peerDisconnectControlKeydownMs() const {
+    const uint64_t base = controlKeydownBaseMs();
+    const uint64_t lead = callsignNeedsTeardownIdentLead(remote_call_) ? base : 0;
+    return static_cast<uint32_t>(std::min<uint64_t>(base + lead, 0xFFFFFFFFull));
+}
+
+uint32_t Connection::controlKeydownBaseMs() const {
     // Conservative full-control key-down: negotiated full anchor + hardened
     // control waveform, plus the sample-exact ModemEngine lead/tail wrapper.
     // dataTurnControlGuardMs() is millisecond-rounded, so the combined value is a
@@ -831,7 +843,8 @@ uint32_t Connection::disconnectRetryIntervalMs() const {
     // exchange). A fixed 5 s is too short off OFDM: an MC-DPSK control frame is 2.3-4.9 s on the
     // air, so every retry would key over the peer's ACK (BUG-DISCONNECT-TIMING-NON-OFDM).
     const uint64_t control_round_trip_ms =
-        2ULL * static_cast<uint64_t>(disconnectControlKeydownMs()) +
+        static_cast<uint64_t>(disconnectControlKeydownMs()) +
+        static_cast<uint64_t>(peerDisconnectControlKeydownMs()) +
         static_cast<uint64_t>(connection_policy::kCarrierSenseSackCoalesceMs);
     if (negotiated_mode_ != WaveformMode::OFDM_CHIRP) {
         const uint64_t exchange_ms =
@@ -935,7 +948,8 @@ int Connection::disconnectAckMaxProactiveRepeats() const {
     // latch can make the first nominally-light ACK a full control waveform.
     const uint64_t retry_ms = disconnectRetryIntervalMs();
     const uint64_t repeat_ms = disconnectAckRetransmitMs();
-    const uint64_t full_keydown_ms = disconnectControlKeydownMs();
+    const uint64_t both_keydowns_ms = static_cast<uint64_t>(disconnectControlKeydownMs()) +
+                                      static_cast<uint64_t>(peerDisconnectControlKeydownMs());
     const uint64_t coalesce_ms =
         connection_policy::kCarrierSenseSackCoalesceMs;
     int allowed = 0;
@@ -944,7 +958,7 @@ int Connection::disconnectAckMaxProactiveRepeats() const {
          ++copies) {
         const uint64_t latest_safe_finish_ms =
             static_cast<uint64_t>(copies) * repeat_ms +
-            2ULL * full_keydown_ms + coalesce_ms;
+            both_keydowns_ms + coalesce_ms;
         if (latest_safe_finish_ms >= retry_ms) {
             break;
         }

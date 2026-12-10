@@ -3,6 +3,7 @@
 #include "ultra/types.hpp"
 #include "fec/ldpc_rate_blocks.hpp"
 #include <string>
+#include <string_view>
 #include <optional>
 #include <cstdint>
 #include <vector>
@@ -117,16 +118,34 @@ struct ChannelReport {
     static ChannelReport decode(const Bytes& data);
 };
 
-// Callsign utilities
-// Maximum callsign length
-constexpr size_t CALLSIGN_LEN = 8;
+// Callsigns (INV-CALLSIGN-CODEC-001). A callsign is a BASE - 3 to 11 of A-Z, 0-9 and '/', a '/'
+// only between two parts (VE3ABC/P, VP2V/VE2ABC, VE3/W1ABC/P) - and an optional SSID, -0 to -15
+// as a host writes it ("-0" is not "none"; no leading zero). Every path carries a callsign exactly:
+// what the codec cannot carry is refused at entry with its reason, never cut or altered.
+inline constexpr size_t kMinCallsignBaseChars = 3;
+inline constexpr size_t kMaxCallsignBaseChars = 11;   // call64: the CONNECT frames and IDENT
+inline constexpr size_t kMaxCallsign48BaseChars = 9;  // call48: a DISCONNECT / close ACK payload
+inline constexpr int kMaxCallsignSsid = 15;
+inline constexpr size_t kMaxCallsignTextChars = kMaxCallsignBaseChars + 3;  // "-15"
 
-// Validate and sanitize callsign (uppercase, valid chars only)
+struct Callsign {
+    std::string base;
+    int ssid = -1;  // -1: none
+    std::string text() const { return ssid < 0 ? base : base + "-" + std::to_string(ssid); }
+};
+struct CallsignParse {
+    std::optional<Callsign> call;
+    std::string reason;  // why it is refused, when !call
+};
+// Upper case and surrounding blanks are the only liberties taken; anything else is refused.
+CallsignParse parseCallsign(std::string_view text);
+
+// Upper case, the callsign alphabet only (A-Z, 0-9, '/', '-'). Never shortens a callsign: a caller
+// refuses what parseCallsign refuses.
 inline std::string sanitizeCallsign(const std::string& call) {
     std::string result;
-    result.reserve(CALLSIGN_LEN);
+    result.reserve(call.size());
     for (char c : call) {
-        if (result.size() >= CALLSIGN_LEN) break;
         if (std::isalnum(static_cast<unsigned char>(c)) || c == '/' || c == '-') {
             result += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         }
@@ -134,16 +153,13 @@ inline std::string sanitizeCallsign(const std::string& call) {
     return result;
 }
 
-// Check if callsign is valid
-inline bool isValidCallsign(const std::string& call) {
-    // Ham callsigns are 3-10 characters (e.g., W1AW, VA2MVR, VE3ABC/P)
-    if (call.size() < 3 || call.size() > CALLSIGN_LEN) return false;
-    for (char c : call) {
-        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '/' && c != '-') {
-            return false;
-        }
-    }
-    return true;
+inline bool isValidCallsign(const std::string& call) { return parseCallsign(call).call.has_value(); }
+
+// A station whose base does not fit a DISCONNECT / close ACK (call48) identifies at the close with
+// an IDENT keyed at the head of each of those frames (INV-CALLSIGN-CODEC-001).
+inline bool callsignNeedsTeardownIdentLead(const std::string& call) {
+    const auto parsed = parseCallsign(call);
+    return parsed.call && parsed.call->base.size() > kMaxCallsign48BaseChars;
 }
 
 namespace v2 {
@@ -225,8 +241,9 @@ enum class FrameType : uint8_t {
     DISCONNECT  = 0x15,  // End connection
     KEEPALIVE   = 0x16,  // Maintain connection
     MODE_CHANGE = 0x17,  // Request modulation/rate change
-    IDENT       = 0x18,  // Station identification: the sender's callsign (packCallsign48 in the
-                         // payload), unacknowledged; due every kStationIdIntervalMs of a session
+    IDENT       = 0x18,  // Station identification: the sender's full callsign (call64 over the
+                         // seq and payload bytes, INV-CALLSIGN-CODEC-001), unacknowledged; due every
+                         // kStationIdIntervalMs of a session
                          // (INV-STATION-ID-001)
     ACK         = 0x20,  // Acknowledge frame
     NACK        = 0x21,  // Request retransmit of a frame (selective repeat)
@@ -264,7 +281,7 @@ namespace Flags {
     constexpr uint8_t MORE_FRAG  = 0x10;  // More fragments follow
     constexpr uint8_t FINAL      = 0x20;  // Final frame of transfer
     // CONTROL frames only (IDENT, DISCONNECT, the close's ACK): the payload carries the sender's
-    // callsign, packCallsign48 (station identification, INV-STATION-ID-001). On DATA frames the
+    // callsign base, call48 (station identification, INV-STATION-ID-001, INV-CALLSIGN-CODEC-001). On DATA frames the
     // bit is MORE_FRAG.
     constexpr uint8_t STATION_ID = MORE_FRAG;
 
@@ -305,13 +322,21 @@ inline constexpr uint8_t epochToFlags(uint8_t epoch) {
 // 24-bit callsign hash (DJB2). Never returns a reserved address (isAssignableCallsignHash).
 uint32_t hashCallsign(const std::string& callsign);
 
-// A callsign in a control frame's 6 payload bytes (station identification, INV-STATION-ID-001):
-// sanitizeCallsign's alphabet (A-Z, 0-9, '/', '-') in base 39, digit 0 = end of string, the first
-// character most significant; big-endian in the 6 bytes. 39^8 < 2^43, so byte 0 is always < 8 and
-// bytes 0-1 never read 0xFFFF (a selective ACK's echoed base at DISCONNECT_SEQ). Empty -> false.
-bool packCallsign48(const std::string& callsign, uint8_t out[6]);
-// The callsign a packCallsign48 payload holds; nullopt for a payload no callsign packs to.
-std::optional<std::string> unpackCallsign48(const uint8_t in[6]);
+// The callsign codec (INV-CALLSIGN-CODEC-001). Base characters A-Z 0-9 '/' are digits 1..37 of base
+// 38 (0 = past the end), the first character most significant; big-endian bytes.
+//  - call64 (8 bytes; the CONNECT frames, IDENT): 11 base digits x 17 + the SSID code (0 = none,
+//    1..16 = -0..-15). 38^11 x 17 < 2^62: the full callsign text.
+//  - call48 (6 bytes; a DISCONNECT / close ACK payload): 9 base digits, no SSID (it is no part of the
+//    licensed call; stationIdOf recovers it from the source hash). 38^9 < 2^47.3, so bytes 0-1 never
+//    read 0xFFFF (a selective ACK's echoed base at DISCONNECT_SEQ). The value 38^9 itself is
+//    kLongCallsignMarker48: a base of 10-11 characters, identified by the IDENT keyed ahead.
+// pack: false for a callsign parseCallsign refuses (or a base too long for call48).
+bool packCallsign64(const std::string& callsign, uint8_t out[8]);
+std::optional<std::string> unpackCallsign64(const uint8_t in[8]);
+bool packCallsignBase48(const std::string& callsign, uint8_t out[6]);
+std::optional<std::string> unpackCallsignBase48(const uint8_t in[6]);
+void packLongCallsignMarker48(uint8_t out[6]);
+bool isLongCallsignMarker48(const uint8_t in[6]);
 
 // The 24-bit address values no callsign may take: 0 = no address / no session, 0xFFFFFF = broadcast.
 inline constexpr uint32_t kNoAddressHash = 0;
@@ -515,7 +540,8 @@ struct ControlFrame {
     // The close's acknowledgement: an ACK at DISCONNECT_SEQ that identifies its sender
     // (isDisconnectAck).
     static ControlFrame makeCloseAck(const std::string& src, const std::string& dst);
-    // Station identification (FrameType::IDENT): the sender's callsign, unacknowledged.
+    // Station identification (FrameType::IDENT): the sender's full callsign, call64 over the seq
+    // and payload bytes (8), unacknowledged.
     static ControlFrame makeIdent(const std::string& src, const std::string& dst);
     static ControlFrame makeModeChange(const std::string& src, const std::string& dst,
                                         uint16_t seq, Modulation new_mod, CodeRate new_rate,
@@ -676,12 +702,13 @@ struct DataFrame {
 // When forced values are set (not 0xFF), responder MUST use them.
 // When AUTO (0xFF), responder chooses based on measured SNR.
 //
-// Total frame: 17B header + 17B payload + 2B CRC = 36 bytes, sent as a fixed
+// Total frame: 17B header + 15B payload + 2B CRC = 34 bytes, sent as a fixed
 // kConnectFrameCodewords (2) R1/4 frame with frame-level interleaving (4.8 s of DBPSK airtime
 // per handshake frame; a padded 4-codeword frame would take 8.3 s).
 struct ConnectFrame {
-    static constexpr size_t MAX_CALLSIGN_LEN = 10;  // 9 chars + null terminator
-    static constexpr size_t PAYLOAD_SIZE = 17;       // 10 + 1 + 1 + 1 + 1 + 1 + 1 (cw_count) + 1 (release)
+    static constexpr size_t MAX_CALLSIGN_LEN = kMaxCallsignTextChars + 1;  // the text + NUL
+    static constexpr size_t CALLSIGN_WIRE_BYTES = 8;                      // call64
+    static constexpr size_t PAYLOAD_SIZE = 15;  // call64 8 + 1 + 1 + 1 + 1 + 1 + 1 (cw_count) + 1 (release)
 
     FrameType type = FrameType::CONNECT;
     uint8_t flags = Flags::VERSION_V2;
@@ -739,6 +766,8 @@ struct ConnectFrame {
 
     // Get the sender's callsign as a string
     std::string getSrcCallsign() const;
+    // The sender's callsign, as is; one the codec cannot carry leaves it empty (never cut).
+    void setSrcCallsign(const std::string& call);
 };
 
 bool hasPhyMaskV1Capability(const ConnectFrame& frame);
@@ -1046,7 +1075,7 @@ inline constexpr int kMinFixedFrameCodewords = 1;
 inline constexpr int kMaxFixedFrameCodewords = 16;
 inline constexpr int kDefaultFixedFrameCodewords = 4;
 // The MC-DPSK CONNECT / CONNECT_ACK / CONNECT_NAK fixed frame: the smallest R1/4 codeword count
-// that holds a ConnectFrame (2 x 20 bytes >= 35). Every handshake codeword costs 81 DBPSK symbols
+// that holds a ConnectFrame (2 x 20 bytes >= 34). Every handshake codeword costs 81 DBPSK symbols
 // (1.73 s on the robust 8-carrier profile), so this count IS the handshake airtime.
 inline constexpr int kConnectFrameCodewords = 2;
 static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 <= static_cast<size_t>(kConnectFrameCodewords) * 20,
@@ -1054,7 +1083,7 @@ static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 <= static_cast<size_t>(kConnec
 static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 > static_cast<size_t>(kConnectFrameCodewords - 1) * 20,
               "kConnectFrameCodewords is the smallest frame that holds a ConnectFrame");
 // The same handshake frame as M-FSK (low SNR): 16 tones over the profile's band,
-// constant envelope, noncoherent; ONE R1/2 codeword (40 bytes >= 35). 648 coded bits / 4 bits per
+// constant envelope, noncoherent; ONE R1/2 codeword (40 bytes >= 34). 648 coded bits / 4 bits per
 // symbol = 162 symbols, exactly the 2 x 648 / 8 symbols of the DBPSK frame on the 8-carrier profile:
 // the same airtime and the same span after the chirp, so every handshake timer holds and a receiver
 // demodulates the one span both ways (the CRC decides). On a peak-limited transmitter the payload

@@ -1,4 +1,5 @@
 #include "tnc_console.hpp"
+#include "protocol/frame_v2.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -32,12 +33,10 @@ std::pair<std::string_view, std::string_view> splitFirst(std::string_view s) {
     return {s.substr(0, space), trim(s.substr(space + 1))};
 }
 
-// A callsign the TNC will take: letters, digits, '/', '-' (an SSID), nothing else.
-bool plausibleCall(std::string_view call) {
-    if (call.empty() || call.size() > 16) return false;
-    return std::all_of(call.begin(), call.end(), [](unsigned char c) {
-        return std::isalnum(c) || c == '/' || c == '-';
-    });
+// A callsign the TNC will take: the protocol's rule (INV-CALLSIGN-CODEC-001), with its reason.
+std::string callRefusal(std::string_view call) {
+    const auto parsed = protocol::parseCallsign(call);
+    return parsed.call ? std::string{} : parsed.reason;
 }
 
 Action commands(std::vector<std::string> lines) {
@@ -189,7 +188,7 @@ Action translate(std::string_view typed, const std::string& mycall) {
     }
     if (verb == "CONNECT" || verb == "C" || verb == "CALL") {
         const std::string call = upper(rest);
-        if (!plausibleCall(call)) return error("usage: /connect CALLSIGN");
+        if (const auto why = callRefusal(call); !why.empty()) return error("usage: /connect CALLSIGN (" + why + ")");
         if (mycall.empty() || upper(mycall) == "NOCALL") {
             return error("set your callsign first: /mycall CALLSIGN (or start with --callsign)");
         }
@@ -225,7 +224,7 @@ Action translate(std::string_view typed, const std::string& mycall) {
     }
     if (verb == "MYCALL") {
         const std::string call = upper(rest);
-        if (!plausibleCall(call)) return error("usage: /mycall CALLSIGN");
+        if (const auto why = callRefusal(call); !why.empty()) return error("usage: /mycall CALLSIGN (" + why + ")");
         return commands({"MYCALL " + call});
     }
     if (verb == "STATUS" || verb == "STATS") return commands({"STATS"});

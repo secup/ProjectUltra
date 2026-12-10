@@ -380,8 +380,15 @@ receivers (within 4.5 s, PINGs 1.5 s). `ptx connect-fsk` = the 16-FSK CONNECT re
   burst (5 ms raised-cosine ramp-up), passed to `postProcessTx` as its lead-in fill - as OFDM frames
   (`voxTriggerFill`) and the connect (`settlingLeadInFill`) already did. Test
   `StreamingDecoderToneBurstMonitor` (`test_tone_ack_vox_trigger_fill_survives_attack`). 🟢
-- **Station identification** (2026-12-08, INV-STATION-ID-001): a callsign in a control frame's 6 payload
-  bytes, base 39 (`v2::packCallsign48` / `unpackCallsign48`, `Flags::STATION_ID`), carried by `IDENT`
+- **Callsign codec** (2026-12-10, INV-CALLSIGN-CODEC-001, WIRE BREAK): `protocol::parseCallsign`
+  (`frame_v2.cpp:1975`) at every entry (GUI, TNC, console, `ultra_tnc` config, callbook), never cut;
+  call64 (`packCallsign64` / `unpackCallsign64`, `frame_v2.cpp:639`) in the CONNECT frames' 8-byte
+  `SRC_CALL` (ConnectFrame 36 -> 34 bytes, `ConnectFrame::setSrcCallsign` `:1330`) and an IDENT's seq + payload;
+  call48 (`packCallsignBase48`, `:662`) or the long-base marker (`:680`) in a DISCONNECT / close ACK, whose
+  station keys an IDENT ahead (`Connection::renderTeardownIdentLeadIfNeeded`, `connection_handlers.cpp:227`;
+  `station_core.cpp:99`; close timers `connection_session.cpp:811-830`). `CALLSIGN_LEN` (8) deleted. 🟢
+- **Station identification** (2026-12-08, INV-STATION-ID-001): a callsign under `Flags::STATION_ID`
+  (codec above; until 2026-12-10 the 6 payload bytes, base 39, `packCallsign48`), carried by `IDENT`
   (0x18), the DISCONNECT and the close's ACK (`ControlFrame::makeCloseAck`; `isDisconnectAck` requires it);
   `v2::stationIdOf` accepts it only when it hashes to the source. Schedule: `Connection::stationIdDue`
   (`connection_handlers.cpp:218`), 8 min (`kStationIdIntervalMs`); the sender's IDENT ahead of its burst

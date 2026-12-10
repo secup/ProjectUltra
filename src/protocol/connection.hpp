@@ -1737,7 +1737,14 @@ private:
     uint32_t fileCancelTxGuardMs() const;
     uint32_t fileCancelConfirmDataGuardMs() const;
     uint32_t modeChangeRetryMs() const;
+    // This station's close key-down (DISCONNECT / close ACK), and the peer's: a full control frame,
+    // and as much again for the IDENT keyed ahead by a station whose callsign base call48 cannot hold
+    // (INV-CALLSIGN-CODEC-001; renderStationIdent is one full control transmit).
     uint32_t disconnectControlKeydownMs() const;
+    uint32_t peerDisconnectControlKeydownMs() const;
+    uint32_t controlKeydownBaseMs() const;
+    // The close frame's IDENT lead (a 10-11 character callsign base), rendered ahead of it.
+    void renderTeardownIdentLeadIfNeeded(const Bytes& frame_data);
     uint32_t disconnectRetryIntervalMs() const;
     uint32_t disconnectResponderGraceMs() const;
     uint32_t disconnectAckRetransmitMs() const;

@@ -27,6 +27,7 @@
 // CallbookWriter, on a thread of its own (ultra_gui's render loop feeds the receiver, ultra_tnc's tick
 // does: neither may wait on a disk).
 
+#include "protocol/frame_v2.hpp"
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -47,10 +48,10 @@ class Callbook {
 public:
     // A memory and file bound (not a channel quantity): years of a busy band's stations.
     static constexpr size_t kMaxEntries = 4096;
-    // What a ConnectFrame's callsign field holds (ConnectFrame::MAX_CALLSIGN_LEN - 1) and the
-    // shortest callsign there is (isValidCallsign).
-    static constexpr size_t kMinCallsignChars = 3;
-    static constexpr size_t kMaxCallsignChars = 9;
+    // What a ConnectFrame's callsign carries (protocol::kMaxCallsignTextChars: an 11-character base
+    // and -SSID) and the shortest callsign there is (parseCallsign).
+    static constexpr size_t kMinCallsignChars = protocol::kMinCallsignBaseChars;
+    static constexpr size_t kMaxCallsignChars = protocol::kMaxCallsignTextChars;
     // A line is a callsign, one space and a 20-character time: anything longer is not one.
     static constexpr size_t kMaxLineBytes = 64;
     // At most this much of a file is read: kMaxEntries lines and their header, with room to spare.

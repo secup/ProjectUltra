@@ -2,6 +2,7 @@
 #include "imgui.h"
 #ifdef ULTRA_HAVE_LIBHAMLIB
 #include "ptt/hamlib_rig_list.hpp"
+#include "protocol/frame_v2.hpp"
 #endif
 #include <algorithm>
 #include <cctype>
@@ -596,11 +597,16 @@ void SettingsWindow::renderStationTab(AppSettings& settings) {
     ImGui::Spacing();
 
     // Validation indicator
-    bool valid_call = boundedCStringLen(settings.callsign) >= 3;
-    if (valid_call) {
+    // The protocol carries a callsign exactly or not at all (INV-CALLSIGN-CODEC-001): say why.
+    const size_t call_len = boundedCStringLen(settings.callsign);
+    const auto call_parse = protocol::parseCallsign(std::string_view(settings.callsign, call_len));
+    if (call_parse.call) {
         ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "Station configured");
-    } else {
+    } else if (call_len == 0) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.2f, 1.0f), "Enter your callsign to use ARQ mode");
+    } else {
+        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.2f, 1.0f), "Callsign not usable: %s",
+                           call_parse.reason.c_str());
     }
 
     ImGui::Spacing();

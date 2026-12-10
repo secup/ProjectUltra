@@ -380,7 +380,17 @@ int main() {
         h.clear();
         h.session.handleControlLine("CONNECT VE3ABC/P VE3/W1AW");
         expectLines(h, {"OK\r"});
-        for (const char* bad : {"MYCALL /VE3ABC", "MYCALL VE3ABC/", "MYCALL VE3//ABC"}) {
+        {
+            // The longest the protocol carries, exactly (INV-CALLSIGN-CODEC-001).
+            Harness l;
+            l.session.handleControlLine("MYCALL VP2V/VE2ABC-15");
+            expectLines(l, {"OK\r"});
+            expect(!l.modem.set_mycall_calls.empty() && l.modem.set_mycall_calls[0][0] == "VP2V/VE2ABC-15",
+                   "the modem must get the 11-character call and its SSID uncut");
+        }
+        // Refused, never cut: a 12-character base, an SSID with a leading zero, a '-' in the base.
+        for (const char* bad : {"MYCALL /VE3ABC", "MYCALL VE3ABC/", "MYCALL VE3//ABC", "MYCALL VP2V/VE2ABCD",
+                                "MYCALL W1AW-07", "MYCALL K1-A"}) {
             Harness b;
             b.session.handleControlLine(bad);
             expectLines(b, {"WRONG\r"});
