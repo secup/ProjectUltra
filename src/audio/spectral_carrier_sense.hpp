@@ -96,6 +96,11 @@ struct NoiseFloorShape {
     double bin_hz = 0.0;       // spacing of the bins
     size_t fft_size = 0;       // the periodogram length the floors were measured at
     std::vector<float> floor;  // the noise power per bin (mean of a bin's noise periodogram)
+    // THE receiver's in-band noise power (INV-NOISE-FLOOR-001): the power the in-band filter
+    // (ultra/in_band.hpp) passes of the noise these floors describe - sum over the learned bins of
+    // floor x |H(f)|^2 / (N sum w^2), every bin of the filter's support (DC to ~4.3 kHz, where it
+    // falls 60 dB) learned for it. On the receive audio's scale (a ratio's denominator only).
+    double in_band_power = 0.0;
 };
 
 // Time is the station's receive-sample clock (ultra/station_clock.hpp): observe() takes the position
@@ -146,6 +151,9 @@ public:
     double activityThresholdFor(size_t history_blocks) const;
     uint32_t activityHangMs() const { return activity_hang_ms_; }
     size_t bandBins() const { return bin_hi_ - bin_lo_; }
+    // The bins the floor learns: the in-band filter's support (DC up to where it falls 60 dB), which
+    // holds the decision band.
+    size_t learnedBins() const { return learn_hi_; }
     // The band test: the Gamma shape of the sum of `bins` adjacent noise bins over its mean - one
     // periodogram's, or the block average's (the variance from the windows' power correlation alone).
     double bandFrameShape(size_t bins) const;
@@ -172,6 +180,10 @@ private:
     std::vector<float> pending_;
     size_t bin_lo_ = 0;
     size_t bin_hi_ = 0;
+    // The learned bins are 0 .. learn_hi_ (every per-bin array is indexed over them); the decisions
+    // read bins bin_lo_ .. bin_hi_ of them.
+    size_t learn_hi_ = 0;
+    std::vector<double> in_band_weight_;  // per learned bin: c_k |H(f_k)|^2 / (N sum w^2)
 
     double shape_ = 1.0;          // Gamma shape of a noise block average (mean 1)
     double quantile_unit_ = 1.0;  // floor_percentile quantile of that law
@@ -210,7 +222,8 @@ private:
     std::vector<size_t> history_count_;
     std::vector<size_t> history_slot_;
     std::vector<int64_t> outside_since_ms_;  // -1: the bin's last block read as noise
-    std::vector<float> floor_;
+    std::vector<float> floor_;      // the decisions' floor (decision bins held at the stopband)
+    std::vector<float> raw_floor_;  // the learned percentile itself, every learned bin (in-band power)
     std::vector<float> scratch_;
 
     mutable std::mutex floor_shape_mutex_;

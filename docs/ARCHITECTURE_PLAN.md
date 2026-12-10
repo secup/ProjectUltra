@@ -85,7 +85,7 @@ Each layer is described in its card in §8: what it does, what is wrong, what is
    - The protocol packs bit layouts.
 6. **One quantity, several computations.**
    - CFO: 7 copies.
-   - Noise floor: 3 estimators.
+   - Noise floor: 3 estimators. (Foundation 3, 2026-12-10: one floor, the carrier sense's, INV-NOISE-FLOOR-001; the per-frame gap stays as the frame's local noise.)
    - In-band filter: built ad hoc in 10 or more places.
    - SNR scales: about 10. Their offsets (5.4, 6.5 and 2.9 dB) are tied to the TX chain.
    - Fading classifier: 2.

@@ -38,7 +38,6 @@
 #include "waveform/waveform_interface.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "ofdm/doppler_coherence_estimator.hpp"
-#include "idle_noise_snr_estimator.hpp"
 #include "waveform/waveform_factory.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/mcdpsk_frame.hpp"  // compact MC-DPSK frame decode result
@@ -710,7 +709,14 @@ public:
     // leaves out the bins outside the receive filter (BUG-PING-SSB-FILTER-TRAINING-UNSEEN), with the
     // floor learned before the frame's first chirp (noiseFloorBeforeLocked). Null: every bin as
     // received. Set before the decoder runs; read on the thread that feeds the audio.
-    void setNoiseFloorSource(const audio::SpectralCarrierSense* source) { noise_floor_source_ = source; }
+    void setNoiseFloorSource(const audio::SpectralCarrierSense* source) {
+        noise_floor_source_ = source;
+        if (source) {
+            own_noise_floor_.reset();
+        } else if (!own_noise_floor_) {
+            own_noise_floor_ = std::make_unique<audio::SpectralCarrierSense>();
+        }
+    }
     void setAnchoredBurstNoGroupCallback(std::function<void(bool payload_seen)> cb) {
         anchored_burst_no_group_callback_ = std::move(cb);
     }
@@ -862,16 +868,18 @@ public:
         return last_group_evm_carrier_counts_;  // decode-thread/group-callback scope
     }
 
-    // Whether this decoder learns the channel's idle noise from audio it searched without a lock.
-    // A dual-listen LISTENER must not: it cannot lock the session waveform's bursts, so it would
-    // learn the peer's traffic as "idle" - an MC-DPSK listener through an OFDM spell set its floor at
-    // signal level, and once primary in the fallback spell (busy, rarely refreshing the 3 s
-    // min-statistics ring) its physical-SNR reference read 6-8 dB high and the gate failed for
-    // minutes (BUG-PHYSICAL-REF-IDLE-FLOOR-CONTAMINATED). ModemEngine sets it with each role.
-    void setIdleNoiseLearning(bool on) { idle_noise_learning_.store(on, std::memory_order_relaxed); }
-    IdleNoiseSNREstimator::Snapshot getIdleNoiseSNRSnapshot() const {
-        return idle_noise_snr_estimator_.snapshot();
-    }
+    // THE receiver's noise floor (INV-NOISE-FLOOR-001): the in-band noise power the station's carrier
+    // sense learned (setNoiseFloorSource; a decoder used alone learns its own from the audio it is
+    // fed) - every receive bin, censored against the signals its tests detect, learned through
+    // sessions and across decoder resets. The idle SNR is the peer's measured chirp power over it.
+    struct IdleNoise {
+        bool valid = false;          // the floor is learned (in_band_power, noise_rms)
+        double in_band_power = 0.0;  // through the in-band filter (ultra/in_band.hpp)
+        float noise_rms = 0.0f;
+        bool snr_valid = false;      // a peer's power is measured too
+        float snr_db = 0.0f;         // the idle in-band SNR
+    };
+    IdleNoise idleNoise() const;
 
     // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): latest per-burst RX level verdict
     // (protocol::connection_policy::RxLevelVerdict as int: 0=OK, 1=LOW, 2=CLIPPED)
@@ -1064,7 +1072,6 @@ private:
     void endCallBandwidthLocked();
     bool deferSyncBeyondLiveAudio(SyncSearchAttempt& ctx);
     void acceptDetectedSync(SyncSearchAttempt& ctx);
-    void observeBootIdleNoisePrefix(const SyncSearchAttempt& ctx);
     void measureBurstNoiseReference(const SyncSearchAttempt& ctx);
     void noteChirpSpanPowerSample(const SyncSearchAttempt& ctx);
     void commitSyncLocked(SyncSearchAttempt& ctx);
@@ -1487,10 +1494,8 @@ private:
     // waveform's last LTS joined it if it is evidence (a real LTS pair, or `decoded`); NaN while the
     // pooled readings cannot resolve the class boundary. MC-DPSK: the waveform's own index.
     float sessionFadingIndex(bool decoded) const;
-    void populateMcDpskDecodeMetrics(DecodeResult& result, float residual_cfo_hz,
-                                     const IdleNoiseSNREstimator::Snapshot& idle_snr) const;
+    void populateMcDpskDecodeMetrics(DecodeResult& result, float residual_cfo_hz) const;
     void excludeImplausibleUsableSnr(DecodeResult& result) const;
-    void observeIdleNoiseCandidate(const float* samples, size_t count);
     void resetFrameArrivalTrackingLocked();
     void noteFrameArrivalSuccess(size_t frame_start_abs, size_t frame_end_abs);
     void noteFrameArrivalSuccessLocked(size_t frame_start_abs, size_t frame_end_abs);
@@ -2027,8 +2032,10 @@ private:
     }
     std::function<void()> burst_outcome_unknown_callback_;
     mutable std::atomic<float> last_ofdm_broadband_snr_db_{0.0f};
-    IdleNoiseSNREstimator idle_noise_snr_estimator_;
-    std::atomic<bool> idle_noise_learning_{true};  // false while a dual-listen listener
+    // A decoder used alone (no setNoiseFloorSource) learns its own floor from its feed (idleNoise);
+    // the lock gap reading still reads only the source (null: every bin as received).
+    std::unique_ptr<audio::SpectralCarrierSense> own_noise_floor_;
+    std::atomic<double> idle_signal_ref_power_{0.0};  // the peer's measured chirp power; 0 = none
     std::atomic<uint64_t> last_anchor_abs_{0};     // last accepted full anchor (training start)
     // Software-ALC RX level verdict (protocol::connection_policy::RxLevelVerdict as
     // int) + a monotonically increasing measurement sequence so consumers can tell a

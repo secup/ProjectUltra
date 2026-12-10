@@ -85,7 +85,8 @@ using ultra::waveform::tone_burst_ack::kToneAckCfoAcquisitionHalfWidthHz;
 }  // namespace
 
 StreamingDecoder::StreamingDecoder(size_t buffer_capacity_samples)
-    : sync_controller_(buffer_capacity_samples) {  // owns sync_controller_.ring_; its ctor validates + sizes the buffer
+    : sync_controller_(buffer_capacity_samples),  // owns sync_controller_.ring_; its ctor validates + sizes the buffer
+      own_noise_floor_(std::make_unique<audio::SpectralCarrierSense>()) {
     waveform_ = WaveformFactory::createMCDPSK(mc_dpsk_config_);
     frame_decoder_.codec_ = withControlUnwhitening(
         fec::CodecFactory::create(fec::CodecType::LDPC, CodeRate::R1_4));
@@ -338,22 +339,22 @@ void StreamingDecoder::setBurstGroupSizeFromDescriptor(int size) {
     descriptor_group_size_locked_ = true;
 }
 
-void StreamingDecoder::observeIdleNoiseCandidate(const float* samples, size_t count) {
-    if (!samples || count == 0) {
-        return;
+StreamingDecoder::IdleNoise StreamingDecoder::idleNoise() const {
+    IdleNoise out;
+    const audio::SpectralCarrierSense* floor =
+        noise_floor_source_ ? noise_floor_source_ : own_noise_floor_.get();
+    if (!floor) return out;
+    const auto shape = floor->noiseFloorShape();
+    if (!shape || !(shape->in_band_power > 0.0) || !std::isfinite(shape->in_band_power)) return out;
+    out.valid = true;
+    out.in_band_power = shape->in_band_power;
+    out.noise_rms = static_cast<float>(std::sqrt(shape->in_band_power));
+    const double signal = idle_signal_ref_power_.load(std::memory_order_relaxed);
+    if (signal > 0.0) {
+        out.snr_valid = true;
+        out.snr_db = static_cast<float>(10.0 * std::log10(signal / shape->in_band_power));
     }
-
-    // Idle classification deliberately reuses the StreamingDecoder acquisition
-    // state: this is called only after SEARCHING-state audio has gone through the
-    // existing chirp/LTS detector and produced no lock. If any sync/decode state
-    // is active, the samples are not an idle-noise observation.
-    if (state_ != DecoderState::SEARCHING ||
-        pending_total_cw_ != 0 ||
-        !idle_noise_learning_.load(std::memory_order_relaxed)) {
-        return;
-    }
-
-    idle_noise_snr_estimator_.observeIdleAudio(samples, count);
+    return out;
 }
 
 // The warm-sync transition logic lives in SyncController. These StreamingDecoder methods
@@ -449,6 +450,10 @@ void StreamingDecoder::publishToneMonitorState() {
 void StreamingDecoder::feedAudio(const float* samples, size_t count) {
     if (!samples || count == 0) return;
     if (!station_clock_) own_clock_.advance(count);
+    if (!noise_floor_source_ && own_noise_floor_) {
+        own_noise_floor_->observe(samples, count,
+                                  station_clock_ ? station_clock_->samples() : own_clock_.samples());
+    }
 
     // Feed the tone-burst ACK monitor (it buffers always, detects only while armed). Runs
     // BEFORE the OFDM sync_controller_.ring_.buffer_mutex_ lock so the monitor never blocks OFDM decode
@@ -1829,7 +1834,6 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
             waveform_reset_pending_ = true;
         }
     }
-    idle_noise_snr_estimator_.reset();
     last_anchor_abs_.store(0, std::memory_order_relaxed);
     // §5: the physical-SNR distribution is per-session — a new QSO (or channel
     // change) must not average against the previous channel's samples. Gated

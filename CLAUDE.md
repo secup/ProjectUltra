@@ -250,7 +250,7 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   the PRIMARY connect-time input is the data-aided MCDPSK_IN_BAND estimator
   (with the OFDM_BROADBAND wire readings, the only sources `ConnectSnrPool::addReading` admits to the
   entry pick). Every estimator has a
-  calibration CTest (ChannelIdleNoiseSNRCalibration, MCDPSKSnrCalibration,
+  calibration CTest (NoiseFloorCalibration - the idle SNR's noise, INV-NOISE-FLOOR-001 - MCDPSKSnrCalibration,
   OFDMSnrCalibration); the OFDM estimator was recalibrated 2026-07-07 and no consumer
   adds an offset to it: the old-scale `kOfdmLegacyAnchorScaleOffsetDb` (8.70 dB) rode only the
   burst channel observation, whose value nothing read, and was deleted 2026-12-06 (the binding

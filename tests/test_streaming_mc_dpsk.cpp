@@ -1177,7 +1177,6 @@ bool runListenerGateClearedByCompletedTurn(bool clear_on_turn_end = true, int fe
     cfg.use_pilots = true;
     StreamingDecoder listener;
     listener.setLogPrefix("OFDM-LISTENER");
-    listener.setIdleNoiseLearning(false);
     listener.setBurstTransportRxEnabled(true);
     listener.setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, cfg, Modulation::QPSK,
                                   CodeRate::R1_4);

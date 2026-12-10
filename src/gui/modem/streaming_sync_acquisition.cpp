@@ -76,15 +76,14 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     }
     result.sync_correlation = sync_correlation_;
     result.sync_quality_db = result.snr_db;
-    const auto idle_snr = idle_noise_snr_estimator_.snapshot();
-    result.has_idle_in_band_snr_db =
-        idle_snr.snr_valid && std::isfinite(idle_snr.idle_in_band_snr_db);
-    result.idle_in_band_snr_db = idle_snr.idle_in_band_snr_db;
+    const IdleNoise idle = idleNoise();
+    result.has_idle_in_band_snr_db = idle.snr_valid && std::isfinite(idle.snr_db);
+    result.idle_in_band_snr_db = idle.snr_db;
 
     if (is_ofdm && waveform_) {
         populateOfdmDecodeMetrics(result, channel_evidence_ok);
     } else {
-        populateMcDpskDecodeMetrics(result, residual_cfo_hz, idle_snr);
+        populateMcDpskDecodeMetrics(result, residual_cfo_hz);
     }
 }
 
@@ -245,8 +244,7 @@ void StreamingDecoder::noteDopplerCoherenceSnapshot(DecodeResult& result,
 // A non-OFDM (MC-DPSK) frame's metrics: the training and data-aided SNRs (routed as the
 // level-invariant in-band SNR), or the idle in-band SNR; the OFDM fields cleared.
 void StreamingDecoder::populateMcDpskDecodeMetrics(
-    DecodeResult& result, float residual_cfo_hz,
-    const IdleNoiseSNREstimator::Snapshot& idle_snr) const {
+    DecodeResult& result, float residual_cfo_hz) const {
     result.snr_source = SNRSource::SYNC_QUALITY;
     const auto* mc_waveform = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
     const bool training_snr_valid =
@@ -308,11 +306,11 @@ void StreamingDecoder::populateMcDpskDecodeMetrics(
     last_evm_snr_db_valid_.store(false);
     last_evm_snr_db_.store(0.0f);
     LOG_MODEM(DEBUG, "[%s] non-OFDM quality: sync_quality=%.1f dB "
-              "idle_in_band=%s%.1f dB routed_snr=%.1f dB (%s) windows=%zu",
+              "idle_in_band=%s%.1f dB routed_snr=%.1f dB (%s)",
               log_prefix_.c_str(), result.sync_quality_db,
               result.has_idle_in_band_snr_db ? "" : "unavailable/",
               result.idle_in_band_snr_db, result.snr_db,
-              snrSourceToString(result.snr_source), idle_snr.windows_observed);
+              snrSourceToString(result.snr_source));
 
     excludeImplausibleUsableSnr(result);
 }
@@ -530,7 +528,6 @@ void StreamingDecoder::searchForSync() {
     }
 
     if (ctx.found) {
-        observeBootIdleNoisePrefix(ctx);
         measureBurstNoiseReference(ctx);
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         commitSyncLocked(ctx);
@@ -1070,32 +1067,6 @@ void StreamingDecoder::acceptDetectedSync(SyncSearchAttempt& ctx) {
     }
 }
 
-// #70: the audio BEFORE the detected up-chirp START is ambient by
-// construction — feed it to the idle-noise estimator (state is still
-// SEARCHING here, so the candidate gate accepts it). The no-lock branch
-// below only observes after a full search pass finds nothing, which
-// never happens for a station that hears the peer's probe on its very
-// first pass (fresh boot answering a handshake) — leaving the
-// noise-relative PING gap test without a floor reference exactly when
-// the responder needs it. Uses preamble_start_sample (frame start), NOT
-// start_sample (training start — the two chirps before it are full-level
-// signal and would poison the floor 2-3x high). BOOT-ONLY (hasEstimate
-// gate): in steady state the true-idle passes are the clean source; a
-// prefix can contain an undetected earlier transmission's tail, which
-// would over-read the floor and widen the false-PING window. Cap at
-// 1 s: five estimator windows, enough to go valid in one shot.
-void StreamingDecoder::observeBootIdleNoisePrefix(const SyncSearchAttempt& ctx) {
-    if (ctx.sync_result.preamble_start_sample > 0 &&
-        !idle_noise_snr_estimator_.hasEstimate()) {
-        const size_t chirp_off = std::min(
-            static_cast<size_t>(ctx.sync_result.preamble_start_sample),
-            ctx.search_buffer.size());
-        const size_t prefix = std::min(chirp_off, static_cast<size_t>(48000));
-        observeIdleNoiseCandidate(
-            ctx.search_buffer.data() + (chirp_off - prefix), prefix);
-    }
-}
-
 // Burst-time noise reference: in-band RMS of the silent inter-chirp gap
 // of THIS frame. Correct on constant-noise channels (real radio, OTASim)
 // AND on S:N-holding channel sims whose noise level tracks the signal
@@ -1136,11 +1107,9 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
             float used_ref = sync_noise_ref_rms_;
             float idle_floor = 0.0f;
             if (waveform_) {
-                const auto ns = idle_noise_snr_estimator_.snapshot();
-                if (ns.valid) idle_floor = ns.floor_noise_rms;
-                if (ns.valid && ns.floor_noise_rms > used_ref) {
-                    used_ref = ns.floor_noise_rms;
-                }
+                const IdleNoise floor = idleNoise();
+                if (floor.valid) idle_floor = floor.noise_rms;
+                if (floor.valid && floor.noise_rms > used_ref) used_ref = floor.noise_rms;
                 waveform_->setNoiseReferenceRMS(used_ref);
             }
             LOG_MODEM(INFO,
@@ -1237,7 +1206,9 @@ void StreamingDecoder::noteChirpSpanPowerSample(const SyncSearchAttempt& ctx) {
                     10.0 * std::log10(p_sig / p_n)));
                 // The peer's measured received power: the idle SNR's signal
                 // reference (no assumed transmit level, INV-RX-LEVEL-001).
-                idle_noise_snr_estimator_.setSignalReferencePower(p_sig);
+                if (p_sig > 0.0 && std::isfinite(p_sig)) {
+                    idle_signal_ref_power_.store(p_sig, std::memory_order_relaxed);
+                }
             }
         }
     }
@@ -1476,8 +1447,8 @@ float StreamingDecoder::syncCfoForAcceptedSync(SyncSearchAttempt& ctx) {
     return new_cfo;
 }
 
-// A search pass that found nothing: a warm window's miss, and (only after a quiet spell) the
-// window's audio as an idle-noise candidate.
+// A search pass that found nothing: a warm window's miss. (The noise floor learns from all audio in
+// the carrier sense, censored there: INV-NOISE-FLOOR-001.)
 void StreamingDecoder::noteSyncSearchMiss(const SyncSearchAttempt& ctx) {
     if (ctx.used_warm_timed_window) {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
@@ -1489,24 +1460,6 @@ void StreamingDecoder::noteSyncSearchMiss(const SyncSearchAttempt& ctx) {
                   ctx.used_warm_narrow_window ? "narrow" : "degraded",
                   sync_controller_.consecutiveSyncMisses(),
                   sync_controller_.frameArrivalConfidence());
-    }
-    // IDLE-NOISE ADMISSION GATE. This branch runs when the sync search found
-    // NO frame — which during an ACTIVE exchange does not mean the air is quiet. The buffer
-    // can hold this station's own tone-burst ACK tail, the multipath echo of the burst just
-    // received, or a burst the search simply failed to lock. Feeding those in as "idle
-    // noise" puts SIGNAL into the floor: the reference can ratchet ~24 dB above what a
-    // 20 dB S:N channel can physically produce and pin the ALC at a false LOW for the whole
-    // transfer, which drives the sender to ramp TX drive into compression on a real radio.
-    //
-    // Only observe when the decoder has seen NO RX activity recently. stampRxSignal() is
-    // stamped on every sync/frame event, so this is decoder EVIDENCE of quiet, not a guess.
-    // The window is one burst cycle (~12 s) so it also covers our own ACK and its echo.
-    // Site 1 above is already guarded this way in spirit ("BOOT-ONLY ... a prefix can
-    // contain an undetected earlier transmission's tail, which would over-read the floor").
-    constexpr int64_t kIdleQuietMs = 12000;
-    if (!rxSignalActiveWithin(kIdleQuietMs)) {
-        const size_t idle_count = std::min(ctx.search_buffer.size(), CORRELATION_STEP);
-        observeIdleNoiseCandidate(ctx.search_buffer.data(), idle_count);
     }
 }
 

@@ -1241,8 +1241,9 @@ theorise first — the harness is hiding the answer, not lacking one.
 
 **UPDATE 2026-12-06 (triage):** no longer display-only: the physical reading caps the fading entry pick
 (`boundByPhysicalEvidenceDb`, `connection_policy_connect_snr.hpp:391-411`) and feeds the connect pool;
-it is per frame since 2026-07-08. The noise reference is now max(gap rms, idle floor)
-(`streaming_sync_acquisition.cpp:1033-1041`), which guards a gap reading LOW, not the rig's gap reading
+it is per frame since 2026-07-08. The noise reference is now max(gap rms, the receiver noise floor)
+(`StreamingDecoder::measureBurstNoiseReference`; since 2026-12-10 the floor is the carrier sense's,
+INV-NOISE-FLOOR-001), which guards a gap reading LOW, not the rig's gap reading
 4-5 dB hot. The IONOS bench experiment was never run. Rig item (not a GUI race): a low-reading reference
 would now under-pick the OFDM entry on that bench.
 
