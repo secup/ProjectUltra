@@ -424,7 +424,13 @@ void Connection::abortTxNow() {
 
     // Cancel all outbound ARQ activity (data retransmit timers, delayed ACK repeats,
     // delayed SACK, in-flight TX slots) while preserving RX reassembly state.
-    arq_.abortPendingTx();
+    // An object whose first fragments already went out is abandoned with the peer holding their
+    // prefix. Between two bursts (the first acknowledged, the refill held) nothing is in flight and
+    // the abort alone keeps the move epoch: the next payload then continued the dead object at the
+    // receiver and was delivered appended to its prefix (BUG-STOP-TX-STITCHES-OBJECTS). A new era
+    // makes the peer discard the prefix, as a terminal failure's forced bump does.
+    const bool object_prefix_sent = next_fragment_idx_ > 0 && !pending_tx_fragments_.empty();
+    arq_.abortPendingTx(/*force_move_epoch_bump=*/object_prefix_sent);
 
     // Cancel pending local TX assembly/burst state.
     queued_payloads_.clear();

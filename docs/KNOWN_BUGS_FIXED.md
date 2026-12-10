@@ -3,6 +3,23 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-STOP-TX-STITCHES-OBJECTS (FIXED 2026-12-10; found tracing 81d7a1ae's epoch sites) — P2 (data integrity): after Stop TX between two bursts of a message, the next message is delivered appended to the stopped one's prefix
+**Root cause:** `Connection::abortTxNow` (Stop TX, GUI and TNC) called `SelectiveRepeatARQ::abortPendingTx()`
+unforced: it changes the move epoch only when frames are in flight or unacknowledged. Between two bursts of a
+multi-burst object - the first burst acknowledged, the refill held (a control exchange's turn guard, a MODE_CHANGE
+in progress, the peer's turn request, the pacing hold) - nothing is in flight: the sender failed the object
+(FAILED to the operator) but kept the epoch, and the receiver kept the object's acknowledged prefix with its
+reassembly open. The next payload went out in the same era; at the receiver it continued the dead object and was
+delivered as one message, the stopped object's prefix with the new message as its tail (under the old object's
+id). Predates 81d7a1ae (the old rebase-only cut behaves the same).
+**Fix:** `abortTxNow` forces the move-epoch bump when the object's first fragments already went out
+(`next_fragment_idx_ > 0` with fragments pending), as the terminal-failure drain does: the next frame opens a
+new era and the receiver discards the prefix.
+**Evidence:** `WaveformFollow` `test_stop_tx_between_bursts_never_stitches_objects` (two Connections, real ARQ
+at both ends; a 60-fragment message, 8 sent and acknowledged, the refill held by the turn guard, Stop TX, then
+"second message"): before, the receiver delivered one 1230-byte message (the prefix + the new text); after, the
+14-byte message alone.
+
 ### BUG-SALVAGE-COMPLETES-STALE-OBJECT (FIXED 2026-12-10; ARQ/data-integrity audit) — P2 (data integrity): a dead message delivered with a file's bytes as its tail
 **Root cause:** `Connection::handleDataPayload` dropped a stale object prefix only on a frame carrying
 EPOCH_REBASE with a changed epoch. A sender that gives up a part-delivered message (max retries: the move-epoch

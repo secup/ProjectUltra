@@ -10,6 +10,7 @@
 #include "protocol/frame_v2.hpp"
 #include "protocol/ofdm_data_frame.hpp"
 #include "helpers/temp_dir.hpp"
+#include "ultra/logging.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -82,6 +84,21 @@ struct ConnectionAdaptiveTestAccess {
         c.arq_.setCallsigns(c.local_call_, c.remote_call_);
         c.configureArqForCurrentDataMode();
     }
+
+    // The other end of makeConnectedOFDM's session: K2DEF, the responder, not holding the turn.
+    static void makeConnectedOFDMPeer(Connection& c, CodeRate rate, Modulation modulation) {
+        makeConnectedOFDM(c, rate, 15.0f, 0.4f, modulation);
+        c.local_call_ = "K2DEF";
+        c.remote_call_ = "W1ABC";
+        c.is_initiator_ = false;
+        c.turn_.setLocalHolds(false);
+        c.arq_.setCallsigns(c.local_call_, c.remote_call_);
+        c.configureArqForCurrentDataMode();
+    }
+
+    static size_t pendingFragments(const Connection& c) { return c.pending_tx_fragments_.size(); }
+    static void armTurnGuard(Connection& c, uint32_t ms) { c.armDataTurnTxGuard(ms); }
+    static size_t nextFragmentIdx(const Connection& c) { return c.next_fragment_idx_; }
 
     static void makeConnectedNarrowOFDM(Connection& c) {
         c.local_call_ = "W1ABC";
@@ -1873,7 +1890,191 @@ void test_up_crossing_frames_fit_the_ofdm_frame() {
                                 << " of " << data_frames << " exceed " << capacity << " B)");
 }
 
+// 81d7a1ae (BUG-SALVAGE-COMPLETES-STALE-OBJECT) made the receiver cut a half-reassembled object on any
+// move-epoch change, not only on the EPOCH_REBASE frame. Every sender path that changes the epoch in
+// the middle of an object resumes it (OBJECT_RESUME) or fails it. Two stations, real ARQ at both
+// ends (frames as bytes, the receiver's tone ACKs handed to the sender's ACK path): a multi-fragment
+// message with a receiver-commanded rate change, then a waveform crossing, in its middle, is
+// delivered whole and once.
+void runTwoStationMessage(bool crossing) {
+    Connection a, b;
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(a, CodeRate::R1_2, 15.0f, 0.4f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::allowWaveformFollow(a);
+    ConnectionAdaptiveTestAccess::makeConnectedOFDMPeer(b, CodeRate::R1_2, Modulation::QPSK);
+    std::vector<Bytes> to_b, to_a;
+    std::vector<ultra::waveform::tone_burst_ack::ToneBurstAckPayload> acks_to_a;
+    a.setTransmitCallback([&](const Bytes& f) { to_b.push_back(f); });
+    a.setTransmitBurstCallback([&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
+        for (const auto& f : frames) to_b.push_back(f);
+    });
+    b.setTransmitCallback([&](const Bytes& f) { to_a.push_back(f); });
+    b.setTransmitBurstCallback([&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
+        for (const auto& f : frames) to_a.push_back(f);
+    });
+    b.setTransmitToneBurstAckCallback(
+        [&](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& p, bool) { acks_to_a.push_back(p); });
+    std::vector<std::string> got;
+    b.setMessageReceivedCallback([&](const std::string& t) { got.push_back(t); });
+    int failed = 0, delivered = 0;
+    a.setMessageTxStatusCallback([&](const Connection::MessageTxStatusEvent& e) {
+        if (e.status == Connection::MessageTxStatus::FAILED) ++failed;
+        if (e.status == Connection::MessageTxStatus::DELIVERED) ++delivered;
+    });
+    std::string text;
+    for (int i = 0; i < 2400; ++i) text.push_back(static_cast<char>('a' + (i * 7 + i / 26) % 26));
+    CHECK(a.sendMessage(text), "the message is accepted");
+    size_t frames_seen = 0;
+    bool changed = false;
+    std::set<uint8_t> epochs;
+    size_t inflight_at_change = 0;
+    int resumes = 0;
+    // Mid-object: the receiver holds the first burst's frames, the sender has not heard their ACK
+    // (its frames are in flight) and the object's later fragments are still to be sent.
+    auto change = [&]() {
+        changed = true;
+        inflight_at_change = ConnectionAdaptiveTestAccess::arqInFlightBytes(a);
+        if (crossing) {
+            CHECK(ConnectionAdaptiveTestAccess::obeyCrossing(a, connection_policy::encodeMcDpskRungCommand(0)),
+                  "the receiver-commanded crossing to MC-DPSK is obeyed mid-object");
+        } else {
+            // A receiver-authority DOWN command obeys at once (a failing window never drains):
+            // the regrid path, not a deferral.
+            ConnectionAdaptiveTestAccess::obeyAuthority(a, kRungIdxQpskR14, false);
+        }
+    };
+    auto pump = [&]() {
+        while (!to_b.empty() || !to_a.empty() || !acks_to_a.empty()) {
+            auto fb = std::move(to_b); to_b.clear();
+            for (const auto& f : fb) {
+                if (auto d = v2::DataFrame::deserialize(f)) {
+                    epochs.insert(v2::epochFromFlags(d->flags));
+                    if (!d->payload.empty() &&
+                        d->payload[0] == static_cast<uint8_t>(PayloadType::OBJECT_RESUME)) {
+                        ++resumes;
+                    }
+                }
+                b.onFrameReceived(f);
+                ++frames_seen;
+            }
+            if (!changed && frames_seen >= 2) change();
+            auto fa = std::move(to_a); to_a.clear();
+            for (const auto& f : fa) a.onFrameReceived(f);
+            auto ka = std::move(acks_to_a); acks_to_a.clear();
+            for (const auto& k : ka) {
+                ultra::waveform::tone_burst_ack::ToneBurstAckDetection d;
+                d.payload = k;
+                d.noise_ratio = 10.0f;
+                d.correlation_peak = 1.0f;
+                (void)a.onToneBurstAck(d);
+            }
+        }
+    };
+    for (int ms = 0; ms < 3600000 && got.empty() && failed == 0; ms += 100) {
+        pump();
+        a.tick(100);
+        b.tick(100);
+    }
+    pump();
+    const char* what = crossing ? "crossing" : "rate change";
+    std::cout << "two stations, " << what << " mid-object: " << frames_seen << " frames, "
+              << got.size() << " delivered, sender failed " << failed << ", move epochs "
+              << epochs.size() << ", OBJECT_RESUME frames " << resumes << ", " << inflight_at_change
+              << " bytes in flight at the change, rate after "
+              << codeRateToString(ConnectionAdaptiveTestAccess::dataCodeRate(a)) << " on "
+              << waveformModeToString(ConnectionAdaptiveTestAccess::negotiatedMode(a)) << "\n";
+    // Resumed (OBJECT_RESUME from the acknowledged prefix) or re-sent from byte 0 when no prefix was
+    // acknowledged: either way the receiver cut the old era's partial object and completes once.
+    CHECK(got.size() == 1, "the message is delivered once");
+    CHECK(got.front() == text, "the message is delivered whole");
+    CHECK(failed == 0, "the sender never abandons the message");
+    CHECK(changed && epochs.size() >= 2,
+          "the move epoch changed inside the object (the case 81d7a1ae cuts on)");
+    CHECK(inflight_at_change > 0, "frames of the object were in flight at the change");
+}
+
+void test_two_station_message_survives_mid_object_rate_change() { runTwoStationMessage(false); }
+void test_two_station_message_survives_mid_object_crossing() { runTwoStationMessage(true); }
+
+// Stop TX between two bursts of an object (the first burst acknowledged, nothing in flight, the
+// object's later fragments not yet sent): the sender fails the object, so the receiver's partial
+// copy is dead too. The next payload must not be appended to it.
+void test_stop_tx_between_bursts_never_stitches_objects() {
+    Connection a, b;
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(a, CodeRate::R1_2, 15.0f, 0.4f, Modulation::QPSK);
+    ConnectionAdaptiveTestAccess::makeConnectedOFDMPeer(b, CodeRate::R1_2, Modulation::QPSK);
+    std::vector<Bytes> to_b, to_a;
+    std::vector<ultra::waveform::tone_burst_ack::ToneBurstAckPayload> acks_to_a;
+    a.setTransmitCallback([&](const Bytes& f) { to_b.push_back(f); });
+    a.setTransmitBurstCallback([&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
+        for (const auto& f : frames) to_b.push_back(f);
+    });
+    b.setTransmitCallback([&](const Bytes& f) { to_a.push_back(f); });
+    b.setTransmitBurstCallback([&](const std::vector<Bytes>& frames, uint16_t, uint8_t) {
+        for (const auto& f : frames) to_a.push_back(f);
+    });
+    b.setTransmitToneBurstAckCallback(
+        [&](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& p, bool) { acks_to_a.push_back(p); });
+    std::vector<std::string> got;
+    b.setMessageReceivedCallback([&](const std::string& t) { got.push_back(t); });
+    auto pump = [&]() {
+        while (!to_b.empty() || !to_a.empty() || !acks_to_a.empty()) {
+            auto fb = std::move(to_b); to_b.clear();
+            for (const auto& f : fb) b.onFrameReceived(f);
+            auto fa = std::move(to_a); to_a.clear();
+            for (const auto& f : fa) a.onFrameReceived(f);
+            auto ka = std::move(acks_to_a); acks_to_a.clear();
+            for (const auto& k : ka) {
+                ultra::waveform::tone_burst_ack::ToneBurstAckDetection d;
+                d.payload = k;
+                d.noise_ratio = 10.0f;
+                d.correlation_peak = 1.0f;
+                (void)a.onToneBurstAck(d);
+            }
+        }
+    };
+    std::string first;  // incompressible: a text message is compressed before it is cut
+    uint32_t lcg = 12345u;
+    for (int i = 0; i < 9000; ++i) {
+        lcg = lcg * 1664525u + 1013904223u;
+        first.push_back(static_cast<char>('!' + (lcg >> 24) % 90));
+    }
+    CHECK(a.sendMessage(first), "the first message is accepted");
+    for (int ms = 0; ms < 10000 && to_b.empty(); ms += 100) {
+        a.tick(100);
+        b.tick(100);
+    }
+    CHECK(!to_b.empty(), "fixture: the object's first burst is on the air");
+    // The refill after its ACK is held (as by a control exchange's turn guard): the object's later
+    // fragments wait, nothing is in flight once the ACK lands.
+    ConnectionAdaptiveTestAccess::armTurnGuard(a, 30000);
+    pump();
+    const size_t sent_fragments = ConnectionAdaptiveTestAccess::nextFragmentIdx(a);
+    std::cout << "Stop TX fixture: " << sent_fragments << " of "
+              << ConnectionAdaptiveTestAccess::pendingFragments(a) << " fragments sent, "
+              << ConnectionAdaptiveTestAccess::arqInFlightBytes(a) << " bytes in flight, receiver "
+              << got.size() << " message(s)\n";
+    CHECK(ConnectionAdaptiveTestAccess::arqInFlightBytes(a) == 0 && sent_fragments > 0 &&
+              sent_fragments < ConnectionAdaptiveTestAccess::pendingFragments(a),
+          "fixture: the first burst acknowledged, the object's later fragments not yet sent");
+    a.abortTxNow();  // the operator's Stop TX
+    const std::string second = "second message";
+    CHECK(a.sendMessage(second), "the second message is accepted");
+    for (int ms = 0; ms < 120000 && got.empty(); ms += 100) {
+        pump();
+        a.tick(100);
+        b.tick(100);
+    }
+    pump();
+    std::cout << "Stop TX between bursts: " << sent_fragments << " fragment(s) of the first object delivered "
+              << "before the stop; the receiver delivered " << got.size() << " message(s)";
+    if (!got.empty()) std::cout << ", the first " << got.front().size() << " bytes";
+    std::cout << "\n";
+    CHECK(got.size() == 1 && got.front() == second,
+          "after Stop TX the next message is delivered alone, never appended to the stopped object");
+}
+
 int main() {
+    if (std::getenv("TEST_LOG")) ultra::setLogLevel(ultra::LogLevel::INFO);
     // Production defaults on purpose (see the header).
     test_waveform_follow_sender_crossings_switch_modem_first();
     test_ofdm_probe_does_not_punish_mcdpsk_rung();
@@ -1885,6 +2086,9 @@ int main() {
     test_control_reply_rides_the_arrival_waveform();
     test_message_survives_receiver_commanded_crossings();
     test_message_survives_commanded_mode_changes();
+    test_two_station_message_survives_mid_object_rate_change();
+    test_two_station_message_survives_mid_object_crossing();
+    test_stop_tx_between_bursts_never_stitches_objects();
     test_up_crossing_frames_fit_the_ofdm_frame();
     test_robust_control_targets_the_peer_mcdpsk_decoder();
     test_mcdpsk_turn_request_step_down_rederives_the_window();
