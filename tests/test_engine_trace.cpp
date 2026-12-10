@@ -116,7 +116,7 @@ static void testRedaction() {
     const std::string as_text(red.begin(), red.end());
     CHECK(as_text.find("secret") == std::string::npos, "no content byte survives");
 
-    // FILE_START: flags, size and CRC kept, the filename masked.
+    // FILE_START: flags and size kept, the file's CRC32 zeroed, the filename masked.
     Bytes start{static_cast<uint8_t>(PayloadType::FILE_START), 0x01, 0x03, 0x00, 0x52, 0x08,
                 0xCB, 0xF4, 0x39, 0x26};
     const std::string name = "private_notes.txt";
@@ -125,8 +125,11 @@ static void testRedaction() {
     const auto ps = v2::DataFrame::deserialize(ByteSpan(rs.data(), rs.size()));
     CHECK(ps.has_value(), "FILE_START redacted frame parses");
     if (ps) {
-        CHECK(std::equal(start.begin(), start.begin() + 10, ps->payload.begin()),
-              "FILE_START metadata kept");
+        CHECK(std::equal(start.begin(), start.begin() + 6, ps->payload.begin()),
+              "FILE_START type, flags and size kept");
+        CHECK(ps->payload[6] == 0 && ps->payload[7] == 0 && ps->payload[8] == 0 &&
+                  ps->payload[9] == 0,
+              "FILE_START's content CRC32 zeroed");
         CHECK(std::string(ps->payload.begin() + 10, ps->payload.end()) ==
                   std::string(name.size(), 'f'),
               "filename masked, length kept");
@@ -279,7 +282,37 @@ static void testCodecRoundTrips() {
     CHECK(gg.frames[1] == g.frames[1], "group control frames are whole");
 }
 
+// The tap: the ticks between two records are one Tick record at the run's first tick, each
+// elapsed_ms kept (LEB128); a record is stamped with the tick clock.
+static void testTapTickRuns() {
+    std::vector<Record> out;
+    {
+        EngineTap tap([&out](uint64_t t, Kind k, const Bytes& b) { out.push_back(Record{t, k, b}); });
+        tap.tick(16);
+        tap.tick(17);
+        tap.tick(300);
+        tap.record(Kind::Disconnect, {});
+        tap.tick(100000);  // a multi-byte value
+        tap.tick(0);
+    }  // the destructor flushes the last run
+    CHECK(out.size() == 3, "two tick runs around one record");
+    if (out.size() != 3) return;
+    std::vector<uint32_t> run;
+    CHECK(out[0].kind == Kind::Tick && out[0].t_ms == 0 && decodeTickRun(out[0].body, run) &&
+              run == std::vector<uint32_t>({16, 17, 300}),
+          "the first run keeps each elapsed_ms, stamped at its start");
+    CHECK(out[0].body.size() == 5, "a run of small ticks costs a byte or two per tick");
+    CHECK(out[1].kind == Kind::Disconnect && out[1].t_ms == 333, "the record carries the tick clock");
+    CHECK(out[2].t_ms == 333 && decodeTickRun(out[2].body, run) &&
+              run == std::vector<uint32_t>({100000, 0}),
+          "the second run round-trips a multi-byte value");
+    Bytes cut = out[2].body;
+    cut.pop_back();
+    CHECK(!decodeTickRun(cut, run), "a cut run is refused");
+}
+
 int main() {
+    testTapTickRuns();
     testBodyRoundTrip();
     testWriterFileAndParse();
     testRedaction();

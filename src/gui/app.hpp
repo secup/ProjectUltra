@@ -93,6 +93,9 @@ public:
         bool disconnect_on_file_done = false;
         int exit_after_sec = 0;               // 0 = never; else push SDL_QUIT after N s
         bool half_duplex_interactive = false; // bidirectional role-swap (both stations send)
+        // --engine-trace <path>: record the protocol engine's inputs and outputs (N2,
+        // protocol/engine_trace.hpp); replayable, no message or file content.
+        std::string engine_trace_path;
     };
 
     App();  // Default constructor

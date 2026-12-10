@@ -226,6 +226,8 @@ void printGuiUsage(const char* prog) {
     std::printf("  --screenshot-at <T1,T2,...>   Screenshot times in seconds after startup\n");
     std::printf("  --half-duplex                 Bidirectional role-swap: both stations send (B2F).\n");
     std::printf("                                Pass --auto-send-file on BOTH for an A->B then B->A exchange.\n");
+    std::printf("  --engine-trace <path>         Record the protocol engine's inputs and outputs\n"
+                "                                (replayable by trace_replay; holds no content)\n");
     std::printf("  --log-level <error|warn|info|debug|trace>\n");
     std::printf("                               Console verbosity (default: info)\n");
     std::printf("  --log-category <list>         Comma list: operator,audio,tnc,modem,\n");
@@ -712,6 +714,13 @@ int main(int argc, char* argv[]) {
             opts.exit_after_sec = std::atoi(argv[++i]);
         } else if (arg == "--half-duplex") {
             opts.half_duplex_interactive = true;
+        } else if (arg == "--engine-trace") {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "Missing value for --engine-trace\n");
+                closeStartupLog();
+                return 1;
+            }
+            opts.engine_trace_path = argv[++i];
         } else if (arg == "--log-level") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "Missing value for --log-level\n");

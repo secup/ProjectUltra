@@ -13,6 +13,38 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the protocol engine records and replays itself (N2 tap, replay, fixtures)
+
+**What was missing:** no test pinned what the protocol engine (Connection behind ProtocolEngine: ARQ, rate,
+follow, session) decides in a real session. A behaviour change in layers 6-8 showed only as a GUI gate
+number, if at all (docs/ARCHITECTURE_PLAN.md N2).
+**What changed:**
+- `ProtocolEngine::attachTrace(EngineTap)`: every public input (the operator's calls, the modem's
+  observations, settings, which callback slots a front end filled), every provider answer and steady-clock
+  reading, and every output is one record, stamped with the tick clock. Ticks between two records are one
+  Tick record (LEB128 elapsed values). No content: DATA frames are redacted (`redactDataFrame`, a file's
+  own CRC32 zeroed too), buffers that are no v2 frame are zeroed (`redactRxBytes`), messages and files are
+  their sizes. Path-class switches are not recorded. Writing is off the RX/decode thread (`TraceWriter`).
+- The two inputs other threads write lock-free (`setTxPaprOffsetDb`, `noteStationIdLeadUnsent`) are
+  recorded where Connection reads them (`Connection::setLockFreeReadHooks`): the write had no point in the
+  engine's sequence (the first real trace diverged on it). `isToneBurstAckCandidatePlausible`, the one
+  query that reads the clock, is recorded with its answer.
+- `trace::replayTrace` drives a fresh engine from a trace and compares its own trace record for record
+  (content outputs by kind). `applyRecordedEnvironment` sets the recorded switches first.
+- Hooks: `ultra_gui --engine-trace FILE`, `gui_qso_scenario.sh --engine-trace` (OUT/{alpha,bravo}.uetr),
+  `tools/engine_trace_replay FILE [--dump]`. No env knob.
+- Fixtures: `tests/fixtures/engine_trace/` (10 traces, 180 KB) from five GUI-gate sessions, recorded by
+  `tools/make_engine_trace_fixtures.sh`: AWGN 20 (1670 bps), Good 5 (490), a Good 15 dB dip to -4 dB for
+  78 s (two follow crossings, 360), the 16-FSK floor at AWGN -10 (40), 500 Hz AWGN 20 (climbs to 64QAM,
+  500). Not covered yet: a dead 500 Hz incumbent (`flatFadingRungCommand`). A change that moves the
+  engine's behaviour on purpose re-records them in the same commit.
+**Test verification:** `EngineTraceReplay` (two engines connect, send a file and a message, close; both
+traces replay; a dropped input and a flipped carrier-sense answer diverge; the written file replays and
+holds neither the text nor the file name; every public method is recorded or classified, a removed record
+fails the scan), `EngineTrace` (tick runs), `EngineTraceFixture_*` (10/10 IDENTICAL). Full ctest 202/202.
+
+---
+
 ## 2026-12-10: a transmission ends when its last sample is on the air (BUG-PTT-RELEASE-BEFORE-AIR-END)
 
 **What was broken:** on a sound card (never in a gate) both frontends took the transmit queue's end for the

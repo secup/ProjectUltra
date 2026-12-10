@@ -1,8 +1,11 @@
 #pragma once
 
 #include "connection.hpp"
+#include "engine_trace.hpp"
 #include "frame_v2.hpp"
+#include <bitset>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <atomic>
 #include <vector>
@@ -71,6 +74,19 @@ public:
     using ConnectWaveformChangedCallback = Connection::ConnectWaveformChangedCallback;
 
     explicit ProtocolEngine(const ConnectionConfig& config = ConnectionConfig{});
+
+    // --- Engine trace (N2, engine_trace.hpp) ---
+    // From now on every input, every answer a front-end provider or the steady clock gives, and
+    // every output is recorded through `tap`. Attach before any other call: a replay starts a fresh
+    // engine from the trace's own records (the environment, the ConnectionConfig, which callbacks
+    // are installed). False when a trace is already attached.
+    bool attachTrace(std::shared_ptr<trace::EngineTap> tap);
+    // Replay seam: the clock Connection reads (Connection::setSteadyClock).
+    void setSteadyClock(Connection::SteadyClockFn clock);
+    // A replay's answers for the two inputs other threads write lock-free (setTxPaprOffsetDb,
+    // noteStationIdLeadUnsent): each read of them returns these instead. Empty: the live values.
+    void setLockFreeInputSources(std::function<float()> papr_offset_db,
+                                 std::function<bool()> id_lead_unsent);
 
     // --- Configuration ---
 
@@ -179,7 +195,7 @@ public:
     void setBurstFrameTemporalCvs(const std::vector<float>& tcv);  // 500 Hz steadiness
     // Lock-free on purpose (atomic store in Connection): callable from the TX path while a
     // Connection callback holds the engine mutex.
-    void setTxPaprOffsetDb(float db) { connection_.setTxPaprOffsetDb(db); }
+    void setTxPaprOffsetDb(float db);
     void onDescriptorModeChange(Modulation mod, CodeRate rate, int cw_per_frame);
 
     // Hand a tone-burst ACK detection from the receiver's
@@ -222,7 +238,7 @@ public:
     uint32_t toneAckPeerRtoMs() const { return connection_.toneAckPeerRtoMs(); }
     uint32_t toneAckStationIdLeadMs() const { return connection_.toneAckStationIdLeadMs(); }
     // Lock-free, any thread: audio carrying this station's IDENT was dropped before the transmitter.
-    void noteStationIdLeadUnsent() { connection_.noteStationIdLeadUnsent(); }
+    void noteStationIdLeadUnsent();
 
     ConnectionStats getStats() const;
     void resetStats();
@@ -345,61 +361,43 @@ public:
     using TransmitToneBurstAckCallback = Connection::TransmitToneBurstAckCallback;
     using LegacyTransmitToneBurstAckCallback =
         Connection::LegacyTransmitToneBurstAckCallback;
-    void setTransmitToneBurstAckCallback(TransmitToneBurstAckCallback cb) {
-        connection_.setTransmitToneBurstAckCallback(std::move(cb));
-    }
-    void setTransmitToneBurstAckCallback(LegacyTransmitToneBurstAckCallback cb) {
-        connection_.setTransmitToneBurstAckCallback(std::move(cb));
-    }
+    void setTransmitToneBurstAckCallback(TransmitToneBurstAckCallback cb);
+    void setTransmitToneBurstAckCallback(LegacyTransmitToneBurstAckCallback cb);
 
     using ArmToneBurstAckMonitorCallback = Connection::ArmToneBurstAckMonitorCallback;
-    void setArmToneBurstAckMonitorCallback(ArmToneBurstAckMonitorCallback cb) {
-        connection_.setArmToneBurstAckMonitorCallback(std::move(cb));
-    }
+    void setArmToneBurstAckMonitorCallback(ArmToneBurstAckMonitorCallback cb);
 
     // Software-ALC sender-side hook: a decoded ACK carried a non-hold drive
     // advisory. Fires under the engine mutex — host must not re-enter the protocol
     // from it (atomics + logging only).
     using DriveAdvisoryCallback = Connection::DriveAdvisoryCallback;
-    void setDriveAdvisoryCallback(DriveAdvisoryCallback cb) {
-        connection_.setDriveAdvisoryCallback(std::move(cb));
-    }
+    void setDriveAdvisoryCallback(DriveAdvisoryCallback cb);
 
     // BUG-MC-RETRY-SPURIOUS: host TX-keyed predicate — see
     // Connection::setTxActiveProvider. Set once at wiring; called from the engine
     // tick under the mutex, so it must be trivially thread-safe (read an atomic).
-    void setTxActiveProvider(std::function<bool()> provider) {
-        connection_.setTxActiveProvider(std::move(provider));
-    }
+    void setTxActiveProvider(std::function<bool()> provider);
 
-    void setChannelBusyQuery(std::function<bool()> query) {
-        connection_.setChannelBusyQuery(std::move(query));
-    }
-    void setRxActivityQuery(std::function<bool(uint32_t within_ms)> query) {
-        connection_.setRxActivityQuery(std::move(query));
-    }
+    void setChannelBusyQuery(std::function<bool()> query);
+    void setRxActivityQuery(std::function<bool(uint32_t within_ms)> query);
 
     // Half-duplex INTERACTIVE (bidirectional) data path — the TNC / Winlink-B2F
     // case where both stations alternately transmit. Keeps the ISS/IRS turn gate
     // on burst sends so the directions serialize instead of colliding.
-    void setHalfDuplexInteractive(bool v) { connection_.setHalfDuplexInteractive(v); }
+    void setHalfDuplexInteractive(bool v);
 
     // Invoked when this station acquires the half-duplex DATA turn — the TNC wires
     // it to ModemEngine::forceNextFrameFullPreamble() so the first post-turn-flip
     // transmission re-anchors the new receiver (BUG-TNC-B2F-001).
     using DataTurnAcquiredCallback = Connection::DataTurnAcquiredCallback;
-    void setDataTurnAcquiredCallback(DataTurnAcquiredCallback cb) {
-        connection_.setDataTurnAcquiredCallback(std::move(cb));
-    }
+    void setDataTurnAcquiredCallback(DataTurnAcquiredCallback cb);
 
     // Arm the RX decoder to cold-acquire a full chirp+LTS anchor — the TNC wires it
     // to ModemEngine::expectFullOFDMAnchorOnce(). Re-armed each tick while yielded and
     // waiting for the peer's first burst, so the expectation survives the turn-flip gap
     // (BUG-TNC-B2F-001).
     using FullOFDMAnchorExpectedCallback = Connection::FullOFDMAnchorExpectedCallback;
-    void setFullOFDMAnchorExpectedCallback(FullOFDMAnchorExpectedCallback cb) {
-        connection_.setFullOFDMAnchorExpectedCallback(std::move(cb));
-    }
+    void setFullOFDMAnchorExpectedCallback(FullOFDMAnchorExpectedCallback cb);
 
     // A call of this station's own starts (connect()): the frontend begins the modem's per-call
     // state (ModemEngine::beginOutboundCall).
@@ -408,6 +406,22 @@ public:
 
 private:
     Connection connection_;
+
+    // The engine trace (attachTrace). The pointer is read lock-free (setTxPaprOffsetDb and
+    // noteStationIdLeadUnsent take no lock); the shared_ptr keeps the tap alive.
+    std::shared_ptr<trace::EngineTap> tap_owner_;
+    std::atomic<trace::EngineTap*> tap_{nullptr};
+    // The Connection callback slots a front end installed, by the output Kind each fires: a replay
+    // installs the same ones (Connection behaves differently with a slot empty).
+    std::bitset<256> installed_slots_;
+    bool tracing() const { return tap_.load(std::memory_order_acquire) != nullptr; }
+    void traceRecord(trace::Kind kind, const Bytes& body = {}) const;
+    void noteSlotLocked(trace::Kind slot, bool installed);
+    Connection::SteadyClockFn steady_clock_base_;  // setSteadyClock's; empty: the real clock
+    void installSteadyClockLocked();
+    std::function<float()> papr_offset_source_;  // setLockFreeInputSources
+    std::function<bool()> id_lead_unsent_source_;
+    void installLockFreeHooksLocked();
 
     TxDataCallback on_tx_data_;
     MessageReceivedCallback on_message_received_;

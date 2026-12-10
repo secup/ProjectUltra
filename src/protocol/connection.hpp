@@ -322,6 +322,8 @@ public:
     // that runs faster than real time sets its own (N3, docs/ARCHITECTURE_PLAN.md step 1).
     using SteadyClockFn = std::function<std::chrono::steady_clock::time_point()>;
     void setSteadyClock(SteadyClockFn clock) { steady_clock_ = std::move(clock); }
+    // The configuration the connection was built with (the engine trace's first record).
+    const ConnectionConfig& config() const { return config_; }
     std::chrono::steady_clock::time_point steadyNow() const {
         return steady_clock_ ? steady_clock_() : std::chrono::steady_clock::now();
     }
@@ -821,9 +823,17 @@ public:
     // holds the protocol mutex. 0 = no correction; ULTRA_PAPR_SNR_CORRECTION=0 forces 0.
     void setTxPaprOffsetDb(float db) { tx_papr_offset_db_.store(db, std::memory_order_relaxed); }
     float txPaprOffsetDb() const {
-        return connection_policy::paprSnrCorrectionEnabled()
-                   ? tx_papr_offset_db_.load(std::memory_order_relaxed)
-                   : 0.0f;
+        if (!connection_policy::paprSnrCorrectionEnabled()) return 0.0f;
+        const float live = tx_papr_offset_db_.load(std::memory_order_relaxed);
+        return papr_offset_read_ ? papr_offset_read_(live) : live;
+    }
+    // The engine trace's seam on the two inputs written lock-free from other threads (the PAPR
+    // offset, the unsent-ID note): what a read saw is the input, not when the write landed. Each
+    // hook takes the live value and returns the one to use (a replay's recorded one).
+    void setLockFreeReadHooks(std::function<float(float)> papr_offset,
+                              std::function<bool(bool)> id_lead_unsent) {
+        papr_offset_read_ = std::move(papr_offset);
+        id_lead_unsent_read_ = std::move(id_lead_unsent);
     }
 
     // Software-ALC sender side: fires when a decoded tone-burst ACK carries a
@@ -1563,6 +1573,8 @@ private:
     std::array<float, 3> recent_group_max_tcv_{{-1.0f, -1.0f, -1.0f}};
     size_t recent_group_tcv_count_ = 0;
     std::atomic<float> tx_papr_offset_db_{0.0f};
+    std::function<float(float)> papr_offset_read_;   // setLockFreeReadHooks
+    std::function<bool(bool)> id_lead_unsent_read_;
     // The automatic connect selector's coherent rung BEFORE the conservative
     // first-group cap.  The cap controls only what goes on air; it must not tell
     // the outcome estimator that a strong link was initially believed weak.

@@ -22,7 +22,7 @@ const char* kindName(Kind kind) {
         case Kind::Disconnect: return "Disconnect";
         case Kind::Abort: return "Abort";
         case Kind::AbortTxNow: return "AbortTxNow";
-        case Kind::SendMessage: return "SendMessage";
+        case Kind::SendTextMessage: return "SendTextMessage";
         case Kind::SendBinary: return "SendBinary";
         case Kind::SendFile: return "SendFile";
         case Kind::CancelFile: return "CancelFile";
@@ -30,6 +30,10 @@ const char* kindName(Kind kind) {
         case Kind::ResetStats: return "ResetStats";
         case Kind::EndCloseGrace: return "EndCloseGrace";
         case Kind::StationIdLeadUnsent: return "StationIdLeadUnsent";
+        case Kind::Tick: return "Tick";
+        case Kind::Environment: return "Environment";
+        case Kind::CallbackInstalled: return "CallbackInstalled";
+        case Kind::ToneAckCandidate: return "ToneAckCandidate";
         case Kind::RxData: return "RxData";
         case Kind::DataSyncAccepted: return "DataSyncAccepted";
         case Kind::BurstGroup: return "BurstGroup";
@@ -57,6 +61,9 @@ const char* kindName(Kind kind) {
         case Kind::QueryTxActive: return "QueryTxActive";
         case Kind::QueryChannelBusy: return "QueryChannelBusy";
         case Kind::QueryRxActivity: return "QueryRxActivity";
+        case Kind::QuerySteadyClock: return "QuerySteadyClock";
+        case Kind::QueryTxPaprOffset: return "QueryTxPaprOffset";
+        case Kind::QueryIdLeadUnsent: return "QueryIdLeadUnsent";
         case Kind::OutTxData: return "OutTxData";
         case Kind::OutBurst: return "OutBurst";
         case Kind::OutToneAck: return "OutToneAck";
@@ -73,12 +80,35 @@ const char* kindName(Kind kind) {
         case Kind::OutContentMessage: return "OutContentMessage";
         case Kind::OutContentData: return "OutContentData";
         case Kind::OutContentFile: return "OutContentFile";
+        case Kind::OutTeardown: return "OutTeardown";
+        case Kind::OutIncomingCall: return "OutIncomingCall";
+        case Kind::OutPeerClosed: return "OutPeerClosed";
+        case Kind::OutLocalClose: return "OutLocalClose";
+        case Kind::OutStationId: return "OutStationId";
+        case Kind::OutStationIdLead: return "OutStationIdLead";
+        case Kind::OutConnectAckTone: return "OutConnectAckTone";
+        case Kind::OutExpectConnectAckTone: return "OutExpectConnectAckTone";
+        case Kind::OutModeNegotiated: return "OutModeNegotiated";
+        case Kind::OutConnectWaveform: return "OutConnectWaveform";
+        case Kind::OutPhyMaskV1: return "OutPhyMaskV1";
+        case Kind::OutMessageTxStatus: return "OutMessageTxStatus";
+        case Kind::OutFileProgress: return "OutFileProgress";
+        case Kind::OutFileSent: return "OutFileSent";
+        case Kind::OutHandshakeConfirmed: return "OutHandshakeConfirmed";
+        case Kind::OutDataTurnAcquired: return "OutDataTurnAcquired";
+        case Kind::OutFullAnchorExpected: return "OutFullAnchorExpected";
+        case Kind::OutOutboundCallStart: return "OutOutboundCallStart";
+        case Kind::OutSessionCallsigns: return "OutSessionCallsigns";
+        case Kind::OutToneAckPlausible: return "OutToneAckPlausible";
     }
     return "?";
 }
 
 bool isOutput(Kind kind) { return static_cast<uint16_t>(kind) >= 96; }
-bool isContentOutput(Kind kind) { return static_cast<uint16_t>(kind) >= 120; }
+bool isContentOutput(Kind kind) {
+    const auto v = static_cast<uint16_t>(kind);
+    return v >= 120 && v < 128;
+}
 bool isQuery(Kind kind) {
     const auto v = static_cast<uint16_t>(kind);
     return v >= 64 && v < 96;
@@ -196,7 +226,8 @@ size_t structuralPrefixBytes(const uint8_t* p, size_t n, size_t* filename_from) 
     if (n == 0) return 0;
     switch (static_cast<PayloadType>(p[0])) {
         case PayloadType::FILE_START:
-            // TYPE FLAGS SIZE(4) CRC32(4) FILENAME: the filename is masked, its length kept.
+            // TYPE FLAGS SIZE(4) CRC32(4) FILENAME: the CRC32 is zeroed (redactDataFrame), the
+            // filename masked, its length kept.
             *filename_from = std::min<size_t>(n, 10);
             return n;
         case PayloadType::FILE_DATA:
@@ -225,6 +256,10 @@ Bytes redactDataFrame(const Bytes& frame) {
     size_t filename_from = payload_len;
     const size_t keep = structuralPrefixBytes(payload, payload_len, &filename_from);
     for (size_t i = filename_from; i < keep; ++i) payload[i] = 'f';
+    // FILE_START's CRC32 is a hash of the content: zeroed too (a replay's stand-in file has another).
+    if (payload_len >= 10 && static_cast<PayloadType>(payload[0]) == PayloadType::FILE_START) {
+        std::fill(payload + 6, payload + 10, uint8_t{0});
+    }
     std::fill(payload + keep, payload + payload_len, uint8_t{0});
     const size_t frame_end = kHeader + payload_len + v2::DataFrame::CRC_SIZE;
     const uint16_t fcrc = v2::ControlFrame::calculateCRC(out.data(), frame_end - 2);
@@ -255,6 +290,106 @@ Bytes fileHeader() {
 }
 
 }  // namespace
+
+// ---- EngineTap ----
+
+namespace {
+
+void putLeb128(Bytes& out, uint32_t v) {
+    do {
+        uint8_t byte = static_cast<uint8_t>(v & 0x7F);
+        v >>= 7;
+        if (v != 0) byte |= 0x80;
+        out.push_back(byte);
+    } while (v != 0);
+}
+
+bool getLeb128(const Bytes& in, size_t& pos, uint32_t& v) {
+    v = 0;
+    for (int shift = 0; shift < 35; shift += 7) {
+        if (pos >= in.size()) return false;
+        const uint8_t byte = in[pos++];
+        v |= static_cast<uint32_t>(byte & 0x7F) << shift;
+        if ((byte & 0x80) == 0) return true;
+    }
+    return false;
+}
+
+constexpr size_t kMaxTickRun = 1u << 16;
+
+}  // namespace
+
+Bytes encodeTickRun(const std::vector<uint32_t>& elapsed_ms) {
+    Bytes out;
+    out.reserve(elapsed_ms.size() + 3);
+    putLeb128(out, static_cast<uint32_t>(elapsed_ms.size()));
+    for (uint32_t e : elapsed_ms) putLeb128(out, e);
+    return out;
+}
+
+bool decodeTickRun(const Bytes& body, std::vector<uint32_t>& elapsed_ms) {
+    elapsed_ms.clear();
+    size_t pos = 0;
+    uint32_t count = 0;
+    if (!getLeb128(body, pos, count) || count > kMaxTickRun) return false;
+    elapsed_ms.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t e = 0;
+        if (!getLeb128(body, pos, e)) return false;
+        elapsed_ms.push_back(e);
+    }
+    return pos == body.size();
+}
+
+void EngineTap::flushRunLocked() {
+    if (run_.empty()) return;
+    if (sink_) sink_(run_start_ms_, Kind::Tick, encodeTickRun(run_));
+    run_.clear();
+}
+
+void EngineTap::record(Kind kind, const Bytes& body) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    flushRunLocked();
+    if (sink_) sink_(clock_ms_, kind, body);
+}
+
+void EngineTap::tick(uint32_t elapsed_ms) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (run_.size() >= kMaxTickRun) flushRunLocked();
+    if (run_.empty()) run_start_ms_ = clock_ms_;
+    run_.push_back(elapsed_ms);
+    clock_ms_ += elapsed_ms;
+}
+
+void EngineTap::flush() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    flushRunLocked();
+}
+
+Bytes redactRxBytes(const Bytes& data) {
+    const auto header = v2::parseHeader(data);
+    if (header.valid) {
+        if (v2::isControlFrame(header.type)) {
+            if (data.size() == v2::ControlFrame::SIZE && v2::ControlFrame::deserialize(data)) {
+                return data;
+            }
+        } else if (v2::isConnectFrame(header.type)) {
+            if (data.size() == v2::DataFrame::HEADER_SIZE + v2::ConnectFrame::PAYLOAD_SIZE +
+                                   v2::DataFrame::CRC_SIZE &&
+                v2::ConnectFrame::deserialize(data)) {
+                return data;
+            }
+        } else {
+            const auto parsed = v2::DataFrame::deserialize(ByteSpan(data.data(), data.size()));
+            if (parsed && parsed->type == v2::FrameType::DATA &&
+                data.size() == v2::DataFrame::HEADER_SIZE + parsed->payload_len +
+                                   v2::DataFrame::CRC_SIZE) {
+                return redactDataFrame(data);
+            }
+        }
+    }
+    return Bytes(data.size(), 0);
+}
 
 TraceWriter::~TraceWriter() { close(); }
 
