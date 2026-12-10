@@ -68,6 +68,19 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 protocol.setMeasuredSNR(snr_db, snr_source, snr_data_aided);
             }
             {
+                // Whose path each SNR reading measured (the transmitter, by the frame's src_hash;
+                // a frame without a v2 header - compact data - is the session pair's by its CRC).
+                const auto h = protocol::v2::parseHeader(data);
+                LOG_MODEM(DEBUG, "SNR feed: %s src=%06X dst=%06X %.1f dB %s%s fading=%.2f physical=%.1f%s",
+                          h.valid ? protocol::v2::frameTypeToString(h.type) : "compact",
+                          h.valid ? static_cast<unsigned>(h.src_hash) : 0u,
+                          h.valid ? static_cast<unsigned>(h.dst_hash) : 0u, snr_db,
+                          snrSourceToString(snr_source), snr_data_aided ? " data-aided" : "",
+                          measured_fading,
+                          stats.has_frame_physical_snr_db ? stats.frame_physical_snr_db : NAN,
+                          use_quality ? " (quality)" : "");
+            }
+            {
                 // §6: fade-averaged physical channel stats (decoder ring) — the
                 // physics ceiling for the entry pick.
                 float pm = 0.0f, ps = 0.0f;

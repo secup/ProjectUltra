@@ -61,6 +61,11 @@ struct SessionConfig {
     // The path's SNR over time, both directions (empty = default_snr_db for good). The noise
     // floor stays at default_snr_db's level; set default_snr_db to the profile's maximum.
     std::vector<SnrProfilePoint> snr_profile;
+    // Per-SENDER level (station id -> dB, 0 = the lobby SNR): a station farther away, or on lower
+    // power, arrives that much weaker on every path it transmits (its path SNR = the lobby's + this),
+    // the noise floors unchanged. Applied as the path's SNR profile (snr_profile shifted by it, or a
+    // constant one). Absent = 0. A third caller heard 10 dB under the peer is {CHARLIE: -10}.
+    std::map<std::string, float> tx_level_db;
     // Every station is a half-duplex radio: its receiver is deaf while its own transmitter is
     // keyed. Stations stream their audio continuously (zeros when idle), so the PTT is read from
     // the content the way the modem keys it: down ptt_lead_ms before its first non-zero sample
@@ -126,6 +131,10 @@ struct SessionConfig {
         c.rx_filter_high_hz = rx_filter_high_hz;
         c.rx_gain_db = rx_gain_db;
         c.snr_profile = snr_profile;
+        if (const float level_db = lookup(tx_level_db, source_id); level_db != 0.0f) {
+            if (c.snr_profile.empty()) c.snr_profile = {{0.0, default_snr_db}};
+            for (auto& point : c.snr_profile) point.snr_db += level_db;
+        }
         return c;
     }
 
