@@ -53,6 +53,13 @@ stop_bin_processes() {
   if [[ "$ON_WINDOWS" -eq 1 ]]; then
     local exe
     exe="$(cygpath -w "$BIN/$name.exe")"
+    if [[ "$name" == "ultra_gui" ]]; then
+      # A station quits cleanly first, as SIGTERM makes it on macOS/Linux (SDL's SIGTERM -> SDL_QUIT):
+      # its clean exit writes -rec (OUT/<station>_{rx,tx}.f32) and flushes its logs. ultra_gui polls a
+      # quit event named for its process id (main_gui.cpp); a station still running 20 s later is
+      # forced, below.
+      powershell.exe -NoProfile -Command "\$ps = @(Get-CimInstance Win32_Process -Filter \"Name='$name.exe'\" | Where-Object { \$_.ExecutablePath -eq '$exe' }); foreach (\$p in \$ps) { try { \$e = [System.Threading.EventWaitHandle]::OpenExisting('Local\\ultra_gui_quit_' + \$p.ProcessId); [void]\$e.Set(); \$e.Dispose() } catch {} }; foreach (\$p in \$ps) { Wait-Process -Id \$p.ProcessId -Timeout 20 -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+    fi
     powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='$name.exe'\" | Where-Object { \$_.ExecutablePath -eq '$exe' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }" >/dev/null 2>&1 || true
   else
     pkill -f "$BIN/$name${2:+ $2}" 2>/dev/null || true

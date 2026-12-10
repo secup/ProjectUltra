@@ -1029,9 +1029,27 @@ int main(int argc, char* argv[]) {
     bool first_frame = true;
     const Uint64 loop_start = SDL_GetPerformanceCounter();
     size_t next_screenshot = 0;
+#ifdef _WIN32
+    // A quit request from a script (tools/gui_qso_scenario.sh): Windows has no SIGTERM a process can
+    // catch, and a forced stop skips the clean exit that writes -rec and flushes the logs. A
+    // manual-reset event named for this process, set by the script, ends the loop like SDL_QUIT. Polled
+    // once per frame with a zero timeout (a kernel object test: no IO, never waits).
+    HANDLE quit_request = nullptr;
+    {
+        char name[64];
+        std::snprintf(name, sizeof(name), "Local\\ultra_gui_quit_%lu",
+                      static_cast<unsigned long>(GetCurrentProcessId()));
+        quit_request = CreateEventA(nullptr, TRUE, FALSE, name);
+    }
+#endif
     while (running) {
         if (first_frame) {
         }
+#ifdef _WIN32
+        if (quit_request && WaitForSingleObject(quit_request, 0) == WAIT_OBJECT_0) {
+            running = false;
+        }
+#endif
         // Poll events
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
@@ -1136,6 +1154,9 @@ int main(int argc, char* argv[]) {
         }
         frame_start = SDL_GetPerformanceCounter();
     }
+#ifdef _WIN32
+    if (quit_request) CloseHandle(quit_request);
+#endif
 
     // Cleanup
     if (using_software_renderer) {

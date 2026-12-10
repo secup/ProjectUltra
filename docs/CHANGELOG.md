@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the GUI gate records on Windows (BUG-GATE-RECORD-WINDOWS-NO-FILES)
+
+**What was broken:** `gui_qso_scenario.sh --record` wrote no recording on Windows: the gate force-terminated the
+stations, and a station writes `-rec` in its clean exit.
+
+**What changed:** `src/gui/main_gui.cpp`: on Windows a quit event named for the process id, tested once per frame
+(zero timeout), ends the main loop like SDL_QUIT. `tools/gui_qso_scenario.sh` `stop_bin_processes`: sets it, waits
+up to 20 s, then forces. macOS/Linux unchanged (SIGTERM -> SDL_QUIT).
+
+**Test verification:** Windows AWGN 20 `--record`: four `.f32` files written (none before); `prx --monitor` on
+bravo_rx.f32 decodes 8 of 8 delivered DATA frames. Full ctest 184/184 (Windows Release).
+
 ## 2026-12-10: `ultra prx` decodes a session's OFDM DATA (BUG-PRX-NO-SESSION-OFDM-DATA)
 
 **What was broken:** `ultra prx` ("decode every frame") joins each receiver to a connected session from the
