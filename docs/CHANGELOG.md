@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the connection's wall clock can be injected (N3 seam, ARCHITECTURE_PLAN step 1)
+
+**What was missing:** Connection read `std::chrono::steady_clock` directly for the sender's burst-end
+model (which sets the ARQ deadlines), the crossing launch window and message timing. A protocol
+harness that runs faster than real time (N3) would model every burst ending in real time.
+
+**What changed:** `Connection::setSteadyClock` / `steadyNow()`; every protocol-time read in
+connection_arq/data/follow/rate goes through it. Unset, it is `steady_clock`, so behaviour is unchanged.
+Two reads are left: the TXLAT diagnostic, which times the host on purpose, and `retryJitterMs`'s seed
+(connection_session.cpp, hands-off until the PING removal lands).
+
+**Test verification:** WaveformFollow `test_injected_clock_drives_burst_end_model`: on an injected clock,
+a second burst queues behind the first for exactly its modeled airtime, and the listening time after
+both reads 750 ms when the injected clock moves 750 ms past their end. It fails when `steadyNow()`
+ignores the injected clock. Full ctest 189/189 (Windows, Release).
+
 ## 2026-12-10: the environment-switch registry (N5, ARCHITECTURE_PLAN step 1)
 
 **What was missing:** a run's behaviour is its code plus the `ULTRA_*` switches set, and nothing recorded
