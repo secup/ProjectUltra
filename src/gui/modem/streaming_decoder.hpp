@@ -915,9 +915,9 @@ public:
 
     // Reset decoder state (clear buffer, reset waveform).
     // reset_doppler_coherence=false preserves the slow Doppler-coherence estimator's snapshot
-    // pool across the reset — used by the pre-TX clearRxBuffer echo-clear, which fires every
-    // half-duplex turnaround; wiping the disc there starves it below its 8-snapshot minimum
-    // so it never validates on a real transfer (task #55).
+    // pool across the reset — used by ModemEngine::clearRxBuffer inside a session (before
+    // 2026-12-10 at every half-duplex turnaround); wiping the disc there starves it below its
+    // 8-snapshot minimum so it never validates on a real transfer (task #55).
     void reset(bool reset_doppler_coherence = true);
 
     // Signal shutdown - wakes processBuffer() to return
@@ -1328,7 +1328,7 @@ private:
     // the reference at its next handshake attempt, so nothing crosses into another session.
     std::atomic<bool> handshake_mfsk_clear_requested_{false};
     void clearHandshakeMfskStateIfRequested();
-    // Samples ever fed, never reset (reset() restarts total_fed_ on every TX echo clear), under
+    // Samples ever fed, never reset (reset() restarts total_fed_), under
     // ring_.buffer_mutex_; and the position of the frame being decoded on that clock (decode thread).
     uint64_t lifetime_fed_ = 0;
     uint64_t current_frame_stream_pos_ = 0;
@@ -2064,7 +2064,7 @@ private:
     mutable DopplerCoherenceEstimator doppler_coherence_;
     // The session fading index (INV-OFDM-FADING-INDEX-001): the static carrier power profile and the
     // pool of recent readings, hosted here like doppler_coherence_ (it survives the demodulator's
-    // rebuilds and the pre-TX clearRxBuffer; a connection/mode reset clears it). Frames enter the
+    // rebuilds and ModemEngine::clearRxBuffer; a connection/mode reset clears it). Frames enter the
     // profile one ITU Good coherence time after they arrive (decorrelated from the frame measured);
     // readings are pooled over the horizon a pooled channel reading stays current for the protocol
     // (kConnectWireSnrFreshTcMultiple coherence times); the pool must resolve kFadingAwgnMax.

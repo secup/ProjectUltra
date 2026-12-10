@@ -13,6 +13,38 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a keyed GUI station's receiver is fed zeros, not stopped (BUG-GUI-RADIO-TX-CAPTURE-GAP)
+
+**What was broken:** on a real radio (never in a gate) the GUI stopped its capture device for every
+transmission (`doQueueRealTxSamples`: `setRxMuted(true)`, `stopCapture()`, `AudioEngine::clearRxBuffer()`,
+`ModemEngine::clearRxBuffer(for_tx_echo)`) and restarted it after the key-down. The receiver was fed nothing for
+the transmission's length, so every timing counted in fed samples ran short by it. The tone ACK monitor drops a
+detection within 1 s of the previous one (`suppressRepeatedDetection`), counted in fed samples; ACK N + the
+sender's turnaround + the peer's reply is ~0.9 s of FED audio however long the burst between them, so at the
+12 ms rung the sender silently dropped the peer's next ACK as a duplicate and resent after its timeout. The
+per-transmission reset also cleared the MC-DPSK decoders, the listener and the idle receiver at every key-down
+(the CFO tracker, the sender-side tone-ACK re-centre of INV-CFO-007). The sim path returned before all of it
+and fed the server's half-duplex blanking: zeros at the sample clock.
+**What changed:**
+- `AudioEngine::setRxKeyed`: capture keeps running; while keyed, and for `receiveRecoveryMs()` after the release
+  (the 20 ms T/R recovery OTASim models + one capture buffer), the captured audio is delivered as zeros, sample
+  for sample (`appendCapturedSamples`; the DC filter keeps tracking, no step at the release). `setRxMuted` is gone.
+- `App::doQueueRealTxSamples` keys it; the release points (TX queue empty without PTT, the PTT tail, Stop TX, a
+  failed key-up) release it, and the render loop releases a keyed receiver whenever nothing transmits and PTT is
+  off. No capture stop, no buffer drop, no decoder reset for a transmission.
+- `ModemEngine::clearRxBuffer()` lost its `for_tx_echo` branch (now only a file cancel's drain and the monitor
+  handing the receiver back call it: every fed decoder restarts).
+- `ultra_tnc`'s `receiveBlankedWhileKeyed` takes its recovery hold from `AudioEngine::receiveRecoveryMs()` (the
+  same 20 ms + one buffer; its constant deleted): one definition for both frontends.
+- Test infrastructure: `ultra_gui --radio-path` / `gui_qso_scenario.sh --radio-path` (with -sim) keys the
+  receiver at every transmission as the radio path does, on the radio path's own estimate of its release
+  (`App::beginSimRadioTurnaround`, `armSimRadioCaptureRestart`); its first form (ca493b96) reproduced the bug.
+- INV-RX-KEYED-001 (new); MAP rows "Idle receiver beside a session", "Dual-listen", the half-duplex and
+  `--radio-path` sim rows.
+**Test verification:** PROOF_PENDING
+
+---
+
 ## 2026-12-10: three tests that outran their CI time bounds split or bounded (no code change)
 
 **What was broken:** CI went red on time bounds, not on results. `McDpskAnchorVerdict` (slow label, one 900 s

@@ -944,7 +944,7 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
     if (!resetFalseOFDMStateAfterRecoveredConnect(candidate, frame_end_abs)) {
         return false;
     }
-    // reset(false) is allowed on the echo-clear path while the responder stays
+    // reset(false) is allowed (ModemEngine::clearRxBuffer) while the responder stays
     // half-open.  It increments the epoch before waiting for the ring lock; if
     // it landed immediately after teardown, do not re-inject a pre-reset frame.
     if (reset_generation_.load(std::memory_order_acquire) !=
@@ -1758,8 +1758,8 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
 
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
 
-    // ANCHOR-WAIT PRESERVE: this reset also runs on the TX echo-clear path (clearRxBuffer
-    // fallthrough) — wiping expect_full_ofdm_anchor_ here silently DISARMS an armed
+    // ANCHOR-WAIT PRESERVE: this reset also runs inside a session (ModemEngine::clearRxBuffer; before
+    // 2026-12-10 at every transmission, BUG-GUI-RADIO-TX-CAPTURE-GAP) — wiping expect_full_ofdm_anchor_ here silently DISARMS an armed
     // mode-hop full-anchor wait every time this station transmits a tone-ACK,
     // so the peer's next burst-head chirp gets only the light search and the anchor is
     // lost (repeatedly: the re-arm needs 4 light rejects, and the next ACK TX would
@@ -1833,9 +1833,9 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // §5: the physical-SNR distribution is per-session — a new QSO (or channel
     // change) must not average against the previous channel's samples. Gated
     // on reset_doppler_coherence (the session-vs-echo discriminator, see
-    // below): the MC-DPSK TX echo-clear calls reset(false) every turnaround,
-    // and wiping the ring there would reduce the "session" distribution to one
-    // round's samples.
+    // below): ModemEngine::clearRxBuffer calls reset(false) inside a session
+    // (before 2026-12-10 at every turnaround), and wiping the ring there would
+    // reduce the "session" distribution to one round's samples.
     if (reset_doppler_coherence) {
         last_physical_snr_valid_.store(false);
         last_physical_snr_db_.store(0.0f);
@@ -1843,8 +1843,8 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
             std::lock_guard<std::mutex> lk(physical_ring_mutex_);
             physical_ring_count_ = 0;
         }
-        // A connection reset ends the call (BUG-STICKY-NARROWBAND-DETECTION). Not the turnaround's
-        // echo-clear reset(false): it runs between a narrowband PING's PONG and its CONNECT.
+        // A connection reset ends the call (BUG-STICKY-NARROWBAND-DETECTION). Not
+        // ModemEngine::clearRxBuffer's reset(false), which runs inside a call.
         endCallBandwidthLocked();
     }
 
@@ -1870,8 +1870,8 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     last_fading_index_.store(0.0f);
     last_fading_index_valid_.store(false);
     // Doppler-coherence disc: SLOW per-connection channel-state estimator (needs ~31 per-frame
-    // |H|^2 snapshots to validate). It MUST survive the pre-TX clearRxBuffer() reset (called
-    // before every half-duplex ACK turnaround for echo prevention) — otherwise its snapshot pool
+    // |H|^2 snapshots to validate). It MUST survive ModemEngine::clearRxBuffer's reset (before
+    // 2026-12-10 it ran before every half-duplex turnaround) — otherwise its snapshot pool
     // is wiped every ~5-frame group and it NEVER reaches the 8-snapshot/24-reading minimum (the
     // bug that left the discriminator dead on every half-duplex transfer, task #55). Only a true
     // connection/mode reset clears it; clearRxBuffer passes reset_doppler_coherence=false.

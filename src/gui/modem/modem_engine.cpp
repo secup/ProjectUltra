@@ -1330,36 +1330,17 @@ void ModemEngine::reset() {
     }
 }
 
-void ModemEngine::clearRxBuffer(bool for_tx_echo) {
-    // Clear streaming decoder buffer to discard any pending audio
-    // Use this before TX to prevent decoding our own transmission (acoustic echo).
-    // PRESERVE the slow Doppler-coherence estimator (reset_doppler_coherence=false): this fires
-    // every half-duplex turnaround (before each ACK), and the disc needs ~31 per-frame snapshots
-    // across many groups to validate — wiping it here would keep it permanently invalid on real
-    // transfers. The disc still resets on a true connection/mode reset (ModemEngine::reset).
+void ModemEngine::clearRxBuffer() {
+    // The decoders drop the audio they hold and restart on fresh audio. The slow Doppler-coherence
+    // estimator survives (reset_doppler_coherence=false): it is the connection's, and a true
+    // connection/mode reset clears it (ModemEngine::reset). Until 2026-12-10 this also ran before
+    // every transmission (the half-duplex echo-clear, which kept only a connected OFDM decoder's
+    // timeline); a keyed station's receiver now gets zeros and keeps everything
+    // (AudioEngine::setRxKeyed, BUG-GUI-RADIO-TX-CAPTURE-GAP).
     if (!streaming_decoder_) return;
-
-    // WARM TURNAROUND: the pre-TX
-    // half-duplex echo-clear (for_tx_echo) fires before EVERY ACK during a connected OFDM transfer.
-    // A decoder reset() here would zero the ring timeline (total_fed_) and wipe the warm-sync
-    // frame-arrival prediction, so every subsequent burst would be COLD-re-acquired (min_search
-    // ~2.5 s) instead of warm (~0.2 s) — ~2 s/cycle (~27% goodput) on the IONOS rig. The audio side
-    // (setRxMuted + stopCapture + AudioEngine::clearRxBuffer) already prevents echo, so on this path
-    // an OFDM decoder keeps its timeline, as under OTASim, which never runs this path at all (its
-    // sim-TX returns before the echo-clear) and keeps warm-sync alive across turnarounds. Worst
-    // case is a stale prediction -> cold fallback (== the full reset), never a stranded frame. The
-    // faithful OTASim gate cannot exercise this path (sim TX skips it).
-    // Each decoder by its own waveform (dual-listen runs one of each): an OFDM decoder keeps its
-    // warm timeline across the turnaround, an MC-DPSK one is cleared.
     forEachRxDecoder([&](StreamingDecoder* d) {
         if (!streaming_decoder_.isPrimary(d) && !streaming_decoder_.listenerActive()) {
             return;  // an idle slot is not fed
-        }
-        const protocol::WaveformMode mode =
-            streaming_decoder_.isPrimary(d) ? waveform_mode_.load()
-                                            : listener_waveform_.load(std::memory_order_acquire);
-        if (for_tx_echo && connected_ && protocol::isOFDMMode(mode)) {
-            return;  // preserve warm-sync state + ring timeline across the turnaround
         }
         d->reset(/*reset_doppler_coherence=*/false);
     });

@@ -433,15 +433,34 @@ void AudioEngine::inputCallback(void* userdata, Uint8* stream, int len) {
         }
     }
 
-    // Notify via callback (skip if muted during TX)
+    // Notify via callback (zeros while keyed, as everything captured then)
     AudioEngine::RxCallback rx_cb;
     {
         std::lock_guard<AudioEngineMutex> cb_lock(engine->rx_callback_mutex_);
         rx_cb = engine->rx_callback_;
     }
-    if (rx_cb && !engine->rx_muted_.load()) {
+    if (rx_cb) {
         rx_cb(captured);
     }
+}
+
+void AudioEngine::setRxKeyed(bool keyed) {
+    if (keyed) {
+        rx_keyed_.store(true, std::memory_order_release);
+        return;
+    }
+    if (!rx_keyed_.load(std::memory_order_acquire)) return;
+    const auto hold_until = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(receiveRecoveryMs());
+    rx_keyed_hold_until_ns_.store(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(hold_until.time_since_epoch()).count(),
+        std::memory_order_release);
+    rx_keyed_.store(false, std::memory_order_release);
+}
+
+int AudioEngine::receiveRecoveryMs() const {
+    const double capture_ms = 1000.0 * static_cast<double>(buffer_size_) / static_cast<double>(sample_rate_);
+    return kRxRecoveryMs + static_cast<int>(std::ceil(capture_ms));
 }
 
 void AudioEngine::appendCapturedSamples(const float* input, size_t samples) {
@@ -459,6 +478,14 @@ void AudioEngine::appendCapturedSamples(const float* input, size_t samples) {
         input_dc_x_prev_ = x;
         input_dc_y_prev_ = y;
         captured[i] = y;
+    }
+    // Keyed (and the receiver's recovery after the release): zeros at the device clock
+    // (setRxKeyed). The DC filter keeps tracking the input, so the release brings no step.
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (rx_keyed_.load(std::memory_order_acquire) ||
+        now_ns < rx_keyed_hold_until_ns_.load(std::memory_order_acquire)) {
+        std::fill(captured.begin(), captured.end(), 0.0f);
     }
 
     float sum_sq = 0.0f;

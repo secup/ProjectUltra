@@ -1410,34 +1410,26 @@ void App::pollMonitor() {
 }
 
 void App::beginSimRadioTurnaround() {
-    // The radio path at each transmission: audio_.setRxMuted(true) + stopCapture() +
-    // clearRxBuffer() - the captured audio not yet read is dropped and the device delivers nothing
-    // more until capture restarts - then modem_.clearRxBuffer(/*for_tx_echo=*/true).
-    if (ota_audio_) {
-        while (true) {
-            const std::vector<float> unread = ota_audio_->getRxSamples(2048);
-            if (unread.empty()) break;
-            sim_rx_dropped_samples_ += unread.size();
-        }
-    }
-    modem_.clearRxBuffer(/*for_tx_echo=*/true);
+    // The radio path at each transmission: audio_.setRxKeyed(true) - the capture runs on and
+    // delivers zeros until the release.
     if (!sim_rx_paused_) {
         sim_rx_paused_at_ = std::chrono::steady_clock::now();
-        LOG_MODEM(INFO, "Radio path: capture stopped for TX (decoders' turnaround reset)");
+        LOG_MODEM(INFO, "Radio path: receiver keyed for TX (zeros until the release)");
     }
     sim_rx_paused_ = true;
-    sim_rx_resume_armed_ = false;  // a transmission queued before the restart re-arms it
+    sim_rx_resume_armed_ = false;  // a transmission queued before the release re-arms it
 }
 
 void App::armSimRadioCaptureRestart() {
-    // The radio path restarts capture when the transmit queue is empty - the last sample handed
-    // to the sound card, the air end less the device's latency - and, when PTT keys the radio,
-    // after the PTT tail (releasePtt). Here: the transmission's estimated air end (tx_end_time_
-    // without its margin) plus the tail; the server's half-duplex blanking (PTT tail + T/R
-    // recovery) covers what a radio's receiver misses after it.
+    // The radio path releases the receiver when the transmit queue is empty - the last sample
+    // handed to the sound card, the air end less the device's latency - and, when PTT keys the
+    // radio, after the PTT tail (releasePtt); the audio engine then holds the zeros for the
+    // receiver's recovery (AudioEngine::receiveRecoveryMs). Here: the transmission's estimated air
+    // end (tx_end_time_ without its margin) plus the tail and that hold.
     const bool ptt_keyed = pttConfigFromSettings(settings_).mode != ptt::PttMode::None;
     sim_rx_resume_at_ = tx_end_time_ - kKeyedTailMargin +
-                        std::chrono::milliseconds(ptt_keyed ? std::max(0, settings_.tx_tail_ms) : 0);
+                        std::chrono::milliseconds(ptt_keyed ? std::max(0, settings_.tx_tail_ms) : 0) +
+                        std::chrono::milliseconds(audio_.receiveRecoveryMs());
     sim_rx_resume_armed_ = true;
 }
 
@@ -1457,7 +1449,7 @@ void App::pollOtaRx() {
         if (sim_rx_resume_armed_ && now >= sim_rx_resume_at_) {
             sim_rx_paused_ = false;
             sim_rx_resume_armed_ = false;
-            LOG_MODEM(INFO, "Radio path: capture restarted after %lld ms (%zu samples never fed)",
+            LOG_MODEM(INFO, "Radio path: receiver released after %lld ms (%zu samples fed as zeros)",
                       static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                  now - sim_rx_paused_at_)
                                                  .count()),
@@ -1472,7 +1464,13 @@ void App::pollOtaRx() {
     // consumer below; the drain loop itself is shared so it cannot drift.
     ultra::otasim_client::drainOtaRx(*ota_audio_, [this](const std::vector<float>& samples) {
         if (sim_rx_paused_) {
-            sim_rx_dropped_samples_ += samples.size();  // a stopped capture device: never captured
+            // A keyed receiver: zeros at the sample clock (AudioEngine::setRxKeyed).
+            sim_rx_dropped_samples_ += samples.size();
+            const std::vector<float> keyed(samples.size(), 0.0f);
+            if (recording_enabled_) {
+                recorded_rx_samples_.insert(recorded_rx_samples_.end(), keyed.begin(), keyed.end());
+            }
+            if (!isFileCancelAudioDrainActive()) feedReceiver(keyed);
             return;
         }
         if (recording_enabled_) {
@@ -3486,11 +3484,14 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
     ptt_release_pending_ = false;
     ptt_release_deadline_ms_ = 0;
 
-    // Mute RX and clear buffers to avoid local feedback decode.
-    audio_.setRxMuted(true);
-    audio_.stopCapture();
-    audio_.clearRxBuffer();
-    modem_.clearRxBuffer(/*for_tx_echo=*/true);  // #67: connected-OFDM path may preserve warm-sync
+    // Half duplex: the receiver hears nothing of this transmission. Capture keeps running and
+    // delivers zeros until the release (AudioEngine::setRxKeyed), so no own-TX echo reaches the
+    // decoders and their timeline keeps the device clock: the ACK duplicate window, the reply
+    // windows and the warm-sync arrival count real time, and no decoder is reset. Until 2026-12-10
+    // capture stopped here, the unread audio was dropped and the decoders were cleared: the
+    // sender lost the peer's next 12 ms tone ACK as a duplicate of the last one
+    // (BUG-GUI-RADIO-TX-CAPTURE-GAP). The simulator's half-duplex blanking is the same zeros.
+    audio_.setRxKeyed(true);
 
     if (!audio_.hasOutputDevice()) {
         std::string output_dev = getOutputDeviceName();
@@ -3498,10 +3499,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
             guiLog("%s: openOutput failed for '%s'",
                    context ? context : "TX audio",
                    output_dev.empty() ? "Default" : output_dev.c_str());
-            audio_.setRxMuted(false);
-            if (radio_rx_enabled_ && !audio_.isCapturing()) {
-                audio_.startCapture();
-            }
+            audio_.setRxKeyed(false);
             return false;
         }
     }
@@ -3509,10 +3507,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
     const ptt::PttConfig active_ptt = pttConfigFromSettings(settings_);
     if (active_ptt.mode != ptt::PttMode::None) {
         if (!setPtt(true, context ? context : "tx_start")) {
-            audio_.setRxMuted(false);
-            if (radio_rx_enabled_ && !audio_.isCapturing()) {
-                audio_.startCapture();
-            }
+            audio_.setRxKeyed(false);
             return false;
         }
         if (settings_.tx_delay_ms > 0) {
@@ -3851,11 +3846,8 @@ void App::stopTxNow(const char* reason) {
     releasePtt(reason ? reason : "stop_tx_now");
 
     // Return to RX immediately after aborting TX.
-    if (!simulation_enabled_ && radio_rx_enabled_ && !ptt_active_) {
-        audio_.setRxMuted(false);
-        if (!audio_.isCapturing()) {
-            audio_.startCapture();
-        }
+    if (!simulation_enabled_ && !ptt_active_) {
+        audio_.setRxKeyed(false);
     }
 
     guiLog("STOP TX NOW: reason='%s', dropped_audio=%zu",
@@ -4540,10 +4532,7 @@ void App::renderOperateTab() {
                 ptt_release_pending_ = true;
                 ptt_release_deadline_ms_ = SDL_GetTicks() + static_cast<uint32_t>(std::max(0, settings_.tx_tail_ms));
             } else {
-                audio_.setRxMuted(false);
-                if (!audio_.isCapturing()) {
-                    audio_.startCapture();
-                }
+                audio_.setRxKeyed(false);
             }
         }
     }
@@ -4551,12 +4540,12 @@ void App::renderOperateTab() {
     if (ptt_release_pending_ && !simulation_enabled_ &&
         SDL_TICKS_PASSED(SDL_GetTicks(), ptt_release_deadline_ms_)) {
         releasePtt("tx_tail_elapsed");
-        if (radio_rx_enabled_) {
-            audio_.setRxMuted(false);
-            if (!audio_.isCapturing()) {
-                audio_.startCapture();
-            }
-        }
+        audio_.setRxKeyed(false);
+    }
+    // The receiver is keyed exactly while this station transmits (its audio playing, or PTT held):
+    // whichever path ended the transmission, the received audio comes back with it.
+    if (!simulation_enabled_ && audio_.rxKeyed() && !tx_in_progress_ && !ptt_active_) {
+        audio_.setRxKeyed(false);
     }
 
     // Connection/accept/exit conveniences do not own the payload plane. Keep

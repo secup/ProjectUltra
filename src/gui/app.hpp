@@ -68,11 +68,11 @@ public:
         int accept_delay_ms = 0;
         int vox_delay_ms = -1;                // --vox-delay-ms: overrides the setting (-1 = setting)
         // --radio-path (with -sim): each transmission runs the receive side of the radio path
-        // (doQueueRealTxSamples' hardware branch): the unread captured audio dropped, the decoders'
-        // turnaround reset (ModemEngine::clearRxBuffer(for_tx_echo)), and nothing fed to the
-        // receiver until the key-down ends (+ the PTT tail when PTT keys the radio), as a stopped
-        // capture device delivers nothing. Off: the receiver is fed the server's blanked audio while
-        // keyed, with no reset - a path no radio runs (B1, C2 in docs/ARCHITECTURE_PLAN.md).
+        // (doQueueRealTxSamples' hardware branch): the receiver keyed - zeros at the sample clock -
+        // from the transmission until the key-down ends (+ the PTT tail when PTT keys the radio),
+        // on the radio path's own estimate of that end. Off: the receiver is fed the server's
+        // half-duplex blanking. Until 2026-12-10 the radio path stopped capture and reset the
+        // decoders instead (BUG-GUI-RADIO-TX-CAPTURE-GAP, B1/C2 in docs/ARCHITECTURE_PLAN.md).
         bool sim_radio_path = false;
         std::string auto_send_file;           // file to send once CONNECTED (fires once)
         std::string auto_send_message;        // message to send once CONNECTED (fires once)
@@ -489,7 +489,7 @@ private:
     void initOtaAudio();
     void stopOtaAudio();
     void pollOtaRx();
-    // --radio-path: the sim's receive feed stopped as the radio path stops capture (see
+    // --radio-path: the sim's receive feed keyed as the radio path keys the capture (see
     // Options::sim_radio_path). Main thread only (doQueueRealTxSamples, pollOtaRx).
     void beginSimRadioTurnaround();
     void armSimRadioCaptureRestart();

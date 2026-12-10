@@ -445,11 +445,10 @@ public:
     bool narrowbandCall() const { return call_narrowband_.load(std::memory_order_acquire); }
 
     void reset();
-    // Clear RX audio buffer (use before TX to prevent echo). for_tx_echo=true marks the
-    // pre-TX half-duplex echo-clear (fires before every ACK/burst); during a connected OFDM
-    // transfer that path keeps an OFDM decoder's warm-sync state instead of a full decoder
-    // reset that wipes warm re-acquisition (the ~27% turnaround penalty, #67).
-    void clearRxBuffer(bool for_tx_echo = false);
+    // Drop the received audio the decoders hold and restart them on fresh audio (a file cancel's
+    // drain, the monitor handing the receiver back). Never at a transmission: a keyed station's
+    // receiver gets zeros and keeps its state (AudioEngine::setRxKeyed, BUG-GUI-RADIO-TX-CAPTURE-GAP).
+    void clearRxBuffer();
 
     // Carrier sense (listen-before-talk): one sensor in every mode, SpectralCarrierSense
     // (INV-CS-SPECTRAL-001) - each 23 Hz bin over its own floor at thresholds from the noise statistics.
