@@ -187,9 +187,12 @@ before this was unfiltered. They now run through the CONNECT's `receiveThroughCh
     follow crosses to MC-DPSK. Both arms run that logic, and it moves with each run's noise draw (seed 42's
     received LTS differs between the arms), so seed 42's 270 -> 40 is that crossing, not this change. Where a
     session crossed, the base's 16-FSK frames failed (76-96 16-FSK lines, no delivery) and the test delivered.
-    The killed run is a harness fault, cause not yet found: twice (here and in the per-carrier DPSK A/B) a
-    base arm that failed while the test arm still ran took the test arm's stations down within 0.3 s, with
-    no quit line of their own. It is excluded.
+    The killed run is a fault of the paired A/B script, not the modem (found later the same day): it waited
+    for both arms with one zsh `wait $base $test`, which returns as soon as the first-listed job exits
+    non-zero. A base arm that failed early ended the pair, and the next pair's start (`gui_qso_scenario.sh`
+    stops its own tree's stations) killed the test arm still running. It is excluded. Across this A/B, the
+    per-carrier DPSK and the PING-filter A/Bs, 3 test runs were cut short this way; the 6 other unscored ones
+    had run to their own ceiling (FAIL in their own summary). The scripts now wait for each arm separately.
   - Low SNR without a filter: AWGN -10 dB 241 / 241 / 242 s, identical in both arms. ITU Good -6 dB 426 / 694
     -> 347 / 425 s (20 / 10 -> 30 / 20 bps). Noise bed -10 dB 563 / 606 -> FAIL / 524 s. The seed-41 FAIL is
     BUG-MCDPSK-TAIL-LOST-NO-ACK (pre-existing: a burst whose last frame is lost gets no ACK and waits for the
@@ -314,8 +317,9 @@ information about the window and is dropped. Ratios only (INV-RX-LEVEL-001). INV
   9-13 / 13-16): the filter hides 21 of its 59 carriers (residual, INV-PING-SPECTRAL-001 item 8).
 - GUI A/B (`tools/gui_qso_scenario.sh --cfo-hz 7.3 --rx-filter 300-2100`, 1 KB, seeds 41-45, main 0690e594 vs
   the fix): 20 m bed -6 dB: PING retries 7 -> 0, PONG 10.4-10.9 s every seed (base 10.6-113 s), connect at
-  ~40 s every seed (base 40-142 s, mean 75), transfers 2/5 -> 3/5 PASS. ITU Good -6 dB: retries 3 -> 1, both
-  0/5 transfers in 707 s. Unfiltered (seeds 41-43): AWGN 0 dB identical (70 bps, 250 s); Good 5 dB equal on
+  ~40 s every seed (base 40-142 s, mean 75), transfers 2/5 -> 3/5 PASS. ITU Good -6 dB: retries 3 -> 1; no
+  transfer in either arm within the 707 s ceiling (base 0/5, test 0/4: seed 43's test run was cut at 585 s by
+  the A/B script's `wait`, see the 16-FSK per-tone entry). Unfiltered (seeds 41-43): AWGN 0 dB identical (70 bps, 250 s); Good 5 dB equal on
   two seeds, one 47 -> 73 s from a data frame lost in a fade at 40 s (the PING check ran only in the handshake,
   5 times in each arm).
 - Narrow filters, the fix (AWGN 20, 4 KB, seeds 42-43, `--narrow-filter-wideband`; base never got a PONG,
