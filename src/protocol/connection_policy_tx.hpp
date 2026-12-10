@@ -96,7 +96,7 @@ inline uint32_t postProcessedTxDurationFromSamplesMs(
 // BUG-QAM16-RIG-LEVEL-BUDGET: a link can be dominated by the receiver's chain noise while the
 // sender still has unused TX level headroom, which the sender cannot see. The RECEIVER measures, per
 // decoded burst: (a) data-segment RMS over the group's kept data frames, (b) its idle
-// chain-noise floor (IdleNoiseSNREstimator), (c) the burst crest factor CF = peak/RMS (clip
+// chain-noise floor (the receiver noise floor, INV-NOISE-FLOOR-001), (c) the burst crest factor CF = peak/RMS (clip
 // signature). It derives a verdict — LOW (headroom available), CLIPPED (upstream clipping),
 // OK — and feeds a 2-bit drive advisory back on the tone-burst ACK (bits [30..31]); the
 // SENDER walks its per-burst peak target (tx_drive) within [configured baseline, 0.85].

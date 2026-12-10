@@ -3,6 +3,7 @@
 #include "audio/spectral_carrier_sense.hpp"
 
 #include "ultra/dsp.hpp"
+#include "ultra/in_band.hpp"
 #include "ultra/station_clock.hpp"
 
 #include <algorithm>
@@ -29,6 +30,10 @@ constexpr double kNoiseLowerTail = 0.01;
 // Floors this far under the band's median floor (60 dB) are outside the receiver's passband; they
 // are held there so leakage into a filter's stopband is not read as a signal.
 constexpr float kStopbandFloorRatio = 1e-6f;
+
+// The in-band filter's support for the noise floor: the bins where its power response is within
+// 60 dB of its peak (beyond, a bin adds < 1e-6 of its own noise to the in-band power).
+constexpr double kInBandSupportRatio = 1e-6;
 
 // The false-busy budget is shared by two hypotheses of equal weight: a narrowband signal (some bin)
 // and a broadband one (the band's sum).
@@ -212,6 +217,37 @@ SpectralCarrierSense::SpectralCarrierSense(SpectralCarrierSenseConfig config)
     bin_hi_ = std::min(n / 2, static_cast<size_t>(std::floor(config_.band_high_hz / bin_hz)) + 1);
     const size_t bins = bandBins();
 
+    // The in-band filter's power response at each bin (its DTFT; exact by Parseval for an N-point
+    // periodogram of a filter shorter than N), and the learned range: its support, at least the
+    // decision band.
+    double w2_sum = 0.0;
+    for (float w : window_) w2_sum += static_cast<double>(w) * w;
+    {
+        const std::vector<float>& h = in_band::coefficients(static_cast<double>(config_.sample_rate_hz));
+        std::vector<double> response(n / 2 + 1, 0.0);
+        double peak = 0.0;
+        for (size_t k = 0; k <= n / 2; ++k) {
+            double re = 0.0, im = 0.0;
+            for (size_t i = 0; i < h.size(); ++i) {
+                const double ph = 2.0 * kPi * static_cast<double>(k * i) / static_cast<double>(n);
+                re += static_cast<double>(h[i]) * std::cos(ph);
+                im -= static_cast<double>(h[i]) * std::sin(ph);
+            }
+            response[k] = re * re + im * im;
+            peak = std::max(peak, response[k]);
+        }
+        learn_hi_ = bin_hi_;
+        for (size_t k = 0; k <= n / 2; ++k) {
+            if (response[k] > kInBandSupportRatio * peak) learn_hi_ = std::max(learn_hi_, k + 1);
+        }
+        in_band_weight_.assign(learn_hi_, 0.0);
+        for (size_t k = 0; k < learn_hi_; ++k) {
+            // A real signal's bin k and N - k: DC and Nyquist once, every other bin twice.
+            const double c = (k == 0 || 2 * k == n) ? 1.0 : 2.0;
+            in_band_weight_[k] = c * response[k] / (static_cast<double>(n) * w2_sum);
+        }
+    }
+
     // Welch: overlapping periodograms of noise are correlated, rho_j = (sum w[i] w[i + j hop])^2 /
     // (sum w^2)^2, and the average of B of them is Gamma with shape B / (1 + 2 sum (1 - j/B) rho_j).
     double w2 = 0.0;
@@ -270,19 +306,23 @@ SpectralCarrierSense::SpectralCarrierSense(SpectralCarrierSenseConfig config)
     }
     band_target_ = kBandBudgetShare * config_.false_busy_per_hour / 3600.0 /
                    (config_.sample_rate_hz / static_cast<double>(config_.hop));
-    passband_.assign(bins, 1);
+    // Per-bin arrays span the learned bins; passband_ marks the decision band's summed bins.
+    const size_t learned = learn_hi_;
+    passband_.assign(learned, 0);
+    for (size_t k = bin_lo_; k < bin_hi_; ++k) passband_[k] = 1;
     band_bins_ = bins;
     band_noise_.reserve(config_.floor_history_blocks);
 
-    frame_power_.assign(frames * bins, 0.0f);
+    frame_power_.assign(frames * learned, 0.0f);
     frame_silent_.assign(frames, 1);
-    block_mean_.assign(bins, 0.0f);
-    history_.assign(bins * config_.floor_history_blocks, 0.0f);
-    history_count_.assign(bins, 0);
-    history_slot_.assign(bins, 0);
-    outside_since_ms_.assign(bins, -1);
-    floor_.assign(bins, 0.0f);
-    scratch_.reserve(std::max(bins, config_.floor_history_blocks));
+    block_mean_.assign(learned, 0.0f);
+    history_.assign(learned * config_.floor_history_blocks, 0.0f);
+    history_count_.assign(learned, 0);
+    history_slot_.assign(learned, 0);
+    outside_since_ms_.assign(learned, -1);
+    floor_.assign(learned, 0.0f);
+    raw_floor_.assign(learned, 0.0f);
+    scratch_.reserve(std::max(learned, config_.floor_history_blocks));
     pending_.reserve(n);
 }
 
@@ -376,7 +416,7 @@ void SpectralCarrierSense::observe(const float* samples, size_t count, uint64_t 
 
 void SpectralCarrierSense::processFrame(const float* frame, int64_t now_ms) {
     const size_t n = config_.fft_size;
-    const size_t bins = bandBins();
+    const size_t learned = learn_hi_;
     const size_t frames = config_.block_frames;
 
     bool silent = true;
@@ -385,13 +425,13 @@ void SpectralCarrierSense::processFrame(const float* frame, int64_t now_ms) {
         windowed_[i] = frame[i] * window_[i];
     }
     fft_->forwardReal(windowed_.data(), spectrum_.data());
-    float* power = frame_power_.data() + frame_slot_ * bins;
-    for (size_t k = 0; k < bins; ++k) power[k] = std::norm(spectrum_[bin_lo_ + k]);
+    float* power = frame_power_.data() + frame_slot_ * learned;
+    for (size_t k = 0; k < learned; ++k) power[k] = std::norm(spectrum_[k]);
     // The single-frame test: this periodogram alone over the floors, in some bin or over the band.
     if (!silent && ready_.load(std::memory_order_relaxed)) {
         bool hit = false;
         double band = 0.0;
-        for (size_t k = 0; k < bins; ++k) {
+        for (size_t k = bin_lo_; k < bin_hi_; ++k) {
             const double ratio = static_cast<double>(power[k]) / static_cast<double>(floor_[k]);
             if (ratio > activity_thresholds_[history_count_[k]]) hit = true;
             if (passband_[k]) band += ratio;
@@ -409,9 +449,9 @@ void SpectralCarrierSense::processFrame(const float* frame, int64_t now_ms) {
     for (uint8_t s : frame_silent_) {
         if (s) return;
     }
-    for (size_t k = 0; k < bins; ++k) {
+    for (size_t k = 0; k < learned; ++k) {
         double sum = 0.0;
-        for (size_t f = 0; f < frames; ++f) sum += frame_power_[f * bins + k];
+        for (size_t f = 0; f < frames; ++f) sum += frame_power_[f * learned + k];
         block_mean_[k] = static_cast<float>(sum / static_cast<double>(frames));
     }
 
@@ -422,7 +462,7 @@ void SpectralCarrierSense::processFrame(const float* frame, int64_t now_ms) {
         double peak_threshold = 0.0;
         bool hit = false;
         double band = 0.0;
-        for (size_t k = 0; k < bins; ++k) {
+        for (size_t k = bin_lo_; k < bin_hi_; ++k) {
             const float ratio = block_mean_[k] / floor_[k];
             const double threshold = thresholds_[history_count_[k]];
             if (ratio > peak) {
@@ -447,6 +487,7 @@ void SpectralCarrierSense::processFrame(const float* frame, int64_t now_ms) {
 
 void SpectralCarrierSense::learn(int64_t now_ms) {
     const size_t bins = bandBins();
+    const size_t learned = learn_hi_;
     const size_t depth = config_.floor_history_blocks;
     const size_t min_depth = config_.floor_min_blocks;
     // A signal episode over the band: from a block the band test calls signal until the band reads
@@ -480,7 +521,7 @@ void SpectralCarrierSense::learn(int64_t now_ms) {
         }
     }
     bool all_ready = true;
-    for (size_t k = 0; k < bins; ++k) {
+    for (size_t k = 0; k < learned; ++k) {
         // No floor yet, or the band's new level: take what the band gives.
         bool admit = history_count_[k] < min_depth || band_relearn;
         if (!admit) {
@@ -509,17 +550,20 @@ void SpectralCarrierSense::learn(int64_t now_ms) {
             std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(rank),
                              scratch_.end());
             floor_[k] = static_cast<float>(scratch_[rank] / quantile_unit_);
+            raw_floor_[k] = floor_[k];
         }
-        if (history_count_[k] < min_depth) all_ready = false;
+        if (k >= bin_lo_ && k < bin_hi_ && history_count_[k] < min_depth) all_ready = false;
     }
-    // Floors this far under the band's median are outside the receiver's passband: held there.
-    scratch_ = floor_;
+    // Decision-band floors this far under the band's median are outside the receiver's passband:
+    // held there (the learned bins outside the decision band keep their own floors).
+    scratch_.assign(floor_.begin() + static_cast<std::ptrdiff_t>(bin_lo_),
+                    floor_.begin() + static_cast<std::ptrdiff_t>(bin_hi_));
     std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(bins / 2),
                      scratch_.end());
     const float stopband = std::max(scratch_[bins / 2] * kStopbandFloorRatio,
                                     std::numeric_limits<float>::min());
     band_bins_ = 0;
-    for (size_t k = 0; k < bins; ++k) {
+    for (size_t k = bin_lo_; k < bin_hi_; ++k) {
         passband_[k] = floor_[k] > stopband ? 1 : 0;  // a held floor is outside the receiver's filter
         band_bins_ += passband_[k];
         floor_[k] = std::max(floor_[k], stopband);
@@ -532,7 +576,13 @@ void SpectralCarrierSense::learn(int64_t now_ms) {
         shape->bin_hz = config_.sample_rate_hz / static_cast<double>(config_.fft_size);
         shape->first_hz = static_cast<double>(bin_lo_) * shape->bin_hz;
         shape->fft_size = config_.fft_size;
-        shape->floor = floor_;
+        shape->floor.assign(floor_.begin() + static_cast<std::ptrdiff_t>(bin_lo_),
+                            floor_.begin() + static_cast<std::ptrdiff_t>(bin_hi_));
+        double in_band = 0.0;
+        for (size_t k = 0; k < learned; ++k) {
+            in_band += in_band_weight_[k] * static_cast<double>(raw_floor_[k]);
+        }
+        shape->in_band_power = in_band;
         std::lock_guard<std::mutex> lock(floor_shape_mutex_);
         floor_shape_ = std::move(shape);
     }

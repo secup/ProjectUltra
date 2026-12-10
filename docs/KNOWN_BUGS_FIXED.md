@@ -3,6 +3,23 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-IDLE-FLOOR-FROZEN-IN-SESSION (FIXED 2026-12-10) — P2 (a session's SNRs and the ALC read a stale or missing noise floor): the idle noise estimator learned only outside sessions and forgot on every decoder reset
+**Symptom:** from reading (docs/ARCHITECTURE_PLAN.md, foundation Q2). The idle in-band SNR, the physical
+SNR's noise reference and the software ALC's headroom read `IdleNoiseSNREstimator`. It learned only from
+audio its decoder had searched without a lock, after 12 s without receive activity, plus a boot prefix of
+at most 1 s. In a session there are never 12 quiet seconds: the floor froze at its pre-session value (none
+if the station connected within its first second), and `StreamingDecoder::reset()` threw it away at every
+call boundary. Noise rising mid-call left the ALC reading headroom that was gone. Earlier forms of the same
+weakness: the listener learned the peer's bursts (BUG-PHYSICAL-REF-IDLE-FLOOR-CONTAMINATED), and on the rig
+a window of the peer's burst set the ALC floor 24.5 dB high.
+**Root cause:** a second noise-floor estimator beside the carrier sense's, fed by decoder state ("no lock",
+"quiet for 12 s") instead of by a test that tells noise from signal.
+**Fix (INV-NOISE-FLOOR-001):** one floor, the carrier sense's. It learns from all receive audio with
+signals censored by its own tests, is kept across decoder resets, and is integrated through the in-band
+filter. The estimator is deleted.
+**Test:** `NoiseFloorCalibration` (the floor stays at the noise through a 12 s transmission and through
+bursts; the deleted estimator could not learn there at all).
+
 ### BUG-PEER-TX-RELEASE-NOT-SESSION-SCOPED (FIXED 2026-12-10) — P3 (replies keyed into a VOX peer's hang, or needless waits): a third station rewrote our peer's transmit release, and a new call inherited the last peer's (A5)
 **Symptom:** from reading (docs/ARCHITECTURE_PLAN.md A5), confirmed by a test. In a session with a peer whose
 radio holds 500 ms after its audio (VOX), a third station's CONNECT (1500 ms release), refused busy, set the

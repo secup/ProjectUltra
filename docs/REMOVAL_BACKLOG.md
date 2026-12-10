@@ -1220,7 +1220,7 @@ gone).
 **Superseded by:** tests/test_ofdm_snr_calibration.cpp (OFDMSnrCalibration
 CTest) — hard assertions, AWGN ±1.5 dB + colored-noise + 16-seed fading
 ensemble sections; plus MCDPSKSnrCalibration and
-ChannelIdleNoiseSNRCalibration.
+ChannelIdleNoiseSNRCalibration (since 2026-12-10 NoiseFloorCalibration, INV-NOISE-FLOOR-001).
 
 **KEEP (anti-footgun):** the CTest calibration suite and
 `docs/PERFORMANCE_HISTORY.md` records — this removal is the SCRIPT only.

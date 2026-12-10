@@ -1129,8 +1129,9 @@ std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vecto
 // Inputs (all already measured on this RX):
 //   data_rms  — broadband RMS over the group's KEPT data frames (frames 2..N; the
 //               chirp-anchored frame 1 and erasure-gated frames are excluded),
-//   noise_rms — the idle chain-noise floor (IdleNoiseSNREstimator, in-band FIR RMS,
-//               measured on lock-free SEARCHING-state audio between bursts),
+//   noise_rms — the receiver's noise floor in-band (idleNoise(), INV-NOISE-FLOOR-001: the
+//               carrier sense's per-bin floors through the in-band filter, learned from all
+//               receive audio with signals censored, so it stays current through a session),
 //   CF        — burst crest factor peak/RMS over the same kept frames.
 // Fade-robustness of the LOW verdict (self-adversarial check, documented): the
 // numerator is averaged over the WHOLE multi-second group (~1-2 coherence times at
@@ -1150,8 +1151,8 @@ void StreamingDecoder::computeBurstLevelVerdict() {
         (burst_min_block_ > 0 && burst_level_sample_count_ < burst_min_block_)) {
         return;
     }
-    const auto idle = idle_noise_snr_estimator_.snapshot();
-    if (!idle.valid || !(idle.normalized_noise_rms > 0.0f)) {
+    const IdleNoise idle = idleNoise();
+    if (!idle.valid || !(idle.noise_rms > 0.0f)) {
         return;
     }
     const float data_rms = static_cast<float>(std::sqrt(
@@ -1165,25 +1166,13 @@ void StreamingDecoder::computeBurstLevelVerdict() {
     // inside the FIR passband, so the mismatch only OVERSTATES headroom when the chain
     // carries out-of-band noise — i.e. it fails toward OK/hold (never asks for drive
     // the link doesn't need).
-    // NOISE REFERENCE = the FLOOR (min over the estimator's last kFloorWindowCount windows),
-    // not the latest window. `normalized_noise_rms` is whatever the MOST RECENT window measured,
-    // so a single contaminated window becomes the reference instantly and sticks.
-    //
-    // Measured on the rig (ITU Good @20): with the latest window as reference, data_rms holds
-    // steady at 0.073-0.085 while the reference ratchets up to 0.1380 and latches there,
-    // driving headroom to -4.4 dB and a permanent false LOW verdict. On a 20 dB S:N channel the
-    // true noise is ~0.0082, so 0.1380 is +24.5 dB above anything the channel could produce —
-    // it is SIGNAL: contaminating windows come from idle observation during an active transfer
-    // (own ACK tail, multipath echo of the burst just received, or a burst the search failed to
-    // lock), while the LTS and EVM meters read healthy.
-    //
-    // A noise FLOOR is the correct statistic for exactly this reason: contamination can only ADD
-    // power, so it can never pull a minimum down. The estimator computes it
-    // (Snapshot::floor_noise_rms); this consumes that field, falling back to the latest-window
-    // field before the ring has populated. Erring toward OK is also the safe direction — a false
-    // LOW makes the sender ramp drive into compression on a real radio, which actively harms.
-    const float alc_noise_ref = (idle.floor_noise_rms > 0.0f) ? idle.floor_noise_rms
-                                                              : idle.normalized_noise_rms;
+    // NOISE REFERENCE = the receiver's noise floor. Until 2026-12-10 it was a min-statistics floor of
+    // 200 ms windows observed only after 12 s without receive activity: on the rig (ITU Good @20) its
+    // latest window had ratcheted to 0.1380 against a true 0.0082 (+24.5 dB: the peer's own bursts
+    // and this station's ACK tails learned as "idle"), and in a session it froze at its pre-session
+    // value. The carrier-sense floor censors every block its tests read as signal (a percentile of
+    // noise blocks per bin): signal cannot raise it, and it keeps learning between bursts.
+    const float alc_noise_ref = idle.noise_rms;
     const float headroom_db = 20.0f * std::log10(
         data_rms / std::max(alc_noise_ref, 1e-9f));
     const float cf_db = 20.0f * std::log10(
@@ -1205,9 +1194,9 @@ void StreamingDecoder::computeBurstLevelVerdict() {
 
     // Per-group measurement line (greppable trace).
     LOG_MODEM(INFO,
-              "[%s] [ALC-RX] data_rms=%.4f noise_rms=%.4f (latest %.4f) headroom_db=%.1f "
+              "[%s] [ALC-RX] data_rms=%.4f noise_rms=%.4f headroom_db=%.1f "
               "cf_db=%.1f peak=%.3f samples=%zu verdict=%s",
-              log_prefix_.c_str(), data_rms, alc_noise_ref, idle.normalized_noise_rms, headroom_db,
+              log_prefix_.c_str(), data_rms, alc_noise_ref, headroom_db,
               cf_db, burst_level_peak_, burst_level_sample_count_,
               verdict == alc::RxLevelVerdict::CLIPPED ? "CLIPPED"
               : verdict == alc::RxLevelVerdict::LOW   ? "LOW"

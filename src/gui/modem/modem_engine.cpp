@@ -1122,10 +1122,10 @@ LoopbackStats ModemEngine::getStats() const {
                 out.ofdm_broadband_snr_db = bb;
             }
         }
-        const auto idle = streaming_decoder_->getIdleNoiseSNRSnapshot();
-        if (idle.snr_valid && std::isfinite(idle.idle_in_band_snr_db)) {
+        const auto idle = streaming_decoder_->idleNoise();
+        if (idle.snr_valid && std::isfinite(idle.snr_db)) {
             out.has_idle_in_band_snr_db = true;
-            out.idle_in_band_snr_db = idle.idle_in_band_snr_db;
+            out.idle_in_band_snr_db = idle.snr_db;
         }
     }
     return out;

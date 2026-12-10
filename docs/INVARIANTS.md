@@ -1538,7 +1538,7 @@ The arm runs only while a bare chirp is plausible (`bare_chirp_expected_`); unme
    20 undecodable CONNECTs after a PONG called PINGs, against 0). With no floor learned before the frame
    every bin is read as received. Ratios only (INV-RX-LEVEL-001).
 **Why:** BUG-PING-CLASSIFIER-CRASH. The arm compared the window's mean in-band RMS with the inter-chirp
-gap / idle min-statistics floor: an atmospheric crash in the 104 ms window, or the noise swelling over
+gap / idle min-statistics floor (the old idle estimator, replaced 2026-12-10 by INV-NOISE-FLOOR-001): an atmospheric crash in the 104 ms window, or the noise swelling over
 the tenths of a second between the two, read as a payload, and the PING was answered neither at the
 window nor after the decode (80 m QRN bed: 17-28 of 30 PINGs answered at every SNR). Its
 informativeness (training in-band RMS >= 2.12x the floor) and the silence ratio read a crash in the
@@ -2373,7 +2373,7 @@ MC-DPSK burst tail 0.012, PING ceiling 0.16, carrier-sense floor 0.005, burst-er
 connected and moved no data, at -40 dB it never connected (BUG-RX-ABSOLUTE-LEVEL).
 **Test:** `gui_qso_scenario.sh --rx-gain-db G` (-40 .. +10 dB must all pass);
 `ToneBurstAckRoundTrip` (`test_detection_is_level_invariant`, `test_noise_only_never_reaches_the_floor`),
-`ChannelIdleNoiseSNRCalibration` (`checkLevelInvariance`), `SpectralCarrierSense` (white noise at
+`NoiseFloorCalibration` (a receive level 40 dB down), `SpectralCarrierSense` (white noise at
 sigma 1e-3, 1 and 30: 70 dB apart).
 
 ### INV-RX-BLANKER-001: the receive impulse blanker cuts bursts and nothing the modem sends (2026-12-01)
@@ -2430,6 +2430,29 @@ is deaf anyway; the GUI's no-RX-data watchdog reports it).
 **Test:** `SpectralCarrierSense` (frames stamped at their own sample: one call and 20 ms chunks give the
 same last-hit time; release and last-hit timing on sample positions), `ProtocolHarness` (the protocol on
 an injected clock).
+
+### INV-NOISE-FLOOR-001: the receiver has one noise floor, the carrier sense's (2026-12-10)
+**Rule:** the station's in-band noise power is ONE quantity, learned in ONE place: the carrier sense's
+per-bin floors (`SpectralCarrierSense`, fed every receive chunk by `ModemEngine::feedAudio`) through the
+in-band filter, `NoiseFloorShape::in_band_power` = sum over bins of c_k |H(f_k)|^2 floor_k / (N sum w^2)
+(c = 1 at DC and Nyquist, else 2; exact by Parseval for noise whose spectrum is flat across a bin). The
+floors are learned over every bin the in-band filter passes above 1e-6 of its peak (DC to ~4.3 kHz);
+the carrier sense's decisions still read 200-2900 Hz only, from their own held floors. Every consumer
+reads it through `StreamingDecoder::idleNoise()`: the idle in-band SNR (the peer's measured chirp power
+over it), the physical SNR's noise reference (max of the inter-chirp gap and this floor), the
+software ALC's headroom, the SNR meter. A decoder used alone (a test, a tool without an engine) learns
+its own the same way from what it is fed; every decoder an engine owns reads the engine's.
+**Why:** the idle estimator it replaced learned only from audio its own decoder searched without a lock,
+after 12 s without receive activity, and lost it on every decoder reset: in a session it froze at its
+pre-session value (or held none), a dual-listen listener had to be kept from learning the peer's other
+waveform as noise (BUG-PHYSICAL-REF-IDLE-FLOOR-CONTAMINATED), and on the rig a window of the peer's own
+burst set the ALC's floor 24.5 dB high. The carrier-sense floor is censored by the tests that detect
+signals (a block enters a bin's history only while under its threshold and outside any band episode),
+so a signal cannot raise it and it keeps learning in every gap between bursts, whatever waveform runs.
+**Test:** `NoiseFloorCalibration` (the floor against the in-band power of the audio it learned: AWGN and
+the recorded HF noise bed at three levels and three seeds, the AWGN dial, an SSB filter, a receive level
+40 dB down, a 12 s transmission and 3 s bursts at +10 dB), `SpectralCarrierSense` (decisions unchanged),
+`DualListenEngine` (the listener's physical reading after an OFDM spell).
 
 ### INV-FADING-CLASS-001: the fading index classes AWGN or fading; Moderate is the coherence verdict's (2026-12-06)
 
@@ -2839,10 +2862,10 @@ hears (BUG-LISTENER-WAITS-FOR-CONFIRMATION). A decoder that BECOMES the MC-DPSK 
 (the session crossed up to OFDM) is configured exactly as a new one (`configureListener`): the
 down-crossing target ROBUST_MID, never the session's own MC-DPSK profile - a session that connected on
 Robust (DQPSK, 4 codewords) otherwise slices every fallback burst wrong and never follows the sender
-down (BUG-LISTENER-KEEPS-SESSION-PROFILE). A listener never learns idle noise
-(`setIdleNoiseLearning(false)`): it cannot lock the session waveform's bursts, so it would learn the
-peer's traffic as noise and carry that floor into its next role as primary
-(BUG-PHYSICAL-REF-IDLE-FLOOR-CONTAMINATED). Every MC-DPSK decoder, primary or listener, tries a
+down (BUG-LISTENER-KEEPS-SESSION-PROFILE). No decoder learns a noise floor of its own:
+every one reads the station's (INV-NOISE-FLOOR-001), which the carrier sense learns with signals
+censored, so a listener that cannot lock the session waveform's bursts no longer takes them for noise
+(BUG-PHYSICAL-REF-IDLE-FLOOR-CONTAMINATED: until 2026-12-10 a role flag kept it from learning). Every MC-DPSK decoder, primary or listener, tries a
 connected compact first frame at every MC-DPSK ladder geometry (`mcDpskCompactCodewordHypotheses`:
 the session's frame size first, then ROBUST_MID's and Robust's) and every constellation; a frame at
 another geometry sets the burst's frame size and is reported (`setMcDpskGeometryCallback`) before

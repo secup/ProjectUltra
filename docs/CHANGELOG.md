@@ -13,6 +13,52 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: foundation 3 - one receiver noise floor (the carrier sense's)
+
+**What broke.** The receiver measured its noise floor three ways: the carrier sense's per-bin floors (for
+transmit decisions and the lock gap reading), the inter-chirp gap of each frame, and
+`IdleNoiseSNREstimator` (the idle SNR, the physical SNR's noise reference, the software ALC, the meter).
+The idle estimator took the minimum of 200 ms windows. It learned only from audio its own decoder had
+searched without a lock, and only after 12 s without receive activity (`kIdleQuietMs`), plus a boot prefix
+of at most 1 s. Every decoder reset wiped it. So in a session it froze at its pre-session value, or never
+learned. A dual-listen listener needed a role flag (`setIdleNoiseLearning`) to keep the peer's other
+waveform out of it (BUG-PHYSICAL-REF-IDLE-FLOOR-CONTAMINATED). On the rig, one window of the peer's own
+burst put the ALC's floor 24.5 dB high. Its calibration test compared it with a copy of its own
+windowing, within 1.5 dB (BUG-IDLE-FLOOR-FROZEN-IN-SESSION).
+
+**What changed (INV-NOISE-FLOOR-001).** The station's in-band noise power is the carrier sense's floors
+through the in-band filter: in_band_power = sum_k c_k |H(f_k)|^2 floor_k / (N sum w^2), exact by
+Parseval.
+- The carrier sense now learns floors over every bin the in-band filter passes, up to ~4.3 kHz
+  (`learn_hi_`, raw floors kept apart from the held ones). Its decisions still read 200-2900 Hz from
+  their own held floors, bit for bit.
+- It publishes `NoiseFloorShape::in_band_power`. `StreamingDecoder::idleNoise()` serves it to the idle
+  SNR (the peer's measured chirp power over it), the physical SNR's reference (max of the gap and the
+  floor), the software ALC and the meter.
+- Every decoder an engine owns reads the engine's floor. A decoder used alone learns its own from what
+  it is fed.
+- Deleted: `IdleNoiseSNREstimator` (`src/gui/modem/idle_noise_snr_estimator.*`), its boot-prefix and
+  quiet-window feeds, the listener's learning flag, and `ChannelIdleNoiseSNRCalibration`.
+- The per-frame gap stays: it is the noise next to the frame, a different quantity. It joins the floor
+  by max, as before.
+
+**How it differs.** The floor keeps learning in every gap between bursts, censored against signals by
+the carrier sense's tests, so a session's SNRs track the noise as it moves. A percentile floor with no
+min-of-15 bias reads about 0.3 dB above the old minimum, so max(gap, floor) physical SNRs can read up to
+~0.3 dB lower where the floor term wins. It is ready after ~1.4 s of audio, against the old boot prefix
+of at most 1 s.
+
+**Test:** `NoiseFloorCalibration` (new; replaces `ChannelIdleNoiseSNRCalibration`) checks the floor
+against the in-band power of the audio it learned:
+- AWGN at -6/+6/+18 dB on three seeds within 0.2 dB, the dial read back within 0.2 dB;
+- the recorded 20 m noise bed within 0.5 dB;
+- noise behind a 300-2700 Hz SSB filter within 0.2 dB;
+- a receive level 40 dB down reads exactly 40 dB down;
+- a 12 s transmission, and 3 s bursts with 2 s gaps, at +10 dB: the floor stays within 0.3 dB of the
+  noise.
+
+**Test verification:** see the proof line below.
+
 ## 2026-12-10: foundation 2 - one station clock (the receive audio's time)
 **What was wrong:** one data round ran on several clocks (docs/SHARED_FOUNDATIONS_MAP_2026_12_10.md, Q9):
 - the protocol's countdowns were ticked by each front end with its own wall-clock rule: the GUI threw away

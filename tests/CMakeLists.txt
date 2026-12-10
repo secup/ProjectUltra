@@ -1242,25 +1242,16 @@ target_link_libraries(test_connected_datamode_order PRIVATE ultra_core ota_chann
 add_test(NAME ConnectedDataModeOrder COMMAND test_connected_datamode_order)
 set_tests_properties(ConnectedDataModeOrder PROPERTIES TIMEOUT 300)
 
-# Idle-noise SNR calibration — needs the idle-noise estimator, not SimulatedStation.
-add_executable(test_idle_noise_snr_calibration
-    test_idle_noise_snr_calibration.cpp
-    ../src/gui/modem/idle_noise_snr_estimator.cpp
-)
-target_include_directories(test_idle_noise_snr_calibration PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src
-    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
-)
-target_link_libraries(test_idle_noise_snr_calibration PRIVATE ultra_core ota_channel_core)
-add_test(NAME ChannelIdleNoiseSNRCalibration COMMAND test_idle_noise_snr_calibration)
-# 90 s fits normal runs but times out under ASAN/UBSAN (3-5x slower) on CI — the second
-# sanitizer-only red alongside WattersonProof. Raise to an ASAN-safe backstop.
-set_tests_properties(ChannelIdleNoiseSNRCalibration PROPERTIES
-    TIMEOUT 1800
+# THE receiver noise floor (INV-NOISE-FLOOR-001) against the in-band power of the audio it learned:
+# AWGN and the recorded real-HF noise bed, an SSB filter, the receive level, a transmission.
+add_executable(test_noise_floor_calibration test_noise_floor_calibration.cpp)
+target_include_directories(test_noise_floor_calibration PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(test_noise_floor_calibration PRIVATE ultra_core ota_channel_core)
+add_test(NAME NoiseFloorCalibration COMMAND test_noise_floor_calibration)
+set_tests_properties(NoiseFloorCalibration PROPERTIES
+    TIMEOUT 600
     LABELS regression
-    # The test loads a tracked real-HF noise bed from recordings/.  Make that
-    # source-relative contract explicit so it also works when the build tree is
-    # a sibling of the source tree (the immutable IONOS campaign layout).
+    # The real-HF noise bed is a tracked recording, found from the source tree.
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 # Tone-burst ACK payload + CRC-12 + (15,11) Hamming (PHY_ADAPTATION_DESIGN §15)
@@ -1439,7 +1430,7 @@ ultra_enable_test_warnings(
     test_streaming_mc_dpsk.cpp
     test_channel_snr_calibration.cpp
     test_modem_snr_meter_calibration.cpp
-    test_idle_noise_snr_calibration.cpp
+    test_noise_floor_calibration.cpp
 )
 
 # Long Monte-Carlo calibration gates (seed ensembles over SNR grids: 8-27 min each in the
