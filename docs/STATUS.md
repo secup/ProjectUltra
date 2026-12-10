@@ -8,24 +8,20 @@ Updated 2026-12-10.
 - The Mac takes the receiver side (layers 1-5), Windows the call side (layers 6-9).
 
 ## Now
-- Landings 4+5 plus the anchor fix (Windows), one branch at 9455a66c on main 6818c213: the Mac's proof is
-  running (every GUI pair so far passes, level with main). It lands on main when green.
-- PING/PONG removal (Mac): the call opens with its CONNECT. Branch `ping-removal` 88a17abc on 9455a66c,
-  pushed; its proof is running (replay corpus, GUI A/B, third-caller runs, TNC sweep).
-- Safety nets:
-  - Mac: TX golden vectors (N1) on branch `tx-golden`, CI green; lands after the landings.
-  - Windows: rate decision trace (N2) and the protocol clock seam (N3) on `win/engine-trace`, env registry
-    (N5) on `win/env-registry`.
+- One landing branch, `land-c`: landings 4+5 + the anchor fix, phase-wrap (B2), TX golden vectors (N1),
+  the PING/PONG removal (the call opens with its CONNECT), Windows' env registry (N5), rate trace (N2),
+  clock seam (N3), sender check (A1), SNR pool fix (A4) and cancelled-call fix, and the CI time-guard
+  splits. Proof so far: replay corpus identical apart from PINGs; GUI pairs level; the third-caller bug
+  fixed. TNC sweep running; lands on main through CI when green.
+- B1 found and fixed on branch `radio-path` (7e2746d0): on a real radio the GUI stopped its capture at every
+  transmit. That reset the decoders and made the sender drop the peer's next tone ACK as a duplicate (sim
+  radio path, AWGN 20: 490 vs 880 bps). Now a keyed receiver gets zeros, like the TNC. New test option
+  `gui_qso_scenario.sh --radio-path`. Proof running (radio path vs sim path, 7 cells x 3 seeds).
 
 ## Next
-- Mac: scored replay (N4).
-- **Bugs to test first:**
-  - A1: in-session frames are not checked for the sender (Windows, test first).
-  - A2: a third station's CONNECT cancels our call.
-  - B1: on a real radio, the CFO lock is wiped at every transmit.
-  - A4: frames not addressed to us feed the SNR pool (the double entry is fixed in landings 4+5).
-  - C1: PTT timing.
-- B2 (phase-wrap hang) is fixed on branch `phase-wrap` (23cdbc3f); it lands after the landings.
+- Mac: scored replay (N4); re-record the corpus without PINGs.
+- Bugs: A2 (a third station's CONNECT cancels our call, Windows), C1 (PTT timing),
+  BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY, BUG-OTASIM-TX-NOT-UNKEYABLE.
 
 ## Done (latest first)
 - 2026-12-10: nine-layer architecture review; plan written.
