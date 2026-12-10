@@ -266,8 +266,10 @@ struct PassContext {
     bool presynced = false;         // false => streaming SYNCED path (no abs identity)
 };
 
+// Per thread: a pass is one decode thread's (the dual-listen primary and listener decode at once;
+// one process-wide instance was written by both - BUG-GENIE-TRACE-GLOBAL-RACE).
 inline PassContext& passContext() {
-    static PassContext instance;
+    static thread_local PassContext instance;
     return instance;
 }
 
@@ -281,11 +283,13 @@ struct EqTrace {
     bool enabled = false;
     const char* site = "-";        // decoder call-site tag (set before process())
     long pass = 0;                 // processPresynced()/process() invocation ordinal
-    long calls = 0;                // global equalize() ordinal
+    long calls = 0;                // this thread's equalize() ordinal
 };
 
+// Per thread, as passContext(): every decode path tags .site unconditionally, on whichever decode
+// thread runs it, tracer on or off (BUG-GENIE-TRACE-GLOBAL-RACE); ordinals count per thread.
 inline EqTrace& eqTrace() {
-    static EqTrace instance = [] {
+    static thread_local EqTrace instance = [] {
         EqTrace t;
         const char* v = std::getenv("ULTRA_EQ_TRACE");
         t.enabled = v && v[0] == '1';

@@ -3,6 +3,18 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-GENIE-TRACE-GLOBAL-RACE (FIXED 2026-12-09; Mac TSan, `ResetFeedRaceToneAck` rep 3) — P4: two decode threads wrote one process-wide diagnostic struct
+**Root cause:** `ultra::genie::eqTrace()` (`src/ofdm/genie_tx_capture.hpp`) was one process-wide `EqTrace`, and every
+OFDM decode path tags its `.site` unconditionally (11 sites in `streaming_ofdm_decode.cpp` and
+`streaming_burst_interleave.cpp`), the tracer (`ULTRA_EQ_TRACE=1`) on or off. With dual-listen two decode threads run
+those paths at once: TSan, the listener's `demodulateDataFrame` ("data-main") against the primary's
+`runControlFirstOfdmPeek` ("ctrl-first-peek"). An aligned pointer store, harmless in practice, but undefined
+behaviour, and it made `ResetFeedRaceToneAck` flaky under TSan. `passContext()` had the same shape (written per pass
+when a diagnostic is armed).
+**Fix:** both are `static thread_local`: a decode pass and its trace belong to the thread that runs it; the
+environment is read once per thread and the trace ordinals count per thread.
+**Evidence:** TSan `ResetFeedRaceToneAck` (Mac, pending x5); Windows full ctest 178/178.
+
 ### BUG-LISTENER-SETTINGS-CROSS-THREAD (FIXED 2026-12-09; Mac TSan, `ResetFeedRaceToneAck`) — P2: the engine re-applied its decoder settings to a running listener
 **Root cause:** `ModemEngine::applyStoredDecoderSettings` runs on every session start (`setConnected` ->
 `updateDualListen`) and every dual-listen role flip (`setWaveformMode`), on whatever thread made the call - the
