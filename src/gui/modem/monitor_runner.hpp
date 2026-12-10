@@ -44,6 +44,13 @@ public:
     // replay feed it (the corpus gate's block alignment).
     static constexpr size_t kBlockSamples = 960;
     static constexpr size_t kSampleRate = 48000;
+    // The MC-DPSK seed solve's CPU bound (BUG-MONITOR-MCDPSK-NO-JOIN): the scouts solve a first
+    // frame's seed only while the ring holds less than this much unprocessed audio. A monitor that
+    // keeps up holds under one block; 2 s behind it is not keeping up, and a solve (0.24 s of CPU
+    // per chirp measured, all six rung x codeword hypotheses) would push it toward the ring's 20 s,
+    // where audio - every session's - is dropped. A skipped solve costs only that frame's join
+    // chance: the next frame of the session is solved again.
+    static constexpr size_t kSeedSolveBacklogSamples = 2 * kSampleRate;
 
     struct Options {
         size_t event_capacity = 4096;
@@ -73,6 +80,8 @@ public:
     int64_t audioMs() const { return audio_ms_.load(std::memory_order_relaxed); }
     size_t followedSessions() const { return sessions_.load(std::memory_order_relaxed); }
     size_t receivers() const { return receivers_.load(std::memory_order_relaxed); }
+    // First frames whose MC-DPSK seed solve the CPU bound skipped (kSeedSolveBacklogSamples).
+    uint64_t seedSolvesSkipped() const { return seed_solves_skipped_.load(std::memory_order_relaxed); }
     // Channel activity: the spectral carrier sense's block test (the station's channelBusyForTx
     // sensor), the audio time its current busy span began (-1: idle), and of the last frame or
     // PING decoded (-1: none). Busy since before the last decode = something on the air decodes.
@@ -100,6 +109,7 @@ private:
     std::atomic<int64_t> audio_ms_{0};
     std::atomic<size_t> sessions_{0};
     std::atomic<size_t> receivers_{0};
+    std::atomic<uint64_t> seed_solves_skipped_{0};
     std::atomic<int64_t> busy_since_ms_{-1};
     std::atomic<int64_t> last_decode_ms_{-1};
     std::shared_ptr<Callbook> callbook_;

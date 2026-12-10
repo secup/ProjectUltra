@@ -28,7 +28,7 @@ BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PRO
 Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA (fixed 2026-12-10),
 BUG-CONNECTED-DATAMODE-OVERTAKEN (P3, fixed 2026-12-09); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
-gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
+gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3, fixed 2026-12-10); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
 BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Added 2026-12-09: BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (P3). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MCDPSK-TAIL-LOST-NO-ACK (added and fixed the same day); BUG-MODEM-RESET-RACES-DECODE, BUG-TONE-MONITOR-ARM-CROSS-THREAD (added and fixed the same day), BUG-OFDM-FILTER-CHANNEL-UNMEASURED (added and fixed the same day), BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
@@ -71,32 +71,6 @@ OFDM pick behind the filter (QPSK R1/2 with 46 % of the carriers removed) - **fi
 demodulated, and R1/4 carries the filter; GUI 2 of 3 seeds 40 -> 250 bps). When the members are not even acquired
 (the third seed) nothing reads the channel and the follow still crosses to MC-DPSK. An operator behind a narrow
 filter still does best at 500 Hz.
-
-### BUG-MONITOR-MCDPSK-NO-JOIN (open, 2026-12-07; the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session is joined only by a frame that names the pair
-A monitor that tunes in on an MC-DPSK session shows almost none of its DATA: corpus cuts 0 of 115 DATA frames after
-the cut (4 recordings, 10 cuts), mixed-audio cuts 22 of 448 frames (4 runs x 3 cuts: the control frames that name
-the pair, and the DATA after them in the two two-way runs). The seed solve (INV-MONITOR-SEED-001) covers compact OFDM
-DATA frames only; an MC-DPSK compact DATA frame (INV-MCDPSK-FRAME-001: a 4-byte header of flags, seq and length, a
-zero pad, its CRC-32C seeded from the two hashes) is decoded only by a receiver that already holds the session's
-addresses, so the session is joined only when a frame naming both stations arrives - a TURNOVER, a TURN_REQUEST, the
-DISCONNECT; a one-way file transfer acknowledges with tone ACKs, which carry no hash. Next (design, not done): the
-same solve on the MC-DPSK turbo decode (a converged codeword gives its seed), over the rung (16-FSK / 16-FSK-F /
-DQPSK, the station's first-frame rung trial already demodulates them) and the session's codeword count, the
-hypotheses entering the cost bound. The candidate check is weaker than OFDM's - no header CRC; the length and the
-zero pad only (no pad on a full frame) - so the false accept per wrong converged codeword rests on the
-confirmation's independent 32-bit match alone (<= 2^-25), and junk candidates could fill the 32-seed hold:
-measure the converged-wrong-codeword rate on noise and other sessions' audio before deciding.
-**MEASURED 2026-12-10 (Windows, `tools/mcdpsk_seed_junk`: production MCDPSKWaveform at the session profile, every
-first-frame hypothesis 16-FSK / 16-FSK-F / DQPSK x cw 3 / 4 after each chirp `detectSync` finds, turbo with
-`solve_crc_seed`; AWGN -15..+20 dB in 3 kHz):** positive controls solve their own seed at the matching hypothesis only
-(16-FSK cw3 120/140, 16-FSK-F cw3 720/840, DQPSK cw4 80/140). Junk inputs - PING + noise, CONNECT, an OFDM DATA frame,
-PING + 10 tone ACKs: 0 converged in 20,160 hypothesis decodes (95 % bound 1.5e-4 per hypothesis); tone ACKs alone
-trigger no chirp detection; PING + digital silence 0; PING + 1500 Hz carrier: DQPSK cw3 / cw4 converge
-(deterministic, 1 of 1 each). The one structured junk source: a real 16-FSK-F frame read at the 16-FSK hypotheses
-(100-trial run: cw3 46/793, cw4 43/793 converged, all at 10-20 dB, 2 seeds repeated x46 / x43: deterministic per frame content; 20-trial run 11 + 10).
-Every junk convergence (112: 89 + 21 from the 16-FSK-F frames, 2 from the carrier) FAILED the local test (VERSION_V2 flag, length <= capacity, zero pad): 0 local-passing
-junk candidates. CPU: 0.24 s per chirp for all 6 hypotheses on one desktop core (max 0.25 s, low SNR included: the
-turbo's early stop), 1.7 % of the longest hypothesis frame's 14 s; a Pi not measured.
 
 ### BUG-STALE-GROUP-EATS-LONE-FRAME (open, 2026-12-07; found on the monitor, NEEDS MEASUREMENT on a station) — P3: a frame past a declared group's air span is dropped as its unarmed member
 The control-first peek's fall-through (`runControlFirstOfdmPeek`) sends a sync-accepted DATA frame to

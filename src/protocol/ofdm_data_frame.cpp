@@ -35,8 +35,7 @@ Position unpackPosition(uint8_t byte) {
 uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash) {
     // The MC-DPSK seed for the pair, mixed with a fixed OFDM constant: the two waveforms' frames
     // never verify as each other's (they also differ in length).
-    const uint32_t seed = mcdpsk_frame::sessionCrcSeed(src_hash, dst_hash) ^ 0x4F46444Du;  // "OFDM"
-    return seed != 0 ? seed : 1u;
+    return ofdmSeedOfMcDpskSeed(mcdpsk_frame::sessionCrcSeed(src_hash, dst_hash));
 }
 
 size_t infoBytesFor(CodeRate rate, int cw_count) {

@@ -19,6 +19,8 @@
 //     placeholder addresses; a control frame naming the pair identifies them and joins the
 //     session; the next frame carries the stations' addresses. Off: nothing is seen. On noise:
 //     nothing is shown.
+//     The same on an MC-DPSK session (BUG-MONITOR-MCDPSK-NO-JOIN), and the seed solve's CPU bound;
+//     a station's receivers never enter the seed search.
 //  7. BUG-MONITOR-LONE-FRAME-NO-PICK: a receiver never told the connect pick decodes a lone frame
 //     at another rung through its rung ladder, within the stated bound; without it, the frame is
 //     lost. Wideband (16QAM R2/3) and 500 Hz (QPSK R2/3, on a pilot grid the receiver's own rung
@@ -534,6 +536,10 @@ void testPerDirectionAddresses() {
               "MC-DPSK: ALPHA's frame decodes in the receiver that hears ALPHA");
         check(decodedData(hears_bravo, air, text) == 0,
               "MC-DPSK: ...and not in the receiver of the other direction");
+        // A station's receiver never runs the monitor's seed search (BUG-MONITOR-MCDPSK-NO-JOIN):
+        // with the session's addresses the compact decode is the station's, unchanged.
+        check(hears_alpha.mcDpskSeedSearchDecodes() == 0 && hears_bravo.mcDpskSeedSearchDecodes() == 0,
+              "MC-DPSK: a station's receivers never enter the seed search");
     }
 }
 
@@ -892,6 +898,65 @@ void testJoinBySeedThenIdentified() {
     check(js.identified == 1 && js.joins == 1, "one identification, one join");
 }
 
+// BUG-MONITOR-MCDPSK-NO-JOIN: the same join on an MC-DPSK session (the ROBUST rung, DQPSK R1/4,
+// 4 codewords) - the wideband scout's dual-listen MC-DPSK decoder solves the seed of a compact
+// frame no hypothesis verifies; a second frame of the seed (another seq) confirms it. Then the CPU
+// bound: a monitor told it is behind (setSeedSolveAllowed(false)) solves nothing and counts the
+// skips, and joins as soon as it is allowed again.
+void testMcDpskJoinBySeed() {
+    std::printf("\n--- Joining mid-QSO an MC-DPSK session: its direction known by its CRC seed ---\n");
+    const auto rung = protocol::connection_policy::ladderRungForId(protocol::LadderRungId::ROBUST);
+    ModemEngine tx;  // ALPHA's transmitter, mid-session
+    tx.setMCDPSKProfile(rung.num_carriers, rung.samples_per_symbol, 2);
+    tx.joinConnectedSession(WaveformMode::MC_DPSK, rung.modulation, rung.code_rate);
+    tx.setDataMode(rung.modulation, rung.code_rate);
+    tx.setFixedFrameCodewords(rung.cw_count);
+    tx.setMcDpskSessionAddresses(kA, kB);
+    auto data = [&](uint16_t seq, const std::string& text) {
+        return tx.transmit(v2::DataFrame::makeData(kAlpha, kBravo, seq, text).serialize());
+    };
+    {
+        MonitorStation monitor;
+        Collected c;
+        feedMonitor(monitor, airOf({data(7, "mc joined late, one")}, 41), c);
+        check(c.data_texts.empty(), "MC-DPSK: one frame of an unknown direction: held, nothing shown");
+        feedMonitor(monitor, airOf({data(8, "mc joined late, two")}, 42), c);
+        const bool placeholders = c.data_texts.size() == 2 && c.data_texts[0] == "mc joined late, one" &&
+                                  c.data_texts[1] == "mc joined late, two" && !c.data_from.empty() &&
+                                  c.data_from[0].size() > 1 && c.data_from[0][0] == '?' &&
+                                  c.data_from_hash[0] != kA;
+        check(placeholders, "MC-DPSK: a second frame of the seed: both shown, in order, from a placeholder");
+        auto js = monitor.joinStats();
+        check(js.candidates == 2 && js.seeds_confirmed == 1 && js.mcdpsk_ambiguous == 0,
+              "MC-DPSK: two candidates (one per frame, not per stage or hypothesis), one seed confirmed (" +
+                  std::to_string(js.candidates) + " candidates)");
+        feedMonitor(monitor, airOf({data(9, "mc joined late, three")}, 43), c);
+        check(c.data_texts.size() == 3 && c.data_texts.back() == "mc joined late, three",
+              "MC-DPSK: the next frame verifies by the known seed: shown once");
+        check(monitor.joinStats().candidates == 2, "MC-DPSK: ...without another candidate");
+    }
+    {
+        MonitorStation monitor;
+        Collected c;
+        monitor.setSeedSolveAllowed(false);
+        // 10 s more: the last frame's final stage waits for the longest rung's span (16-FSK).
+        feedMonitor(monitor,
+                    airOf({data(7, "mc behind, one"), data(8, "mc behind, two"),
+                           std::vector<float>(10 * 48000, 0.0f)},
+                          44),
+                    c);
+        auto js = monitor.joinStats();
+        check(c.data_texts.empty() && js.candidates == 0 && js.mcdpsk_solve_skipped == 2,
+              "CPU bound: a monitor behind real time solves nothing and counts the skips (" +
+                  std::to_string(js.mcdpsk_solve_skipped) + " skipped)");
+        monitor.setSeedSolveAllowed(true);
+        feedMonitor(monitor, airOf({data(9, "mc caught up, one"), data(10, "mc caught up, two")}, 45), c);
+        check(c.data_texts.size() == 2 && c.data_texts[0] == "mc caught up, one" &&
+                  monitor.joinStats().mcdpsk_solve_skipped == 2,
+              "CPU bound: allowed again, it joins on the next two frames");
+    }
+}
+
 void testJoinOffFollowsNothing() {
     std::printf("\n--- join_mid_qso off: the frames of a session not heard connecting stay unseen ---\n");
     ModemEngine tx;
@@ -1059,6 +1124,7 @@ int main(int argc, char** argv) {
     run("seq", testSeqShownOnlyWhereMeaningful);
     run("joinoff", testJoinOffFollowsNothing);
     run("join", testJoinBySeedThenIdentified);
+    run("mcjoin", testMcDpskJoinBySeed);
     run("ladder", testLoneFrameRungLadder);
     run("noise", testNoiseShowsNothing);
     run("callbook", testCallbookNames);

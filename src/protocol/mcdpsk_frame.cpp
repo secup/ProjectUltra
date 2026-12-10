@@ -105,22 +105,85 @@ DecodeResult decode(std::span<const float> air_llrs, int codewords, CodeRate rat
     if (!r.crc_ok || r.info_bytes.size() < kHeaderBytes) {
         return out;
     }
-    const size_t length = r.info_bytes[3];
-    if (length > info - kHeaderBytes) {
+    auto frame = rebuildFrame(r.info_bytes, codewords, rate, src_hash, dst_hash);
+    if (!frame) {
         return out;
+    }
+    out.v2_frame = std::move(*frame);
+    out.ok = true;
+    return out;
+}
+
+std::optional<Bytes> rebuildFrame(const Bytes& info, int codewords, CodeRate rate, uint32_t src_hash,
+                                  uint32_t dst_hash) {
+    const size_t info_bytes = infoBytesFor(codewords, rate);
+    if (info_bytes == 0 || info.size() < info_bytes || info.size() < kHeaderBytes) {
+        return std::nullopt;
+    }
+    const size_t length = info[3];
+    if (length > info_bytes - kHeaderBytes) {
+        return std::nullopt;
     }
     v2::DataFrame frame;
     frame.type = v2::FrameType::DATA;
-    frame.flags = r.info_bytes[0];
-    frame.seq = static_cast<uint16_t>((r.info_bytes[1] << 8) | r.info_bytes[2]);
+    frame.flags = info[0];
+    frame.seq = static_cast<uint16_t>((info[1] << 8) | info[2]);
     frame.src_hash = src_hash & 0xFFFFFFu;
     frame.dst_hash = dst_hash & 0xFFFFFFu;
     frame.total_cw = static_cast<uint8_t>(codewords);
     frame.payload_len = static_cast<uint16_t>(length);
-    frame.payload.assign(r.info_bytes.begin() + kHeaderBytes,
-                         r.info_bytes.begin() + kHeaderBytes + static_cast<std::ptrdiff_t>(length));
-    out.v2_frame = frame.serialize();
-    out.ok = true;
+    frame.payload.assign(info.begin() + kHeaderBytes,
+                         info.begin() + kHeaderBytes + static_cast<std::ptrdiff_t>(length));
+    return frame.serialize();
+}
+
+bool candidateFrameShape(const Bytes& info, int codewords, CodeRate rate) {
+    const size_t info_bytes = infoBytesFor(codewords, rate);
+    if (info_bytes == 0 || info.size() != info_bytes) return false;
+    if ((info[0] & v2::Flags::VERSION_V2) == 0) return false;
+    const size_t length = info[3];
+    if (length > payloadCapacity(codewords, rate)) return false;
+    return std::all_of(info.begin() + static_cast<std::ptrdiff_t>(kHeaderBytes + length), info.end(),
+                       [](uint8_t b) { return b == 0; });
+}
+
+SeedSearchResult decodeSeedSearch(std::span<const float> air_llrs, int codewords, CodeRate rate,
+                                  Modulation mod, std::span<const SeedHypothesis> hypotheses,
+                                  bool solve) {
+    SeedSearchResult out;
+    const size_t info = infoBytesFor(codewords, rate);
+    const size_t air_bits = static_cast<size_t>(airBitsFor(codewords, mod));
+    if (!carries(codewords, rate, mod) || air_llrs.size() < air_bits ||
+        (hypotheses.empty() && !solve)) {
+        return out;
+    }
+    // The first hypothesis is the primary seed, the rest the codec's extra seeds; with none, a
+    // seed no direction has (sessionCrcSeed is never 0), so only the solve can answer.
+    std::vector<uint32_t> extra;
+    for (size_t i = 1; i < hypotheses.size(); ++i) extra.push_back(hypotheses[i].seed);
+    fec::turbo::DecodeOptions opts;
+    opts.crc_seed = hypotheses.empty() ? 0u : hypotheses[0].seed;
+    opts.extra_crc_seeds = extra;
+    opts.solve_crc_seed = solve;
+    const auto r = fec::turbo::decode(air_llrs.first(air_bits), info, opts);
+    out.decoded.iterations = r.iterations;
+    out.decoded.extrinsic_agreement = r.extrinsic_agreement;
+    if (r.crc_ok && !hypotheses.empty()) {
+        const int matched = r.matched_extra_seed >= 0 ? r.matched_extra_seed + 1 : 0;
+        const SeedHypothesis& h = hypotheses[static_cast<size_t>(matched)];
+        if (auto frame = rebuildFrame(r.info_bytes, codewords, rate, h.src_hash, h.dst_hash)) {
+            out.decoded.ok = true;
+            out.decoded.v2_frame = std::move(*frame);
+            out.matched = matched;
+        }
+        return out;
+    }
+    if (solve && r.seed_solved && r.solved_crc_seed != 0 &&
+        candidateFrameShape(r.info_bytes, codewords, rate)) {
+        out.candidate = true;
+        out.candidate_seed = r.solved_crc_seed;
+        out.candidate_info = r.info_bytes;
+    }
     return out;
 }
 

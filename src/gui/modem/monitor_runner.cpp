@@ -82,6 +82,7 @@ void MonitorRunner::run() {
         std::memcpy(block.data() + first, ring_.data(), (kBlockSamples - first) * sizeof(float));
         ring_head_.store(head + kBlockSamples, std::memory_order_release);
 
+        station.setSeedSolveAllowed(available() < kSeedSolveBacklogSamples);
         station.feedAudio(block.data(), block.size());
         carrier_sense_.observe(block.data(), block.size());
         samples_done += block.size();
@@ -126,6 +127,10 @@ void MonitorRunner::run() {
         audio_ms_.store(now_ms, std::memory_order_relaxed);
         sessions_.store(station.followedSessions(), std::memory_order_relaxed);
         receivers_.store(station.receiverCount(), std::memory_order_relaxed);
+        if (samples_done % kSampleRate < kBlockSamples) {  // once an audio second
+            seed_solves_skipped_.store(station.joinStats().mcdpsk_solve_skipped,
+                                       std::memory_order_relaxed);
+        }
     }
     LOG_MODEM(INFO, "[monitor] stopped after %.1f s of audio (%llu samples dropped: behind real "
               "time; %llu events dropped: not drained)",

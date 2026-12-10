@@ -777,6 +777,9 @@ public:
     // INV-MONITOR-SEED-001: compact OFDM DATA frames without the session's addresses are decoded
     // against the book's direction seeds, and a frame none verifies is handed to the book as a
     // seed candidate (and treated as failed). Null (every station): never consulted.
+    // Compact MC-DPSK frames this decoder decoded by the monitor's seed search (no session
+    // addresses, a seed book): 0 on every station's receiver (CTest MonitorJoin pins it).
+    uint64_t mcDpskSeedSearchDecodes() const { return mc_seed_search_decodes_.load(); }
     void setMonitorSeedBook(std::shared_ptr<MonitorSeedBook> book) {
         std::lock_guard<std::mutex> lock(monitor_mutex_);
         monitor_seed_book_ = std::move(book);
@@ -1440,8 +1443,38 @@ private:
     // every MC-DPSK rung's threshold; true over digital silence): it did not fail for lack of signal.
     bool mc_lost_first_frame_strong_ = true;
     static constexpr double kLostFirstFrameStrongSnr = 1.0;  // linear, 0 dB
-    // Compact MC-DPSK DATA frames: active in a connected MC-DPSK session with both addresses set.
+    // Compact MC-DPSK DATA frames: active in a connected MC-DPSK session with both addresses set,
+    // or on a monitor's scout (a seed book, no addresses: BUG-MONITOR-MCDPSK-NO-JOIN).
     bool mcDpskCompactActive() const;
+    bool mcDpskSessionAddressed() const {
+        return mc_compact_local_hash_.load() != 0 && mc_compact_peer_hash_.load() != 0;
+    }
+    // A seed candidate one compact MC-DPSK frame gave a monitor scout (mcdpsk_frame::decodeSeedSearch).
+    struct McDpskSeedCandidate {
+        uint32_t mcdpsk_seed = 0;
+        Bytes info;
+        int codewords = 0;
+        Modulation modulation = Modulation::AUTO;
+    };
+    // One compact MC-DPSK frame: with the session's addresses as a station decodes it; on a monitor
+    // scout against its book's seeds, a converged frame none verifies going to `candidates` (the
+    // first frame's hypotheses, judged together) or straight to the book (null: a burst's later
+    // frame). A candidate is a failed decode.
+    protocol::mcdpsk_frame::DecodeResult decodeMcDpskCompactFrame(
+        std::span<const float> soft, int codewords, Modulation mod,
+        std::vector<McDpskSeedCandidate>* candidates);
+    // A first frame's candidates (every rung x codeword-count hypothesis of one chirp): reported
+    // only when they agree on one seed - one chirp carries one frame (BUG-MONITOR-MCDPSK-NO-JOIN
+    // refinement 2: a 16-FSK-F frame read at the 16-FSK hypotheses converges deterministically).
+    // Returns the agreed candidate's rung and codeword count (nullopt: none, or they disagree).
+    std::optional<std::pair<Modulation, int>> reportMcDpskSeedCandidates(
+        std::vector<McDpskSeedCandidate>& candidates);
+    // A monitor scout's first frame gave a reported seed candidate (decode thread): the frame is
+    // final - no later stage re-solves it - and its burst continues at the candidate's rung and
+    // geometry, as after a lost first frame (the candidate is a failed decode).
+    bool mc_monitor_candidate_frame_ = false;
+    size_t mc_solve_skip_counted_sync_ = 0;  // sync_position_ + 1 of the chirp a skip was counted for
+    std::atomic<uint64_t> mc_seed_search_decodes_{0};
     int mcDpskCompactCodewords() const;
     // The frame sizes (codewords) a compact first frame is tried at: the session's, then the other
     // MC-DPSK ladder geometries' (BUG-MCDPSK-FALLBACK-GEOMETRY-UNHEARD).

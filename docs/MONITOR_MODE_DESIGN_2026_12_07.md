@@ -538,7 +538,7 @@ B>A 15 -> 18 / 18. CPU (user time / audio time, one prx run, Apple Silicon): ste
 off 0.141 / 0.138 / 0.133, join on 0.241 / 0.230 / 0.256 (MC-DPSK Good -3 dB 258 s, wideband Good 5 dB 183 s,
 wideband Good 10 dB two-way 56 s): the two scouts cost ~+0.1 of real time.
 What is missed: MC-DPSK (BUG-MONITOR-MCDPSK-NO-JOIN: no seed solve for MC-DPSK compact frames - a session is joined
-only by a frame naming the pair); a group in flight at T (its descriptor and first members before T: the late
+only by a frame naming the pair; FIXED 2026-12-10, the same solve on the MC-DPSK scout, INV-MONITOR-SEED-001); a group in flight at T (its descriptor and first members before T: the late
 monitor shows from the next group, the 50 % cut's main loss); a direction whose frames never converge twice before
 the session ends (one candidate, held, never confirmed). Messages: `MonitorTraffic`'s out-of-step rule is kept - in
 a session whose start was not heard, no frame proves it begins a message, so the first message heard in each

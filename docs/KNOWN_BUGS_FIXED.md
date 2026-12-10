@@ -3,6 +3,61 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MONITOR-MCDPSK-NO-JOIN (FIXED 2026-12-10; open since 2026-12-07, the monitor's mid-QSO gate) — P3 (monitor): an MC-DPSK session was joined only by a frame that names the pair
+**Symptom:** a monitor that tuned in on an MC-DPSK session showed almost none of its DATA: corpus cuts 0 of 115 DATA
+frames after the cut, mixed-audio cuts 22 of 448 (only the control frames naming the pair, and what followed them).
+A one-way file transfer acknowledges with tone ACKs, which carry no hash, so nothing ever named the pair.
+**Root cause:** the seed solve (INV-MONITOR-SEED-001) covered compact OFDM DATA frames only. An MC-DPSK compact DATA
+frame (INV-MCDPSK-FRAME-001) was decoded only by a receiver holding the session's addresses: the scout's MC-DPSK
+decoder had none, so its compact path was off (`mcDpskCompactActive()` needed both hashes).
+**Fix:** the same join by seed for MC-DPSK (INV-MONITOR-SEED-001, its MC-DPSK paragraph):
+- `mcdpsk_frame::decodeSeedSearch` / `candidateFrameShape` / `rebuildFrame`: decode against the book's seeds, else
+  solve a converged codeword's seed; a candidate must have VERSION_V2, a length that fits and a zero pad (the frame
+  has no header CRC).
+- `StreamingDecoder::decodeMcDpskCompactFrame`: the one place the first-frame, continuation and CFO-step-retry paths
+  decode a compact frame. With the session's addresses it is the station's `mcdpsk_frame::decode`, unchanged; the
+  search runs only with a seed book and no addresses (a monitor scout), counted by `mcDpskSeedSearchDecodes()`
+  (0 on a station, asserted in CTest `MonitorStation_addresses`).
+- One chirp carries one frame: its hypotheses' candidates are reported only when they agree on one seed, and that
+  candidate fixes the burst's rung and geometry. Two defects this found on a recorded session: a candidate first frame
+  left the listener at its configured rung (the burst's continuation frames were demodulated at the wrong one, lost),
+  and each staging pass re-solved the same frame (4x the CPU). Now the first frame is final and the burst continues
+  at the candidate's rung, past the two lost-first-frame tests a candidate answers (is this lock our burst at all).
+- The book keeps every direction in the OFDM seed space (`ofdm_frame::ofdmSeedOfMcDpskSeed`), so a session's MC-DPSK
+  and OFDM frames confirm each other; each waveform has its own 32-seed candidate hold, so one waveform's junk never
+  evicts the other's real candidates.
+- CPU bound (no Pi measurement): the live monitor solves only while its audio backlog is under 2 s
+  (`MonitorRunner::kSeedSolveBacklogSamples`); past it a chirp is decoded against the known seeds only and the skip
+  counted (`JoinStats::mcdpsk_solve_skipped`, `MonitorRunner::seedSolvesSkipped`, the prx stats line).
+**Evidence (Windows):**
+- GUI, `ULTRA_FORCE_WAVEFORM=MC_DPSK`, `tools/monitor_qso_gate.sh` (listen-only third station), 1 KB, the session ran
+  DQPSK R1/4. Tuned in at 45 s (after the CONNECT_ACK, before the first DATA) - base 46796840 vs this fix on the same
+  audio: AWGN -6 dB seed 61: 0 -> 17 of 17 DATA seqs, Good -6 dB seed 62: 0 -> 14 of 17 (the full follow also has 14:
+  seqs 0, 1, 10 lost to fades). 0 unexplained, 0 misattributed, 0 unattributed frames; every late frame is one the
+  full follow has (MONITOR_REF_AFTER_START_HELD 17/17, 15/15). Full follow unchanged: AWGN 17/17, the file EXACT.
+- The recorded DQPSK GUI session (AWGN 0, seed 52) with its first 20 s (the handshake) cut: 0 -> 17 of 17 seqs and the
+  file complete with the sender's CRC, from 2 candidates (seq 0, then seq 1 confirms).
+- CPU per audio second (`prx --monitor`, process CPU time, one desktop core): full follow AWGN 0.333 -> 0.330, Good
+  0.346 -> 0.356; tuned in at 45 s 0.206 -> 0.191, 0.205 -> 0.195 (a solved frame is final: no staging re-decodes).
+- CTest `MonitorJoin` (codec, every rung: verified / candidate / rebuild / solve off / frame shape / seed mapping;
+  noise 0, another session's 30 candidates all the frame sent), `MonitorStation_mcjoin` (end to end, the CPU bound:
+  2 skips for 2 chirps, joins once allowed), `MonitorStation_addresses` (the station counter). Full ctest 185/185.
+- Varied content (Mac's step (a)): a recorded DQPSK GUI session through `tools/mcdpsk_seed_junk`: the 6 DATA bursts
+  solved the true seed at DQPSK cw4, 0 junk in the other 48 hypothesis decodes; 20 different 16-FSK-F frames at 10/20
+  dB: 200 of 201 chirps solved at 16-FSK-F cw3, 0 converged in the 1,005 other-hypothesis decodes - the earlier x46 /
+  x43 repeats were one frame's content.
+**MEASURED 2026-12-10 (Windows, `tools/mcdpsk_seed_junk`: production MCDPSKWaveform at the session profile, every
+first-frame hypothesis 16-FSK / 16-FSK-F / DQPSK x cw 3 / 4 after each chirp `detectSync` finds, turbo with
+`solve_crc_seed`; AWGN -15..+20 dB in 3 kHz):** positive controls solve their own seed at the matching hypothesis only
+(16-FSK cw3 120/140, 16-FSK-F cw3 720/840, DQPSK cw4 80/140). Junk inputs - PING + noise, CONNECT, an OFDM DATA frame,
+PING + 10 tone ACKs: 0 converged in 20,160 hypothesis decodes (95 % bound 1.5e-4 per hypothesis); tone ACKs alone
+trigger no chirp detection; PING + digital silence 0; PING + 1500 Hz carrier: DQPSK cw3 / cw4 converge
+(deterministic, 1 of 1 each). The one structured junk source: a real 16-FSK-F frame read at the 16-FSK hypotheses
+(100-trial run: cw3 46/793, cw4 43/793 converged, all at 10-20 dB, 2 seeds repeated x46 / x43: deterministic per frame content; 20-trial run 11 + 10).
+Every junk convergence (112: 89 + 21 from the 16-FSK-F frames, 2 from the carrier) FAILED the local test (VERSION_V2 flag, length <= capacity, zero pad): 0 local-passing
+junk candidates. CPU: 0.24 s per chirp for all 6 hypotheses on one desktop core (max 0.25 s, low SNR included: the
+turbo's early stop), 1.7 % of the longest hypothesis frame's 14 s; a Pi not measured.
+
 ### BUG-GATE-RECORD-WINDOWS-NO-FILES (FIXED 2026-12-10; found recording sessions for BUG-PRX-NO-SESSION-OFDM-DATA) — P3 (tool, Windows): `gui_qso_scenario.sh --record` wrote no recording on Windows
 **Root cause:** a station writes its `-rec` files (OUT/<station>_{rx,tx}.f32) in its clean exit. The gate stops the
 stations with `stop_bin_processes ultra_gui`: `pkill` on macOS/Linux, a SIGTERM that SDL turns into SDL_QUIT (clean

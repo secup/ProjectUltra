@@ -11,6 +11,7 @@
 #include "protocol/connect_ack_tone.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
+#include "protocol/mcdpsk_frame.hpp"
 #include "protocol/ofdm_data_frame.hpp"
 #include "protocol/selective_repeat_arq.hpp"
 #include "protocol/selective_repeat_arq_policy.hpp"
@@ -1069,16 +1070,18 @@ void MonitorStation::identifyPair(uint32_t a, uint32_t b, int64_t t_ms) {
         emit(std::move(ev));
         it = anonymous_.erase(it);
     }
-    for (size_t i = 0; i < pending_.size();) {
-        PendingSeed& p = *pending_[i];
-        if (p.seed != ab && p.seed != ba) {
-            ++i;
-            continue;
+    for (auto& hold : pending_) {
+        for (size_t i = 0; i < hold.size();) {
+            PendingSeed& p = *hold[i];
+            if (p.seed != ab && p.seed != ba) {
+                ++i;
+                continue;
+            }
+            ++join_stats_.seeds_by_pair;
+            auto held = std::move(hold[i]);
+            hold.erase(hold.begin() + static_cast<std::ptrdiff_t>(i));
+            releaseHeld(*held, held->seed == ab ? a : b, held->seed == ab ? b : a);
         }
-        ++join_stats_.seeds_by_pair;
-        auto held = std::move(pending_[i]);
-        pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(i));
-        releaseHeld(*held, held->seed == ab ? a : b, held->seed == ab ? b : a);
     }
 }
 
@@ -1087,7 +1090,13 @@ void MonitorStation::identifyPair(uint32_t a, uint32_t b, int64_t t_ms) {
 void MonitorStation::releaseHeld(PendingSeed& pending, uint32_t src, uint32_t dst) {
     for (HeldFrame& h : pending.frames) {
         Report rep;
-        rep.data = protocol::ofdm_frame::rebuildFrame(h.c.info, h.c.header, h.c.cw_count, src, dst);
+        if (h.c.mcdpsk) {
+            auto frame = protocol::mcdpsk_frame::rebuildFrame(h.c.info, h.c.cw_count, h.c.rate, src, dst);
+            if (!frame) continue;
+            rep.data = std::move(*frame);
+        } else {
+            rep.data = protocol::ofdm_frame::rebuildFrame(h.c.info, h.c.header, h.c.cw_count, src, dst);
+        }
         rep.t_ms = h.t_ms;
         rep.snr_db = h.c.snr_db;
         rep.cfo_hz = h.c.cfo_hz;
@@ -1165,9 +1174,9 @@ void MonitorStation::noteSeedCandidate(Receiver* by, int64_t t_ms) {
                     heard.dst_hash = dir.second;
                     heard.seq = held.c.header.seq;
                     joinSession(dir.first, dir.second,
-                                held.c.waveform == WaveformMode::OFDM_NARROW
-                                    ? WaveformMode::OFDM_NARROW
-                                    : WaveformMode::OFDM_CHIRP,
+                                held.c.waveform == WaveformMode::OFDM_NARROW ? WaveformMode::OFDM_NARROW
+                                : held.c.mcdpsk                              ? WaveformMode::MC_DPSK
+                                                                             : WaveformMode::OFDM_CHIRP,
                                 heard, t_ms);
                 }
                 PendingSeed one;
@@ -1178,23 +1187,34 @@ void MonitorStation::noteSeedCandidate(Receiver* by, int64_t t_ms) {
             if (done) break;
         }
         if (done) continue;
-        // 3. A second frame of a pending seed.
-        PendingSeed* pending = nullptr;
-        size_t pending_index = 0;
-        for (size_t i = 0; i < pending_.size(); ++i) {
-            if (pending_[i]->seed == seed) {
-                pending = pending_[i].get();
-                pending_index = i;
-                break;
+        // 3. A second frame of a pending seed - held by this waveform, or by the other (one seed
+        // space: an MC-DPSK and an OFDM frame of one direction confirm each other).
+        const size_t own = held.c.mcdpsk ? 1 : 0;
+        auto findPending = [&](size_t w) -> PendingSeed* {
+            for (auto& p : pending_[w]) {
+                if (p->seed == seed) return p.get();
             }
-        }
-        if (pending) {
-            pending->last_ms = t_ms;
+            return nullptr;
+        };
+        PendingSeed* pending = findPending(own);
+        PendingSeed* other_hold = findPending(1 - own);
+        if (pending || other_hold) {
             bool other_seq = false;
             bool same_frame = false;
-            for (const HeldFrame& h : pending->frames) {
-                if (h.c.header.seq != held.c.header.seq) other_seq = true;
-                if (h.c.info == held.c.info) same_frame = true;
+            for (PendingSeed* p : {pending, other_hold}) {
+                if (!p) continue;
+                p->last_ms = t_ms;
+                for (const HeldFrame& h : p->frames) {
+                    if (h.c.header.seq != held.c.header.seq) other_seq = true;
+                    if (h.c.mcdpsk == held.c.mcdpsk && h.c.info == held.c.info) same_frame = true;
+                }
+            }
+            if (!pending) {
+                auto fresh = std::make_unique<PendingSeed>();
+                fresh->seed = seed;
+                fresh->last_ms = t_ms;
+                pending = fresh.get();
+                pending_[own].push_back(std::move(fresh));
             }
             if (!same_frame && pending->frames.size() < kMaxHeldFramesPerSeed) {
                 pending->frames.push_back(std::move(held));
@@ -1228,25 +1248,32 @@ void MonitorStation::noteSeedCandidate(Receiver* by, int64_t t_ms) {
                     [](const SeedDirection& x, const SeedDirection& y) { return x.last_ms < y.last_ms; }));
             }
             anonymous_.push_back(dir);
-            auto confirmed = std::move(pending_[pending_index]);
-            pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(pending_index));
             LOG_MODEM(INFO, "[monitor] seed %08X confirmed by two frames: %s -> %s (joined by "
                       "seed; addresses unknown until a control frame names them)",
                       static_cast<unsigned>(seed), nameOf(dir.src).c_str(), nameOf(dir.dst).c_str());
-            releaseHeld(*confirmed, dir.src, dir.dst);
+            for (auto& hold : pending_) {  // both waveforms' frames of the seed, OFDM's first
+                for (size_t i = 0; i < hold.size(); ++i) {
+                    if (hold[i]->seed != seed) continue;
+                    auto confirmed = std::move(hold[i]);
+                    hold.erase(hold.begin() + static_cast<std::ptrdiff_t>(i));
+                    releaseHeld(*confirmed, dir.src, dir.dst);
+                    break;
+                }
+            }
             continue;
         }
-        // 4. Held.
-        if (pending_.size() >= kMaxPendingSeeds) {
-            pending_.erase(std::min_element(
-                pending_.begin(), pending_.end(),
+        // 4. Held, in this waveform's hold.
+        auto& hold = pending_[own];
+        if (hold.size() >= kMaxPendingSeeds) {
+            hold.erase(std::min_element(
+                hold.begin(), hold.end(),
                 [](const auto& x, const auto& y) { return x->last_ms < y->last_ms; }));
         }
         auto p = std::make_unique<PendingSeed>();
         p->seed = seed;
         p->last_ms = t_ms;
         p->frames.push_back(std::move(held));
-        pending_.push_back(std::move(p));
+        hold.push_back(std::move(p));
     }
 }
 
@@ -1271,9 +1298,11 @@ void MonitorStation::refreshSeedBooks() {
 // its close repeats.
 void MonitorStation::expireJoinState(int64_t t_ms) {
     static const int64_t horizon = SessionFollower::longestSilenceHorizonMs();
-    pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
+    for (auto& hold : pending_) {
+        hold.erase(std::remove_if(hold.begin(), hold.end(),
                                   [&](const auto& p) { return t_ms - p->last_ms > horizon; }),
-                   pending_.end());
+                   hold.end());
+    }
     anonymous_.erase(std::remove_if(anonymous_.begin(), anonymous_.end(),
                                     [&](const SeedDirection& a) { return t_ms - a.last_ms > horizon; }),
                      anonymous_.end());
@@ -1585,11 +1614,23 @@ MonitorStation::JoinStats MonitorStation::joinStats() {
         out.ladder_decodes += l.decodes;
         out.ladder_recovered += l.recovered;
     };
-    for (auto& s : scouts_) add(s.get());
+    for (auto& s : scouts_) {
+        add(s.get());
+        if (s && s->book) {
+            out.mcdpsk_solve_skipped += s->book->mcDpskSolveSkipped();
+            out.mcdpsk_ambiguous += s->book->mcDpskAmbiguous();
+        }
+    }
     for (auto& s : sessions_) {
         for (auto& r : s.rx) add(r.get());
     }
     return out;
+}
+
+void MonitorStation::setSeedSolveAllowed(bool allowed) {
+    for (auto& s : scouts_) {
+        if (s && s->book) s->book->setMcDpskSolveAllowed(allowed);
+    }
 }
 
 void MonitorStation::finish() {

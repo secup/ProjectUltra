@@ -501,6 +501,28 @@ a v2-layout DATA frame; not the handshake, a burst descriptor, PING / PONG / BEA
 pair whose session ended within the close timeout).
 Nothing of this runs on a station: `turbo::DecodeOptions::extra_crc_seeds` is empty and `solve_crc_seed` false
 unless a `MonitorSeedBook` is set, and only `MonitorStation` sets one.
+**MC-DPSK (2026-12-10, BUG-MONITOR-MCDPSK-NO-JOIN):** a compact MC-DPSK DATA frame (INV-MCDPSK-FRAME-001) is
+joined the same way, by the wideband scout's dual-listen MC-DPSK decoder (`StreamingDecoder::
+decodeMcDpskCompactFrame` -> `mcdpsk_frame::decodeSeedSearch`), on the first frame of a burst at every hypothesis
+the station's first-frame trial already tries (16-FSK / 16-FSK-F / DQPSK x the ladder's codeword counts), on its
+continuation frames and the CFO-step retry at the burst's rung. The decoder enters the search only with a seed
+book and no session addresses (`mcDpskSessionAddressed()`): a station's receiver decodes exactly as before, and
+`mcDpskSeedSearchDecodes()` counts the search's decodes (0 on a station, CTest `MonitorStation_addresses`).
+Differences from OFDM: (1) the frame has no header CRC, so a candidate passes `mcdpsk_frame::candidateFrameShape`
+(VERSION_V2 set, a length that fits, every byte after the payload zero); (2) one chirp carries one frame: the
+candidates of all its hypotheses are reported only when they agree on one seed (`reportMcDpskSeedCandidates`;
+a disagreement is counted, `JoinStats::mcdpsk_ambiguous`), and that candidate fixes the burst's rung and geometry
+- its continuation frames are demodulated there, the first frame is final (no later stage re-solves it); (3) the
+book keeps every direction in the OFDM seed space (`ofdm_frame::ofdmSeedOfMcDpskSeed`: the MC-DPSK seed XOR
+"OFDM"), so an MC-DPSK and an OFDM frame of one direction confirm each other - but each waveform has its own
+candidate hold (`MonitorStation::pending_[0]` OFDM, `[1]` MC-DPSK, 32 seeds each): one waveform's junk never
+evicts the other's real candidates; (4) the CPU bound: the solve runs only while the live monitor's audio backlog
+is under `MonitorRunner::kSeedSolveBacklogSamples` (2 s); past it a first frame is decoded against the known seeds
+only and the skip is counted once per chirp (`JoinStats::mcdpsk_solve_skipped`, `MonitorRunner::
+seedSolvesSkipped`). False accept: a candidate needs a converged wrong codeword (measured 0 of 20,160 hypothesis
+decodes on unstructured junk, 95 % bound 1.5e-4; deterministic on a carrier and on a 16-FSK-F frame read as 16-FSK)
+that passes the frame shape (every one of the 112 converged junk codewords failed it), whose chirp's hypotheses
+agree, and then the same independent 32-bit confirmation (<= 2^-25).
 
 **Why:** a monitor that tuned in mid-QSO, or lost the CONNECT to its own fade, held nothing to decode the session's
 DATA frames with. The seed solve finds the direction from the frames themselves; the confirmation keeps a wrong
@@ -522,6 +544,10 @@ placeholders, identified by a TURN_REQUEST, the next frame under the stations' a
 shows it sent); all 68 candidates logged on the 25 % cuts carry the true seed; 10 minutes of
 noise: no candidate (`docs/MONITOR_MODE_DESIGN_2026_12_07.md` "Step 5", Measured).
 
+**Location (MC-DPSK):** `src/protocol/mcdpsk_frame.{hpp,cpp}` (`decodeSeedSearch`, `candidateFrameShape`,
+`rebuildFrame`), `streaming_mcdpsk_decode.cpp` (`decodeMcDpskCompactFrame`, `reportMcDpskSeedCandidates`,
+`decodeMcDpskCompactFirstFrame`, `continueMcDpskCompactBurstAfterLostFirstFrame`), `monitor_runner.cpp` (the
+backlog bound); CTest `MonitorJoin` (codec) and `MonitorStation_mcjoin` (end to end, the CPU bound).
 **Location:** `src/fec/turbo_codec.{hpp,cpp}` (`DecodeOptions::extra_crc_seeds`, `solve_crc_seed`),
 `src/protocol/ofdm_data_frame.{hpp,cpp}` (`decodeSeedSearch`, `parseHeaderWithSeed`, `padMatches`,
 `rebuildFrame`), `src/gui/modem/monitor_seed_book.hpp`, `streaming_ofdm_decode.cpp`
