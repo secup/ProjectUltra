@@ -3,6 +3,18 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-STOP-TX-NAKS-OWN-PEER (FIXED 2026-12-10; found in the Windows bug sweep's session-lifecycle audit) — P2 (handshake, GUI): Stop TX on a half-open responder made it refuse its own peer
+**Root cause:** `Connection::abortTxNow` (the GUI's Stop TX, `App::stopTxNow`) keeps a CONNECTED session
+established but cleared `connect_ack_frame_` and `responder_handshake_wait_ms_` - a leftover from when the cached
+CONNECT_ACK drove a timed re-send (b2d8e857), which Stop TX had to stop. The cache is now replayed only for the
+peer's own CONNECT retry. Pressed while the responder's CONNECT_ACK was keyed, Stop TX also cut that ACK: the
+initiator retried CONNECT, `handleConnect` found no cache and sent its own session's peer CONNECT_NAK ("busy").
+The initiator gave up; the responder sat half-open until the 240 s timeout.
+**Fix:** `abortTxNow` no longer clears them; every path that leaves the session clears them (`enterDisconnected`),
+and authoritative peer traffic retires the cache as before.
+**Evidence:** `ConnectionAdaptive` `test_stop_tx_keeps_cached_connect_ack_replay`: half-open responder, Stop TX,
+the peer's CONNECT retry: before, a CONNECT_NAK; after, the cached CONNECT_ACK. ctest 186/186 (Windows Release).
+
 ### BUG-QUEUED-FILE-DROPPED-SILENTLY (FIXED 2026-12-10; found in the Windows bug sweep's session-lifecycle audit) — P3 (protocol, GUI/TNC): an accepted queued file could be dropped with no result
 **Root cause:** `Connection::sendFile` returns true and queues the file (`queued_file_path_`) when the station
 does not hold a clear data turn; a true return owes the caller a terminal file-sent result (the failed start

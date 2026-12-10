@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: Stop TX keeps a half-open responder's CONNECT_ACK replay (BUG-STOP-TX-NAKS-OWN-PEER)
+
+**What was broken:** Stop TX (`abortTxNow`) on a responder whose handshake was not yet confirmed cleared the cached
+CONNECT_ACK. The initiator, which had not heard the ACK, retried CONNECT and got CONNECT_NAK from its own
+session's peer; the responder stayed half-open for 240 s.
+
+**What changed:** `abortTxNow` (`connection_session.cpp`) keeps `connect_ack_frame_` and
+`responder_handshake_wait_ms_`: the replay is reactive (keyed only for the peer's retry), so Stop TX has no timer
+to stop there. `enterDisconnected` still clears both.
+
+**Test verification:** `ConnectionAdaptive` `test_stop_tx_keeps_cached_connect_ack_replay`: CONNECT_NAK ->
+cached CONNECT_ACK. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: a dropped queued file reports its failure (BUG-QUEUED-FILE-DROPPED-SILENTLY)
 
 **What was broken:** a file `sendFile` accepted into the ISS queue (true) and then dropped - local cancel, TX

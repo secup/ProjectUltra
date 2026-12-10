@@ -461,8 +461,10 @@ void Connection::abortTxNow() {
     connect_defer_ms_ = 0;
     ping_retry_count_ = 0;
     probe_defer_ms_ = 0;
-    responder_handshake_wait_ms_ = 0;
-    connect_ack_frame_.clear();
+    // A half-open responder keeps its cached CONNECT_ACK (and its wait): it is replayed only for the
+    // peer's own CONNECT retry, never on a timer, so Stop TX has nothing to stop there; cleared, the
+    // retry of the session's own peer was NAKed (BUG-STOP-TX-NAKS-OWN-PEER). Every path that leaves
+    // the session clears it (enterDisconnected).
 
     // Stop transient connection attempts immediately.
     if (aborting_disconnect_teardown ||
