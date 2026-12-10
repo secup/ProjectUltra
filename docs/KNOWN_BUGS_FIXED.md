@@ -3,6 +3,26 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-DECODER-MOD-GETTER-UNLOCKED (FIXED 2026-12-09; whole-codebase audit 2026-12-08, threading) — P4: the decoder's modulation/rate getters read the decode thread's fields without a lock
+**Root cause:** `ModemEngine::getDecoderModulation` / `getDecoderCodeRate` read the primary decoder's plain
+`current_modulation_` / `code_rate_` from the GUI's render thread (`app.cpp`, the RX panel), the monitor and replay,
+while the decode thread writes them: at its boundary (`applyDataModeUnlocked`, `applyPendingConnectedOFDMMode`), in
+rung trials (`setDecodeProfileLocked`) and inside one pass in the monitor rung ladder
+(`recoverLoneFrameAtMonitorRungs`: a trial rung, then the restore). A formal data race, and the two fields were read
+by two calls: a reader could pair one profile's modulation with another's rate. Display, monitor and replay only; no
+TX or protocol decision reads them.
+**Fix:** the owner publishes the pair as one word (`published_data_mode_`, `std::atomic<uint16_t>` = modulation << 8 |
+rate, `StreamingDecoder::publishDataModeLocked`): after the boundary's applies, at the end of every pass (RAII, every
+return: a rung trial and its restore inside a pass never show), and after `applyPendingConfigForTesting`. The getters
+(`getModulation`, `getCodeRate`, the new `getDataMode` pair, `ModemEngine::getDecoderDataMode`) and the
+constellation-modulation fallback read it; decode-thread reads keep the plain fields. The RX panel, the monitor and
+replay read the pair with one call.
+**Evidence:** CTest `ResetFeedRaceGetters` (`ULTRA_RESET_FEED_MODE=getters`): a connected OFDM receiver decodes
+frames on its decode thread while a session thread alternates `setDataMode` QPSK R1/2 / 16QAM R2/3 every 7 ms and a
+third thread polls the getters (~6x10^8 reads a run). Before (the same poll through the two old getters, MSVC
+Release): torn pairs (16QAM R1/2, QPSK R2/3) in 2 of 3 runs; after: 0 of ~6x10^8 in 8 of 8 runs. TSan on the Mac:
+pending.
+
 ### BUG-MCDPSK-TAIL-LOST-NO-ACK (FIXED 2026-12-09; found the same day in GUI logs, Mac) — P2: an MC-DPSK burst whose end-of-turn frame was lost was never acknowledged
 **Root cause:** the receiver's ARQ answers a tone-ACK burst only at its end (`SelectiveRepeatARQ`, the tone-burst
 plan: the message tail, a filled hole, a window's worth, or the decoder's end-of-turn frame,

@@ -53,6 +53,10 @@ receiver did read PUBLISHED: the owner writes a small struct under M at the boun
 (`current_modulation_`, `code_rate_`, `state_ == SYNCED/DECODING` for `isSynced`, constellation). `getStats` and the SNR
 getters already read atomics or `stats_mutex_`: unchanged. Each getter's choice is commented at its definition.
 
+Done for `current_modulation_` / `code_rate_` (2026-12-09, BUG-DECODER-MOD-GETTER-UNLOCKED): one atomic word
+(`published_data_mode_`) instead of a struct under M - the pair fits in 16 bits, so no reader takes the ring mutex.
+Stored after the boundary's applies and at the end of each pass.
+
 ## Synchronous mode
 
 The owner is the feeding thread; `processRxBuffer` runs the same boundary apply first (`processBuffer` has it at its

@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: Cross-thread reads of the decoder's modulation and rate go through a published pair (BUG-DECODER-MOD-GETTER-UNLOCKED)
+
+**What was broken:** the GUI's RX panel, the monitor and replay read the decoder's `current_modulation_` /
+`code_rate_` without a lock while the decode thread wrote them (boundary applies, rung trials, the monitor rung ladder
+inside a pass), with two calls: a data race that could show one profile's modulation with another's rate.
+
+**What changed:** `streaming_decoder.{hpp,cpp}`: `published_data_mode_` (one atomic word, modulation and rate),
+stored by the owner after the boundary's applies, at the end of every `processBuffer` pass and after
+`applyPendingConfigForTesting`; `getModulation` / `getCodeRate` / new `getDataMode` and the constellation fallback
+read it. `ModemEngine::getDecoderDataMode` returns the pair from one load; `app.cpp`, `monitor_station.cpp` and
+`replay_runner.cpp` use it. INV-DECODER-OWNER-001 gains the published-copy rule.
+
+**Test verification:** CTest `ResetFeedRaceGetters` (new arm of `test_reset_feed_race`): a third thread polls the
+getters while the data mode alternates during OFDM decode. Before: torn pairs in 2/3 runs (MSVC Release); after:
+0 torn pairs in 8/8 runs. Full ctest 176/176 (Windows Release).
+
 ## 2026-12-09: An MC-DPSK ACK that answers the round resends the frames it left out (BUG-MCDPSK-TAIL-LOST-NO-ACK, sender side)
 
 **What was broken:** after the receiver's tail ACK, a lost end-of-turn frame still waited for the sender's RTO

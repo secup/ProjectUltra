@@ -13,6 +13,7 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 namespace ultra::replay {
@@ -44,9 +45,8 @@ ModeSpec modeOf(const ModemEngine& modem, int64_t t_ms, const DecodeResult* resu
     mode.t_ms = t_ms;
     mode.waveform = modem.getWaveformMode();
     mode.has_waveform = true;
-    mode.modulation = modem.getDecoderModulation();
+    std::tie(mode.modulation, mode.code_rate) = modem.getDecoderDataMode();
     mode.has_modulation = true;
-    mode.code_rate = modem.getDecoderCodeRate();
     mode.has_code_rate = true;
     if (mcdpsk || (result && result->decoded_mcdpsk)) {
         mode.waveform = protocol::WaveformMode::MC_DPSK;
