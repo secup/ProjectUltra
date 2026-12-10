@@ -665,7 +665,9 @@ private:
     LogPrefix log_prefix_{"MODEM"};  // a callsign change rewrites it while the decode threads log
     // Live local callsign for the RX address filter (deliverFrame). Empty => no filter (a listener,
     // a tool); the log label is never an address (BUG-LOG-LABEL-ADDRESS-FILTER).
-    std::string filter_callsign_;
+    // The live callsign the RX address filter matches (deliverFrame, on a decode thread); the GUI
+    // or the TNC host changes it at runtime (BUG-FILTER-CALLSIGN-CROSS-THREAD).
+    AtomicLabel filter_callsign_{""};
 
     // Waveform mode state
     // Written by a crossing (on a sender, from the tone-ACK path on the decode thread) and by mode

@@ -3,6 +3,21 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-FILTER-CALLSIGN-CROSS-THREAD (FIXED 2026-12-09; threading sweep, code reading) — P2: the RX address filter's callsign was reassigned under the decode thread
+**Root cause:** `ModemEngine::deliverFrame` runs on a decode thread (the decoder's frame callback, inside its pass) and
+bound a reference to `filter_callsign_`, a `std::string`, to match every decoded frame's address.
+`ModemEngine::setLocalCallsign` reassigns it at runtime from another thread: the GUI's settings (`App`, callsign
+changed) on the render thread, the TNC host's MYCALL (`ultra_tnc`, `setLocalCallChangedCallback`). Both run the decode
+thread asynchronously (`setSynchronousMode(false)`). A reassignment past the small-string buffer frees the buffer the
+filter is reading: a use-after-free, the same class as the log prefix (BUG-LISTENER-SETTINGS-CROSS-THREAD).
+**Fix:** `filter_callsign_` is an `AtomicLabel` (`include/ultra/log_prefix.hpp`, the log prefix's type, renamed for
+both uses; `LogPrefix` is its alias): an atomic pointer to an interned, never-freed string; `deliverFrame` copies it
+once per frame.
+**Evidence:** code reading (writers and the decode-thread reader above). CTest `ResetFeedRaceCallsign`
+(`ULTRA_RESET_FEED_MODE=callsign`, new): a host thread changes the callsign ~1900 times (to a value past the
+small-string buffer and back) while the decode thread delivers PINGs; MSVC Release passes with and without the fix
+(fail-before not observed); TSan verdict on the Mac pending.
+
 ### BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED (FIXED 2026-12-09; found in review 2026-12-06) — P4: a forced MC-DPSK profile still changed rung
 **Root cause:** `Connection::rateAdaptationActive()` freezes the OFDM controllers under an operator's forced profile
 (CONNECT fields, an environment force, `ULTRA_LOCK_RATE`), and `waveformFollowActive()` read the environment half of

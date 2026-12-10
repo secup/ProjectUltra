@@ -1,6 +1,8 @@
 #pragma once
 
-// A log prefix any thread may read while another changes it (BUG-LISTENER-SETTINGS-CROSS-THREAD).
+// A short label any thread may read while another changes it: a log prefix
+// (BUG-LISTENER-SETTINGS-CROSS-THREAD) or the RX address filter's callsign
+// (BUG-FILTER-CALLSIGN-CROSS-THREAD).
 //
 // A decoder's prefix is printed by its decode thread, its feeding thread and the session threads
 // that call its setters, and the operator can change it at runtime (a callsign change re-prefixes
@@ -17,13 +19,13 @@
 
 namespace ultra {
 
-class LogPrefix {
+class AtomicLabel {
 public:
-    explicit LogPrefix(const char* initial) : text_(intern(initial)) {}
-    LogPrefix(const LogPrefix&) = delete;
-    LogPrefix& operator=(const LogPrefix&) = delete;
+    explicit AtomicLabel(const char* initial) : text_(intern(initial)) {}
+    AtomicLabel(const AtomicLabel&) = delete;
+    AtomicLabel& operator=(const AtomicLabel&) = delete;
 
-    LogPrefix& operator=(const std::string& prefix) {
+    AtomicLabel& operator=(const std::string& prefix) {
         text_.store(intern(prefix), std::memory_order_release);
         return *this;
     }
@@ -43,5 +45,7 @@ private:
 
     std::atomic<const char*> text_;
 };
+
+using LogPrefix = AtomicLabel;
 
 }  // namespace ultra

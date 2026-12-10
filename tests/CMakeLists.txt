@@ -1166,6 +1166,11 @@ set_tests_properties(ResetFeedRaceGetters PROPERTIES TIMEOUT 300
 add_test(NAME ResetFeedRaceListener COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceListener PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=listener")
+# The RX address filter's callsign changed by the host while the decode thread delivers
+# (BUG-FILTER-CALLSIGN-CROSS-THREAD).
+add_test(NAME ResetFeedRaceCallsign COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceCallsign PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=callsign")
 
 # BUG-CONNECTED-DATAMODE-OVERTAKEN: the connect pick, set after CONNECTED, is what the receiver runs.
 add_executable(test_connected_datamode_order

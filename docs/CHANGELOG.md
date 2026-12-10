@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: The RX address filter's callsign is safe to change while frames are delivered (BUG-FILTER-CALLSIGN-CROSS-THREAD)
+
+**What was broken:** `deliverFrame` (decode thread) read `filter_callsign_`, a `std::string` the GUI settings and the
+TNC host's MYCALL reassign at runtime from their own threads: a use-after-free when the new callsign reallocates.
+
+**What changed:** `include/ultra/log_prefix.hpp`: the class is `AtomicLabel` (`LogPrefix` an alias);
+`modem_engine.hpp`: `filter_callsign_` is an `AtomicLabel`; `modem_rx_decode.cpp`: one copy per delivered frame.
+
+**Test verification:** CTest `ResetFeedRaceCallsign` (new arm; fail-before not observed on MSVC, TSan on the Mac
+pending). Full ctest 179/179 (Windows Release).
+
 ## 2026-12-09: A forced MC-DPSK profile holds its rung (BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED)
 
 **What was broken:** an operator's forced profile froze the OFDM rate controllers and the waveform follow, but the
