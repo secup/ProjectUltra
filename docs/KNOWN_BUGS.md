@@ -33,7 +33,24 @@ monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FAL
 BUG-MONITOR-TONE-CONNECT-ACK (P4), BUG-VOX-ATTACK-BEYOND-FILL (P3), BUG-TONE-ACK-ERRORED-CRC-PASS (P3, measured: 0 in 24,000 under the production test), BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (P3). Added 2026-12-09: BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (P3). Fixed 2026-12-09 (`docs/KNOWN_BUGS_FIXED.md`): BUG-MCDPSK-TAIL-LOST-NO-ACK (added and fixed the same day); BUG-MODEM-RESET-RACES-DECODE, BUG-TONE-MONITOR-ARM-CROSS-THREAD (added and fixed the same day), BUG-OFDM-FILTER-CHANNEL-UNMEASURED (added and fixed the same day), BUG-PING-SSB-FILTER-TRAINING-UNSEEN, BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK, BUG-MONITOR-TONE-CONNECT-ACK; BUG-CONNECT-ACK-TONE-STALE-STAIRCASE (added and fixed the same day, on the station-id branch before main). Fixed 2026-12-08: BUG-GATE-POLL-ABORT, BUG-TONE-ACK-LOWERED-FLOOR-INERT, BUG-FAILED-FRAME-CFO-LATCH, BUG-MONITOR-MISSED-DISCONNECT-NO-END, BUG-LOG-LABEL-ADDRESS-FILTER, BUG-TEARDOWN-ACK-SEQ-ONLY (each added and fixed the same day). Fixed 2026-12-07: BUG-MONITOR-FOREIGN-DESCRIPTOR,
 BUG-MONITOR-LONE-FRAME-NO-PICK, BUG-STATION-RX-FILENAME-WEAK, BUG-STATION-RX-DECOMPRESS-CAP,
 BUG-OFFAIR-TEXT-DISPLAY-INJECTION. Added 2026-12-10: BUG-PING-ANSWERED-BY-ANY-STATION (P3, fixed the same day: the CONNECT opens the call),
-BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day).
+BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT-UNKEYABLE (P3, simulator fidelity).
+
+### BUG-OTASIM-TX-NOT-UNKEYABLE (open, 2026-12-10; found by win dev in TncScenarioSessions "cancel" after the PING removal) — P3, simulator fidelity: a station on OTASim cannot unkey a burst it already queued
+**Symptom:** a host that cancels a call while its CONNECT is on the air (TNC `DISCONNECT` while calling,
+4 s into a 5 s 2-codeword CONNECT): the CONNECT still plays out whole, the target decodes it and connects.
+**Mechanism:** on a radio, the frontend unkeys by dropping its sound card queue (`TNCBridge::abort` and the
+GUI's Stop TX: `AudioEngine::clearTxQueue`); the device drains that queue in real time, so what has not
+played is never transmitted. In sim mode both frontends hand each burst whole to
+`OtaAudioBackend::queueTxSamples` (`src/otasim_client/ota_audio_backend.cpp:187`), which sends every packet at
+once; the server schedules them ahead on the session clock (`OtaSimulatorService::onAudioPacket`). The cleared
+queue is empty and nothing can be taken back: every Stop TX, cancel and abort on the gates transmits its whole
+burst, which no radio does. On a radio TncScenarioSessions "cancel" would have cut its CONNECT; on the sim the
+target connected, which exposed BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED (a cancel after a CONNECT that was heard,
+real on every radio; fixed with INV-CALL-CANCEL-001).
+**Fix (not designed):** either a client-side TX queue drained at the sample clock with a bounded lead, as a
+sound card's (~50-200 ms), that the frontends' unkey clears; or an unkey message that drops the station's
+samples scheduled past the server's clock. Both move every gate run's TX path: prove with a paired GUI A/B
+and a TNC sweep.
 
 ### BUG-EVM-R14-HOLD-AFTER-EMPTY-GROUP (open, 2026-12-09; found in BUG-OFDM-FILTER-CHANNEL-UNMEASURED's GUI A/B) — P3: after an empty first QPSK R1/2 group the receiver commands R1/4 and holds it where R1/2 decodes
 **Symptom:** GUI, AWGN 10 dB behind a 300-2100 Hz IF filter, 2 KB, seeds 41/42. In both arms QPSK R1/2 is marginal
