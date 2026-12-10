@@ -1171,6 +1171,10 @@ set_tests_properties(ResetFeedRaceListener PROPERTIES TIMEOUT 300
 add_test(NAME ResetFeedRaceCallsign COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceCallsign PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=callsign")
+# The encoder used by the tick's transmit and a session change at once (BUG-ENCODER-CROSS-THREAD).
+add_test(NAME ResetFeedRaceEncoder COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceEncoder PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=encoder")
 
 # BUG-CONNECTED-DATAMODE-OVERTAKEN: the connect pick, set after CONNECTED, is what the receiver runs.
 add_executable(test_connected_datamode_order

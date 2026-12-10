@@ -96,6 +96,54 @@ int main() {
         return 0;
     }
 
+    if (mode == "encoder") {
+        // The protocol keys a queued frame on the main loop OUTSIDE its mutex (ProtocolEngine::tick ->
+        // on_tx_data_ -> ModemEngine::transmit -> StreamingEncoder), while a frame delivered on a
+        // decode thread changes the session under that mutex (onRxData -> Connection ->
+        // setConnected / setWaveformMode / setDataMode -> StreamingEncoder::setMode /
+        // setOFDMConfig / setDataMode, which rebuild the encoder's waveform). Here one thread
+        // transmits frames as the tick does and another makes the session changes.
+        ModemEngine m;
+        m.setLogPrefix("ALPHA");
+        m.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        const int cw = m.getFixedFrameCodewords();
+        std::atomic<bool> done{false};
+        std::atomic<int> changes{0};
+        std::thread session([&] {
+            int k = 0;
+            while (!done.load()) {
+                m.setWaveformMode(k % 2 ? protocol::WaveformMode::MC_DPSK
+                                        : protocol::WaveformMode::OFDM_CHIRP);
+                m.setDataMode(k % 3 ? Modulation::QPSK : Modulation::QAM16,
+                              k % 3 ? CodeRate::R1_2 : CodeRate::R2_3);
+                if (k % 5 == 4) {
+                    m.setConnected(false);
+                    m.setConnected(true);
+                    m.setHandshakeComplete(true);
+                }
+                ++k;
+                changes.fetch_add(1);
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            }
+        });
+        int sent = 0, attempts = 0;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (std::chrono::steady_clock::now() < until) {
+            ++attempts;
+            const std::string text = "encoder frame " + std::to_string(sent);
+            const auto audio = m.transmit(protocol::v2::makeFixedDataFrame(
+                                              "ALPHA", "BRAVO", static_cast<uint16_t>(sent + 1),
+                                              Bytes(text.begin(), text.end()), CodeRate::R1_2, cw)
+                                              .serialize());
+            if (!audio.empty()) ++sent;
+        }
+        done.store(true);
+        session.join();
+        std::printf("[PASS] %d of %d frames encoded while the session changed %d times (no crash)\n",
+                    sent, attempts, changes.load());
+        return 0;
+    }
+
     if (mode == "callsign") {
         // BUG-FILTER-CALLSIGN-CROSS-THREAD: deliverFrame (on the decode thread) matches every decoded
         // frame against the live callsign, which the GUI's settings or the TNC host's MYCALL change

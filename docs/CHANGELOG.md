@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: One thread at a time uses the TX encoder (BUG-ENCODER-CROSS-THREAD)
+
+**What was broken:** the protocol tick keys queued frames from the main loop outside the protocol's mutex
+(`ModemEngine::transmit`), while a frame delivered on a decode thread changes the session under it (`setConnected` /
+`setWaveformMode` / `setDataMode` rebuild the encoder's waveform) or keys a burst. Nothing ordered the two: an encode
+could run on a freed waveform (MSVC: heap corruption / access violation, 3/3).
+
+**What changed:** `modem_engine.{hpp,cpp}`, `modem_mode.cpp`: `ModemEngine::tx_mutex_` (recursive), held by every
+function that touches the encoder or the TX configuration. Lock order protocol -> TX -> decoder ring.
+
+**Test verification:** CTest `ResetFeedRaceEncoder` (new arm): before 3/3 crash, after 5/5 pass. Full ctest
+180/180 (Windows Release). TSan on the Mac pending.
+
 ## 2026-12-09: The RX address filter's callsign is safe to change while frames are delivered (BUG-FILTER-CALLSIGN-CROSS-THREAD)
 
 **What was broken:** `deliverFrame` (decode thread) read `filter_callsign_`, a `std::string` the GUI settings and the

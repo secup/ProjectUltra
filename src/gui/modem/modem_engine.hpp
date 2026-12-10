@@ -254,6 +254,7 @@ public:
     // decoder seeds the CRC with them and rebuilds the v2 frame; the encoder uses compact frames
     // only inside a session.
     void setMcDpskSessionAddresses(uint32_t local_hash, uint32_t peer_hash) {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
         mcdpsk_local_hash_ = local_hash;
         mcdpsk_peer_hash_ = peer_hash;
         forEachRxDecoder([&](StreamingDecoder* d) { d->setMcDpskSessionAddresses(local_hash, peer_hash); });
@@ -575,10 +576,12 @@ public:
     // to 1-CW control-frame demod on incoming OFDM data frames.
     // Codewords per fixed OFDM data frame the encoder sends (a session's negotiated count).
     int getFixedFrameCodewords() const {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
         return streaming_encoder_ ? streaming_encoder_->getFixedFrameCodewords()
                                   : protocol::v2::kDefaultFixedFrameCodewords;
     }
     void setFixedFrameCodewords(int cw_count) {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
         if (streaming_encoder_) streaming_encoder_->setFixedFrameCodewords(cw_count);
         if (streaming_decoder_) streaming_decoder_->setFixedFrameCodewords(cw_count);
     }
@@ -589,6 +592,7 @@ public:
         if (streaming_decoder_) streaming_decoder_->clearFullOFDMAnchorExpectation();
     }
     void setCarrierLdpcInterleaver(bool enable) {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
         carrier_ldpc_interleaver_ = enable;
         carrier_ldpc_interleaver_set_ = true;
         if (streaming_encoder_) streaming_encoder_->setCarrierLdpcInterleaver(enable);
@@ -599,6 +603,7 @@ public:
     // (rather than owning a raw StreamingEncoder/StreamingDecoder) — thin forwarders that
     // mirror the wrappers above, giving both frontends one shared modem object.
     void setOFDMConfig(const ModemConfig& config) {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
         if (streaming_encoder_) streaming_encoder_->setOFDMConfig(config);
         if (streaming_decoder_) streaming_decoder_->setOFDMConfig(config);
     }
@@ -617,6 +622,7 @@ public:
                                   : BandwidthMode::WIDE;
     }
     void forceNextFrameFullPreamble() {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-ENCODER-CROSS-THREAD
         if (streaming_encoder_) streaming_encoder_->forceNextFrameFullPreamble();
     }
 
@@ -691,6 +697,14 @@ private:
 
     // TX chain - StreamingEncoder (unified encoding for all waveform types)
     std::unique_ptr<StreamingEncoder> streaming_encoder_;
+    // The encoder has no thread of its own: whichever thread transmits or changes the session uses
+    // it - the main loop's protocol tick keys queued frames outside the protocol's mutex while a
+    // decode or feeding thread delivers a frame that changes the session (setConnected /
+    // setWaveformMode / setDataMode rebuild the encoder's waveform) or keys a burst. Every
+    // ModemEngine function that touches the encoder (or the TX config it reads) holds this;
+    // recursive, as they call each other. Nothing holding it calls the protocol, and no thread
+    // takes it while holding a decoder's ring mutex (BUG-ENCODER-CROSS-THREAD).
+    mutable std::recursive_mutex tx_mutex_;
 
     // RX chain: streaming_decoder_ (its own waveform and codec); no separate demodulator here.
 
