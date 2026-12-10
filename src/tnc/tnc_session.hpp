@@ -21,6 +21,8 @@ public:
 
     bool handleControlLine(std::string_view line);
     void handleDataBytes(const std::vector<uint8_t>& bytes);
+    // The station's own bandwidth: a session starts at it, and a host's BWxxx ends with the host.
+    static constexpr int kDefaultBandwidthHz = 2300;
     // False while a connected session's staging buffer is at its ceiling: the server stops reading
     // the data socket, so TCP holds the host's writer until the modem drains it.
     size_t stagedDataBytes() const { return data_tx_buffer_.size(); }
@@ -63,7 +65,7 @@ private:
     State state_ = State::IDLE;
     std::string mycall_;
     std::vector<std::string> secondary_calls_;
-    int bandwidth_hz_ = 2300;
+    int bandwidth_hz_ = kDefaultBandwidthHz;
     bool compression_enabled_ = false;
     bool chat_enabled_ = false;
     bool cwid_enabled_ = false;

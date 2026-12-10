@@ -103,6 +103,12 @@ struct FakeModemAdapter : ModemAdapter {
         set_listen_calls.push_back(on);
     }
 
+    // The bandwidth the modem was last told (-1: never told).
+    int lastBandwidth() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return set_bandwidth_calls.empty() ? -1 : set_bandwidth_calls.back();
+    }
+
     // The listening state the modem was last told (-1: never told).
     int lastListen() {
         std::lock_guard<std::mutex> lock(mutex);
@@ -861,6 +867,21 @@ int main() {
         // The listening state follows the abort on the reactor thread: wait for it, not just the abort.
         waitUntil([&] { return harness.modem.lastListen() == 0; }, 1000,
                   "the modem still listens after its host left");
+    });
+
+    // BUG-TNC-BW-OUTLIVES-HOST: a host's BW500 stayed with the station after the host left - a next host
+    // got a 500 Hz station it never asked for. A host's session settings end with that host.
+    runner.run("a host that leaves takes its BW500 with it", [] {
+        ServerHarness harness;
+        {
+            TestClient cmd(harness.server.getCmdPort());
+            expect(command(cmd, "MYCALL VK2XYZ") == "OK\r", "MYCALL failed");
+            expect(command(cmd, "BW500") == "OK\r", "BW500 failed");
+            waitUntil([&] { return harness.modem.lastBandwidth() == 500; }, 500, "BW500 not applied");
+            cmd.close();
+        }
+        waitUntil([&] { return harness.modem.lastBandwidth() == 2300; }, 1000,
+                  "the station stays at 500 Hz after its host left");
     });
 
     runner.run("new command client replacing a connected one aborts its session", [] {
