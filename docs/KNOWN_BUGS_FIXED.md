@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-PORTABLE-CALL-REFUSED (FIXED 2026-12-10) — P3 (TNC): a portable callsign ('/') was refused
+**Root cause:** the wire's callsign alphabet is `A-Z 0-9 / -` (`packCallsign48`, `sanitizeCallsign`,
+`isValidCallsign`), and the GUI, the callbook and the TNC console all take '/'. The TNC's own `isValidCallsignToken`
+took only letters and digits before the SSID: MYCALL VE3ABC/P and CONNECT ... VE3/W1AW answered WRONG, so a
+portable operator could not use the TNC at all. Accepting it alone was not enough: each bulk data unit is staged in a
+temp file named after MYCALL, where the '/' names a directory that does not exist; the write failed and the modem
+was handed a missing file (the unit lost).
+**Fix:** `isValidCallsignToken` takes '/' between two parts of the base (never at an end, never doubled); the staged
+unit's name maps every character but letters, digits and '-' to '_'.
+**Evidence:** `TNCSession` "MYCALL and CONNECT take a portable call's '/'" (WRONG before, OK after; /VE3ABC, VE3ABC/,
+VE3//ABC still WRONG) and "a portable call's bulk unit stages to a real file" (with the validator fixed and the name
+not, the staged file does not exist). The wire already round-trips VA2MVR/P (`FrameV2`: CONNECT, CONNECT_ACK, hash,
+station ID). ctest 186/186 (Windows Release).
+**Not changed (reported):** every path cuts a callsign to 8 characters (`CALLSIGN_LEN`) while the TNC accepts up to
+15, so VE3/W1ABC leaves as VE3/W1AB and VA2MVR-15 as VA2MVR-1 (both ends cut alike, so a session still works).
+
 ### BUG-FILE-CANCEL-NAMES-NO-TRANSFER (FIXED 2026-12-10; found verifying BUG-QUEUED-FILE-DROPPED-SILENTLY) — P3 (protocol): a cancel's confirmation killed the next file
 **Root cause:** FILE_CANCEL named no transfer, so a confirmation of an earlier cancel and a new cancel were the same
 frame. A sends a file, cancels it, and submits the next file at once (it waits in the queue for the cancel's guard).

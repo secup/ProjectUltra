@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the TNC takes a portable callsign (BUG-TNC-PORTABLE-CALL-REFUSED)
+
+**What was broken:** MYCALL / CONNECT with a '/' callsign (VE3ABC/P) answered WRONG, though the wire, the GUI and
+the callbook carry it; and a '/' in MYCALL would have broken the bulk unit's temp-file name.
+
+**What changed:** `isValidCallsignToken` (`src/tnc/tnc_session.cpp`) takes '/' inside the base; the staged unit's
+file name is made path-safe.
+
+**Test verification:** two `TNCSession` cases, failing before (the file one also with only the validator fixed).
+Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: FILE_CANCEL names the transfer it cancels (BUG-FILE-CANCEL-NAMES-NO-TRANSFER)
 
 **What was broken:** a next file sent right after a cancel was killed by the peer's confirmation of that cancel

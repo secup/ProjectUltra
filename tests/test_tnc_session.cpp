@@ -367,6 +367,38 @@ int main() {
         h.session.handleControlLine("MYCALL invalid_call");
         expectLines(h, {"WRONG\r"});
     });
+    runner.run("MYCALL and CONNECT take a portable call's '/'", [] {
+        // BUG-TNC-PORTABLE-CALL-REFUSED: the wire carries '/' (packCallsign48, the GUI, the
+        // callbook), the TNC answered WRONG.
+        Harness h;
+        h.session.handleControlLine("MYCALL VE3ABC/P");
+        expectLines(h, {"OK\r"});
+        expect(!h.modem.set_mycall_calls.empty() && h.modem.set_mycall_calls[0][0] == "VE3ABC/P",
+               "the modem must get the portable call");
+        h.clear();
+        h.session.handleControlLine("CONNECT VE3ABC/P VE3/W1AW");
+        expectLines(h, {"OK\r"});
+        for (const char* bad : {"MYCALL /VE3ABC", "MYCALL VE3ABC/", "MYCALL VE3//ABC"}) {
+            Harness b;
+            b.session.handleControlLine(bad);
+            expectLines(b, {"WRONG\r"});
+        }
+    });
+    runner.run("a portable call's bulk unit stages to a real file", [] {
+        // The staged unit's name carries MYCALL; a '/' in it named a directory that does not exist.
+        Harness h;
+        h.session.handleControlLine("MYCALL VE3ABC/P");
+        h.session.handleControlLine("LISTEN ON");
+        h.session.handleControlLine("CONNECT VE3ABC/P VK2ABC");
+        h.session.onModemConnected("VE3ABC/P", "VK2ABC", 2300);
+        h.clear();
+        h.session.handleDataBytes(std::vector<uint8_t>(5000, 'A'));
+        h.session.tick(kBulkQuietFlushMs);
+        expect(h.modem.send_file_calls.size() == 1, "the bulk write should stage one unit");
+        expect(!h.modem.send_file_calls.empty() && std::filesystem::exists(h.modem.send_file_calls[0]),
+               "the staged unit must exist on disk");
+        h.session.onModemDisconnected();
+    });
     runner.run("MYCALL rejects invalid SSID", [] {
         Harness h;
         h.session.handleControlLine("MYCALL VK2XYZ-99");

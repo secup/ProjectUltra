@@ -100,8 +100,14 @@ bool isValidCallsignToken(std::string_view raw) {
     if (base.size() < 3 || base.size() > 10) {
         return false;
     }
+    // A portable or prefixed call carries '/' (VE3ABC/P, VE3/W1ABC): the wire's callsign alphabet
+    // has it (packCallsign48, sanitizeCallsign), so the TNC takes it too - between two parts, never
+    // at an end or doubled (BUG-TNC-PORTABLE-CALL-REFUSED).
+    if (base.front() == '/' || base.back() == '/' || base.find("//") != std::string_view::npos) {
+        return false;
+    }
     for (char ch : base) {
-        if (std::isalnum(static_cast<unsigned char>(ch)) == 0) {
+        if (std::isalnum(static_cast<unsigned char>(ch)) == 0 && ch != '/') {
             return false;
         }
     }
@@ -745,7 +751,11 @@ void TNCSession::flushDataTxBuffer() {
         std::filesystem::remove(tx_temp_paths_.front(), ec);
         tx_temp_paths_.pop_front();
     }
-    const std::string call = mycall_.empty() ? "tnc" : mycall_;
+    // A file-name-safe form of the callsign: a portable call's '/' is a path separator.
+    std::string call = mycall_.empty() ? "tnc" : mycall_;
+    for (char& ch : call) {
+        if (std::isalnum(static_cast<unsigned char>(ch)) == 0 && ch != '-') ch = '_';
+    }
     const std::string temp_path =
         (std::filesystem::temp_directory_path() /
          ("ultra_tnc_tx_" + call + "_" + tx_temp_token_ + "_" +
