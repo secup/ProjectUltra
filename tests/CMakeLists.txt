@@ -735,8 +735,12 @@ target_include_directories(test_mcdpsk_anchor_verdict PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
 )
 target_link_libraries(test_mcdpsk_anchor_verdict PRIVATE ultra_core ota_channel_core)
-add_test(NAME McDpskAnchorVerdict COMMAND test_mcdpsk_anchor_verdict)
-set_tests_properties(McDpskAnchorVerdict PROPERTIES LABELS slow TIMEOUT 900)
+# One CTest per part: the three ran 856 s together under coverage on CI against one 900 s guard,
+# and timed out on the next run (2026-12-10).
+foreach(_part mfsk ofdm decode)
+    add_test(NAME McDpskAnchorVerdict_${_part} COMMAND test_mcdpsk_anchor_verdict ${_part})
+    set_tests_properties(McDpskAnchorVerdict_${_part} PROPERTIES LABELS slow TIMEOUT 900)
+endforeach()
 
 # INV-HANDSHAKE-COMBINE-001: joint 16-FSK demodulation of K copies of the handshake frame
 # (bit-identical for one copy; four copies buy >= 4 dB).
@@ -1056,7 +1060,9 @@ target_link_libraries(test_monitor_station PRIVATE ultra_core ota_channel_core)
 # 1200 s guard (300 x 4, the sanitizer scaling below) on the next run, a runner ~35 % slower.
 # The tone CONNECT_ACK test is one CTest per arm: its four arms ran 654-918 s together under ASan
 # and timed out at 1200 s on a slower runner (CI 2026-12-09).
-foreach(_part follower queue addresses connect seq joinoff join mcjoin ladder noise callbook tone0 tone1 tone2 tone3)
+# The MC-DPSK join is two CTests (the join, the seed-solve CPU bound): together they ran 960 s under
+# ASan and timed out at 1200 s on the next run (CI 2026-12-10).
+foreach(_part follower queue addresses connect seq joinoff join mcjoin mcbehind ladder noise callbook tone0 tone1 tone2 tone3)
     add_test(NAME MonitorStation_${_part} COMMAND test_monitor_station info ${_part})
     set_tests_properties(MonitorStation_${_part} PROPERTIES TIMEOUT 300)
 endforeach()

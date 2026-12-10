@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: three tests that outran their CI time bounds split or bounded (no code change)
+
+**What was broken:** CI went red on time bounds, not on results. `McDpskAnchorVerdict` (slow label, one 900 s
+guard) ran 856 s under coverage on one run and timed out on the next. `MonitorStation_mcjoin` ran 960 s under
+ASan and timed out at its 1200 s guard (main's own CI, 2026-12-10 14:32). `EncoderRebuildRace` keyed 200
+CONNECT_ACKs since the PING removal: ~12 s in a release build, past 1200 s under ASan (~8 s per keying).
+**What changed:** `McDpskAnchorVerdict` is three CTests, one per part (`McDpskAnchorVerdict_mfsk`, `_ofdm`,
+`_decode`; the binary takes the part as its argument and fails on none run); locally 184 / 151 / 64 s of the
+399 s. `MonitorStation_mcjoin` keeps the join; its CPU-bound half is `MonitorStation_mcbehind`.
+`EncoderRebuildRace` keys 200 CONNECT_ACKs or for 20 s (at least 3): the race needs keying time overlapping the
+rebuilds, and 20 s under ASan overlaps at least as many rebuilds as the release build's 200.
+**Test verification:** the five tests pass locally, each part alone; CI on the landing branch.
+
+---
+
 ## 2026-12-10: a cancelled call sends its target one DISCONNECT (BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED)
 
 **What was broken:** DISCONNECT while calling ended the call silently. After the PING removal the CONNECT is

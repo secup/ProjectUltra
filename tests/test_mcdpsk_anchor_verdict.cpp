@@ -384,12 +384,24 @@ void testNarrowHasNoAnchorTest() {
 }
 }  // namespace
 
-int main() {
+// One part per argument (mfsk, ofdm, decode; none: all): each is its own CTest, so each has its own
+// time bound. Together they ran 856 s under coverage on CI (2026-12-10) against one 900 s guard.
+int main(int argc, char** argv) {
     setLogLevel(std::getenv("TEST_LOG") ? LogLevel::INFO : LogLevel::ERROR);
-    testMfskVerdictSweep();
-    testOfdmAnchorsStillDropped();
-    testNarrowHasNoAnchorTest();
-    if (!std::getenv("ULTRA_ANCHOR_VERDICT_SKIP_DECODE")) testMfskFirstFramesAreNotAnchors();
-    std::printf("McDpskAnchorVerdict: %d/%d passed\n", g_run - g_failed, g_run);
-    return g_failed == 0 ? 0 : 1;
+    const std::string part = argc > 1 ? argv[1] : "";
+    if (!part.empty() && part != "mfsk" && part != "ofdm" && part != "decode") {
+        std::printf("unknown part '%s' (mfsk, ofdm, decode)\n", part.c_str());
+        return 2;
+    }
+    if (part.empty() || part == "mfsk") testMfskVerdictSweep();
+    if (part.empty() || part == "ofdm") {
+        testOfdmAnchorsStillDropped();
+        testNarrowHasNoAnchorTest();
+    }
+    if ((part.empty() || part == "decode") && !std::getenv("ULTRA_ANCHOR_VERDICT_SKIP_DECODE")) {
+        testMfskFirstFramesAreNotAnchors();
+    }
+    std::printf("McDpskAnchorVerdict%s%s: %d/%d passed\n", part.empty() ? "" : " ", part.c_str(),
+                g_run - g_failed, g_run);
+    return g_failed == 0 && g_run > 0 ? 0 : 1;
 }

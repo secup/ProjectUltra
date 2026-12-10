@@ -36,13 +36,23 @@ int main() {
     modem.setNarrowbandControl(false);
     std::printf("CONNECT_ACK lengths: wideband %zu, narrowband %zu\n", wide, narrow);
 
+    // 200 keyings, or as many as 20 s allow (at least 3). The race needs keying time overlapping the
+    // rebuilds (one every 200 us), not a count: a CONNECT_ACK is ~60 ms to encode and peak-limit in a
+    // release build (200 in ~12 s) and ~8 s under ASan, where 200 ran past the 1200 s guard (CI
+    // 2026-12-10); 20 s of keying overlaps at least as many rebuilds there.
     constexpr int kIterations = 200;
+    constexpr int kMinIterations = 3;
+    constexpr auto kBudget = std::chrono::seconds(20);
     std::atomic<bool> stop{false};
     std::atomic<int> bad{0};
+    int keyed = 0;
     std::thread keyer([&] {
+        const auto start = std::chrono::steady_clock::now();
         for (int i = 0; i < kIterations; ++i) {
+            if (i >= kMinIterations && std::chrono::steady_clock::now() - start > kBudget) break;
             const size_t n = modem.transmit(ack).size();
             if (n != wide && n != narrow) bad.fetch_add(1);
+            ++keyed;
         }
         stop.store(true);
     });
@@ -57,8 +67,8 @@ int main() {
     });
     keyer.join();
     operator_thread.join();
-    std::printf("%s CONNECT_ACKs keyed while the control waveform is rebuilt: every one at a geometry's "
-                "length (%d bad)\n",
-                bad.load() == 0 ? "[PASS]" : "[FAIL]", bad.load());
+    std::printf("%s %d CONNECT_ACKs keyed while the control waveform is rebuilt: every one at a "
+                "geometry's length (%d bad)\n",
+                bad.load() == 0 ? "[PASS]" : "[FAIL]", keyed, bad.load());
     return bad.load() == 0 ? 0 : 1;
 }

@@ -610,7 +610,7 @@ noise: no candidate (`docs/MONITOR_MODE_DESIGN_2026_12_07.md` "Step 5", Measured
 **Location (MC-DPSK):** `src/protocol/mcdpsk_frame.{hpp,cpp}` (`decodeSeedSearch`, `candidateFrameShape`,
 `rebuildFrame`), `streaming_mcdpsk_decode.cpp` (`decodeMcDpskCompactFrame`, `reportMcDpskSeedCandidates`,
 `decodeMcDpskCompactFirstFrame`, `continueMcDpskCompactBurstAfterLostFirstFrame`), `monitor_runner.cpp` (the
-backlog bound); CTest `MonitorJoin` (codec) and `MonitorStation_mcjoin` (end to end, the CPU bound).
+backlog bound); CTest `MonitorJoin` (codec), `MonitorStation_mcjoin` (end to end) and `MonitorStation_mcbehind` (the CPU bound).
 **Location:** `src/fec/turbo_codec.{hpp,cpp}` (`DecodeOptions::extra_crc_seeds`, `solve_crc_seed`),
 `src/protocol/ofdm_data_frame.{hpp,cpp}` (`decodeSeedSearch`, `parseHeaderWithSeed`, `padMatches`,
 `rebuildFrame`), `src/gui/modem/monitor_seed_book.hpp`, `streaming_ofdm_decode.cpp`

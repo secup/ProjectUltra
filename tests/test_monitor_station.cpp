@@ -897,23 +897,30 @@ void testJoinBySeedThenIdentified() {
     check(js.identified == 1 && js.joins == 1, "one identification, one join");
 }
 
-// BUG-MONITOR-MCDPSK-NO-JOIN: the same join on an MC-DPSK session (the ROBUST rung, DQPSK R1/4,
-// 4 codewords) - the wideband scout's dual-listen MC-DPSK decoder solves the seed of a compact
-// frame no hypothesis verifies; a second frame of the seed (another seq) confirms it. Then the CPU
-// bound: a monitor told it is behind (setSeedSolveAllowed(false)) solves nothing and counts the
-// skips, and joins as soon as it is allowed again.
+// The MC-DPSK session the join tests hear: ALPHA's transmitter mid-session on the ROBUST rung
+// (DQPSK R1/4, 4 codewords).
+struct McDpskSessionTx {
+    ModemEngine tx;
+    McDpskSessionTx() {
+        const auto rung = protocol::connection_policy::ladderRungForId(protocol::LadderRungId::ROBUST);
+        tx.setMCDPSKProfile(rung.num_carriers, rung.samples_per_symbol, 2);
+        tx.joinConnectedSession(WaveformMode::MC_DPSK, rung.modulation, rung.code_rate);
+        tx.setDataMode(rung.modulation, rung.code_rate);
+        tx.setFixedFrameCodewords(rung.cw_count);
+        tx.setMcDpskSessionAddresses(kA, kB);
+    }
+    std::vector<float> data(uint16_t seq, const std::string& text) {
+        return tx.transmit(v2::DataFrame::makeData(kAlpha, kBravo, seq, text).serialize());
+    }
+};
+
+// BUG-MONITOR-MCDPSK-NO-JOIN: the same join on an MC-DPSK session - the wideband scout's dual-listen
+// MC-DPSK decoder solves the seed of a compact frame no hypothesis verifies; a second frame of the
+// seed (another seq) confirms it.
 void testMcDpskJoinBySeed() {
     std::printf("\n--- Joining mid-QSO an MC-DPSK session: its direction known by its CRC seed ---\n");
-    const auto rung = protocol::connection_policy::ladderRungForId(protocol::LadderRungId::ROBUST);
-    ModemEngine tx;  // ALPHA's transmitter, mid-session
-    tx.setMCDPSKProfile(rung.num_carriers, rung.samples_per_symbol, 2);
-    tx.joinConnectedSession(WaveformMode::MC_DPSK, rung.modulation, rung.code_rate);
-    tx.setDataMode(rung.modulation, rung.code_rate);
-    tx.setFixedFrameCodewords(rung.cw_count);
-    tx.setMcDpskSessionAddresses(kA, kB);
-    auto data = [&](uint16_t seq, const std::string& text) {
-        return tx.transmit(v2::DataFrame::makeData(kAlpha, kBravo, seq, text).serialize());
-    };
+    McDpskSessionTx session;
+    auto data = [&](uint16_t seq, const std::string& text) { return session.data(seq, text); };
     {
         MonitorStation monitor;
         Collected c;
@@ -934,6 +941,14 @@ void testMcDpskJoinBySeed() {
               "MC-DPSK: the next frame verifies by the known seed: shown once");
         check(monitor.joinStats().candidates == 2, "MC-DPSK: ...without another candidate");
     }
+}
+
+// The CPU bound on the MC-DPSK seed solve: a monitor told it is behind (setSeedSolveAllowed(false))
+// solves nothing and counts the skips, and joins as soon as it is allowed again.
+void testMcDpskSeedSolveBound() {
+    std::printf("\n--- The MC-DPSK seed solve's CPU bound: a monitor behind real time solves nothing ---\n");
+    McDpskSessionTx session;
+    auto data = [&](uint16_t seq, const std::string& text) { return session.data(seq, text); };
     {
         MonitorStation monitor;
         Collected c;
@@ -1157,6 +1172,7 @@ int main(int argc, char** argv) {
     run("joinoff", testJoinOffFollowsNothing);
     run("join", testJoinBySeedThenIdentified);
     run("mcjoin", testMcDpskJoinBySeed);
+    run("mcbehind", testMcDpskSeedSolveBound);
     run("ladder", testLoneFrameRungLadder);
     run("noise", testNoiseShowsNothing);
     run("callbook", testCallbookNames);
