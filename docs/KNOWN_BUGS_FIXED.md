@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-TX-STATE-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P3: ultra_tnc's TX bookkeeping and OTASim status were shared by three threads with no lock
+**Root cause:** `UltraTNCStation::queueTx` (`tools/ultra_tnc.cpp`) runs on whichever thread keys: the main loop's
+`ProtocolEngine::tick` (queued frames, sent outside the protocol mutex), a decode thread (a burst or tone ACK keyed
+inside `onRxData`), and the TNC server's reactor thread - a host CONNECT / DISCONNECT keys from inside the command
+(`TNCBridge::disconnect` -> `ProtocolEngine::disconnect` -> `Connection::disconnect` -> `handleTxFrame`, which calls
+`on_tx_data_` directly when not deferred; `startConnect` -> the PING callback). Unlike the GUI (which posts
+off-thread TX to its render thread, `applyStationTx`), the TNC keyed in place. Shared with no lock:
+- `last_tx_audio_` / `tx_audio_seen_` (hardware path): written by `queueTx`, read and written by the main loop's
+  `receiveBlankedWhileKeyed` under `input_audio_mutex_` only - the half-duplex receive blanking could read a torn or
+  stale key-down time.
+- `last_ota_text_` (a `std::string`), `last_ota_state_`, `ota_status_seen_` (`--sim-audio`): `reportOtaStatus` runs
+  from the main loop every 20 ms and from `queueTx` when the OTASim backend is down - two concurrent string
+  assignments can corrupt the heap.
+- `noteTxQueued`: a load then a store on `tx_keyed_until_ms_`; two keying threads could lose a key-down extension.
+**Fix:** `UltraTNCStation::tx_state_mutex_`, a leaf lock (nothing taken under it) around those fields and
+`noteTxQueued`'s read-modify-write.
+**Evidence:** code reading (thread audit of the TNC host path, both sides traced to their threads). No CTest reaches
+`UltraTNCStation` (it lives in the tool's translation unit); the TNC scenario CTests run through it. Two shutdown-only
+races the same audit found (`ota_audio_` reset and the server's wakeup fd closed while the decode thread can still
+key or post) are separate (BUG-TNC-SHUTDOWN-ORDER).
+
 ### BUG-APP-TX-DRIVE-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P4: the software-ALC callbacks read the operator's TX drive while the settings window wrote it
 **Root cause:** the settings window edits `App::settings_` in place on the render thread (`settings_window_.render(
 settings_)`; the TX drive slider writes `settings_.tx_drive`). The software-ALC callbacks read that value as their
