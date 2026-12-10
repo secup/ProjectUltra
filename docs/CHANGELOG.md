@@ -13,6 +13,13 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: measurement tool for an MC-DPSK join by seed (BUG-MONITOR-MCDPSK-NO-JOIN, design step (e))
+
+**What changed:** `tools/mcdpsk_seed_junk.cpp` (+ CMake target): after every chirp the production MC-DPSK waveform
+finds, the station's first-frame hypotheses (rung x codeword count) demodulated and turbo-decoded with the monitor's
+seed solve; per hypothesis converged / local-test / right-seed counts and the junk seed multiset per input class. No
+decoder change. Results in the KNOWN_BUGS entry.
+
 ## 2026-12-10: the GUI gate records on Windows (BUG-GATE-RECORD-WINDOWS-NO-FILES)
 
 **What was broken:** `gui_qso_scenario.sh --record` wrote no recording on Windows: the gate force-terminated the
