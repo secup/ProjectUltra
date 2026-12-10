@@ -746,6 +746,10 @@ void TNCServer::resetSession() {
     // that takes calls, whatever the host before it left on (the console re-applies its own).
     modem_.setMonitor(false);
     modem_.setMonitorSaveDirectory("");  // nor writes intercepted files anywhere
+    // Nor takes calls: a TNCSession starts not listening, so the modem must too. A host that said
+    // LISTEN ON and left kept the station answering PINGs and accepting CONNECTs for nobody
+    // (BUG-TNC-LISTEN-OUTLIVES-HOST; the console re-applies its own LISTEN after this).
+    modem_.setListen(false);
     session_ = std::make_unique<TNCSession>(
         modem_,
         [this](std::string_view line) { emitToCmdClient(line); },

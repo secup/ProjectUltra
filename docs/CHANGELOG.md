@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a TNC host's LISTEN ON ends with the host (BUG-TNC-LISTEN-OUTLIVES-HOST)
+
+**What was broken:** a headless TNC whose host said LISTEN ON and then left kept answering PINGs and accepting
+CONNECTs with no host attached, and kept doing so for a next host that never said LISTEN ON.
+
+**What changed:** `TNCServer::resetSession` (`src/tnc/tnc_server.cpp`) also calls `modem_.setListen(false)`, matching
+the fresh session's state; the console re-applies its own LISTEN afterwards. A host's BW500 still persists (open).
+
+**Test verification:** `TNCServer` "a host that leaves takes its LISTEN ON with it" fails before, passes after.
+Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: the TNC refuses an overlong command line whole (BUG-TNC-OVERLONG-LINE-TAIL-RUNS)
 
 **What was broken:** a TNC command line over 4096 bytes was cut silently at the limit and its tail - the host's
