@@ -1429,6 +1429,14 @@ void StreamingDecoder::setConnectedOFDMMode(protocol::WaveformMode mode,
     pending_connected_ofdm_mod_ = mod;
     pending_connected_ofdm_rate_ = rate;
     pending_connected_ofdm_change_ = true;
+    // The owner applies the connected mode before the descriptor channel, so a session data mode
+    // requested BEFORE this one (the engine's idle DBPSK/DQPSK R1/4 from its constructor or
+    // setConnected(false), never consumed when no pass ran in between) would overtake the
+    // connect pick (BUG-CONNECTED-DATAMODE-OVERTAKEN). This request is the newer: it supersedes it.
+    // A descriptor read off the air stays - it names the group being received.
+    if (pending_descriptor_rate_change_ && !pending_descriptor_from_air_) {
+        pending_descriptor_rate_change_ = false;
+    }
 }
 
 void StreamingDecoder::applyPendingConnectedOFDMMode() {
@@ -1564,6 +1572,7 @@ void StreamingDecoder::setDataMode(Modulation mod, CodeRate rate) {
     pending_descriptor_mod_ = mod;
     pending_descriptor_rate_ = rate;
     pending_descriptor_rate_change_ = true;
+    pending_descriptor_from_air_ = false;
 }
 
 void StreamingDecoder::applyPendingDescriptorDataMode() {

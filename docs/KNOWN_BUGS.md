@@ -26,7 +26,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 NEEDS MEASUREMENT: none left; the ten from the triage were measured 2026-12-06 (results in each entry; five closed, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND raised to P2 and fixed 2026-12-06, GUI race pending). Rig-only (no GUI race settles them):
 BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN, BUG-PHYSICAL-SNR-RIG-REF, BUG-ENTRY-PROBE-COST.
 Added 2026-12-07 (after the triage): BUG-PRX-NO-SESSION-OFDM-DATA,
-BUG-CONNECTED-DATAMODE-OVERTAKEN (P3); from the monitor's
+BUG-CONNECTED-DATAMODE-OVERTAKEN (P3, fixed 2026-12-09); from the monitor's
 mixed-audio gate: BUG-STALE-GROUP-EATS-LONE-FRAME (P3, NEEDS MEASUREMENT on a station); from the monitor's mid-QSO
 gate: BUG-MONITOR-MCDPSK-NO-JOIN (P3); from file interception: BUG-MONITOR-INTERCEPT-GOOD5-COPY (closed 2026-12-08: the
 monitor's own path, not a defect). Added 2026-12-08: BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK (P3),
@@ -128,19 +128,6 @@ frames over 12 corpus sessions). Fix: `prx` becomes the monitor's session follow
 default receiver set is unchanged; close this when the default becomes the monitor (with the GUI / TNC monitor,
 step 4). Step 4 (the GUI / TNC monitor) landed 2026-12-07 on the same `MonitorStation`; prx's default is still the
 brute-force set (CTest `CliLoopback` runs it).
-
-### BUG-CONNECTED-DATAMODE-OVERTAKEN (open, 2026-12-07; found building the monitor) — P3: a connected OFDM receiver's data mode is overtaken by the one `setConnected` queued
-A receiver set up in the station's order - waveform, PHY mask, CONNECTED, then the connect pick's data mode
-(`StationCore`; the responder's and the initiator's journals both) - does not run the pick: `setConnected` queued
-the engine's idle modulation (DBPSK R1/4) on the decoder's descriptor channel (`StreamingDecoder::setDataMode`,
-`pending_descriptor_*`), the pick goes through `setConnectedOFDMMode` (`ModemEngine::setDataMode`,
-`modem_mode.cpp:411-413`), and `processBuffer` applies the descriptor channel after the connected mode
-(`streaming_decoder.cpp:565-567`): log "applying deferred descriptor rate change QPSK R1/2 -> DBPSK R1/4", then
-"Unsupported modulation 0, using QPSK" - the receiver runs QPSK R1/4 until the first group's descriptor. Seen on a lone
-QPSK R1/2 frame with no descriptor (CTest `MonitorStation` before its receiver took the data mode first). Every
-session group carries a descriptor, so the corpus does not show it; a first group whose descriptor is lost is
-demodulated at QPSK R1/4 instead of the pick until the first tone ACK's RX rung prior. Next: order the two pending
-channels by arrival (or let `setConnectedOFDMMode` clear a pending descriptor change), replay corpus + GUI A/B.
 
 ### BUG-TONE-ACK-ERRORED-CRC-PASS (open, 2026-12-08; found in the staircase sweep; measured under the production predicate the same day) — P3 (silent false ACK, low SNR): a real ACK decoded with symbol errors can pass Hamming + CRC-12; production's ARQ test has rejected every one so far
 The 2026-12-08 staircase sweep (tools/measure_ack_staircase monitor, ~37k trials over every rung, a LOOSE bench

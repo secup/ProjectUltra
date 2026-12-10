@@ -3,6 +3,25 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CONNECTED-DATAMODE-OVERTAKEN (FIXED 2026-12-09; found building the monitor 2026-12-07) — P3: a connected OFDM receiver's data mode is overtaken by an older idle data-mode request
+**Root cause:** the decoder has two request channels for its data mode: the connected OFDM mode
+(`setConnectedOFDMMode`) and the descriptor channel (`pending_descriptor_*`), and the owner applies the connected
+mode first at the top of `processBuffer` (`applyPendingConnectedOFDMMode`, then `applyPendingDescriptorDataMode`) -
+unchanged by the ownership work. The descriptor channel has two writers: the session (`StreamingDecoder::setDataMode`,
+which the engine calls with its idle profile - DBPSK R1/4 from its constructor under a non-default MC-DPSK config,
+DQPSK R1/4 from `setConnected(false)`) and the decode thread's BURST_HEADER intercept. A session idle request that no
+pass had consumed before the connect pick arrived was applied AFTER the pick and replaced it: the receiver ran QPSK
+R1/4 ("Unsupported modulation 0, using QPSK") until a descriptor named the rung, and a lone first frame without a
+descriptor was lost. Seen where no pass runs between the requests (the monitor, replay, synchronous receivers); a live
+station consumes the idle request with the next audio chunk unless its input is quiesced across the turnaround.
+**Fix:** requests apply in the order they were made. `setConnectedOFDMMode` drops a pending descriptor-channel change
+the session posted before it (`pending_descriptor_from_air_ == false`); a change the intercept read off the air
+(`pending_descriptor_from_air_ = true`, it names the group being received) still applies after the connected mode.
+**Evidence:** CTest `ConnectedDataModeOrder` (new): a receiver set up in the station's order (CONNECTED, waveform,
+PHY mask, then the pick QPSK R1/2) and one set up pick-first (`joinConnectedSession`), each fed a lone QPSK R1/2 data
+frame with no descriptor. Before: the station-order receiver ran DBPSK R1/4 after its first pass and did not decode
+the frame; after: both run the pick and decode it. Replay corpus and GUI A/B: Mac, pending.
+
 ### BUG-DECODER-MOD-GETTER-UNLOCKED (FIXED 2026-12-09; whole-codebase audit 2026-12-08, threading) — P4: the decoder's modulation/rate getters read the decode thread's fields without a lock
 **Root cause:** `ModemEngine::getDecoderModulation` / `getDecoderCodeRate` read the primary decoder's plain
 `current_modulation_` / `code_rate_` from the GUI's render thread (`app.cpp`, the RX panel), the monitor and replay,

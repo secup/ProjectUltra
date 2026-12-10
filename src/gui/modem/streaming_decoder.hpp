@@ -1045,6 +1045,11 @@ private:
     bool pending_descriptor_rate_change_ = false;
     Modulation pending_descriptor_mod_ = Modulation::DQPSK;
     CodeRate pending_descriptor_rate_ = CodeRate::R1_4;
+    // Who posted the pending change: a burst descriptor read off the air (the decode thread's
+    // intercept: what the sender is sending now) or a session request (setDataMode). A later
+    // connected-mode request (setConnectedOFDMMode) supersedes a session request - requests apply in
+    // the order they were made - and never an air descriptor (BUG-CONNECTED-DATAMODE-OVERTAKEN).
+    bool pending_descriptor_from_air_ = false;
     void applyPendingDescriptorDataMode();  // called at top of processBuffer
     // setMCDPSKConfig rebuilds the MC-DPSK waveform; like every waveform swap it
     // is deferred to the top of processBuffer (decode thread, buffer mutex held): a swap from the

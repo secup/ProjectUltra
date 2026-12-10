@@ -1163,6 +1163,19 @@ add_test(NAME ResetFeedRaceGetters COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceGetters PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=getters")
 
+# BUG-CONNECTED-DATAMODE-OVERTAKEN: the connect pick, set after CONNECTED, is what the receiver runs.
+add_executable(test_connected_datamode_order
+    test_connected_datamode_order.cpp
+    ${ULTRA_MODEM_ENGINE_SOURCES}
+)
+target_include_directories(test_connected_datamode_order PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_connected_datamode_order PRIVATE ultra_core ota_channel_core)
+add_test(NAME ConnectedDataModeOrder COMMAND test_connected_datamode_order)
+set_tests_properties(ConnectedDataModeOrder PROPERTIES TIMEOUT 300)
+
 # Idle-noise SNR calibration — needs the idle-noise estimator, not SimulatedStation.
 add_executable(test_idle_noise_snr_calibration
     test_idle_noise_snr_calibration.cpp

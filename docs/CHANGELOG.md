@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: A connected receiver runs the connect pick, not an older idle data-mode request (BUG-CONNECTED-DATAMODE-OVERTAKEN)
+
+**What was broken:** a receiver set up in the station's order (CONNECTED, waveform, PHY mask, then the pick) could
+apply the engine's idle data mode (DBPSK/DQPSK R1/4, queued on the decoder's descriptor channel and not yet consumed)
+after the pick: it decoded at QPSK R1/4 until the first descriptor, and a lone first frame without one was lost.
+
+**What changed:** `streaming_decoder.{hpp,cpp}`, `streaming_ofdm_decode.cpp`: the descriptor channel records who
+posted the pending change (`pending_descriptor_from_air_`: the BURST_HEADER intercept, or a session `setDataMode`);
+`setConnectedOFDMMode` supersedes a session-posted change made before it and keeps one read off the air.
+
+**Test verification:** CTest `ConnectedDataModeOrder` (new; fails before: DBPSK R1/4, frame not decoded). Full ctest
+on Windows Release 177/177. Replay corpus + GUI A/B on the Mac pending.
+
 ## 2026-12-09: Cross-thread reads of the decoder's modulation and rate go through a published pair (BUG-DECODER-MOD-GETTER-UNLOCKED)
 
 **What was broken:** the GUI's RX panel, the monitor and replay read the decoder's `current_modulation_` /
