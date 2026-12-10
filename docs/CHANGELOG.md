@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: The ALC callbacks read a published TX drive (BUG-APP-TX-DRIVE-CROSS-THREAD)
+
+**What was broken:** `resetSoftwareAlc` / `handleDriveAdvisory` (protocol threads) read `settings_.tx_drive`, which
+the settings window writes in place on the render thread.
+
+**What changed:** `app.{hpp,cpp}`: `tx_drive_baseline_` (atomic), stored by the render thread at load and after each
+settings draw; the two callbacks load it.
+
+**Test verification:** code reading (no CTest reaches `App`); `ultra_gui` builds clean. Full ctest 184/184 (Windows Release).
+
 ## 2026-12-10: The GUI's file-transfer stats are locked (BUG-APP-FILE-STATS-CROSS-THREAD)
 
 **What was broken:** the protocol's file callbacks (on a decode thread) and the render thread wrote and read the
