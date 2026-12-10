@@ -297,7 +297,19 @@ if [[ "$TARGET" == "windows" ]]; then
     exit 1
   fi
   hamlib_tmp=$(mktemp -d)
-  unzip -q -o "$hamlib_zip" -d "$hamlib_tmp"
+  # unzip if the runner has it, else Python's zipfile (the Windows runner image dropped unzip
+  # from Git Bash, 2026-12-10: CI run 48466389339 failed here with exit 127).
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$hamlib_zip" -d "$hamlib_tmp"
+  else
+    zip_python=$(command -v python3 || command -v python)
+    if [[ -z "$zip_python" ]]; then
+      echo "Neither unzip nor python found to extract $hamlib_zip" >&2
+      exit 1
+    fi
+    "$zip_python" -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+      "$hamlib_zip" "$hamlib_tmp"
+  fi
   hamlib_bin=$(find "$hamlib_tmp" -type d -name bin | head -1)
   hamlib_found=0
   for dll in libhamlib-4.dll libgcc_s_seh-1.dll libwinpthread-1.dll libusb-1.0.dll; do

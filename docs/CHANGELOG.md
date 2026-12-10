@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: The Windows bundle extracts Hamlib without `unzip`
+
+**What was broken:** CI run 48466389339 (the tail-ACK landing) failed `Build (windows)` at
+`packaging/package_operator_bundle.sh:300`, `unzip: command not found` (exit 127). The script and the code were the
+same as the run before it that passed; the Windows runner image no longer provides `unzip` in Git Bash.
+**What changed:** the Hamlib DLL extraction uses `unzip` when the runner has it and Python's `zipfile` otherwise
+(the same interpreter the script already runs `check_windows_imports.py` with); with neither it fails naming both.
+**Test verification:** the Python branch on the vendored `hamlib-w64-4.7.1.zip` extracts all four DLLs the bundle
+copies (libhamlib-4, libgcc_s_seh-1, libwinpthread-1, libusb-1.0); `bash -n` clean; CI `Build (windows)` on this commit.
+
+---
+
 ## 2026-12-09: An MC-DPSK ACK that answers the round resends the frames it left out (BUG-MCDPSK-TAIL-LOST-NO-ACK, sender side)
 
 **What was broken:** after the receiver's tail ACK, a lost end-of-turn frame still waited for the sender's RTO
