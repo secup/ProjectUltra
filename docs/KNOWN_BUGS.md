@@ -41,11 +41,24 @@ there (frame EVM QPSK 0.5-1.3 dB). The base arms' first group decoded 3 of 5 fra
 commanded R1/4 for the rest of the file: 390 / 300 bps. Its window's estimate of R1/2's success, computed from the
 R1/4 frames, read P 0.07-0.30 with a learned margin of m = +0.8 dB. Main reaches the same state from the same first
 group; the fix only made the empty group commandable.
-**Suspected mechanism (to verify):** `EvmRateSelector`'s outer-loop margin (`kMarginStepDb` x the group's residual,
+**Mechanism (verified below):** `EvmRateSelector`'s outer-loop margin (`kMarginStepDb` x the group's residual,
 `evm_rate_selector.hpp:356`) moves R1/2's margin on one empty group. Once the receiver stops commanding R1/2, no R1/2
 group recalibrates that margin: a rung that is never retried keeps its worst reading.
-**Next step:** log R1/2's margin per group on these two cases. If it is the held margin, the principled fix is a
-probe or decay rule derived from the margin estimate's own uncertainty, not a tuned step.
+**Measured 2026-12-09 (log trace, the A/B's runs):** it is the held margin. Seed 41's first R1/2 group predicted 2.0
+of 5 and delivered 0: m = 2.0 x 0.4 = +0.8 dB on R1/2. The window's R1/2 estimate from the R1/4 frames then read
+P 0.07 / 0.09 / 0.21 / 0.30 as the frames' SNR rose, and climb-must-pay held R1/4 (goodput 2 x P < 0.9) for the
+rest of the file. Seed 42 did climb back (P 0.58), went 0/5 and then 2/5 (m +0.6), and dropped again. The base arms'
+first groups went 3/5, 2/5, 3/3 (m -0.1..+0.2, P 0.40-0.70) and held R1/2.
+**Why a better estimator alone does not fix it:** the exact MAP of a constant margin under a N(0, 1 dB^2) prior on
+that group (5 frames at p 0.4, slope 3 /dB) is m = 15 sigma(-0.405 - 3m) = +0.82 dB, the fixed step's own answer;
+its Laplace sd ~0.55 dB moves the integrated P only 0.30 -> 0.36. A 0.5 dB prior gives +0.5 dB and a climb by the
+fifth group, so the outcome rests on the prior: 0/5 at p 0.4 has probability 7.8 % with no miscalibration at all.
+On the simulator the true margin is ~0 (99 recent GUI runs: final |m| >= 0.5 dB in 13, >= 1.0 in 1; the largest
+excursions, 1.6-1.7 dB, are AWGN 20 high rungs, where clipping makes a real model error).
+**Next (design):** exploration, not estimation. A rung held off by a margin learned from one group is never
+measured again. The principled rule is a value-of-information probe: one group at the held rung when the margin
+posterior gives it a non-negligible chance to pay, weighed against a failed group's airtime over what remains to
+send (the sender knows the remaining bytes; the receiver commands the rung).
 
 ### BUG-HANDSHAKE-CARRIERS-OUTSIDE-FILTER (open, 2026-12-09; found verifying BUG-PING-SSB-FILTER-TRAINING-UNSEEN's fix; DBPSK half fixed 2026-12-09) — P3: a wideband call through an IF filter that removes some of its carriers
 Behind a 300-1800, 300-1500 or 900-2100 Hz filter the PING is answered now (first try, PONG at 9.4 s), but the CONNECT

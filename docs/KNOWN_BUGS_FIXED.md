@@ -38,7 +38,9 @@ carried only new data). GUI A/B (Windows, 3f842690 vs the repair, one pair at a 
 Good -6 / AWGN -10 1 KB, Good 0 2 KB, AWGN 10 4 KB): 30/30 PASS; 4 frames repaired (2 runs), none a duplicate at the
 receiver (every receiver duplicate in both arms follows a timeout resend); late ACKs (> 15 s) 0 in both arms. Clean
 cells identical (AWGN -3 / -10 / 10: no repairs, no duplicates). Too few lost tails in 15 pairs for a throughput
-claim.
+claim. Mac, both commits against main f8f2762a (paired GUI, seeds 41-44): 40/40 PASS; ITU Good -6 dB 1602 -> 1194 s
+(-25 %, every seed equal or faster), 5 tail ACKs and 8 repairs, ACKs later than 15 s 3 -> 0, sequence numbers received
+twice 6 -> 2; Good 0 1651 -> 1625 s; AWGN -10 / -3 / 10 identical to the second. TNC sweep 33: 90/90 both, -1.3 %.
 
 ### BUG-MODEM-RESET-RACES-DECODE (FIXED 2026-12-09; open since 2026-12-08, whole-codebase audit, threading) — P2 (crash): a session-end reset on one thread races the modem's decode thread and the feed
 `ModemEngine::setConnected` (and the decoder resets behind it) runs on whatever thread ends a session - the protocol

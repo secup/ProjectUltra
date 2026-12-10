@@ -28,6 +28,19 @@ unacknowledged frames ahead of new data (once per round).
 before). GUI A/B, 5 cells x 3 seeds, one pair at a time: 30/30 PASS, 4 frames repaired, 0 spurious (no repaired frame
 a duplicate at the receiver), 0 late ACKs either arm (`docs/KNOWN_BUGS_FIXED.md`).
 
+**Verification on the Mac (both commits, d0864fa2, against main f8f2762a; paired GUI, seeds 41-44, 7.3 Hz):**
+- 40/40 PASS. AWGN -10 dB, -3 dB (1 KB) and AWGN 10 dB (2 KB, OFDM): the same elapsed time to the second in every
+  pair, no tail ACK and no repair.
+- ITU Good -6 dB, 1 KB: total 1602 -> 1194 s (-25 %), every seed equal or faster (277 / 482 / 456 / 387 ->
+  279 / 351 / 274 / 290 s). 5 tail ACKs and 8 repairs fired; ACKs more than 15 s after a received DATA frame 3 -> 0
+  (base 90 / 45 / 45 s); sequence numbers the receiver got twice 6 -> 2.
+- ITU Good 0 dB, 2 KB: total 1651 -> 1625 s; one repair (seed 41, 373 -> 412 s); seeds 42 and 44 moved
+  430 -> 246 and 438 -> 557 s with neither mechanism firing (the Good 0 spread: these sessions cross to OFDM and
+  back); no late ACK in either arm.
+- TNC sweep 33 (main vs d0864fa2, 2 seeds x 5 channels x 9 scenarios): 90/90 PASS in both, total 11,947 -> 11,793 s
+  (-1.3 %); every channel within 3.3 %; tone CONNECT_ACK heard 110/110 in both. No tail ACK or repair fired: the
+  sweep's channels (3 dB and up) run OFDM.
+
 ---
 
 ## 2026-12-09: An MC-DPSK burst whose end-of-turn frame was lost is acknowledged at its end (BUG-MCDPSK-TAIL-LOST-NO-ACK, fixed)
