@@ -686,6 +686,10 @@ if(ULTRA_BUILD_TOOLS)
     # Low-SNR frame decode rate through the production encoder/decoder (peak-limited TX).
     add_executable(lowsnr_floor tools/lowsnr_floor.cpp)
     target_link_libraries(lowsnr_floor PRIVATE ultra_modem_engine_tools)
+    # BUG-MONITOR-MCDPSK-NO-JOIN measurement: junk seeds solved from MC-DPSK first-frame hypotheses
+    # after a chirp (the production waveform + turbo seed solve; no decoder change).
+    add_executable(mcdpsk_seed_junk tools/mcdpsk_seed_junk.cpp)
+    target_link_libraries(mcdpsk_seed_junk PRIVATE ultra_modem_engine_tools)
     # The idle receiver's PING verdict on PINGs and handshake frames through a noise bed
     # (ModemEngine at both ends, OTASim's channel models; INV-PING-SPECTRAL-001).
     add_executable(ping_verdict_bench tools/ping_verdict_bench.cpp)

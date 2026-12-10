@@ -86,6 +86,17 @@ hypotheses entering the cost bound. The candidate check is weaker than OFDM's - 
 zero pad only (no pad on a full frame) - so the false accept per wrong converged codeword rests on the
 confirmation's independent 32-bit match alone (<= 2^-25), and junk candidates could fill the 32-seed hold:
 measure the converged-wrong-codeword rate on noise and other sessions' audio before deciding.
+**MEASURED 2026-12-10 (Windows, `tools/mcdpsk_seed_junk`: production MCDPSKWaveform at the session profile, every
+first-frame hypothesis 16-FSK / 16-FSK-F / DQPSK x cw 3 / 4 after each chirp `detectSync` finds, turbo with
+`solve_crc_seed`; AWGN -15..+20 dB in 3 kHz):** positive controls solve their own seed at the matching hypothesis only
+(16-FSK cw3 120/140, 16-FSK-F cw3 720/840, DQPSK cw4 80/140). Junk inputs - PING + noise, CONNECT, an OFDM DATA frame,
+PING + 10 tone ACKs: 0 converged in 20,160 hypothesis decodes (95 % bound 1.5e-4 per hypothesis); tone ACKs alone
+trigger no chirp detection; PING + digital silence 0; PING + 1500 Hz carrier: DQPSK cw3 / cw4 converge
+(deterministic, 1 of 1 each). The one structured junk source: a real 16-FSK-F frame read at the 16-FSK hypotheses
+(cw3 46/793, cw4 43/793 converged, all at 10-20 dB, 2 seeds repeated x46 / x43: deterministic per frame content).
+Every junk convergence (93) FAILED the local test (VERSION_V2 flag, length <= capacity, zero pad): 0 local-passing
+junk candidates. CPU: 0.24 s per chirp for all 6 hypotheses on one desktop core (max 0.25 s, low SNR included: the
+turbo's early stop), 1.7 % of the longest hypothesis frame's 14 s; a Pi not measured.
 
 ### BUG-STALE-GROUP-EATS-LONE-FRAME (open, 2026-12-07; found on the monitor, NEEDS MEASUREMENT on a station) — P3: a frame past a declared group's air span is dropped as its unarmed member
 The control-first peek's fall-through (`runControlFirstOfdmPeek`) sends a sync-accepted DATA frame to
