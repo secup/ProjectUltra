@@ -17,12 +17,13 @@ boundary right after `applyPendingActiveBurstDescriptorGeometryReset`), where th
 the thread that owns the lock. Every other decoder setter reached from `setDataMode` / `setConnected` /
 `setWaveformMode` was checked: atomics, the ring mutex, or the CFO tracker's own lock.
 **Evidence:** CTest `ResetFeedRaceGroupSize` (`ULTRA_RESET_FEED_MODE=groupsize`, new): the engine's decode thread
-decodes descriptor-led OFDM bursts while a session thread calls `ModemEngine::setDataMode` (~1300 times), then the
-thread stops and the last two bursts must deliver whole groups (3/3 PASS). On MSVC the arm passes before and after (no
+decodes descriptor-led 2-frame OFDM bursts, fed in real time, while a session thread calls `ModemEngine::setDataMode`
+(~840 times over three bursts); then the thread stops and the last two bursts must deliver whole groups (3/3 PASS,
+~20 s; the wait for them is bounded by work, 60 s ceiling, so a sanitizer-slowed decoder has the time it needs). On MSVC the arm passes before and after (no
 TSan); its fail-before is the toneack TSan report. TSan of the new arm on the Mac pending.
 Seen while writing it (not fixed, not proven harmful in a session): in a connected OFDM session every
 `ModemEngine::setDataMode`, even to the mode in force, goes through `setConnectedOFDMMode` and rebuilds the decoder,
-which loses a burst in flight (the arm loses all four it races over).
+which loses a burst in flight (the arm loses every burst it races over).
 
 ### BUG-ENCODER-CROSS-THREAD (FIXED 2026-12-09; threading sweep) — P1: two threads used the TX encoder at once; a session change freed the waveform an encode was using
 **Root cause:** `StreamingEncoder` has no thread of its own and no lock; `ModemEngine` let any thread use it. The
