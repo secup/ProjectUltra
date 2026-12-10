@@ -1383,6 +1383,29 @@ void test_duplicate_connect_replays_cached_connect_ack_without_confirming() {
           "duplicate CONNECT means CONNECT_ACK was lost and must not confirm responder handshake");
 }
 
+// BUG-STOP-TX-NAKS-OWN-PEER: the operator's Stop TX (abortTxNow) on a half-open responder keeps the
+// session CONNECTED, but cleared the cached CONNECT_ACK - a leftover from when that cache drove a
+// timed re-send. The initiator, which never heard the ACK (Stop TX cut it), retries CONNECT, and the
+// responder answered its own session's peer with CONNECT_NAK: the initiator gave up and the responder
+// sat half-open for 240 s. The replay is reactive (keyed only for the peer's retry), so it survives.
+void test_stop_tx_keeps_cached_connect_ack_replay() {
+    Connection c;
+    std::vector<Bytes> tx_frames;
+    c.setTransmitCallback([&](const Bytes& data) { tx_frames.push_back(data); });
+    ConnectionAdaptiveTestAccess::makeResponderWithCachedConnectAck(c);
+    c.abortTxNow();
+    CHECK(c.getState() == ConnectionState::CONNECTED, "Stop TX keeps the session established");
+    CHECK(tx_frames.empty(), "Stop TX itself transmits nothing");
+
+    c.onFrameReceived(v2::ConnectFrame::makeConnect(
+        "W1ABC", "K2DEF", ModeCapabilities::ALL | ModeCapabilities::PHY_MASK_V1,
+        static_cast<uint8_t>(WaveformMode::AUTO)).serialize());
+    CHECK(tx_frames.size() == 1, "the peer's CONNECT retry must be answered once");
+    const Bytes cached_ack{0x55, 0x4C, static_cast<uint8_t>(v2::FrameType::CONNECT_ACK)};  // the helper's
+    CHECK(!tx_frames.empty() && tx_frames.front() == cached_ack,
+          "after Stop TX the peer's CONNECT retry must get the cached CONNECT_ACK, not a NAK");
+}
+
 // BUG-HALF-OPEN-FALLBACK-STALE-MFSK: a half-open wideband responder runs two decoders that both read
 // the peer's CONNECT retry - the MC-DPSK listener and the OFDM primary's half-open fallback - so one
 // transmission can be delivered twice, seconds apart. One transmission earns ONE cached CONNECT_ACK
@@ -6754,6 +6777,7 @@ int main() {
     test_only_established_peer_burst_frame_confirms_handshake();
     test_only_established_peer_classic_frame_confirms_handshake();
     test_duplicate_connect_replays_cached_connect_ack_without_confirming();
+    test_stop_tx_keeps_cached_connect_ack_replay();
     test_duplicate_connect_replays_once_per_peer_transmission();
     test_connect_retry_interval_is_control_airtime_derived();
     test_narrowband_connect_airtime_is_narrowband_profile();
