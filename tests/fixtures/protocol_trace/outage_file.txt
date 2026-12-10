@@ -1,0 +1,45 @@
+    1.000 A tx CONNECT mcdpsk 5048 ms
+    1.000 A state CONNECTING TEST2B
+    6.200 B rx CONNECT
+    6.200 B tx connect-ack-tone 850 ms
+    6.200 B mode OFDM-CHIRP
+    6.200 B state CONNECTED TEST1A
+    6.200 B data-mode QPSK R1/2 cw8
+    7.200 A rx connect-ack-tone
+    7.200 A mode OFDM-CHIRP
+    7.200 A state CONNECTED TEST2B
+    7.200 A data-mode QPSK R1/2 cw8
+    9.250 A send file 8192 bytes
+    9.250 A tx burst w8000 x5 QPSK R1/2 cw8 anchor0 7560 ms
+   16.960 B rx burst g0 5/5
+   16.960 B tx tone-ack g4 mask 0000 rung 0 408 ms
+   17.520 A rx tone-ack g4 mask 0000
+   17.520 A data-mode 16QAM R2/3 cw16
+   17.520 A tx burst w8005 x5 16QAM R2/3 cw16 anchor0 7560 ms
+   25.230 B lost burst: outage
+   35.100 A tx burst w8005 x4 16QAM R2/3 cw16 anchor1 6288 ms
+   41.540 B lost burst: outage
+   50.830 A tx burst w8005 x4 16QAM R2/3 cw16 anchor1 6288 ms
+   57.270 B rx burst g5 4/4
+   57.270 B data-mode 16QAM R2/3 cw16
+   57.270 B tx tone-ack g8 mask 0000 rung 3 408 ms
+   57.830 A rx tone-ack g8 mask 0000
+   57.830 A tx burst w8009 x5 16QAM R2/3 cw16 anchor0 7560 ms
+   65.540 B rx burst g9 5/5
+   65.540 B file-received ok
+   65.540 B tx tone-ack g13 mask 0000 rung 0 408 ms
+   66.100 A rx tone-ack g13 mask 0000
+   66.100 A file-sent ok
+   68.100 A disconnect
+   68.100 A tx DISCONNECT ofdm 1416 ms
+   68.100 A state DISCONNECTING 
+   69.670 B rx DISCONNECT
+   69.670 B tx ACK ofdm 1416 ms
+   71.240 A rx ACK
+   71.240 A state DISCONNECTED Disconnect complete
+   71.660 B tx ACK ofdm 1416 ms
+   73.230 A rx ACK
+   73.660 B tx ACK ofdm 1416 ms
+   75.230 A rx ACK
+   93.310 B state DISCONNECTED Remote disconnected
+   93.310 - end

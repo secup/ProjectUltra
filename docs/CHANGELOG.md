@@ -13,6 +13,24 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: N3, the protocol trace harness (two engines, one clock, a frame channel)
+
+**What:** `tests/protocol_harness.hpp` runs two real `ProtocolEngine`s, wired as `modem_protocol_binding.hpp` and
+StationCore wire them, with the PHY replaced by a frame channel: every transmission holds the air for the protocol's
+own airtime model, a station hears nothing while keyed (OTASim's PTT and VOX blanking), a modem grows its lead-in over
+the peer's announced release, outages and seeded per-frame loss take frames, and the receiver gets the decoder's feeds
+(SNR, the descriptor's window anchor and rung, per-frame EVMs, the dual-listen waveform, the tone-ACK plausibility
+predicate). Five scenarios (AWGN 20 OFDM, AWGN 0 MC-DPSK, 20 % frame loss, 500 ms VOX hang, a 20 s outage) each run a
+whole session with a file, check that it arrives intact, that both stations close, that two runs agree, and pin the
+event trace (`tests/fixtures/protocol_trace/`, `--update` re-records). It is the judge for the Connection rebuild
+(ARCHITECTURE_PLAN Step 4): a neutral slice reproduces every trace.
+**Verification:** CTest `ProtocolHarness` (2 s); full ctest 203/203. Mutation: with the peer's transmit release
+ignored (`notePeerTxRelease` storing 0) the VOX scenario's CONNECT_ACK keys into the caller's hang every time and the
+session never opens - the harness fails it. Before the modem's lead-in growth was modelled, the same failure showed
+the harness was missing it (INV-TX-RELEASE-001 lives in `ModemEngine::postProcessTx`, not in the protocol).
+
+---
+
 ## 2026-12-10: the never-read MAX_PENDING_SAMPLES deleted (no behaviour change)
 
 `ModemEngine::MAX_PENDING_SAMPLES` (960000, "20 s") was read by no code, yet CLAUDE.md listed it as the testing

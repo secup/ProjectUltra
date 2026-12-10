@@ -1527,3 +1527,11 @@ foreach(fixture ${ULTRA_ENGINE_TRACE_FIXTURES})
     get_filename_component(fixture_name ${fixture} NAME_WE)
     add_test(NAME EngineTraceFixture_${fixture_name} COMMAND test_engine_trace_replay ${fixture})
 endforeach()
+
+# N3: two protocol engines over a frame channel (airtime, half-duplex, VOX, loss), each scenario's
+# event trace pinned against tests/fixtures/protocol_trace/ (tests/protocol_harness.hpp).
+add_executable(test_protocol_harness test_protocol_harness.cpp)
+target_include_directories(test_protocol_harness PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_protocol_harness PRIVATE ultra_core)
+target_compile_definitions(test_protocol_harness PRIVATE ULTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME ProtocolHarness COMMAND test_protocol_harness)

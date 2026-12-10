@@ -1,0 +1,60 @@
+    1.000 A tx CONNECT mcdpsk 5048 ms
+    1.000 A state CONNECTING TEST2B
+    6.200 B rx CONNECT
+    6.200 B tx connect-ack-tone 850 ms
+    6.200 B mode MC-DPSK
+    6.200 B state CONNECTED TEST1A
+    6.200 B data-mode 16FSK-F R1/4 cw3
+    7.200 A rx connect-ack-tone
+    7.200 A mode MC-DPSK
+    7.200 A state CONNECTED TEST2B
+    7.200 A data-mode 16FSK-F R1/4 cw3
+   14.740 A send file 1024 bytes
+   14.740 A tx burst w8000 x3 16FSK-F  cw3 anchor0 17007 ms
+   31.900 B rx burst g0 3/3
+   31.900 B tx tone-ack g2 mask 0000 rung 6 850 ms
+   32.900 A rx tone-ack g2 mask 0000
+   32.900 A tx burst w8003 x3 16FSK-F  cw3 anchor0 17007 ms
+   50.060 B rx burst g3 3/3
+   50.060 B tx tone-ack g5 mask 0000 rung 7 850 ms
+   51.060 A rx tone-ack g5 mask 0000
+   51.060 A data-mode DQPSK R1/4 cw3
+   51.060 A tx burst w8006 x3 DQPSK  cw3 anchor0 9264 ms
+   60.480 B rx burst g6 3/3
+   60.480 B tx tone-ack g8 mask 0000 rung 7 850 ms
+   61.480 A rx tone-ack g8 mask 0000
+   61.480 A tx burst w8009 x3 DQPSK  cw3 anchor0 9264 ms
+   70.900 B rx burst g9 3/3
+   70.900 B tx tone-ack g11 mask 0000 rung 7 850 ms
+   71.900 A rx tone-ack g11 mask 0000
+   71.900 A tx burst w800c x3 DQPSK  cw3 anchor0 9264 ms
+   81.320 B rx burst g12 3/3
+   81.320 B tx tone-ack g14 mask 0000 rung 7 850 ms
+   82.320 A rx tone-ack g14 mask 0000
+   82.320 A tx burst w800f x3 DQPSK  cw3 anchor0 9264 ms
+   91.740 B rx burst g15 3/3
+   91.740 B tx tone-ack g17 mask 0000 rung 7 850 ms
+   92.740 A rx tone-ack g17 mask 0000
+   92.740 A tx burst w8012 x3 DQPSK  cw3 anchor0 9264 ms
+  102.160 B rx burst g18 3/3
+  102.160 B tx tone-ack g20 mask 0000 rung 7 850 ms
+  103.160 A rx tone-ack g20 mask 0000
+  103.160 A tx burst w8015 x2 DQPSK  cw3 anchor0 6640 ms
+  109.950 B rx burst g21 2/2
+  109.950 B file-received ok
+  109.950 B tx tone-ack g22 mask 0000 rung 7 850 ms
+  110.950 A rx tone-ack g22 mask 0000
+  110.950 A file-sent ok
+  112.950 A disconnect
+  112.950 A tx DISCONNECT mcdpsk 2267 ms
+  112.950 A state DISCONNECTING 
+  115.370 B rx DISCONNECT
+  115.370 B tx ACK mcdpsk 3141 ms
+  118.670 A rx ACK
+  118.670 A state DISCONNECTED Disconnect complete
+  120.440 B tx ACK mcdpsk 3141 ms
+  123.740 A rx ACK
+  125.520 B tx ACK mcdpsk 3141 ms
+  128.820 A rx ACK
+  197.010 B state DISCONNECTED Remote disconnected
+  197.010 - end
