@@ -8,21 +8,24 @@ Updated 2026-12-10.
 - The Mac takes the receiver side (layers 1-5), Windows the call side (layers 6-9).
 
 ## Now
-- Landings 4+5 plus the anchor fix (Windows): being rebased onto main 6818c213 as one branch. The Mac then proves it and lands it.
-- The architecture plan is written: `docs/ARCHITECTURE_PLAN.md`.
+- Landings 4+5 plus the anchor fix (Windows), one branch at 9455a66c on main 6818c213: the Mac's proof is
+  running (every GUI pair so far passes, level with main). It lands on main when green.
+- PING/PONG removal (Mac): the call opens with its CONNECT. Branch `ping-removal` 88a17abc on 9455a66c,
+  pushed; its proof is running (replay corpus, GUI A/B, third-caller runs, TNC sweep).
+- Safety nets:
+  - Mac: TX golden vectors (N1) on branch `tx-golden`, CI green; lands after the landings.
+  - Windows: rate decision trace (N2) and the protocol clock seam (N3) on `win/engine-trace`, env registry
+    (N5) on `win/env-registry`.
 
 ## Next
-- **Step 1, safety nets:**
-  - Mac: TX golden vectors (N1), scored replay (N4).
-  - Windows: rate decision-trace test (N2), protocol trace harness (N3), env registry (N5).
-- **PING/PONG removal (Mac, already designed):** the call opens with the CONNECT. Its own gates.
+- Mac: scored replay (N4).
 - **Bugs to test first:**
-  - A1: in-session frames are not checked for the sender.
+  - A1: in-session frames are not checked for the sender (Windows, test first).
   - A2: a third station's CONNECT cancels our call.
-  - B2: possible phase-wrap hang.
   - B1: on a real radio, the CFO lock is wiped at every transmit.
-  - A4: frames not addressed to us feed the SNR pool.
+  - A4: frames not addressed to us feed the SNR pool (the double entry is fixed in landings 4+5).
   - C1: PTT timing.
+- B2 (phase-wrap hang) is fixed on branch `phase-wrap` (23cdbc3f); it lands after the landings.
 
 ## Done (latest first)
 - 2026-12-10: nine-layer architecture review; plan written.
