@@ -1294,15 +1294,88 @@ void test_connect_snr_pool_population_and_identity() {
           "N=1 identity: aggregate == the single reading");
     CHECK(pool.effectiveCount(4230, true, UINT64_MAX) == 1, "single reading N_eff=1");
 
-    // Ring capacity: oldest drops, size caps at 8.
+    // Ring capacity: oldest drops, size caps at 4 (frames: one reading each).
     ConnectSnrPool ring;
     for (int i = 0; i < 10; ++i) {
         ring.addReading(static_cast<float>(i), SNRSource::MCDPSK_IN_BAND, true);
     }
-    CHECK(ring.size() == ConnectSnrPool::kCapacity, "ring caps at 8 readings");
-    // All same-age (no ticks) -> one cluster; mean of the SURVIVING readings 2..9.
-    CHECK(std::fabs(ring.clusteredDbMeanDb(4230, true, UINT64_MAX) - 5.5f) < 1e-4f,
-          "ring keeps the newest 8 (oldest two dropped)");
+    CHECK(ring.size() == ConnectSnrPool::kCapacity && ConnectSnrPool::kCapacity == 4,
+          "ring caps at 4 readings");
+    // All same-age (no ticks) -> one cluster; mean of the SURVIVING readings 6..9.
+    CHECK(std::fabs(ring.clusteredDbMeanDb(4230, true, UINT64_MAX) - 7.5f) < 1e-4f,
+          "ring keeps the newest 4 (oldest six dropped)");
+}
+
+// BUG-CONNECT-POOL-DOUBLE-INSERT: the binding fed a channel-quality frame twice (setMeasuredSNR, then
+// setChannelQuality with the frame's fading and physical SNR) into 8 slots; it now feeds it once into 4.
+// The proof is identity: the same frame sequence through the old form (double insert, capacity 8) and
+// the new (single insert, capacity 4) gives the same aggregates after every frame, for every consumer's
+// arguments (entry pick and follow: handshake-only, no age gate or the burst span; wire: all readings,
+// 3 Tc; Tc from 1 ms to the AWGN UINT32_MAX).
+void test_connect_snr_pool_single_insert_is_identity() {
+    BasicConnectSnrPool<8> old_pool;
+    ConnectSnrPool new_pool;
+    uint32_t rng = 0x2026C10Au;
+    auto next = [&]() {
+        rng = rng * 1664525u + 1013904223u;
+        return rng >> 8;
+    };
+    auto uniform = [&](float lo, float hi) {
+        return lo + (hi - lo) * static_cast<float>(next() & 0xFFFF) / 65535.0f;
+    };
+    const SNRSource sources[] = {SNRSource::MCDPSK_IN_BAND, SNRSource::MCDPSK_IN_BAND,
+                                 SNRSource::OFDM_BROADBAND, SNRSource::IDLE_IN_BAND};
+    const uint64_t tcs[] = {1, 300, 4230, UINT32_MAX};
+    const uint64_t ages[] = {UINT64_MAX, 2500, 12690};
+    int compared = 0, mismatches = 0;
+    double worst_db = 0.0;
+    for (int frame = 0; frame < 4000; ++frame) {
+        if (frame % 500 == 0) {  // a connection boundary
+            old_pool.clear();
+            new_pool.clear();
+        }
+        const float snr = uniform(-12.0f, 30.0f);
+        const SNRSource source = sources[next() % 4];
+        const bool data_aided = (next() % 4) != 0;
+        const float fading = (next() % 3) ? uniform(0.0f, 1.5f) : NAN;
+        const float physical = (next() % 2) ? uniform(-5.0f, 35.0f) : NAN;
+        // The old binding: both calls, the first without fading or physical SNR.
+        old_pool.addReading(snr, source, data_aided);
+        old_pool.addReading(snr, source, data_aided, fading, physical);
+        new_pool.addReading(snr, source, data_aided, fading, physical);
+        const uint64_t elapsed = (next() % 4) ? next() % 3000 : next() % 40;
+        old_pool.tick(elapsed);
+        new_pool.tick(elapsed);
+        for (const uint64_t tc : tcs) {
+            for (const bool hs : {true, false}) {
+                for (const uint64_t age : ages) {
+                    ++compared;
+                    const float a = old_pool.clusteredDbMeanDb(tc, hs, age);
+                    const float b = new_pool.clusteredDbMeanDb(tc, hs, age);
+                    const float fa = old_pool.clusteredFadingIndex(tc, hs, age);
+                    const float fb = new_pool.clusteredFadingIndex(tc, hs, age);
+                    uint32_t na = 0, nb = 0;
+                    const float pa = old_pool.physicalMeanDb(hs, age, na);
+                    const float pb = new_pool.physicalMeanDb(hs, age, nb);
+                    const bool same_nan = std::isfinite(a) == std::isfinite(b) &&
+                                          std::isfinite(fa) == std::isfinite(fb) &&
+                                          std::isfinite(pa) == std::isfinite(pb);
+                    // The SNR sums differ only in summation order (s+s+t+t vs s+t): last-bit rounding.
+                    const double d = std::isfinite(a) ? std::fabs(double(a) - double(b)) : 0.0;
+                    worst_db = std::max(worst_db, d);
+                    if (!same_nan || d > 1e-4 ||
+                        (std::isfinite(fa) && fa != fb) || (std::isfinite(pa) && pa != pb) ||
+                        na != nb ||
+                        old_pool.effectiveCount(tc, hs, age) != new_pool.effectiveCount(tc, hs, age)) {
+                        ++mismatches;
+                    }
+                }
+            }
+        }
+    }
+    std::cout << "  connect pool double/8 vs single/4: " << compared << " aggregate sets, "
+              << mismatches << " differ, worst SNR mean difference " << worst_db << " dB\n";
+    CHECK(mismatches == 0, "single insert into 4 gives the double insert into 8's aggregates exactly");
 }
 
 void test_connect_snr_pool_tc_clustering() {
@@ -1856,6 +1929,7 @@ int main() {
     test_retx_trough_defer();
     test_connect_snr_pool_population_and_identity();
     test_connect_snr_pool_tc_clustering();
+    test_connect_snr_pool_single_insert_is_identity();
     test_connect_snr_pool_trough_suppression();
     test_connect_snr_pool_wire_freshness();
     test_connect_fading_pool_aggregate();

@@ -13,6 +13,20 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: one connect-pool reading per frame, capacity 4 (BUG-CONNECT-POOL-DOUBLE-INSERT)
+
+**What was broken:** a channel-quality frame fed the connect SNR pool twice (`setMeasuredSNR`, then
+`setChannelQuality`), so the 8-slot pool held ~4 frames.
+
+**What changed:** the binding (`modem_protocol_binding.hpp`) calls `setChannelQuality` for a quality frame and
+`setMeasuredSNR` only otherwise; `ConnectSnrPool` is `BasicConnectSnrPool<4>` (`connection_policy_connect_snr.hpp`),
+the same horizon and aggregates.
+
+**Test verification:** `ConnectionPolicy` `test_connect_snr_pool_single_insert_is_identity`: double insert into 8 vs
+single into 4 over 4000 random frames, 96,000 aggregate sets, 0 differ (49,004 with the old form at 6). A frame fed
+only by `setMeasuredSNR` (connected control frames, other stations' frames) now weighs as a frame, not half one. Full
+ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: one bound on a message object, both ends (BUG-REASSEMBLY-UNBOUNDED)
 
 **What was broken:** a station's message/binary reassembly had no bound (a peer streaming MORE_FRAG grew it for the
