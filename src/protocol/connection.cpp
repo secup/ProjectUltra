@@ -1371,8 +1371,7 @@ void Connection::reset() {
     arq_.setFixedFrameCodewords(data_frame_cw_count_);
     soft_combine_harq_.clear();
     file_transfer_.cancel();
-    queued_file_path_.reset();
-    queued_file_order_ = 0;
+    failQueuedFile("Connection reset");
     next_queued_operation_order_ = 1;
     queued_payloads_.clear();
     pending_tx_fragments_.clear();

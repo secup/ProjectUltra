@@ -927,6 +927,19 @@ void Connection::maybeReassertFileCancelForStaleData() {
     file_cancel_reassert_cooldown_ms_ = FILE_CANCEL_REASSERT_COOLDOWN_MS;
 }
 
+void Connection::failQueuedFile(const char* reason) {
+    queued_file_order_ = 0;
+    if (!queued_file_path_) {
+        return;
+    }
+    const std::string path = *queued_file_path_;
+    queued_file_path_.reset();  // first: the callback may submit the next file
+    LOG_MODEM(INFO, "Connection: Queued file transfer not started (%s): %s", reason, path.c_str());
+    if (on_file_sent_) {
+        on_file_sent_(false, reason);
+    }
+}
+
 bool Connection::tryStartQueuedFileIfReady() {
     if (!queued_file_path_) {
         return false;
@@ -1227,8 +1240,6 @@ void Connection::cancelFileTransfer() {
         armFileCancelReassertion();
     }
 
-    queued_file_path_.reset();
-    queued_file_order_ = 0;
     if (had_active_transfer) {
         file_transfer_.cancel("Transfer cancelled");
         clearFileTransferArqState();
@@ -1236,6 +1247,7 @@ void Connection::cancelFileTransfer() {
         armDataTurnTxGuard(fileCancelTxGuardMs());
         file_cancel_confirm_pending_ = false;
     }
+    failQueuedFile("Transfer cancelled");
 
     if (state_ == ConnectionState::CONNECTED) {
         turn_.setYieldPending(false);

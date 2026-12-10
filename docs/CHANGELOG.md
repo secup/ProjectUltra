@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a dropped queued file reports its failure (BUG-QUEUED-FILE-DROPPED-SILENTLY)
+
+**What was broken:** a file `sendFile` accepted into the ISS queue (true) and then dropped - local cancel, TX
+abort, the peer's FILE_CANCEL, the session's end, `reset()` - never got a file-sent result. The GUI/TNC waited
+for one; the TNC's in-order completion list kept a stale entry and mislabeled the next file's result.
+
+**What changed:** `Connection::failQueuedFile` (`connection_data.cpp`) clears the queue and calls
+`on_file_sent_(false, reason)`; `cancelFileTransfer`, `abortTxNow`, `handleFileCancel`, `enterDisconnected` and
+`reset` use it, after the in-flight file's own result.
+
+**Test verification:** `ConnectionAdaptive` `test_queued_file_dropped_reports_failure`: each of the five drops
+0 results -> exactly one failed result. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: a burst descriptor's codeword count is bounded (BUG-DESCRIPTOR-CW-UNBOUNDED)
 
 **What was broken:** a BURST_HEADER's codewords-per-frame byte went raw into the size the receiver waits for

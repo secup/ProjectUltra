@@ -3,6 +3,20 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-QUEUED-FILE-DROPPED-SILENTLY (FIXED 2026-12-10; found in the Windows bug sweep's session-lifecycle audit) — P3 (protocol, GUI/TNC): an accepted queued file could be dropped with no result
+**Root cause:** `Connection::sendFile` returns true and queues the file (`queued_file_path_`) when the station
+does not hold a clear data turn; a true return owes the caller a terminal file-sent result (the failed start
+in `tryStartQueuedFileIfReady` pays it). Five other paths cleared the queue with no result: the local cancel
+(`cancelFileTransfer`: with only a queued file `had_active_transfer` was false, so nothing was reported), the TX
+abort (`abortTxNow`), the peer's FILE_CANCEL (`handleFileCancel`: our queued file alone made it act), the
+session's end (`enterDisconnected`) and `reset()`. Reachable in a plain QSO: the IRS queues a file while the
+peer sends, then either operator cancels. A TNC host matching completions in order (`TncBridge::file_kinds_`)
+kept a stale entry until disconnect and paired the next file's result with the wrong kind.
+**Fix:** `Connection::failQueuedFile(reason)` clears the queue and reports `on_file_sent_(false, reason)`; all
+five paths call it, after the in-flight file's own result so completions stay in submission order.
+**Evidence:** `ConnectionAdaptive` `test_queued_file_dropped_reports_failure`: queued file, then each of the five
+drops: 0 results before, exactly one failed result after. ctest 186/186 (Windows Release).
+
 ### BUG-DESCRIPTOR-CW-UNBOUNDED (FIXED 2026-12-10; found in the Windows bug sweep's off-air parsing audit) — P3 (robustness, INV-OFFAIR-001): a burst descriptor's codeword count was taken raw
 **Root cause:** `ControlFrame::deserialize` refused a BURST_HEADER naming no wire data mode, but not one naming a
 frame size no sender sends: `payload[1]` (codewords per frame, every sender sanitizes it to 1..16) went raw into

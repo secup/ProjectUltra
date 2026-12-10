@@ -2091,6 +2091,10 @@ private:
     void maybeReassertFileCancelForStaleData();
     bool startFileTransferNow(const std::string& filepath);
     bool tryStartQueuedFileIfReady();
+    // A queued file was accepted (sendFile returned true), so it is owed a terminal result: every
+    // path that drops it reports it failed, after the in-flight file's own result (hosts match
+    // completions in order; BUG-QUEUED-FILE-DROPPED-SILENTLY).
+    void failQueuedFile(const char* reason);
     void sendNextQueuedPayloadIfReady();
     void clearFileTransferArqState();
     void handleDataPayload(const Bytes& payload, bool more_data,
