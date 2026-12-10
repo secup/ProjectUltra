@@ -380,6 +380,11 @@ bool Connection::sendPayload(const Bytes& data, bool binary_payload) {
                   binary_payload ? "binary" : "text");
         return false;
     }
+    if (!payloadFitsObject(data.size())) {
+        LOG_MODEM(WARN, "Connection: Refusing a %zu-byte %s payload: an object holds at most %zu bytes",
+                  data.size(), binary_payload ? "binary" : "text", kMaxPayloadObjectBytes);
+        return false;
+    }
 
     // Text and binary payloads alike carry an object identity, so a geometry change can re-grid
     // either and the peer drops the duplicate (BUG-BINARY-LOST-ON-GEOMETRY-CHANGE).

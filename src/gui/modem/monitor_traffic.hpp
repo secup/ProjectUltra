@@ -58,6 +58,7 @@
 // Pure (no audio, no threads): MonitorRunner runs it on the monitor's thread; CTest drives it.
 
 #include "gui/modem/monitor_station.hpp"
+#include "protocol/file_transfer.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/selective_repeat_arq_policy.hpp"
 
@@ -80,8 +81,8 @@ public:
     static constexpr uint16_t kMaxWindow =
         static_cast<uint16_t>(protocol::selective_repeat_arq_policy::kMaxWindow);
     // The largest object OBJECT_RESUME can address (its 24-bit offset): a reassembly past it is
-    // not an object any sender makes; it is dropped.
-    static constexpr size_t kMaxObjectBytes = size_t{1} << 24;
+    // not an object any sender makes; it is dropped. The stations' own bound (BUG-REASSEMBLY-UNBOUNDED).
+    static constexpr size_t kMaxObjectBytes = protocol::kMaxObjectWireBytes;
     // Directions remembered (a memory bound, not a channel quantity: a frequency carries a few
     // sessions at once; the least recently heard direction goes first).
     static constexpr size_t kMaxDirections = 64;

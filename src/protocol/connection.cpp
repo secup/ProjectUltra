@@ -1384,6 +1384,7 @@ void Connection::reset() {
     acked_fragment_count_ = 0;
     rx_reassembly_buffer_.clear();
     rx_reassembly_active_ = false;
+    rx_reassembly_overflow_ = false;
     rx_reassembly_binary_ = false;
     rx_reassembly_epoch_ = 0;
     rx_resume_stash_.clear();
