@@ -66,10 +66,9 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
             // The peer's CFO, from this frame, before it is delivered: delivering the CONNECT (or
             // CONNECT_ACK) enters the session, and setConnected seeds the decoders' session CFO
             // from peer_cfo_hz_ inside this call. Saved after delivery, every session would be
-            // seeded from the frame BEFORE the one that completed the handshake - the responder from
-            // the PING, the initiator from the PONG (BUG-HANDSHAKE-CFO-SEED-STALE: a 0.71-correlation
-            // PING read 5.95 Hz on a 7.30 Hz link, and the 1 Hz connected clamp then rejects every
-            // later 7.30 Hz chirp). Only an LDPC-verified frame speaks for the peer: a failed
+            // seeded from the frame BEFORE the one that completed the handshake
+            // (BUG-HANDSHAKE-CFO-SEED-STALE: a 0.71-correlation PING read 5.95 Hz on a 7.30 Hz link,
+            // and the 1 Hz connected clamp then rejects every later 7.30 Hz chirp). Only an LDPC-verified frame speaks for the peer: a failed
             // decode's chirp may be a false lock.
             // A measured 0 Hz is a measurement: well-calibrated rigs sit within a fraction of a hertz,
             // and a magnitude test here (or at the two seeding sites) would leave such a session with
@@ -81,9 +80,9 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
             if (result.frame_type == v2::FrameType::CONNECT ||
                 result.frame_type == v2::FrameType::CONNECT_ACK ||
                 result.frame_type == v2::FrameType::CONNECT_NAK) {
-                // A handshake frame heard while not connected names the call's bandwidth too, before
-                // the reply is built inside this delivery (a CONNECT whose PING was missed, or a
-                // third station's PING heard between our PONG and the CONNECT).
+                // A handshake frame heard while not connected names the call's bandwidth, before the
+                // reply is built inside this delivery: the CONNECT opens the call on its chirp's
+                // bandwidth, and the CONNECT_ACK / CONNECT_NAK answers on the caller's.
                 if (!connected_ && streaming_decoder_.isPrimary(decoder)) {
                     setCallNarrowband(decoder->getDetectedBandwidth() == BandwidthMode::NARROW);
                 }
@@ -137,49 +136,10 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
         }
     });
 
-    decoder->setPingCallback([this, decoder](float snr_db, float cfo_hz) {
-        if (!streaming_decoder_.isPrimary(decoder)) {
-            return;  // a listener runs only inside a session
-        }
-        notePingHeard(snr_db, cfo_hz, decoder->chirpPhantomBoundHz(),
-                      decoder->getDetectedBandwidth() == BandwidthMode::NARROW);
-    });
-}
-
-void ModemEngine::notePingHeard(float snr_db, float cfo_hz, float cfo_phantom_bound_hz, bool narrow) {
-    last_probe_cfo_bound_hz_.store(cfo_phantom_bound_hz);
-    last_probe_cfo_hz_.store(std::isfinite(cfo_hz) ? cfo_hz : std::numeric_limits<float>::quiet_NaN());
-    // The call's bandwidth is this chirp's, both ways: the PONG / CONNECT that answers it goes
-    // on the band it came on (BUG-STICKY-NARROWBAND-DETECTION: a narrowband PING switched the
-    // control frames to narrowband for good).
-    if (narrow != narrowbandCall()) {
-        LOG_MODEM(INFO, "[%s] %s chirp heard: control frames for this call go %s",
-                  log_prefix_.c_str(), narrow ? "Narrowband" : "Wideband",
-                  narrow ? "narrowband" : "wideband");
-    }
-    setCallNarrowband(narrow);
-    {
-        // The physical in-band reading the operator sees, never the chirp-correlation proxy.
-        const auto phys = selectOperatorSNRDisplay(getStats());
-        last_probe_snr_valid_.store(phys.valid, std::memory_order_relaxed);
-        last_probe_snr_db_.store(phys.valid ? phys.snr_db : 0.0f, std::memory_order_relaxed);
-    }
-    if (ping_observer_) ping_observer_(snr_db, cfo_hz);
-    if (ping_received_callback_) {
-        ping_received_callback_(snr_db);
-    }
-    updateStats([&](LoopbackStats& s) {
-        s.frames_received++;
-        s.snr_db = snr_db;
-        s.snr_source = SNRSource::SYNC_QUALITY;
-        s.sync_quality_db = snr_db;
-        s.synced = true;
-    });
-    last_rx_complete_time_ = std::chrono::steady_clock::now();
 }
 
 // ============================================================================
-// THE IDLE RECEIVER BESIDE A SESSION (INV-CLOSE-GRACE-PING-001, INV-HANDSHAKE-HALFOPEN-001)
+// THE IDLE RECEIVER BESIDE A SESSION (INV-CLOSE-GRACE-CALL-001, INV-HANDSHAKE-HALFOPEN-001)
 // ============================================================================
 
 // The receiver an idle station runs, as setConnected(false) leaves the primary: disconnected MC-DPSK
@@ -191,12 +151,10 @@ void ModemEngine::configureIdleReceiver() {
     d->requestHandshakeMfskClear();
     d->setHandshakeConfirmationPending(false);
     d->reset();
-    d->beginIdleEra();
     d->setMode(protocol::WaveformMode::MC_DPSK, /*connected=*/false);
     d->setMCDPSKConfig(mc_dpsk_config_);
     d->setDataMode(Modulation::DQPSK, CodeRate::R1_4);
     d->endCallBandwidth();
-    d->setBareChirpExpected(true);
 }
 
 void ModemEngine::setCloseGraceReceive(bool active) {
@@ -223,15 +181,14 @@ void ModemEngine::setIdleReceiveReason(std::atomic<bool>& reason, bool active, c
         idle_rx_->setRealTimeAudio(true);
         idle_rx_->setNoiseFloorSource(&spectral_carrier_sense_);
         idle_rx_->setLogPrefix(log_prefix_.str() + "/idle");
-        // Every decoded result passes onIdleReceiverFrame, which keeps what a reason asks for (a PING
-        // emits the frame callback before the PING callback, with its verdict's evidence).
+        // Every decoded result passes onIdleReceiverFrame, which keeps what a reason asks for.
         idle_rx_->setFrameCallback([this](const DecodeResult& r) { onIdleReceiverFrame(r); });
     }
     if (!idleReceiverActive()) configureIdleReceiver();
     reason.store(true, std::memory_order_release);
     startRxIdleThread();
     LOG_MODEM(INFO, "[%s] %s: idle receiver listening for %s beside the session's %s",
-              log_prefix_.c_str(), why, &reason == &idle_rx_half_open_ ? "the caller's CONNECT" : "PINGs",
+              log_prefix_.c_str(), why, &reason == &idle_rx_half_open_ ? "the caller's CONNECT" : "calls",
               protocol::waveformModeToString(waveform_mode_));
 }
 
@@ -244,30 +201,54 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
                   log_prefix_.c_str(), protocol::waveformModeToString(waveform_mode_), r.snr_db);
         peer_handshake_mfsk_.store(r.handshake_mfsk, std::memory_order_relaxed);
         peer_handshake_fast_.store(r.handshake_fast, std::memory_order_relaxed);
-        if (deliverFrame(r)) notifyFrameParsed(r.frame_data, r.frame_type);
+        deliverIdleReceiverFrame(r);
         return;
     }
-    if (!r.is_ping || !idle_rx_close_grace_.load(std::memory_order_acquire)) return;
-    if (!r.ping_payload_absence_proven) {
-        // The peer's repeated DISCONNECT is the frame this grace waits for: a chirp whose window
-        // only reads as noise may be its anchor (an OFDM anchor at low SNR reads so: the LTS test
-        // has no power there). Answering would end the grace that frame needs.
-        LOG_MODEM(INFO, "[%s/idle] Close grace: PING without proven payload absence - not taken "
-                        "(the peer's DISCONNECT may be on the air)",
-                  log_prefix_.c_str());
+    if (r.frame_type != v2::FrameType::CONNECT || !idle_rx_close_grace_.load(std::memory_order_acquire)) {
         return;
     }
+    // A CRC-verified CONNECT: its sender is idle (the peer's repeated DISCONNECT cannot pass for
+    // one), so the grace ends when it calls this station (the gate checks the destination).
+    const auto cf = v2::ConnectFrame::deserialize(r.frame_data);
+    if (!cf) return;
     const bool narrow = idle_rx_->getDetectedBandwidth() == BandwidthMode::NARROW;
-    LOG_MODEM(INFO, "[%s/idle] Close grace: %s PING heard (SNR %.1f dB) - its sender is idle",
+    LOG_MODEM(INFO, "[%s/idle] Close grace: %s CONNECT heard (SNR %.1f dB) - its sender is idle",
               log_prefix_.c_str(), narrow ? "narrowband" : "wideband", r.snr_db);
-    // The grace ends first (the session's end resets the call's bandwidth); then the PING is an
-    // idle station's, on its own chirp's bandwidth.
-    if (!close_grace_ping_gate_ || !close_grace_ping_gate_()) {
-        LOG_MODEM(INFO, "[%s/idle] Close grace: the station is not idle - PING dropped",
+    // The grace ends first (the session's end resets the call's bandwidth and the CFO reference);
+    // then the CONNECT is an idle station's, on its own chirp's bandwidth.
+    if (!close_grace_call_gate_ || !close_grace_call_gate_(cf->dst_hash)) {
+        LOG_MODEM(INFO, "[%s/idle] Close grace: not a call to this station, or the station is not "
+                        "idle - CONNECT dropped",
                   log_prefix_.c_str());
         return;
     }
-    notePingHeard(r.snr_db, r.cfo_hz, idle_rx_->chirpPhantomBoundHz(), narrow);
+    setCallNarrowband(narrow);
+    if (std::isfinite(r.cfo_hz)) {
+        peer_cfo_hz_ = r.cfo_hz;
+        peer_cfo_known_ = true;
+    }
+    peer_handshake_mfsk_.store(r.handshake_mfsk, std::memory_order_relaxed);
+    peer_handshake_fast_.store(r.handshake_fast, std::memory_order_relaxed);
+    deliverIdleReceiverFrame(r);
+}
+
+// A frame the idle receiver decoded, delivered with the evidence a session decoder's frame carries
+// (wireDecoderCoreCallbacks): the protocol reads the frame's SNR and physical reading from the
+// engine's stats and the primary decoder. Delivered without them, a CONNECT that ended the close
+// grace was negotiated on a 0 dB "none" reading - the primary decoder had just been reset for idle -
+// and every such call opened on MC-DPSK 16-FSK-F at 28 dB. After the grace
+// the primary is fresh, so its physical-SNR ring then holds exactly this CONNECT's reading, as when
+// it decodes an idle CONNECT itself.
+void ModemEngine::deliverIdleReceiverFrame(const DecodeResult& r) {
+    updateStats([&](LoopbackStats& s) {
+        copyDecodeSnrMetrics(s, r);
+        s.synced = true;
+    });
+    if (r.has_physical_snr_db && std::isfinite(r.physical_snr_db) && streaming_decoder_) {
+        streaming_decoder_->notePhysicalSnrSample(r.physical_snr_db);
+    }
+    if (decode_observer_) decode_observer_(r);
+    if (deliverFrame(r)) notifyFrameParsed(r.frame_data, r.frame_type);
 }
 
 // One pass of the idle receiver: decode, then drop its queue - what a reason asks for went through

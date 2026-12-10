@@ -4,20 +4,19 @@
 //
 // ultra_gui and ultra_tnc are two front ends on the same station: one ProtocolEngine, one
 // ModemEngine, a transmitter and a receiver. Separate per-front-end wiring drifts (the carrier-LDPC
-// interleaver PHY_MASK_V1 negotiates, the chirp-lock PING classification disarmed while a CONNECT /
-// CONNECT_ACK is due, the listen-before-ACK rule), so StationCore is the single copy - the GUI's,
+// interleaver PHY_MASK_V1 negotiates, the listen-before-ACK rule), so StationCore is the single copy - the GUI's,
 // which the gates measure - and a front end supplies only what is its own: how audio reaches its
 // transmitter, whether that transmitter is keyed, and what it shows the operator (StationFrontend).
 //
 // What it owns:
 //  - the modem -> protocol binding (wireModemToProtocol) and the tone-ACK staircase it feeds;
-//  - every protocol -> modem callback: frames, bursts, PING / PONG, the tone-burst ACK with
+//  - every protocol -> modem callback: frames, bursts, the outbound call's start, the tone-burst ACK with
 //    listen-before-ACK, data mode, waveform, connect waveform, handshake, disconnect teardown,
 //    channel-busy and transmitter-keyed queries;
 //  - the modem's side of every connection-state change (connected, control-only receive,
-//    bare-chirp PING reception, the session-end reset) and its diagnostics session events;
+//    the session-end reset) and its diagnostics session events;
 //  - the callbook's learning from this station's own sessions (StationFrontend::callbook);
-//  - tick(): the deferred ACK's listen-before-ACK poll and the responder's PING re-arm.
+//  - tick(): the deferred ACK's listen-before-ACK poll.
 //
 // Threading: protocol callbacks run with the ProtocolEngine mutex held (on the decode thread or the
 // front end's tick); the core never calls the ProtocolEngine from them, and neither may a front-end
@@ -73,9 +72,6 @@ struct StationFrontend {
         on_data_mode_changed;
     std::function<void(protocol::WaveformMode mode)> on_mode_negotiated;
     std::function<void(protocol::WaveformMode mode)> on_connect_waveform_changed;
-    // The modem heard a PING / PONG chirp (the modem's thread, protocol mutex NOT held: the front
-    // end may read protocol state). `sync_snr_db` is the chirp correlation, not a link SNR.
-    std::function<void(float sync_snr_db)> on_ping_heard;
     // The peer's verdict on our drive level, from its tone ACK (software ALC).
     std::function<void(uint8_t advisory, uint8_t group_seq)> on_drive_advisory;
     // The disconnect teardown phase (control-only receive, non-close TX blocked) began / ended.
@@ -93,8 +89,7 @@ public:
     // a decoded frame; the core feeds its tone-ACK staircase first.
     void install(StationFrontend frontend, ModemProtocolFrontendHooks rx_hooks = {});
 
-    // The front end's main loop (every ~20 ms): listen-before-ACK for a deferred tone ACK, and the
-    // responder's return to bare-chirp PING reception.
+    // The front end's main loop (every ~20 ms): listen-before-ACK for a deferred tone ACK.
     void tick();
 
     bool teardownActive() const { return teardown_active_.load(std::memory_order_acquire); }
@@ -103,10 +98,6 @@ public:
     // Frame classes (protocol v2 header).
     static bool isInQsoDataFrame(const Bytes& frame);
     static bool isDisconnectTeardownControlFrame(const Bytes& frame);
-
-    // The responder's window for the initiator's CONNECT after our PONG: bare-chirp PING reception
-    // is off meanwhile, so a faded CONNECT is retried as data, not answered with another PONG.
-    static constexpr uint32_t kResponderConnectExpectedMs = 20000;
 
 private:
     void onConnectionChanged(protocol::ConnectionState state, const std::string& info);
@@ -127,7 +118,6 @@ private:
 
     std::atomic<protocol::ConnectionState> state_{protocol::ConnectionState::DISCONNECTED};
     std::atomic<bool> teardown_active_{false};
-    std::atomic<int64_t> responder_connect_expected_until_ms_{0};  // steady ms; 0 = none
     bool was_modem_connected_ = false;  // connection callbacks only (protocol mutex)
 
     // Listen-before-ACK: a tone ACK that could not key at once waits here for tick(). Leaf lock:

@@ -36,46 +36,29 @@ static bool commonSupportsWaveform(uint8_t local_caps, uint8_t remote_caps, Wave
 }
 
 // =============================================================================
-// PING/PONG HANDLING
+// THE CALL'S CONNECT
 // =============================================================================
 
-void Connection::onPongReceived() {
-    if (state_ != ConnectionState::PROBING) {
-        // Not in probing state - this might be an incoming ping from someone else
-        // Notify via ping_received callback (they're calling us)
-        if (state_ == ConnectionState::DISCONNECTED && !config_.answer_probes) {
-            LOG_MODEM(INFO, "Connection: Received incoming PING while not taking calls - not answering");
-            return;
-        }
-        if (state_ == ConnectionState::DISCONNECTED && on_ping_received_) {
-            LOG_MODEM(INFO,
-                      "Connection: Received incoming PING while disconnected, firing PONG TX callback");
-            on_ping_received_();
-        }
-        return;
-    }
-
-    // We were probing and got a PONG - remote station exists!
-    LOG_MODEM(INFO, "Connection: PONG received, sending full CONNECT");
-    sendFullConnect();
-}
-
-// INV-CLOSE-GRACE-PING-001. The grace exists for a peer that missed our DISCONNECT ACK: that peer
-// repeats its DISCONNECT. A PING says its sender is idle - the peer has its ACK (or gave up), or a third
-// station calls - so nothing the grace waits for can come from it, and a station that kept the grace
-// would leave the caller unanswered for its whole length (69-72 s after a 500 Hz session) and make it
-// wait out one PING cycle or more (BUG-DISCONNECT-GRACE-DEAF-TO-PING). The cost, only when a third
-// station calls while the peer still lacks every ACK copy: the peer's close ends on its own hard
-// timeout, as when all copies fade. A closer (DISCONNECTING without the peer's DISCONNECT) keeps
-// waiting: an anonymous PING does not tell it the peer heard its DISCONNECT.
-bool Connection::endCloseGraceForPing() {
-    if (!config_.answer_probes) {
+// INV-CLOSE-GRACE-CALL-001. The grace exists for a peer that missed our DISCONNECT ACK: that peer
+// repeats its DISCONNECT. A CONNECT says its sender is idle - the peer has its ACK (or gave up), or a
+// third station calls - so nothing the grace waits for can come from it, and a station that kept the
+// grace would leave the caller unanswered for its whole length (69-72 s after a 500 Hz session) and
+// make it wait out one CONNECT retry interval or more (BUG-DISCONNECT-GRACE-DEAF-TO-PING). The cost,
+// only when a third station calls while the peer still lacks every ACK copy: the peer's close ends
+// on its own hard timeout, as when all copies fade. A closer (DISCONNECTING without the peer's
+// DISCONNECT) keeps waiting: a CONNECT from another station does not tell it the peer heard its
+// DISCONNECT. Only a CONNECT addressed to this station counts (its CRC-verified destination hash).
+bool Connection::endCloseGraceForCall(uint32_t dst_hash) {
+    if (!config_.answer_calls) {
         return false;  // not taking calls: nothing to answer, so nothing to end the grace for
+    }
+    if (local_call_.empty() || dst_hash != v2::hashCallsign(local_call_)) {
+        return false;  // a call to another station
     }
     if (close_.grace) {
         const bool crossed_close = state_ == ConnectionState::DISCONNECTING;
         LOG_MODEM(INFO,
-                  "Connection: PING during the %s grace (%ums left) - its sender is idle; "
+                  "Connection: CONNECT during the %s grace (%ums left) - its sender is idle; "
                   "ending the grace to answer it",
                   crossed_close ? "mutual-close" : "peer-close", close_.grace_ms);
         close_.resetAnswering();
@@ -84,35 +67,25 @@ bool Connection::endCloseGraceForPing() {
     return state_ == ConnectionState::DISCONNECTED;
 }
 
-void Connection::sendFullConnect() {
-    // Transition to CONNECTING and send full CONNECT frame
-    state_ = ConnectionState::CONNECTING;
-    connect_retry_count_ = 0;
-    connect_defer_ms_ = 0;
-    timeout_remaining_ms_ = connectRetryIntervalMs();
+void Connection::noteInboundCallBandwidth(const Bytes& frame, bool narrowband) {
+    if (state_ != ConnectionState::DISCONNECTED && state_ != ConnectionState::CONNECTING) return;
+    const auto h = v2::parseHeader(frame);
+    if (!h.valid || h.type != v2::FrameType::CONNECT) return;
+    if (local_call_.empty() || h.dst_hash != v2::hashCallsign(local_call_)) return;
+    const WaveformMode mode = narrowband ? WaveformMode::OFDM_NARROW : WaveformMode::AUTO;
+    if (mode != narrowband_override_) {
+        LOG_MODEM(INFO, "Connection: %s CONNECT heard - the call goes %s", narrowband ? "Narrowband" : "Wideband",
+                  narrowband ? "narrowband" : "wideband");
+    }
+    narrowband_override_ = mode;
+}
 
-    // Notify about state change (PROBING -> CONNECTING)
-    if (on_state_changed_) {
-        on_state_changed_(ConnectionState::CONNECTING, remote_call_);
-    }
-
-    const EnvironmentForcedDataProfile environment_force =
-        forcedDataProfileFromEnvironment();
-    if (environment_force.malformed) {
-        LOG_MODEM(ERROR,
-                  "Connection: malformed ULTRA_FORCE_DATA_MOD/RATE profile; "
-                  "ignoring the environment override as one unit");
-    }
-    outbound_forced_modulation_ = config_.forced_modulation;
-    outbound_forced_code_rate_ = config_.forced_code_rate;
-    if (environment_force.forced()) {
-        if (environment_force.modulation != Modulation::AUTO) {
-            outbound_forced_modulation_ = environment_force.modulation;
-        }
-        if (environment_force.code_rate != CodeRate::AUTO) {
-            outbound_forced_code_rate_ = environment_force.code_rate;
-        }
-    }
+void Connection::sendCallConnect(bool retry) {
+    // Random back-off on every wait (BUG-SIMULTANEOUS-CONNECT-LOCKSTEP): two stations whose
+    // CONNECTs crossed retried on the same fixed interval, each keyed over the other's every time
+    // (TNC simultaneous, ITU Good 8 dB: 10 CONNECTs each, 0.6 s apart, never heard). Two stations
+    // calling each other at the same moment draw it on the first wait too.
+    timeout_remaining_ms_ = connectRetryIntervalMs() + retryJitterMs(connectRetryIntervalMs() / 2u);
 
     auto connect_frame = v2::ConnectFrame::makeConnect(local_call_, remote_call_,
                                                         config_.mode_capabilities,
@@ -124,8 +97,8 @@ void Connection::sendFullConnect() {
     if (on_expect_connect_ack_tone_) connect_frame.flags |= v2::Flags::CONNECT_TONE_ACK_OK;
     Bytes connect_data = connect_frame.serialize();
 
-    LOG_MODEM(INFO, "Connection: Sending CONNECT via %s (%zu bytes, forced_mod=%d, forced_rate=%d)",
-              waveformModeToString(connect_waveform_), connect_data.size(),
+    LOG_MODEM(INFO, "Connection: Sending CONNECT%s via %s (%zu bytes, forced_mod=%d, forced_rate=%d)",
+              retry ? " retry" : "", waveformModeToString(connect_waveform_), connect_data.size(),
               static_cast<int>(outbound_forced_modulation_),
               static_cast<int>(outbound_forced_code_rate_));
     transmitFrame(connect_data);
@@ -174,17 +147,6 @@ bool Connection::keyConnectAckTone() {
                                          connectControlFrameAirtimeMs(v2::kConnectFrameCodewords),
                                          connectControlFrameAirtimeMs(1),
                                          connect_ack_tone_narrowband_);
-}
-
-void Connection::cancelOutboundProbe() {
-    LOG_MODEM(INFO, "[CONNECT] Outbound probe canceled by inbound CONNECT");
-    ping_retry_count_ = 0;
-    timeout_remaining_ms_ = 0;
-    remote_call_.clear();
-    remote_hash_ = 0;
-    pending_remote_call_.clear();
-    pending_remote_hash_ = 0;
-    state_ = ConnectionState::DISCONNECTED;
 }
 
 void Connection::cancelOutboundConnect() {
@@ -272,9 +234,17 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
     // call, so in a call collision both sides cancelled their own attempt in favour of the other's
     // CONNECT and then neither accepted it (BUG-SIMULTANEOUS-CALL-LOCKSTEP).
     const bool from_station_we_call =
-        (state_ == ConnectionState::PROBING || state_ == ConnectionState::CONNECTING) &&
+        state_ == ConnectionState::CONNECTING &&
         ((!src_call.empty() && src_call == remote_call_) ||
          (!remote_call_.empty() && frame.src_hash == v2::hashCallsign(remote_call_)));
+    // A station that takes no calls (TNC LISTEN OFF) keys nothing for one: the caller's CONNECTs go
+    // unanswered, as an absent station's do (BUG-TNC-ANSWERS-WHILE-NOT-LISTENING; the PING gate
+    // until 2026-12-10).
+    if (!config_.answer_calls && !from_station_we_call && state_ == ConnectionState::DISCONNECTED) {
+        LOG_MODEM(INFO, "Connection: CONNECT from %s while not taking calls - not answered",
+                  callDisplayName(src_call, frame.src_hash).c_str());
+        return;
+    }
     if (!admitInboundConnect(frame, src_call)) {
         return;
     }
@@ -320,12 +290,7 @@ void Connection::answerInboundConnect(const v2::ConnectFrame& frame, const std::
 // of the CONNECT already answered replays the cached CONNECT_ACK, a busy station NAKs.
 // Returns true when the CONNECT is a new inbound call to answer.
 bool Connection::admitInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
-    if (state_ == ConnectionState::PROBING) {
-        LOG_MODEM(INFO,
-                  "Connection: Inbound CONNECT during PROBING - accepting "
-                  "(call collision; aborting local probe)");
-        cancelOutboundProbe();
-    } else if (state_ == ConnectionState::CONNECTING) {
+    if (state_ == ConnectionState::CONNECTING) {
         if (src_call.empty()) {
             LOG_MODEM(WARN, "Connection: Simultaneous CONNECT without callsign, rejecting");
             auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, frame.src_hash);

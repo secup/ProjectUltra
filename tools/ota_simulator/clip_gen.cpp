@@ -48,9 +48,6 @@ std::string sidecarPathFor(const std::string& wav_path) {
 Bytes frameBytesFor(const std::string& frame_type,
                     const std::string& callsign,
                     const std::string& peer_callsign) {
-    if (frame_type == "PING" || frame_type == "PONG") {
-        return v2::PingFrame::serialize();
-    }
     if (frame_type == "CONNECT") {
         return v2::ConnectFrame::makeConnect(
             callsign, peer_callsign,
@@ -119,12 +116,7 @@ int generateClip(const ClipGenOptions& options) {
     // the encoder refuses MC-DPSK DATA in any other form.
     encoder.setMcDpskCompactFrames(frame == "DATA");
 
-    std::vector<float> samples;
-    if (frame == "PING" || frame == "PONG") {
-        samples = encoder.encodePing();
-    } else {
-        samples = encoder.encodeFrame(source_bytes);
-    }
+    std::vector<float> samples = encoder.encodeFrame(source_bytes);
 
     if (!io::writeWavF32Mono(options.out_path, samples)) {
         throw std::runtime_error("failed to write WAV: " + options.out_path);

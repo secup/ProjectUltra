@@ -112,7 +112,7 @@ Reading decodeOne(Channel ch, uint32_t seed) {
     Reading r;
     while (decoder.hasFrame()) {
         auto result = decoder.getFrame();
-        if (result.is_ping || !result.success) continue;
+        if (!result.success) continue;
         r.valid = true;
         r.frequency_cv = result.pilot_frequency_cv;
         r.temporal_cv = result.pilot_temporal_cv;

@@ -70,7 +70,6 @@ void printUsage(const char* prog) {
     std::cerr << "Usage: " << prog << " [options] <command>\n\n";
     std::cerr << "Commands:\n";
     std::cerr << "  ptx [msg]       Protocol TX - send v2 frame:\n";
-    std::cerr << "                    ptx ping         -> PING probe (~1 sec, MC-DPSK)\n";
     std::cerr << "                    ptx connect      -> CONNECT (MC-DPSK)\n";
     std::cerr << "                    ptx connect-fsk  -> CONNECT retry (16-FSK, the weak-link handshake)\n";
     std::cerr << "                    ptx disconnect   -> DISCONNECT (MC-DPSK)\n";
@@ -94,7 +93,7 @@ void printUsage(const char* prog) {
     std::cerr << "  -d <call>       Destination callsign (default: CQ)\n";
     std::cerr << "  -o <file>       Output to file instead of stdout; *.wav writes a 48 kHz\n";
     std::cerr << "                  16-bit WAV, anything else raw 32-bit float 48 kHz\n";
-    std::cerr << "  -w <waveform>   ptx DATA: ofdm, narrow, mcdpsk (default: ofdm); with ping,\n";
+    std::cerr << "  -w <waveform>   ptx DATA: ofdm, narrow, mcdpsk (default: ofdm); with\n";
     std::cerr << "                  connect, disconnect: narrow = narrowband control waveform\n";
     std::cerr << "                  prx: auto, ofdm, narrow, mcdpsk (default: auto = MC-DPSK\n";
     std::cerr << "                  handshake and data, wideband OFDM at every rung, and\n";
@@ -119,8 +118,8 @@ void printUsage(const char* prog) {
     std::cerr << "\nprx reads raw 32-bit float at 48 kHz, or a WAV file at any sample rate\n";
     std::cerr << "(8/16/24/32-bit PCM or float; the first channel), resampled to 48 kHz.\n";
     std::cerr << "\nExamples:\n";
-    std::cerr << "  # Send PING probe and play audio\n";
-    std::cerr << "  " << prog << " ptx ping -s MYCALL | aplay -f FLOAT_LE -r 48000\n\n";
+    std::cerr << "  # Send a CONNECT and play audio\n";
+    std::cerr << "  " << prog << " ptx connect -s MYCALL -d THEIRCALL | aplay -f FLOAT_LE -r 48000\n\n";
     std::cerr << "  # 16QAM R2/3 data frame to a WAV file\n";
     std::cerr << "  " << prog << " ptx \"Hello\" -s MYCALL -m 16qam -r r2_3 -o hello.wav\n\n";
     std::cerr << "  # MC-DPSK data frame (DQPSK session rung) and its decode\n";
@@ -131,7 +130,7 @@ void printUsage(const char* prog) {
     std::cerr << "  # Follow the QSOs on a recording (every waveform, no callsigns needed)\n";
     std::cerr << "  " << prog << " prx --monitor recording.wav\n\n";
     std::cerr << "  # Loopback test\n";
-    std::cerr << "  " << prog << " ptx ping | " << prog << " prx\n";
+    std::cerr << "  " << prog << " ptx connect -s MYCALL -d THEIRCALL | " << prog << " prx\n";
     std::cerr << "\n";
 }
 
@@ -145,7 +144,7 @@ void printInfo() {
     std::cout << "  LDPC codeword:  648 bits\n\n";
 
     std::cout << "Waveforms:\n";
-    std::cout << "  MC-DPSK   Multi-carrier DPSK: PING, connection setup, low-SNR data\n";
+    std::cout << "  MC-DPSK   Multi-carrier DPSK: connection setup, low-SNR data\n";
     std::cout << "  OFDM      Coherent OFDM data: QPSK, 8PSK, 16QAM, 32QAM\n\n";
 
     std::cout << "Code Rates:\n";
@@ -275,7 +274,7 @@ int runProtocolTx(const char* message, const char* output_file,
         }
     }
 
-    // A narrowband station sends its PING and control frames on the narrowband control
+    // A narrowband station sends its control frames on the narrowband control
     // waveform (500 Hz chirp and MC-DPSK), as the GUI does when OFDM_NARROW is forced.
     if (waveform == WaveformType::OFDM_NARROW) modem.setNarrowbandControl(true);
 
@@ -283,12 +282,7 @@ int runProtocolTx(const char* message, const char* output_file,
     std::string frame_type;
 
     // Determine frame type and generate audio
-    if (!message || strlen(message) == 0 || strcmp(message, "ping") == 0) {
-        // PING probe - raw DPSK, no LDPC
-        frame_type = "PING";
-        samples = modem.transmitPing();
-
-    } else if (strcmp(message, "connect") == 0) {
+    if (!message || strlen(message) == 0 || strcmp(message, "connect") == 0) {
         // CONNECT frame (MC-DPSK, as the connection sends it)
         frame_type = "CONNECT";
         auto frame = v2::ConnectFrame::makeConnect(src_call, dst_call, 0xFF, 0x00);
@@ -406,7 +400,7 @@ int runProtocolTx(const char* message, const char* output_file,
 // One station state that could have sent a frame of the recording.
 struct ReceiverState {
     std::string label;                  // "MC-DPSK", "OFDM 16QAM R2/3", ...
-    std::optional<protocol::WaveformMode> session;  // empty: idle (PING / CONNECT / control)
+    std::optional<protocol::WaveformMode> session;  // empty: idle (CONNECT / control)
     Modulation mod = Modulation::QPSK;
     CodeRate rate = CodeRate::R1_4;
     // An MC-DPSK session rung (16-FSK, 16-FSK-F, DQPSK).
@@ -420,7 +414,6 @@ struct ReceiverState {
 struct Heard {
     double time_s = 0.0;         // when the receiver delivered it (frame end + decode latency)
     std::string receiver;
-    bool ping = false;
     Bytes data;
     float snr_db = 0.0f;
     float cfo_hz = 0.0f;
@@ -486,15 +479,6 @@ std::vector<Heard> listen(const ReceiverState& state, const std::vector<float>& 
         h.data = data;
         heard.push_back(std::move(h));
     });
-    modem.setPingObserver([&](float snr_db, float cfo_hz) {
-        Heard h;
-        h.time_s = now_s();
-        h.receiver = state.label;
-        h.ping = true;
-        h.snr_db = snr_db;
-        h.cfo_hz = cfo_hz;
-        heard.push_back(std::move(h));
-    });
 
     const std::vector<float> silence(kChunk, 0.0f);
     auto feed = [&](const float* p, size_t n) {
@@ -536,7 +520,7 @@ void feedMonitorStation(MonitorStation& monitor, const std::vector<float>& audio
 // The frames the monitor station decodes on a recording, as prx's default reports them
 // (BUG-PRX-NO-SESSION-OFDM-DATA). A session's OFDM DATA needs a receiver that follows the session
 // (its rung commands, burst descriptors, CRC seed); a receiver joined from the first sample, the
-// rest of prx's set, decodes almost none. PINGs are left to that set.
+// rest of prx's set, decodes almost none.
 std::vector<Heard> listenMonitor(const std::vector<float>& audio) {
     constexpr int64_t kPrerollMs = 500;
     MonitorStation monitor;
@@ -577,10 +561,6 @@ std::vector<std::pair<Modulation, CodeRate>> allOfdmRungs() {
 
 std::string describeFrame(const Heard& h) {
     std::ostringstream os;
-    if (h.ping) {
-        os << "PING";
-        return os.str();
-    }
     const Bytes& data = h.data;
     if (auto connect = v2::ConnectFrame::deserialize(data)) {
         char dst_hex[16];
@@ -672,7 +652,7 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     // gets its own receiver. Each hears the whole recording, as a GUI in --monitor mode would.
     std::vector<ReceiverState> states;
     if (waveform == WaveformType::AUTO || waveform == WaveformType::DPSK) {
-        states.push_back({"MC-DPSK", std::nullopt});                    // PING, CONNECT, control
+        states.push_back({"MC-DPSK", std::nullopt});                    // CONNECT, control
         states.push_back({"MC-DPSK", protocol::WaveformMode::MC_DPSK});  // a session's control
         // A session's compact MC-DPSK DATA frames check their CRC against the two callsigns
         // (-s sender, -d receiver): one receiver per session rung. Without them no MC-DPSK DATA
@@ -755,7 +735,7 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
         const size_t set_reports = all.size();
         for (auto& m : listenMonitor(audio)) {
             const bool known = std::any_of(all.begin(), all.begin() + set_reports, [&](const Heard& o) {
-                return !o.ping && o.data == m.data && std::fabs(o.time_s - m.time_s) < 4.5;
+                return o.data == m.data && std::fabs(o.time_s - m.time_s) < 4.5;
             });
             if (known) continue;
             all.push_back(std::move(m));
@@ -767,35 +747,20 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     // MC-DPSK receivers, an OFDM control frame on every rung). Keep the first, earliest report.
     std::stable_sort(all.begin(), all.end(),
                      [](const Heard& a, const Heard& b) { return a.time_s < b.time_s; });
-    // A PING is a bare dual chirp, and every OFDM frame and MC-DPSK session frame of a recording
-    // opens with one: an idle MC-DPSK receiver reads the chirp of a frame it cannot demodulate as a
-    // PING. Such a PING is that frame's preamble, not a frame of its own.
-    auto opensSessionFrame = [&](const Heard& ping) {
-        return std::any_of(all.begin(), all.end(), [&](const Heard& o) {
-            const bool session_frame =
-                o.receiver.rfind("OFDM", 0) == 0 || o.receiver.rfind("MC-DPSK ", 0) == 0;
-            return !o.ping && session_frame && o.time_s >= ping.time_s - 0.5 &&
-                   o.time_s - ping.time_s < 4.0;
-        });
-    };
     std::vector<Heard> frames;
     for (auto& h : all) {
-        if (h.ping && opensSessionFrame(h)) continue;
         // The same frame from two receivers: a session receiver that first tried its own rung
         // reports a frame of another rung up to ~3.5 s after the matching receiver. One receiver
         // reports a frame once, and repeats of a frame are at least a frame length apart (a 16-FSK
-        // CONNECT 5.6 s); PINGs carry no bytes, so two PINGs 3.2 s apart only merge within 1.5 s.
+        // CONNECT 5.6 s).
         const bool duplicate = std::any_of(frames.begin(), frames.end(), [&](const Heard& f) {
-            const double window = (f.heard_by == h.heard_by || h.ping) ? 1.5 : 4.5;
-            return f.ping == h.ping && f.data == h.data &&
-                   std::fabs(f.time_s - h.time_s) < window;
+            const double window = f.heard_by == h.heard_by ? 1.5 : 4.5;
+            return f.data == h.data && std::fabs(f.time_s - h.time_s) < window;
         });
         if (!duplicate) frames.push_back(std::move(h));
     }
 
-    int pings = 0;
     for (const auto& f : frames) {
-        if (f.ping) ++pings;
         std::cout << std::fixed << std::setprecision(2) << std::setw(8) << f.time_s << " s  "
                   << std::left << std::setw(18) << f.receiver << std::right << "  "
                   << describeFrame(f) << "  SNR " << std::setprecision(1) << f.snr_db
@@ -813,7 +778,6 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     if (every_frame) {
         std::cerr << "  Frames only the monitor station decoded: " << monitor_added << "\n";
     }
-    std::cerr << "  PINGs: " << pings << "\n";
 
     return 0;
 }
@@ -834,7 +798,7 @@ void printMonitorEvent(const MonitorEvent& ev, int64_t preroll_ms) {
     std::cout << std::fixed << std::setprecision(2) << std::setw(8) << t_s << " s  " << std::left
               << std::setw(18) << (ev.receiver.empty() ? std::string("--") : ev.receiver)
               << std::right << "  " << displaySafe(ev.summary);
-    if (ev.kind == MonitorEvent::Kind::Frame || ev.kind == MonitorEvent::Kind::Ping) {
+    if (ev.kind == MonitorEvent::Kind::Frame) {
         if (ev.has_mode) {
             std::cout << "  [" << monitorWaveformLabel(ev.waveform) << " "
                       << modulationToString(ev.modulation) << " " << codeRateToString(ev.code_rate);
@@ -955,7 +919,7 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso,
                   << (st.rejected > 0 ? " (lines not in its format ignored)" : "") << "\n";
     }
     MonitorStation monitor(options);
-    size_t frames = 0, pings = 0, sessions = 0, joined = 0, peak_receivers = 0;
+    size_t frames = 0, sessions = 0, joined = 0, peak_receivers = 0;
     // DATA frames shown under placeholder addresses, per placeholder pair, for their re-keyed ids.
     std::map<std::pair<uint32_t, uint32_t>, std::vector<Bytes>> placeholder_frames;
     constexpr int64_t kPrerollMs = static_cast<int64_t>(kPreroll * 1000 / 48000);
@@ -996,7 +960,6 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso,
         MonitorEvent ev;
         while (monitor.events().pop(ev)) {
             if (ev.kind == MonitorEvent::Kind::Frame) ++frames;
-            if (ev.kind == MonitorEvent::Kind::Ping) ++pings;
             if (ev.kind == MonitorEvent::Kind::SessionStart) ++sessions;
             if (ev.kind == MonitorEvent::Kind::SessionStart && ev.joined) ++joined;
             stampUtc(ev);
@@ -1055,7 +1018,6 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso,
               << " decodes, " << js.ladder_recovered << " recovered\n";
     std::cerr << "  MC-DPSK seed solves skipped (CPU bound): " << js.mcdpsk_solve_skipped
               << "; ambiguous chirps: " << js.mcdpsk_ambiguous << "\n";
-    std::cerr << "  PINGs: " << pings << "\n";
     std::cerr << "  Receivers (most at once): " << peak_receivers << "\n";
     std::cerr << "  Files: " << files_verified << " complete with the sender's CRC, " << files_failed
               << " complete with a CRC failure, " << files_incomplete << " incomplete\n";

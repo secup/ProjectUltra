@@ -52,7 +52,7 @@ public:
     virtual void setLocalCallsign(const std::string& call) = 0;
     virtual std::string getLocalCallsign() const = 0;
     virtual void setAutoAccept(bool auto_accept) = 0;
-    virtual void setAnswerProbes(bool answer) { (void)answer; }
+    virtual void setAnswerCalls(bool answer) { (void)answer; }
     // The operator's answer to a parked call (auto-accept off). Defaults for fakes: nothing parked.
     virtual bool acceptCall() { return false; }
     virtual bool rejectCall() { return false; }

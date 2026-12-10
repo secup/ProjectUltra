@@ -23,8 +23,9 @@
 #
 # Timeline: journal lines carry only a 1-second ts_utc. Every line gets "t_ms" on the GUI log's
 # clock (ms since ultra_gui started): app.start, waveform.negotiated (MODE_CHANGE /
-# WAVEFORM_CHANGE), session.state (Connection state changed) and the PONG (RX PING: ... sending
-# PONG) are paired in order with the log lines written at the same call sites (ms resolution); the
+# WAVEFORM_CHANGE), session.state (Connection state changed) and, in logs before 2026-12-10, the PONG
+# (RX PING: ... sending PONG) are paired in order with the log lines written at the same call sites
+# (ms resolution); the
 # rest are placed from ts_utc through the offset those pairs bound. The audio start is the first "[<CALL>] AudioActivity #1: ARRIVED ...
 # total_fed=" line minus total_fed.
 #
@@ -110,6 +111,7 @@ CROSSING = re.compile(r"^\[[^\]]*\] Waveform crossing: \S+ -> (\S+) (\S+) (\S+) 
 ARRIVED = re.compile(r"^\[([^\]/]+)\] AudioActivity #1: ARRIVED .*total_fed=([0-9.]+)s")
 STATE_CHANGED = re.compile(r"^Connection state changed: (\d+)")
 # protocol::ConnectionState (connection.hpp) <-> the journal's session.state names.
+# "probing" (1) is the PING phase, in journals before 2026-12-10.
 STATE_VALUE = {"disconnected": 0, "probing": 1, "connecting": 2, "connected": 3, "disconnecting": 4}
 
 
@@ -172,7 +174,7 @@ def parse_gui_log(path):
             elif msg.startswith("MODE_CHANGE: "):
                 marks["mode"].append((t_ms, None))
             elif msg.startswith("RX PING: Incoming probe, sending PONG"):
-                # StationCore logs this, then journals ping.tx {kind: pong}.
+                # StationCore logged this, then journaled ping.tx {kind: pong} (logs before 2026-12-10).
                 marks["pong"].append((t_ms, None))
             else:
                 s = STATE_CHANGED.match(msg)
@@ -368,7 +370,7 @@ for station in stations:
         "local_call": local_call,
         "peer_call": peer_call,
         "source": "tools/make_replay_bundle.sh from tools/gui_qso_scenario.sh --record",
-        # The GUI's idle decoder: MC-DPSK listening for PING/CONNECT, not connected.
+        # The GUI's idle decoder: MC-DPSK listening for a CONNECT, not connected.
         "initial_mode": {"waveform": "MC-DPSK", "mod": "DBPSK", "rate": "R1/4", "cw": 1,
                          "connected": False},
         "audio": {"sample_rate": SAMPLE_RATE, "rx_samples": n_samples, "rx_dropped_samples": 0,

@@ -22,13 +22,10 @@
 //     with the receiver's learned noise floor the bins outside it are left out, noise holds the
 //     design's false-alarm rates (the LTS-pair test read 20 % of filtered noise windows as an anchor
 //     over every carrier), and a PING's training shows as it does unfiltered.
-// Part 2, end to end through ModemEngine at both ends (the GUI's modem), OTASim's channel model:
-//   - a PING with a crash in its window is answered (the bug: no verdict at all);
-//   - a CONNECT at the 16-FSK floor (-12 dB) after a PONG is never called a PING before it has ended;
-//   - an OFDM frame's anchor at 6 and 10 dB is not a PING;
-//   - a 500 Hz station's PING heard by a default-bandwidth station (no IF filter) is answered;
-//   - a PING through a 1.8 kHz IF filter at -6 dB is answered;
-//   - each at receive gains -40, 0 and +10 dB (INV-RX-LEVEL-001).
+// (Part 2, end to end through ModemEngine - PINGs answered with a crash in their window, through a
+// 1.8 kHz IF filter and from a 500 Hz station; a CONNECT or an OFDM anchor never called a PING - went
+// with the PING, 2026-12-10: the CONNECT opens the call. What remains of this module serves the
+// connected MC-DPSK OFDM-anchor test; its pruning is REMOVAL_BACKLOG R26b.)
 #include "audio/spectral_carrier_sense.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/ping_gap_spectral.hpp"
@@ -510,13 +507,6 @@ void testFirstContact() {
     }
 }
 
-// ── Part 2: ModemEngine at both ends ─────────────────────────────────────────────────────────────
-
-std::vector<float> peakLimited(std::vector<float> s) {
-    (void)sim::normalizeTxBurstForHardware(s, sim::kHardwareTxDefaultPeakTarget);
-    return s;
-}
-
 // A receive filter (an ideal one: every bin outside [lo, hi] removed), over the whole record.
 std::vector<float> brickWall(const std::vector<float>& x, double lo, double hi) {
     size_t n = 1;
@@ -652,174 +642,6 @@ void testReceiveFilter() {
           "(open %d)", quiet_filt, ptrials, quiet_open);
 }
 
-struct Heard {
-    int pings = 0, early_pings = 0, frames = 0;
-};
-
-// [1.5 s][loud PING + 1.5 s if after_pong][frame][4.5 s] through AWGN at snr_db, the dial 7.3 Hz off,
-// the receiving station's audio gain; a crash (crash_db over the noise) at crash_at_s into the frame.
-Heard listen(const std::vector<float>& frame, const std::vector<float>& loud_ping, bool after_pong,
-             float snr_db, float rx_gain_db, uint64_t seed, double crash_at_s = -1.0,
-             double crash_len_s = 0.0, double crash_db = 0.0, float rx_lo_hz = 0.0f,
-             float rx_hi_hz = 0.0f) {
-    std::vector<float> audio(72000, 0.0f);
-    if (after_pong) {
-        for (float v : loud_ping) audio.push_back(v * 10.0f);
-        audio.resize(audio.size() + 72000, 0.0f);
-    }
-    const size_t frame_start = audio.size();
-    audio.insert(audio.end(), frame.begin(), frame.end());
-    const size_t frame_end = audio.size();
-    audio.resize(audio.size() + 216000, 0.0f);
-
-    occ::ChannelConfig cfg;
-    cfg.type = occ::ChannelType::AWGN;
-    cfg.snr_db = snr_db;
-    cfg.cfo_hz = 7.3f;
-    cfg.rx_filter_low_hz = rx_lo_hz;  // the receiving radio's IF filter (0: none)
-    cfg.rx_filter_high_hz = rx_hi_hz;
-    auto ch = occ::createChannelModel(cfg, occ::RngRoot(seed), "rx");
-    std::vector<float> y;
-    ch->process(std::span<const float>(audio), 0, y);
-    if (crash_at_s >= 0.0) {
-        // The crash: a burst of noise crash_db over the channel's noise (a gated copy of it, scaled).
-        std::mt19937 rng(static_cast<uint32_t>(seed));
-        std::normal_distribution<double> n01(0.0, 1.0);
-        const double sigma = occ::modemReferenceNoiseStddev(snr_db) * std::pow(10.0, crash_db / 20.0);
-        const size_t c0 = frame_start + static_cast<size_t>(crash_at_s * kFs);
-        for (size_t i = c0; i < std::min(y.size(), c0 + static_cast<size_t>(crash_len_s * kFs)); ++i) {
-            y[i] += static_cast<float>(sigma * n01(rng));
-        }
-    }
-    const float g = std::pow(10.0f, rx_gain_db / 20.0f);
-    for (float& v : y) v = std::clamp(v * g, -1.0f, 1.0f);  // a sound card clips at full scale
-
-    gui::ModemEngine rx;
-    rx.setSynchronousMode(true);
-    Heard h;
-    size_t fed = 0;
-    rx.setPingObserver([&](float, float) {
-        if (fed <= frame_start) return;
-        ++h.pings;
-        if (fed < frame_end) ++h.early_pings;
-    });
-    rx.setRawDataCallback([&](const Bytes&) {
-        if (fed > frame_start) ++h.frames;
-    });
-    for (size_t i = 0; i < y.size(); i += 960) {
-        const size_t n = std::min<size_t>(960, y.size() - i);
-        rx.feedAudio(y.data() + i, n);
-        fed += n;
-        rx.processRxBuffer();
-    }
-    return h;
-}
-
-// Where the PING's audio ends (its reference symbol's last sample): its window starts there.
-double pingAudioEndS(const std::vector<float>& ping) {
-    size_t last = 0;
-    for (size_t i = 0; i < ping.size(); ++i) {
-        if (std::abs(ping[i]) > 1e-4f) last = i;
-    }
-    return static_cast<double>(last) / kFs;
-}
-
-void testEndToEnd() {
-    gui::ModemEngine tx;
-    tx.setLogPrefix("TX");
-    const auto ping = peakLimited(tx.transmitPing());
-    const Bytes connect = v2::ConnectFrame::makeConnect("ALPHA", "BRAVO", 0xFF, 0x00).serialize();
-    const auto connect_dbpsk = peakLimited(tx.transmit(connect));
-    const auto connect_fsk = peakLimited(tx.transmit(connect));  // every retry is 16-FSK
-    gui::ModemEngine otx;
-    otx.setLogPrefix("OFDM");
-    otx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
-    const std::string text(40, 'x');
-    const auto ofdm = peakLimited(otx.transmit(
-        v2::makeFixedDataFrame("ALPHA", "BRAVO", 1, Bytes(text.begin(), text.end()), CodeRate::R1_2,
-                               otx.getFixedFrameCodewords())
-            .serialize()));
-    const double window_s = pingAudioEndS(ping);
-    gui::ModemEngine ntx;
-    ntx.setLogPrefix("NB");
-    ntx.setNarrowbandControl(true);
-    const auto nb_ping = peakLimited(ntx.transmitPing());
-
-    for (float gain : {-40.0f, 0.0f, 10.0f}) {
-        // The bug: a crash 25 dB over the noise, 40 ms, inside the window after the PING's reference
-        // symbol (the ~104 ms the verdict reads) - first contact, no PONG yet.
-        int answered = 0, runs = 0;
-        for (float snr : {0.0f, 3.0f, 6.0f}) {
-            for (uint64_t seed = 1; seed <= 2; ++seed) {
-                const auto h = listen(ping, ping, false, snr, gain, seed * 101 + static_cast<uint64_t>(snr + 20),
-                                      window_s + 0.03, 0.04, 25.0);
-                answered += h.pings > 0 ? 1 : 0;
-                ++runs;
-            }
-        }
-        std::printf("rx gain %+.0f dB: PING with a crash in its window answered %d/%d\n", gain, answered,
-                    runs);
-        CHECK(answered == runs, "rx gain %+.0f dB: a PING with a crash in its window went unanswered "
-              "(%d/%d)", gain, answered, runs);
-
-        // A CONNECT at the 16-FSK floor after a PONG: never a PING before the frame has ended.
-        int early = 0, fsk_pings = 0, decoded = 0;
-        for (uint64_t seed = 1; seed <= 3; ++seed) {
-            const auto a = listen(connect_dbpsk, ping, true, -12.0f, gain, 500 + seed);
-            const auto b = listen(connect_fsk, ping, true, -12.0f, gain, 600 + seed);
-            early += a.early_pings + b.early_pings;
-            fsk_pings += b.pings;
-            decoded += a.frames + b.frames;
-        }
-        std::printf("rx gain %+.0f dB: CONNECT at -12 dB after a PONG: early PINGs %d, 16-FSK PINGs %d, "
-                    "decoded %d\n", gain, early, fsk_pings, decoded);
-        CHECK(early == 0, "rx gain %+.0f dB: a CONNECT at the floor was called a PING while on the air",
-              gain);
-        CHECK(fsk_pings == 0, "rx gain %+.0f dB: a 16-FSK CONNECT was called a PING", gain);
-
-        // An OFDM frame's anchor heard by an idle station: not a PING (BUG-PING-OFDM-ANCHOR; the
-        // statistic's reach under a noise ebb is testOfdmAnchorPlan's).
-        int ofdm_pings = 0, ofdm_runs = 0;
-        for (float snr : {6.0f, 10.0f}) {
-            for (uint64_t seed = 1; seed <= 2; ++seed) {
-                ofdm_pings += listen(ofdm, ping, false, snr, gain,
-                                     700 + seed + static_cast<uint64_t>(snr) * 10).pings > 0 ? 1 : 0;
-                ++ofdm_runs;
-            }
-        }
-        // A 500 Hz station's PING heard by a default-bandwidth station (no IF filter), first contact.
-        int nb_answered = 0, nb_runs = 0;
-        for (float snr : {6.0f, 10.0f, 15.0f}) {
-            for (uint64_t seed = 1; seed <= 2; ++seed) {
-                nb_answered += listen(nb_ping, nb_ping, false, snr, gain,
-                                      800 + seed + static_cast<uint64_t>(snr) * 10).pings > 0 ? 1 : 0;
-                ++nb_runs;
-            }
-        }
-        std::printf("rx gain %+.0f dB: 500 Hz PING heard wideband answered %d/%d\n", gain, nb_answered,
-                    nb_runs);
-        // A PING through a 1.8 kHz IF filter (300-2100 Hz) at -6 dB, first contact
-        // (BUG-PING-SSB-FILTER-TRAINING-UNSEEN: 18 of 20 answered before, 20 of 20 open).
-        int filt_answered = 0, filt_runs = 0;
-        for (uint64_t seed = 1; seed <= 4; ++seed) {
-            filt_answered += listen(ping, ping, false, -6.0f, gain, 900 + seed, -1.0, 0.0, 0.0, 300.0f,
-                                    2100.0f).pings > 0 ? 1 : 0;
-            ++filt_runs;
-        }
-        std::printf("rx gain %+.0f dB: PING through a 300-2100 Hz filter at -6 dB answered %d/%d\n", gain,
-                    filt_answered, filt_runs);
-        CHECK(filt_answered == filt_runs, "rx gain %+.0f dB: a PING through a 1.8 kHz filter went "
-              "unanswered (%d/%d)", gain, filt_answered, filt_runs);
-        CHECK(nb_answered == nb_runs, "rx gain %+.0f dB: a 500 Hz PING heard wideband went unanswered "
-              "(%d/%d)", gain, nb_answered, nb_runs);
-
-        std::printf("rx gain %+.0f dB: OFDM anchor at 6/10 dB called a PING %d/%d\n", gain, ofdm_pings,
-                    ofdm_runs);
-        CHECK(ofdm_pings == 0, "rx gain %+.0f dB: an OFDM frame was called a PING (%d/%d)", gain,
-              ofdm_pings, ofdm_runs);
-    }
-}
-
 }  // namespace
 
 int main() {
@@ -834,7 +656,6 @@ int main() {
     testOfdmAnchorPlan();
     testFirstContact();
     testReceiveFilter();
-    testEndToEnd();
     std::printf("PingGapSpectral: %d/%d passed\n", g_run - g_failed, g_run);
     return g_failed == 0 ? 0 : 1;
 }

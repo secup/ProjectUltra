@@ -86,12 +86,11 @@ public:
         uint16_t group_seq = 0,
         BurstAnchorOptions anchor_options = {});
 
-    // Minimal ping/pong probe (fast presence check, ~1 sec vs ~16 sec CONNECT)
-    // Returns: preamble + raw DPSK "ULTR" bytes (no LDPC encoding)
-    std::vector<float> transmitPing();
-    std::vector<float> transmitPong();  // Same as ping, context determines meaning
-    // The chirp probe both send; transmitPing also tells the decoder this station keyed a PING.
-    std::vector<float> transmitChirpProbe();
+    // A call of this station's own starts (Connection::connect, before its first CONNECT): the
+    // call's CONNECT count (first CONNECT DBPSK, every retry M-FSK), the call's bandwidth (the
+    // operator's; a previous caller's does not carry over, BUG-STICKY-NARROWBAND-DETECTION) and the
+    // reverse link's tone reading begin afresh. A presence probe (PING) did this until 2026-12-10.
+    void beginOutboundCall();
 
     // Encode a tone-burst ACK to raw audio samples (4-FSK
     // in the 2400-2700 Hz subband). Delegates to StreamingEncoder::
@@ -334,30 +333,23 @@ public:
     using StatusCallback = std::function<void(const std::string&)>;
     void setStatusCallback(StatusCallback callback) { status_callback_ = callback; }
 
-    // Ping received callback - called when "ULTR" magic detected via DPSK
-    // The measured_snr is estimated from preamble energy
-    // Read-only taps on every decoded frame (before delivery) and every PING, for tools that
-    // print the measurements (SNR, CFO, EVM). They do not change what is decoded or delivered.
+    // A read-only tap on every decoded frame (before delivery), for tools that print the
+    // measurements (SNR, CFO, EVM). It does not change what is decoded or delivered.
     using DecodeObserver = std::function<void(const DecodeResult&)>;
     void setDecodeObserver(DecodeObserver observer) { decode_observer_ = std::move(observer); }
-    using PingObserver = std::function<void(float snr_db, float cfo_hz)>;
-    void setPingObserver(PingObserver observer) { ping_observer_ = std::move(observer); }
-
-    using PingReceivedCallback = std::function<void(float measured_snr)>;
-    void setPingReceivedCallback(PingReceivedCallback callback) { ping_received_callback_ = callback; }
 
     // THE IDLE RECEIVER BESIDE A SESSION: a third decoder running the idle receiver (disconnected
     // MC-DPSK, both bandwidths) beside the session's, for the frames of an idle station that a session
     // still has to hear. It runs while either reason holds; any thread; deactivating only stops
     // feeding it, so it is safe from its own callback.
     //
-    // The close grace (INV-CLOSE-GRACE-PING-001). After the peer's DISCONNECT the station stays in the
+    // The close grace (INV-CLOSE-GRACE-CALL-001). After the peer's DISCONNECT the station stays in the
     // session for a grace, answering a repeated DISCONNECT on the session's waveform (control-only
-    // receive). A PING heard there proves its sender is idle - a peer still owed the DISCONNECT ACK
-    // repeats its DISCONNECT, it does not call - so the station must hear PINGs too. It answers only a
-    // PING whose payload absence is proven (the peer's repeated DISCONNECT may be the frame on the
-    // air: INV-HALF-DUPLEX-REPLY-001), after the gate has ended the grace; the PING then goes the idle
-    // path (call bandwidth, PING callback).
+    // receive). A CONNECT addressed to this station heard there proves its sender is idle - a peer
+    // still owed the DISCONNECT ACK repeats its DISCONNECT, it does not call - so the station must hear
+    // calls too. The idle receiver decodes the CONNECT (CRC-verified: the peer's repeated DISCONNECT
+    // cannot pass for one); the gate ends the grace, and the CONNECT is delivered as an idle station's
+    // decoders deliver one (the call's bandwidth from its chirp).
     void setCloseGraceReceive(bool active);
     bool closeGraceReceiveActive() const {
         return idle_rx_close_grace_.load(std::memory_order_acquire);
@@ -371,8 +363,11 @@ public:
     bool halfOpenReceiveActive() const {
         return idle_rx_half_open_.load(std::memory_order_acquire);
     }
-    // The grace's owner ends it for a PING: true when this station is idle now (answer the PING).
-    void setCloseGracePingGate(std::function<bool()> gate) { close_grace_ping_gate_ = std::move(gate); }
+    // The grace's owner ends it for a CONNECT addressed to this station (its destination hash): true
+    // when this station is idle now (deliver the CONNECT).
+    void setCloseGraceCallGate(std::function<bool(uint32_t dst_hash)> gate) {
+        close_grace_call_gate_ = std::move(gate);
+    }
 
     // Tone-burst ACK detection callback. Delegates to the
     // StreamingDecoder's tone-burst ACK monitor. The owner of ModemEngine (typically the GUI / ProtocolEngine)
@@ -406,8 +401,9 @@ public:
     // data burst; the monitor runs detection at a tight cadence until a
     // successful decode fires or the window elapses.
     // A tone CONNECT_ACK decoded (INV-HANDSHAKE-TONE-ACK-001), called before the protocol enters the
-    // session on it: the reverse link's CFO for the session reference (what the CONNECT_ACK frame's
-    // chirp gave): the PONG's chirp reading when the tone's own CRC-verified offset agrees with it.
+    // session on it: its CRC-verified carrier hypothesis is the reverse link's dial offset to within
+    // half a hypothesis step; the session's tone ACKs are searched there until a chirp from the peer
+    // establishes the decoders' CFO tracker.
     void noteConnectAckToneHeard(float tone_offset_hz, uint32_t symbol_ms);
 
     void armToneBurstAckMonitor(uint32_t window_ms) {
@@ -434,17 +430,17 @@ public:
     // peer's last handshake frame: the FAST single codeword is about two thirds of the robust one).
     bool peerHandshakeFast() const { return peer_handshake_fast_.load(std::memory_order_relaxed); }
 
-    // Check if last detected chirp was narrowband (valid after ping callback)
+    // Whether the last detected chirp was narrowband.
     bool isNarrowbandDetected() const;
 
     // The OPERATOR's bandwidth (the 500 Hz selection, a forced OFDM_NARROW, the TNC's BW500):
     // narrowband control frames on every call. A call's own bandwidth is the engine's to follow
-    // (BUG-STICKY-NARROWBAND-DETECTION): the chirp of each PING / PONG and handshake frame heard
-    // while not connected decides the call's, until the call ends (endCall). Control frames go
-    // narrowband when either asks.
+    // (BUG-STICKY-NARROWBAND-DETECTION): the chirp of each handshake frame heard while not
+    // connected decides the call's, until the call ends (endCall). Control frames go narrowband
+    // when either asks.
     void setNarrowbandControl(bool narrowband);
     // The call is over (its session ended, or a handshake that never became one): the next call
-    // decides its own bandwidth. setConnected(false), reset() and our own PING end it too.
+    // decides its own bandwidth. setConnected(false), reset() and our own call's start end it too.
     void endCall();
     bool narrowbandCall() const { return call_narrowband_.load(std::memory_order_acquire); }
 
@@ -518,14 +514,6 @@ public:
     protocol::WaveformMode getConnectWaveform() const { return connect_waveform_; }
 
     void setHandshakeComplete(bool complete);
-
-    // #70: forward the handshake-stage gate (bare-chirp-expected) to the decoder so
-    // the robust idle PING only fires a chirp-lock PONG when the local
-    // station expects a BARE CHIRP next (idle/probing), never a data control frame
-    // (connecting -> CONNECT_ACK).
-    void setBareChirpExpected(bool v) {
-        if (streaming_decoder_) streaming_decoder_->setBareChirpExpected(v);
-    }
 
     void setDataMode(Modulation mod, CodeRate rate);
 
@@ -685,7 +673,6 @@ private:
     bool narrow_geometry_ = false;
     void applyOfdmGeometryFor(protocol::WaveformMode mode);
     DecodeObserver decode_observer_;
-    PingObserver ping_observer_;
     LogPrefix log_prefix_{"MODEM"};  // a callsign change rewrites it while the decode threads log
     // Live local callsign for the RX address filter (deliverFrame). Empty => no filter (a listener,
     // a tool); the log label is never an address (BUG-LOG-LABEL-ADDRESS-FILTER).
@@ -810,11 +797,12 @@ private:
                idle_rx_half_open_.load(std::memory_order_acquire);
     }
     void setIdleReceiveReason(std::atomic<bool>& reason, bool active, const char* why);
-    std::function<bool()> close_grace_ping_gate_;
+    std::function<bool(uint32_t)> close_grace_call_gate_;
     std::thread rx_idle_thread_;
     std::atomic<bool> rx_idle_running_{false};
     void configureIdleReceiver();
     void onIdleReceiverFrame(const DecodeResult& result);
+    void deliverIdleReceiverFrame(const DecodeResult& result);
     void processIdleReceiver();
     void startRxIdleThread();
     void stopRxIdleThread();
@@ -848,7 +836,6 @@ private:
     bool burst_transport_rx_enabled_ = true;  // unconditional — burst is THE OFDM file path (no env gate)
     DataSyncAcceptedCallback data_sync_accepted_callback_;
     StatusCallback status_callback_;
-    PingReceivedCallback ping_received_callback_;
 
     // TX audio filter (the receive path has no band filter)
     FilterConfig filter_config_;
@@ -881,16 +868,17 @@ private:
     // Whether peer_cfo_hz_ holds a measurement (a decoded frame's CFO). Not |cfo| > epsilon: a
     // peer at 0 Hz is measured too (BUG-PEER-CFO-ZERO-SENTINEL).
     std::atomic<bool> peer_cfo_known_{false};
-    // The last chirp probe's (PING / PONG) CFO reading and that chirp's multipath phantom bound
-    // (notePingHeard): the session reference an initiator takes on a tone CONNECT_ACK, which carries
-    // no chirp (noteConnectAckToneHeard). NaN: none since the last session boundary.
-    std::atomic<float> last_probe_cfo_hz_{std::numeric_limits<float>::quiet_NaN()};
-    std::atomic<float> last_probe_cfo_bound_hz_{0.0f};
+    // The reverse link's dial offset from this call's tone CONNECT_ACK (noteConnectAckToneHeard): its
+    // CRC-verified carrier hypothesis and half a hypothesis step. The session's tone ACKs are searched
+    // there until the decoders' CFO tracker is established (a chirp from the peer). NaN: none this
+    // call (the first CONNECT's window searches the whole acquisition range).
+    std::atomic<float> reverse_tone_cfo_hz_{std::numeric_limits<float>::quiet_NaN()};
+    std::atomic<float> reverse_tone_cfo_halfwidth_hz_{0.0f};
     // M-FSK handshake frames (handshake_mfsk.hpp). The first CONNECT of an attempt goes
     // out as DBPSK (the connect pick's readings are calibrated on it, and a strong link needs
     // nothing else); every retry goes out as M-FSK: a CONNECT that drew no CONNECT_ACK says the link
     // is weak, where M-FSK reaches ~6 dB further in the same airtime. A CONNECT_ACK / CONNECT_NAK
-    // answers in the modulation of the CONNECT it answers. Counted per PING cycle.
+    // answers in the modulation of the CONNECT it answers. Counted per call (beginOutboundCall).
     std::atomic<int> handshake_connect_tx_count_{0};
     // Control-frame bandwidth (setNarrowbandControl / endCall): the operator's and the call's.
     // control_bandwidth_mutex_ orders the encoder rebuild between the decode thread (a chirp heard)
@@ -901,17 +889,9 @@ private:
     bool control_narrowband_applied_ = false;  // what the encoder has; under the mutex
     void setCallNarrowband(bool narrowband);
     void applyControlBandwidth(bool force);
-    // A PING heard (by the primary, or the close grace's idle receiver once the grace is over): the
-    // call's bandwidth is its chirp's, then the observers and the PING callback.
-    void notePingHeard(float snr_db, float cfo_hz, float cfo_phantom_bound_hz, bool narrow);
     std::atomic<bool> peer_handshake_mfsk_{false};
     // The peer's last handshake frame was the FAST frame: the reply mirrors it.
     std::atomic<bool> peer_handshake_fast_{false};
-    // The operator in-band SNR (selectOperatorSNRDisplay) when the last chirp probe (PING / PONG) was
-    // heard: the margin an initiator's first CONNECT may spend on the FAST frame.
-    std::atomic<float> last_probe_snr_db_{0.0f};
-    std::atomic<bool> last_probe_snr_valid_{false};
-    bool fastHandshakeForFirstConnect() const;
 
     // Helper methods
     void rebuildFilters();

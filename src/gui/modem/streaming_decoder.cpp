@@ -1089,8 +1089,6 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     const bool waveform_mode_changed = req_mode_ != mode;
     const bool ending_connected_session = req_connected_ && !connected;
     if (req_connected_ != connected) {
-        connect_frame_plausible_.store(false, std::memory_order_relaxed);  // a new handshake era
-        own_ping_keyed_.store(false, std::memory_order_relaxed);
         pending_mode_connected_changed_ = true;
     }
     req_mode_ = mode;
@@ -1932,7 +1930,6 @@ void StreamingDecoder::resetDecodeOwnedLocked(bool reset_doppler_coherence) {
     mc_handshake_fast_frame_.clear();
     burst_logical_index_ = -1;
     truncation_hold_sync_pos_ = 0;
-    ping_window_checked_sync_pos_ = 0;
     mc_stage_sync_pos_ = 0;
     truncation_hold_frame_len_ = 0;
     burst_soft_buffer_.clear();

@@ -78,7 +78,7 @@ public:
     std::string getLocalCallsign() const;
 
     void setAutoAccept(bool auto_accept);
-    void setAnswerProbes(bool answer);
+    void setAnswerCalls(bool answer);
     bool getAutoAccept() const;
 
     // --- Callbacks ---
@@ -112,12 +112,12 @@ public:
     void setExpectConnectAckToneCallback(Connection::ExpectConnectAckToneCallback cb);
     // Whether the session is in that grace (the peer has closed; only re-ACKs remain).
     bool peerClosedGraceActive() const;
-    // A close grace of either kind (the responder's, or a crossed close's): the station hears PINGs
-    // there too, and a PING ends it (INV-CLOSE-GRACE-PING-001). endCloseGraceForPing returns true
-    // when the station is idle afterwards and answers the PING.
+    // A close grace of either kind (the responder's, or a crossed close's): the station hears calls
+    // there too, and a CONNECT addressed to it ends it (INV-CLOSE-GRACE-CALL-001).
+    // endCloseGraceForCall returns true when the station is idle afterwards and answers the CONNECT.
     bool closeGraceActive() const;
     bool awaitingConnectAckConfirmation() const;
-    bool endCloseGraceForPing();
+    bool endCloseGraceForCall(uint32_t dst_hash);
     void setDataReceivedCallback(DataReceivedCallback cb);
 
     // --- Connection Control ---
@@ -241,6 +241,9 @@ public:
 
     // Session-scoped narrowband override (cleared on disconnect/reset)
     void setNarrowbandOverride(WaveformMode mode);
+    // A decoded frame, before onRxData: a CONNECT to this station, heard idle or while calling,
+    // opens the call on its chirp's bandwidth (`narrowband`: the decoder that heard it).
+    void noteInboundCallBandwidth(const Bytes& frame, bool narrowband);
 
     // Forced data mode - operator can override SNR-based selection
     // Set before calling connect(). Values are sent in CONNECT frame.
@@ -330,9 +333,6 @@ public:
     void setOwnTxReleaseMs(uint32_t ms);
     void setPeerTxReleaseCallback(std::function<void(uint32_t)> cb);
 
-    // --- Ping/Pong (fast presence check) ---
-
-    // Callback when protocol wants to send a ping (modem transmits raw "ULTR")
     // Burst mode TX callback - transmits multiple frames as single audio burst (OFDM only)
     using TransmitBurstCallback = Connection::TransmitBurstCallback;
     void setTransmitBurstCallback(TransmitBurstCallback cb);
@@ -398,15 +398,10 @@ public:
         connection_.setFullOFDMAnchorExpectedCallback(std::move(cb));
     }
 
-    using PingTxCallback = Connection::PingTxCallback;
-    void setPingTxCallback(PingTxCallback cb);
-
-    // Callback when we receive an incoming ping while disconnected (someone's calling)
-    using PingReceivedCallback = Connection::PingReceivedCallback;
-    void setPingReceivedCallback(PingReceivedCallback cb);
-
-    // Call when modem detects "ULTR" magic (either PONG to our PING, or incoming PING)
-    void onPingReceived();
+    // A call of this station's own starts (connect()): the frontend begins the modem's per-call
+    // state (ModemEngine::beginOutboundCall).
+    using OutboundCallStartCallback = Connection::OutboundCallStartCallback;
+    void setOutboundCallStartCallback(OutboundCallStartCallback cb);
 
 private:
     Connection connection_;

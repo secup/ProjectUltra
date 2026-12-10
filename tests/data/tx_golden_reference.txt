@@ -2,14 +2,10 @@
 #   build/tx_golden > tests/data/tx_golden_reference.txt  (then restore these comment lines)
 # CTest TxGolden compares n and lead exactly, peak and rms within float tolerance; hashes are
 # informative only (they differ across compilers and math libraries). Generated on macOS arm64.
-ping_wb n=76416 lead=7201 peak=0.800000 rms=0.4481693 hash=2f6a5c55d18765eb
-chirp_probe_wb n=76416 lead=7201 peak=0.800000 rms=0.4481693 hash=2f6a5c55d18765eb
 connect_first_wb n=242304 lead=7201 peak=0.800000 rms=0.3225159 hash=17353626979e4259
 connect_retry_wb n=242304 lead=7201 peak=0.800000 rms=0.5314252 hash=d6451d2658c8aa67
 disconnect_idle_wb n=159360 lead=7201 peak=0.800000 rms=0.3487231 hash=d30854d087c55eda
 connect_ack_tone_wb n=50400 lead=7201 peak=0.800000 rms=0.3599099 hash=28de4154d049f642
-ping_nb n=124416 lead=7201 peak=0.800000 rms=0.4997482 hash=f6cd3e38f1fa2204
-chirp_probe_nb n=124416 lead=7201 peak=0.800000 rms=0.4997482 hash=f6cd3e38f1fa2204
 connect_first_nb n=456192 lead=7201 peak=0.800000 rms=0.3551633 hash=33c9cdd23d0f397a
 connect_retry_nb n=456192 lead=7201 peak=0.800000 rms=0.3551633 hash=33c9cdd23d0f397a
 disconnect_idle_nb n=290304 lead=7201 peak=0.800000 rms=0.3905826 hash=818c74865becb806
@@ -122,14 +118,10 @@ nb_qpsk_r12_burst2 n=772800 lead=7201 peak=0.299665 rms=0.1460935 hash=03df84fab
 nb_qpsk_r12_burst3 n=715200 lead=1441 peak=0.291665 rms=0.1414070 hash=e5506a5f853a53a3
 nb_qpsk_r12_burst_steady n=663680 lead=1441 peak=0.291921 rms=0.1414196 hash=d5b7a78a57d81741
 nb_qpsk_r12_toneack n=50400 lead=7201 peak=0.800000 rms=0.5089509 hash=9d43091b211f6ca0
-ping_wb_vox n=76416 lead=7201 peak=0.800000 rms=0.4481693 hash=2f6a5c55d18765eb
-chirp_probe_wb_vox n=76416 lead=7201 peak=0.800000 rms=0.4481693 hash=2f6a5c55d18765eb
 connect_first_wb_vox n=242304 lead=7201 peak=0.800000 rms=0.3225159 hash=17353626979e4259
 connect_retry_wb_vox n=242304 lead=7201 peak=0.800000 rms=0.5314252 hash=d6451d2658c8aa67
 disconnect_idle_wb_vox n=159360 lead=7201 peak=0.800000 rms=0.3487231 hash=d30854d087c55eda
 connect_ack_tone_wb_vox n=50400 lead=1441 peak=0.800000 rms=0.3838328 hash=9abaf5bf66a3b159
-ping_nb_vox n=124416 lead=7201 peak=0.800000 rms=0.4997482 hash=f6cd3e38f1fa2204
-chirp_probe_nb_vox n=124416 lead=7201 peak=0.800000 rms=0.4997482 hash=f6cd3e38f1fa2204
 connect_first_nb_vox n=456192 lead=7201 peak=0.800000 rms=0.3551633 hash=33c9cdd23d0f397a
 connect_retry_nb_vox n=456192 lead=7201 peak=0.800000 rms=0.3551633 hash=33c9cdd23d0f397a
 disconnect_idle_nb_vox n=290304 lead=7201 peak=0.800000 rms=0.3905826 hash=818c74865becb806

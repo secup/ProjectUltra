@@ -19,9 +19,6 @@
 //   // Encode and transmit
 //   auto samples = encoder.encodeFrame(frame_data);
 //   audio_output(samples);
-//
-//   // Or for PING only
-//   auto ping = encoder.encodePing();
 
 #include "waveform/waveform_interface.hpp"
 #include "protocol/frame_v2.hpp"
@@ -134,8 +131,10 @@ public:
         const std::vector<Bytes>& frame_data_list,
         BurstAnchorOptions anchor_options = {});
 
-    // Encode PING (chirp preamble only, no data)
-    std::vector<float> encodePing();
+    // The MC-DPSK dual-chirp preamble alone, no frame after it: the reference signal of the AWGN
+    // calibration convention (in-band RMS 0.3048) and of the tools that measure a chirp. Was
+    // encodePing() while a bare chirp was the PING (removed 2026-12-10); nothing keys it on the air.
+    std::vector<float> encodeChirpPreamble();
 
     // §15: encode a tone-burst ACK (narrowband 4-FSK in the 2400-2700 Hz
     // subband): an 850 ms-baseline tone burst, against 1500 ms for a 1-CW

@@ -7,8 +7,7 @@
 //   2. Sliding window search vs periodic full search
 //   3. Correct IWaveform call sequence: reset(), detectSync(), setFrequencyOffset(), process()
 //   4. Thread-safe with condition variable for blocking wait
-//   5. PING detection via energy ratio after chirp
-//   6. Sync-quality estimation from chirp correlation strength
+//   5. Sync-quality estimation from chirp correlation strength
 //
 // Thread model:
 //   - Audio thread: feedAudio() - fast, just copies samples to buffer
@@ -33,6 +32,7 @@
 //   // Shutdown:
 //   decoder.stop();  // Wakes decode thread to exit
 
+#include "audio/spectral_carrier_sense.hpp"  // the receiver's learned noise floor (lock gap reading)
 #include "ultra/log_prefix.hpp"
 #include "waveform/waveform_interface.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
@@ -50,7 +50,6 @@
 #include "sync/sco_tracker.hpp"       // ScoTracker — session clock-drift model for member slicing
 #include "frame_decoder.hpp"          // FrameDecoder — soft-bits→frame FEC decode (refactor §7 C-FDec)
 #include "streaming_frame_policy.hpp"  // commandedGeometryEnabled / cadence constant
-#include "audio/spectral_carrier_sense.hpp"  // the receiver's learned noise floor (PING verdict)
 #include "protocol/waveform_selection.hpp"  // kRungIdx* canonical rung indices
 #include "protocol/connection_policy_channel.hpp"      // the fading index's decorrelation time
 #include "protocol/connection_policy_connect_snr.hpp"  // ... and its pooling horizon
@@ -113,7 +112,6 @@ struct DecodeResult {
     float cfo_hz = 0.0f;            // Measured CFO
     int codewords_ok = 0;           // Number of successful LDPC decodes
     int codewords_failed = 0;       // Number of failed LDPC decodes
-    bool is_ping = false;           // True if this is a PING (chirp-only) frame
     bool decoded_mcdpsk = false;    // Demodulated as MC-DPSK (by either dual-listen decoder)
     Modulation decoded_mcdpsk_mod = Modulation::AUTO;  // the MC-DPSK rung it decoded at
     bool has_idle_in_band_snr_db = false;
@@ -159,20 +157,6 @@ struct DecodeResult {
     float doppler_coherence_score = 0.0f;  // |H|^2 autocorr @~1s lag; high=Good slow fading
     float doppler_hz = 0.0f;               // RMS Doppler spread (Hz), regression-derived
     bool doppler_coherence_valid = false;  // enough pooled data for a trustworthy verdict
-    float ping_training_rms = 0.0f;
-    float ping_data_rms = 0.0f;
-    float ping_data_to_training_ratio = 0.0f;
-    float ping_chirp_corr = 0.0f;
-    float ping_gap_error_samples = 0.0f;
-    bool ping_by_silence = false;
-    bool ping_by_chirp_lock = false;
-    // The PING verdict stood on proven payload absence (frame_policy::payloadAbsenceProvenBeforeDecode:
-    // a ratiometrically silent window, or a noise gap where the training says a payload would have
-    // shown). The close grace's idle receiver answers only these (INV-CLOSE-GRACE-PING-001).
-    bool ping_payload_absence_proven = false;
-    bool ping_ldpc_attempted = false;
-    bool ping_ldpc_decode_succeeded = false;
-    bool ping_ldpc_magic_valid = false;
 
     // Failure-attribution diagnostics. Populated for OFDM fixed-codeword
     // decode attempts; unused by normal receive behavior.
@@ -192,7 +176,6 @@ struct DecodeResult {
 struct DecoderStats {
     uint64_t frames_decoded = 0;
     uint64_t frames_failed = 0;
-    uint64_t pings_received = 0;
     uint64_t buffer_overflows = 0;
     uint64_t overflow_samples_dropped = 0;
     uint64_t overflow_state_resets = 0;
@@ -216,7 +199,6 @@ struct DecoderStats {
 
 // Callbacks for frame delivery
 using FrameDecodedCallback = std::function<void(const DecodeResult&)>;
-using StreamingPingCallback = std::function<void(float snr_db, float cfo_hz)>;
 using DataSyncAcceptedCallback = std::function<void(float sync_correlation)>;
 // §14.27 one-way burst transport: a decoded burst is delivered as a UNIT. frames
 // carries the serialized DATA frames of the group in order; all_ok is true only if
@@ -292,7 +274,7 @@ public:
     // ========================================================================
 
     // Set the waveform mode and connection state
-    // Disconnected: always decode as MC-DPSK (PING/CONNECT)
+    // Disconnected: always decode as MC-DPSK (CONNECT, the handshake)
     // Connected: decode using negotiated waveform
     void setMode(protocol::WaveformMode mode, bool connected);
 
@@ -439,38 +421,12 @@ public:
     // unit via the burst-group callback and suppresses per-frame queue delivery
     // (so the file group does not also double-process through the SR-ARQ path).
     void setBurstTransportRxEnabled(bool enabled);  // posted, as setSoftCombineBuffer
-    void setPingCallback(StreamingPingCallback callback) { ping_callback_ = callback; }
     void setDataSyncAcceptedCallback(DataSyncAcceptedCallback callback) { data_sync_accepted_callback_ = callback; }
-    // #70 stage 2: handshake-stage gate for the robust idle PING. TRUE when the
-    // local station next expects a BARE-CHIRP control frame (idle->PING, probing
-    // ->PONG); set FALSE while it expects a DATA control frame (connecting->
-    // CONNECT_ACK) so a badly-FADED CONNECT_ACK (low LLR -> trips false-lock reject)
-    // is NOT mis-PONGed (the IONOS #27 case). Default TRUE = robust-ping eligible.
-    // TWO writer threads: the decode thread (onPongReceived -> sendFullConnect ->
-    // CONNECTING, serialized in-line inside this PING's own emit, which is what
-    // actually closes #27 on the initiator) and the GUI thread (protocol tick
-    // CONNECT timeout). atomic/relaxed: a one-frame stale read is benign and the
-    // gate only matters when the env knob is on.
     // Session end: drop the held M-FSK handshake copies and the decoded-frame reference (applied by
     // the decode thread at its next handshake attempt; INV-HANDSHAKE-COMBINE-001). Any thread.
     void requestHandshakeMfskClear() {
         handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
         mc_data_combiner_clear_requested_.store(true, std::memory_order_release);
-    }
-    // This station keys a PING (ModemEngine::transmitPing; a PONG does not count).
-    void noteOwnPingKeyed() { own_ping_keyed_.store(true, std::memory_order_relaxed); }
-    // This station keys a PONG (ModemEngine::transmitPong): the caller's CONNECT may follow
-    // (INV-HALF-DUPLEX-REPLY-001). The decoder that called the PING marked itself already; a PING
-    // another decoder heard (the close grace's idle receiver) reaches this one only here.
-    void noteConnectMayFollow() { connect_frame_plausible_.store(true, std::memory_order_relaxed); }
-    // A new idle era for a decoder whose connection state never changes (the close grace's idle
-    // receiver): no PONG and no PING of this station's yet, as setMode's connected flag clears them.
-    void beginIdleEra() {
-        connect_frame_plausible_.store(false, std::memory_order_relaxed);
-        own_ping_keyed_.store(false, std::memory_order_relaxed);
-    }
-    void setBareChirpExpected(bool v) {
-        bare_chirp_expected_.store(v, std::memory_order_relaxed);
     }
     // DISCONNECTING is still a connected coherent-OFDM receive phase, but only
     // hardened control frames are legal.  The protocol/GUI thread writes this;
@@ -756,10 +712,10 @@ public:
     }
     void setRealTimeAudio(bool v) { sync_controller_.real_time_audio_ = v; }
     // The receiver's learned noise floor across the band (the engine's carrier sense, which outlives
-    // this decoder's threads): the PING verdict reads each bin over its own noise and leaves out the
-    // bins outside the receive filter (BUG-PING-SSB-FILTER-TRAINING-UNSEEN), with the floor learned
-    // before the frame's first chirp (noiseFloorBeforeLocked). Null: every bin as received. Set
-    // before the decoder runs; read on the thread that feeds the audio.
+    // this decoder's threads): the lock gap reading (readLockGap) reads each bin over its own noise and
+    // leaves out the bins outside the receive filter (BUG-PING-SSB-FILTER-TRAINING-UNSEEN), with the
+    // floor learned before the frame's first chirp (noiseFloorBeforeLocked). Null: every bin as
+    // received. Set before the decoder runs; read on the thread that feeds the audio.
     void setNoiseFloorSource(const audio::SpectralCarrierSense* source) { noise_floor_source_ = source; }
     void setAnchoredBurstNoGroupCallback(std::function<void(bool payload_seen)> cb) {
         anchored_burst_no_group_callback_ = std::move(cb);
@@ -1155,18 +1111,8 @@ private:
     void copyFrameFromRing(FrameDecodeAttempt& ctx);
     bool holdTruncatedBurstFrame(FrameDecodeAttempt& ctx);
     void advancePastFalseOFDMLock(const FrameDecodeAttempt& ctx);
-    void preparePingWindow(FrameDecodeAttempt& ctx);
-    streaming_frame_policy::PingGapNoise evaluatePingGapNoise(const FrameDecodeAttempt& ctx);
-    streaming_frame_policy::PingFrameDecision evaluatePingDecision(const FrameDecodeAttempt& ctx,
-                                                                   bool ldpc_attempted,
-                                                                   bool ldpc_decode_succeeded,
-                                                                   bool ldpc_magic_valid);
-    void emitPingFrame(const FrameDecodeAttempt& ctx,
-                       const streaming_frame_policy::PingFrameDecision& ping_decision,
-                       bool ldpc_attempted);
-    bool tryEmitPingByChirpLock(const FrameDecodeAttempt& ctx, const char* reason,
-                                bool ldpc_attempted);
-    bool decidePingAtWindow(FrameDecodeAttempt& ctx);
+    void prepareLockWindow(FrameDecodeAttempt& ctx);
+    streaming_frame_policy::LockGapReading readLockGap(const FrameDecodeAttempt& ctx);
     bool runControlFirstOfdmPeek(FrameDecodeAttempt& ctx);
     bool acceptControlFirstCodeword(FrameDecodeAttempt& ctx,
                                     const std::vector<float>& control_soft_bits,
@@ -1218,7 +1164,6 @@ private:
     void adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz, const char* frame_kind,
                                const char* reading_kind = "LTS");
     void recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered, int recovered_delta);
-    bool emitPingAfterFailedDecode(FrameDecodeAttempt& ctx);
     void recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx);
     void noteDecodedFrameFadingIndex(const FrameDecodeAttempt& ctx);
     bool deliverDecodedFrame(FrameDecodeAttempt& ctx);
@@ -1320,7 +1265,7 @@ private:
     bool mcDpskMfskLookaheadWanted(const std::vector<float>& frame_buffer) const;
     // A connected MC-DPSK session's frame was a real burst: its dual chirp cleared the
     // noise-referenced detector (about one false lock per hour of noise) at a spacing inside the
-    // acquisition range, and nothing else in a session carries a chirp (no PING, tone ACKs have
+    // acquisition range, and nothing else in a session carries a chirp (tone ACKs have
     // none). Below ~-7 dB the data-energy test cannot tell: its noise reference is the 80 ms
     // inter-chirp gap, whose spread needs a ~20 % power excess (at AWGN -8 dB every failed DBPSK
     // probe would read as "no frame", so the receiver would keep commanding it).
@@ -1346,8 +1291,8 @@ private:
     // The floor as each chunk arrived, keyed by the chunk's first absolute sample (the floor learned
     // from the audio before it: the engine feeds its decoders before its carrier sense). The carrier
     // sense learns a weak transmission into its floor (a CONNECT's DPSK carriers ~0 dB per bin pass
-    // its per-bin noise test; 3.5 s of one is 41 of its 48 history blocks), so a frame's verdict
-    // reads the floor from before the frame. Under ring_.buffer_mutex_; bounded by the ring.
+    // its per-bin noise test; 3.5 s of one is 41 of its 48 history blocks), so a frame's reading
+    // takes the floor from before the frame. Under ring_.buffer_mutex_; bounded by the ring.
     std::deque<std::pair<size_t, std::shared_ptr<const audio::NoiseFloorShape>>> noise_floor_history_;
     std::shared_ptr<const audio::NoiseFloorShape> noiseFloorBeforeLocked(size_t abs) const;
     size_t mc_lock_training_judged_abs_ = SIZE_MAX;
@@ -1379,9 +1324,6 @@ private:
     bool mc_handshake_fast_stage_ = false;
     std::vector<float> handshake_mfsk_reference_soft_;
     uint64_t handshake_mfsk_reference_pos_ = 0;
-    // The handshake signature of the frame being decoded (handshake_mfsk::signatureZ of its M-FSK
-    // attempt; 0 when none ran). A failed frame at >= kSignatureFrameZ is not a PING.
-    double last_handshake_signature_z_ = 0.0;
     // Session end (setMode to disconnected, any thread): the decode thread drops the held copies and
     // the reference at its next handshake attempt, so nothing crosses into another session.
     std::atomic<bool> handshake_mfsk_clear_requested_{false};
@@ -1736,7 +1678,7 @@ private:
     float sync_snr_ = 0.0f;           // Chirp sync-quality score
     float sync_correlation_ = 0.0f;   // LTS/light-sync confidence for current frame
     // In-band RMS of the current frame's silent inter-chirp gap — the frame's
-    // own BURST-TIME noise reference for the PING payload-absence gate.
+    // own BURST-TIME noise reference (the MC-DPSK data-energy tests).
     // 0 = unavailable (LTS/warm sync, single chirp). Set at sync-found,
     // consumed by the same frame's decode on the same thread.
     float sync_noise_ref_rms_ = 0.0f;
@@ -1871,19 +1813,6 @@ private:
     const IWaveform* requestedWaveformLocked() const {
         return pending_waveform_ ? pending_waveform_.get() : waveform_.get();
     }
-    // #70: see setBareChirpExpected. Default TRUE so an idle receiver (the common
-    // case) is always robust-ping eligible; the App flips it FALSE during CONNECTING.
-    std::atomic<bool> bare_chirp_expected_{true};
-    // Disconnected: this decoder has called a frame a PING, so a PONG went out and the initiator's
-    // CONNECT (and its retries) may follow - a PING verdict before the full fixed-CONNECT decode then
-    // needs proof (streaming_frame_policy::pingVerdictBeforeDecodeAllowed, INV-HALF-DUPLEX-REPLY-001).
-    // Cleared whenever the session state changes (setMode's connected flag).
-    std::atomic<bool> connect_frame_plausible_{false};
-    // Disconnected: this station keyed a PING of its own (not a PONG). In a call collision the peer may
-    // hear that PING and send CONNECT straight away (Connection's deferred PING retry), so a CONNECT can
-    // reach this station before it has PONGed: the noise-gap PING verdict at the window then needs
-    // proof too. Cleared with connect_frame_plausible_.
-    std::atomic<bool> own_ping_keyed_{false};
 
     // Dual-listen while disconnected: the chirp of the other bandwidth, searched when the decoder's
     // own waveform found nothing. narrow_waveform_ while that waveform is wideband (the usual idle
@@ -1894,7 +1823,7 @@ private:
     bool narrow_waveform_initialized_ = false;
     std::unique_ptr<IWaveform> wide_listen_waveform_;
     // Written by the decode thread at each accepted lock and by a session's end on the protocol
-    // thread; read by the PING callback's consumers.
+    // thread; read by the engine (the call's bandwidth).
     std::atomic<BandwidthMode> detected_bandwidth_{BandwidthMode::WIDE};
     int mc_dpsk_carriers_ = 8;  // MC-DPSK carrier count (default 8)
     MultiCarrierDPSKConfig mc_dpsk_config_ = mc_dpsk_presets::level8();
@@ -1998,7 +1927,6 @@ private:
     BurstGroupCallback burst_group_callback_;
     BurstWindowAnchorCallback burst_window_anchor_callback_;
     DescriptorModeChangeCallback descriptor_mode_change_callback_;  // DESC-SWITCH
-    StreamingPingCallback ping_callback_;
     DataSyncAcceptedCallback data_sync_accepted_callback_;
 
     // Statistics
@@ -2244,14 +2172,6 @@ private:
     // Silently dropping it instead would convert a ~9 s fast-NACK cycle into a full
     // ARQ RTO (BUG-ANCHOR-WAIT-NO-ACK-STALL).
     size_t truncation_hold_frame_len_ = 0;
-    // EARLY PING VERDICT: sync_position_ + 1 of the disconnected MC-DPSK frame whose
-    // PING window was already judged "not a silent PING" (0 = none). Until then such a frame is
-    // released at pingWindowSamples(), the only samples PATH1's silence test reads, instead of
-    // after the full one-codeword control slot (1.6 s later at 1024 samples/symbol).
-    size_t ping_window_checked_sync_pos_ = 0;
-    // Training skip + check window of the PATH1 silence test (decodeCurrentFrame's
-    // ping_training_skip + ping_check_samples): the readiness gate and the decode must agree.
-    size_t pingWindowSamples() const;
     std::vector<std::vector<float>> burst_soft_buffer_;  // collected soft bits per frame
     std::vector<DecodeResult> burst_metric_templates_;   // per-physical-frame LTS metrics
     // EARLY-FRAME-DECODE (turnaround lever): each physical frame IS one logical

@@ -51,7 +51,6 @@ bool expectsFullOFDMAnchorAfterTx(const Bytes& frame_data) {
 const char* connectionStateToString(ConnectionState state) {
     switch (state) {
         case ConnectionState::DISCONNECTED:  return "DISCONNECTED";
-        case ConnectionState::PROBING:       return "PROBING";
         case ConnectionState::CONNECTING:    return "CONNECTING";
         case ConnectionState::CONNECTED:     return "CONNECTED";
         case ConnectionState::DISCONNECTING: return "DISCONNECTING";
@@ -486,10 +485,6 @@ void Connection::tick(uint32_t elapsed_ms) {
     tickParkedCall(elapsed_ms);
 
     switch (state_) {
-        case ConnectionState::PROBING:
-            tickProbing(elapsed_ms);
-            break;
-
         case ConnectionState::CONNECTING:
             tickConnecting(elapsed_ms);
             break;
@@ -507,61 +502,13 @@ void Connection::tick(uint32_t elapsed_ms) {
     }
 }
 
-// PROBING: the call's first PING (held by carrier sense) and the PING retries.
-void Connection::tickProbing(uint32_t elapsed_ms) {
-    // Fast presence check via PING/PONG
-    if (elapsed_ms >= timeout_remaining_ms_ &&
-        probe_defer_ms_ < pingTimeoutMsForCurrentProfile() && handshakeChannelBusy()) {
-        // BUG-SIMULTANEOUS-PING-LOCKSTEP: listen before keying a PING retry. Two stations
-        // calling each other keep keying their PINGs over each other (both radios
-        // half-duplex: neither hears the other) until both give up. The
-        // station that defers hears the other's PING - the same chirp as a PONG - and goes
-        // straight on to CONNECT. Polls without spending retry budget, for at most one PING
-        // timeout per retry (a channel that never reads quiet - QRM - is keyed over).
-        probe_defer_ms_ += elapsed_ms;
-        timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
-        return;
-    }
-    if (elapsed_ms >= timeout_remaining_ms_) {
-        probe_defer_ms_ = 0;
-        if (first_ping_pending_) {
-            // INV-PING-LBT-001: the call's first PING, held by carrier sense: not a retry.
-            first_ping_pending_ = false;
-            LOG_MODEM(INFO, "Connection: channel clear - Sending PING via %s",
-                      waveformModeToString(connect_waveform_));
-            if (on_ping_tx_) {
-                on_ping_tx_();
-            }
-            timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();
-            return;
-        }
-        ping_retry_count_++;
-        if (ping_retry_count_ >= MAX_PING_RETRIES) {
-            // No response after all PINGs - give up
-            LOG_MODEM(INFO, "Connection: No response after %d PINGs, giving up",
-                      MAX_PING_RETRIES);
-            stats_.connects_failed++;
-            enterDisconnected("No response");
-        } else {
-            LOG_MODEM(INFO, "Connection: PING timeout, retrying (%d/%d)",
-                      ping_retry_count_, MAX_PING_RETRIES);
-            if (on_ping_tx_) {
-                on_ping_tx_();
-            }
-            timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();
-        }
-    } else {
-        timeout_remaining_ms_ -= elapsed_ms;
-    }
-}
-
 // CONNECTING: the CONNECT retries (held by carrier sense) until the peer answers or the budget
 // runs out.
 void Connection::tickConnecting(uint32_t elapsed_ms) {
     if (elapsed_ms >= timeout_remaining_ms_ &&
         connect_defer_ms_ < connectRetryIntervalMs() && handshakeChannelBusy()) {
-        // BUG-SIMULTANEOUS-CALL-FADING: listen before keying a CONNECT retry, as the PING
-        // retry does. Two stations calling each other can overlap their 3.5-5 s MC-DPSK
+        // BUG-SIMULTANEOUS-CALL-FADING: listen before keying a CONNECT (the first one included,
+        // INV-CONNECT-LBT-001). Two stations calling each other can overlap their 3.5-5 s MC-DPSK
         // CONNECTs on every retry and never decode the other's. The station that defers
         // hears the other's CONNECT and handleConnect's callsign tie-break settles who
         // answers. No retry budget spent; bounded by one retry interval per retry.
@@ -571,6 +518,13 @@ void Connection::tickConnecting(uint32_t elapsed_ms) {
     }
     if (elapsed_ms >= timeout_remaining_ms_) {
         connect_defer_ms_ = 0;
+        if (first_connect_pending_) {
+            // INV-CONNECT-LBT-001: the call's first CONNECT, held by carrier sense: not a retry.
+            first_connect_pending_ = false;
+            LOG_MODEM(INFO, "Connection: channel clear - sending the first CONNECT");
+            sendCallConnect(/*retry=*/false);
+            return;
+        }
         connect_retry_count_++;
         if (connect_retry_count_ >= config_.connect_retries) {
             LOG_MODEM(ERROR, "Connection: Connect failed after %d attempts",
@@ -583,21 +537,7 @@ void Connection::tickConnecting(uint32_t elapsed_ms) {
             LOG_MODEM(WARN, "Connection: Connect timeout, retrying via %s (%d/%d)",
                       waveformModeToString(connect_waveform_),
                       connect_retry_count_ + 1, config_.connect_retries);
-            auto connect_frame = v2::ConnectFrame::makeConnect(local_call_, remote_call_,
-                                                                config_.mode_capabilities,
-                                                                static_cast<uint8_t>(config_.preferred_mode),
-                                                                static_cast<uint8_t>(outbound_forced_modulation_),
-                                                                static_cast<uint8_t>(outbound_forced_code_rate_));
-            connect_frame.tx_release_10ms = txRelease10ms();
-            if (on_expect_connect_ack_tone_) connect_frame.flags |= v2::Flags::CONNECT_TONE_ACK_OK;
-            transmitFrame(connect_frame.serialize());
-            // Random back-off like the PING retry (BUG-SIMULTANEOUS-CONNECT-LOCKSTEP): two
-            // stations whose CONNECTs crossed retried on the same fixed interval, each
-            // keyed over the other's every time (TNC simultaneous, ITU Good 8 dB: 10
-            // CONNECTs each, 0.6 s apart, never heard).
-            timeout_remaining_ms_ =
-                connectRetryIntervalMs() + retryJitterMs(connectRetryIntervalMs() / 2u);
-            expectConnectAckTone();
+            sendCallConnect(/*retry=*/true);
         }
     } else {
         timeout_remaining_ms_ -= elapsed_ms;
@@ -881,7 +821,7 @@ void Connection::tickModeChangeRetry(uint32_t elapsed_ms) {
             // existing carrier-sense coalesce interval without consuming retry
             // budget; an unwired provider keeps the headless/test behavior.
             // Held at most one retry interval, as the handshake's retries are
-            // (INV-PING-LBT-001): a channel that never reads quiet is keyed over.
+            // (INV-CONNECT-LBT-001): a channel that never reads quiet is keyed over.
             if (channel_busy_query_ && channel_busy_query_() &&
                 mode_change_busy_hold_ms_ < modeChangeRetryMs()) {
                 if (mode_change_busy_holding_) mode_change_busy_hold_ms_ += elapsed_ms;

@@ -157,8 +157,9 @@ void test_session_summary_failed_handshake_fixture() {
         jsonl, ultra::diagnostics::defaultSessionSummaryOptions());
     CHECK(summary.ok, summary.error.c_str());
     CHECK(summary.outcome == "TIMED_OUT", "no-response fixture should summarize as timed out");
-    CHECK(summary.text.find("no PONG received") != std::string::npos,
-          "failed handshake summary should explain missing PONG");
+    // An old journal (its PROBING state and PINGs, removed 2026-12-10) still reads as a failed call.
+    CHECK(summary.text.find("no CONNECT_ACK received") != std::string::npos,
+          "failed handshake summary should explain the missing CONNECT_ACK");
     CHECK(summary.text.find("verify peer is listening") != std::string::npos,
           "failed handshake summary should include operator next steps");
 }

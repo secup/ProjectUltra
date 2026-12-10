@@ -1584,7 +1584,7 @@ int main() {
     });
     runner.run("MONITOR lines reach the host only while it has MONITOR ON", [] {
         Harness h;
-        h.session.onModemMonitor("MONITOR PING 19:33:51Z snr=3.0 cfo=-1.0 bw=2300");
+        h.session.onModemMonitor("MONITOR START 19:33:51Z VK2XYZ VK2ABC");
         expectNoLines(h);
         h.session.handleControlLine("MONITOR ON");
         h.clear();
@@ -1622,20 +1622,6 @@ int main() {
         };
         // Every line carries the UTC its audio was heard, HH:MM:SSZ (monitor_utc.hpp).
         const int64_t kUtcBase = 1765136030000;  // 2025-12-07 19:33:50.000Z
-        MonitorEvent ping;
-        ping.kind = MonitorEvent::Kind::Ping;
-        ping.utc_ms = kUtcBase + 1234;
-        ping.snr_db = 10.3f;
-        ping.cfo_hz = -7.3f;
-        ping.narrowband = true;
-        line(formatMonitorLine(ping), "MONITOR PING 19:33:51Z snr=10.3 cfo=-7.3 bw=500");
-        // 23:59:59.999 is still 23:59:59 (seconds are truncated, never rounded into the next day);
-        // an event never stamped prints -.
-        ping.utc_ms = 1765151999999;
-        line(formatMonitorLine(ping), "MONITOR PING 23:59:59Z snr=10.3 cfo=-7.3 bw=500");
-        ping.utc_ms = -1;
-        line(formatMonitorLine(ping), "MONITOR PING - snr=10.3 cfo=-7.3 bw=500");
-
         MonitorEvent start;
         start.kind = MonitorEvent::Kind::SessionStart;
         start.utc_ms = kUtcBase + 5000;

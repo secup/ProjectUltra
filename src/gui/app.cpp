@@ -490,10 +490,10 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     // tone-burst GROUP_ACK) lives in the SHARED wireModemToProtocol() so the GUI and
     // ultra_tnc bind identically (gui/modem/modem_protocol_binding.hpp). The GUI has no reaction
     // of its own to a decoded frame (the frame log of every station heard is Monitor mode's,
-    // MonitorRunner); ping/status stay GUI-owned below.
+    // MonitorRunner); status stays GUI-owned below.
     ModemProtocolFrontendHooks modem_hooks;
     // The station's protocol <-> modem behaviour is the shared StationCore (gui/modem/
-    // station_core.hpp, the same one ultra_tnc runs): frames, bursts, PING/PONG, the tone ACK with
+    // station_core.hpp, the same one ultra_tnc runs): frames, bursts, the call's start, the tone ACK with
     // listen-before-ACK, data mode, waveform, handshake, teardown and the modem's side of every
     // connection change. The GUI supplies its transmitter (queueRealTxSamples: carrier sense,
     // software ALC, OTASim), its key-down truth, and what it shows the operator.
@@ -545,7 +545,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     });
 
     // The modem's side of every connection change (connected state, control-only receive,
-    // bare-chirp PING reception, the session-end reset with the capture path quiesced, the idle
+    // the session-end reset with the capture path quiesced, the idle
     // waveforms, the diagnostics session) is StationCore's; this is what the operator sees.
     station_fe.on_connection_changed = [this](protocol::ConnectionState state,
                                               const std::string& info, bool ended_session) {
@@ -561,10 +561,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
 
         std::string msg;
         switch (state) {
-            case protocol::ConnectionState::PROBING:
-                connected_peer_snr_valid_ = false;
-                msg = "[SYS] Probing " + info + "...";
-                break;
             case protocol::ConnectionState::CONNECTING:
                 connected_peer_snr_valid_ = false;
                 msg = "[SYS] Connecting to " + info + "...";
@@ -654,40 +650,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             appendRxLogLine("[SYS] Incoming call withdrawn");
         }
     });
-
-    // The modem heard a PING / PONG chirp (StationCore then sets the narrowband override and
-    // tells the protocol); this is the operator's view of it. Not under the protocol mutex.
-    station_fe.on_ping_heard = [this](float snr) {
-        // The PONG-detection `snr` is the chirp-correlation CONFIDENCE (SYNC_QUALITY) — it
-        // over-reads and is NOT the link SNR (CLAUDE.md: operator-facing SNR = receiver in-band
-        // SNR; only IDLE_IN_BAND/OFDM_BROADBAND are physical). Show the physical in-band SNR when
-        // the receiver has one; otherwise report the contact with NO dB rather than print the sync
-        // proxy as if it were the SNR (that mis-showed ~26 dB on a ~20 dB IONOS link).
-        const auto phys = selectOperatorSNRDisplay(modem_.getStats());
-        char snr_phrase[56];
-        if (phys.valid) {
-            snprintf(snr_phrase, sizeof(snr_phrase), " (SNR=%.0f dB %s)",
-                     phys.snr_db, snrSourceDisplayLabel(phys.source));
-        } else {
-            snr_phrase[0] = '\0';  // no trustworthy in-band SNR at handshake yet
-        }
-        // Check state to show appropriate message
-        if (protocol_.getState() == protocol::ConnectionState::PROBING) {
-            guiLog("RX PONG: Remote station responded!%s", snr_phrase);
-            char buf[128];
-            snprintf(buf, sizeof(buf), "[PONG] Station responded%s", snr_phrase);
-            appendRxLogLine(buf);
-        } else {
-            guiLog("MODEM: Detected PING/PONG%s", snr_phrase);
-        }
-        // diag keeps BOTH the sync-corr confidence and the physical in-band SNR for analysis.
-        char diag_fields[160];
-        std::snprintf(diag_fields, sizeof(diag_fields),
-                      "{\"sync_corr_snr_db\":%.1f,\"inband_snr_db\":%.1f,\"inband_valid\":%s}",
-                      snr, phys.valid ? phys.snr_db : -1.0f, phys.valid ? "true" : "false");
-        ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
-            "protocol", "ping.rx", diag_fields);
-    };
 
     // A committed data mode: StationCore has applied it to the modem (MC-DPSK profile, data mode,
     // codeword count); this keeps the GUI's carrier-sense generation, stats and mode line.
@@ -1382,7 +1344,7 @@ bool App::setMonitorMode(bool on) {
         releasePtt("monitor_on");
         // The protocol answers nothing (it also hears nothing: the audio goes to the monitor).
         protocol_.setAutoAccept(false);
-        protocol_.setAnswerProbes(false);
+        protocol_.setAnswerCalls(false);
         protocol_.dropParkedCall();
         {
             std::lock_guard<std::mutex> lock(rx_log_mutex_);
@@ -1403,7 +1365,7 @@ bool App::setMonitorMode(bool on) {
     monitor_retiring_ = std::move(monitor_);
     modem_.clearRxBuffer();
     applyCallAcceptance();
-    protocol_.setAnswerProbes(true);
+    protocol_.setAnswerCalls(true);
     monitoring_.store(false, std::memory_order_release);
     appendRxLogLine("[monitor] Monitor OFF: this station answers calls again");
     guiLog("[monitor] Monitor mode OFF (%llu TX attempt(s) refused while on)",
@@ -2221,7 +2183,7 @@ void App::render() {
     // Scenario scripting: drive the real connect/accept/send actions.
     tickScenario();
 
-    // StationCore: listen-before-ACK for a deferred tone ACK, the responder's PING re-arm.
+    // StationCore: listen-before-ACK for a deferred tone ACK, the close-grace and half-open receivers.
     station_.tick();
 
     // Drain bounded modem/protocol UI events on the GUI thread after protocol
@@ -3061,7 +3023,7 @@ void App::handleDriveAdvisory(uint8_t advisory, uint8_t group_seq) {
 float App::effectiveTxDriveForContext(const char* context) const {
     // Scope: connected OFDM data bursts ONLY. "TX burst audio" is the single
     // context string of the burst-transport TX path (live callback + deferred
-    // flush both carry it). Handshake/control ("TX audio", PING/PONG) and ACKs
+    // flush both carry it). Handshake/control ("TX audio") and ACKs
     // keep the configured baseline by context; MC-DPSK data bursts share the
     // burst context but are excluded by the waveform-mode check.
     if (!context || std::strcmp(context, "TX burst audio") != 0) {
@@ -3095,9 +3057,7 @@ bool App::queueRealTxSamples(const std::vector<float>& samples, const char* cont
     // Carrier-sense gate is listen-before-call only. Once connected, DATA
     // access is owned by the protocol ISS/IRS turn state, not randomized CSMA.
     const auto cca_state = station_.state();
-    const bool pre_connection =
-        (cca_state == protocol::ConnectionState::DISCONNECTED ||
-         cca_state == protocol::ConnectionState::PROBING);
+    const bool pre_connection = cca_state == protocol::ConnectionState::DISCONNECTED;
     if (pre_connection && (!deferred_tx_.empty() || modem_.channelBusyForTx())) {
         deferTxSamples(samples, context, false);
         return true;  // queued (deferred), not dropped
@@ -3230,9 +3190,7 @@ void App::flushDeferredTxIfReady() {
         return;
     }
     const auto st = station_.state();
-    const bool pre_connection =
-        (st == protocol::ConnectionState::DISCONNECTED ||
-         st == protocol::ConnectionState::PROBING);
+    const bool pre_connection = st == protocol::ConnectionState::DISCONNECTED;
     const bool connected = (st == protocol::ConnectionState::CONNECTED);
     if (!deferred_tx_.front().in_qso_data && !pre_connection) {
         // Pre-connection probes are stale once the call phase is over.
@@ -3317,8 +3275,7 @@ float App::txPaprPriorDb() const {
 }
 
 void App::noteTxBurstLevelForPapr(const std::vector<float>& normalized, const char* context) {
-    // MC-DPSK CONNECT / CONNECT_ACK ("TX audio" before the link is up; PING/PONG have their own
-    // contexts) are the frames the peer measures the connect SNR on; "TX burst audio" is the OFDM
+    // MC-DPSK CONNECT / CONNECT_ACK ("TX audio" before the link is up) are the frames the peer measures the connect SNR on; "TX burst audio" is the OFDM
     // data that follows. The state is the atomic cache (this can run on the RX thread); a
     // DISCONNECT sent while DISCONNECTING is in the session's waveform and is not counted.
     const auto state = station_.state();
@@ -3329,7 +3286,6 @@ void App::noteTxBurstLevelForPapr(const std::vector<float>& normalized, const ch
                            protocol::isOFDMMode(modem_.getWaveformMode());
     const bool handshake = context && std::strcmp(context, "TX audio") == 0 &&
                            (state == protocol::ConnectionState::DISCONNECTED ||
-                            state == protocol::ConnectionState::PROBING ||
                             state == protocol::ConnectionState::CONNECTING);
     float rms = 0.0f;
     float whole_rms = 0.0f;

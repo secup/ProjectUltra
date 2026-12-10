@@ -43,15 +43,15 @@ function(run_case name file ptx_args prx_args expect frames)
     message(STATUS "${name}: ok")
 endfunction()
 
-# Handshake and control frames (MC-DPSK). The PING goes through a 48 kHz WAV.
-run_case(ping ping.wav "ping" "-w;mcdpsk" "MC-DPSK +PING" "1")
-run_case(connect connect.f32 "connect" "-w;mcdpsk" "CONNECT from VE2ABC" "1")
+# Handshake and control frames (MC-DPSK). The CONNECT goes through a 48 kHz WAV (the PING did until
+# it was removed, 2026-12-10).
+run_case(connect connect.wav "connect" "-w;mcdpsk" "CONNECT from VE2ABC" "1")
 run_case(disconnect disconnect.f32 "disconnect" "-w;mcdpsk" "DISCONNECT" "1")
 
 # A session's MC-DPSK data rungs: compact frames (INV-MCDPSK-FRAME-001) whose CRC is seeded from the
 # two callsigns, so prx is told them (-s sender, -d receiver). Every frame is reported once, under
 # the rung it decoded at (a session receiver also re-demodulates a failed first frame at the other
-# rungs), and the 16-FSK frame's chirp is not also a PING.
+# rungs).
 # Without -m, ptx sends at the default session rung (DQPSK, the connect pick's default): until
 # 2026-12-04 it sent a v2 codeword chain outside any session, the last producer of the codeword
 # repair path; a session's DATA is compact only, so prx decodes it only with the two callsigns.
@@ -65,7 +65,7 @@ run_case(mcdpsk_dqpsk mc_dqpsk.f32 "Hello DQPSK;-w;mcdpsk;-m;dqpsk" "-w;mcdpsk;-
          "MC-DPSK DQPSK +DATA .*\"Hello DQPSK\"" "1")
 
 # OFDM data, one frame per rung family. The QPSK frame runs every receiver (the default): the
-# frame's own chirp must not also be reported as a PING.
+# frame is reported once.
 run_case(ofdm_qpsk qpsk.wav "Hello QPSK;-w;ofdm;-m;qpsk;-r;r1_2" ""
          "OFDM QPSK R1/2 +DATA from 0x[0-9A-F]+, 10 bytes: \"Hello QPSK\"" "1")
 run_case(ofdm_8psk 8psk.f32 "Hello 8PSK;-w;ofdm;-m;8psk;-r;r2_3" "-w;ofdm;-m;8psk"
@@ -96,6 +96,5 @@ run_case(ofdm_narrow narrow.f32 "Hello narrow;-w;narrow;-m;qpsk;-r;r1_4" "-w;nar
 # it. The CONNECT rides the fixed DBPSK handshake profile: until 2026-11-10 a receiver demodulated
 # it with the preset's DQPSK on non-orthogonal carriers and no narrowband session could connect
 # (BUG-NARROW-MCDPSK-CONNECT).
-run_case(narrow_ping nb_ping.f32 "ping;-w;narrow" "-w;mcdpsk" "MC-DPSK +PING" "1")
 run_case(narrow_connect nb_connect.f32 "connect;-w;narrow" "-w;mcdpsk" "CONNECT from VE2ABC" "1")
 run_case(narrow_disconnect nb_disconnect.f32 "disconnect;-w;narrow" "-w;mcdpsk" "DISCONNECT" "1")

@@ -1,19 +1,20 @@
-// The close grace hears PINGs (BUG-DISCONNECT-GRACE-DEAF-TO-PING, INV-CLOSE-GRACE-PING-001).
+// The close grace hears calls (BUG-DISCONNECT-GRACE-DEAF-TO-PING, INV-CLOSE-GRACE-CALL-001).
 //
 // After the peer's DISCONNECT a station stays in the session for a grace, so that a peer which missed
 // the DISCONNECT ACK can repeat its DISCONNECT and be answered. Its receiver stayed on the session's
-// waveform in control-only receive, where no PING is ever detected, so a caller that redialled at once
+// waveform in control-only receive, where no call is ever detected, so a caller that redialled at once
 // - a mail client connects once per exchange - waited the whole grace (24 s wideband, ~70 s after a
-// 500 Hz session) plus a PING retry. A PING says its sender is idle (a peer still owed the ACK repeats
-// DISCONNECT, it does not call): the station now hears PINGs during the grace too, ends the grace on
-// one and answers it like any idle PING, on the PING's own bandwidth, while a repeated DISCONNECT is
-// still re-acknowledged.
+// 500 Hz session) plus a retry. A call says its sender is idle (a peer still owed the ACK repeats
+// DISCONNECT, it does not call): the station hears calls during the grace too, ends the grace on a
+// CRC-verified CONNECT addressed to it and answers it like any idle CONNECT, on the CONNECT's own
+// bandwidth, while a repeated DISCONNECT is still re-acknowledged and a CONNECT to another station
+// changes nothing. (Until 2026-12-10 a PING opened the call; its payload-absence verdict needed a
+// Monte-Carlo bench to show the peer's DISCONNECT could not pass for one. A CONNECT carries its CRC
+// and its destination, so that bench is gone with the PING.)
 //
 // A StationCore station (ModemEngine + ProtocolEngine, the GUI's and the TNC's shared core) answers a
 // wideband or a 500 Hz caller; every frame it hears is built by the caller's own ModemEngine in the
-// state that sends it. Then the bench half: the peer's repeated DISCONNECT (wideband OFDM, 500 Hz OFDM,
-// MC-DPSK) at low SNR never ends a grace, though an idle decoder calls a wideband OFDM anchor a PING
-// there (its LTS test has no power): only a PING whose payload absence is proven ends it.
+// state that sends it.
 
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/station_core.hpp"
@@ -70,19 +71,12 @@ double narrowShare(const std::vector<float>& s) {
 bool narrowAudio(const std::vector<float>& s) { return !s.empty() && narrowShare(s) > 0.8; }
 bool wideAudio(const std::vector<float>& s) { return !s.empty() && narrowShare(s) < 0.6; }
 
-std::vector<float> pingFrom(bool narrowband) {
+std::vector<float> connectFrom(bool narrowband, const char* to = "BRAVO", const char* from = "ALPHA") {
     ModemEngine caller;
     caller.setLogPrefix(narrowband ? "ALPHA-500" : "ALPHA");
     caller.setNarrowbandControl(narrowband);  // the operator's 500 Hz selection
-    return caller.transmitPing();
-}
-
-std::vector<float> connectFrom(bool narrowband) {
-    ModemEngine caller;
-    caller.setLogPrefix(narrowband ? "ALPHA-500" : "ALPHA");
-    caller.setNarrowbandControl(narrowband);
     return caller.transmit(v2::ConnectFrame::makeConnect(
-                               "ALPHA", "BRAVO",
+                               from, to,
                                protocol::ModeCapabilities::ALL | protocol::ModeCapabilities::PHY_MASK_V1,
                                static_cast<uint8_t>(WaveformMode::AUTO))
                                .serialize());
@@ -146,24 +140,25 @@ struct Station {
         return n;
     }
     static bool isCloseAck(const Keyed& k) { return k.disconnect_control; }
-    static bool isPong(const Keyed& k) { return k.context == "PONG audio"; }
-    const Keyed* lastPong() const {
-        for (auto it = keyed.rbegin(); it != keyed.rend(); ++it) {
-            if (isPong(*it)) return &*it;
+    // What the station keyed after the first `from` transmissions, its close's ACK copies left out
+    // (the grace repeats them on its own clock, whatever else is on the air).
+    std::vector<const Keyed*> answersSince(size_t from) const {
+        std::vector<const Keyed*> out;
+        for (size_t i = from; i < keyed.size(); ++i) {
+            if (!isCloseAck(keyed[i])) out.push_back(&keyed[i]);
         }
-        return nullptr;
+        return out;
     }
 };
 
-// One call: PING -> PONG, CONNECT -> CONNECT_ACK, a session on the call's bandwidth.
+// One call: CONNECT -> CONNECT_ACK on the call's bandwidth, a session on it.
 bool answerCall(Station& b, bool narrowband, uint32_t seed, const std::string& tag) {
     const size_t before = b.keyed.size();
-    b.hear(onAir(pingFrom(narrowband), seed));
-    const Keyed* pong = b.lastPong();
-    check(b.keyed.size() == before + 1 && pong != nullptr &&
-              (narrowband ? narrowAudio(pong->audio) : wideAudio(pong->audio)),
-          tag + ": the PING is answered with a " + (narrowband ? "narrowband" : "wideband") + " PONG");
     b.hear(onAir(connectFrom(narrowband), seed + 1, 6.0));
+    check(b.keyed.size() == before + 1 &&
+              (narrowband ? narrowAudio(b.keyed.back().audio) : wideAudio(b.keyed.back().audio)),
+          tag + ": the CONNECT is answered with a " + (narrowband ? "narrowband" : "wideband") +
+              " CONNECT_ACK");
     const bool connected = b.p.getState() == ConnectionState::CONNECTED;
     const bool on_band = narrowband ? b.negotiated == WaveformMode::OFDM_NARROW
                                     : b.negotiated == WaveformMode::OFDM_CHIRP;
@@ -173,8 +168,8 @@ bool answerCall(Station& b, bool narrowband, uint32_t seed, const std::string& t
 }
 
 // A session on `session_narrow`'s bandwidth, the peer's DISCONNECT, a repeated DISCONNECT inside the
-// grace, then a caller's PING on `caller_narrow`'s bandwidth and its CONNECT.
-void graceAnswersPing(bool session_narrow, bool caller_narrow, uint32_t seed) {
+// grace, a CONNECT to another station, then a caller's CONNECT on `caller_narrow`'s bandwidth.
+void graceAnswersCall(bool session_narrow, bool caller_narrow, uint32_t seed) {
     const std::string tag = std::string(session_narrow ? "500 Hz" : "wideband") + " session, " +
                             (caller_narrow ? "500 Hz" : "wideband") + " caller";
     std::printf("-- %s\n", tag.c_str());
@@ -204,132 +199,40 @@ void graceAnswersPing(bool session_narrow, bool caller_narrow, uint32_t seed) {
     const size_t acks_before = b.count(Station::isCloseAck);
     b.hear(onAir(disc, seed + 4, 0.5));
     check(b.count(Station::isCloseAck) == acks_before + 1 && b.p.peerClosedGraceActive(),
-          tag + ": a repeated DISCONNECT in the grace is re-acknowledged, and the grace runs on "
-                "(its anchor is not taken for a PING)");
-    b.quiet(1.0, seed + 5);
+          tag + ": a repeated DISCONNECT in the grace is re-acknowledged, and the grace runs on");
+    b.quiet(0.5, seed + 5);
 
-    // A caller's PING: the grace ends at once and the PING is answered on its own bandwidth.
-    const size_t pongs_before = b.count(Station::isPong);
-    b.hear(onAir(pingFrom(caller_narrow), seed + 6));
-    check(b.p.getState() == ConnectionState::DISCONNECTED && !b.p.closeGraceActive(),
-          tag + ": the PING ends the grace");
-    check(!b.m.closeGraceReceiveActive(), tag + ": the idle receiver stops with the grace");
-    const Keyed* pong = b.lastPong();
-    check(b.count(Station::isPong) == pongs_before + 1 && pong != nullptr &&
-              (caller_narrow ? narrowAudio(pong->audio) : wideAudio(pong->audio)),
-          tag + ": the PING is answered with a " + (caller_narrow ? "narrowband" : "wideband") +
-              " PONG");
+    // A third station calls a fourth: nothing changes here (a PING was every idle station's to
+    // answer, BUG-PING-ANSWERED-BY-ANY-STATION). Short tails: two 500 Hz CONNECTs (~9 s each) must
+    // both land inside a wideband session's 23.6 s grace.
+    const size_t keyed_before = b.keyed.size();
+    b.hear(onAir(connectFrom(caller_narrow, "DELTA", "CHARLY"), seed + 6, 1.0));
+    check(b.p.peerClosedGraceActive() && b.answersSince(keyed_before).empty(),
+          tag + ": a CONNECT to another station neither ends the grace nor is answered");
 
-    // The caller's CONNECT: a new session on the caller's bandwidth.
+    // The caller's CONNECT: the grace ends at once and the CONNECT is answered on its own bandwidth,
+    // a new session on the caller's bandwidth.
+    const size_t before_call = b.keyed.size();
     b.hear(onAir(connectFrom(caller_narrow), seed + 7, 6.0));
+    check(!b.p.closeGraceActive() && !b.m.closeGraceReceiveActive(),
+          tag + ": the CONNECT ends the grace, and the idle receiver stops with it");
+    const auto answers = b.answersSince(before_call);
+    check(answers.size() == 1 &&
+              (caller_narrow ? narrowAudio(answers[0]->audio) : wideAudio(answers[0]->audio)),
+          tag + ": the CONNECT is answered with a " + (caller_narrow ? "narrowband" : "wideband") +
+              " CONNECT_ACK");
     const WaveformMode want = caller_narrow ? WaveformMode::OFDM_NARROW : WaveformMode::OFDM_CHIRP;
     check(b.p.getState() == ConnectionState::CONNECTED && b.negotiated == want,
           tag + ": the caller's CONNECT becomes a session on its bandwidth");
     b.p.abort();
 }
 
-// White noise for an in-band (50-2950 Hz) SNR over the burst's own in-band power.
-std::vector<float> withNoise(const std::vector<float>& burst, double snr_db, uint32_t seed) {
-    FIRFilter band = FIRFilter::bandpass(201, 50.0f, 2950.0f, static_cast<float>(kFs));
-    double p = 0.0;
-    size_t n = 0;
-    for (float x : burst) {
-        const float y = band.process(x);
-        if (x != 0.0f) {
-            p += static_cast<double>(y) * y;
-            ++n;
-        }
-    }
-    const double inband_signal = n ? p / static_cast<double>(n) : 0.0;
-    const double inband_noise = inband_signal / std::pow(10.0, snr_db / 10.0);
-    const double sigma = std::sqrt(inband_noise * (kFs / 2.0) / 2900.0);
-    std::vector<float> air(kFs / 2, 0.0f);
-    air.insert(air.end(), burst.begin(), burst.end());
-    air.resize(air.size() + 3 * kFs, 0.0f);
-    std::mt19937 rng(seed);
-    std::normal_distribution<double> noise(0.0, sigma);
-    for (auto& v : air) v += static_cast<float>(noise(rng));
-    return air;
-}
-
-// What the grace's idle receiver makes of a frame at low SNR, against an idle station's verdict on the
-// same audio: `gate` counts the PINGs that would end a grace, `idle` the PINGs an idle station calls.
-struct Verdicts {
-    int idle = 0;
-    int gate = 0;
-};
-Verdicts graceVerdicts(const std::vector<float>& burst, double snr_db, int trials, uint32_t seed) {
-    Verdicts v;
-    for (int t = 0; t < trials; ++t) {
-        ModemEngine rx;
-        rx.setLogPrefix("BENCH");
-        rx.setSynchronousMode(true);
-        rx.setPingReceivedCallback([&](float) { ++v.idle; });
-        rx.setCloseGracePingGate([&] {
-            ++v.gate;
-            return false;  // count only; the primary's own idle verdict stays separate
-        });
-        rx.setCloseGraceReceive(true);
-        const auto air = withNoise(burst, snr_db, seed + static_cast<uint32_t>(t));
-        for (size_t i = 0; i < air.size(); i += kChunk) {
-            rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
-            rx.processRxBuffer();
-        }
-    }
-    return v;
-}
-
-void repeatedDisconnectNeverEndsAGrace() {
-    std::printf("-- the peer's repeated DISCONNECT at low SNR, heard by the grace's idle receiver\n");
-    struct Frame {
-        const char* name;
-        std::vector<float> audio;
-    };
-    const std::vector<Frame> frames = {
-        {"wideband OFDM DISCONNECT", disconnectFrom(WaveformMode::OFDM_CHIRP)},
-        {"500 Hz OFDM DISCONNECT", disconnectFrom(WaveformMode::OFDM_NARROW)},
-        {"MC-DPSK DISCONNECT", disconnectFrom(WaveformMode::MC_DPSK)},
-    };
-    constexpr int kTrials = 8;
-    for (const auto& f : frames) {
-        for (const double snr : {-3.0, 0.0, 3.0, 6.0}) {
-            const Verdicts v = graceVerdicts(f.audio, snr, kTrials, 700u + static_cast<uint32_t>(snr * 10));
-            std::printf("   %-26s %+4.0f dB: idle station PINGs %d/%d, grace-ending PINGs %d/%d\n", f.name,
-                        snr, v.idle, kTrials, v.gate, kTrials);
-            char what[160];
-            std::snprintf(what, sizeof(what), "%s at %+.0f dB never ends a grace", f.name, snr);
-            check(v.gate == 0, what);
-        }
-    }
-    // And a real PING ends one: always at 10 dB; the rate below is the reach of the proof.
-    const auto wping = pingFrom(false);
-    const auto nping = pingFrom(true);
-    for (const double snr : {10.0, 3.0, 0.0, -3.0}) {
-        const Verdicts w = graceVerdicts(wping, snr, kTrials, 900u + static_cast<uint32_t>(snr * 10));
-        const Verdicts n = graceVerdicts(nping, snr, kTrials, 950u + static_cast<uint32_t>(snr * 10));
-        std::printf("   PING %+4.0f dB: wideband grace-ending %d/%d (idle %d), 500 Hz %d/%d (idle %d)\n",
-                    snr, w.gate, kTrials, w.idle, n.gate, kTrials, n.idle);
-        if (snr >= 10.0) {
-            check(w.gate == kTrials && n.gate == kTrials,
-                  "a PING at 10 dB ends a grace, wideband and 500 Hz alike");
-        }
-    }
-}
-
 }  // namespace
 
-// Two CTest entries: the station half (CloseGracePing) and, with --bench, the Monte-Carlo bench
-// (CloseGracePingBench, 160 fresh receivers: label "slow", 26 min under ASan).
-int main(int argc, char** argv) {
-    const bool bench = argc > 1 && std::string(argv[1]) == "--bench";
-    if (bench) {
-        repeatedDisconnectNeverEndsAGrace();
-    } else {
-        graceAnswersPing(/*session_narrow=*/false, /*caller_narrow=*/false, 100);
-        graceAnswersPing(/*session_narrow=*/false, /*caller_narrow=*/true, 200);
-        graceAnswersPing(/*session_narrow=*/true, /*caller_narrow=*/false, 300);
-    }
-    const char* name = bench ? "CloseGracePingBench" : "CloseGracePing";
-    std::printf("%s: %s\n", name, failures == 0 ? "PASS" : "FAIL");
+int main() {
+    graceAnswersCall(/*session_narrow=*/false, /*caller_narrow=*/false, 100);
+    graceAnswersCall(/*session_narrow=*/false, /*caller_narrow=*/true, 200);
+    graceAnswersCall(/*session_narrow=*/true, /*caller_narrow=*/false, 300);
+    std::printf("CloseGraceCall: %s\n", failures == 0 ? "PASS" : "FAIL");
     return failures == 0 ? 0 : 1;
 }

@@ -233,7 +233,6 @@ MeasuredSNR measureEstimatedSNR(float snr_db, uint32_t seed, const Bytes& payloa
     feedInChunks(decoder, audio);
     while (decoder.hasFrame()) {
         auto result = decoder.getFrame();
-        if (result.is_ping) continue;
         if (result.success) out.decoded = true;
         if (result.has_ofdm_broadband_snr_db &&
             std::isfinite(result.ofdm_broadband_snr_db)) {

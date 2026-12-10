@@ -697,10 +697,6 @@ if(ULTRA_BUILD_TOOLS)
     # after a chirp (the production waveform + turbo seed solve; no decoder change).
     add_executable(mcdpsk_seed_junk tools/mcdpsk_seed_junk.cpp)
     target_link_libraries(mcdpsk_seed_junk PRIVATE ultra_modem_engine_tools)
-    # The idle receiver's PING verdict on PINGs and handshake frames through a noise bed
-    # (ModemEngine at both ends, OTASim's channel models; INV-PING-SPECTRAL-001).
-    add_executable(ping_verdict_bench tools/ping_verdict_bench.cpp)
-    target_link_libraries(ping_verdict_bench PRIVATE ultra_modem_engine_tools)
 
     # The OFDM LTS fading index per channel cell through the production modem (one persistent
     # channel and connected decoder per session; BUG-OFDM-FADING-INDEX-READS-AWGN-AS-GOOD).

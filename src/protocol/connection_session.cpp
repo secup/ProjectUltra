@@ -44,46 +44,56 @@ bool Connection::connect(const std::string& remote_call) {
     // This station's own call: a call parked for the operator will not be answered.
     releaseParkedCall("this station places its own call");
 
-    LOG_MODEM(INFO, "Connection: Connecting to %s (starting with PING probe)", remote_call_.c_str());
+    LOG_MODEM(INFO, "Connection: Connecting to %s", remote_call_.c_str());
 
     // Use current connect_waveform_ (can be pre-set via setInitialConnectWaveform)
     // Notify the modem of the waveform to use
     if (on_connect_waveform_changed_) {
         on_connect_waveform_changed_(connect_waveform_);
     }
-
-    // Start with PROBING state - send PING for fast presence check
-    state_ = ConnectionState::PROBING;
-    ping_retry_count_ = 0;
-    probe_defer_ms_ = 0;
-    first_ping_pending_ = false;
-    timeout_remaining_ms_ = pingTimeoutMsForCurrentProfile() + pingRetryJitterMs();  // first retry jittered too
-
-    // Send PING (modem will generate preamble + "ULTR")
-    if (on_ping_tx_) {
-        // INV-PING-LBT-001: listen before keying the FIRST PING too, as every retry does
-        // (BUG-SIMULTANEOUS-PING-LOCKSTEP). A half-duplex station that is transmitting hears nothing:
-        // a PING keyed over its frame is lost whole or loses its up-chirp, and the call waits a PING
-        // timeout (20-30 s) for the retry. The usual case is a redial straight after a session: the
-        // peer, in its close grace, is still keying its proactive DISCONNECT ACK copies
-        // (BUG-DISCONNECT-GRACE-DEAF-TO-PING). The PROBING tick keys it once the channel reads clear,
-        // held at most one PING timeout (a channel that never reads quiet is keyed over).
-        if (handshakeChannelBusy()) {
-            LOG_MODEM(INFO, "Connection: channel busy - the first PING waits for it to clear "
-                            "(listen before talk)");
-            first_ping_pending_ = true;
-            timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
-            return true;
-        }
-        LOG_MODEM(INFO, "Connection: Sending PING via %s",
-                  waveformModeToString(connect_waveform_));
-        on_ping_tx_();
-    } else {
-        // Fallback: no ping callback, send CONNECT directly
-        LOG_MODEM(WARN, "Connection: No ping callback, sending CONNECT directly");
-        sendFullConnect();
+    // The modem's per-call state starts afresh: the call's CONNECT count (its first CONNECT is the
+    // DBPSK form, every retry the M-FSK one), the call's bandwidth, the reverse link's tone reading.
+    // A presence probe (PING) did this until 2026-12-10; the CONNECT now opens the call.
+    if (on_outbound_call_start_) {
+        on_outbound_call_start_();
     }
 
+    state_ = ConnectionState::CONNECTING;
+    connect_retry_count_ = 0;
+    connect_defer_ms_ = 0;
+    first_connect_pending_ = false;
+    outbound_forced_modulation_ = config_.forced_modulation;
+    outbound_forced_code_rate_ = config_.forced_code_rate;
+    const EnvironmentForcedDataProfile environment_force = forcedDataProfileFromEnvironment();
+    if (environment_force.malformed) {
+        LOG_MODEM(ERROR,
+                  "Connection: malformed ULTRA_FORCE_DATA_MOD/RATE profile; "
+                  "ignoring the environment override as one unit");
+    }
+    if (environment_force.forced()) {
+        if (environment_force.modulation != Modulation::AUTO) {
+            outbound_forced_modulation_ = environment_force.modulation;
+        }
+        if (environment_force.code_rate != CodeRate::AUTO) {
+            outbound_forced_code_rate_ = environment_force.code_rate;
+        }
+    }
+
+    // INV-CONNECT-LBT-001: listen before keying the FIRST CONNECT too, as every retry does
+    // (BUG-SIMULTANEOUS-PING-LOCKSTEP). A half-duplex station that is transmitting hears nothing:
+    // a CONNECT keyed over its frame is lost whole or loses its chirp, and the call waits a retry
+    // interval (20-38 s) for the next one. The usual case is a redial straight after a session: the
+    // peer, in its close grace, is still keying its proactive DISCONNECT ACK copies
+    // (BUG-DISCONNECT-GRACE-DEAF-TO-PING). The CONNECTING tick keys it once the channel reads clear,
+    // held at most one retry interval (a channel that never reads quiet is keyed over).
+    if (handshakeChannelBusy()) {
+        LOG_MODEM(INFO, "Connection: channel busy - the first CONNECT waits for it to clear "
+                        "(listen before talk)");
+        first_connect_pending_ = true;
+        timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
+        return true;
+    }
+    sendCallConnect(/*retry=*/false);
     return true;
 }
 
@@ -344,10 +354,9 @@ void Connection::disconnect() {
     }
 
     // A connect attempt that has not reached CONNECTED is cancelled outright: there is no peer
-    // session to close. PROBING (the PING phase) included: a host that hangs up or sends
-    // DISCONNECT while we are still pinging must not leave the retries running and every later
-    // CONNECT refused (GitHub #38).
-    if (state_ == ConnectionState::CONNECTING || state_ == ConnectionState::PROBING) {
+    // session to close. A host that hangs up or sends DISCONNECT while we are still calling must
+    // not leave the retries running and every later CONNECT refused (GitHub #38).
+    if (state_ == ConnectionState::CONNECTING) {
         enterDisconnected("Cancelled");
         return;
     }
@@ -465,8 +474,7 @@ void Connection::abortTxNow() {
     timeout_remaining_ms_ = 0;
     connect_retry_count_ = 0;
     connect_defer_ms_ = 0;
-    ping_retry_count_ = 0;
-    probe_defer_ms_ = 0;
+    first_connect_pending_ = false;
     // A half-open responder keeps its cached CONNECT_ACK (and its wait): it is replayed only for the
     // peer's own CONNECT retry, never on a timer, so Stop TX has nothing to stop there; cleared, the
     // retry of the session's own peer was NAKed (BUG-STOP-TX-NAKS-OWN-PEER). Every path that leaves
@@ -474,7 +482,6 @@ void Connection::abortTxNow() {
 
     // Stop transient connection attempts immediately.
     if (aborting_disconnect_teardown ||
-        state_ == ConnectionState::PROBING ||
         state_ == ConnectionState::CONNECTING ||
         state_ == ConnectionState::DISCONNECTING) {
         emitFailedMessageRecords(failed_message_records);
@@ -551,9 +558,8 @@ void Connection::maybeConfirmResponderHandshake(const char* evidence) {
     // Initial data mode is already carried in CONNECT_ACK.
 }
 
-// Carrier sense for the handshake's retries (PING, CONNECT): keyed ourselves, the energy query, or a
-// chirp the decoder locked within one CONNECT airtime - the peer's PING or CONNECT, whose body may
-// still be on the air. The energy query alone is OFDM-only and reads idle for every handshake frame
+// Carrier sense for the call's CONNECTs: keyed ourselves, the energy query, or a chirp the decoder
+// locked within one CONNECT airtime - the peer's CONNECT, whose body may still be on the air. The energy query alone is OFDM-only and reads idle for every handshake frame
 // (the peer sits at the noise floor there), so on its own the retries' listen-before-talk
 // would never hear the peer (BUG-SIMULTANEOUS-CALL-FADING).
 bool Connection::handshakeChannelBusy() const {
@@ -973,45 +979,21 @@ int Connection::disconnectAckMaxProactiveRepeats() const {
     return allowed;
 }
 
-// A random extra wait before each PING retry. Two stations that call each other at the same moment
-// with identical retry timers send each PING, on half-duplex radios, while the other station is
-// keyed for its own, and neither ever hears the other (BUG-SIMULTANEOUS-CALL-LOCKSTEP). Two PINGs
-// collide while their offset is under w = one PING on
-// the air plus T/R (~1.6 s). With a uniform extra wait over J on each side, a retry collides again
-// with p ~ 1 - (1 - w/J)^2: J = 2.8 s gives p ~ 0.8. J = half the
-// retry timeout (10 s on the 20 s profile) gives p ~ 0.3, four straight collisions ~1 %, for an
-// average extra wait of J/2 per retry. Seeded per station (callsign hash and clock).
-uint32_t Connection::pingRetryJitterMs() {
-    return retryJitterMs(pingTimeoutMsForCurrentProfile() / 2u);
-}
-
 // Uniform 0..span_ms from this station's own generator (seeded from its clock and callsign): two
 // stations retrying the same exchange drift apart instead of colliding in lockstep.
 uint32_t Connection::retryJitterMs(uint32_t span_ms) {
-    if (ping_jitter_rng_state_ == 0) {
+    if (retry_jitter_rng_state_ == 0) {
         const uint64_t clock = static_cast<uint64_t>(
             std::chrono::steady_clock::now().time_since_epoch().count());
-        ping_jitter_rng_state_ =
+        retry_jitter_rng_state_ =
             (clock ^ (static_cast<uint64_t>(v2::hashCallsign(local_call_)) << 20)) | 1ULL;
     }
     // xorshift64*
-    ping_jitter_rng_state_ ^= ping_jitter_rng_state_ >> 12;
-    ping_jitter_rng_state_ ^= ping_jitter_rng_state_ << 25;
-    ping_jitter_rng_state_ ^= ping_jitter_rng_state_ >> 27;
-    const uint64_t r = ping_jitter_rng_state_ * 2685821657736338717ULL;
+    retry_jitter_rng_state_ ^= retry_jitter_rng_state_ >> 12;
+    retry_jitter_rng_state_ ^= retry_jitter_rng_state_ << 25;
+    retry_jitter_rng_state_ ^= retry_jitter_rng_state_ >> 27;
+    const uint64_t r = retry_jitter_rng_state_ * 2685821657736338717ULL;
     return static_cast<uint32_t>((r >> 32) % (static_cast<uint64_t>(span_ms) + 1u));
-}
-
-uint32_t Connection::pingTimeoutMsForCurrentProfile() const {
-    // DBPSK MC-DPSK PING/PONG detection has to wait through the same slower
-    // training/ref energy check as CONNECT detection. Keeping the
-    // standard timer unchanged avoids slowing normal retries while preventing
-    // robust DBPSK probe retries from overlapping the following CONNECT.
-    const bool robust_dbpsk_probe =
-        connect_waveform_ == WaveformMode::MC_DPSK &&
-        (config_.forced_modulation == Modulation::DBPSK ||
-         config_.mc_dpsk_samples_per_symbol >= 1024);
-    return robust_dbpsk_probe ? ROBUST_LOW_PING_TIMEOUT_MS : PING_TIMEOUT_MS;
 }
 
 void Connection::enterConnected(bool automatic_rate_allowed) {

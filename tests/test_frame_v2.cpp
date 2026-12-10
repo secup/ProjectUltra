@@ -113,8 +113,8 @@ void test_callsign_hashing() {
     }
 }
 
-void test_callsign_validation_and_ping() {
-    TEST("callsign validation and ping frame") {
+void test_callsign_validation() {
+    TEST("callsign validation") {
         assert(sanitizeCallsign("va2mvr/p!?") == "VA2MVR/P");
         assert(sanitizeCallsign("w1aw") == "W1AW");
         assert(isValidCallsign("W1AW"));
@@ -122,18 +122,6 @@ void test_callsign_validation_and_ping() {
         assert(!isValidCallsign("AB"));
         assert(!isValidCallsign("TOO-LONG-CALL"));
         assert(!isValidCallsign("BAD?"));
-
-        auto ping = PingFrame::serialize();
-        assert(ping.size() == PingFrame::SIZE);
-        assert(PingFrame::isPing(ping));
-        assert(PingFrame::isPing(ping.data(), ping.size()));
-
-        Bytes short_ping = {0x55, 0x4C, 0x54};
-        assert(!PingFrame::isPing(short_ping));
-
-        auto corrupt_ping = ping;
-        corrupt_ping[3] ^= 0x01;
-        assert(!PingFrame::isPing(corrupt_ping));
 
         PASS();
     } catch (const std::exception& e) {
@@ -1600,7 +1588,7 @@ int main() {
 
     test_callsign_hashing();
     test_callsign_hash_never_reserved();
-    test_callsign_validation_and_ping();
+    test_callsign_validation();
     test_channel_report_and_quantizers();
     test_control_frame_size();
     test_control_frame_roundtrip();

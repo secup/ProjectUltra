@@ -33,7 +33,7 @@ struct FakeProtocolEngine : ProtocolEnginePort {
     std::string local_call;
     std::string remote_call;
     bool auto_accept = true;     // the real engine's default
-    bool answer_probes = true;   // the real engine's default
+    bool answer_calls = true;   // the real engine's default
     bool connect_result = true;
     int set_local_calls = 0;
     int connect_calls = 0;
@@ -63,8 +63,8 @@ struct FakeProtocolEngine : ProtocolEnginePort {
         return local_call;
     }
 
-    void setAnswerProbes(bool answer) override {
-        answer_probes = answer;
+    void setAnswerCalls(bool answer) override {
+        answer_calls = answer;
     }
 
     void setAutoAccept(bool enabled) override {
@@ -88,7 +88,7 @@ struct FakeProtocolEngine : ProtocolEnginePort {
         ++connect_calls;
         remote_call = remote;
         if (connect_result) {
-            state = ConnectionState::PROBING;
+            state = ConnectionState::CONNECTING;
         }
         return connect_result;
     }
@@ -388,15 +388,15 @@ int main() {
 
     runner.run("a new bridge takes no calls until LISTEN ON", [] {
         // BUG-TNC-ANSWERS-WHILE-NOT-LISTENING: the engine defaults to auto-accept and answering
-        // PINGs; a TNC whose host never said LISTEN ON must do neither.
+        // calls; a TNC whose host never said LISTEN ON must do neither.
         Harness h;
         expect(!h.engine.auto_accept, "a new bridge must not auto-accept calls");
-        expect(!h.engine.answer_probes, "a new bridge must not answer PING probes");
+        expect(!h.engine.answer_calls, "a new bridge must not answer calls");
         h.bridge.setListen(true);
-        expect(h.engine.auto_accept && h.engine.answer_probes,
+        expect(h.engine.auto_accept && h.engine.answer_calls,
                "LISTEN ON must accept calls and answer probes");
         h.bridge.setListen(false);
-        expect(!h.engine.auto_accept && !h.engine.answer_probes,
+        expect(!h.engine.auto_accept && !h.engine.answer_calls,
                "LISTEN OFF must stop both");
     });
 
@@ -571,7 +571,7 @@ int main() {
         Harness h;
         h.bridge.setMyCall({"VK2A"});
         h.bridge.start();
-        h.engine.emitConnection(ConnectionState::PROBING, "VK2B");
+        h.engine.emitConnection(ConnectionState::CONNECTING, "VK2B");
         h.engine.emitConnection(ConnectionState::DISCONNECTED, "timeout");
         expect(h.sink.disconnected == 1, "disconnected event not posted");
     });
@@ -611,12 +611,12 @@ int main() {
         expect(h.sink.incoming == std::vector<std::string>({"VK2CALL"}), "incoming call mismatch");
     });
 
-    runner.run("LISTEN ASK answers probes but parks calls for the host", [] {
+    runner.run("LISTEN ASK answers calls but parks them for the host", [] {
         Harness h;
         h.engine.state = ConnectionState::DISCONNECTED;
         expect(h.bridge.setListenAsk(), "the real bridge supports LISTEN ASK");
         expect(!h.engine.auto_accept, "LISTEN ASK must not auto-accept");
-        expect(h.engine.answer_probes, "LISTEN ASK must answer PING probes (callers find us)");
+        expect(h.engine.answer_calls, "LISTEN ASK must answer calls (callers find us)");
         expect(h.bridge.getState() == ultra::tnc::State::LISTENING, "state should be LISTENING");
         expect(h.bridge.acceptCall() && h.engine.accept_calls == 1, "ACCEPT reaches the engine");
         expect(h.bridge.rejectCall() && h.engine.reject_calls == 1, "REJECT reaches the engine");
@@ -711,7 +711,7 @@ int main() {
         // Bridge's wirePECallbacks() runs in start() and registers an
         // engine callback that in turn invokes the user callback.
         h.bridge.start();
-        h.engine.emitConnection(ConnectionState::PROBING, "VK2B");
+        h.engine.emitConnection(ConnectionState::CONNECTING, "VK2B");
         expect(fired, "user callback should be invoked when engine emits");
     });
 
@@ -750,10 +750,10 @@ int main() {
             return true;
         });
         h.bridge.setListen(true);
-        expect(h.engine.auto_accept && h.engine.answer_probes, "listening before");
+        expect(h.engine.auto_accept && h.engine.answer_calls, "listening before");
         expect(h.bridge.setMonitor(true), "MONITOR ON from idle");
         expect(h.bridge.monitoring(), "monitoring");
-        expect(!h.engine.auto_accept && !h.engine.answer_probes, "a monitor answers nothing");
+        expect(!h.engine.auto_accept && !h.engine.answer_calls, "a monitor answers nothing");
         expect(h.engine.drop_parked_calls >= 1, "a parked call is dropped");
         expect(handler_calls == std::vector<bool>({true}), "the host binary's monitor starts");
         expect(h.bridge.setMonitor(false), "MONITOR OFF");
@@ -765,7 +765,7 @@ int main() {
         busy.engine.state = ConnectionState::CONNECTED;
         expect(!busy.bridge.setMonitor(true), "MONITOR ON refused while connected");
         expect(!busy.bridge.monitoring(), "not monitoring");
-        busy.engine.state = ConnectionState::PROBING;
+        busy.engine.state = ConnectionState::CONNECTING;
         expect(!busy.bridge.setMonitor(true), "MONITOR ON refused while calling");
     });
 
@@ -777,7 +777,7 @@ int main() {
         expect(h.engine.connect_calls == 0, "a monitor places no call");
         expect(h.sink.disconnected == 1, "the refused call is reported over");
         h.bridge.setListen(true);
-        expect(!h.engine.auto_accept && !h.engine.answer_probes, "a monitor does not listen");
+        expect(!h.engine.auto_accept && !h.engine.answer_calls, "a monitor does not listen");
         expect(!h.bridge.setListenAsk(), "a monitor does not listen (ASK)");
         // Audio that reached the TX queue anyway is dropped before it can key the radio.
         h.audio.queueTxSamples({0.1f, 0.2f, 0.3f});

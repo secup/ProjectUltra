@@ -1085,6 +1085,12 @@ at -6.0 / -3.7 dB with the lift disabled).
 
 ### INV-HANDSHAKE-FAST-001: only an initiator's first CONNECT may be the fast frame; a reply mirrors (2026-12-04)
 
+**Since 2026-12-10 (PING/PONG removed) no station sends the fast frame:** the first CONNECT's choice read
+the PONG's in-band reading, and a call now opens with the CONNECT itself, so every first CONNECT is the
+robust frame (`ModemEngine::armHandshakeFrameEncoding`). (2) and (3) below still run - a reply mirrors a
+fast peer, and the idle receiver still tries the fast frame first - and are logged for deletion
+(`docs/REMOVAL_BACKLOG.md`).
+
 **Rule:** the FAST handshake frame (`handshake_mfsk.hpp`, `ModemEngine::fastHandshakeForFirstConnect`; its switch `ULTRA_FAST_HANDSHAKE` was deleted 2026-12-04, auto is the only behaviour) is the
 M-FSK handshake frame's single R1/2 codeword (`handshake_mfsk::wireBytes`, header codeword count 1) on the
 DBPSK control carriers - half the symbols of the 2-codeword R1/4 frame. (1) Only an initiator's FIRST
@@ -1335,109 +1341,79 @@ the 4-carrier 500 Hz profile keeps DBPSK (`handshake_mfsk::fits`). Judged on the
 `CallBandwidth` (`connectRetryStaysOnTheCallBandwidth`: the retry is the 500 Hz DBPSK frame, a wideband
 caller's is wideband, a half-open 500 Hz station replays its CONNECT_ACK on 500 Hz).
 
-### INV-HANDSHAKE-002: only a payload-free PING is decided early
+### INV-HANDSHAKE-002: RETIRED 2026-12-10 (was: only a payload-free PING is decided early)
 
-**Rule:** a disconnected MC-DPSK frame is first released at `pingWindowSamples()` — exactly the
-span PATH1's silence test reads (training skip + check window; `decodeCurrentFrame` asserts the
-two agree). PATH1 may emit a PING there; any other outcome holds the frame, with
-`sync_position_` untouched, until the full control requirement has arrived, so the CW0 /
-fixed-CONNECT decode, the pre-LDPC guards and PATH2 never see a shorter slice than before.
-**Why:** the verdict used to wait for a whole one-codeword slot (1.92 s) it never reads; PING and
-PONG each cost 1.6 s more than their content. **Test:** `PingDetector`, `StreamingMCDPSK`,
-`UltraTncSimAudio`; GUI gate PONG at 3.5 s instead of 6.7 s.
-**Silence in the band (2026-12-04):** PATH1's silence test passes on the raw gap/training ratio OR
-the same ratio through the signal-band FIR (`PingFrameDecision::inband_ratio`). An unfiltered receive
-path (an SDR, a wide sound-card path, the OTASim wideband default) let broadband noise lift the raw
-ratio of a silent gap to 0.58-0.95 at 20 dB in-band SNR, so the early verdict never fired on wideband
-and every PING and PONG waited for PATH2 again (connect 17.0 s). **Test:** `StreamingFramePolicy`
-(`test_ping_silence_in_band`); GUI wideband connect 17.0 -> 14.5 s at AWGN 20 and Moderate 15.
-**The noise-gap verdict at the window (2026-12-04):** the same window also takes the verdict
-`pingVerdictBeforeDecodeAllowed` gives - the gap reads as noise (INV-PING-SPECTRAL-001) and either no CONNECT
-can be on the air yet (it has neither PONGed nor keyed a PING of its own: in a call collision the peer
-answers our PING with a CONNECT; `own_ping_keyed_`; INV-HALF-DUPLEX-REPLY-001) or a payload would have
-stood out. Until then that verdict was reached only after the CW0 slice arrived and failed to decode: below
-the silence ratio's reach (training under ~5 dB in its band) every PING and PONG waited one handshake
-codeword more, 3.4 s per side on 500 Hz and 1.6 s on wideband (BUG-PING-NOISE-VERDICT-AFTER-CW0).
-**Test:** `StreamingMCDPSK` (`runNoisyPingEarlyVerdict`: AWGN -3 / 0 dB, called 0.2-0.3 s after the
-PING's end; 1.0 s wideband / 3.6 s 500 Hz before); GUI 500 Hz AWGN 0 dB connect 31.6 -> 24.9 s.
+PING/PONG were removed: a call opens with its CONNECT. A disconnected MC-DPSK lock is held until its
+full fixed CONNECT frame has arrived and is decoded (`peekMcDpskFirstCodeword` -> the fixed-CONNECT
+wait); a weak first-codeword peek proves nothing about a two-codeword frame and goes on to that wait
+(`rejectFalseLockOnWeakLlrs`). The early release at the PING window (`pingWindowSamples`) and every PING
+verdict (PATH1 silence, the noise-gap verdict, PATH2 after a failed decode, the robust chirp-lock emit)
+were deleted with it.
 
-### INV-HALF-DUPLEX-REPLY-001: no reply is keyed over a frame that may still be arriving (2026-11-13)
+### INV-HALF-DUPLEX-REPLY-001: no reply is keyed over a frame that may still be arriving (2026-11-13; restated 2026-12-10)
 
-**Rule:** once a CONNECT may be on the air - this disconnected decoder has called a frame a PING,
-so a PONG went out (`StreamingDecoder::connect_frame_plausible_`, cleared on every session-state
-change) - a receiver may call a chirp-locked slice a PING before the full fixed CONNECT has arrived
-only on PROVEN payload absence (`streaming_frame_policy::payloadAbsenceProvenBeforeDecode`): the gap
-after the training is ratiometrically silent, or it reads as noise where a payload would have stood
-out (the frame's own training, its signal taken down by `kPingGapInformativeMarginDb`, would still have
-been seen: INV-PING-SPECTRAL-001). Otherwise
-the full fixed CONNECT is decoded first, and only after that decode fails may PATH2 call the frame a
-PING; its PONG then leaves after the frame did. Before the first PONG no CONNECT can be on the air (an
-initiator sends one only after a PONG), and a noise-level gap still answers at once
-(`pingVerdictBeforeDecodeAllowed`). Every pre-decode PING site (the CW0-peek wait decision, the
-pre-LDPC robust emit) goes through it, in the shared decoder (GUI, TNC, CLI). **Why:** a half-duplex radio is deaf while keyed. The 1.5x noise-gap
-gate calls every payload under about +1 dB in-band "noise", so at -4.5 dB in-band the responder
-called each CONNECT retry a PING 3.4 s into the 4.8 s frame and keyed over its last 1.6 s - nine
-retries destroyed by the responder itself (BUG-PONG-JAMS-WEAK-CONNECT). The code had called that PONG
-a no-op because the initiator is transmitting: true on the full-duplex simulator before 2026-11-11.
-**Test:** `StreamingFramePolicy` (`test_weak_connect_is_not_a_ping_before_decode`); GUI ITU Good -3 dB
-and realistic radio (`--tx-model hardware --tx-pa on --clock-ppm 50`) at Good 5 dB, seed 65 (both
-never connected before); `test_ultra_tnc_sim_audio` with `ULTRA_TNC_TEST_SNR_DB=0` (the TNC never
-connected at AWGN 0 dB before: it PONGed over even the first CONNECT).
+**Rule:** an idle station replies only to a frame it has decoded in full: the CONNECT (its tone
+CONNECT_ACK), CRC-checked. No decision is taken on a partial slice of a frame that may still be on the
+air - the receiver holds a disconnected MC-DPSK lock for the whole fixed CONNECT frame
+(INV-HANDSHAKE-002, retired form). **Why:** a half-duplex radio is deaf while keyed. Until 2026-12-10 a
+receiver could call a slice a PING before the full CONNECT had arrived and PONG over its last 1.6 s
+(BUG-PONG-JAMS-WEAK-CONNECT, 2026-11-13: at -4.5 dB in-band nine CONNECT retries destroyed by the
+responder itself); the rule then needed proven payload absence (`payloadAbsenceProvenBeforeDecode`).
+With PING/PONG gone there is no pre-decode reply left to guard. **Test:** `StreamingMCDPSK`, GUI ITU Good
+-3 dB and the realistic radio (`--tx-model hardware --tx-pa on --clock-ppm 50`) at Good 5 dB.
 
-### INV-CLOSE-GRACE-PING-001: a close grace hears PINGs, and a proven PING ends it (2026-12-06)
+### INV-CLOSE-GRACE-CALL-001: a close grace hears calls, and a CONNECT addressed to the station ends it (2026-12-10; was INV-CLOSE-GRACE-PING-001, 2026-12-06)
 
 **Rule:** while a close grace runs - the peer's DISCONNECT is in hand (the responder's grace, or a crossed
 close's; `Connection::closeGraceActive`) and the station only re-acknowledges a repeat of it - the
 station hears both the session's control frames (the repeated DISCONNECT, control-only receive on the
-session's waveform, as before) and idle PINGs: `StationCore::tick` runs the modem's close-grace idle
-receiver (`ModemEngine::setCloseGraceReceive`: a third StreamingDecoder, disconnected MC-DPSK, the
-wideband chirp with the 500 Hz one as its dual listen, INV-CALL-BANDWIDTH-001) beside the session's
-decoders. Its only output is a PING, and only one whose payload absence is PROVEN
-(`DecodeResult::ping_payload_absence_proven` = `payloadAbsenceProvenBeforeDecode`: a ratiometrically
-silent window, or a noise gap where the training says a payload would have shown): the peer's repeated
-DISCONNECT is the frame the grace waits for and may be the one on the air (INV-HALF-DUPLEX-REPLY-001),
-and an idle decoder calls a wideband OFDM anchor a PING below ~3 dB, where the LTS test has no power. A
-proven PING ends the grace at once (`Connection::endCloseGraceForPing`, through the modem's PING gate;
-not when the station takes no calls) and then goes the idle path: the call's bandwidth is the PING's
-chirp's, set after the session's end reset it (`ModemEngine::notePingHeard`; StationCore takes the
-OFDM_NARROW override from `narrowbandCall()`, not the primary decoder, which the end has just reset),
-PONG behind the front end's carrier sense, and every decoder is told a CONNECT may follow
-(`transmitPong` -> `noteConnectMayFollow`). A closer without the peer's DISCONNECT keeps waiting for its
-ACK: an anonymous PING does not tell it the peer heard the DISCONNECT.
-**Why:** a PING proves its sender is idle - a peer still owed the DISCONNECT ACK repeats DISCONNECT, it
-does not call. Until 2026-12-06 the grace (23.6 s wideband, 71.8 s after a 500 Hz session) ran on a
-receiver that never detects a PING (`preparePingWindow`: disconnected MC-DPSK only) and a connection
-that answers PINGs only while DISCONNECTED, so a redial waited the grace plus a PING retry (TNC
-reconnect 38-44 s against 11.3 s; bw_switch 86-90 s; BUG-DISCONNECT-GRACE-DEAF-TO-PING). The cost of
-ending a grace on a third station's PING while the peer still lacks every ACK copy: the peer's close
-ends on its own hard timeout, as when every copy fades.
-**Test:** `CloseGracePing` (StationCore stations: a wideband session with a wideband and a 500 Hz caller,
-a 500 Hz session with a wideband caller - a repeated DISCONNECT is re-acknowledged and the grace runs
-on, the PING ends it and is answered on its own bandwidth, the caller's CONNECT becomes a session on its
-bandwidth; with `--bench`, CTest `CloseGracePingBench` (label slow): the peer's DISCONNECT - wideband OFDM, 500 Hz OFDM, MC-DPSK - at -3..+6 dB never ends a
-grace, a PING at 10 dB always does), `ConnectionAdaptive` (`test_ping_ends_close_grace`: every
-waveform, crossed close, a closer, not taking calls), `UltraGuiOtaClient` (StationCore owns it).
+session's waveform) and new calls: `StationCore::tick` runs the modem's close-grace idle receiver
+(`ModemEngine::setCloseGraceReceive`: a third StreamingDecoder, disconnected MC-DPSK, the wideband chirp
+with the 500 Hz one as its dual listen, INV-CALL-BANDWIDTH-001) beside the session's decoders. Its only
+output is a CRC-verified CONNECT (`ModemEngine::onIdleReceiverFrame`), and only one addressed to this
+station ends the grace: the modem's call gate (`setCloseGraceCallGate` -> `Connection::endCloseGraceForCall`)
+checks the CONNECT's destination hash against the local callsign's and that the station takes calls
+(`answer_calls`, TNC LISTEN). The CONNECT then goes the idle path: the call's bandwidth is its chirp's,
+the peer CFO and handshake framing are noted, and the frame is delivered to the protocol with the
+evidence a session decoder's frame carries (`ModemEngine::deliverIdleReceiverFrame`: its SNR metrics into
+the engine's stats, its physical reading into the just-reset primary decoder's ring, the decode observer),
+which answers it as any idle CONNECT. A closer without the peer's DISCONNECT keeps waiting for its ACK.
+**Why:** a CONNECT to this station proves its sender is idle - a peer still owed the DISCONNECT ACK
+repeats DISCONNECT, it does not call. Until 2026-12-06 a redial waited the whole grace (23.6 s wideband,
+71.8 s after a 500 Hz session) plus a retry (BUG-DISCONNECT-GRACE-DEAF-TO-PING). A CRC-verified frame
+addressed to us replaces the PING's payload-absence proof: the peer's repeated DISCONNECT, or an OFDM
+anchor, can no longer end a grace (they never decode as a CONNECT to us). The cost of ending a grace on
+a call while the peer still lacks every ACK copy: the peer's close ends on its own hard timeout.
+**Test:** `CloseGraceCall` (StationCore stations: a repeated DISCONNECT is re-acknowledged and the grace
+runs on; a CONNECT to the station ends it and becomes a session on its bandwidth, negotiated on the
+CONNECT's own SNR; a CONNECT to another station does not), `ConnectionAdaptive` (`test_call_ends_close_grace`: every waveform, crossed close, a
+closer, not taking calls, another station's call), `UltraGuiOtaClient`.
 
-### INV-PING-LBT-001: a call's first PING listens before it keys, as its retries do (2026-12-06)
+### INV-CONNECT-LBT-001: a call's first CONNECT listens before it keys, as its retries do (2026-12-10; was INV-PING-LBT-001, 2026-12-06)
 
-**Rule:** `Connection::connect` keys the first PING only when `handshakeChannelBusy()` reads clear
-(our transmitter idle, the carrier sense / declared burst air, the decoder's chirp-lock evidence); otherwise
-the PROBING tick keys it once the channel clears (`first_ping_pending_`), held at most one PING timeout
-like a retry (BUG-SIMULTANEOUS-PING-LOCKSTEP), and the PING timeout runs from the PING actually keyed.
+**Rule:** `Connection::connect` keys the first CONNECT only when `handshakeChannelBusy()` reads clear
+(our transmitter idle, the carrier sense / declared burst air, the decoder's chirp-lock evidence);
+otherwise the CONNECTING tick keys it once the channel clears (`first_connect_pending_`), held at most one
+CONNECT interval like a retry (BUG-SIMULTANEOUS-PING-LOCKSTEP), and its timeout runs from the CONNECT
+actually keyed (`sendCallConnect`), with jitter on every wait (`retryJitterMs`, seeded from the callsign
+hash, so two stations that call each other at once drift apart).
 **Why:** a half-duplex station that is transmitting hears nothing. A caller that redialled straight
-after a session keyed its PING over the responder's second proactive DISCONNECT ACK copy: the
-responder lost ~75 % of the up-chirp and could not acquire the PING even with its close-grace idle
-receiver, so the call waited a PING timeout (TNC reconnect seed 42 with INV-CLOSE-GRACE-PING-001 alone:
-40.8 s; with this rule 21.8 s).
-**Test:** `ConnectionAdaptive`, TNC `reconnect` / `bw_switch` (the first PING waits for the ACK copy:
-"channel busy - the first PING waits for it to clear").
+after a session keyed its first frame over the responder's second proactive DISCONNECT ACK copy: the
+responder lost ~75 % of the up-chirp and could not acquire it even with its close-grace idle receiver,
+so the call waited a timeout (TNC reconnect seed 42: 40.8 s without the rule, 21.8 s with it, measured
+on the PING the CONNECT replaced).
+**Test:** `ConnectionAdaptive`, TNC `reconnect` / `bw_switch` ("channel busy - the first CONNECT waits for
+it to clear").
 
-### INV-PING-SPECTRAL-001: the window after a chirp is judged symbol by symbol on its spectrum, against the frame's own silence (2026-12-05)
+### INV-PING-SPECTRAL-001: the window after a chirp is read symbol by symbol on its spectrum, against the frame's own silence (2026-12-05; the PING verdict it fed was deleted 2026-12-10)
 
-**Rule:** the PING verdict's noise arm - `gap_is_noise` and `gap_test_informative`, read by every PING
-site (PATH1 at the window, `pingVerdictBeforeDecodeAllowed`, the pre-LDPC robust emit, the fixed-CONNECT
-wait, PATH2 after the decode) - is `ping_gap_spectral::evaluate` (`StreamingDecoder::evaluatePingGapNoise`).
-It uses no absolute level and no noise estimate from outside the frame:
+**Rule:** the lock gap reading `ping_gap_spectral::evaluate` (`StreamingDecoder::readLockGap`) uses no
+absolute level and no noise estimate from outside the frame. Since 2026-12-10 its one consumer is the
+connected MC-DPSK decoder's OFDM-anchor test (`connectedLockIsOfdmAnchor`: item 6, and item 3's training
+visibility). Until then it was also the PING verdict's noise arm (`gap_is_noise`, `gap_test_informative`,
+read by PATH1, `pingVerdictBeforeDecodeAllowed`, the pre-LDPC robust emit, the fixed-CONNECT wait and
+PATH2); items 4, 5 and 7 served only that verdict and are log content now (the evaluator's rename and
+pruning are in `docs/REMOVAL_BACKLOG.md`). What it reads:
 1. **Concentration.** Each whole symbol of the window (4 at 1024 samples) through rectangular
    correlators, at the chirp's CFO, at the profile's DPSK carriers, at the whole bins between them (>= 1
    bin from both: 35 wideband, 6 at 500 Hz) and, where the profile carries 16-FSK frames
@@ -1540,18 +1516,14 @@ the beds; the guard trips on ~1.6 % of 80 m QRN and ~0.2 % of 40 m power-line PI
 does not show (the residual), never on stationary noise; a broadband payload 6 dB in-band over the
 noise caught on ~90 % (80 m) / ~97 % (40 m) / 100 % (AWGN) of frames, a 210 ms one too. End to end:
 CHANGELOG 2026-12-05.
-**Test:** `PingGapSpectral` (item 7's prediction bound and its first-contact verdict; exact null with and without a 15-30 dB crash, the LTS-pair test's share on
-noise and under a crash over the pair, a 40 dB PING never running it at lock errors +-48 samples /
-+-2.4 Hz, an OFDM anchor at 0 dB average in a 3 dB noise ebb seen where the broadband guard is blind;
-level-free to the bit over
--84..+54 dB, DBPSK/16-FSK payloads seen, a steady CW excised, a broadband payload tripping the guard,
-the 500 Hz plan; ModemEngine at both ends at receive gains -40/0/+10 dB: a PING with a crash in its
-window answered, a CONNECT at -12 dB never a PING while on the air, an OFDM anchor at 6 / 10 dB not a
-PING), `ChirpCfar` (INV-CHIRP-CFAR-001),
-`StreamingFramePolicy`, `PingDetector` (on-air captures decoded at the profile they were sent with),
-`StreamingMCDPSK` (a station that keyed its own PING waits for the CW0 decode where its training cannot
-prove the window empty, 500 Hz -9/-12 dB, and answers at the window where it can, 0 dB); bench
-`tools/ping_verdict_bench`.
+**Test:** `PingGapSpectral` (item 7's prediction bound and its first-contact verdict; exact null with and
+without a 15-30 dB crash, the LTS-pair test's share on noise and under a crash over the pair, a 40 dB PING's
+training never running it at lock errors +-48 samples / +-2.4 Hz, an OFDM anchor at 0 dB average in a 3 dB
+noise ebb seen where the broadband guard is blind; level-free to the bit over -84..+54 dB, DBPSK/16-FSK
+payloads seen, a steady CW excised, a broadband payload tripping the guard, the 500 Hz plan; the
+receive-filter cases), `ChirpCfar` (INV-CHIRP-CFAR-001), `StreamingMCDPSK` (`runConnectedMcDpskDropsOfdmAnchor`).
+Its end-to-end PING part, `PingDetector` (on-air PING captures), the StreamingMCDPSK PING verdict delays
+and the bench `tools/ping_verdict_bench` went with the PING on 2026-12-10.
 
 ### INV-CHIRP-CFAR-001: a chirp peak clears the noise null at its own lag, not only the buffer's (2026-12-05)
 
@@ -1623,7 +1595,7 @@ decoded reads the single-frame test only (that transmission has ended; the block
 tail), in every mode. The peer's VOX release (INV-TX-RELEASE-001) runs from the latest of the last
 completed decode and the two tests' last hits (an early end keys into the release, a late one only waits).
 Holds the sensor can now cause are bounded: a MODE_CHANGE retry waits at most one retry interval
-(INV-PING-LBT-001), the GUI's in-QSO DATA at most 40 s. Ratios only (INV-RX-LEVEL-001).
+(INV-CONNECT-LBT-001), the GUI's in-QSO DATA at most 40 s. Ratios only (INV-RX-LEVEL-001).
 **Why:** the energy CCA (in-band RMS over twice its floor) read busy from ~+5 dB and was consulted
 only in OFDM sessions: MC-DPSK sessions had no carrier sense, and a DISCONNECT retry keyed over the
 peer's 5 dB tone ACK (TNC sweep 6, Good 5 dB seed 45, BUG-CLOSE-RETRY-BLIND-TO-TONE-ACK). Every

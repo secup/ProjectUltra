@@ -59,7 +59,7 @@ regenerates the reference in the same commit, so the review shows which transmis
 
 ## Full-protocol gate
 
-Two real `ultra_gui -sim` stations over a live `ota_simulator serve` channel: PING/PONG →
+Two real `ultra_gui -sim` stations over a live `ota_simulator serve` channel:
 CONNECT → MODE_CHANGE → file transfer → DISCONNECT, in real time. This is the gate that backs a
 fade, throughput or full-protocol claim.
 

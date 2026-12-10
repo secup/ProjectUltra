@@ -29,7 +29,6 @@ Primary sources:
 ## Key Constants
 
 - v2 magic: `0x554C` (`"UL"`)
-- Ping/Pong raw marker: `"ULTR"` (4 bytes)
 - Control frame size: 20 bytes
 - Data frame header: 17 bytes
 - Data frame CRC trailer: 2 bytes
@@ -63,25 +62,14 @@ Primary sources:
 
 ## Frame Families
 
-There are 4 practical families on air.
+There are 3 practical families on air (the bare-chirp PING / PONG, the 4th, was removed 2026-12-10:
+it carried no address, so every idle station answered every PING and a PONG proved nobody's presence,
+BUG-PING-ANSWERED-BY-ANY-STATION; a call now opens with its CONNECT).
 
-1. Raw Ping/Pong (no LDPC frame container)
-2. ControlFrame (20 bytes)
-3. ConnectFrame (serialized as Data-style frame, 34 bytes)
-4. DataFrame (variable serialized size; inside a session it goes on the air in a compact layout,
+1. ControlFrame (20 bytes)
+2. ConnectFrame (serialized as Data-style frame, 34 bytes)
+3. DataFrame (variable serialized size; inside a session it goes on the air in a compact layout,
    below)
-
-### Raw Ping/Pong
-
-- On air: the MC-DPSK dual chirp + 8 training symbols + 1 reference symbol (`encodePing` =
-  `generatePreamble`), no data, no LDPC, no addressing (66 816 samples, 1.39 s). A PONG is the
-  same waveform. The `PingFrame` "ULTR" struct is not sent; it survives only in tools and tests.
-- Meaning comes from local state: a bare chirp received while DISCONNECTED is a PING (answer
-  with a PONG); while PROBING it is the PONG (send the CONNECT).
-- The receiver classifies it by the silence after the training symbols (PATH1, data/training RMS
-  over the next 5 000 samples) and, at low SNR, by a solid chirp lock with no decodable payload
-  (PATH2). Since 2026-11-10 PATH1 is judged as soon as those 14 216 samples have arrived, not
-  after a whole one-codeword slot (INV-HANDSHAKE-002).
 
 ### ControlFrame (20 bytes)
 
@@ -108,8 +96,9 @@ ConnectFrame uses DataFrame-style header + fixed payload (INV-HANDSHAKE-001):
   a fixed 2-codeword R1/4 frame with frame-level interleaving (4.8 s of DBPSK airtime; 45 bytes in
   4 codewords, 8.3 s, before 2026-11-10). The same bytes also go as ONE R1/2 codeword
   (`kHandshakeMfskRate`, `kHandshakeMfskCodewords`, `gui/modem/handshake_mfsk.hpp`): over 16-FSK
-  for a CONNECT retry and the answer to an M-FSK CONNECT, and over DBPSK for the fast first CONNECT
-  when the PONG read >= 6 dB (INV-HANDSHAKE-FAST-001). The receiver tries the span every way.
+  for a CONNECT retry and the answer to an M-FSK CONNECT (over DBPSK it was the fast first CONNECT,
+  chosen on the PONG's reading: no station sends it since 2026-12-10, INV-HANDSHAKE-FAST-001). The
+  receiver tries the span every way.
 
 Payload fields:
 - `SRC_CALL[8]` — the SENDER's callsign, call64 (see Callsigns below; station identification: CONNECT
@@ -140,8 +129,8 @@ Special value:
 
 | Type | Value | Family | Current Runtime Usage |
 |---|---:|---|---|
-| `PING` | `0x01` | Raw | Active |
-| `PONG` | `0x02` | Raw | Active |
+| `PING` | `0x01` | Raw | Reserved (removed 2026-12-10) |
+| `PONG` | `0x02` | Raw | Reserved (removed 2026-12-10) |
 | `PROBE` | `0x10` | Control | Defined, currently ignored by Connection |
 | `PROBE_ACK` | `0x11` | Control | Defined, currently ignored by Connection |
 | `CONNECT` | `0x12` | Connect | Active |
@@ -194,13 +183,18 @@ Current practical notes:
 
 ### Initiator path
 
-1. `connect(remote)` enters `PROBING` and sends raw `PING`.
-2. On `PONG`, enters `CONNECTING` and sends `CONNECT` ConnectFrame.
-3. On `CONNECT_ACK`, applies negotiated waveform + initial data mode and enters `CONNECTED`.
+1. `connect(remote)` enters `CONNECTING` and sends the `CONNECT` ConnectFrame (the robust
+   2-codeword DBPSK frame) once the channel reads clear (INV-CONNECT-LBT-001); retries go as the 16-FSK
+   frame (wideband), up to `connect_retries` (6) with a jittered interval. `PROBING` (value 1) and the
+   PING / PONG exchange before the CONNECT were removed 2026-12-10.
+2. On `CONNECT_ACK` (the tone CONNECT_ACK, or the frame), applies negotiated waveform + initial data
+   mode and enters `CONNECTED`.
 
 ### Responder path
 
-1. On valid `CONNECT` in `DISCONNECTED`, negotiates waveform/mode.
+1. On a valid `CONNECT` addressed to this station in `DISCONNECTED` (and while it takes calls:
+   `answer_calls`, TNC LISTEN; a close grace ends on one, INV-CLOSE-GRACE-CALL-001), negotiates
+   waveform/mode on the CONNECT's own reading; the call's bandwidth is the CONNECT's chirp's.
 2. Sends `CONNECT_ACK` carrying:
 - negotiated waveform
 - initial modulation
@@ -258,9 +252,9 @@ wideband) is withdrawn.
 
 - The connect waveform is `MC_DPSK` (wideband or narrowband chirp; the answering station follows
   the chirp it hears).
-- The CONNECT family is the 2-codeword DBPSK R1/4 frame, or one R1/2 codeword: on DBPSK for the
-  fast first CONNECT (PONG read >= 6 dB, INV-HANDSHAKE-FAST-001), on 16-FSK for a CONNECT retry and
-  the answer to an M-FSK CONNECT (`Modulation::MFSK16` inside MC-DPSK, `gui/modem/handshake_mfsk.hpp`).
+- The CONNECT family is the 2-codeword DBPSK R1/4 frame, or one R1/2 codeword: on 16-FSK for a
+  CONNECT retry and the answer to an M-FSK CONNECT (on DBPSK the fast first CONNECT, unsent since
+  2026-12-10, INV-HANDSHAKE-FAST-001) (`Modulation::MFSK16` inside MC-DPSK, `gui/modem/handshake_mfsk.hpp`).
 - The `WaveformMode::MFSK` value (0x03) stays reserved: 16-FSK is an MC-DPSK modulation, not a
   waveform mode.
 

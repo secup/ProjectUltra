@@ -105,7 +105,7 @@ float frameEvmDb(Channel ch, float snr_db, uint32_t seed, Modulation mod, CodeRa
     int n = 0;
     while (decoder.hasFrame()) {
         auto result = decoder.getFrame();
-        if (result.is_ping || !result.success) continue;
+        if (!result.success) continue;
         if (result.has_evm_snr_db && std::isfinite(result.evm_snr_db)) {
             sum += result.evm_snr_db;
             ++n;

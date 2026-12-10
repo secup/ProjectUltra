@@ -129,8 +129,6 @@ int main() {
     expectFormat("MONITOR FRAME 19:33:53Z ALPHA BRAVO DATA seq=3 bytes=120 mode=OFDM-CHIRP mod=QPSK rate=R1/2 "
                  "snr=12.0 cfo=-\r", "N0CALL",
                  "  [monitor 19:33:53Z] DATA ALPHA -> BRAVO  OFDM-CHIRP QPSK R1/2  SNR 12.0 dB");
-    expectFormat("MONITOR PING 19:33:41Z snr=10.3 cfo=-7.3 bw=2300\r", "N0CALL",
-                 "  [monitor 19:33:41Z] PING, SNR 10.3 dB");
     expectFormat("MONITOR LOST 19:35:40Z events=3 samples=960\r", "N0CALL",
                  "  [monitor 19:35:40Z] fell behind: events=3 samples=960");
     for (const char* chatter : {"OK\r", "IAMALIVE\r", "BUFFER 0\r", "BUFFER 120\r", "PTT ON\r",

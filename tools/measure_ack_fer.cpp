@@ -538,9 +538,6 @@ void drainDecoder(gui::StreamingDecoder& decoder,
                   uint64_t initial_frames_failed) {
     while (decoder.hasFrame()) {
         auto result = decoder.getFrame();
-        if (result.is_ping) {
-            continue;
-        }
         outcome.saw_result = true;
         outcome.result = std::move(result);
     }
@@ -1574,9 +1571,6 @@ BurstCounts measureBurst(const Args& args) {
             any_sync = any_sync || decoder.isSynced();
             while (decoder.hasFrame()) {
                 auto r = decoder.getFrame();
-                if (r.is_ping) {
-                    continue;
-                }
                 if (r.success) {
                     recovered.push_back(r.frame_data);
                 }

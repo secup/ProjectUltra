@@ -245,10 +245,12 @@ std::optional<StationAction> actionFromEvent(const ParsedEvent& event) {
     if (event.event == "session.state") {
         const auto state = firstStringField(event.fields, {"state"});
         if (!state) return std::nullopt;
-        // protocol::ConnectionState order (connection.hpp).
+        // protocol::ConnectionState values (connection.hpp). "probing" (1, the PING phase removed
+        // 2026-12-10) is in old journals only and changes nothing in the modem now.
         static const char* const kStates[] = {"disconnected", "probing", "connecting",
                                               "connected", "disconnecting"};
         for (int i = 0; i < 5; ++i) {
+            if (i == 1) continue;
             if (json::lowerCopy(*state) == kStates[i]) {
                 action.kind = StationAction::Kind::ConnectionState;
                 action.state = i;
@@ -265,12 +267,6 @@ std::optional<StationAction> actionFromEvent(const ParsedEvent& event) {
         }
         if (!action.has_waveform) return std::nullopt;
         action.kind = StationAction::Kind::Waveform;
-        return action;
-    }
-    if (event.event == "ping.tx") {
-        const auto kind = firstStringField(event.fields, {"kind"});
-        if (!kind || *kind != "pong") return std::nullopt;
-        action.kind = StationAction::Kind::PongSent;
         return action;
     }
     if (event.event == "phy_mask") {

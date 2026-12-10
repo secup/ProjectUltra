@@ -243,7 +243,7 @@ void runSession(const Args& a, uint64_t seed) {
         bool decoded = false;
         while (dec.hasFrame()) {
             auto r = dec.getFrame();
-            if (!r.is_ping && r.success) decoded = true;
+            if (r.success) decoded = true;
         }
         (void)stats0;
         const float idx = dec.hasLastFadingIndex() ? dec.getLastFadingIndex() : NAN;

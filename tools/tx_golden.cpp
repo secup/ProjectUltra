@@ -213,8 +213,6 @@ std::vector<Case> buildCases() {
                 if (narrow) m->setNarrowbandControl(true);
                 return m;
             };
-            add("ping_" + b + v, [idle] { return idle()->transmitPing(); });
-            add("chirp_probe_" + b + v, [idle] { return idle()->transmitChirpProbe(); });
             add("connect_first_" + b + v, [idle] {
                 auto m = idle();
                 return m->transmit(v2::ConnectFrame::makeConnect(kLocal, kPeer, 0xFF, 0x00).serialize());

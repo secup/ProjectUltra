@@ -39,10 +39,6 @@ void applyConnectionStateToModem(ModemEngine& modem, ConnectionState state, bool
     // its decoders, then what queued meanwhile is drained.
     if (quiesce_input) quiesce_input(true);
     modem.setConnected(modem_connected);
-    // #70 stage 2: bare-chirp PING reception only while a bare chirp is what comes next - idle (a
-    // PING) or PROBING (the PONG). CONNECTING expects a CONNECT_ACK, a data frame.
-    modem.setBareChirpExpected(state == ConnectionState::PROBING ||
-                               state == ConnectionState::DISCONNECTED);
     if (quiesce_input) quiesce_input(false);
     if (state == ConnectionState::DISCONNECTED) {
         // Idle: the next session starts from the connect waveform, MC-DPSK.
@@ -77,9 +73,6 @@ void applyStationAction(ModemEngine& modem, const StationAction& a,
             if (a.cw_count > 0) {
                 modem.setFixedFrameCodewords(a.cw_count);
             }
-            break;
-        case StationAction::Kind::PongSent:
-            modem.setBareChirpExpected(false);
             break;
         case StationAction::Kind::PhyMask:
             modem.setCarrierLdpcInterleaver(a.enabled);
