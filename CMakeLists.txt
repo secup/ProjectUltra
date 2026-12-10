@@ -674,6 +674,13 @@ if(ULTRA_BUILD_TOOLS)
     )
     target_link_libraries(ultra_modem_engine_tools PUBLIC ultra_core ota_channel_core)
 
+    # tx_golden: a fingerprint of every transmission ModemEngine keys (each TX entry point x
+    # waveform x rung x VOX, plus the frontends' level normalizers). The replay corpus checks only
+    # the receiver; this pins the transmitter (CTest TxGolden, docs/ARCHITECTURE_PLAN.md N1).
+    add_executable(tx_golden tools/tx_golden.cpp)
+    ultra_enable_tool_test_warnings(tools/tx_golden.cpp)
+    target_link_libraries(tx_golden PRIVATE ultra_modem_engine_tools)
+
     add_executable(peak_control_measure tools/peak_control_measure.cpp)
     target_link_libraries(peak_control_measure PRIVATE ultra_modem_engine_tools)
     # Low-SNR M-FSK feasibility on a peak-limited TX (production LDPC + SimulatedChannel).

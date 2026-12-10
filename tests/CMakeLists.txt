@@ -486,6 +486,19 @@ if(TARGET ultra)
     set_tests_properties(CliLoopback PROPERTIES LABELS "cli" TIMEOUT 600)
 endif()
 
+# TX golden (2026-12-10, docs/ARCHITECTURE_PLAN.md N1): every transmission ModemEngine keys, rendered
+# twice (determinism) and compared with tests/data/tx_golden_reference.txt - sample counts exactly,
+# peak and RMS within float tolerance. The replay corpus checks only the receiver; this pins the
+# transmitter. A deliberate TX change regenerates the reference in the same commit:
+#   build/tx_golden > tests/data/tx_golden_reference.txt
+# A behaviour-neutral TX change must also leave the full manifest (with hashes) identical between
+# the two builds on one machine: tools/tx_golden_compare.sh OLD_BIN NEW_BIN.
+if(TARGET tx_golden)
+    add_test(NAME TxGolden
+             COMMAND $<TARGET_FILE:tx_golden> --check ${CMAKE_CURRENT_SOURCE_DIR}/data/tx_golden_reference.txt)
+    set_tests_properties(TxGolden PROPERTIES LABELS "tx" TIMEOUT 900)
+endif()
+
 # Arbitrary-ratio resampler (2026-11-10): WAV input at any rate, e.g. 12 kHz KiwiSDR audio.
 add_executable(test_resampler test_resampler.cpp)
 target_link_libraries(test_resampler PRIVATE ultra_core)

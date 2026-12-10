@@ -1833,9 +1833,14 @@ every transmission takes (data, ACK, control, handshake) - grows the silent TX l
 is left of the peer's release since its audio ended (`peerTxReleaseRemainingMs`: the latest of the last
 completed decode and the carrier sense's last hits, INV-CS-SPECTRAL-001). A station whose own radio keys
 by VOX fills the end of that lead-in (after the 30 ms silent relay floor) with its transmission's own
-start - the OFDM settling fill, the connect's, and since 2026-12-06 the tone ACK's first tones run on
-phase-continuously - so the VOX keys on the fill and its attack eats no header (a 12 ms-symbol ACK's whole
-Costas header is 48 ms: a 50 ms attack took all of it, and the ACK was never decoded).
+start - the OFDM settling fill (a chirpless OFDM burst carries it with or without VOX) and, since
+2026-12-06, the tone ACK's first tones run on phase-continuously - so the VOX keys on the fill and its
+attack eats no header (a 12 ms-symbol ACK's whole Costas header is 48 ms: a 50 ms attack took all of it,
+and the ACK was never decoded). An MC-DPSK transmission (PING, CONNECT, MC-DPSK data and control) carries
+no fill: its 150 ms lead-in stays silent and the attack eats the start of its chirp (`tx_golden`: VOX
+changes none of them; until 2026-12-10 this rule said the connect was filled too). Detection was measured
+unaffected with the first 200 ms lost (2026-11-30, PING rows); the bias a truncated up-chirp puts on the
+dual-chirp CFO is not measured.
 
 **Why:** a station answers ~150 ms after the peer's audio ends (the TX lead-in). A VOX radio stays
 keyed for its VOX delay after its audio stops, so every answer inside it was never heard: with a

@@ -13,6 +13,50 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: TX golden - a fingerprint of every transmission (safety net N1)
+
+**What was missing.** The replay corpus checks only the receiver: it re-applies recorded station actions to
+`ModemEngine` and never renders a transmission. Nothing pinned what the transmitter keys, so a TX-side cleanup
+(docs/ARCHITECTURE_PLAN.md: one TX chain, peak shaping, the shared transmitter) could change the air without any
+test noticing (docs/ARCHITECTURE_PLAN.md §2.1, N1).
+
+**What changed.**
+- `tools/tx_golden.cpp` (target `tx_golden`, linked to `ultra_modem_engine_tools`): renders, each from a fresh
+  engine in the state a session sends it from, 246 cases. Each case is listed both without and with VOX keying.
+  - Calling and handshake, wideband and 500 Hz control: PING, chirp probe, first and retry CONNECT, idle
+    DISCONNECT, tone CONNECT_ACK.
+  - Each MC-DPSK session rung: a DATA frame, a 3-frame burst, an ACK, IDENT, a tone ACK.
+  - Each wideband ladder rung: a DATA frame, bursts 1-3 on one engine (the anchor progression), and a full-anchor
+    resend.
+  - Wideband control: DISCONNECT, the light TURNOVER, a robust-once TURN_REQUEST, IDENT, and every staircase tone
+    ACK.
+  - Each 500 Hz ladder rung: a DATA frame, bursts 1-3, a steady third burst, a tone ACK.
+  - The frontends' level normalizers (`normalizeTxBurstForHardware`, `normalizeTxBurstToReference`) on three
+    bursts.
+- One line per case: samples, first non-zero sample (the silent lead-in), peak, RMS, and FNV-1a 64 of the float bits.
+  It refuses to run with an `ULTRA_*` switch set.
+- CTest `TxGolden` (`tx_golden --check tests/data/tx_golden_reference.txt`):
+  - renders every case twice and fails if the two renders differ;
+  - compares sample counts and lead-ins exactly, and peak and RMS within float tolerance;
+  - ignores the hashes, which differ across compilers and math libraries.
+- `tools/tx_golden_compare.sh OLD NEW`: compares two builds on ONE machine, hashes included. A behaviour-neutral TX
+  change must read IDENTICAL. A deliberate TX change regenerates the reference in the same commit
+  (docs/TESTING.md).
+
+**What it showed at 6818c213.**
+- A VOX-keyed station fills the lead-in of OFDM bursts and tone ACKs: lead 7201 -> 1441 samples, the 30 ms relay
+  floor. A chirpless OFDM burst carries the fill with or without VOX.
+- VOX changes no MC-DPSK transmission (PING, CONNECT, MC-DPSK data and control): its 150 ms lead-in stays silent
+  and a VOX attack eats the start of its chirp.
+- INV-TX-RELEASE-001 said the connect was filled too. The rule now says what the code does. Detection with the
+  first 200 ms lost was measured unaffected (2026-11-30); the bias a truncated up-chirp puts on the dual-chirp CFO
+  is not measured.
+
+**Verification.**
+- Two full runs (separate processes) give byte-identical manifests, 45 s each.
+- `ctest -R TxGolden` passes.
+- No production code changed.
+
 ## 2026-12-10: An OFDM decode no longer hangs after days of uptime (BUG-CFO-PHASE-WRAP-HANG)
 
 **What broke.** `OFDMChirpWaveform::process` formed each frame's starting CFO phase, -2*pi*cfo*n/fs at the frame's
