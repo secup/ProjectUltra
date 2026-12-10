@@ -13,6 +13,20 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the monitor's gate runs on Windows (BUG-MONITOR-GATE-WINDOWS)
+
+**What was broken:** `tools/monitor_qso_gate.sh` stopped after the QSO on Windows (Git Bash has no `pgrep`; `set -e`
+ended the script), and its replay step called `build/ultra_replay` (MSVC builds into `build/Release`) through
+`make_replay_bundle.sh`, which needs `python3` (Windows has `python`).
+
+**What changed:** `tools/monitor_qso_gate.sh`: BIN = `build/Release` on Windows when it holds `ultra.exe` (as
+`gui_qso_scenario.sh` does), the default monitor decoder and `ultra_replay` from BIN, `python` when there is no
+`python3`, the wait for the stations skipped without `pgrep` (the gate already waits for them,
+`stop_bin_processes`). `tools/make_replay_bundle.sh`: `python` when there is no `python3`. macOS/Linux unchanged.
+
+**Test verification:** Windows, the BUG-MONITOR-MCDPSK-NO-JOIN runs: `--score-only` on both MC-DPSK QSOs writes the
+score tables (`monitor_score*.txt`), the replay bundles and the intercepted file (EXACT on AWGN -6).
+
 ## 2026-12-10: the monitor joins an MC-DPSK session by its CRC seed (BUG-MONITOR-MCDPSK-NO-JOIN)
 
 **What was broken:** a monitor that tuned in on an MC-DPSK session showed none of its DATA until a frame named the
