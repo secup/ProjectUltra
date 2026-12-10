@@ -26,7 +26,10 @@ carrier-LDPC call applies at once); `sync_controller.hpp`: `real_time_audio_` at
 `include/ultra/log_prefix.hpp` (`LogPrefix`: an atomic pointer to an interned string) for the decoder's, the sync
 controller's and the engine's prefix.
 
-**Test verification:** CTest `ResetFeedRaceListener` (new arm). TSan on the Mac pending. Full ctest 178/178 (Windows Release).
+**Test verification:** fail-before: TSan's `ResetFeedRaceToneAck` report on a000dce5 (`burst_transport_rx_` via
+`setBurstTransportRxEnabled`, 1 race). CTest `ResetFeedRaceListener` (new arm) adds the log prefix, the HARQ buffer and
+the carrier-LDPC flag; its own fail-before was not observed (MSVC Release passes with and without the fix, 3/3 each).
+TSan on the Mac pending. Full ctest 178/178 (Windows Release).
 
 ## 2026-12-09: A connected receiver runs the connect pick, not an older idle data-mode request (BUG-CONNECTED-DATAMODE-OVERTAKEN)
 
