@@ -57,7 +57,22 @@ against the in-band power of the audio it learned:
 - a 12 s transmission, and 3 s bursts with 2 s gaps, at +10 dB: the floor stays within 0.3 dB of the
   noise.
 
-**Test verification:** see the proof line below.
+**Test verification:** 64a7cbbb against foundation 2 (c52d5a38):
+- full ctest 204/204, `NoiseFloorCalibration` 33/33;
+- replay corpus 32/32 identical;
+- GUI seed 43, base -> test (bps):
+
+  | case | base | test |
+  |---|---|---|
+  | AWGN 20 | 1650 | 1650 |
+  | Good 5, 2 KB | 410 | 400 |
+  | Good 10 | 810 | 990 |
+  | AWGN -6, 1 KB | 50 (223 s) | 50 (215 s) |
+  | 500 Hz + IF filter | 320 | 320 |
+  | `--rx-gain-db -40` | 1230 | 1230 |
+
+  All PASS, no crash lines.
+- TNC: short Good 10, 76 -> 71 s; ping-pong AWGN 10, 80 -> 81 s; both PASS.
 
 ## 2026-12-10: foundation 2 - one station clock (the receive audio's time)
 **What was wrong:** one data round ran on several clocks (docs/SHARED_FOUNDATIONS_MAP_2026_12_10.md, Q9):
