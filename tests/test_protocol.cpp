@@ -494,6 +494,71 @@ bool test_disconnect_and_abort_return_to_idle() {
 // went on the air leaves the target exactly one DISCONNECT, keyed after the target's answer window
 // (3 CONNECT airtimes from keying) on a clear channel; a CONNECT still held by carrier sense, an
 // ABORT, and a new call key nothing of it.
+// A2: only a CONNECT from the station we call is a call collision. Another station's CONNECT while
+// our call is out gets the busy NAK every non-idle state gives, and our call goes on: until
+// 2026-12-10 a caller with the lower callsign silently cancelled our call (the host never told) and
+// we answered it instead.
+bool test_third_station_connect_does_not_cancel_our_call() {
+    TEST("A third station's CONNECT while we call another station is refused busy; our call goes on");
+
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.connect_retries = 3;
+    for (const char* third : {"TEST1A", "TEST9Z"}) {  // a lower callsign than ours, and a higher one
+        ProtocolEngine us(config), caller(config);
+        us.setLocalCallsign("TEST5M");
+        caller.setLocalCallsign(third);
+        std::vector<Bytes> us_sent, caller_sent;
+        std::vector<ConnectionState> us_states;
+        us.setTxDataCallback([&](const Bytes& f, bool) { us_sent.push_back(f); });
+        caller.setTxDataCallback([&](const Bytes& f, bool) { caller_sent.push_back(f); });
+        us.setConnectionChangedCallback(
+            [&](ConnectionState st, const std::string&) { us_states.push_back(st); });
+        if (!us.connect("TEST7Q") || us.getState() != ConnectionState::CONNECTING)
+            FAIL("our call did not start");
+        if (!caller.connect("TEST5M") || caller_sent.empty()) FAIL("the third station's CONNECT did not go out");
+        us_sent.clear();
+        us_states.clear();
+        us.onRxData(caller_sent.back());
+        if (us.getState() != ConnectionState::CONNECTING)
+            FAIL(std::string("a CONNECT from ") + third + " ended our call to TEST7Q");
+        if (us.getRemoteCallsign() != "TEST7Q") FAIL("our call's target changed");
+        if (!us_states.empty() && us_states.back() != ConnectionState::CONNECTING)
+            FAIL("the host was told of a state our call never reached");
+        us.tick(10);  // frames keyed inside a receive leave on the engine's next tick
+        const bool nak = std::any_of(us_sent.begin(), us_sent.end(), [&](const Bytes& f) {
+            const auto h = v2::parseHeader(f);
+            return h.valid && h.type == v2::FrameType::CONNECT_NAK &&
+                   h.dst_hash == v2::hashCallsign(third);
+        });
+        if (!nak) FAIL("the third station got no busy NAK");
+        // Our call keeps retrying its own target.
+        us_sent.clear();
+        for (int i = 0; i < 400 && us_sent.empty(); ++i) us.tick(100);
+        const bool retried = std::any_of(us_sent.begin(), us_sent.end(), [](const Bytes& f) {
+            const auto h = v2::parseHeader(f);
+            return h.valid && h.type == v2::FrameType::CONNECT && h.dst_hash == v2::hashCallsign("TEST7Q");
+        });
+        if (!retried) FAIL("our call stopped retrying its target");
+    }
+
+    // The collision proper still resolves: the station we call calls us at the same time.
+    {
+        ProtocolEngine a(config), b(config);
+        a.setLocalCallsign("TEST5M");
+        b.setLocalCallsign("TEST1A");
+        std::vector<Bytes> a_sent, b_sent;
+        a.setTxDataCallback([&](const Bytes& f, bool) { a_sent.push_back(f); });
+        b.setTxDataCallback([&](const Bytes& f, bool) { b_sent.push_back(f); });
+        if (!a.connect("TEST1A") || !b.connect("TEST5M")) FAIL("the crossing calls did not start");
+        a.onRxData(b_sent.back());  // TEST5M > TEST1A: A yields and answers B's CONNECT
+        if (a.getState() != ConnectionState::CONNECTED || a.getRemoteCallsign() != "TEST1A")
+            FAIL("a call collision with the station we call no longer resolves to its session");
+    }
+    PASS();
+    return true;
+}
+
 bool test_cancelled_call_disconnects_its_target() {
     TEST("A call cancelled after its CONNECT went out sends the target one DISCONNECT");
 
@@ -2530,6 +2595,7 @@ int main() {
     test_connection_establishment();
     test_tone_connect_ack();
     test_disconnect_and_abort_return_to_idle();
+    test_third_station_connect_does_not_cancel_our_call();
     test_cancelled_call_disconnects_its_target();
     test_forced_modulation_selects_its_waveform();
     test_environment_force_handshake_precedence();

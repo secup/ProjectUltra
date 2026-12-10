@@ -237,10 +237,7 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
     // when this station takes no unsolicited calls. A TNC turns acceptance off while it places a
     // call, so in a call collision both sides cancelled their own attempt in favour of the other's
     // CONNECT and then neither accepted it (BUG-SIMULTANEOUS-CALL-LOCKSTEP).
-    const bool from_station_we_call =
-        state_ == ConnectionState::CONNECTING &&
-        ((!src_call.empty() && src_call == remote_call_) ||
-         (!remote_call_.empty() && frame.src_hash == v2::hashCallsign(remote_call_)));
+    const bool from_station_we_call = isFromStationWeCall(frame, src_call);
     // A station that takes no calls (TNC LISTEN OFF) keys nothing for one: the caller's CONNECTs go
     // unanswered, as an absent station's do (BUG-TNC-ANSWERS-WHILE-NOT-LISTENING; the PING gate
     // until 2026-12-10).
@@ -292,8 +289,24 @@ void Connection::answerInboundConnect(const v2::ConnectFrame& frame, const std::
 
 // The CONNECT against this station's state: a call collision settles who answers, a duplicate
 // of the CONNECT already answered replays the cached CONNECT_ACK, a busy station NAKs.
+bool Connection::isFromStationWeCall(const v2::ConnectFrame& frame, const std::string& src_call) const {
+    return state_ == ConnectionState::CONNECTING &&
+           ((!src_call.empty() && src_call == remote_call_) ||
+            (!remote_call_.empty() && frame.src_hash == v2::hashCallsign(remote_call_)));
+}
+
 // Returns true when the CONNECT is a new inbound call to answer.
 bool Connection::admitInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
+    // While our call is out, only the station we call makes a call collision (INV-CALL-COLLISION-001).
+    // Anyone else is refused busy, as in every other non-idle state, and our call goes on: until
+    // 2026-12-10 a third caller with the lower callsign silently cancelled our call (A2).
+    if (state_ == ConnectionState::CONNECTING && !isFromStationWeCall(frame, src_call)) {
+        LOG_MODEM(WARN, "Connection: Rejecting CONNECT from %s (busy calling %s)",
+                  callDisplayName(src_call, frame.src_hash).c_str(), remote_call_.c_str());
+        auto nak = v2::ConnectFrame::makeConnectNakByHash(local_call_, frame.src_hash);
+        transmitFrame(nak.serialize());
+        return false;
+    }
     if (state_ == ConnectionState::CONNECTING) {
         if (src_call.empty()) {
             LOG_MODEM(WARN, "Connection: Simultaneous CONNECT without callsign, rejecting");

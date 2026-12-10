@@ -1401,6 +1401,15 @@ runs on; a CONNECT to the station ends it and becomes a session on its bandwidth
 CONNECT's own SNR; a CONNECT to another station does not), `ConnectionAdaptive` (`test_call_ends_close_grace`: every waveform, crossed close, a
 closer, not taking calls, another station's call), `UltraGuiOtaClient`.
 
+### INV-CALL-COLLISION-001: while our call is out, only the station we call makes a call collision (2026-12-10)
+
+**Rule:** in CONNECTING, a CONNECT from our call's target (by callsign, or by hash) is a call collision: the
+callsign tie-break decides which call becomes the session. A CONNECT from any other station is refused with
+the busy CONNECT_NAK, and our call goes on, its target and retries unchanged.
+**Why:** a third caller with the lower callsign cancelled our call silently, and we answered it instead
+(BUG-THIRD-CALLER-CANCELS-OUR-CALL, A2).
+**Test:** Protocol `test_third_station_connect_does_not_cancel_our_call`.
+
 ### INV-CALL-CANCEL-001: a call cancelled after its CONNECT went out sends the target one DISCONNECT (2026-12-10)
 
 **Rule:** a host DISCONNECT while CONNECTING ends the call at once (DISCONNECTED, a new CONNECT accepted,
