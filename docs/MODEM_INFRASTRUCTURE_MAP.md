@@ -517,6 +517,12 @@ checks `create()` itself).
 
 ## 6. Master ENV-knob inventory
 
+**2026-12-10 (N5):** the code-side list is `include/ultra/env_registry.hpp` (`kEnvSwitches`: name,
+class, default, purpose; 43 switches). CTest `EnvRegistry` fails when a read `ULTRA_*` name has no row
+or a row is no longer read. Each journal records the switches set (`app.env`), and the gate's
+summary.env records them as `ENV_NONDEFAULT`. A knob added or deleted must update that table in the
+same change.
+
 **2026-12-04 (operator decision: defaults are the only path):** 13 A/B switches of 12 default-on
 features were deleted, each feature now unconditional: `ULTRA_WIENER_SMOOTHING`,
 `ULTRA_WIENER_DOPPLER_EST`, `ULTRA_HERR_LLR_K` (k = `kHerrLlrK` 1.0), `ULTRA_LLR_MEASURED_NV`,

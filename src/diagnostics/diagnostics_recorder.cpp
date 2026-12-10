@@ -3,6 +3,7 @@
 #include "ultra/build_info.hpp"
 #include "diagnostics/redaction.hpp"
 #include "diagnostics/report_bundle.hpp"
+#include "ultra/env_registry.hpp"
 
 #include <map>
 #include <algorithm>
@@ -266,6 +267,23 @@ void DiagnosticsRecorder::start(SessionMeta meta) {
 
     emitText("app", "app.start", "{\"phase\":\"start\"}");
     emitText("session", "session.state", "{\"state\":\"started\"}");
+    {
+        // The environment switches this process runs with (include/ultra/env_registry.hpp): a
+        // journal that does not say them cannot be reproduced. Path values are not journalled.
+        std::string fields = "{\"switches\":{";
+        bool first = true;
+        for (const auto& e : env::nonDefaultEnvironment()) {
+            if (!first) fields += ',';
+            first = false;
+            fields += '"';
+            fields += e.sw->name;
+            fields += "\":\"";
+            fields += e.sw->cls == env::EnvClass::Path ? std::string("(set)") : jsonEscape(e.value);
+            fields += '"';
+        }
+        fields += "}}";
+        emitText("app", "app.env", fields.c_str());
+    }
     writer_thread_ = std::thread(&DiagnosticsRecorder::writerLoop, this);
     cleanupStorage();
 }

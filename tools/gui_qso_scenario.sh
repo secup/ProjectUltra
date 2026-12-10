@@ -1053,6 +1053,11 @@ if command -v caffeinate >/dev/null 2>&1; then
   caffeinate -dimsu -w $$ >"$OUT/caffeinate.log" 2>&1 &
   echo "CAFFEINATE_PID=$!" | tee -a "$SUMMARY"
 fi
+# The environment switches every station inherits (the registry is include/ultra/env_registry.hpp;
+# each station also journals its own as app.env). The per-station paths this script sets are left out.
+ENV_NONDEFAULT="$(env | grep -E '^ULTRA_[A-Z0-9_]+=' | grep -vE '^ULTRA_(DIAGNOSTICS_DIR|E2E_DEBUG_LOG)=' \
+  | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+echo "ENV_NONDEFAULT='$ENV_NONDEFAULT'" | tee -a "$SUMMARY"
 
 case "$TX_MODEL" in
   sim) ;;

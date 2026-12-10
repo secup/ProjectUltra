@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -167,6 +168,7 @@ void test_recorder_writes_journal_and_summary() {
     ultra::test::TempDir tmp("ultra_diag_recorder");
     CHECK(tmp.valid(), "temp dir should be available");
     setenv("ULTRA_DIAGNOSTICS_DIR", tmp.path().string().c_str(), 1);  // env_compat: Windows too
+    setenv("ULTRA_LOCK_RATE", "1", 1);  // N5: the journal names the switches set (app.env)
 
     ultra::diagnostics::SessionMeta meta;
     meta.app_name = "test";
@@ -174,6 +176,7 @@ void test_recorder_writes_journal_and_summary() {
     meta.callsign = "N0CALL";
     auto& recorder = ultra::diagnostics::DiagnosticsRecorder::instance();
     recorder.start(meta);
+    unsetenv("ULTRA_LOCK_RATE");
     recorder.emitText("session", "session.state", "{\"state\":\"connected\"}");
     recorder.emitText("protocol", "waveform.negotiated",
                       "{\"waveform\":\"OFDM_CHIRP\",\"mod\":\"DQPSK\",\"rate\":\"R1/2\"}");
@@ -183,6 +186,17 @@ void test_recorder_writes_journal_and_summary() {
     CHECK(std::filesystem::exists(summary.path), "summary should be written to disk");
     CHECK(summary.text.find("Session outcome: CONNECTED") != std::string::npos,
           "recorder summary should include outcome");
+    {
+        std::ifstream in(summary.journal_path, std::ios::binary);
+        const std::string journal((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const size_t at = journal.find("app.env");
+        CHECK(at != std::string::npos, "journal should carry the app.env switch record");
+        const std::string line = journal.substr(at, journal.find('\n', at) - at);
+        CHECK(line.find("\"ULTRA_LOCK_RATE\":\"1\"") != std::string::npos,
+              "app.env should name a set switch with its value");
+        CHECK(line.find("\"ULTRA_DIAGNOSTICS_DIR\":\"(set)\"") != std::string::npos,
+              "app.env should name a path switch without its value");
+    }
     recorder.stop();
     unsetenv("ULTRA_DIAGNOSTICS_DIR");
 }

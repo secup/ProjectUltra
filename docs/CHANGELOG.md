@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the environment-switch registry (N5, ARCHITECTURE_PLAN step 1)
+
+**What was missing:** a run's behaviour is its code plus the `ULTRA_*` switches set, and nothing recorded
+the switches: a journal or a gate summary could not say whether a run had `ULTRA_LOCK_RATE`, a forced
+waveform or peak control off.
+
+**What changed:** `include/ultra/env_registry.hpp` lists every switch the product reads (43): name, class
+(operator, bench, force, simulator, diagnostic, path), default and purpose. Each station's diagnostics
+journal now starts with an `app.env` record naming the switches set, with path values hidden.
+`gui_qso_scenario.sh` writes `ENV_NONDEFAULT='...'` into summary.env: the switches every station inherits,
+without the per-station paths the script sets. No switch was added or removed, and no behaviour changed.
+
+**Test verification:** new CTest `EnvRegistry` scans src/ and include/. A quoted `"ULTRA_*"` name with no
+registry row fails it, and so does a row nothing reads. `Diagnostics` checks the journal's `app.env` record:
+it fails without the recorder change. Full ctest 188/188 (Windows, Release).
+
 ## 2026-12-10: a 16-FSK first frame is never dropped as an OFDM anchor (BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR)
 
 **What was broken:** the connected MC-DPSK decoder's OFDM-anchor test judged every frame whose DPSK training did
