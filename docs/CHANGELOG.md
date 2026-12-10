@@ -13,6 +13,54 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: L6 (a)-(c): the ARQ tests run on the tone ACK; the control-frame data-ACK plane deleted; typed AckReport; BUG-CONTROL-ACK-RETIRES-DATA
+
+**What was there.** `SelectiveRepeatARQ` carried two data-ACK transports: the tone burst (every
+production station: GUI and TNC both install the tone transmitter) and a control-frame plane kept
+"until the transport is ready" (`setToneBurstSackTransportReady`). The frame plane - SACK frames, the
+tail-gap frame NACK, the hole fast retransmit and hole probe, ACK batching, the stream-aware SACK
+timers and the TURN_REQUEST bit on the SACK - ran only in unit tests and in harnesses that never
+wired a tone transmitter. `sendSack` returned on its tone branch before the line that set
+TURN_REQUEST, so that piggyback had not reached the air since tone ACKs became the transport
+(production asks for the turn with the standalone light TURN_REQUEST).
+
+**What changed.**
+- (a) `tests/test_selective_repeat.cpp`: the sender tests inject tone ACKs (`toneAck`: base & 0x3F,
+  the 16-bit mask, the epoch, through `onToneBurstAck`); the receiver tests record the tone ACKs the
+  receiver emits (`wireToneAcks`). A stale / future ACK is now refused by the tone support check
+  (`fabricated_acks_dropped`); the in-order test runs one decoded group (one ACK at its boundary);
+  a lone frame is a tail and is acknowledged at once.
+- (b) Deleted: the SACK-frame branch of `sendSack` and its TURN_REQUEST piggyback (+ Connection's
+  `noteTurnRequestOnAckIfNeeded`, `shouldRequestDataTurnOnAck`, `turnRequestAckEmbeddedRetransmitMs`),
+  `maybeSendTailGapNack` / `sendFrameNack` / `handleNackFrame` (+ Connection's NACK case),
+  `maybeFastRetransmitBaseHole` and the hole probe (slot fields, tick, causes, stats, policy helpers),
+  ACK batching and the frame SACK timers (setters, policy helpers, `ofdmAckBatchSize`,
+  `wideOFDMSackTailDelayMs`), the ready flag. The GUI's ARQ diagnostics line drops `fast:` / `probe:`
+  and calls the in-flight hole resend count `holes:`. `ARQConfig::ack_batch_size` is gone; the
+  engine trace keeps its u32 as a reserved field, so the recorded fixtures replay unchanged.
+- Harnesses that ran on the frame plane now route tone ACKs as production does:
+  `test_engine_trace_replay.cpp` (its recorded session), ConnectionAdaptive's "ARQ ACK feedback does
+  not arm the DATA ACK monitor" (now: one tone ACK, no control frame). Deleted with the plane: 19
+  SelectiveRepeat tests of frame-only behaviour, the policy tests of the deleted helpers.
+- REMOVAL_BACKLOG: the "TURN_REQUEST on the SACK" KEEP is rewritten (the piggyback died with the
+  SACK frame), with a Step-6 wire candidate (a turn-request bit on the tone ACK; measure first).
+
+- (c) `onToneBurstAck` passes a typed `SelectiveRepeatARQ::AckReport{base, frame_mask, epoch}` to
+  `handleAck` (was: a `makeNack` frame retyped to ACK with the epoch folded into bitmap bits 16-17,
+  parsed back by `handleAckFrame` / `decodeSackBitmap`; both deleted). The ARQ ignores control
+  frames, and Connection no longer forwards a non-MODE_CHANGE ACK frame to it: that path read a
+  late duplicate MODE_CHANGE re-ACK (seq 1, 2, ...) as a cumulative data ACK and retired DATA the
+  peer never received (BUG-CONTROL-ACK-RETIRES-DATA, KNOWN_BUGS_FIXED). Tests that fed ACK frames to
+  the ARQ (ArqToneburstFabrication's walk, WaveformFollow's `arqAckWithout`) deliver tone ACKs.
+
+**Not touched:** the ACK-timeout models (`sack_delay_ms` still feeds them; they move to the airtime
+module, round_timing).
+
+**Verification.** `ctest -C Release`: 204/204. SelectiveRepeat 39/39, ConnectionAdaptive 1108/1108
+(the new test fails with the old routing restored), EngineTrace 12/12 (the 10 recorded GUI fixtures
+byte-identical). GUI gate on (b), seed 42, 7.3 Hz: AWGN 20 PASS 1630 bps, Good 10 PASS 760, AWGN -6
+PASS 50, Good 15 VOX 50:500 PASS 1010 (S2: 1640 / 760 / 50 / 1010).
+
 ## 2026-12-10: CallSetup, the Layer 8 call state machine; Connection's call code deleted (ARCHITECTURE_PLAN Step 4, S1 + S2)
 
 **What:** calling, answering, call collisions, the operator's parked call, the responder's CONNECT_ACK replay copy

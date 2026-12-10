@@ -29,8 +29,6 @@ SelectiveRepeatARQ::SelectiveRepeatARQ(const ARQConfig& config)
     : config_(config)
 {
     config_.window_size = arq_policy::clampWindowSize(config_.window_size, MAX_WINDOW);
-    config_.ack_batch_size = arq_policy::clampAckBatchSize(
-        config_.ack_batch_size, config_.window_size, MAX_WINDOW);
     adaptive_ack_timeout_ms_ = config_.ack_timeout_ms;
 
 }
@@ -266,12 +264,6 @@ void SelectiveRepeatARQ::setCodeRate(CodeRate rate) {
         slot.rtt_sample_eligible = false;
         slot.retry_count = 0;
         slot.heard_miss_count = 0;
-        slot.hole_ack_count = 0;
-        slot.fast_retx_count = 0;
-        slot.fast_retx_cooldown_ms = 0;
-        slot.hole_probe_armed = false;
-        slot.hole_probe_timer_ms = 0;
-        slot.hole_probe_count = 0;
     }
 
     if (aborted_unacked > 0 || cleared_acked > 0 || tx_in_flight_ > 0) {
@@ -385,12 +377,6 @@ bool SelectiveRepeatARQ::sendDataWithTypeAndFlags(const Bytes& data,
     tx_window_[slot].retry_count = 0;
     tx_window_[slot].heard_miss_count = 0;
     tx_window_[slot].acked = false;
-    tx_window_[slot].hole_ack_count = 0;
-    tx_window_[slot].fast_retx_count = 0;
-    tx_window_[slot].fast_retx_cooldown_ms = 0;
-    tx_window_[slot].hole_probe_armed = false;
-    tx_window_[slot].hole_probe_timer_ms = 0;
-    tx_window_[slot].hole_probe_count = 0;
 
     // Publish TX state before invoking the callback. Unit tests and future
     // low-latency transports may synchronously deliver the DATA and its ACK
@@ -479,12 +465,6 @@ bool SelectiveRepeatARQ::sendFixedDataWithTypeAndFlags(const Bytes& data,
     tx_window_[slot].retry_count = 0;
     tx_window_[slot].heard_miss_count = 0;
     tx_window_[slot].acked = false;
-    tx_window_[slot].hole_ack_count = 0;
-    tx_window_[slot].fast_retx_count = 0;
-    tx_window_[slot].fast_retx_cooldown_ms = 0;
-    tx_window_[slot].hole_probe_armed = false;
-    tx_window_[slot].hole_probe_timer_ms = 0;
-    tx_window_[slot].hole_probe_count = 0;
 
     stats_.frames_sent++;
     tx_next_seq_ = (tx_next_seq_ + 1) & 0xFFFF;
@@ -597,19 +577,10 @@ void SelectiveRepeatARQ::onFrameReceived(const Bytes& frame_data) {
               v2::frameTypeToString(header.type), header.seq);
 
     if (header.is_control) {
-        auto ctrl = v2::ControlFrame::deserialize(frame_data);
-        if (ctrl) {
-            switch (ctrl->type) {
-                case v2::FrameType::ACK:
-                    handleAckFrame(*ctrl);
-                    break;
-                case v2::FrameType::NACK:
-                    handleNackFrame(*ctrl);
-                    break;
-                default:
-                    break;
-            }
-        }
+        // Control frames are the Connection's. A data ACK is a tone burst (onToneBurstAck):
+        // reading a control ACK's seq as a cumulative data base retired DATA the peer never
+        // acknowledged (BUG-CONTROL-ACK-RETIRES-DATA).
+        return;
     } else {
         auto data_frame = v2::DataFrame::deserialize(frame_data);
         if (data_frame) {
@@ -657,31 +628,10 @@ void SelectiveRepeatARQ::handleInWindowDataFrame(const v2::DataFrame& frame, uin
     const InWindowDataRx rx = storeInWindowDataFrame(frame, seq);
     traceInWindowDataRx(frame, seq, rx, frame_more_frag, frame_final);
 
-    // ACK strategy for burst traffic:
-    // - Immediate ACK on hole detection (out-of-order) — safety valve, MUST
-    //   stay first in the condition.
-    // - While MORE_FRAG is set, threshold ACKs stay on the delayed path so
-    //   a receiver does not transmit a control frame into the sender's
-    //   still-arriving physical burst. MC-DPSK continuous-burst mode can
-    //   opt out because decoded frames share one physical preamble and
-    //   arrive only as the sample cursor reaches them.
-    // - At message/stream tail, threshold ACKs fire immediately; otherwise
-    //   only an explicit FINAL marker can use the short delayed timer. A
-    //   plain MORE_FRAG=0 boundary may be just one message inside a still
-    //   arriving physical burst.
     if (rx.new_frame) {
         frames_since_ack_++;
     }
-
-    const uint32_t batch_threshold = arq_policy::effectiveAckBatchThreshold(
-        config_.ack_batch_size, config_.window_size);
-    const bool batch_threshold_reached = frames_since_ack_ >= batch_threshold;
-    const bool batch_ack_allowed = !frame_more_frag || ack_batch_through_more_frag_;
-    maybeSendTailGapNack(rx.expected_seq, rx.out_of_order, frame_more_frag, frame_final);
-
-    const InWindowAckPlan plan = planInWindowAck(rx, frame_more_frag, frame_final,
-                                                 batch_threshold_reached, batch_ack_allowed);
-    sendOrArmInWindowSack(plan, frame_final);
+    sendOrArmInWindowSack(planInWindowAck(rx, frame_more_frag, frame_final));
 }
 
 // Store an in-window DATA frame in its slot; the expected frame delivers the in-order run it
@@ -748,44 +698,11 @@ void SelectiveRepeatARQ::traceInWindowDataRx(const v2::DataFrame& frame, uint16_
     }
 }
 
-// The tail-gap feedback: one frame NACK for the hole at the receive base, unless the tone
-// SACK already carries it.
-void SelectiveRepeatARQ::maybeSendTailGapNack(uint16_t expected_seq, bool out_of_order,
-                                              bool frame_more_frag, bool frame_final) {
-    const bool final_gap_needs_fast_feedback =
-        arq_policy::shouldSendImmediateFrameNackForGap(
-            out_of_order, frame_more_frag, frame_final);
-    if (final_gap_needs_fast_feedback) {
-        // On the control-frame ACK path the explicit frame NACK is the fast
-        // tail-gap repair: the sender receives the NACK and retransmits before the
-        // long RTO.
-        //
-        // On the tone-SACK path the cumulative base + bitmap already identifies
-        // this exact hole and the Connection refills the next stop-and-wait turn
-        // with [holes]+[new].  Emitting the frame NACK as well queues a second,
-        // long OFDM control transmission behind the tone ACK.  The sender hears
-        // the short tone first and starts its repair while this receiver is still
-        // keyed on the OFDM NACK, destroying the repair preamble.  One receive
-        // event must therefore select exactly one feedback plane.
-        if (toneBurstSackTransportReady()) {
-            LOG_MODEM(INFO,
-                      "SR-ARQ: Tail gap seq=%d carried by tone SACK only "
-                      "(legacy frame NACK suppressed)",
-                      expected_seq);
-        } else {
-            sendFrameNack(expected_seq);
-        }
-    }
-}
-
 // This frame's ACK: an immediate SACK, the delayed SACK timer, or neither.
 SelectiveRepeatARQ::InWindowAckPlan SelectiveRepeatARQ::planInWindowAck(
-        const InWindowDataRx& rx, bool frame_more_frag, bool frame_final,
-        bool batch_threshold_reached, bool batch_ack_allowed) const {
+        const InWindowDataRx& rx, bool frame_more_frag, bool frame_final) const {
     InWindowAckPlan plan;
-    plan.out_of_order_sack_allowed =
-        rx.out_of_order &&
-        (immediate_out_of_order_sack_enabled_ || !frame_more_frag || frame_final);
+    plan.out_of_order = rx.out_of_order;
 
     // HALF-DUPLEX tone-burst ack: each ack is a full keyup + T/R turnaround, so we
     // must NOT ack per frame (three ACK bursts in a row for one burst). Coalesce to
@@ -797,7 +714,7 @@ SelectiveRepeatARQ::InWindowAckPlan SelectiveRepeatARQ::planInWindowAck(
     // RTO (it resends, the tail re-arrives, and that tail-ack fires) — so we
     // deliberately do NOT arm the frame-path delayed-SACK timer here, which would fire
     // mid-burst between the widely-spaced physical frames.
-    if (toneBurstSackTransportReady()) {
+    {
         // One tone-burst per received WINDOW/turn: the message tail, an in-order
         // frame that fills a hole, OR a full window-worth of frames since the last
         // ack — so a MULTI-WINDOW transfer (a file) acks each window instead of
@@ -824,21 +741,15 @@ SelectiveRepeatARQ::InWindowAckPlan SelectiveRepeatARQ::planInWindowAck(
         // (endGroupReceiveAndAck carries it) and when an immediate ack already fired.
         plan.arm_delayed_timer =
             !group_ack_deferred_ && rx.new_frame && rx.out_of_order && !plan.immediate_ack;
-    } else {
-        plan.immediate_ack =
-            plan.out_of_order_sack_allowed || (batch_threshold_reached && batch_ack_allowed);
-        plan.arm_delayed_timer = rx.new_frame;
     }
     return plan;
 }
 
 // Send the planned immediate SACK, or arm the delayed SACK timer.
-void SelectiveRepeatARQ::sendOrArmInWindowSack(const InWindowAckPlan& plan, bool frame_final) {
+void SelectiveRepeatARQ::sendOrArmInWindowSack(const InWindowAckPlan& plan) {
     if (plan.immediate_ack) {
-        // Bump the trigger-reason counter BEFORE sendSack — out_of_order
-        // takes priority because it's the immediate safety valve. Each
-        // SACK send increments exactly one trigger counter.
-        if (plan.out_of_order_sack_allowed) {
+        // Each SACK send increments exactly one trigger counter.
+        if (plan.out_of_order) {
             stats_.sack_trigger_out_of_order++;
         } else {
             stats_.sack_trigger_threshold++;
@@ -849,33 +760,16 @@ void SelectiveRepeatARQ::sendOrArmInWindowSack(const InWindowAckPlan& plan, bool
         frames_since_ack_ = 0;
     } else if (plan.arm_delayed_timer) {
         sack_pending_ = true;
-        if (toneBurstSackTransportReady()) {
-            // Tone-burst partial-burst SACK: SLIDING delay (re-armed on each
-            // out-of-order frame, so it fires ~this long after the LAST hole frame —
-            // coalescing the burst's holes into ONE tone-burst). Kept well under the
-            // sender's retransmit timeout so the selective SACK reaches it before it
-            // would blindly resend the whole burst. MUST exceed one sender frame
-            // airtime so it clears a trailing (failed) frame still on air — else
-            // half-duplex collision livelock on long-frame MC-DPSK
-            // (BUG-MCDPSK-ACK-COLLISION). Default 1500 ms (OFDM); the Connection
-            // scales it to the MC-DPSK frame airtime via setToneBurstPartialSackDelayMs.
-            sack_timer_ms_ = tone_burst_partial_sack_delay_ms_;
-        } else if (sack_delay_slides_on_data_) {
-            // OFDM physical bursts decode frames in cadence. Re-arming on
-            // each decoded frame turns the SACK timer into a burst-tail
-            // quiet detector while the delay itself still comes from the
-            // selected waveform's DATA/ACK airtime.
-            sack_timer_ms_ = arq_policy::sackDelayForFrame(
-                config_.sack_delay_ms, sack_delay_short_ms_, frame_final);
-        } else {
-            // Stream-aware timer: regular frames get the long
-            // physical burst delay; explicit FINAL frames can collapse to
-            // the short tail delay. Sentinel sack_delay_short_ms_ = 0
-            // keeps the long delay for every frame.
-            sack_timer_ms_ = arq_policy::sackTimerForFrame(
-                sack_timer_ms_, config_.sack_delay_ms, sack_delay_short_ms_,
-                frame_final);
-        }
+        // Tone-burst partial-burst SACK: SLIDING delay (re-armed on each
+        // out-of-order frame, so it fires ~this long after the LAST hole frame —
+        // coalescing the burst's holes into ONE tone-burst). Kept well under the
+        // sender's retransmit timeout so the selective SACK reaches it before it
+        // would blindly resend the whole burst. MUST exceed one sender frame
+        // airtime so it clears a trailing (failed) frame still on air — else
+        // half-duplex collision livelock on long-frame MC-DPSK
+        // (BUG-MCDPSK-ACK-COLLISION). Default 1500 ms (OFDM); the Connection
+        // scales it to the MC-DPSK frame airtime via setToneBurstPartialSackDelayMs.
+        sack_timer_ms_ = tone_burst_partial_sack_delay_ms_;
     }
 }
 
@@ -951,16 +845,11 @@ void SelectiveRepeatARQ::salvageBelowWindowFileFrame(const v2::DataFrame& frame,
     }
 }
 
-bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
-    uint16_t seq = frame.seq;
-    uint32_t bitmap = arq_policy::decodeSackBitmap(frame.payload);
+bool SelectiveRepeatARQ::handleAck(const AckReport& report) {
+    const uint16_t seq = report.base;
+    const uint32_t bitmap = report.frame_mask & 0xFFFFu;
+    const uint8_t ack_epoch = static_cast<uint8_t>(report.epoch & 0x3u);
 
-    // MOVE-EPOCH: the ACK's era echo rides
-    // SACK bitmap bits 16-17 (the window bitmap occupies bits 0-15 — MAX_WINDOW=16;
-    // bits 24-31 must stay clear of the decodeSackBitmap legacy-8-bit shim). Strip
-    // it before ANY bitmap use.
-    const uint8_t ack_epoch = static_cast<uint8_t>((bitmap >> 16) & 0x3u);
-    bitmap &= 0xFFFFu;
 
     LOG_MODEM(INFO, "SR-ARQ: ACK seq=%d bitmap=0x%08X (base=%d, in_flight=%zu)",
               seq, bitmap, tx_base_seq_, tx_in_flight_);
@@ -1024,20 +913,6 @@ bool SelectiveRepeatARQ::handleAckFrame(const v2::ControlFrame& frame) {
     // Publish the round outcome (consumed once per round boundary by the Connection).
     last_ack_progress_frames_ = ack_progress_frames;
 
-    maybeFastRetransmitBaseHole(seq, bitmap);
-
-    // Reset hole and fast-retransmit guards when base advances (new gap context).
-    if (tx_base_seq_ != base_before_ack) {
-        for (size_t i = 0, n = txSpan(); i < n; i++) {
-            size_t slot = seqToSlot((tx_base_seq_ + i) & 0xFFFF);
-            tx_window_[slot].hole_ack_count = 0;
-            tx_window_[slot].fast_retx_count = 0;
-            tx_window_[slot].fast_retx_cooldown_ms = 0;
-            tx_window_[slot].hole_probe_armed = false;
-            tx_window_[slot].hole_probe_timer_ms = 0;
-            tx_window_[slot].hole_probe_count = 0;
-        }
-    }
     // A fresh ACK is a heard round: every frame still outstanding after it was missing from what
     // the peer received (half-duplex bursts resend every hole in the next burst).
     for (auto& slot : tx_window_) {
@@ -1160,12 +1035,6 @@ void SelectiveRepeatARQ::retireCumulativelyAckedFrames(uint16_t seq, int& ack_pr
             maybeSampleRTT(tx_window_[slot]);
             tx_window_[slot].active = false;
             tx_window_[slot].acked = true;
-            tx_window_[slot].hole_ack_count = 0;
-            tx_window_[slot].fast_retx_count = 0;
-            tx_window_[slot].fast_retx_cooldown_ms = 0;
-            tx_window_[slot].hole_probe_armed = false;
-            tx_window_[slot].hole_probe_timer_ms = 0;
-            tx_window_[slot].hole_probe_count = 0;
             tx_in_flight_--;
             stats_.acks_received++;
             ack_progress_frames++;
@@ -1197,101 +1066,6 @@ void SelectiveRepeatARQ::markSackedFrames(uint32_t bitmap, int& ack_progress_fra
 
         if (any_sacked) {
             advanceTXWindow();
-        }
-    }
-}
-
-void SelectiveRepeatARQ::maybeFastRetransmitBaseHole(uint16_t seq, uint32_t bitmap) {
-    // --- Hole-based fast retransmit for base gap frame ---
-    // Trigger: ACK aligned to base (seq == tx_base-1), bit0=0, any higher bit set.
-    // This means the receiver is missing the base frame but has later frames.
-    //
-    // DISABLED on the ready tone-burst / stop-and-wait burst path.
-    // Fast-retx + hole-probe are PIPELINING mechanisms: they resend a lost frame
-    // mid-stream while later frames are still flowing, before a timeout. Half-duplex
-    // burst is stop-and-wait — you key down a whole group, turn around, and get ONE
-    // tone-burst back, then form the next burst ([remaining holes] + [new]). There is
-    // nothing to pipeline; fast-retx only adds cooldowns, 2-confirmation latency, and
-    // spurious duplicate resends to an inherently one-turn loop. Resends here are
-    // timeout-only (the single burst-level ack timeout), driven by forming the next
-    // coalesced burst on the one ack/timeout per turn.
-    if (!toneBurstSackTransportReady() &&
-        arq_policy::isAlignedBaseHoleAck(seq, tx_base_seq_, bitmap)) {
-        size_t base_slot = seqToSlot(tx_base_seq_);
-        TXSlot& s = tx_window_[base_slot];
-
-        if (s.active && !s.acked && s.seq == tx_base_seq_) {
-            s.hole_ack_count++;
-            stats_.hole_events++;
-            LOG_MODEM(INFO, "SR-ARQ: Hole detected for base seq=%d (hole_count=%d, bitmap=0x%08X)",
-                      tx_base_seq_, s.hole_ack_count, bitmap);
-
-            // Do not (re)arm the hole-probe while a fast-hole retransmit for this
-            // base seq is still within its in-flight cooldown window. The fast-hole
-            // handler disarms the probe when it fires (see below), but subsequent
-            // hole-confirmation SACKs still show the gap (the repair hasn't landed +
-            // been ACKed across the half-duplex turnaround yet), so without this guard
-            // the probe re-arms and then fires a redundant retx of a frame the
-            // fast-hole repair already recovered. fast_retx_cooldown_ms is RTT-scaled
-            // (ack_timeout/6) and self-clears in tick(); once it expires with the hole
-            // still open (fast-hole genuinely failed), the probe re-arms for legitimate
-            // escalation. Mirrors the "fast_hole already serves that purpose" disarm.
-            if (!s.hole_probe_armed && s.fast_retx_cooldown_ms == 0) {
-                s.hole_probe_armed = true;
-                s.hole_probe_count = 0;
-                s.hole_probe_timer_ms = arq_policy::holeProbeInitialTimerMs(
-                    currentAckTimeoutMs());
-                LOG_MODEM(INFO, "SR-ARQ: Armed hole-probe timer for seq=%d (%ums)",
-                          s.seq, s.hole_probe_timer_ms);
-            }
-
-            // Send one fast repair for a base hole. Additional SACK bitmap updates
-            // often arrive before the repair ACK catches up, so repeated fast
-            // retransmits mostly create stale out-of-window duplicates.
-            //
-            // Require TWO hole-confirmation SACKs before retx — protects against
-            // false-loss inferences when the original ACK is just delayed in the
-            // audio buffer chain. On real hardware a single confirmation fires
-            // fast_hole before the original ACK traverses the 340ms-each-way
-            // soundcard buffers: ~25% wasted duplicate retx. With
-            // window=4 and ACKs arriving every ~700ms, requiring 2 SACKs adds
-            // ~700ms of latency to genuine-loss recovery — acceptable cost for
-            // eliminating the spurious retx storm.
-            uint32_t fast_retx_cooldown_ms = arq_policy::fastRetransmitCooldownMs(
-                config_.ack_timeout_ms);
-            if (arq_policy::shouldFastRetransmitHole(
-                    s.hole_ack_count, s.fast_retx_count, s.fast_retx_cooldown_ms)) {
-                s.fast_retx_count++;
-                s.fast_retx_cooldown_ms = fast_retx_cooldown_ms;
-                // Reset the timeout timer too — we just retx'd, give the new
-                // ACK a fresh round-trip window before timer-firing again.
-                // Without this, fast_hole + timeout both fire for the same
-                // seq, doubling the duplicate count. Likewise disarm the
-                // hole_probe — fast_hole already serves that purpose.
-                s.timeout_ms = currentAckTimeoutMs();
-                s.hole_probe_armed = false;
-                s.hole_probe_timer_ms = 0;
-                LOG_MODEM(INFO,
-                          "SR-ARQ: Fast retransmit base seq=%d (bitmap=0x%08X, fast=%d/%d, cooldown=%ums, confirms=%d)",
-                          tx_base_seq_, bitmap, s.fast_retx_count,
-                          arq_policy::kMaxFastRetransmitsPerHole,
-                          fast_retx_cooldown_ms, s.hole_ack_count);
-                retransmitFrame(base_slot, RetransmitCause::FAST_HOLE);
-            }
-        }
-    }
-}
-
-void SelectiveRepeatARQ::handleNackFrame(const v2::ControlFrame& frame) {
-    // A NACK asks for the whole frame (selective repeat at frame level). Its payload bitmap is 0
-    // (sendFrameNack): no frame of a session is repaired codeword by codeword.
-    const uint16_t seq = frame.seq;
-    LOG_MODEM(INFO, "SR-ARQ: NACK seq=%d", seq);
-
-    if (isInTXWindow(seq)) {
-        size_t slot = seqToSlot(seq);
-        if (tx_window_[slot].active && !tx_window_[slot].acked) {
-            retransmitFrame(slot, RetransmitCause::NACK);
         }
     }
 }
@@ -1336,41 +1110,6 @@ void SelectiveRepeatARQ::tick(uint32_t elapsed_ms) {
         TXSlot& s = tx_window_[slot];
 
         if (s.active && !s.acked) {
-            if (s.fast_retx_cooldown_ms > 0) {
-                if (elapsed_ms >= s.fast_retx_cooldown_ms) {
-                    s.fast_retx_cooldown_ms = 0;
-                } else {
-                    s.fast_retx_cooldown_ms -= elapsed_ms;
-                }
-            }
-
-            if (!s.timeout_suspended && s.hole_probe_armed) {
-                if (elapsed_ms >= s.hole_probe_timer_ms) {
-                    if (s.hole_probe_count < arq_policy::kMaxHoleProbeRetransmits) {
-                        s.hole_probe_count++;
-                        s.hole_probe_timer_ms = arq_policy::holeProbeNextTimerMs(
-                            currentAckTimeoutMs());
-                        LOG_MODEM(INFO,
-                                  "SR-ARQ: Hole-probe retransmit seq=%d (%d/%d)",
-                                  s.seq, s.hole_probe_count,
-                                  arq_policy::kMaxHoleProbeRetransmits);
-                        const int failures_before = stats_.failed;
-                        retransmitFrame(slot, RetransmitCause::HOLE_PROBE);
-                        if (stats_.failed != failures_before) {
-                            // The slot is inactive and the callback requested a
-                            // transfer-level unwind. Stop before touching the stale
-                            // reference again or failing another slot in this scan.
-                            break;
-                        }
-                    } else {
-                        s.hole_probe_armed = false;
-                        s.hole_probe_timer_ms = 0;
-                    }
-                } else {
-                    s.hole_probe_timer_ms -= elapsed_ms;
-                }
-            }
-
             if (s.timeout_suspended) {
                 // A different subset is the current half-duplex physical round. This
                 // slot has not gone on air in that round, so it cannot legitimately
@@ -1446,12 +1185,6 @@ void SelectiveRepeatARQ::performRetransmitFrame(
     TXSlot& s = tx_window_[slot];
     if (cause == RetransmitCause::TIMEOUT) {
         // New timeout epoch: permit another cycle of hole-based fast retransmits.
-        s.fast_retx_count = 0;
-        s.fast_retx_cooldown_ms = 0;
-        s.hole_ack_count = 0;
-        s.hole_probe_armed = false;
-        s.hole_probe_timer_ms = 0;
-        s.hole_probe_count = 0;
     }
 
     // Karn's algorithm: once retransmitted, do not use this frame for RTT sampling.
@@ -1490,8 +1223,6 @@ void SelectiveRepeatARQ::performRetransmitFrame(
     const char* cause_str = "unknown";
     switch (cause) {
         case RetransmitCause::TIMEOUT: cause_str = "timeout"; break;
-        case RetransmitCause::FAST_HOLE: cause_str = "fast-hole"; break;
-        case RetransmitCause::HOLE_PROBE: cause_str = "hole-probe"; break;
         case RetransmitCause::NACK: cause_str = "nack"; break;
     }
 
@@ -1517,8 +1248,6 @@ void SelectiveRepeatARQ::performRetransmitFrame(
     stats_.retransmissions++;
     switch (cause) {
         case RetransmitCause::TIMEOUT: stats_.retransmissions_timeout++; break;
-        case RetransmitCause::FAST_HOLE: stats_.retransmissions_fast_hole++; break;
-        case RetransmitCause::HOLE_PROBE: stats_.retransmissions_hole_probe++; break;
         case RetransmitCause::NACK: stats_.retransmissions_nack++; break;
     }
     // A resend waits for the burst it is part of, not for a full window: with one frame left
@@ -1544,12 +1273,6 @@ void SelectiveRepeatARQ::advanceTXWindow() {
         if (tx_window_[slot].active) {
             maybeSampleRTT(tx_window_[slot]);
             tx_window_[slot].active = false;
-            tx_window_[slot].hole_ack_count = 0;
-            tx_window_[slot].fast_retx_count = 0;
-            tx_window_[slot].fast_retx_cooldown_ms = 0;
-            tx_window_[slot].hole_probe_armed = false;
-            tx_window_[slot].hole_probe_timer_ms = 0;
-            tx_window_[slot].hole_probe_count = 0;
             tx_in_flight_--;
 
             if (on_send_complete_) {
@@ -1681,20 +1404,10 @@ bool SelectiveRepeatARQ::onToneBurstAck(uint8_t group_seq6, uint32_t bitmap,
     }
     const uint16_t base = static_cast<uint16_t>((ref + delta) & 0xFFFF);
 
-    // MOVE-EPOCH: fold the tone-burst payload's epoch echo into bitmap bits 16-17
-    // (the tone frame_mask is 16 bits, so those bits are free) so handleAckFrame
-    // extracts/gates it uniformly with SACK control frames.
-    bitmap = (bitmap & 0xFFFFu) |
-             (static_cast<uint32_t>(move_epoch & 0x3u) << 16);
-
-    // Drive the standard ack path so selective-repeat (cumulative advance + hole
-    // detection + retransmit + send-complete) behaves identically to a SACK frame.
-    auto ack = v2::ControlFrame::makeNack(local_call_, remote_call_, base, bitmap);
-    ack.type = v2::FrameType::ACK;
     LOG_MODEM(INFO,
               "SR-ARQ: TONE-BURST ack RX group_seq6=%u -> base=%d (retires thru %d) bitmap=0x%08X",
               group_seq6, base, base, bitmap);
-    return handleAckFrame(ack);
+    return handleAck(AckReport{base, bitmap & 0xFFFFu, static_cast<uint8_t>(move_epoch & 0x3u)});
 }
 
 void SelectiveRepeatARQ::endGroupReceiveAndAck() {
@@ -1810,8 +1523,8 @@ void SelectiveRepeatARQ::sendSack() {
     // old-era number, so ANY cumulative claim built from it would fabricate
     // delivery of new-era seqs (the phantom-retire). The sender's RTO brings
     // the EPOCH_REBASE era base, which anchors us and lifts the silence. Single
-    // choke point: covers the tone-burst branch, the SACK-frame branch, delayed/
-    // out-of-window-triggered sends and endGroupReceiveAndAck alike.
+    // choke point: covers delayed / out-of-window-triggered sends and
+    // endGroupReceiveAndAck alike.
     if (rx_epoch_wait_rebase_) {
         LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH unanchored — SACK suppressed (awaiting rebase)");
         return;
@@ -1822,12 +1535,16 @@ void SelectiveRepeatARQ::sendSack() {
     uint16_t base_seq = (rx_base_seq_ - 1) & 0xFFFF;
     const bool sack_has_final = rx_final_delivered_since_sack_;
 
-    // TRANSPORT MERGE: emit the ack as a fast tone-burst instead of a SACK
-    // control frame when the feature is wired. The tone-burst carries base_seq (low 6
-    // bits) + the low bits of the RX bitmap up to the wire mask width (16; the
-    // Connection truncates to kPayloadFrameMaskBits) — enough to
-    // selectively ack the full capped in-flight window (kToneBurstAckWindowCapFrames).
-    if (toneBurstSackTransportReady()) {
+    // Every data ACK is a tone burst. It carries base_seq (low 6 bits) + the low bits
+    // of the RX bitmap up to the wire mask width (16; the Connection truncates to
+    // kPayloadFrameMaskBits) — enough to selectively ack the full capped in-flight
+    // window (kToneBurstAckWindowCapFrames). A station without a tone transmitter
+    // has no data-ACK path (none runs: GUI and TNC both install it).
+    if (!on_emit_tone_burst_sack_) {
+        LOG_MODEM(WARN, "SR-ARQ: no tone ACK transport wired, ACK base=%d dropped", base_seq);
+        return;
+    }
+    {
         stats_.sacks_sent++;
         stats_.acks_sent++;
         rx_final_delivered_since_sack_ = false;
@@ -1850,53 +1567,7 @@ void SelectiveRepeatARQ::sendSack() {
         // truncates `bitmap` to the 16-bit wire frame_mask, so in-band bits would
         // be lost).
         on_emit_tone_burst_sack_(base_seq, bitmap, sack_has_final, rx_epoch_);
-        return;
     }
-
-    const bool turn_requested = should_request_turn_ && should_request_turn_();
-
-    // MOVE-EPOCH echo on the SACK control frame: bits 16-17 of the bitmap word
-    // (window bitmap occupies bits 0-15; bits 24-31 must stay 0 for the
-    // decodeSackBitmap legacy-8-bit shim).
-    const uint32_t wire_bitmap =
-        bitmap | (static_cast<uint32_t>(rx_epoch_ & 0x3u) << 16);
-
-    // Use NACK with bitmap as SACK
-    auto sack = v2::ControlFrame::makeNack(local_call_, remote_call_,
-                                            base_seq,
-                                            wire_bitmap);
-    // Override type to ACK for cumulative ack behavior
-    sack.type = v2::FrameType::ACK;
-    if (sack_has_final) {
-        sack.flags |= v2::Flags::FINAL;
-    }
-    if (turn_requested) {
-        sack.flags |= v2::Flags::TURN_REQUEST;
-    }
-
-    stats_.sacks_sent++;
-    stats_.acks_sent++;
-
-    auto data = sack.serialize();
-    rx_final_delivered_since_sack_ = false;
-
-    LOG_MODEM(INFO, "SR-ARQ: Sent SACK base=%d bitmap=0x%08X turn_request=%d",
-              base_seq, bitmap, turn_requested ? 1 : 0);
-    if (ultra::phyDiagnosticsEnabled()) {
-        std::ostringstream oss;
-        oss << "event=arq_ack_tx"
-            << " local=" << local_call_
-            << " remote=" << remote_call_
-            << " ack_seq=" << base_seq
-            << " bitmap=0x" << std::hex << bitmap << std::dec
-            << " final=" << boolDigit(sack_has_final)
-            << " turn_request=" << boolDigit(turn_requested)
-            << " rx_base=" << rx_base_seq_
-            << " frames_since_ack=" << frames_since_ack_;
-        ultra::phyDiagLine(oss.str());
-    }
-
-    transmitData(data);
 }
 
 uint32_t SelectiveRepeatARQ::currentAckTimeoutMs() const {
@@ -2131,22 +1802,6 @@ void SelectiveRepeatARQ::maybeSampleRTT(TXSlot& slot) {
               sample_ms, srtt_ms_, rttvar_ms_, adaptive_ack_timeout_ms_);
 }
 
-void SelectiveRepeatARQ::sendFrameNack(uint16_t seq) {
-    auto nack = v2::ControlFrame::makeNack(local_call_, remote_call_, seq, 0);
-    auto data = nack.serialize();
-    LOG_MODEM(INFO, "SR-ARQ: Sent frame NACK seq=%d", seq);
-    if (ultra::phyDiagnosticsEnabled()) {
-        std::ostringstream oss;
-        oss << "event=arq_nack_tx"
-            << " local=" << local_call_
-            << " remote=" << remote_call_
-            << " seq=" << seq
-            << " missing_cw=0x00000000";
-        ultra::phyDiagLine(oss.str());
-    }
-    transmitData(data);
-}
-
 uint32_t SelectiveRepeatARQ::buildRXBitmap() const {
     uint32_t bitmap = 0;
 
@@ -2269,12 +1924,6 @@ void SelectiveRepeatARQ::abortPendingTx(bool force_move_epoch_bump) {
         slot.rtt_sample_eligible = false;
         slot.retry_count = 0;
         slot.heard_miss_count = 0;
-        slot.hole_ack_count = 0;
-        slot.fast_retx_count = 0;
-        slot.fast_retx_cooldown_ms = 0;
-        slot.hole_probe_armed = false;
-        slot.hole_probe_timer_ms = 0;
-        slot.hole_probe_count = 0;
     }
 
     tx_base_seq_ = tx_next_seq_;
@@ -2321,12 +1970,6 @@ void SelectiveRepeatARQ::reset() {
         slot.timeout_suspended = false;
         slot.timeout_transition_suspended = false;
         slot.rtt_sample_eligible = false;
-        slot.hole_ack_count = 0;
-        slot.fast_retx_count = 0;
-        slot.fast_retx_cooldown_ms = 0;
-        slot.hole_probe_armed = false;
-        slot.hole_probe_timer_ms = 0;
-        slot.hole_probe_count = 0;
     }
     tx_base_seq_ = 0;
     tx_next_seq_ = 0;

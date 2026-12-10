@@ -546,7 +546,9 @@ void Connection::onFrameReceived(const Bytes& frame_data,
                         if (mode_change_pending_ && ctrl->seq == mode_change_seq_) {
                             commitPendingModeChange("ACKed");
                         } else {
-                            // Regular data ACK
+                            // Any other ACK frame answers a control frame (a late duplicate
+                            // MODE_CHANGE re-ACK). It is never a data ACK - those are tone
+                            // bursts - so it never reaches the ARQ (BUG-CONTROL-ACK-RETIRES-DATA).
                             if (turn_.localHolds()) {
                                 armDataTurnTxGuard(dataTurnAckGuardMs());
                                 if ((ctrl->flags & v2::Flags::TURN_REQUEST) != 0) {
@@ -558,14 +560,8 @@ void Connection::onFrameReceived(const Bytes& frame_data,
                                               ctrl->seq);
                                 }
                             }
-                            processArqFrame(frame_data);
                             maybeYieldDataTurn();
                         }
-                    }
-                    break;
-                case v2::FrameType::NACK:
-                    if (state_ == ConnectionState::CONNECTED) {
-                        processArqFrame(frame_data);
                     }
                     break;
                 case v2::FrameType::MODE_CHANGE:
@@ -974,8 +970,6 @@ void Connection::configureArqForCurrentDataMode() {
     // Fixed DATA serialization and the PHY descriptor consume the same codeword count.
     const int physical_data_cw = data_frame_cw_count_;
     arq_.setFixedFrameCodewords(physical_data_cw);
-    arq_.setAckBatchThroughMoreFrag(false);
-    arq_.setSackDelaySlidesOnData(false);
 
     if (isOFDMMode(negotiated_mode_) || usesBoundedVariableMCDPSKFrames()) {
         file_transfer_.setMaxChunkPayload(currentDataPayloadCapacity());
@@ -994,9 +988,6 @@ void Connection::configureArqForCurrentDataMode() {
         // up-step probe sends the lower rung's window until the rung is confirmed.
         arq_.setTxInFlightCap(mcDpskTxInFlightCap());
         arq_.setSackDelay(connection_policy::kCarrierSenseSackCoalesceMs);
-        arq_.setSackDelayShort(0);
-        arq_.setAckBatchThroughMoreFrag(true);
-        arq_.setImmediateOutOfOrderSackEnabled(true);
         // BUG-MCDPSK-ACK-COLLISION: the tone-burst partial (hole-bearing) SACK fires this
         // long after the last decoded out-of-order frame. It MUST exceed one MC-DPSK frame
         // airtime (~timing.data_ms), else it lands while the sender is still transmitting a
@@ -1057,8 +1048,6 @@ void Connection::configureArqForCurrentDataMode() {
         arq_.setWindowSize(kNarrowWindow);
         arq_.setMaxRetries(15);
         arq_.setSackDelay(connection_policy::kCarrierSenseSackCoalesceMs);
-        arq_.setSackDelayShort(0);
-        arq_.setImmediateOutOfOrderSackEnabled(true);
 
         const auto timing = connection_policy::narrowOFDMFrameTiming(
             data_modulation_, data_code_rate_, data_frame_cw_count_);
@@ -1077,7 +1066,6 @@ void Connection::configureArqForCurrentDataMode() {
         // so every in-flight frame is SACK-addressable.
         arq_.setWindowSize(connection_policy::ofdmWindowSize(data_modulation_, data_code_rate_));
         arq_.setMaxRetries(15);
-        arq_.setAckBatchSize(connection_policy::ofdmAckBatchSize());
 
         const auto timing = connection_policy::wideOFDMFrameTiming(
             data_modulation_, data_code_rate_, physical_data_cw);
@@ -1099,9 +1087,6 @@ void Connection::configureArqForCurrentDataMode() {
         const uint32_t sack_delay_ms = static_cast<uint32_t>(
             std::min<uint64_t>(sliding_sack_delay_ms, UINT32_MAX));
         arq_.setSackDelay(sack_delay_ms);
-        arq_.setSackDelayShort(connection_policy::wideOFDMSackTailDelayMs());
-        arq_.setSackDelaySlidesOnData(true);
-        arq_.setImmediateOutOfOrderSackEnabled(true);
         arq_.setAckDedupBasisMs(ackDedupBasisForControlAirtimeMs(control_ack_airtime_ms));
 
         const uint32_t ack_timeout_ms = connection_policy::computeWideOFDMAckTimeoutMs(
@@ -1110,7 +1095,7 @@ void Connection::configureArqForCurrentDataMode() {
         arq_.setAckTimeout(ack_timeout_ms);
 
         LOG_MODEM(INFO,
-                  "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, burst=%ums, ack=%ums/control=%ums), max_retries=%d, ack_batch=%u, sack_delay=%ums, sack_slides=%d, physical_sack_hold=%ums, tail_sack=%ums, ack_dedup_basis=%ums, cw=%d (OFDM %s %s)",
+                  "Connection: ARQ window=%zu, timeout=%.2fs (data=%ums, burst=%ums, ack=%ums/control=%ums), max_retries=%d, sack_delay=%ums, physical_sack_hold=%ums, ack_dedup_basis=%ums, cw=%d (OFDM %s %s)",
                   arq_.getWindowSize(),
                   ack_timeout_ms / 1000.0f,
                   timing.data_ms,
@@ -1118,11 +1103,8 @@ void Connection::configureArqForCurrentDataMode() {
                   timing.ack_ms,
                   control_ack_airtime_ms,
                   arq_.getMaxRetries(),
-                  arq_.getAckBatchSize(),
                   arq_.getSackDelay(),
-                  arq_.getSackDelaySlidesOnData() ? 1 : 0,
                   physical_sack_hold_ms,
-                  arq_.getSackDelayShort(),
                   arq_.getAckDedupBasisMs(),
                   physical_data_cw,
                   modulationToString(data_modulation_),

@@ -737,9 +737,8 @@ void setPhyMaskV1Capability(ConnectFrame& frame);
 // ============================================================================
 // NACK / SACK payload (ControlFrame::makeNack): a sequence number and a 32-bit bitmap
 // ============================================================================
-// An ACK frame built by makeNack carries the selective-repeat SACK bitmap here (bits 0-15 the
-// window, 16-17 the move-epoch echo; selective_repeat_arq_policy::decodeSackBitmap). A frame
-// NACK carries 0: it asks for the whole frame.
+// No session sends a NACK or a SACK frame since 2026-12-10 (data ACKs are tone bursts); the
+// layout stays for the frame codec and its tests.
 struct NackPayload {
     uint16_t frame_seq;      // Which frame had errors
     uint32_t cw_bitmap;      // The SACK bitmap on an ACK; 0 on a frame NACK

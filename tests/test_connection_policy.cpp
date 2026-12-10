@@ -387,7 +387,6 @@ void test_ofdm_profile_selection() {
           "a non-coherent modulation never widens the OFDM window");
     CHECK(kCoherentWideOFDMWindowFrames <= kToneBurstAckWindowCapFrames,
           "the coherent wide window stays SACK-addressable");
-    CHECK(ofdmAckBatchSize() == 0, "OFDM ACK batch sentinel: the threshold tracks the window");
 
     CHECK(kCarrierSenseSackCoalesceMs == 30,
           "OFDM SACK policy should use a small coalescing timer, not burst-tail guessing");

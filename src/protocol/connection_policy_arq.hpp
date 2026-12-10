@@ -248,11 +248,6 @@ static_assert(kWideOFDMWindowFrames <= kToneBurstAckWindowCapFrames &&
                   kCoherentWideOFDMWindowFrames <= kToneBurstAckWindowCapFrames,
               "a wideband OFDM ARQ window must fit the tone-burst ACK's 16-bit frame mask");
 
-// 0: the selective-repeat ACK threshold tracks the window (selective_repeat_arq_policy).
-inline uint32_t ofdmAckBatchSize() {
-    return 0;
-}
-
 inline uint32_t wideOFDMSackDelayMs(Modulation mod,
                                     CodeRate rate,
                                     size_t window_size,
@@ -260,10 +255,6 @@ inline uint32_t wideOFDMSackDelayMs(Modulation mod,
     const uint32_t burst_ms = wideOFDMBurstAirtimeMs(
         mod, rate, std::max<size_t>(1, window_size), cw_count);
     return burst_ms + kCarrierSenseSackCoalesceMs;
-}
-
-inline uint32_t wideOFDMSackTailDelayMs() {
-    return kCarrierSenseSackCoalesceMs;
 }
 
 // ─── Retx trough-pacing deferral (docs/RETX_PACING_DESIGN_2026_07_03.md §1.2) ───

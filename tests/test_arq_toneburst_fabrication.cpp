@@ -65,11 +65,9 @@ struct Harness {
         return true;
     }
 
-    // Deliver a cumulative control-frame ACK through seq (receiver-honest path).
+    // Deliver a cumulative tone ACK through seq (receiver-honest path).
     void ackThrough(uint16_t seq) {
-        auto ack = v2::ControlFrame::makeNack("RX1", "TX1", seq, 0);
-        ack.type = v2::FrameType::ACK;
-        arq.onFrameReceived(ack.serialize());
+        arq.onToneBurstAck(static_cast<uint8_t>(seq & 0x3F), 0, arq.txMoveEpoch());
     }
 
     // Walk the TX window to the given base by sending+acking in window chunks.
@@ -140,19 +138,21 @@ static bool test_fabrication_property_sweep() {
     return true;
 }
 
-// A fabricated CONTROL-frame SACK (full 16-bit seq beyond tx_next but inside
-// the legacy window+1 Future bound) is also dropped by the never-sent guard.
+// A control ACK frame is never a data ACK (BUG-CONTROL-ACK-RETIRES-DATA): one whose seq lies
+// inside the sent window, or beyond it, retires nothing.
 static bool test_control_sack_beyond_sent_dropped() {
-    TEST("control SACK beyond highest sent seq dropped");
+    TEST("control ACK frames never retire DATA");
 
     Harness h;
     if (!h.sendFrames(6)) FAIL("setup: could not queue 6 frames");  // 0..5, next=6
-    h.ackThrough(12);  // window 16 -> forward 13 <= 17 passes the old Future guard
+    for (uint16_t seq : {uint16_t{1}, uint16_t{12}}) {
+        auto ack = v2::ControlFrame::makeNack("RX1", "TX1", seq, 0);
+        ack.type = v2::FrameType::ACK;
+        h.arq.onFrameReceived(ack.serialize());
+    }
 
-    if (h.completes_ok != 0) FAIL("fabricated control SACK retired frames");
-    if (h.arq.getTxBaseSeq() != 0) FAIL("fabricated control SACK advanced base");
-    if (h.arq.getStats().fabricated_acks_dropped < 1)
-        FAIL("fabricated_acks_dropped not counted for control path");
+    if (h.completes_ok != 0) FAIL("a control ACK frame retired frames");
+    if (h.arq.getTxBaseSeq() != 0) FAIL("a control ACK frame advanced base");
     PASS();
     return true;
 }

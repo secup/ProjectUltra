@@ -174,7 +174,7 @@ constexpr size_t count() {
 // (a replay would otherwise start from a default the live station did not run), then here.
 static_assert(field_count::count<ConnectionConfig>() == 12,
               "ConnectionConfig changed: update the engine trace codec");
-static_assert(field_count::count<ARQConfig>() == 5,
+static_assert(field_count::count<ARQConfig>() == 4,
               "ARQConfig changed: update the engine trace codec");
 
 static void testCodecRoundTrips() {
@@ -183,7 +183,6 @@ static void testCodecRoundTrips() {
     c.arq.max_retries = 3;
     c.arq.window_size = 16;
     c.arq.sack_delay_ms = 77;
-    c.arq.ack_batch_size = 2;
     c.disconnect_timeout_ms = 999;
     c.connect_retries = 4;
     c.auto_accept = false;
@@ -202,7 +201,7 @@ static void testCodecRoundTrips() {
     const ConnectionConfig d = decodeConnectionConfig(r);
     CHECK(r.ok() && r.atEnd(), "config body read exactly");
     CHECK(d.arq.ack_timeout_ms == 1234 && d.arq.max_retries == 3 && d.arq.window_size == 16 &&
-              d.arq.sack_delay_ms == 77 && d.arq.ack_batch_size == 2 &&
+              d.arq.sack_delay_ms == 77 &&
               d.disconnect_timeout_ms == 999 && d.connect_retries == 4 && !d.auto_accept &&
               !d.answer_calls && d.mode_capabilities == 0x05 &&
               d.preferred_mode == WaveformMode::OFDM_NARROW &&

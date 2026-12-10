@@ -525,35 +525,6 @@ bool Connection::shouldQueuePayloadForLinkTurn() const {
            hasLocalOutboundDataTurn();
 }
 
-bool Connection::shouldRequestDataTurnOnAck() const {
-    // Riding an ACK costs no airtime: only our own file being sent holds it back. A file being
-    // received does not: the request waits at the sender until its file is done.
-    return state_ == ConnectionState::CONNECTED &&
-           !turn_.localHolds() &&
-           file_transfer_.getState() != FileTransferState::SENDING &&
-           !file_cancel_confirm_pending_ &&
-           hasLocalDataWaitingForTurn() &&
-           (is_initiator_ || handshake_confirmed_);
-}
-
-bool Connection::noteTurnRequestOnAckIfNeeded() {
-    if (!shouldRequestDataTurnOnAck()) {
-        return false;
-    }
-
-    // A TURN_REQUEST bit riding on an ACK is already an on-air request. The
-    // first standalone retransmission must wait long enough for the peer to
-    // receive that ACK, finish any ACK-diversity guard, and send TURNOVER back
-    // across the half-duplex channel. Otherwise both sides can transmit control
-    // bursts into each other at the ownership change.
-    turn_.setRequestPending(true);
-    turn_request_light_ = false;
-    turn_request_retransmit_ms_ = std::max(
-        turn_request_retransmit_ms_,
-        turnRequestAckEmbeddedRetransmitMs());
-    return true;
-}
-
 void Connection::resetDataTurnFairness() {
     data_turn_payload_bytes_sent_ = 0;
     data_turn_contended_ms_ = 0;
@@ -1610,9 +1581,8 @@ bool Connection::onToneBurstAck(
         const bool outermost = !arq_callback_defer_refill_;
         if (outermost) arq_callback_defer_refill_ = true;
         // §RETX-PACING §1.1: re-arm the progress sentinel FIRST so the reading below is
-        // exactly what THIS ack produced — a leftover value from any non-round ack path
-        // (e.g. a control-frame SACK through processArqFrame) must not leak into round
-        // accounting when this ack gets dedup/stale-dropped inside handleAckFrame.
+        // exactly what THIS ack produced — a leftover value must not leak into round
+        // accounting when this ack gets dedup/stale-dropped inside handleAck.
         arq_.consumeAckProgress();
         // MOVE-EPOCH: hand the payload's era echo (bits 40-41) to the ARQ, which
         // folds it into the synthetic SACK and gates retirement on it (no-op OFF).

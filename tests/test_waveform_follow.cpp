@@ -354,10 +354,8 @@ struct ConnectionAdaptiveTestAccess {
     static void arqTimeoutRound(Connection& c) { c.arq_.tick(c.arq_.getAckTimeout() + 1); }
     // One heard ACK round in which seq `missing` (the base) did not arrive: an empty ACK.
     static void arqAckWithout(Connection& c, uint16_t missing) {
-        auto ack = v2::ControlFrame::makeNack("K2DEF", "W1ABC",
-                                              static_cast<uint16_t>(missing - 1), 0x0);
-        ack.type = v2::FrameType::ACK;
-        c.arq_.onFrameReceived(ack.serialize());
+        // The tone ACK as the sender's monitor delivers it: base = missing-1, nothing past it.
+        c.arq_.onToneBurstAck(static_cast<uint8_t>((missing - 1) & 0x3F), 0x0, c.arq_.txMoveEpoch());
         c.arq_.tick(1000);  // past the duplicate-ACK window, short of a timeout
     }
     static int arqRetries(const Connection& c) { return c.arq_.maxInFlightRetryCount(); }
