@@ -13,6 +13,24 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: An OFDM decode no longer hangs after days of uptime (BUG-CFO-PHASE-WRAP-HANG)
+
+**What broke.** `OFDMChirpWaveform::process` formed each frame's starting CFO phase, -2*pi*cfo*n/fs at the frame's
+absolute stream sample n, as a float and wrapped it by subtracting 2*pi in a loop.
+- n grows for as long as the station runs, so the loop cost grew with uptime.
+- Past 2^27 rad (~59 h at 100 Hz, ~12 days at 20 Hz, ~34 days at 7.3 Hz) it never ended.
+
+Measured on the unfixed library: 28 ms per `process()` at 1 day and 100 Hz; at 60 h it never returned.
+
+**What changed.** `OFDMChirpWaveform::cfoPhaseAtSample` (`ofdm_chirp_waveform.hpp`, used by `process`): the same
+phase, -2*pi*frac(cfo*n/fs), formed in double with no loop.
+
+**Verification.**
+- CTest `OfdmCfoPhaseOrigin` (new; a hang is its failure, TIMEOUT 60):
+  - `process()` at 2^40 samples and 100 Hz returns in ~15 ms;
+  - the phase is within 3.3e-6 rad of the exact value over 48 cases up to 2^44 samples.
+- Replay corpus IDENTICAL (32 station recordings).
+
 ## 2026-12-10: Mac verification of the third landing (MC-DPSK monitor join, descriptor bound, file and Stop TX fixes)
 
 The commits below (BUG-GATE-RECORD-WINDOWS-NO-FILES to BUG-STOP-TX-NAKS-OWN-PEER, written on Windows) landed together
