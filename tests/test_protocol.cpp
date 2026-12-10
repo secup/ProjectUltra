@@ -273,6 +273,17 @@ public:
                 pending_a_.push(data);
             }
         });
+
+        // Data ACKs go as tone bursts, as on every production station (StationCore installs the
+        // tone transmitter): the control-frame ACK plane is for a station without one.
+        stationA_.setTransmitToneBurstAckCallback(
+            [this](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& p, bool) {
+                if (!drop_a_to_b_) tones_b_.push(p);
+            });
+        stationB_.setTransmitToneBurstAckCallback(
+            [this](const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& p, bool) {
+                if (!drop_b_to_a_) tones_a_.push(p);
+            });
     }
 
     void deliver() {
@@ -283,6 +294,23 @@ public:
         while (!pending_b_.empty()) {
             stationB_.onRxData(pending_b_.front());
             pending_b_.pop();
+        }
+        deliverTones(stationA_, tones_a_);
+        deliverTones(stationB_, tones_b_);
+    }
+
+    // A tone ACK reaches the station's ACK monitor: the plausibility predicate, then the decode.
+    static void deliverTones(ProtocolEngine& station,
+                             std::queue<ultra::waveform::tone_burst_ack::ToneBurstAckPayload>& q) {
+        while (!q.empty()) {
+            const auto payload = q.front();
+            q.pop();
+            if (!station.isToneBurstAckCandidatePlausible(payload)) continue;
+            ultra::waveform::tone_burst_ack::ToneBurstAckDetection d;
+            d.payload = payload;
+            d.symbol_ms_used = 25;
+            d.noise_ratio = 10.0f;
+            station.onToneBurstAck(d);
         }
     }
 
@@ -389,6 +417,8 @@ private:
 
     std::queue<Bytes> pending_a_;
     std::queue<Bytes> pending_b_;
+    std::queue<ultra::waveform::tone_burst_ack::ToneBurstAckPayload> tones_a_;
+    std::queue<ultra::waveform::tone_burst_ack::ToneBurstAckPayload> tones_b_;
 
     bool drop_a_to_b_ = false;
     bool drop_b_to_a_ = false;
