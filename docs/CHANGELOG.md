@@ -13,6 +13,43 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: Q1a - the TX level model, computed per rung, in StationCore for the GUI and the TNC
+
+**What broke.** The peer reads the connect SNR on the DBPSK handshake. On a peak-limited transmitter,
+OFDM data goes out at a different average level under the same peak, so the connect pick and the
+waveform follow judge OFDM at the reading minus that gap (INV-SNR-PAPR-001). The gap came from one
+-2.9 dB prior and, in the GUI only, an exponential average of its own bursts' audio. CTest
+`TxLevelModel` shows the gap is a property of the rung: -3.13 dB at QPSK R1/4, +0.93 dB at 64QAM R3/4,
+because peak control keeps more of a dense rung's crest. Three faults followed:
+- The learner averaged whatever rungs a session ran. After a high-rung session the follow judged a
+  return to OFDM up to ~4 dB too pessimistically.
+- A 16-FSK CONNECT retry (constant envelope, ~6 dB above DBPSK) counted as handshake level.
+- The TNC never learned the gap at all.
+
+**What changed.**
+- `include/ultra/tx_level.hpp`: `ofdmBelowHandshakeDb(mod, rate)`, the crest gap of every wideband
+  rung under one peak, measured from the encoder's output.
+- `TxLevelModel` (`src/gui/modem/tx_level_model.hpp`) computes the offset; nothing is learned from
+  audio:
+  - the crest gap at the ladder's lowest rung, the one OFDM candidacy is judged on;
+  - minus the drive gap, 20 log10(OFDM data peak / handshake peak), from the peaks the front end
+    reports. The GUI's software ALC drives OFDM data harder.
+  - 0 on an average-normalized transmitter.
+- `StationCore` owns one model. Both front ends report each transmission's applied peak
+  (`noteTransmitted(context, peak)`) and their normalization (`setTxPeakLimited`).
+- Deleted: the GUI's audio learner (`App::noteTxBurstLevelForPapr`, `txPaprPriorDb`) and the -2.9 /
+  1.0 constants (`peakNormalizedOfdmBelowMcDpskPriorDb`).
+- The queue_tx contexts are named constants (`tx_context::k*`).
+
+**Behaviour change.**
+- The connect pick judges OFDM 0.23 dB higher than the -2.9 prior did (QPSK R1/4's -3.13).
+- The follow no longer drifts with the rungs a session ran.
+- `--tx-model sim` (average-normalized) now uses 0 where the learner found small nonzero values.
+
+**Test:** `TxLevelModel` (new): every table entry re-measured from ModemEngine (0.25 dB), and the
+model's arithmetic.
+**Test verification:** see the proof line below.
+
 ## 2026-12-10: foundation 4 - one airtime model, equal to the engine's output (no behaviour change)
 
 **What broke.** Nothing computed what the transmitter puts on the air from the transmitter's own
@@ -47,6 +84,7 @@ move onto it with L6's round_timing.
 - `TxGolden` unchanged: every transmission bit for bit, including tx_golden's MC-DPSK mapping now read
   from `bitsPerSymbolFor`.
 - Replay corpus 32/32 identical to its base, 64a7cbbb.
+- Full ctest 205/205.
 - Targeted ctest 28/28: MC-DPSK, the tone ACK, engine traces, `CliLoopback`, waveform and connection
   policy.
 

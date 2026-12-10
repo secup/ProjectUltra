@@ -40,6 +40,19 @@
 namespace ultra {
 namespace gui {
 
+namespace {
+// ULTRA_SIM_PAPR_PENALTY=1 (gui_qso_scenario.sh --tx-model hardware): the sim TX scales every
+// burst to the same PEAK like the hardware path instead of the same average level.
+bool simPaprPenaltyEnabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("ULTRA_SIM_PAPR_PENALTY");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
+}  // namespace
+
+
 using ultra::otasim_client::OtaAudioBackend;
 using ultra::otasim_client::OtaAudioBackendConfig;
 using ultra::otasim_client::OtaAudioConnectionState;
@@ -493,7 +506,9 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     }
     if (!local_call.empty()) {
         protocol_.setLocalCallsign(local_call);
-        protocol_.setTxPaprOffsetDb(txPaprPriorDb());
+        // Average-level normalization (the default simulator) leaves no gap between the waveforms;
+        // peak normalization (the hardware path, or the sim with ULTRA_SIM_PAPR_PENALTY=1) does.
+        station_.setTxPeakLimited(!(simulation_enabled_ && !simPaprPenaltyEnabled()));
         modem_.setLogPrefix(local_call);
         modem_.setLocalCallsign(local_call);  // the RX address filter (the label is only a label)
     }
@@ -3090,7 +3105,7 @@ float App::effectiveTxDriveForContext(const char* context) const {
     // flush both carry it). Handshake/control ("TX audio") and ACKs
     // keep the configured baseline by context; MC-DPSK data bursts share the
     // burst context but are excluded by the waveform-mode check.
-    if (!context || std::strcmp(context, "TX burst audio") != 0) {
+    if (!context || std::strcmp(context, gui::tx_context::kBurst) != 0) {
         return settings_.tx_drive;
     }
     if (station_.state() !=
@@ -3142,7 +3157,7 @@ bool App::applyStationTx(const std::vector<float>& samples, const char* context,
         drainPostedTx();  // what other threads posted first goes first
         return queueRealTxSamples(samples, context, in_qso_data, disconnect_control);
     }
-    posted_tx_.post(PostedTx{samples, context ? std::string(context) : std::string("TX audio"),
+    posted_tx_.post(PostedTx{samples, context ? std::string(context) : std::string(gui::tx_context::kFrame),
                              in_qso_data, disconnect_control});
     return true;
 }
@@ -3182,7 +3197,7 @@ void App::deferTxSamples(const std::vector<float>& samples, const char* context,
     }
     deferred_tx_.push_back(
         DeferredTx{std::vector<float>(samples.begin(), samples.end()),
-                   context ? std::string(context) : std::string("TX audio"),
+                   context ? std::string(context) : std::string(gui::tx_context::kFrame),
                    in_qso_data,
                    earliest_flush});
     deferred_tx_.back().deferred_at = now;
@@ -3318,70 +3333,6 @@ void App::flushDeferredTxIfReady() {
     doQueueRealTxSamples(samples, front.context.c_str());
 }
 
-namespace {
-// ULTRA_SIM_PAPR_PENALTY=1 (gui_qso_scenario.sh --tx-model hardware): the sim TX scales every
-// burst to the same PEAK like the hardware path instead of the same average level.
-bool simPaprPenaltyEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_SIM_PAPR_PENALTY");
-        return e && e[0] == '1';
-    }();
-    return on;
-}
-}  // namespace
-
-float App::txPaprPriorDb() const {
-    // Average-level normalization (the default simulator) leaves no gap between the waveforms;
-    // peak normalization (the hardware path, or the sim with ULTRA_SIM_PAPR_PENALTY=1) does.
-    return (simulation_enabled_ && !simPaprPenaltyEnabled())
-               ? 0.0f
-               : protocol::connection_policy::peakNormalizedOfdmBelowMcDpskPriorDb();
-}
-
-void App::noteTxBurstLevelForPapr(const std::vector<float>& normalized, const char* context) {
-    // MC-DPSK CONNECT / CONNECT_ACK ("TX audio" before the link is up) are the frames the peer measures the connect SNR on; "TX burst audio" is the OFDM
-    // data that follows. The state is the atomic cache (this can run on the RX thread); a
-    // DISCONNECT sent while DISCONNECTING is in the session's waveform and is not counted.
-    const auto state = station_.state();
-    // Only an OFDM burst: an MC-DPSK session's data bursts share the "TX burst audio" context. A
-    // 16-FSK-F burst (constant envelope, ~3 dB above OFDM) counted as OFDM data put the offset at
-    // -7.1 dB where OFDM measures -3.8.
-    const bool ofdm_data = context && std::strcmp(context, "TX burst audio") == 0 &&
-                           protocol::isOFDMMode(modem_.getWaveformMode());
-    const bool handshake = context && std::strcmp(context, "TX audio") == 0 &&
-                           (state == protocol::ConnectionState::DISCONNECTED ||
-                            state == protocol::ConnectionState::CONNECTING);
-    float rms = 0.0f;
-    float whole_rms = 0.0f;
-    if (ofdm_data || handshake) {
-        const auto m = ultra::sim::measureTxBurstInBandRms(normalized);
-        rms = m.in_band_typical_rms;
-        whole_rms = m.in_band_rms;
-    }
-    float offset = 0.0f;
-    {
-        std::lock_guard<std::mutex> lock(tx_papr_mutex_);
-        if (rms > 0.0f && std::isfinite(rms)) {
-            const float db = 20.0f * std::log10(rms);
-            float& slot = ofdm_data ? tx_level_ofdm_db_ : tx_level_mcdpsk_db_;
-            slot = std::isfinite(slot) ? slot + 0.3f * (db - slot) : db;
-        }
-        // Signed: with peak control the OFDM payload rides ABOVE the 8-carrier DPSK payload (the
-        // reading's level), so OFDM is judged above the reading. Measured on the payload, not the
-        // whole burst: the chirp would pull the offset toward 0.
-        offset = (std::isfinite(tx_level_mcdpsk_db_) && std::isfinite(tx_level_ofdm_db_))
-                     ? tx_level_mcdpsk_db_ - tx_level_ofdm_db_
-                     : txPaprPriorDb();
-    }
-    if (rms > 0.0f && std::isfinite(rms)) {
-        LOG_MODEM(INFO,
-                  "TX level (%s): typical %.2f dB, whole burst %.2f dB in-band -> PAPR offset %.2f dB",
-                  ofdm_data ? "OFDM data" : "MC-DPSK handshake", 20.0f * std::log10(rms),
-                  20.0f * std::log10(std::max(whole_rms, 1e-9f)), offset);
-    }
-    protocol_.setTxPaprOffsetDb(offset);  // lock-free (atomic store in Connection)
-}
-
 bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* context,
                                bool disconnect_control) {
     if (samples.empty()) {
@@ -3441,6 +3392,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
             const float peak_target = (kSimTxPeak > 0.0f)
                 ? kSimTxPeak : effectiveTxDriveForContext(context);
             const auto hw = ultra::sim::normalizeTxBurstForHardware(sim_samples, peak_target);
+            station_.noteTransmitted(context, hw.target_peak);  // INV-SNR-PAPR-001
             const auto post = ultra::sim::measureTxBurstInBandRms(sim_samples);
             LOG_WARN("AUDIO",
                      "OTASim TX PAPR-penalty ON: peak_before=%.3f peak_after=%.3f "
@@ -3479,7 +3431,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
         }
 
         std::string error;
-        noteTxBurstLevelForPapr(sim_samples, context);
+
         if (!ota_audio_->queueTxSamples(sim_samples, &error)) {
             tx_in_progress_ = false;  // --radio-path: pollOtaRx resumes the receive feed
             guiLog("%s: OTASim TX failed: %s",
@@ -3535,9 +3487,9 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
     const float requested_peak = effectiveTxDriveForContext(context);
     const auto measurement = ultra::sim::normalizeTxBurstForHardware(
         hardware_samples, requested_peak);
-    noteTxBurstLevelForPapr(hardware_samples, context);
+    station_.noteTransmitted(context, measurement.target_peak);  // INV-SNR-PAPR-001
     if (protocol::connection_policy::softwareAlcEnabled() && context &&
-        std::strcmp(context, "TX burst audio") == 0) {
+        std::strcmp(context, gui::tx_context::kBurst) == 0) {
         // This is the last software boundary before the samples enter the audio
         // playback queue.  Log the measurement returned from the operation that
         // actually scaled this burst, rather than merely logging alc_tx_drive_.

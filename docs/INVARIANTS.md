@@ -1820,11 +1820,24 @@ average power, by the station's measured TX PAPR offset. Judge OFDM candidacy an
 measured on MC-DPSK. The offset comes from the station's own normalized bursts (0 when the TX
 normalizes average power, as the default simulator does), is handed to `Connection` lock-free, and
 is disabled with `ULTRA_PAPR_SNR_CORRECTION=0` on a bench whose noise tracks the signal level.
-The prior used before the station has measured its own bursts is `peakNormalizedOfdmBelowMcDpskPriorDb`:
-1.0 dB with whitened control frames and peak control off, -2.9 dB under peak control (the default
-since 2026-11-21, `kPeakControlledOfdmBelowMcDpskDb`); it was 3.4 dB before control-frame whitening,
-whose `ULTRA_CONTROL_WHITEN=0` arm was deleted 2026-11-29 (8fe92b8f); re-measure
-it from a `--tx-model hardware --record` TX recording whenever a burst's opening content changes.
+
+The offset is COMPUTED, not learned from audio (2026-12-10): `TxLevelModel`
+(`src/gui/modem/tx_level_model.hpp`, one per `StationCore`, GUI and TNC alike) =
+`tx_level::ofdmBelowHandshakeDb` at the wideband ladder's lowest rung (the rung OFDM candidacy is
+judged on) minus the drive gap 20 log10(OFDM data peak / handshake peak) that the front end reports
+per transmission (`StationCore::noteTransmitted`; the GUI's software ALC drives OFDM data harder).
+It is 0 on an average-normalized transmitter (`StationCore::setTxPeakLimited(false)`).
+`ultra/tx_level.hpp` holds the per-rung crest gap, measured from the encoder's own output:
+-3.13 dB at QPSK R1/4 to +0.93 dB at 64QAM R3/4. CTest `TxLevelModel` re-measures every entry
+(0.25 dB tolerance); re-read the table from it whenever a burst's content, a rung's peak-control
+headroom or the control frame changes. Without peak control (`ULTRA_PEAK_CONTROL=0`, a diagnostic
+switch) it is 1.0 dB flat.
+History: -2.9 dB stood for every rung until 2026-12-10 (measured on QPSK sessions; 3.4 dB before
+control-frame whitening). Before that date only the GUI learned the offset from its bursts' audio. That
+learner had three faults:
+- it averaged every rung a session ran;
+- it counted a 16-FSK CONNECT retry as handshake;
+- the TNC never learned it.
 
 ### INV-OFDM-FRAME-001: a session's OFDM DATA frame says where it sits in its physical turn
 

@@ -544,7 +544,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - The rung word is built by three successive overwrites.
   - The "steady" flag is smuggled inside the ALC advisory.
   - The channel class rests on a statistic calibrated on the simulator (rig 0.045 vs sim 0.30).
-  - The PAPR offset is measured only in the GUI.
+  - The PAPR offset was measured only in the GUI (fixed 2026-12-10: `TxLevelModel` in StationCore).
 - **Missing:**
   - one link model across waveforms;
   - replayable decisions;

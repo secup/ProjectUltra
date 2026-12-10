@@ -805,12 +805,10 @@ private:
             }
             bridge_.setUserReceiveDirectory(dir);
         }
-        // Peak-limited TX PAPR correction: the hardware path scales every burst to the same peak,
-        // so OFDM data rides below the MC-DPSK handshake the peer measures; --sim-audio scales to
-        // the same average level (no gap). The measured prior; the GUI refines it live.
-        engine_.setTxPaprOffsetDb((cfg_.sim_audio && !simPeakLimitedTx())
-                                      ? 0.0f
-                                      : ultra::protocol::connection_policy::peakNormalizedOfdmBelowMcDpskPriorDb());
+        // The TX level model's prior (INV-SNR-PAPR-001): the hardware path scales every burst to
+        // the same peak; --sim-audio without --tx-model hardware scales to one average level (no
+        // gap). StationCore then learns the gap from what this station transmits.
+        station_.setTxPeakLimited(!(cfg_.sim_audio && !simPeakLimitedTx()));
         engine_.setMeasuredSNR(cfg_.snr_db, ultra::SNRSource::NONE);
         // Inbound bulk transfers (the peer's accumulated data-port stream, shipped as a
         // modem file transfer) reconstruct here; TNCBridge::onFileReceived reads the wire
@@ -856,9 +854,9 @@ private:
         engine_.setHalfDuplexInteractive(true);
 
         ultra::gui::StationFrontend fe;
-        fe.queue_tx = [this](const std::vector<float>& samples, const char* /*context*/,
+        fe.queue_tx = [this](const std::vector<float>& samples, const char* context,
                              bool /*in_qso_data*/, bool disconnect_control) {
-            return queueTx(samples, disconnect_control);
+            return queueTx(samples, context, disconnect_control);
         };
         fe.tx_active = [this] {
             return steadyMs() < tx_keyed_until_ms_.load(std::memory_order_relaxed) ||
@@ -979,7 +977,7 @@ private:
         });
     }
 
-    bool queueTx(std::vector<float> samples, bool disconnect_control = false) {
+    bool queueTx(std::vector<float> samples, const char* context, bool disconnect_control = false) {
         // Whole body under the gate: stop() closes the audio this uses (BUG-TNC-SHUTDOWN-ORDER).
         std::lock_guard<std::mutex> gate(tx_gate_mutex_);
         if (samples.empty() || !running_.load() || !output_enabled_.load()) {
@@ -1010,6 +1008,7 @@ private:
                 // the default). Until 2026-11-24 the TNC ignored it and scaled every burst to the
                 // same AVERAGE level, so every TNC sweep ran the old sim TX model.
                 ultra::sim::normalizeTxBurstForHardware(samples, cfg_.tx_drive);
+                station_.noteTransmitted(context, cfg_.tx_drive);  // INV-SNR-PAPR-001
             } else if (const auto measurement = ultra::sim::normalizeTxBurstToReference(samples);
                        measurement.peak_warning || measurement.peak_clip_error) {
                 LOG_WARN("AUDIO",
@@ -1053,6 +1052,7 @@ private:
                      samples.size(),
                      measurement.target_peak);
         }
+        station_.noteTransmitted(context, cfg_.tx_drive);  // INV-SNR-PAPR-001
 
         {
             std::lock_guard<std::mutex> lock(tx_state_mutex_);

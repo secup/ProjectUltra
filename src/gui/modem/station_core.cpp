@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <utility>
 
@@ -102,7 +103,7 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         }
         if (disconnect_control) station_id_lead_.clear();
         if (!samples.empty()) {
-            fe_.queue_tx(samples, "TX audio", in_qso_data, disconnect_control);
+            fe_.queue_tx(samples, tx_context::kFrame, in_qso_data, disconnect_control);
             if (expect_full_ofdm_anchor_after_tx) {
                 modem_.expectFullOFDMAnchorOnce();
             }
@@ -134,7 +135,7 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         }
         station_id_lead_.clear();
         const bool queued =
-            !samples.empty() && fe_.queue_tx(samples, "TX burst audio", in_qso_data, false);
+            !samples.empty() && fe_.queue_tx(samples, tx_context::kBurst, in_qso_data, false);
         if (has_station_id && !queued) protocol_.noteStationIdLeadUnsent();
     });
 
@@ -172,7 +173,7 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
             auto samples = modem_.transmitConnectAckTone(payload, staircase.symbol_ms, crc_domain,
                                                          narrowband);
             if (samples.empty()) return false;
-            return fe_.queue_tx(samples, "TX tone CONNECT_ACK audio", false, false);
+            return fe_.queue_tx(samples, tx_context::kToneConnectAck, false, false);
         });
     protocol_.setExpectConnectAckToneCallback(
         [this](uint16_t crc_domain, uint32_t window_ms, bool narrowband) {
@@ -417,12 +418,36 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
     submitToneAck(samples);
 }
 
+void StationCore::setTxPeakLimited(bool peak_limited) {
+    tx_level_.setPeakLimited(peak_limited);
+    protocol_.setTxPaprOffsetDb(tx_level_.offsetDb());  // lock-free (atomic store in Connection)
+}
+
+void StationCore::noteTransmitted(const char* context, float peak) {
+    // The handshake drive: a frame sent before the link is up (a DISCONNECT sent while
+    // DISCONNECTING is in the session's waveform). The OFDM drive: a connected OFDM data burst (an
+    // MC-DPSK session's data bursts share the burst context).
+    const bool burst = context && std::strcmp(context, tx_context::kBurst) == 0;
+    const bool frame = context && std::strcmp(context, tx_context::kFrame) == 0;
+    const auto s = state();
+    if (frame && (s == protocol::ConnectionState::DISCONNECTED ||
+                  s == protocol::ConnectionState::CONNECTING)) {
+        tx_level_.noteHandshakePeak(peak);
+    } else if (burst && s == protocol::ConnectionState::CONNECTED &&
+               protocol::isOFDMMode(modem_.getWaveformMode())) {
+        tx_level_.noteOfdmDataPeak(peak);
+    } else {
+        return;
+    }
+    protocol_.setTxPaprOffsetDb(tx_level_.offsetDb());  // lock-free (atomic store in Connection)
+}
+
 void StationCore::submitToneAck(const std::vector<float>& samples) {
     if (teardownActive()) {
         clearDeferredAck();
         return;
     }
-    if (fe_.queue_tx(samples, "TX tone-burst ACK audio", false, false)) {
+    if (fe_.queue_tx(samples, tx_context::kToneAck, false, false)) {
         // Later and authoritative: listen-before-ACK may defer, supersede or drop a rendered ACK
         // before it reaches the transmitter.
         LOG_MODEM(INFO, "TX-AUDIO-COMMIT: tone-ack source=primary samples=%zu", samples.size());

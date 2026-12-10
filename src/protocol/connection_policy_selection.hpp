@@ -250,22 +250,10 @@ inline bool paprSnrCorrectionEnabled() {
     return on;
 }
 
-// Prior for a peak-normalized transmitter before this station has measured its own bursts: the
-// in-band level gap between the MC-DPSK CONNECT body and the OFDM data body of the 5-6 s entry
-// bursts, from GUI-gate TX recordings (`--tx-model hardware --record`). Without peak control the
-// gap is 1.0 dB (measured 0.79-1.23 dB with whitened control frames, INV-FRAME-WHITEN-001: the
-// data's own peak statistics).
-// PEAK CONTROL (default on) clips each OFDM burst at its rung's headroom, which lifts its average
-// under the same peak: the OFDM data body rides ABOVE the 8-carrier DPSK payload the reading is
-// taken on. MEASURED (GUI gate AWGN 20, `TX level` log, median 50 ms in-band window): CONNECT
-// -16.3 dB, OFDM data -13.3..-13.8 dB -> -2.9 dB. Using the +1.0 prior under peak control would
-// judge OFDM 3.9 dB below the SNR it gets and hold a true AWGN 4-5 dB on MC-DPSK.
-inline constexpr float kPeakNormalizedOfdmBelowMcDpskDb = 1.0f;
-inline constexpr float kPeakControlledOfdmBelowMcDpskDb = -2.9f;
-inline float peakNormalizedOfdmBelowMcDpskPriorDb() {
-    return ultra::peak_control::enabled() ? kPeakControlledOfdmBelowMcDpskDb
-                                          : kPeakNormalizedOfdmBelowMcDpskDb;
-}
+// The offset comes from the station's TX level model (gui/modem/tx_level_model.hpp): the encoder's
+// crest gap at the lowest wideband rung (ultra/tx_level.hpp, pinned by CTest TxLevelModel) minus
+// the front end's drive gap. The -2.9 dB constant that stood here until 2026-12-10 was measured on
+// QPSK sessions (GUI gate, `TX level` log: CONNECT -16.3 dB, OFDM data -13.3..-13.8 dB).
 
 inline LadderRung selectLadderRungPaprCorrected(float snr_db, float fading_index,
                                                 float ofdm_offset_db,

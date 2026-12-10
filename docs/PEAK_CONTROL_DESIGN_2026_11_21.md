@@ -111,7 +111,7 @@ every rung BEFORE any code ships (proof before build).
    hard-clipped QPSK rung over-predicts the next rung by the Π difference (several dB): exactly
    the clean-channel crater. The η_r themselves stay valid if 4.2.2 holds (verified in Phase 2).
 4. **Connect-time pick.** The PAPR correction of the connect pick (INV-SNR-PAPR-001) reads the
-   live TX level gap (`App::noteTxBurstLevelForPapr`), so it follows the new crest factors without
+   live TX level gap (`StationCore::noteTransmitted`, `TxLevelModel`; `App::noteTxBurstLevelForPapr` until 2026-12-10), so it follows the new crest factors without
    a constant change; verify, do not assume.
 
 ### 4.3 Operator lens (PA duty / thermal)

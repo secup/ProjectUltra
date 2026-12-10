@@ -703,6 +703,15 @@ if(TARGET ultra_modem_engine_tools)
     set_tests_properties(Airtime PROPERTIES LABELS tx TIMEOUT 300)
 endif()
 
+# The TX level model (INV-SNR-PAPR-001): its mechanics, and the peak-limited prior against a CONNECT
+# and every wideband OFDM rung's burst as ModemEngine renders them.
+if(TARGET ultra_modem_engine_tools)
+    add_executable(test_tx_level_model test_tx_level_model.cpp)
+    target_link_libraries(test_tx_level_model PRIVATE ultra_modem_engine_tools)
+    add_test(NAME TxLevelModel COMMAND test_tx_level_model)
+    set_tests_properties(TxLevelModel PROPERTIES LABELS tx TIMEOUT 300)
+endif()
+
 add_executable(test_streaming_signal_policy test_streaming_signal_policy.cpp
     ../src/sync/cfo_tracker.cpp)
 target_include_directories(test_streaming_signal_policy PRIVATE

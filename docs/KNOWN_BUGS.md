@@ -38,6 +38,22 @@ BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
 
+### BUG-PAPR-OFFSET-ONE-RUNG (open, 2026-12-10; for L7's rate rebuild) — P3: the connect-time rate pick credits every OFDM rung with the lowest rung's TX level gap
+**Symptom:** found by CTest `TxLevelModel` (INV-SNR-PAPR-001). The connect pick and the follow
+choose the OFDM entry rate at `reading - offset`. The offset is the crest gap of the lowest rung,
+QPSK R1/4, at -3.13 dB. Under one peak each denser rung rides lower:
+- 16QAM R2/3 at -1.03 dB;
+- 64QAM R3/4 at +0.93 dB.
+
+A dense rung is therefore judged up to 4.06 dB above the SNR its payload gets
+(`connection_handlers.cpp` `recommendDataMode(ofdm_selection_snr_db)`, `connection_follow.cpp`).
+OFDM candidacy is judged correctly; this is only about the rate.
+**Not fixed blindly:** the ladder's connect-time anchors may have absorbed the over-credit. They
+were set and checked with the same single offset. The receiver's EVM climb takes over after the
+first groups, so the cost is the first groups at most.
+**Fix:** judge each candidate rung at `reading - tx_level::ofdmBelowHandshakeDb(rung)`, then check
+the anchors on the GUI gate.
+
 ### BUG-AIRTIME-MODELS-DRIFT (open, 2026-12-10; L6 round_timing removes it) — P3: the protocol's timing models price airtime the encoder does not send
 **Symptom:** found by an encoder-vs-model inventory and confirmed against ModemEngine by CTest `Airtime`
 (INV-AIRTIME-001). The protocol's own copies of the geometry disagree with the air:
