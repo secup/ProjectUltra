@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the peer's transmit release is the session's (BUG-PEER-TX-RELEASE-NOT-SESSION-SCOPED, A5)
+
+**What was broken:** every CONNECT heard, a refused third station's too, replaced the transmit release our
+replies wait out, and a new call inherited the last peer's.
+**What changed:** only a CONNECT we may answer (idle station, our session peer or call target) sets it;
+`connect()` clears it until the target's CONNECT_ACK. INV-TX-RELEASE-001 gains the scope.
+**Test verification:** Protocol `test_peer_tx_release_is_the_sessions` (failed before the fix); Protocol
+43/43. The five caller-side engine-trace fixtures diverged at the new call-start output, as they should;
+re-recorded with `tools/make_engine_trace_fixtures.sh`. Full ctest.
+
+---
+
 ## 2026-12-10: a session peer that calls again gets a new session (BUG-PEER-RECALL-GETS-BUSY, A3)
 
 **What was broken:** once a session's handshake confirmed, a CONNECT from its peer (restarted, or past its own

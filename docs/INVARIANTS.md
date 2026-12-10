@@ -1864,6 +1864,11 @@ changes none of them; until 2026-12-10 this rule said the connect was filled too
 unaffected with the first 200 ms lost (2026-11-30, PING rows); the bias a truncated up-chirp puts on the
 dual-chirp CFO is not measured.
 
+The release is the session's (2026-12-10, A5): only a CONNECT the station may answer sets it (an idle
+station's caller, its session peer or call target; a third station refused busy does not), a CONNECT_ACK
+sets the initiator's, and `connect()` clears it to 0 until the target's CONNECT_ACK. A session's end keeps
+it for its last ACKs (BUG-PEER-TX-RELEASE-NOT-SESSION-SCOPED; Protocol `test_peer_tx_release_is_the_sessions`).
+
 **Why:** a station answers ~150 ms after the peer's audio ends (the TX lead-in). A VOX radio stays
 keyed for its VOX delay after its audio stops, so every answer inside it was never heard: with a
 500 ms VOX delay every ACK was lost and a file transfer failed outright (GUI gate, Good 20 dB). The

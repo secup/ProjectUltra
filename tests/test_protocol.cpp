@@ -496,6 +496,55 @@ bool test_disconnect_and_abort_return_to_idle() {
 // went on the air leaves the target exactly one DISCONNECT, keyed after the target's answer window
 // (3 CONNECT airtimes from keying) on a clear channel; a CONNECT still held by carrier sense, an
 // ABORT, and a new call key nothing of it.
+// A5: the peer's transmit release (its VOX hang, INV-TX-RELEASE-001) belongs to the session. A third
+// station's CONNECT, refused busy, does not replace it; a new call does not inherit the last
+// peer's. Until 2026-12-10 every CONNECT heard rewrote it and nothing cleared it.
+bool test_peer_tx_release_is_the_sessions() {
+    TEST("A third station's CONNECT keeps our peer's transmit release; a new call starts from none");
+
+    ConnectionConfig config;
+    config.auto_accept = true;
+    config.connect_retries = 3;
+    ProtocolEngine a(config), b(config), c(config);
+    a.setLocalCallsign("TEST1A");
+    b.setLocalCallsign("TEST2B");
+    c.setLocalCallsign("TEST3C");
+    b.setOwnTxReleaseMs(500);
+    c.setOwnTxReleaseMs(1500);
+    std::vector<Bytes> to_a, to_b, from_c;
+    std::vector<uint32_t> a_release;
+    a.setTxDataCallback([&](const Bytes& f, bool) { to_b.push_back(f); });
+    b.setTxDataCallback([&](const Bytes& f, bool) { to_a.push_back(f); });
+    c.setTxDataCallback([&](const Bytes& f, bool) { from_c.push_back(f); });
+    a.setPeerTxReleaseCallback([&](uint32_t ms) { a_release.push_back(ms); });
+    auto step = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            for (auto& f : std::exchange(to_b, {})) b.onRxData(f);
+            for (auto& f : std::exchange(to_a, {})) a.onRxData(f);
+            a.tick(100);
+            b.tick(100);
+        }
+    };
+    if (!a.connect("TEST2B")) FAIL("connect() refused");
+    for (int i = 0; i < 200 && !(a.isConnected() && b.isConnected()); ++i) step(1);
+    if (!a.isConnected()) FAIL("the session did not connect");
+    if (a_release.empty() || a_release.back() != 500) FAIL("the CONNECT_ACK did not give the peer's release");
+
+    if (!c.connect("TEST1A") || from_c.empty()) FAIL("the third station's CONNECT did not go out");
+    a.onRxData(from_c.back());
+    if (!a.isConnected() || a.getRemoteCallsign() != "TEST2B") FAIL("the third station's CONNECT moved the session");
+    if (a_release.back() != 500)
+        FAIL("a third station's CONNECT replaced the peer's release (" + std::to_string(a_release.back()) + " ms)");
+
+    a.disconnect();
+    step(600);
+    if (a.isConnected()) FAIL("the session did not close");
+    if (!a.connect("TEST4D")) FAIL("the next call was refused");
+    if (a_release.back() != 0) FAIL("the next call inherited the last peer's release");
+    PASS();
+    return true;
+}
+
 // A3: a CONNECT from our session's peer after the handshake proves the peer holds no session (its
 // station restarted, or it declared the link lost): our session is over, the host is told, and the
 // CONNECT is answered as the new call it is. Until 2026-12-10 it got the busy NAK and our dead
@@ -2691,6 +2740,7 @@ int main() {
     test_disconnect_and_abort_return_to_idle();
     test_third_station_connect_does_not_cancel_our_call();
     test_session_peer_calling_again_starts_a_new_session();
+    test_peer_tx_release_is_the_sessions();
     test_cancelled_call_disconnects_its_target();
     test_forced_modulation_selects_its_waveform();
     test_environment_force_handshake_precedence();
