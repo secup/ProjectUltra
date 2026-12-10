@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a salvaged file frame never completes a dead message (BUG-SALVAGE-COMPLETES-STALE-OBJECT)
+
+**What was broken:** after a sender gave up a part-delivered message and started a small file whose era-base
+FILE_START was lost, the ARQ's unanchored salvage handed the file's FINAL chunk up without EPOCH_REBASE; the stale
+prefix stayed and the chunk completed the dead message (prefix + file bytes delivered as text or a data block).
+
+**What changed:** `Connection::handleDataPayload` (`connection_handlers.cpp`) ends the object on any frame of
+another epoch than its own (a below-window salvage excepted), not only on a rebase frame.
+
+**Test verification:** `ConnectionAdaptive` `test_salvaged_file_frame_never_completes_a_stale_object`: one corrupt
+message before, nothing after. Full ctest 186/186 (Windows, Release).
+
 ## 2026-12-10: a transmitting third station on the gate, a per-sender level in OTASim (tooling)
 
 **What was missing:** OTASim heard every sender at the lobby SNR, and the gate's third station (`--monitor-listener`)

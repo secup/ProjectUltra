@@ -3,6 +3,23 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-SALVAGE-COMPLETES-STALE-OBJECT (FIXED 2026-12-10; ARQ/data-integrity audit) — P2 (data integrity): a dead message delivered with a file's bytes as its tail
+**Root cause:** `Connection::handleDataPayload` dropped a stale object prefix only on a frame carrying
+EPOCH_REBASE with a changed epoch. A sender that gives up a part-delivered message (max retries: the move-epoch
+advances) and starts a small file sends the new era's base, its FILE_START, with EPOCH_REBASE. If that frame is
+lost, the receiver adopts the era UNANCHORED (`SelectiveRepeatARQ::handleMoveEpochOnData`) and salvages the era's
+FILE frames up to the Connection with their own flags - no rebase bit. The stale prefix stayed; inside an object
+a payload is not offered to the file layer, so the file's FINAL chunk (no MORE_FRAG) was taken as the object's
+last fragment: the receiver delivered the dead message's prefix plus `0x02 | id | offset | file bytes` as a
+complete message (a binary object: as a TNC data block), its id recorded delivered, while the sender had
+reported it FAILED. MC-DPSK sessions (no descriptor anchors the era), or OFDM with the descriptor lost too.
+**Fix:** any frame of another epoch than the reassembly's ends the object (its prefix kept for an
+OBJECT_RESUME as before): every fragment of an object carries the epoch it started in, a re-grid resumes it
+under the new one. A below-window salvage (an earlier era's frame, already delivered) is excluded.
+**Evidence:** `ConnectionAdaptive` `test_salvaged_file_frame_never_completes_a_stale_object` (fragments 0-1 of a
+text object, seq 2 and the epoch-1 FILE_START lost, epoch-1 FINAL FILE_DATA at seq 4): before, one message
+"AAAABBBB\x02\x07\0\0\0file" and one data block; after, nothing delivered. ctest 186/186 (Windows Release).
+
 ### BUG-CONNECT-POOL-DOUBLE-INSERT (FIXED 2026-12-10, open since 2026-12-01) — P3: a channel-quality frame entered the connect SNR pool twice
 **Root cause:** the binding's raw-data callback (`modem_protocol_binding.hpp`) called `setMeasuredSNR` (scalar + a
 pool reading without fading or physical SNR) and then, for a frame that measures the channel (`use_quality`:

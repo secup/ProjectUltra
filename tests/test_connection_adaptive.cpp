@@ -3631,6 +3631,38 @@ void test_object_size_bound_on_both_ends() {
           "an object of exactly the bound arrives whole");
 }
 
+// BUG-SALVAGE-COMPLETES-STALE-OBJECT: a message's fragments were part-delivered when the sender gave the
+// rest up (max retries: the epoch moves on) and started a small file. Its era base (FILE_START, the
+// EPOCH_REBASE frame) was lost; its FINAL chunk arrived in the unanchored interregnum, where the ARQ
+// salvages FILE frames - with no rebase bit, so the stale prefix stayed, and the chunk (not offered to
+// the file layer inside an object) completed the dead message: prefix + file bytes delivered as text.
+void test_salvaged_file_frame_never_completes_a_stale_object() {
+    Connection rx;
+    rx.setTransmitCallback([](const Bytes&) {});
+    std::vector<std::string> messages;
+    rx.setMessageReceivedCallback([&](const std::string& text) { messages.push_back(text); });
+    std::vector<Bytes> data;
+    rx.setDataReceivedCallback([&](const Bytes& d, bool) { data.push_back(d); });
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(rx, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+    auto frame = [](uint16_t seq, const Bytes& payload, uint8_t flags) {
+        auto f = v2::DataFrame::makeData("K2DEF", "W1ABC", seq, payload);
+        f.flags = flags;
+        return f.serialize();
+    };
+    const uint8_t text_object = static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT);
+    rx.onFrameReceived(frame(0, {text_object, 5, 'A', 'A', 'A', 'A'}, v2::Flags::MORE_FRAG));
+    rx.onFrameReceived(frame(1, {'B', 'B', 'B', 'B'}, v2::Flags::MORE_FRAG));
+    // seq 2 (the message's next fragment) never arrives; the sender aborts it: epoch 0 -> 1.
+    // seq 3, the new era's base (FILE_START, EPOCH_REBASE), is lost too. seq 4 is the file's last chunk.
+    rx.onFrameReceived(frame(4, {0x02, 7, 0x00, 0x00, 0x00, 'f', 'i', 'l', 'e'},
+                             static_cast<uint8_t>(v2::Flags::FINAL | v2::epochToFlags(1))));
+    std::cout << "  salvaged FINAL file chunk after a dead message: " << messages.size() << " message(s)"
+              << (messages.empty() ? "" : " (\"" + messages.front() + "\")") << ", " << data.size()
+              << " data block(s)\n";
+    CHECK(messages.empty() && data.empty(),
+          "a file frame salvaged into a new era never completes the old era's object");
+}
+
 void test_binary_geometry_regrid_resumes_from_confirmed_prefix() {
     Connection c;
     std::vector<Bytes> transmitted;
@@ -7009,6 +7041,7 @@ int main() {
     test_binary_geometry_regrid_resumes_from_confirmed_prefix();
     test_object_after_abandoned_file_is_delivered_whole();
     test_object_size_bound_on_both_ends();
+    test_salvaged_file_frame_never_completes_a_stale_object();
     test_mcdpsk_message_fragments_burst();
     test_orphaned_data_turn_is_granted();
     test_receiver_declares_lost_peer_only_past_the_retry_budget();

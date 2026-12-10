@@ -1365,12 +1365,17 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
     }
 
     // EPOCH_REBASE also appears at ordinary same-epoch window boundaries, so the
-    // bit alone is not an application-object reset. Only a changed epoch plus a
-    // rebase proves the sender abandoned older unresolved DATA identities. ARQ
-    // discards its slots at that adoption; application reassembly must follow.
+    // bit alone is not an application-object reset. A changed epoch is: every fragment of an
+    // object carries the epoch it started in (a re-grid resumes it under the new one with
+    // OBJECT_RESUME), so a frame of another era proves the sender abandoned the object. ARQ
+    // discards its slots at that adoption; application reassembly must follow. Not only on the
+    // era's rebase frame: in the unanchored interregnum (the rebase frame lost) the ARQ salvages
+    // the era's FILE frames without it, and the file's FINAL chunk then completed the dead object
+    // (BUG-SALVAGE-COMPLETES-STALE-OBJECT). A below-window salvage is an OLD frame (an earlier
+    // era's, already delivered): it proves nothing about the object being reassembled now.
     const uint8_t frame_epoch = v2::epochFromFlags(flags);
-    if ((flags & v2::Flags::EPOCH_REBASE) != 0 &&
-        rx_reassembly_active_ && frame_epoch != rx_reassembly_epoch_) {
+    if (rx_reassembly_active_ && frame_epoch != rx_reassembly_epoch_ &&
+        !arq_.lastRxWasBelowWindowSalvage()) {
         LOG_MODEM(WARN,
                   "Connection: Dropping %zu-byte stale RX fragment prefix at move-epoch change %u -> %u",
                   rx_reassembly_buffer_.size(),
