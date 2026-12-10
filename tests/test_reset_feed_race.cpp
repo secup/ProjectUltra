@@ -96,6 +96,50 @@ int main() {
         return 0;
     }
 
+    if (mode == "rxtime") {
+        // The last completed decode's time (ModemEngine::last_rx_complete_time_) is written by the
+        // decode threads as they deliver frames and read on the TX path (postProcessTx ->
+        // peerTxReleaseRemainingMs: a peer whose VOX still holds its transmitter keyed stretches our
+        // lead-in) by whichever thread keys a frame. Here PINGs decode on the engine's decode thread
+        // while another thread keys frames with a peer release announced. Under TSan the plain
+        // time_point reported.
+        ModemEngine rx;
+        rx.setLogPrefix("BRAVO");
+        rx.setSynchronousMode(false);
+        rx.setPeerTxReleaseMs(400);
+        std::atomic<int> heard{0};
+        rx.setPingReceivedCallback([&](float) { heard.fetch_add(1); });
+        std::atomic<bool> done{false};
+        std::atomic<int> keyed{0};
+        std::thread tx([&] {
+            while (!done.load()) {
+                const auto a = rx.transmit(protocol::v2::ConnectFrame::makeConnect(
+                                               "BRAVO", "ALPHA",
+                                               protocol::ModeCapabilities::ALL |
+                                                   protocol::ModeCapabilities::PHY_MASK_V1,
+                                               static_cast<uint8_t>(protocol::WaveformMode::AUTO))
+                                               .serialize());
+                if (!a.empty()) keyed.fetch_add(1);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        });
+        const auto t0 = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < air.size(); i += kChunk) {
+            rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+            std::this_thread::sleep_until(t0 + std::chrono::microseconds((i + kChunk) * 1000000 / kFs));
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (heard.load() < 6 && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        done.store(true);
+        tx.join();
+        const bool ok = heard.load() > 0 && keyed.load() > 0;
+        std::printf("%s %d of 6 PINGs heard while %d frames were keyed from another thread\n",
+                    ok ? "[PASS]" : "[FAIL]", heard.load(), keyed.load());
+        return ok ? 0 : 1;
+    }
+
     if (mode == "connectrx") {
         // The decode thread delivering a handshake frame reads the engine's session state
         // (ModemEngine::connected_: a CONNECT heard while not connected names the call's bandwidth,

@@ -3,6 +3,20 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-RX-COMPLETE-TIME-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P4: the last decode's time was a plain time_point shared by the decode threads and the keying thread
+**Root cause:** `ModemEngine::last_rx_complete_time_` is written by the decode threads - the primary's and, under
+dual-listen, the listener's - as they deliver frames (`deliverFrame`, `notePingHeard`, the core callbacks in
+`modem_dual_listen.cpp`), and read on the TX path by whichever thread keys a frame (`postProcessTx` ->
+`peerTxReleaseRemainingMs`, INV-TX-RELEASE-001: a peer whose VOX still holds its transmitter keyed stretches the
+lead-in). No lock covered it: write-write between the two decode threads and write-read against the keying thread
+(UB; on 64-bit hosts the value cannot tear in practice, so the lead-in was not seen wrong).
+**Fix:** `std::atomic<std::chrono::steady_clock::time_point>` (lock-free, 8 bytes); the reader loads it relaxed, as
+it does the carrier sense's own timestamps beside it.
+**Evidence:** CTest `ResetFeedRaceRxTime` (`ULTRA_RESET_FEED_MODE=rxtime`, new): PINGs decode on the engine's decode
+thread (each writes the time) while another thread keys CONNECT frames with a 400 ms peer release announced (each
+reads it), ~4700 keyings. A sanitizer probe: MSVC passes before and after; fail-before not observed here. TSan on the
+Mac pending.
+
 ### BUG-ENGINE-SESSION-FLAGS-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P4: the decode thread read the engine's connected flag while the session thread wrote it
 **Root cause:** `ModemEngine::connected_` and `handshake_complete_` were plain bools. `setConnected` /
 `setHandshakeComplete` write them on whichever thread moves the session (under `tx_mutex_` since

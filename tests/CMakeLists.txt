@@ -1187,6 +1187,10 @@ set_tests_properties(ResetFeedRaceCrossing PROPERTIES TIMEOUT 300
 add_test(NAME ResetFeedRaceConnectRx COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceConnectRx PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=connectrx")
+# The last decode's time written by the decode thread, read by a keying thread (BUG-RX-COMPLETE-TIME-CROSS-THREAD).
+add_test(NAME ResetFeedRaceRxTime COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceRxTime PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=rxtime")
 
 # BUG-CONNECTED-DATAMODE-OVERTAKEN: the connect pick, set after CONNECTED, is what the receiver runs.
 add_executable(test_connected_datamode_order
