@@ -1319,6 +1319,17 @@ void test_wire_data_mode_validation() {
         require(!bhcw(0).has_value(), "descriptor with 0 codewords accepted");
         require(!bhcw(17).has_value() && !bhcw(255).has_value(), "descriptor with 17 / 255 codewords accepted");
 
+        // FILE_CANCEL names its transfer in payload[0] (BUG-FILE-CANCEL-NAMES-NO-TRANSFER); 0 = unnamed.
+        {
+            const auto fc = ControlFrame::deserialize(
+                ControlFrame::makeFileCancel("VA2MVR", "W1AW", 0xA7).serialize());
+            require(fc.has_value() && fc->fileCancelTransferId() == 0xA7, "FILE_CANCEL transfer id lost");
+            const auto old_peer = ControlFrame::deserialize(
+                ControlFrame::makeFileCancel("VA2MVR", "W1AW").serialize());
+            require(old_peer.has_value() && old_peer->fileCancelTransferId() == 0,
+                    "an unnamed FILE_CANCEL must read as transfer 0");
+        }
+
         // Other control frames carry no mode: their payload bytes are not judged as one.
         // The SACK (selective_repeat_arq.cpp): a NACK-built frame retyped to ACK, payload
         // 01 09 00 03 FF FF (rate byte 9 is no CodeRate).

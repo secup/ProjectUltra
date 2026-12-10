@@ -511,7 +511,8 @@ ControlFrame ControlFrame::makeTurnRequest(const std::string& src, const std::st
     return f;
 }
 
-ControlFrame ControlFrame::makeFileCancel(const std::string& src, const std::string& dst) {
+ControlFrame ControlFrame::makeFileCancel(const std::string& src, const std::string& dst,
+                                          uint8_t transfer_id) {
     ControlFrame f;
     f.type = FrameType::FILE_CANCEL;
     f.flags = Flags::VERSION_V2;
@@ -519,6 +520,7 @@ ControlFrame ControlFrame::makeFileCancel(const std::string& src, const std::str
     f.src_hash = hashCallsign(src);
     f.dst_hash = hashCallsign(dst);
     std::memset(f.payload, 0, PAYLOAD_SIZE);
+    f.payload[0] = transfer_id;
     return f;
 }
 

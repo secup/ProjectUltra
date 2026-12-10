@@ -1706,6 +1706,7 @@ private:
     uint32_t file_cancel_reassert_ms_ = 0;
     uint32_t file_cancel_reassert_cooldown_ms_ = 0;
     bool file_cancel_confirm_pending_ = false;
+    uint8_t file_cancel_id_ = 0;  // the transfer our FILE_CANCEL (cancel, reassert, confirm) names
     static constexpr uint32_t DATA_TURN_ACK_GUARD_FLOOR_MS = 250;
     static constexpr uint32_t DATA_TURN_CONNECT_GUARD_FLOOR_MS = 500;
     static constexpr uint32_t DATA_TURN_CONTROL_GUARD_FLOOR_MS = 500;

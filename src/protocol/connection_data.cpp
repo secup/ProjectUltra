@@ -900,9 +900,9 @@ void Connection::transmitFileCancelControl(const char* reason) {
         return;
     }
 
-    auto cancel = v2::ControlFrame::makeFileCancel(local_call_, remote_call_);
-    LOG_MODEM(INFO, "Connection: TX FILE_CANCEL to %s%s",
-              remote_call_.c_str(), reason ? reason : "");
+    auto cancel = v2::ControlFrame::makeFileCancel(local_call_, remote_call_, file_cancel_id_);
+    LOG_MODEM(INFO, "Connection: TX FILE_CANCEL to %s (transfer %u)%s",
+              remote_call_.c_str(), static_cast<unsigned>(file_cancel_id_), reason ? reason : "");
     transmitFrame(cancel.serialize());
 }
 
@@ -1235,6 +1235,9 @@ void Connection::clearFileTransferArqState() {
 void Connection::cancelFileTransfer() {
     const bool had_active_transfer = file_transfer_.isBusy();
     const bool was_local_iss = turn_.localHolds();
+    if (had_active_transfer) {
+        file_cancel_id_ = file_transfer_.activeTransferId();  // the cancel names it
+    }
     if (state_ == ConnectionState::CONNECTED && had_active_transfer) {
         transmitFileCancelControl(" (local cancel)");
         armFileCancelReassertion();

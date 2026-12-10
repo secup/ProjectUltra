@@ -477,6 +477,31 @@ chunks before the START survive the switch), `Protocol` ("Next file after a lost
 `SelectiveRepeat` ("Below-window FILE frames salvaged", unchanged).
 ---
 
+### INV-FILE-CANCEL-ID-001: a FILE_CANCEL names the transfer it cancels and acts on no other (2026-12-10)
+
+**Rule:** FILE_CANCEL's `payload[0]` is the transfer id (the FILE_START / FILE_DATA id) of the transfer it cancels;
+0 = unnamed (an older peer). Every FILE_CANCEL a station sends - its cancel, its re-asserts, its confirmation of the
+peer's cancel - names that transfer (`Connection::file_cancel_id_`). A received FILE_CANCEL cancels the transfer in
+flight only when it names it (or names none, or that transfer has no id); one naming another transfer is a
+confirmation of an earlier cancel: it clears the re-assert and changes nothing else. A peer FILE_CANCEL never touches
+this station's not-yet-started queued file (only its own operator's cancel / Stop TX, or the session's end, fails
+that). The receive drain after a cancel and its re-asserts end at once on a FILE_START / FILE_DATA of another
+transfer id: that is the next file, not a late frame of the cancelled one.
+
+**Why:** without the id a confirmation and a new cancel were the same frame. A next file submitted right after a
+cancel waited in the queue for the cancel's guard; the peer's confirming FILE_CANCEL then killed it there, or - once
+started - in flight, and the receiver's 5 s drain dropped (and re-asserted the cancel against) its first frames
+(BUG-FILE-CANCEL-NAMES-NO-TRANSFER).
+
+**Where:** `ControlFrame::makeFileCancel` / `fileCancelTransferId` (`src/protocol/frame_v2.*`);
+`Connection::handleFileCancel` (`connection_handlers.cpp`), `cancelFileTransfer` / `transmitFileCancelControl`
+(`connection_data.cpp`), the drain in `Connection::onFrameReceived` (`connection_arq.cpp`);
+`filePayloadTransferId`, `FileTransferController::activeTransferId` (`file_transfer.hpp`). Tests: `Protocol` ("Next
+file right after our cancel survives the peer's confirmation"), `ConnectionAdaptive`
+(`test_file_cancel_acts_only_on_the_transfer_it_names`, the peer-cancel arm of
+`test_queued_file_dropped_reports_failure`), `FrameV2`.
+---
+
 ### INV-MONITOR-SEED-001: A monitor shows a frame it decoded without the session's addresses only on a confirmed seed (2026-12-07)
 
 **Rule:** a compact OFDM DATA frame carries no address: its turbo CRC-32C is XORed with its direction's seed,

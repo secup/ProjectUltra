@@ -1360,6 +1360,7 @@ void Connection::reset() {
     file_cancel_rx_drain_ms_ = 0;
     clearFileCancelReassertion();
     file_cancel_confirm_pending_ = false;
+    file_cancel_id_ = 0;
     burst_mode_active_ = false;
     burst_tx_buffer_.clear();
     arq_callback_defer_refill_ = false;

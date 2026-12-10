@@ -547,6 +547,10 @@ struct ConnectionAdaptiveTestAccess {
         return c.file_transfer_.getState() == FileTransferState::SENDING;
     }
 
+    static uint8_t activeFileTransferId(const Connection& c) {
+        return c.file_transfer_.activeTransferId();
+    }
+
     static void pumpQueuedOperation(Connection& c) {
         c.sendNextQueuedPayloadIfReady();
     }
@@ -3992,7 +3996,8 @@ void test_file_start_respects_reversed_data_turn_without_prior_local_backlog() {
 }
 
 // BUG-QUEUED-FILE-DROPPED-SILENTLY: sendFile() accepted a file into the ISS queue (true), and a local
-// cancel, a TX abort, the peer's FILE_CANCEL or the session's end dropped it with no file-sent result.
+// cancel, a TX abort or the session's end dropped it with no file-sent result. A peer FILE_CANCEL no
+// longer touches it (BUG-FILE-CANCEL-NAMES-NO-TRANSFER).
 void test_queued_file_dropped_reports_failure() {
     enum class Drop { LocalCancel, AbortTx, PeerCancel, Abort, Reset };
     bool ok = true;
@@ -4020,12 +4025,56 @@ void test_queued_file_dropped_reports_failure() {
             case Drop::Abort: c.abort(); break;
             case Drop::Reset: c.reset(); break;
         }
-        std::cout << "  queued file drop path " << static_cast<int>(drop) << ": " << results
-                  << " result(s)" << (results ? (last_success ? " (success)" : " (failed)") : "") << "\n";
+        if (drop == Drop::PeerCancel) {
+            // A peer FILE_CANCEL names a transfer in flight; our queued file is none of its business
+            // (BUG-FILE-CANCEL-NAMES-NO-TRANSFER): it stays queued, no result yet.
+            ok = ok && results == 0 && ConnectionAdaptiveTestAccess::queuedFile(c);
+            continue;
+        }
         CHECK(!ConnectionAdaptiveTestAccess::queuedFile(c), "the queued file must be dropped");
         ok = ok && results == 1 && !last_success;
     }
-    CHECK(ok, "an accepted queued file that is dropped must get exactly one failed result");
+    CHECK(ok, "a queued file dropped by its own station gets one failed result; a peer cancel keeps it queued");
+}
+
+// BUG-FILE-CANCEL-NAMES-NO-TRANSFER: a FILE_CANCEL names the transfer it cancels. One naming another
+// transfer (the confirmation of an earlier cancel) leaves the file in flight alone; one naming it, or
+// naming none (an older peer), cancels it; and our own cancel names it on the air.
+void test_file_cancel_acts_only_on_the_transfer_it_names() {
+    enum class Named { Other, Same, None };
+    for (const Named named : {Named::Other, Named::Same, Named::None}) {
+        Connection c;
+        std::vector<Bytes> tx;
+        c.setTransmitCallback([&](const Bytes& f) { tx.push_back(f); });
+        ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+        int failed = 0;
+        c.setFileSentCallback([&](bool success, const std::string&) { failed += success ? 0 : 1; });
+        TempPayloadFile payload("cancel_names_transfer", 4000);
+        CHECK(c.sendFile(payload.path), "the file must start");
+        CHECK(ConnectionAdaptiveTestAccess::fileControllerSending(c), "the file must be in flight");
+        const uint8_t id = ConnectionAdaptiveTestAccess::activeFileTransferId(c);
+        CHECK(id != 0, "a transfer in flight has an id");
+        const uint8_t wire = named == Named::Other ? static_cast<uint8_t>(id + 1 == 0 ? 1 : id + 1)
+                             : named == Named::Same ? id
+                                                    : 0;
+        c.onFrameReceived(v2::ControlFrame::makeFileCancel("K2DEF", "W1ABC", wire).serialize());
+        if (named == Named::Other) {
+            CHECK(ConnectionAdaptiveTestAccess::fileControllerSending(c) && failed == 0,
+                  "a FILE_CANCEL naming another transfer must leave the file in flight alone");
+            // Our own cancel names the transfer on the air.
+            tx.clear();
+            c.cancelFileTransfer();
+            bool named_on_air = false;
+            for (const auto& f : tx) {
+                const auto cf = v2::ControlFrame::deserialize(f);
+                if (cf && cf->type == v2::FrameType::FILE_CANCEL) named_on_air = cf->fileCancelTransferId() == id;
+            }
+            CHECK(named_on_air, "our FILE_CANCEL must name the transfer it cancels");
+        } else {
+            CHECK(!ConnectionAdaptiveTestAccess::fileControllerSending(c) && failed == 1,
+                  "a FILE_CANCEL naming the file in flight (or naming none) must cancel it");
+        }
+    }
 }
 
 void test_same_epoch_rebase_preserves_multiwindow_message_prefix() {
@@ -6823,6 +6872,7 @@ int main() {
     test_file_and_payload_queues_preserve_cross_class_fifo();
     test_file_start_respects_reversed_data_turn_without_prior_local_backlog();
     test_queued_file_dropped_reports_failure();
+    test_file_cancel_acts_only_on_the_transfer_it_names();
     test_same_epoch_rebase_preserves_multiwindow_message_prefix();
     test_move_epoch_rebase_drops_stale_message_prefix();
     test_timeout_batch_waits_for_post_tick_flush_and_discards_obsolete_geometry();

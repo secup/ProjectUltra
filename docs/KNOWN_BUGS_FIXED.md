@@ -3,6 +3,25 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-FILE-CANCEL-NAMES-NO-TRANSFER (FIXED 2026-12-10; found verifying BUG-QUEUED-FILE-DROPPED-SILENTLY) — P3 (protocol): a cancel's confirmation killed the next file
+**Root cause:** FILE_CANCEL named no transfer, so a confirmation of an earlier cancel and a new cancel were the same
+frame. A sends a file, cancels it, and submits the next file at once (it waits in the queue for the cancel's guard).
+B's confirming FILE_CANCEL arrived: `handleFileCancel` counted A's queued file as an active transfer and killed it
+(silently before BUG-QUEUED-FILE-DROPPED-SILENTLY, with a failure since). Acting only on a transfer in flight did not
+help: the next file started and then died in flight to the same confirmation, and B's 5 s post-cancel drain dropped
+its first frames and re-asserted the cancel against it.
+**Fix:** FILE_CANCEL carries the cancelled transfer's id (`payload[0]`, the FILE_START / FILE_DATA id; 0 = unnamed,
+an older peer, whose FILE_CANCEL acts as before on the transfer in flight). Cancel, re-asserts and confirmation name
+it; a received cancel acts only on the transfer it names and never on the queued file; a FILE_START / FILE_DATA of
+another transfer ends the drain and the re-assert at once. INV-FILE-CANCEL-ID-001. Not a wire break: an older peer
+ignores the payload byte and sends 0.
+**Evidence:** `Protocol` "Next file right after our cancel survives the peer's confirmation" (two stations): A's
+results before "Transfer cancelled; Transfer cancelled", B received 0, B sent 2 FILE_CANCELs; after "Transfer
+cancelled; ok", B received 1, 1 FILE_CANCEL. "Next file after a lost sender FILE_CANCEL" now submits the next file at
+once (passes before and after: there the cancel is lost, so nothing drains or confirms). `ConnectionAdaptive`: a
+FILE_CANCEL naming another transfer leaves the file in flight alone, naming it or none cancels it, our cancel names it
+on the air; a peer cancel keeps the queued file queued. `FrameV2`: the id round-trips. ctest 186/186 (Windows Release).
+
 ### BUG-TNC-BW-OUTLIVES-HOST (FIXED 2026-12-10; follow-up of BUG-TNC-LISTEN-OUTLIVES-HOST) — P3 (TNC, headless): a host's BW500 outlived the host
 **Root cause:** `TNCServer::resetSession` built a fresh `TNCSession` (2300 Hz) but never told the modem: a host that
 said BW500 and left left the station at 500 Hz - its preferred waveform OFDM_NARROW - for every next host, which
@@ -77,7 +96,8 @@ session's end (`enterDisconnected`) and `reset()`. Reachable in a plain QSO: the
 peer sends, then either operator cancels. A TNC host matching completions in order (`TncBridge::file_kinds_`)
 kept a stale entry until disconnect and paired the next file's result with the wrong kind.
 **Fix:** `Connection::failQueuedFile(reason)` clears the queue and reports `on_file_sent_(false, reason)`; all
-five paths call it, after the in-flight file's own result so completions stay in submission order.
+five paths call it, after the in-flight file's own result so completions stay in submission order. (The peer's
+FILE_CANCEL no longer touches the queued file at all since BUG-FILE-CANCEL-NAMES-NO-TRANSFER.)
 **Evidence:** `ConnectionAdaptive` `test_queued_file_dropped_reports_failure`: queued file, then each of the five
 drops: 0 results before, exactly one failed result after. ctest 186/186 (Windows Release).
 

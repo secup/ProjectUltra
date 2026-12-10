@@ -550,6 +550,21 @@ void Connection::onFrameReceived(const Bytes& frame_data,
     } else {
         // Data frame - pass to ARQ
         if (state_ == ConnectionState::CONNECTED) {
+            // A file frame of ANOTHER transfer than the cancelled one is the next file, not a late
+            // frame of the cancelled one: the drain and the re-assert end for it at once (the
+            // 5 s drain ate a next file sent right after a cancel; BUG-FILE-CANCEL-NAMES-NO-TRANSFER).
+            if ((file_cancel_rx_drain_ms_ > 0 || file_cancel_reassert_ms_ > 0) && file_cancel_id_ != 0) {
+                if (const auto df = v2::DataFrame::deserialize(frame_data)) {
+                    const uint8_t id = filePayloadTransferId(df->payload);
+                    if (id != 0 && id != file_cancel_id_) {
+                        LOG_MODEM(INFO,
+                                  "Connection: DATA of transfer %u ends the drain of cancelled transfer %u",
+                                  static_cast<unsigned>(id), static_cast<unsigned>(file_cancel_id_));
+                        file_cancel_rx_drain_ms_ = 0;
+                        clearFileCancelReassertion();
+                    }
+                }
+            }
             if (file_cancel_rx_drain_ms_ > 0 || file_cancel_reassert_ms_ > 0) {
                 LOG_MODEM(INFO,
                           "Connection: Dropping stale DATA seq=%u during FILE_CANCEL drain/reassert (drain=%ums reassert=%ums)",
