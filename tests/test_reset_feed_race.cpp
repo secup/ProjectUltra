@@ -96,6 +96,83 @@ int main() {
         return 0;
     }
 
+    if (mode == "groupsize") {
+        // BUG-BURST-GROUP-SIZE-CROSS-THREAD: ModemEngine::setDataMode runs on whichever thread changes
+        // the session (the feeder in a tone CONNECT_ACK callback, the main loop's tick, a decode
+        // thread delivering a frame) and sets the decoder's fallback burst group size, which read the
+        // decode thread's descriptor lock and wrote the size it collects groups by. Here the engine's
+        // decode thread decodes real descriptor-led OFDM bursts while a session thread re-sets the
+        // data mode (in a connected OFDM session each set rebuilds the decoder's waveform, so a burst
+        // it lands in is lost - those are the race's window, not its verdict). Then the thread stops
+        // and the last bursts must deliver whole groups; under TSan the plain field accesses reported.
+        ModemEngine tx;
+        tx.setLogPrefix("ALPHA");
+        tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        const int cw = tx.getFixedFrameCodewords();
+        constexpr int kBursts = 6;
+        std::vector<float> ofdm(kFs / 2, 0.0f);
+        constexpr int kCleanBursts = 2;
+        size_t clean_from = 0;
+        for (int b = 0; b < kBursts; ++b) {
+            if (b == kBursts - kCleanBursts) clean_from = ofdm.size();
+            std::vector<Bytes> group;
+            for (int k = 0; k < 4; ++k) {
+                const std::string text = "group " + std::to_string(b) + " frame " + std::to_string(k);
+                group.push_back(protocol::v2::makeFixedDataFrame(
+                                    "ALPHA", "BRAVO", static_cast<uint16_t>(b * 4 + k + 1),
+                                    Bytes(text.begin(), text.end()), CodeRate::R1_2, cw)
+                                    .serialize());
+            }
+            const auto burst = tx.transmitBurst(group, static_cast<uint16_t>(b + 1));
+            ofdm.insert(ofdm.end(), burst.begin(), burst.end());
+            ofdm.insert(ofdm.end(), kFs / 2, 0.0f);
+        }
+        for (auto& v : ofdm) v += static_cast<float>(noise(rng));
+        ModemEngine rx;
+        rx.setLogPrefix("BRAVO");
+        rx.setSynchronousMode(false);
+        rx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        std::atomic<int> groups{0}, complete{0};
+        rx.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>&, bool all_ok, float, uint16_t,
+                                     uint8_t, bool) {
+            groups.fetch_add(1);
+            if (all_ok) complete.fetch_add(1);
+        });
+        std::atomic<int> frames{0};
+        rx.setRawDataCallback([&](const Bytes&, bool) { frames.fetch_add(1); });
+        std::atomic<bool> done{false};
+        std::atomic<long long> sets{0};
+        std::thread session([&] {
+            while (!done.load()) {
+                rx.setDataMode(Modulation::QPSK, CodeRate::R1_2);
+                sets.fetch_add(1);
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+            }
+        });
+        auto feed = [&](size_t from, size_t to) {
+            for (size_t i = from; i < to; i += kChunk) {
+                rx.feedAudio(ofdm.data() + i, std::min(kChunk, to - i));
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        };
+        feed(0, clean_from);
+        done.store(true);
+        session.join();
+        const int raced = complete.load();
+        feed(clean_from, ofdm.size());
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (complete.load() < raced + kCleanBursts && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        rx.setConnected(false);
+        const bool ok = complete.load() - raced == kCleanBursts;
+        std::printf("%s %d of %d bursts whole after the race (%d of %d during it; %d groups, %d frames); "
+                    "data mode set %lld times from another thread\n",
+                    ok ? "[PASS]" : "[FAIL]", complete.load() - raced, kCleanBursts, raced,
+                    kBursts - kCleanBursts, groups.load(), frames.load(), sets.load());
+        return ok ? 0 : 1;
+    }
+
     if (mode == "encoder") {
         // The protocol keys a queued frame on the main loop OUTSIDE its mutex (ProtocolEngine::tick ->
         // on_tx_data_ -> ModemEngine::transmit -> StreamingEncoder), while a frame delivered on a

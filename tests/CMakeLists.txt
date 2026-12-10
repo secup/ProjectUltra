@@ -1175,6 +1175,10 @@ set_tests_properties(ResetFeedRaceCallsign PROPERTIES TIMEOUT 300
 add_test(NAME ResetFeedRaceEncoder COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceEncoder PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=encoder")
+# The decoder's burst group size set from a session thread mid-burst (BUG-BURST-GROUP-SIZE-CROSS-THREAD).
+add_test(NAME ResetFeedRaceGroupSize COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceGroupSize PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=groupsize")
 
 # BUG-CONNECTED-DATAMODE-OVERTAKEN: the connect pick, set after CONNECTED, is what the receiver runs.
 add_executable(test_connected_datamode_order
