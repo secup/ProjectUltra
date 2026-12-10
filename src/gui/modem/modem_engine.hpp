@@ -848,7 +848,10 @@ private:
     std::unique_ptr<FIRFilter> tx_filter_;
 
     // Half-duplex turnaround
-    std::chrono::steady_clock::time_point last_rx_complete_time_;
+    // Written by the decode threads (primary and listener) as they deliver frames, read on the TX path
+    // (postProcessTx -> peerTxReleaseRemainingMs) by whichever thread keys a frame
+    // (BUG-RX-COMPLETE-TIME-CROSS-THREAD).
+    std::atomic<std::chrono::steady_clock::time_point> last_rx_complete_time_{};
     uint32_t turnaround_delay_ms_ = 200;
     std::atomic<uint32_t> peer_tx_release_ms_{0};
     std::atomic<bool> own_vox_keying_{false};

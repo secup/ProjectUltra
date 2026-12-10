@@ -18,7 +18,7 @@ uint32_t ModemEngine::peerTxReleaseRemainingMs() const {
     // and the carrier sense's last hits (each after the audio that made it) - whichever is latest.
     // The sense alone can be stale (a peer under its reach) and the decode alone early (a burst
     // whose last frames failed).
-    auto end = std::max({last_rx_complete_time_, spectral_carrier_sense_.lastBusyAt(),
+    auto end = std::max({last_rx_complete_time_.load(std::memory_order_relaxed), spectral_carrier_sense_.lastBusyAt(),
                          spectral_carrier_sense_.lastActiveAt()});
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - end).count();

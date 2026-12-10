@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: The last decode's time is atomic (BUG-RX-COMPLETE-TIME-CROSS-THREAD)
+
+**What was broken:** `ModemEngine::last_rx_complete_time_`, written by the decode threads and read when a frame is
+keyed (the peer-release lead-in), was a plain `time_point`.
+
+**What changed:** `modem_engine.hpp`: `std::atomic<time_point>`; `modem_carrier_sense.cpp` loads it.
+
+**Test verification:** CTest `ResetFeedRaceRxTime` (new sanitizer arm; MSVC passes before and after, fail-before not
+observed here, TSan pending). Full ctest 184/184 (Windows Release).
+
 ## 2026-12-10: The engine's session flags are atomic (BUG-ENGINE-SESSION-FLAGS-CROSS-THREAD)
 
 **What was broken:** `ModemEngine::connected_` / `handshake_complete_` were plain bools the decode thread (handshake
