@@ -455,6 +455,7 @@ add_library(ultra_core STATIC
     src/protocol/connection.cpp
     src/protocol/connection_handlers.cpp
     src/protocol/connection_session.cpp
+    src/protocol/call_setup.cpp
     src/protocol/connection_data.cpp
     src/protocol/connection_rate.cpp
     src/protocol/connection_arq.cpp
