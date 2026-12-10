@@ -3968,6 +3968,43 @@ void test_file_start_respects_reversed_data_turn_without_prior_local_backlog() {
           "queued file must start after TURNOVER grants the local DATA turn");
 }
 
+// BUG-QUEUED-FILE-DROPPED-SILENTLY: sendFile() accepted a file into the ISS queue (true), and a local
+// cancel, a TX abort, the peer's FILE_CANCEL or the session's end dropped it with no file-sent result.
+void test_queued_file_dropped_reports_failure() {
+    enum class Drop { LocalCancel, AbortTx, PeerCancel, Abort, Reset };
+    bool ok = true;
+    for (const Drop drop : {Drop::LocalCancel, Drop::AbortTx, Drop::PeerCancel, Drop::Abort, Drop::Reset}) {
+        Connection c;
+        c.setTransmitCallback([](const Bytes&) {});
+        ConnectionAdaptiveTestAccess::makeConnectedOFDM(
+            c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
+        ConnectionAdaptiveTestAccess::makeRemoteDataTurn(c);
+        int results = 0;
+        bool last_success = true;
+        c.setFileSentCallback([&](bool success, const std::string&) {
+            ++results;
+            last_success = success;
+        });
+        TempPayloadFile payload("queued_file_drop", 64);
+        CHECK(c.sendFile(payload.path), "file request must be accepted into the ISS queue");
+        CHECK(ConnectionAdaptiveTestAccess::queuedFile(c), "the file must be queued, not started");
+        switch (drop) {
+            case Drop::LocalCancel: c.cancelFileTransfer(); break;
+            case Drop::AbortTx: c.abortTxNow(); break;
+            case Drop::PeerCancel:
+                c.onFrameReceived(v2::ControlFrame::makeFileCancel("K2DEF", "W1ABC").serialize());
+                break;
+            case Drop::Abort: c.abort(); break;
+            case Drop::Reset: c.reset(); break;
+        }
+        std::cout << "  queued file drop path " << static_cast<int>(drop) << ": " << results
+                  << " result(s)" << (results ? (last_success ? " (success)" : " (failed)") : "") << "\n";
+        CHECK(!ConnectionAdaptiveTestAccess::queuedFile(c), "the queued file must be dropped");
+        ok = ok && results == 1 && !last_success;
+    }
+    CHECK(ok, "an accepted queued file that is dropped must get exactly one failed result");
+}
+
 void test_same_epoch_rebase_preserves_multiwindow_message_prefix() {
     Connection receiver;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
@@ -6761,6 +6798,7 @@ int main() {
     test_delivered_status_reset_runs_after_ack_unwind();
     test_file_and_payload_queues_preserve_cross_class_fifo();
     test_file_start_respects_reversed_data_turn_without_prior_local_backlog();
+    test_queued_file_dropped_reports_failure();
     test_same_epoch_rebase_preserves_multiwindow_message_prefix();
     test_move_epoch_rebase_drops_stale_message_prefix();
     test_timeout_batch_waits_for_post_tick_flush_and_discards_obsolete_geometry();

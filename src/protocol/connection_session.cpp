@@ -444,12 +444,11 @@ void Connection::abortTxNow() {
     arq_tick_in_progress_ = false;
 
     // Cancel file TX if active. Keep RX file state untouched.
-    queued_file_path_.reset();
-    queued_file_order_ = 0;
-    next_queued_operation_order_ = 1;
     if (file_transfer_.getState() == FileTransferState::SENDING) {
         file_transfer_.cancel();
     }
+    failQueuedFile("TX aborted");
+    next_queued_operation_order_ = 1;
 
     // Cancel pending control-path retries/timeouts.
     mode_change_pending_ = false;
@@ -1184,8 +1183,7 @@ void Connection::enterDisconnected(const std::string& reason) {
     arq_.setFixedFrameCodewords(data_frame_cw_count_);
     soft_combine_harq_.clear();
     file_transfer_.cancel();
-    queued_file_path_.reset();
-    queued_file_order_ = 0;
+    failQueuedFile("Disconnected");
     next_queued_operation_order_ = 1;
     queued_payloads_.clear();
     pending_tx_fragments_.clear();

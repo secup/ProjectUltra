@@ -1234,10 +1234,10 @@ void Connection::handleFileCancel(const v2::ControlFrame& frame, const std::stri
     }
 
     const bool was_local_iss = turn_.localHolds();
-    queued_file_path_.reset();
     if (file_transfer_.isBusy()) {
         file_transfer_.cancel("Transfer cancelled");
     }
+    failQueuedFile("Transfer cancelled by peer");
     clearFileTransferArqState();
     file_cancel_rx_drain_ms_ = FILE_CANCEL_RX_DRAIN_MS;
     armDataTurnTxGuard(fileCancelTxGuardMs());
