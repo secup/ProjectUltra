@@ -10,6 +10,7 @@
 #include "ultra/airtime.hpp"
 #include "waveform/tone_burst_ack/tone_burst_constants.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -33,6 +34,31 @@ static int g_checks = 0;
 
 static uint32_t ceilMs(uint64_t samples) {
     return static_cast<uint32_t>((samples * 1000 + 47999) / 48000);
+}
+
+// The two wideband formulas as they stood before T2 (frozen at d913b4c5): T2 must reproduce them
+// exactly through round_timing.
+static uint32_t frozenBurstRto(uint32_t burst_ms, uint32_t remaining_data_ms,
+                               uint32_t max_data_frame_ms, Modulation control_mod,
+                               uint32_t reliability_extra_anchor_ms) {
+    const cp::OFDMFrameTiming control_timing = cp::wideOFDMFrameTiming(control_mod, CodeRate::R1_4);
+    const uint32_t rx_response_ms = remaining_data_ms / 2u + 3000u;
+    const uint32_t decode_margin_ms = std::max<uint32_t>(700, max_data_frame_ms / 2u) + 700u;
+    const uint64_t total = static_cast<uint64_t>(burst_ms) + rx_response_ms + decode_margin_ms +
+                           control_timing.ack_ms + 1500u + reliability_extra_anchor_ms;
+    return static_cast<uint32_t>(std::min<uint64_t>(total, 0xFFFFFFFFull));
+}
+static uint32_t frozenWindowRto(Modulation mod, CodeRate rate, size_t window_size,
+                                uint32_t sack_delay_ms, int cw_count) {
+    const int cw = v2::sanitizeFixedFrameCodewords(cw_count);
+    const cp::OFDMFrameTiming timing = cp::wideOFDMFrameTiming(mod, rate, cw);
+    const size_t window_frames = std::max<size_t>(1, window_size);
+    const uint32_t tx_burst_ms = cp::wideOFDMBurstAirtimeMs(mod, rate, window_frames, cw);
+    const uint32_t hold = std::max<uint32_t>(
+        sack_delay_ms, cp::wideOFDMSackDelayMs(mod, rate, window_frames, cw));
+    const uint32_t decode = std::max<uint32_t>(700, timing.data_ms / 2) + 700;
+    return std::max<uint32_t>(tx_burst_ms + timing.ack_ms + hold + decode,
+                              cp::kWideOFDMAckTimeoutFloorMs);
 }
 
 int main() {
@@ -59,6 +85,56 @@ int main() {
         const rt::DataRound s = rt::dataRoundForSamples(airtime::burstSamples(b), 4 * frame, frame,
                                                         keying, tba::kSymbolMsMidSNR);
         CHECK(s.rto_ms == r.rto_ms, "a built burst of the same samples prices the same round");
+    }
+
+    // T2 identity: every rung x codewords x frames x control modulation x SACK delay.
+    {
+        int mismatches = 0, cases = 0;
+        const Modulation controls[] = {Modulation::QPSK, Modulation::BPSK};
+        for (const auto& rung : kWideCoherentLadder) {
+            for (int cw = 1; cw <= 16; ++cw) {
+                for (size_t n = 1; n <= 16; ++n) {
+                    for (Modulation ctl : controls) {
+                        for (uint32_t sack : {0u, 300u, 5000u}) {
+                            ++cases;
+                            const uint32_t b = cp::unifiedBurstAckTimeoutMs(rung.mod, rung.rate, cw,
+                                                                            n, ctl, sack);
+                            const uint64_t fs = cp::wideOFDMWireFrameSamplesForCodewords(
+                                rung.mod, rung.rate, v2::sanitizeFixedFrameCodewords(cw));
+                            const uint64_t ws = cp::wideOFDMWireBurstSamples(
+                                rung.mod, rung.rate, n, v2::sanitizeFixedFrameCodewords(cw),
+                                false, ctl);
+                            const uint32_t fb = frozenBurstRto(
+                                cp::postProcessedTxDurationFromSamplesMs(ws),
+                                cp::sampleDurationCeilMs((n - 1) * fs), cp::sampleDurationCeilMs(fs),
+                                ctl, n > 1 ? cp::kWideOFDMFullAnchorExtraMs : 0u);
+                            if (b != fb) ++mismatches;
+                            if (cp::computeWideOFDMAckTimeoutMs(rung.mod, rung.rate, n, sack, cw) !=
+                                frozenWindowRto(rung.mod, rung.rate, n, sack, cw))
+                                ++mismatches;
+                        }
+                    }
+                }
+            }
+        }
+        // the physical-geometry entry directly, over a sweep of its ms inputs
+        for (uint32_t burst : {0u, 1u, 5000u, 60000u, 0xFFFFFFF0u})
+            for (uint32_t rem : {0u, 1u, 999u, 40000u})
+                for (uint32_t fr : {0u, 1399u, 1401u, 9000u})
+                    for (uint32_t extra : {0u, cp::kWideOFDMFullAnchorExtraMs}) {
+                        ++cases;
+                        if (cp::unifiedBurstAckTimeoutFromPhysicalGeometryMs(
+                                burst, rem, fr, Modulation::QPSK, extra) !=
+                            frozenBurstRto(burst, rem, fr, Modulation::QPSK, extra))
+                            ++mismatches;
+                    }
+        std::printf("T2 identity: %d cases, %d mismatches\n", cases, mismatches);
+        CHECK(mismatches == 0, "round_timing reproduces the pre-T2 wideband RTOs bit for bit");
+        const rt::LegacyWideRound lr = rt::wideBurstRoundAsPricedToday(10000, 4000, 1500, 200,
+                                                                       cp::kWideOFDMFullAnchorExtraMs);
+        CHECK(lr.rto_ms == lr.burst_ms + lr.rx_response_ms + lr.decode_ms + lr.legacy_control_ack_ms +
+                               lr.guard_ms + lr.legacy_anchor_slack_ms,
+              "the legacy burst round is the sum of its named terms");
     }
 
     // The table: every wideband rung at its recommended frame size and a full window's burst

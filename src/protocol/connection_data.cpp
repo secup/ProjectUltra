@@ -1478,7 +1478,7 @@ bool Connection::publishToneAckAirtimeCap(uint32_t lead_ms, bool forced) {
     const uint64_t rto = (negotiated_mode_ == WaveformMode::OFDM_CHIRP)
                              ? unifiedBurstAckTimeoutMs(frames)
                              : arq_.ackTimeoutForFrameCount(frames);
-    const uint64_t margin = 700u + std::max<uint32_t>(700u, frame_ms / 2u);  // as the timeout budgets
+    const uint64_t margin = round_timing::decodeLagFromMs(frame_ms);  // the RTO's decode term
     const uint64_t used = static_cast<uint64_t>(burst_ms) + margin;
     const uint64_t slot = rto > used ? rto - used : 0;
     uint32_t cap = static_cast<uint32_t>(slot / tba::kTotalSymbols);

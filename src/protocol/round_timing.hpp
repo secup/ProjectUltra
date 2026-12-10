@@ -16,7 +16,8 @@
 // before the sender's resend (toneAckSymbolMsCapSinceAnchor). So the ACK term is the ACK budget the
 // sender grants, not a guess at what the receiver sends.
 //
-// T1 (2026-12-10): the module and its comparison test only; no consumer reads it yet.
+// T1 (2026-12-10): the module and its comparison test. T2 (identity): the wideband consumers read
+// the legacy forms at the end of this header.
 
 #include "ultra/airtime.hpp"
 
@@ -65,5 +66,76 @@ DataRound dataRound(const airtime::BurstShape& burst, const airtime::Keying& key
 DataRound dataRoundForSamples(uint64_t waveform_samples, uint64_t remaining_data_samples,
                               uint64_t longest_frame_samples, const airtime::Keying& keying,
                               uint32_t ack_symbol_ms);
+
+// ---------------------------------------------------------------------------------------------
+// T2 (2026-12-10, identity): the wideband rounds exactly as connection_policy priced them before
+// round_timing, every term named. The consumers read these; each RTO is bit-identical to the old
+// formula (CTest RoundTiming holds a frozen copy of it). The legacy_* terms are what T2b replaces
+// with the measured response tail and a derived guard; they stay until the measurement covers the
+// low-SNR rounds (long ACK symbols) where the old slack is what the ACK ends inside.
+// Inline: connection_policy's header-only consumers call them.
+
+// The two ms-domain terms, on already-rounded durations (the samples forms above round first).
+inline uint32_t receiverResponseFromMs(uint32_t remaining_data_ms) {
+    return remaining_data_ms / 2u + kReceiverResponseFixedMs;
+}
+inline uint32_t decodeLagFromMs(uint32_t longest_frame_ms) {
+    return (longest_frame_ms / 2u > kDecodeLagFloorMs ? longest_frame_ms / 2u : kDecodeLagFloorMs) +
+           kAudioChainRoundTripMs;
+}
+
+struct LegacyWideRound {
+    uint32_t burst_ms = 0;        // keyed burst as the caller's wire model prices it
+    uint32_t rx_response_ms = 0;  // the receiver's group-timeout envelope (window form: 0)
+    uint32_t decode_ms = 0;
+    // The returning ACK priced as a control frame (the burst form: QPSK R1/4 1-CW; the window form:
+    // at the data rung). The tone ACK it stands for lasts 34 x symbol_ms (0.4-6.8 s).
+    uint32_t legacy_control_ack_ms = 0;
+    // The window form's SACK-coalesce hold (max(configured, modelled)); 0 on the burst form.
+    uint32_t legacy_sack_hold_ms = 0;
+    uint32_t guard_ms = 0;
+    // A second full anchor (1.2 s) reserved for a multi-frame burst the encoder sends warm, and
+    // the floor of the window form: slack the long tone ACKs have been ending inside.
+    uint32_t legacy_anchor_slack_ms = 0;
+    uint32_t legacy_floor_ms = 0;
+    uint32_t rto_ms = 0;
+};
+
+// The burst-transport round (unifiedBurstAckTimeoutFromPhysicalGeometryMs).
+inline LegacyWideRound wideBurstRoundAsPricedToday(uint32_t keyed_burst_ms,
+                                                   uint32_t remaining_data_ms,
+                                                   uint32_t longest_frame_ms,
+                                                   uint32_t legacy_control_ack_ms,
+                                                   uint32_t legacy_anchor_slack_ms) {
+    LegacyWideRound r;
+    r.burst_ms = keyed_burst_ms;
+    r.rx_response_ms = receiverResponseFromMs(remaining_data_ms);
+    r.decode_ms = decodeLagFromMs(longest_frame_ms);
+    r.legacy_control_ack_ms = legacy_control_ack_ms;
+    r.guard_ms = kRoundTripGuardMs;
+    r.legacy_anchor_slack_ms = legacy_anchor_slack_ms;
+    const uint64_t total = static_cast<uint64_t>(r.burst_ms) + r.rx_response_ms + r.decode_ms +
+                           r.legacy_control_ack_ms + r.guard_ms + r.legacy_anchor_slack_ms;
+    r.rto_ms = static_cast<uint32_t>(total < 0xFFFFFFFFull ? total : 0xFFFFFFFFull);
+    return r;
+}
+
+// The windowed round (computeWideOFDMAckTimeoutMs): no response envelope or guard, a SACK hold,
+// and a floor.
+inline LegacyWideRound wideWindowRoundAsPricedToday(uint32_t burst_ms,
+                                                    uint32_t legacy_control_ack_ms,
+                                                    uint32_t legacy_sack_hold_ms,
+                                                    uint32_t longest_frame_ms,
+                                                    uint32_t legacy_floor_ms) {
+    LegacyWideRound r;
+    r.burst_ms = burst_ms;
+    r.decode_ms = decodeLagFromMs(longest_frame_ms);
+    r.legacy_control_ack_ms = legacy_control_ack_ms;
+    r.legacy_sack_hold_ms = legacy_sack_hold_ms;
+    r.legacy_floor_ms = legacy_floor_ms;
+    const uint32_t sum = r.burst_ms + r.legacy_control_ack_ms + r.legacy_sack_hold_ms + r.decode_ms;
+    r.rto_ms = sum > legacy_floor_ms ? sum : legacy_floor_ms;
+    return r;
+}
 
 }  // namespace ultra::protocol::round_timing
