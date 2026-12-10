@@ -3,6 +3,21 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-DATA-CEILING-UNBOUNDED (FIXED 2026-12-10; found in the Windows bug sweep's TNC audit) — P3 (TNC): the data port's 64 KiB "ceiling" bounded nothing
+**Root cause:** the server read the data socket whatever the session held. Past `kDataTxFlushSizeBytes` (64 KiB)
+`TNCSession::handleDataBytes` flushed on EVERY chunk with no check that the modem could take it: the whole buffer
+compressed, staged to a temp file, `sendFile` refused ("File transfer already in progress"), the file deleted - and
+the buffer kept growing. Quadratic in the host's write, on the reactor thread (the command port stalls with it): a
+host writing faster than the air link (no TCP backpressure: the server always read) - measured with compression on,
+4 MiB to a busy modem: 787 refused attempts, ~2 GB staged to disk, 2.7 s of reactor; memory unbounded for any client.
+**Fix:** backpressure. `TNCSession::acceptsDataBytes()` is false while a connected session's staging buffer is at
+the ceiling; the server then polls the data socket without POLLIN and stops its read loop (a hang-up still reads once,
+so a closed socket is seen). The ceiling flush is gone: the burst-worth flush already waits for a free modem, as the
+tick's flush does. The rest of the host's write waits in TCP.
+**Evidence:** `TNCServer` "a busy modem holds the data-port writer back" (4 MiB written while the modem is busy): before,
+the TNC staged 4194304 bytes after 1009 refused staging attempts; after, 65536 bytes and 0 refused; the writer
+finishes once the modem is free. ctest 186/186 (Windows Release).
+
 ### BUG-TNC-LISTEN-OUTLIVES-HOST (FIXED 2026-12-10; found in the Windows bug sweep's TNC audit) — P2 (TNC, headless): a host's LISTEN ON outlived the host
 **Root cause:** when the command client left (or was replaced), `TNCServer::evictCmdClient` aborted the session and
 `resetSession` built a fresh `TNCSession` (not listening) but told the modem only `setMonitor(false)`: nothing said

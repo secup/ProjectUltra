@@ -21,6 +21,12 @@ public:
 
     bool handleControlLine(std::string_view line);
     void handleDataBytes(const std::vector<uint8_t>& bytes);
+    // False while a connected session's staging buffer is at its ceiling: the server stops reading
+    // the data socket, so TCP holds the host's writer until the modem drains it.
+    size_t stagedDataBytes() const { return data_tx_buffer_.size(); }
+    bool acceptsDataBytes() const {
+        return state_ != State::CONNECTED || data_tx_buffer_.size() < kDataTxFlushSizeBytes;
+    }
 
     void onModemConnected(const std::string& src, const std::string& dst, int bw);
     void onModemDisconnected();
@@ -100,6 +106,7 @@ private:
     };
     std::deque<TxUnit> tx_units_;
     int hostBacklogFor(int modem_wire_backlog);
+    // The staging buffer's ceiling: past it the server stops reading the data socket (acceptsDataBytes).
     static constexpr size_t kDataTxFlushSizeBytes = 64 * 1024;
     // Traffic-class boundary (PHY_ADAPTATION_DESIGN §3/§7). A flushed block at or below
     // this size is treated as INTERACTIVE (Winlink-B2F control exchange — banners,

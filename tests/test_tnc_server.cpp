@@ -12,6 +12,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <atomic>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -132,12 +133,19 @@ struct FakeModemAdapter : ModemAdapter {
     bool sendFile(const std::string& path) override {
         std::lock_guard<std::mutex> lock(mutex);
         send_file_calls.push_back(path);
-        return true;
+        return !busy;  // the engine refuses a file while one is in transfer
     }
 
     int getTxBackloggBytes() const override {
         std::lock_guard<std::mutex> lock(mutex);
-        return backlog_bytes;
+        return busy ? 1 : backlog_bytes;
+    }
+
+    // A transfer in progress: a non-zero backlog, and every sendFile refused.
+    bool busy = false;
+    void setBusy(bool on) {
+        std::lock_guard<std::mutex> lock(mutex);
+        busy = on;
     }
 
     int getCurrentSNR_db() const override {
@@ -691,6 +699,39 @@ int main() {
     });
 
     runner.group("Data Flow");
+    // BUG-TNC-DATA-CEILING-UNBOUNDED: the server read the data socket whatever the session held; past the
+    // 64 KiB "ceiling" every chunk re-staged the whole buffer while the modem was busy, and the buffer
+    // grew without bound. Now the server stops reading the data socket at the ceiling: the rest waits
+    // in TCP (on Windows loopback the kernel even completes the writer's send and keeps the bytes).
+    runner.run("a busy modem holds the data-port writer back", [] {
+        ServerHarness harness;
+        TestClient cmd(harness.server.getCmdPort());
+        TestClient data(harness.server.getDataPort());
+        enterConnected(harness, cmd);
+        harness.modem.setBusy(true);
+        std::vector<uint8_t> body(4u << 20);
+        for (size_t i = 0; i < body.size(); ++i) body[i] = static_cast<uint8_t>(i * 131 + 7);
+        std::atomic<bool> written{false};
+        std::thread writer([&] {
+            data.writeBytes(body);
+            written = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        // With the buffer full and the modem busy the reactor neither reads nor flushes: nothing
+        // writes the staging buffer while it is read here.
+        const size_t staged = harness.server.getSession().stagedDataBytes();
+        const size_t refused = harness.modem.sendFileCount();
+        std::printf("    4 MiB to a busy modem: the TNC staged %zu bytes, %zu refused staging attempts\n",
+                    staged, refused);
+        harness.modem.setBusy(false);
+        waitUntil([&] { return written.load(); }, 20000, "the writer never finished once the modem was free");
+        writer.join();
+        expect(staged <= 64u * 1024u + 4096u,
+               "the TNC must stage at most its ceiling plus one read (" + std::to_string(staged) + ")");
+        expect(refused <= 2, "a busy modem must not be offered the buffer again for every chunk (" +
+                                 std::to_string(refused) + " refused)");
+    });
+
     runner.run("data socket bytes reach modem only while connected", [] {
         ServerHarness harness;
         TestClient cmd(harness.server.getCmdPort());

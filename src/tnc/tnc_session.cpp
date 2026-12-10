@@ -271,9 +271,11 @@ void TNCSession::handleDataBytes(const std::vector<uint8_t>& bytes) {
     data_tx_buffer_.insert(data_tx_buffer_.end(), bytes.begin(), bytes.end());
     data_tx_quiet_ms_ = 0;
     const bool modem_ready = modem_.getTxBackloggBytes() == 0;
-    if (data_tx_buffer_.size() >= kDataTxFlushSizeBytes) {
-        flushDataTxBuffer();  // hard ceiling — bound the staging buffer
-    } else if (modem_ready && data_tx_buffer_.size() >= kBurstFlushTargetBytes) {
+    // The staging buffer's bound is the data socket's backpressure (acceptsDataBytes), not a
+    // flush: a flush while the modem is busy is refused, and at the ceiling one ran for every
+    // chunk - the whole buffer compressed and staged to disk each time, quadratic in the host's
+    // write (4 MiB: ~2 GB staged, 2.7 s of reactor; BUG-TNC-DATA-CEILING-UNBOUNDED).
+    if (modem_ready && data_tx_buffer_.size() >= kBurstFlushTargetBytes) {
         // Accumulated a burst-worth and the TX path is free: ship it now as one burst
         // transport unit rather than waiting for the idle timer. The next chunk
         // accumulates while this one transmits.
