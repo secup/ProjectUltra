@@ -75,6 +75,19 @@ run_case(ofdm_16qam 16qam.f32 "Hello 16QAM;-w;ofdm;-m;16qam;-r;r3_4" "-w;ofdm;-m
 run_case(ofdm_32qam 32qam.f32 "Hello 32QAM;-w;ofdm;-m;32qam;-r;r2_3" "-w;ofdm;-m;32qam;-r;r2_3"
          "OFDM 32QAM R2/3 +DATA .*\"Hello 32QAM\"" "1")
 
+# The default (no -w / -m / -r) also runs the monitor station, the session follower a session's OFDM
+# DATA needs (BUG-PRX-NO-SESSION-OFDM-DATA). A frame the rung receivers decoded is reported once, under
+# the rung, never again as the monitor's.
+execute_process(COMMAND "${ULTRA}" prx "${WORK}/qpsk.wav"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE decoded ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT err MATCHES "Receivers: [0-9]+ \\+ the monitor station\n"
+   OR NOT err MATCHES "Frames only the monitor station decoded: 0\n"
+   OR decoded MATCHES "OFDM session")
+    message(SEND_ERROR "prx_default_monitor: prx printed:\n${decoded}${err}")
+else()
+    message(STATUS "prx_default_monitor: ok")
+endif()
+
 # Narrowband OFDM: the 2048-FFT / 21-carrier geometry, not a label on the wideband one.
 run_case(ofdm_narrow narrow.f32 "Hello narrow;-w;narrow;-m;qpsk;-r;r1_4" "-w;narrow;-m;qpsk;-r;r1_4"
          "OFDM narrow QPSK R1/4 +DATA .*\"Hello narrow\"" "1")

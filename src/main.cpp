@@ -6,9 +6,12 @@
  * recording into one ModemEngine receiver per station state that could have sent a frame of it
  * (idle MC-DPSK, connected MC-DPSK, connected OFDM at each rung), through feedAudio() and
  * processRxBuffer() like the GUI's synchronous receive loop, each set up with
- * joinConnectedSession() like the GUI's --monitor mode. prx --monitor runs the monitor station
- * instead (gui/modem/monitor_station.hpp): an idle receiver plus, per session it hears, the two
- * stations' receivers driven by what the session put on the air (CONNECT, CONNECT_ACK, DISCONNECT).
+ * joinConnectedSession(). Without -w / -m / -r it then runs the monitor station over the recording
+ * too and adds the frames only it decoded: a session's OFDM DATA needs a receiver that follows the
+ * session, which a receiver joined from the first sample is not (BUG-PRX-NO-SESSION-OFDM-DATA).
+ * prx --monitor runs the monitor station alone (gui/modem/monitor_station.hpp): an idle receiver
+ * plus, per session it hears, the two stations' receivers driven by what the session put on the
+ * air (CONNECT, CONNECT_ACK, DISCONNECT).
  */
 
 #define _USE_MATH_DEFINES
@@ -72,7 +75,8 @@ void printUsage(const char* prog) {
     std::cerr << "                    ptx connect-fsk  -> CONNECT retry (16-FSK, the weak-link handshake)\n";
     std::cerr << "                    ptx disconnect   -> DISCONNECT (MC-DPSK)\n";
     std::cerr << "                    ptx \"Hello\"      -> DATA (text message, -w/-m/-r)\n";
-    std::cerr << "  prx [file]      Protocol RX - decode v2 frames (from file or stdin)\n";
+    std::cerr << "  prx [file]      Protocol RX - decode v2 frames (from file or stdin); without\n";
+    std::cerr << "                  -w/-m/-r also the monitor station (a session's OFDM DATA)\n";
     std::cerr << "  prx --monitor [--start SEC] [--no-join] [--save-files DIR] [--callbook FILE] [file]\n";
     std::cerr << "                  Monitor: follow the sessions on the recording as a listening\n";
     std::cerr << "                  station (an idle receiver, and per session heard each\n";
@@ -506,6 +510,61 @@ std::vector<Heard> listen(const ReceiverState& state, const std::vector<float>& 
     return heard;
 }
 
+// The monitor station over a recording (the monitor's session follower, MonitorStation: the GUI's
+// receiver per followed direction, driven by the session events a listener can derive from the air):
+// the same 20 ms blocks after half a second of silence, then 3 s of silence and finish(), as the
+// replay feed. `on_block` runs after every block and after finish().
+template <typename OnBlock>
+void feedMonitorStation(MonitorStation& monitor, const std::vector<float>& audio, OnBlock&& on_block) {
+    constexpr size_t kChunk = 960;
+    constexpr size_t kPreroll = 24000;
+    constexpr size_t kTail = 3 * 48000;
+    const std::vector<float> silence(kChunk, 0.0f);
+    auto feed = [&](const float* p, size_t n) {
+        monitor.feedAudio(p, n);
+        on_block(n);
+    };
+    for (size_t i = 0; i < kPreroll && g_running; i += kChunk) feed(silence.data(), kChunk);
+    for (size_t i = 0; i < audio.size() && g_running; i += kChunk) {
+        feed(audio.data() + i, std::min(kChunk, audio.size() - i));
+    }
+    for (size_t i = 0; i < kTail && g_running; i += kChunk) feed(silence.data(), kChunk);
+    monitor.finish();
+    on_block(0);
+}
+
+// The frames the monitor station decodes on a recording, as prx's default reports them
+// (BUG-PRX-NO-SESSION-OFDM-DATA). A session's OFDM DATA needs a receiver that follows the session
+// (its rung commands, burst descriptors, CRC seed); a receiver joined from the first sample, the
+// rest of prx's set, decodes almost none. PINGs are left to that set.
+std::vector<Heard> listenMonitor(const std::vector<float>& audio) {
+    constexpr int64_t kPrerollMs = 500;
+    MonitorStation monitor;
+    std::vector<Heard> heard;
+    feedMonitorStation(monitor, audio, [&](size_t) {
+        MonitorEvent ev;
+        while (monitor.events().pop(ev)) {
+            if (ev.kind != MonitorEvent::Kind::Frame || ev.frame.empty()) continue;
+            Heard h;
+            h.time_s = static_cast<double>(ev.t_ms - kPrerollMs) / 1000.0;
+            h.receiver = !ev.has_mode ? std::string("session")
+                         : ev.waveform == protocol::WaveformMode::MC_DPSK
+                             ? std::string("MC-DPSK session")
+                         : ev.waveform == protocol::WaveformMode::OFDM_NARROW
+                             ? std::string("OFDM-500 session")
+                             : std::string("OFDM session");
+            h.heard_by = "monitor";
+            h.data = std::move(ev.frame);
+            h.snr_db = std::isfinite(ev.snr_db) ? ev.snr_db : 0.0f;
+            h.cfo_hz = std::isfinite(ev.cfo_hz) ? ev.cfo_hz : 0.0f;
+            h.has_evm = std::isfinite(ev.evm_db);
+            h.evm_db = h.has_evm ? ev.evm_db : 0.0f;
+            heard.push_back(std::move(h));
+        }
+    });
+    return heard;
+}
+
 // Every coherent wideband rung, the ones the auto ladder can command.
 std::vector<std::pair<Modulation, CodeRate>> allOfdmRungs() {
     std::vector<std::pair<Modulation, CodeRate>> rungs;
@@ -674,11 +733,34 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
         }
     }
     std::vector<Heard> all;
+    // These receivers join without a handshake: their group-start search waits for a chirp
+    // (sync/acquisition_mode.hpp).
+    sync::preferChirpAcquisitionWithoutHandshake();
     for (const auto& state : states) {
         if (!g_running) break;
         auto heard = listen(state, audio);
         all.insert(all.end(), std::make_move_iterator(heard.begin()),
                    std::make_move_iterator(heard.end()));
+    }
+    // Every frame (no -w / -m / -r pin): the monitor station too, for the frames of a session the
+    // set above cannot follow (BUG-PRX-NO-SESSION-OFDM-DATA). A frame the set also decoded keeps
+    // the set's report (it names the rung); the monitor adds only frames the set missed.
+    size_t monitor_added = 0;
+    const bool every_frame = waveform == WaveformType::AUTO && !mod_opt && !rate_opt;
+    if (every_frame && g_running) {
+        // The monitor follows each session from its handshake, as a station does (`prx --monitor`):
+        // structure acquisition (until 2026-12-10 the set's chirp-only search leaked into it here:
+        // it lost every warm group without a chirp anchor).
+        sync::restoreStructureAcquisition();
+        const size_t set_reports = all.size();
+        for (auto& m : listenMonitor(audio)) {
+            const bool known = std::any_of(all.begin(), all.begin() + set_reports, [&](const Heard& o) {
+                return !o.ping && o.data == m.data && std::fabs(o.time_s - m.time_s) < 4.5;
+            });
+            if (known) continue;
+            all.push_back(std::move(m));
+            ++monitor_added;
+        }
     }
 
     // One line per frame: several receivers can decode the same one (an MC-DPSK frame on both
@@ -725,8 +807,12 @@ int runProtocolRx(const char* input_file, WaveformType waveform,
     std::cerr << "\n=== RX Statistics ===\n";
     std::cerr << "  Audio: " << audio.size() << " samples (" << (audio.size() / 48000.0)
               << " sec)\n";
-    std::cerr << "  Receivers: " << states.size() << "\n";
+    std::cerr << "  Receivers: " << states.size() << (every_frame ? " + the monitor station" : "")
+              << "\n";
     std::cerr << "  Frames: " << frames.size() << "\n";
+    if (every_frame) {
+        std::cerr << "  Frames only the monitor station decoded: " << monitor_added << "\n";
+    }
     std::cerr << "  PINGs: " << pings << "\n";
 
     return 0;
@@ -1132,7 +1218,6 @@ int main(int argc, char* argv[]) {
         // its receivers acquire as the station's do.
         return runMonitorRx(input_file, monitor_start_s, monitor_join, save_files, callbook_file);
     } else if (strcmp(command, "prx") == 0) {
-        sync::preferChirpAcquisitionWithoutHandshake();
         std::optional<std::pair<std::string, std::string>> session_calls;
         if (calls_given) session_calls = std::make_pair(src_call, dst_call);
         return runProtocolRx(input_file, waveform, rate, mod, session_calls);

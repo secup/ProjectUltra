@@ -3,6 +3,40 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-PRX-NO-SESSION-OFDM-DATA (FIXED 2026-12-10) — P3 (tool): `ultra prx` decoded almost no session OFDM DATA
+**Fix:** `ultra prx` without `-w` / `-m` / `-r` runs the monitor station (`MonitorStation`, the session follower `prx
+--monitor` runs: a `ModemEngine` per followed direction, set up by the session events heard on the air) over the
+recording after its rung receivers, and adds the frames only the monitor decoded (receiver `OFDM session`,
+`OFDM-500 session`, `MC-DPSK session`); a frame a rung receiver also decoded within 4.5 s keeps the rung receiver's
+line. The rung receivers are unchanged (CliLoopback's lone frames). One more defect on the way: prx set the process
+flag `sync::preferChirpAcquisitionWithoutHandshake` (handshake-less receivers: group starts only on a chirp) for the
+whole run; a monitor run under it lost every warm group sent without a chirp anchor (Good 20: 12 of 18 DATA frames,
+not 18). prx now sets it around its rung receivers and clears it (`sync::restoreStructureAcquisition`) before the
+monitor, which acquires as a station does.
+**Evidence (Windows, GUI sessions recorded by OTASim's listen-only station, `gui_qso_scenario.sh --monitor-listener`,
+`ultra prx OUT/monitor_rx.f32`; DATA frames = unique ARQ sequence numbers the receiving station delivered):**
+wideband Good 20 seed 42, 8 KB (16QAM/8QAM): before 0 of 18, after 18 of 18 (+ the 2 resends, reported at their own
+time); 500 Hz AWGN 20 seed 43, 4 KB: before 0 of 11, after 11 of 11; wideband ITU Moderate 15 seed 44, 4 KB (QPSK R2/3): before 0 of 12, after 12 of 12. Run time +14 s on the
+54 s Good recording (3 min 25 s before: 19 rung receivers). CTest `CliLoopback` (new check `prx_default_monitor`:
+the default runs the monitor and a frame the rung receivers decoded is reported once, under the rung).
+**Original entry:**
+`ultra prx` ("decode every frame") decoded 7 of 46 OFDM DATA frames on four corpus recordings (wideband Good 20 /
+Good 5 / Moderate 15, 500 Hz AWGN 20: 1 / 6 / 0 / 0 of the stations' 12 / 20 / 8 / 6), all through the OFDM decoder
+its MC-DPSK session receivers run beside theirs: they alone had the session addresses (a session's compact OFDM
+frames seed their CRC from the two callsign hashes since 2026-11-12). Its OFDM receivers got the addresses and
+PHY_MASK_V1 on 2026-12-07 (`src/main.cpp`, with `-s/-d`; a descriptor also sets the interleaver per group): still 7.
+The cause: each receiver is joined to a connected session from the first sample, locks on the PING / handshake
+chirps as OFDM anchors, and its state never follows the session's. A receiver driven by the events a listener can derive from the
+air decodes them (replay with the journal cut to the connect pick, PHY mask and session state: 159 of 160 DATA
+frames over 12 corpus sessions). Fix: `prx` becomes the monitor's session follower over a file
+(`docs/MONITOR_MODE_DESIGN_2026_12_07.md`). The GUI's `--monitor-ofdm` developer flags joined the same way (removed
+2026-12-07: the GUI's Monitor mode follows sessions like `prx --monitor`).
+**UPDATE 2026-12-07:** `ultra prx --monitor` is that follower (`MonitorStation`, CHANGELOG "Monitor mode steps 1-2"):
+264 of 279 corpus DATA frames from the two recordings of each case, the one-direction replay bound, 0 false. prx's
+default receiver set is unchanged; close this when the default becomes the monitor (with the GUI / TNC monitor,
+step 4). Step 4 (the GUI / TNC monitor) landed 2026-12-07 on the same `MonitorStation`; prx's default is still the
+brute-force set (CTest `CliLoopback` runs it).
+
 ### BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD (FIXED 2026-12-10; threading sweep) — P4: the capture device's id was closed and reopened on one thread while a session's end paused it on another
 **Root cause:** `AudioEngine::input_device_` / `input_queue_mode_` were plain fields. The render thread closes and
 reopens the capture device (the GUI's audio reset, `app.cpp` settings callback; its input recovery; `startRadioRx` /

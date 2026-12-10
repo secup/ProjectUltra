@@ -31,6 +31,13 @@ inline void preferChirpAcquisitionWithoutHandshake() {
     detail::chirpGroupAcquisitionFlag().store(true, std::memory_order_relaxed);
 }
 
+// Back to the station's structure acquisition, once no handshake-less receiver runs any more (read
+// while decoding: never while one does). `ultra prx` runs the monitor station after its
+// handshake-less receivers: the monitor follows sessions as a station does.
+inline void restoreStructureAcquisition() {
+    detail::chirpGroupAcquisitionFlag().store(false, std::memory_order_relaxed);
+}
+
 // True only in a handshake-less receiver: its connected group-start search waits for a dual chirp.
 inline bool chirpGroupAcquisition() {
     return detail::chirpGroupAcquisitionFlag().load(std::memory_order_relaxed);

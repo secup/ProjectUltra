@@ -13,6 +13,23 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: `ultra prx` decodes a session's OFDM DATA (BUG-PRX-NO-SESSION-OFDM-DATA)
+
+**What was broken:** `ultra prx` ("decode every frame") joins each receiver to a connected session from the
+recording's first sample; it never follows the session (rung commands, descriptors, CRC seed), so it decoded almost
+none of a recorded QSO's OFDM DATA (0 of 18 and 0 of 11 on two GUI sessions). `prx --monitor` decoded them, but the
+default did not run it. And prx's chirp-only group acquisition, a process flag, would have applied to a monitor run in
+the same process: 12 of 18.
+
+**What changed:** `src/main.cpp`: the default (no `-w` / `-m` / `-r`) runs the monitor station after the rung
+receivers (`listenMonitor`, the replay block feed shared with `runMonitorRx`, `feedMonitorStation`) and adds the
+frames only it decoded; the chirp-only acquisition is set around the rung receivers alone
+(`sync::restoreStructureAcquisition`, `acquisition_mode.hpp`). Usage text and header comment.
+
+**Test verification:** GUI sessions recorded by OTASim's listener (Windows): Good 20 18/18 DATA frames (0 before),
+500 Hz AWGN 20 11/11 (0 before), Moderate 15 12/12 (0 before). CTest `CliLoopback` (+ `prx_default_monitor`), full ctest
+184/184 (Windows Release).
+
 ## 2026-12-10: The capture device is locked against a session end's quiesce (BUG-AUDIO-INPUT-DEVICE-CROSS-THREAD)
 
 **What was broken:** the render thread closed / reopened the capture device while a session's end paused, drained and

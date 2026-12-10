@@ -280,6 +280,10 @@ synchronous ModemEngine per station state (idle MC-DPSK, connected MC-DPSK, conn
 wideband rung + the narrowband ladder's rungs and QPSK R1/4) fed the whole recording through `feedAudio` +
 `processRxBuffer` (the GUI's synchronous loop), no callsign (hears every address); read-only
 `setDecodeObserver`/`setPingObserver` taps (`modem_dual_listen.cpp:90,151`, the observer calls) supply SNR/CFO/EVM.
+Since 2026-12-10 (BUG-PRX-NO-SESSION-OFDM-DATA) the default without `-w`/`-m`/`-r` then runs the monitor station over
+the recording too (`listenMonitor` / `feedMonitorStation` in `main.cpp`) and adds the frames only it decoded (a
+session's OFDM DATA); `preferChirpAcquisitionWithoutHandshake` is set around the rung receivers only and cleared
+(`sync::restoreStructureAcquisition`, `acquisition_mode.hpp`) before the monitor.
 WAV input at any rate via `tools/io/wav_io` + `Resampler` (windowed-sinc, `src/dsp/resampler.cpp`).
 CTest `CliLoopback`.
 **MC-DPSK session rungs (2026-12-01):** `ultra ptx MSG -w mcdpsk -m 16fsk|16fsk-f|dqpsk` sends a
