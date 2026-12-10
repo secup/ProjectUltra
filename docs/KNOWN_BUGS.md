@@ -69,9 +69,9 @@ transmission (B1: the CFO tracker, the tone-ACK re-centre of INV-CFO-007). The c
 **Why the gates never saw it:** the sim path returns before all of it (`doQueueRealTxSamples`) and feeds the
 receiver the server's half-duplex blanking, zeros at the sample clock: the timeline stays continuous. The TNC never
 stops capture.
-**Fix (designed):** the radio path keeps capturing while keyed and feeds zeros at the device clock (as the sim's
-blanking), and resets no decoder: no own-TX audio reaches the receiver, and every fed-sample timing counts real time.
-Then `--radio-path` and the sim path must agree (paired GUI A/B).
+**Fix (7e2746d0, proof running):** the radio path keeps capturing while keyed and feeds zeros at the device clock
+(`AudioEngine::setRxKeyed`, + `receiveRecoveryMs()` after the release, the TNC's hold), and resets no decoder for a
+transmission (INV-RX-KEYED-001). Proof: `--radio-path` and the sim path agree (paired GUI A/B, `rp_ab.sh`).
 
 ### BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (open, 2026-12-10; found by win dev in TncScenarioSessions "cancel") — P4: one handshake-waveform frame delivered by two decoders, answered twice
 **Symptom:** a half-open responder on an OFDM session (tnc_cancel4, AWGN 10, seed 42) received the cancel's one
