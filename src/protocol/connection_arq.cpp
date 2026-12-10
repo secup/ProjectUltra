@@ -478,8 +478,9 @@ void Connection::onFrameReceived(const Bytes& frame_data,
     std::string src_call;
     if (!remote_call_.empty() && v2::hashCallsign(remote_call_) == header.src_hash) {
         src_call = remote_call_;
-    } else if (!pending_remote_call_.empty() && v2::hashCallsign(pending_remote_call_) == header.src_hash) {
-        src_call = pending_remote_call_;
+    } else if (!call_.parkedCallsign().empty() &&
+               v2::hashCallsign(call_.parkedCallsign()) == header.src_hash) {
+        src_call = call_.parkedCallsign();  // the caller of the call parked for the operator
     }
 
     LOG_MODEM(DEBUG, "Connection: Received %s seq=%d from hash 0x%06X",
@@ -796,7 +797,7 @@ void Connection::onAcceptedOFDMDataSync(float sync_correlation) {
         !isOFDMMode(negotiated_mode_)) {
         return;
     }
-    if (connect_ack_frame_.empty()) {
+    if (!call_.hasAckCopy()) {
         return;
     }
 

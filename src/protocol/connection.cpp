@@ -481,22 +481,12 @@ void Connection::tick(uint32_t elapsed_ms) {
         (ms_since_fading_update_ > 0x7FFFFFFF - elapsed_ms)
             ? 0x7FFFFFFF
             : ms_since_fading_update_ + elapsed_ms;
-    // A call parked for the operator ages on the same clock (DISCONNECTED only; nothing else parks).
-    tickParkedCall(elapsed_ms);
-
-    // A cancelled call's DISCONNECT belongs to the idle station only: a session started meanwhile
-    // (an inbound call answered) drops it.
-    if (state_ != ConnectionState::DISCONNECTED) call_cancel_frame_.clear();
+    // The call (Layer 8) on the same clock: a parked call ages, our CONNECTs retry (CONNECTING),
+    // a cancelled call's DISCONNECT keys (DISCONNECTED). The carrier sense and the retry jitter are
+    // read only when a CONNECT or the cancel is due.
+    executeCall(call_.tick(elapsed_ms, callSettings(), handshakeTiming(), callEnv()));
 
     switch (state_) {
-        case ConnectionState::DISCONNECTED:
-            tickCallCancel(elapsed_ms);
-            break;
-
-        case ConnectionState::CONNECTING:
-            tickConnecting(elapsed_ms);
-            break;
-
         case ConnectionState::CONNECTED:
             tickConnected(elapsed_ms);
             break;
@@ -510,68 +500,6 @@ void Connection::tick(uint32_t elapsed_ms) {
     }
 }
 
-// DISCONNECTED: a cancelled call's DISCONNECT (INV-CALL-CANCEL-001) keys once the target's answer
-// to our last CONNECT is over (a half-duplex target keying its CONNECT_ACK hears nothing) and the
-// channel reads clear, held by carrier sense at most one CONNECT retry interval, as a CONNECT is
-// (INV-CONNECT-LBT-001).
-void Connection::tickCallCancel(uint32_t elapsed_ms) {
-    if (call_cancel_frame_.empty()) return;
-    if (call_cancel_wait_ms_ > 0) {
-        call_cancel_wait_ms_ -= std::min(call_cancel_wait_ms_, elapsed_ms);
-        return;
-    }
-    if (call_cancel_hold_ms_ < connectRetryIntervalMs() && handshakeChannelBusy()) {
-        call_cancel_hold_ms_ += elapsed_ms;
-        return;
-    }
-    Bytes frame = std::move(call_cancel_frame_);
-    call_cancel_frame_.clear();
-    LOG_MODEM(INFO, "Connection: Sending the cancelled call's DISCONNECT (held %u ms)",
-              call_cancel_hold_ms_);
-    transmitFrame(frame);
-}
-
-// CONNECTING: the CONNECT retries (held by carrier sense) until the peer answers or the budget
-// runs out.
-void Connection::tickConnecting(uint32_t elapsed_ms) {
-    if (elapsed_ms >= timeout_remaining_ms_ &&
-        connect_defer_ms_ < connectRetryIntervalMs() && handshakeChannelBusy()) {
-        // BUG-SIMULTANEOUS-CALL-FADING: listen before keying a CONNECT (the first one included,
-        // INV-CONNECT-LBT-001). Two stations calling each other can overlap their 3.5-5 s MC-DPSK
-        // CONNECTs on every retry and never decode the other's. The station that defers
-        // hears the other's CONNECT and handleConnect's callsign tie-break settles who
-        // answers. No retry budget spent; bounded by one retry interval per retry.
-        connect_defer_ms_ += elapsed_ms;
-        timeout_remaining_ms_ = connection_policy::kCarrierSenseSackCoalesceMs;
-        return;
-    }
-    if (elapsed_ms >= timeout_remaining_ms_) {
-        connect_defer_ms_ = 0;
-        if (first_connect_pending_) {
-            // INV-CONNECT-LBT-001: the call's first CONNECT, held by carrier sense: not a retry.
-            first_connect_pending_ = false;
-            LOG_MODEM(INFO, "Connection: channel clear - sending the first CONNECT");
-            sendCallConnect(/*retry=*/false);
-            return;
-        }
-        connect_retry_count_++;
-        if (connect_retry_count_ >= config_.connect_retries) {
-            LOG_MODEM(ERROR, "Connection: Connect failed after %d attempts",
-                      config_.connect_retries);
-            stats_.connects_failed++;
-            char reason[64];
-            snprintf(reason, sizeof(reason), "Connection timeout after %d attempts", config_.connect_retries);
-            enterDisconnected(reason);
-        } else {
-            LOG_MODEM(WARN, "Connection: Connect timeout, retrying via %s (%d/%d)",
-                      waveformModeToString(connect_waveform_),
-                      connect_retry_count_ + 1, config_.connect_retries);
-            sendCallConnect(/*retry=*/true);
-        }
-    } else {
-        timeout_remaining_ms_ -= elapsed_ms;
-    }
-}
 
 // CONNECTED: the session's timers, the data turn, the responder's handshake wait, the
 // MODE_CHANGE retry, then the ARQ round.
@@ -1294,15 +1222,10 @@ void Connection::reset() {
     arq_tick_in_progress_ = false;
     is_initiator_ = false;
     handshake_confirmed_ = false;
-    call_connect_keyed_ = false;
-    call_cancel_frame_.clear();
     setPhyMaskV1Negotiated(false);
     remote_call_.clear();
-    releaseParkedCall("connection reset");
-    pending_remote_call_.clear();
+    executeCall(call_.reset());
     timeout_remaining_ms_ = 0;
-    connect_retry_count_ = 0;
-    connect_defer_ms_ = 0;
     connected_time_ms_ = 0;
     narrowband_override_ = WaveformMode::AUTO;  // Clear session-scoped narrowband override
     negotiated_mode_ = WaveformMode::OFDM_CHIRP;
@@ -1323,7 +1246,6 @@ void Connection::reset() {
     data_code_rate_ = CodeRate::R1_4;
     connect_waveform_ = WaveformMode::MC_DPSK;  // Reset to DPSK for next connect attempt
     responder_handshake_wait_ms_ = 0;
-    connect_ack_frame_.clear();
     close_.reset();
     turn_.reset(/*local_holds=*/false);
     resetDataTurnFairness();

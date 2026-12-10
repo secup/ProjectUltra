@@ -130,7 +130,8 @@ struct Action {
         CallConnected,          // the CONNECT_ACK in `rx` opens our call's session
         CallEnded,              // our call is over without a session: `text`; `failed` counts it
         CallYielded,            // our call gave way to our target's own (a collision we lose)
-        EndSession,             // the current session ends (`text`) before what follows
+        EndSession,             // the current session ends (`text`); `rx` is then classified anew
+                                // against the idle station (PeerCalledAgain)
         HalfOpenPeerHeard,      // our session's initiator still calls: the half-open clock restarts
     };
     Kind kind = Kind::Key;
@@ -173,7 +174,8 @@ enum class ConnectVerdict : uint8_t {
     NakBusy,          // refused busy (CONNECT_NAK by its hash)
     ReplayAck,        // our half-open session's initiator still calls: it lacks our CONNECT_ACK
     SameTransmission, // a second copy of the CONNECT already replayed to: nothing
-    PeerCalledAgain,  // our session peer calls past the stale-copy window: ours ends, then Admit
+    PeerCalledAgain,  // our session peer calls past the stale-copy window: ours ends, and the
+                      // CONNECT is classified again against the idle station (the Idle row)
 };
 
 // The CONNECT accept table. Row = phase, column = sender ("-": cannot occur):
@@ -222,9 +224,10 @@ const char* toString(ConnectVerdict v);
 
 class CallSetup {
 public:
-    // Our call (the caller checked the station is idle). The first CONNECT listens before it keys.
-    Actions placeCall(const PlaceCall& call, const Settings& s, const HandshakeTiming& t,
-                      const Env& env);
+    // Our call (the caller checked the station is idle). Reads nothing from the moment: the first
+    // CONNECT is due at once, and the caller's next tick (tick(0) right after) keys it once
+    // listen-before-talk reads the channel clear (INV-CONNECT-LBT-001).
+    Actions placeCall(const PlaceCall& call);
     // The host hangs up while we call: the call ends at once (CallEnded "Cancelled"); a CONNECT that
     // reached the transmitter is followed by one DISCONNECT to the target (INV-CALL-CANCEL-001).
     Actions cancel(const Settings& s, const HandshakeTiming& t);
@@ -265,7 +268,18 @@ public:
     // The protocol clock. The environment is read only when a CONNECT or the cancel is due.
     Actions tick(uint32_t elapsed_ms, const Settings& s, const HandshakeTiming& t, const Env& env);
 
+    // A parked call no longer waits (the station stopped taking calls).
+    Actions releaseParkedCall(const char* why) {
+        Actions out;
+        releaseParked(out, why);
+        return out;
+    }
+
     bool calling() const { return calling_.active; }
+    int retries() const { return calling_.retries; }
+    uint32_t msToNextConnect() const { return calling_.timer_ms; }
+    Modulation forcedModulation() const { return calling_.forced_modulation; }
+    CodeRate forcedCodeRate() const { return calling_.forced_code_rate; }
     const std::string& target() const { return calling_.target; }
     bool connectKeyed() const { return calling_.connect_keyed; }
     bool hasParkedCall() const { return parked_.active; }

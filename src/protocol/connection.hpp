@@ -7,6 +7,7 @@
 #include "waveform_agreement.hpp"
 #include "data_turn.hpp"
 #include "close_state.hpp"
+#include "call_setup.hpp"
 #include <algorithm>
 #include <atomic>
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
@@ -243,9 +244,9 @@ public:
     // as abandoned (connection_session.cpp derives both from the CONNECT retry timing).
     uint32_t parkedCallAnswerWindowMs() const;
     uint32_t parkedCallSilenceLimitMs() const;
-    bool hasParkedCall() const { return parked_call_.has_value(); }
+    bool hasParkedCall() const { return call_.hasParkedCall(); }
     // The station stops taking calls (TNC LISTEN OFF): a parked call is dropped unanswered.
-    void dropParkedCall() { releaseParkedCall("this station stopped taking calls"); }
+    void dropParkedCall() { executeCall(call_.releaseParkedCall("this station stopped taking calls")); }
     void disconnect();
     void abort();  // hard: no DISCONNECT handshake, DISCONNECTED in any state
     void abortTxNow();
@@ -399,7 +400,7 @@ public:
     void setExpectConnectAckToneCallback(ExpectConnectAckToneCallback cb) {
         on_expect_connect_ack_tone_ = std::move(cb);
     }
-    bool connectAckToneExpected() const { return connect_ack_tone_expected_; }
+    bool connectAckToneExpected() const { return call_.connectAckToneExpected(); }
     // Shorter interval for tests and gates (never longer than kStationIdIntervalMs); the hard limit
     // scales with it.
     void setStationIdIntervalMs(uint32_t ms) {
@@ -442,7 +443,7 @@ public:
     // A responder whose CONNECT_ACK the initiator has not yet confirmed: it replays the cached ACK to a
     // repeated CONNECT from its caller (INV-HANDSHAKE-HALFOPEN-001).
     bool awaitingConnectAckConfirmation() const {
-        return state_ == ConnectionState::CONNECTED && !is_initiator_ && !connect_ack_frame_.empty();
+        return state_ == ConnectionState::CONNECTED && !is_initiator_ && call_.hasAckCopy();
     }
     // A CONNECT addressed to this station heard during that grace (the idle receiver beside the
     // session decodes it): its sender is idle - a peer still owed our DISCONNECT ACK repeats its
@@ -986,33 +987,19 @@ private:
     // Callsigns
     std::string local_call_;
     std::string remote_call_;
-    std::string pending_remote_call_;
 
     // Remote station hashes (for routing when callsign unknown)
     uint32_t remote_hash_ = 0;
-    uint32_t pending_remote_hash_ = 0;
 
-    // An inbound CONNECT waiting for the operator (auto_accept off). The whole frame is kept and
-    // answered through the auto-accept path (answerInboundConnect), so a manual answer cannot drift
-    // from an automatic one. pending_remote_call_ / pending_remote_hash_ name its caller while it
-    // is parked (frames are resolved and teardown is gated by them).
-    struct ParkedCall {
-        enum class Decision : uint8_t { PENDING, ACCEPT, REJECT };
-        v2::ConnectFrame frame;       // the caller's latest CONNECT (its retries refresh it)
-        std::string src_call;         // empty = a hash-only CONNECT
-        uint32_t since_heard_ms = 0;  // modem time since that CONNECT was received
-        // ACCEPT / REJECT: the operator answered after the caller stopped listening for the CONNECT
-        // it had sent; the answer goes on reception of its next one.
-        Decision decision = Decision::PENDING;
-    };
-    std::optional<ParkedCall> parked_call_;
-
-    // Exact operator fields placed in our outbound CONNECT.  Environment forces are
-    // resolved into the wire request here (they do not otherwise live in config_), and
-    // the CONNECT_ACK must echo every non-AUTO field or the initiator aborts rather than
-    // running a split PHY.  Also supplies the QSO-scoped adaptation pin after env changes.
-    Modulation outbound_forced_modulation_ = Modulation::AUTO;
-    CodeRate outbound_forced_code_rate_ = CodeRate::AUTO;
+    // Layer 8: calling, answering, collisions and the call's cancel (protocol/call_setup.hpp). It
+    // holds every call-scoped field; Connection feeds it events and executes its actions
+    // (executeCall, connection_session.cpp).
+    call::CallSetup call_;
+    call::Settings callSettings() const;
+    call::HandshakeTiming handshakeTiming() const;
+    call::Env callEnv();
+    call::SessionView callSessionView() const;
+    void executeCall(const call::Actions& actions);
 
     // Waveform mode
     WaveformMode narrowband_override_ = WaveformMode::AUTO;  // Session-scoped, cleared on disconnect/reset
@@ -1204,7 +1191,6 @@ private:
 
     // Connection timing
     uint32_t timeout_remaining_ms_ = 0;
-    int connect_retry_count_ = 0;
     uint32_t connected_time_ms_ = 0;
 
     // Disconnect retransmission (initiator side)
@@ -1896,25 +1882,17 @@ private:
     StationIdLeadCallback on_station_id_lead_;
     TransmitConnectAckToneCallback on_transmit_connect_ack_tone_;
     ExpectConnectAckToneCallback on_expect_connect_ack_tone_;
-    bool connect_ack_tone_expected_ = false;    // initiator: listening in the call's CRC domain
-    bool peer_hears_connect_ack_tone_ = false;  // responder: the CONNECT carried CONNECT_TONE_ACK_OK
-    bool connect_ack_sent_as_tone_ = false;     // responder: the cached CONNECT_ACK went as a tone
-    ultra::waveform::tone_burst_ack::ToneBurstAckPayload connect_ack_tone_payload_{};
-    uint16_t connect_ack_tone_domain_ = 0;
-    bool connect_ack_tone_narrowband_ = false;
     // The band the initiator calls on (its CONNECT's chirp): a 500 Hz call or a forced 500 Hz mode.
     bool callNarrowband() const {
         return narrowband_override_ == WaveformMode::OFDM_NARROW ||
                config_.preferred_mode == WaveformMode::OFDM_NARROW;
     }
-    // Initiator: a CONNECT went out; listen for the tone CONNECT_ACK until the next retry.
-    void expectConnectAckTone();
-    void endConnectAckToneWait();
     // Initiator: a tone CONNECT_ACK in the call's domain, handled as the frame it replaces.
     void handleConnectAckTone(const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
                               uint32_t symbol_ms);
-    // Responder: send (or replay) the cached tone CONNECT_ACK; false when it did not go.
-    bool keyConnectAckTone();
+    // Responder: send (or replay) a tone CONNECT_ACK; false when it did not go.
+    bool keyConnectAckTone(const ultra::waveform::tone_burst_ack::ToneBurstAckPayload& payload,
+                           uint16_t domain, bool narrowband);
     uint32_t station_id_interval_ms_ = kStationIdIntervalMs;
     uint32_t last_station_id_ms_ = 0;       // connected_time_ms_ of this station's last ID
     uint32_t prev_station_id_ms_ = 0;       // the one before (restored when an ID went unsent)
@@ -1986,14 +1964,6 @@ private:
     uint32_t responder_handshake_wait_ms_ = 0;  // Fail-safe timer for responder handshake
     static constexpr uint32_t RESPONDER_HANDSHAKE_FAILSAFE_MS = 2200;
 
-    // Collision-safe CONNECT_ACK recovery (responder side).  Never retransmit
-    // this cache on a timer: the full 8.3 s ACK overlaps the
-    // initiator's own CONNECT retry and deadlocks both half-duplex stations.
-    // A fully decoded duplicate CONNECT is the sole replay trigger, once per peer transmission
-    // (connect_ack_replayed_at_ms_, on connected_time_ms_; BUG-HALF-OPEN-FALLBACK-STALE-MFSK).
-    Bytes connect_ack_frame_;
-    bool connect_ack_replayed_ = false;
-    uint64_t connect_ack_replayed_at_ms_ = 0;
 
     // Internal handlers for v2 frames
     void handleConnect(const v2::ConnectFrame& frame, const std::string& src_call);
@@ -2020,24 +1990,12 @@ private:
         LadderRungId rung_id = LadderRungId::UNKNOWN;
         bool forced_rung = false;
     };
-    bool admitInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call);
     // The one answer to an admitted CONNECT, for auto-accept and the operator's accept alike: the
     // session's MODE_CHANGE dedup reset, the peer's capabilities and preference, PHY_MASK_V1, then
     // answerConnect.
     void answerInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call);
     void answerConnect(const v2::ConnectFrame& frame, const std::string& src_call,
                        uint8_t remote_caps, WaveformMode remote_pref);
-    // Manual accept (connection_session.cpp): an admitted CONNECT with auto_accept off is parked
-    // (parkInboundConnect); the operator's decision (decideParkedCall) is answered at once while
-    // the caller listens (answerParkedCallNow), else on its next CONNECT. tickParkedCall ages it and
-    // drops a call whose caller fell silent; releaseParkedCall clears it and tells the front end
-    // (an empty name).
-    void parkInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call);
-    bool decideParkedCall(ParkedCall::Decision decision);
-    void answerParkedCallNow(ParkedCall::Decision decision);
-    void tickParkedCall(uint32_t elapsed_ms);
-    void releaseParkedCall(const char* why);
-    static std::string callDisplayName(const std::string& src_call, uint32_t src_hash);
     ConnectEntryPick readConnectEntryInputs(const v2::ConnectFrame& frame, uint8_t remote_caps,
                                             WaveformMode remote_pref);
     void negotiateConnectWaveform(const ConnectEntryPick& p, uint8_t remote_caps,
@@ -2047,6 +2005,8 @@ private:
     void sendConnectAck(const v2::ConnectFrame& frame, const std::string& src_call,
                         const ConnectEntryPick& p);
     void handleConnectAck(const v2::ConnectFrame& frame, const std::string& src_call);
+    // Our call's CONNECT_ACK, taken (CallSetup's CallConnected): the session it opens.
+    void completeOutboundCall(const v2::ConnectFrame& frame, const std::string& src_call);
     void handleConnectNak(const v2::ConnectFrame& frame, const std::string& src_call);
     void handleDisconnect(const v2::ControlFrame& frame, const std::string& src_call);
     // Service the responder ACK/grace window in both CONNECTED and crossed-close
@@ -2054,7 +2014,6 @@ private:
     bool tickDisconnectResponderGrace(uint32_t elapsed_ms);
     // tick()'s per-state steps (connection.cpp). tickConnected runs the CONNECTED stages in
     // order; a stage returning true ended the session, and the tick stops there.
-    void tickConnecting(uint32_t elapsed_ms);
     void tickConnected(uint32_t elapsed_ms);
     void tickConnectedHoldTimers(uint32_t elapsed_ms);
     bool tickPeerSilence(uint32_t elapsed_ms);
@@ -2118,20 +2077,6 @@ private:
     // The frame being processed was demodulated as MC-DPSK (set by the frontend before delivery).
     bool last_rx_frame_mcdpsk_ = false;
     Modulation last_rx_frame_mcdpsk_mod_ = Modulation::AUTO;  // its MC-DPSK rung
-    // The call's first CONNECT is held by carrier sense (bounded like a retry, INV-CONNECT-LBT-001):
-    // it goes out from the CONNECTING tick once the channel clears.
-    bool first_connect_pending_ = false;
-    uint32_t connect_defer_ms_ = 0;  // CONNECT retry held by carrier sense (bounded)
-    // A cancelled call (INV-CALL-CANCEL-001): a CONNECT of it reached the transmitter, so the target
-    // may hold a session from it. disconnect() in CONNECTING then leaves one DISCONNECT to the target,
-    // keyed from the DISCONNECTED tick once the target's answer to that CONNECT is over, under the
-    // CONNECT's listen-before-talk; ABORT, a new call or a new session drops it.
-    bool call_connect_keyed_ = false;
-    uint32_t call_connect_armed_ms_ = 0;  // the retry timer the last CONNECT armed
-    Bytes call_cancel_frame_;
-    uint32_t call_cancel_wait_ms_ = 0;    // until the answer window of the last CONNECT ends
-    uint32_t call_cancel_hold_ms_ = 0;    // then held by carrier sense (bounded)
-    void tickCallCancel(uint32_t elapsed_ms);
     bool peer_turn_request_mcdpsk_ = false;
     Modulation peer_turn_request_mod_ = Modulation::AUTO;  // the pending TURN_REQUEST arrived on MC-DPSK
     void answerOnArrivalWaveform(ControlKind kind, bool arrived_mcdpsk, const char* what,
@@ -2160,12 +2105,6 @@ private:
     void transmitFrame(const Bytes& frame_data);
     void enterConnected(bool automatic_rate_allowed = true);
     void enterDisconnected(const std::string& reason);
-    void sendCallConnect(bool retry);  // the call's CONNECT (first, or a retry)
-    void cancelOutboundConnect();
-    // A CONNECT from the station our call is out to (a call collision), by callsign or hash.
-    bool isFromStationWeCall(const v2::ConnectFrame& frame, const std::string& src_call) const;
-    // A CONNECT from our session's peer, by callsign or hash.
-    bool isFromSessionPeer(const v2::ConnectFrame& frame, const std::string& src_call) const;
     static uint32_t staleConnectCopyWindowMs();
     // forced_mod: a forced data modulation (the CONNECT's, else this station's environment) names the
     // waveform family where no waveform preference stands.

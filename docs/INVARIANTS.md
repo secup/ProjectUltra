@@ -1443,17 +1443,19 @@ until its 240 s release (BUG-CANCELLED-CALL-LEAVES-TARGET-CONNECTED).
 
 **Rule:** `Connection::connect` keys the first CONNECT only when `handshakeChannelBusy()` reads clear
 (our transmitter idle, the carrier sense / declared burst air, the decoder's chirp-lock evidence);
-otherwise the CONNECTING tick keys it once the channel clears (`first_connect_pending_`), held at most one
-CONNECT interval like a retry (BUG-SIMULTANEOUS-PING-LOCKSTEP), and its timeout runs from the CONNECT
-actually keyed (`sendCallConnect`), with jitter on every wait (`retryJitterMs`, seeded from the callsign
+otherwise the next tick keys it once the channel clears (`CallSetup::tickCalling`, `Calling::first_pending`;
+`connect()` runs `tick(0)` right after `placeCall`). It is held at most one CONNECT interval, like a retry
+(BUG-SIMULTANEOUS-PING-LOCKSTEP), and the hold is counted in time, not in carrier-sense polls
+(BUG-LBT-HOLD-COUNTS-POLLS-NOT-TIME). Its timeout runs from the CONNECT actually keyed
+(`CallSetup::keyConnect`), with jitter on every wait (`Env::jitter` = `retryJitterMs`, seeded from the callsign
 hash, so two stations that call each other at once drift apart).
 **Why:** a half-duplex station that is transmitting hears nothing. A caller that redialled straight
 after a session keyed its first frame over the responder's second proactive DISCONNECT ACK copy: the
 responder lost ~75 % of the up-chirp and could not acquire it even with its close-grace idle receiver,
 so the call waited a timeout (TNC reconnect seed 42: 40.8 s without the rule, 21.8 s with it, measured
 on the PING the CONNECT replaced).
-**Test:** `ConnectionAdaptive`, TNC `reconnect` / `bw_switch` ("channel busy - the first CONNECT waits for
-it to clear").
+**Test:** `CallSetup`, `ConnectionAdaptive`, TNC `reconnect` / `bw_switch` ("channel busy - the first CONNECT
+waits for it to clear").
 
 ### INV-PING-SPECTRAL-001: the window after a chirp is read symbol by symbol on its spectrum, against the frame's own silence (2026-12-05; the PING verdict it fed was deleted 2026-12-10)
 

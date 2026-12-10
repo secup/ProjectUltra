@@ -3,6 +3,19 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-LBT-HOLD-COUNTS-POLLS-NOT-TIME (FIXED 2026-12-10) — P3 (a call on a busy channel stalls about 2 min per CONNECT): the CONNECT's listen-before-talk hold counted carrier-sense polls, not time
+**Symptom:** found from reading while moving the call into CallSetup, and confirmed by its test. On a channel that
+reads busy without a break, a due CONNECT is meant to be held at most one retry interval (INV-CONNECT-LBT-001), then
+keyed anyway. It was held interval × poll ÷ tick instead: about 125 s at the GUI's 60 Hz tick and about 200 s at the
+N3 harness's 10 ms tick.
+**Root cause:** `Connection::tickConnecting` added the hold time (`connect_defer_ms_ += elapsed_ms`) only on ticks
+that polled the channel, which happens once every 100 ms poll (`kCarrierSenseSackCoalesceMs`). Each poll therefore
+added one tick of time.
+**Fix:** `CallSetup::tickCalling` adds every tick's elapsed time while a CONNECT is due and held. The carrier sense is
+still read once per poll.
+**Test:** `CallSetup` "a busy hold is bounded": a channel that never clears is keyed over after 20 s
+(interval + jitter + one interval of hold), with at most one carrier-sense read per poll.
+
 ### BUG-IDLE-FLOOR-FROZEN-IN-SESSION (FIXED 2026-12-10) — P2 (a session's SNRs and the ALC read a stale or missing noise floor): the idle noise estimator learned only outside sessions and forgot on every decoder reset
 **Symptom:** from reading (docs/ARCHITECTURE_PLAN.md, foundation Q2). The idle in-band SNR, the physical
 SNR's noise reference and the software ALC's headroom read `IdleNoiseSNREstimator`. It learned only from
