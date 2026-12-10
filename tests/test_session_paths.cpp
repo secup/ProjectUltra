@@ -355,6 +355,38 @@ int main() {
         check(sta > 0.0 && std::abs(mon / sta - 1.0) < 0.03, buf);
     }
 
+    // 6. A sender's level (tx_level_db): ALPHA at -10 dB arrives 10 dB weaker at BRAVO and at the
+    //    listener; BRAVO's own transmissions are untouched.
+    {
+        SessionConfig c;
+        c.default_channel_model = ChannelType::AWGN;
+        c.default_snr_db = 60.f;
+        c.seed = 5;
+        c.dial_hz = {{"ALPHA", 0.0f}, {"BRAVO", 0.0f}, {"MONITOR", 0.0f}};
+        const size_t n = 48000 * 8;
+        const auto ta = tone(n, 1000.0, 48000, 48000 * 2);
+        const auto tb = tone(n, 1500.0, 48000 * 3, 48000 * 4);
+        const Heard ref = run(c, ta, tb, true);
+        c.tx_level_db = {{"ALPHA", -10.0f}};
+        const Heard low = run(c, ta, tb, true);
+        const double at_bravo = 20.0 * std::log10(rms(low.bravo, 48000 + 4800, 48000 * 2) /
+                                                  rms(ref.bravo, 48000 + 4800, 48000 * 2));
+        const double at_mon = 20.0 * std::log10(rms(low.monitor, 48000 + 4800, 48000 * 2) /
+                                                rms(ref.monitor, 48000 + 4800, 48000 * 2));
+        const double bravo_tx = 20.0 * std::log10(rms(low.alpha, 48000 * 3 + 4800, 48000 * 4) /
+                                                  rms(ref.alpha, 48000 * 3 + 4800, 48000 * 4));
+        char buf[200];
+        std::snprintf(buf, sizeof(buf),
+                      "ALPHA at -10 dB: BRAVO hears it %+.2f dB, the listener %+.2f dB; ALPHA hears BRAVO %+.2f dB",
+                      at_bravo, at_mon, bravo_tx);
+        check(std::abs(at_bravo + 10.0) < 0.1 && std::abs(at_mon + 10.0) < 0.1 && std::abs(bravo_tx) < 0.1,
+              buf);
+        const ChannelConfig p = c.pathConfig("ALPHA", "BRAVO");
+        check(p.snr_profile.size() == 1 && p.snr_profile[0].snr_db == 50.f &&
+                  c.pathConfig("BRAVO", "ALPHA").snr_profile.empty(),
+              "the level rides the sender's paths as a constant SNR profile, no other path");
+    }
+
     if (g_fail == 0) {
         std::printf("PASS: session paths\n");
         return 0;

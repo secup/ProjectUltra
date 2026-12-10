@@ -13,6 +13,20 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: a transmitting third station on the gate, a per-sender level in OTASim (tooling)
+
+**What was missing:** OTASim heard every sender at the lobby SNR, and the gate's third station (`--monitor-listener`)
+never keys, so no run could show whether a competing caller's readings reach a busy station's connect pool.
+
+**What changed:** `SessionConfig::tx_level_db` / `ota_simulator --lobby-tx-level-db ID:DB` (a sender heard DB from the
+lobby SNR on its paths, as its SNR profile); `gui_qso_scenario.sh --third-caller LEVEL_DB:DELAY_S` (station CHARLIE
+calls BRAVO); a DEBUG `SNR feed:` line in the binding naming each reading's transmitter.
+
+**Test verification:** `SessionPaths` case 6: ALPHA at -10 dB is heard -10.00 dB at BRAVO and the listener, BRAVO's
+transmissions untouched. GUI (Windows, AWGN 0 dB, seed 42): CHARLIE +20 dB calling at 40 s - BRAVO, in session,
+answers no PING, CHARLIE never sends a CONNECT, BRAVO's 48 pool feeds all ALPHA's; CHARLIE at 6 s - it hears BRAVO's
+PONG to ALPHA and wins the call (BRAVO's entry pick on CHARLIE's own CONNECT). Full ctest 186/186.
+
 ## 2026-12-10: one connect-pool reading per frame, capacity 4 (BUG-CONNECT-POOL-DOUBLE-INSERT)
 
 **What was broken:** a channel-quality frame fed the connect SNR pool twice (`setMeasuredSNR`, then

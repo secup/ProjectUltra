@@ -84,6 +84,10 @@ VOX=""
 # (default 4.1 Hz, off both ends' +-CFO/2) records what it hears to OUT/monitor_rx.f32.
 MONITOR_LISTENER=0
 MONITOR_DIAL_HZ="4.1"
+# --third-caller LEVEL_DB:DELAY_S: a third station (OTASim id CHARLIE, dial 0, mid clock) that calls
+# BRAVO DELAY_S after start, heard LEVEL_DB from the lobby SNR on every path (a competing caller; BRAVO
+# busy with ALPHA answers it busy). Its log is OUT/charlie.log.
+THIRD_CALLER=""
 VOX_UNANNOUNCED=0
 # --manual-accept[=DELAY_MS]: BRAVO asks before accepting calls and its scripted Accept clicks the
 # prompt DELAY_MS after it appears (-1 = off: BRAVO's protocol answers every call itself).
@@ -158,6 +162,8 @@ usage() {
   printf '                                 the prompt DELAY_MS after it appears (default 0). Past the\n'
   printf '                                 caller'"'"'s listening window (~5 s) the call is answered on the\n'
   printf '                                 caller'"'"'s next CONNECT (default: no prompt, BRAVO auto-accepts)\n'
+  printf '  --third-caller LEVEL_DB:DELAY_S  A third station CHARLIE that calls BRAVO DELAY_S after start,\n'
+  printf '                                 LEVEL_DB from the lobby SNR on its paths (competing caller)\n'
   printf '  --monitor-listener[=DIAL_HZ]  A third, listen-only station (never keys) at dial DIAL_HZ\n'
   printf '                                 (default 4.1; the two ends sit at +-CFO/2): its own path from\n'
   printf '                                 each station (own fading, own offsets), its own noise at\n'
@@ -307,6 +313,7 @@ while [[ $# -gt 0 ]]; do
     --rx-gain-db) RX_GAIN_DB="${2:?}"; shift 2 ;;
     --snr-profile) SNR_PROFILE="${2:?}"; shift 2 ;;
     --full-duplex) FULL_DUPLEX=1; shift ;;
+    --third-caller) THIRD_CALLER="$2"; shift 2 ;;
     --monitor-listener) MONITOR_LISTENER=1; shift ;;
     --monitor-listener=*) MONITOR_LISTENER=1; MONITOR_DIAL_HZ="${1#*=}"; shift ;;
     --vox) VOX="$2"; shift 2 ;;
@@ -1084,6 +1091,9 @@ else
   PAYLOAD_SHA256="none"
 fi
 printf 'alpha_tok:ALPHA:alpha\nbravo_tok:BRAVO:bravo\n' > "$TOKENS"
+if [[ -n "$THIRD_CALLER" ]]; then
+  printf 'charlie_tok:CHARLIE:charlie\n' >> "$TOKENS"
+fi
 
 # Each radio's own dial and soundcard clock (OTASim gives every sender->receiver pair its own path):
 # the two ends sit at +-CFO/2 (ALPHA hears BRAVO at -CFO, BRAVO hears ALPHA at +CFO) and their
@@ -1095,6 +1105,10 @@ if [[ -n "$CFO_PROFILE" ]]; then
   DIAL_MAP="ALPHA:0,BRAVO:0"
 else
   DIAL_MAP="ALPHA:$(half_of "$CFO_HZ"),BRAVO:$(minus_half_of "$CFO_HZ")"
+fi
+if [[ -n "$THIRD_CALLER" ]]; then
+  DIAL_MAP="$DIAL_MAP,CHARLIE:0"
+  printf 'THIRD_CALLER=%s\nCHARLIE_LOG=%s\n' "$THIRD_CALLER" "$OUT/charlie.log" | tee -a "$SUMMARY"
 fi
 if [[ "$MONITOR_LISTENER" -eq 1 ]]; then
   DIAL_MAP="$DIAL_MAP,MONITOR:$MONITOR_DIAL_HZ"
@@ -1114,6 +1128,7 @@ ULTRA_E2E_DEBUG_LOG="$E2E_SERVER_LOG" "$BIN/ota_simulator" serve \
   ${NOISE_BED_WAV:+--noise-bed-wav "$NOISE_BED_WAV"} \
   --lobby-clock-ppm "ALPHA:$(minus_half_of "$CLOCK_PPM"),BRAVO:$(half_of "$CLOCK_PPM")" \
   $([[ "$MONITOR_LISTENER" -eq 1 ]] && echo --lobby-listener "MONITOR=$OUT/monitor_rx.f32") \
+  $([[ -n "$THIRD_CALLER" ]] && echo --lobby-tx-level-db "CHARLIE:${THIRD_CALLER%%:*}") \
   ${TX_PA:+--lobby-tx-pa "$TX_PA"} \
   ${RX_FILTER:+--lobby-rx-filter "$RX_FILTER"} \
   ${RX_GAIN_DB:+--lobby-rx-gain-db "$RX_GAIN_DB"} \
@@ -1206,6 +1221,21 @@ if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
 fi
 HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/alpha" ULTRA_E2E_DEBUG_LOG="$E2E_ALPHA_LOG" "$BIN/ultra_gui" "${ALPHA_ARGS[@]}" >/dev/null 2>&1 &
 ALPHA_PID=$!
+
+if [[ -n "$THIRD_CALLER" ]]; then
+  CHARLIE_ARGS=(
+    -sim --ota-host "$GRPC" --token charlie_tok --station-id CHARLIE
+    --session-id lobby
+    --auto-connect BRAVO
+    --connect-delay "${THIRD_CALLER##*:}"
+    --exit-after "$EXIT_AFTER"
+    --log-level debug --log-category all --log-file "$OUT/charlie.log"
+  )
+  if [[ -n "$VOX" && "$VOX_UNANNOUNCED" -eq 0 ]]; then
+    CHARLIE_ARGS+=(--vox-delay-ms "${VOX##*:}")
+  fi
+  HOME="$GUI_HOME" ULTRA_DIAGNOSTICS_DIR="$OUT/diagnostics/charlie" "$BIN/ultra_gui" "${CHARLIE_ARGS[@]}" >/dev/null 2>&1 &
+fi
 
 sleep 12
 if ! grep -Eq 'searchForSync|CCA:|Connection state changed|Sending PING|auto-connecting|configured for' "$ALPHA_LOG" 2>/dev/null; then

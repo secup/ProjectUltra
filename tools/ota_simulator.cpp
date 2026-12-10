@@ -44,6 +44,7 @@ struct ServeOptions {
     float lobby_snr_db = 15.0f;
     uint64_t lobby_seed = 42;
     uint32_t lobby_station_cap = 16;
+    std::map<std::string, float> lobby_tx_level_db;  // --lobby-tx-level-db "CHARLIE:-10"
     std::map<std::string, float> lobby_dial_hz;    // --lobby-dial-hz "ALPHA:3.65,BRAVO:-3.65"
     std::map<std::string, float> lobby_rx_cfo_hz;  // --lobby-rx-cfo-hz "BRAVO:2.5,ALPHA:-2.5"
     std::vector<channel::CfoProfilePoint> lobby_cfo_profile;  // --lobby-cfo-profile "0:73,100:-18"
@@ -76,6 +77,8 @@ void usage() {
         << "          path (own fading, offsets); absent = 0\n"
         << "      [--lobby-clock-ppm ID:PPM,...]  each station's soundcard clock error: j hears i's\n"
         << "          stream at clock(i) - clock(j) ppm\n"
+        << "      [--lobby-tx-level-db ID:DB,...]  a sender's level on every path it transmits (dB vs\n"
+        << "          the lobby SNR; -10 = a station heard 10 dB weaker); absent = 0\n"
         << "      [--lobby-rx-cfo-hz RX:HZ,...] [--lobby-rx-clock-ppm RX:PPM,...]  per-receiver extra\n"
         << "          offsets, added to everything that station hears\n"
         << "      [--lobby-cfo-profile T:HZ,... --lobby-dial-profile-scale ID:S,...]  the dial offset\n"
@@ -192,13 +195,15 @@ ServeOptions parseServeOptions(int argc, char** argv) {
             options.lobby_cfo_profile = *parsed;
         } else if (arg == "--lobby-rx-cfo-hz" || arg == "--lobby-rx-cfo-profile-scale" ||
                    arg == "--lobby-dial-hz" || arg == "--lobby-dial-profile-scale" ||
-                   arg == "--lobby-clock-ppm" || arg == "--lobby-rx-clock-ppm") {
+                   arg == "--lobby-clock-ppm" || arg == "--lobby-rx-clock-ppm" ||
+                   arg == "--lobby-tx-level-db") {
             // Comma-separated STATION:VALUE pairs (station = its OTASim station id).
             auto& target = arg == "--lobby-rx-cfo-hz"             ? options.lobby_rx_cfo_hz
                            : arg == "--lobby-rx-cfo-profile-scale" ? options.lobby_rx_cfo_profile_scale
                            : arg == "--lobby-dial-hz"              ? options.lobby_dial_hz
                            : arg == "--lobby-dial-profile-scale"   ? options.lobby_dial_profile_scale
                            : arg == "--lobby-clock-ppm"            ? options.lobby_clock_ppm
+                           : arg == "--lobby-tx-level-db"          ? options.lobby_tx_level_db
                                                                    : options.lobby_rx_clock_ppm;
             std::string spec = requireValue(i, argc, argv, arg);
             size_t pos = 0;
@@ -326,6 +331,7 @@ int runServe(int argc, char** argv) {
     lobby.seed = options.lobby_seed;
     lobby.station_cap = options.lobby_station_cap;
     lobby.dial_hz = options.lobby_dial_hz;
+    lobby.tx_level_db = options.lobby_tx_level_db;
     lobby.rx_cfo_hz = options.lobby_rx_cfo_hz;
     lobby.cfo_profile = options.lobby_cfo_profile;
     lobby.dial_profile_scale = options.lobby_dial_profile_scale;
