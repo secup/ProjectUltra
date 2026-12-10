@@ -13,6 +13,42 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: Q6 R1b - the connect anchors join the rung catalog; one speed order
+
+**What was wrong.**
+- The connect ladders held each rung's anchors in hand-ordered arrays, outside the rung's record.
+  Their order (fastest first) was a fact typed by hand.
+- Stepping between rungs used the canonical index, whose comment calls it "monotone in speed". It is
+  not: 16QAM R1/2 is index 7, above both 8PSK rungs, while carrying 8PSK R2/3's 2 bits per symbol at
+  a lower 50 % point. The predictive climb's 3 -> 7 jump was this (the reason 16QAM R1/2 stays
+  disabled).
+
+**What changed.**
+- Each `rung::OfdmRung` carries `connect_db[3]` (wideband, per class) and `narrow_connect_db`
+  (500 Hz). The anchors' measurement notes moved with them into `rung_catalog.hpp`, and
+  `kRungDisabledDb` moved there too.
+- `kWideCoherentLadder` / `kNarrowCoherentLadder` are now constexpr arrays built from the records,
+  fastest first.
+- `rung::kBySpeed` is the speed order: information bits per symbol (bits x exact rate), a tie going to
+  the lower 50 %-FER point. It reproduces the hand-typed ladder order exactly.
+- `coherentRungLocallyEnabled` is `rung::commandable`.
+- New: `rung::up` / `rung::down`, the next commandable rung in speed order. They have no caller yet:
+  L7's RateController adopts them. With today's catalog they land where the index snaps did.
+- `getBitsPerSymbol` is constexpr.
+
+No behaviour change.
+
+**Test:** `RungCatalog` additions:
+- the old ladders and "enabled", frozen, against the derived ones;
+- `snapRungIndexDown/UpToEnabled` for every word;
+- both connect picks over SNR -20..40 dB x 8 fading indices;
+- the speed order against the hand order;
+- up/down against the snaps, and the 16QAM R1/2 case they now get right.
+
+**Test verification:** full ctest 209/209. `RungCatalog` 4918 checks, 0 failures. `TxGolden`,
+`EngineTrace` / `EngineTraceReplay`, `Replay`, `WaveformPolicy`, `ConnectionPolicy`, `TxLevelModel` and
+`Airtime` pass. An identity: no GUI run.
+
 ## 2026-12-10: Q6 R1 - the rung catalog, one record per data rung
 
 **What was wrong.** Each property of a data rung lived in its own `switch (rung)`. A reading of the code

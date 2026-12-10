@@ -107,7 +107,7 @@ inline bool isMcDpskModulation(Modulation mod) {
 }
 
 // Get bits per symbol for a modulation scheme
-inline uint32_t getBitsPerSymbol(Modulation mod) {
+constexpr uint32_t getBitsPerSymbol(Modulation mod) {
     switch (mod) {
         case Modulation::DBPSK:  return 1;
         case Modulation::BPSK:   return 1;

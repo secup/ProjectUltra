@@ -233,7 +233,9 @@ Single-seed entries are floor *locators*, not statistical floors. Higher rates
 
 **Auto rate ladder:** the CONNECT-time pick is `recommendDataMode()` over the ladder tables in
 `src/protocol/waveform_selection.hpp` - `kWideCoherentLadder` (wideband, `selectCoherentOFDM`;
-`selectOFDMCodeRate()` is just its rate) and `kNarrowCoherentLadder` (500 Hz); in a session the
+`selectOFDMCodeRate()` is just its rate) and `kNarrowCoherentLadder` (500 Hz), both built from the
+rung catalog (`src/protocol/rung_catalog.hpp`, INV-RUNG-001: every per-rung number, anchors included,
+in one record per rung, since 2026-12-10); in a session the
 RECEIVER chooses the rung (`Connection::updateRxAuthorityCommand`, `connection_rate.cpp`: latent
 controller + EVM/mutual-information selector), reading the ladder only for which rungs are enabled.
 Wideband entry floors are

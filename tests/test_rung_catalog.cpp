@@ -3,7 +3,10 @@
 // 1. Identity: every function that held its own per-rung table before the catalog (2026-12-10)
 //    still returns, for every input, what that table returned. The tables are frozen below as they
 //    were; a catalog edit that changes a value fails here, so the change is a decision, not a slip.
-// 2. The catalog itself: canonical order, (mod, rate) <-> id round trip, the exact code rate.
+//    R1b (the connect anchors) adds the two connect ladders, the "enabled" test, the snap helpers and
+//    both connect picks over an SNR x fading-index grid.
+// 2. The catalog itself: canonical order, (mod, rate) <-> id round trip, the exact code rate, the
+//    speed order and the up/down neighbours.
 
 #include "protocol/connection_policy.hpp"
 #include "protocol/evm_rate_selector.hpp"
@@ -14,6 +17,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 
 using namespace ultra;
@@ -174,6 +178,68 @@ float mcDpskUpMarginDbFor(Modulation lower) {
     return 6.02f;
 }
 constexpr uint8_t kSessionRungWordMcDpskBase = 13;
+
+// The connect ladders and the snap helpers as they stood before R1b (2026-12-10, at c6629afc).
+constexpr float kOff = 1.0e9f;
+constexpr CoherentRung kNarrowCoherentLadder[] = {
+    {Modulation::QAM8,  CodeRate::R2_3, {17.0f, 17.0f, 17.0f}},
+    {Modulation::QPSK,  CodeRate::R3_4, {15.0f, 15.0f, 15.0f}},
+    {Modulation::QPSK,  CodeRate::R2_3, {12.0f, 12.0f, 12.0f}},
+    {Modulation::QPSK,  CodeRate::R1_2, {8.0f, 8.0f, 8.0f}},
+};
+constexpr CoherentRung kWideCoherentLadder[] = {
+    {Modulation::QAM64, CodeRate::R3_4, {kOff, 32.0f, kOff}},
+    {Modulation::QAM64, CodeRate::R2_3, {kOff, 30.0f, kOff}},
+    {Modulation::QAM32, CodeRate::R2_3, {kOff, 28.0f, kOff}},
+    {Modulation::QAM16, CodeRate::R3_4, {kOff, 27.0f, kOff}},
+    {Modulation::QAM16, CodeRate::R2_3, {kOff, 26.0f, kOff}},
+    {Modulation::QAM8,  CodeRate::R3_4, {kOff, kOff, kOff}},
+    {Modulation::QAM8,  CodeRate::R2_3, {16.0f, 17.0f, kOff}},
+    {Modulation::QAM16, CodeRate::R1_2, {kOff, kOff, kOff}},
+    {Modulation::QPSK,  CodeRate::R3_4, {15.0f, 20.0f, kOff}},
+    {Modulation::QPSK,  CodeRate::R2_3, {12.0f, 15.0f, 20.0f}},
+    {Modulation::QPSK,  CodeRate::R1_2, {10.0f, 10.0f, 18.0f}},
+    {Modulation::QPSK,  CodeRate::R1_4, {8.0f, 8.0f, 14.0f}},
+};
+bool coherentRungLocallyEnabled(Modulation mod, CodeRate rate) {
+    for (const auto& rung : kWideCoherentLadder) {
+        if (rung.mod == mod && rung.rate == rate) {
+            for (int c = 0; c < 3; ++c) {
+                if (rung.min_snr_db[c] < kOff) return true;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+uint8_t snapRungIndexDownToEnabled(uint8_t idx) {
+    if (idx >= 13) idx = 12;
+    for (int i = static_cast<int>(idx); i >= 1; --i) {
+        const CoherentPick p = coherentRungFromIndex(static_cast<uint8_t>(i));
+        if (coherentRungLocallyEnabled(p.mod, p.rate)) return static_cast<uint8_t>(i);
+    }
+    return 0;
+}
+uint8_t snapRungIndexUpToEnabled(uint8_t idx) {
+    for (int r = static_cast<int>(idx) + 1; r < 13; ++r) {
+        const CoherentPick p = coherentRungFromIndex(static_cast<uint8_t>(r));
+        if (coherentRungLocallyEnabled(p.mod, p.rate)) return static_cast<uint8_t>(r);
+    }
+    return 0;
+}
+CoherentPick selectNarrowCoherentOFDM(float snr_db) {
+    for (const auto& row : kNarrowCoherentLadder) {
+        if (snr_db >= row.min_snr_db[0]) return {row.mod, row.rate};
+    }
+    return {Modulation::QPSK, CodeRate::R1_4};
+}
+CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
+    const int cls = static_cast<int>(classifyFading(fading_index));
+    for (const auto& rung : kWideCoherentLadder) {
+        if (snr_db >= rung.min_snr_db[cls]) return {rung.mod, rung.rate};
+    }
+    return {Modulation::QPSK, CodeRate::R1_4};
+}
 constexpr float kLatentSlopeWide = 0.41f;
 constexpr float kLatentSlopeNarrow = 0.29f;
 constexpr double kMiCodeGapJointBits = 0.045;
@@ -230,6 +296,76 @@ void identity() {
     check(kMiCodeGapJointBits == frozen::kMiCodeGapJointBits, "MI joint gap");
 }
 
+bool sameRow(const CoherentRung& a, const CoherentRung& b) {
+    return a.mod == b.mod && a.rate == b.rate && a.min_snr_db[0] == b.min_snr_db[0] &&
+           a.min_snr_db[1] == b.min_snr_db[1] && a.min_snr_db[2] == b.min_snr_db[2];
+}
+
+void ladders() {
+    check(std::size(kWideCoherentLadder) == std::size(frozen::kWideCoherentLadder), "wide ladder size");
+    for (std::size_t i = 0; i < std::size(frozen::kWideCoherentLadder); ++i) {
+        check(sameRow(kWideCoherentLadder[i], frozen::kWideCoherentLadder[i]), "wide ladder row",
+              static_cast<int>(i));
+    }
+    check(std::size(kNarrowCoherentLadder) == std::size(frozen::kNarrowCoherentLadder),
+          "narrow ladder size");
+    for (std::size_t i = 0; i < std::size(frozen::kNarrowCoherentLadder); ++i) {
+        check(sameRow(kNarrowCoherentLadder[i], frozen::kNarrowCoherentLadder[i]), "narrow ladder row",
+              static_cast<int>(i));
+    }
+    for (Modulation m : kAllMods) {
+        for (CodeRate r : kAllRates) {
+            check(coherentRungLocallyEnabled(m, r) == frozen::coherentRungLocallyEnabled(m, r),
+                  "coherentRungLocallyEnabled", static_cast<int>(m), static_cast<int>(r));
+        }
+    }
+    for (int w = 0; w < 256; ++w) {
+        const auto id = static_cast<uint8_t>(w);
+        check(snapRungIndexDownToEnabled(id) == frozen::snapRungIndexDownToEnabled(id), "snapDown", w);
+        check(snapRungIndexUpToEnabled(id) == frozen::snapRungIndexUpToEnabled(id), "snapUp", w);
+    }
+    // The connect picks over SNR x every channel class's fading index.
+    constexpr float kFading[] = {0.0f, 0.2f, 0.35f, 0.5f, 0.65f, 0.8f, 1.0f, 1.5f};
+    for (int t = -80; t <= 160; ++t) {
+        const float snr = 0.25f * static_cast<float>(t);
+        const CoherentPick n = selectNarrowCoherentOFDM(snr, 0.0f);
+        const CoherentPick nf = frozen::selectNarrowCoherentOFDM(snr);
+        check(n.mod == nf.mod && n.rate == nf.rate, "selectNarrowCoherentOFDM", t);
+        for (float f : kFading) {
+            const CoherentPick w = selectCoherentOFDM(snr, f);
+            const CoherentPick wf = frozen::selectCoherentOFDM(snr, f);
+            check(w.mod == wf.mod && w.rate == wf.rate, "selectCoherentOFDM", t,
+                  static_cast<int>(f * 100));
+        }
+    }
+}
+
+// Speed order and the up/down neighbours.
+void speed() {
+    // The ladder was hand-ordered fastest first; the speed order reproduces it.
+    for (std::size_t i = 0; i < rung::kOfdmCount; ++i) {
+        const auto& row = frozen::kWideCoherentLadder[rung::kOfdmCount - 1 - i];
+        check(rung::kBySpeed[i] == rung::ofdmId(row.mod, row.rate), "speed order", static_cast<int>(i));
+    }
+    // With today's catalog (the rungs out of index order, 8PSK R3/4 and 16QAM R1/2, are not
+    // commandable) a step in the speed order lands where the index snap did.
+    for (const auto& r : rung::kOfdm) {
+        if (!rung::commandable(r)) continue;
+        check(rung::up(r.id) == snapRungIndexUpToEnabled(r.id), "up == snap up", r.id);
+        check(rung::down(r.id) == snapRungIndexDownToEnabled(static_cast<uint8_t>(r.id - 1)),
+              "down == snap down", r.id);
+    }
+    check(rung::down(kRungIdxQpskR14) == kRungIdxNone && rung::up(kRungIdxQam64R34) == kRungIdxNone,
+          "ends");
+    check(rung::up(kRungIdxNone) == kRungIdxNone && rung::down(kRungIdxCount) == kRungIdxNone,
+          "off catalog");
+    // The case the index cannot express: from 16QAM R1/2 (index 7, two bits per symbol like 8PSK
+    // R2/3 but the lower 50 % point) up is 8PSK R2/3, not 16QAM R2/3.
+    check(rung::up(kRungIdxQam16R12) == kRungIdxQam8R23, "16QAM R1/2 up", rung::up(kRungIdxQam16R12));
+    check(rung::down(kRungIdxQam16R12) == kRungIdxQpskR34, "16QAM R1/2 down",
+          rung::down(kRungIdxQam16R12));
+}
+
 void catalog() {
     for (const auto& r : rung::kOfdm) {
         check(rung::ofdm(r.id) == &r, "ofdm(id) is the record", r.id);
@@ -250,6 +386,8 @@ void catalog() {
 
 int main() {
     identity();
+    ladders();
+    speed();
     catalog();
     std::printf("RungCatalog: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

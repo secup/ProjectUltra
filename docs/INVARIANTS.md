@@ -1675,12 +1675,17 @@ threshold, MI code gap, wideband and 500 Hz latent 50 %-FER points and TX crest 
 rungs (`rung::kMcDpsk`, session rung words 13..15) with their up-step margins. A function that answers
 a per-rung question reads the record; a new per-rung property is a new record field, never a new
 `switch (rung)`. Each column's measurement stays documented with its model (the header lists where).
-Not yet in the record (ARCHITECTURE_PLAN Q6 R1b): the frame geometry (codewords, pilot grid, ARQ
-window, "dense"), the connect ladders' anchors and "enabled", the up/down neighbours.
+The connect anchors are record fields too (wideband per class, 500 Hz); the two connect ladders are
+built from the records, fastest first, and "commandable" (the old "locally enabled") is a record
+test. Speed order is information bits per symbol, a tie going to the lower 50 %-FER point
+(`rung::kBySpeed`); a step between rungs walks it (`rung::up` / `rung::down`), never the canonical
+index, which is not monotone in speed (16QAM R1/2 is index 7). Frame geometry (codewords, pilot grid,
+ARQ window) is a rule over modulation and rate, not a per-rung number, and stays one.
 **Why:** the same rung's numbers were restated in 61 places,
 each its own switch; two "dense" definitions and two 16QAM R2/3 Good 50 % points drifted apart unseen.
-**Test:** `RungCatalog` (every function the catalog replaced, frozen as it stood, equal for every input;
-the catalog's order and round trips).
+**Test:** `RungCatalog` (every function and ladder the catalog replaced, frozen as it stood, equal for
+every input - both connect picks over an SNR x fading-index grid; the catalog's order, round trips,
+speed order and neighbours).
 
 ### INV-RATE-EVM-001: EVM decode thresholds belong to ONE PHY configuration
 
