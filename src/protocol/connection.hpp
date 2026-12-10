@@ -1225,6 +1225,11 @@ private:
     // Mid-transfer rate/mod MOVES are live for connected wideband and narrowband OFDM; pin
     // with ULTRA_LOCK_RATE=1. This gates the rate physically changing.
     bool rateAdaptationActive() const;
+    // The operator pinned this QSO's data profile (forced CONNECT fields, an environment force, or
+    // ULTRA_LOCK_RATE), or rate adaptation is off: nothing moves the rung. rateAdaptationActive
+    // (OFDM), waveformFollowActive and the MC-DPSK rung actuators all read it
+    // (BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED).
+    bool dataProfilePinned() const;
     // The OFDM rung ladder this session adapts on: wideband and narrowband OFDM.
     bool ofdmRateLadderActive() const;
     // Whether the entry caps apply (wideband OFDM only): the caps that start low for the

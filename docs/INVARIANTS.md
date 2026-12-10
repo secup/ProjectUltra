@@ -2466,6 +2466,11 @@ first-frame look-ahead covers one DBPSK codeword (`MCDPSKWaveform::getMinSamples
 back. A mid-burst change would need per-codeword trial decoding (continuation frames carry no
 preamble), and changing the codeword count aborts in-flight frames (`setFixedFrameCodewords`; it was
 `setFixedFrameGeometry` until 2026-12-04, 7148de7c).
+**Pin:** an operator-pinned data profile (forced CONNECT fields, an environment force, `ULTRA_LOCK_RATE`:
+`Connection::dataProfilePinned`) moves no MC-DPSK rung - every move goes through `applyMcDpskTxModulation`, which
+refuses it, as the OFDM ladder (`rateAdaptationActive`) and the waveform follow (`waveformFollowActive`) do on the
+same predicate (BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED, CTest `WaveformFollow`
+`test_forced_mcdpsk_profile_holds_its_rung`). A close retry still steps down: control, and the session is ending.
 **Test:** `StreamingMCDPSK` (`TURN_REQUEST at DQPSK at a DBPSK receiver` and at a 16-FSK-F
 receiver: a control frame through `decodeMcDpskFrameAtOtherRung`, disabling the retry fails it,
 verified 2026-12-04; `compact DQPSK burst at a DBPSK receiver` and the reverse: a DATA burst through

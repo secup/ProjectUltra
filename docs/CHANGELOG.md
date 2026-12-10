@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-09: A forced MC-DPSK profile holds its rung (BUG-FORCED-PROFILE-MCDPSK-RUNG-UNPINNED)
+
+**What was broken:** an operator's forced profile froze the OFDM rate controllers and the waveform follow, but the
+MC-DPSK rung moves (the receiver's command, the timeout fallback, the TURN_REQUEST retry's step) still moved a forced
+DQPSK session down to 16-FSK-F / 16-FSK: a forced MC-DPSK measurement was not pinned.
+
+**What changed:** `connection.hpp`, `connection_rate.cpp`: `Connection::dataProfilePinned()`, the one predicate for
+the operator's pin; `rateAdaptationActive` and `waveformFollowActive` (`connection_follow.cpp`) read it;
+`applyMcDpskTxModulation` refuses a move under it, and the timeout fallback and the TURN_REQUEST step
+(`connection_data.cpp`) skip. A close retry still steps down.
+
+**Test verification:** CTest `WaveformFollow` (`test_forced_mcdpsk_profile_holds_its_rung`, pinned and unpinned
+arms; the three pinned cases fail before). Full ctest 178/178 (Windows Release).
 ## 2026-12-09: The equalize tracer and the pass context are per decode thread (BUG-GENIE-TRACE-GLOBAL-RACE)
 
 **What was broken:** `genie::eqTrace()` and `genie::passContext()` were process-wide; every OFDM decode path writes

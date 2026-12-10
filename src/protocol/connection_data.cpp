@@ -697,7 +697,7 @@ void Connection::sendTurnRequestIfNeeded(bool retry) {
         robust = true;
         robust_once = true;
         robust_once_mod = plan.robust_mod;
-    } else if (plan.step_down_to != Modulation::AUTO) {
+    } else if (plan.step_down_to != Modulation::AUTO && !dataProfilePinned()) {
         LOG_MODEM(INFO, "Connection: MC-DPSK TURN_REQUEST retry steps down %s -> %s (peer silent %u ms)",
                   modulationToString(data_modulation_), modulationToString(plan.step_down_to),
                   ms_since_peer_heard_);
