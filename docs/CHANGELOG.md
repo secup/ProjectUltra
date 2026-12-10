@@ -13,6 +13,45 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: foundation 1 - one in-band filter, one band plan (no behaviour change)
+**What was wrong:** the in-band measurement (the 101-tap 50-2950 Hz FIR and its noise bandwidth B =
+2606.1 Hz) had no single home (docs/SHARED_FOUNDATIONS_MAP_2026_12_10.md, Q4):
+- 14 sites built `FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f)` inline (7 in the decoder, 4 in the
+  MC-DPSK demodulator, the PING-gap guard, the idle meter's own config band, tools/tests), each with its
+  own priming loop;
+- the simulator re-implemented the same FIR (`makeReferenceBandFirCoefficients`, float pi: 60 of 101 taps
+  differ from the receiver's by up to 9e-9), with three copies of its runner (`processFirSample`);
+- the OFDM SNR took its broadband-to-in-band offset (9.642 dB) from a simulator header
+  (`sim::broadbandToInBandSnrDb`), and the simulator typed in B's results (0.10858718, 9.64221445);
+- the MC-DPSK clip threshold converted the in-band floor with 3000 Hz instead of B (+0.61 dB);
+- the wideband chirp band 300-2700 Hz was typed in 5 production places.
+
+**What changed:**
+- `include/ultra/in_band.hpp` + `src/dsp/in_band.cpp` (new library `ultra_dsp_base`, with `filters.cpp`,
+  linked by `ultra_core` and `ota_channel_core`): `in_band::coefficients(fs)`, `filter(fs)`,
+  `noiseBandwidthHz(fs)`, `noisePowerFraction(fs)`, `broadbandToInBandDb(fs)`, and
+  `spanPower(x, settle, fs)` (mean in-band power of a span after `settle` warm-up outputs). Every site
+  above calls it; each keeps its own settle (100 = the filter fill, 101, gap/5, span/10), so every
+  reading is bit-identical.
+- Deleted: `inBandNoiseBandwidthHz` and `kInBandFirTaps/LowHz/HighHz` (dsp.hpp),
+  `kReferenceBand*`/`referenceBandFirCoefficients`/`makeReferenceBandFirCoefficients` (sim),
+  `modemBandpassFirCoefficients`, `kModemInBandNoisePowerFraction`, `kModemBroadbandToInBandSnrOffsetDb`,
+  the three `processFirSample` copies, the idle meter's `Config` band and taps and its own ENBW sum, the
+  unused `sim::modemReferenceNoiseStddev`/`inBandToBroadbandSnrDb` copies. The simulator now uses the
+  receiver's FIR (a ~1e-8 relative change in its TX in-band RMS and loop power; its noise sigma is the
+  same float).
+- `include/ultra/band_plan.hpp`: `kWideChirp` (300-2700 Hz, 500 ms) and `kNarrowChirp` (1250-1750 Hz),
+  read by `ModemConfig`, `MultiCarrierDPSKConfig`, `ChirpConfig`, `ModemEngine` and the chirp phantom
+  bound.
+- `peak_control::mcDpskToneBandThresholdDb` converts with B. The chosen headroom is unchanged (h = 0 for
+  DBPSK and DQPSK under both: worked from `mcDpsk8x1024Curve`).
+- The carrier-sense band comment said every waveform lies in 200-2900 Hz; 3 of the 59 OFDM carriers do
+  not. The band stays (SSB skirt, mains-hum harmonics) and the comment says so.
+
+**Test verification:** see the proof line below.
+
+---
+
 ## 2026-12-10: N3, the protocol trace harness (two engines, one clock, a frame channel)
 
 **What:** `tests/protocol_harness.hpp` runs two real `ProtocolEngine`s, wired as `modem_protocol_binding.hpp` and

@@ -1,5 +1,6 @@
 #include "ultra/papr_reduction.hpp"
 
+#include "ultra/in_band.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 
 #define POCKETFFT_CACHE_SIZE 64
@@ -84,41 +85,18 @@ std::vector<Complex> analyticSignal(std::span<const float> samples) {
     return analytic;
 }
 
-float processFirSample(float sample,
-                       const std::vector<float>& coeffs,
-                       std::vector<float>& delay_line,
-                       size_t& delay_idx) {
-    delay_line[delay_idx] = sample;
-
-    float out = 0.0f;
-    size_t j = delay_idx;
-    for (size_t i = 0; i < coeffs.size(); ++i) {
-        out += coeffs[i] * delay_line[j];
-        if (j == 0) {
-            j = coeffs.size();
-        }
-        --j;
-    }
-
-    delay_idx = (delay_idx + 1) % coeffs.size();
-    return out;
-}
-
 std::vector<float> referenceBandLimitAligned(std::span<const float> samples) {
-    const auto& coeffs = sim::referenceBandFirCoefficients();
-    if (samples.empty() || coeffs.empty()) {
+    if (samples.empty()) {
         return std::vector<float>(samples.begin(), samples.end());
     }
 
-    const size_t delay = coeffs.size() / 2;
+    FIRFilter fir = in_band::filter();
+    const size_t delay = in_band::kTaps / 2;
     std::vector<float> out(samples.size(), 0.0f);
-    std::vector<float> delay_line(coeffs.size(), 0.0f);
-    size_t delay_idx = 0;
 
     for (size_t i = 0; i < samples.size() + delay; ++i) {
         const float sample = i < samples.size() ? samples[i] : 0.0f;
-        const float filtered =
-            processFirSample(sample, coeffs, delay_line, delay_idx);
+        const float filtered = fir.process(sample);
         if (i >= delay) {
             out[i - delay] = filtered;
         }
@@ -148,15 +126,14 @@ std::vector<float> idealReferenceBandLimit(std::span<const float> samples) {
     for (size_t bin = 0; bin < fft_size; ++bin) {
         const float frequency =
             bin <= fft_size / 2
-                ? sim::kReferenceSampleRateHz * static_cast<float>(bin) /
+                ? static_cast<float>(in_band::kSampleRateHz) * static_cast<float>(bin) /
                       static_cast<float>(fft_size)
-                : sim::kReferenceSampleRateHz *
+                : static_cast<float>(in_band::kSampleRateHz) *
                       static_cast<float>(static_cast<std::ptrdiff_t>(bin) -
                                          static_cast<std::ptrdiff_t>(fft_size)) /
                       static_cast<float>(fft_size);
         const float abs_frequency = std::abs(frequency);
-        if (abs_frequency < sim::kReferenceBandLowHz ||
-            abs_frequency > sim::kReferenceBandHighHz) {
+        if (abs_frequency < in_band::kLowHz || abs_frequency > in_band::kHighHz) {
             freq[bin] = Complex(0.0f, 0.0f);
         }
     }

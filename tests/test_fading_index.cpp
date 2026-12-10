@@ -15,6 +15,7 @@
 // filter and a radio IF filter, AWGN 5 and 20 dB read below kFadingAwgnMax once the session holds a
 // decorrelated frame; ITU Good and Moderate 20 dB read above it.
 
+#include "ultra/in_band.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ofdm/fading_index.hpp"
@@ -307,7 +308,7 @@ std::vector<double> runSession(const Session& s, uint64_t seed, int frames) {
     // A radio IF filter (300-2700 Hz) on the receive side; the GUI's 101-tap filter on transmit.
     occ::RxBandpassChannelModel ifr(std::make_unique<occ::PassthroughChannelModel>(), 300.0f, 2700.0f,
                                     48000u);
-    FIRFilter txf = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+    FIRFilter txf = ultra::in_band::filter();
     uint64_t pos = 0;
     auto pump = [&](size_t n) {
         for (size_t done = 0; done < n;) {

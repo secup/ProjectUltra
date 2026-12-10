@@ -22,8 +22,6 @@ inline constexpr float kModemReferenceRms = kModemReferenceInBandRms;
 inline constexpr double kModemReferencePower =
     static_cast<double>(kModemReferenceRms) *
     static_cast<double>(kModemReferenceRms);
-inline constexpr double kModemInBandNoisePowerFraction = 0.10858718;
-inline constexpr double kModemBroadbandToInBandSnrOffsetDb = 9.64221445;
 
 enum class ChannelType {
     PASSTHROUGH,
@@ -115,17 +113,11 @@ struct ChannelConfig {
     bool noise = true;
 };
 
+// The white-noise sigma for an in-band SNR dial of snr_db against the PING reference level: sized
+// so THE in-band filter (ultra/in_band.hpp) leaves snr_db below kModemReferencePower. A
+// noise-referencing convention, not a receive stage: the receive path has no band filter.
 float modemReferenceNoiseStddev(float snr_db);
 
-// The FIR that DEFINES the in-band noise reference. Exposed so the noise
-// convention is testable rather than asserted: kModemInBandNoise-
-// PowerFraction is the fraction of broadband white-noise power this filter
-// retains, and kModemBroadbandToInBandSnrOffsetDb is 10*log10 of its reciprocal.
-//
-// IMPORTANT: this is a NOISE-REFERENCING CONVENTION, not a stage in the RX signal
-// path: ModemEngine's receive path has no band filter (only its tx_filter_ exists). Do not
-// mistake this for receive filtering.
-std::vector<float> modemBandpassFirCoefficients();
 const char* channelTypeName(ChannelType type);
 std::optional<ChannelType> parseChannelType(std::string_view value);
 std::vector<float> loadRealHfLoopNoiseBedWav(std::string_view path);

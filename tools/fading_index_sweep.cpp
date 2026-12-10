@@ -16,6 +16,7 @@
 //       [--seeds 3] [--seed0 1] [--frames 24] [--gap-ms 300] [--cfo-hz 7.3] [--tx-filter]
 //       [--rx-filter 300-2700] [--no-peak-control] [--mod qpsk --rate r1_2]
 
+#include "ultra/in_band.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ota_channel_core/channel.hpp"
@@ -146,7 +147,7 @@ Args parse(int argc, char** argv) {
 // hardware model's peak normalization), with the optional GUI TX filter first.
 std::vector<float> txChain(std::vector<float> s, const Args& a, const ultra::ModemConfig& cfg) {
     if (a.tx_filter) {
-        ultra::FIRFilter f = ultra::FIRFilter::bandpass(101, 50.0f, 2950.0f, static_cast<float>(kFs));
+        ultra::FIRFilter f = ultra::in_band::filter(kFs);
         s = f.process(ultra::SampleSpan(s.data(), s.size()));
     }
     if (a.peak_control && ultra::peak_control::enabled()) {

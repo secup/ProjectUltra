@@ -17,6 +17,7 @@
 // The signal chain is lowsnr_floor's (the GUI gate's --snr-db scale): a 0.5-peak transmitter, AWGN
 // and the receiver's band-limiting filter.
 
+#include "ultra/in_band.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ota_channel_core/channel.hpp"
@@ -53,7 +54,7 @@ struct Outcome {
 };
 
 std::vector<float> bandLimit(const std::vector<float>& x) {
-    static const auto taps = ota_channel_core::modemBandpassFirCoefficients();
+    const auto& taps = ultra::in_band::coefficients();
     std::vector<float> y(x.size(), 0.0f);
     const size_t L = taps.size(), d = L / 2;
     for (size_t n = 0; n < x.size(); ++n) {

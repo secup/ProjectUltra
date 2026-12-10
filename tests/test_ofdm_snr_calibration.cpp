@@ -57,6 +57,7 @@
 // channel_equalizer_lts.cpp). The printed per-point table (truth, mean, bias)
 // is the calibration record.
 
+#include "ultra/in_band.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "ota_channel_core/channel.hpp"
@@ -184,7 +185,7 @@ MeasuredSNR measureEstimatedSNR(float snr_db, uint32_t seed, const Bytes& payloa
         channel.setTxBurstNormalizationEnabled(false);
         std::mt19937 rng(seed ^ 0xC01Du);
         std::normal_distribution<float> gauss(0.0f, 1.0f);
-        FIRFilter shape = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
+        FIRFilter shape = ultra::in_band::filter();
         std::vector<float> noise(audio.size());
         double nss = 0.0;
         for (size_t i = 0; i < noise.size(); ++i) {

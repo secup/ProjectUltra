@@ -68,7 +68,10 @@ struct SpectralCarrierSenseConfig {
     size_t fft_size = 2048;            // 23.4 Hz bins: a 25-200 ms tone fills one
     size_t hop = 1024;                 // Hann, 50 % overlap
     size_t block_frames = 4;           // periodograms averaged per decision (107 ms of audio)
-    float band_low_hz = 200.0f;        // every waveform's energy lies in 200-2900 Hz
+    // 200-2900 Hz holds every chirp, tone ACK and MC-DPSK carrier and 56 of the 59 wideband OFDM
+    // carriers (140.6-2906.25 Hz): the three outside (140.6, 187.5, 2906.25 Hz) sit where an SSB
+    // filter's skirt and the mains-hum harmonics (100-180 Hz) are, so the band test leaves them out.
+    float band_low_hz = 200.0f;
     float band_high_hz = 2900.0f;
     size_t floor_history_blocks = 48;  // per bin, non-overlapping blocks: 4.1 s
     size_t floor_min_blocks = 16;      // 1.4 s of history before the first decision

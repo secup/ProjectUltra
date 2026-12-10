@@ -40,24 +40,14 @@ inline constexpr float kHardwareTxMinPeakTarget = 0.05f;
 // Practical lower bound for real soundcard drive: below this, DAC/input noise
 // floor dominates and SNR collapses regardless of channel conditions.
 
-// Simulator reference-band filter contract:
-//   - Bandwidth: 50-2950 Hz, 48 kHz sample rate
-//   - 101-tap Blackman-windowed FIR
-//   - Power-normalized convention: a unit-RMS passband tone remains unit-RMS
-//   - Used to define kModemReferenceInBandRms; receiver code may share these
-//     coefficients, but the calibration contract is owned by the simulator
-inline constexpr size_t kReferenceBandFirTaps = 101;
-inline constexpr float kReferenceBandLowHz = 50.0f;
-inline constexpr float kReferenceBandHighHz = 2950.0f;
-inline constexpr float kReferenceSampleRateHz = 48000.0f;
-const std::vector<float>& referenceBandFirCoefficients();
+// In-band RMS is THE in-band convention (ultra/in_band.hpp): the receiver's reference FIR.
 
 struct TxBurstRmsMeasurement {
     size_t active_begin = 0;       // First active-region sample (|x| > threshold)
     size_t active_end = 0;         // One past last active-region sample
     size_t active_samples = 0;     // active_end - active_begin
     float broadband_rms = 0.0f;    // RMS over [active_begin, active_end)
-    float in_band_rms = 0.0f;      // RMS after referenceBandFir over active region
+    float in_band_rms = 0.0f;      // RMS through in_band::filter() over active region
     // The burst's typical sustained in-band level: the median 50 ms window RMS over the active
     // region, near-silent windows excluded. A preamble shorter than half the burst (a chirp at
     // full peak over a DPSK payload ~5 dB below it) does not move it, so it is the level the

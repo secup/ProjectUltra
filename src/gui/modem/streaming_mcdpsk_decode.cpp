@@ -12,6 +12,7 @@
 #include "sync/signal_policy.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "fec/frame_interleaver.hpp"
+#include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
 #include <algorithm>
 #include <bitset>
@@ -192,31 +193,18 @@ bool StreamingDecoder::mcDpskFirstFrameLostWithData(const std::vector<float>& fr
     const size_t data_start = static_cast<size_t>(
         std::max(0, mc->getMinSamplesForCWCount(1) - mc->getDataOnlySamplesForCWCount(1)));
     if (frame_buffer.size() <= data_start + 200) return false;
-    FIRFilter band = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-    const size_t prime = 100;
-    for (size_t i = data_start; i < data_start + prime; ++i) band.process(frame_buffer[i]);
-    double sum_sq = 0.0;
-    size_t measured = 0;
-    for (size_t i = data_start + prime; i < frame_buffer.size(); ++i, ++measured) {
-        const float y = band.process(frame_buffer[i]);
-        sum_sq += static_cast<double>(y) * static_cast<double>(y);
-    }
-    const double window_power = sum_sq / static_cast<double>(measured);
+    const std::span<const float> data(frame_buffer.data() + data_start,
+                                      frame_buffer.size() - data_start);
+    const in_band::Power window = in_band::spanPower(data, in_band::kFillSamples);
+    const double window_power = window.mean;
+    const size_t measured = window.samples;
     // The first frame's OWN data span at the configured rung (the window may run on over the
     // burst's next frames): its in-band SNR says whether it failed for lack of signal.
     const size_t frame_data = std::min<size_t>(
         measured, static_cast<size_t>(std::max(0, mc->getDataOnlySamplesForCompactFrame(
                       mcDpskCompactCodewords()))));
-    double frame_sum_sq = 0.0;
-    {
-        FIRFilter fband = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-        for (size_t i = data_start; i < data_start + prime; ++i) fband.process(frame_buffer[i]);
-        for (size_t i = data_start + prime; i < data_start + prime + frame_data; ++i) {
-            const float y = fband.process(frame_buffer[i]);
-            frame_sum_sq += static_cast<double>(y) * static_cast<double>(y);
-        }
-    }
-    const double frame_power = frame_data ? frame_sum_sq / static_cast<double>(frame_data) : 0.0;
+    const double frame_power =
+        in_band::spanPower(data.first(in_band::kFillSamples + frame_data), in_band::kFillSamples).mean;
     bool carried = false;
     mc_lost_first_frame_strong_ = true;
     if (!(sync_noise_ref_rms_ > 0.0f) || sync_noise_ref_samples_ == 0) {
@@ -230,7 +218,7 @@ bool StreamingDecoder::mcDpskFirstFrameLostWithData(const std::vector<float>& fr
         carried = mcDpskBurstProvenByChirp() ||
                   !frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
                                                          sync_noise_ref_samples_,
-                                                         inBandNoiseBandwidthHz(), 48000.0);
+                                                         in_band::noiseBandwidthHz(), 48000.0);
         // In-band SNR of the frame's own span: (P - N) / N. Every MC-DPSK rung decodes from <= -3 dB
         // (DQPSK, the top one); a frame that failed at >= 0 dB was not a fade of our frame.
         mc_lost_first_frame_strong_ = frame_power - noise_power >= kLostFirstFrameStrongSnr * noise_power;
@@ -486,16 +474,11 @@ bool StreamingDecoder::mcDpskMfskLookaheadWanted(const std::vector<float>& frame
     if (frame_buffer.size() <= data_start + 200) {
         return false;
     }
-    FIRFilter band = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-    const size_t prime = 100;
-    for (size_t i = data_start; i < data_start + prime; ++i) band.process(frame_buffer[i]);
-    double sum_sq = 0.0;
-    size_t measured = 0;
-    for (size_t i = data_start + prime; i < frame_buffer.size(); ++i, ++measured) {
-        const float y = band.process(frame_buffer[i]);
-        sum_sq += static_cast<double>(y) * static_cast<double>(y);
-    }
-    const double window_power = sum_sq / static_cast<double>(measured);
+    const in_band::Power window = in_band::spanPower(
+        std::span<const float>(frame_buffer.data() + data_start, frame_buffer.size() - data_start),
+        in_band::kFillSamples);
+    const double window_power = window.mean;
+    const size_t measured = window.samples;
     if (!(sync_noise_ref_rms_ > 0.0f) || sync_noise_ref_samples_ == 0) {
         // The inter-chirp gap read digital silence (no noise reference): any energy is signal.
         return window_power > 0.0;
@@ -503,7 +486,7 @@ bool StreamingDecoder::mcDpskMfskLookaheadWanted(const std::vector<float>& frame
     const double noise_power =
         static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
     return !frame_policy::inBandPowerReadsAsNoise(window_power, measured, noise_power,
-                                                  sync_noise_ref_samples_, inBandNoiseBandwidthHz(), 48000.0);
+                                                  sync_noise_ref_samples_, in_band::noiseBandwidthHz(), 48000.0);
 }
 
 std::vector<size_t> StreamingDecoder::mcDpskFirstFrameStages(size_t longest) const {
@@ -798,7 +781,7 @@ bool StreamingDecoder::mcDpskUpperRungMarginTest(const std::vector<float>& frame
         (sync_noise_ref_rms_ <= 0.0f && !(mc->lastNoiseVariancePerSample() > 0.0))) {
         return false;
     }
-    // In-band noise power P (through the reference FIR, noise bandwidth B = inBandNoiseBandwidthHz)
+    // In-band noise power P (through the reference FIR, noise bandwidth B = in_band::noiseBandwidthHz)
     // is a one-sided PSD of P/B; white noise of variance v at 48 kHz has PSD v/24000. Adding (f-1)x
     // the PSD: v = (f-1) P 24000/B (the FIR's own B, not a nominal 2900 Hz, which would add
     // 0.46 dB less noise than the margin).
@@ -808,7 +791,7 @@ bool StreamingDecoder::mcDpskUpperRungMarginTest(const std::vector<float>& frame
         protocol::connection_policy::mcDpskUpMarginDbFor(mc->getModulation()));
     const double total_factor = std::pow(10.0, margin_db / 10.0);  // noise power, all of it
     double sigma =
-        std::sqrt((total_factor - 1.0) * inband_power * 24000.0 / inBandNoiseBandwidthHz());
+        std::sqrt((total_factor - 1.0) * inband_power * 24000.0 / in_band::noiseBandwidthHz());
     // The noise this frame itself carried, symbol by symbol (INV-MCDPSK-NOISE-BINS-001): every data
     // symbol gets (f-1) x ITS noise, so each loses exactly the margin - a crash's symbols and the
     // quiet ones alike. The gap's ~60 ms snapshot (the fallback) is the noise between crashes: under
@@ -819,7 +802,7 @@ bool StreamingDecoder::mcDpskUpperRungMarginTest(const std::vector<float>& frame
     const size_t sps = static_cast<size_t>(std::max(1, mc_dpsk_config_.samples_per_symbol));
     const bool shaped = levels && !levels->empty() && frame_var > 0.0;
     if (shaped) {
-        inband_power = frame_var * inBandNoiseBandwidthHz() / 24000.0;
+        inband_power = frame_var * in_band::noiseBandwidthHz() / 24000.0;
         sigma = std::sqrt((total_factor - 1.0) * frame_var);
     }
     auto sigma_at = [&](size_t i) {
@@ -1057,18 +1040,11 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
     // proved this slot holds a frame (mc_burst_next_slot_proven_): the test then only loses it.
     if (!mc_burst_next_slot_proven_ && sync_noise_ref_rms_ > 0.0f &&
         sync_noise_ref_samples_ > 0 && window.size() > 200) {
-        FIRFilter band = FIRFilter::bandpass(101, 50.0f, 2950.0f, 48000.0f);
-        for (size_t i = 0; i < 100; ++i) band.process(window[i]);
-        double sum_sq = 0.0;
-        for (size_t i = 100; i < window.size(); ++i) {
-            const float y = band.process(window[i]);
-            sum_sq += static_cast<double>(y) * static_cast<double>(y);
-        }
-        const size_t measured = window.size() - 100;
+        const in_band::Power tail = in_band::spanPower(window, in_band::kFillSamples);
         const double noise_power =
             static_cast<double>(sync_noise_ref_rms_) * static_cast<double>(sync_noise_ref_rms_);
-        if (frame_policy::inBandPowerReadsAsNoise(sum_sq / static_cast<double>(measured), measured,
-                                                  noise_power, sync_noise_ref_samples_, inBandNoiseBandwidthHz(),
+        if (frame_policy::inBandPowerReadsAsNoise(tail.mean, tail.samples,
+                                                  noise_power, sync_noise_ref_samples_, in_band::noiseBandwidthHz(),
                                                   static_cast<double>(kSampleRateHz))) {
             LOG_MODEM(INFO, "[%s] MC-DPSK compact burst tail after %d frame(s)",
                       log_prefix_.c_str(), mc_burst_frames_decoded_);

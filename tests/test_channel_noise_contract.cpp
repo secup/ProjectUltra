@@ -25,6 +25,7 @@
 // truth H. The test distinguishes the two by measuring the noise PSD shape through
 // a deliberately frequency-selective channel.
 
+#include "ultra/in_band.hpp"
 #include "ota_channel_core/models.hpp"
 
 #include <algorithm>
@@ -37,9 +38,7 @@ namespace {
 
 using Complex = std::complex<float>;
 using ultra::ota_channel_core::WattersonChannel;
-using ultra::ota_channel_core::kModemInBandNoisePowerFraction;
 using ultra::ota_channel_core::kModemReferenceRms;
-using ultra::ota_channel_core::modemBandpassFirCoefficients;
 using ultra::ota_channel_core::modemReferenceNoiseStddev;
 
 int g_failures = 0;
@@ -104,7 +103,7 @@ double meanSquare(const std::vector<float>& x, size_t skip = 0) {
 
 // Apply the convention-defining bandpass and return the retained power.
 double inBandPower(const std::vector<float>& x) {
-    const std::vector<float> coeffs = modemBandpassFirCoefficients();
+    const std::vector<float>& coeffs = ultra::in_band::coefficients();
     std::vector<float> filtered;
     filtered.reserve(x.size());
     std::vector<float> delay(coeffs.size(), 0.0f);
@@ -179,13 +178,13 @@ int main() {
           "injected per-real-sample noise power == modemReferenceNoiseStddev^2",
           toDb(measured_var), toDb(expected_var));
 
-    // ---- Link 2: the bandpass retains exactly kModemInBandNoisePowerFraction.
+    // ---- Link 2: the bandpass retains exactly in_band::noisePowerFraction() (B / (fs/2)).
     const double in_band = inBandPower(noise);
     const double measured_fraction = in_band / measured_var;
-    check(std::abs(toDb(measured_fraction) - toDb(kModemInBandNoisePowerFraction)) <
+    check(std::abs(toDb(measured_fraction) - toDb(ultra::in_band::noisePowerFraction())) <
               kToleranceDb,
-          "bandpass retains kModemInBandNoisePowerFraction of broadband noise",
-          toDb(measured_fraction), toDb(kModemInBandNoisePowerFraction));
+          "bandpass retains in_band::noisePowerFraction() of broadband noise",
+          toDb(measured_fraction), toDb(ultra::in_band::noisePowerFraction()));
 
     // ---- Link 3: the whole convention closes -- requested --snr IS in-band SNR.
     // Signal reference power is kModemReferenceRms^2 by definition of the constant.

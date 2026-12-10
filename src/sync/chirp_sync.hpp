@@ -14,6 +14,7 @@
 // - Total duration: ~1.5 seconds
 // - Detection via FFT-based matched filter correlation (fast!)
 
+#include "ultra/band_plan.hpp"
 #include "ultra/types.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
@@ -31,9 +32,9 @@ namespace sync {
 
 struct ChirpConfig {
     float sample_rate = 48000.0f;
-    float f_start = 300.0f;      // Start frequency (Hz)
-    float f_end = 2700.0f;       // End frequency (Hz)
-    float duration_ms = 500.0f;  // Chirp duration (ms)
+    float f_start = band_plan::kWideChirp.low_hz;      // Start frequency (Hz)
+    float f_end = band_plan::kWideChirp.high_hz;       // End frequency (Hz)
+    float duration_ms = band_plan::kWideChirpDurationMs;  // Chirp duration (ms)
     float gap_ms = 100.0f;       // Gap between up and down chirps (ms)
     // Raised-cosine ramp at each end of every chirp (ms; 0 = hard gating). A hard on/off at full
     // amplitude is a broadband click in any spectrogram row that contains it: -25..-29 dB of

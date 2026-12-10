@@ -106,11 +106,7 @@ std::vector<float> synthesizeIdleNoise(
 InBandReference computeInBandReference(
     const std::vector<float>& samples,
     const ultra::gui::IdleNoiseSNREstimator::Config& config) {
-    auto filter = ultra::FIRFilter::bandpass(
-        static_cast<size_t>(std::max(3, config.filter_taps)),
-        config.band_low_hz,
-        config.band_high_hz,
-        config.sample_rate);
+    auto filter = ultra::in_band::filter(config.sample_rate);
 
     const float alpha = std::clamp(config.ema_alpha, 0.0f, 1.0f);
     double window_sum_sq = 0.0;

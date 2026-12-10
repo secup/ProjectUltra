@@ -1,6 +1,7 @@
 #include "ultra/tx_burst_normalization.hpp"
 
 #include "ota_channel_core/models.hpp"
+#include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 namespace ultra::sim {
 namespace {
 
-constexpr float kPi = 3.14159265358979323846f;
 
 struct ActiveRegion {
     size_t begin = 0;
@@ -56,49 +56,6 @@ float maxAbsSample(std::span<const float> samples) {
     return peak;
 }
 
-std::vector<float> makeReferenceBandFirCoefficients() {
-    std::vector<float> coeffs(kReferenceBandFirTaps);
-    const float fc_low = kReferenceBandLowHz / kReferenceSampleRateHz;
-    const float fc_high = kReferenceBandHighHz / kReferenceSampleRateHz;
-    const int midpoint = static_cast<int>((kReferenceBandFirTaps - 1) / 2);
-
-    for (int n = 0; n < static_cast<int>(kReferenceBandFirTaps); ++n) {
-        if (n == midpoint) {
-            coeffs[static_cast<size_t>(n)] = 2.0f * (fc_high - fc_low);
-        } else {
-            const float x = kPi * static_cast<float>(n - midpoint);
-            coeffs[static_cast<size_t>(n)] =
-                (std::sin(2.0f * fc_high * x) -
-                 std::sin(2.0f * fc_low * x)) / x;
-        }
-        const float w = 2.0f * kPi * static_cast<float>(n) /
-                        static_cast<float>(kReferenceBandFirTaps - 1);
-        coeffs[static_cast<size_t>(n)] *=
-            0.42f - 0.5f * std::cos(w) + 0.08f * std::cos(2.0f * w);
-    }
-    return coeffs;
-}
-
-float processFirSample(float sample,
-                       const std::vector<float>& coeffs,
-                       std::vector<float>& delay_line,
-                       size_t& delay_idx) {
-    delay_line[delay_idx] = sample;
-
-    float out = 0.0f;
-    size_t j = delay_idx;
-    for (size_t i = 0; i < coeffs.size(); ++i) {
-        out += coeffs[i] * delay_line[j];
-        if (j == 0) {
-            j = coeffs.size();
-        }
-        --j;
-    }
-
-    delay_idx = (delay_idx + 1) % coeffs.size();
-    return out;
-}
-
 void updatePeakStats(TxBurstRmsMeasurement& result,
                      std::span<const float> samples) {
     result.peak_after_gain = 0.0f;
@@ -121,11 +78,6 @@ void updatePeakStats(TxBurstRmsMeasurement& result,
 
 }  // namespace
 
-const std::vector<float>& referenceBandFirCoefficients() {
-    static const std::vector<float> coeffs = makeReferenceBandFirCoefficients();
-    return coeffs;
-}
-
 TxBurstRmsMeasurement measureTxBurstInBandRms(std::span<const float> samples) {
     TxBurstRmsMeasurement result;
     if (samples.empty()) {
@@ -145,9 +97,7 @@ TxBurstRmsMeasurement measureTxBurstInBandRms(std::span<const float> samples) {
         return result;
     }
 
-    const auto& coeffs = referenceBandFirCoefficients();
-    std::vector<float> delay_line(coeffs.size(), 0.0f);
-    size_t delay_idx = 0;
+    FIRFilter in_band_filter = in_band::filter();
     double broadband_sum_sq = 0.0;
     double in_band_sum_sq = 0.0;
     constexpr size_t kTypicalWindow = 2400;  // 50 ms at 48 kHz
@@ -157,8 +107,7 @@ TxBurstRmsMeasurement measureTxBurstInBandRms(std::span<const float> samples) {
 
     for (size_t i = 0; i < end; ++i) {
         const float sample = samples[i];
-        const float filtered =
-            processFirSample(sample, coeffs, delay_line, delay_idx);
+        const float filtered = in_band_filter.process(sample);
         if (i >= begin) {
             broadband_sum_sq += static_cast<double>(sample) *
                                 static_cast<double>(sample);

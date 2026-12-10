@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ultra/band_plan.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -58,7 +60,8 @@ inline constexpr float chirpMultipathPhantomBoundHz(float f_start_hz, float f_en
     return static_cast<float>(kDesignMaxDelaySpreadS * rate_hz_per_s / 2.0);
 }
 inline constexpr float kWidebandChirpPhantomBoundHz =
-    chirpMultipathPhantomBoundHz(300.0f, 2700.0f, 500.0f);
+    chirpMultipathPhantomBoundHz(band_plan::kWideChirp.low_hz, band_plan::kWideChirp.high_hz,
+                                 band_plan::kWideChirpDurationMs);
 
 // A waveform sync detector reports the start of its TRAINING span, not necessarily a
 // sample already present in the window it searched.  A dual-chirp detector can legally

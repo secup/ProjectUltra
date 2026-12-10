@@ -1,6 +1,7 @@
 // multi_carrier_dpsk.cpp - MC-DPSK modulator and demodulator member functions (see the headers).
 
 #include "psk/multi_carrier_dpsk.hpp"
+#include "ultra/in_band.hpp"
 #include <limits>
 
 namespace ultra {
@@ -826,7 +827,7 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
 }
 
 // Data-aided in-band SNR: Es/N0 = a^2 / s2 per symbol, over the in-band noise bandwidth
-// (inBandNoiseBandwidthHz, the reference FIR's) - then reported DBPSK-EQUIVALENT (kMfskOverDbpskReadingDb):
+// (in_band::noiseBandwidthHz, the reference FIR's) - then reported DBPSK-EQUIVALENT (kMfskOverDbpskReadingDb):
 // every MC-DPSK threshold (the connect pick, the follow's crossings) is calibrated on the
 // DPSK frames' readings, and a 16-FSK frame carries more average power at the same peak.
 // The RATIO OF THE MEANS (mean signal over the frame's mean noise, crashes at their power). The
@@ -838,7 +839,7 @@ void MultiCarrierDPSKDemodulator::updateMfskDataAidedSNR(const MfskFrame& f) {
     const double s2 = f.s2;
     const double a2 = f.a2;
     const double snr_inband = (a2 / s2) * static_cast<double>(config_.getSymbolRate()) /
-                              inBandNoiseBandwidthHz(config_.sample_rate);
+                              in_band::noiseBandwidthHz(config_.sample_rate);
     last_data_aided_snr_valid_ = false;
     if (snr_inband > 0.0 && std::isfinite(snr_inband)) {
         last_data_aided_snr_db_ = std::clamp(
@@ -1508,21 +1509,10 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateDataOnly(SampleSpan da
 void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
     last_physical_snr_valid_ = false;
     last_physical_snr_db_ = 0.0f;
-    constexpr size_t kTaps = 101;
-    if (noise_ref_rms_ <= 0.0f || data.size() <= 2 * kTaps) {
+    if (noise_ref_rms_ <= 0.0f || data.size() <= 2 * in_band::kTaps) {
         return;
     }
-    FIRFilter rx_filter = FIRFilter::bandpass(kTaps, 50.0f, 2950.0f,
-                                              config_.sample_rate);
-    for (size_t i = 0; i < kTaps; ++i) {
-        rx_filter.process(data[i]);  // settle: the span's first samples have no history
-    }
-    double rx_power = 0.0;
-    for (size_t i = kTaps; i < data.size(); ++i) {
-        const float y = rx_filter.process(data[i]);
-        rx_power += static_cast<double>(y) * static_cast<double>(y);
-    }
-    rx_power /= static_cast<double>(data.size() - kTaps);
+    const double rx_power = in_band::spanPower(data, in_band::kTaps, config_.sample_rate).mean;
     const double p_n =
         static_cast<double>(noise_ref_rms_) * static_cast<double>(noise_ref_rms_);
     // The training span's signal-presence gate (3 dB over the reference).
@@ -1657,12 +1647,9 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
     double residual_power = 0.0;
     double rx_power = 0.0;  // raw received in-band power (physical SNR)
     size_t sample_count = 0;
-    FIRFilter signal_filter = FIRFilter::bandpass(101, 50.0f, 2950.0f,
-                                                   config_.sample_rate);
-    FIRFilter residual_filter = FIRFilter::bandpass(101, 50.0f, 2950.0f,
-                                                     config_.sample_rate);
-    FIRFilter rx_filter = FIRFilter::bandpass(101, 50.0f, 2950.0f,
-                                               config_.sample_rate);
+    FIRFilter signal_filter = in_band::filter(config_.sample_rate);
+    FIRFilter residual_filter = in_band::filter(config_.sample_rate);
+    FIRFilter rx_filter = in_band::filter(config_.sample_rate);
     // The channel estimates come from demodulateOneSymbol, which removes the dial offset with a
     // phase continuous from the frame origin; the samples still carry it. The model must put
     // it back, or a 7 Hz offset (1 rad per 1024-sample symbol) leaves the fit with the right
@@ -1850,11 +1837,11 @@ MultiCarrierDPSKDemodulator::updateDataAidedSNREstimate(const std::vector<float>
     }
 
     const double mean_rho = snr_sum / block_count;
-    // Over the reference FIR's noise bandwidth (inBandNoiseBandwidthHz, 2606 Hz), the passband
+    // Over the reference FIR's noise bandwidth (in_band::noiseBandwidthHz, 2606 Hz), the passband
     // the training estimator and the AWGN truth ratio over.
     const double snr_inband =
         mean_rho * static_cast<double>(nc) *
-        static_cast<double>(symbol_rate) / inBandNoiseBandwidthHz(config_.sample_rate);
+        static_cast<double>(symbol_rate) / in_band::noiseBandwidthHz(config_.sample_rate);
     if (snr_inband <= 0.0) {
         return;
     }
@@ -2028,7 +2015,7 @@ bool MultiCarrierDPSKDemodulator::noiseBinFadingAndSnr(const std::vector<Complex
     for (size_t k = 0; k < prof.shrunk.size(); ++k) last_noise_levels_[k] = prof.shrunk[k] / prof.mean;
     noise_bin_level_cv_ = static_cast<float>(prof.levelCv());
     // In-band SNR: nc cells of the symbol rate against the band's noise density, over the
-    // reference FIR's noise bandwidth (inBandNoiseBandwidthHz); each cell at the noise-effective
+    // reference FIR's noise bandwidth (in_band::noiseBandwidthHz); each cell at the noise-effective
     // SNR of its mean one (NoiseLevelProfile::effectiveSnr; = the ratio of the means on steady
     // noise). The profile's levels span every symbol of the frame; the mean over the valid ones.
     NoiseLevelProfile frame_prof = prof;
@@ -2037,11 +2024,11 @@ bool MultiCarrierDPSKDemodulator::noiseBinFadingAndSnr(const std::vector<Complex
     const double gamma_eff = frame_prof.effectiveSnr(gamma_mean);
     const double snr_inband = static_cast<double>(valid_carriers) * gamma_eff *
                               static_cast<double>(config_.getSymbolRate()) /
-                              inBandNoiseBandwidthHz(config_.sample_rate);
+                              in_band::noiseBandwidthHz(config_.sample_rate);
     noise_bin_mean_snr_db_ = static_cast<float>(
         10.0 * std::log10(std::max(1e-12, static_cast<double>(valid_carriers) * gamma_mean *
                                               static_cast<double>(config_.getSymbolRate()) /
-                                              inBandNoiseBandwidthHz(config_.sample_rate))));
+                                              in_band::noiseBandwidthHz(config_.sample_rate))));
     if (snr_inband > 0.0 && std::isfinite(snr_inband)) {
         last_noise_bin_snr_db_ = static_cast<float>(10.0 * std::log10(snr_inband));
         last_noise_bin_snr_valid_ = true;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ultra/band_plan.hpp"
+
 #include <complex>
 #include <cstdint>
 #include <cstring>
@@ -236,9 +238,9 @@ struct ModemConfig {
 
     // Chirp sync parameters (wideband defaults, backward compatible)
     // Narrowband mode overrides these to 1250-1750 Hz @ 1000ms
-    float chirp_f_start = 300.0f;       // Chirp start frequency (Hz)
-    float chirp_f_end = 2700.0f;        // Chirp end frequency (Hz)
-    float chirp_duration_ms = 500.0f;   // Chirp duration (ms)
+    float chirp_f_start = band_plan::kWideChirp.low_hz;    // Chirp start frequency (Hz)
+    float chirp_f_end = band_plan::kWideChirp.high_hz;     // Chirp end frequency (Hz)
+    float chirp_duration_ms = band_plan::kWideChirpDurationMs;
 
     // Simulation: TX carrier frequency offset (Hz)
     // Simulates radio tuning error - shifts ALL frequencies by this amount
@@ -342,8 +344,8 @@ inline ModemConfig narrowbandOFDM() {
     cfg.code_rate = CodeRate::R1_4;         // Most robust
     cfg.use_pilots = true;
     cfg.pilot_spacing = 10;                 // Set per session by link adaptation
-    cfg.chirp_f_start = 1250.0f;            // Narrowband chirp: 1250-1750 Hz
-    cfg.chirp_f_end = 1750.0f;
+    cfg.chirp_f_start = band_plan::kNarrowChirp.low_hz;
+    cfg.chirp_f_end = band_plan::kNarrowChirp.high_hz;
     // 500 ms sweeps: time-bandwidth product 250, ~24 dB of
     // processing gain, far above any narrowband rung's floor; CFO resolution 48 samples/Hz (5x
     // the wideband chirp's). Every coherent narrowband burst carries this anchor, so the long

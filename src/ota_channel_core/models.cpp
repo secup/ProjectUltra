@@ -1,4 +1,5 @@
 #include "ota_channel_core/models.hpp"
+#include "ultra/in_band.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 
 #define POCKETFFT_CACHE_SIZE 64
@@ -104,45 +105,20 @@ float modemReferenceBroadbandNoiseStddev(float broadband_snr_db) {
 }
 
 
-float processFirSample(float sample,
-                       const std::vector<float>& coeffs,
-                       std::vector<float>& delay_line,
-                       size_t& delay_idx) {
-    delay_line[delay_idx] = sample;
-
-    float out = 0.0f;
-    size_t j = delay_idx;
-    for (size_t i = 0; i < coeffs.size(); ++i) {
-        out += coeffs[i] * delay_line[j];
-        if (j == 0) {
-            j = coeffs.size();
-        }
-        --j;
-    }
-
-    delay_idx = (delay_idx + 1) % coeffs.size();
-    return out;
-}
-
 double measureLoopInBandPower(std::span<const float> loop) {
     if (loop.empty()) {
         return 0.0;
     }
 
-    const std::vector<float> coeffs = modemBandpassFirCoefficients();
-    std::vector<float> delay_line(coeffs.size(), 0.0f);
-    size_t delay_idx = 0;
+    FIRFilter fir = in_band::filter();
 
     const size_t measurement_samples =
         std::min(std::max(loop.size(), static_cast<size_t>(kDefaultSampleRate)),
                  kRealHfLoopPowerProbeSamples);
-    const size_t warmup_samples = coeffs.size();
+    const size_t warmup_samples = in_band::kTaps;
     double sum_sq = 0.0;
     for (size_t i = 0; i < warmup_samples + measurement_samples; ++i) {
-        const float filtered = processFirSample(loop[i % loop.size()],
-                                                coeffs,
-                                                delay_line,
-                                                delay_idx);
+        const float filtered = fir.process(loop[i % loop.size()]);
         if (i >= warmup_samples) {
             sum_sq += static_cast<double>(filtered) * static_cast<double>(filtered);
         }
@@ -241,14 +217,9 @@ std::runtime_error realHfLoopWavError(std::string_view path,
 
 }  // namespace
 
-std::vector<float> modemBandpassFirCoefficients() {
-    const auto& coeffs = ultra::sim::referenceBandFirCoefficients();
-    return std::vector<float>(coeffs.begin(), coeffs.end());
-}
-
 float modemReferenceNoiseStddev(float snr_db) {
     return modemReferenceBroadbandNoiseStddev(
-        snr_db - static_cast<float>(kModemBroadbandToInBandSnrOffsetDb));
+        snr_db - static_cast<float>(in_band::broadbandToInBandDb()));
 }
 
 const char* channelTypeName(ChannelType type) {
