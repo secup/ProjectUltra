@@ -41,9 +41,10 @@ const std::vector<CurvePoint>& wideband5PassCurve();
 // other tones. h = 0..8 dB.
 const std::vector<CurvePoint>& mcDpsk8x1024Curve();
 
-// MC-DPSK decode threshold in the same tone-band domain: the measured in-band (3 kHz) AWGN floor
+// MC-DPSK decode threshold in the same tone-band domain: the measured in-band AWGN floor
 // (DBPSK R1/4 -6 dB on the GUI gate; DQPSK +2.5 dB over DBPSK, the differential BPSK->QPSK gap,
-// connection_policy.hpp) moved into the tones' bands, 10 log10(3000 / (carriers * 2 * baud)).
+// connection_policy.hpp) moved into the tones' bands, 10 log10(B / (carriers * 2 * baud)), B the
+// in-band noise bandwidth (in_band::noiseBandwidthHz, 2606.1 Hz).
 float mcDpskToneBandThresholdDb(bool dqpsk, int carriers, int samples_per_symbol);
 
 struct Choice;
