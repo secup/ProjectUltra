@@ -1479,9 +1479,9 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
             rx_reassembly_epoch_ = frame_epoch;
         }
         // Fragment with MORE_FRAG - accumulate, up to the largest object a sender makes.
+        // The sum is tested before the append: an object past the bound is never held.
         if (rx_reassembly_overflow_) return;
-        rx_reassembly_buffer_.insert(rx_reassembly_buffer_.end(), payload.begin(), payload.end());
-        if (rx_reassembly_buffer_.size() > kMaxObjectWireBytes) {
+        if (rx_reassembly_buffer_.size() + payload.size() > kMaxObjectWireBytes) {
             LOG_MODEM(WARN,
                       "Connection: RX object past %zu bytes (no sender makes one); discarding it, "
                       "its remaining fragments dropped",
@@ -1491,6 +1491,7 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
             rx_reassembly_overflow_ = true;
             return;
         }
+        rx_reassembly_buffer_.insert(rx_reassembly_buffer_.end(), payload.begin(), payload.end());
         LOG_MODEM(DEBUG, "Connection: Accumulated fragment (%zu bytes, buffer now %zu bytes)",
                   payload.size(), rx_reassembly_buffer_.size());
         return;
@@ -1504,7 +1505,10 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
     burst_activity_ = BurstActivity{};
 
     // Final or single frame
-    if (rx_reassembly_active_ && rx_reassembly_overflow_) {
+    // ...and never delivered: a final fragment that would take the object past the bound ends it.
+    if (rx_reassembly_active_ &&
+        (rx_reassembly_overflow_ ||
+         rx_reassembly_buffer_.size() + payload.size() > kMaxObjectWireBytes)) {
         LOG_MODEM(WARN, "Connection: final fragment of an oversized RX object; discarded");
         rx_reassembly_buffer_.clear();
         rx_reassembly_active_ = false;

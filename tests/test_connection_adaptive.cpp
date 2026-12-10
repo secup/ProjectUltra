@@ -3597,6 +3597,38 @@ void test_object_size_bound_on_both_ends() {
     CHECK(got.size() == 1 && got.front() == Bytes({'o', 'k'}) &&
               rx.getState() == ConnectionState::CONNECTED,
           "the session goes on: the next object arrives whole");
+
+    // Object sizes the fragment size does not divide: `total` wire bytes in `frag`-byte fragments,
+    // the last one FINAL. Returns the largest reassembly held and whether anything was delivered.
+    auto stream = [&](size_t total, size_t frag, uint8_t object_id) {
+        got.clear();
+        size_t held = 0;
+        for (size_t off = 0; off < total; off += frag) {
+            const size_t n = std::min(frag, total - off);
+            Bytes f(n, 0x33);
+            if (off == 0) {
+                f[0] = static_cast<uint8_t>(PayloadType::BINARY_OBJECT);
+                f[1] = object_id;
+            }
+            ConnectionAdaptiveTestAccess::deliverDataPayload(rx, f, off + n < total);
+            held = std::max(held, ConnectionAdaptiveTestAccess::rxReassemblyBytes(rx));
+        }
+        return held;
+    };
+    const size_t odd = 65537;  // does not divide 2^24
+    size_t held = stream(kMaxObjectWireBytes + 5 * odd, odd, 11);
+    std::cout << "  MORE_FRAG past the bound in " << odd << "-byte fragments: peak " << held << ", delivered "
+              << got.size() << "\n";
+    CHECK(held <= kMaxObjectWireBytes && got.empty(),
+          "an object past the bound is never held or delivered, whatever the fragment size");
+    // The final fragment alone takes it past: limit - 10 held, then a FINAL of 11 bytes.
+    held = stream(kMaxObjectWireBytes + 1, kMaxObjectWireBytes - 10, 12);
+    CHECK(held <= kMaxObjectWireBytes && got.empty(),
+          "a final fragment that takes the object past the bound discards it");
+    // Exactly the bound arrives whole.
+    held = stream(kMaxObjectWireBytes, odd, 13);
+    CHECK(got.size() == 1 && got.front().size() == kMaxObjectWireBytes - kMessageObjectPrefixBytes,
+          "an object of exactly the bound arrives whole");
 }
 
 void test_binary_geometry_regrid_resumes_from_confirmed_prefix() {
