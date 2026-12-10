@@ -175,6 +175,7 @@ bool TNCServer::start() {
     iamalive_override_accum_ms_ = 0;
     buffer_override_accum_ms_ = 0;
     cmd_line_buffer_.clear();
+    cmd_line_overflow_ = false;
     cmd_tx_buffer_.clear();
     data_tx_buffer_.clear();
     {
@@ -470,6 +471,7 @@ void TNCServer::onCmdListenerReady() {
         resetSession();
         cmd_client_fd_ = fd;
         cmd_line_buffer_.clear();
+        cmd_line_overflow_ = false;
         real_tick_accum_ms_ = 0;
         iamalive_override_accum_ms_ = 0;
         buffer_override_accum_ms_ = 0;
@@ -588,6 +590,7 @@ void TNCServer::evictCmdClient(bool host_left) {
     closeClientFd(cmd_client_fd_);
     closeClientFd(data_client_fd_);
     cmd_line_buffer_.clear();
+    cmd_line_overflow_ = false;
     cmd_tx_buffer_.clear();
     data_tx_buffer_.clear();
     resetSession();
@@ -731,6 +734,7 @@ void TNCServer::closeServerFds() {
         closeFd(wakeup_write_fd_);
     }
     cmd_line_buffer_.clear();
+    cmd_line_overflow_ = false;
     cmd_tx_buffer_.clear();
     data_tx_buffer_.clear();
     bound_cmd_port_.store(0);
@@ -850,6 +854,15 @@ void TNCServer::dispatchModemEvent(const TNCEvent& event) {
 void TNCServer::processControlBytes(const uint8_t* bytes, size_t size) {
     for (size_t i = 0; i < size; ++i) {
         const char ch = static_cast<char>(bytes[i]);
+        if (ch == '\r' && cmd_line_overflow_) {
+            // The whole overlong line is one refused command: one WRONG (a line holding a CR is
+            // WRONG, handleControlLine), and none of its text runs (BUG-TNC-OVERLONG-LINE-TAIL-RUNS).
+            LOG_WARN("TNC", "host->tnc: command line over %zu bytes refused", kMaxControlLine);
+            session_->handleControlLine("\r");
+            cmd_line_buffer_.clear();
+            cmd_line_overflow_ = false;
+            continue;
+        }
         if (ch == '\r') {
             // Trace every host->TNC command (VARA-HF host commands from Winlink Express / Pat)
             // for debugging the dialogue. Low volume (a few per connection); INFO so it shows
@@ -865,9 +878,13 @@ void TNCServer::processControlBytes(const uint8_t* bytes, size_t size) {
         if (ch == '\n') {
             continue;
         }
+        if (cmd_line_overflow_) {
+            continue;
+        }
         if (cmd_line_buffer_.size() >= kMaxControlLine) {
-            session_->handleControlLine("");
+            // Past the limit the rest of the line is the host's text, not a command: drop it to the CR.
             cmd_line_buffer_.clear();
+            cmd_line_overflow_ = true;
             continue;
         }
         cmd_line_buffer_.push_back(ch);

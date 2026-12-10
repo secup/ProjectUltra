@@ -3,6 +3,18 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TNC-OVERLONG-LINE-TAIL-RUNS (FIXED 2026-12-10; found in the Windows bug sweep's TNC audit) — P2 (TNC): the tail of an overlong command line ran as a command
+**Root cause:** `TNCServer::processControlBytes` capped a command line at 4096 bytes by calling
+`handleControlLine("")` (which answers nothing), clearing the buffer and dropping the byte that struck the limit -
+and went on collecting: the rest of the line (the host's own text, e.g. a long SENDMSG body) became a new line that
+ran at the CR. The host got no reply to its command and one to a fragment it never sent; a fragment starting with a
+verb (DISCONNECT, ABORT, CONNECT ...) executed.
+**Fix:** past the limit the server discards everything to the CR (`cmd_line_overflow_`, reset with the line buffer
+on every client change) and answers the whole line with one WRONG.
+**Evidence:** `TNCServer` "an overlong command line is refused whole, its tail never runs": a connected session sends
+`SENDMSG` + 4088 bytes + `x` + `DISCONNECT`. Before: the reply was not WRONG (the tail ran); after: one WRONG, the
+next VERSION gets its own reply, the modem's disconnect is never called. ctest 186/186 (Windows Release).
+
 ### BUG-STOP-TX-NAKS-OWN-PEER (FIXED 2026-12-10; found in the Windows bug sweep's session-lifecycle audit) — P2 (handshake, GUI): Stop TX on a half-open responder made it refuse its own peer
 **Root cause:** `Connection::abortTxNow` (the GUI's Stop TX, `App::stopTxNow`) keeps a CONNECTED session
 established but cleared `connect_ack_frame_` and `responder_handshake_wait_ms_` - a leftover from when the cached
