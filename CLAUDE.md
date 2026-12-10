@@ -8,6 +8,7 @@
 2. `cat docs/PROJECT_GOALS.md` — mission, priorities, throughput/reliability targets, task filter
 3. `cat docs/KNOWN_BUGS.md` — active bugs you must not re-discover
 4. `git log --oneline -10` — recent commits
+5. `cat docs/STATUS.md` — now / next / done; the refactor plan is `docs/ARCHITECTURE_PLAN.md` (feature freeze, Mac = receiver side, Windows = call side)
 
 **Before modifying ANY code:** read `docs/AI_COLLABORATION.md`, `docs/PROJECT_GOALS.md`, and `docs/INVARIANTS.md` (critical rules — violating them causes subtle bugs).
 
