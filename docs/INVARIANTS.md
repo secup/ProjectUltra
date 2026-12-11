@@ -2037,6 +2037,13 @@ paragraphs on `channelSnrDb` and the physical cap are kept as history.
 `ModemEngine::setRawDataCallback`). Never re-read a frame's SNR from `getStats()`: its live overlay
 puts the primary decoder's last OFDM reading on the snapshot, so a frame the other dual-listen decoder
 delivered was fed as that stale OFDM reading (BUG-SNR-READING-OVERLAY, fixed 2026-12-10).
+The frame's fading reading travels the same way (2026-12-11): `SnrReading::fading_index` is the fading
+index of the decoder that decoded the frame, as it held it at the hand-off (`deliverFrame(result,
+source)`), NaN when that decoder has measured none. Never read a frame's fading from
+`ModemEngine::getFadingIndex()` / `hasFadingIndex()` (the primary decoder's, for displays): the idle
+receiver's CONNECT after a close was fed the reset session decoder's "unmeasured"
+(BUG-IDLE-RECEIVER-CONNECT-NO-FADING). A delivered burst group feeds its deliverer's
+(`getGroupFadingIndex`). CTest `CloseGraceCall` pins the idle receiver's CONNECT.
 
 The reading carries its level, the waveform it was taken on. The level comes from the transmitter: each
 waveform leaves a peak-limited transmitter at its own average level under the peak.

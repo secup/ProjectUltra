@@ -20,7 +20,7 @@ namespace v2 = protocol::v2;
 // FRAME DELIVERY AND NOTIFICATION
 // ============================================================================
 
-bool ModemEngine::deliverFrame(const DecodeResult& result) {
+bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecoder& source) {
     const Bytes& frame_data = result.frame_data;
     // The station's LIVE callsign (setLocalCallsign; tracks runtime MYCALL changes), never the log
     // label: a label used as the address filter dropped frames addressed to the operator's current
@@ -34,7 +34,8 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
         return false;
     }
 
-    const SnrReading reading = frameSnrReading(result);
+    SnrReading reading = frameSnrReading(result);
+    if (source.hasLastFadingIndex()) reading.fading_index = source.getLastFadingIndex();
     const int64_t heard_ms = clock_.ms();
     // channel_db is the value a consumer acts on (a bound's edge when the reading is outside its
     // estimator's certified range); ch_status and ch_est_db say which, and what was read.
@@ -49,14 +50,19 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
     // rx_sample: the station clock when the frame was delivered - the receive audio fed so far, so
     // the frame ends at or before that sample of the station's receive recording (`-rec`
     // <base>_rx.f32 holds exactly the fed samples). tools/rig_snr_truth.py places frames with it.
-    char fields[320];
+    // fading: the delivering decoder's reading (SnrReading::fading_index), absent when unmeasured.
+    char fading_field[32] = "";
+    if (std::isfinite(reading.fading_index)) {
+        std::snprintf(fading_field, sizeof(fading_field), ",\"fading\":%.3f", reading.fading_index);
+    }
+    char fields[352];
     std::snprintf(fields, sizeof(fields),
                   "{\"snr_db\":%.1f,\"cfo_hz\":%.1f,"
                   "\"cw_ok\":%d,\"cw_failed\":%d,"
-                  "\"snr_source\":\"%s\"%s,\"wf\":\"%s\",\"rx_sample\":%llu}",
+                  "\"snr_source\":\"%s\"%s%s,\"wf\":\"%s\",\"rx_sample\":%llu}",
                   result.snr_db, result.cfo_hz,
                   result.codewords_ok, result.codewords_failed,
-                  snrSourceToString(result.snr_source), channel_field,
+                  snrSourceToString(result.snr_source), channel_field, fading_field,
                   result.decoded_mcdpsk ? modulationToString(result.decoded_mcdpsk_mod) : "OFDM",
                   static_cast<unsigned long long>(clock_.samples()));
     ultra::diagnostics::DiagnosticsRecorder::instance().emitText(

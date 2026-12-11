@@ -126,7 +126,7 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
   - callbacks are rewired while the decode thread may be calling them;
   - nested ring mutexes (a latent deadlock);
   - the TX filter is rebuilt without the TX lock while a transmission renders.
-- **B7** Frames found by the listener or idle decoder reach the protocol carrying the primary decoder's SNR and fading.
+- **B7** Frames found by the listener or idle decoder reach the protocol carrying the primary decoder's SNR and fading. **SNR fixed 2026-12-10** (INV-SNR-READING-001), **fading fixed 2026-12-11** (`SnrReading::fading_index`, the source decoder's; BUG-IDLE-RECEIVER-CONNECT-NO-FADING). Left: the binding's Doppler coherence verdict (`setChannelCoherence`) still reads the primary decoder - OFDM-only, and a listener's frame that moves the session flips the pair first; a listener's OFDM control frame that does not would carry the primary's verdict.
 - **B8** D8PSK can be selected in settings but is broken end to end.
 - **B9** The light-sync thresholds are keyed on QPSK/BPSK, so 8PSK through 64QAM get the non-coherent thresholds. **Fixed 2026-12-11 (4f8d74b0, BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION):** the rule reads only the grid and the window; GUI A/B neutral.
 - **B10** On the decode thread, every failed OFDM data frame at a rate other than R1/4 rebuilds the LDPC decoder twice, about 50-75 ms on a Pi 5. This is a salvage path for a frame type that was deleted. **Fixed 2026-12-11 (eb5bc532, Layer 5 slice 1):** the session-rate tries are deleted; the R1/4 salvage stays.

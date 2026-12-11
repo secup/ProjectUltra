@@ -64,6 +64,11 @@ struct SnrReading {
     // The frame's channel SNR on the one scale (ultra/snr_scale.hpp, INV-SNR-SCALE-001): comparable
     // across waveforms as it stands, no per-level offset.
     snr_scale::ChannelSnr channel;
+    // The fading index of the decoder that decoded the frame, as that decoder held it when it handed
+    // the frame over (class scale, protocol::kFading*Max); NaN when that decoder has measured none.
+    // Never another decoder's: the idle receiver's CONNECT reached the protocol with the reset session
+    // decoder's "unmeasured" (BUG-IDLE-RECEIVER-CONNECT-NO-FADING, INV-SNR-READING-001).
+    float fading_index = std::numeric_limits<float>::quiet_NaN();
 
     bool valid() const { return std::isfinite(db) && source != SNRSource::NONE; }
 };

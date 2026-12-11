@@ -134,9 +134,14 @@ public:
     LoopbackStats getStats() const;
     DecoderStats getDecoderStats() const;
     bool isSynced() const;
+    // The PRIMARY decoder's fading index (displays). A delivered frame carries its own decoder's
+    // (SnrReading::fading_index), a delivered group its deliverer's (getGroupFadingIndex).
     float getFadingIndex() const;  // Fading index from per-carrier variance (0-1)
     // Whether the primary decoder ever measured one (StreamingDecoder::hasLastFadingIndex).
     bool hasFadingIndex() const;
+    // The fading index of the decoder that delivered the group (groupDecoder(), the same scope as the
+    // four below); NaN when it has measured none.
+    float getGroupFadingIndex() const;
     // Doppler coherence (Good/Moderate discriminator) from the OFDM demodulator.
     float getDopplerCoherenceScore() const;
     // EVM rate selector: every data frame's EVM SNR of the group just delivered to the
@@ -859,7 +864,8 @@ private:
     // Returns false when a valid frame is addressed to another station (including
     // our own reflected TX).  Callers must suppress protocol/UI/diagnostic receive
     // notifications for such frames.
-    bool deliverFrame(const DecodeResult& result);
+    // `source` is the decoder that decoded the frame: its fading reading rides the frame's SnrReading.
+    bool deliverFrame(const DecodeResult& result, const StreamingDecoder& source);
     // One phy "burst.frame" journal record per member of a delivered OFDM burst group (decoded or
     // not): its channel SNR and EVM SNR, and the station clock at delivery. The group bypasses
     // deliverFrame, so without it a session's OFDM data frames left no per-frame reading in the journal

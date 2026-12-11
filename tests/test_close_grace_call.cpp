@@ -106,6 +106,8 @@ struct Station {
     StationCore core;
     std::vector<Keyed> keyed;
     WaveformMode negotiated = WaveformMode::AUTO;
+    // The fading reading each CONNECT reached the protocol with (NaN: unmeasured), in order.
+    std::vector<float> connect_fading;
 
     Station() : core(m, p) {
         m.setLogPrefix("BRAVO");
@@ -120,7 +122,12 @@ struct Station {
         };
         fe.tx_active = [] { return false; };
         fe.on_mode_negotiated = [this](WaveformMode mode) { negotiated = mode; };
-        core.install(std::move(fe));
+        ModemProtocolFrontendHooks hooks;
+        hooks.before_rx_data = [this](const Bytes& data, float, float fading, SNRSource, bool, float) {
+            const auto h = v2::parseHeader(data);
+            if (h.valid && h.type == v2::FrameType::CONNECT) connect_fading.push_back(fading);
+        };
+        core.install(std::move(fe), std::move(hooks));
     }
 
     // The audio thread and the station tick (which ticks the protocol by the audio fed), 20 ms at a time.
@@ -158,6 +165,8 @@ bool answerCall(Station& b, bool narrowband, uint32_t seed, const std::string& t
               (narrowband ? narrowAudio(b.keyed.back().audio) : wideAudio(b.keyed.back().audio)),
           tag + ": the CONNECT is answered with a " + (narrowband ? "narrowband" : "wideband") +
               " CONNECT_ACK");
+    check(!b.connect_fading.empty() && std::isfinite(b.connect_fading.back()),
+          tag + ": the CONNECT reaches the protocol with its fading reading");
     const bool connected = b.p.getState() == ConnectionState::CONNECTED;
     const bool on_band = narrowband ? b.negotiated == WaveformMode::OFDM_NARROW
                                     : b.negotiated == WaveformMode::OFDM_CHIRP;
@@ -212,7 +221,12 @@ void graceAnswersCall(bool session_narrow, bool caller_narrow, uint32_t seed) {
     // The caller's CONNECT: the grace ends at once and the CONNECT is answered on its own bandwidth,
     // a new session on the caller's bandwidth.
     const size_t before_call = b.keyed.size();
+    const size_t connects_before = b.connect_fading.size();
     b.hear(onAir(connectFrom(caller_narrow), seed + 7, 6.0));
+    // The idle receiver decoded it: it reaches the protocol with that decoder's fading reading, not
+    // the session decoder's (reset by the close: unmeasured), BUG-IDLE-RECEIVER-CONNECT-NO-FADING.
+    check(b.connect_fading.size() > connects_before && std::isfinite(b.connect_fading.back()),
+          tag + ": the grace caller's CONNECT reaches the protocol with the idle receiver's fading reading");
     check(!b.p.closeGraceActive() && !b.m.closeGraceReceiveActive(),
           tag + ": the CONNECT ends the grace, and the idle receiver stops with it");
     const auto answers = b.answersSince(before_call);

@@ -1273,6 +1273,12 @@ bool ModemEngine::hasFadingIndex() const {
     return streaming_decoder_ && streaming_decoder_->hasLastFadingIndex();
 }
 
+float ModemEngine::getGroupFadingIndex() const {
+    const StreamingDecoder* d = groupDecoder();
+    return (d != nullptr && d->hasLastFadingIndex()) ? d->getLastFadingIndex()
+                                                     : std::numeric_limits<float>::quiet_NaN();
+}
+
 std::vector<float> ModemEngine::getLastGroupTemporalCvFrames() const {
     StreamingDecoder* d = groupDecoder();
     return d ? d->getLastGroupTemporalCvFrames() : std::vector<float>{};

@@ -3,6 +3,38 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-IDLE-RECEIVER-CONNECT-NO-FADING (fixed 2026-12-11) — P3: a CONNECT heard by the close-grace idle receiver reaches the protocol without its fading reading
+**Found by:** the TNC `reconnect` scenario (`tools/tnc_scenario.py --scenario reconnect --channel good --snr-db 10`,
+seeds 1-2, both e9484c17 and main cd63eb65). Session 2's CONNECT, 3 s after the first session's DISCONNECT, is
+decoded by the idle receiver (`[BRAVO/idle] MC-DPSK fixed CONNECT decode SUCCESS`, `temporal fading 0.129` in its
+own demodulator), then fed as `SNR feed: CONNECT ... 4.2 dB ... fading=nan`.
+**Cause:** the binding takes the fading from `ModemEngine::getFadingIndex()` / `hasFadingIndex()`, which read
+`streaming_decoder_` (the session decoder, reset by the disconnect, `StreamingDecoder: Mode=MC-DPSK
+(disconnected), reset`). `deliverIdleReceiverFrame` (modem_dual_listen.cpp) delivers the idle decoder's frame,
+but that decoder's reading never reaches the binding. The half-open path delivers through the same function.
+**Effect:** the responder's entry pick has no fading reading in the pool and falls back to `fading_index_`:
+- on main, the previous session's 0.38: CONNECT_ACK `peer_fading=0.20` (the shrunk entry value), the right
+  channel by luck;
+- since BUG-FADING-READING-LEAKS-ACROSS-SESSIONS was fixed, the 0.0 default, the same as a fresh station's
+  first session: classed AWGN, CONNECT_ACK `peer_fading=0.00`. Both runs picked QPSK R1/4 at 10 dB; the class
+  matters for the entry column / R2/3 cap from ~12 dB.
+
+**UPDATE 2026-12-11 (protocol half done):** an entry pick without a reading is now "unmeasured": it is
+classed fading and the CONNECT_ACK byte says unknown (CHANGELOG 2026-12-11). Open for the receiver half.
+**Fix (receiver side, Layer 5):** the frame's own reading travels with the frame (`DecodeResult` / `SnrReading`,
+as the SNR already does, INV-SNR-READING-001), not from the session decoder's atomics. Also, an entry pick with no
+fading reading should be "unmeasured", not AWGN, and so should the CONNECT_ACK's fading byte.
+
+**FIXED 2026-12-11 (receiver half; the protocol half landed the same day):** the frame's fading reading
+travels with the frame. `SnrReading::fading_index` is the fading index of the decoder that decoded it, as
+that decoder held it at the hand-off: `ModemEngine::deliverFrame(result, source)` stamps it
+(`modem_rx_decode.cpp`); the session decoders' callback names its decoder, `deliverIdleReceiverFrame`
+names the idle receiver (`modem_dual_listen.cpp`). The binding feeds `reading.fading_index`, never
+`modem.getFadingIndex()` (the primary's, displays only); a delivered burst group feeds its deliverer's
+(`ModemEngine::getGroupFadingIndex`, `groupDecoder()`). The journal's `frame.rx` carries `fading`.
+**Verified:** CTest `CloseGraceCall` gains a check per case that the grace caller's CONNECT reaches the
+protocol with a measured fading reading: red 3/3 before the fix (NaN), green after. INV-SNR-READING-001.
+
 ### BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION (fixed 2026-12-11) — the light-LTS acceptance rule was keyed on "QPSK or BPSK"
 **Found by:** the 2026-12-04 audit (open since, P3); docs/ARCHITECTURE_PLAN.md B9. **Cause:** the decoder
 passed `is_coherent = (modulation == QPSK || BPSK)` to `signal_policy::lightSyncThresholds` (written

@@ -59,12 +59,12 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // dual-listen decoder delivered (BUG-SNR-READING-OVERLAY).
             const float snr_db = reading.db;
             const SNRSource snr_source = reading.source;
-            // A decoder that never measured a fading index (dual-listen's MC-DPSK decoder in a
-            // fallback spell) reports 0.0 = unmeasured; passed on, it would tell the connection the
-            // channel was AWGN and the up-crossing pick would judge a fading channel in the AWGN
-            // class (BUG-FOLLOW-SPELL-FADING-AWGN).
-            const float fading = modem.getFadingIndex();
-            const float measured_fading = modem.hasFadingIndex() ? fading : NAN;
+            // The fading reading of the decoder that decoded the frame (SnrReading::fading_index), NaN
+            // when it measured none: a decoder that never measured one (dual-listen's MC-DPSK decoder
+            // in a fallback spell) would otherwise tell the connection the channel was AWGN
+            // (BUG-FOLLOW-SPELL-FADING-AWGN), and the primary's reading on another decoder's frame was
+            // the wrong decoder's (BUG-IDLE-RECEIVER-CONNECT-NO-FADING).
+            const float measured_fading = reading.fading_index;
             // A reading of a stranger's frame (another QSO, a third station in ours) is not a reading
             // of this link: it sets no SNR and enters no pool (A4).
             const bool our_link = protocol.rxFrameMeasuresOurLink(data);
@@ -151,7 +151,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             if (hooks.before_rx_data || hooks.after_rx_data) {
                 // NaN when the decoder measured none: the ACK staircase skips it
                 // (BUG-ACK-STAIRCASE-UNMEASURED-FADING), as setChannelQuality does above.
-                const float measured_fading = modem.hasFadingIndex() ? modem.getFadingIndex() : NAN;
+                const float measured_fading = modem.getGroupFadingIndex();
                 // stats.snr_db/snr_source are stats-queue-drained and stay stale on
                 // this path (measured: frozen at the handshake mcdpsk reading while
                 // fading updated live) — the decoder's lock-free last-broadband

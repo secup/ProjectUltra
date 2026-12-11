@@ -93,7 +93,7 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
                 }
             }
             if (decode_observer_) decode_observer_(result);
-            if (deliverFrame(result)) {
+            if (deliverFrame(result, *decoder)) {
                 notifyFrameParsed(result.frame_data, result.frame_type);
             }
         } else if (!result.success && result.codewords_failed > 0) {
@@ -242,8 +242,8 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
 }
 
 // A frame the idle receiver decoded, delivered with the evidence a session decoder's frame carries
-// (wireDecoderCoreCallbacks): the protocol reads the frame's SNR and physical reading from the
-// engine's stats and the primary decoder. Delivered without them, a CONNECT that ended the close
+// (wireDecoderCoreCallbacks): the frame's SNR reading and the idle receiver's fading reading ride the
+// frame (deliverFrame), its physical reading goes to the primary decoder's ring. Delivered without them, a CONNECT that ended the close
 // grace was negotiated on a 0 dB "none" reading - the primary decoder had just been reset for idle -
 // and every such call opened on MC-DPSK 16-FSK-F at 28 dB. After the grace
 // the primary is fresh, so its physical-SNR ring then holds exactly this CONNECT's reading, as when
@@ -257,7 +257,9 @@ void ModemEngine::deliverIdleReceiverFrame(const DecodeResult& r) {
         streaming_decoder_->notePhysicalSnrSample(mcDpskPhysicalSampleOf(r, r.physical_snr_db));
     }
     if (decode_observer_) decode_observer_(r);
-    if (deliverFrame(r)) notifyFrameParsed(r.frame_data, r.frame_type);
+    // The idle receiver decoded it: its fading reading rides the frame (the session decoder's was reset
+    // by the close, BUG-IDLE-RECEIVER-CONNECT-NO-FADING).
+    if (idle_rx_ && deliverFrame(r, *idle_rx_)) notifyFrameParsed(r.frame_data, r.frame_type);
 }
 
 // One pass of the idle receiver: decode, then drop its queue - what a reason asks for went through

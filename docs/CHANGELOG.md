@@ -13,6 +13,44 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: A frame's fading reading is its own decoder's (BUG-IDLE-RECEIVER-CONNECT-NO-FADING, receiver half; ARCHITECTURE_PLAN B7)
+
+**What was broken:** the modem->protocol binding fed every frame's fading from
+`ModemEngine::getFadingIndex()` / `hasFadingIndex()`, the PRIMARY session decoder's reading, whichever
+decoder had decoded the frame. A CONNECT the idle receiver heard after a close (the close grace, or the
+half-open responder's repeated CONNECT) reached the protocol with the session decoder's reading - reset
+by the close, so "unmeasured" (`SNR feed: CONNECT ... fading=nan`, TNC `reconnect` scenario) - though
+the idle receiver had measured it (`temporal fading 0.129` in its own demodulator). The SNR already
+travelled with the frame (INV-SNR-READING-001); the fading did not.
+
+**What changed:**
+- `SnrReading::fading_index` (`include/ultra/snr_reading.hpp`): the fading index of the decoder that
+  decoded the frame, as it held it at the hand-off; NaN when that decoder has measured none.
+- `ModemEngine::deliverFrame(result, source)` stamps it from `source` (`modem_rx_decode.cpp`); the
+  session decoders' frame callback passes its own decoder, `deliverIdleReceiverFrame` the idle receiver
+  (`modem_dual_listen.cpp`). The journal's `frame.rx` record carries it as `fading` (absent when
+  unmeasured).
+- The binding (`modem_protocol_binding.hpp`) feeds `reading.fading_index` to the protocol and the
+  front-end hooks (the tone-ACK staircase), and a delivered burst group its deliverer's
+  (`ModemEngine::getGroupFadingIndex`, `groupDecoder()`, the scope its EVM and channel SNR already use).
+  `getFadingIndex()` stays for displays.
+
+**Why it is right:** delivery is synchronous on the decoding decoder's thread, so a primary decoder's
+frame carries exactly what the binding read before (the same atomics at the same instant); a
+listener's data frame flips the pair before delivery (`noteListenerDelivery`), so it also carried its
+own. Only frames of a decoder that was not the primary at delivery change: the idle receiver's, and a
+listener's control frames.
+
+**Verified:** CTest `CloseGraceCall` (three sessions: wideband/wideband, wideband/500 Hz, 500 Hz/wideband)
+now checks that the first CONNECT and the grace caller's CONNECT reach the protocol with a measured
+fading reading: the grace caller's check was red in 3/3 before the fix (NaN), green after. Targeted
+ctest (CloseGrace, DualListen, ConnectAckTone, StationCore, TNC, ProtocolHarness, EngineTrace, Monitor,
+CallSetup, FastHandshake, CallBandwidth, CliLoopback, SnrTruth*): 62/62. INV-SNR-READING-001 extended;
+MAP "SNR reading" row; ARCHITECTURE_PLAN B7 annotated (left: the binding's Doppler coherence verdict
+still reads the primary).
+
+---
+
 ## 2026-12-11: An entry pick without a fading reading is "unmeasured": classed fading, "unknown" on the CONNECT_ACK
 
 **What was broken** (BUG-IDLE-RECEIVER-CONNECT-NO-FADING, the protocol half): a responder whose handshake
