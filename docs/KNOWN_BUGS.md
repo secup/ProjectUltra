@@ -62,8 +62,13 @@ reads within 1 dB to +16 dB, then -1.2 dB (CONNECT) to -10.9 dB (16-FSK-F) at a 
 TX worse (DBPSK DATA -10.6). The symbol-boundary splatter of the band-limited TX was one cause (fixed:
 interiors only, 2026-12-10); the rest of the interior residual is not explained (frame timing is the
 first candidate: the fit takes the chirp's timing as exact).
+2026-12-11 (SnrTruthLinearTx, other noise draws): the ceiling is per FRAME, and bites inside the old
+certified range: at a 26 dB span two of three CONNECTs read 16.7-16.8 and the third 26.06; a DQPSK first
+frame at 15.7 dB read 13.4 (a ~16.8 dB ceiling in power sum: -2.3 dB). Same noise level, same TX audio,
+so the frame-to-frame difference is the receive timing - the candidate above. The certified range is
+now -6..+10 dB (the ceiling's 1 dB point, 10.9 dB).
 **Impact:** small: it is routed only for a frame that did not decode (`populateMcDpskDecodeMetrics`),
-rare above 16 dB. **Fix:** delete it with the one-scale channel SNR (the physical covers the same span,
+rare above 10 dB. **Fix:** delete it with the one-scale channel SNR (the physical covers the same span,
 certified -10..+40 dB); a failed frame publishes its training span's physical.
 
 ### BUG-CS-THRESHOLD-LEANS-ON-FLOOR-BIAS (open, 2026-12-10; SnrTruth) — P3: the carrier sense meets its false-busy budget only with a +0.1 dB biased floor

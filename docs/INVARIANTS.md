@@ -1937,7 +1937,11 @@ LTS published nothing - never a reading carried from an earlier frame).
   the demodulator sees, the clip's distortion included, and decides the rung within a waveform.
   Waveform choice, the follow's crossings, displays and logs read the channel SNR.
 - A 16-FSK payload is constant-envelope (never clipped): its data-aided reading is its channel SNR on
-  that span too, and stands in below the physical's certified range (-12 dB span SNR).
+  that span too, and inside its certified range (-12..+16 dB span SNR) it is the frame's channel SNR:
+  its noise comes from the frame's own non-signal tones, while the power ratio multiplies its noise
+  reference's error by 1 + 1/snr (CTest SnrTruth: within 0.35 dB where the power ratio read up to 1 dB
+  low below -3 dB). A frame's 16-FSK-ness is the FRAME's (the M-FSK handshake frame is demodulated by a
+  waveform set to DBPSK): `decoded_mcdpsk_mod`.
 - An OFDM frame's channel SNR is taken at its burst's rung level: the whole burst is clipped at the
   rung's headroom (INV-TX-CLIP-REFERENCE-001).
 - Changing a frame layout, a clip headroom, the chirp lift or the TX filter moves span levels: re-run

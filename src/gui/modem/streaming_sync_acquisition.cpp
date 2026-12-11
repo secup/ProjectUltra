@@ -96,7 +96,10 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
                                        ? training
                                        : waveform_->physicalSnr(PhysicalSpan::Payload);
         if (chosen.present || (result.success && chosen.measured)) {
-            const float phys = chosen.db;
+            // A 16-FSK payload is published on the DPSK scale (BUG-MFSK-PHYSICAL-SNR-SCALE) by the
+            // FRAME's constellation: the M-FSK handshake frame is demodulated by a waveform set to
+            // DBPSK, which published its payload raw, 7.06 dB high (CTest SnrTruth, 2026-12-11).
+            const float phys = isMfskModulation(mod) ? chosen.span_db - kMfskOverDbpskReadingDb : chosen.db;
             last_physical_snr_db_.store(phys);
             last_physical_snr_valid_.store(true);
             notePhysicalSnrSample(mcDpskPhysicalSampleOf(result, phys));  // §5: distribution ring

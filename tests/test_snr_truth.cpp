@@ -29,8 +29,10 @@
 //               saturates above), 16-FSK -12..+16 dB (the tones' image cross-talk floors it at ~28 dB).
 //               On the production TX (CTest SnrTruth) it is printed beside the truth: the gap is the
 //               clip's distortion (DQPSK data at h = 0 sits ~4 dB in band: BUG-DQPSK-DATA-READING-FLOOR).
-//   training    -6..+16 dB: above, the rectangular-symbol fit leaves a model residual it reads as
-//               noise (BUG-MCDPSK-TRAINING-SNR-CEILING; the physical covers the same span).
+//   training    -6..+10 dB: the rectangular-symbol fit leaves a model residual it reads as noise
+//               (BUG-MCDPSK-TRAINING-SNR-CEILING; the physical covers the same span), on some frames
+//               a ceiling F ~16.8 dB: published = -10 log10(10^(-x/10) + 10^(-F/10)) stays within
+//               1 dB of x only for x <= F - 5.87 = 10.9 dB (at 15.7 dB a frame read 13.4).
 
 #include "gui/modem/modem_engine.hpp"
 #include "protocol/frame_v2.hpp"
@@ -375,6 +377,45 @@ void runConnect(float noise_db, int frames, std::mt19937& rng) {
     }
 }
 
+// The same call's retry: the M-FSK CONNECT (ModemEngine::armHandshakeFrameEncoding), one R1/2
+// codeword over 16-FSK in the DBPSK CONNECT's span. The receiver decodes it after the DBPSK attempt
+// fails (decodeHandshakeMfskFrame); its physical is read on its 16-FSK payload, and below the
+// physical's range its data-aided reading carries the channel SNR.
+void runConnectMfsk(float noise_db, int frames, std::mt19937& rng) {
+    const std::string fam = "CONNECT 16FSK";
+    for (int k = 0; k < frames; ++k) {
+        ModemEngine tx;
+        tx.setLogPrefix("TX");
+        tx.setLocalCallsign(kLocal);
+        const Bytes connect = v2::ConnectFrame::makeConnect(kLocal, kPeer, 0xFF, 0x00).serialize();
+        (void)tx.transmit(connect);  // the first CONNECT; the next one is the M-FSK retry
+        const Air a = onAir(tx.transmit(connect), noise_db, rng);
+        const McGeometry g = mcGeometry(tx.mcDpskConfig());
+        const size_t t0 = locateTraining(a, g);
+        const Span payload{t0 + g.training + g.reference, activeSpan(a.clean).end - g.reference};
+        ModemEngine rx;
+        rx.setLogPrefix("RX");
+        rx.setSynchronousMode(true);
+        rx.setLocalCallsign(kPeer);
+        for (const DecodeResult& r : receive(rx, a.heard)) {
+            if (r.frame_type != v2::FrameType::CONNECT) continue;
+            check(r.handshake_mfsk, fam + ": the retry decoded as the M-FSK handshake frame");
+            check(r.decoded_mcdpsk_mod == Modulation::MFSK16,
+                  fam + ": the frame reports its own constellation (16-FSK), not the waveform's");
+            if (r.has_physical_snr_db) {
+                addRow(fam, "physical", "data", noise_db, a.trueSnrDb(payload),
+                       r.physical_snr_db + kMfskOverDbpskReadingDb,
+                       noiseRefErrDb(a, payload, r.physical_snr_db + kMfskOverDbpskReadingDb));
+            }
+            if (r.has_mcdpsk_data_aided_snr_db) {
+                addRow(fam, "data-aided", "data", noise_db, a.trueSnrDb(payload),
+                       r.mcdpsk_data_aided_snr_db + kMfskOverDbpskReadingDb);
+            }
+            scoreChannel(fam, "data", noise_db, a, payload, r.channel_snr);
+        }
+    }
+}
+
 // The 500 Hz handshake profile (setNarrowbandControl: a station whose operator chose 500 Hz, or a
 // call that heard a narrowband chirp): its CONNECT, DBPSK on 4 carriers behind the 1 s narrowband
 // chirp, from a linear transmitter.
@@ -702,6 +743,9 @@ void channelSpread() {
 
 // Mean error (published - truth) of one estimate per noise level, judged where the mean truth lies
 // in [lo, hi].
+// The training fit's certified top (the header: its ceiling's 1 dB point, 10.9 dB, less a margin).
+constexpr double kTrainingTopDb = 10.0;
+
 void judge(const std::string& family, const std::string& estimate, double lo, double hi, double tol) {
     std::map<double, std::vector<const Row*>> by_level;
     for (const Row& r : rows) {
@@ -745,6 +789,8 @@ int main() {
 
     std::printf("== CONNECT (v2, DBPSK control) ==\n");
     for (float noise : levels) runConnect(noise, 3, rng);
+    std::printf("== CONNECT 16-FSK (the M-FSK handshake frame, the CONNECT retry) ==\n");
+    for (float noise : levels) runConnectMfsk(noise, 3, rng);
     std::printf("== CONNECT 500 Hz (v2, DBPSK control, the narrowband handshake profile) ==\n");
     for (float noise : levels) runConnectNarrow(noise, 3, rng);
     for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK, Modulation::MFSK16,
@@ -768,10 +814,12 @@ int main() {
                 fading ? ", channel " : "", fading ? truthChannel() : "");
     if (!fading) {
     judge("CONNECT DBPSK", "physical", -6.0, 40.0, 1.0);
-    judge("CONNECT DBPSK", "training", -6.0, 16.0, 1.0);
+    judge("CONNECT DBPSK", "training", -6.0, kTrainingTopDb, 1.0);
     judge("CONNECT DBPSK 500Hz", "physical", -6.0, 40.0, 1.0);
-    judge("CONNECT DBPSK 500Hz", "training", -6.0, 16.0, 1.0);
+    judge("CONNECT DBPSK 500Hz", "training", -6.0, kTrainingTopDb, 1.0);
     judge("CONNECT DBPSK", "data-aided", linear_tx ? -6.0 : 1.0, linear_tx ? 20.0 : 0.0, 1.0);
+    judge("CONNECT 16FSK", "physical", -10.0, 40.0, 1.0);
+    judge("CONNECT 16FSK", "data-aided", -12.0, 16.0, 1.0);  // constant envelope: never clipped
     for (const char* m : {"DBPSK", "DQPSK", "16FSK", "16FSK-F"}) {
         const std::string fam = std::string("MC-DPSK DATA ") + m;
         const bool fsk = std::string(m).find("FSK") != std::string::npos;
@@ -781,13 +829,14 @@ int main() {
         } else {
             judge(fam, "data-aided", linear_tx ? -6.0 : 1.0, linear_tx ? 20.0 : 0.0, 1.0);
         }
-        judge(fam, "training", -6.0, 16.0, 1.0);
+        judge(fam, "training", -6.0, kTrainingTopDb, 1.0);
     }
     }
     // The one channel SNR (INV-SNR-SCALE-001): every frame type against the dial, wherever its
     // estimator rates it measured, and every waveform the same channel at each noise level.
     judge("CONNECT DBPSK", "channel", -60.0, 80.0, 1.0);
     judge("CONNECT DBPSK 500Hz", "channel", -60.0, 80.0, 1.0);
+    judge("CONNECT 16FSK", "channel", -60.0, 80.0, 1.0);
     for (const char* m : {"DBPSK", "DQPSK", "16FSK", "16FSK-F"}) {
         judge(std::string("MC-DPSK DATA ") + m, "channel", -60.0, 80.0, 1.0);
     }

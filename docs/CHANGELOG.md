@@ -13,6 +13,34 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The M-FSK CONNECT reads as 16-FSK; a 16-FSK frame's channel SNR from its data-aided reading
+
+**What was broken:** BUG-MFSK-CONNECT-READ-AS-DBPSK: the 16-FSK CONNECT retry was reported at the
+demodulating waveform's modulation (DBPSK). Its channel SNR came out NotMeasured (a DPSK control frame's
+payload has no span level), so a call answered at -10 dB had no channel reading at the connect pick and
+entered on DQPSK R1/4; its published physical skipped the 16-FSK scale (7.06 dB high).
+
+**What changed:**
+- `StreamingDecoder::decodeMCDPSKFrame`: a decoded M-FSK handshake frame reports `Modulation::MFSK16`
+  (`decoded_mcdpsk_mod`, `lastMcDpskRxModulation`; the monitor, `prx` and the replay runner show it).
+- `populateDecodeMetrics`: a 16-FSK frame's physical is published on the DPSK scale by the frame's
+  constellation, not the demodulator's configuration.
+- `snr_scale::mcDpskChannel`: inside its certified range (-12..+16 dB span) a decoded 16-FSK frame's
+  data-aided reading is its channel SNR; the power ratio outside it (INV-SNR-SCALE-001 updated).
+- CTest `SnrTruth`: family `CONNECT 16FSK` (the retry through the real decoder): asserts it decodes as
+  the M-FSK frame and reports 16-FSK; judges physical, data-aided and channel.
+
+**Test verification:** CTest `SnrTruth` family `CONNECT 16FSK`: decodes as the M-FSK frame and reports
+16-FSK at every level; channel SNR within 0.33 dB of the dial from -11.9 to +34 dB (it read -1.03 at
+-7.9 on the power ratio before the data-aided took over in range); data-aided within 0.34 dB from -11 to
++15. The 16-FSK DATA families' channel SNRs now come from the same data-aided reading. `SnrTruth` and
+`SnrTruthLinearTx` pass after the training fit's certified top was corrected to +10 dB from its measured
+per-frame ceiling (BUG-MCDPSK-TRAINING-SNR-CEILING: the added family shifted the noise draws, and a DQPSK
+first frame at 15.7 dB read 13.4). `MonitorStation_*`, `FastHandshake`, `MfskJointCombining`,
+`McDpsk*`, `Replay`, `DualListenEngine`, `ProtocolHarness`, `EngineTrace*` pass. Engine-trace fixtures
+re-recorded (GUI gate): the AWGN -10 dB responder now reads the 16-FSK CONNECT at -9.5 dB and enters on
+16-FSK-F (was: no reading); 30 -> 40 bps on that one run.
+
 ## 2026-12-11: One channel SNR, slice 3b - the connect pick and the follow read the channel SNR
 
 **What was broken:** the waveform and the entry rung were judged on a chain of conversions. The connect

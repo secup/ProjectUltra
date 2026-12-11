@@ -254,9 +254,9 @@ inline float ofdmLtsHiDb(bool narrow) {
 }
 
 // An MC-DPSK frame's channel SNR from its physical reading (the span's own power ratio,
-// PhysicalSnr::span_db), and for 16-FSK below the physical's range from its data-aided reading
-// (`mfsk_data_aided_span_db`, the payload span's own scale: 16-FSK is never clipped, so its decoding
-// SNR is its channel SNR on that span). `training`: the physical was read on the training span.
+// PhysicalSnr::span_db), and for a decoded 16-FSK frame from its data-aided reading inside that
+// reading's certified range (`mfsk_data_aided_span_db`, the payload span's own scale: 16-FSK is never
+// clipped, so its decoding SNR is its channel SNR on that span). `training`: the physical was read on the training span.
 inline ChannelSnr mcDpskChannel(float physical_span_db, bool training, Modulation mod, bool control,
                                 float mfsk_data_aided_span_db = std::numeric_limits<float>::quiet_NaN(),
                                 bool narrow = false) {
@@ -269,11 +269,15 @@ inline ChannelSnr mcDpskChannel(float physical_span_db, bool training, Modulatio
                               training ? kMcDpskPhysicalTrainingLoDb : kMcDpskPhysicalPayloadLoDb,
                               kMcDpskPhysicalHiDb);
     if (isMfskModulation(mod) && std::isfinite(mfsk_data_aided_span_db)) {
-        // 16-FSK has two estimators on one span; together they cover the union of their ranges.
+        // 16-FSK has two estimators on one span; together they cover the union of their ranges, and
+        // inside its own the data-aided reading is the estimate: it takes its noise from the frame's
+        // own non-signal tones, where the power ratio divides by a noise reference measured beside the
+        // frame and multiplies that reference's error by 1 + 1/snr (x6 at -7 dB). CTest SnrTruth,
+        // 2026-12-11: the data-aided within 0.35 dB (sd <= 0.16) of the truth from -11 to +15 dB on
+        // the CONNECT and DATA frames alike, the power ratio up to 1.0 dB low (sd 1.2) below -3 dB.
         SpanId payload{Span::McDpskPayload, mod};
         ChannelSnr da = fromSpan(mfsk_data_aided_span_db, payload, kMfskDataAidedLoDb, kMfskDataAidedHiDb);
-        if (out.status != ChannelStatus::Measured &&
-            (da.status == ChannelStatus::Measured || out.status == ChannelStatus::NotMeasured)) {
+        if (da.status == ChannelStatus::Measured || out.status == ChannelStatus::NotMeasured) {
             std::swap(out, da);
         }
         if (da.status != ChannelStatus::NotMeasured) {

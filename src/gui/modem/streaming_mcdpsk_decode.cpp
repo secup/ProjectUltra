@@ -85,9 +85,15 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrame(const std::vector<float>& soft_
     result.decoded_mcdpsk = true;
     const IWaveform* demodulated_by = demod ? static_cast<const IWaveform*>(demod) : waveform_.get();
     if (result.success && demodulated_by) {
-        result.decoded_mcdpsk_mod = demodulated_by->getModulation();
-        last_mc_dpsk_rx_modulation_.store(static_cast<int>(demodulated_by->getModulation()),
-                                          std::memory_order_relaxed);
+        // The frame's own constellation. The M-FSK handshake frame is 16-FSK whatever the waveform
+        // is set to (the receiver tries the span both ways): reported as the waveform's DBPSK, its
+        // physical was read as a DPSK control frame's payload, which has no span level, and a
+        // CONNECT at -10 dB carried no channel SNR to the connect pick (2026-12-11).
+        static_assert(protocol::v2::kHandshakeMfskTones == 16, "the M-FSK handshake frame is 16-FSK");
+        const Modulation mod =
+            result.handshake_mfsk ? Modulation::MFSK16 : demodulated_by->getModulation();
+        result.decoded_mcdpsk_mod = mod;
+        last_mc_dpsk_rx_modulation_.store(static_cast<int>(mod), std::memory_order_relaxed);
     }
     return result;
 }

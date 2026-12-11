@@ -3,6 +3,24 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MFSK-CONNECT-READ-AS-DBPSK (fixed 2026-12-11) — the M-FSK CONNECT was reported as a DBPSK frame: its physical SNR read 7.06 dB high, and at -10 dB the connect pick got no channel SNR
+**Found by:** the slice-3b engine-trace re-record (GUI gate, AWGN -10 dB, seed 42): the responder decoded
+the 16-FSK CONNECT retry and logged "channel SNR nan dB over 0 frame(s)", so the pick fell to MC-DPSK
+DQPSK R1/4 (no reading) where the channel calls for 16-FSK. **Cause:** `decodeMCDPSKFrame` reported every
+decoded v2 frame at the demodulating waveform's modulation; the M-FSK handshake frame is decoded by a
+waveform set to DBPSK (the receiver tries the span both ways), so `decoded_mcdpsk_mod` said DBPSK.
+`populateDecodeMetrics` then read the frame as a DPSK control frame's payload, which has no span level
+(a DPSK control frame is read on its training): the channel SNR was NotMeasured. Its published physical
+skipped the 16-FSK scale too (`kMfskOverDbpskReadingDb`, applied in the demodulator by its configured
+modulation): 7.06 dB over every other frame's - the reading main's connect pick bounded its fading basis
+with. **Fix:** a decoded M-FSK handshake frame reports `Modulation::MFSK16`; a 16-FSK frame's physical is
+put on the DPSK scale by the frame's constellation. CTest `SnrTruth` gained the family `CONNECT 16FSK`
+(the retry, through the real decoder), which asserts both and judges its physical, data-aided and
+channel SNR against the truth. It also showed the power ratio reading up to 1.0 dB low (sd 1.2) below
+-3 dB, its noise reference's error times 1 + 1/snr, where the frame's data-aided reading (noise from its
+own non-signal tones) held 0.35 dB: inside the data-aided's certified range, a 16-FSK frame's channel
+SNR is now its data-aided reading (`snr_scale::mcDpskChannel`).
+
 ### BUG-OFDM-LTS-LEVEL-CP (fixed 2026-12-11) — the wideband OFDM channel SNR read ~0.3 dB high: the LTS level was taken over the CPs the meter never sees
 **Found by:** the channel SNR's statistical certification (CTest `SnrTruthOfdm` code, 8 bursts x 4
 members per level and family): every wideband family +0.2..+0.4 dB (32 frames per cell, s.e. ~0.1),
