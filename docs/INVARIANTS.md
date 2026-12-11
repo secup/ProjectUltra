@@ -2910,8 +2910,40 @@ BUG-TONE-MONITOR-ARM-CROSS-THREAD).
 
 **Check:** a new member the decode thread touches during a pass: if any other thread can write it, give it a
 requested copy (or an atomic request flag) and apply it at the owner's boundary. Prove with
-`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters|listener|callsign|encoder|groupsize|crossing|connectrx|rxtime> build/tests/test_reset_feed_race` under TSan
+`ULTRA_RESET_FEED_MODE=<sync|decode|thread|waveform|toneack|getters|listener|callbacks|callsign|encoder|groupsize|crossing|connectrx|rxtime> build/tests/test_reset_feed_race` under TSan
 (`docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md`).
+
+### INV-DECODER-CALLBACKS-001: a decoder's callbacks are installed once, before its thread runs; the engine's targets are read at call time (2026-12-11)
+**Rule:** a `StreamingDecoder` that `ModemEngine` runs gets its `std::function` callbacks (frame, burst group,
+data sync, anchored-no-group, MC-DPSK margin / geometry / frame lost / tail lost, outcome unknown, descriptor
+mode change, window anchor, chirp lock) exactly once, from `ModemEngine::makeRxDecoder` ->
+`installDecoderCallbacks` (`src/gui/modem/modem_dual_listen.cpp`), before any thread runs it: the primary in
+the constructor, the dual-listen listener when the first wideband session creates it (its thread starts
+after). The idle receiver's one callback (`onIdleReceiverFrame`) is installed where `setIdleReceiveReason`
+creates it, before its thread starts. Nothing reassigns them afterwards. What varies is decided at CALL time
+by the lambda:
+- the decoder's role: `streaming_decoder_.isPrimary(decoder)` (a role flip, `RxDecoderPair::flip`, moves no
+  callback);
+- the protocol's target: each engine callback the binding installs (`setRawDataCallback`,
+  `setBurstGroupCallback`, `setAnchoredBurstNoGroupCallback`, ... `setDecodeObserver`, `setStatusCallback`,
+  `setCloseGraceCallGate`) is a `CallbackSlot` (`src/gui/modem/callback_slot.hpp`): set() publishes an
+  immutable `std::function` behind a `shared_ptr` under a leaf mutex, the caller copies the pointer under it
+  and invokes its copy outside. The setters may run on any thread at any time.
+The tone-ACK hooks are not in this rule: they are posted to the feeder (INV-DECODER-OWNER-001).
+
+**Why:** a `std::function` assigned on one thread while another calls it is a data race; a torn call target
+can crash. Until 2026-12-11 every protocol setter re-ran the role wiring (`wireDecoderRoleCallbacks`) on
+every decoder slot, and so did the session start that created the listener beside a running primary
+(possibly on the feeding thread, a tone CONNECT_ACK's session entry); the engine members the lambdas read
+were plain `std::function`s too (Layer 5 audit H1, BUG-DECODER-CALLBACK-REWIRE-RACE). The slot's mutex
+orders a set() before every later get() (a reader sees a fully built target), the reader's reference keeps a
+target replaced mid-call alive until the call returns, and nothing is called or destroyed under the lock (no
+lock-order edge; a callback may replace its own slot).
+
+**Check:** a new decoder callback goes into `installDecoderCallbacks` and reads its engine target from a
+`CallbackSlot` at call time; never call a `StreamingDecoder::set*Callback` on a decoder a thread may be
+running. Prove with `ULTRA_RESET_FEED_MODE=callbacks build/tests/test_reset_feed_race` (CTest
+`ResetFeedRaceCallbacks`) under TSan.
 
 ### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)
 **Rule:** the 16-FSK soft metric reads cell (s, m) over the noise n_s g_m and against the signal A_m^2
@@ -3140,8 +3172,8 @@ ConnectionAdaptive pins the authority off), `ConnectionPolicy` (word codec, gate
 **Rule:** with waveform follow (always on since 2026-12-04) the engine's second decoder (the listener, on the wideband
 waveform the session is not running) delivers only frames and groups that decoded; every failure
 report (MC-DPSK frame lost, anchored burst without a group, burst outcome unknown, descriptor, data
-sync, PING, decode-failure diagnostics) comes from the primary alone (`wireDecoderRoleCallbacks`,
-`wireDecoderCoreCallbacks`). A listener's successful delivery is preceded by the waveform report
+sync, PING, decode-failure diagnostics) comes from the primary alone (`installDecoderCallbacks`, each
+callback testing its decoder's role when it is called, INV-DECODER-CALLBACKS-001). A listener's successful delivery is preceded by the waveform report
 (`noteListenerDelivery`), so the connection crosses to that waveform and the decoders flip before the
 frame is processed. Decoder threads are bound to slots (objects), never to roles. The listener runs
 from the moment the session exists (`connected_`), not from handshake confirmation: a responder

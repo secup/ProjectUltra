@@ -18,6 +18,7 @@
 #include "streaming_decoder.hpp"  // StreamingDecoder - primary decoder
 #include "rx_decoder_pair.hpp"     // primary + dual-listen listener (docs/DUAL_LISTEN_DESIGN_2026_11_11.md)
 #include "streaming_encoder.hpp"  // StreamingEncoder - unified TX encoder
+#include "callback_slot.hpp"  // engine callbacks the decode threads call (INV-DECODER-CALLBACKS-001)
 #include <array>
 #include <memory>
 #include <optional>
@@ -244,19 +245,19 @@ public:
     using RawDataCallback = std::function<void(const Bytes&, bool physical_turn_complete)>;
     using LegacyRawDataCallback = std::function<void(const Bytes&)>;
     void setRawDataCallback(FrameDataCallback callback) {
-        raw_data_callback_ = std::move(callback);
+        raw_data_callback_.set(std::move(callback));
     }
     void setRawDataCallback(RawDataCallback callback) {
-        raw_data_callback_ =
+        raw_data_callback_.set(
             [callback = std::move(callback)](const Bytes& data, bool turn, const SnrReading&) {
                 if (callback) callback(data, turn);
-            };
+            });
     }
     void setRawDataCallback(LegacyRawDataCallback callback) {
-        raw_data_callback_ =
+        raw_data_callback_.set(
             [callback = std::move(callback)](const Bytes& data, bool, const SnrReading&) {
                 if (callback) callback(data);
-            };
+            });
     }
 
     // §14.27 one-way burst transport: a decoded interleaved burst delivered as a
@@ -266,7 +267,7 @@ public:
                            float quality, uint16_t frame_mask,
                            uint8_t group_size, bool geometry_proven)>;
     void setBurstGroupCallback(BurstGroupCallback callback) {
-        burst_group_callback_ = std::move(callback);
+        burst_group_callback_.set(std::move(callback));
     }
     // DESC-SWITCH: delegate the decoder's
     // mode-hop BURST_HEADER notification (streaming_decoder.hpp typedef) to the
@@ -285,13 +286,13 @@ public:
         }
         return remaining;
     }
-    // Decoder callbacks the protocol installs. They are stored and wired on every decoder through
-    // wireDecoderRoleCallbacks: a decoder that is not the primary (dual-listen's listener) never
-    // reports its failures (docs/DUAL_LISTEN_DESIGN_2026_11_11.md).
+    // Decoder callbacks the protocol installs. Each decoder's own callbacks were installed once,
+    // when it was created (installDecoderCallbacks, INV-DECODER-CALLBACKS-001); they call these at
+    // call time, and a decoder that is not the primary (dual-listen's listener) never reports its
+    // failures (docs/DUAL_LISTEN_DESIGN_2026_11_11.md). Any thread, at any time.
     void setAnchoredBurstNoGroupCallback(
         std::function<void(bool payload_seen)> callback) {
-        anchored_no_group_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
+        anchored_no_group_cb_.set(std::move(callback));
     }
     // Compact MC-DPSK DATA frames (protocol/mcdpsk_frame.hpp) need the session's addresses: the
     // decoder seeds the CRC with them and rebuilds the v2 frame; the encoder uses compact frames
@@ -308,38 +309,31 @@ public:
         }
     }
     void setMcDpskMarginCallback(std::function<void(bool upper_rung_margin)> callback) {
-        mcdpsk_margin_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
+        mcdpsk_margin_cb_.set(std::move(callback));
     }
     // The primary MC-DPSK decoder heard the peer at another frame size than the session's.
     void setMcDpskGeometryCallback(std::function<void(int cw_count)> callback) {
-        mcdpsk_geometry_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
+        mcdpsk_geometry_cb_.set(std::move(callback));
     }
     void setMcDpskFrameLostCallback(std::function<void(int modulation)> callback) {
-        mcdpsk_frame_lost_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
+        mcdpsk_frame_lost_cb_.set(std::move(callback));
     }
     // A connected MC-DPSK burst delivered frames and lost the one that ends the turn
     // (StreamingDecoder::setMcDpskBurstTailLostCallback, BUG-MCDPSK-TAIL-LOST-NO-ACK).
     void setMcDpskBurstTailLostCallback(std::function<void(int frames_delivered)> callback) {
-        mcdpsk_burst_tail_lost_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
+        mcdpsk_burst_tail_lost_cb_.set(std::move(callback));
     }
     void setBurstOutcomeUnknownCallback(std::function<void()> callback) {
-        burst_outcome_unknown_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
+        burst_outcome_unknown_cb_.set(std::move(callback));
     }
     void setDescriptorModeChangeCallback(DescriptorModeChangeCallback callback) {
-        descriptor_mode_change_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
+        descriptor_mode_change_cb_.set(std::move(callback));
     }
     // A burst descriptor named the peer's window anchor (INV-DESC-WINDOW-001). From every
     // decoder: the session has one ARQ, and a listener that hears the peer's first OFDM burst
     // after an up-crossing hears the new era's anchor.
     void setBurstWindowAnchorCallback(BurstWindowAnchorCallback callback) {
-        burst_window_anchor_cb_ = std::move(callback);
-        wireDecoderRoleCallbacks();
+        burst_window_anchor_cb_.set(std::move(callback));
     }
     void setBurstTransportRxEnabled(bool enabled) {
         std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);  // BUG-TX-PLAN-FIELDS-CROSS-THREAD
@@ -354,28 +348,28 @@ public:
     // the waveform it arrived on BEFORE delivering it, so the protocol can follow the peer to it.
     using RxWaveformObservedCallback = std::function<void(protocol::WaveformMode mode)>;
     void setRxWaveformObservedCallback(RxWaveformObservedCallback callback) {
-        rx_waveform_observed_cb_ = std::move(callback);
+        rx_waveform_observed_cb_.set(std::move(callback));
     }
 
     // Every delivered frame: whether it was demodulated as MC-DPSK, reported just before delivery so
     // the protocol answers a control frame on the waveform it arrived on.
     using RxFrameWaveformCallback = std::function<void(bool mcdpsk, Modulation mcdpsk_mod)>;
     void setRxFrameWaveformCallback(RxFrameWaveformCallback callback) {
-        rx_frame_waveform_cb_ = std::move(callback);
+        rx_frame_waveform_cb_.set(std::move(callback));
     }
 
     using DataSyncAcceptedCallback = std::function<void(float sync_correlation)>;
     void setDataSyncAcceptedCallback(DataSyncAcceptedCallback callback) {
-        data_sync_accepted_callback_ = callback;
+        data_sync_accepted_callback_.set(std::move(callback));
     }
 
     using StatusCallback = std::function<void(const std::string&)>;
-    void setStatusCallback(StatusCallback callback) { status_callback_ = callback; }
+    void setStatusCallback(StatusCallback callback) { status_callback_.set(std::move(callback)); }
 
     // A read-only tap on every decoded frame (before delivery), for tools that print the
     // measurements (SNR, CFO, EVM). It does not change what is decoded or delivered.
     using DecodeObserver = std::function<void(const DecodeResult&)>;
-    void setDecodeObserver(DecodeObserver observer) { decode_observer_ = std::move(observer); }
+    void setDecodeObserver(DecodeObserver observer) { decode_observer_.set(std::move(observer)); }
 
     // THE IDLE RECEIVER BESIDE A SESSION: a third decoder running the idle receiver (disconnected
     // MC-DPSK, both bandwidths) beside the session's, for the frames of an idle station that a session
@@ -405,7 +399,7 @@ public:
     // The grace's owner ends it for a CONNECT addressed to this station (its destination hash): true
     // when this station is idle now (deliver the CONNECT).
     void setCloseGraceCallGate(std::function<bool(uint32_t dst_hash)> gate) {
-        close_grace_call_gate_ = std::move(gate);
+        close_grace_call_gate_.set(std::move(gate));
     }
 
     // Tone-burst ACK detection callback. Delegates to the
@@ -709,7 +703,7 @@ private:
     ModemConfig wideband_config_;
     bool narrow_geometry_ = false;
     void applyOfdmGeometryFor(protocol::WaveformMode mode);
-    DecodeObserver decode_observer_;
+    CallbackSlot<DecodeObserver> decode_observer_;
     LogPrefix log_prefix_{"MODEM"};  // a callsign change rewrites it while the decode threads log
     // Live local callsign for the RX address filter (deliverFrame). Empty => no filter (a listener,
     // a tool); the log label is never an address (BUG-LOG-LABEL-ADDRESS-FILTER).
@@ -780,16 +774,18 @@ private:
         return (t_group_engine_ == this && t_group_decoder_) ? t_group_decoder_ : streaming_decoder_.primary();
     }
     // Dual-listen (waveform follow): the second decoder slot runs the other waveform while
-    // a wideband session is connected (modem_dual_listen.cpp). Stored here so a decoder created or
-    // re-roled later gets the same callbacks and settings as the first.
-    std::function<void(bool)> anchored_no_group_cb_;
-    std::function<void(bool)> mcdpsk_margin_cb_;
-    std::function<void(int)> mcdpsk_geometry_cb_;
-    std::function<void(int)> mcdpsk_frame_lost_cb_;
-    std::function<void(int)> mcdpsk_burst_tail_lost_cb_;
-    std::function<void()> burst_outcome_unknown_cb_;
-    DescriptorModeChangeCallback descriptor_mode_change_cb_;
-    BurstWindowAnchorCallback burst_window_anchor_cb_;
+    // a wideband session is connected (modem_dual_listen.cpp). The protocol's decoder callbacks:
+    // each decoder's own lambdas, installed once at its creation, read these at call time
+    // (CallbackSlot, INV-DECODER-CALLBACKS-001). The settings below are stored so a decoder created
+    // or re-roled later gets the same settings as the first.
+    CallbackSlot<std::function<void(bool)>> anchored_no_group_cb_;
+    CallbackSlot<std::function<void(bool)>> mcdpsk_margin_cb_;
+    CallbackSlot<std::function<void(int)>> mcdpsk_geometry_cb_;
+    CallbackSlot<std::function<void(int)>> mcdpsk_frame_lost_cb_;
+    CallbackSlot<std::function<void(int)>> mcdpsk_burst_tail_lost_cb_;
+    CallbackSlot<std::function<void()>> burst_outcome_unknown_cb_;
+    CallbackSlot<DescriptorModeChangeCallback> descriptor_mode_change_cb_;
+    CallbackSlot<BurstWindowAnchorCallback> burst_window_anchor_cb_;
     ToneBurstAckCallback tone_ack_cb_;
     ToneBurstAckAcceptancePredicate tone_ack_predicate_;
     std::function<size_t()> tone_ack_span_provider_;
@@ -801,8 +797,8 @@ private:
     bool monitor_rung_ladder_ = false;
     bool carrier_ldpc_interleaver_ = false;
     bool carrier_ldpc_interleaver_set_ = false;
-    RxWaveformObservedCallback rx_waveform_observed_cb_;
-    RxFrameWaveformCallback rx_frame_waveform_cb_;
+    CallbackSlot<RxWaveformObservedCallback> rx_waveform_observed_cb_;
+    CallbackSlot<RxFrameWaveformCallback> rx_frame_waveform_cb_;
 
     template <typename Fn>
     void forEachRxDecoder(Fn&& fn) {
@@ -810,8 +806,11 @@ private:
             if (StreamingDecoder* d = streaming_decoder_.slot(slot)) fn(d);
         }
     }
-    void wireDecoderCoreCallbacks(StreamingDecoder* decoder);
-    void wireDecoderRoleCallbacks();
+    // A receive decoder of a slot (the primary at construction, the dual-listen listener at the
+    // first wideband session), with its callbacks installed before any thread runs it; they are
+    // never reassigned (INV-DECODER-CALLBACKS-001, H1).
+    std::unique_ptr<StreamingDecoder> makeRxDecoder();
+    void installDecoderCallbacks(StreamingDecoder* decoder);
     void applyStoredDecoderSettings(StreamingDecoder* decoder);
     void updateDualListen();
     void configureListener(StreamingDecoder* listener, protocol::WaveformMode waveform);
@@ -843,7 +842,7 @@ private:
                idle_rx_half_open_.load(std::memory_order_acquire);
     }
     void setIdleReceiveReason(std::atomic<bool>& reason, bool active, const char* why);
-    std::function<bool(uint32_t)> close_grace_call_gate_;
+    CallbackSlot<std::function<bool(uint32_t)>> close_grace_call_gate_;
     std::thread rx_idle_thread_;
     std::atomic<bool> rx_idle_running_{false};
     void configureIdleReceiver();
@@ -880,12 +879,12 @@ private:
     mutable std::mutex stats_mutex_;
     HeardChannelSnr heard_channel_;  // deliverFrame; stats_mutex_
 
-    // Callbacks
-    FrameDataCallback raw_data_callback_;
-    BurstGroupCallback burst_group_callback_;
+    // Callbacks (called on the decode threads; CallbackSlot, INV-DECODER-CALLBACKS-001)
+    CallbackSlot<FrameDataCallback> raw_data_callback_;
+    CallbackSlot<BurstGroupCallback> burst_group_callback_;
     bool burst_transport_rx_enabled_ = true;  // unconditional — burst is THE OFDM file path (no env gate)
-    DataSyncAcceptedCallback data_sync_accepted_callback_;
-    StatusCallback status_callback_;
+    CallbackSlot<DataSyncAcceptedCallback> data_sync_accepted_callback_;
+    CallbackSlot<StatusCallback> status_callback_;
 
     // TX audio filter (the receive path has no band filter)
     FilterConfig filter_config_;

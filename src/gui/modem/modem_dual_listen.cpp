@@ -29,12 +29,27 @@ void copyDecodeSnrMetrics(LoopbackStats& stats, const DecodeResult& result) {
     stats.frame_physical_snr_db = result.physical_snr_db;
 }
 
+// A receive decoder for a slot (INV-DECODER-CALLBACKS-001, H1): its callbacks are installed here,
+// before any thread runs it, and never again. Each one decides at CALL time what varies - the
+// decoder's role (streaming_decoder_.isPrimary: a role flip moves no callback) and the engine's
+// target the protocol installed (CallbackSlot, read when called) - so nothing reassigns a
+// std::function a decode thread may be calling. Until 2026-12-11 every protocol setter and the
+// listener's creation re-ran the role wiring on every slot, the running primary's included.
+std::unique_ptr<StreamingDecoder> ModemEngine::makeRxDecoder() {
+    auto decoder = std::make_unique<StreamingDecoder>();
+    decoder->setStationClock(&clock_);
+    decoder->setNoiseFloorSource(&spectral_carrier_sense_);
+    installDecoderCallbacks(decoder.get());
+    return decoder;
+}
+
 // The callbacks every decoder slot gets. A decoder that is not the
 // primary - dual-listen's listener on the other waveform - delivers only what decoded: its failures
 // are locks on the other waveform's identical chirp, not this session's evidence. Before a
 // listener's frame or group is delivered, the engine reports its waveform (noteListenerDelivery), so
-// the protocol switches to it first.
-void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
+// the protocol switches to it first. The protocol's failure reports come only from the primary.
+// Called by makeRxDecoder only, on a decoder no thread runs yet.
+void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
     decoder->setFrameCallback([this, decoder](const DecodeResult& result) {
         const bool delivered = result.success && !result.frame_data.empty();
         if (!streaming_decoder_.isPrimary(decoder)) {
@@ -92,7 +107,7 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
                     handshake_connect_tx_count_.store(0, std::memory_order_relaxed);
                 }
             }
-            if (decode_observer_) decode_observer_(result);
+            if (const auto observer = decode_observer_.get()) (*observer)(result);
             if (deliverFrame(result, *decoder)) {
                 notifyFrameParsed(result.frame_data, result.frame_type);
             }
@@ -124,14 +139,14 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
             }
             updateStats([&](LoopbackStats& s) { s.synced = all_ok; });
             journalBurstGroupFrames(*decoder, group_seq, frame_mask, group_size);
-            if (burst_group_callback_) {
+            if (const auto deliver = burst_group_callback_.get()) {
                 // The group's per-frame metrics are this decoder's (groupDecoder()).
                 const ModemEngine* const outer_engine = t_group_engine_;
                 StreamingDecoder* const outer_decoder = t_group_decoder_;
                 t_group_engine_ = this;
                 t_group_decoder_ = decoder;
-                burst_group_callback_(group_seq, frames, all_ok, quality, frame_mask,
-                                      group_size, geometry_proven);
+                (*deliver)(group_seq, frames, all_ok, quality, frame_mask, group_size,
+                           geometry_proven);
                 t_group_engine_ = outer_engine;
                 t_group_decoder_ = outer_decoder;
             }
@@ -139,11 +154,59 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
         });
 
     decoder->setDataSyncAcceptedCallback([this, decoder](float sync_correlation) {
-        if (data_sync_accepted_callback_ && streaming_decoder_.isPrimary(decoder)) {
-            data_sync_accepted_callback_(sync_correlation);
-        }
+        if (!streaming_decoder_.isPrimary(decoder)) return;
+        if (const auto cb = data_sync_accepted_callback_.get()) (*cb)(sync_correlation);
     });
 
+    // The protocol's decoder callbacks: the failure reports only from the primary.
+    decoder->setAnchoredBurstNoGroupCallback([this, decoder](bool payload_seen) {
+        if (!streaming_decoder_.isPrimary(decoder)) return;
+        if (const auto cb = anchored_no_group_cb_.get()) (*cb)(payload_seen);
+    });
+    decoder->setMcDpskMarginCallback([this, decoder](bool upper_rung_margin) {
+        if (!streaming_decoder_.isPrimary(decoder)) return;
+        if (const auto cb = mcdpsk_margin_cb_.get()) (*cb)(upper_rung_margin);
+    });
+    decoder->setMcDpskGeometryCallback([this, decoder](int cw_count) {
+        if (!streaming_decoder_.isPrimary(decoder)) return;
+        if (const auto cb = mcdpsk_geometry_cb_.get()) (*cb)(cw_count);
+    });
+    decoder->setMcDpskFrameLostCallback([this, decoder](int modulation) {
+        if (!streaming_decoder_.isPrimary(decoder)) return;
+        if (const auto cb = mcdpsk_frame_lost_cb_.get()) (*cb)(modulation);
+    });
+    // Any decoder that delivered the burst's frames: a listener's delivery moves the session
+    // to its waveform (noteListenerDelivery), and those frames want their ACK as much.
+    decoder->setMcDpskBurstTailLostCallback([this](int frames_delivered) {
+        if (const auto cb = mcdpsk_burst_tail_lost_cb_.get()) (*cb)(frames_delivered);
+    });
+    decoder->setBurstOutcomeUnknownCallback([this, decoder]() {
+        if (!streaming_decoder_.isPrimary(decoder)) return;
+        if (const auto cb = burst_outcome_unknown_cb_.get()) (*cb)();
+    });
+    decoder->setDescriptorModeChangeCallback(
+        [this, decoder](Modulation mod, CodeRate rate, int cw_per_frame) {
+            if (!streaming_decoder_.isPrimary(decoder)) return;
+            if (const auto cb = descriptor_mode_change_cb_.get()) (*cb)(mod, rate, cw_per_frame);
+        });
+    // From every decoder (INV-DESC-WINDOW-001: the session has one ARQ).
+    decoder->setBurstWindowAnchorCallback([this](uint8_t epoch, uint16_t base_low) {
+        if (const auto cb = burst_window_anchor_cb_.get()) (*cb)(epoch, base_low);
+    });
+    // Dual-listen chirp hint: the MC-DPSK listener's chirp lock tells the OFDM primary where a
+    // full-chirp frame began (its structure-only group search does not look for chirps).
+    // A connected MC-DPSK decoder's chirp lock hints the OTHER decoder of the pair when that
+    // one runs wide OFDM (primary or listener: after a receiver-commanded crossing the OFDM
+    // decoder is the listener, and the sender's next OFDM group can still arrive on it).
+    decoder->setChirpLockCallback([this, decoder](size_t samples_ago) {
+        // The receiving decoder uses the hint only while its own mode (read on its own thread)
+        // is connected wide OFDM, so no cross-thread mode read here.
+        if (!streaming_decoder_.listenerActive()) return;
+        for (int i = 0; i < 2; ++i) {
+            StreamingDecoder* other = streaming_decoder_.slot(i);
+            if (other && other != decoder) other->noteExternalChirpAnchor(samples_ago);
+        }
+    });
 }
 
 // ============================================================================
@@ -205,7 +268,7 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
     if (!r.success) return;  // frames are the session decoders' to deliver
     if (r.frame_type == v2::FrameType::CONNECT && idle_rx_half_open_.load(std::memory_order_acquire)) {
         // The caller repeats the CONNECT whose ACK it missed: delivered as the session's decoders
-        // would deliver it, mirroring its framing for the replayed ACK (as wireDecoderCoreCallbacks).
+        // would deliver it, mirroring its framing for the replayed ACK (as installDecoderCallbacks).
         LOG_MODEM(INFO, "[%s/idle] Half-open: CONNECT heard beside the %s session (SNR %.1f dB)",
                   log_prefix_.c_str(), protocol::waveformModeToString(waveform_mode_), r.snr_db);
         peer_handshake_mfsk_.store(r.handshake_mfsk, std::memory_order_relaxed);
@@ -225,7 +288,8 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
               log_prefix_.c_str(), narrow ? "narrowband" : "wideband", r.snr_db);
     // The grace ends first (the session's end resets the call's bandwidth and the CFO reference);
     // then the CONNECT is an idle station's, on its own chirp's bandwidth.
-    if (!close_grace_call_gate_ || !close_grace_call_gate_(cf->dst_hash)) {
+    const auto call_gate = close_grace_call_gate_.get();
+    if (!call_gate || !(*call_gate)(cf->dst_hash)) {
         LOG_MODEM(INFO, "[%s/idle] Close grace: not a call to this station, or the station is not "
                         "idle - CONNECT dropped",
                   log_prefix_.c_str());
@@ -242,7 +306,7 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
 }
 
 // A frame the idle receiver decoded, delivered with the evidence a session decoder's frame carries
-// (wireDecoderCoreCallbacks): the frame's SNR reading and the idle receiver's fading reading ride the
+// (installDecoderCallbacks): the frame's SNR reading and the idle receiver's fading reading ride the
 // frame (deliverFrame), its physical reading goes to the primary decoder's ring. Delivered without them, a CONNECT that ended the close
 // grace was negotiated on a 0 dB "none" reading - the primary decoder had just been reset for idle -
 // and every such call opened on MC-DPSK 16-FSK-F at 28 dB. After the grace
@@ -256,7 +320,7 @@ void ModemEngine::deliverIdleReceiverFrame(const DecodeResult& r) {
     if (r.has_physical_snr_db && std::isfinite(r.physical_snr_db) && streaming_decoder_) {
         streaming_decoder_->notePhysicalSnrSample(mcDpskPhysicalSampleOf(r, r.physical_snr_db));
     }
-    if (decode_observer_) decode_observer_(r);
+    if (const auto observer = decode_observer_.get()) (*observer)(r);
     // The idle receiver decoded it: its fading reading rides the frame (the session decoder's was reset
     // by the close, BUG-IDLE-RECEIVER-CONNECT-NO-FADING).
     if (idle_rx_ && deliverFrame(r, *idle_rx_)) notifyFrameParsed(r.frame_data, r.frame_type);
@@ -287,65 +351,6 @@ void ModemEngine::stopRxIdleThread() {
     if (idle_rx_) idle_rx_->stop();
     if (rx_idle_thread_.joinable()) rx_idle_thread_.join();
     if (idle_rx_) idle_rx_->clearShutdown();
-}
-
-// The protocol's decoder callbacks, on every slot: the failure reports only from the primary.
-void ModemEngine::wireDecoderRoleCallbacks() {
-    forEachRxDecoder([this](StreamingDecoder* d) {
-        d->setAnchoredBurstNoGroupCallback([this, d](bool payload_seen) {
-            if (anchored_no_group_cb_ && streaming_decoder_.isPrimary(d)) {
-                anchored_no_group_cb_(payload_seen);
-            }
-        });
-        d->setMcDpskMarginCallback([this, d](bool upper_rung_margin) {
-            if (mcdpsk_margin_cb_ && streaming_decoder_.isPrimary(d)) {
-                mcdpsk_margin_cb_(upper_rung_margin);
-            }
-        });
-        d->setMcDpskGeometryCallback([this, d](int cw_count) {
-            if (mcdpsk_geometry_cb_ && streaming_decoder_.isPrimary(d)) {
-                mcdpsk_geometry_cb_(cw_count);
-            }
-        });
-        d->setMcDpskFrameLostCallback([this, d](int modulation) {
-            if (mcdpsk_frame_lost_cb_ && streaming_decoder_.isPrimary(d)) {
-                mcdpsk_frame_lost_cb_(modulation);
-            }
-        });
-        // Any decoder that delivered the burst's frames: a listener's delivery moves the session
-        // to its waveform (noteListenerDelivery), and those frames want their ACK as much.
-        d->setMcDpskBurstTailLostCallback([this](int frames_delivered) {
-            if (mcdpsk_burst_tail_lost_cb_) mcdpsk_burst_tail_lost_cb_(frames_delivered);
-        });
-        d->setBurstOutcomeUnknownCallback([this, d]() {
-            if (burst_outcome_unknown_cb_ && streaming_decoder_.isPrimary(d)) {
-                burst_outcome_unknown_cb_();
-            }
-        });
-        d->setDescriptorModeChangeCallback(
-            [this, d](Modulation mod, CodeRate rate, int cw_per_frame) {
-                if (descriptor_mode_change_cb_ && streaming_decoder_.isPrimary(d)) {
-                    descriptor_mode_change_cb_(mod, rate, cw_per_frame);
-                }
-            });
-        d->setBurstWindowAnchorCallback([this](uint8_t epoch, uint16_t base_low) {
-            if (burst_window_anchor_cb_) burst_window_anchor_cb_(epoch, base_low);
-        });
-        // Dual-listen chirp hint: the MC-DPSK listener's chirp lock tells the OFDM primary where a
-        // full-chirp frame began (its structure-only group search does not look for chirps).
-        // A connected MC-DPSK decoder's chirp lock hints the OTHER decoder of the pair when that
-        // one runs wide OFDM (primary or listener: after a receiver-commanded crossing the OFDM
-        // decoder is the listener, and the sender's next OFDM group can still arrive on it).
-        d->setChirpLockCallback([this, d](size_t samples_ago) {
-            // The receiving decoder uses the hint only while its own mode (read on its own thread)
-            // is connected wide OFDM, so no cross-thread mode read here.
-            if (!streaming_decoder_.listenerActive()) return;
-            for (int i = 0; i < 2; ++i) {
-                StreamingDecoder* other = streaming_decoder_.slot(i);
-                if (other && other != d) other->noteExternalChirpAnchor(samples_ago);
-            }
-        });
-    });
 }
 
 void ModemEngine::applyStoredDecoderSettings(StreamingDecoder* decoder) {
@@ -433,12 +438,9 @@ void ModemEngine::updateDualListen() {
     const int listener_slot = 1 - streaming_decoder_.primaryIndex();
     StreamingDecoder* listener = streaming_decoder_.slot(listener_slot);
     if (listener == nullptr) {
-        streaming_decoder_.setSlot(listener_slot, std::make_unique<StreamingDecoder>());
+        // Created with its callbacks; its decode thread starts below (startRxListenerThread).
+        streaming_decoder_.setSlot(listener_slot, makeRxDecoder());
         listener = streaming_decoder_.slot(listener_slot);
-        listener->setStationClock(&clock_);
-        listener->setNoiseFloorSource(&spectral_carrier_sense_);
-        wireDecoderCoreCallbacks(listener);
-        wireDecoderRoleCallbacks();
     }
     applyStoredDecoderSettings(listener);
     configureListener(listener, waveform_mode_ == protocol::WaveformMode::MC_DPSK
@@ -469,8 +471,8 @@ void ModemEngine::noteListenerDelivery(StreamingDecoder* decoder) {
     LOG_MODEM(INFO, "[%s] Listener: %s arrived while the session ran %s", log_prefix_.c_str(),
               protocol::waveformModeToString(waveform),
               protocol::waveformModeToString(waveform_mode_));
-    if (rx_waveform_observed_cb_) {
-        rx_waveform_observed_cb_(waveform);
+    if (const auto observed = rx_waveform_observed_cb_.get()) {
+        (*observed)(waveform);
     }
 }
 

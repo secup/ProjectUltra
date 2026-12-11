@@ -57,18 +57,13 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     // ========================================================================
     // Initialize StreamingDecoder (primary RX path)
     // ========================================================================
-    streaming_decoder_.setSlot(0, std::make_unique<StreamingDecoder>());
-    streaming_decoder_.slot(0)->setStationClock(&clock_);
+    // With the callbacks every decoder slot gets (modem_dual_listen.cpp), installed once, before
+    // its decode thread starts (INV-DECODER-CALLBACKS-001).
+    streaming_decoder_.setSlot(0, makeRxDecoder());
     // Production engine = real-time audio: enable the search load-shed
     // (BUG-DECODE-BACKLOG). Batch decoders (tests/tools) construct
     // StreamingDecoder directly and never shed.
     streaming_decoder_->setRealTimeAudio(true);
-    streaming_decoder_->setNoiseFloorSource(&spectral_carrier_sense_);
-
-    // The callbacks every decoder slot gets (modem_dual_listen.cpp): the frame, burst-group,
-    // data-sync paths into the engine.
-    wireDecoderCoreCallbacks(streaming_decoder_.slot(0));
-    wireDecoderRoleCallbacks();
 
     // Sync StreamingDecoder with initial waveform mode
     // When disconnected, use MC_DPSK for the handshake (chirp-based sync)

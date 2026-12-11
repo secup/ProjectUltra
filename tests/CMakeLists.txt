@@ -1286,6 +1286,11 @@ set_tests_properties(ResetFeedRaceGetters PROPERTIES TIMEOUT 300
 add_test(NAME ResetFeedRaceListener COMMAND test_reset_feed_race)
 set_tests_properties(ResetFeedRaceListener PROPERTIES TIMEOUT 300
     ENVIRONMENT "ULTRA_RESET_FEED_MODE=listener")
+# The protocol's callbacks re-installed and the waveform followed while both decoders deliver
+# (H1, INV-DECODER-CALLBACKS-001: a decoder's callbacks are installed once, before its thread runs).
+add_test(NAME ResetFeedRaceCallbacks COMMAND test_reset_feed_race)
+set_tests_properties(ResetFeedRaceCallbacks PROPERTIES TIMEOUT 300
+    ENVIRONMENT "ULTRA_RESET_FEED_MODE=callbacks")
 # The RX address filter's callsign changed by the host while the decode thread delivers
 # (BUG-FILTER-CALLSIGN-CROSS-THREAD).
 add_test(NAME ResetFeedRaceCallsign COMMAND test_reset_feed_race)

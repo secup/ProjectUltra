@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-DECODER-CALLBACK-REWIRE-RACE (fixed 2026-12-11, found the same day; Layer 5 audit hazard H1) — P3: the decoders' callbacks are reassigned while their decode threads call them
+**Found by:** the Layer 5 receiver audit (ARCHITECTURE_PLAN B6, hazard H1), by reading.
+**Cause:** `ModemEngine::wireDecoderRoleCallbacks()` re-set nine `std::function` callbacks on every decoder
+slot; it ran from each of the eight protocol callback setters and from `updateDualListen` when the first
+wideband session created the dual-listen listener - beside a primary whose decode thread had been running
+since the first fed audio, on whatever thread entered the session (decode, feeding for a tone CONNECT_ACK,
+protocol tick). The engine members the decoders' lambdas call (raw data, burst group, data sync, status,
+decode observer, rx waveform observed / frame waveform, close-grace gate, the eight role targets) were plain
+`std::function`s their setters wrote on the caller's thread. A `std::function` assigned while another thread
+calls it is a data race: the call can read a torn target and crash.
+**Effect:** none observed (no crash attributed to it). Every station's first wideband session took the
+listener-creation path (a race when the session was entered off the primary's decode thread: a tone
+CONNECT_ACK on the feeding thread, the protocol tick), and any setter called after the audio started (a tool,
+a test, a re-bind) took the other.
+**FIXED 2026-12-11** (Layer 5 slice 4, INV-DECODER-CALLBACKS-001): each decoder's callbacks are installed once,
+by `makeRxDecoder` -> `installDecoderCallbacks`, before its thread runs, and never reassigned; the role is read
+at call time (`isPrimary`, as before) and each engine target is a `CallbackSlot` (an immutable
+`std::function` behind a `shared_ptr`, published and copied under a leaf mutex, called outside it).
+**Evidence:** CTest `ResetFeedRaceCallbacks` under ThreadSanitizer: 11 races on the base (decoder member written by `wireDecoderRoleCallbacks` vs read on the listener thread; engine members and protocol targets written vs called on the decode threads), 0 on the fix in 3 runs (plus the `listener` and `toneack` arms). Replay corpus IDENTICAL;
+ctest 251/251.
+
 ### BUG-IDLE-RECEIVER-CONNECT-NO-FADING (fixed 2026-12-11) — P3: a CONNECT heard by the close-grace idle receiver reaches the protocol without its fading reading
 **Found by:** the TNC `reconnect` scenario (`tools/tnc_scenario.py --scenario reconnect --channel good --snr-db 10`,
 seeds 1-2, both e9484c17 and main cd63eb65). Session 2's CONNECT, 3 s after the first session's DISCONNECT, is

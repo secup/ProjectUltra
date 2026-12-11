@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <random>
 #include <thread>
@@ -513,6 +514,175 @@ int main() {
                     "crash; run under TSan for the race verdict)\n",
                     cycles.load());
         return 0;
+    }
+
+    if (mode == "callbacks") {
+        // H1 (Layer 5 audit, INV-DECODER-CALLBACKS-001): the decoders' std::function callbacks were
+        // reassigned while their decode threads called them - every protocol callback the binding
+        // installed re-ran the role wiring on every decoder slot, and so did the session start that
+        // created the dual-listen listener beside a running primary. Assigning a std::function while
+        // another thread calls it is a data race (a torn call target can crash). Here the station
+        // has been listening (its primary's decode thread runs) when its session starts on a thread
+        // of its own, which then keeps re-installing every protocol callback and crossing the
+        // session's waveform (the role flip), while both decoders deliver MC-DPSK and OFDM DATA
+        // frames and a listener's delivery is followed on its decode thread (rx waveform observed
+        // -> crossing, as Connection::noteRxWaveform). Run under TSan for the race verdict; a plain
+        // build checks that it decodes.
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+        constexpr bool kSanitized = true;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+        constexpr bool kSanitized = true;
+#else
+        constexpr bool kSanitized = false;
+#endif
+#else
+        constexpr bool kSanitized = false;
+#endif
+        const uint32_t alpha = protocol::v2::hashCallsign("ALPHA");
+        const uint32_t bravo = protocol::v2::hashCallsign("BRAVO");
+        // ALPHA's session: compact MC-DPSK DATA frames at the follow's down geometry (8 carriers,
+        // 1024 samples/symbol, 3 codewords; DQPSK, which the listener's first-frame retry reads)
+        // and OFDM DATA frames (QPSK R1/2, each behind the full dual chirp, as after an up-crossing).
+        ModemEngine ofdm_tx;
+        ofdm_tx.setLogPrefix("ALPHA");
+        ofdm_tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        const int cw = ofdm_tx.getFixedFrameCodewords();
+        ModemEngine mc_tx;
+        mc_tx.setLogPrefix("ALPHA");
+        mc_tx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
+        mc_tx.setMcDpskSessionAddresses(alpha, bravo);
+        mc_tx.crossConnectedWaveform(protocol::WaveformMode::MC_DPSK, Modulation::DQPSK, CodeRate::R1_4,
+                                     3, 8, 1024);
+        std::vector<std::vector<float>> frames;
+        for (int k = 0; k < 9; ++k) {
+            const uint16_t seq = static_cast<uint16_t>(k + 1);
+            std::vector<float> frame;
+            if (k % 3 == 2) {
+                ofdm_tx.crossConnectedWaveform(protocol::WaveformMode::MC_DPSK, Modulation::DBPSK,
+                                               CodeRate::R1_4, 3, 8, 1024);
+                ofdm_tx.crossConnectedWaveform(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK,
+                                               CodeRate::R1_2, cw, 0, 0);
+                const std::string text = "callbacks ofdm " + std::to_string(seq);
+                frame = ofdm_tx.transmit(protocol::v2::makeFixedDataFrame(
+                                             "ALPHA", "BRAVO", seq, Bytes(text.begin(), text.end()),
+                                             CodeRate::R1_2, cw)
+                                             .serialize());
+            } else {
+                frame = mc_tx.transmit(
+                    protocol::v2::DataFrame::makeData("ALPHA", "BRAVO", seq, "callbacks mc " +
+                                                                              std::to_string(seq))
+                        .serialize());
+            }
+            frame.insert(frame.end(), kFs / 4, 0.0f);
+            for (auto& v : frame) v += static_cast<float>(noise(rng));
+            frames.push_back(std::move(frame));
+        }
+
+        std::atomic<int> delivered{0}, groups{0}, follows{0}, installs{0}, other_calls{0};
+        // Owned, so it is destroyed (its decode threads stopped) before the lambdas it calls.
+        auto rx_owner = std::make_unique<ModemEngine>();
+        ModemEngine& rx = *rx_owner;
+        rx.setLogPrefix("BRAVO");
+        rx.setSynchronousMode(false);
+        auto cross = [&](protocol::WaveformMode to) {
+            if (to == protocol::WaveformMode::MC_DPSK) {
+                rx.crossConnectedWaveform(to, Modulation::DBPSK, CodeRate::R1_4, 3, 8, 1024);
+            } else {
+                rx.crossConnectedWaveform(to, Modulation::QPSK, CodeRate::R1_2, cw, 0, 0);
+            }
+        };
+        // What wireModemToProtocol installs: every engine-level target a decode thread calls.
+        auto install = [&] {
+            rx.setRawDataCallback([&](const Bytes&, bool, const SnrReading&) { delivered.fetch_add(1); });
+            rx.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>&, bool, float, uint16_t,
+                                         uint8_t, bool) { groups.fetch_add(1); });
+            rx.setAnchoredBurstNoGroupCallback([&](bool) { other_calls.fetch_add(1); });
+            rx.setBurstOutcomeUnknownCallback([&] { other_calls.fetch_add(1); });
+            rx.setMcDpskFrameLostCallback([&](int) { other_calls.fetch_add(1); });
+            rx.setMcDpskBurstTailLostCallback([&](int) { other_calls.fetch_add(1); });
+            rx.setMcDpskMarginCallback([&](bool) { other_calls.fetch_add(1); });
+            rx.setMcDpskGeometryCallback([&](int) { other_calls.fetch_add(1); });
+            rx.setDescriptorModeChangeCallback([&](Modulation, CodeRate, int) { other_calls.fetch_add(1); });
+            rx.setBurstWindowAnchorCallback([&](uint8_t, uint16_t) { other_calls.fetch_add(1); });
+            rx.setDataSyncAcceptedCallback([&](float) { other_calls.fetch_add(1); });
+            rx.setRxFrameWaveformCallback([&](bool, Modulation) { other_calls.fetch_add(1); });
+            rx.setDecodeObserver([&](const DecodeResult&) { other_calls.fetch_add(1); });
+            rx.setStatusCallback([&](const std::string&) { other_calls.fetch_add(1); });
+            // The connection follows the peer to a listener's waveform inside the delivery: the
+            // role flip, on the decode thread.
+            rx.setRxWaveformObservedCallback([&](protocol::WaveformMode to) {
+                follows.fetch_add(1);
+                cross(to);
+            });
+            installs.fetch_add(1);
+        };
+        install();  // at the station's start, as StationCore::install does
+        // A frame's audio, then until it is delivered (bounded): under a sanitizer the decoders run
+        // far slower than the audio.
+        const int wait_ms = kSanitized ? 20000 : 3000;
+        auto feedFrame = [&](const std::vector<float>& audio) {
+            const int before = delivered.load();
+            for (size_t i = 0; i < audio.size(); i += kChunk) {
+                rx.feedAudio(audio.data() + i, std::min(kChunk, audio.size() - i));
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            for (int w = 0; w < wait_ms / 10 && delivered.load() == before; ++w) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        };
+
+        // The station listens before its first session: the primary's decode thread runs (and
+        // delivers a caller's first CONNECT, followed by the silence its reply would fill).
+        ModemEngine first_caller;
+        first_caller.setLogPrefix("ALPHA");
+        const auto first_call = first_caller.transmit(call);
+        std::vector<float> listening(kFs / 2, 0.0f);
+        listening.insert(listening.end(), first_call.begin(), first_call.end());
+        listening.insert(listening.end(), 3 * kFs, 0.0f);
+        for (auto& v : listening) v += static_cast<float>(noise(rng));
+        feedFrame(listening);
+        const int heard_idle = delivered.load();
+        std::atomic<bool> joined{false}, done{false};
+        std::atomic<int> cross_requests{0};
+        std::thread session([&] {
+            // The session starts beside the running primary: the dual-listen listener is created.
+            rx.setMcDpskSessionAddresses(bravo, alpha);
+            rx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+            rx.setFixedFrameCodewords(cw);
+            joined.store(true);
+            int crossed = 0;
+            while (!done.load()) {
+                install();
+                // Between frames, the session crosses to the other waveform (a receiver-commanded
+                // crossing, from the protocol tick): the decoders' roles flip.
+                if (cross_requests.load() > crossed) {
+                    ++crossed;
+                    cross(rx.getWaveformMode() == protocol::WaveformMode::MC_DPSK
+                              ? protocol::WaveformMode::OFDM_CHIRP
+                              : protocol::WaveformMode::MC_DPSK);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+        while (!joined.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        for (const auto& frame : frames) {
+            feedFrame(frame);
+            cross_requests.fetch_add(1);
+        }
+        done.store(true);
+        session.join();
+        rx.setConnected(false);
+        rx_owner.reset();
+        const int in_session = delivered.load() - heard_idle;
+        // Under a sanitizer the race is the verdict (the decoders may lag the audio).
+        const bool ok = kSanitized || (heard_idle > 0 && in_session >= 3);
+        std::printf("%s callbacks re-installed %d times while both decoders ran: %d CONNECT before "
+                    "the session, %d of %zu session frame(s) delivered, %d follow crossing(s), %d "
+                    "other callback(s)\n",
+                    ok ? "[PASS]" : "[FAIL]", installs.load(), heard_idle, in_session, frames.size(),
+                    follows.load(), other_calls.load());
+        return ok ? 0 : 1;
     }
 
     if (mode == "getters") {

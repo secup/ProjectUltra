@@ -70,7 +70,7 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
 
     LOG_MODEM(INFO, "[%s] deliverFrame: %zu bytes, callback=%s",
               log_prefix_.c_str(), frame_data.size(),
-              raw_data_callback_ ? "set" : "NOT SET");
+              static_cast<bool>(raw_data_callback_) ? "set" : "NOT SET");
 
     updateStats([](LoopbackStats& s) {
         s.frames_received++;
@@ -81,11 +81,11 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
         heard_channel_ = {reading.channel, heard_ms};
     }
 
-    if (rx_frame_waveform_cb_) {
-        rx_frame_waveform_cb_(result.decoded_mcdpsk, result.decoded_mcdpsk_mod);
+    if (const auto frame_waveform = rx_frame_waveform_cb_.get()) {
+        (*frame_waveform)(result.decoded_mcdpsk, result.decoded_mcdpsk_mod);
     }
-    if (raw_data_callback_) {
-        raw_data_callback_(frame_data, result.physical_turn_complete, reading);
+    if (const auto deliver = raw_data_callback_.get()) {
+        (*deliver)(frame_data, result.physical_turn_complete, reading);
     }
 
     last_rx_complete_ms_ = clock_.ms();
@@ -122,7 +122,8 @@ void ModemEngine::journalBurstGroupFrames(const StreamingDecoder& decoder, uint1
 }
 
 void ModemEngine::notifyFrameParsed(const Bytes& frame_data, protocol::v2::FrameType frame_type) {
-    if (!status_callback_) return;
+    const auto status = status_callback_.get();
+    if (!status) return;
 
     std::string type_str;
     switch (frame_type) {
@@ -151,7 +152,7 @@ void ModemEngine::notifyFrameParsed(const Bytes& frame_data, protocol::v2::Frame
             (log_prefix_.str() != "" && log_prefix_.str() != "MODEM") ? log_prefix_.str()
                                                                       : std::string("UNKNOWN");
 
-        status_callback_("[" + type_str + "] " + src + " -> " + dst);
+        (*status)("[" + type_str + "] " + src + " -> " + dst);
         return;
     }
 
@@ -166,7 +167,7 @@ void ModemEngine::notifyFrameParsed(const Bytes& frame_data, protocol::v2::Frame
         return;
     }
 
-    status_callback_("[" + type_str + "] Received");
+    (*status)("[" + type_str + "] Received");
 }
 
 void ModemEngine::updateStats(std::function<void(LoopbackStats&)> updater) {

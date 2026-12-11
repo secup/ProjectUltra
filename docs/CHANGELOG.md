@@ -13,6 +13,71 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Receiver orchestration, the decoders' callbacks are installed once (Layer 5 slice 4; H1, BUG-DECODER-CALLBACK-REWIRE-RACE)
+
+**What was broken** (ARCHITECTURE_PLAN B6, Layer 5 hazard H1): `ModemEngine` reassigned its decoders'
+`std::function` callbacks while their decode threads could be calling them - a data race (a torn call
+target can crash). The sites, and when they ran:
+- `wireDecoderRoleCallbacks()` re-set nine callbacks (anchored-no-group, MC-DPSK margin / geometry /
+  frame lost / tail lost, outcome unknown, descriptor mode change, window anchor, chirp lock) on EVERY
+  decoder slot. It ran from the constructor (safe: no thread yet), from each of the eight protocol setters
+  (`setAnchoredBurstNoGroupCallback` ... `setBurstWindowAnchorCallback`: `wireModemToProtocol` at
+  `StationCore::install`, before the audio starts in the GUI and the TNC, but any later call - a tool, a
+  test, a re-bind - rewired running decoders), and from `updateDualListen` when the first wideband session
+  created the listener: the primary's decode thread runs from the first fed audio, so every station's first
+  wideband session rewired its running primary - a race whenever the session was entered off the primary's
+  own decode thread (the feeding thread for a tone CONNECT_ACK, the protocol tick).
+- `wireDecoderCoreCallbacks(decoder)` (frame, burst group, data sync) ran only on a new decoder: safe.
+- A role flip (`setWaveformMode`, a follow crossing) and `setMode` moved no callback: the lambdas
+  already read `streaming_decoder_.isPrimary(d)` when called. The re-wiring was never needed to pick up a
+  role or a later protocol callback: the lambdas read the engine's member at call time. It only re-made
+  identical lambdas.
+- The engine members those lambdas call (`raw_data_callback_`, `burst_group_callback_`,
+  `data_sync_accepted_callback_`, `status_callback_`, `decode_observer_`, `rx_waveform_observed_cb_`,
+  `rx_frame_waveform_cb_`, `close_grace_call_gate_` and the eight role targets) were plain
+  `std::function`s, written by their setters on the caller's thread while a decode thread could call them.
+- Not affected: the tone-ACK hooks (posted to the feeder under `tone_arm_mutex_`, INV-DECODER-OWNER-001),
+  the idle receiver's one frame callback (installed when it is created, before its thread starts).
+
+**What changed:**
+- `ModemEngine::makeRxDecoder()` (`modem_dual_listen.cpp`) builds a slot's decoder: station clock, noise
+  floor source, and `installDecoderCallbacks(decoder)` - the core and role callbacks of the two old
+  functions, for that one decoder, unchanged in what they test and call. It is the only caller of
+  `installDecoderCallbacks`; the constructor (slot 0) and `updateDualListen` (the listener, whose thread
+  starts after) are its only callers. `wireDecoderCoreCallbacks` and `wireDecoderRoleCallbacks` are gone;
+  the eight protocol setters only store their target.
+- `CallbackSlot<F>` (new `src/gui/modem/callback_slot.hpp`): the engine's 16 decode-thread targets. `set()`
+  publishes an immutable `std::function` behind a `shared_ptr` under a leaf mutex; the lambda copies the
+  pointer under it and calls its copy outside. Every call site reads its slot where it read the member
+  before (same callbacks, same arguments, same order).
+
+**Why it is right:** a decoder's `std::function` members are now written once, before the thread that
+reads them exists (the thread's creation orders the writes before its reads). The slot's mutex orders a
+`set()` before every later `get()` (its unlock synchronises-with the next lock), so a reader sees a fully
+built target; the reader's `shared_ptr` copy keeps a target replaced mid-call alive until that call returns
+(the control block's atomic count orders every use before the destruction); nothing is called or destroyed
+under the lock, so it adds no lock-order edge and a callback may replace its own slot. Cost: one
+uncontended lock per callback call (a few per frame).
+
+**Verification:**
+- New CTest `ResetFeedRaceCallbacks` (`ULTRA_RESET_FEED_MODE=callbacks`): the station listens (its
+  primary's thread runs and decodes a CONNECT), then a session thread joins the session beside it (the
+  listener is created), re-installs every protocol callback each millisecond and crosses the waveform
+  between frames (role flips), while both decoders deliver compact MC-DPSK and OFDM DATA frames and a
+  listener's delivery is followed on its decode thread. ThreadSanitizer (macOS, `-fsanitize=thread -O1`,
+  `test_reset_feed_race` only): on the base (ad040438 with the new arm) one run reports 11 races - `wireDecoderRoleCallbacks` writing a
+  decoder's callback member while its listener thread reads it (`commitSyncLocked`), the engine members read in
+  `deliverFrame` / `notifyFrameParsed` while the session thread assigns them, and protocol `std::function`
+  targets called while they were replaced; on the change 0 reports in 3 runs of the arm (about 120 000
+  re-installs each, 2 of 9 session frames delivered and 1-2 follow crossings under TSan, as on the base), and 0
+  in the `listener` and `toneack` arms. In Release the arm delivers 7 of 9 session frames, 4 crossings, in 18 s.
+- Replay corpus (`tools/replay_corpus.sh -j 2`): IDENTICAL against the l5-moves build at ad040438 (32 bundles, 476 frames, tone-ACK detections equal).
+- `ctest --test-dir build --output-on-failure -j4` (fresh Release configure): 251/251 passed (incl. the 10 EngineTraceFixture replays, DualListenEngine, CloseGraceCall, ResetFeedRaceListener, ResetFeedRaceCallbacks).
+- INV-DECODER-CALLBACKS-001 (new); INV-DUAL-LISTEN-001 and the MAP's dual-listen row name the new
+  functions; MAP §7 5l.
+
+---
+
 ## 2026-12-11: Receiver orchestration, one readiness function (Layer 5 slice 3)
 
 **What was duplicated** (ARCHITECTURE_PLAN Layer 5 card, "readiness sizing ×2"): how many samples a
@@ -72,6 +137,7 @@ touched files whose line moved was renumbered (checked by script against the old
   `MonitorStation_*` (the ladder span) do.
 - `ctest --test-dir build --output-on-failure -j4`: 250/250 pass (fresh Release configure), including
   the 10 EngineTraceFixture replays and ProtocolHarness.
+
 
 ---
 

@@ -337,7 +337,7 @@ DISCONNECT twice: at 20.8 s from the primary decoder's half-open MC-DPSK fallbac
 running 5.7 s behind live, which decoded the same air as a 2-codeword handshake span. Connection took the second
 as the initiator's retransmit and keyed a second close ACK ("Re-sent disconnect ACK (retransmit detected)").
 **Mechanism:** the primary runs the MC-DPSK demodulator on the handshake span only through that fallback; the
-listener runs it on everything. `wireDecoderCoreCallbacks` delivers each decoder's frames as they come, with no
+listener runs it on everything. Each decoder's frame callback (`installDecoderCallbacks`, was `wireDecoderCoreCallbacks`) delivers its frames as they come, with no
 test that another decoder already delivered the same transmission. Only this fallback lets the two decoders
 decode the same waveform; a CONNECT retry heard by both is the other case (the cached CONNECT_ACK replayed
 twice). Zero fallback recoveries in the 2026-12-10 GUI proofs (40+ runs): the path is rare.
