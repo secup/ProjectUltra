@@ -12,7 +12,7 @@ ProjectUltra GUI stack:
 |-------|------------|
 | UI framework | Dear ImGui |
 | Window/input/audio platform | SDL2 |
-| Renderer | OpenGL 2.1 backend (`imgui_impl_opengl2`) |
+| Renderer | OpenGL 2.1 backend (`imgui_impl_opengl2`), or the SDL software renderer (`imgui_impl_sdlrenderer2`: `--software`, and the Windows default until its OpenGL probe passes, `main_gui.cpp`) |
 
 Entry point: `src/gui/main_gui.cpp`
 
@@ -22,10 +22,11 @@ Entry point: `src/gui/main_gui.cpp`
 
 | Component | Location | Role |
 |-----------|----------|------|
-| `App` | `src/gui/app.hpp/cpp` | Top-level coordinator: UI, modem, protocol, audio, simulator |
+| `App` | `src/gui/app.hpp/cpp` | Top-level coordinator: UI, audio (SDL or OTASim), the transmitter (carrier sense, software ALC), Monitor mode |
+| `StationCore` | `src/gui/modem/station_core.*` | The station's protocol <-> modem behaviour, shared with `ultra_tnc`: every protocol -> modem callback, the modem -> protocol binding (`wireModemToProtocol`, `modem_protocol_binding.hpp`), the protocol tick |
 | `ModemEngine` | `src/gui/modem/modem_engine.*` | TX generation + RX decode orchestration |
 | `ProtocolEngine` | `src/protocol/protocol_engine.*` | Link/session/file-transfer state machine |
-| `AudioEngine` | `src/gui/audio_engine.*` | SDL audio devices, callbacks, buffering |
+| `AudioEngine` | `src/gui/audio_engine.*` | SDL audio devices, capture queue, TX queue |
 | Widgets | `src/gui/widgets/*` | Rendering controls/status/plots/settings |
 
 ---
@@ -34,20 +35,20 @@ Entry point: `src/gui/main_gui.cpp`
 
 ```text
 User action (Send / Connect / File TX)
-  -> App callback
-  -> ProtocolEngine creates frame(s)
-  -> ModemEngine::transmit(...)
-  -> AudioEngine::queueTxSamples(...)
+  -> App -> ProtocolEngine creates frame(s)
+  -> StationCore protocol callback -> ModemEngine renders the audio
+  -> StationFrontend::queue_tx = App::applyStationTx (carrier sense, software ALC)
+  -> AudioEngine::queueTxSamples(...) (or the OTASim backend with -sim)
   -> SDL output callback -> radio audio
 ```
 
 ```text
-Incoming audio (mic / rig)
-  -> SDL input callback
-  -> App RX callback
-  -> ModemEngine::feedAudio(...)
-  -> StreamingDecoder decode
-  -> ProtocolEngine::onRxData(...)
+Incoming audio (rig / sound card)
+  -> SDL capture queue (or OTASim with -sim)
+  -> App::pollRadioRx / App::pollOtaRx on the render loop
+  -> App::feedReceiver -> ModemEngine::feedAudio(...)   (Monitor mode: MonitorRunner instead)
+  -> StreamingDecoder decode (ModemEngine's decode thread)
+  -> wireModemToProtocol -> ProtocolEngine::onRxData(...)
   -> App updates UI/log/state
 ```
 
@@ -55,24 +56,24 @@ Incoming audio (mic / rig)
 
 ## Callback Wiring
 
+### Protocol <-> Modem (StationCore)
+`StationCore::install` (`src/gui/modem/station_core.cpp`, called from `App` with a `StationFrontend`)
+sets every protocol -> modem callback (`setTxDataCallback`, `setTransmitBurstCallback`,
+`setModeNegotiatedCallback`, `setDataModeChangedCallback`, the tone ACK, waveform, handshake and
+teardown) and binds the modem's decoded frames to the protocol (`wireModemToProtocol`). `ultra_tnc`
+installs the same core, so the GUI and the TNC run one copy of this wiring.
+
 ### Protocol -> App
-- `setTxDataCallback`
-- `setTransmitBurstCallback`
-- `setConnectionChangedCallback`
 - `setMessageReceivedCallback`
-- `setModeNegotiatedCallback`
-- `setDataModeChangedCallback`
 - file transfer callbacks (`setFileProgressCallback`, `setFileReceivedCallback`, `setFileSentCallback`)
+- the connection-state view through `StationFrontend` hooks
 
 ### Modem -> App
-- `setRawDataCallback`
-- `setStatusCallback`
-- `setPingReceivedCallback`
+- `setStatusCallback` (codeword progress lines in the RX log)
 
 ### Audio -> App
-- `setRxCallback` (feeds modem + waterfall)
-
-This keeps the GUI layer mostly orchestration logic with minimal direct coupling between protocol/audio internals.
+- No callback: `App::startRadioRx` clears the RX callback and the render loop drains the capture queue
+  (`App::pollRadioRx`, `AudioEngine::getRxSamples`).
 
 ---
 
@@ -82,19 +83,18 @@ This keeps the GUI layer mostly orchestration logic with minimal direct coupling
 
 | Thread | Work |
 |--------|------|
-| Main/UI thread | SDL events, ImGui render, protocol tick, widget callbacks |
+| Main/UI thread | SDL events, ImGui render, protocol tick (`StationCore::tick`), widget callbacks, RX audio drain (`pollRadioRx`) into the modem: self-paced at ~60 Hz, no vsync (BUG-GUI-DISPLAY-SLEEP-STALL) |
 | SDL output callback thread | Play TX queue |
-| SDL input callback thread | Capture RX audio and fire RX callback |
-| Modem RX decode thread | `StreamingDecoder::processBuffer()` loop |
+| SDL input (queued capture) | Captured audio waits in SDL's queue / `AudioEngine` until the render loop drains it |
+| Modem RX decode thread | `StreamingDecoder::processBuffer()` loop (`ModemEngine::setSynchronousMode(false)`, `app.cpp`) |
 
-### Simulator mode (`-sim`)
+### OTASim mode (`-sim`)
 
-| Thread | Work |
-|--------|------|
-| Main/UI thread | Same UI responsibilities |
-| Simulator thread | Bidirectional sample streaming + channel effects + protocol ticking |
-
-In simulator mode, both local and virtual modems are switched to **synchronous decode mode** and driven directly by the simulator loop.
+`-sim` replaces the sound card with an OTASim client (`OtaAudioBackend`, `--ota-host`, `--token`,
+`--station-id`, `--session-id`): the render loop drains its received audio (`App::pollOtaRx`) and
+the transmitter queues to it. The modem runs its own decode thread as with a sound card. The peer is
+another `ultra_gui -sim` or `ultra_tnc --sim-audio` on the same `ota_simulator serve`
+(`tools/gui_qso_scenario.sh`).
 
 ### Monitor mode (2026-12-07)
 
@@ -106,24 +106,6 @@ In simulator mode, both local and virtual modems are switched to **synchronous d
 
 While monitoring the station's own `ModemEngine` gets no receive audio and every TX chokepoint refuses
 (`App::refuseTxWhileMonitoring`). Design and as-built notes: `docs/MONITOR_MODE_DESIGN_2026_12_07.md`.
-
----
-
-## Virtual Station Simulator
-
-Enabled with `./ultra_gui -sim`.
-
-Architecture:
-
-```text
-Local TX -> channel(A->B) -> virtual modem RX -> virtual protocol
-Virtual TX -> channel(B->A) -> local modem RX -> local protocol
-```
-
-Key points:
-- Two independent modem/protocol stacks (local + virtual).
-- Channel effects include AWGN and optional Watterson fading profiles.
-- Streaming cadence uses 480-sample chunks (~10 ms at 48 kHz), matching realtime flow.
 
 ---
 
@@ -153,14 +135,15 @@ Recent behavior relevant to operators:
 Protocol states:
 
 ```text
-DISCONNECTED -> PROBING -> CONNECTING -> CONNECTED -> DISCONNECTING -> DISCONNECTED
+DISCONNECTED -> CONNECTING -> CONNECTED -> DISCONNECTING -> DISCONNECTED
 ```
 
-On state changes, `App` updates:
-- modem connected/disconnected mode
+(The CONNECT opens the call; the PING phase, `PROBING`, was removed 2026-12-10.)
+
+On state changes, `StationCore` puts the modem in its connected / disconnected mode (and resets it at
+the session's end); `App` (`StationFrontend::on_connection_changed`) updates:
 - operator log lines
 - displayed link state
-- fallback waveform state after disconnect
 
 ---
 
@@ -172,6 +155,7 @@ On state changes, `App` updates:
 | `src/gui/app.cpp` | Core app orchestration and callback wiring |
 | `src/gui/app.hpp` | App state model |
 | `src/gui/audio_engine.cpp` | Audio device and callback implementation |
+| `src/gui/modem/station_core.cpp` | Protocol <-> modem wiring shared with `ultra_tnc` |
 | `src/gui/modem/modem_engine.cpp` | Modem setup, TX path, configuration |
 | `src/gui/modem/modem_rx.cpp` | RX thread/synchronous decode control |
 | `src/gui/widgets/settings.cpp` | Persisted settings UI |

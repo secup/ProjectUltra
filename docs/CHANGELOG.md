@@ -13,6 +13,42 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Frontend and tool docs say what the code does (Layer 9 slice 1)
+
+**What was broken:** the frontend docs described a station that no longer exists. Each statement below
+was checked against the code and was false:
+- `docs/GUI_ARCHITECTURE.md`: `-sim` as an in-process "virtual station" with a simulator thread driving
+  both modems synchronously (it is an OTASim client, `App::initOtaAudio`, and the modem keeps its decode
+  thread, `app.cpp:485`); an SDL input callback feeding the modem (the GUI clears the RX callback and its
+  render loop drains the capture, `App::startRadioRx` / `pollRadioRx`); protocol callbacks wired by `App`
+  (they are `StationCore::install`'s, shared with `ultra_tnc`); `setPingReceivedCallback` (gone with
+  PING/PONG); a `PROBING` connection state (removed 2026-12-10); OpenGL as the only renderer.
+- `docs/CONFIGURATION_SYSTEM.md`: presets `conservative/turbo/high_throughput/high_speed` (only
+  `balanced` and `narrowbandOFDM` exist); `balanced` as DQPSK (QPSK); `ModemConfig::symbol_guard` (no
+  such field); OFDM pilot spacing 15 at R3/4 and 10 elsewhere (`recommendedPilotSpacing`: 8, 5 at
+  R1/4-R1/3 and 32/64QAM R3/4); the mode applied by an `App` callback (StationCore's); the modulation
+  list without the 16-FSK rungs; no mention of the TNC's own config schema.
+- `docs/AUDIO_SYSTEM.md`: a 1024-sample (~21 ms) SDL buffer (8192, ~171 ms, `audio_engine.hpp`); a
+  480,000-sample (~10 s) decoder buffer (the 50 s sync ring); a `-sim` simulator thread; the RX path
+  through an input callback; latency "not SDL callback overhead" (the header comment measures the period
+  crossed four times per turnaround).
+- `docs/TNC_INTERFACE.md`: the `STATS` example (`mod=DQPSK`, `mode=OFDM_CHIRP`, no `snr_source`: the
+  line reads `mode=OFDM-CHIRP`, `rate=R1/2`, `snr_source=channel_session|channel_heard|none`).
+- `ultra_tnc --help`: `--snr` "for mode reports" (it seeds the SNR used until a measured reading
+  exists), `(default: cat)` printed under `--vox-delay-ms` instead of `--ptt-hamlib-ptt`, and a default
+  config search path missing the binary's directory and `%APPDATA%` (`findDefaultConfigFile`).
+- `tools/ultra_tnc.conf.example` offered `mod = d8psk | qpsk | qam16` (refused without `--expert`);
+  `tests/regression_matrix.sh` promised a cli_simulator sweep in `--full`; `tools/gui_qso_scenario.sh`
+  spoke of cli_simulator in the present tense.
+
+**What changed:** those statements, in the files above. No code path changed (the TNC help text is the
+only compiled change).
+
+**Verification:** each statement re-read against the cited file:line; `ultra_tnc --help` prints the
+corrected text; ctest `UltraTNCConfig` passes.
+
+---
+
 ## 2026-12-11: Link dead code (ARCHITECTURE_PLAN Layer 6, slice 1)
 
 **What was there.** Link-layer state that nothing reads, left behind by earlier deletions:

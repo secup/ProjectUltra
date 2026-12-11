@@ -184,7 +184,8 @@ void printUsage(std::ostream& out) {
         << "  --port <N>                  TNC command port (default: 8300; data=N+1)\n"
         << "  --bind <addr>               Bind address (default: 127.0.0.1)\n"
         << "  --callsign <call>           Default callsign (default: NOCALL)\n"
-        << "  --snr <db>                  SNR for mode reports (channel comes from OTASim)\n"
+        << "  --snr <db>                  Placeholder SNR until the first measured reading\n"
+        << "                              (default: 20)\n"
         << "  --tx-drive <0.05..0.70>     Hardware TX target peak (default: 0.50)\n"
         << "  --papr-reduction <on|off>   OFDM data PAPR reduction (default: on)\n"
         << "  --rate <auto|r1_4|r1_2|r2_3|r3_4>\n"
@@ -214,14 +215,13 @@ void printUsage(std::ostream& out) {
         << "  --ptt-hamlib-port <path>    Serial port for the radio (e.g.\n"
         << "                              /dev/cu.usbserial-FT001 or COM5)\n"
         << "  --ptt-hamlib-baud <N>       Serial baud (default: 9600)\n"
-        << "  --ptt-hamlib-ptt <m>        PTT method: vox | cat | dtr | rts\n"
+        << "  --ptt-hamlib-ptt <m>        PTT method: vox | cat | dtr | rts (default: cat)\n"
         << "  --receive-dir <dir>         where files sent with SENDFILE / the GUI are saved\n"
         << "                              (default: ~/Downloads, else the current directory)\n"
         << "  --callbook <path|none>      remembered callsigns (default: callbook.txt in the\n"
         << "                              per-user ultra_tnc config directory; none = off)\n"
         << "  --vox-delay-ms <ms>         the radio keys by VOX and holds TX this long after the\n"
         << "                              audio (its VOX delay); the peer waits it out (default 0)\n"
-        << "                              (default: cat)\n"
         << "  --log-level <error|warn|info|debug|trace>\n"
         << "                              Console verbosity (default: info)\n"
         << "  --log-category <list>       Comma list: operator,audio,tnc,modem,\n"
@@ -251,8 +251,9 @@ void printUsage(std::ostream& out) {
         << "  ptt_hamlib_ptt = cat\n"
         << "  log_level   = info\n"
         << "\n"
-        << "Default config search path: ./ultra_tnc.conf, then\n"
-        << "  $XDG_CONFIG_HOME/ultra_tnc/config (or ~/.config/ultra_tnc/config).\n";
+        << "Default config search path: ./ultra_tnc.conf, ultra_tnc.conf next to the\n"
+        << "  binary, $XDG_CONFIG_HOME/ultra_tnc/config, ~/.config/ultra_tnc/config,\n"
+        << "  %APPDATA%\\ultra_tnc\\config (or ultra_tnc.conf there).\n";
 }
 
 bool applyConfigKey(const std::string& key, const std::string& value, Config& cfg) {
