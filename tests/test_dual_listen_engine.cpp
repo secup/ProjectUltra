@@ -802,8 +802,8 @@ void checkReadingTravelsWithFrame() {
               c.readings[1].mod == Modulation::MFSK16_FAST,
           "the MC-DPSK frame's reading is its own (16-FSK-F, on the control scale), not the "
           "primary decoder's last OFDM reading");
-    check(std::isfinite(channelSnrDb(c.readings[0])) && std::isfinite(channelSnrDb(c.readings[1])),
-          "both readings map onto the channel scale");
+    check(c.readings[0].channel.estimated() && c.readings[1].channel.estimated(),
+          "both frames carry their channel SNR (one scale)");
 }
 
 int main() {

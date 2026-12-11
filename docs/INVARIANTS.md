@@ -1868,9 +1868,18 @@ anchored and chirpless bursts of 1 to 16 frames (CTest `SnrTruthOfdm`, TRUTH_LEV
 MC-DPSK data bursts keep the whole burst as reference (always chirp + training; 1-3 frames move the
 payload level <= 0.13 dB, measured; its curve was measured on whole bursts).
 
-### INV-SNR-PAPR-001: an SNR measured on one waveform is converted before judging another
+### INV-SNR-PAPR-001: RETIRED 2026-12-11, superseded by INV-SNR-SCALE-001 (was: an SNR measured on one waveform is converted before judging another)
 
-**Rule:** the connect SNR is measured on the peer's MC-DPSK CONNECT frames. A transmitter that
+**Retired:** the connect pick and the follow read the channel SNR, each OFDM rung at its own data
+span's level (INV-SNR-SCALE-001, `selectLadderRungOnChannel` / `recommendDataModeOnChannel`), so no
+pick converts a reading any more. Slice 3e (R27, operator-approved) deleted the correction and its
+plumbing: `selectLadderRungPaprCorrected`, `ULTRA_PAPR_SNR_CORRECTION`, `TxLevelModel`
+(`src/gui/modem/tx_level_model.hpp`), `StationCore::setTxPeakLimited` / `noteTransmitted`,
+`Connection` / `ProtocolEngine::setTxPaprOffsetDb` (engine-trace kind `QueryTxPaprOffset` = 68 and
+config key `TxPaprOffsetDb` = 14 reserved). The crest table (`ultra/tx_level.hpp`, CTest
+`TxLevelModel`) stays as a measured record. The rule as it stood:
+
+**Rule (retired):** the connect SNR is measured on the peer's MC-DPSK CONNECT frames. A transmitter that
 scales every burst to the same PEAK (the hardware TX path; any real PA) sends OFDM data weaker in
 average power, by the station's measured TX PAPR offset. Judge OFDM candidacy and its entry rate at
 `measured - offset` (`selectLadderRungPaprCorrected`); never shift the MC-DPSK rungs, which were
@@ -1983,7 +1992,7 @@ LTS published nothing - never a reading carried from an earlier frame).
     14 dB and not measured), 16-FSK below -11 dB AWGN / -12 fading, 16-FSK-F above - and each OFDM rung
     at its own data span's SNR, `spanSnrDb(channel, OfdmData rung)` (`recommendDataModeOnChannel`;
     the rung anchors are the data span's in-band SNR). The OFDM data span level per rung replaces the
-    one PAPR offset (INV-SNR-PAPR-001) for these consumers, and the follow has no floors of its own.
+    one PAPR offset (INV-SNR-PAPR-001, retired and deleted 2026-12-11) for these consumers, and the follow has no floors of its own.
   - No channel SNR (no frame measured one): MC-DPSK (a forced OFDM waveform: its floor rung, QPSK R1/4),
     never a reading of another scale.
 - A reading enters the pool only from a span proven to be this link's frame (2026-12-11): a frame by its
@@ -1996,7 +2005,14 @@ LTS published nothing - never a reading carried from an earlier frame).
   floor unless the burst's gap reads above it beyond the noise law's 1e-3 false-alarm point (z = 3.09 of
   the gap's sampling error; z = 2 picked a chance-high gap in 2.3 % of frames, BUG-NOISE-RISE-FALSE-SWITCH).
 
-### INV-SNR-READING-001: a frame's SNR reading travels with the frame, tagged with its waveform
+### INV-SNR-READING-001: a frame's SNR reading travels with the frame, tagged with its waveform (its channel-scale map RETIRED 2026-12-11, superseded by INV-SNR-SCALE-001)
+
+**Retired part:** the per-level map onto the channel scale (`channelSnrDb(SnrReading)`,
+`tx_level::readingBelowChannelDb`, `kMcDpskReadingBelowChannelDb` 5.4 dB) was deleted 2026-12-11
+(slice 3e, R27): a frame's channel SNR is measured on its own span (`SnrReading::channel`,
+INV-SNR-SCALE-001) and no consumer converted a reading. The first paragraph below still holds (the
+frame carries its reading: `frameSnrReading`, the three-argument `setRawDataCallback`); the
+paragraphs on `channelSnrDb` and the physical cap are kept as history.
 
 **Rule:** the decoder routes one SNR per frame, and the frame reaches the protocol with that reading
 (`frameSnrReading(DecodeResult)`, `ultra/snr_reading.hpp`; the three-argument
@@ -2032,9 +2048,9 @@ decoder's physical ring carries its frame's level and modulation (`PhysicalSnrSa
 against samples of its own level and modulation (`physicalSnrStatsAt`). Against the whole ring, a
 DQPSK DATA reading sat ~4 dB above the 16-FSK-F frames before it, so every DQPSK reading was dropped
 and the waveform follow judged a DQPSK spell on the last 16-FSK-F reading
-(BUG-SNR-SANITY-CROSS-LEVEL, fixed 2026-12-10). `physicalSnrStats` (every sample) still feeds the
-connect pick's physical cap and the display unchanged.
-Pinned by CTest `SnrReading` (each offset against its source), `DualListenEngine` (the frame's
+(BUG-SNR-SANITY-CROSS-LEVEL, fixed 2026-12-10). `physicalSnrStats` (every sample) fed the connect
+pick's physical cap until 2026-12-11 (deleted with the cap, R27; the accessor stays for CTests).
+Pinned by CTest `SnrReading` (a reading's validity and level; its offset checks went with the map), `DualListenEngine` (the frame's
 reading, OFDM then MC-DPSK through the listener) and `SnrSanityLevels` (a 16-FSK-F spell, then DQPSK,
 on one receiver: every DQPSK reading reaches the protocol).
 
@@ -3065,8 +3081,8 @@ a fixed span, which holds earlier bursts when the sender's are shorter than its 
 spell shortens bursts on the TRANSMIT side only (`setTxInFlightCap`, `followFallbackSmallWindowMs`):
 the burst length is the sender's choice and the receiver acknowledges at the burst's marked last
 frame, so a receive window must never shrink with it (the two ends' spells age differently). The
-pick's physical bound comes from the same frames (each reading carries its frame's physical SNR,
-`ConnectSnrPool::physicalMeanDb`), never from the decoder's spell-wide ring. "Its frame's" is
+pick read the same frames' physical SNR (`ConnectSnrPool::physicalMeanDb`, deleted 2026-12-11 with the
+physical cap, R27: the up-crossing reads those frames' channel SNR), never the decoder's spell-wide ring. "Its frame's" is
 literal, and so is its span: a DATA frame's physical SNR is its payload's (first frame and burst
 continuation alike, `updateDataSpanPhysicalSNR`; a continuation has no training span), a DPSK v2 control
 frame's is its training's, the span the connect pick's bound was measured on (`PhysicalSpan`,

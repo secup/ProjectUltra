@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <functional>
 #include <utility>
 
@@ -418,30 +417,6 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
     // cumulative state after this one).
     clearDeferredAck();
     submitToneAck(samples);
-}
-
-void StationCore::setTxPeakLimited(bool peak_limited) {
-    tx_level_.setPeakLimited(peak_limited);
-    protocol_.setTxPaprOffsetDb(tx_level_.offsetDb());  // lock-free (atomic store in Connection)
-}
-
-void StationCore::noteTransmitted(const char* context, float peak) {
-    // The handshake drive: a frame sent before the link is up (a DISCONNECT sent while
-    // DISCONNECTING is in the session's waveform). The OFDM drive: a connected OFDM data burst (an
-    // MC-DPSK session's data bursts share the burst context).
-    const bool burst = context && std::strcmp(context, tx_context::kBurst) == 0;
-    const bool frame = context && std::strcmp(context, tx_context::kFrame) == 0;
-    const auto s = state();
-    if (frame && (s == protocol::ConnectionState::DISCONNECTED ||
-                  s == protocol::ConnectionState::CONNECTING)) {
-        tx_level_.noteHandshakePeak(peak);
-    } else if (burst && s == protocol::ConnectionState::CONNECTED &&
-               protocol::isOFDMMode(modem_.getWaveformMode())) {
-        tx_level_.noteOfdmDataPeak(peak);
-    } else {
-        return;
-    }
-    protocol_.setTxPaprOffsetDb(tx_level_.offsetDb());  // lock-free (atomic store in Connection)
 }
 
 void StationCore::submitToneAck(const std::vector<float>& samples) {

@@ -41,18 +41,6 @@ inline const char* snrSourceToString(SNRSource source) {
     }
 }
 
-inline const char* snrSourceDisplayLabel(SNRSource source) {
-    switch (source) {
-        case SNRSource::IDLE_IN_BAND:   return "in-band SNR";
-        case SNRSource::OFDM_BROADBAND: return "OFDM in-band SNR";
-        case SNRSource::MCDPSK_IN_BAND: return "MC-DPSK in-band SNR";
-        case SNRSource::OFDM_INTERNAL:  return "OFDM internal SNR";
-        case SNRSource::SYNC_QUALITY:   return "sync quality";
-        case SNRSource::NONE:
-        default:                        return "no SNR";
-    }
-}
-
 // Spans for zero-copy operations
 using SampleSpan = std::span<const Sample>;
 using ByteSpan = std::span<const uint8_t>;
@@ -303,17 +291,6 @@ enum class FrameType : uint8_t {
     PROBE = 0x04,      // Channel probe for adaptation
     CONNECT = 0x05,
     DISCONNECT = 0x06,
-};
-
-// Statistics
-struct ModemStats {
-    uint64_t frames_sent = 0;
-    uint64_t frames_received = 0;
-    uint64_t frames_failed = 0;
-    float throughput_bps = 0.0f;
-    float current_snr_db = 0.0f;
-    Modulation current_modulation = Modulation::QPSK;
-    CodeRate current_code_rate = CodeRate::R1_2;
 };
 
 // The production OFDM configuration (ModemEngine and the GUI app install it; link adaptation

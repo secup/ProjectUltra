@@ -506,9 +506,6 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
     }
     if (!local_call.empty()) {
         protocol_.setLocalCallsign(local_call);
-        // Average-level normalization (the default simulator) leaves no gap between the waveforms;
-        // peak normalization (the hardware path, or the sim with ULTRA_SIM_PAPR_PENALTY=1) does.
-        station_.setTxPeakLimited(!(simulation_enabled_ && !simPaprPenaltyEnabled()));
         modem_.setLogPrefix(local_call);
         modem_.setLocalCallsign(local_call);  // the RX address filter (the label is only a label)
     }
@@ -715,10 +712,7 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             snr_db > protocol::connection_policy::kConnectSnrStaleSentinelDb + 0.5f;
         if (connected_peer_snr_valid_) {
             connected_peer_snr_db_ = snr_db;
-            stats_.current_snr_db = snr_db;
         }
-        stats_.current_modulation = mod;
-        stats_.current_code_rate = rate;
         // Local estimate for operator visibility/debugging.
         auto waveform = modem_.getWaveformMode();
         float local_fading = modem_.getFadingIndex();
@@ -3349,7 +3343,6 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
             const float peak_target = (kSimTxPeak > 0.0f)
                 ? kSimTxPeak : effectiveTxDriveForContext(context);
             const auto hw = ultra::sim::normalizeTxBurstForHardware(sim_samples, peak_target);
-            station_.noteTransmitted(context, hw.target_peak);  // INV-SNR-PAPR-001
             const auto post = ultra::sim::measureTxBurstInBandRms(sim_samples);
             LOG_WARN("AUDIO",
                      "OTASim TX PAPR-penalty ON: peak_before=%.3f peak_after=%.3f "
@@ -3444,7 +3437,6 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
     const float requested_peak = effectiveTxDriveForContext(context);
     const auto measurement = ultra::sim::normalizeTxBurstForHardware(
         hardware_samples, requested_peak);
-    station_.noteTransmitted(context, measurement.target_peak);  // INV-SNR-PAPR-001
     if (protocol::connection_policy::softwareAlcEnabled() && context &&
         std::strcmp(context, gui::tx_context::kBurst) == 0) {
         // This is the last software boundary before the samples enter the audio

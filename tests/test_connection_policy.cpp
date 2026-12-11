@@ -36,20 +36,20 @@ void test_fading_labels_and_capabilities() {
           "no Poor class: everything above the Good boundary labels Moderate");
     // The AWGN boundary is the measured balanced-error boundary of the OFDM index
     // (INV-OFDM-FADING-INDEX-001, waveform_selection.hpp): pin the classifier to the constant.
-    CHECK(classifyChannel(kFadingAwgnMax - 0.01f) == ChannelClassification::AWGN,
+    CHECK(classifyFading(kFadingAwgnMax - 0.01f) == FadingClass::AWGN,
           "channel classifier should preserve AWGN threshold");
-    CHECK(classifyChannel(kFadingAwgnMax) == ChannelClassification::GOOD,
+    CHECK(classifyFading(kFadingAwgnMax) == FadingClass::GOOD,
           "channel classifier should enter Good at kFadingAwgnMax");
     CHECK(kFadingAwgnMax > 0.0f && kFadingAwgnMax < kRepresentativeGoodFadingIndex,
           "the representative Good index lies inside the Good class");
     // BUG-MPG20-OVER-DEMOTE-R14: the Good/Moderate boundary sits at the ML midpoint of
     // the cluster centers (kFadingGoodMax = 0.76), so the Good upper tail (to 0.74 on a
     // true-Good MPG@20 channel) classes Good instead of false-Moderate -> QPSK R1/4.
-    CHECK(classifyChannel(0.74f) == ChannelClassification::GOOD,
+    CHECK(classifyFading(0.74f) == FadingClass::GOOD,
           "0.74 (ledger true-Good max) classes Good under the 0.76 boundary");
-    CHECK(classifyChannel(0.78f) == ChannelClassification::MODERATE,
+    CHECK(classifyFading(0.78f) == FadingClass::MODERATE,
           "channel classifier enters Moderate above the 0.76 Good/Moderate boundary");
-    CHECK(classifyChannel(1.10f) == ChannelClassification::MODERATE,
+    CHECK(classifyFading(1.10f) == FadingClass::MODERATE,
           "no Poor class: 1.10 classes Moderate (only the coherence representative reaches it)");
 
     CHECK(modeToCapabilityBit(WaveformMode::OFDM_CHIRP) == ModeCapabilities::OFDM_CHIRP,
@@ -92,71 +92,6 @@ void test_ladder_rung_selection() {
     CHECK(std::string(ladderRungForId(LadderRungId::ROBUST_LOW).name) == "Robust-Low",
           "Robust-Low rung name");
 
-    // Below the DQPSK floor: the middle rung (ROBUST_MID: 16-FSK-F)
-    // down to its crossover with 16-FSK (ROBUST_LOW) - channel AWGN -11 / fading -12 dB, readings
-    // 5.4 dB lower (-16.4 / -17.4).
-    CHECK(selectLadderRung(6.9f, ChannelClassification::MODERATE).id ==
-              LadderRungId::ROBUST_MID,
-          "Moderate below in-band 7 dB selects the middle rung (Robust-Mid)");
-    CHECK(selectLadderRung(-18.0f, ChannelClassification::MODERATE).id ==
-                  LadderRungId::ROBUST_LOW &&
-              selectLadderRung(-17.0f, ChannelClassification::MODERATE).id ==
-                  LadderRungId::ROBUST_MID &&
-              selectLadderRung(-16.0f, ChannelClassification::AWGN).id == LadderRungId::ROBUST_MID &&
-              selectLadderRung(-17.0f, ChannelClassification::AWGN).id == LadderRungId::ROBUST_LOW,
-          "16-FSK below the 16-FSK-F crossover (readings: AWGN -16.4, fading -17.4 dB)");
-    CHECK(selectLadderRung(7.0f, ChannelClassification::MODERATE).id ==
-              LadderRungId::ROBUST_MID,
-          "Moderate in-band 7 dB boundary selects Robust-Mid (DBPSK)");
-    // #71: DQPSK reachable on BENIGN channels only (measured). FADING Moderate/Poor
-    // keep their old DQPSK floors (Moderate 15 > ofdm 14 -> DBPSK only; fading DQPSK
-    // floor unmeasured — differential Doppler penalty > +2.5 dB).
-    CHECK(selectLadderRung(13.9f, ChannelClassification::MODERATE).id ==
-              LadderRungId::ROBUST_MID,
-          "Moderate below in-band 14 dB stays Robust-Mid (DBPSK, fading)");
-    CHECK(selectLadderRung(14.0f, ChannelClassification::MODERATE).id ==
-              LadderRungId::OFDM_CHIRP,
-          "Moderate in-band 14 dB boundary selects OFDM_CHIRP");
-
-    // The ladder's shape around a class's OFDM entry floor (the measured floors, AWGN 0.5 and
-    // Good 2.0 dB, or a rig's ULTRA_OFDM_FLOOR_* override): OFDM at the floor, MC-DPSK just below
-    // it, the MC-DPSK rungs only more robust as the reading falls, and DQPSK (a margin over
-    // DBPSK-mid, #71) never under the DBPSK-mid floor (AWGN 5, Good 6).
-    auto checkLadderShape = [](ChannelClassification ch, float ofdm_floor, float dbpsk_mid_floor,
-                               const char* name) {
-        CHECK(selectLadderRung(ofdm_floor, ch).id == LadderRungId::OFDM_CHIRP,
-              name << " at the OFDM entry floor selects OFDM_CHIRP");
-        CHECK(selectLadderRung(ofdm_floor - 0.1f, ch).waveform == WaveformMode::MC_DPSK,
-              name << " just below the OFDM entry floor stays MC-DPSK");
-        auto robustness_order = [](LadderRungId id) {
-            switch (id) {
-                case LadderRungId::ROBUST_LOW: return 0;
-                case LadderRungId::ROBUST_MID: return 1;
-                case LadderRungId::ROBUST: return 2;
-                case LadderRungId::OFDM_CHIRP: return 3;
-                default: return -1;
-            }
-        };
-        bool monotone = true, dqpsk_above_dbpsk = true;
-        int previous = -1;
-        for (float snr = 0.0f; snr <= ofdm_floor + 1.0f; snr += 0.1f) {
-            const LadderRungId id = selectLadderRung(snr, ch).id;
-            const int order = robustness_order(id);
-            monotone = monotone && order >= previous && order >= 0;
-            previous = order;
-            if (id == LadderRungId::ROBUST && snr < dbpsk_mid_floor - 1e-4f) dqpsk_above_dbpsk = false;
-        }
-        CHECK(monotone, name << " ladder: the rung never gets more aggressive as the SNR falls");
-        CHECK(dqpsk_above_dbpsk, name << " ladder: DQPSK is never picked below the DBPSK-mid floor");
-    };
-    checkLadderShape(ChannelClassification::AWGN, ofdmEntryFloorAwgnDb(), 5.0f, "AWGN");
-    // Good OFDM entry floor = ofdmEntryFloorGoodDb() (2.0 dB measured, ULTRA_OFDM_FLOOR_GOOD_DB
-    // overrides). Good robust_mid_floor=6 -> dqpsk_floor=max(6, min(6+1.0, ofdm_floor-0.5)) (7.0 at
-    // an 8 dB floor, 6.0 under it). The checks follow whichever floor is active.
-    checkLadderShape(ChannelClassification::GOOD, ofdmEntryFloorGoodDb(), 6.0f, "Good");
-
-    CHECK(selectLadderRung(10.0f, 0.80f).id == LadderRungId::ROBUST_MID,
-          "fading-index overload selects Moderate Robust-Mid at in-band 10 dB");
 }
 
 void test_wide_ofdm_timing_and_timeout() {
@@ -357,13 +292,6 @@ void test_mc_dpsk_window_timing() {
 }
 
 void test_ofdm_profile_selection() {
-    CHECK(isNearAwgnOFDM(0.00f, 25.0f), "near-AWGN threshold should include in-band SNR25");
-    CHECK(isNearAwgnOFDM(kFadingAwgnMax - 0.01f, 25.0f),
-          "near-AWGN is the AWGN class: just under kFadingAwgnMax");
-    CHECK(!isNearAwgnOFDM(kFadingAwgnMax, 25.0f), "near-AWGN ends at kFadingAwgnMax");
-    CHECK(!isNearAwgnOFDM(0.30f, 25.0f), "near-AWGN fading threshold is strict");
-    CHECK(!isNearAwgnOFDM(0.00f, 24.9f), "near-AWGN in-band SNR threshold is strict");
-
     // The wideband ARQ window: the coherent wide window at rate >= R2/3, the conservative one
     // below it, the same for every coherent constellation. OFDM is coherent-only: a
     // non-coherent modulation gets the conservative window.
@@ -680,19 +608,19 @@ void test_recommend_cw_count() {
     // Good coherent QPSK R2/3 (fading_index ~0.50): a cw=8 frame (~1392 ms) fits the
     // ~4230 ms Good coherence, so it keeps the full 8-CW throughput geometry.
     CHECK(recommendCWCountForChannel(Modulation::QPSK, CodeRate::R2_3,
-                                     WaveformMode::OFDM_CHIRP, 0.50f, 20.0f) == 8,
+                                     WaveformMode::OFDM_CHIRP, 0.50f) == 8,
           "Good coherent QPSK R2/3 keeps cw=8 inside the true Good coherence time");
     // Moderate (fading_index ~0.90): 0.5 Hz -> 846 ms coherence caps cw=8 (1272 ms at sp8)
     // down to cw=5 (816 ms, fits) so a single fade event cannot take the whole frame. (The R2/3
     // sp8 pilot grid keeps the frame short enough for 5 CW inside coherence.)
     CHECK(recommendCWCountForChannel(Modulation::QPSK, CodeRate::R2_3,
-                                     WaveformMode::OFDM_CHIRP, 0.90f, 20.0f) == 5,
+                                     WaveformMode::OFDM_CHIRP, 0.90f) == 5,
           "Moderate coherent QPSK R2/3 caps frame length inside coherence time");
     CHECK(recommendCWCountForChannel(Modulation::QPSK, CodeRate::R2_3,
-                                     WaveformMode::OFDM_CHIRP, 0.0f, 27.0f) == 8,
-          "near-AWGN coherent QPSK keeps the throughput CW count");
+                                     WaveformMode::OFDM_CHIRP, 0.0f) == 8,
+          "AWGN coherent QPSK keeps the throughput CW count");
     CHECK(recommendCWCountForChannel(Modulation::DQPSK, CodeRate::R2_3,
-                                     WaveformMode::OFDM_CHIRP, 0.50f, 20.0f) == 8,
+                                     WaveformMode::OFDM_CHIRP, 0.50f) == 8,
           "differential OFDM keeps deterministic CW policy");
     CHECK(recommendCWCountForFading(Modulation::QPSK, CodeRate::R2_3,
                                     WaveformMode::OFDM_CHIRP, 0.50f) == 8,
@@ -700,6 +628,37 @@ void test_recommend_cw_count() {
     CHECK(recommendCWCountForFading(Modulation::QPSK, CodeRate::R2_3,
                                     WaveformMode::OFDM_CHIRP, 0.90f) == 5,
           "SNR-free Moderate-channel CW refinement keeps the coherence cap");
+}
+
+// The frame's codeword count reads no SNR (2026-12-11, slice 3e). Until then an AWGN-class channel at
+// >= 25 dB took the baseline (isNearAwgnOFDM) and everything else the coherence walk; the walk on the
+// AWGN class (the Good design Doppler, Tc 4230 ms) returns the baseline for every waveform,
+// constellation and rate, so dropping the bypass moved nothing. This pins that identity.
+void test_cw_count_awgn_class_is_baseline() {
+    int cases = 0, differences = 0;
+    for (const WaveformMode waveform :
+         {WaveformMode::OFDM_CHIRP, WaveformMode::OFDM_NARROW, WaveformMode::MC_DPSK}) {
+        for (const Modulation mod : {Modulation::QPSK, Modulation::QAM8, Modulation::QAM16,
+                                     Modulation::QAM32, Modulation::QAM64}) {
+            for (const CodeRate rate : {CodeRate::R1_4, CodeRate::R1_3, CodeRate::R1_2,
+                                        CodeRate::R2_3, CodeRate::R3_4, CodeRate::R5_6}) {
+                for (const float fading : {0.0f, 0.05f, 0.12f}) {
+                    ++cases;
+                    if (recommendCWCountForChannel(mod, rate, waveform, fading) !=
+                        recommendCWCount(mod, rate, waveform)) {
+                        ++differences;
+                        std::cout << "  differs: " << waveformModeToString(waveform) << " "
+                                  << modulationToString(mod) << " " << codeRateToString(rate)
+                                  << " fading " << fading << "\n";
+                    }
+                }
+            }
+        }
+    }
+    std::cout << "  CW count on the AWGN class: " << cases << " cases, " << differences
+              << " differ from the baseline\n";
+    CHECK(cases == 270 && 0.12f < kFadingAwgnMax, "the sweep covers 270 AWGN-class cases");
+    CHECK(differences == 0, "on the AWGN class the coherence walk is the baseline (no SNR bypass needed)");
 }
 
 void test_candidate_specific_burst_geometry() {
@@ -871,25 +830,19 @@ void test_unified_burst_ack_timeout() {
           "narrow QAM16 win=3 deadline must exceed burst + receiver SACK hold (the live short case)");
 }
 
-// The fading basis only stands with a physical measurement to bound it
-// (boundByPhysicalEvidenceDb). Checks of the basis MATH pass this one, high enough never to bind.
-constexpr float kNonBindingPhysicalDb = 60.0f;
-
 // The fading index classes AWGN or fading only (fadingIndexClassInput, measured 2026-12-06: the
 // current estimators read ITU Good and Moderate alike). A reading above the Good boundary is the
 // upper tail of any fading channel and enters as the representative Good channel; Moderate is the
-// Doppler-coherence verdict's. The Moderate saturation bound this test used to pin is gone with
-// it: no entry reading classes Moderate, and the Good class's affine basis already carries the
-// saturated MPM@20 reading into OFDM.
+// Doppler-coherence verdict's.
 void test_fading_index_classes() {
     // A single faded 16-FSK CONNECT reading 0.99 (TNC Good 5 dB s42, 2026-12-06) is Good, not Moderate.
     CHECK(entryClassificationFadingIndex(0.99f, 1) == kRepresentativeGoodFadingIndex,
           "one reading above the Good boundary enters as the representative Good channel");
     CHECK(entryClassificationFadingIndex(1.50f, 1) == kRepresentativeGoodFadingIndex,
           "the index alone never classes Poor either");
-    CHECK(classifyChannel(entryClassificationFadingIndex(0.05f, 1)) == ChannelClassification::AWGN,
+    CHECK(classifyFading(entryClassificationFadingIndex(0.05f, 1)) == FadingClass::AWGN,
           "AWGN stays AWGN (the axis the index does resolve)");
-    CHECK(classifyChannel(entryClassificationFadingIndex(0.60f, 1)) == ChannelClassification::GOOD,
+    CHECK(classifyFading(entryClassificationFadingIndex(0.60f, 1)) == FadingClass::GOOD,
           "a mid-fading reading stays Good");
     // The class-keyed decisions: Moderate only from a confident coherence verdict.
     CHECK(coherenceAdjustedFadingIndex(0.99f, 0.0f, false) == kRepresentativeGoodFadingIndex,
@@ -903,132 +856,6 @@ void test_fading_index_classes() {
     CHECK(coherenceAdjustedFadingIndex(0.05f, 0.20f, true) == 0.05f,
           "AWGN is decided by fade depth, never by coherence");
 
-    // MPM@20 measured case: data-aided reads 7.7 (saturated by the Doppler EVM floor). Through the
-    // production chain it still clears what the bound used to guarantee (the Moderate floor + 0.5).
-    const float mpm20 = connectSelectionSnrDb(7.7f, entryClassificationFadingIndex(0.85f, 1), true,
-                                              /*affine_basis_enabled=*/true, /*physical=*/20.0f, 3);
-    CHECK(mpm20 >= kOFDMEntryFloorModerateDb + 0.5f,
-          "the saturated MPM@20 reading still enters OFDM on the Good class's affine basis");
-
-    // Good-class fading (< kFadingGoodMax): bound never applies; basis only.
-    CHECK(std::fabs(connectSelectionSnrDb(7.7f, 0.40f, true, false, kNonBindingPhysicalDb, 1) -
-                    (7.7f + kConnectSnrFadeBasisDb)) < 0.01f,
-          "Good-class fading gets basis only, no saturation bound");
-
-    // The good@20 s43 recalibration case is pure basis (10.6 -> 15.6).
-    CHECK(std::fabs(connectSelectionSnrDb(10.6f, 0.40f, true, false, kNonBindingPhysicalDb, 1) -
-                    (10.6f + kConnectSnrFadeBasisDb)) < 0.01f,
-          "fading basis path unchanged for Good-class readings");
-
-    // AWGN passthrough regardless of the estimator flag.
-    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.05f, true, /*affine_basis_enabled=*/false) - 12.0f) < 0.01f,
-          "AWGN selection is the raw reading (data-aided)");
-    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.05f, false, /*affine_basis_enabled=*/false) - 12.0f) < 0.01f,
-          "AWGN selection is the raw reading (training)");
-}
-
-// Calibrated affine entry-SNR basis
-// (docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md §7). Golden-constant derivation:
-// 48 rig entries, EVERY one at known dial 20 (MPG@20 Watterson Good), data-aided
-// readings 6.2-19.4 (mean 12.38, sample sigma 3.14). Least squares of dial on
-// reading with a constant target is EXACT and DEGENERATE: slope a = 0, intercept
-// b = 20, in-sample residual sigma = 0 (offset := 20 - reading is an exact affine
-// function of the reading, slope -1) — within the calibrated population the
-// reading carries NO dial information; the spread is fade-phase noise around one
-// dial. Deployed intercept = b - sigma/sqrt(N) = 20 - 3.14/sqrt(48) = 19.55 (one
-// standard error of the calibrated mean, the same one-sided-cost shrink as
-// entryClassificationFadingIndex — and it keeps mid readings off the zero-margin
-// Good QPSK R3/4 anchor at exactly 20.0). Correction clamped [+2, +11] dB = the
-// extrapolation guard for readings outside the calibrated [6.2, 19.4] range.
-void test_connect_affine_basis() {
-    // ── Deployed intercept (the fit: b = 20, sigma 3.14 dB, N = 48) ──
-    CHECK(std::fabs(kConnectAffineDialEquivDb - (20.0f - 3.14f / std::sqrt(48.0f))) < 0.01f,
-          "deployed intercept = 20 - sigma/sqrt(48) = 19.547 -> pinned 19.55");
-
-    // ── Boundary cases: the ledger's own min/max readings both CLAMP ──
-    CHECK(std::fabs(connectAffineCorrectionDb(6.2f) - kConnectAffineCorrMaxDb) <
-              1e-4f,
-          "reading 6.2 (ledger min): unclamped corr 13.35 -> clamped +11");
-    CHECK(std::fabs(connectAffineCorrectionDb(19.4f) - kConnectAffineCorrMinDb) <
-              1e-4f,
-          "reading 19.4 (ledger max): unclamped corr 0.15 -> clamped +2");
-    CHECK(std::fabs(dialEquivalentSnrDb(6.2f, 0.47f, true) - 17.2f) < 1e-3f,
-          "reading 6.2 -> dial-equivalent 17.2 (clamp edge)");
-    CHECK(std::fabs(dialEquivalentSnrDb(19.4f, 0.38f, true) - 21.4f) < 1e-3f,
-          "reading 19.4 -> dial-equivalent 21.4 (clamp edge)");
-
-    // ── Plateau: mid-range readings map to the (shrunk) calibration dial ──
-    CHECK(std::fabs(dialEquivalentSnrDb(9.5f, 0.50f, true) -
-                    kConnectAffineDialEquivDb) < 1e-3f,
-          "reading 9.5 -> dial-equivalent 19.55 (plateau)");
-    CHECK(std::fabs(dialEquivalentSnrDb(12.4f, 0.50f, true) -
-                    kConnectAffineDialEquivDb) < 1e-3f,
-          "mean reading 12.4 -> dial-equivalent 19.55 (plateau)");
-
-    // ── Entry-rate table check: the user-critical dial-20 case ──
-    // Reading 9.5 at Good-class fading: flat +5 gave sel 14.5 -> QPSK R1/2;
-    // affine gives sel 19.55 -> QPSK R2/3 (Good anchors: R2/3=15, R3/4=20).
-    const float sel_95 = connectSelectionSnrDb(9.5f, 0.50f, true, /*affine=*/true,
-                                               kNonBindingPhysicalDb, 1);
-    CHECK(std::fabs(sel_95 - kConnectAffineDialEquivDb) < 1e-3f,
-          "reading 9.5 data-aided Good -> sel 19.55");
-    CHECK(selectOFDMCodeRate(sel_95, 0.50f) == CodeRate::R2_3,
-          "dial-20-equivalent selection enters QPSK R2/3 on Good (was R1/2)");
-    CHECK(selectOFDMCodeRate(9.5f + kConnectSnrFadeBasisDb, 0.50f) ==
-              CodeRate::R1_2,
-          "flat-basis counterfactual: the same reading entered QPSK R1/2");
-    CHECK(selectLadderRung(sel_95, 0.50f).waveform == WaveformMode::OFDM_CHIRP,
-          "dial-20-equivalent selection stays an OFDM entry");
-    // 19.55 sits BELOW the zero-margin Good R3/4 anchor (20.0) by the one-SE
-    // shrink — the plateau must not buy the top rung.
-    CHECK(selectOFDMCodeRate(sel_95, 0.50f) != CodeRate::R3_4,
-          "the plateau does not land ON the zero-margin Good R3/4 anchor");
-
-    // ── Knob-off identity: byte-identical flat path ──
-    CHECK(std::fabs(connectSelectionSnrDb(9.5f, 0.50f, true, false, kNonBindingPhysicalDb, 1) -
-                    (9.5f + kConnectSnrFadeBasisDb)) < 1e-4f,
-          "knob off: selection is exactly the flat basis");
-    CHECK(std::fabs(dialEquivalentSnrDb(9.5f, 0.50f, false) -
-                    (9.5f + kConnectSnrFadeBasisDb)) < 1e-4f,
-          "knob off: dial-equivalent display is exactly the flat basis");
-    CHECK(std::fabs(connectSelectionSnrDb(9.5f, 0.50f, true) -
-                    connectSelectionSnrDb(9.5f, 0.50f, true, true)) < 1e-6f,
-          "3-arg production wrapper == 4-arg with the affine basis");
-
-    // ── AWGN passthrough regardless of the knob ──
-    CHECK(std::fabs(dialEquivalentSnrDb(12.0f, 0.05f, true) - 12.0f) < 1e-6f,
-          "AWGN: dial-equivalent is the raw reading (affine on)");
-    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.05f, true, true) - 12.0f) <
-              1e-6f,
-          "AWGN: selection is the raw reading (affine on)");
-
-    // ── Calibration scope: affine is DATA-AIDED-only (the 48-entry population) ──
-    // Training snapshot fade-crest OVER-reads (7.8 measured at true Moderate@8);
-    // +11 on that crest would push a true-8dB channel deep into OFDM. Training
-    // readings keep the flat basis even with the knob ON (MPM@8 safety case).
-    CHECK(std::fabs(connectSelectionSnrDb(7.8f, 0.70f, false, true, kNonBindingPhysicalDb, 1) -
-                    (7.8f + kConnectSnrFadeBasisDb)) < 1e-4f,
-          "training-routed reading keeps the flat basis under the affine knob");
-    CHECK(connectSelectionSnrDb(7.8f, 0.70f, false, true, kNonBindingPhysicalDb, 1) <
-              kOFDMEntryFloorModerateDb,
-          "MPM@8 training-crest safety unchanged: stays below the Moderate floor");
-
-    // ── Saturation-bound composition unchanged, and RAW-keyed ──
-    // Data-aided 7.7 on Moderate: the bound applies; the affine sel (18.7) already
-    // exceeds floor+0.5 so max() keeps it — composition is exactly one max().
-    const float sel_mod = connectSelectionSnrDb(7.7f, 0.70f, true, true, kNonBindingPhysicalDb, 1);
-    CHECK(std::fabs(sel_mod -
-                    std::max(7.7f + connectAffineCorrectionDb(7.7f),
-                             kOFDMEntryFloorModerateDb + 0.5f)) < 1e-4f,
-          "affine sel composes with the saturation bound via exactly one max()");
-    CHECK(sel_mod >= kOFDMEntryFloorModerateDb,
-          "saturated Moderate data-aided reading still clears the OFDM floor");
-    // RAW-keying proof: raw 3.0 (< 6.5 zone) maps to affine sel 14.0; were the 6.5
-    // zone test keyed on the CORRECTED value (14.0 >= 6.5) the bound would lift it
-    // to 14.5. It must stay 14.0.
-    CHECK(std::fabs(connectSelectionSnrDb(3.0f, 0.70f, true, true, kNonBindingPhysicalDb, 1) -
-                    14.0f) < 1e-4f,
-          "the 6.5 saturation-zone test stays keyed to the RAW reading");
 }
 
 // MC-DPSK rate change: the command codec and the receiver's controller.
@@ -1258,36 +1085,6 @@ void test_mcdpsk_inflight_timeout_table() {
     }
 }
 
-// BUG-CONNECT-BOOST-NO-EVIDENCE: the fading basis is a bet calibrated on strong links.
-// With no physical measurement to bound it, the reading (a lower bound on the channel SNR) is the
-// selection; with one, the boost stands up to physical mean + margin.
-void test_connect_selection_needs_physical_evidence() {
-    // The failing GUI run (ITU Good -3 dB, seed 42): data-aided reading -3.9 dB, fading 0.53, no
-    // physical sample (every producer needs signal power above the noise). The affine map turned
-    // it into 7.1 dB -> DQPSK R1/4, which never decoded.
-    const float weak = connectSelectionSnrDb(-3.9f, 0.53f, true, /*affine=*/true, 0.0f, 0);
-    CHECK(std::fabs(weak - (-3.9f)) < 1e-4f,
-          "no physical measurement: the reading is the selection (affine basis)");
-    CHECK(selectLadderRung(weak, 0.53f).modulation == Modulation::MFSK16_FAST,
-          "a -3.9 dB reading on Good picks the middle rung (16-FSK-F, above the 16-FSK crossover), not DQPSK");
-    CHECK(std::fabs(connectSelectionSnrDb(-3.9f, 0.53f, true, /*affine=*/false, 0.0f, 0) -
-                    (-3.9f)) < 1e-4f,
-          "no physical measurement: the reading is the selection (flat basis)");
-
-    // With a physical measurement the boost stands, capped at physical + margin (unchanged path).
-    CHECK(std::fabs(connectSelectionSnrDb(12.4f, 0.50f, true, true, 15.3f, 3) -
-                    (15.3f + kPhysicalEntryCapMarginDb)) < 1e-4f,
-          "a binding physical cap sets the selection (Good 20 dB GUI case: 17.3)");
-    CHECK(std::fabs(connectSelectionSnrDb(12.4f, 0.50f, true, true, 25.0f, 3) -
-                    kConnectAffineDialEquivDb) < 1e-4f,
-          "a non-binding physical cap keeps the calibrated boost");
-
-
-    // AWGN never had a basis.
-    CHECK(std::fabs(connectSelectionSnrDb(-3.9f, 0.05f, true, true, 0.0f, 0) - (-3.9f)) < 1e-4f,
-          "AWGN: the reading, with or without a physical measurement");
-}
-
 // §RETX-PACING (docs/RETX_PACING_DESIGN_2026_07_03.md §1.2): the pure deferral policy —
 // T_defer(n) = clamp(frac·Tc·2^(n−1) − elapsed, 0, T_cycle/2), Tc = 0.423/f_D, abs cap
 // 8000 ms — across the whole channel family (Good/Moderate/Poor fallback + measured f_D).
@@ -1380,7 +1177,7 @@ void test_connect_snr_pool_population_and_identity() {
 }
 
 // BUG-CONNECT-POOL-DOUBLE-INSERT: the binding fed a channel-quality frame twice (setMeasuredSNR, then
-// setChannelQuality with the frame's fading and physical SNR) into 8 slots; it now feeds it once into 4.
+// setChannelQuality with the frame's fading) into 8 slots; it now feeds it once into 4.
 // The proof is identity: the same frame sequence through the old form (double insert, capacity 8) and
 // the new (single insert, capacity 4) gives the same aggregates after every frame, for every consumer's
 // arguments (entry pick and follow: handshake-only, no age gate or the burst span; wire: all readings,
@@ -1411,11 +1208,10 @@ void test_connect_snr_pool_single_insert_is_identity() {
         const SNRSource source = sources[next() % 4];
         const bool data_aided = (next() % 4) != 0;
         const float fading = (next() % 3) ? uniform(0.0f, 1.5f) : NAN;
-        const float physical = (next() % 2) ? uniform(-5.0f, 35.0f) : NAN;
-        // The old binding: both calls, the first without fading or physical SNR.
+        // The old binding: both calls, the first without fading.
         old_pool.addReading(snr, source, data_aided);
-        old_pool.addReading(snr, source, data_aided, fading, physical);
-        new_pool.addReading(snr, source, data_aided, fading, physical);
+        old_pool.addReading(snr, source, data_aided, fading);
+        new_pool.addReading(snr, source, data_aided, fading);
         const uint64_t elapsed = (next() % 4) ? next() % 3000 : next() % 40;
         old_pool.tick(elapsed);
         new_pool.tick(elapsed);
@@ -1427,18 +1223,12 @@ void test_connect_snr_pool_single_insert_is_identity() {
                     const float b = new_pool.clusteredDbMeanDb(tc, hs, age);
                     const float fa = old_pool.clusteredFadingIndex(tc, hs, age);
                     const float fb = new_pool.clusteredFadingIndex(tc, hs, age);
-                    uint32_t na = 0, nb = 0;
-                    const float pa = old_pool.physicalMeanDb(hs, age, na);
-                    const float pb = new_pool.physicalMeanDb(hs, age, nb);
                     const bool same_nan = std::isfinite(a) == std::isfinite(b) &&
-                                          std::isfinite(fa) == std::isfinite(fb) &&
-                                          std::isfinite(pa) == std::isfinite(pb);
+                                          std::isfinite(fa) == std::isfinite(fb);
                     // The SNR sums differ only in summation order (s+s+t+t vs s+t): last-bit rounding.
                     const double d = std::isfinite(a) ? std::fabs(double(a) - double(b)) : 0.0;
                     worst_db = std::max(worst_db, d);
-                    if (!same_nan || d > 1e-4 ||
-                        (std::isfinite(fa) && fa != fb) || (std::isfinite(pa) && pa != pb) ||
-                        na != nb ||
+                    if (!same_nan || d > 1e-4 || (std::isfinite(fa) && fa != fb) ||
                         old_pool.effectiveCount(tc, hs, age) != new_pool.effectiveCount(tc, hs, age)) {
                         ++mismatches;
                     }
@@ -1480,11 +1270,8 @@ void test_connect_snr_pool_tc_clustering() {
 }
 
 void test_connect_snr_pool_trough_suppression() {
-    // Trough suppression: a lone 3.9 dB trough reading buys a ~90 bps DBPSK session on a channel
-    // carrying ~2 kbps; the pool rescues it to OFDM entry. The class input is the entry
-    // classification of a high fading reading (0.85): Good, the index carrying no Moderate
-    // information (fadingIndexClassInput).
-    const float cls = entryClassificationFadingIndex(0.85f, 1);
+    // Trough suppression: a lone 3.9 dB trough reading and a decorrelated healthy one average in
+    // dB over their clusters, not last-write-wins.
     ConnectSnrPool pool;
     const uint64_t tc_ms = 846;
     pool.addReading(3.9f, SNRSource::MCDPSK_IN_BAND, true);
@@ -1493,14 +1280,7 @@ void test_connect_snr_pool_trough_suppression() {
     const float mean = pool.clusteredDbMeanDb(tc_ms, true, UINT64_MAX);
     CHECK(std::fabs(mean - 8.35f) < 1e-3f,
           "dB-mean of decorrelated trough+healthy readings = 8.35");
-    // The aggregate is basis-free (a raw-population statistic); the fade basis composes exactly
-    // ONCE downstream.
-    const float sel_pool = connectSelectionSnrDb(mean, cls, true, /*affine_basis_enabled=*/false,
-                                                 kNonBindingPhysicalDb, 1);
-    CHECK(std::fabs(sel_pool - (mean + kConnectSnrFadeBasisDb)) < 1e-4f,
-          "the basis applies exactly once, downstream of the aggregation");
-    CHECK(selectLadderRung(sel_pool, cls).waveform == WaveformMode::OFDM_CHIRP,
-          "trough suppression: OFDM entry instead of the 90 bps DBPSK session");
+    CHECK(pool.effectiveCount(tc_ms, true, UINT64_MAX) == 2, "two decorrelated clusters");
 }
 
 void test_connect_snr_pool_wire_freshness() {
@@ -1508,21 +1288,21 @@ void test_connect_snr_pool_wire_freshness() {
     const uint64_t tc_ms = 4230;
     const uint64_t fresh_ms = tc_ms * kConnectWireSnrFreshTcMultiple;
 
-    // OFDM_BROADBAND readings enter TAGGED and serve only the wire aggregation
-    // (handshake_only=false); the entry pick filters them out.
+    // OFDM_BROADBAND readings enter TAGGED and serve only the all-readings aggregation
+    // (handshake_only=false: the follow's spell class); the entry filters them out.
+    // (Until 2026-12-11 the MODE_CHANGE SNR byte read this aggregate; it carries the channel SNR.)
     CHECK(pool.addReading(16.5f, SNRSource::OFDM_BROADBAND, false),
-          "broadband control-frame reading enters the pool (wire population)");
+          "broadband control-frame reading enters the pool (all-readings population)");
     CHECK(std::isnan(pool.clusteredDbMeanDb(tc_ms, true, UINT64_MAX)),
           "entry-pick aggregation excludes OFDM_BROADBAND readings");
     CHECK(std::isfinite(pool.clusteredDbMeanDb(tc_ms, false, fresh_ms)),
-          "wire aggregation sees the fresh broadband reading");
+          "the all-readings aggregation sees the fresh broadband reading");
 
-    // Aging past 3*Tc: the pool no longer describes the CURRENT link -> no wire value
-    // -> the caller embeds the -10 sentinel, which encodes to wire byte 0 (the
-    // receiver's existing 'peer SNR n/a' rendering; no receiver change).
+    // Aging past 3*Tc: the pool no longer describes the CURRENT link. The wire's stale sentinel
+    // (the SNR byte's floor) encodes to byte 0, the receiver's 'peer SNR n/a' rendering.
     pool.tick(fresh_ms + 1);
     CHECK(std::isnan(pool.clusteredDbMeanDb(tc_ms, false, fresh_ms)),
-          "readings older than 3*Tc age out of the wire aggregate");
+          "readings older than 3*Tc age out of the gated aggregate");
     CHECK(v2::encodeSNR(kConnectSnrStaleSentinelDb) == 0,
           "stale sentinel (the SNR byte's floor) encodes to wire byte 0");
     CHECK(v2::decodeSNR(0) < 0.0f,
@@ -1531,7 +1311,7 @@ void test_connect_snr_pool_wire_freshness() {
     // A fresh reading revives the wire value.
     pool.addReading(19.5f, SNRSource::OFDM_BROADBAND, false);
     CHECK(std::fabs(pool.clusteredDbMeanDb(tc_ms, false, fresh_ms) - 19.5f) < 1e-4f,
-          "a fresh decode restores an honest wire value");
+          "a fresh decode restores the gated aggregate");
 }
 
 void test_connect_fading_pool_aggregate() {
@@ -1578,7 +1358,7 @@ void test_connect_fading_pool_aggregate() {
     // entry on a true-Good channel (BUG-MPG20-OVER-DEMOTE-R14). PRIMARY fix: the
     // boundary now sits at the ML midpoint (kFadingGoodMax = 0.76), so 0.66 classes
     // Good on the single frame — no pool needed.
-    CHECK(classifyChannel(0.66f) == ChannelClassification::GOOD,
+    CHECK(classifyFading(0.66f) == FadingClass::GOOD,
           "single 0.66 frame now classes Good directly (0.76 boundary)");
     // The pool remains the SNR-variance decorrelator and averages residual fading
     // spread: two decorrelated Good readings still aggregate comfortably Good.
@@ -1589,7 +1369,7 @@ void test_connect_fading_pool_aggregate() {
     const float pooled_fading = bug.clusteredFadingIndex(tc_ms, true, UINT64_MAX);
     CHECK(std::fabs(pooled_fading - 0.55f) < 1e-4f,
           "pooled fading = (0.66 + 0.44)/2 = 0.55");
-    CHECK(classifyChannel(pooled_fading) == ChannelClassification::GOOD,
+    CHECK(classifyFading(pooled_fading) == FadingClass::GOOD,
           "pooled fading stays in the Good class");
 }
 
@@ -1627,21 +1407,6 @@ void test_stale_snr_sentinel_is_screened_from_decisions() {
     CHECK(isStaleSnrSentinel(kConnectSnrStaleSentinelDb + 0.25f),
           "at the encodable floor the screen must err toward 'no measurement'");
 
-    // THE SEAM. Connection::decisionSnrDb() is a one-line delegation to this, so testing
-    // the selector here covers the wiring.
-    CHECK(std::fabs(decisionSnrFromWire(kConnectSnrStaleSentinelDb, 14.5f) - 14.5f) < 1e-4f,
-          "a stale wire value must fall back to the last real measurement");
-    CHECK(std::fabs(decisionSnrFromWire(std::numeric_limits<float>::quiet_NaN(), 9.0f) - 9.0f)
-              < 1e-4f,
-          "a non-finite wire value must fall back too");
-    CHECK(std::fabs(decisionSnrFromWire(17.25f, 3.0f) - 17.25f) < 1e-4f,
-          "a FRESH wire value must be used as-is — the fallback must not shadow real data");
-    // Degenerate but reachable: if there is no real measurement either, the selector must
-    // pass the fallback through unchanged rather than inventing a number. The caller keeps
-    // whatever validity contract measured_snr_db_ carries; this must not paper over it.
-    CHECK(decisionSnrFromWire(kConnectSnrStaleSentinelDb, kConnectSnrStaleSentinelDb) ==
-              kConnectSnrStaleSentinelDb,
-          "with no real measurement the selector must not fabricate one");
 }
 
 
@@ -1854,27 +1619,6 @@ void test_flat_fading_rung_command_is_climb_only() {
           "hold / no command / no incumbent pass unchanged");
 }
 
-void test_awgn_selection_takes_physical_over_distorted_reading() {
-    // AWGN class (fading 0): within the two error budgets the reading stands.
-    CHECK(std::fabs(connectSelectionSnrDb(9.0f, 0.0f, true, false, 11.5f, 3, 1.0f) - 9.0f) < 1e-4f,
-          "a reading within 3 dB of the physical stands");
-    CHECK(std::fabs(connectSelectionSnrDb(9.0f, 0.0f, true, false, 9.5f, 3, 1.0f) - 9.0f) < 1e-4f,
-          "agreeing readings: unchanged");
-    // The 500 Hz handshake behind an IF filter (GUI): data-aided 4.6 against physical 12.8.
-    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 12.8f, 3, 1.0f) - 12.8f) < 1e-4f,
-          "a distortion-limited reading yields to the physical channel SNR");
-    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 0.0f, 0, 1.0f) - 4.6f) < 1e-4f,
-          "no physical evidence: the reading stands");
-    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 12.8f, 1, 0.0f) - 4.6f) < 1e-4f,
-          "one physical sample proves no steadiness: the reading stands");
-    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 12.8f, 3, 6.0f) - 4.6f) < 1e-4f,
-          "scattered physical samples (a fade read as AWGN): the reading stands");
-    CHECK(std::fabs(connectSelectionSnrDb(4.6f, 0.0f, true, false, 12.8f, 3) - 4.6f) < 1e-4f,
-          "no spread given (the follow's pick): the rule is off");
-    CHECK(std::fabs(connectSelectionSnrDb(12.0f, 0.0f, true, false, 8.0f, 3, 1.0f) - 12.0f) < 1e-4f,
-          "a physical BELOW the reading never lowers an AWGN selection");
-}
-
 void test_anchored_backstop_payload_evidence_forbids_fake_crater() {
     CHECK(shouldGradeAnchoredBackstopAsCrater(/*payload_seen=*/false),
           "an anchored timeout with no decoded payload may retain zero-progress recovery");
@@ -1895,65 +1639,6 @@ void test_scripted_disconnect_quit_requires_protocol_completion() {
           "an observed disconnect retains its short diagnostic log grace");
     CHECK(scriptedDisconnectQuitReady(true, 2000),
           "an observed disconnect may quit exactly at the log-grace boundary");
-}
-
-void test_ladder_papr_correction() {
-    // Peak-limited TX: OFDM judged at measured - offset, MC-DPSK at the measured SNR.
-    const float awgn_floor = ofdmEntryFloorAwgnDb();
-    const float awgn = 0.0f;   // fading index -> AWGN class
-    const float good = 0.30f;  // -> GOOD class
-    bool same = true;
-    for (float snr = 0.0f; snr <= 30.0f; snr += 0.5f) {
-        same = same &&
-               selectLadderRungPaprCorrected(snr, awgn, 0.0f).id == selectLadderRung(snr, awgn).id &&
-               selectLadderRungPaprCorrected(snr, good, 0.0f).id == selectLadderRung(snr, good).id;
-    }
-    CHECK(same, "PAPR correction: a zero offset reproduces the plain ladder at every SNR");
-    // A measured 7 dB AWGN reading on a TX whose OFDM peak costs enough to judge OFDM 0.5 dB under the
-    // active floor: the MC-DPSK pick is made at the measured 7 dB on the MC-DPSK rungs' own floors -
-    // DQPSK (6 dB) - not at "just under the OFDM floor" (which, at a low floor, is the deepest
-    // fallback).
-    const float offset_under_floor = 7.0f - (awgn_floor - 0.5f);
-    CHECK(selectLadderRung(7.0f, awgn).id == LadderRungId::OFDM_CHIRP &&
-              selectLadderRungPaprCorrected(7.0f, awgn, offset_under_floor).id == LadderRungId::ROBUST,
-          "PAPR correction: AWGN 7 dB with OFDM judged under its floor stays MC-DPSK, at DQPSK");
-    CHECK(selectLadderRungPaprCorrected(awgn_floor + 3.5f, awgn, 3.4f).id == LadderRungId::OFDM_CHIRP,
-          "PAPR correction: OFDM still entered once it clears its floor after the offset");
-    // The waveform follow judges against its own floors (validated on the session's data-scale
-    // readings): between the entry floor and the follow floor the connect pick enters OFDM and the
-    // follow stays on MC-DPSK.
-    {
-        const float shift = ofdmFollowFloorShiftDb(awgn);
-        CHECK(std::fabs(awgn_floor + shift - kOFDMFollowFloorAwgnDb) < 1e-4f,
-              "follow floor shift: the AWGN follow floor is the validated 2.5 dB");
-        if (shift > 0.5f) {
-            const float judged_between = awgn_floor + 0.5f * shift;  // over the entry, under the follow
-            CHECK(selectLadderRungPaprCorrected(judged_between, awgn, 0.0f, 0.0f).id ==
-                          LadderRungId::OFDM_CHIRP &&
-                      selectLadderRungPaprCorrected(judged_between, awgn, 0.0f, shift).waveform ==
-                          WaveformMode::MC_DPSK,
-                  "follow floor shift: the entry enters OFDM where the follow keeps MC-DPSK");
-        }
-    }
-    CHECK(selectLadderRungPaprCorrected(ofdmEntryFloorGoodDb() + 2.0f, good, 3.4f).waveform ==
-                  WaveformMode::MC_DPSK &&
-              selectLadderRungPaprCorrected(ofdmEntryFloorGoodDb() + 4.0f, good, 3.4f).waveform ==
-                  WaveformMode::OFDM_CHIRP,
-          "PAPR correction: the Good floor shifts by the offset the same way");
-    CHECK(selectLadderRungPaprCorrected(awgn_floor - 2.0f, awgn, 3.4f).id ==
-              selectLadderRung(awgn_floor - 2.0f, awgn).id,
-          "PAPR correction: below the OFDM floor the MC-DPSK pick is the measured-SNR one");
-    // Peak control lifts the OFDM body above the DPSK payload (offset -2.9 dB): OFDM
-    // is judged ABOVE the reading, so a reading under the floor enters OFDM once reading + 2.9
-    // clears it; below that the MC-DPSK pick is still the measured-SNR one.
-    CHECK(selectLadderRung(awgn_floor - 2.0f, awgn).waveform == WaveformMode::MC_DPSK &&
-              selectLadderRungPaprCorrected(awgn_floor - 2.0f, awgn, -2.9f).id ==
-                  LadderRungId::OFDM_CHIRP,
-          "PAPR correction: a negative offset enters OFDM below the reading's floor");
-    CHECK(selectLadderRungPaprCorrected(awgn_floor - 3.5f, awgn, -2.9f).id ==
-              selectLadderRung(awgn_floor - 3.5f, awgn).id,
-          "PAPR correction: a negative offset still leaves a reading too far under the floor "
-          "on its MC-DPSK pick");
 }
 
 // BUG-TNC-BITRATE-NOMINAL: a TNC's BITRATE reports the rung's information rate, from the same frame
@@ -1984,7 +1669,6 @@ int main() {
 
     test_fading_labels_and_capabilities();
     test_ladder_rung_selection();
-    test_ladder_papr_correction();
     test_wide_ofdm_timing_and_timeout();
     test_narrow_ofdm_timing_and_timeout();
     test_mc_dpsk_window_timing();
@@ -1993,11 +1677,10 @@ int main() {
     test_channel_snr_pick();
     test_auto_data_mode_boundaries();
     test_recommend_cw_count();
+    test_cw_count_awgn_class_is_baseline();
     test_candidate_specific_burst_geometry();
     test_unified_burst_ack_timeout();
     test_fading_index_classes();
-    test_connect_affine_basis();
-    test_connect_selection_needs_physical_evidence();
     test_mcdpsk_rate_controller();
     test_mcdpsk_inflight_timeout_table();
     test_retx_trough_defer();
@@ -2016,7 +1699,6 @@ int main() {
     test_silent_singleton_carries_descriptor_policy();
     test_unconfirmed_rung_singleton_carries_descriptor_policy();
     test_flat_fading_rung_command_is_climb_only();
-    test_awgn_selection_takes_physical_over_distorted_reading();
     test_scripted_disconnect_quit_requires_protocol_completion();
 
     if (tests_failed != 0) {

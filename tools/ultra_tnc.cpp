@@ -814,10 +814,6 @@ private:
             }
             bridge_.setUserReceiveDirectory(dir);
         }
-        // The TX level model's prior (INV-SNR-PAPR-001): the hardware path scales every burst to
-        // the same peak; --sim-audio without --tx-model hardware scales to one average level (no
-        // gap). StationCore then learns the gap from what this station transmits.
-        station_.setTxPeakLimited(!(cfg_.sim_audio && !simPeakLimitedTx()));
         engine_.setMeasuredSNR(cfg_.snr_db, ultra::SNRSource::NONE);
         // Inbound bulk transfers (the peer's accumulated data-port stream, shipped as a
         // modem file transfer) reconstruct here; TNCBridge::onFileReceived reads the wire
@@ -1017,7 +1013,6 @@ private:
                 // the default). Until 2026-11-24 the TNC ignored it and scaled every burst to the
                 // same AVERAGE level, so every TNC sweep ran the old sim TX model.
                 ultra::sim::normalizeTxBurstForHardware(samples, cfg_.tx_drive);
-                station_.noteTransmitted(context, cfg_.tx_drive);  // INV-SNR-PAPR-001
             } else if (const auto measurement = ultra::sim::normalizeTxBurstToReference(samples);
                        measurement.peak_warning || measurement.peak_clip_error) {
                 LOG_WARN("AUDIO",
@@ -1061,7 +1056,6 @@ private:
                      samples.size(),
                      measurement.target_peak);
         }
-        station_.noteTransmitted(context, cfg_.tx_drive);  // INV-SNR-PAPR-001
 
         {
             std::lock_guard<std::mutex> lock(tx_state_mutex_);

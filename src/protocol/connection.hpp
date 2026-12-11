@@ -682,9 +682,8 @@ public:
     }
 
     // Set measured SNR from modem layer (call this when decoding frames).
-    // data_aided: snr_db is the MC-DPSK data-aided (fade-averaged) estimate — the
-    // only source the connectSelectionSnrDb saturation bound may act on.
-    // (§6 physical entry-cap inputs live below as physical_channel_*_.)
+    // data_aided: snr_db is the MC-DPSK data-aided (fade-averaged) estimate, the connect pool's
+    // handshake population (ConnectSnrPool::addReading).
     void setMeasuredSNR(float snr_db, SNRSource source = SNRSource::NONE,
                         bool data_aided = false) {
         if (!std::isfinite(snr_db) || !acceptsRateSelectionSNR(source)) {
@@ -692,7 +691,6 @@ public:
         }
         measured_snr_db_ = snr_db;
         measured_snr_source_ = source;
-        measured_snr_data_aided_ = (source == SNRSource::MCDPSK_IN_BAND) && data_aided;
         measured_snr_valid_ = true;
         // Qualifying readings ALSO enter the connect-SNR pool
         // (population contract enforced inside addReading: data-aided MCDPSK_IN_BAND
@@ -725,19 +723,18 @@ public:
     // session LTS index (INV-OFDM-FADING-INDEX-001), MC-DPSK frequency + temporal CV
     void setChannelQuality(float snr_db, float fading_index,
                            SNRSource source = SNRSource::NONE,
-                           bool data_aided = false, float physical_db = NAN) {
+                           bool data_aided = false) {
         if (!std::isfinite(snr_db) || !acceptsRateSelectionSNR(source)) {
             return;
         }
         measured_snr_db_ = snr_db;
         measured_snr_source_ = source;
-        measured_snr_data_aided_ = (source == SNRSource::MCDPSK_IN_BAND) && data_aided;
         measured_snr_valid_ = true;
         // See setMeasuredSNR — same feed, same contract. This feed
         // has the fading observed with the reading, so it rides along (the entry
         // pick pools FADING like it pools SNR — single-frame fading at
         // Watterson Good scatters 0.24-0.74 around the 0.65 class boundary).
-        connect_snr_pool_.addReading(snr_db, source, data_aided, fading_index, physical_db);
+        connect_snr_pool_.addReading(snr_db, source, data_aided, fading_index);
         if (std::isfinite(fading_index)) {
             fading_index_ = fading_index;
             ms_since_fading_update_ = 0;
@@ -761,15 +758,6 @@ public:
     // valid only after enough OFDM data has pooled (~8 frames). Consumed via
     // connection_policy::coherenceAdjustedFadingIndex in the rate-decision handlers.
     // See docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md.
-    // Handoff §6: the fade-averaged PHYSICAL channel SNR distribution measured
-    // across the handshake (decoder ring, linear-mean, dial convention) — the
-    // physics ceiling for the entry pick (connectSelectionSnrDb cap).
-    void setPhysicalChannelStats(float mean_db, float spread_db, uint32_t n) {
-        physical_channel_mean_db_ = mean_db;
-        physical_channel_spread_db_ = spread_db;
-        physical_channel_n_ = n;
-    }
-
     void setChannelCoherence(float coherence_score, float doppler_hz, bool valid) {
         // BUG-DOPPLER-COHERENCE-MODECHANGE-WIPE: while CONNECTED, a valid
         // Good/Moderate verdict is CARRIED at the Connection layer across any modem-layer
@@ -825,26 +813,10 @@ public:
     // withinFrameSteady). Consumed once per group.
     void setBurstFrameTemporalCvs(const std::vector<float>& tcv) { burst_obs_frame_tcv_ = tcv; }
 
-    // PEAK-LIMITED TX (connection_policy::selectLadderRungPaprCorrected): how much weaker this
-    // station's OFDM data bursts leave its transmitter than its MC-DPSK handshake frames, in dB of
-    // average in-band power at the same peak, measured by the audio TX path on its own bursts.
-    // The responder applies it to the PEER's CONNECT: the gap is a property of the waveforms and
-    // of the TX normalization, which both stations share (same modem build, both hardware or both
-    // simulator), so our own offset stands in for the peer's.
-    // Lock-free (an atomic store): the TX path can run inside a Connection callback that already
-    // holds the protocol mutex. 0 = no correction; ULTRA_PAPR_SNR_CORRECTION=0 forces 0.
-    void setTxPaprOffsetDb(float db) { tx_papr_offset_db_.store(db, std::memory_order_relaxed); }
-    float txPaprOffsetDb() const {
-        if (!connection_policy::paprSnrCorrectionEnabled()) return 0.0f;
-        const float live = tx_papr_offset_db_.load(std::memory_order_relaxed);
-        return papr_offset_read_ ? papr_offset_read_(live) : live;
-    }
-    // The engine trace's seam on the two inputs written lock-free from other threads (the PAPR
-    // offset, the unsent-ID note): what a read saw is the input, not when the write landed. Each
-    // hook takes the live value and returns the one to use (a replay's recorded one).
-    void setLockFreeReadHooks(std::function<float(float)> papr_offset,
-                              std::function<bool(bool)> id_lead_unsent) {
-        papr_offset_read_ = std::move(papr_offset);
+    // The engine trace's seam on the input written lock-free from other threads (the unsent-ID
+    // note): what a read saw is the input, not when the write landed. The hook takes the live value
+    // and returns the one to use (a replay's recorded one).
+    void setLockFreeReadHooks(std::function<bool(bool)> id_lead_unsent) {
         id_lead_unsent_read_ = std::move(id_lead_unsent);
     }
 
@@ -947,17 +919,6 @@ private:
             connectSnrPoolTcMs(), /*handshake_only=*/true, max_age_ms);
         return std::isfinite(agg) ? agg : fading_index_;
     }
-    // data_aided flag matching rateSelectionSnrDb()'s VALUE: the pool aggregate is
-    // data-aided by construction (population contract); the scalar fallback keeps the
-    // scalar's flag. Keeps the connectSelectionSnrDb saturation-bound semantics exact.
-    bool rateSelectionSnrDataAided(uint64_t max_age_ms = UINT64_MAX) const {
-        const float agg = connect_snr_pool_.clusteredDbMeanDb(
-            connectSnrPoolTcMs(), /*handshake_only=*/true, max_age_ms);
-        return std::isfinite(agg) ? true : measured_snr_data_aided_;
-    }
-    // MODE_CHANGE wire embed: pool mean over ALL qualifying readings younger than
-    // 3*Tc, else the -10 dB stale sentinel (wire byte 0 — the receiver's existing
-    // "peer SNR n/a" rendering; no receiver change).
     // The CHANNEL SNR for the wire (INV-SNR-SCALE-001): the MODE_CHANGE byte - and the CONNECT_ACK's,
     // the handshake's pool - carries this link's channel SNR over its recent frames
     // (kChannelSnrRecent*), the bound for a bound, else the stale sentinel. The peer shows it ("peer
@@ -968,33 +929,10 @@ private:
             channel_snr_pool_.estimate(kChannelSnrRecentMaxAgeMs, kChannelSnrRecentFrames);
         return e.valid() ? e.boundDb() : connection_policy::kConnectSnrStaleSentinelDb;
     }
-    float wireSnrDb() const {
-        const uint64_t tc_ms = connectSnrPoolTcMs();  // <= UINT32_MAX: 3*Tc can't overflow
-        const float agg = connect_snr_pool_.clusteredDbMeanDb(
-            tc_ms, /*handshake_only=*/false,
-            /*max_age_ms=*/tc_ms * connection_policy::kConnectWireSnrFreshTcMultiple);
-        return std::isfinite(agg) ? agg : connection_policy::kConnectSnrStaleSentinelDb;
-    }
 
-    // The freshness-gated value above is for the WIRE, where the stale sentinel is
-    // exactly right: it encodes to byte 0 and the peer renders "n/a". It must NEVER
-    // reach a DECISION. -10.0 dB is simultaneously the stale marker and the lowest
-    // encodable reading, so a numeric consumer cannot tell "no measurement" from
-    // "catastrophic channel" — and will pick the most conservative geometry for a
-    // link that may be perfectly healthy (repeated demotes at SNR=-10.0 during a
-    // file transfer).
-    //
-    // Decisions fall back to the last real scalar. measured_snr_db_ is only ever
-    // assigned from a finite reading that passed acceptsRateSelectionSNR(), so it is
-    // a measurement or nothing — never the sentinel.
-    float decisionSnrDb() const {
-        return connection_policy::decisionSnrFromWire(wireSnrDb(), measured_snr_db_);
-    }
-
-    // Same freshness contract as wireSnrDb for the MODE_CHANGE fading byte: the
-    // sender's fading_index_ freezes between sparse control decodes exactly like
-    // the SNR does (on the rig a frozen peer_fading sat at 0.42/0.70 for 300+ s on the
-    // wire). Stale -> -1.0, which encodeFadingIndex maps to the wire "unknown"
+    // The MODE_CHANGE fading byte, freshness-gated (3 Tc): the sender's fading_index_ freezes
+    // between sparse control decodes (on the rig a frozen peer_fading sat at 0.42/0.70 for 300+ s
+    // on the wire). Stale -> -1.0, which encodeFadingIndex maps to the wire "unknown"
     // byte 0 -> the receiver's n/a render.
     float wireFadingIndex() const {
         const uint64_t fresh_ms =
@@ -1035,16 +973,13 @@ private:
     int data_frame_cw_count_ = v2::kDefaultFixedFrameCodewords;
     uint16_t mode_change_seq_ = 0;  // Sequence number for MODE_CHANGE frames
     float measured_snr_db_ = 15.0f;  // Routed SNR measured by modem (see source).
-    float physical_channel_mean_db_ = 0.0f;   // §6 entry cap (dial convention)
-    float physical_channel_spread_db_ = 0.0f;
-    uint32_t physical_channel_n_ = 0;
     SNRSource measured_snr_source_ = SNRSource::NONE;
-    bool measured_snr_data_aided_ = false;  // measured_snr_db_ is the data-aided MC-DPSK estimate
     bool measured_snr_valid_ = false;
     // BUG-CONNECT-SNR-VARIANCE: ring of the last qualifying SNR
     // readings (see ConnectSnrPool contract in connection_policy.hpp). Aged from
     // Connection::tick (modem-time); cleared in reset()/enterDisconnected() so
-    // nothing leaks across sessions. Consumed via rateSelectionSnrDb()/wireSnrDb().
+    // nothing leaks across sessions. Consumed via rateSelectionSnrDb() / rateSelectionFadingIndex()
+    // (the entry pick's logged reading and its fading class input) and the follow's spell class.
     connection_policy::ConnectSnrPool connect_snr_pool_;
     // The link's channel SNR, every waveform on one scale (channel_snr_pool.hpp); aged beside the
     // connect pool, cleared with it at the session boundaries - and NOT at a waveform crossing.
@@ -1580,9 +1515,7 @@ private:
     // The last three groups' worst within-frame variation (-1: a group with an unmeasured frame).
     std::array<float, 3> recent_group_max_tcv_{{-1.0f, -1.0f, -1.0f}};
     size_t recent_group_tcv_count_ = 0;
-    std::atomic<float> tx_papr_offset_db_{0.0f};
-    std::function<float(float)> papr_offset_read_;   // setLockFreeReadHooks
-    std::function<bool(bool)> id_lead_unsent_read_;
+    std::function<bool(bool)> id_lead_unsent_read_;  // setLockFreeReadHooks
     // The automatic connect selector's coherent rung BEFORE the conservative
     // first-group cap.  The cap controls only what goes on air; it must not tell
     // the outcome estimator that a strong link was initially believed weak.

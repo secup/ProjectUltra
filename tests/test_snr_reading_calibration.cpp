@@ -1,11 +1,13 @@
-// test_snr_reading_calibration.cpp - the reading levels against the receiver's own estimators
-// (INV-SNR-READING-001).
+// test_snr_reading_calibration.cpp - the reading levels against the receiver's own estimators.
 //
-// SnrReading's conversion says how far each waveform's reading sits from a CONNECT's on one channel:
-// 5.4 - readingBelowChannelDb(level). That rests on two things the TX level test does not see:
-// that each estimator reads its waveform's own average level (the OFDM meter reads the LTS and
-// pilots, not the clipped data), and the 16-FSK mapping (a 16-FSK DATA frame reads on the control
-// scale, like a CONNECT). Covered: the CONNECT, MC-DPSK DATA on DBPSK / DQPSK / 16-FSK / 16-FSK-F,
+// Each waveform's reading (its DECODING SNR) should sit from a CONNECT's on one channel by its TX
+// level gap (readingOverConnectDb below): the data clip's gain over the control clip for MC-DPSK
+// DATA, the crest table (ultra/tx_level.hpp) for each OFDM rung. That rests on two things the TX
+// level test does not see: that each estimator reads its waveform's own average level (the OFDM
+// meter reads the LTS and pilots, not the clipped data), and the 16-FSK mapping (a 16-FSK DATA frame
+// reads on the control scale, like a CONNECT). (Until 2026-12-11 the same gaps converted readings to
+// the channel scale, INV-SNR-READING-001's channelSnrDb; the channel SNR is now measured per span,
+// INV-SNR-SCALE-001, and these readings stay the decoders' own.) Covered: the CONNECT, MC-DPSK DATA on DBPSK / DQPSK / 16-FSK / 16-FSK-F,
 // every commandable wideband OFDM rung and three 500 Hz rungs. Here each waveform is rendered by
 // ModemEngine, scaled to one transmitter peak (sim::normalizeTxBurstForHardware, a radio's TX
 // path), passed through white noise at one in-band level, and decoded by a ModemEngine receiver; the
@@ -22,6 +24,7 @@
 #include "ultra/logging.hpp"
 #include "ultra/snr_reading.hpp"
 #include "ultra/tx_burst_normalization.hpp"
+#include "ultra/tx_level.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -49,6 +52,18 @@ constexpr float kNoiseNoisyRms = 0.3048f * 0.5f;     // -6 dB
 constexpr float kNoiseWeakRms = 0.3048f;             // 0 dB
 constexpr int kFrames = 3;                           // frames per waveform (noise realizations)
 constexpr float kToleranceDb = 1.0f;
+
+// How far a reading on `level` sits above a CONNECT's on one channel, at one transmitter peak: the
+// waveforms' TX level gaps. NaN for an OFDM rung not in the crest table, or an unknown level.
+float readingOverConnectDb(ReadingLevel level, Modulation mod, CodeRate rate) {
+    switch (level) {
+        case ReadingLevel::McDpskData: return peak_control::mcDpskDbpskDataOverControlReadingDb();
+        case ReadingLevel::Ofdm: return -tx_level::ofdmBelowHandshakeDb(mod, rate);
+        case ReadingLevel::McDpskControl: return 0.0f;
+        case ReadingLevel::Unknown:
+        default: return NAN;
+    }
+}
 
 int failures = 0;
 void check(bool ok, const std::string& what) {
@@ -230,8 +245,7 @@ int main() {
                                Modulation::MFSK16_FAST}) {
             const Level l = mcDpskDataLevel(mod, rng, noise);
             const ReadingLevel level = mcDpskReadingLevel(mod, /*data_frame=*/true);
-            const float predicted = tx_level::kMcDpskReadingBelowChannelDb -
-                                    tx_level::readingBelowChannelDb(level, mod, CodeRate::AUTO);
+            const float predicted = readingOverConnectDb(level, mod, CodeRate::AUTO);
             const char* skip = nullptr;
             if (mod == Modulation::DQPSK) skip = "BUG-DQPSK-DATA-READING-FLOOR";
             else if (mod == Modulation::DBPSK && noise == kNoiseQuietRms)
@@ -257,8 +271,7 @@ int main() {
                                        (r->rate == CodeRate::R1_4 || r->rate == CodeRate::R1_2);
             if (noise == kNoiseNoisyRms && !decodes_noisy) continue;
             const Level l = ofdmLevel(WaveformMode::OFDM_CHIRP, r->mod, r->rate, rng, noise);
-            compare(l, tx_level::kMcDpskReadingBelowChannelDb -
-                           tx_level::readingBelowChannelDb(ReadingLevel::Ofdm, r->mod, r->rate),
+            compare(l, readingOverConnectDb(ReadingLevel::Ofdm, r->mod, r->rate),
                     "its rung's crest gap from the CONNECT",
                     noise == kNoiseQuietRms ? "the CONNECT's reading is clip-limited here" : nullptr);
         }
@@ -277,8 +290,7 @@ int main() {
             const bool psk = mod != Modulation::QAM16;
             if (!psk && noise != kNoiseQuietRms) continue;
             const Level l = ofdmLevel(WaveformMode::OFDM_NARROW, mod, rate, rng, noise);
-            compare(l, tx_level::kMcDpskReadingBelowChannelDb -
-                           tx_level::readingBelowChannelDb(ReadingLevel::Ofdm, mod, rate),
+            compare(l, readingOverConnectDb(ReadingLevel::Ofdm, mod, rate),
                     "its rung's crest gap from the CONNECT", "no 500 Hz level in the rung catalog");
         }
     }

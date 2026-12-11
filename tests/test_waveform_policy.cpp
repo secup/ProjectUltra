@@ -334,45 +334,6 @@ void test_entry_r23_basis_holds_for_data_aided_readings() {
           "data-aided Good@25 entry stays clamped to R2/3");
 }
 
-void test_waveform_recommendations() {
-    // AWGN OFDM entry floor = ofdmEntryFloorAwgnDb(): 0.5 dB measured on the peak-limited TX
-    // (ULTRA_OFDM_FLOOR_AWGN_DB overrides).
-    const float awgn_ofdm_floor = ofdmEntryFloorAwgnDb();
-    auto low = recommendWaveformAndRate(awgn_ofdm_floor - 0.1f, 0.00f);
-    CHECK(low.waveform == WaveformMode::MC_DPSK, "AWGN below the OFDM entry floor should use MC-DPSK");
-    CHECK(low.rate == CodeRate::R1_4, "MC-DPSK recommendation should be R1/4");
-
-    auto awgn_floor = recommendWaveformAndRate(awgn_ofdm_floor, 0.00f);
-    CHECK(awgn_floor.waveform == WaveformMode::OFDM_CHIRP, "AWGN at the OFDM entry floor should use OFDM_CHIRP");
-    CHECK(awgn_floor.rate == CodeRate::R1_4, "AWGN at the OFDM entry floor should recommend R1/4");
-
-    auto awgn = recommendWaveformAndRate(10.0f, 0.00f);
-    CHECK(awgn.waveform == WaveformMode::OFDM_CHIRP, "AWGN in-band SNR10 should use OFDM_CHIRP");
-    CHECK(awgn.rate == CodeRate::R1_2, "AWGN in-band SNR10 promotes to R1/2 (monotonicity, was R1/4)");
-
-    // Good entry floor = ofdmEntryFloorGoodDb(): 2.0 dB measured on the peak-limited TX
-    // (ULTRA_OFDM_FLOOR_GOOD_DB overrides). Entry lands on the R1/4 floor rung.
-    const float good_ofdm_floor = ofdmEntryFloorGoodDb();
-    auto good_below_floor = recommendWaveformAndRate(good_ofdm_floor - 0.1f, 0.30f);
-    CHECK(good_below_floor.waveform == WaveformMode::MC_DPSK,
-          "good fading below the OFDM entry floor should keep MC-DPSK");
-    auto good_at_floor = recommendWaveformAndRate(good_ofdm_floor, 0.30f);
-    CHECK(good_at_floor.waveform == WaveformMode::OFDM_CHIRP,
-          "good fading at the OFDM entry floor enters OFDM");
-
-    auto moderate_floor = recommendWaveformAndRate(14.0f, 0.90f);
-    CHECK(moderate_floor.waveform == WaveformMode::OFDM_CHIRP,
-          "moderate fading in-band SNR14 should use OFDM_CHIRP");
-    CHECK(moderate_floor.rate == CodeRate::R1_4,
-          "moderate fading in-band SNR14 should recommend R1/4");
-
-    auto moderate = recommendWaveformAndRate(25.0f, 0.90f);
-    CHECK(moderate.waveform == WaveformMode::OFDM_CHIRP,
-          "moderate fading in-band SNR25 should still use OFDM_CHIRP");
-    CHECK(moderate.rate == CodeRate::R2_3,
-          "moderate fading in-band SNR25 should recommend R2/3 (R2/3 enabled @>=20, R3/4 off)");
-}
-
 void test_data_mode_policy() {
     Modulation mod = Modulation::AUTO;
     CodeRate rate = CodeRate::AUTO;
@@ -499,7 +460,6 @@ int main() {
     test_rx_authority_initial_rung_cap();
     test_environment_force_validity();
     test_entry_r23_basis_holds_for_data_aided_readings();
-    test_waveform_recommendations();
     test_data_mode_policy();
     test_ofdm_chirp_qam16_configuration();
     test_waveform_factory();

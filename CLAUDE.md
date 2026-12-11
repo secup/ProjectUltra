@@ -135,7 +135,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
   (REMOVAL_BACKLOG R26a). A close grace ends on a CONNECT addressed to the station (INV-CLOSE-GRACE-CALL-001).
 - Multi-Carrier DPSK + chirp sync. ARQ selective-repeat with a **timing-derived window (1–3, capped by `kMcDpskMaxWindow`)** via `mcDpskWindowSizeForTiming` (not fixed window=1). DATA frames are compact (see above); the variable-codeword v2 DATA chain was deleted 2026-12-04. Control frames 20 B encoded as-is (no patching). Interleaving: NONE. Preamble: ALWAYS full chirp (no light sync). Key: `decodeMCDPSKFrame()` in `streaming_mcdpsk_decode.cpp`.
 
-### Mode 2: OFDM (wideband; entry floors: AWGN 0.5, Good 2.0, Moderate 14 dB on the PAPR-judged selection SNR, re-measured 2026-12-01 on the peak-limited TX; ITU Poor reads as Good and enters OFDM)
+### Mode 2: OFDM (wideband; entry floors on the channel SNR (dial): AWGN 0.5, fading 0.5, Moderate 11.5 dB, measured 2026-12-11 on the peak-limited TX (Moderate derived, not measured); ITU Poor reads as Good and enters OFDM)
 - OFDM + chirp sync (Schmidl-Cox removed as a mode, and its demodulator code with it, R3 2026-12-04; the warm-LTS detector `OFDMChirpWaveform::detectDataSync` computes its own S-C-style LTS-pair correlation). ARQ selective-repeat: **window 16 (`kCoherentWideOFDMWindowFrames`) at coherent rates ≥R2/3, else 8 (`kWideOFDMWindowFrames`)** (`connection_policy::ofdmWindowSize`; the differential DQPSK/D8PSK window branch was deleted 2026-12-05). Fixed-CW data frames (cw x 648 air bits), 1-CW LDPC control (fast ACK). Preamble: light (LTS only) for data after handshake; since 2026-11-09 group starts carry NO chirp (the only mode since 2026-12-04, R15) — the receiver finds each burst descriptor by frame-structure detection (chirp only at connect, the first groups and an RTO resend) — and data frames are ONE turbo codeword, the only OFDM data-frame code (the LDPC data frame - N LDPC codewords, frame + channel interleaved - and `ULTRA_DATA_FEC` were deleted 2026-12-04). Since 2026-11-12 a session's data frames
   use the compact layout (`protocol/ofdm_data_frame.hpp`, INV-OFDM-FRAME-001: an 8-byte header with the
   frame's index and count in its burst, CRC seeded from the callsign hashes, 11 more payload bytes per
@@ -188,7 +188,7 @@ The modem has distinct operating modes selected by SNR/channel. **Never mix thei
 ### Mode Selection Flow
 1. Connection starts in MC-DPSK for CONNECT/CONNECT_ACK (wideband or narrowband chirp).
 2. Dual-listen detects chirp type → sets BandwidthMode (WIDE/NARROW).
-3. After CONNECT_ACK, SNR measured, mode negotiated on the selection SNR (`connectSelectionSnrDb`: the reading, plus the fading basis bounded by the physical measurement): below the class floor (AWGN 0.5 / Good 2.0 / Moderate 14, judged after the 2.9 dB PAPR correction: OFDM from dial ~3 dB on AWGN, ~2.5 dB on Good; the follow's up-crossing keeps 2.5 / 5 on its data-scale readings, BUG-FOLLOW-ENTRY-TWO-SCALES) stay MC-DPSK, at or above → OFDM_CHIRP; narrowband → OFDM_NARROW. The fading index cannot tell ITU Poor from Good (it reads ~0.5-0.65), so a Poor 15 dB channel selects ~17 dB and runs OFDM QPSK R1/2 (GUI 2026-11-13: 5/5 seeds, ~390 bps, the same with an 8 dB Good floor). Nor Good from Moderate: since 2026-12-06 the index classes AWGN or fading only, and Moderate comes from the Doppler-coherence verdict alone (INV-FADING-CLASS-001; one faded 16-FSK CONNECT reading 0.99 had held a Good 5 dB session on MC-DPSK).
+3. After CONNECT_ACK, SNR measured, mode negotiated on the link's CHANNEL SNR (INV-SNR-SCALE-001: each decoded frame's SNR on the dial scale, pooled in `ChannelSnrPool`; `selectLadderRungOnChannel`, each OFDM rung judged at its own data span's level, `recommendDataModeOnChannel` - no reading conversion and no PAPR correction exist since 2026-12-11, R27): below the class floor (`ofdmChannelFloorDb`: AWGN 0.5 / fading 0.5 / Moderate 11.5 dB on the dial; the follow's up-crossing uses the same floors on the acknowledged burst's channel SNR) stay MC-DPSK, at or above → OFDM_CHIRP; narrowband → OFDM_NARROW. The fading index cannot tell ITU Poor from Good (it reads ~0.5-0.65), so a Poor 15 dB channel runs OFDM QPSK R1/2 (GUI 2026-11-13: 5/5 seeds, ~390 bps, the same with an 8 dB Good floor). Nor Good from Moderate: since 2026-12-06 the index classes AWGN or fading only, and Moderate comes from the Doppler-coherence verdict alone (INV-FADING-CLASS-001; one faded 16-FSK CONNECT reading 0.99 had held a Good 5 dB session on MC-DPSK).
 4. Waveform follow (2026-11-11, INV-FOLLOW-001, dual-listen; always on since 2026-12-04, when crossing by agreement and then the `ULTRA_WAVEFORM_FOLLOW` switch were deleted): a connected wideband session
    then crosses between MC-DPSK and OFDM_CHIRP as the channel moves: the receiver commands the crossing in
    its tone ACK (session rung word 1..12 OFDM, 13..15 MC-DPSK 16-FSK/16-FSK-F/DQPSK), see docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md.
@@ -231,7 +231,7 @@ Floors are **in-band SNR (3 kHz noise BW)**. Full table, methodology, and histor
 Single-seed entries are floor *locators*, not statistical floors. Higher rates
 (R2/3, R3/4, QPSK, 8PSK) are not re-measured at the new floor — see history doc.
 
-**Auto rate ladder:** the CONNECT-time pick is `recommendDataMode()` over the ladder tables in
+**Auto rate ladder:** the CONNECT-time pick is `recommendDataModeOnChannel()` (`recommendDataModeBy`, each rung judged at its data span's channel SNR) over the ladder tables in
 `src/protocol/waveform_selection.hpp` - `kWideCoherentLadder` (wideband, `selectCoherentOFDM`;
 `selectOFDMCodeRate()` is just its rate) and `kNarrowCoherentLadder` (500 Hz), both built from the
 rung catalog (`src/protocol/rung_catalog.hpp`, INV-RUNG-001: every per-rung number, anchors included,
@@ -239,9 +239,11 @@ in one record per rung, since 2026-12-10); in a session the
 RECEIVER chooses the rung (`Connection::updateRxAuthorityCommand`, `connection_rate.cpp`: latent
 controller + EVM/mutual-information selector), reading the ladder only for which rungs are enabled.
 Wideband entry floors are
-in `src/protocol/waveform_selection.hpp` (AWGN 0.5 and Good 2.0; Moderate 14 — no Poor class since 2026-12-06, R25 — AWGN
-6 -> 2.5 and Good 8 -> 5 on 2026-11-12 from GUI floor A/Bs on the old average-level TX model; 2.5 -> 0.5 and 5 -> 2.0 on
-2026-12-01 from forced OFDM / MC-DPSK crossovers on the peak-limited TX, the gate's default; the old 10/12/14/18 table is obsolete).
+in `src/protocol/waveform_selection.hpp` (`kOfdmChannelFloor*Db`, `ofdmChannelFloorDb`, on the channel SNR: AWGN 0.5 and
+fading 0.5 from the 2026-12-11 forced OFDM / MC-DPSK crossovers on the dial; Moderate 11.5, derived, not measured — no Poor
+class since 2026-12-06, R25; `ULTRA_OFDM_FLOOR_AWGN_DB` / `_GOOD_DB` override them on a rig. The judged-scale floors
+(AWGN 0.5 / Good 2.0 / Moderate 14 after a 2.9 dB PAPR correction) and the follow's own floors were deleted 2026-12-11, R27;
+the old 10/12/14/18 table is obsolete).
 Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.cpp`
 — don't duplicate the threshold table elsewhere.
 
@@ -278,9 +280,10 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   `--snr-db` on the PEP-over-noise-in-3-kHz scale) - (every burst at the same PEAK like the hardware
   path, so OFDM data rides ~1 dB below the MC-DPSK CONNECT — 3-4 dB until 2026-11-10, when the
   unscrambled BURST_HEADER symbol set every burst's peak, INV-FRAME-WHITEN-001) and the radio's
-  ALC/PA `--tx-pa SPEC` (`TxPaAlcChannelModel`). The connect-time pick corrects for that gap on a
-  peak-limited TX (INV-SNR-PAPR-001, `ULTRA_PAPR_SNR_CORRECTION`; set it to 0 on a bench whose noise
-  tracks the signal). Before blaming a waveform's PAPR, record the TX (`--record`) and find which
+  ALC/PA `--tx-pa SPEC` (`TxPaAlcChannelModel`). The connect-time pick reads the channel SNR, each
+  OFDM rung at its own data span's level under the TX peak (INV-SNR-SCALE-001, `ultra/snr_scale.hpp`);
+  no PAPR correction exists (INV-SNR-PAPR-001 and `ULTRA_PAPR_SNR_CORRECTION` were retired and deleted
+  2026-12-11, R27). Before blaming a waveform's PAPR, record the TX (`--record`) and find which
   symbol sets the burst's peak.
 - Carrier sense (listen-before-talk, `ModemEngine::channelIdleForTx`): one sensor in every mode since
   2026-12-06, `SpectralCarrierSense` (INV-CS-SPECTRAL-001: per-bin CFAR plus a whole-band sum of each
@@ -594,7 +597,7 @@ count means one more carrier above DC than below (29/30), so the band is **not**
 
 (OFDM_COX removed — enum `0x00` reserved; was Schmidl-Cox, never auto-selected; its S-C code was deleted 2026-12-04, R3.)
 
-Selection (connect pick, then the waveform follow): below the class floor (AWGN 0.5 / Good 2.0 / Moderate 14 dB PAPR-judged selection SNR) → MC-DPSK; at or above → OFDM_CHIRP; ITU Poor is classified Good (the fading index cannot separate them) and runs OFDM at 15 dB; OFDM_NARROW for narrowband-detected paths. OFDM_COX removed (enum 0x00 reserved); OTFS/MFSK reserved only.
+Selection (connect pick, then the waveform follow): below the class floor (AWGN 0.5 / fading 0.5 / Moderate 11.5 dB on the channel SNR, `ofdmChannelFloorDb`) → MC-DPSK; at or above → OFDM_CHIRP; ITU Poor is classified Good (the fading index cannot separate them) and runs OFDM at 15 dB; OFDM_NARROW for narrowband-detected paths. OFDM_COX removed (enum 0x00 reserved); OTFS/MFSK reserved only.
 
 ## Known Limitations
 1. OFDM_COX removed from the protocol enum (0x00 reserved); its Schmidl-Cox code was deleted 2026-12-04 (R3).

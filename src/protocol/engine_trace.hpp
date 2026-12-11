@@ -68,7 +68,8 @@ enum class Kind : uint16_t {
     DescriptorModeChange = 39,
     ToneAckDetection = 40,
     MeasuredSnr = 41,
-    PhysicalStats = 42,
+    // 42: reserved, was PhysicalStats (setPhysicalChannelStats, deleted 2026-12-11 with the connect
+    //     pick's physical cap, R27)
     McDpskModulation = 43,
     McDpskGeometry = 44,
     WindowAnchor = 45,
@@ -88,8 +89,9 @@ enum class Kind : uint16_t {
     QueryChannelBusy = 65,
     QueryRxActivity = 66,  // u32 within_ms, u8 answer
     QuerySteadyClock = 67, // u64 nanoseconds since the clock's epoch (Connection::steadyNow)
-    // The two inputs other threads write lock-free, recorded where the engine reads them:
-    QueryTxPaprOffset = 68,     // f32 (setTxPaprOffsetDb's latest value, as read)
+    // The input other threads write lock-free, recorded where the engine reads it:
+    // 68: reserved, was QueryTxPaprOffset (setTxPaprOffsetDb, deleted 2026-12-11 with the PAPR
+    //     correction, R27)
     QueryIdLeadUnsent = 69,     // u8 (noteStationIdLeadUnsent since the last read)
     // Outputs.
     OutTxData = 96,

@@ -1,6 +1,6 @@
 #pragma once
 
-// connection_policy_selection.hpp - ladder rungs and pick, PAPR correction, mode negotiation.
+// connection_policy_selection.hpp - ladder rungs, the pick on the channel SNR, mode negotiation.
 
 #include "connection_policy_channel.hpp"
 #include "connection_policy_connect_snr.hpp"
@@ -117,131 +117,15 @@ inline LadderRung rungForMCDPSKConfig(Modulation modulation,
     return {};
 }
 
-// The wideband OFDM entry floor per channel class (dB, in-band SNR of the OFDM data itself).
-inline float ofdmEntryFloorFor(ChannelClassification channel) {
-    switch (channel) {
-        case ChannelClassification::AWGN: return ofdmEntryFloorAwgnDb();
-        case ChannelClassification::GOOD: return ofdmEntryFloorGoodDb();
-        case ChannelClassification::MODERATE: return kOFDMEntryFloorModerateDb;
-    }
-    return 10.0f;
-}
-
-// The MC-DPSK sub-ladder: the rung for snr_db among the MC-DPSK rungs alone, laid out below an
-// OFDM entry floor of ofdm_floor (+infinity = the rungs on their own floors, for a pick made
-// after OFDM was ruled out at an SNR above its floor - selectLadderRungPaprCorrected).
-inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, float ofdm_floor);
-
-inline LadderRung selectLadderRung(float snr_db, ChannelClassification channel) {
-    // DIAGNOSTIC force (ULTRA_FORCE_MCDPSK_RUNG=LOW|MID|ROBUST|STANDARD): pin the
-    // MC-DPSK rung, bypassing the SNR thresholds, to MEASURE each rung's real floor
-    // on the faithful gate. STANDARD is never returned by the selector and ROBUST
-    // only in a narrow band, so this is how their floors are measured. No-op unless
-    // set; not a production path.
-    if (const char* e = std::getenv("ULTRA_FORCE_MCDPSK_RUNG")) {
-        const std::string s(e);
-        if (s == "LOW")      return ladderRungForId(LadderRungId::ROBUST_LOW);
-        if (s == "MID")      return ladderRungForId(LadderRungId::ROBUST_MID);
-        if (s == "ROBUST")   return ladderRungForId(LadderRungId::ROBUST);
-        if (s == "STANDARD") return ladderRungForId(LadderRungId::STANDARD);
-    }
-    const float ofdm_floor = ofdmEntryFloorFor(channel);
-    if (snr_db >= ofdm_floor) {
-        return ladderRungForId(LadderRungId::OFDM_CHIRP);
-    }
-    return mcDpskLadderRung(snr_db, channel, ofdm_floor);
-}
-
-inline LadderRung mcDpskLadderRung(float snr_db, ChannelClassification channel, float ofdm_floor) {
-    float robust_mid_floor = 5.0f;  // ROBUST_MID floor below DQPSK (the robust MC-DPSK fallback)
-
-    // OFDM entry floors are the SINGLE source in waveform_selection.hpp
-    // (kOFDMEntryFloor*Db) so this enum-keyed path and the fading-index-keyed
-    // recommendWaveformAndRate() can't drift. robust_mid_floor is the MC-DPSK
-    // ROBUST_MID floor, local to this ladder.
-    switch (channel) {
-        case ChannelClassification::AWGN:
-            robust_mid_floor = 5.0f;
-            break;
-        case ChannelClassification::GOOD:
-            robust_mid_floor = 6.0f;
-            break;
-        case ChannelClassification::MODERATE:
-            robust_mid_floor = 7.0f;
-            break;
-    }
-
-    // The DQPSK rung (ROBUST = DQPSK/1024/R1/4, ~2x DBPSK throughput) occupies the top of
-    // the MC-DPSK sub-band, [robust_dqpsk_floor, ofdm_floor), partitioned by per-rung
-    // GEOMETRY: DQPSK R1/4 needs ~+2.5 dB over DBPSK (the differential BPSK->QPSK gap).
-    // MEASURED on BENIGN channels: forced DQPSK decodes CRC-clean at good@8/10/12,
-    // matching the +2.3 dB prediction.
-    //
-    // FAST-FADING (Moderate/Poor): the DIFFERENTIAL demod compounds the Doppler phase
-    // error symbol-to-symbol, so DQPSK costs MORE than +2.5 dB there and its floor is
-    // UNMEASURED. DQPSK stays unreachable on fading channels until a fading floor-probe
-    // sets a principled threshold. Control stays fixed DBPSK/1024, so this is a pure
-    // selector decision.
-    float robust_dqpsk_floor = ofdm_floor;  // every class sets it below
-    switch (channel) {
-        case ChannelClassification::AWGN:
-        case ChannelClassification::GOOD:
-            // On the rig (MPG@9, round-trip-safe window=3) DQPSK matches DBPSK reliability
-            // at ~2x goodput across effective connect-SNR ~2.4-9 dB. The +2.5 dB
-            // differential BPSK->QPSK geometry margin is an AWGN bound and
-            // over-penalizes DQPSK on FADING, where ARQ means only the good-fade frames
-            // must decode. Use a validated-conservative +1.0 dB over the ROBUST_MID floor,
-            // clamped below the OFDM floor, keeping a thin buffer above the deep-fade
-            // fallback.
-            //
-            // Never below the ROBUST_MID floor it is a margin over: when the OFDM entry floor
-            // sits under it (the measured Good floor, ofdmEntryFloorGoodDb) the sub-band is ROBUST_MID / ROBUST_LOW
-            // up to the OFDM floor.
-            robust_dqpsk_floor = std::max(
-                robust_mid_floor, std::min(robust_mid_floor + 1.0f, ofdm_floor - 0.5f));
-            break;
-        case ChannelClassification::MODERATE:
-            robust_dqpsk_floor = 15.0f;  // > ofdm 14 -> no DQPSK; fading DQPSK floor
-                                         // unmeasured.
-            break;
-    }
-
-    if (snr_db >= robust_dqpsk_floor) {
-        return ladderRungForId(LadderRungId::ROBUST);  // DQPSK R1/4 — ~2x DBPSK
-    }
-    // 16-FSK R1/4 (ROBUST_LOW) below the channel SNR where 16-FSK-F (ROBUST_MID: twice the rate,
-    // the same PHY) stops paying - the break-even of a rate twice as high - on the scale the pick
-    // reads: the DBPSK CONNECT's reading, kMcDpskReadingBelowChannelDb under the channel on the
-    // production TX path (16-FSK readings are reported DBPSK-equivalent). Crossovers
-    // (kMcDpskRungModulations' table, 20 trials): AWGN 16-FSK 8/20 at -12 dB where 16-FSK-F is
-    // 0/20, both 20/20 at -10 -> ~-11; ITU Good 16-FSK-F carries more at -10 (6 vs 10 of 20 at half
-    // the rate) and the same at -12 (1 vs 2) -> ~-12. Moderate and Poor are unmeasured and use the
-    // Good value. The receiver's rate commands move the session from there in either direction.
-    // ("Dbpsk" in the names: the middle rung runs at DBPSK's rate.)
-    constexpr float kDbpskCrossoverAwgnDb = -11.0f;   // channel SNR, measured (above)
-    constexpr float kDbpskCrossoverFadingDb = -12.0f;
-    const float mfsk_below_db =
-        ((channel == ChannelClassification::AWGN) ? kDbpskCrossoverAwgnDb : kDbpskCrossoverFadingDb) -
-        kMcDpskReadingBelowChannelDb;
-    if (snr_db < mfsk_below_db) {
-        return ladderRungForId(LadderRungId::ROBUST_LOW);  // 16-FSK R1/4 (deepest fallback)
-    }
-    return ladderRungForId(LadderRungId::ROBUST_MID);  // 16-FSK-F R1/4
-}
-
-inline LadderRung selectLadderRung(float snr_db, float fading_index) {
-    return selectLadderRung(snr_db, classifyChannel(fading_index));
-}
-
 // THE LADDER RUNG ON THE CHANNEL SNR (INV-SNR-SCALE-001): the connect pick and the waveform follow on
 // one scale, every threshold a crossover measured on the dial. OFDM at or above the class's floor
 // (ofdmChannelFloorDb); below it the MC-DPSK rung: 16-FSK under the 16-FSK / 16-FSK-F crossover
 // (AWGN -11, fading -12 dB, kMcDpskRungModulations' table: AWGN 16-FSK 8/20 at -12 dB where 16-FSK-F
 // is 0/20, both 20/20 at -10; ITU Good 16-FSK-F carries more at -10 and the same at -12), 16-FSK-F
-// above it. DQPSK is never a connect pick: below the OFDM floor it does not pay (its thresholds,
-// mcDpskLadderRung, sit above the dial OFDM floors); in a session the receiver commands it on its
-// own evidence. Moderate and Poor use the fading value. ULTRA_FORCE_MCDPSK_RUNG pins an MC-DPSK rung
-// (diagnostic), as for selectLadderRung.
+// above it. DQPSK is never a connect pick: below the OFDM floor it does not pay (the old reading-scale
+// ladder's DQPSK thresholds sat above the dial OFDM floors); in a session the receiver commands it on
+// its own evidence. Moderate and Poor use the fading value. ULTRA_FORCE_MCDPSK_RUNG pins an MC-DPSK
+// rung (diagnostic: STANDARD is never picked, ROBUST is not a connect pick).
 inline constexpr float kMfskCrossoverAwgnDb = -11.0f;
 inline constexpr float kMfskCrossoverFadingDb = -12.0f;
 inline LadderRung selectLadderRungOnChannel(float channel_db, float fading_index) {
@@ -258,51 +142,6 @@ inline LadderRung selectLadderRungOnChannel(float channel_db, float fading_index
     }
     const float mfsk_below = cls == FadingClass::AWGN ? kMfskCrossoverAwgnDb : kMfskCrossoverFadingDb;
     return ladderRungForId(channel_db < mfsk_below ? LadderRungId::ROBUST_LOW : LadderRungId::ROBUST_MID);
-}
-
-// PEAK-LIMITED TRANSMITTER: PAPR CORRECTION OF THE CONNECT-TIME PICK (ULTRA_PAPR_SNR_CORRECTION,
-// default on). The connect SNR is measured on the peer's MC-DPSK handshake frames. A transmitter
-// that scales every burst to the same PEAK (the hardware TX path, normalizeTxBurstForHardware; a
-// real PA is peak-limited too) sends OFDM data at a different average in-band power than the
-// MC-DPSK frames the SNR was read on, because the two waveforms' peak-to-average ratios differ
-// (INV-SNR-PAPR-001). The OFDM floors and anchors are in OFDM's own SNR, so OFDM candidacy and its
-// entry rate are judged at snr_db - ofdm_offset_db; the MC-DPSK rungs keep the measured SNR, which
-// was measured on MC-DPSK. ofdm_offset_db is 0 when the transmitter normalizes average power
-// (`--tx-model sim`), so the pick is unchanged there.
-inline bool paprSnrCorrectionEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("ULTRA_PAPR_SNR_CORRECTION");
-        return !(e != nullptr && e[0] == '0' && e[1] == '\0');
-    }();
-    return on;
-}
-
-// The offset comes from the station's TX level model (gui/modem/tx_level_model.hpp): the encoder's
-// crest gap at the lowest wideband rung (ultra/tx_level.hpp, pinned by CTest TxLevelModel) minus
-// the front end's drive gap. The -2.9 dB constant that stood here until 2026-12-10 was measured on
-// QPSK sessions (GUI gate, `TX level` log: CONNECT -16.3 dB, OFDM data -13.3..-13.8 dB).
-
-inline LadderRung selectLadderRungPaprCorrected(float snr_db, float fading_index,
-                                                float ofdm_offset_db,
-                                                float ofdm_floor_shift_db = 0.0f) {
-    const ChannelClassification channel = classifyChannel(fading_index);
-    const LadderRung measured = selectLadderRung(snr_db, channel);
-    if ((ofdm_offset_db == 0.0f || !std::isfinite(ofdm_offset_db)) && ofdm_floor_shift_db == 0.0f) {
-        return measured;
-    }
-    // OFDM judged at the SNR its own payload will see: below the reading when it rides lower
-    // (offset > 0), above when it rides higher (offset < 0, peak-controlled OFDM over the
-    // 8-carrier DPSK payload the reading measured). A floor shift raises the OFDM floor for this
-    // decision only (the waveform follow's own floors, ofdmFollowFloorShiftDb).
-    const float offset = std::isfinite(ofdm_offset_db) ? ofdm_offset_db : 0.0f;
-    const LadderRung corrected =
-        selectLadderRung(snr_db - offset - ofdm_floor_shift_db, channel);
-    if (isOFDMMode(corrected.waveform)) return corrected;
-    if (!isOFDMMode(measured.waveform)) return measured;
-    // OFDM would land below its floor: the best MC-DPSK rung at the MEASURED SNR, on the MC-DPSK
-    // rungs' own floors. (Capping the SNR just under the OFDM floor would throw the reading away
-    // whenever that floor sits below the MC-DPSK floors.)
-    return mcDpskLadderRung(snr_db, channel, std::numeric_limits<float>::infinity());
 }
 
 inline uint8_t modeToCapabilityBit(WaveformMode mode) {

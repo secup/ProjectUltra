@@ -257,8 +257,7 @@ struct ConnectionAdaptiveTestAccess {
     // A decoded MC-DPSK frame with its physical SNR (its span's power over the burst's noise): the
     // channel SNR the follow reads is that physical measurement on the dial.
     static void feedMcDpskFrame(Connection& c, float snr_db, float fading, float physical_db) {
-        c.setChannelQuality(snr_db, fading, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true,
-                            physical_db);
+        c.setChannelQuality(snr_db, fading, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
         if (std::isfinite(physical_db)) feedChannel(c, physical_db, ReadingLevel::McDpskData);
     }
     // A decoded OFDM frame's reading with the fading its LTS measured (the binding's feed); its LTS
@@ -541,7 +540,6 @@ void test_waveform_follow_down_crossing_forgets_stale_evidence() {
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
-    c.setPhysicalChannelStats(20.0f, 1.5f, 16);  // the pre-fade channel, measured
     CHECK(ConnectionAdaptiveTestAccess::obeyCrossing(
               c, connection_policy::encodeMcDpskRungCommand(0)),
           "the collapse crosses down");
@@ -558,7 +556,6 @@ void test_waveform_follow_down_crossing_forgets_stale_evidence() {
     // The fade's own channel SNR keeps it there. (A fade is relative to the fading OFDM floor on the
     // channel SNR, kOfdmChannelFloorFadingDb: the values were set under a 5 dB floor.)
     const float fade_shift = protocol::kOfdmChannelFloorFadingDb - 5.0f;
-    c.setPhysicalChannelStats(1.5f + fade_shift, 2.0f, 3);
     for (int burst = 0; burst < 3; ++burst) {
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, -1.0f + fade_shift, 0.6f, 1.5f + fade_shift);
         const uint8_t word = ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true);
@@ -567,7 +564,6 @@ void test_waveform_follow_down_crossing_forgets_stale_evidence() {
         ConnectionAdaptiveTestAccess::agePool(c, 19000);
     }
     // The channel comes back: fresh readings and a fresh physical measurement.
-    c.setPhysicalChannelStats(20.0f, 1.5f, 4);
     ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 14.0f, 0.6f, 20.0f);
     CHECK(connection_policy::decodeOfdmRungCommand(
               ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true)) != kRungIdxNone,
@@ -889,7 +885,6 @@ void test_waveform_follow_return_reads_the_latest_burst() {
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
-    c.setPhysicalChannelStats(20.0f, 1.5f, 16);
     CHECK(ConnectionAdaptiveTestAccess::obeyCrossing(
               c, connection_policy::encodeMcDpskRungCommand(0)),
           "the fade crosses down");
@@ -898,7 +893,6 @@ void test_waveform_follow_return_reads_the_latest_burst() {
         ConnectionAdaptiveTestAccess::agePool(c, 6000);
     }
     ConnectionAdaptiveTestAccess::agePool(c, 30000);  // the channel is back
-    c.setPhysicalChannelStats(18.0f, 2.0f, 6);
     for (int frame = 0; frame < 3; ++frame) {
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 14.0f, 0.6f, 20.0f);  // channel SNR: the dial
     }
@@ -918,7 +912,6 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
                                                     Modulation::QAM8);
     ConnectionAdaptiveTestAccess::allowWaveformFollow(c);
-    c.setPhysicalChannelStats(20.0f, 1.5f, 16);
     CHECK(ConnectionAdaptiveTestAccess::obeyCrossing(
               c, connection_policy::encodeMcDpskRungCommand(0)),
           "the fade crosses down");
@@ -932,7 +925,6 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
         ConnectionAdaptiveTestAccess::agePool(c, 8500);
     }
     CHECK(stayed, "the fade's bursts stay on MC-DPSK");
-    c.setPhysicalChannelStats(18.0f, 2.0f, 6);
     ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 14.0f, 0.6f, 20.0f);  // the channel is back
     const uint8_t rung = connection_policy::decodeOfdmRungCommand(
         ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));
@@ -961,7 +953,6 @@ void test_waveform_follow_return_reads_the_burst_physical_evidence() {
             (void)ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true);
             ConnectionAdaptiveTestAccess::agePool(c, 8500);
         }
-        c.setPhysicalChannelStats(0.4f + fade_shift, 1.5f, 8);  // the decoder's ring: the dip
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 12.0f, 0.6f, burst_physical);
         const uint8_t rung = connection_policy::decodeOfdmRungCommand(
             ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));

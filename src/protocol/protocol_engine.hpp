@@ -83,10 +83,9 @@ public:
     bool attachTrace(std::shared_ptr<trace::EngineTap> tap);
     // Replay seam: the clock Connection reads (Connection::setSteadyClock).
     void setSteadyClock(Connection::SteadyClockFn clock);
-    // A replay's answers for the two inputs other threads write lock-free (setTxPaprOffsetDb,
-    // noteStationIdLeadUnsent): each read of them returns these instead. Empty: the live values.
-    void setLockFreeInputSources(std::function<float()> papr_offset_db,
-                                 std::function<bool()> id_lead_unsent);
+    // A replay's answer for the input other threads write lock-free (noteStationIdLeadUnsent):
+    // each read of it returns this instead. Empty: the live value.
+    void setLockFreeInputSources(std::function<bool()> id_lead_unsent);
 
     // --- Configuration ---
 
@@ -193,9 +192,6 @@ public:
     void setBurstFrameEvms(const std::vector<float>& evm_db,
                            const std::vector<FrameCarrierReadings>& carriers = {});  // EVM rate selector
     void setBurstFrameTemporalCvs(const std::vector<float>& tcv);  // 500 Hz steadiness
-    // Lock-free on purpose (atomic store in Connection): callable from the TX path while a
-    // Connection callback holds the engine mutex.
-    void setTxPaprOffsetDb(float db);
     void onDescriptorModeChange(Modulation mod, CodeRate rate, int cw_per_frame);
 
     // Hand a tone-burst ACK detection from the receiver's
@@ -285,13 +281,11 @@ public:
 
     // --- Adaptive Data Mode ---
 
-    // Set measured SNR from modem (used for adaptive mode selection).
+    // Set measured SNR from modem (the connect pool's reading; the pick reads the channel SNR).
     // data_aided: the value is the MC-DPSK data-aided (fade-averaged) estimate,
-    // not the training snapshot — see connectSelectionSnrDb's saturation bound.
+    // not the training snapshot (the pool admits only the former, ConnectSnrPool::addReading).
     void setMeasuredSNR(float snr_db, SNRSource source = SNRSource::NONE,
                         bool data_aided = false);
-    // §6: fade-averaged physical channel SNR stats (entry-pick physics cap).
-    void setPhysicalChannelStats(float mean_db, float spread_db, uint32_t n);
     // MC-DPSK rate change: the constellation of the frame about to be passed to onRxData, and a
     // frame the modem could not decode (modulation as int, -1 when unknown).
     void noteRxMcDpskModulation(Modulation mod);
@@ -316,11 +310,10 @@ public:
     // The link's channel SNR (Connection::channelSnrEstimate).
     ChannelSnrEstimate channelSnrEstimate(uint64_t max_age_ms = UINT64_MAX,
                                           size_t max_frames = ChannelSnrPool::kCapacity) const;
-    // Set channel quality including fading detection; physical_db: the frame's physical channel
-    // SNR when its waveform measured one (NAN otherwise).
+    // Set channel quality including fading detection.
     void setChannelQuality(float snr_db, float fading_index,
                            SNRSource source = SNRSource::NONE,
-                           bool data_aided = false, float physical_db = NAN);
+                           bool data_aided = false);
     // Set the OFDM Doppler-coherence verdict (Good/Moderate discriminator), measured
     // separately from fading_index. See docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md.
     // doppler_hz: the estimator's SECONDARY/approximate RMS-Doppler readout (0 = not
@@ -414,8 +407,8 @@ public:
 private:
     Connection connection_;
 
-    // The engine trace (attachTrace). The pointer is read lock-free (setTxPaprOffsetDb and
-    // noteStationIdLeadUnsent take no lock); the shared_ptr keeps the tap alive.
+    // The engine trace (attachTrace). The pointer is read lock-free (noteStationIdLeadUnsent takes
+    // no lock); the shared_ptr keeps the tap alive.
     std::shared_ptr<trace::EngineTap> tap_owner_;
     std::atomic<trace::EngineTap*> tap_{nullptr};
     // The Connection callback slots a front end installed, by the output Kind each fires: a replay
@@ -426,8 +419,7 @@ private:
     void noteSlotLocked(trace::Kind slot, bool installed);
     Connection::SteadyClockFn steady_clock_base_;  // setSteadyClock's; empty: the real clock
     void installSteadyClockLocked();
-    std::function<float()> papr_offset_source_;  // setLockFreeInputSources
-    std::function<bool()> id_lead_unsent_source_;
+    std::function<bool()> id_lead_unsent_source_;  // setLockFreeInputSources
     void installLockFreeHooksLocked();
 
     TxDataCallback on_tx_data_;

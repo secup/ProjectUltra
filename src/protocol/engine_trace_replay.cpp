@@ -56,15 +56,10 @@ public:
                         std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                             std::chrono::nanoseconds(ns)));
                 });
-                engine_->setLockFreeInputSources(
-                    [this] {
-                        const Record* q = lookAhead(Kind::QueryTxPaprOffset);
-                        return q ? BodyReader(q->body).f32() : 0.0f;
-                    },
-                    [this] {
-                        const Record* q = lookAhead(Kind::QueryIdLeadUnsent);
-                        return q ? BodyReader(q->body).boolean() : false;
-                    });
+                engine_->setLockFreeInputSources([this] {
+                    const Record* q = lookAhead(Kind::QueryIdLeadUnsent);
+                    return q ? BodyReader(q->body).boolean() : false;
+                });
                 tap_ = std::make_shared<EngineTap>(
                     [this](uint64_t t_ms, Kind kind, const Bytes& body) { onEmitted(t_ms, kind, body); });
                 engine_->attachTrace(tap_);
@@ -347,7 +342,6 @@ private:
                 return;
             case ConfigKey::OwnTxReleaseMs: e.setOwnTxReleaseMs(r.u32()); return;
             case ConfigKey::HalfDuplexInteractive: e.setHalfDuplexInteractive(r.boolean()); return;
-            case ConfigKey::TxPaprOffsetDb: e.setTxPaprOffsetDb(r.f32()); return;
             case ConfigKey::ReceiveDirectory: e.setReceiveDirectory(tempDir().string()); return;
             case ConfigKey::EngineConfig: fail("a second EngineConfig record"); return;
         }
@@ -442,12 +436,6 @@ private:
                 e.setMeasuredSNR(snr, source, r.boolean());
                 break;
             }
-            case Kind::PhysicalStats: {
-                const float mean = r.f32();
-                const float spread = r.f32();
-                e.setPhysicalChannelStats(mean, spread, r.u32());
-                break;
-            }
             case Kind::McDpskModulation: e.noteRxMcDpskModulation(static_cast<Modulation>(r.u8())); break;
             case Kind::McDpskGeometry: e.noteRxMcDpskGeometry(r.i32()); break;
             case Kind::WindowAnchor: {
@@ -466,7 +454,7 @@ private:
             case Kind::McDpskMargin: e.noteRxMcDpskMargin(r.boolean()); break;
             case Kind::ChannelQuality: {
                 const ChannelQualityObs o = ChannelQualityObs::decode(r);
-                e.setChannelQuality(o.snr_db, o.fading_index, o.source, o.data_aided, o.physical_db);
+                e.setChannelQuality(o.snr_db, o.fading_index, o.source, o.data_aided);
                 break;
             }
             case Kind::ChannelSnr: {

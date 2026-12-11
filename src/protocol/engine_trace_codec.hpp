@@ -29,7 +29,7 @@ enum class ConfigKey : uint8_t {
     InitialConnectWaveform = 11,  // u8 WaveformMode
     OwnTxReleaseMs = 12,      // u32
     HalfDuplexInteractive = 13,   // bool
-    TxPaprOffsetDb = 14,      // f32
+    // 14: reserved, was TxPaprOffsetDb (never written; deleted 2026-12-11 with the PAPR correction, R27)
     ReceiveDirectory = 15,    // nothing: a path is never recorded (the replay uses a temp dir)
 };
 
@@ -186,11 +186,10 @@ struct ChannelQualityObs {
     float fading_index = 0.0f;
     SNRSource source = SNRSource::NONE;
     bool data_aided = false;
-    float physical_db = NAN;
+    // (Until 2026-12-11 an f32 physical_db followed: the connect pick's physical cap, deleted, R27.)
 
     void encode(BodyWriter& w) const {
-        w.f32(snr_db).f32(fading_index).u8(static_cast<uint8_t>(source)).boolean(data_aided)
-            .f32(physical_db);
+        w.f32(snr_db).f32(fading_index).u8(static_cast<uint8_t>(source)).boolean(data_aided);
     }
     static ChannelQualityObs decode(BodyReader& r) {
         ChannelQualityObs o;
@@ -198,7 +197,6 @@ struct ChannelQualityObs {
         o.fading_index = r.f32();
         o.source = static_cast<SNRSource>(r.u8());
         o.data_aided = r.boolean();
-        o.physical_db = r.f32();
         return o;
     }
 };

@@ -390,8 +390,7 @@ bool Connection::applyWaveformCrossing(uint8_t session_word, const char* reason)
         cw = connection_policy::recommendCWCountForChannel(
             mod, rate, WaveformMode::OFDM_CHIRP,
             connection_policy::coherenceAdjustedFadingIndex(
-                fading_index_, coherence_score_, coherence_valid_),
-            decisionSnrDb());
+                fading_index_, coherence_score_, coherence_valid_));
     } else {
         return false;
     }
@@ -452,11 +451,11 @@ bool Connection::applyWaveformCrossing(uint8_t session_word, const char* reason)
             ms_since_rx_burst_verdict_ = UINT64_MAX;  // no verdict in this spell yet
         }
         // Down: what the session measured describes the channel that just collapsed. The way
-        // back up is decided on what this MC-DPSK spell measures (BUG-FOLLOW-STALE-EVIDENCE): the
-        // pool's 20 dB handshake reading and a physical cap still made of pre-fade frames lifted a
-        // fade read at -5..+1 dB to a 9.5-13 dB selection and crossed up into it. With no fresh
-        // physical measurement the reading stands unboosted (boundByPhysicalEvidenceDb). The
-        // modem resets the decoder's physical ring with the crossing (crossConnectedWaveform).
+        // back up is decided on what this MC-DPSK spell measures (BUG-FOLLOW-STALE-EVIDENCE: the
+        // pool's 20 dB handshake reading and a physical cap still made of pre-fade frames once
+        // lifted a fade read at -5..+1 dB to a 9.5-13 dB selection; the up-crossing now reads the
+        // acknowledged burst's channel SNR, sessionLadderPick). The modem resets the decoder's
+        // physical ring with the crossing (crossConnectedWaveform).
         // The channel CLASS is the one thing the spell keeps (MC-DPSK frames measure no fading):
         // the fading the OFDM spell measured over the readings still in the pool, before it
         // clears - never the last frame's single value, which on ITU Good scatters 0.13-0.54
@@ -472,9 +471,6 @@ bool Connection::applyWaveformCrossing(uint8_t session_word, const char* reason)
                     : 0;
         }
         connect_snr_pool_.clear();
-        physical_channel_mean_db_ = 0.0f;
-        physical_channel_spread_db_ = 0.0f;
-        physical_channel_n_ = 0;
     }
     applyDataMode(mod, rate, cw, rung_id);
     if (target == WaveformMode::OFDM_CHIRP) {

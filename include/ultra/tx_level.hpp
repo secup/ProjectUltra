@@ -1,6 +1,6 @@
 #pragma once
 
-// The transmitted level of each waveform on a peak-limited transmitter (INV-SNR-PAPR-001).
+// The transmitted level of each waveform on a peak-limited transmitter.
 //
 // A radio's transmitter is peak-limited: every burst is scaled to the same peak (the hardware TX
 // path, sim::normalizeTxBurstForHardware; a real PA). Each waveform then goes out at its own
@@ -20,7 +20,12 @@
 // History: one constant, -2.9 dB, stood for every rung until 2026-12-10 (GUI-measured on QPSK
 // sessions); the GUI then learned an average over whatever rungs it had sent. The rungs span
 // -3.8 dB (QPSK R1/4) to -0.5 dB (64QAM R3/4) (2026-12-11; -3.1 to +1.0 before the clip reference
-// left out the chirp anchor).
+// left out the chirp anchor). Until 2026-12-11 the connect pick judged OFDM at the CONNECT's reading
+// minus this gap (the PAPR correction, INV-SNR-PAPR-001, and the reading-to-channel map,
+// INV-SNR-READING-001); the pick now reads the channel SNR (INV-SNR-SCALE-001, each span's level in
+// ultra/snr_scale.hpp) and no production path reads this table. It stays the measured record of the
+// waveforms' crests (CTest TxLevelModel judges it, SnrTruthOfdm and SnrReadingCalibration print
+// and compare against it).
 
 #include "protocol/rung_catalog.hpp"
 #include "ultra/peak_control.hpp"
@@ -30,13 +35,6 @@
 #include <limits>
 
 namespace ultra::tx_level {
-
-// How far a DBPSK CONNECT's reading sits under the channel SNR on the production (peak-limited) TX:
-// its 8-carrier sum (h = 6 control clip) averages this far under the peak relative to a full-peak
-// signal (GUI gate, --tx-model hardware: the CONNECT read -5.3/-5.4 dB at a 0 dB channel and 14.2 at
-// 20 dB; the gate's level log put its payload 5.45 dB under the noise reference). Every other
-// waveform's offset is taken against it (ultra/snr_reading.hpp: readingBelowChannelDb).
-inline constexpr float kMcDpskReadingBelowChannelDb = 5.4f;
 
 // Handshake level minus OFDM level (dB), both at one peak: > 0 when the OFDM rung rides lower.
 // Wideband OFDM rungs with peak control on (the default). NaN for a rung not in the table.

@@ -44,7 +44,6 @@ const char* kindName(Kind kind) {
         case Kind::DescriptorModeChange: return "DescriptorModeChange";
         case Kind::ToneAckDetection: return "ToneAckDetection";
         case Kind::MeasuredSnr: return "MeasuredSnr";
-        case Kind::PhysicalStats: return "PhysicalStats";
         case Kind::McDpskModulation: return "McDpskModulation";
         case Kind::McDpskGeometry: return "McDpskGeometry";
         case Kind::WindowAnchor: return "WindowAnchor";
@@ -63,7 +62,6 @@ const char* kindName(Kind kind) {
         case Kind::QueryChannelBusy: return "QueryChannelBusy";
         case Kind::QueryRxActivity: return "QueryRxActivity";
         case Kind::QuerySteadyClock: return "QuerySteadyClock";
-        case Kind::QueryTxPaprOffset: return "QueryTxPaprOffset";
         case Kind::QueryIdLeadUnsent: return "QueryIdLeadUnsent";
         case Kind::OutTxData: return "OutTxData";
         case Kind::OutBurst: return "OutBurst";

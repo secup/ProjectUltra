@@ -51,8 +51,8 @@ namespace ModeCapabilities {
     constexpr uint8_t PHY_MASK_V1 = 0x80; // Optional per-frame PHY carrier mask header
     // OFDM_NARROW is COHERENT OFDM on the narrowband geometry (FFT 2048,
     // 21 carriers; ModemEngine::applyOfdmGeometryFor). Advertising it never
-    // changes an automatic session: recommendWaveformAndRate returns only MC_DPSK / OFDM_CHIRP,
-    // so selectNegotiatedMode reaches OFDM_NARROW only when a station asks for it (forced
+    // changes an automatic session: the channel-SNR pick (selectLadderRungOnChannel) returns only
+    // MC_DPSK / OFDM_CHIRP, so selectNegotiatedMode reaches OFDM_NARROW only when a station asks for it (forced
     // waveform, or the responder heard a narrowband chirp).
     constexpr uint8_t ALL        = MC_DPSK | OFDM_CHIRP | OFDM_NARROW;
 }

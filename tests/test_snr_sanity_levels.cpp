@@ -151,7 +151,7 @@ int main() {
     // these DQPSK spans measure ~0 dB physical, which the presence test refused, so no DQPSK burst
     // at in-band 1-3 dB carried a physical reading and the follow never crossed up from DQPSK
     // (BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED). The physical reading and the data-aided one measure
-    // the same span here; they agree within the physical cap's margin (kPhysicalEntryCapMarginDb).
+    // the same span here.
     const double dqpsk_physical_mean =
         dqpsk_physical > 0 ? dqpsk_physical_sum / dqpsk_physical : NAN;
     std::printf("DQPSK physical readings %d of %d, mean %.2f dB\n", dqpsk_physical, dqpsk_frames,

@@ -487,7 +487,7 @@ void Connection::commitConnectEntryMode(const v2::ConnectFrame& frame, ConnectEn
         : (p.ladder_selected && p.selected_rung.waveform == WaveformMode::MC_DPSK
             ? p.selected_rung.cw_count
             : connection_policy::recommendCWCountForChannel(
-                  p.rec_mod, p.rec_rate, negotiated_mode_, p.entry_fading, p.snr_db));
+                  p.rec_mod, p.rec_rate, negotiated_mode_, p.entry_fading));
 
     if (p.rung_id == LadderRungId::UNKNOWN) {
         if (negotiated_mode_ == WaveformMode::MC_DPSK) {
@@ -1072,18 +1072,14 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
         return;
     }
 
-    // When the wire value is the stale sentinel, say SO and say what the geometry was
-    // actually decided on. Without this the log reads `SNR=-10.0` and gives no hint that
-    // the decision used something else.
+    // measured_snr is the wire's report (the channel SNR, wireChannelSnrDb); the stale sentinel
+    // says the link has no recent estimate. No decision reads it.
     if (connection_policy::isStaleSnrSentinel(measured_snr)) {
-        LOG_MODEM(INFO,
-                  "Connection: Requesting MODE_CHANGE to %s %s (wire SNR=unknown/stale; decided on %.1f dB (%s))",
-                  modulationToString(new_mod), codeRateToString(new_rate),
-                  decisionSnrDb(), snrSourceToString(measured_snr_source_));
+        LOG_MODEM(INFO, "Connection: Requesting MODE_CHANGE to %s %s (channel SNR unknown/stale)",
+                  modulationToString(new_mod), codeRateToString(new_rate));
     } else {
-        LOG_MODEM(INFO, "Connection: Requesting MODE_CHANGE to %s %s (SNR=%.1f dB (%s))",
-                  modulationToString(new_mod), codeRateToString(new_rate), measured_snr,
-                  snrSourceToString(measured_snr_source_));
+        LOG_MODEM(INFO, "Connection: Requesting MODE_CHANGE to %s %s (channel SNR=%.1f dB)",
+                  modulationToString(new_mod), codeRateToString(new_rate), measured_snr);
     }
 
     // Store pending mode change parameters for retry
@@ -1107,17 +1103,11 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
     // CW count for the new rung: uses the Doppler-coherence-REFINED fading index
     // (BUG-DOPPLER-COHERENCE-MODECHANGE-WIPE follow-through: this is the mid-stream
     // negotiate site, where the coherence verdict CAN be valid — equals the raw
-    // fading_index until it is).
-    // measured_snr is the WIRE value and may be the stale sentinel (-10.0 = "no
-    // measurement"). It is correct to REPORT that, but a CW recommendation made from
-    // it would read a healthy link as catastrophic and pick the most conservative
-    // geometry. Decide on the last real measurement instead; the wire byte is
-    // unaffected (pending_snr_db_ above still carries the honest "unknown").
+    // fading_index until it is). No SNR input: measured_snr is the wire's report only.
     pending_cw_count_ = static_cast<uint8_t>(connection_policy::recommendCWCountForChannel(
         new_mod, new_rate, negotiated_mode_,
         connection_policy::coherenceAdjustedFadingIndex(
-            fading_index_, coherence_score_, coherence_valid_),
-        decisionSnrDb()));
+            fading_index_, coherence_score_, coherence_valid_)));
 
     mode_change_seq_++;
     auto frame = v2::ControlFrame::makeModeChange(local_call_, remote_call_,

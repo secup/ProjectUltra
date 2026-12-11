@@ -574,7 +574,7 @@ inline void Harness::feedFrameSnr(Station& rx, const Bytes& frame, bool mcdpsk) 
     // The staircase reads the frame's channel SNR (the dial), a frame of this link only.
     rx.staircase_.noteFrame(ch_.snr_db, fading);
     if (e.shouldUseRxFrameForChannelQuality(frame)) {
-        e.setChannelQuality(reading, fading, src, mcdpsk, mcdpsk ? NAN : ch_.snr_db);
+        e.setChannelQuality(reading, fading, src, mcdpsk);
     } else {
         e.setMeasuredSNR(reading, src, mcdpsk);
     }

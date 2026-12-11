@@ -455,19 +455,5 @@ void ModemEngine::setDataMode(Modulation mod, CodeRate rate) {
 
 // Data-mode recommendation lives in protocol::recommendDataMode() (waveform_selection.hpp).
 
-ModemEngine::WaveformRecommendation ModemEngine::recommendWaveformAndRate(float snr_db, float fading_index) {
-    // Delegate to shared algorithm in protocol namespace
-    auto rec = protocol::recommendWaveformAndRate(snr_db, fading_index);
-    LOG_MODEM(DEBUG, "recommendWaveformAndRate: SNR=%.1f (%s), fading=%.2f -> %s %s (%.0f bps)",
-              snr_db, snrSourceToString(SNRSource::NONE), fading_index,
-              protocol::waveformModeToString(rec.waveform),
-              codeRateToString(rec.rate),
-              rec.estimated_throughput_bps);
-    return rec;
-}
-
-
-
-
 } // namespace gui
 } // namespace ultra

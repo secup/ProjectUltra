@@ -610,7 +610,38 @@ sizing, Tc derivation), which read the raw value.
   `training_visible`, the excision, the broadband guard and item 8. Prove with `PingGapSpectral`'s
   anchor half and the corpus.
 
-### R27. The SNR offset zoo (slice 3e of the one channel SNR, INV-SNR-SCALE-001) — `QUEUED 2026-12-11` (3c staircase and 3d displays / TNC / monitor / wire done 2026-12-11: unblocked)
+### R27. The SNR offset zoo (slice 3e of the one channel SNR, INV-SNR-SCALE-001) — **DONE 2026-12-11** (slice 3e; CHANGELOG "One channel SNR, slice 3e")
+
+**What went (grep-verified, behaviour-neutral):** `connectSelectionSnrDb` (three overloads) with
+`kConnectSnrFadeBasisDb`, the affine basis (`kConnectAffine*`, `connectAffineCorrectionDb`),
+`dialEquivalentSnrDb`, `boundByPhysicalEvidenceDb`, `kPhysicalEntryCapMarginDb`, `kDataAidedAwgnToleranceDb`;
+`ConnectSnrPool::physicalMeanDb` / `ConnectSnrReading::physical_db` and the physical-stats feed
+(`Connection` / `ProtocolEngine::setPhysicalChannelStats`, `physical_channel_*`, the binding's call;
+trace kind `PhysicalStats` = 42 reserved) and `setChannelQuality`'s `physical_db`; the old ladder
+(`selectLadderRung` x2, `selectLadderRungPaprCorrected`, `mcDpskLadderRung`, `ofdmEntryFloorFor`,
+`kOFDMEntryFloor*`, `ofdmEntryFloorAwgnDb` / `GoodDb`, `kOFDMFollowFloor*`, `ofdmFollowFloorShiftDb`, the
+Moderate static_assert); `recommendWaveformAndRate`, `ModemEngine::recommendWaveformAndRate`,
+`WaveformRecommendation`; the PAPR correction (`ULTRA_PAPR_SNR_CORRECTION`, `paprSnrCorrectionEnabled`,
+`TxLevelModel` + `tx_level_model.hpp`, `StationCore::setTxPeakLimited` / `noteTransmitted`,
+`Connection::txPaprOffsetDb` / `setTxPaprOffsetDb`, `ProtocolEngine::setTxPaprOffsetDb`, trace kind
+`QueryTxPaprOffset` = 68 and config key `TxPaprOffsetDb` = 14 reserved); the reading map
+(`channelSnrDb(SnrReading)`, `tx_level::readingBelowChannelDb`, both `kMcDpskReadingBelowChannelDb`);
+`Connection::decisionSnrDb` / `wireSnrDb` / `rateSelectionSnrDataAided` / `measured_snr_data_aided_`,
+`decisionSnrFromWire`, `isNearAwgnOFDM` (`recommendCWCountForChannel` reads no SNR: the AWGN class walks
+at the Good design Doppler, Tc 4230 ms, which every baseline frame fits - pinned on all 270 waveform x
+modulation x rate x AWGN-fading cases by CTest `ConnectionPolicy`; no call site passed a Doppler), and the
+unused `classifyChannel` / `ChannelClassification`; the display leftovers (`selectOperatorSNRDisplay`,
+`OperatorSNRDisplay`, `isOperatorPhysicalSNRSource`, `snrSourceDisplayLabel` and their four tests,
+`widgets/controls.*` and `widgets/status.*`, `ultra::ModemStats` with `current_snr_db`).
+
+**Deliberately left:** `ModemEngine::getStats()`'s live SNR overlay and `LoopbackStats`' routed SNR fields
+(logs and `SNRSourceRouting` read them; out of this slice's brief), the PROBE_ACK `ChannelReport::snr_db`
+(wire layout), `rateSelectionSnrDb` (logs and `notifyDataModeChanged`'s value), `SnrReading::physical_db`
+(the binding's SNR-feed log), `ModemEngine::physicalSnrStats` (CTest readout of the decoder ring, which
+SNR-SANITY still uses), the crest table `tx_level::ofdmBelowHandshakeDb` and the rung catalog's
+`tx_crest_below_handshake_db` (a measured record, CTest `TxLevelModel`; no pick reads it).
+
+**Before (the queue entry):**
 
 **Why dead:** since 2026-12-11 the connect pick, `negotiateMode` and the follow's up-crossing read the
 pooled channel SNR (`ChannelSnrPool`), each OFDM rung judged at its own data span's measured level.

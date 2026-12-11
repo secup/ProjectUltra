@@ -1381,13 +1381,6 @@ void ProtocolEngine::onMcDpskBurstTailLost(int frames_delivered) {
     connection_.noteMcDpskBurstTailLost(frames_delivered);
 }
 
-void ProtocolEngine::setPhysicalChannelStats(float mean_db, float spread_db,
-                                             uint32_t n) {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    if (tracing()) traceRecord(Kind::PhysicalStats, BodyWriter().f32(mean_db).f32(spread_db).u32(n).take());
-    connection_.setPhysicalChannelStats(mean_db, spread_db, n);
-}
-
 float ProtocolEngine::getMeasuredSNR() const {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     return connection_.getMeasuredSNR();
@@ -1399,7 +1392,7 @@ SNRSource ProtocolEngine::getMeasuredSNRSource() const {
 }
 
 void ProtocolEngine::setChannelQuality(float snr_db, float fading_index,
-                                       SNRSource source, bool data_aided, float physical_db) {
+                                       SNRSource source, bool data_aided) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     if (tracing()) {
         trace::ChannelQualityObs o;
@@ -1407,12 +1400,11 @@ void ProtocolEngine::setChannelQuality(float snr_db, float fading_index,
         o.fading_index = fading_index;
         o.source = source;
         o.data_aided = data_aided;
-        o.physical_db = physical_db;
         BodyWriter w;
         o.encode(w);
         traceRecord(Kind::ChannelQuality, w.take());
     }
-    connection_.setChannelQuality(snr_db, fading_index, source, data_aided, physical_db);
+    connection_.setChannelQuality(snr_db, fading_index, source, data_aided);
 }
 
 void ProtocolEngine::addChannelSnr(const snr_scale::ChannelSnr& channel, ReadingLevel level) {
@@ -1545,42 +1537,27 @@ void ProtocolEngine::setOutboundCallStartCallback(OutboundCallStartCallback cb) 
 
 // ---- What were inline forwards: each records its input or wraps its output for the trace ----
 
-void ProtocolEngine::setTxPaprOffsetDb(float db) {
-    // Lock-free on purpose (an atomic in Connection): callable from the TX path while a Connection
-    // callback holds the engine mutex. Traced where Connection reads it (QueryTxPaprOffset): the
-    // write lands from another thread at no defined point of the engine's sequence.
-    connection_.setTxPaprOffsetDb(db);
-}
-
 void ProtocolEngine::noteStationIdLeadUnsent() {
     // Lock-free, any thread; traced where Connection reads it (QueryIdLeadUnsent).
     connection_.noteStationIdLeadUnsent();
 }
 
-void ProtocolEngine::setLockFreeInputSources(std::function<float()> papr_offset_db,
-                                             std::function<bool()> id_lead_unsent) {
+void ProtocolEngine::setLockFreeInputSources(std::function<bool()> id_lead_unsent) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    papr_offset_source_ = std::move(papr_offset_db);
     id_lead_unsent_source_ = std::move(id_lead_unsent);
     installLockFreeHooksLocked();
 }
 
 void ProtocolEngine::installLockFreeHooksLocked() {
-    if (!tracing() && !papr_offset_source_ && !id_lead_unsent_source_) {
-        connection_.setLockFreeReadHooks(nullptr, nullptr);
+    if (!tracing() && !id_lead_unsent_source_) {
+        connection_.setLockFreeReadHooks(nullptr);
         return;
     }
-    connection_.setLockFreeReadHooks(
-        [this](float live) {
-            const float v = papr_offset_source_ ? papr_offset_source_() : live;
-            if (tracing()) traceRecord(Kind::QueryTxPaprOffset, BodyWriter().f32(v).take());
-            return v;
-        },
-        [this](bool live) {
-            const bool v = id_lead_unsent_source_ ? id_lead_unsent_source_() : live;
-            if (tracing()) traceRecord(Kind::QueryIdLeadUnsent, BodyWriter().boolean(v).take());
-            return v;
-        });
+    connection_.setLockFreeReadHooks([this](bool live) {
+        const bool v = id_lead_unsent_source_ ? id_lead_unsent_source_() : live;
+        if (tracing()) traceRecord(Kind::QueryIdLeadUnsent, BodyWriter().boolean(v).take());
+        return v;
+    });
 }
 
 void ProtocolEngine::setTransmitToneBurstAckCallback(TransmitToneBurstAckCallback cb) {

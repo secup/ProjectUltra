@@ -28,7 +28,6 @@
 #include "gui/modem/modem_protocol_binding.hpp"
 #include "gui/modem/operator_snr.hpp"
 #include "gui/modem/tone_ack_staircase.hpp"
-#include "gui/modem/tx_level_model.hpp"
 #include "protocol/protocol_engine.hpp"
 
 #include <atomic>
@@ -43,7 +42,7 @@
 namespace ultra::gui {
 
 // What StationCore hands StationFrontend::queue_tx as `context`: one name per kind of transmission
-// (the front end's ALC and StationCore::noteTransmitted read them).
+// (the front end's ALC reads them).
 namespace tx_context {
 inline constexpr const char* kFrame = "TX audio";  // a v2 frame (handshake, control, MC-DPSK)
 inline constexpr const char* kBurst = "TX burst audio";  // a connected data burst
@@ -103,15 +102,6 @@ public:
     // The front end's main loop (every ~20 ms): listen-before-ACK for a deferred tone ACK.
     void tick();
 
-    // The TX level model (INV-SNR-PAPR-001, tx_level_model.hpp). The front end says how its
-    // transmitter scales bursts: to one peak (a radio, or the simulator's hardware TX model) or to
-    // one average level (the simulator's `--tx-model sim`: the waveforms then sit level), and hands
-    // the protocol the model's offset.
-    void setTxPeakLimited(bool peak_limited);
-    // Every transmission the front end sends: the context queue_tx was given and the peak it scaled
-    // the samples to (its drive for that transmission).
-    void noteTransmitted(const char* context, float peak);
-
     bool teardownActive() const { return teardown_active_.load(std::memory_order_acquire); }
     // The operator's channel SNR (operator_snr.hpp, INV-SNR-SCALE-001): what the GUI meter and the
     // TNC's SN / STATS show. Any thread; refreshed by tick(), so a reader never waits on the protocol.
@@ -138,7 +128,6 @@ private:
     protocol::ProtocolEngine& protocol_;
     StationFrontend fe_;
     ToneAckStaircase tone_ack_staircase_;
-    TxLevelModel tx_level_;
 
     std::atomic<protocol::ConnectionState> state_{protocol::ConnectionState::DISCONNECTED};
     std::atomic<bool> teardown_active_{false};

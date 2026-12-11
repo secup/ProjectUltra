@@ -400,10 +400,8 @@ inline int receiverRateCommandCandidateCWCount(Modulation mod,
     return recommendCWCount(mod, rate, waveform);
 }
 
-// Coherence-only CW refinement.  This is the shareable form for code paths
-// (notably the outcome-fitted latent rate selector) that intentionally consume
-// no SNR estimate.  The channel-facing wrapper below retains its near-AWGN
-// bypass, then delegates here.
+// Coherence-only CW refinement: the baseline frame shortened until its airtime fits the coherence
+// time of the measured channel class's design Doppler (or an explicit Doppler). No SNR input.
 inline int recommendCWCountForFading(Modulation mod,
                                      CodeRate rate,
                                      WaveformMode waveform,
@@ -439,17 +437,16 @@ inline int recommendCWCountForFading(Modulation mod,
     return v2::sanitizeFixedFrameCodewords(selected);
 }
 
+// The frame's codeword count on this channel: the coherence walk above. (Until 2026-12-11 an
+// SNR >= 25 dB on the AWGN class short-cut it to the baseline, isNearAwgnOFDM. The AWGN class walks
+// at the Good design Doppler, Tc 4230 ms, which every baseline frame fits: the walk returns the
+// baseline there for every waveform, constellation and rate - CTest ConnectionPolicy pins it.)
 inline int recommendCWCountForChannel(Modulation mod,
                                       CodeRate rate,
                                       WaveformMode waveform,
                                       float fading_index,
-                                      float snr_db,
                                       float doppler_hz = -1.0f) {
-    if (isNearAwgnOFDM(fading_index, snr_db)) {
-        return recommendCWCount(mod, rate, waveform);
-    }
-    return recommendCWCountForFading(
-        mod, rate, waveform, fading_index, doppler_hz);
+    return recommendCWCountForFading(mod, rate, waveform, fading_index, doppler_hz);
 }
 
 inline uint32_t bitsPerMCDPSKCarrier(Modulation mod) {

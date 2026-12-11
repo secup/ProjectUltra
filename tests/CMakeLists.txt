@@ -737,7 +737,8 @@ if(TARGET ultra_modem_engine_tools)
     add_test(NAME SnrSanityLevels COMMAND test_snr_sanity_levels)
     set_tests_properties(SnrSanityLevels PROPERTIES TIMEOUT 300)
     # Each waveform's SNR reading against a CONNECT's on one channel, through the receiver's own
-    # estimators (INV-SNR-READING-001): the measured table behind readingBelowChannelDb.
+    # estimators, predicted from the TX level gaps (data clip, crest table). (Until 2026-12-11 the
+    # measured table behind readingBelowChannelDb, deleted with R27.)
     add_executable(test_snr_reading_calibration test_snr_reading_calibration.cpp)
     target_link_libraries(test_snr_reading_calibration PRIVATE ultra_modem_engine_tools)
     add_test(NAME SnrReadingCalibration COMMAND test_snr_reading_calibration)

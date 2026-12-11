@@ -20,63 +20,6 @@
 namespace ultra {
 namespace protocol {
 
-// OFDM "is the wideband waveform viable?" ENTRY floors (in-band SNR, dB), keyed by
-// channel class. SINGLE source of truth: both recommendWaveformAndRate() below
-// (fading-index-keyed) and connection_policy::selectLadderRung() (enum-keyed)
-// reference these, so the OFDM-vs-MC-DPSK entry decision cannot drift between the
-// two call sites. Classification thresholds: kFadingAwgnMax / kFadingGoodMax (below).
-inline constexpr float kOFDMEntryFloorModerateDb = 14.0f;
-// The AWGN OFDM entry floor consulted by the two entry decisions (recommendWaveformAndRate,
-// selectLadderRung). Below the ladder's lowest anchor selectCoherentOFDM already returns QPSK
-// R1/4, so lowering it only moves the OFDM-vs-MC-DPSK boundary.
-//
-// MEASURED FLOOR: the single-frame FER is the wrong reference for an ARQ link that
-// chase-combines its resends (measure_ack_fer, single shot, production geometry, 7.3 Hz: QPSK
-// R1/4 42 % at 3 dB). The control plane at the edge decodes every acquired descriptor with its 82
-// fixed bits pinned (~2 dB, INV-DESC-KNOWN-001), so it needs no extra margin over the data rung.
-// The floor is the measured crossover on a peak-limited TX (`--tx-model hardware`): forced OFDM
-// against forced MC-DPSK, 2 KB, two seeds - dial 1 dB MC-DPSK ahead (201/179 s against 349/206),
-// 3 dB even (109/82 against 106/111), 5 dB OFDM (53/51 against 101/64), 7 dB OFDM (51/49 against
-// 63/64). On that TX the DBPSK CONNECT reads ~dial - 5.45 dB and the OFDM judgment adds the 2.9 dB
-// PAPR correction, so the crossover at dial ~3 dB is a judged 0.5 dB. A 2.5 dB floor keeps dial
-// 3-5 dB links on MC-DPSK (GUI auto, 2.5 against 0.5, same seeds: dial 4 dB 137 -> 97 s, 5 dB
-// 82 -> 58 s, 2 dB 210 -> 145 s with the follow crossing earlier).
-// Rig-dependent (a real radio's distortion moves the OFDM waterfall):
-// ULTRA_OFDM_FLOOR_AWGN_DB overrides. Read once.
-inline constexpr float kOFDMEntryFloorAwgnMeasuredDb = 0.5f;
-inline float ofdmEntryFloorAwgnDb() {
-    static const float v = [] {
-        if (const char* e = std::getenv("ULTRA_OFDM_FLOOR_AWGN_DB")) {
-            const float f = std::strtof(e, nullptr);
-            if (f >= 0.0f && f <= 20.0f) return f;
-        }
-        return kOFDMEntryFloorAwgnMeasuredDb;
-    }();
-    return v;
-}
-// The Good-class OFDM entry floor consulted by the two entry decisions (and the waveform-follow
-// pick, which goes through selectLadderRung). As for AWGN, below the ladder's lowest anchor
-// selectCoherentOFDM returns QPSK R1/4 anyway, so this moves only the OFDM-vs-MC-DPSK boundary.
-//
-// MEASURED FLOOR: the crossover on a peak-limited TX - forced OFDM against forced MC-DPSK on ITU
-// Good, 2 KB, three seeds - dial 0 dB OFDM 488/455/439 s against MC-DPSK 542/604/428, 2 dB
-// 442/293/489 against 521/536/1121, 4-8 dB even (152-173 against 113-221). The selection value on
-// Good reads ~dial - 3.5 dB at these SNRs (the fading basis included) and the OFDM judgment adds
-// 2.9, so a 2 dB floor enters OFDM from dial ~2.5 dB (GUI auto, 2 against 5 dB: dial 2 dB
-// 565 -> 179 s, 4 dB 182 -> 159 s). Below the floor the follow still catches every reading that
-// clears it. ULTRA_OFDM_FLOOR_GOOD_DB overrides. Read once.
-inline constexpr float kOFDMEntryFloorGoodMeasuredDb = 2.0f;
-inline float ofdmEntryFloorGoodDb() {
-    static const float v = [] {
-        if (const char* e = std::getenv("ULTRA_OFDM_FLOOR_GOOD_DB")) {
-            const float f = std::strtof(e, nullptr);
-            if (f >= 0.0f && f <= 20.0f) return f;
-        }
-        return kOFDMEntryFloorGoodMeasuredDb;
-    }();
-    return v;
-}
-
 // THE OFDM FLOORS ON THE CHANNEL SNR (INV-SNR-SCALE-001; the connect pick and the waveform follow
 // alike, one scale). Measured on the dial (the gate's --snr-db, which the channel SNR estimates),
 // 2026-12-11: forced OFDM QPSK R1/4 against forced MC-DPSK DQPSK R1/4, peak-limited TX, 2 KB, seeds
@@ -141,19 +84,6 @@ inline constexpr float kFadingAwgnMax = 0.13f;
 // between the two representatives classes the same; 0.76 is the July ML midpoint, kept so the
 // index-alone class of a reading 0.40-0.76 is unchanged.
 inline constexpr float kFadingGoodMax = 0.76f;
-// The WAVEFORM FOLLOW's OFDM floors (the up-crossing in a session): 2.5 / 5 dB, validated on the
-// session's DPSK DATA-scale readings (Connection::sessionLadderPick, BUG-FOLLOW-ENTRY-TWO-SCALES).
-// The entry floors above are measured on the CONNECT's control-frame reading; judged against them
-// the follow crosses at dial ~0 dB, so it keeps its own until its crossover is measured on one
-// scale with the entry's. Returned as the shift over the active entry floor for the class.
-inline constexpr float kOFDMFollowFloorAwgnDb = 2.5f;
-inline constexpr float kOFDMFollowFloorGoodDb = 5.0f;
-inline float ofdmFollowFloorShiftDb(float fading_index) {
-    if (fading_index < kFadingAwgnMax) return std::max(0.0f, kOFDMFollowFloorAwgnDb - ofdmEntryFloorAwgnDb());
-    if (fading_index < kFadingGoodMax) return std::max(0.0f, kOFDMFollowFloorGoodDb - ofdmEntryFloorGoodDb());
-    return 0.0f;
-}
-
 enum class FadingClass { AWGN = 0, GOOD = 1, MODERATE = 2 };
 inline FadingClass classifyFading(float fading_index) {
     if (fading_index < kFadingAwgnMax) return FadingClass::AWGN;
@@ -162,13 +92,6 @@ inline FadingClass classifyFading(float fading_index) {
 }
 
 // kRungDisabledDb (a connect anchor never cleared): rung_catalog.hpp.
-
-// Waveform + rate recommendation
-struct WaveformRecommendation {
-    WaveformMode waveform;
-    CodeRate rate;
-    float estimated_throughput_bps;
-};
 
 inline constexpr uint32_t kOFDMWideSampleRate = 48000;
 inline constexpr uint32_t kOFDMWideSymbolSamples = 1024 + 128;
@@ -261,8 +184,6 @@ inline constexpr auto kWideCoherentLadder = buildWideCoherentLadder();
 static_assert(kWideCoherentLadder[rung::kOfdmCount - 1].mod == Modulation::QPSK &&
                   kWideCoherentLadder[rung::kOfdmCount - 1].rate == CodeRate::R1_4,
               "the wideband ladder ends on the QPSK R1/4 floor");
-static_assert(rung::kOfdm[kRungIdxQpskR14 - 1].connect_db[2] == kOFDMEntryFloorModerateDb,
-              "the floor rung's Moderate anchor is the OFDM Moderate entry floor");
 
 struct CoherentPick {
     Modulation mod;
@@ -517,8 +438,7 @@ inline float ofdmCodeRateValue(CodeRate rate) {
 }
 
 // The code rate of the connect-time wideband ladder pick at (snr, fading): the rate half of
-// selectCoherentOFDM (kWideCoherentLadder), for recommendWaveformAndRate() and the bootstrap
-// cap below. The in-session rate is the receiver authority's (connection_rate.cpp).
+// selectCoherentOFDM (kWideCoherentLadder), for the bootstrap cap below. The in-session rate is the receiver authority's (connection_rate.cpp).
 inline CodeRate selectOFDMCodeRate(float snr_db, float fading_index) {
     return selectCoherentOFDM(snr_db, fading_index).rate;
 }
@@ -568,47 +488,9 @@ inline CodeRate capInitialOFDMRate(float snr_db,
     return capInitialOFDMRate(snr_db, fading_index, candidate);
 }
 
-// Recommend waveform and rate based on SNR and fading index
-//
-// The fading index is on the class scale of kFading*Max (OFDM: INV-OFDM-FADING-INDEX-001; MC-DPSK:
-// frequency + temporal CV). Raw-PHY estimates below use the strict definition
-// `data_carriers × bits/sym × sym_rate × code_rate` against the
-// production geometry (8-car MC-DPSK; 1024-FFT 59-car OFDM-CHIRP with
-// CP=LONG, 1152 samples/symbol; pilots from
-// `ofdm_link_adaptation::recommendedPilotSpacing()`).
-//
-// - Below the class's OFDM entry floor (ofdmEntryFloorAwgnDb / ofdmEntryFloorGoodDb /
-//   kOFDMEntryFloorModerateDb; Poor never): MC-DPSK.
-// - At or above it: OFDM_CHIRP at the ladder rate (selectOFDMCodeRate).
-// The throughput estimates are raw-PHY placeholders, not the selected rung's rate.
-//
-// Fading classes: kFadingAwgnMax / kFadingGoodMax (single source above).
-inline WaveformRecommendation recommendWaveformAndRate(float snr_db, float fading_index) {
-    WaveformRecommendation rec;
-    const float ofdm_floor =
-        (fading_index < kFadingAwgnMax) ? ofdmEntryFloorAwgnDb() :
-        (fading_index < kFadingGoodMax) ? ofdmEntryFloorGoodDb() : kOFDMEntryFloorModerateDb;
-
-    if (snr_db < ofdm_floor) {
-        // Low SNR: MC-DPSK 8 carriers is most robust
-        rec.waveform = WaveformMode::MC_DPSK;
-        rec.rate = CodeRate::R1_4;
-        rec.estimated_throughput_bps = 375.0f;
-    }
-    else {
-        // At or above the class's floor: OFDM_CHIRP at the class's ladder rate (the class enters
-        // through the floor above and the ladder column).
-        rec.waveform = WaveformMode::OFDM_CHIRP;
-        rec.rate = selectOFDMCodeRate(snr_db, fading_index);
-        rec.estimated_throughput_bps = estimateWideOFDMRawBps(Modulation::DQPSK, rec.rate);
-    }
-
-    return rec;
-}
-
 // Recommend modulation and code rate for data mode within an established connection
 // This is used after waveform negotiation to set the data transmission parameters.
-// Its OFDM_CHIRP rate is selectOFDMCodeRate(), the rate recommendWaveformAndRate() reports.
+// Its OFDM_CHIRP rate is selectOFDMCodeRate().
 //
 // For OFDM_CHIRP: the wideband ladder (selectCoherentOFDM over kWideCoherentLadder) picks
 // modulation and rate.

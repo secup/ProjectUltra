@@ -199,9 +199,9 @@ const std::set<std::string> kUntracedByDesign = {
     "setPeerClosedCallback", "setLocalCloseCallback", "setDataReceivedCallback",
     // The trace's own plumbing.
     "attachTrace", "setSteadyClock", "setLockFreeInputSources",
-    // Written lock-free from other threads: recorded where Connection reads them
-    // (QueryTxPaprOffset, QueryIdLeadUnsent), the only point in the engine's sequence they have.
-    "setTxPaprOffsetDb", "noteStationIdLeadUnsent",
+    // Written lock-free from other threads: recorded where Connection reads it (QueryIdLeadUnsent),
+    // the only point in the engine's sequence it has.
+    "noteStationIdLeadUnsent",
     // Ticks are recorded by the tap (coalesced runs), not through traceRecord.
     "tick",
     // The HARQ buffer the decoder fills; the engine only hands its pointer out.

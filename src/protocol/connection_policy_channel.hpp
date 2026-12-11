@@ -35,18 +35,6 @@ inline const char* fadingLabel(float fading) {
     return "Moderate";
 }
 
-enum class ChannelClassification {
-    AWGN,
-    GOOD,
-    MODERATE,
-};
-
-inline ChannelClassification classifyChannel(float fading) {
-    if (fading < kFadingAwgnMax) return ChannelClassification::AWGN;
-    if (fading < kFadingGoodMax) return ChannelClassification::GOOD;
-    return ChannelClassification::MODERATE;
-}
-
 // Good/Moderate discriminator constants (docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md).
 // fading_index (fade DEPTH) cannot tell Good from Moderate; the Doppler coherence score
 // (per-frame pilot |H|^2 autocorrelation @~1.5 s inter-frame cadence) can. It refines ONLY
@@ -104,10 +92,6 @@ inline float coherenceAdjustedFadingIndex(float fading_index, float coherence_sc
         if (coherence_score <= kCoherenceModerateThreshold) return kRepresentativeModerateFadingIndex;
     }
     return fadingIndexClassInput(fading_index);  // no confident verdict: the index alone
-}
-
-inline bool isNearAwgnOFDM(float fading_index, float snr_db) {
-    return fading_index < kFadingAwgnMax && snr_db >= 25.0f;
 }
 
 inline uint32_t coherenceTimeMsForDoppler(float doppler_hz) {

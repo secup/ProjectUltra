@@ -815,8 +815,7 @@ struct ConnectionAdaptiveTestAccess {
         const int cw = connection_policy::recommendCWCountForChannel(
             mod, rate, c.negotiated_mode_,
             connection_policy::coherenceAdjustedFadingIndex(
-                c.fading_index_, c.coherence_score_, c.coherence_valid_),
-            c.wireSnrDb());
+                c.fading_index_, c.coherence_score_, c.coherence_valid_));
         const size_t payload = v2::getFixedFramePayloadCapacity(rate, cw);
         return payload - FileTransferController::FILE_DATA_OVERHEAD;
     }
@@ -828,8 +827,7 @@ struct ConnectionAdaptiveTestAccess {
         const int cw = connection_policy::recommendCWCountForChannel(
             mod, rate, c.negotiated_mode_,
             connection_policy::coherenceAdjustedFadingIndex(
-                c.fading_index_, c.coherence_score_, c.coherence_valid_),
-            c.wireSnrDb());
+                c.fading_index_, c.coherence_score_, c.coherence_valid_));
         size_t window = connection_policy::ofdmWindowSize(mod, rate);
         window = std::min<size_t>(
             window, connection_policy::kToneBurstAckWindowCapFrames);
@@ -4823,7 +4821,8 @@ void test_full_repair_timing_uses_encoder_samples_and_respects_ceiling() {
 }
 
 // A file is burst groups of session-geometry frames on every OFDM channel. Until 2026-12-04 a
-// small file (<= 2300 bytes on the wire) started near-AWGN (fading < 0.15, selection SNR >= 25 dB)
+// small file (<= 2300 bytes on the wire) started near-AWGN (fading < 0.15, selection SNR >= 25 dB,
+// the retired isNearAwgnOFDM)
 // with the data rate at R2/3 or above left as ONE variable-length DATA frame (the "single OFDM
 // block" route): no gate ever ran it, a block of more than 16 codewords needed its own sequential
 // LDPC decode on the receiver, and a block of 16 or fewer went on the compact turbo path at its own
@@ -4831,8 +4830,8 @@ void test_full_repair_timing_uses_encoder_samples_and_respects_ceiling() {
 void test_small_near_awgn_file_goes_in_burst_groups() {
     constexpr float kFading = 0.0f;
     constexpr float kSnrDb = 30.0f;
-    CHECK(connection_policy::isNearAwgnOFDM(kFading, kSnrDb),
-          "fixture must sit on a near-AWGN OFDM channel");
+    CHECK(kFading < kFadingAwgnMax && kSnrDb >= 25.0f,
+          "fixture must sit on a near-AWGN OFDM channel (AWGN class, >= 25 dB)");
     // One file whose old single block fit in one fixed frame's codewords, one that did not.
     for (const size_t file_bytes : {size_t{64}, size_t{2048}}) {
         for (const CodeRate rate : {CodeRate::R2_3, CodeRate::R3_4}) {

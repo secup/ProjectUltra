@@ -32,7 +32,7 @@
 //
 // The TX level part renders each rung's warm burst noise-free and prints its LTS-over-data level,
 // its data level against a constant envelope at the same peak, and its typical in-band level under a
-// DBPSK CONNECT's (the TxLevelModel definition) beside the rung catalog's tx_crest_below_handshake_db.
+// DBPSK CONNECT's (the crest table's definition, ultra/tx_level.hpp) beside the rung catalog's tx_crest_below_handshake_db.
 
 #include "truth_judge.hpp"
 #include "gui/modem/modem_engine.hpp"

@@ -193,6 +193,9 @@ level model with the ceiling predicts -2.5, probably decision errors folding int
 **Cost:** the follow's crossing from DQPSK to OFDM is judged low. It needs a burst at >= -0.4 dB
 (AWGN), so it crosses, but the first OFDM rung is picked on the capped reading: GUI AWGN 1 -> 12 dB
 step: QPSK R1/4 at "3.2 dB" on a 12 dB channel. The EVM climb takes over after the first groups.
+**Status 2026-12-11:** the follow's up-crossing and its entry rung read the burst's channel SNR (slice
+3b; an MC-DPSK frame's from its physical span), not this reading; `connectSelectionSnrDb` was deleted in
+slice 3e (R27). The reading's ceiling itself is unchanged (CTest `SnrReadingCalibration`).
 **Fix:** read the channel, not the waveform's own distortion. Either the physical reading when the
 data-aided one is distortion-limited (the AWGN rule `connectSelectionSnrDb` already has, which the
 follow cannot use without the physical spread), or an estimator that removes the clip's known
@@ -213,6 +216,10 @@ were set and checked with the same single offset. The receiver's EVM climb takes
 first groups, so the cost is the first groups at most.
 **Fix:** judge each candidate rung at `reading - tx_level::ofdmBelowHandshakeDb(rung)`, then check
 the anchors on the GUI gate.
+**Status 2026-12-11:** the mechanism is gone - since slice 3b the connect pick and the follow judge each
+OFDM rung at its own data span's channel SNR (`recommendDataModeOnChannel`, INV-SNR-SCALE-001), and
+slice 3e (R27) deleted the single offset (`TxLevelModel`, `setTxPaprOffsetDb`). Still open: the anchor
+check on the GUI gate (DECISION_CONSTANTS_REGISTER work order step 3).
 
 ### BUG-AIRTIME-MODELS-DRIFT (open, 2026-12-10; L6 round_timing removes it) — P3: the protocol's timing models price airtime the encoder does not send
 **Symptom:** found by an encoder-vs-model inventory and confirmed against ModemEngine by CTest `Airtime`
@@ -1248,6 +1255,8 @@ kDataAidedAwgnToleranceDb, 3 dB) below it AND the physical readings themselves h
 reading and physical agree). Still open: the physical mean over-reads behind the filter (selection
 24.5-25.5 at dial 20: its noise reference is the 50-2950 Hz power, the filter removed most of it), which
 an in-band noise reference would fix; on fading the pick still lands on 8PSK R2/3 through the fade basis.
+(2026-12-11: the pick reads the channel SNR since slice 3b; `connectSelectionSnrDb`, its AWGN rule and the
+fade basis were deleted in slice 3e, R27. Not re-measured behind the 500 Hz filter since.)
 
 ### BUG-NARROW-DESCLESS-ACQ-FADING (root cause found 2026-12-03; by design: descriptors stay on fading) — P3: a 500 Hz group without its descriptor is acquired late or lost on a fading channel
 

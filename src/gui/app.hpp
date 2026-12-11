@@ -2,8 +2,6 @@
 
 #include "ultra/types.hpp"
 #include "widgets/constellation.hpp"
-#include "widgets/controls.hpp"
-#include "widgets/status.hpp"
 #include "widgets/settings.hpp"
 #include "widgets/waterfall.hpp"
 #include "widgets/file_browser.hpp"
@@ -107,8 +105,6 @@ public:
 private:
     // Widgets
     ConstellationWidget constellation_;
-    ControlsWidget controls_;
-    StatusWidget status_;
     SettingsWindow settings_window_;
     std::unique_ptr<WaterfallWidget> waterfall_;
     FileBrowser file_browser_;
@@ -123,7 +119,6 @@ private:
 
     // Modem state
     ModemConfig config_;
-    ultra::ModemStats stats_;  // From types.hpp for status widget
     bool connected_peer_snr_valid_ = false;
     float connected_peer_snr_db_ = 0.0f;
 

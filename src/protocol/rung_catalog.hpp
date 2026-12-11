@@ -14,7 +14,7 @@
 //                                clip headroom, peak_control::chooseHeadroom)
 //   mi_gap_bits                  evm_rate_selector.hpp (INV-RATE-EVM-003)
 //   theta_wide_db / _narrow_db   latent_rate_controller.hpp (the measured 50 %-FER tables)
-//   tx_crest_below_handshake_db  ultra/tx_level.hpp (INV-SNR-PAPR-001, CTest TxLevelModel)
+//   tx_crest_below_handshake_db  ultra/tx_level.hpp (CTest TxLevelModel; a measured record, no pick reads it)
 //   up_margin_db (MC-DPSK)       connection_policy_rungs.hpp (INV-MCDPSK-RATE-001)
 //   connect_db / narrow_connect_db  the connect picks' anchors, documented below (CONNECT ANCHORS)
 //
@@ -101,8 +101,8 @@ struct OfdmRung {
 //
 // WIDEBAND, by rung:
 // - QPSK R1/4, the FLOOR rung: selectCoherentOFDM returns it below every anchor, so its anchors only
-//   mark it enabled; the OFDM-vs-MC-DPSK boundary is the entry floor (ofdmEntryFloorAwgnDb /
-//   ofdmEntryFloorGoodDb / kOFDMEntryFloorModerateDb, which its Moderate anchor equals). AWGN/Good
+//   mark it enabled; the OFDM-vs-MC-DPSK boundary is the channel-SNR floor (ofdmChannelFloorDb,
+//   waveform_selection.hpp; its Moderate anchor 14 was the old judged-scale Moderate floor). AWGN/Good
 //   8 dB: the measure_ack_fer floor sweep (2 seeds x 150) puts QPSK R1/4 at 17 % FER on ITU Good
 //   8 dB, 29/35 % at 6 dB. QAM8/8PSK R1/4 measures DOMINATED by QPSK R1/2 (equal FER, -33 %
 //   capacity) - do not add low-rate dense rungs.

@@ -13,7 +13,7 @@
 #include "psk/multi_carrier_dpsk.hpp"  // MultiCarrierDPSK for fading channels
 #include "fec/soft_combine.hpp"
 #include "protocol/frame_v2.hpp"  // v2::FrameType
-#include "protocol/waveform_selection.hpp"  // WaveformRecommendation, recommendWaveformAndRate
+#include "protocol/waveform_selection.hpp"
 #include "audio/spectral_carrier_sense.hpp"  // carrier sense with processing gain (INV-CS-SPECTRAL-001)
 #include "streaming_decoder.hpp"  // StreamingDecoder - primary decoder
 #include "rx_decoder_pair.hpp"     // primary + dual-listen listener (docs/DUAL_LISTEN_DESIGN_2026_11_11.md)
@@ -174,6 +174,8 @@ public:
     // BUG-PHYSICAL-SNR-RIG-REF. Valid=false until first data-bearing frame.
     bool hasLastPhysicalSnr() const;
     float lastPhysicalSnrDb() const;
+    // The decoder's physical ring (mean, spread, samples): a CTest readout since the connect
+    // pick's physical cap was deleted (2026-12-11, R27); SNR-SANITY reads the ring itself.
     size_t physicalSnrStats(float& mean_db, float& spread_db) const;
     // MC-DPSK rate change: the constellation the last decoded MC-DPSK frame used.
     Modulation lastMcDpskRxModulation() const;
@@ -566,12 +568,6 @@ public:
                                 int mc_dpsk_samples_per_symbol);
     Modulation getDataModulation() const { return data_modulation_; }
     CodeRate getDataCodeRate() const { return data_code_rate_; }
-
-    // Waveform + rate recommendation based on SNR AND fading
-    // This is the primary recommendation function - uses both metrics
-    // Delegates to protocol::recommendWaveformAndRate() for the algorithm
-    using WaveformRecommendation = protocol::WaveformRecommendation;
-    static WaveformRecommendation recommendWaveformAndRate(float snr_db, float fading_index);
 
     // MC-DPSK configuration
     int getMCDPSKCarriers() const { return mc_dpsk_config_.num_carriers; }

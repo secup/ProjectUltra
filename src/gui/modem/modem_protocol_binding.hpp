@@ -61,8 +61,8 @@ inline void wireModemToProtocol(ModemEngine& modem,
             const SNRSource snr_source = reading.source;
             // A decoder that never measured a fading index (dual-listen's MC-DPSK decoder in a
             // fallback spell) reports 0.0 = unmeasured; passed on, it would tell the connection the
-            // channel was AWGN and the up-crossing pick would drop its fading basis (on an ITU Good
-            // dip a returned frame reading 5.7 dB, physical 17.6, would stay below the AWGN floor).
+            // channel was AWGN and the up-crossing pick would judge a fading channel in the AWGN
+            // class (BUG-FOLLOW-SPELL-FADING-AWGN).
             const float fading = modem.getFadingIndex();
             const float measured_fading = modem.hasFadingIndex() ? fading : NAN;
             // A reading of a stranger's frame (another QSO, a third station in ours) is not a reading
@@ -71,8 +71,8 @@ inline void wireModemToProtocol(ModemEngine& modem,
             const bool use_quality = our_link && protocol.shouldUseRxFrameForChannelQuality(data);
             const bool snr_data_aided = reading.data_aided;
             // One SNR feed per frame: setChannelQuality sets the same scalar and adds the frame's
-            // pool reading with its fading and physical SNR; calling both entered a quality frame
-            // twice (BUG-CONNECT-POOL-DOUBLE-INSERT).
+            // pool reading with its fading; calling both entered a quality frame twice
+            // (BUG-CONNECT-POOL-DOUBLE-INSERT).
             if (our_link && !use_quality) {
                 protocol.setMeasuredSNR(snr_db, snr_source, snr_data_aided);
             }
@@ -93,16 +93,8 @@ inline void wireModemToProtocol(ModemEngine& modem,
                           snr_data_aided ? " data-aided" : "", measured_fading, reading.physical_db,
                           use_quality ? " (quality)" : "");
             }
-            {
-                // §6: fade-averaged physical channel stats (decoder ring) — the
-                // physics ceiling for the entry pick.
-                float pm = 0.0f, ps = 0.0f;
-                const size_t pn = modem.physicalSnrStats(pm, ps);
-                protocol.setPhysicalChannelStats(pm, ps, static_cast<uint32_t>(pn));
-            }
             if (use_quality) {
-                protocol.setChannelQuality(snr_db, measured_fading, snr_source, snr_data_aided,
-                                           reading.physical_db);
+                protocol.setChannelQuality(snr_db, measured_fading, snr_source, snr_data_aided);
                 // Doppler coherence (Good/Moderate discriminator) — refines the channel
                 // classification once enough OFDM data has pooled (see design doc). The
                 // approximate dopplerHz readout rides the same feed (retx trough-pacing

@@ -13,6 +13,72 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: One channel SNR, slice 3e - the offset zoo is gone (R27)
+
+**What was dead:** since slices 3b-3d the connect pick, `negotiateMode`, the follow's up-crossing, the
+tone-ACK staircase and everything shown or sent read the pooled channel SNR (INV-SNR-SCALE-001), each OFDM
+rung judged at its own data span's level. The machinery that had turned an MC-DPSK reading into an OFDM
+judgment had no decision left to serve:
+- the selection SNR `connectSelectionSnrDb` (three overloads) with its fading basis (`kConnectSnrFadeBasisDb`,
+  the affine `kConnectAffine*` / `connectAffineCorrectionDb`), the physical cap (`boundByPhysicalEvidenceDb`,
+  `kPhysicalEntryCapMarginDb`, `kDataAidedAwgnToleranceDb`, `ConnectSnrPool::physicalMeanDb`) and
+  `dialEquivalentSnrDb`;
+- the old ladder on the judged scale: `selectLadderRung` (two overloads), `selectLadderRungPaprCorrected`,
+  `mcDpskLadderRung`, `ofdmEntryFloorFor`, `kOFDMEntryFloor*`, `ofdmEntryFloorAwgnDb` / `GoodDb`, the follow
+  floors `kOFDMFollowFloor*` / `ofdmFollowFloorShiftDb`; `recommendWaveformAndRate` (protocol and
+  `ModemEngine`) and `WaveformRecommendation`, which no caller used;
+- the PAPR correction: `ULTRA_PAPR_SNR_CORRECTION` (deleted with the operator's approval), `TxLevelModel`,
+  `StationCore::setTxPeakLimited` / `noteTransmitted`, `Connection` / `ProtocolEngine::setTxPaprOffsetDb`.
+  `Connection::txPaprOffsetDb` had no caller, so the trace's `QueryTxPaprOffset` was never emitted (none in
+  the ten fixtures);
+- the reading-to-channel map: `channelSnrDb(SnrReading)`, `tx_level::readingBelowChannelDb` and both
+  `kMcDpskReadingBelowChannelDb` (5.4 dB);
+- the old-scale wire value and its decision fallback: `Connection::wireSnrDb`, `decisionSnrDb`,
+  `rateSelectionSnrDataAided`, `connection_policy::decisionSnrFromWire`. Their one decision consumer was
+  `recommendCWCountForChannel`'s SNR input, through `isNearAwgnOFDM` (AWGN class and >= 25 dB: the
+  baseline codeword count). That short-cut was inert: no call site passes a Doppler, and the coherence walk
+  takes the AWGN class at the Good design Doppler (0.1 Hz, Tc 4230 ms), which every baseline frame fits;
+- the physical-stats feed (`setPhysicalChannelStats`, `physical_channel_*`, the binding's call) and
+  `setChannelQuality`'s `physical_db`, which only the deleted cap read; the unused `classifyChannel` /
+  `ChannelClassification`;
+- display leftovers from 3d: `gui::selectOperatorSNRDisplay`, `OperatorSNRDisplay`,
+  `isOperatorPhysicalSNRSource`, `snrSourceDisplayLabel`, `widgets/controls.*` and `widgets/status.*` (a
+  control panel and a status panel the App never rendered), `ultra::ModemStats` with `current_snr_db`.
+
+**What changed:** the deletions above (37 source files, five of them deleted, about 1,340 lines removed; 13 test files, about 610). The
+codeword count is `recommendCWCountForChannel(mod, rate, waveform, fading[, doppler])`, the coherence walk
+itself. `env_registry.hpp` drops `ULTRA_PAPR_SNR_CORRECTION`; `ULTRA_OFDM_FLOOR_AWGN_DB` / `_GOOD_DB` now
+name the floors they set (`kOfdmChannelFloorAwgnDb` / `FadingDb`, `ofdmChannelFloorDb`, on the channel
+SNR) and still work. The requestModeChange log prints the channel SNR. Engine trace: kinds 42
+(`PhysicalStats`) and 68 (`QueryTxPaprOffset`) and config key 14 (`TxPaprOffsetDb`) are reserved, and
+the `ChannelQuality` record drops its trailing f32 `physical_db`; `kVersion` stays 1 (the fixtures are
+re-recorded with the code, as before). Tests that used a deleted helper to test live code moved onto the
+live equivalent: `SnrReadingCalibration` predicts each waveform's reading from the TX level gaps directly
+(data clip, crest table), `DualListenEngine` checks each frame's channel SNR, `ConnectionAdaptive` writes
+the near-AWGN fixture condition out; tests of deleted code went (the old ladder, the selection SNR, the
+PAPR correction, the reading map, the display selector, `test_waveform_recommendations`). Kept on purpose:
+the decoding SNRs, `ChannelSnrPool`, `wireChannelSnrDb`, the floors and their env overrides, the span
+tables, the pool's fading clustering, `rateSelectionSnrDb` (logs), `SnrReading::physical_db` (the SNR-feed
+log), `ModemEngine::physicalSnrStats` (CTest readout), the crest table (CTest `TxLevelModel`), and
+`getStats()`'s SNR overlay and the PROBE_ACK `snr_db` (left in R27's notes).
+
+**Test verification:**
+- CW count: new `test_cw_count_awgn_class_is_baseline` in CTest `ConnectionPolicy` runs every waveform
+  (OFDM_CHIRP, OFDM_NARROW, MC_DPSK) x modulation (QPSK, 8QAM, 16QAM, 32QAM, 64QAM) x rate (R1/4, R1/3,
+  R1/2, R2/3, R3/4, R5/6) x AWGN fading (0, 0.05, 0.12): 270 cases, 0 differ from the baseline count - so
+  the old function returned the walk's count whatever SNR it was given.
+- Step A (every deletion except the trace format): the ten engine-trace fixtures replayed record for
+  record (10/10 `EngineTraceFixture_*`), `ProtocolHarness` reproduced its five golden traces, and the 27
+  targeted CTests passed (ConnectionPolicy, ConnectionAdaptive, WaveformPolicy, WaveformFollow, SnrReading,
+  SnrReadingCalibration, SnrSanityLevels, SnrSourceRouting, DualListenEngine, TxLevelModel, EnvRegistry,
+  RungCatalog, SnrTruth*, EngineTrace*).
+- Step B (the trace format): the old fixtures fail at the first reserved kind 42 record, as they must.
+  Re-recorded with `tools/make_engine_trace_fixtures.sh` (five GUI-gate sessions on this build, all PASS):
+  AWGN 20 1660 bps, Good 5 360, dip 380, floor 40, 500 Hz 500 (slice 3d's recording: 1660 / 390 / 380 / 40 /
+  500). The new traces hold no kind 42 or 68 record and every `ChannelQuality` body is 10 bytes; all 10 replay.
+- Full CTest: 219/219 (`ctest -j3`, 1265 s, beside a GUI A/B in other trees). No throughput A/B of its own:
+  the slice changes no decision (Step A replayed every recorded input to the same outputs).
+
 ## 2026-12-11: What the operator, the host and the peer see is the channel SNR (slice 3d)
 
 **What broke** (BUG-OPERATOR-SNR-MIXED-SCALES): nothing shown or sent read the certified channel SNR.

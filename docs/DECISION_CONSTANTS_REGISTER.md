@@ -35,16 +35,16 @@ close each decision sits to its best value.
 
 | Constant | Where | Value | Basis |
 |---|---|---|---|
-| `kOfdmChannelFloorAwgnDb` / `FadingDb` | waveform_selection.hpp:97-98 | 0.5 / 0.5 | **CERT** (GUI forced crossover, seeds 42-44, 2026-12-11) |
-| `kOfdmChannelFloorModerateDb` | waveform_selection.hpp:99 | 11.5 | **SUSP**: the old judged 14 carried by arithmetic; never measured |
-| `kMfskCrossoverAwgnDb` / `FadingDb` (16-FSK vs 16-FSK-F; MC-DPSK loss floor) | connection_policy_selection.hpp:245-246 | -11 / -12 | **SUSP**: lowsnr_floor 2026-11-23 (average-level TX; its comment says "on the dial"); the 12-06 rerun reads ~2 dB lower |
-| `kFadingAwgnMax` | waveform_selection.hpp:138 | 0.13 | **SUSP?** fading_index_sweep 2026-12-05 on SimulatedChannel (reads the frame start, so the tail cut may not matter; one rerun settles it) |
-| `kFadingGoodMax` | waveform_selection.hpp:143 | 0.76 | **HAND** ("July ML midpoint"; that estimator is gone). Comments at connection_handlers.cpp:250 and connection.hpp:938 say 0.65 |
-| `kConnectFadingSigmaGood` | connection_policy_connect_snr.hpp:318 | 0.129 | **SUSP**: rig N=48 on the July estimator |
-| `kCoherenceGood/ModerateThreshold` | connection_policy_channel.hpp:61-62 | 0.45 / 0.30 | **SUSP**: GUI sweep 2026-06; its own comment: "SIM-scale, ~0.045 on the rig" |
+| `kOfdmChannelFloorAwgnDb` / `FadingDb` | waveform_selection.hpp:40-41 | 0.5 / 0.5 | **CERT** (GUI forced crossover, seeds 42-44, 2026-12-11) |
+| `kOfdmChannelFloorModerateDb` | waveform_selection.hpp:42 | 11.5 | **SUSP**: the old judged 14 carried by arithmetic; never measured |
+| `kMfskCrossoverAwgnDb` / `FadingDb` (16-FSK vs 16-FSK-F; MC-DPSK loss floor) | connection_policy_selection.hpp:129-130 | -11 / -12 | **SUSP**: lowsnr_floor 2026-11-23 (average-level TX; its comment says "on the dial"); the 12-06 rerun reads ~2 dB lower |
+| `kFadingAwgnMax` | waveform_selection.hpp:81 | 0.13 | **SUSP?** fading_index_sweep 2026-12-05 on SimulatedChannel (reads the frame start, so the tail cut may not matter; one rerun settles it) |
+| `kFadingGoodMax` | waveform_selection.hpp:86 | 0.76 | **HAND** ("July ML midpoint"; that estimator is gone). Comments at connection_handlers.cpp:250 and connection.hpp:924 say 0.65 |
+| `kConnectFadingSigmaGood` | connection_policy_connect_snr.hpp:254 | 0.129 | **SUSP**: rig N=48 on the July estimator |
+| `kCoherenceGood/ModerateThreshold` | connection_policy_channel.hpp:49-50 | 0.45 / 0.30 | **SUSP**: GUI sweep 2026-06; its own comment: "SIM-scale, ~0.045 on the rig" |
 | `kConnectPickFrames` | channel_snr_pool.hpp:86 | 4 | **POL** (copied pool size) |
 | Span levels, `kPepOverChannelDb` | snr_scale.hpp | per rung | **CERT** (TX render, SnrTruth/SnrTruthOfdm) |
-| Old entry/follow floors, `mcDpskLadderRung`, `kMcDpskReadingBelowChannelDb` 5.4, fade basis 5 / affine 19.55, PAPR offsets, `ULTRA_PAPR_SNR_CORRECTION` | waveform_selection.hpp, connection_policy_*.hpp, tx_level.hpp | — | **ZOO / FIT** (R27). `kMcDpskReadingBelowChannelDb` is a reading-vs-dial fit, still reached by `snr_reading.hpp` |
+| ~~Old entry/follow floors, `mcDpskLadderRung`, `kMcDpskReadingBelowChannelDb` 5.4, fade basis 5 / affine 19.55, PAPR offsets, `ULTRA_PAPR_SNR_CORRECTION`~~ | (deleted) | — | **ZOO / FIT: DELETED 2026-12-11 (slice 3e, R27)**, with the selection SNR `connectSelectionSnrDb`, the physical cap, the old ladder `selectLadderRung` / `selectLadderRungPaprCorrected`, `recommendWaveformAndRate` and the reading-to-channel map (`channelSnrDb(SnrReading)`, `readingBelowChannelDb`). `ULTRA_PAPR_SNR_CORRECTION` went with the operator's approval |
 
 ## 2. Entry rung and CW — data-span scale
 
@@ -55,11 +55,11 @@ close each decision sits to its best value.
 | `connect_db` 16QAM..64QAM Good | same | 26/27/28/30/32 | **HAND**: 26 "extrapolated", the rest placed above it for ordering |
 | `connect_db` Moderate R1/2 | same | 18 | **HAND** ("unmeasured") |
 | `narrow_connect_db` | same | 8 / 12 / 15 / 17 | **SUSP** (MAF narrow 2026-11-10) |
-| `capInitialOFDMRate` fading gate | waveform_selection.hpp:563 | QPSK, >= 18 dB, fading -> R2/3 | **HAND**, and a defect: it RAISES a lower ladder pick to R2/3, against its own "never above the ladder" contract (bites the follow on Moderate at channel ~20-23 dB) |
-| `capRxAuthorityInitialRung` | waveform_selection.hpp:440 | first group <= QPSK R1/2 | **DEC/POL** (GUI 243/243 sessions) |
-| `kOFDMCodeRateDescriptors` CW, per-mod CW | waveform_selection.hpp:186; connection_policy_timing.hpp:341 | 4 / 8 / 12 / 16 | **DER** (equal airtime) + one hardware run |
+| `capInitialOFDMRate` fading gate | waveform_selection.hpp:453 | QPSK, >= 18 dB, fading -> R2/3 | **HAND**, and a defect: it RAISES a lower ladder pick to R2/3, against its own "never above the ladder" contract (bites the follow on Moderate at channel ~20-23 dB) |
+| `capRxAuthorityInitialRung` | waveform_selection.hpp:361 | first group <= QPSK R1/2 | **DEC/POL** (GUI 243/243 sessions) |
+| `kOFDMCodeRateDescriptors` CW, per-mod CW | waveform_selection.hpp:109; connection_policy_timing.hpp:340 | 4 / 8 / 12 / 16 | **DER** (equal airtime) + one hardware run |
 | Coherence walk (0.1 / 0.5 Hz, Clarke 0.423) | connection_policy_channel.hpp:20-30 | — | **DER** (F.1487, Jakes); the R1/2 limit **HAND** |
-| `isNearAwgnOFDM` 25 dB | connection_policy_channel.hpp:110 | 25 | **HAND** on the old reading; appears inert (no caller passes a Doppler and the 0.1 Hz walk returns the baseline) - the only decision `decisionSnrDb` feeds; R27 deletes it rather than moving it |
+| ~~`isNearAwgnOFDM` 25 dB~~ | (deleted) | 25 | **DELETED 2026-12-11 (slice 3e, R27)** with `decisionSnrDb` / `wireSnrDb` / `decisionSnrFromWire`: it was inert (no caller passed a Doppler, and the AWGN class walks at the Good design Doppler 0.1 Hz, Tc 4230 ms, which every baseline frame fits). `recommendCWCountForChannel` reads no SNR; CTest `ConnectionPolicy` pins the walk equal to the baseline on all 270 waveform x modulation x rate x AWGN-fading cases |
 | `ofdmWindowSize`, `kBurstGroupFrames` | connection_policy_arq.hpp | 16/8, 6 | **DEC** (+31 % GUI) / **HAND** ("not swept wider") |
 
 ## 3. Rate within a session — outcome and decoding scales
@@ -142,8 +142,10 @@ ln 1000, t(n-1) 3 sigma, phantom bound from F.1487 Poor, uniform priors), SCO 3 
 Each step re-measures on a faithful tool (GUI gate; `measure_ack_fer` / `lowsnr_floor` /
 `fading_index_sweep` now that their channel is fixed; truth CTests), then lands behind a GUI A/B.
 
-1. **R27 (slice 3e):** delete the ZOO and the FIT bridge (`kMcDpskReadingBelowChannelDb`); delete
-   `isNearAwgnOFDM` with `decisionSnrDb`. Ask the operator before deleting `ULTRA_PAPR_SNR_CORRECTION`.
+1. ~~**R27 (slice 3e):** delete the ZOO and the FIT bridge (`kMcDpskReadingBelowChannelDb`); delete
+   `isNearAwgnOFDM` with `decisionSnrDb`. Ask the operator before deleting `ULTRA_PAPR_SNR_CORRECTION`.~~
+   **DONE 2026-12-11** (the operator approved `ULTRA_PAPR_SNR_CORRECTION`'s deletion; behaviour-neutral:
+   the engine-trace fixtures replayed record for record before the trace format changed).
 2. **Defects found here:** `capInitialOFDMRate`'s fading override (a cap that raises); the 0.15
    second floor; the unresolved-selectivity Wiener prior (measure Poor 5-15 dB both ways first).
 3. **Every-session waveform/rung numbers, channel scale:** the wideband and 500 Hz `connect_db`

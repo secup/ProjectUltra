@@ -797,11 +797,7 @@ bool Connection::startupProbeHasSufficientPayload() const {
     const int cw = connection_policy::recommendCWCountForChannel(
         Modulation::QPSK, CodeRate::R2_3, negotiated_mode_,
         connection_policy::coherenceAdjustedFadingIndex(
-            fading_index_, coherence_score_, coherence_valid_),
-        // decisionSnrDb(), NOT wireSnrDb(): the wire value may be the stale
-        // sentinel ("no measurement"), which a CW recommendation would read as a
-        // catastrophic channel. See connection_policy::decisionSnrFromWire.
-        decisionSnrDb());
+            fading_index_, coherence_score_, coherence_valid_));
     const int physical_cw = cw;
     const size_t frame_payload =
         v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, physical_cw);
@@ -847,11 +843,7 @@ bool Connection::authorityClimbHasSufficientPayload(
     const int cw = connection_policy::recommendCWCountForChannel(
         target_mod, target_rate, negotiated_mode_,
         connection_policy::coherenceAdjustedFadingIndex(
-            fading_index_, coherence_score_, coherence_valid_),
-        // decisionSnrDb(), NOT wireSnrDb(): the wire value may be the stale
-        // sentinel ("no measurement"), which a CW recommendation would read as a
-        // catastrophic channel. See connection_policy::decisionSnrFromWire.
-        decisionSnrDb());
+            fading_index_, coherence_score_, coherence_valid_));
     const int physical_cw = cw;
     const size_t frame_payload =
         v2::ofdmSessionPayloadCapacity(target_rate, physical_cw);
@@ -1934,8 +1926,7 @@ int Connection::channelFrameCodewordsFor(Modulation mod, CodeRate rate) const {
     return connection_policy::recommendCWCountForChannel(
         mod, rate, negotiated_mode_,
         connection_policy::coherenceAdjustedFadingIndex(fading_index_, coherence_score_,
-                                                        coherence_valid_),
-        decisionSnrDb());
+                                                        coherence_valid_));
 }
 
 // INV-DESC-RUNG-PRIOR-001. The sender obeys the rung an ACK commands at its next burst and names
@@ -1981,10 +1972,8 @@ bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
 
     // CW pick: IDENTICAL to requestModeChange (the Doppler-coherence-refined channel
     // recommendation) so the descriptor announces the same frame geometry a MODE_CHANGE
-    // would negotiate. measured_snr is the caller's WIRE value (every call site passes
-    // wireSnrDb()) and may be the stale sentinel: the geometry decision uses the last real
-    // measurement; commitLocalModeSwitch below still receives measured_snr, so what goes on
-    // the wire is unchanged.
+    // would negotiate. measured_snr is the caller's WIRE value (wireChannelSnrDb(), possibly the
+    // stale sentinel): it reaches commitLocalModeSwitch for the wire only, never the geometry.
     const int cw = channelFrameCodewordsFor(mod, rate);
 
     // Descriptor-bearing-burst guard: encodeBurstLight emits NO BURST_HEADER for a

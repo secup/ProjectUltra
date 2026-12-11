@@ -152,8 +152,7 @@ struct DecodeResult {
     bool has_mcdpsk_data_aided_snr_db = false;
     float mcdpsk_data_aided_snr_db = 0.0f;
     // True when snr_db carries the data-aided (fade-averaged differential-EVM)
-    // estimate rather than the training snapshot. The saturation lower-bound rule
-    // in connectSelectionSnrDb() is only valid for the data-aided source.
+    // estimate rather than the training snapshot (the connect pool admits only the former).
     bool mcdpsk_snr_routed_data_aided = false;
     // The rung an OFDM_BROADBAND snr_db was read at (the waveform's at demodulation): its level
     // under the channel depends on it (frameSnrReading, ultra/snr_reading.hpp).

@@ -1,16 +1,11 @@
-// test_tx_level_model.cpp - the TX level model (INV-SNR-PAPR-001): ultra/tx_level.hpp's crest table
-// and gui/modem/tx_level_model.hpp.
-//
-// 1. The table against the encoder: a DBPSK CONNECT and a warm burst of every wideband OFDM rung,
-//    rendered by ModemEngine, each scaled to one peak as a radio's TX path does
-//    (sim::normalizeTxBurstForHardware), compared on their typical in-band level. Every entry must
-//    sit within kTableToleranceDb of the measurement; the output lists the values to re-read the
-//    table from when one moves.
-// 2. The model: the floor rung's crest gap minus the front end's drive gap; 0 on an
-//    average-normalized transmitter; no drive gap until both drives have been seen.
+// test_tx_level_model.cpp - ultra/tx_level.hpp's crest table against the encoder: a DBPSK CONNECT
+// and a warm burst of every wideband OFDM rung, rendered by ModemEngine, each scaled to one peak as a
+// radio's TX path does (sim::normalizeTxBurstForHardware), compared on their typical in-band level.
+// Every entry must sit within kTableToleranceDb of the measurement; the output lists the values to
+// re-read the table from when one moves. (The GUI's TxLevelModel, which turned the table into the
+// connect pick's PAPR offset, was deleted 2026-12-11 with the offset: the pick reads the channel SNR.)
 
 #include "gui/modem/modem_engine.hpp"
-#include "gui/modem/tx_level_model.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/waveform_selection.hpp"
@@ -20,7 +15,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -89,30 +83,11 @@ void tableAgainstEncoder() {
     }
 }
 
-void model() {
-    const float crest = TxLevelModel::floorRungBelowHandshakeDb();
-    const auto& floor = protocol::kWideCoherentLadder[std::size(protocol::kWideCoherentLadder) - 1];
-    check(crest == tx_level::ofdmBelowHandshakeDb(floor.mod, floor.rate), "the floor rung is the ladder's lowest");
-    TxLevelModel m;
-    check(m.offsetDb() == crest, "peak-limited, no drive seen: the crest gap");
-    m.noteHandshakePeak(0.5f);
-    check(m.offsetDb() == crest, "only the handshake drive seen: no drive gap");
-    m.noteOfdmDataPeak(0.5f);
-    check(std::fabs(m.offsetDb() - crest) < 1e-6f, "equal drives: the crest gap");
-    m.noteOfdmDataPeak(1.0f);
-    check(std::fabs(m.offsetDb() - (crest - 6.0206f)) < 1e-3f, "OFDM driven 6 dB harder rides 6 dB higher");
-    m.noteOfdmDataPeak(0.0f);
-    check(std::fabs(m.offsetDb() - (crest - 6.0206f)) < 1e-3f, "a zero peak is ignored");
-    m.setPeakLimited(false);
-    check(m.offsetDb() == 0.0f, "average-normalized: no gap");
-}
-
 }  // namespace
 
 int main() {
     setLogLevel(LogLevel::ERROR);
     tableAgainstEncoder();
-    model();
     std::printf("%s\n", failures == 0 ? "ALL PASS" : "FAILURES");
     return failures == 0 ? 0 : 1;
 }

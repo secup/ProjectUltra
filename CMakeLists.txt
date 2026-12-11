@@ -895,8 +895,6 @@ if(ULTRA_BUILD_GUI)
             ${ULTRA_PTT_SOURCES}
             ${ULTRA_MODEM_ENGINE_SOURCES}
             src/gui/widgets/constellation.cpp
-            src/gui/widgets/controls.cpp
-            src/gui/widgets/status.cpp
             src/gui/widgets/settings.cpp
             src/gui/widgets/waterfall.cpp
             src/gui/widgets/file_browser.cpp
