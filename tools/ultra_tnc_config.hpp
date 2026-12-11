@@ -104,8 +104,10 @@ bool applyConfigKey(const std::string& key, const std::string& value, Config& cf
 bool loadConfigFile(const std::string& path, Config& cfg);
 
 // Search for a default config in conventional locations:
-//   ./ultra_tnc.conf, $XDG_CONFIG_HOME/ultra_tnc/config,
-//   ~/.config/ultra_tnc/config. Returns empty string if none found.
+//   ./ultra_tnc.conf, ultra_tnc.conf next to the executable,
+//   $XDG_CONFIG_HOME/ultra_tnc/config, ~/.config/ultra_tnc/config,
+//   %APPDATA%/ultra_tnc/{config,ultra_tnc.conf}, %USERPROFILE%/.config/ultra_tnc/config.
+// Returns empty string if none found.
 std::string findDefaultConfigFile();
 
 void printUsage(std::ostream& out);

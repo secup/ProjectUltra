@@ -1,7 +1,8 @@
 # Ultra TNC Interface
 
-`ultra_tnc` exposes a legacy-compatible TCP TNC shell backed by ProjectUltra's
-ProtocolEngine, StreamingEncoder/StreamingDecoder, and SDL audio I/O.
+`ultra_tnc` exposes a legacy-compatible TCP TNC shell backed by the GUI's station: one
+ProtocolEngine and one ModemEngine wired by the shared `StationCore` (`src/gui/modem/station_core.hpp`),
+with SDL audio I/O (or OTASim with `--sim-audio`).
 
 ## Run
 
@@ -64,14 +65,15 @@ PHY configuration:
 
 ```text
 STATS frames_sent=42 frames_recv=38 retx=5 timeouts=2 failed=0 \
-  out_of_order=1 rate=R1_2 mod=DQPSK mode=OFDM_CHIRP snr=15 bps=2300 \
-  backlog=128
+  out_of_order=1 rate=R1/2 mod=QPSK mode=OFDM-CHIRP snr=15 \
+  snr_source=channel_session bps=1962 backlog=128
 ```
 
 Fields are space-separated `key=value` pairs. Counters are session-
 scoped (cleared on disconnect/reset). `rate`, `mod`, `mode` track the
 current adaptive selection; `snr`/`bps` mirror the existing `SN`/`BITRATE`
-events; `backlog` mirrors `BUFFER`. Existing clients ignore unknown
+events (`snr_source`: `channel_session` from this session's frames, `channel_heard` outside a session, from
+the last frame heard, `none` without a measurement); `backlog` mirrors `BUFFER`. Existing clients ignore unknown
 commands, so this is safe to leave on.
 
 Bandwidth mapping:

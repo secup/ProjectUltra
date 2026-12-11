@@ -10,7 +10,8 @@
 |-------|-------|-------------|--------|
 | `AppSettings` | Operator/UI preferences | INI file | `src/gui/widgets/settings.hpp/cpp` |
 | `ModemConfig` | DSP/waveform parameters | Runtime object | `include/ultra/types.hpp` |
-| Negotiated link mode | Waveform/mod/rate per connection | Runtime protocol state | `src/protocol/*` + `src/gui/app.cpp` |
+| Negotiated link mode | Waveform/mod/rate per connection | Runtime protocol state | `src/protocol/*` + `src/gui/modem/station_core.cpp` |
+| `ultra_tnc` config | The TNC's options (audio, PTT, OTASim, callsign, port) | `ultra_tnc.conf` (key = value) + CLI flags | `tools/ultra_tnc_config.hpp/cpp`; a second schema, separate from `AppSettings` |
 
 ---
 
@@ -22,7 +23,8 @@ File path:
 
 Main fields:
 - Station: `callsign`, `grid_square`, `name`
-- Audio: `input_device`, `output_device`, `tx_delay_ms`, `tx_tail_ms`, `tx_drive`
+- Audio: `input_device`, `output_device`, `tx_delay_ms`, `tx_tail_ms`, `tx_drive`, `papr_reduction_enabled`
+- PTT: `ptt_mode`, `ptt_serial_*`, `ptt_cat_*`, `ptt_hamlib_*`, `vox_delay_ms` (the legacy `rig_port` / `rig_baud` / `use_cat_ptt` keys are migrated on load)
 - Filter: `filter_enabled`, `filter_center`, `filter_bandwidth`, `filter_taps`
 - File transfer: `receive_directory` (empty => platform Downloads path)
 - Expert overrides: `forced_waveform`, `forced_modulation`, `forced_code_rate` (`0xFF` = AUTO)
@@ -41,11 +43,9 @@ Important defaults in the `ModemConfig` struct:
 - `fft_size = 1024`
 - `num_carriers = 59`
 - `cp_mode = MEDIUM`
-- `symbol_guard = 0`
 - `modulation = QPSK`
 - `code_rate = R1_2`
-- `use_pilots = false` (legacy flag)
-- `pilot_spacing = 2` (legacy spacing, overridden in connected OFDM)
+- `use_pilots = false`, `pilot_spacing = 2` (set per session by link adaptation, below)
 
 Helper methods include:
 - `getCyclicPrefix()`
@@ -58,16 +58,14 @@ Helper methods include:
 
 ## Presets (`namespace ultra::presets`)
 
-Current preset helpers in `include/ultra/types.hpp`:
-- `conservative()`
-- `balanced()`
-- `turbo()`
-- `high_throughput()`
-- `high_speed()`
+Preset helpers in `include/ultra/types.hpp`:
+- `balanced()`: the production wideband OFDM configuration
+- `narrowbandOFDM()`: the 500 Hz geometry (FFT 2048, 21 carriers)
 
-Operational default used by `ModemEngine` constructor:
+Operational default used by the `ModemEngine` constructor and `App`:
 - `config_ = presets::balanced()`
-- balanced currently sets `DQPSK + R1/2` on 1024 FFT / 59 carriers profile.
+- balanced sets coherent `QPSK + R1/2` on the 1024 FFT / 59 carriers profile (the OFDM band carries
+  no differential modulation).
 
 ---
 
@@ -92,23 +90,22 @@ Mode/rate application path:
 
 ```text
 Protocol negotiates waveform + modulation + code rate
-  -> App callback (setDataMode / setModeNegotiated)
+  -> StationCore callback (setModeNegotiatedCallback / setDataModeChangedCallback)
   -> ModemEngine updates encoder/decoder config
 ```
 
 Current OFDM pilot behavior in connected mode:
-- `ModemEngine::setDataMode()` and `setConnected(true)` force `use_pilots = true`.
-- Pilot spacing is rate-dependent:
-  - `R3/4` -> spacing `15` (lighter pilots)
-  - other active OFDM rates (`R2/3`, `R1/2`, `R1/4`) -> spacing `10`
-
-This behavior intentionally matches waveform encoder/decoder layout and should be treated as source of truth over older docs.
+- `ModemEngine::setDataMode()` and `setConnected(true)` force `use_pilots = true` (`modem_mode.cpp`).
+- Pilot spacing is `ofdm_link_adaptation::recommendedPilotSpacing(mod, rate)`
+  (`include/ultra/ofdm_link_adaptation.hpp`), part of the air format, no runtime override:
+  - `R1/2`, `R2/3`, `R3/4` -> spacing `8` (32QAM/64QAM `R3/4` -> `5`)
+  - `R1/4`, `R1/3` -> spacing `5`
 
 ---
 
 ## Expert Overrides
 
-Expert settings are applied to protocol negotiation:
+Expert settings (`AppSettings`; `ultra_tnc`'s `--mod` / `--rate`) are applied to protocol negotiation:
 - `setPreferredMode(...)`
 - `setForcedModulation(...)`
 - `setForcedCodeRate(...)`
@@ -128,7 +125,7 @@ Primary enums are defined in:
 - `src/protocol/frame_v2.hpp` (`WaveformMode`)
 
 Notable currently-supported values include:
-- Modulation: `DBPSK`, `BPSK`, `DQPSK`, `QPSK`, `D8PSK`, `QAM8`, `QAM16`, `QAM32`, `QAM64`, `QAM256`, `AUTO`
+- Modulation: `DBPSK`, `BPSK`, `DQPSK`, `QPSK`, `D8PSK`, `QAM8`, `QAM16`, `QAM32`, `QAM64`, `QAM256`, `MFSK16`, `MFSK16_FAST`, `AUTO`
 - Code rate: `R1_4`, `R1_3`, `R1_2`, `R2_3`, `R3_4`, `R5_6`, `R7_8`, `AUTO`
 
 ---

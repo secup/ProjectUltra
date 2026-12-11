@@ -13,8 +13,8 @@
 # one or more numbered messages, BRAVO optionally replies once, and PASS requires
 # exact application-text delivery plus terminal DELIVERED status on each sender.
 # This is the real-time path (audio-clock paced), so it is the trustworthy
-# reliability/throughput gate — unlike cli_simulator, which is CPU-paced and not
-# faithful for fade reliability.
+# reliability/throughput gate — unlike the retired cli_simulator (2026-05-30), which was
+# CPU-paced and not faithful for fade reliability.
 #
 # Goodput reported (summary.env GOODPUT_BPS) is ALPHA's (sender) on-air goodput
 # only — the honest full-transfer number. BRAVO's "Received OK kbps" is NOT used

@@ -11,7 +11,7 @@
 | Sample Rate | 48,000 Hz |
 | Channels | 1 (mono) |
 | Format | 32-bit float (`AUDIO_F32SYS`) |
-| SDL Callback Buffer | 1024 samples (~21 ms) |
+| SDL Buffer (period) | 8192 samples (~171 ms; `ULTRA_AUDIO_BUFFER` overrides, 64..16384, `audio_engine.hpp`) |
 | Backend | SDL2 |
 
 ---
@@ -30,8 +30,9 @@
 
 ```text
 ProtocolEngine
-  -> TxDataCallback / TransmitBurstCallback
-  -> ModemEngine::transmit(...)
+  -> TxDataCallback / TransmitBurstCallback (installed by StationCore)
+  -> ModemEngine renders the frame / burst
+  -> StationFrontend::queue_tx (GUI: App::applyStationTx - carrier sense, software ALC)
   -> AudioEngine::queueTxSamples(...)
   -> AudioEngine::outputCallback() [SDL output thread]
   -> speaker / rig audio output
@@ -49,16 +50,18 @@ ProtocolEngine
 ## RX Path
 
 ```text
-mic / rig audio input
-  -> AudioEngine::inputCallback() [SDL input thread]
+rig audio input
+  -> SDL capture: queued (SDL_DequeueAudio, the Windows default and the GUI's force-queue
+     option) or AudioEngine::inputCallback() [SDL input thread]
+  -> AudioEngine::appendCapturedSamples()
      - DC blocker: y[n] = x[n] - x[n-1] + 0.995*y[n-1]
+     - zeros while our transmitter is keyed and its receive recovery (setRxKeyed)
      - RMS meter update
      - append to AudioEngine rx_buffer_
-     - invoke rx_callback_ (unless muted)
-  -> App::startRadioRx callback
-  -> ModemEngine::feedAudio(...)
+  -> App::pollRadioRx() on the render loop (AudioEngine::getRxSamples; the GUI sets no RX callback)
+  -> App::feedReceiver -> ModemEngine::feedAudio(...)  (Monitor mode: MonitorRunner)
   -> StreamingDecoder::feedAudio(...)
-  -> decode thread (or synchronous simulator loop) calls processBuffer()
+  -> ModemEngine's decode thread calls processBuffer()
   -> decoded frame callback into ProtocolEngine
 ```
 
@@ -69,10 +72,7 @@ mic / rig audio input
 | Buffer | Limit | Overflow policy |
 |--------|-------|-----------------|
 | AudioEngine RX buffer (`rx_buffer_`) | 96,000 samples (~2 s) | Drop oldest samples |
-| StreamingDecoder circular buffer | 480,000 samples (~10 s) | Advance read/search position and count overflow event |
-
-Notes:
-- RX decode is handled by `StreamingDecoder`, whose sync ring holds 50 s (`SyncRingBuffer::kDefaultBufferSamples`).
+| StreamingDecoder sync ring | 2,400,000 samples (50 s, `SyncRingBuffer::kDefaultBufferSamples`, `src/sync/sync_ring_buffer.hpp`) | Circular: the oldest samples are overwritten |
 
 ---
 
@@ -80,11 +80,13 @@ Notes:
 
 | Thread | Work |
 |--------|------|
-| Main/UI thread | Device open/close, settings, protocol ticking |
+| Main/UI thread | Device open/close, settings, protocol ticking, RX drain into the modem |
 | SDL output callback thread | Drain TX queue to audio device |
-| SDL input callback thread | Capture audio, filtering, callback dispatch |
+| SDL input callback thread | Callback capture only (not queued capture): capture, DC filter |
 | Modem RX decode thread | `StreamingDecoder::processBuffer()` in async mode |
-| Simulator thread (`-sim`) | Optional; drives both modems in synchronous decode mode |
+
+With `-sim` the OTASim client (`src/otasim_client/ota_audio_backend.*`) replaces the SDL devices; the
+modem runs its decode thread the same way.
 
 Synchronization:
 - TX/RX sample containers use mutexes.
@@ -96,12 +98,14 @@ Synchronization:
 
 | Stage | Typical latency |
 |-------|-----------------|
-| SDL input/output callback cadence | ~21 ms |
+| SDL input/output period | ~171 ms at the default 8192 samples (crossed four times per half-duplex turnaround, `audio_engine.hpp`) |
 | DC filter + gain work | <1 ms per callback |
 | Sync + frame accumulation | frame dependent (hundreds of ms to a few seconds) |
-| LDPC decode | tens to hundreds of ms |
+| FEC decode (turbo data frames, LDPC control frames) | tens to hundreds of ms |
 
-Overall RX latency is dominated by waveform/frame duration and channel conditions, not SDL callback overhead.
+Overall RX latency is dominated by waveform/frame duration and channel conditions. The SDL period is
+not negligible on a half-duplex link: each turnaround crosses it four times (TX out, peer RX in, peer
+ACK out, RX in), ~0.7 s at the default buffer (`audio_engine.hpp`).
 
 ---
 

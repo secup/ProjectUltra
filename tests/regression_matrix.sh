@@ -3,8 +3,8 @@ set -euo pipefail
 
 # Maintained regression entry point.
 #
-# Quick mode runs the default CTest suite. Full mode also runs the maintained
-# light-sync/cli_simulator sweep if the simulator binary is present.
+# Both modes run the default CTest suite (--full's cli_simulator sweep was retired
+# with cli_simulator on 2026-05-30; the fade/throughput gate is tools/gui_qso_scenario.sh).
 #
 # Usage:
 #   ./tests/regression_matrix.sh [--quick|--full]
