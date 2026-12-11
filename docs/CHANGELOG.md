@@ -13,7 +13,51 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
-## 2026-12-11: Q1b - a frame's SNR reading travels with the frame, tagged with its waveform
+## 2026-12-10: SNR-SANITY compares a reading with physical readings of its own level
+
+**What broke:** SNR-SANITY (`excludeImplausibleUsableSnr`, `streaming_sync_acquisition.cpp`) rejects a
+usable MC-DPSK reading more than 2 dB above the mean + spread of the decoder's physical-SNR ring (n >= 3)
+by downgrading its source to SYNC_QUALITY; the connect pool and the follow then do not use it. The
+ring held every physical reading the decoder took, of every waveform: 16-FSK frames, OFDM broadband
+readings, chirps, dual-listen idle frames. A 16-FSK frame reads on the control scale (its estimate
+mapped there), a DQPSK DATA frame on the data clip's scale ~3 dB higher. So after a 16-FSK-F spell,
+every DQPSK reading looked implausible and was excluded. At AWGN 1-2 dB the base GUI runs below logged
+up to 158 exclusions per session, and the follow judged the DQPSK spells with "none from this burst, no
+evidence" (BUG-SNR-SANITY-CROSS-LEVEL, found while proving Q1b). A test reproduced it: one receiver,
+three 16-FSK-F bursts then three DQPSK bursts at in-band 2 dB: 0 of 3 DQPSK frames kept their reading.
+
+**What changed:** `streaming_decoder.hpp`: the ring holds `PhysicalSnrSample` (value, `ReadingLevel`,
+modulation); `mcDpskPhysicalSampleOf(DecodeResult, db)` tags an MC-DPSK frame's sample with
+`mcDpskReadingLevel`. `physicalSnrStatsAt(level, mod, ...)` gives the stats of the samples of one level
+and modulation; `physicalSnrStats` (every sample) is unchanged for its other users. Every ring writer
+tags its sample (MC-DPSK frames in sync acquisition and dual-listen, OFDM broadband readings as `Ofdm`,
+chirps as `Unknown`). SNR-SANITY compares a reading only with samples of its own level and modulation,
+and judges nothing it cannot tag.
+
+**Test verification:** new CTest `SnrSanityLevels` (the reproduction above): before 0 of 3 DQPSK frames
+kept `MCDPSK_IN_BAND`, after 3 of 3 (DQPSK mean -0.28 dB vs 16-FSK-F physical -3.56 dB). `SnrReading`,
+`SnrReadingCalibration`, `DualListenEngine` pass. GUI A/B, `--file-kb 8`, base fc16413a (Q1b) vs
+cc7e8b9d:
+
+| case | base: time, goodput, SNR-SANITY exclusions | fix |
+|---|---|---|
+| AWGN 1 dB, seed 42 | 733 s, 90 bps, 134 | 714 s, 90 bps, 0 |
+| AWGN 1 dB, seed 43 | 759 s, 90 bps, 158 | 713 s, 90 bps, 0 |
+| AWGN 2 dB, seed 42 | 238 s, 290 bps, 18 | 212 s, 330 bps, 0 |
+| AWGN 2 dB, seed 43 | 139 s, 530 bps, 0 | 362 s, 190 bps, 0 |
+
+Every crossing up to OFDM in these eight runs came from a 16-FSK-F burst. With the DQPSK readings kept,
+a DQPSK burst's judgement now has a reading (pick OFDM QPSK R1/4 at sel -0.3..-0.5 dB) but still
+stays: DQPSK DATA carries no physical SNR at these levels ("not physically bounded",
+BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED, opened by this A/B). AWGN 2 dB seed 43 shows the cost: no
+reading was excluded in either arm, so the fix did not act there; the base session crossed from
+16-FSK-F at its first judgement (sel -3.5 dB, at the threshold) and the fix's read -3.7 dB at that
+moment, climbed to DQPSK, and crossed only at 306 s after falling back to 16-FSK-F. That bimodal
+outcome is the presence-gate bug, next. The DQPSK reading itself is not on the channel scale
+(BUG-DQPSK-DATA-READING-FLOOR, open); the L7 WaveformFollow rebuild consumes `SnrReading` and leaves
+DQPSK DATA readings out until that is fixed.
+
+## 2026-12-10: Q1b - a frame's SNR reading travels with the frame, tagged with its waveform
 
 **What broke:** the protocol read each decoded frame's SNR from `ModemEngine::getStats()`, a shared
 snapshot. That snapshot's live overlay writes the PRIMARY decoder's last OFDM reading over it. A frame

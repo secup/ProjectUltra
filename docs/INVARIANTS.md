@@ -1867,7 +1867,7 @@ learner had three faults:
 (`frameSnrReading(DecodeResult)`, `ultra/snr_reading.hpp`; the three-argument
 `ModemEngine::setRawDataCallback`). Never re-read a frame's SNR from `getStats()`: its live overlay
 puts the primary decoder's last OFDM reading on the snapshot, so a frame the other dual-listen decoder
-delivered was fed as that stale OFDM reading (BUG-SNR-READING-OVERLAY, fixed 2026-12-11).
+delivered was fed as that stale OFDM reading (BUG-SNR-READING-OVERLAY, fixed 2026-12-10).
 
 The reading carries its level, the waveform it was taken on. The level comes from the transmitter: each
 waveform leaves a peak-limited transmitter at its own average level under the peak.

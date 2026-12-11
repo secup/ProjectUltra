@@ -38,6 +38,24 @@ BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
 
+### BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED (open, 2026-12-10; found in the SNR-SANITY A/B) — P2: a DQPSK session at in-band 1-3 dB never crosses up to OFDM
+**Symptom:** GUI AWGN 2 dB seed 43 (cc7e8b9d): the receiver climbed 16-FSK-F -> DQPSK, and from then on
+every follow judgement read "pick OFDM_CHIRP QPSK R1/4 (sel -0.4 dB ...) - not physically bounded,
+physical 0.0 dB x0 -> stay". The session stayed on DQPSK at 90 bps (18 judgements); the base arm's
+session crossed from 16-FSK-F at its first judgement (sel -3.5 dB, at the threshold) and ran 530 bps.
+In all eight A/B runs at AWGN 1-2 dB, every crossing up came from a 16-FSK-F burst, none from DQPSK.
+**Root cause:** `MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR` / `updateTrainingSNREstimate`
+publish the physical SNR (P_rx - N) / N only when P_rx > 2 N (a 3 dB signal-presence gate: a noise-only
+PING training span must never latch). That gate refuses every physical SNR below 0 dB. A DQPSK DATA
+span at in-band 2 dB measures ~-0.5 dB, so it has none; 16-FSK carries kMfskOverDbpskReadingDb more
+power and passes. The follow's up-crossing requires a physical reading in the burst
+(`Connection::upCrossingWordForAck`, `pick.physical_n > 0`), so a DQPSK spell can never cross.
+For a frame whose CRC passed, the presence question is already answered: the gate discards valid
+evidence. (The compact MC-DPSK DATA paths call `populateDecodeMetrics` only for decoded frames.)
+**Fix direction:** publish the physical SNR of a CRC-verified frame whenever P_rx > N, keeping the 3 dB
+gate for spans no CRC vouches for; then GUI A/B at AWGN 1/2/3 and Good 2/5, several seeds. The L7
+WaveformFollow rebuild owns the up-crossing evidence rule itself.
+
 ### BUG-DQPSK-DATA-READING-FLOOR (open, 2026-12-10; Q1c, for the receiver rebuild) — P3: a DQPSK DATA frame's SNR reading tops out at ~4.4 dB, and reads high near the bottom of its range
 **Symptom:** found by CTest `SnrReadingCalibration` (INV-SNR-READING-001). The data-aided reading of
 a DQPSK DATA frame sent in a burst never exceeds ~4.4 dB, on any channel:

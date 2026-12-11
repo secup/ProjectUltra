@@ -3,7 +3,20 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
-### BUG-SNR-READING-OVERLAY (FIXED 2026-12-11) — P2 (a wrong SNR, ~10 dB off, on the follow path): a frame from the other dual-listen decoder was fed as the primary decoder's last OFDM reading
+### BUG-SNR-SANITY-CROSS-LEVEL (FIXED 2026-12-10) — P3 (the follow lost its evidence at 0-2 dB): SNR-SANITY compared DQPSK readings with 16-FSK physical readings and excluded every one
+**Symptom:** at AWGN 1-2 dB, after a 16-FSK-F spell, every DQPSK DATA reading was downgraded to
+SYNC_QUALITY ("SNR-SANITY", up to 158 per GUI session), so the follow judged the DQPSK spells with "none
+from this burst, no evidence". Reproduced by CTest `SnrSanityLevels`: 0 of 3 DQPSK frames kept their
+reading.
+**Root cause:** the physical-SNR ring mixed waveforms. A 16-FSK frame reads on the control scale, a
+DQPSK DATA frame on the data clip's ~3 dB higher scale; the sanity test compared each reading with the
+mean + spread of all of them.
+**Fix:** the ring's samples carry their level and modulation (`PhysicalSnrSample`), and SNR-SANITY
+compares a reading only with samples of its own level and modulation (`physicalSnrStatsAt`). After:
+3 of 3 kept; GUI 0 exclusions at AWGN 1-2 dB (CHANGELOG 2026-12-10, with the A/B; the one slower run
+is BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED).
+
+### BUG-SNR-READING-OVERLAY (FIXED 2026-12-10) — P2 (a wrong SNR, ~10 dB off, on the follow path): a frame from the other dual-listen decoder was fed as the primary decoder's last OFDM reading
 **Symptom:** found from reading while designing Q1b. A test reproduced it: a receiver on OFDM heard an
 OFDM frame (13.0 dB), then an MC-DPSK frame through its listener decoder (reading 2.3 dB). At the
 MC-DPSK delivery `getStats()` said 13.0 dB `ofdm_broadband`, and that is what the protocol was fed.
