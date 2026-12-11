@@ -26,7 +26,8 @@ using namespace demod_constants;
 // the data carriers, weighted by the reference filter's response at each (estimateLtsSignalAndNoise),
 // noise_power = the single-symbol FFT-bin noise (2 x the averaged estimate's,
 // from the repeated-LTS difference). Level-invariant: a ratio of two measured powers (INV-RX-LEVEL-001).
-void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float noise_power, float alpha) {
+void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float noise_power, float alpha,
+                                                  size_t carriers) {
     if (!(signal_power > 0.0f) || !(noise_power > 0.0f)) {
         return;
     }
@@ -56,6 +57,19 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float nois
     }
     lts_frame_reading_valid = true;
     lts_frame_reading_db = in_band_snr_db;
+    // (c) its sampling error. snr = S/N - 1 with N the mean of `carriers` pair differences |h1-h0|^2
+    //     (exponential: relative variance 1/carriers) and S the mean of 2 x carriers single-symbol
+    //     |H + n|^2 (variance sigma^4 (2 snr + 1) each, relative to (1 + snr)^2 sigma^4). In dB:
+    //       10/ln10 (1 + 1/snr) sqrt(1/carriers + (2 snr + 1) / (2 carriers (1 + snr)^2)),
+    //     0.57 dB on the 59 wideband carriers and 0.95 on the 21 narrow ones at high SNR, the
+    //     meter's measured per-frame scatter (SnrTruthOfdm).
+    {
+        const double snr = (static_cast<double>(signal_power) - noise_power) / noise_power;
+        const double n = static_cast<double>(std::max<size_t>(carriers, 1));
+        const double rel2 = 1.0 / n + (2.0 * snr + 1.0) / (2.0 * n * (1.0 + snr) * (1.0 + snr));
+        lts_frame_reading_sd_db =
+            static_cast<float>(10.0 / std::log(10.0) * (1.0 + 1.0 / snr) * std::sqrt(rel2));
+    }
     if (!last_snr_db_estimate_valid) {
         last_snr_db_estimate = in_band_snr_db;
         last_snr_db_estimate_valid = true;
@@ -171,6 +185,18 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
 
     lts.valid_symbols = accumulateLtsSymbols(lts, true);
     if (lts.valid_symbols == 0) return;
+
+    // The LTS span's in-band power, the numerator of the frame's power-ratio channel SNR (its noise is
+    // the receiver's floor, StreamingDecoder; snr_scale::ofdmChannel). The filter settles on the
+    // span's own first kTaps samples.
+    {
+        const in_band::Power p = in_band::spanPower(
+            std::span<const float>(training_samples, num_symbols * symbol_samples), in_band::kTaps,
+            static_cast<double>(config.sample_rate));
+        lts_span_power_valid = p.samples > 0 && std::isfinite(p.mean) && p.mean > 0.0;
+        lts_span_power = p.mean;
+        lts_span_outputs = p.samples;
+    }
 
     estimateLtsResidualCfo(lts);
 
@@ -573,7 +599,8 @@ void OFDMDemodulator::Impl::estimateLtsSignalAndNoise(const LtsTraining& lts) {
             const float lts_diff_single_symbol_var = 2.0f * lts_noise_var;
             const float meter_signal_power =
                 meter_wsum > 0.0 ? static_cast<float>(meter_signal_wsum / meter_wsum) : lts_signal_power;
-            updateLastSNREstimate(meter_signal_power, lts_diff_single_symbol_var, 1.0f);
+            updateLastSNREstimate(meter_signal_power, lts_diff_single_symbol_var, 1.0f,
+                                  static_cast<size_t>(count));
 
             LOG_DEMOD(INFO, "LTS SNR estimate: internal=%.1f dB in_band=%.1f dB "
                       "(measured noise_var=%.6f, meter_noise=%.6f, signal=%.4f)",

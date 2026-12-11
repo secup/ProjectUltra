@@ -66,9 +66,10 @@ void MCDPSKWaveform::configure(Modulation mod, CodeRate rate) {
     // burst's inter-chirp gap) survives: a receiver re-demodulating the same frame at another
     // constellation (StreamingDecoder MC-DPSK first-frame retry) must measure the same physical SNR.
     const float noise_ref_rms = demodulator_ ? demodulator_->noiseReferenceRMS() : 0.0f;
+    const double noise_ref_rel_sd = demodulator_ ? demodulator_->noiseReferenceRelSd() : 0.0;
     initComponents();
     if (noise_ref_rms > 0.0f) {
-        demodulator_->setNoiseReferenceRMS(noise_ref_rms);
+        demodulator_->setNoiseReferenceRMS(noise_ref_rms, noise_ref_rel_sd);
     }
 }
 
@@ -236,7 +237,7 @@ std::vector<float> MCDPSKWaveform::mfskSoftBitsOfLastFrame(int tones, size_t dat
     cfg.mfsk_tones = tones;
     MultiCarrierDPSKDemodulator demod(cfg);
     if (demodulator_ && demodulator_->noiseReferenceRMS() > 0.0f) {
-        demod.setNoiseReferenceRMS(demodulator_->noiseReferenceRMS());
+        demod.setNoiseReferenceRMS(demodulator_->noiseReferenceRMS(), demodulator_->noiseReferenceRelSd());
     }
     demod.setChirpDetected(cfo_hz_);
     // The frame's own span only: a connected decoder waits for a session frame (a 16-FSK R1/4

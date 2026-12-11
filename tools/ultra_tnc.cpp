@@ -938,7 +938,8 @@ private:
         // feeds the tone-ACK staircase first.
         ultra::gui::ModemProtocolFrontendHooks hooks;
         hooks.after_rx_data = [this](const Bytes& data, float snr_db, float fading,
-                                     ultra::SNRSource snr_source, bool used_for_quality) {
+                                     ultra::SNRSource snr_source, bool used_for_quality,
+                                     float /*channel_db*/) {
             // The host's SN: the operator in-band SNR the GUI shows while connected (OFDM's
             // decode SNR, else the frame's physical in-band reading - MC-DPSK's data-aided one).
             // The bridge reports it only inside a session. BUG-TNC-SN-NEVER-POSTED.

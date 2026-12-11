@@ -7,9 +7,11 @@
 // connect waited one more CONNECT for the frame (+28 s).
 //
 // A StationCore station (ModemEngine + ProtocolEngine, the GUI's and the TNC's shared core) hears a
-// wideband CONNECT that asks for a tone CONNECT_ACK, at an in-band SNR whose reading lies below the
-// 25 ms rung; the audio it keys must be the tone on that reading's rung (the frame when that tone is not
-// shorter: then the test fails its precondition, and the SNR needs moving).
+// wideband CONNECT that asks for a tone CONNECT_ACK, at an SNR whose channel SNR puts the staircase on
+// another rung than its 25 ms start value; the audio it keys must be the tone on that frame's rung.
+// Since 2026-12-11 the staircase reads the channel SNR (the dial, INV-SNR-SCALE-001), on which a
+// CONNECT that still decodes lands on the 25 ms rung at the bottom: the test runs high, where the
+// CONNECT's rung is 12 ms (the precondition fails if that moves, and the SNR needs moving).
 
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/station_core.hpp"
@@ -94,23 +96,27 @@ void responderKeysTheToneOnTheConnectsRung() {
     fe.tx_active = [] { return false; };
     core.install(std::move(fe));
 
-    const auto air = onAirAt(burst, -3.5, 51);
+    // The CONNECT's channel SNR, as the binding hands it to the staircase.
+    snr_scale::ChannelSnr connect_channel;
+    m.setDecodeObserver([&](const DecodeResult& r) {
+        if (r.success && r.frame_type == v2::FrameType::CONNECT) connect_channel = r.channel_snr;
+    });
+    const auto air = onAirAt(burst, 20.0, 51);
     for (size_t i = 0; i < air.size(); i += kChunk) {
         m.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
         m.processRxBuffer();
         core.tick();  // ticks the protocol on the station clock (the audio fed)
     }
-    check(p.getState() == ConnectionState::CONNECTED, "the station answers the CONNECT at -3.5 dB");
+    check(p.getState() == ConnectionState::CONNECTED, "the station answers the CONNECT at 20 dB");
 
-    // The rung the CONNECT's own reading gives (a fresh staircase: nothing but this frame).
-    const auto stats = m.getStats();
+    // The rung the CONNECT's own channel SNR gives (a fresh staircase: nothing but this frame).
+    check(connect_channel.estimated(), "the CONNECT carries a channel SNR");
     ToneAckStaircase fresh;
-    fresh.noteFrame(stats.snr_db, stats.snr_source, NAN);
+    fresh.noteFrame(connect_channel.db, m.hasFadingIndex() ? m.getFadingIndex() : NAN);
     const uint32_t rung_ms = fresh.choose().symbol_ms;
-    std::printf("CONNECT read %.1f dB (%s): the %u ms rung\n", stats.snr_db,
-                snrSourceToString(stats.snr_source), rung_ms);
-    check(rung_ms > tba::kBaselineSymbolMs,
-          "precondition: the CONNECT's reading lies below the 25 ms rung (else this test proves nothing)");
+    std::printf("CONNECT channel SNR %.1f dB: the %u ms rung\n", connect_channel.db, rung_ms);
+    check(rung_ms != tba::kBaselineSymbolMs,
+          "precondition: the CONNECT's channel SNR is off the 25 ms rung (else this test proves nothing)");
 
     ModemEngine ref;
     const auto tone_at_rung = ref.transmitConnectAckTone(

@@ -570,8 +570,9 @@ inline void Harness::feedFrameSnr(Station& rx, const Bytes& frame, bool mcdpsk) 
     const SNRSource src = mcdpsk ? SNRSource::MCDPSK_IN_BAND : SNRSource::OFDM_BROADBAND;
     const float fading = mcdpsk ? NAN : ch_.fading_index;
     const float reading = ch_.snr_db + (mcdpsk ? ch_.mcdpsk_reading_offset_db : 0.0f);
-    rx.staircase_.noteFrame(reading, src, fading);
     if (!e.rxFrameMeasuresOurLink(frame)) return;
+    // The staircase reads the frame's channel SNR (the dial), a frame of this link only.
+    rx.staircase_.noteFrame(ch_.snr_db, fading);
     if (e.shouldUseRxFrameForChannelQuality(frame)) {
         e.setChannelQuality(reading, fading, src, mcdpsk, mcdpsk ? NAN : ch_.snr_db);
     } else {
@@ -717,7 +718,7 @@ inline void Harness::deliver(Station& rx, const Station::Air& a) {
         mask = static_cast<uint16_t>(mask | (1u << i));
     }
     const bool all_ok = n_ok == a.frames.size();
-    rx.staircase_.noteFrame(ch_.snr_db, SNRSource::OFDM_BROADBAND, ch_.fading_index);
+    rx.staircase_.noteFrame(ch_.snr_db, ch_.fading_index);
     e.noteBurstChannelMeasured();
     e.setBurstFrameEvms(evm);  // one per physical frame, failed ones included (the decoder's form)
     e.setBurstFrameTemporalCvs({});

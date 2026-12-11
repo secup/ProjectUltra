@@ -130,10 +130,15 @@ struct DecodeResult {
     bool has_physical_snr_db = false;
     float physical_snr_db = 0.0f;
     // The frame's CHANNEL SNR on the one scale (INV-SNR-SCALE-001, ultra/snr_scale.hpp): the same
-    // number whichever waveform carried the frame - its physical span reading (MC-DPSK) or its LTS
-    // meter reading (OFDM) less that span's level under the transmitter's peak, on the dial's scale.
+    // number whichever waveform carried the frame - its span's reading less that span's level under
+    // the transmitter's peak, on the dial's scale: the in-frame reading (16-FSK data-aided, OFDM LTS
+    // meter) unless multipath self-noise shows against the span's power ratio, then the power ratio
+    // (snr_scale::preferInFrame); a DPSK frame's power ratio.
     // A reading outside its estimator's certified range is a bound (status at_most / at_least).
     snr_scale::ChannelSnr channel_snr;
+    // OFDM: the LTS span's power over the receiver's noise floor (span SNR, dB; NaN: not read), the
+    // power-ratio reading channel_snr weighs against the LTS meter (snr_scale::preferInFrame).
+    float ofdm_lts_power_span_db = std::numeric_limits<float>::quiet_NaN();
     // #58 BUG-CONNECT-SNR-VARIANCE: both MC-DPSK in-band estimates, surfaced so
     // consumers/tests can compare spreads. training = ~170 ms preamble snapshot
     // (ONE fade state); data_aided = whole-frame differential estimate

@@ -64,7 +64,9 @@ public:
     // Physical channel SNR (handoff §2): burst-time noise reference in, pure
     // power-ratio channel SNR out. Default no-op — only waveforms with a
     // known-power training span (MC-DPSK) implement it.
-    virtual void setNoiseReferenceRMS(float) {}
+    // rel_sd: the reference's relative sampling error (in_band::meanPowerRelativeSd), which the
+    // physical readings' standard deviations carry.
+    virtual void setNoiseReferenceRMS(float /*rms*/, double /*rel_sd*/) {}
     // The last frame's physical SNR over one of its spans (ultra/physical_snr.hpp); unmeasured by
     // default.
     virtual PhysicalSnr physicalSnr(PhysicalSpan) const { return {}; }
@@ -229,8 +231,10 @@ public:
     // accessor name is historical. Non-OFDM waveforms return false and keep
     // their chirp-derived SNR path.
     virtual bool hasLastOFDMBroadbandSNREstimate() const { return false; }
-    // OFDM: the LTS meter's reading of the frame just processed (none carried from an earlier frame).
-    virtual bool frameLtsSnrDb(float& /*db*/) const { return false; }
+    // OFDM: the LTS meter's reading of the frame just processed (none carried from an earlier frame)
+    // and its sampling error; the same frame's LTS span power through the in-band filter.
+    virtual bool frameLtsSnrDb(float& /*db*/, float& /*sd_db*/) const { return false; }
+    virtual bool frameLtsSpanPower(double& /*power*/, size_t& /*outputs*/) const { return false; }
     virtual float getLastOFDMBroadbandSNREstimate() const { return 0.0f; }
 
     // Radio-agnostic decision-directed EVM SNR (dB) from the equalized data

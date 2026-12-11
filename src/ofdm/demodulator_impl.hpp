@@ -72,6 +72,11 @@ struct OFDMDemodulator::Impl {
     // whose LTS published nothing has none (BUG-OFDM-FAILED-MEMBER-READING's stale reading).
     bool lts_frame_reading_valid = false;
     float lts_frame_reading_db = 0.0f;
+    float lts_frame_reading_sd_db = 0.0f;  // its sampling error (updateLastSNREstimate)
+    // The LTS span's in-band power (estimateChannelFromLTS), for the power-ratio channel SNR.
+    bool lts_span_power_valid = false;
+    double lts_span_power = 0.0;
+    size_t lts_span_outputs = 0;
 
     // ── Radio-agnostic decision-directed EVM SNR ──
     // Measured from the scatter of the equalized DATA constellation around its own
@@ -351,7 +356,7 @@ struct OFDMDemodulator::Impl {
     const std::vector<Complex>& extractSymbol(const std::vector<Complex>& baseband, size_t offset);
     void updateChannelEstimate(const std::vector<Complex>& freq_domain);
     void estimateChannelFromLTS(const float* training_samples, size_t num_symbols);
-    void updateLastSNREstimate(float signal_power, float noise_power, float alpha);
+    void updateLastSNREstimate(float signal_power, float noise_power, float alpha, size_t carriers);
     // The LTS meter's per-carrier -> in-band conversion for this geometry (cached on it).
     double ltsMeterInBandGainDb() const;
     // Each data carrier's reference-filter power response |H_ref(f_c)|^2, in data_carrier_indices

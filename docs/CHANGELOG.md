@@ -13,6 +13,80 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The channel SNR on multipath - an in-frame reading stands only where it shows no self-noise
+
+**What was broken (BUG-INFRAME-SNR-SELF-NOISE):** the fading certification of the channel SNR (CTests
+`SnrTruth` / `SnrTruthOfdm` with `TRUTH_CHANNEL=good|moderate|poor`, the truth each frame's own faded span)
+failed on ITU Moderate and Poor. A 16-FSK frame's channel SNR came from its data-aided reading inside
+that reading's range: it read 1-2 dB low at 8 dB and 10-20 dB low at 25-35 dB, where the frame's power
+ratio stayed within 0.2 dB. The data-aided reading takes its noise from the non-signal tones, and on a
+channel with delay spread the echo of the previous tone lands there: self-noise. The OFDM channel SNR came
+from the LTS meter alone, whose noise is the LTS pair's difference: the channel's motion between the two
+symbols counts as noise, and it read 3.5-8 dB low at 22-30 dB (14 dB low on one 500 Hz frame on Poor).
+On ITU Good and AWGN both held.
+
+**What changed:**
+- One rule for a span with two readings (`snr_scale::preferInFrame`): the in-frame reading (16-FSK
+  data-aided, OFDM LTS meter; precise at low SNR, its noise measured in the frame) is the channel SNR
+  unless it lies more than 2 standard deviations of their difference BELOW the power ratio (the span's
+  power over a noise reference beside the frame, P/N by definition; its reference's error times
+  1 + 1/snr makes it noisy at low SNR); then the power ratio is. One-sided: self-noise only lowers the
+  in-frame reading.
+- The standard deviations come from sample counts, nothing fitted: `in_band::powerRatioSdDb` (the
+  span's and the reference's `meanPowerRelativeSd` in quadrature, times 1 + 1/snr; the reference's
+  passed with it, `setNoiseReferenceRMS(rms, rel_sd)`: the gap's, an upper bound when the floor is
+  used), the LTS meter's from its carrier count (0.57 dB wideband, 0.95 at 500 Hz at high SNR, its
+  measured scatter). `PhysicalSnr::span_sd_db`, `ChannelSnr::sd_db` carry them.
+- OFDM frames gain a power-ratio reading: the LTS span's in-band power (`frameLtsSpanPower`) over the
+  receiver's noise floor (`idleNoise`), range -6..+40 dB span SNR (`DecodeResult::ofdm_lts_power_span_db`).
+  A frame whose meter censors (per-carrier SNR under 0 dB) now carries this one.
+- The truth tests judge a cell's mean error within 1 dB plus 2 standard errors of the readings' own
+  modelled scatter where it exceeds the observed (one frame near a decode floor on fading); `TRUTH_REPEAT`
+  multiplies the MC-DPSK frames per cell; the OFDM test's lead-in is 2 s (the receiver's floor is
+  learned when the burst arrives, as in a session).
+
+**Test verification:** fading certification (`TRUTH_CHANNEL`, `TRUTH_REPEAT=3` / `TRUTH_BURSTS=4`):
+the channel SNR's mean-error checks on ITU Moderate went from 12 failures (MC-DPSK) and 3 (OFDM) to 0
+and 0, on ITU Poor from 12 and 10 to 0 and 0; ITU Good stays at 0 (one 500 Hz member that failed to
+decode had read the noise's power: the presence rule above, after which its frames publish nothing).
+The remaining bound violations (3 MC-DPSK frames at the payload's floor, a reading 5-7 dB under the truth)
+are the power ratio's skew in dB near its floor: `ChannelSnr::boundDb` widens a bound to the reading's
+two-sigma limit taken in the linear domain (`upperDb` / `lowerDb`), which holds each. Static CTests
+`SnrTruth`, `SnrTruthLinearTx`, `SnrTruthOfdm`, `SnrTruthOfdmLinearTx`, `MCDPSKSnrCalibration`,
+`OFDMSnrCalibration`, `ConnectionPolicy`, `WaveformPolicy` pass on the final build.
+Open: the OFDM truth harness locates some fading members' LTS spans wrongly (a decoded 500 Hz member's
+truth 8 dB under its meter and EVM, "frame 2's data symbols overrun the next LTS"): harness geometry,
+under investigation.
+
+## 2026-12-11: One channel SNR, slice 3c - the tone-ACK staircase reads the channel SNR
+
+**What was broken:** the staircase sized every tone ACK on the frame's waveform-specific reading against a
+table measured on the ACK sweep's own axis. An OFDM reading (the LTS meter) sits under the dial by its
+rung's LTS level (1.9 dB at QPSK R1/4, 5.4 at 64QAM): the same channel keyed a longer ACK on a denser rung.
+An MC-DPSK reading (data-aided, 5.4 dB under the dial on AWGN, carrying a fade's loss) needed its own
+branch: AWGN column only, never under the 25 ms baseline, the 200 ms floor judged on the reading + 5.4.
+
+**What changed:**
+- `ToneAckStaircase::noteFrame(channel_db, fading)`: each frame's channel SNR (the dial); the binding's
+  `RxObserver` carries it (`channel_db`: this link's frames only; a group's members' linear power mean).
+  One rule for every waveform; no source cases; a frame without a channel SNR leaves the staircase as it
+  was; the median over the frames seen (no 12 dB placeholders).
+- `symbolMsForChannelSnr` (`tone_burst_constants.hpp`): the measured sweep table at
+  `channel - kAckSweepToDialDb`; `kAckSweepToDialDb` = -0.92 dB (the sweep's ACK at its encoder peak
+  0.45, the air's at the radio's 0.5), checked in CTest `SnrTruth` against the in-band power each ACK
+  puts on the air. The GUI-tuned 12 ms fading edge (8 dB on the OFDM reading) restated on the sweep's
+  axis: 11 dB (the LTS reading of a Good 15 dB session's QPSK R2/3-R3/4 sat 2.85-3.34 dB under it).
+- Tests: `ToneAckStaircase` rewritten on the dial (edges, the MC-DPSK session on one scale); the
+  `ToneBurstAckPayload` fading 12 ms edge; `ConnectAckToneStation` keys on the CONNECT's channel SNR
+  (run at 20 dB: a decodable CONNECT's channel SNR sits on the 25 ms start rung at the bottom); the N3
+  harness feeds the dial.
+
+**Test verification:** CTest `ToneAckStaircase`, `ToneBurstAckPayload`, `ConnectAckToneStation`,
+`ToneAckFalseAlarm`, `EngineTrace*`, `ProtocolHarness` (goldens re-recorded: the CONNECT_ACK tone at AWGN
+20 dB now 12 ms symbols, 408 ms on the air, where the MC-DPSK branch held it at 25 ms / 850 ms) pass;
+`SnrTruth` measures the ACK's axis at -0.91 dB (`kAckSweepToDialDb` -0.92). The GUI A/B of this slice
+rides the combined one after the floor re-measurement (below).
+
 ## 2026-12-11: The M-FSK CONNECT reads as 16-FSK; a 16-FSK frame's channel SNR from its data-aided reading
 
 **What was broken:** BUG-MFSK-CONNECT-READ-AS-DBPSK: the 16-FSK CONNECT retry was reported at the

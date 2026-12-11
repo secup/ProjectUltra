@@ -106,8 +106,8 @@ public:
     // Physical channel SNR plumbing (handoff §2): the decoder supplies the
     // burst-time noise reference before decode; the demodulator computes the
     // power-ratio SNR over the exact training span it processes.
-    void setNoiseReferenceRMS(float rms) override {
-        if (demodulator_) demodulator_->setNoiseReferenceRMS(rms);
+    void setNoiseReferenceRMS(float rms, double rel_sd) override {
+        if (demodulator_) demodulator_->setNoiseReferenceRMS(rms, rel_sd);
     }
     PhysicalSnr physicalSnr(PhysicalSpan span) const override {
         return demodulator_ ? demodulator_->physicalSnr(span) : PhysicalSnr{};

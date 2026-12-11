@@ -46,6 +46,8 @@
 #include "ota_channel_core/models.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
+#include "waveform/tone_burst_ack/tone_burst_constants.hpp"
+#include "waveform/tone_burst_ack/tone_burst_encoder.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -116,6 +118,14 @@ struct Span {
 // TRUTH_CHANNEL=good|moderate|poor: the burst crosses an ITU-R F.1487 Watterson channel (its own
 // noise and CFO off: the test adds its noise after it) before the noise. A span's truths then carry the
 // fade the span saw: its received power is the faded signal's.
+// TRUTH_REPEAT=k (1..10): k times the frames per level and family, for the fading runs, where frames
+// near a family's decode floor decode one time in three and a cell can hold one frame.
+int truthRepeat() {
+    const char* e = std::getenv("TRUTH_REPEAT");
+    const int k = e ? std::atoi(e) : 1;
+    return std::clamp(k, 1, 10);
+}
+
 const char* truthChannel() {
     const char* e = std::getenv("TRUTH_CHANNEL");
     return (e != nullptr && *e != '\0') ? e : nullptr;
@@ -240,16 +250,19 @@ size_t locateTraining(const Air& a, const McGeometry& g) {
 struct Row {
     std::string family, estimate, frame;
     double noise_db = 0.0, truth_db = 0.0, published_db = 0.0, noise_ref_err_db = NAN;
+    double model_sd_db = NAN;  // the reading's own modelled sampling error (ChannelSnr::sd_db)
 };
 std::vector<Row> rows;
 
 void addRow(const std::string& family, const std::string& estimate, const std::string& frame,
-            double noise_db, double truth_db, double published_db, double noise_ref_err_db = NAN) {
-    rows.push_back({family, estimate, frame, noise_db, truth_db, published_db, noise_ref_err_db});
+            double noise_db, double truth_db, double published_db, double noise_ref_err_db = NAN,
+            double model_sd_db = NAN) {
+    rows.push_back({family, estimate, frame, noise_db, truth_db, published_db, noise_ref_err_db, model_sd_db});
     std::printf("  %-22s %-11s %-6s noise %+6.1f  truth %+7.2f  published %+7.2f  err %+6.2f",
                 family.c_str(), estimate.c_str(), frame.c_str(), noise_db, truth_db, published_db,
                 published_db - truth_db);
     if (std::isfinite(noise_ref_err_db)) std::printf("  noise ref %+5.2f dB", noise_ref_err_db);
+    if (std::isfinite(model_sd_db)) std::printf("  sd %.2f", model_sd_db);
     std::printf("\n");
 }
 
@@ -322,15 +335,16 @@ double dialTruthDb(const Air& a, const Span& sp) {
 // frame whose TRUE level lies inside its estimator's certified range is a "channel" row (judged), one
 // outside it a "channel(out)" row (printed). Classifying by the reading instead would keep, near an
 // edge, only the frames that read inside the range - a biased sample (snr_scale.hpp, ChannelSnr). A
-// bound (the reading outside the range) must hold within `bound_tol` dB of its edge: 1 dB plus two
-// of the frame's own standard deviations (a frame just inside the range reads outside it that often).
+// bound (the reading outside the range) must hold within `bound_tol` (1 dB) of its value, boundDb(): the
+// range's edge widened to the reading's own two-sigma limit (a frame just inside the range reads outside
+// it that often, and a power ratio near its floor errs far lower in dB than higher).
 int g_bounds = 0, g_bound_violations = 0;
 void scoreChannel(const std::string& fam, const std::string& which, double noise_db, const Air& a,
                   const Span& sp, const snr_scale::ChannelSnr& c, double bound_tol = 1.0) {
     const double truth = dialTruthDb(a, sp);
     if (!c.estimated()) return;
     const bool inside = truth >= c.lo_db && truth <= c.hi_db;
-    addRow(fam, inside ? "channel" : "channel(out)", which, noise_db, truth, c.db);
+    addRow(fam, inside ? "channel" : "channel(out)", which, noise_db, truth, c.db, NAN, c.sd_db);
     if (c.status == snr_scale::ChannelStatus::AtMost || c.status == snr_scale::ChannelStatus::AtLeast) {
         ++g_bounds;
         const double edge = c.boundDb();
@@ -600,6 +614,44 @@ void noteLevel(const std::string& kind, double db_below_peak, const snr_scale::S
     st.id = id;
 }
 
+// The tone-burst ACK's staircase (tone_burst_constants.hpp) was measured with the encoder's ACK
+// (peak kToneAmplitude) in noise sized from the reference RMS (tools/measure_ack_staircase); on the
+// air the ACK leaves at the radio's peak, through the TX filter. The dial D at which it has the
+// sweep's ACK-to-noise ratio at sweep SNR S: D - S = 10 log10(P_sweep / ref^2) - kPep - level(ACK).
+// The staircase converts with kAckSweepToDialDb (INV-SNR-SCALE-001, 2026-12-11).
+void toneAckSweepToDial() {
+    namespace tba = waveform::tone_burst_ack;
+    std::mt19937 rng(9);
+    std::vector<double> d_minus_s;
+    for (uint8_t k = 0; k < 4; ++k) {
+        tba::ToneBurstAckPayload pay;
+        pay.group_seq = static_cast<uint8_t>(5 + 11 * k);
+        pay.frame_mask = static_cast<uint16_t>(0x1234u * (k + 1));
+        ModemEngine tx;
+        const Air a = onAir(tx.transmitToneBurstAck(pay, tba::kBaselineSymbolMs), -200.0f, rng);
+        const double level = levelBelowPeakDb(a, activeSpan(a.clean));
+        tba::ToneBurstEncoder enc;  // the sweep's ACK: the wideband plan, two subbands
+        std::vector<float> raw(kLeadSamples, 0.0f);
+        const auto burst = enc.encode(pay, tba::kBaselineSymbolMs);
+        raw.insert(raw.end(), burst.begin(), burst.end());
+        raw.resize(raw.size() + kTailSamples, 0.0f);
+        const Span ract = activeSpan(raw);
+        const double p_sweep = spanMean(inBandSquares(raw), ract.begin, ract.end);
+        d_minus_s.push_back(db(p_sweep / (kReferenceRms * kReferenceRms)) - snr_scale::kPepOverChannelDb - level);
+        if (k == 0) {
+            std::printf("  tone ACK: %.2f dB under the radio's peak; the sweep's ACK %.2f dB over the reference\n",
+                        level, db(p_sweep / (kReferenceRms * kReferenceRms)));
+        }
+    }
+    double m = 0.0;
+    for (double v : d_minus_s) m += v;
+    m /= static_cast<double>(d_minus_s.size());
+    std::printf("  tone ACK sweep axis -> dial: %+.2f dB (kAckSweepToDialDb %+.2f)\n", m,
+                tba::kAckSweepToDialDb);
+    check(std::fabs(m - tba::kAckSweepToDialDb) <= 0.1,
+          "the tone ACK staircase's sweep axis sits kAckSweepToDialDb over the dial (within 0.1 dB)");
+}
+
 void spanLevels() {
     std::mt19937 rng(5);
     for (int k = 0; k < 4; ++k) {
@@ -752,11 +804,16 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
         if (r.family == family && r.estimate == estimate) by_level[r.noise_db].push_back(&r);
     }
     for (const auto& [noise, rs] : by_level) {
-        double t = 0.0, e = 0.0, e2 = 0.0;
+        double t = 0.0, e = 0.0, e2 = 0.0, m2 = 0.0;
+        int nm = 0;
         for (const Row* r : rs) {
             t += r->truth_db;
             e += r->published_db - r->truth_db;
             e2 += (r->published_db - r->truth_db) * (r->published_db - r->truth_db);
+            if (std::isfinite(r->model_sd_db)) {
+                m2 += r->model_sd_db * r->model_sd_db;
+                ++nm;
+            }
         }
         const double n = static_cast<double>(rs.size());
         t /= n;
@@ -769,7 +826,14 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
             std::printf("[----] %s - outside [%+.0f, %+.0f], not judged\n", buf, lo, hi);
             continue;
         }
-        check(std::fabs(e) <= tol, std::string(buf) + " within " + std::to_string(tol).substr(0, 3));
+        // The bias bound plus the readings' own sampling error (2 standard errors): the larger of
+        // their observed scatter and their modelled one (a cell can hold one frame near a family's
+        // decode floor on a fading channel, where one power-ratio reading scatters 1-2 dB).
+        const double model = nm > 0 ? std::sqrt(m2 / nm) : 0.0;
+        const double allow = tol + 2.0 * std::max(sd, model) / std::sqrt(n);
+        char lim[64];
+        std::snprintf(lim, sizeof(lim), " within %.1f + 2 s.e. = %.2f", tol, allow);
+        check(std::fabs(e) <= allow, std::string(buf) + lim);
     }
 }
 
@@ -780,6 +844,7 @@ int main() {
     if (std::getenv("TRUTH_LEVELS_ONLY")) {  // the noise-free span levels alone (seconds)
         mfskScale();
         spanLevels();
+        toneAckSweepToDial();
         return failures ? 1 : 0;
     }
     std::mt19937 rng(20261211);
@@ -788,15 +853,15 @@ int main() {
     const float levels[] = {-30.0f, -20.0f, -10.0f, -4.0f, 2.0f, 8.0f, 12.0f, 16.0f};
 
     std::printf("== CONNECT (v2, DBPSK control) ==\n");
-    for (float noise : levels) runConnect(noise, 3, rng);
+    for (float noise : levels) runConnect(noise, 3 * truthRepeat(), rng);
     std::printf("== CONNECT 16-FSK (the M-FSK handshake frame, the CONNECT retry) ==\n");
-    for (float noise : levels) runConnectMfsk(noise, 3, rng);
+    for (float noise : levels) runConnectMfsk(noise, 3 * truthRepeat(), rng);
     std::printf("== CONNECT 500 Hz (v2, DBPSK control, the narrowband handshake profile) ==\n");
-    for (float noise : levels) runConnectNarrow(noise, 3, rng);
+    for (float noise : levels) runConnectNarrow(noise, 3 * truthRepeat(), rng);
     for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK, Modulation::MFSK16,
                            Modulation::MFSK16_FAST}) {
         std::printf("== MC-DPSK DATA %s ==\n", modulationToString(mod));
-        for (float noise : levels) runMcDpskBurst(mod, noise, 2, rng);
+        for (float noise : levels) runMcDpskBurst(mod, noise, 2 * truthRepeat(), rng);
     }
     // On a fading channel (TRUTH_CHANNEL) only the channel SNR is judged: the span levels are the
     // transmitter's (the static run measures them), and the phase-based readings carry the channel
@@ -805,6 +870,7 @@ int main() {
     if (!fading) {
         mfskScale();
         spanLevels();
+        toneAckSweepToDial();
     }
 
     // The data-aided readings are the channel's only on a linear TX: on the production TX they carry

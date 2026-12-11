@@ -145,9 +145,17 @@ float OFDMDemodulator::getLastOFDMBroadbandSNREstimate() const {
     return impl_->last_snr_db_estimate;
 }
 
-bool OFDMDemodulator::frameLtsSnrDb(float& db) const {
+bool OFDMDemodulator::frameLtsSnrDb(float& db, float& sd_db) const {
     if (!impl_->lts_frame_reading_valid) return false;
     db = impl_->lts_frame_reading_db;
+    sd_db = impl_->lts_frame_reading_sd_db;
+    return true;
+}
+
+bool OFDMDemodulator::frameLtsSpanPower(double& power, size_t& outputs) const {
+    if (!impl_->lts_span_power_valid) return false;
+    power = impl_->lts_span_power;
+    outputs = impl_->lts_span_outputs;
     return true;
 }
 
@@ -307,6 +315,7 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
     // the prior pass before every exit, including the too-short-input path.
     impl_->beginEvmSnrFrame();
     impl_->lts_frame_reading_valid = false;  // and one LTS reading, the same way
+    impl_->lts_span_power_valid = false;
     if (samples.size() < impl_->symbol_samples) {
         return false;
     }
@@ -360,6 +369,7 @@ void OFDMDemodulator::resetFrameState() {
     impl_->estimated_snr_linear = 1.0f;
     impl_->last_snr_db_estimate_valid = false;
     impl_->lts_frame_reading_valid = false;
+    impl_->lts_span_power_valid = false;
     impl_->last_snr_db_estimate = 0.0f;
     impl_->noise_variance = 0.1f;
     impl_->resetPilotFadingStats();
@@ -569,6 +579,7 @@ void OFDMDemodulator::reset() {
     impl_->estimated_snr_linear = 1.0f;
     impl_->last_snr_db_estimate_valid = false;
     impl_->lts_frame_reading_valid = false;
+    impl_->lts_span_power_valid = false;
     impl_->last_snr_db_estimate = 0.0f;
     impl_->beginEvmSnrFrame();  // fresh connection: drop any stale/partial EVM SNR
     impl_->noise_variance = 0.1f;

@@ -666,8 +666,9 @@ void test_symbol_ms_staircase() {
     // FADING column: the 12 ms edge as GUI-tuned, the rest by expected airtime (T + P_loss x RTO,
     // C = 20 s, tone_burst_constants.hpp): 25 ms from +2 dB, 50 ms from -2, 100 ms from -8, 200 below.
     EXPECT_EQ(symbolMsForSNR(25.0f, true), kSymbolMsHighSNR);
-    EXPECT_EQ(symbolMsForSNR(10.0f, true), kSymbolMsHighSNR);  // +8 + 2 (a 12 dB edge measured slower on the GUI gate)
-    EXPECT_EQ(symbolMsForSNR(9.9f,  true), kSymbolMsMidSNR);
+    // +11 + 2: the GUI-tuned 8 dB on the OFDM reading, restated on the sweep's axis (2026-12-11)
+    EXPECT_EQ(symbolMsForSNR(13.0f, true), kSymbolMsHighSNR);
+    EXPECT_EQ(symbolMsForSNR(12.9f, true), kSymbolMsMidSNR);
     EXPECT_EQ(symbolMsForSNR(2.0f,  true), kSymbolMsMidSNR);
     EXPECT_EQ(symbolMsForSNR(1.9f,  true), kSymbolMsLowSNR);
     EXPECT_EQ(symbolMsForSNR(-2.0f, true), kSymbolMsLowSNR);

@@ -856,7 +856,8 @@ bool StreamingDecoder::mcDpskUpperRungMarginTest(const std::vector<float>& frame
     MCDPSKWaveform scratch(mc_dpsk_config_);
     scratch.configure(mc->getModulation(), code_rate_);
     scratch.setFrequencyOffset(decode_cfo);
-    scratch.setNoiseReferenceRMS(static_cast<float>(std::sqrt(total_factor * inband_power)));
+    // (a margin probe: its physical reading is not published)
+    scratch.setNoiseReferenceRMS(static_cast<float>(std::sqrt(total_factor * inband_power)), 0.0);
     if (!scratch.process(SampleSpan(noisy.data(), noisy.size()))) {
         return false;
     }

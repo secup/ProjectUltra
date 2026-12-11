@@ -59,9 +59,11 @@ void StationCore::install(StationFrontend frontend, ModemProtocolFrontendHooks r
         auto front_before_rx = std::move(rx_hooks.before_rx_data);
         rx_hooks.before_rx_data = [this, front_before_rx](const Bytes& data, float snr_db,
                                                           float fading, SNRSource snr_source,
-                                                          bool used_for_quality) {
-            tone_ack_staircase_.noteFrame(snr_db, snr_source, fading);
-            if (front_before_rx) front_before_rx(data, snr_db, fading, snr_source, used_for_quality);
+                                                          bool used_for_quality, float channel_db) {
+            tone_ack_staircase_.noteFrame(channel_db, fading);
+            if (front_before_rx) {
+                front_before_rx(data, snr_db, fading, snr_source, used_for_quality, channel_db);
+            }
         };
         wireModemToProtocol(modem_, protocol_, std::move(rx_hooks));
     }
@@ -354,13 +356,13 @@ void StationCore::onToneBurstAck(const waveform::tone_burst_ack::ToneBurstAckPay
         staircase.symbol_ms, std::min(model_cap_ms, anchor_cap_ms));
     LOG_MODEM(INFO,
               "ToneBurstAck staircase: symbol_ms=%u (picked %u, model cap %d, anchor cap %d: "
-              "%lld ms since the group anchor, sender resend %u ms) snr_used=%.1f "
-              "snr_current=%.1f src=%s fading_index=%.2f fading_present=%d",
+              "%lld ms since the group anchor, sender resend %u ms) channel snr_used=%.1f "
+              "snr_current=%.1f%s fading_index=%.2f fading_present=%d",
               symbol_ms, staircase.symbol_ms,
               model_cap_ms == UINT32_MAX ? -1 : static_cast<int>(model_cap_ms),
               anchor_cap_ms == UINT32_MAX ? -1 : static_cast<int>(anchor_cap_ms),
               static_cast<long long>(since_anchor_ms), peer_rto_ms, staircase.snr_used,
-              staircase.snr_current, snrSourceToString(staircase.source), staircase.fading_index,
+              staircase.snr_current, staircase.measured ? "" : " (unmeasured)", staircase.fading_index,
               staircase.fading_present ? 1 : 0);
     auto samples = modem_.transmitToneBurstAck(payload, symbol_ms);
     const bool has_station_id = id_lead_ms > 0 && !station_id_lead_.empty();

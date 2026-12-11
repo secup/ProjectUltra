@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-INFRAME-SNR-SELF-NOISE (fixed 2026-12-11) — on ITU Moderate/Poor the channel SNR read up to 20 dB low: in-frame readings count multipath as noise
+**Found by:** the fading certification of the channel SNR (CTests `SnrTruth` / `SnrTruthOfdm`,
+`TRUTH_CHANNEL=moderate|poor`, each frame judged against its own faded span's truth). **Cause:** a 16-FSK
+frame's channel SNR came from its data-aided reading inside that reading's range, and an OFDM frame's from
+its LTS meter alone. Both take their noise inside the frame - the 16-FSK non-signal tones, the LTS pair's
+difference - so the echo of the previous tone (delay spread) and the channel's motion between the two LTS
+symbols (Doppler) count as noise: the 16-FSK data-aided read 1-2 dB low at 8 dB and 10-20 dB low at
+25-35 dB, the LTS meter 3.5-8 dB low at 22-30 dB, while the frames' power ratios held within 0.2 dB. On
+AWGN and ITU Good both readings held, which is where the earlier certification ran. **Fix:**
+`snr_scale::preferInFrame` - the in-frame reading is the channel SNR unless it lies more than 2 standard
+deviations of the difference below the power ratio (self-noise only lowers it); the standard deviations from
+sample counts (`in_band::powerRatioSdDb`, the meter's carrier count). OFDM frames gained the power ratio
+(the LTS span over the receiver's floor), admitted only for a frame the meter or its decode proves present.
+**Verified:** channel mean-error failures Moderate 12 + 3 -> 0 + 0, Poor 12 + 10 -> 0 + 0 (MC-DPSK + OFDM),
+Good 0; static SnrTruth* pass (CHANGELOG 2026-12-11).
+
 ### BUG-MFSK-CONNECT-READ-AS-DBPSK (fixed 2026-12-11) — the M-FSK CONNECT was reported as a DBPSK frame: its physical SNR read 7.06 dB high, and at -10 dB the connect pick got no channel SNR
 **Found by:** the slice-3b engine-trace re-record (GUI gate, AWGN -10 dB, seed 42): the responder decoded
 the 16-FSK CONNECT retry and logged "channel SNR nan dB over 0 frame(s)", so the pick fell to MC-DPSK

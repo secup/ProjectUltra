@@ -934,18 +934,22 @@ RTO; until 2026-11-08 the staircase floor was 200 ms, which the monitor could no
 **Rule:** the GUI and the headless TNC size every tone ACK through `ToneAckStaircase`
 (`gui/modem/tone_ack_staircase.hpp`), fed by the shared binding's `before_rx_data` hook - BEFORE the
 protocol handles the frame, so the reply to a frame is sized on that frame's reading (a tone CONNECT_ACK
-is keyed inside `onRxData`, a group's ACK inside `onBurstGroupReceived`): the reading is
-min(median of the last 5 frame SNRs, the latest one); an OFDM/idle in-band source picks the rung (fading
-column when the frames measured fading); an MC-DPSK reading (the data-aided estimate, which already
-carries the fade loss) may only lengthen the ACK past the 25 ms baseline, read in the AWGN column; any
-other source gets the baseline. No frontend computes its own.
+is keyed inside `onRxData`, a group's ACK inside `onBurstGroupReceived`): since 2026-12-11 the reading is
+the frame's CHANNEL SNR (the dial, INV-SNR-SCALE-001; a group's: its members' linear power mean; a frame of
+another link, or one without a channel SNR, leaves it as it was), min(median of the last 5 frames, the
+latest one), one rule whatever waveform carried the frame (fading column when the frames measured fading);
+the table is the sweep's, converted by `kAckSweepToDialDb` (-0.92 dB: the sweep's ACK peak 0.45 against
+the radio's 0.5, CTest SnrTruth). No frontend computes its own. (Until then an OFDM reading sat 1.9-5.4 dB
+under the dial by its rung's LTS level, and an MC-DPSK reading 5.4 dB under it and was confined to the
+AWGN column at 25 ms or longer.)
 **Why:** a lost ACK costs the sender's whole round (8-17 s), a needlessly long one at most ~3 s of air;
 the median alone held a pre-drop reading for three frames (12 ms ACKs lost at 0.3-6 dB), the TNC sent
 every ACK at 25 ms, and MC-DPSK sessions never left 25 ms (BUG-ACK-STAIRCASE-SLOW-ON-DROP,
 BUG-TNC-ACK-FIXED-25MS, BUG-MCDPSK-ACK-STAIRCASE-BYPASSED). Fed after `onRxData`, a station's first
 tone CONNECT_ACK went out on the staircase's 25 ms start value whatever the CONNECT read: unheard at AWGN
 -10 dB (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE, 2026-12-09).
-**Test:** `ToneAckStaircase`; `ConnectAckToneStation` (the CONNECT_ACK on the CONNECT's own rung).
+**Test:** `ToneAckStaircase`; `ConnectAckToneStation` (the CONNECT_ACK on the CONNECT's own rung);
+`SnrTruth` (`kAckSweepToDialDb` against the rendered ACKs).
 
 ### INV-TONE-ACK-002: Diversity is lockstep and power-combined
 
@@ -1936,12 +1940,19 @@ LTS published nothing - never a reading carried from an earlier frame).
 - A DECODING SNR (MC-DPSK data-aided, OFDM EVM / per-carrier) stays on its waveform: it measures what
   the demodulator sees, the clip's distortion included, and decides the rung within a waveform.
   Waveform choice, the follow's crossings, displays and logs read the channel SNR.
-- A 16-FSK payload is constant-envelope (never clipped): its data-aided reading is its channel SNR on
-  that span too, and inside its certified range (-12..+16 dB span SNR) it is the frame's channel SNR:
-  its noise comes from the frame's own non-signal tones, while the power ratio multiplies its noise
-  reference's error by 1 + 1/snr (CTest SnrTruth: within 0.35 dB where the power ratio read up to 1 dB
-  low below -3 dB). A frame's 16-FSK-ness is the FRAME's (the M-FSK handshake frame is demodulated by a
-  waveform set to DBPSK): `decoded_mcdpsk_mod`.
+- Two readings of a span, one rule (`snr_scale::preferInFrame`, 2026-12-11): the POWER RATIO (the
+  span's power over a noise reference beside the frame: MC-DPSK the burst's gap or the receiver's
+  floor, OFDM the floor) is P/N by definition on any channel but multiplies its reference's error by
+  1 + 1/snr; the IN-FRAME reading (16-FSK data-aided: noise from the non-signal tones; OFDM LTS meter:
+  noise from the LTS pair's difference) is precise at low SNR but counts multipath echo and channel
+  motion as noise (SELF-NOISE, which only lowers it). The in-frame reading is the channel SNR unless
+  it lies more than 2 standard deviations of their difference BELOW the power ratio; then the power
+  ratio is. Each standard deviation comes from its sample counts (`in_band::powerRatioSdDb`, the
+  meter's carrier count), carried as `ChannelSnr::sd_db`. Never one reading on every channel: on ITU
+  Moderate/Poor the 16-FSK data-aided read 1-2 dB low at 8 dB and 10-20 dB low at 25-35, the LTS
+  meter 3.5-8 dB low at 22-30 (BUG-INFRAME-SNR-SELF-NOISE); on AWGN the 16-FSK power ratio read 1 dB
+  low (sd 1.2) below -3 dB where the data-aided held 0.35. A frame's 16-FSK-ness is the FRAME's (the
+  M-FSK handshake frame is demodulated by a waveform set to DBPSK): `decoded_mcdpsk_mod`.
 - An OFDM frame's channel SNR is taken at its burst's rung level: the whole burst is clipped at the
   rung's headroom (INV-TX-CLIP-REFERENCE-001).
 - Changing a frame layout, a clip headroom, the chirp lift or the TX filter moves span levels: re-run

@@ -28,8 +28,11 @@ namespace gui {
 // forwarding (GUI: monitor-mode log + adaptive advisory) without re-implementing the core;
 // `before_rx_data` observes it before (StationCore's ACK staircase, which the reply reads).
 struct ModemProtocolFrontendHooks {
+    // channel_db: the frame's channel SNR (dB on the dial, INV-SNR-SCALE-001) when it is a frame of
+    // this link and measured one, else NaN; a burst group's: its members' linear power mean.
     using RxObserver = std::function<void(const Bytes& data, float snr_db, float fading,
-                                          SNRSource snr_source, bool used_for_quality)>;
+                                          SNRSource snr_source, bool used_for_quality,
+                                          float channel_db)>;
     // Fires BEFORE the protocol handles a decoded frame (onRxData, onBurstGroupReceived): an
     // observer whose state the reply to THIS frame reads - StationCore's tone-ACK staircase, which
     // the CONNECT_ACK keyed inside onRxData and a group's ACK keyed inside onBurstGroupReceived
@@ -118,12 +121,13 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // negotiation follow it (BUG-STICKY-NARROWBAND-DETECTION; the PING's chirp did this
             // until 2026-12-10).
             protocol.noteInboundCallBandwidth(data, modem.narrowbandCall());
+            const float channel_db = (our_link && reading.channel.estimated()) ? reading.channel.db : NAN;
             if (hooks.before_rx_data) {
-                hooks.before_rx_data(data, snr_db, measured_fading, snr_source, use_quality);
+                hooks.before_rx_data(data, snr_db, measured_fading, snr_source, use_quality, channel_db);
             }
             protocol.onRxData(data, physical_turn_complete);
             if (hooks.after_rx_data) {
-                hooks.after_rx_data(data, snr_db, measured_fading, snr_source, use_quality);
+                hooks.after_rx_data(data, snr_db, measured_fading, snr_source, use_quality, channel_db);
             }
         });
 
@@ -137,8 +141,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // BUG-ACK-STAIRCASE-FADE-BIN: burst-as-unit delivery bypasses
             // setRawDataCallback, so without this the frontend's SNR observation starves
             // during file transfers — the GUI's ACK-duration cache would hold the stale
-            // handshake reading (mcdpsk_in_band, an untrusted staircase source) and the
-            // fast ACK would never engage. Feed the hook from the
+            // handshake reading and the fast ACK would never engage. Feed the hook from the
             // modem's per-frame decode stats — the group's logical frames updated them
             // (frame_callback_ fires per frame, streaming_burst_interleave.cpp)
             // BEFORE this group callback. Must run BEFORE onBurstGroupReceived: that
@@ -164,13 +167,24 @@ inline void wireModemToProtocol(ModemEngine& modem,
                     group_snr_db = stats.snr_db;
                     group_snr_source = stats.snr_source;
                 }
+                // The group's channel SNR: its members' linear power mean (a dB mean reads a
+                // faded group low), the members that measured one (each its own LTS reading).
+                double group_lin = 0.0;
+                int group_n = 0;
+                for (const snr_scale::ChannelSnr& c : modem.getLastGroupChannelSnrFrames()) {
+                    if (!c.estimated()) continue;
+                    group_lin += std::pow(10.0, static_cast<double>(c.db) / 10.0);
+                    ++group_n;
+                }
+                const float group_channel_db =
+                    group_n > 0 ? static_cast<float>(10.0 * std::log10(group_lin / group_n)) : NAN;
                 if (hooks.before_rx_data) {
                     hooks.before_rx_data(Bytes{}, group_snr_db, measured_fading, group_snr_source,
-                                         /*used_for_quality=*/false);
+                                         /*used_for_quality=*/false, group_channel_db);
                 }
                 if (hooks.after_rx_data) {
                     hooks.after_rx_data(Bytes{}, group_snr_db, measured_fading, group_snr_source,
-                                        /*used_for_quality=*/false);
+                                        /*used_for_quality=*/false, group_channel_db);
                 }
             }
             // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): feed the decoder's per-burst

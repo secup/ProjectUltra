@@ -76,6 +76,12 @@ double meanPowerRelativeSd(size_t outputs, double fs) {
     return std::sqrt(2.0 * entryFor(fs).rho2_sum / static_cast<double>(outputs));
 }
 
+float powerRatioSdDb(float snr_db, double ratio_rel_sd) {
+    if (!std::isfinite(snr_db) || !(ratio_rel_sd >= 0.0)) return std::nanf("");
+    const double snr = std::pow(10.0, static_cast<double>(snr_db) / 10.0);
+    return static_cast<float>(10.0 / std::log(10.0) * (1.0 + 1.0 / snr) * ratio_rel_sd);
+}
+
 double noisePowerFraction(double fs) { return noiseBandwidthHz(fs) / (fs / 2.0); }
 
 double broadbandToInBandDb(double fs) { return 10.0 * std::log10((fs / 2.0) / noiseBandwidthHz(fs)); }

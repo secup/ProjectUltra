@@ -76,9 +76,12 @@ public:
     // LLR scaling.
     bool hasLastOFDMBroadbandSNREstimate() const;
     float getLastOFDMBroadbandSNREstimate() const;
-    // The LTS meter's reading (in-band SNR of the LTS span) of the last processPresynced pass only;
-    // false when that pass published none.
-    bool frameLtsSnrDb(float& db) const;
+    // The LTS meter's reading (in-band SNR of the LTS span) of the last processPresynced pass only,
+    // and its sampling error (dB); false when that pass published none.
+    bool frameLtsSnrDb(float& db, float& sd_db) const;
+    // The same pass's LTS span power through the in-band filter (in_band::spanPower) and the outputs
+    // it was read over: the numerator of the frame's power-ratio channel SNR (snr_scale::ofdmChannel).
+    bool frameLtsSpanPower(double& power, size_t& outputs) const;
 
     // Radio-agnostic decision-directed EVM SNR (dB): measured from the scatter of the
     // equalized data constellation around its own hard decisions — no reference power,

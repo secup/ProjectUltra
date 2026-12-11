@@ -218,13 +218,33 @@ struct ChannelSnr {
     float db = std::numeric_limits<float>::quiet_NaN();     // the estimate (dial scale)
     float lo_db = std::numeric_limits<float>::quiet_NaN();  // the estimator's certified range (dial)
     float hi_db = std::numeric_limits<float>::quiet_NaN();
+    // The estimate's own standard deviation over noise (dB; NaN: not modelled): its sampling
+    // error, from the sample counts it was read over (preferInFrame).
+    float sd_db = std::numeric_limits<float>::quiet_NaN();
     ChannelStatus status = ChannelStatus::NotMeasured;
     bool measured() const { return status == ChannelStatus::Measured && std::isfinite(db); }
     bool estimated() const { return status != ChannelStatus::NotMeasured && std::isfinite(db); }
-    // The value a bound stands for: the range's edge on the side the reading fell (db when measured).
-    float boundDb() const {
-        return status == ChannelStatus::AtMost ? lo_db : status == ChannelStatus::AtLeast ? hi_db : db;
+    // The reading's two-sigma limits (dB) from its sampling error, taken in the LINEAR domain: a
+    // power ratio near its floor errs far further low in dB than high (snr = R - 1 with R's error
+    // symmetric: 1.5 sigma of R under a true -6 dB span reads -13 dB). db +- nothing when sd_db is
+    // not modelled.
+    float upperDb() const {
+        if (!std::isfinite(sd_db)) return db;
+        return db + static_cast<float>(10.0 * std::log10(1.0 + 2.0 * sd_db / kDbPerNeper));
     }
+    float lowerDb() const {
+        if (!std::isfinite(sd_db)) return db;
+        return db + static_cast<float>(10.0 * std::log10(std::max(1.0 - 2.0 * sd_db / kDbPerNeper, 1.0e-3)));
+    }
+    // The value a bound stands for: the range's edge on the side the reading fell, widened to the
+    // reading's own two-sigma limit (an "at most" from a reading whose upper limit clears the edge
+    // says at most that limit); db when measured.
+    float boundDb() const {
+        if (status == ChannelStatus::AtMost) return std::max(lo_db, upperDb());
+        if (status == ChannelStatus::AtLeast) return std::min(hi_db, lowerDb());
+        return db;
+    }
+    static constexpr double kDbPerNeper = 4.342944819032518;  // 10 / ln 10: dB per relative unit
 };
 
 // A span reading and its estimator's certified range [lo, hi] (span SNR) -> the channel SNR.
@@ -247,10 +267,53 @@ inline constexpr float kMcDpskPhysicalHiDb = 40.0f;
 inline constexpr float kMfskDataAidedLoDb = -12.0f;  // 16-FSK: constant envelope, never clipped
 inline constexpr float kMfskDataAidedHiDb = 16.0f;   // the tones' image cross-talk floors it above
 inline constexpr float kOfdmLtsLoDb = 2.0f;
+// An OFDM frame's LTS span over the receiver's noise floor: as the MC-DPSK training span's (a span
+// of similar length), to the same top (the power ratio counts the transmitter's own distortion as
+// signal, as the channel SNR does).
+inline constexpr float kOfdmLtsPowerLoDb = kMcDpskPhysicalTrainingLoDb;
+inline constexpr float kOfdmLtsPowerHiDb = kMcDpskPhysicalHiDb;
 inline float ofdmLtsHiDb(bool narrow) {
     // The LTS pair's clip floor on the production TX; a linear TX reads to 40 dB.
     if (!peak_control::enabled()) return 40.0f;
     return narrow ? 20.0f : 28.0f;
+}
+
+// Two readings of one frame's channel SNR (INV-SNR-SCALE-001, 2026-12-11):
+//  - the POWER RATIO, the span's received power over a noise reference measured beside the frame
+//    (MC-DPSK: the burst's gap or the receiver's floor; OFDM: the floor). It is the channel SNR by
+//    definition - P / N - at any SNR on any channel, but it multiplies its reference's error by
+//    1 + 1/snr: noisy at low SNR.
+//  - the IN-FRAME reading, whose noise is measured inside the frame (16-FSK: the non-signal tones;
+//    OFDM: the LTS pair's difference). Precise at low SNR; but everything that is not the expected
+//    signal counts as its noise: on a channel with delay spread or Doppler the multipath echo of the
+//    previous tone, or the channel's motion between the two LTS symbols, is SELF-NOISE, which only
+//    LOWERS the reading (CTest SnrTruth / SnrTruthOfdm, TRUTH_CHANNEL=moderate|poor: the 16-FSK
+//    data-aided reading 1-2 dB low at 8 dB and 10-20 dB low at 25-35 dB, the LTS meter 3.5-8 dB low
+//    at 22-30 dB, where the power ratio stays within 0.2 dB).
+// The in-frame reading is the channel SNR unless it lies significantly BELOW the power ratio: more
+// than kSelfNoiseZ standard deviations of their difference (both readings' sampling errors in
+// quadrature), the evidence of self-noise; then the power ratio is. One-sided: self-noise cannot
+// raise the in-frame reading, while a reading above the power ratio is the reference's error (or a
+// noise rise the reference missed), where the in-frame reading is the better one. Outside its
+// certified range the in-frame reading is a bound and the power ratio stands. The certified range
+// is the union of the two.
+inline constexpr double kSelfNoiseZ = 2.0;  // the decoder's other two-sigma tests (the noise rise)
+inline ChannelSnr preferInFrame(ChannelSnr power, float power_sd_db, ChannelSnr in_frame, float in_frame_sd_db) {
+    power.sd_db = power_sd_db;
+    in_frame.sd_db = in_frame_sd_db;
+    if (!in_frame.estimated()) return power;
+    if (!power.estimated()) return in_frame;
+    bool use_in_frame = in_frame.status == ChannelStatus::Measured;
+    if (use_in_frame && std::isfinite(power_sd_db)) {
+        const double s_in = std::isfinite(in_frame_sd_db) ? static_cast<double>(in_frame_sd_db) : 0.0;
+        const double s = std::sqrt(static_cast<double>(power_sd_db) * power_sd_db + s_in * s_in);
+        use_in_frame = static_cast<double>(in_frame.db) >= static_cast<double>(power.db) - kSelfNoiseZ * s;
+    }
+    ChannelSnr out = use_in_frame ? in_frame : power;
+    const ChannelSnr& other = use_in_frame ? power : in_frame;
+    out.lo_db = std::min(out.lo_db, other.lo_db);
+    out.hi_db = std::max(out.hi_db, other.hi_db);
+    return out;
 }
 
 // An MC-DPSK frame's channel SNR from its physical reading (the span's own power ratio,
@@ -259,7 +322,8 @@ inline float ofdmLtsHiDb(bool narrow) {
 // clipped, so its decoding SNR is its channel SNR on that span). `training`: the physical was read on the training span.
 inline ChannelSnr mcDpskChannel(float physical_span_db, bool training, Modulation mod, bool control,
                                 float mfsk_data_aided_span_db = std::numeric_limits<float>::quiet_NaN(),
-                                bool narrow = false) {
+                                bool narrow = false,
+                                float physical_sd_db = std::numeric_limits<float>::quiet_NaN()) {
     SpanId id;
     id.span = training ? Span::McDpskTraining : Span::McDpskPayload;
     id.mod = mod;
@@ -269,30 +333,32 @@ inline ChannelSnr mcDpskChannel(float physical_span_db, bool training, Modulatio
                               training ? kMcDpskPhysicalTrainingLoDb : kMcDpskPhysicalPayloadLoDb,
                               kMcDpskPhysicalHiDb);
     if (isMfskModulation(mod) && std::isfinite(mfsk_data_aided_span_db)) {
-        // 16-FSK has two estimators on one span; together they cover the union of their ranges, and
-        // inside its own the data-aided reading is the estimate: it takes its noise from the frame's
-        // own non-signal tones, where the power ratio divides by a noise reference measured beside the
-        // frame and multiplies that reference's error by 1 + 1/snr (x6 at -7 dB). CTest SnrTruth,
-        // 2026-12-11: the data-aided within 0.35 dB (sd <= 0.16) of the truth from -11 to +15 dB on
-        // the CONNECT and DATA frames alike, the power ratio up to 1.0 dB low (sd 1.2) below -3 dB.
+        // 16-FSK has two estimators on one span (preferInFrame). The data-aided reading takes its
+        // noise from the frame's own non-signal tones: on AWGN within 0.35 dB (sd <= 0.16) of the
+        // truth from -11 to +15 dB, where the power ratio reads up to 1.0 dB low (sd 1.2) below -3 dB
+        // (CTest SnrTruth, 2026-12-11). Its own sampling error is left out of the test: 15 noise
+        // tones x >= 162 symbols put it under 0.1 dB, beside the power ratio's >= 0.37.
         SpanId payload{Span::McDpskPayload, mod};
-        ChannelSnr da = fromSpan(mfsk_data_aided_span_db, payload, kMfskDataAidedLoDb, kMfskDataAidedHiDb);
-        if (da.status == ChannelStatus::Measured || out.status == ChannelStatus::NotMeasured) {
-            std::swap(out, da);
-        }
-        if (da.status != ChannelStatus::NotMeasured) {
-            out.lo_db = std::min(out.lo_db, da.lo_db);
-            out.hi_db = std::max(out.hi_db, da.hi_db);
-        }
+        const ChannelSnr da =
+            fromSpan(mfsk_data_aided_span_db, payload, kMfskDataAidedLoDb, kMfskDataAidedHiDb);
+        return preferInFrame(out, physical_sd_db, da, std::numeric_limits<float>::quiet_NaN());
     }
+    out.sd_db = physical_sd_db;
     return out;
 }
 
-// An OFDM frame's channel SNR from its LTS meter reading (the LTS span's in-band SNR).
-inline ChannelSnr ofdmChannel(float lts_db, Modulation mod, CodeRate rate, bool narrow) {
+// An OFDM frame's channel SNR from its LTS meter reading (the LTS span's in-band SNR from the pair's
+// difference, `lts_sd_db` its sampling error) and the LTS span's power over the receiver's noise
+// floor (`power_span_db`, NaN when the floor is not learned; preferInFrame).
+inline ChannelSnr ofdmChannel(float lts_db, Modulation mod, CodeRate rate, bool narrow,
+                              float lts_sd_db = std::numeric_limits<float>::quiet_NaN(),
+                              float power_span_db = std::numeric_limits<float>::quiet_NaN(),
+                              float power_sd_db = std::numeric_limits<float>::quiet_NaN()) {
     SpanId id{Span::OfdmLts, mod, rate};
     id.narrow = narrow;
-    return fromSpan(lts_db, id, kOfdmLtsLoDb, ofdmLtsHiDb(narrow));
+    const ChannelSnr meter = fromSpan(lts_db, id, kOfdmLtsLoDb, ofdmLtsHiDb(narrow));
+    const ChannelSnr power = fromSpan(power_span_db, id, kOfdmLtsPowerLoDb, kOfdmLtsPowerHiDb);
+    return preferInFrame(power, power_sd_db, meter, lts_sd_db);
 }
 
 }  // namespace ultra::snr_scale

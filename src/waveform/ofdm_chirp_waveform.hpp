@@ -105,7 +105,8 @@ public:
     bool hasData() const override;
     float estimatedSNR() const override;
     bool hasLastOFDMBroadbandSNREstimate() const override;
-    bool frameLtsSnrDb(float& db) const override;
+    bool frameLtsSnrDb(float& db, float& sd_db) const override;
+    bool frameLtsSpanPower(double& power, size_t& outputs) const override;
     float getLastOFDMBroadbandSNREstimate() const override;
     bool takeEvmSnrEstimate(float& evm_snr_db, size_t& carrier_count) override;
     bool takeFrameCarriers(FrameCarrierReadings& out) override;

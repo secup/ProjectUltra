@@ -1,77 +1,77 @@
     1.000 A tx CONNECT mcdpsk 5048 ms
     1.000 A state CONNECTING TEST2B
     6.200 B rx CONNECT
-    6.200 B tx connect-ack-tone 850 ms
+    6.200 B tx connect-ack-tone 408 ms
     6.200 B mode OFDM-CHIRP
     6.200 B state CONNECTED TEST1A
     6.200 B data-mode QPSK R1/2 cw8
-    7.200 A rx connect-ack-tone
-    7.200 A mode OFDM-CHIRP
-    7.200 A state CONNECTED TEST2B
-    7.200 A data-mode QPSK R1/2 cw8
-    9.250 A send file 8192 bytes
-    9.250 A tx burst w8000 x5 QPSK R1/2 cw8 anchor0 7560 ms
-   16.960 B rx burst g0 3/5
-   16.960 B tx tone-ack g1 mask 0002 word 4 408 ms
-   17.520 A rx tone-ack g1 mask 0002
-   17.520 A tx burst w8002 x5 QPSK R1/2 cw8 anchor0 7560 ms
-   25.230 B rx burst g2 4/5
-   25.230 B tx tone-ack g1 mask 003e word 12 408 ms
-   25.790 A rx tone-ack g1 mask 003e
-   25.790 A tx burst w8002 x3 QPSK R1/2 cw8 anchor0 5016 ms
-   30.960 B rx burst g2 2/3
-   30.960 B tx tone-ack g7 mask 0002 word 12 408 ms
-   31.520 A lost tone-ack: loss
-   39.660 A tx burst w8002 x3 QPSK R1/2 cw8 anchor1 5016 ms
-   44.830 B rx burst g2 2/3
-   44.830 B tx tone-ack g9 mask 0000 word 11 408 ms
-   45.390 A rx tone-ack g9 mask 0000
-   45.390 A data-mode 64QAM R2/3 cw16
-   45.390 A tx burst w800a x7 64QAM R2/3 cw16 anchor0 7248 ms
-   52.790 B rx burst g10 5/7
-   52.790 B data-mode 64QAM R2/3 cw16
-   52.790 B tx tone-ack g9 mask 007a word 2 408 ms
-   53.350 A rx tone-ack g9 mask 007a
-   53.350 A data-mode QPSK R1/2 cw8
-   53.350 A tx burst wa00a x5 QPSK R1/2 cw8 anchor0 7560 ms
-   61.060 B rx burst g10 3/5
-   61.060 B data-mode QPSK R1/2 cw8
-   61.060 B tx tone-ack g12 mask 0000 word 2 408 ms
-   61.620 A rx tone-ack g12 mask 0000
-   61.620 A tx burst wa00d x5 QPSK R1/2 cw8 anchor0 7560 ms
-   69.330 B rx burst g13 2/5
-   69.330 B tx tone-ack g12 mask 0018 word 2 408 ms
-   69.890 A rx tone-ack g12 mask 0018
-   69.890 A tx burst wa00d x5 QPSK R1/2 cw8 anchor0 7560 ms
-   77.600 B rx burst g13 2/5
-   77.600 B tx tone-ack g12 mask 003a word 2 408 ms
-   78.160 A rx tone-ack g12 mask 003a
-   78.160 A tx burst wa00d x4 QPSK R1/2 cw8 anchor0 6288 ms
-   84.600 B rx burst g13 3/4
-   84.600 B tx tone-ack g14 mask 003e word 11 408 ms
-   85.160 A rx tone-ack g14 mask 003e
-   85.160 A tx burst wa00f x3 QPSK R1/2 cw8 anchor0 5016 ms
-   90.330 B rx burst g15 3/3
-   90.330 B file-received ok
-   90.330 B tx tone-ack g22 mask 0000 word 11 408 ms
-   90.890 A rx tone-ack g22 mask 0000
-   90.890 A data-mode QPSK R3/4 cw8
-   90.890 A tx burst wa017 x4 QPSK R3/4 cw8 anchor0 6288 ms
-   97.330 B rx burst g23 4/4
-   97.330 B data-mode QPSK R3/4 cw8
-   97.330 B tx tone-ack g26 mask 0000 word 4 408 ms
-   97.890 A rx tone-ack g26 mask 0000
-   97.890 A file-sent ok
-   99.890 A disconnect
-   99.890 A tx DISCONNECT ofdm 1416 ms
-   99.890 A state DISCONNECTING 
-  101.460 B rx DISCONNECT
-  101.460 B tx ACK ofdm 1416 ms
-  103.030 A rx ACK
-  103.030 A state DISCONNECTED Disconnect complete
-  103.450 B tx ACK ofdm 1416 ms
-  105.020 A rx ACK
-  105.450 B tx ACK ofdm 1416 ms
-  107.020 A lost ACK: loss
-  125.100 B state DISCONNECTED Remote disconnected
-  125.100 - end
+    6.760 A rx connect-ack-tone
+    6.760 A mode OFDM-CHIRP
+    6.760 A state CONNECTED TEST2B
+    6.760 A data-mode QPSK R1/2 cw8
+    8.810 A send file 8192 bytes
+    8.810 A tx burst w8000 x5 QPSK R1/2 cw8 anchor0 7560 ms
+   16.520 B rx burst g0 3/5
+   16.520 B tx tone-ack g1 mask 0002 word 4 408 ms
+   17.080 A rx tone-ack g1 mask 0002
+   17.080 A tx burst w8002 x5 QPSK R1/2 cw8 anchor0 7560 ms
+   24.790 B rx burst g2 4/5
+   24.790 B tx tone-ack g1 mask 003e word 12 408 ms
+   25.350 A rx tone-ack g1 mask 003e
+   25.350 A tx burst w8002 x3 QPSK R1/2 cw8 anchor0 5016 ms
+   30.520 B rx burst g2 2/3
+   30.520 B tx tone-ack g7 mask 0002 word 12 408 ms
+   31.080 A lost tone-ack: loss
+   39.220 A tx burst w8002 x3 QPSK R1/2 cw8 anchor1 5016 ms
+   44.390 B rx burst g2 2/3
+   44.390 B tx tone-ack g9 mask 0000 word 11 408 ms
+   44.950 A rx tone-ack g9 mask 0000
+   44.950 A data-mode 64QAM R2/3 cw16
+   44.950 A tx burst w800a x7 64QAM R2/3 cw16 anchor0 7248 ms
+   52.350 B rx burst g10 5/7
+   52.350 B data-mode 64QAM R2/3 cw16
+   52.350 B tx tone-ack g9 mask 007a word 2 408 ms
+   52.910 A rx tone-ack g9 mask 007a
+   52.910 A data-mode QPSK R1/2 cw8
+   52.910 A tx burst wa00a x5 QPSK R1/2 cw8 anchor0 7560 ms
+   60.620 B rx burst g10 3/5
+   60.620 B data-mode QPSK R1/2 cw8
+   60.620 B tx tone-ack g12 mask 0000 word 2 408 ms
+   61.180 A rx tone-ack g12 mask 0000
+   61.180 A tx burst wa00d x5 QPSK R1/2 cw8 anchor0 7560 ms
+   68.890 B rx burst g13 2/5
+   68.890 B tx tone-ack g12 mask 0018 word 2 408 ms
+   69.450 A rx tone-ack g12 mask 0018
+   69.450 A tx burst wa00d x5 QPSK R1/2 cw8 anchor0 7560 ms
+   77.160 B rx burst g13 2/5
+   77.160 B tx tone-ack g12 mask 003a word 2 408 ms
+   77.720 A rx tone-ack g12 mask 003a
+   77.720 A tx burst wa00d x4 QPSK R1/2 cw8 anchor0 6288 ms
+   84.160 B rx burst g13 3/4
+   84.160 B tx tone-ack g14 mask 003e word 11 408 ms
+   84.720 A rx tone-ack g14 mask 003e
+   84.720 A tx burst wa00f x3 QPSK R1/2 cw8 anchor0 5016 ms
+   89.890 B rx burst g15 3/3
+   89.890 B file-received ok
+   89.890 B tx tone-ack g22 mask 0000 word 11 408 ms
+   90.450 A rx tone-ack g22 mask 0000
+   90.450 A data-mode QPSK R3/4 cw8
+   90.450 A tx burst wa017 x4 QPSK R3/4 cw8 anchor0 6288 ms
+   96.890 B rx burst g23 4/4
+   96.890 B data-mode QPSK R3/4 cw8
+   96.890 B tx tone-ack g26 mask 0000 word 4 408 ms
+   97.450 A rx tone-ack g26 mask 0000
+   97.450 A file-sent ok
+   99.450 A disconnect
+   99.450 A tx DISCONNECT ofdm 1416 ms
+   99.450 A state DISCONNECTING 
+  101.020 B rx DISCONNECT
+  101.020 B tx ACK ofdm 1416 ms
+  102.590 A rx ACK
+  102.590 A state DISCONNECTED Disconnect complete
+  103.010 B tx ACK ofdm 1416 ms
+  104.580 A rx ACK
+  105.010 B tx ACK ofdm 1416 ms
+  106.580 A lost ACK: loss
+  124.660 B state DISCONNECTED Remote disconnected
+  124.660 - end

@@ -64,6 +64,12 @@ Power spanPower(std::span<const float> x, size_t settle, double fs = kSampleRate
 // (0.37 dB): the scatter a noise reference read on a 60 ms gap carries.
 double meanPowerRelativeSd(size_t outputs, double fs = kSampleRateHz);
 
+// The standard deviation (dB) of a power-ratio SNR reading snr = R - 1, R = P_span / N, whose R
+// carries the relative error `ratio_rel_sd` (the span's and the noise reference's sampling errors in
+// quadrature, meanPowerRelativeSd each): d snr = R dR/R, so in dB 10/ln10 (1 + 1/snr) ratio_rel_sd.
+// The (1 + 1/snr) is why a power ratio is noisy at low SNR (x6 at -7 dB). NaN on a NaN input.
+float powerRatioSdDb(float snr_db, double ratio_rel_sd);
+
 // The filter's power response |H(f)|^2 at f (1 = passband centre). The in-band SNR's signal is what
 // the filter passes - it is not flat across the band (101 taps: -0.44 dB at 500 Hz, -1.49 dB at
 // 2500 Hz) - so an estimator converting a per-carrier Es/N0 to in-band SNR weighs the carriers'

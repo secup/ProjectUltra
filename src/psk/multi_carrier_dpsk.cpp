@@ -1553,7 +1553,8 @@ void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
     if (noise_ref_rms_ <= 0.0f || data.size() <= 2 * in_band::kTaps) {
         return;
     }
-    const double rx_power = in_band::spanPower(data, in_band::kTaps, config_.sample_rate).mean;
+    const in_band::Power rx = in_band::spanPower(data, in_band::kTaps, config_.sample_rate);
+    const double rx_power = rx.mean;
     const double p_n =
         static_cast<double>(noise_ref_rms_) * static_cast<double>(noise_ref_rms_);
     // Measured at any excess over the reference; the signal-presence test is 3 dB over it (on raw
@@ -1567,6 +1568,9 @@ void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
         // ITU Good -2..-5 dB).
         const float scale_db = config_.isMfsk() ? kMfskOverDbpskReadingDb : 0.0f;
         physical_payload_.span_db = static_cast<float>(10.0 * std::log10((rx_power - p_n) / p_n));
+        const double rx_sd = in_band::meanPowerRelativeSd(rx.samples, config_.sample_rate);
+        physical_payload_.span_sd_db = in_band::powerRatioSdDb(
+            physical_payload_.span_db, std::sqrt(rx_sd * rx_sd + noise_ref_rel_sd_ * noise_ref_rel_sd_));
         physical_payload_.db = physical_payload_.span_db - scale_db;
         physical_payload_.measured = true;
         physical_payload_.present = rx_power > 2.0 * p_n;
@@ -1783,6 +1787,10 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
             physical_training_.db = static_cast<float>(
                 10.0 * std::log10((rx_power - p_n) / p_n));
             physical_training_.span_db = physical_training_.db;
+            const double rx_sd = in_band::meanPowerRelativeSd(sample_count, config_.sample_rate);
+            physical_training_.span_sd_db = in_band::powerRatioSdDb(
+                physical_training_.span_db,
+                std::sqrt(rx_sd * rx_sd + noise_ref_rel_sd_ * noise_ref_rel_sd_));
             physical_training_.measured = true;
             physical_training_.present = rx_power > 2.0 * p_n;  // the presence test
         }

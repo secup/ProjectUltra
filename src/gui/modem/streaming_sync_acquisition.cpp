@@ -80,6 +80,7 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     // never crossed from DQPSK (BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED).
     // The physical span reading the frame's channel SNR is derived from (NaN: none), and its span.
     float channel_span_db = std::numeric_limits<float>::quiet_NaN();
+    float channel_span_sd_db = std::numeric_limits<float>::quiet_NaN();
     bool channel_on_training = false;
     bool channel_control = false;
     Modulation channel_mod = Modulation::AUTO;
@@ -106,6 +107,7 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
             result.has_physical_snr_db = std::isfinite(phys);
             result.physical_snr_db = phys;
             channel_span_db = chosen.span_db;
+            channel_span_sd_db = chosen.span_sd_db;
             channel_on_training = dpsk_control && training.measured;
         }
         channel_control = dpsk_control;
@@ -133,7 +135,7 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
             // profile, and the 500 Hz 4-carrier handshake profile (a linear TX).
             result.channel_snr =
                 snr_scale::mcDpskChannel(channel_span_db, channel_on_training, channel_mod, channel_control,
-                                         mfsk_data_aided, waveformIsNarrowbandMcDpsk());
+                                         mfsk_data_aided, waveformIsNarrowbandMcDpsk(), channel_span_sd_db);
         }
     }
 }
@@ -178,13 +180,34 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
         last_ofdm_broadband_snr_db_valid_.store(true);
         last_ofdm_broadband_snr_db_.store(result.ofdm_broadband_snr_db);
     }
-    // The frame's channel SNR: its own LTS reading (none carried over from an earlier frame), at its
-    // burst's rung level (the whole burst is clipped at the rung's headroom).
-    float lts_frame_db = 0.0f;
-    if (waveform_->frameLtsSnrDb(lts_frame_db)) {
-        result.channel_snr = snr_scale::ofdmChannel(lts_frame_db, waveform_->getModulation(),
-                                                    waveform_->getCodeRate(),
-                                                    mode_ == protocol::WaveformMode::OFDM_NARROW);
+    // The frame's channel SNR: its own LTS readings (none carried over from an earlier frame), at its
+    // burst's rung level (the whole burst is clipped at the rung's headroom) - the meter, and the LTS
+    // span's power over the receiver's noise floor (snr_scale::preferInFrame: the power ratio where
+    // the meter reads multipath self-noise). The floor's own sampling error is left out: it sums
+    // the noise periodograms of every learned bin over many blocks, far below the span's.
+    // A power ratio speaks for a frame only over a span known to hold it (as an MC-DPSK physical's
+    // presence test or CRC): the meter's reading (the LTS pair correlated over the carriers: its
+    // signal over twice its noise) or the frame's decode. A member the decoder did not find there
+    // reads the noise's power (-9..-12 dB on a failed 500 Hz member at a true 0..4 dB, SnrTruthOfdm).
+    float lts_frame_db = NAN, lts_frame_sd_db = NAN;
+    const bool meter = waveform_->frameLtsSnrDb(lts_frame_db, lts_frame_sd_db);
+    const bool frame_present = meter || result.success || channel_evidence_ok;
+    float power_span_db = NAN, power_sd_db = NAN;
+    double lts_power = 0.0;
+    size_t lts_outputs = 0;
+    if (frame_present && waveform_->frameLtsSpanPower(lts_power, lts_outputs)) {
+        const IdleNoise floor = idleNoise();
+        if (floor.valid && lts_power > floor.in_band_power) {
+            power_span_db = static_cast<float>(
+                10.0 * std::log10((lts_power - floor.in_band_power) / floor.in_band_power));
+            power_sd_db = in_band::powerRatioSdDb(power_span_db, in_band::meanPowerRelativeSd(lts_outputs));
+        }
+    }
+    result.ofdm_lts_power_span_db = power_span_db;
+    if (meter || std::isfinite(power_span_db)) {
+        result.channel_snr = snr_scale::ofdmChannel(
+            meter ? lts_frame_db : NAN, waveform_->getModulation(), waveform_->getCodeRate(),
+            mode_ == protocol::WaveformMode::OFDM_NARROW, lts_frame_sd_db, power_span_db, power_sd_db);
     }
     // Frame-local EVM provenance is independent of whether the broadband
     // estimator happened to publish.  Always overwrite validity so a failed
@@ -1173,17 +1196,20 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
             // bounds it from below. The MAX of the two, until 2026-12-10, read the noise ~0.1 dB
             // high on constant noise (the max of two estimates carries the gap's ~0.37 dB scatter
             // upward; BUG-PHYSICAL-NOISE-REF-MAX-BIAS, SnrTruth).
+            // Its sampling error rides the physical readings' standard deviations
+            // (snr_scale::preferInFrame): the gap's, an upper bound when the floor is used (the floor
+            // averages far longer, and stands only where the gap agrees with it).
             float used_ref = sync_noise_ref_rms_;
             float idle_floor = 0.0f;
+            const double gap_sd = in_band::meanPowerRelativeSd(gap.samples);
             if (waveform_) {
                 const IdleNoise floor = idleNoise();
                 if (floor.valid) {
                     idle_floor = floor.noise_rms;
-                    const double sd = in_band::meanPowerRelativeSd(gap.samples);
-                    const bool risen = gap.mean > floor.in_band_power * (1.0 + 2.0 * sd);
+                    const bool risen = gap.mean > floor.in_band_power * (1.0 + 2.0 * gap_sd);
                     used_ref = risen ? sync_noise_ref_rms_ : floor.noise_rms;
                 }
-                waveform_->setNoiseReferenceRMS(used_ref);
+                waveform_->setNoiseReferenceRMS(used_ref, gap_sd);
             }
             LOG_MODEM(INFO,
                       "[%s] burst-noise ref: rms=%.4f idle_floor=%.4f used=%.4f "

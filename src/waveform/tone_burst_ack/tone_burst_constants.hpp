@@ -187,12 +187,16 @@ inline constexpr float kAck12msAwgnEdgeDb = -1.0f;
 inline constexpr float kAck25msAwgnEdgeDb = -4.0f;
 inline constexpr float kAck50msAwgnEdgeDb = -7.0f;
 inline constexpr float kAck100msAwgnEdgeDb = -10.0f;
-// The 12 ms rung on fading: 8 dB (+ the margin) on the receiver's OFDM broadband reading. TNC
-// logs read 12 ms losing 15 % at a 10-12 dB reading and 9 % at 12-14, but a 12 dB edge runs the
-// GUI gate on ITU Good 15 dB ~15 % slower (12 ms at a 12-14 dB reading loses 0/17 there), so the
-// edge is 8 dB (BUG-ACK-12MS-EDGE-ON-FADING). The 2026-12-08 sweep reads 12 ms at 97.5 % on Good
+// The 12 ms rung on fading, on the sweep's axis: GUI-tuned as 8 dB (+ the margin) on the receiver's
+// OFDM reading of the forward link (the LTS meter's in-band SNR). TNC logs read 12 ms losing 15 % at a
+// 10-12 dB reading and 9 % at 12-14, but a 12 dB edge ran the GUI gate on ITU Good 15 dB ~15 % slower
+// (12 ms at a 12-14 dB reading loses 0/17 there), so the edge was 8 dB (BUG-ACK-12MS-EDGE-ON-FADING).
+// That reading sat under the dial by the LTS's level: reading = dial + 1.29 + levelDb(LTS), -3.22 at
+// QPSK R2/3 and -3.71 at R3/4 (the rungs a Good 15 dB session ran; ultra/snr_scale.hpp), so the same
+// edge on the sweep's axis (dial - kAckSweepToDialDb) is 8 + 2.85..3.34 = ~11 dB (2026-12-11, INV-SNR-
+// SCALE-001: the staircase reads the channel SNR). The 2026-12-08 sweep reads 12 ms at 97.5 % on Good
 // 6 dB and 98.5 % on Moderate 8 dB; the GUI-tuned edge stays.
-inline constexpr float kAck12msFadingEdgeDb = 8.0f;
+inline constexpr float kAck12msFadingEdgeDb = 11.0f;
 
 // The longest staircase rung no longer than max_symbol_ms (the shortest rung when none fits): the
 // receiver's ACK must end before the sender's retransmission (BUG-RTO-SHORTER-THAN-PEER-ACK).
@@ -211,14 +215,22 @@ inline uint32_t capSymbolMsToRung(uint32_t symbol_ms, uint32_t max_symbol_ms) {
 // table above (linear between cells). Argmin for C = 12 / 16 / 20 / 30 s: 25 ms from +2 / +2 / +2
 // / +4 dB, 50 ms from -2 / -2 / -2 / -1, 100 ms from -10 / -9 / -8 / -6, 200 ms below. The table
 // takes C = 20 s, the cautious end of the wideband OFDM group timeouts the logs show (12-20 s).
-// The SNR axis is the channel generator's in-band SNR, applied to the receiver's OFDM reading of
-// the forward link with no offset credit: the gate data reads the ACK above the reading, which
-// keeps the table on the safe side and leaves margin for a reverse link noisier than the forward
-// one. The 12 ms rung keeps its GUI-gate-tuned edge (kAck12msFadingEdgeDb). (2026-12-02, on the
-// previous detector: 25 ms from +4, 50 ms from 0, 100 ms from -4.)
+// The SNR axis is the sweep's (below: the dial is 0.92 dB under it); the staircase applies it to
+// the receiver's channel SNR of the forward link, the proxy for the reverse link the ACK rides (until
+// 2026-12-11 to its OFDM reading, 1.9-5.4 dB under the dial by the rung's LTS level, which the table
+// then carried as unaccounted margin). The 12 ms rung keeps its GUI-tuned edge (kAck12msFadingEdgeDb).
+// (2026-12-02, on the previous detector: 25 ms from +4, 50 ms from 0, 100 ms from -4.)
 inline constexpr float kAck25msFadingFromDb = 2.0f;
 inline constexpr float kAck50msFadingFromDb = -2.0f;
 inline constexpr float kAck100msFadingFromDb = -8.0f;
+
+// THE SWEEP'S AXIS AND THE DIAL. The table above is on tools/measure_ack_staircase's SNR axis: the
+// noise sized from the modem reference RMS (0.3048 in band), the ACK as the encoder renders it, at its
+// peak kToneAmplitude. The dial (the channel SNR, INV-SNR-SCALE-001) sizes the same noise and puts the
+// burst at the radio's peak (0.5 on the gate's hardware TX): the same ACK-to-noise ratio sits
+// 20 log10(0.45 / 0.5) = 0.92 dB lower on the dial. CTest SnrTruth renders both ACKs and checks this
+// against the in-band power each puts on the air (the TX filter included).
+inline constexpr float kAckSweepToDialDb = -0.92f;
 
 inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = false) {
     if (fading_present) {
@@ -233,6 +245,12 @@ inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = fal
     if (snr_db >= kAck50msAwgnEdgeDb + kAckEdgeMarginDb) return kSymbolMsLowSNR;
     if (snr_db >= kAck100msAwgnEdgeDb + kAckEdgeMarginDb) return kSymbolMsMargSNR;
     return kSymbolMsWeakSNR;
+}
+
+// The staircase on the channel SNR (the dial): the rung the table gives where the ACK, at the
+// radio's peak, has the sweep's ACK-to-noise ratio.
+inline constexpr uint32_t symbolMsForChannelSnr(float channel_db, bool fading_present = false) {
+    return symbolMsForSNR(channel_db - kAckSweepToDialDb, fading_present);
 }
 
 // ============================================================================

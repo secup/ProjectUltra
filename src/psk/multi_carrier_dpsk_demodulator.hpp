@@ -85,8 +85,14 @@ public:
     // measured at BURST TIME on the same chain (the decoder's inter-chirp-gap
     // RMS): S:N-holding channel simulators scale idle noise differently from
     // burst noise, and real-radio fade state matches only within the frame.
-    void setNoiseReferenceRMS(float rms) { noise_ref_rms_ = rms; }
+    // rel_sd: the reference's relative sampling error (in_band::meanPowerRelativeSd over the outputs
+    // it was read on), which the physical readings' standard deviations carry.
+    void setNoiseReferenceRMS(float rms, double rel_sd = 0.0) {
+        noise_ref_rms_ = rms;
+        noise_ref_rel_sd_ = rel_sd;
+    }
     float noiseReferenceRMS() const { return noise_ref_rms_; }
+    double noiseReferenceRelSd() const { return noise_ref_rel_sd_; }
     // The last frame's physical SNR over each of its spans (ultra/physical_snr.hpp): the training
     // (none on a burst continuation) and the payload. Which one speaks for the frame is the
     // decoder's rule (StreamingDecoder::populateDecodeMetrics).
@@ -517,6 +523,7 @@ private:
     bool last_snr_valid_ = false;
     float last_snr_db_ = 0.0f;
     float noise_ref_rms_ = 0.0f;         // burst-time N (set per frame by the decoder)
+    double noise_ref_rel_sd_ = 0.0;      // its relative sampling error
     PhysicalSnr physical_training_{};  // this frame's training span (none on a continuation)
     PhysicalSnr physical_payload_{};   // this frame's data span
     // #58: data-aided fade-averaged SNR over the last demodulated data span.

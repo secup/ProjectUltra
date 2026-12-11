@@ -73,7 +73,10 @@ constexpr const char* kLocal = "VE2ABC";
 constexpr const char* kPeer = "W1AW";
 constexpr float kRadioPeak = 0.8f;
 constexpr float kReferenceRms = 0.3048f;  // the modem reference in-band RMS
-constexpr size_t kLeadSamples = 24000;
+// 2 s of noise before the burst: the receiver's noise floor (SpectralCarrierSense, 1.4 s of history
+// before its first floor) is learned when the burst arrives, as in a session, so each frame's
+// power-ratio reading over it is scored (snr_scale::ofdmChannel).
+constexpr size_t kLeadSamples = 96000;
 constexpr size_t kTailSamples = 240000;
 constexpr size_t kFirDelay = (in_band::kTaps - 1) / 2;
 // Data frames per burst (a 500 Hz burst is two frames); TRUTH_MEMBERS for the level part's
@@ -449,12 +452,14 @@ double meterCellToInBandDb(const OfdmGeom& g) {
 struct Row {
     std::string family, estimate, frame;
     double noise_db = 0.0, truth_db = 0.0, published_db = 0.0;
+    double model_sd_db = NAN;  // the reading's own modelled sampling error (ChannelSnr::sd_db)
 };
 std::vector<Row> rows;
 
 void addRow(const std::string& family, const std::string& estimate, const std::string& frame,
-            double noise_db, double truth_db, double published_db, const std::string& extra = "") {
-    rows.push_back({family, estimate, frame, noise_db, truth_db, published_db});
+            double noise_db, double truth_db, double published_db, const std::string& extra = "",
+            double model_sd_db = NAN) {
+    rows.push_back({family, estimate, frame, noise_db, truth_db, published_db, model_sd_db});
     std::printf("  %-20s %-14s %-5s noise %+6.1f  truth %+7.2f  published %+7.2f  err %+6.2f%s\n",
                 family.c_str(), estimate.c_str(), frame.c_str(), noise_db, truth_db, published_db,
                 published_db - truth_db, extra.c_str());
@@ -731,15 +736,18 @@ double meterSigmaDb(bool narrow) { return 10.0 * std::log10(std::exp(1.0)) / std
 // frame whose TRUE level lies inside its estimator's certified range is a "channel" row (judged), one
 // outside it a "channel(out)" row (printed). Classifying by the reading instead would keep, near an
 // edge, only the frames that read inside the range - a biased sample (snr_scale.hpp, ChannelSnr). A
-// bound (the reading outside the range) must hold within `bound_tol` dB of its edge: 1 dB plus two
-// of the frame's own standard deviations (a frame just inside the range reads outside it that often).
+// bound (the reading outside the range) must hold within `bound_tol` (1 dB) of its value, boundDb(): the
+// range's edge widened to the reading's own two-sigma limit (a frame just inside the range reads outside
+// it that often, and a power ratio near its floor errs far lower in dB than higher).
 int g_bounds = 0, g_bound_violations = 0;
 void scoreChannel(const std::string& fam, const std::string& which, double noise_db, const Air& a,
                   const Span& sp, const OfdmGeom& g, const snr_scale::ChannelSnr& c, double bound_tol = 1.0) {
     const double truth = dialTruthDb(a, sp, g);
     if (!c.estimated()) return;
     const bool inside = truth >= c.lo_db && truth <= c.hi_db;
-    addRow(fam, inside ? "channel" : "channel(out)", which, noise_db, truth, c.db);
+    char sd[32] = "";
+    if (std::isfinite(c.sd_db)) std::snprintf(sd, sizeof(sd), "  sd %.2f", c.sd_db);
+    addRow(fam, inside ? "channel" : "channel(out)", which, noise_db, truth, c.db, sd, c.sd_db);
     if (c.status == snr_scale::ChannelStatus::AtMost || c.status == snr_scale::ChannelStatus::AtLeast) {
         ++g_bounds;
         const double edge = c.boundDb();
@@ -855,8 +863,7 @@ void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng)
             i < static_cast<int>(h.carriers.size()) ? &h.carriers[static_cast<size_t>(i)] : nullptr;
         scoreEvm(fam, "m" + std::to_string(i), noise_db, a, data_sp[j], g, f.mod, evm, cr);
         if (noise_db > kFloorNoiseDb + 1.0 && i < static_cast<int>(h.channel.size())) {
-            scoreChannel(fam, "m" + std::to_string(i), noise_db, a, lts_sp[j], g, h.channel[static_cast<size_t>(i)],
-                         1.0 + 2.0 * meterSigmaDb(f.mode == WaveformMode::OFDM_NARROW));
+            scoreChannel(fam, "m" + std::to_string(i), noise_db, a, lts_sp[j], g, h.channel[static_cast<size_t>(i)]);
         }
     }
     // The descriptor, if the decode observer saw it with readings.
@@ -887,12 +894,19 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
         return;
     }
     for (const auto& [noise, rs] : by_level) {
-        double t = 0.0, e = 0.0, e2 = 0.0;
+        double t = 0.0, e = 0.0, e2 = 0.0, m2 = 0.0;
+        int nm = 0;
         for (const Row* r : rs) {
             t += r->truth_db;
             e += r->published_db - r->truth_db;
             e2 += (r->published_db - r->truth_db) * (r->published_db - r->truth_db);
+            if (std::isfinite(r->model_sd_db)) {
+                m2 += r->model_sd_db * r->model_sd_db;
+                ++nm;
+            }
         }
+        // A row that models its own scatter (the channel SNR's chosen reading) raises the floor.
+        const double floor_here = nm > 0 ? std::max(sigma_floor, std::sqrt(m2 / nm)) : sigma_floor;
         const double n = static_cast<double>(rs.size());
         t /= n;
         e /= n;
@@ -906,7 +920,7 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
         }
         // The bias bound plus the readings' own sampling error (2 standard errors): one LTS reading
         // per burst from 51 (wideband) or 21 (500 Hz) carrier differences scatters 0.6-0.9 dB.
-        const double allow = tol + 2.0 * std::max(sd, sigma_floor) / std::sqrt(n);
+        const double allow = tol + 2.0 * std::max(sd, floor_here) / std::sqrt(n);
         char lim[48];
         std::snprintf(lim, sizeof(lim), " within %.1f + 2 s.e. = %.2f", tol, allow);
         check(std::fabs(e) <= allow, std::string(buf) + lim);
