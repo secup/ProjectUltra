@@ -460,7 +460,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - `framing/` (FrameEncoder from a `TxFrameSpec`; FrameDecoder with a soft history keyed by ARQ identity).
 - **First slices:**
   1. TX golden vectors.
-  2. Dead API.
+  2. Dead API (done: 892311ea).
   3. Resolve the CW1+ KEEP conflict.
   4. One CONNECT wire image.
   5. Layouts into `wire/`.
