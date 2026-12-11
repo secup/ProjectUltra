@@ -479,7 +479,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - MC-DPSK code lives in the OFDM file (its whole functions moved out in slice 2; its branches inside
     the stages both families run remain).
   - Session rules live in the receiver.
-  - Duplication: readiness sizing ×2, CFO re-demod ×6, rung search ×5, combiners ×3.
+  - Duplication: CFO re-demod ×6, rung search ×5, combiners ×3 (readiness sizing ×2 is one function
+    since slice 3).
   - Hazards H1-H9 (B1, B6, B7).
 - **Missing:**
   - per-stage telemetry;
@@ -498,7 +499,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
 - **First slices:**
   1. Dead code (done: eb5bc532).
   2. File moves (done: 648cf60c).
-  3. One readiness function.
+  3. One readiness function (done: 10c61e5a).
   4. Install the callbacks once (H1).
   5. `RxEventSink`.
   6. `HypothesisRunner`.
