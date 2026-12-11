@@ -1468,6 +1468,11 @@ Modulation ProtocolEngine::getDataModulation() const {
     return connection_.getDataModulation();
 }
 
+uint8_t ProtocolEngine::connectLatentSeedRung() const {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.connectLatentSeedRung();
+}
+
 CodeRate ProtocolEngine::getDataCodeRate() const {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     return connection_.getDataCodeRate();

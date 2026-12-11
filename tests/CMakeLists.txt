@@ -1552,6 +1552,12 @@ foreach(fixture ${ULTRA_ENGINE_TRACE_FIXTURES})
     add_test(NAME EngineTraceFixture_${fixture_name} COMMAND test_engine_trace_replay ${fixture})
 endforeach()
 
+# L7 slice 6: the connect pick over a golden grid (SNR x fading x bandwidth x PAPR), two real engines.
+add_executable(test_connect_pick_grid test_connect_pick_grid.cpp)
+target_include_directories(test_connect_pick_grid PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_connect_pick_grid PRIVATE ultra_core)
+add_test(NAME ConnectPickGrid COMMAND test_connect_pick_grid ${CMAKE_SOURCE_DIR}/tests/data/connect_pick_grid.txt)
+
 # Layer 8 CallSetup on its own: the accept table and each call lifetime (src/protocol/call_setup.hpp).
 add_executable(test_call_setup test_call_setup.cpp)
 target_include_directories(test_call_setup PRIVATE ${CMAKE_SOURCE_DIR}/src)

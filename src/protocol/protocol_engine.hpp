@@ -339,6 +339,9 @@ public:
     // Get current data mode
     Modulation getDataModulation() const;
     CodeRate getDataCodeRate() const;
+    // The connect pick's rung for the latent rate controller's prior (kRungIdxNone off OFDM, or
+    // once the first group consumed it). For the connect-pick grid (CTest ConnectPickGrid).
+    uint8_t connectLatentSeedRung() const;
 
     // Set callback for data mode changes
     using DataModeChangedCallback = Connection::DataModeChangedCallback;

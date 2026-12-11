@@ -13,6 +13,28 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: L7 slice 6 step A - the connect pick pinned over a golden grid
+
+**Why.** L7 slice 6 extracts the connect pick (readConnectEntryInputs, negotiateConnectWaveform,
+pickConnectEntryRung, commitConnectEntryMode) into one pure function. That move must be identity, and the five
+engine-trace fixtures hold only five connect picks.
+
+**What.** CTest `ConnectPickGrid` (`tests/test_connect_pick_grid.cpp`): two real ProtocolEngines connect over a
+lossless frame channel. The responder holds a pooled data-aided MC-DPSK reading at every 0.5 dB from -20 to 30
+dB, fading 0.05 and 0.50, a wideband or 500 Hz call, and a TX PAPR offset of 0 or 2.9 dB. 808 points, each
+recording the committed waveform, modulation, code rate, codewords per frame, and the latent controller's seed
+rung (new const query `ProtocolEngine::connectLatentSeedRung`). The golden `tests/data/connect_pick_grid.txt` is
+today's behaviour; `test_connect_pick_grid --print` regenerates it. The grid is in reading space; the GUI dial
+points (AWGN dial 1/2/3) are slice 8's proof.
+
+**What the grid shows (no change made):**
+- wideband OFDM entry at a reading of 0.5 dB on AWGN and 2.0 on fading, 2.9 dB later with the PAPR offset;
+- every wideband OFDM entry goes on air at QPSK R1/4 or R1/2 (the entry cap); the seed carries the uncapped pick;
+- the wideband MC-DPSK pick is 16-FSK-F down to a reading of -16.4 dB and 16-FSK below. DQPSK is never a connect
+  pick: its floor (5 dB) sits above the OFDM entry floor, so only the receiver's commands reach it;
+- a 500 Hz call never picks MC-DPSK: QPSK R1/4 even at -20 dB.
+Fail-first: editing one grid point fails the test with the pinned and current lines.
+
 ## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
 
 **What broke:** the remote rig's IONOS gets firmware Rev 2.06, whose USB-serial interface (for

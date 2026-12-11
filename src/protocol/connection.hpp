@@ -649,6 +649,7 @@ public:
 
     Modulation getDataModulation() const { return data_modulation_; }
     CodeRate getDataCodeRate() const { return data_code_rate_; }
+    uint8_t connectLatentSeedRung() const { return latent_bootstrap_rung_; }
 
     // MC-DPSK rate change (receiver side): the constellation the frame about to be delivered
     // through onRxData decoded at. The modem binding calls this just before onRxData, so the

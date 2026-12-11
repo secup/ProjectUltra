@@ -1,0 +1,808 @@
+wide  fading=0.05 papr=0.0 snr=-20.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-19.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-19.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-18.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-18.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-17.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-17.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-16.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-16.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-15.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-15.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-14.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-14.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-13.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-13.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-12.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-12.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-11.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-11.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-10.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=-10.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -9.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -9.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -8.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -8.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -7.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -7.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -6.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -6.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -5.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -5.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -4.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -4.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -3.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -3.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -2.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -2.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -1.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -1.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr= -0.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=  0.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=0.0 snr=  0.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  1.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  1.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  2.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  2.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  3.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  3.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  4.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  4.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  5.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  5.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  6.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  6.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  7.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  7.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  8.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  8.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  9.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr=  9.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=0.0 snr= 10.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.05 papr=0.0 snr= 10.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.05 papr=0.0 snr= 11.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.05 papr=0.0 snr= 11.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.05 papr=0.0 snr= 12.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=0.0 snr= 12.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=0.0 snr= 13.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=0.0 snr= 13.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=0.0 snr= 14.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=0.0 snr= 14.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=0.0 snr= 15.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=4
+wide  fading=0.05 papr=0.0 snr= 15.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=4
+wide  fading=0.05 papr=0.0 snr= 16.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 16.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 17.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 17.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 18.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 18.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 19.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 19.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 20.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 20.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 21.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 21.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 22.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 22.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 23.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 23.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 24.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 24.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 25.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 25.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 26.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 26.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 27.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 27.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 28.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 28.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 29.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 29.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=0.0 snr= 30.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr=-20.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-19.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-19.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-18.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-18.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-17.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-17.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-16.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-16.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-15.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-15.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-14.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-14.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-13.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-13.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-12.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-12.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-11.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-11.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-10.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=-10.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -9.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -9.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -8.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -8.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -7.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -7.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -6.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -6.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -5.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -5.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -4.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -4.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -3.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -3.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -2.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -2.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -1.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -1.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr= -0.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=  0.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=  0.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=  1.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=  1.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=  2.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=  2.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=  3.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.05 papr=2.9 snr=  3.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  4.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  4.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  5.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  5.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  6.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  6.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  7.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  7.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  8.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  8.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  9.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr=  9.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr= 10.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr= 10.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr= 11.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr= 11.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr= 12.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr= 12.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.05 papr=2.9 snr= 13.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.05 papr=2.9 snr= 13.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.05 papr=2.9 snr= 14.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.05 papr=2.9 snr= 14.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.05 papr=2.9 snr= 15.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=2.9 snr= 15.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=2.9 snr= 16.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=2.9 snr= 16.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=2.9 snr= 17.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=2.9 snr= 17.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.05 papr=2.9 snr= 18.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=4
+wide  fading=0.05 papr=2.9 snr= 18.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=4
+wide  fading=0.05 papr=2.9 snr= 19.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 19.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 20.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 20.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 21.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 21.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 22.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 22.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 23.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 23.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 24.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 24.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 25.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 25.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 26.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 26.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 27.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 27.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 28.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 28.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 29.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 29.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.05 papr=2.9 snr= 30.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr=-20.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-19.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-19.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-18.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-18.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-17.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-17.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-16.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-16.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-15.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-15.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-14.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-14.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-13.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-13.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-12.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-12.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-11.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-11.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-10.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=-10.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -9.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -9.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -8.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -8.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -7.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -7.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -6.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -6.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -5.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -5.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -4.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -4.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -3.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -3.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -2.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -2.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -1.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -1.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr= -0.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=  0.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=  0.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=  1.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=  1.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=0.0 snr=  2.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  2.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  3.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  3.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  4.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  4.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  5.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  5.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  6.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  6.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  7.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  7.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  8.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  8.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  9.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr=  9.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=0.0 snr= 10.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 10.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 11.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 11.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 12.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 12.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 13.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 13.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 14.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 14.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=0.0 snr= 15.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.50 papr=0.0 snr= 15.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.50 papr=0.0 snr= 16.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.50 papr=0.0 snr= 16.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.50 papr=0.0 snr= 17.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 17.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 18.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 18.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 19.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 19.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 20.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 20.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 21.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 21.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 22.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 22.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 23.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 23.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 24.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 24.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 25.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 25.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=0.0 snr= 26.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=8
+wide  fading=0.50 papr=0.0 snr= 26.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=8
+wide  fading=0.50 papr=0.0 snr= 27.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=9
+wide  fading=0.50 papr=0.0 snr= 27.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=9
+wide  fading=0.50 papr=0.0 snr= 28.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=10
+wide  fading=0.50 papr=0.0 snr= 28.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=10
+wide  fading=0.50 papr=0.0 snr= 29.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=10
+wide  fading=0.50 papr=0.0 snr= 29.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=10
+wide  fading=0.50 papr=0.0 snr= 30.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=11
+wide  fading=0.50 papr=2.9 snr=-20.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-19.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-19.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-18.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-18.0 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-17.5 -> MC-DPSK 16FSK R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-17.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-16.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-16.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-15.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-15.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-14.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-14.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-13.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-13.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-12.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-12.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-11.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-11.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-10.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=-10.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -9.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -9.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -8.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -8.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -7.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -7.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -6.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -6.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -5.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -5.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -4.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -4.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -3.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -3.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -2.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -2.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -1.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -1.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr= -0.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  0.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  0.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  1.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  1.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  2.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  2.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  3.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  3.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  4.0 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  4.5 -> MC-DPSK 16FSK-F R1/4 cw=3 seed=0
+wide  fading=0.50 papr=2.9 snr=  5.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  5.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  6.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  6.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  7.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  7.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  8.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  8.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  9.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr=  9.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr= 10.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr= 10.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr= 11.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr= 11.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr= 12.0 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr= 12.5 -> OFDM-CHIRP QPSK R1/4 cw=4 seed=1
+wide  fading=0.50 papr=2.9 snr= 13.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 13.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 14.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 14.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 15.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 15.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 16.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 16.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 17.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 17.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=2
+wide  fading=0.50 papr=2.9 snr= 18.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.50 papr=2.9 snr= 18.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.50 papr=2.9 snr= 19.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.50 papr=2.9 snr= 19.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=3
+wide  fading=0.50 papr=2.9 snr= 20.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 20.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 21.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 21.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 22.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 22.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 23.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 23.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 24.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 24.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 25.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 25.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 26.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 26.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 27.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 27.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 28.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 28.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=5
+wide  fading=0.50 papr=2.9 snr= 29.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=8
+wide  fading=0.50 papr=2.9 snr= 29.5 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=8
+wide  fading=0.50 papr=2.9 snr= 30.0 -> OFDM-CHIRP QPSK R1/2 cw=8 seed=9
+500Hz fading=0.05 papr=0.0 snr=-20.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-19.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-19.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-18.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-18.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-17.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-17.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-16.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-16.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-15.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-15.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-14.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-14.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-13.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-13.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-12.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-12.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-11.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-11.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-10.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=-10.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -9.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -9.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -8.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -8.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -7.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -7.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -6.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -6.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -5.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -5.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -4.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -4.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -3.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -3.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -2.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -2.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -1.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -1.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr= -0.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  0.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  0.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  1.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  1.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  2.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  2.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  3.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  3.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  4.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  4.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  5.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  5.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  6.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  6.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  7.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  7.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=0.0 snr=  8.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=0.0 snr=  8.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=0.0 snr=  9.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=0.0 snr=  9.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=0.0 snr= 10.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=0.0 snr= 10.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=0.0 snr= 11.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=0.0 snr= 11.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=0.0 snr= 12.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=0.0 snr= 12.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=0.0 snr= 13.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=0.0 snr= 13.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=0.0 snr= 14.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=0.0 snr= 14.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=0.0 snr= 15.0 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.05 papr=0.0 snr= 15.5 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.05 papr=0.0 snr= 16.0 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.05 papr=0.0 snr= 16.5 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.05 papr=0.0 snr= 17.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 17.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 18.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 18.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 19.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 19.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 20.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 20.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 21.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 21.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 22.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 22.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 23.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 23.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 24.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 24.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 25.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 25.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 26.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 26.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 27.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 27.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 28.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 28.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 29.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 29.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=0.0 snr= 30.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr=-20.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-19.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-19.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-18.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-18.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-17.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-17.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-16.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-16.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-15.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-15.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-14.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-14.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-13.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-13.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-12.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-12.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-11.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-11.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-10.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=-10.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -9.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -9.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -8.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -8.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -7.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -7.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -6.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -6.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -5.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -5.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -4.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -4.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -3.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -3.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -2.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -2.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -1.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -1.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= -0.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  0.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  0.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  1.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  1.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  2.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  2.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  3.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  3.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  4.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  4.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  5.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  5.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  6.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  6.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  7.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  7.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  8.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  8.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  9.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr=  9.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= 10.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= 10.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.05 papr=2.9 snr= 11.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=2.9 snr= 11.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=2.9 snr= 12.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=2.9 snr= 12.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=2.9 snr= 13.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=2.9 snr= 13.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=2.9 snr= 14.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=2.9 snr= 14.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.05 papr=2.9 snr= 15.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=2.9 snr= 15.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=2.9 snr= 16.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=2.9 snr= 16.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=2.9 snr= 17.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=2.9 snr= 17.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.05 papr=2.9 snr= 18.0 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.05 papr=2.9 snr= 18.5 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.05 papr=2.9 snr= 19.0 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.05 papr=2.9 snr= 19.5 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.05 papr=2.9 snr= 20.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 20.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 21.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 21.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 22.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 22.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 23.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 23.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 24.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 24.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 25.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 25.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 26.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 26.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 27.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 27.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 28.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 28.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 29.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 29.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.05 papr=2.9 snr= 30.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr=-20.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-19.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-19.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-18.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-18.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-17.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-17.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-16.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-16.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-15.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-15.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-14.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-14.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-13.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-13.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-12.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-12.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-11.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-11.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-10.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=-10.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -9.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -9.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -8.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -8.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -7.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -7.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -6.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -6.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -5.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -5.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -4.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -4.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -3.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -3.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -2.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -2.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -1.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -1.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr= -0.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  0.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  0.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  1.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  1.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  2.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  2.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  3.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  3.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  4.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  4.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  5.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  5.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  6.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  6.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  7.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  7.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=0.0 snr=  8.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=0.0 snr=  8.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=0.0 snr=  9.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=0.0 snr=  9.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=0.0 snr= 10.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=0.0 snr= 10.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=0.0 snr= 11.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=0.0 snr= 11.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=0.0 snr= 12.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=0.0 snr= 12.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=0.0 snr= 13.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=0.0 snr= 13.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=0.0 snr= 14.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=0.0 snr= 14.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=0.0 snr= 15.0 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.50 papr=0.0 snr= 15.5 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.50 papr=0.0 snr= 16.0 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.50 papr=0.0 snr= 16.5 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.50 papr=0.0 snr= 17.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 17.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 18.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 18.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 19.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 19.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 20.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 20.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 21.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 21.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 22.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 22.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 23.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 23.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 24.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 24.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 25.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 25.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 26.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 26.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 27.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 27.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 28.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 28.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 29.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 29.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=0.0 snr= 30.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr=-20.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-19.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-19.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-18.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-18.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-17.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-17.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-16.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-16.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-15.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-15.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-14.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-14.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-13.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-13.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-12.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-12.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-11.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-11.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-10.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=-10.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -9.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -9.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -8.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -8.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -7.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -7.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -6.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -6.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -5.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -5.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -4.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -4.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -3.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -3.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -2.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -2.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -1.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -1.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= -0.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  0.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  0.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  1.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  1.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  2.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  2.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  3.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  3.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  4.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  4.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  5.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  5.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  6.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  6.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  7.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  7.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  8.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  8.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  9.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr=  9.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= 10.0 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= 10.5 -> OFDM-NARROW QPSK R1/4 cw=8 seed=1
+500Hz fading=0.50 papr=2.9 snr= 11.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=2.9 snr= 11.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=2.9 snr= 12.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=2.9 snr= 12.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=2.9 snr= 13.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=2.9 snr= 13.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=2.9 snr= 14.0 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=2.9 snr= 14.5 -> OFDM-NARROW QPSK R1/2 cw=8 seed=2
+500Hz fading=0.50 papr=2.9 snr= 15.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=2.9 snr= 15.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=2.9 snr= 16.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=2.9 snr= 16.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=2.9 snr= 17.0 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=2.9 snr= 17.5 -> OFDM-NARROW QPSK R2/3 cw=8 seed=3
+500Hz fading=0.50 papr=2.9 snr= 18.0 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.50 papr=2.9 snr= 18.5 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.50 papr=2.9 snr= 19.0 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.50 papr=2.9 snr= 19.5 -> OFDM-NARROW QPSK R3/4 cw=8 seed=4
+500Hz fading=0.50 papr=2.9 snr= 20.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 20.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 21.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 21.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 22.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 22.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 23.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 23.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 24.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 24.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 25.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 25.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 26.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 26.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 27.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 27.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 28.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 28.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 29.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 29.5 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
+500Hz fading=0.50 papr=2.9 snr= 30.0 -> OFDM-NARROW 8PSK R2/3 cw=8 seed=5
