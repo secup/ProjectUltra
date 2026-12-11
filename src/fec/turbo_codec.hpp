@@ -137,11 +137,8 @@ struct DecodeResult {
 DecodeResult decode(std::span<const float> air_llrs, size_t info_bytes,
                     const DecodeOptions& opts = {}, float clip_level = 20.0f);
 
-// Exposed for tests / tools.
+// The integer-only generator of every table and of the whitening (tools use it too).
 uint64_t splitmix64Next(uint64_t& state);
-std::vector<uint8_t> whitening(size_t nbytes);
-// Encoder-only helper: the K info bits (after whitening + CRC) for a payload.
-std::vector<uint8_t> infoBits(const Bytes& info_bytes, uint32_t crc_seed = 0);
 
 }  // namespace turbo
 }  // namespace fec

@@ -8,7 +8,10 @@ namespace ultra {
 namespace fec {
 
 /**
- * Frame-level interleaver for fixed-codeword frames.
+ * Frame-level interleaver for fixed-codeword LDPC frames (v2::encodeFixedFrame /
+ * v2::decodeFixedFrame). On the air it interleaves the MC-DPSK CONNECT family
+ * (v2::kConnectFrameCodewords = 2, R1/4); a one-codeword frame (the 16-FSK and FAST
+ * handshake frames) skips it.
  *
  * Purpose: Spread burst fading errors across all fixed-frame codewords so that
  * each CW sees only a fraction of the errors instead of one CW being completely
@@ -18,9 +21,10 @@ namespace fec {
  *   TX: After LDPC encoding, interleave coded bits across all fixed-frame CWs
  *   RX: Before LDPC decoding, deinterleave soft bits back to original order
  *
- * Interleaving pattern (block interleave):
+ * Interleaving pattern (block interleave, rotated: interleaved = bit * N + (cw + bit) % N):
  *   Original order: [CW0: a0..a647][CW1: b0..b647]...[CWn]
- *   Interleaved:    [a0 b0 ... n0 a1 b1 ... n1 ...]
+ *   Interleaved:    [a0 b0 ... n0][n1 a1 b1 ...][...]  (bit j of every CW in slot group j,
+ *                   the CW order rotated by j)
  *
  * After a fading burst corrupting bits 1000-1500:
  *   Without interleave: CW1 completely lost (bits 648-1295)
@@ -30,7 +34,7 @@ namespace fec {
  */
 class FrameInterleaver {
 public:
-    // Default fixed frame parameters (source-compatible 4-CW helpers)
+    // The 4-CW default of the overloads without a codeword count (tests; no frame on the air has 4)
     static constexpr int NUM_CODEWORDS = 4;
     static constexpr int BITS_PER_CODEWORD = 648;
     static constexpr int TOTAL_FRAME_BITS = NUM_CODEWORDS * BITS_PER_CODEWORD;  // 2592
@@ -87,7 +91,6 @@ private:
                             std::vector<int>& deinterleave_table);
     static std::vector<int> interleave_table_;  // Original index → interleaved index
     static std::vector<int> deinterleave_table_;  // Interleaved index → original index
-    static bool tables_initialized_;
 };
 
 }  // namespace fec

@@ -263,9 +263,6 @@ inline ExpandedLDPC expand(CodeRate rate, int Zp) {
     return result;
 }
 
-// Behavior-preserving default: the standard n=648 code (Z=27).
-inline ExpandedLDPC expand(CodeRate rate) { return expand(rate, Z); }
-
 // Girth guard: true if H has a 4-cycle (two variable nodes sharing two check nodes).
 // QC-LDPC with 4-cycles is weak (the custom R1/4 code's hidden 4-cycles cost ~3 dB).
 // Used to VERIFY a new lifting (e.g. Z=81 -> n=1944) is sound before trusting it.

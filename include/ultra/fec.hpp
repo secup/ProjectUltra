@@ -29,9 +29,6 @@ public:
     // Encode data block, returns coded bits
     Bytes encode(ByteSpan data);
 
-    // Get code rate
-    CodeRate getRate() const;
-
     // Set code rate (for rate adaptation)
     void setRate(CodeRate rate);
 
@@ -52,10 +49,7 @@ public:
     explicit LDPCDecoder(CodeRate rate, int lifting_size = 27);
     ~LDPCDecoder();
 
-    // Decode from hard bits
-    Bytes decode(ByteSpan coded_data);
-
-    // Decode from soft bits (LLRs) - much better performance
+    // Decode from soft bits (LLRs)
     Bytes decodeSoft(std::span<const float> llrs);
 
     // Check if last decode succeeded (CRC/parity check)
@@ -71,9 +65,6 @@ public:
 
     // Set code rate
     void setRate(CodeRate rate);
-
-    // Get current code rate
-    CodeRate getRate() const;
 
     // Set max iterations (tradeoff: more = better correction, slower)
     void setMaxIterations(int max_iter);

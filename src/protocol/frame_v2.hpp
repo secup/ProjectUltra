@@ -509,16 +509,9 @@ struct ControlFrame {
                                         float snr_db, float fading_index, uint8_t reason,
                                         uint8_t cw_count = 0,
                                         LadderRungId rung_id = LadderRungId::UNKNOWN);
-    static ControlFrame makeConnect(const std::string& src, const std::string& dst,
-                                     uint8_t mode_capabilities, uint8_t preferred_mode);
-    static ControlFrame makeConnectAck(const std::string& src, const std::string& dst,
-                                        uint8_t negotiated_mode);
+    // A 20-byte CONNECT_NAK. No station sends one (the handshake frames are ConnectFrames, sent as
+    // the fixed CONNECT frame); CTest DualListenEngine transmits it as a first frame.
     static ControlFrame makeConnectNak(const std::string& src, const std::string& dst);
-
-    // Factory methods (by hash - for responding to frames when callsign is unknown)
-    static ControlFrame makeConnectAckByHash(const std::string& src, uint32_t dst_hash,
-                                              uint8_t negotiated_mode);
-    static ControlFrame makeConnectNakByHash(const std::string& src, uint32_t dst_hash);
 
     // Serialize to exactly 20 bytes
     Bytes serialize() const;
@@ -770,11 +763,6 @@ struct CodewordStatus {
     std::vector<Bytes> data;    // Decoded data for each CW (20 bytes each)
     std::vector<int> iterations;             // Final LDPC iteration count per CW
     std::vector<int> unsatisfied_checks;     // Final syndrome weight per CW
-    std::vector<float> llr_abs_mean;         // Pre-FEC |LLR| mean per CW
-    std::vector<float> llr_abs_min;          // Pre-FEC |LLR| minimum per CW
-    std::vector<float> llr_abs_p10;          // Pre-FEC |LLR| 10th percentile per CW
-    std::vector<float> llr_abs_p50;          // Pre-FEC |LLR| median per CW
-    std::vector<float> llr_abs_p90;          // Pre-FEC |LLR| 90th percentile per CW
     std::vector<uint8_t> used_perturbation;  // Non-zero if perturbation retry decoded this CW
     std::vector<int> harq_attempts;          // Soft-combine attempts contributing to this CW
     bool fixed_frame = false;   // true for OFDM fixed-CW frames without CW1+ markers
@@ -1159,9 +1147,8 @@ Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count
 CodewordStatus decodeTurboFixedFrame(const std::vector<float>& air_soft, CodeRate rate,
                                      int cw_count, Bytes* hard_info_bytes = nullptr);
 
-/** The status of a turbo data frame before its decode (vectors sized cw, failed; per-air-block
- *  pre-FEC |LLR| summaries filled). */
-CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_count);
+/** The status of a turbo data frame before its decode (vectors sized cw, every entry failed). */
+CodewordStatus turboFrameStatusShell(int cw_count);
 
 /**
  * Create a fixed-size data frame.

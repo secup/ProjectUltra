@@ -9,9 +9,6 @@ namespace ultra {
 
 namespace {
 
-constexpr int SUBBLOCK_SIZE = 27;
-constexpr int BLOCK_COLS = 24;
-
 using ldpc_802_11n::CodeParams;
 
 } // anonymous namespace
@@ -87,18 +84,16 @@ struct LDPCDecoder::Impl {
         int m = params.parity_bits;
         int n = k + m;
 
-        // Try 802.11n standard matrix first
+        // The rate's base matrix (ldpc_802_11n.hpp: 802.11n R1/2..R5/6 and the custom QC R1/4;
+        // every rate a frame uses has one)
         const int* base_data = ldpc_802_11n::getBaseData(rate);
         if (base_data) {
-            // Use IEEE 802.11n standard code
-            // The expanded H matrix has optimized cycle structure (girth >= 6)
-            // which dramatically reduces false convergence in BP decoding
             auto expanded = ldpc_802_11n::expand(rate, lifting_size);
             H_rows = std::move(expanded.H_rows);
             H_cols = std::move(expanded.H_cols);
         } else {
-            // Fallback: random PRNG-based construction for R1/4
-            // Produces H = [H_data | I]
+            // Fallback for a rate without a base matrix (R1/3, R7/8: never selected or forced):
+            // random PRNG-based construction at the R1/2 geometry, H = [H_data | I]
             std::mt19937 rng(0x12345678 + static_cast<int>(rate));
 
             H_rows.clear();
@@ -268,20 +263,6 @@ LDPCDecoder::LDPCDecoder(CodeRate rate, int lifting_size)
 
 LDPCDecoder::~LDPCDecoder() = default;
 
-Bytes LDPCDecoder::decode(ByteSpan coded_data) {
-    std::vector<float> llrs;
-    llrs.reserve(coded_data.size() * 8);
-
-    for (uint8_t byte : coded_data) {
-        for (int b = 7; b >= 0; --b) {
-            uint8_t bit = (byte >> b) & 1;
-            llrs.push_back(bit ? -6.0f : 6.0f);
-        }
-    }
-
-    return decodeSoft(llrs);
-}
-
 Bytes LDPCDecoder::decodeSoft(std::span<const float> llrs) {
     if (llrs.empty()) {
         impl_->last_success = false;
@@ -428,10 +409,6 @@ void LDPCDecoder::setRate(CodeRate rate) {
     impl_->rate = rate;
     impl_->params = ldpc_802_11n::codeParams(rate, impl_->lifting_size);
     impl_->buildMatrix();
-}
-
-CodeRate LDPCDecoder::getRate() const {
-    return impl_->rate;
 }
 
 void LDPCDecoder::setMaxIterations(int max_iter) {

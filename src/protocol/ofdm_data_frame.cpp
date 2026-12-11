@@ -237,7 +237,7 @@ v2::CodewordStatus decodeStatus(const std::vector<float>& air_soft, CodeRate rat
     // decode attempt, as decodeFixedFrame counts the LDPC fixed frames).
     ultra::timing::ScopedTimer _profile_(
         ultra::timing::globalDecoderProfile().decode_fixed_frame_total);
-    v2::CodewordStatus status = v2::turboFrameStatusShell(air_soft, cw_count);
+    v2::CodewordStatus status = v2::turboFrameStatusShell(cw_count);
     DecodeResult d = decode(std::span<const float>(air_soft.data(), air_soft.size()), rate,
                             cw_count, src_hash, dst_hash, session_known);
     std::fill(status.iterations.begin(), status.iterations.end(), d.iterations);
@@ -263,7 +263,7 @@ v2::CodewordStatus decodeStatusSeedSearch(const std::vector<float>& air_soft, Co
                                           bool solve, SeedSearchResult* detail) {
     ultra::timing::ScopedTimer _profile_(
         ultra::timing::globalDecoderProfile().decode_fixed_frame_total);
-    v2::CodewordStatus status = v2::turboFrameStatusShell(air_soft, cw_count);
+    v2::CodewordStatus status = v2::turboFrameStatusShell(cw_count);
     SeedSearchResult d = decodeSeedSearch(std::span<const float>(air_soft.data(), air_soft.size()),
                                           rate, cw_count, hypotheses, solve);
     std::fill(status.iterations.begin(), status.iterations.end(), d.decoded.iterations);

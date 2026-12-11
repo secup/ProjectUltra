@@ -13,6 +13,67 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: FEC and framing, dead API (Layer 4 slice 2)
+
+**What was dead, and why it is provably unreachable** (no caller in src/, tools/ or tests/; the build
+without them is the proof for each):
+- `v2::ControlFrame::makeConnect`, `makeConnectAck`, `makeConnectAckByHash`, `makeConnectNakByHash`:
+  every handshake frame is a `ConnectFrame` (`ConnectFrame::makeConnect*`); the 20-byte ControlFrame
+  forms had no caller.
+- `v2::CodewordStatus::llr_abs_mean/min/p10/p50/p90`: written by `decodeFixedFrame` and
+  `turboFrameStatusShell`, read by nothing since their copies on `DecodeResult` went (Layer 5 slice 1).
+  `turboFrameStatusShell` sorted each 648-bit block of every OFDM data frame (five percentiles per
+  block) on the decode thread to fill them; it now only sizes the status, and its `air_soft` parameter
+  went with the loop (`ofdm_frame::decodeStatus` / `decodeStatusSeedSearch` updated). `decodeFixedFrame`
+  keeps its per-codeword |LLR| summary for its log line (mean / p10 / p50 / p90; the minimum was never
+  logged and is no longer computed).
+- `LDPCDecoder::decode(ByteSpan)` (a hard-decision decode at +-6 LLR), `LDPCEncoder::getRate()`,
+  `LDPCDecoder::getRate()` (`include/ultra/fec.hpp`). `LDPCCodec::getRate` (the `ICodec`) is its own
+  function and stays.
+- `ldpc_802_11n::expand(CodeRate)`, the Z=27 one-argument overload (`expand(rate, Zp)` is a KEEP entry
+  and stays).
+- `FrameInterleaver::tables_initialized_`: written by `buildDefaultTables`, never read (`std::call_once`
+  guards the cache).
+- `SUBBLOCK_SIZE` / `BLOCK_COLS` in `ldpc_encoder.cpp` and `ldpc_decoder.cpp`: never used.
+- `fec::turbo::whitening` / `infoBits`: declared "exposed for tests / tools" in `turbo_codec.hpp`, used
+  only inside `turbo_codec.cpp`; now file-local. `splitmix64Next` stays public (tools/sc_narrow_bench).
+
+**Stale comments fixed:**
+- `ldpc_encoder.cpp` / `ldpc_decoder.cpp` said R1/4 uses the random PRNG construction because "no
+  802.11n matrix exists": R1/4 has its own QC base matrix (`BASE_R14`, `ldpc_802_11n.hpp:102`); the
+  random H serves only R1/3 and R7/8, which nothing selects or forces (`v2::isImplementedCodeRate`).
+- `FrameInterleaver`: the rotation's DQPSK MSB/LSB rationale was written for the deleted OFDM LDPC data
+  frame; the comments now name the frames it serves (the 2-codeword MC-DPSK CONNECT family; a
+  1-codeword frame skips it), show the rotated pattern, and say the 4-codeword default serves only the
+  overloads without a count (tests).
+- REMOVAL_BACKLOG's 2026-12-04 multi-codeword row still listed `ConnectFrame::makeDisconnect` and the
+  OFDM encoder's ConnectFrame `total_cw` patch as candidates: both went 2026-12-04 (bc102c4e).
+
+**Kept, with the reason:**
+- Test-only API (no production caller; tests call it, so deleting means moving the tests first):
+  `ControlFrame::makeConnectNak` (CTest DualListenEngine sends one), `decodeTurboFixedFrame`,
+  `ChannelReport` / `PHYMaskHeader` and their helpers, the `Interleaver` class,
+  `FrameInterleaver::interleaveSoft` and the count-less 4-codeword overloads with their static cache,
+  `NackPayload::isFailed`, `SoftCombineBuffer::setTTL`.
+- Outside this slice's files, reported: `StreamingEncoder::encodeChirpPreamble` (no caller) and the
+  unused `class LDPCDecoder;` forward declaration in `src/ofdm/demodulator_impl.hpp`.
+- Slice 3 (the CW1+ KEEP conflict) not touched.
+
+**Verification:**
+- Fresh Release configure + build (no compile error anywhere: nothing called the deleted API).
+- CTest TxGolden passes; `tools/tx_golden_compare.sh` against the reference build (0ca09353):
+  TX IDENTICAL, 238 cases.
+- Replay corpus (32 bundles, 476 frames), the reference build against this one: `--compare`
+  IDENTICAL, 32/32 SAME.
+- `ctest --test-dir build --output-on-failure -j3`: 251/251 pass, including the 10
+  EngineTraceFixture replays, ProtocolHarness, FrameV2, LongLiftLDPC, OfdmCompactFrame and
+  DualListenEngine.
+- MAP: the §3 LDPC / turbo / control-frame / descriptor / callsign-codec / close-state rows' file:line
+  (shifted by the deletions, or already off), §7 item 5q (5i's note on the `CodewordStatus` fields);
+  REMOVAL_BACKLOG completed-removals row.
+
+---
+
 ## 2026-12-11: PHY waveforms, names and comments (Layer 3 slice 2)
 
 **Renames** (mechanical: every user updated; the wire name CarrierLDPC V1, `BURST_FLAG_CARRIER_LDPC`, the
@@ -147,7 +208,7 @@ nothing in src/psk/, src/sync/, src/protocol/ or src/fec/ changed):
   `DecodeAlignedResult::per_symbol_confidence`, and `ToneBurstAckMonitor`'s `crcDomain`,
   `frequencyPriorHz`, `frequencyHalfWidthHz` and `config()`.
 
-**Kept, with the reason** (MAP §7 5m):
+**Kept, with the reason** (MAP §7 5o):
 - `SyncResult::gap_error_samples` (written by both waveforms, read by nothing): deleting it edits
   `mc_dpsk_waveform.cpp` beyond a virtual removal, outside this slice's MC-DPSK scope.
 - `IWaveform::setTxFrequencyOffset` and `WaveformCapabilities::requires_pilots`: CTest

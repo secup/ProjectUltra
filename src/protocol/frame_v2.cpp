@@ -182,9 +182,9 @@ bool fixedFramePayloadIsValid(const Bytes& frame_data) {
                : v2::DataFrame::deserialize(frame_data).has_value();
 }
 
+// A codeword's pre-FEC |LLR| distribution, for decodeFixedFrame's per-codeword log line.
 struct LlrAbsSummary {
     float mean = 0.0f;
-    float min = 0.0f;
     float p10 = 0.0f;
     float p50 = 0.0f;
     float p90 = 0.0f;
@@ -199,12 +199,10 @@ LlrAbsSummary summarizeAbsLlrs(const std::vector<float>& llrs) {
     std::vector<float> abs_values;
     abs_values.reserve(llrs.size());
     double sum = 0.0;
-    float min_value = std::numeric_limits<float>::max();
     for (float llr : llrs) {
         const float a = std::abs(llr);
         abs_values.push_back(a);
         sum += static_cast<double>(a);
-        min_value = std::min(min_value, a);
     }
 
     std::sort(abs_values.begin(), abs_values.end());
@@ -218,7 +216,6 @@ LlrAbsSummary summarizeAbsLlrs(const std::vector<float>& llrs) {
     };
 
     out.mean = static_cast<float>(sum / static_cast<double>(llrs.size()));
-    out.min = min_value;
     out.p10 = percentile(0.10f);
     out.p50 = percentile(0.50f);
     out.p90 = percentile(0.90f);
@@ -735,33 +732,6 @@ ControlFrame ControlFrame::makeModeChange(const std::string& src, const std::str
     return f;
 }
 
-ControlFrame ControlFrame::makeConnect(const std::string& src, const std::string& dst,
-                                        uint8_t mode_capabilities, uint8_t preferred_mode) {
-    ControlFrame f;
-    f.type = FrameType::CONNECT;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = hashCallsign(dst);
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    f.payload[0] = mode_capabilities;  // Our supported modes
-    f.payload[1] = preferred_mode;     // Our preferred mode
-    return f;
-}
-
-ControlFrame ControlFrame::makeConnectAck(const std::string& src, const std::string& dst,
-                                           uint8_t negotiated_mode) {
-    ControlFrame f;
-    f.type = FrameType::CONNECT_ACK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = hashCallsign(dst);
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    f.payload[0] = negotiated_mode;
-    return f;
-}
-
 ControlFrame ControlFrame::makeConnectNak(const std::string& src, const std::string& dst) {
     ControlFrame f;
     f.type = FrameType::CONNECT_NAK;
@@ -769,31 +739,6 @@ ControlFrame ControlFrame::makeConnectNak(const std::string& src, const std::str
     f.seq = 0;
     f.src_hash = hashCallsign(src);
     f.dst_hash = hashCallsign(dst);
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    return f;
-}
-
-// Hash-based factory methods (for responding when callsign is unknown)
-ControlFrame ControlFrame::makeConnectAckByHash(const std::string& src, uint32_t dst_hash,
-                                                 uint8_t negotiated_mode) {
-    ControlFrame f;
-    f.type = FrameType::CONNECT_ACK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = dst_hash & 0xFFFFFF;
-    std::memset(f.payload, 0, PAYLOAD_SIZE);
-    f.payload[0] = negotiated_mode;
-    return f;
-}
-
-ControlFrame ControlFrame::makeConnectNakByHash(const std::string& src, uint32_t dst_hash) {
-    ControlFrame f;
-    f.type = FrameType::CONNECT_NAK;
-    f.flags = Flags::VERSION_V2;
-    f.seq = 0;
-    f.src_hash = hashCallsign(src);
-    f.dst_hash = dst_hash & 0xFFFFFF;
     std::memset(f.payload, 0, PAYLOAD_SIZE);
     return f;
 }
@@ -1682,11 +1627,8 @@ Bytes encodeTurboFixedFrame(const Bytes& frame_data, CodeRate rate, int cw_count
     return fec::turbo::encode(padFixedFrameInfo(frame_data, total_info_bytes), air_bits);
 }
 
-CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_count) {
-    cw_count = sanitizeFixedFrameCodewords(cw_count);
-    const size_t block = static_cast<size_t>(kLdpcCodewordBits);
-    const size_t air_bits = static_cast<size_t>(cw_count) * block;
-    const size_t n = static_cast<size_t>(cw_count);
+CodewordStatus turboFrameStatusShell(int cw_count) {
+    const size_t n = static_cast<size_t>(sanitizeFixedFrameCodewords(cw_count));
 
     CodewordStatus status;
     status.fixed_frame = true;
@@ -1694,27 +1636,8 @@ CodewordStatus turboFrameStatusShell(const std::vector<float>& air_soft, int cw_
     status.data.assign(n, Bytes{});
     status.iterations.assign(n, 0);
     status.unsatisfied_checks.assign(n, 1);
-    status.llr_abs_mean.assign(n, 0.0f);
-    status.llr_abs_min.assign(n, 0.0f);
-    status.llr_abs_p10.assign(n, 0.0f);
-    status.llr_abs_p50.assign(n, 0.0f);
-    status.llr_abs_p90.assign(n, 0.0f);
     status.used_perturbation.assign(n, 0);
     status.harq_attempts.assign(n, 1);
-    if (air_soft.size() < air_bits) {
-        return status;
-    }
-    // Per-air-block pre-FEC |LLR| summaries keep the LDPC-era diagnostics meaningful.
-    for (size_t i = 0; i < n; ++i) {
-        const std::vector<float> blk(air_soft.begin() + static_cast<std::ptrdiff_t>(i * block),
-                                     air_soft.begin() + static_cast<std::ptrdiff_t>((i + 1) * block));
-        const auto s = summarizeAbsLlrs(blk);
-        status.llr_abs_mean[i] = s.mean;
-        status.llr_abs_min[i] = s.min;
-        status.llr_abs_p10[i] = s.p10;
-        status.llr_abs_p50[i] = s.p50;
-        status.llr_abs_p90[i] = s.p90;
-    }
     return status;
 }
 
@@ -1723,7 +1646,7 @@ CodewordStatus decodeTurboFixedFrame(const std::vector<float>& air_soft, CodeRat
     cw_count = sanitizeFixedFrameCodewords(cw_count);
     const size_t air_bits = static_cast<size_t>(cw_count * kLdpcCodewordBits);
     const size_t n = static_cast<size_t>(cw_count);
-    CodewordStatus status = turboFrameStatusShell(air_soft, cw_count);
+    CodewordStatus status = turboFrameStatusShell(cw_count);
     if (air_soft.size() < air_bits) {
         return status;
     }
@@ -1800,11 +1723,6 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
     status.data.resize(static_cast<size_t>(cw_count));
     status.iterations.assign(static_cast<size_t>(cw_count), 0);
     status.unsatisfied_checks.assign(static_cast<size_t>(cw_count), -1);
-    status.llr_abs_mean.assign(static_cast<size_t>(cw_count), 0.0f);
-    status.llr_abs_min.assign(static_cast<size_t>(cw_count), 0.0f);
-    status.llr_abs_p10.assign(static_cast<size_t>(cw_count), 0.0f);
-    status.llr_abs_p50.assign(static_cast<size_t>(cw_count), 0.0f);
-    status.llr_abs_p90.assign(static_cast<size_t>(cw_count), 0.0f);
     status.used_perturbation.assign(static_cast<size_t>(cw_count), 0);
     status.harq_attempts.assign(static_cast<size_t>(cw_count), 0);
 
@@ -1859,11 +1777,6 @@ CodewordStatus decodeFixedFrame(const std::vector<float>& interleaved_soft, Code
         status.decoded[i] = success;
         status.iterations[i] = result.iterations;
         status.unsatisfied_checks[i] = result.unsatisfied_checks;
-        status.llr_abs_mean[i] = llr_summary.mean;
-        status.llr_abs_min[i] = llr_summary.min;
-        status.llr_abs_p10[i] = llr_summary.p10;
-        status.llr_abs_p50[i] = llr_summary.p50;
-        status.llr_abs_p90[i] = llr_summary.p90;
         status.used_perturbation[i] = result.used_perturbation ? 1 : 0;
         status.harq_attempts[i] = 1;
         if (success) {

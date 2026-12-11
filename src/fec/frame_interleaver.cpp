@@ -10,7 +10,6 @@ namespace fec {
 // Static member definitions (cache only for the default NUM_CODEWORDS x 648 config)
 std::vector<int> FrameInterleaver::interleave_table_;
 std::vector<int> FrameInterleaver::deinterleave_table_;
-bool FrameInterleaver::tables_initialized_ = false;
 
 int FrameInterleaver::sanitizeCodewordCount(int codeword_count) {
     // The table builder is fully generic in (codeword_count, bits_per_codeword);
@@ -57,27 +56,20 @@ void FrameInterleaver::ensureTablesInitialized() {
 
 void FrameInterleaver::buildDefaultTables() {
 
-    // Build permutation tables for rotating round-robin interleaving.
+    // Build permutation tables for rotating round-robin interleaving (buildTables):
+    //   interleaved_idx = bit * N + (cw + bit) % N    (N codewords)
     //
-    // For DQPSK, each carrier produces 2 bits with different reliability:
-    //   MSB (sin-based): ±90° decision margin → more reliable
-    //   LSB (cos-based): ±45° decision margin → less reliable
-    //
-    // Simple round-robin (bit*4 + cw) assigns CW0,CW2 always to MSB and
-    // CW1,CW3 always to LSB, creating a systematic reliability imbalance.
-    //
-    // Fix: rotate CW assignment by LDPC bit position:
-    //   interleaved_idx = bit * 4 + (cw + bit) % 4
-    //
-    // This ensures each CW gets 50% MSB + 50% LSB positions over every
-    // 4 LDPC bit positions, equalizing reliability across all codewords.
+    // The rotation was designed for the deleted OFDM LDPC fixed frame on DQPSK, whose two bits
+    // per carrier differ in reliability (MSB +-90 deg margin, LSB +-45 deg): a plain round-robin
+    // (bit*N + cw) put the same codewords on the weak bit every time. Rotating by the LDPC bit
+    // position gives every codeword the same share of both. The frames interleaved today (the
+    // MC-DPSK CONNECT family, kConnectFrameCodewords) carry one bit per carrier, where the
+    // rotation changes nothing about reliability.
     //
     // The cache covers only the default NUM_CODEWORDS x BITS_PER_CODEWORD frame;
     // any other (codeword_count, bits_per_codeword) builds a local table.
 
     buildTables(NUM_CODEWORDS, BITS_PER_CODEWORD, interleave_table_, deinterleave_table_);
-
-    tables_initialized_ = true;
 }
 
 std::vector<uint8_t> FrameInterleaver::interleave(

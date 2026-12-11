@@ -8,21 +8,16 @@ namespace ultra {
 /**
  * LDPC Encoder
  *
- * For R1/2, R2/3, R3/4, R5/6: uses IEEE 802.11n standard base matrices (Z=27, n=648).
- * These have optimized cycle structure (girth >= 6) for excellent BP decoding.
+ * Every rate with a base matrix (ldpc_802_11n.hpp: the IEEE 802.11n R1/2, R2/3, R3/4, R5/6 and the
+ * custom QC R1/4, Z=27, n=648): H = [A | B], systematic encoding parity = B^{-1} * A * info (mod 2),
+ * B^{-1}*A precomputed at construction via Gaussian elimination.
  *
- * For R1/4: uses a random PRNG-based construction (no 802.11n matrix exists for this rate).
- * R1/4 has enough redundancy that the random code works adequately.
- *
- * Code structure: H = [A | B], systematic encoding: parity = B^{-1} * A * info (mod 2)
- * For standard rates, B^{-1}*A is precomputed at construction via Gaussian elimination.
- * For R1/4 (H = [H_data | I]), parity = H_data * info directly.
+ * A rate without a base matrix (R1/3, R7/8: never selected or forced, v2::isImplementedCodeRate)
+ * gets a random PRNG-based H = [H_data | I] at the R1/2 geometry (ldpc_rate_blocks.hpp), parity =
+ * H_data * info directly.
  */
 
 namespace {
-
-constexpr int SUBBLOCK_SIZE = 27;
-constexpr int BLOCK_COLS = 24;
 
 using ldpc_802_11n::CodeParams;
 
@@ -36,8 +31,8 @@ struct LDPCEncoder::Impl {
     // Encoding matrix: for each parity bit i, encoding_rows[i] lists which
     // info bit indices to XOR together to produce parity bit i.
     //
-    // For 802.11n codes: derived from B^{-1} * A via Gaussian elimination
-    // For random codes (R1/4): same as H_data rows (since H = [H_data | I])
+    // For a base-matrix code: derived from B^{-1} * A via Gaussian elimination
+    // For the random code (no base matrix): same as H_data rows (since H = [H_data | I])
     std::vector<std::vector<int>> encoding_rows;
 
     Impl(CodeRate r, int Z) : rate(r), lifting_size(Z), params(ldpc_802_11n::codeParams(r, Z)) {
@@ -48,16 +43,15 @@ struct LDPCEncoder::Impl {
         int k = params.info_bits;
         int m = params.parity_bits;
 
-        // Try 802.11n standard matrix first
+        // The rate's base matrix (every rate a frame uses has one)
         const int* base_data = ldpc_802_11n::getBaseData(rate);
         if (base_data) {
-            // Use IEEE 802.11n standard code
             auto expanded = ldpc_802_11n::expand(rate, lifting_size);
             encoding_rows = std::move(expanded.enc_rows);
             return;
         }
 
-        // Fallback: random PRNG-based construction for R1/4
+        // Fallback for a rate without a base matrix: random PRNG-based construction
         // This produces H = [H_data | I] where encoding_rows = H_data rows
         encoding_rows.clear();
         encoding_rows.resize(m);
@@ -172,10 +166,6 @@ Bytes LDPCEncoder::encode(ByteSpan data) {
     }
 
     return output;
-}
-
-CodeRate LDPCEncoder::getRate() const {
-    return impl_->rate;
 }
 
 void LDPCEncoder::setRate(CodeRate rate) {

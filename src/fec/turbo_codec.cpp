@@ -321,6 +321,9 @@ uint64_t splitmix64Next(uint64_t& state) {
     return z ^ (z >> 31);
 }
 
+namespace {
+
+// The info block's whitening sequence (nbytes bytes, SplitMix64 from kDomainWhitening).
 std::vector<uint8_t> whitening(size_t nbytes) {
     std::vector<uint8_t> w(nbytes);
     uint64_t st = kDomainWhitening;
@@ -333,17 +336,7 @@ std::vector<uint8_t> whitening(size_t nbytes) {
     return w;
 }
 
-const Tables& tables(int K, int N) {
-    std::lock_guard<std::mutex> lock(g_tables_mu);
-    auto& cache = tableCache();
-    auto it = cache.find({K, N});
-    if (it != cache.end()) return *it->second;
-    auto built = buildTables(K, N);
-    const Tables& ref = *built;
-    cache.emplace(std::make_pair(K, N), std::move(built));
-    return ref;
-}
-
+// The K info bits (after whitening + CRC) for a payload: the encoder's input.
 std::vector<uint8_t> infoBits(const Bytes& info_bytes, uint32_t crc_seed) {
     const auto w = whitening(info_bytes.size());
     Bytes s(info_bytes.size());
@@ -358,6 +351,19 @@ std::vector<uint8_t> infoBits(const Bytes& info_bytes, uint32_t crc_seed) {
         for (int b = 0; b < 8; ++b) bits[i * 8 + static_cast<size_t>(b)] = (s[i] >> (7 - b)) & 1u;
     }
     return bits;
+}
+
+}  // namespace
+
+const Tables& tables(int K, int N) {
+    std::lock_guard<std::mutex> lock(g_tables_mu);
+    auto& cache = tableCache();
+    auto it = cache.find({K, N});
+    if (it != cache.end()) return *it->second;
+    auto built = buildTables(K, N);
+    const Tables& ref = *built;
+    cache.emplace(std::make_pair(K, N), std::move(built));
+    return ref;
 }
 
 Bytes encode(const Bytes& info_bytes, int air_bits, uint32_t crc_seed) {
