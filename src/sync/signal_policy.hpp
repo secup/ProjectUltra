@@ -281,7 +281,13 @@ inline LightSyncThresholds lightSyncThresholds(bool is_coherent,
         thresholds.weak_floor = 0.45f;
     }
 
-    if (connected && !is_narrowband && narrow_expected_window &&
+    // Any bandwidth: the descriptor locates a 500 Hz group start as exactly as a wideband one.
+    // Until 2026-12-11 the 500 Hz grid was excluded here (written 2026-05-20, when 500 Hz ran
+    // differential DQPSK on its own 0.50 / 0.40 gate). Coherent since 2026-11-10, its QPSK frames
+    // fell into the cold 0.90 gate above with no WARM position gate: a group-start member at a 0 dB
+    // channel (light LTS ~0.30) was never acquired, and a light-anchored hole repair of member 1
+    // was lost on every resend (BUG-NARROW-WARM-GROUP-START-COLD-GATE).
+    if (connected && narrow_expected_window &&
         wide_window_samples > narrow_window_samples && narrow_window_samples > 0) {
         thresholds.narrow_expected_window = true;
         thresholds.false_positive_window_reduction =

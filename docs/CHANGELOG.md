@@ -79,6 +79,36 @@ log), `ModemEngine::physicalSnrStats` (CTest readout), the crest table (CTest `T
 - Full CTest: 219/219 (`ctest -j3`, 1265 s, beside a GUI A/B in other trees). No throughput A/B of its own:
   the slice changes no decision (Step A replayed every recorded input to the same outputs).
 
+---
+
+## 2026-12-11: A 500 Hz group start is found where its descriptor says it is (BUG-NARROW-WARM-GROUP-START-COLD-GATE)
+
+**What broke:** the landing A/B (main e9b67e27 vs 1d51f0b0) failed 500 Hz AWGN 0 dB, seed 42: from 120 s on,
+member 1 of every burst failed (0/8 codewords) and member 2 decoded (8/8), ~30 bursts in a row at R2/3,
+R1/2 and R1/4, until the gate's ceiling. Each burst was the sender's repair of one hole: [the lost frame,
+a pad]. The receiver decoded the descriptor, searched member 1's LTS in the narrow predicted window, found
+it where predicted (59 samples off) at corr 0.30 and rejected it against **0.90**, the cold-acquisition
+gate for coherent QPSK; it then locked member 2 as a late join, erased member 1, and ACKed "member 1
+missing" - which the sender repaired with the same light-anchored burst, forever.
+`signal_policy::lightSyncThresholds` gives a descriptor-located group start the WARM floor (0.50) and the
+WARM position gate (process at the predicted position, the decoder's CRC judges) - but only when
+`!is_narrowband`: written 2026-05-20, when 500 Hz ran differential DQPSK on its own 0.50 / 0.40 gate.
+Coherent since 2026-11-10, 500 Hz QPSK fell into the 0.90 branch with no position gate. Main hid it: its
+late join filed member 2 as member 1 (BUG-LATE-JOIN-MEMBER-INDEX, fixed 2026-12-11 in a9b78afc), the
+garbled ACK made the sender time out and resend with the full chirp anchor, which the receiver finds.
+With the late join right, the hole repair never escalates.
+
+**What changed:** the narrow predicted-window rule applies at any bandwidth (`signal_policy.hpp`): a 500 Hz
+coherent group start takes `kWarmWindowCoherentFloor` and the position gate, a 500 Hz dense-rung one the
+window-narrowed 500 Hz gate, exactly as wideband. Wideband is unchanged (the removed condition excluded
+only the 500 Hz grid).
+
+**Test verification:** CTest `StreamingSignalPolicy` pins both 500 Hz cases. GUI gate, 500 Hz, 2 KB, on this
+build: 6/6 PASS, no late join in any: AWGN 0 dB seeds 42 / 43 / 44 101 / 100 / 99 s
+(seed 42 FAILED at 625 s before the fix; main 152 s), AWGN -2 dB seed 42 113 s, ITU Good 5 dB seeds 42 / 43
+123 / 197 s. The position gate fired 2-4 times per session, at each group start whose member-1 LTS read
+below the floor. The landing A/B's 500 Hz cases re-run on the fixed head.
+
 ## 2026-12-11: What the operator, the host and the peer see is the channel SNR (slice 3d)
 
 **What broke** (BUG-OPERATOR-SNR-MIXED-SCALES): nothing shown or sent read the certified channel SNR.

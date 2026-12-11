@@ -158,6 +158,20 @@ void test_light_sync_thresholds() {
     CHECK(warm.min_confidence > 0.24f && warm.min_confidence < 0.26f,
           "warm threshold should land near 0.25 for the current narrow window");
 
+    // The 500 Hz grid's group start is descriptor-located too (BUG-NARROW-WARM-GROUP-START-COLD-GATE):
+    // its coherent QPSK frame gets the WARM floor and the position gate, not the cold 0.90 gate.
+    auto narrow_warm_coherent = lightSyncThresholds(true, true, true, 0, true, 9600, 6656);
+    CHECK(narrow_warm_coherent.narrow_expected_window,
+          "500 Hz warm window must enable the position gate");
+    CHECK_CLOSE(narrow_warm_coherent.min_confidence, kWarmWindowCoherentFloor, 0.0001f,
+                "500 Hz coherent group start takes the WARM floor, not 0.90");
+    auto narrow_warm_dense = lightSyncThresholds(false, true, true, 0, true, 9600, 6656);
+    CHECK(narrow_warm_dense.narrow_expected_window,
+          "500 Hz dense-rung warm window must enable the position gate");
+    CHECK_CLOSE(narrow_warm_dense.min_confidence,
+                deriveNarrowWindowMagnitudeThreshold(0.50f, 9600, 6656), 0.0001f,
+                "500 Hz dense-rung warm threshold narrows from the 500 Hz gate");
+
     auto disconnected = lightSyncThresholds(false, false, false, 0);
     CHECK_CLOSE(disconnected.min_confidence, 0.65f, 0.0001f, "disconnected threshold");
     CHECK_CLOSE(disconnected.weak_floor, 0.55f, 0.0001f, "disconnected weak floor");
