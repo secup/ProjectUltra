@@ -748,6 +748,19 @@ if(TARGET ultra_modem_engine_tools)
     target_link_libraries(test_snr_truth PRIVATE ultra_modem_engine_tools)
     add_test(NAME SnrTruth COMMAND test_snr_truth)
     set_tests_properties(SnrTruth PROPERTIES LABELS slow TIMEOUT 1200)
+    # The same on a linear transmitter: the decoding (data-aided) SNRs judged against the channel.
+    add_test(NAME SnrTruthLinearTx COMMAND test_snr_truth)
+    set_tests_properties(SnrTruthLinearTx PROPERTIES LABELS slow TIMEOUT 1200
+                         ENVIRONMENT "ULTRA_PEAK_CONTROL=0")
+    # The same for every OFDM SNR (the LTS meter, the EVM SNR, the per-carrier readings): wideband
+    # rungs and 500 Hz, on the production TX and on a linear one.
+    add_executable(test_snr_truth_ofdm test_snr_truth_ofdm.cpp)
+    target_link_libraries(test_snr_truth_ofdm PRIVATE ultra_modem_engine_tools)
+    add_test(NAME SnrTruthOfdm COMMAND test_snr_truth_ofdm)
+    set_tests_properties(SnrTruthOfdm PROPERTIES LABELS slow TIMEOUT 1200)
+    add_test(NAME SnrTruthOfdmLinearTx COMMAND test_snr_truth_ofdm)
+    set_tests_properties(SnrTruthOfdmLinearTx PROPERTIES LABELS slow TIMEOUT 1200
+                         ENVIRONMENT "ULTRA_PEAK_CONTROL=0")
 endif()
 
 add_executable(test_streaming_signal_policy test_streaming_signal_policy.cpp

@@ -9,15 +9,17 @@
 
 namespace ultra {
 
-// A 16-FSK frame's reading over a DBPSK frame's on the same channel, on the production TX path (GUI gate,
-// `--tx-model hardware`): the DBPSK CONNECT (8-carrier sum, h = 6 control clip) reads 5.3-5.8 dB
-// below the channel at 0 and 20 dB (the gate's level log: its payload 5.45 dB under the noise reference),
-// 16-FSK (constant envelope at the peak) 0.4-0.7 dB above it at -12..-8 dB. Its readings are reported less
-// this, so every MC-DPSK threshold calibrated on DPSK readings holds. (tools/lowsnr_floor, which peak-
-// normalizes a frame without the TX chain's filter and level stages, measures only 1.9 dB.)
-// Readings are taken on the reference FIR's noise bandwidth (in_band::noiseBandwidthHz), on which the
-// measured spread is 6.2-7.0 dB; a nominal 2900 Hz would read 16-FSK 0.46 dB low against DBPSK.
-inline constexpr float kMfskOverDbpskReadingDb = 6.5f;
+// A 16-FSK payload's in-band level over the DBPSK CONNECT's data span, both leaving the production TX
+// (ModemEngine: peak control, the chirp lift, the TX filter) at one peak: the 16-FSK payload is constant
+// envelope at the peak, the CONNECT's 8-carrier sum (h = 6 control clip) rides below it. A 16-FSK frame's
+// readings are reported less this, on the DBPSK control scale every MC-DPSK threshold was calibrated on.
+// MEASURED on the TX render: CTest SnrTruth prints it ("16-FSK payload over the DBPSK CONNECT's data
+// span, same peak": +7.06 dB; +9.11 on a linear TX). It was 6.5 until 2026-12-10, fitted on the GUI gate
+// to readings that carried the 16-FSK estimator's own errors (BUG-MFSK-READING-CEILING, fixed); with the
+// estimator certified against the truth the constant is the TX level gap alone. To be replaced by the
+// one-scale channel SNR (every span's level below the peak, measured; docs/KNOWN_BUGS.md
+// BUG-FOLLOW-ENTRY-TWO-SCALES).
+inline constexpr float kMfskOverDbpskReadingDb = 7.06f;
 
 // Configuration for multi-carrier DPSK
 struct MultiCarrierDPSKConfig {

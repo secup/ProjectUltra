@@ -12,6 +12,7 @@ namespace {
 struct RateEntry {
     std::vector<float> coeffs;
     double noise_bandwidth_hz = 0.0;
+    double rho2_sum = 0.0;  // sum over every lag of the output's squared normalized autocorrelation
 };
 
 RateEntry makeEntry(double fs) {
@@ -20,6 +21,15 @@ RateEntry makeEntry(double fs) {
     double sum_h2 = 0.0;
     for (const float h : e.coeffs) sum_h2 += static_cast<double>(h) * static_cast<double>(h);
     e.noise_bandwidth_hz = sum_h2 * fs / 2.0;
+    const size_t n = e.coeffs.size();
+    for (size_t k = 0; k < n; ++k) {
+        double r = 0.0;
+        for (size_t i = 0; i + k < n; ++i) {
+            r += static_cast<double>(e.coeffs[i]) * static_cast<double>(e.coeffs[i + k]);
+        }
+        const double rho = sum_h2 > 0.0 ? r / sum_h2 : 0.0;
+        e.rho2_sum += (k == 0 ? 1.0 : 2.0) * rho * rho;
+    }
     return e;
 }
 
@@ -42,6 +52,29 @@ const std::vector<float>& coefficients(double fs) { return entryFor(fs).coeffs; 
 FIRFilter filter(double fs) { return FIRFilter(entryFor(fs).coeffs); }
 
 double noiseBandwidthHz(double fs) { return entryFor(fs).noise_bandwidth_hz; }
+
+double powerResponse(double hz, double fs) {
+    const std::vector<float>& h = entryFor(fs).coeffs;
+    double re = 0.0, im = 0.0;
+    for (size_t i = 0; i < h.size(); ++i) {
+        const double ph = 2.0 * 3.14159265358979323846 * hz * static_cast<double>(i) / fs;
+        re += static_cast<double>(h[i]) * std::cos(ph);
+        im -= static_cast<double>(h[i]) * std::sin(ph);
+    }
+    return re * re + im * im;
+}
+
+double meanPowerResponse(const std::vector<float>& hz, double fs) {
+    if (hz.empty()) return 1.0;
+    double sum = 0.0;
+    for (const float f : hz) sum += powerResponse(static_cast<double>(f), fs);
+    return sum / static_cast<double>(hz.size());
+}
+
+double meanPowerRelativeSd(size_t outputs, double fs) {
+    if (outputs == 0) return 1.0;
+    return std::sqrt(2.0 * entryFor(fs).rho2_sum / static_cast<double>(outputs));
+}
 
 double noisePowerFraction(double fs) { return noiseBandwidthHz(fs) / (fs / 2.0); }
 

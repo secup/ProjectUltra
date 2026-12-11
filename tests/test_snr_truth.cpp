@@ -20,6 +20,17 @@
 // A 16-FSK frame publishes its physical and data-aided values less kMfskOverDbpskReadingDb (the
 // DBPSK control scale): they are judged with it added back, and the TX level gap that constant
 // stands for is measured here too (a 16-FSK payload over a DBPSK CONNECT's data span, same peak).
+//
+// What each estimate is certified as, and over what range (a reading outside it is printed, not judged):
+//   physical    the span's CHANNEL SNR (a power ratio: the TX clip does not enter it); -10..+40 dB.
+//   data-aided  the frame's DECODING SNR: it measures what the demodulator sees, the sender's clip
+//               distortion included, so it is judged against the channel truth only on a linear TX
+//               (CTest SnrTruthLinearTx, ULTRA_PEAK_CONTROL=0): DPSK -6..+20 dB (its ICI correction
+//               saturates above), 16-FSK -12..+16 dB (the tones' image cross-talk floors it at ~28 dB).
+//               On the production TX (CTest SnrTruth) it is printed beside the truth: the gap is the
+//               clip's distortion (DQPSK data at h = 0 sits ~4 dB in band: BUG-DQPSK-DATA-READING-FLOOR).
+//   training    -6..+16 dB: above, the rectangular-symbol fit leaves a model residual it reads as
+//               noise (BUG-MCDPSK-TRAINING-SNR-CEILING; the physical covers the same span).
 
 #include "gui/modem/modem_engine.hpp"
 #include "protocol/frame_v2.hpp"
@@ -27,6 +38,7 @@
 #include "psk/multi_carrier_dpsk_config.hpp"
 #include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
+#include "ultra/peak_control.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
 
@@ -53,7 +65,10 @@ constexpr float kReferenceRms = 0.3048f;  // the modem reference in-band RMS
 constexpr int kCodewords = 3;
 constexpr int kMcCarriers = 8;
 constexpr int kMcSymbolSamples = 1024;
-constexpr size_t kLeadSamples = 24000;
+// 2.5 s of noise before each burst: a receiver has its idle noise floor (SpectralCarrierSense needs
+// 1.4 s of blocks) before the first frame, as a station that has been listening does. 0.5 s left the
+// floor to learn from the burst itself and read it -4.6 dB off at one level.
+constexpr size_t kLeadSamples = 120000;
 constexpr size_t kTailSamples = 240000;
 constexpr size_t kFirDelay = (in_band::kTaps - 1) / 2;
 
@@ -422,15 +437,23 @@ int main() {
     }
     mfskScale();
 
-    std::printf("== judged ==\n");
+    // The data-aided readings are the channel's only on a linear TX: on the production TX they carry
+    // the clip, and are printed (an empty range) beside the truth.
+    const bool linear_tx = !peak_control::enabled();
+    std::printf("== judged (%s TX) ==\n", linear_tx ? "linear" : "production, peak-controlled");
     judge("CONNECT DBPSK", "physical", -6.0, 40.0, 1.0);
-    judge("CONNECT DBPSK", "training", -6.0, 40.0, 1.0);
-    judge("CONNECT DBPSK", "data-aided", -6.0, 40.0, 1.0);
+    judge("CONNECT DBPSK", "training", -6.0, 16.0, 1.0);
+    judge("CONNECT DBPSK", "data-aided", linear_tx ? -6.0 : 1.0, linear_tx ? 20.0 : 0.0, 1.0);
     for (const char* m : {"DBPSK", "DQPSK", "16FSK", "16FSK-F"}) {
         const std::string fam = std::string("MC-DPSK DATA ") + m;
+        const bool fsk = std::string(m).find("FSK") != std::string::npos;
         judge(fam, "physical", -10.0, 40.0, 1.0);
-        judge(fam, "data-aided", -12.0, 40.0, 1.0);
-        judge(fam, "training", -6.0, 40.0, 1.0);
+        if (fsk) {
+            judge(fam, "data-aided", -12.0, 16.0, 1.0);  // 16-FSK is constant envelope: never clipped
+        } else {
+            judge(fam, "data-aided", linear_tx ? -6.0 : 1.0, linear_tx ? 20.0 : 0.0, 1.0);
+        }
+        judge(fam, "training", -6.0, 16.0, 1.0);
     }
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

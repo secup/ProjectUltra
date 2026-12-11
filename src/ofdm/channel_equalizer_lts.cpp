@@ -8,6 +8,7 @@
 #include <cstdio>
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"
+#include "pilot_pattern.hpp"
 #include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
 #include "ofdm/frequency_selectivity.hpp"
@@ -21,186 +22,65 @@ namespace ultra {
 
 using namespace demod_constants;
 
-void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
-                                                  float noise_power,
-                                                  size_t independent_bins,
-                                                  float alpha,
-                                                  bool fitted_common_gain,
-                                                  bool noise_reference_only,
-                                                  float noise_power_reference_scale) {
-    if (signal_power <= 0.0f || noise_power <= 0.0f || independent_bins == 0) {
+// The LTS meter's in-band SNR from the frame's two LTS symbols: signal_power = the mean raw LS |h|^2
+// over the data carriers, noise_power = the single-symbol FFT-bin noise (2 x the averaged estimate's,
+// from the repeated-LTS difference). Level-invariant: a ratio of two measured powers (INV-RX-LEVEL-001).
+void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float noise_power, float alpha) {
+    if (!(signal_power > 0.0f) || !(noise_power > 0.0f)) {
         return;
     }
-
-    // LTS/pilot residuals are measured in FFT-bin channel-estimate units.
-    // Near-AWGN pilot residuals use signal/noise so real signal fades remain
-    // visible. Under selective fading, temporal pilot residuals are not a clean
-    // noise proxy, so the caller can keep the LTS residual and reference it to
-    // the calibrated broadband noise floor instead.
-    //
-    // Absolute SNR calibration derivation:
-    //
-    //   TX mapping in src/ofdm/modulator.cpp:
-    //     - data, LTS, and pilots carry unit power per subcarrier (the coherent data
-    //       constellations at unit AVERAGE power, constellation_map.hpp; the Zadoff-Chu
-    //       LTS and BPSK pilots at |X_k| = 1), so the pilot-vs-data power ratio is 1.0 (0 dB).
-    //     - FFT::inverse() applies 1/N, and FFT::forward() applies 1.0.
-    //     - real passband modulation makes each received positive-frequency bin
-    //       carry output_scale/2, but that signal factor cancels in the LS
-    //       residual R_k / X_k used here.
-    //
-    //   AWGN broadband reference:
-    //     - SimulatedChannel sizes real white audio noise from the calibrated
-    //       in-band PING reference:
-    //       sigma^2 = kModemReferencePower / SNR_broadband.
-    //     - after downconversion, an unnormalized N-point FFT gives each active
-    //       complex bin noise power N * sigma^2.
-    //     - therefore SNR_broadband = N * kModemReferencePower / noise_bin.
-    //     - operator/rate-selection SNR is in-band, matching the idle-noise
-    //       estimator. For white noise, in-band noise is the 50-2950 Hz FIR
-    //       output power, so SNR_in_band = SNR_broadband / FIR_energy.
-    //
-    //   Two-LTS residual normalization:
-    //     - estimateChannelFromLTS() forms noise_power = E|H1 - H0|^2 / 4.
-    //     - for independent per-symbol FFT-bin noises, E|H1 - H0|^2 = 2N*sigma^2.
-    //     - so the stored noise_power is N*sigma^2/2, i.e. 3.0103 dB too small
-    //       for a single-symbol FFT-bin noise reference.
-    //
-    // The caller-supplied reference scale converts its residual to a
-    // single-symbol FFT-bin noise reference. For the repeated-LTS difference
-    // estimator this scale is 2.0, which accounts for the observed +2.71 dB
-    // AWGN bias without a fitted offset; the remaining ~0.3 dB is
-    // finite-sample/channel-search variance. Guard-bin FFT noise estimates
-    // already use single-symbol bin power, so they use scale 1.0.
-    if (noise_reference_only) {
-        const float corrected_noise_power =
-            std::max(noise_power_reference_scale, 1.0e-6f) * noise_power;
-        // LEVEL-INDEPENDENT calibration. A FIXED
-        //   broadband_snr = fft_size * kModemReferencePower / corrected_noise
-        // ASSUMES the received signal sits at the sim's calibrated reference power.
-        // On real hardware the RX operating level differs from that reference (e.g. ~12 dB
-        // low on IONOS), so it would credit signal power the signal lacks and over-read SNR by
-        // exactly that deficit (INV-RX-LEVEL-001). Instead, take the MEASURED per-carrier signal/noise ratio
-        // (signal_power is the LTS |H|² already passed in; both terms scale with the operating
-        // level, so the ratio is invariant) and apply the SAME constant measurement-gain
-        // offset the fitted-gain path below uses to reach the in-band operator convention.
-        // In the sim (signal at reference, |H|² ≈ output_scale²·0.25·cp) this is unchanged.
-        // CALIBRATION (removes a +3.2 dB AWGN optimism):
-        // (a) DEBIAS the signal power: signal_power is the mean of RAW
-        //     per-symbol LS |h|^2, whose expectation is |H|^2 + N*sigma^2 —
-        //     the per-bin estimation noise INFLATES it by exactly the
-        //     (scale-corrected) noise power. Subtract it; floor keeps deep
-        //     fades finite (-20 dB per-carrier) instead of log(<=0).
-        //     This term (+10log10(1+1/SNR_c)) GROWS under fading — an
-        //     undebiased meter reads 16 dB on a link that can't hold QPSK R1/2.
-        // GLITCH GUARD: a frame that achieved LTS sync
-        // has processing-gain-proven signal presence — a same-frame noise
-        // estimate at/above the signal power is a MEASUREMENT FAULT (timing
-        // slip / CFO glitch corrupting the LTS pair), not channel state.
-        // Without this, the debias floors at 0.01x and one glitch frame
-        // injects a -19.5 dB reading into the EMA (a rig meter collapsing to
-        // -9.2 at a 20 dB channel -> authority demote churn + ACK-staircase
-        // flapping). Skip the update; the EMA holds and the next clean frame
-        // measures honestly. A GENUINE deep fade produces no LTS sync and
-        // therefore no reading — same outcome, no lie either way.
-        if (signal_power <= 2.0f * corrected_noise_power) {
-            return;
-        }
-        const float debiased_signal_power =
-            signal_power - corrected_noise_power;
-        const float snr_per_carrier_db = 10.0f * std::log10(
-            debiased_signal_power / std::max(corrected_noise_power, 1.0e-12f));
-        // (b) GEOMETRIC per-carrier -> in-band conversion. A
-        //     measurement_gain implicitly credited the OFDM signal with the
-        //     PING-chirp reference power (output_scale^2/4 vs
-        //     kModemReferencePower), over-reporting by a structural
-        //     +2.758 dB: a num_carriers-strong OFDM waveform at bin power
-        //     |H|^2 carries total audio signal power 2*Ncar*|H|^2/N^2 while
-        //     the bin noise is N*sigma^2, so
-        //       SNR_broadband = per_carrier * (2*Ncar / N)
-        //     with NO reference-power or CP term (the CP is a signal copy —
-        //     continuous signal power is unchanged by it; noise persists
-        //     through it identically). in_band::broadbandToInBandDb then applies
-        //     the shared 50-2950 Hz convention (net +0.26 dB at 59/1024).
-        //     Level-invariant by construction — pure measured ratio.
-        const float broadband_snr_db =
-            snr_per_carrier_db +
-            10.0f * std::log10(2.0f * static_cast<float>(config.num_carriers) /
-                               static_cast<float>(config.fft_size));
-        const float in_band_snr_db =
-            broadband_snr_db + static_cast<float>(in_band::broadbandToInBandDb());
-
-        if (!std::isfinite(in_band_snr_db)) {
-            return;
-        }
-
-        if (!last_snr_db_estimate_valid) {
-            last_snr_db_estimate = in_band_snr_db;
-            last_snr_db_estimate_valid = true;
-        } else {
-            const float a = std::clamp(alpha, 0.0f, 1.0f);
-            last_snr_db_estimate =
-                a * in_band_snr_db + (1.0f - a) * last_snr_db_estimate;
-        }
+    // (a) DEBIAS the signal power: the mean of raw per-symbol LS |h|^2 has expectation
+    //     |H|^2 + noise. Without it the meter reads +10log10(1 + 1/SNR_c) high, which grows under
+    //     fading (an undebiased meter read 16 dB on a link that could not hold QPSK R1/2).
+    // GLITCH GUARD: a frame that achieved LTS sync has proven signal presence; a same-frame noise
+    // estimate at or above the signal power is a measurement fault (a timing slip or CFO glitch
+    // corrupting the LTS pair: one such frame injected -19.5 dB into the EMA on the rig). Skip it.
+    // It also censors a genuine per-carrier SNR below 0 dB (BUG-OFDM-LTS-METER-LOW-CENSOR).
+    if (signal_power <= 2.0f * noise_power) {
         return;
     }
-
-    // signal/noise is a frequency-bin SNR. Convert it through the modem's
-    // calibrated broadband-audio reference and then to the shared in-band
-    // operator/rate-selection SNR convention:
-    //
-    //   TX real passband carrier amplitude at the FFT bin is output_scale/2.
-    //   White audio noise is integrated by the N-point FFT.
-    //   The configured/reference SNR uses the calibrated in-band PING reference
-    //   over the full OFDM symbol duration including CP.
-    //
-    // This subtracts OFDM measurement gain while retaining true signal fades in
-    // signal_power. Averaging bins reduces estimator variance; it is not RF
-    // gain. The temporal pilot path also fits one common complex gain, removing
-    // one complex degree of freedom, so undo that small residual-noise bias.
-    // Same calibration as the noise_reference_only path above:
-    // debias the LS signal power, then the GEOMETRIC per-carrier -> in-band
-    // conversion (2*Ncar/N), no reference-power/CP terms. The fitted-common-
-    // gain dof correction on the residual is kept (one complex dof removed).
-    float dof_corrected_noise = std::max(noise_power, 1.0e-12f);
-    if (fitted_common_gain && independent_bins > 1) {
-        dof_corrected_noise *= static_cast<float>(independent_bins) /
-                               static_cast<float>(independent_bins - 1);
-    }
-    // Same glitch guard as the noise_reference_only path above.
-    if (signal_power <= 2.0f * dof_corrected_noise) {
-        return;
-    }
-    const float debiased_signal_power = signal_power - dof_corrected_noise;
     const float snr_per_carrier_db =
-        10.0f * std::log10(debiased_signal_power / dof_corrected_noise);
-    const float broadband_snr_db =
-        snr_per_carrier_db +
-        10.0f * std::log10(2.0f * static_cast<float>(config.num_carriers) /
-                           static_cast<float>(config.fft_size));
-    const float in_band_snr_db =
-        broadband_snr_db + static_cast<float>(in_band::broadbandToInBandDb());
-
+        10.0f * std::log10((signal_power - noise_power) / std::max(noise_power, 1.0e-12f));
+    // (b) per carrier -> in band. The in-band SNR's signal is what the reference filter passes
+    //     (in_band.hpp): sum over the occupied carriers of |X_c H_c|^2 |H_ref(f_c)|^2, every cell at
+    //     unit power (data, LTS and pilots; modulator.cpp). The bin noise is N sigma^2 with sigma^2 the
+    //     audio noise variance, whose in-band power is sigma^2 B / (fs / 2). So
+    //       SNR_in_band = SNR_c x (2 / N) sum_c |H_ref(f_c)|^2 x (fs / 2) / B,
+    //     no reference power and no CP term (the CP is a copy of the signal). Until 2026-12-10 the sum
+    //     was the carrier count, as if the filter were flat: +0.61 dB on the 59 wideband carriers
+    //     (the edge carriers sit on its skirts), 0.0 on the 21 narrow ones (BUG-INBAND-CARRIER-RESPONSE).
+    const float in_band_snr_db = snr_per_carrier_db + static_cast<float>(ltsMeterInBandGainDb());
     if (!std::isfinite(in_band_snr_db)) {
         return;
     }
-
-    // Temporal pilot residuals can contain residual channel motion even when
-    // the magnitude-variance gate says "near AWGN". Do not let that path
-    // overrule the same-frame LTS noise estimate with a large downward jump.
-    if (fitted_common_gain && last_snr_db_estimate_valid &&
-        in_band_snr_db < last_snr_db_estimate - 3.0f) {
-        return;
-    }
-
     if (!last_snr_db_estimate_valid) {
         last_snr_db_estimate = in_band_snr_db;
         last_snr_db_estimate_valid = true;
     } else {
         const float a = std::clamp(alpha, 0.0f, 1.0f);
-        last_snr_db_estimate =
-            a * in_band_snr_db + (1.0f - a) * last_snr_db_estimate;
+        last_snr_db_estimate = a * in_band_snr_db + (1.0f - a) * last_snr_db_estimate;
     }
+}
+
+double OFDMDemodulator::Impl::ltsMeterInBandGainDb() const {
+    const double fs = static_cast<double>(config.sample_rate);
+    if (lts_meter_gain_key_fft_ != config.fft_size || lts_meter_gain_key_nc_ != config.num_carriers ||
+        lts_meter_gain_key_fc_ != config.center_freq) {
+        std::vector<float> hz;
+        hz.reserve(config.num_carriers);
+        for (size_t logical = 0; logical < config.num_carriers; ++logical) {
+            hz.push_back(ofdm_pilots::carrierFrequencyHzForLogical(config, logical));
+        }
+        const double sum_response =
+            in_band::meanPowerResponse(hz, fs) * static_cast<double>(config.num_carriers);
+        lts_meter_gain_db_ =
+            10.0 * std::log10(2.0 * sum_response / static_cast<double>(config.fft_size)) +
+            in_band::broadbandToInBandDb(fs);
+        lts_meter_gain_key_fft_ = config.fft_size;
+        lts_meter_gain_key_nc_ = config.num_carriers;
+        lts_meter_gain_key_fc_ = config.center_freq;
+    }
+    return lts_meter_gain_db_;
 }
 
 // =============================================================================
@@ -209,7 +89,7 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power,
 
 // The training symbols of one LTS and the per-symbol measurements estimateChannelFromLTS takes
 // from them: each data carrier's LS estimate per symbol, each carrier's sum over the symbols,
-// each pilot carrier's last-symbol estimate, and the signal-free guard-bin noise.
+// each pilot carrier's last-symbol estimate.
 struct OFDMDemodulator::Impl::LtsTraining {
     const float* samples = nullptr;
     size_t num_symbols = 0;
@@ -219,8 +99,6 @@ struct OFDMDemodulator::Impl::LtsTraining {
     std::vector<Complex> h_sum_data;
     std::vector<Complex> h_sum_pilot;
     std::vector<Complex> h_last_pilot;
-    double guard_noise_power_sum = 0.0;
-    size_t guard_noise_bin_count = 0;
 };
 
 void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples, size_t num_symbols) {
@@ -325,27 +203,6 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     }
 }
 
-void OFDMDemodulator::Impl::accumulateLtsGuardNoise(const std::vector<Complex>& freq_domain,
-                                                    LtsTraining& lts) {
-    // After downconversion, the desired OFDM signal occupies active positive
-    // bins +1..+ceil(Ncarriers/2). The real-passband image lands on the
-    // negative side near -2*center_freq, so the adjacent positive guard bins
-    // are signal-free FFT-bin noise samples with the same N*sigma^2 scaling
-    // as active-carrier LS residuals.
-    const int positive_active_edge = static_cast<int>((config.num_carriers + 1) / 2);
-    const int guard_start = positive_active_edge + 2;  // one-bin cushion for residual CFO
-    const int nyquist_bin = static_cast<int>(config.fft_size / 2);
-    const int guard_stop = std::min(
-        nyquist_bin - 1,
-        guard_start + static_cast<int>(config.num_carriers) - 1);
-    for (int bin = guard_start; bin <= guard_stop; ++bin) {
-        if (bin >= 0 && static_cast<size_t>(bin) < freq_domain.size()) {
-            lts.guard_noise_power_sum += static_cast<double>(std::norm(freq_domain[bin]));
-            ++lts.guard_noise_bin_count;
-        }
-    }
-}
-
 size_t OFDMDemodulator::Impl::accumulateLtsSymbols(LtsTraining& lts, bool log_first_symbol) {
     size_t processed_symbols = 0;
     // Process each training symbol using the main mixer (it will be advanced)
@@ -369,8 +226,6 @@ size_t OFDMDemodulator::Impl::accumulateLtsSymbols(LtsTraining& lts, bool log_fi
             LOG_DEMOD(DEBUG, "LTS RX freq[idx] first 5 carriers: %s", rx_buf);
             LOG_DEMOD(DEBUG, "LTS TX sync_seq first 5 carriers: %s", tx_buf);
         }
-
-        accumulateLtsGuardNoise(freq, lts);
 
         // Estimate H for each data carrier
         for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
@@ -509,8 +364,6 @@ void OFDMDemodulator::Impl::estimateLtsResidualCfo(LtsTraining& lts) {
                 for (auto& v : lts.h_per_symbol) std::fill(v.begin(), v.end(), Complex(0, 0));
                 std::fill(lts.h_sum_data.begin(), lts.h_sum_data.end(), Complex(0, 0));
                 std::fill(lts.h_sum_pilot.begin(), lts.h_sum_pilot.end(), Complex(0, 0));
-                lts.guard_noise_power_sum = 0.0;
-                lts.guard_noise_bin_count = 0;
 
                 accumulateLtsSymbols(lts, false);
 
@@ -619,13 +472,6 @@ void OFDMDemodulator::Impl::estimateLtsSignalAndNoise(const LtsTraining& lts) {
     last_lts_channel_magnitude = h_mag_avg;
     last_lts_signal_power = h_mag_avg * h_mag_avg;
 
-    const float guard_noise_var = lts.guard_noise_bin_count > 0
-        ? static_cast<float>(lts.guard_noise_power_sum /
-                             static_cast<double>(lts.guard_noise_bin_count))
-        : 0.0f;
-    const bool guard_noise_valid =
-        std::isfinite(guard_noise_var) && guard_noise_var > 0.0f;
-
     // Estimate noise variance from LTS training symbols
     // With 2 training symbols, noise = (H1 - H2) / 2, variance = E[|H1-H2|²] / 4
     // At 0.1 Hz Doppler, channel barely changes between training symbols (~0.001 coherence),
@@ -682,51 +528,33 @@ void OFDMDemodulator::Impl::estimateLtsSignalAndNoise(const LtsTraining& lts) {
             // carries data-noise semantics.
             noise_variance = lts_noise_var;
             estimated_snr_linear = lts_snr;
-            // NOISE SOURCE: the meter
-            // must measure noise IN THE OCCUPIED BAND. The guard bins sit just
-            // ABOVE it (~3 kHz+ audio) — on white sim noise they read the same
-            // density, but real-radio SSB filtering and hardware channel-sim
-            // LPFs leave the guard band nearly empty (checked-in HF capture:
-            // occupied-band noise 20.9 dB above guard) → guard-preferred SNR
-            // over-reads by that whole margin, and the AWGN calibration can
-            // never catch it. The repeated-LTS difference measures the noise
-            // the demodulator actually sees, on any noise spectrum; its
-            // channel-motion term on fast fading only ADDS noise (SNR reads
-            // conservative — the safe direction). Guard bins remain only as
-            // the no-second-LTS fallback below. When BOTH exist, take the MAX
-            // (physics: in-band noise cannot be lower than either measurement;
-            // guard > diff would indicate broadband interference above the
-            // band leaking in — still noise the FIR passes).
+            // NOISE SOURCE: the repeated-LTS difference alone - the noise the demodulator sees in the
+            // occupied band, on any noise spectrum (its channel-motion term on fast fading only adds:
+            // the reading errs low, the safe side). Until 2026-12-10 the meter took the max of it and
+            // the FFT bins just above the band (3.0-5.7 kHz wideband, 1.8-2.3 kHz at 500 Hz): those bins
+            // are outside the reference filter, a real SSB filter empties them, and on a peak-controlled
+            // TX they hold the clip's own regrowth (peak control's filter passes +-3 carrier spacings), so
+            // the max read the noise high by ~0.35 dB on white noise and capped the meter at ~33 dB
+            // wideband and ~21 dB at 500 Hz (BUG-OFDM-LTS-METER-GUARD-NOISE; CTest SnrTruthOfdm).
             const float lts_diff_single_symbol_var = 2.0f * lts_noise_var;
-            const float meter_noise_var =
-                guard_noise_valid
-                    ? std::max(guard_noise_var, lts_diff_single_symbol_var)
-                    : lts_diff_single_symbol_var;
-
-            updateLastSNREstimate(lts_signal_power, meter_noise_var,
-                                  static_cast<size_t>(count), 1.0f,
-                                  false, true, 1.0f);
+            updateLastSNREstimate(lts_signal_power, lts_diff_single_symbol_var, 1.0f);
 
             LOG_DEMOD(INFO, "LTS SNR estimate: internal=%.1f dB in_band=%.1f dB "
-                      "(measured noise_var=%.6f, meter_noise=%.6f source=%s, signal=%.4f)",
+                      "(measured noise_var=%.6f, meter_noise=%.6f, signal=%.4f)",
                       10.0f * std::log10(estimated_snr_linear),
                       last_snr_db_estimate_valid ? last_snr_db_estimate : 0.0f,
-                      noise_variance, meter_noise_var,
-                      (guard_noise_valid && guard_noise_var > lts_diff_single_symbol_var)
-                          ? "guard" : "lts-diff",
-                      lts_signal_power);
+                      noise_variance, lts_diff_single_symbol_var, lts_signal_power);
         }
     } else if (h_mag_avg > 1e-6f) {
-        // Fallback: only 1 training symbol, use default assumption
+        // Fallback: fewer than two valid training symbols (every caller sends two: a symbol was
+        // non-finite). The decode needs a noise variance, so it assumes one; the meter publishes
+        // nothing - an assumed SNR is not a measurement (until 2026-12-10 it published it).
         float signal_power = h_mag_avg * h_mag_avg;
         last_lts_signal_power = signal_power;
         noise_variance = signal_power / DEFAULT_SNR_LINEAR;
         estimated_snr_linear = DEFAULT_SNR_LINEAR;
-        updateLastSNREstimate(signal_power, noise_variance,
-                              std::max<size_t>(1, data_carrier_indices.size()),
-                              1.0f);
-        LOG_DEMOD(INFO, "LTS SNR estimate: %.1f dB (fallback, 1 training symbol)",
-                  10.0f * std::log10(estimated_snr_linear));
+        LOG_DEMOD(INFO, "LTS SNR: no reading (fallback, %zu valid training symbol(s))",
+                  lts.valid_symbols);
     }
 
     LOG_DEMOD(INFO, "LTS channel estimate: %zu symbols, |H|_avg=%.3f, phase_avg=%.1f°",

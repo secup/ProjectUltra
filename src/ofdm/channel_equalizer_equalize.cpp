@@ -228,6 +228,19 @@ void OFDMDemodulator::Impl::mmseEqualizeDataCarriers(const std::vector<Complex>&
     }
 }
 
+// A frame's coded bits fill its symbols' cells in order; the cells after the last coded bit of the
+// last symbol are sent empty (modulator.cpp pads with 0). Data cell i of the symbol being equalized
+// carries code iff its first air bit lies below the frame's valid air bits (demodulateSymbol advances
+// the air-bit index after this symbol is equalized; outside a presynced frame every cell counts).
+// Until 2026-12-10 the EVM meter, its per-carrier sums and the measured LLR residual decided each pad
+// cell onto the innermost point and counted it: a floor of 10log10(cells / (pad x E_min)), 24.6 dB on
+// wideband QPSK R1/2 (BUG-OFDM-EVM-PAD-CELLS; CTest SnrTruthOfdm).
+bool OFDMDemodulator::Impl::cellCarriesCode(size_t i, Modulation mod) const {
+    if (constellation_valid_air_bits_ == static_cast<size_t>(-1)) return true;
+    const size_t bits = static_cast<size_t>(getBitsPerSymbol(mod));
+    return constellation_air_bit_index_ + i * bits < constellation_valid_air_bits_;
+}
+
 void OFDMDemodulator::Impl::accumulateDecisionDirectedEvm(Modulation mod) {
     const auto& equalized = equalized_scratch;
 
@@ -249,6 +262,9 @@ void OFDMDemodulator::Impl::accumulateDecisionDirectedEvm(Modulation mod) {
         }
         evm_frame_mod_ = mod;
         for (size_t i = 0; i < equalized.size(); ++i) {
+            if (!cellCarriesCode(i, mod)) {
+                continue;  // the last symbol's pad: nothing was sent there
+            }
             const size_t bin = static_cast<size_t>(data_carrier_indices[i]);
             const bool have_bin = bin < bins;
             if (have_bin) ++evm_pc_cells_[bin];
@@ -321,6 +337,9 @@ void OFDMDemodulator::Impl::applyMeasuredLlrNoise(const std::vector<Complex>& fr
         double sym_sum = 0.0;
         size_t sym_cells = 0;
         for (size_t i = 0; i < nd; ++i) {
+            if (!cellCarriesCode(i, mod)) {
+                continue;  // the last symbol's pad: its "residual" is the decision itself
+            }
             const int idx = data_carrier_indices[i];
             const Complex h = channel_estimate[idx];
             const float p = std::norm(h);

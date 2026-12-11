@@ -346,11 +346,13 @@ struct OFDMDemodulator::Impl {
     const std::vector<Complex>& extractSymbol(const std::vector<Complex>& baseband, size_t offset);
     void updateChannelEstimate(const std::vector<Complex>& freq_domain);
     void estimateChannelFromLTS(const float* training_samples, size_t num_symbols);
-    void updateLastSNREstimate(float signal_power, float noise_power,
-                               size_t independent_bins, float alpha,
-                               bool fitted_common_gain = false,
-                               bool noise_reference_only = false,
-                               float noise_power_reference_scale = 1.0f);
+    void updateLastSNREstimate(float signal_power, float noise_power, float alpha);
+    // The LTS meter's per-carrier -> in-band conversion for this geometry (cached on it).
+    double ltsMeterInBandGainDb() const;
+    mutable double lts_meter_gain_db_ = 0.0;
+    mutable uint32_t lts_meter_gain_key_fft_ = 0;
+    mutable uint32_t lts_meter_gain_key_nc_ = 0;
+    mutable uint32_t lts_meter_gain_key_fc_ = 0;
     void resetPilotFadingStats();
     void updatePilotFadingStats(const std::vector<Complex>& h_ls_all);
     float computePilotFadingIndexFromStats() const;
@@ -380,7 +382,6 @@ struct OFDMDemodulator::Impl {
     // training symbols and their per-symbol LS estimates; defined in that file.
     struct LtsTraining;
     size_t accumulateLtsSymbols(LtsTraining& lts, bool log_first_symbol);
-    void accumulateLtsGuardNoise(const std::vector<Complex>& freq_domain, LtsTraining& lts);
     void estimateLtsResidualCfo(LtsTraining& lts);
     void estimateLtsTimingPhaseSlope();
     void captureGenieTrueHFromLts();
@@ -409,6 +410,7 @@ struct OFDMDemodulator::Impl {
     void applyGenieDataAidedChannel(const std::vector<Complex>& freq_domain);
     void mmseEqualizeDataCarriers(const std::vector<Complex>& freq_domain);
     void accumulateDecisionDirectedEvm(Modulation mod);
+    bool cellCarriesCode(size_t data_cell, Modulation mod) const;
     void applyMeasuredLlrNoise(const std::vector<Complex>& freq_domain, Modulation mod);
 
     // ==========================================================================

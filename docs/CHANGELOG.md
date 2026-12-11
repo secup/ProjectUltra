@@ -13,6 +13,113 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: SNR truth, phase B - every OFDM SNR certified against the clean span; three estimator bugs fixed
+
+**What was broken.** CTest `SnrTruthOfdm` (new; `SnrTruthOfdmLinearTx` the same with
+ULTRA_PEAK_CONTROL=0) renders warm bursts of five wideband rungs and two 500 Hz rungs through
+`transmitBurst`, adds noise of known density, locates each frame's LTS and data spans on the clean
+signal, and judges the LTS meter (E7), each member's EVM SNR (E8) and the per-carrier / MI-effective
+readings (E9) against their truths (per-cell truth from a symbol-aligned periodogram of the clean and
+noise windows). It found:
+- **BUG-OFDM-EVM-PAD-CELLS**: the last symbol's empty pad cells were decided onto the innermost point
+  and counted as signal: an EVM floor of 24.6 dB on QPSK R1/2 and 8PSK R2/3 (31.6-35.2 dense), 16.4 dB
+  on the padded carriers' per-carrier readings (MIESM's input), and in the measured LLR residual.
+- **BUG-OFDM-LTS-METER-GUARD-NOISE**: the meter's noise was max(guard bins above the band, LTS
+  difference); the guard bins hold the TX clip's regrowth: the meter capped at ~33 dB wideband and
+  ~21 dB at 500 Hz (BUG-NARROW-PSK-READING-CEILING's cause), and read white noise ~0.35 dB high.
+- **BUG-INBAND-CARRIER-RESPONSE** (OFDM): the per-carrier -> in-band conversion counted every carrier
+  at full weight: +0.6 dB on the data span, +0.93 on the LTS span (wideband).
+- The <2-valid-LTS fallback published an ASSUMED SNR as a reading.
+Filed open: BUG-OFDM-LTS-METER-CLIP-FLOOR (production TX: the two LTS symbols are clipped
+differently; meter floors 34-47 dB wideband, 21-30 dB at 500 Hz), BUG-PEAK-CONTROL-SDR-MODEL (the clip
+model D(h) under-states the measured clip SDR by 2.3-7.2 dB wideband), BUG-OFDM-LTS-METER-LOW-CENSOR,
+BUG-OFDM-DENSE-EVM-LOW-SNR, BUG-OFDM-FAILED-MEMBER-READING.
+
+**What changed.**
+- `channel_equalizer_equalize.cpp`: `cellCarriesCode` (from the frame's valid air bits); the EVM sums,
+  per-carrier sums and the measured LLR residual skip pad cells.
+- `channel_equalizer_lts.cpp`: the meter's noise is the LTS difference alone; the guard-bin
+  accumulation (`accumulateLtsGuardNoise`, `LtsTraining::guard_noise_*`) deleted; `updateLastSNREstimate`
+  is one path (the unused fitted-common-gain branch deleted) converting through
+  `ltsMeterInBandGainDb` (2/N x sum over the occupied carriers of |H_ref(f_c)|^2, times (fs/2)/B); the
+  fallback publishes nothing.
+- `SnrReadingCalibration`: wideband rungs judged on the noisy channel (both readings in their certified
+  ranges), the quiet channel printed (the CONNECT's own reading is clip-limited there, -1.0 dB at 28);
+  500 Hz printed (the rung catalog holds wideband crest gaps only).
+- `kMfskOverDbpskReadingDb` 6.5 -> 7.06, the TX level gap measured on the render (`SnrTruth` prints it);
+  6.5 had been fitted to readings carrying BUG-MFSK-READING-CEILING.
+
+**Consumers of the OFDM meter** (moves ~-0.6 dB on a clean channel, higher where the guard cap bit):
+the protocol's OFDM_BROADBAND readings (connect pool, follow, latent controller's channel input, the
+meter display) and `computePilotFadingIndexFromStats` (the pilot-magnitude noise term, 0.25/SNR: <0.01
+in CV^2 above 10 dB). The EVM change moves readings only near the old floors (QPSK/8PSK above ~15 dB):
+the EVM selector's climb from QPSK/8PSK on clean channels. Both go through the GUI A/B with the one-scale
+slice.
+
+**Verification.** Full ctest (below). `SnrTruthOfdm` / `SnrTruthOfdmLinearTx` judge each estimate on its
+own definition (test header): E7 = the LTS span's channel SNR (+2..+40 linear, to the clip floor on
+production), E8 = the decoding SNR vs SNDR truth (both TX modes), E9 linear only; tolerance 1 dB plus
+two standard errors of the readings' own scatter.
+
+## 2026-12-10: SNR truth, phase A - every MC-DPSK SNR certified against the clean span; five estimator bugs fixed
+
+**What was broken.** Nothing tested an SNR reading against the truth on the production transmitter.
+The new CTest `SnrTruth` renders CONNECTs and DBPSK / DQPSK / 16-FSK / 16-FSK-F DATA bursts through
+ModemEngine (peak control, the chirp lift, the TX filter, the radio's peak), adds noise of known
+in-band power, locates every span on the clean signal (the training by correlation, never the
+receiver's sync), and judges each published estimate against the clean span's in-band power over the
+noise's. It found:
+- **BUG-MFSK-READING-CEILING** (16-FSK data-aided capped at ~15 dB on the control scale, -1.2 dB at
+  9 dB): the 16 tones sit 2000/15 Hz apart, off the 1/T grid, so the sent tone leaks -25..-48 dB into
+  every other tone's correlator, and the noise was read from those bins. Measured on a CLI render, the
+  steady-tone kernel explains 98 % of the off-tone energy.
+- **BUG-INBAND-CARRIER-RESPONSE**: the data-aided estimators converted Es/N0 to in-band SNR as
+  (Es/N0) Rs Nc / B, as if the 101-tap reference filter were flat; it is -0.44 dB at 500 Hz and
+  -1.49 dB at 2500 Hz, and the in-band SNR's signal is what it passes. Read +0.30 dB on the 8 DPSK
+  carriers, +0.25 on the 16 tones (+0.61 on the 59 OFDM carriers: phase B checks the OFDM estimators).
+- **BUG-NOISE-FLOOR-ORDER-STATISTIC**: the idle floor's in-band noise power took rank floor(p n) of
+  the bin's blocks, which sits at F = 0.306, not 0.3, on the admission-truncated law: +0.1 dB.
+- **BUG-PHYSICAL-NOISE-REF-MAX-BIAS**: the physical SNR's noise reference was max(gap, idle floor);
+  the max of two estimates carries the gap's ~0.37 dB scatter upward: +0.1 dB more, -1.1 dB on the
+  physical at a 0 dB span.
+- **BUG-MCDPSK-TRAINING-SNR-CEILING** (partly): the training fit's rectangular-symbol model misses the
+  band-limited TX's splatter at every symbol boundary (residual -11 dB of the signal in a boundary's
+  first and last 64 samples, -30 dB inside): the reading capped at ~16 dB.
+
+**What changed.**
+- `multi_carrier_dpsk.cpp`: `MfskFrame::leak` (the rectangular correlator's response of each tone in
+  every other, from the tone plan); the frame's noise is read from `MfskFrame::En`, the energies with
+  the strongest tone's cross-talk removed, and the per-tone levels use the same domain; `a2` divides
+  out the tone's spread. The data-aided SNRs (DPSK and 16-FSK) weigh the carriers by
+  `in_band::meanPowerResponse`. The training fit counts only outputs whose input window lies G from a
+  symbol boundary (G = the two 101-tap filters' half-lengths + 1/32 symbol); the received power for the
+  physical keeps the whole span.
+- `in_band`: `powerResponse` / `meanPowerResponse` (|H(f)|^2 from the taps) and `meanPowerRelativeSd`
+  (a span's sampling error, from the filter's autocorrelation).
+- `spectral_carrier_sense.cpp`: `raw_floor_` (the in-band noise power) is the order statistic at
+  k = p_t (n + 1) on the truncated law, interpolated. `floor_`, the busy tests' reference, keeps its
+  rank: moving it tripled the noise-only false busies (13 vs the budget's 4 in 2400 s), so the busy
+  thresholds lean on that bias (BUG-CS-THRESHOLD-LEANS-ON-FLOOR-BIAS, filed).
+- `streaming_sync_acquisition.cpp` `measureBurstNoiseReference`: the idle floor, unless this frame's
+  gap reads above it by more than twice its own sampling error (the noise has risen since the floor
+  learned it; the floor needs ~40 s to relearn a 6 dB step).
+- Earlier on this branch: a DATA frame's physical SNR is its payload's (first frames exactly their own
+  data symbols); a decoded frame publishes its physical SNR below the 3 dB presence gate.
+
+**What each estimate is certified as** (test header): physical = the span's CHANNEL SNR, -10..+40 dB;
+data-aided = the DECODING SNR (it sees the sender's clip), judged against the channel on a linear TX
+(CTest `SnrTruthLinearTx`, ULTRA_PEAK_CONTROL=0): DPSK -6..+20, 16-FSK -12..+16; training -6..+16.
+
+**Verification.** `SnrTruth` / `SnrTruthLinearTx` (below). Physical, every MC-DPSK family, -7..+32 dB:
+within 0.5 dB (was -1.1 at 0 dB and -2.5 on 16-FSK at -7). 16-FSK data-aided on a linear TX: within
+0.35 dB from -7 to +15 dB (was -1.2 at 9, -3.5 at 15, -19.6 at 35). DPSK data-aided, linear TX: within
+0.5 dB from -6 to +16 (DBPSK to +26). Training: within 1 dB to +16 (was -2.4 at 16). Unchanged decode:
+StreamingMCDPSK, MfskJointCombining, MCDPSKSnrCalibration, SnrSanityLevels, SnrReadingCalibration,
+OFDMSnrCalibration, SpectralCarrierSense pass.
+Still out: on the production TX the DPSK data-aided readings carry the clip (DQPSK ~4 dB in band at
+any channel, BUG-DQPSK-DATA-READING-FLOOR) - the one-scale channel SNR replaces them in the follow and
+the meter; the training fit above 16 dB (to be deleted with it: the physical covers its span).
+
 ## 2026-12-10: N4 slice 1 - the TX ledger and the replay score; the SNR calibration covers 16-FSK and 500 Hz
 
 **What was missing:** the replay corpus could prove only that two builds decode a recording

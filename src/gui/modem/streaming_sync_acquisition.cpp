@@ -1129,22 +1129,24 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
             // Hand THIS frame's burst-time noise reference to
             // the waveform so its training-span decode computes the
             // physical channel SNR (per-frame — no stale latch).
-            // ROBUST to S:N-tracking noise (measured on a bench): such noise
-            // BREATHES around bursts — the inter-chirp
-            // gap measured 0.021-0.035 vs a steady idle floor of 0.044
-            // (up to 6 dB quieter, 2x frame-to-frame swing), which made
-            // the physical readout unstable there. A noise estimate can
-            // read falsely LOW (tracker decay in silence) but the
-            // min-statistics idle floor bounds it from below, so the
-            // reference is the MAX of the two independent measurements.
-            // On constant-noise channels (real radios, OTASim) gap == floor
-            // and this is a no-op.
+            // The reference is the idle floor (the receiver's in-band noise, INV-NOISE-FLOOR-001)
+            // unless this gap reads significantly above it (z > 2 on the gap's own sampling error,
+            // in_band::meanPowerRelativeSd: the noise has risen since the floor learned it). A gap
+            // under the floor is chance or S:N-tracking noise, which BREATHES around bursts (a
+            // bench measured the gap at 0.021-0.035 against a steady floor of 0.044): the floor
+            // bounds it from below. The MAX of the two, until 2026-12-10, read the noise ~0.1 dB
+            // high on constant noise (the max of two estimates carries the gap's ~0.37 dB scatter
+            // upward; BUG-PHYSICAL-NOISE-REF-MAX-BIAS, SnrTruth).
             float used_ref = sync_noise_ref_rms_;
             float idle_floor = 0.0f;
             if (waveform_) {
                 const IdleNoise floor = idleNoise();
-                if (floor.valid) idle_floor = floor.noise_rms;
-                if (floor.valid && floor.noise_rms > used_ref) used_ref = floor.noise_rms;
+                if (floor.valid) {
+                    idle_floor = floor.noise_rms;
+                    const double sd = in_band::meanPowerRelativeSd(gap.samples);
+                    const bool risen = gap.mean > floor.in_band_power * (1.0 + 2.0 * sd);
+                    used_ref = risen ? sync_noise_ref_rms_ : floor.noise_rms;
+                }
                 waveform_->setNoiseReferenceRMS(used_ref);
             }
             LOG_MODEM(INFO,

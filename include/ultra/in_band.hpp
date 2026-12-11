@@ -58,4 +58,21 @@ struct Power {
 };
 Power spanPower(std::span<const float> x, size_t settle, double fs = kSampleRateHz);
 
+// The relative standard deviation of a Power over `outputs` counted outputs of white Gaussian noise:
+// the mean of y^2 for a Gaussian y whose autocorrelation is the filter's, rho_k = sum h_i h_(i+k) /
+// sum h^2, has relative variance (2 / n) sum_k rho_k^2 (n >> kTaps). ~0.089 for a 2304-output span
+// (0.37 dB): the scatter a noise reference read on a 60 ms gap carries.
+double meanPowerRelativeSd(size_t outputs, double fs = kSampleRateHz);
+
+// The filter's power response |H(f)|^2 at f (1 = passband centre). The in-band SNR's signal is what
+// the filter passes - it is not flat across the band (101 taps: -0.44 dB at 500 Hz, -1.49 dB at
+// 2500 Hz) - so an estimator converting a per-carrier Es/N0 to in-band SNR weighs the carriers'
+// power by it: in-band SNR = (Es/N0) Rs sum_c |H(f_c)|^2 / B for carriers at one SNR. Leaving it out
+// read +0.30 dB on the 8 MC-DPSK carriers, +0.25 on the 16 tones, +0.61 on the 59 OFDM carriers
+// (BUG-INBAND-CARRIER-RESPONSE, SnrTruth).
+double powerResponse(double hz, double fs = kSampleRateHz);
+
+// The mean of powerResponse over the given carrier frequencies (1 when empty).
+double meanPowerResponse(const std::vector<float>& hz, double fs = kSampleRateHz);
+
 }  // namespace ultra::in_band

@@ -1861,6 +1861,27 @@ learner had three faults:
 - it counted a 16-FSK CONNECT retry as handshake;
 - the TNC never learned it.
 
+### INV-SNR-TRUTH-001: every published SNR is certified against the truth of the span it is defined on (2026-12-10)
+
+**Rule:** an SNR estimator the receiver publishes has a written definition (the span it measures, and
+whether it is a CHANNEL SNR - a power ratio, the TX clip in the signal - or a DECODING SNR - what the
+demodulator sees, the clip's distortion included) and a truth test that renders the production TX
+(ModemEngine, peak control, the TX filter, the radio's peak), adds noise of known in-band power,
+locates the span on the CLEAN signal (never the receiver's sync), and judges the estimate over its
+certified range: CTests `SnrTruth` / `SnrTruthLinearTx` (MC-DPSK: physical, data-aided, training) and
+`SnrTruthOfdm` / `SnrTruthOfdmLinearTx` (OFDM: the LTS meter, the EVM SNR, per-carrier / MI-effective).
+The certified ranges are in each test's header; a reading outside its range is printed, not judged, and
+each range edge names the bug that sets it.
+- A change to an estimator, a span, the in-band convention or the TX chain re-runs these tests; a
+  constant fitted to readings is a defect (it absorbs the estimator's errors: `kMfskOverDbpskReadingDb`
+  6.5 had absorbed BUG-MFSK-READING-CEILING; the measured TX gap is 7.06).
+- An Es/N0 -> in-band conversion weighs each carrier by the reference filter's power response at it
+  (`in_band::meanPowerResponse`), never by the carrier count (BUG-INBAND-CARRIER-RESPONSE).
+- A noise estimate never takes the max of two estimates (BUG-PHYSICAL-NOISE-REF-MAX-BIAS,
+  BUG-OFDM-LTS-METER-GUARD-NOISE): pick the one whose definition matches, by a significance test.
+- Cells, symbols or bins that carry no signal by construction (pad cells, symbol-boundary splatter,
+  the tones' known cross-talk) are excluded from both the signal and the noise sums.
+
 ### INV-SNR-READING-001: a frame's SNR reading travels with the frame, tagged with its waveform
 
 **Rule:** the decoder routes one SNR per frame, and the frame reaches the protocol with that reading

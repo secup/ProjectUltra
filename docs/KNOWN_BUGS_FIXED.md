@@ -3,6 +3,114 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-OFDM-EVM-PAD-CELLS (FIXED 2026-12-10, SnrTruthOfdm) — P3: the OFDM EVM SNR counted the last symbol's empty pad cells as signal
+**Root cause:** a frame's coded bits rarely fill its last symbol; the modulator sends the rest of its
+cells empty (`modulator.cpp`, pad with 0). `accumulateDecisionDirectedEvm` decided each pad cell onto the
+innermost point and counted it: a floor of 10log10(cells / (pad x E_min)), matched within 0.06 dB on
+the noise-free renders - wideband QPSK R1/2 and 8PSK R2/3 24.6 dB, 16QAM R2/3 31.6, 32QAM R2/3 32.0,
+64QAM R3/4 35.2; the 9 padded carriers read 16.4 dB per carrier where the others read 61 (MIESM's
+inputs). At a true 20 dB QPSK read 18.7. The measured LLR residual counted them too (inflating the last
+symbol's cell variances). 500 Hz frames fit exactly (no pad).
+**Fix:** `cellCarriesCode` (the frame's valid air bits, which `demodulateDataSymbols` already computed
+for the constellation display): the EVM sums, the per-carrier sums and the LLR residual skip a cell past
+the last coded bit. **Evidence:** linear-TX noise-free floor 45 dB (the test's cap) on every rung (was
+24.6-35.2); production floors are now the clip's alone (QPSK 15.0, 8PSK 20.2, 16QAM 24.3, 32QAM 28.4,
+64QAM 31.4 dB); E8 vs the SNDR truth within 1 dB + sampling error on every rung.
+
+### BUG-OFDM-LTS-METER-GUARD-NOISE (FIXED 2026-12-10, SnrTruthOfdm) — P3: the OFDM LTS meter took max(guard bins, LTS difference) for its noise
+**Root cause:** the guard bins just above the band (3.0-5.7 kHz wideband, 1.8-2.3 kHz at 500 Hz) lie
+outside the reference filter, are emptied by a real SSB filter, and on a peak-controlled TX hold the
+clip's regrowth (peak control's filter passes +-3 carrier spacings): the max read white noise ~0.35 dB
+high and capped the meter at ~33 dB wideband, -2.4 dB at a true 23 dB and -17.7 at 38 at 500 Hz.
+**Fix:** the LTS difference alone (the noise the demodulator sees in the band); the guard-bin
+accumulation deleted. With it: the conversion through the filter's response at the carriers (see
+BUG-INBAND-CARRIER-RESPONSE: the meter read +0.6 dB on the data span, +0.93 on the LTS span) and the
+fallback's assumed SNR no longer published. **Evidence:** `SnrTruthOfdmLinearTx` E7 within 1 dB +
+sampling error from +2 to +40 dB on every family; production to the clip floor
+(BUG-OFDM-LTS-METER-CLIP-FLOOR).
+
+### BUG-NARROW-PSK-READING-CEILING (FIXED 2026-12-10, mostly; SnrTruthOfdm) — P3: 500 Hz QPSK and 8PSK readings flattened near 26 dB
+**Root cause:** the LTS meter's guard-bin noise source (BUG-OFDM-LTS-METER-GUARD-NOISE) - at 500 Hz the
+guard bins sit right next to the band, in the clip's regrowth. **After the fix** (`SnrReadingCalibration`,
+CONNECT 27 dB): QPSK R1/2 31.1, 8PSK R2/3 29.3, 16QAM R2/3 29.9 dB (were 26.0, 26.6, 28.4): QPSK now
+above 16QAM as its larger crest gap predicts. What remains above ~22 dB is the clip in the LTS pair
+(BUG-OFDM-LTS-METER-CLIP-FLOOR).
+Former entry:
+#### BUG-NARROW-PSK-READING-CEILING (open, 2026-12-10; N4) — P3: 500 Hz QPSK and 8PSK readings flatten near 26 dB
+**Symptom:** CTest `SnrReadingCalibration`: on a channel where the CONNECT reads 27.3 dB, 500 Hz QPSK
+R1/2 reads 26.0 dB and 8PSK R2/3 26.6 dB, below 16QAM R2/3's 28.4 dB on the same channel (their crest
+gaps predict QPSK 1.8 dB ABOVE 16QAM). Where the CONNECT reads 4.4 dB they read within 0.6 dB of the
+prediction. Wideband QPSK and 8PSK hold the prediction at 27 dB.
+**Impact:** none found: 500 Hz QPSK / 8PSK run below ~17 dB and the climb past 8PSK R2/3 judges frame
+EVMs. Cause not looked at (a 500 Hz estimate floor on the PSK rungs' pilot grid is one candidate).
+
+
+### BUG-MFSK-READING-CEILING (FIXED 2026-12-10, SnrTruth) — P3: a 16-FSK frame's SNR reading flattened above the 16-FSK range
+**Root cause** (confirmed): the 16 tones sit 2000/15 Hz apart, off the 1/T grid (46.875 Hz), so a sent
+tone leaks -25..-48 dB into every other tone's rectangular correlator; the frame's noise was read from
+those bins. On a CLI 16-FSK render the steady-tone kernel explained 98 % of the off-tone energy
+(residual 1.7e-5 against 8.5e-4 of the tone).
+**Fix:** `MfskFrame::leak` (the kernel from the tone plan); the noise is read from the energies with the
+strongest tone's cross-talk removed (`MfskFrame::En`), the per-tone levels in the same domain.
+**Evidence:** CTest `SnrTruthLinearTx` / `SnrTruth`, 16-FSK and 16-FSK-F data-aided: within 0.35 dB from
+-7 to +15 dB on the control scale (was -1.2 at 9 dB, -3.5 at 15, -19.6 at 35); the image term floors it
+at ~28 dB (-1.2 at 25). Decode unchanged (StreamingMCDPSK, MfskJointCombining).
+Former entry:
+#### BUG-MFSK-READING-CEILING (open, 2026-12-10; N4, for the receiver rebuild) — P3: a 16-FSK frame's SNR reading flattens above the 16-FSK range
+**Symptom:** CTest `SnrReadingCalibration`, MC-DPSK DATA on 16-FSK and 16-FSK-F, reading minus the
+DBPSK CONNECT's on the same channel (predicted 0, `kMfskOverDbpskReadingDb` maps it onto the control
+scale): +0.2 dB where a CONNECT reads ~-2 dB, -1.6 dB where it reads 4.4 dB, -18.3 dB where it reads
+27 dB (16-FSK reads ~9 dB there, on the control scale).
+**Impact:** small. A session runs 16-FSK below ~3 dB, where the mapping holds (the constant was fitted
+at -12..-8 dB on the GUI gate). Above it a 16-FSK reading under-states the channel: the follow's
+up-crossing judges OFDM on the reading, so a 16-FSK burst on a strong channel argues for OFDM less
+than the channel would. One cause to test: the noncoherent tone-energy noise estimate takes the
+signal's own leakage into the other tones' bins (a continuous-phase tone leaks -25.6 dB into a tone's
+correlator, multi_carrier_dpsk.cpp), a floor ~15 dB under the tone before the mapping.
+**Fix direction:** in the receiver rebuild's estimator work: subtract the known leakage, or take the
+noise from bins outside the tone set; re-measure the mapping at -12, -6, 0 and +10 dB.
+
+
+### BUG-INBAND-CARRIER-RESPONSE (FIXED 2026-12-10, SnrTruth) — P3: data-aided SNRs read +0.25..+0.6 dB over the in-band convention
+**Root cause:** the in-band SNR's signal is what the 101-tap reference filter passes (-0.44 dB at
+500 Hz, -1.49 dB at 2500 Hz, -5.4 dB at 2906 Hz); converting a per-carrier Es/N0 as (Es/N0) Rs Nc / B
+treats the filter as flat: +0.30 dB on the 8 MC-DPSK carriers, +0.25 dB on the 16 tones, +0.61 dB on the
+59 OFDM carriers. The physical (power through the filter) never had it.
+**Fix:** `in_band::powerResponse` / `meanPowerResponse`; the MC-DPSK data-aided SNRs weigh the carriers
+by it, and the OFDM LTS meter's per-carrier -> in-band conversion sums it over the occupied carriers
+(`ltsMeterInBandGainDb`). **Evidence:** `SnrTruthLinearTx`, DPSK data-aided within 0.5 dB -6..+16 (was
++0.4 mean); `SnrTruthOfdmLinearTx`, the LTS meter within 1 dB + sampling error +2..+40 dB (it read +0.6 dB
+on the data span, +0.93 on the LTS span, measured noise-free).
+
+### BUG-NOISE-FLOOR-ORDER-STATISTIC (FIXED 2026-12-10, SnrTruth) — P3: the idle floor's in-band noise read +0.1 dB high
+**Root cause:** the floor took rank floor(p n) of a bin's admitted blocks: rank 14 of 48 sits at
+F = 15/49 = 0.306, and the admission cuts the law's lowest 1 %, which moves it as much again. Simulated:
++0.095 dB.
+**Fix:** `raw_floor_` (the in-band noise power) is the order statistic at k = p_t (n + 1), p_t the
+percentile on the truncated law, interpolated; the busy reference keeps its rank
+(BUG-CS-THRESHOLD-LEANS-ON-FLOOR-BIAS).
+
+### BUG-PHYSICAL-NOISE-REF-MAX-BIAS (FIXED 2026-12-10, SnrTruth) — P3: the physical SNR's noise reference read high
+**Root cause:** max(inter-chirp gap, idle floor): the gap is a 60 ms sample (~0.37 dB scatter), and the
+max of it and an unbiased floor is biased up (+0.1 dB, measured +0.25 dB with the floor's own bias);
+-1.1 dB on the physical at a 0 dB span. **Fix:** the floor, unless the gap reads above it by more than
+twice its sampling error (`in_band::meanPowerRelativeSd`): then the noise has risen and the gap is fresher.
+**Evidence:** `SnrTruth` physical within 0.5 dB on every family -7..+32 dB.
+
+### BUG-MCDPSK-PHYSICAL-TRAINING-SPAN (FIXED 2026-12-10, phys-gate) — P2: an MC-DPSK DATA frame's physical SNR was its training's
+**Root cause:** the physical SNR was measured on the training span only; the training is a fixed
+8-carrier pattern whose level relative to the payload depends on the payload's modulation and clip
+(a 16-FSK payload sits at the full peak), so DATA frames read their training's level, not their payload's
+(a 16-FSK frame ~6 dB low, failing the 3 dB presence gate at a 7 dB channel). **Fix:** each frame
+measures its training and payload spans (`PhysicalSnr`, `PhysicalSpan`); a DATA frame publishes its
+payload's, a DPSK v2 control frame its training's; a decoded frame publishes below the presence gate.
+
+### BUG-MCDPSK-FIRST-FRAME-PAYLOAD-SPAN (FIXED 2026-12-10, phys-gate) — P3: a burst's first MC-DPSK frame measured its payload over the next frames too
+**Root cause:** the first frame's payload span was the decode window's remainder (the longest
+hypothesis plus the frames after it). **Fix:** `measureMcDpskFirstFramePayload`: exactly that frame's
+data symbols (`getDataOnlySamplesForCompactFrame` of its codewords). **Evidence:** StreamingMCDPSK
+per-frame physical through the retry (18.6 / 14.6 / 20.6 before).
+
 ### BUG-SNR-SANITY-CROSS-LEVEL (FIXED 2026-12-10) — P3 (the follow lost its evidence at 0-2 dB): SNR-SANITY compared DQPSK readings with 16-FSK physical readings and excluded every one
 **Symptom:** at AWGN 1-2 dB, after a 16-FSK-F spell, every DQPSK DATA reading was downgraded to
 SYNC_QUALITY ("SNR-SANITY", up to 158 per GUI session), so the follow judged the DQPSK spells with "none

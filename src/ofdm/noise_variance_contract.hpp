@@ -57,7 +57,6 @@
 //   noise_variance = signal_power/DEFAULT_SNR_LINEAR
 //                    -- the 1-LTS fallback, which is per-symbol
 //                    DATA-noise semantics at a FIXED assumed SNR
-//   guard_noise_var (accumulate_guard_noise)        = BinVariancePerSymbol
 //
 // CONSUMERS -- every one of these wants BinVariancePerSymbol
 //   channel_equalizer_equalize.cpp   MMSE denominator h_power + noise_variance

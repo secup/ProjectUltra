@@ -223,9 +223,9 @@ int main() {
         // channel). DQPSK's reading is capped near 4.5 dB in-band by a phase-domain distortion floor
         // the clip leaves on it (BUG-DQPSK-DATA-READING-FLOOR): the conversion does not hold for it.
         // 16-FSK is constant-envelope (the clip leaves it whole) and its readings are mapped onto the
-        // control scale (kMfskOverDbpskReadingDb, fitted at -12..-8 dB): it reads like a CONNECT where
-        // a session runs it. Above that its reading flattens (BUG-MFSK-READING-CEILING: ~9 dB on the
-        // control scale on the quiet channel, 1.6 dB low on the noisy one).
+        // control scale (kMfskOverDbpskReadingDb, the TX level gap measured on the render): it reads
+        // like a CONNECT. On the quiet channel it is past its estimator's range: the tones' image
+        // cross-talk floors a 16-FSK reading at ~28 dB before the mapping (CTest SnrTruth).
         for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK, Modulation::MFSK16,
                                Modulation::MFSK16_FAST}) {
             const Level l = mcDpskDataLevel(mod, rng, noise);
@@ -236,8 +236,8 @@ int main() {
             if (mod == Modulation::DQPSK) skip = "BUG-DQPSK-DATA-READING-FLOOR";
             else if (mod == Modulation::DBPSK && noise == kNoiseQuietRms)
                 skip = "the data clip's distortion caps it here";
-            else if (isMfskModulation(mod) && noise != kNoiseWeakRms)
-                skip = "BUG-MFSK-READING-CEILING";
+            else if (isMfskModulation(mod) && noise == kNoiseQuietRms)
+                skip = "above the 16-FSK estimator's range";
             check(l.readings.empty() || l.last.level == level,
                   l.name + ": carries its level (" + readingLevelToString(level) + ")");
             compare(l, predicted,
@@ -246,22 +246,31 @@ int main() {
                     skip);
         }
         if (noise == kNoiseWeakRms) continue;  // below the OFDM rungs judged here
+        // Wideband: every rung on the quiet channel, printed - the CONNECT's reading there is its
+        // decoding SNR, capped by its own control clip (CTest SnrTruth: -1.0 dB at a 28 dB span), so a
+        // gap from it is not the TX level gap. Judged on the noisy channel, where both readings are
+        // inside their certified ranges, on the rungs that decode there.
         for (uint8_t id : protocol::rung::kBySpeed) {
-            if (noise != kNoiseQuietRms) break;
             const auto* r = protocol::rung::ofdm(id);
             if (!protocol::rung::commandable(*r)) continue;
-            const Level l = ofdmLevel(WaveformMode::OFDM_CHIRP, r->mod, r->rate, rng);
+            const bool decodes_noisy = r->mod == Modulation::QPSK &&
+                                       (r->rate == CodeRate::R1_4 || r->rate == CodeRate::R1_2);
+            if (noise == kNoiseNoisyRms && !decodes_noisy) continue;
+            const Level l = ofdmLevel(WaveformMode::OFDM_CHIRP, r->mod, r->rate, rng, noise);
             compare(l, tx_level::kMcDpskReadingBelowChannelDb -
                            tx_level::readingBelowChannelDb(ReadingLevel::Ofdm, r->mod, r->rate),
-                    "its rung's crest gap from the CONNECT");
+                    "its rung's crest gap from the CONNECT",
+                    noise == kNoiseQuietRms ? "the CONNECT's reading is clip-limited here" : nullptr);
         }
         // 500 Hz (OFDM_NARROW, 21 carriers): the same in-band convention (noise in 3 kHz, the
         // transmitter's peak), so the same conversion must hold. Its connect pick reads the
         // narrowband handshake; a 500 Hz frame's reading on the channel scale is what the climb's
         // decisions and the monitor compare.
-        // On the quiet channel its QPSK and 8PSK readings flatten near 26 dB, under 16QAM's at the
-        // same channel (BUG-NARROW-PSK-READING-CEILING); 16QAM R2/3 is judged there, QPSK and 8PSK
-        // on the noisy channel.
+        // The rung catalog holds the WIDEBAND rungs' crest gaps; a 500 Hz rung rides lower (CTest
+        // SnrTruthOfdm measures QPSK R1/2 3.9 dB and 16QAM R2/3 2.2 dB under the CONNECT, against the
+        // wideband 2.7 and 0.7): printed, not judged, until the one-scale span table carries 500 Hz.
+        // (Its QPSK and 8PSK readings flattened near 26 dB until 2026-12-10: the LTS meter's guard
+        // bins held the TX clip's regrowth, BUG-NARROW-PSK-READING-CEILING.)
         for (const auto& [mod, rate] : {std::pair{Modulation::QPSK, CodeRate::R1_2},
                                         std::pair{Modulation::QAM8, CodeRate::R2_3},
                                         std::pair{Modulation::QAM16, CodeRate::R2_3}}) {
@@ -270,8 +279,7 @@ int main() {
             const Level l = ofdmLevel(WaveformMode::OFDM_NARROW, mod, rate, rng, noise);
             compare(l, tx_level::kMcDpskReadingBelowChannelDb -
                            tx_level::readingBelowChannelDb(ReadingLevel::Ofdm, mod, rate),
-                    "its rung's crest gap from the CONNECT",
-                    psk && noise == kNoiseQuietRms ? "BUG-NARROW-PSK-READING-CEILING" : nullptr);
+                    "its rung's crest gap from the CONNECT", "no 500 Hz level in the rung catalog");
         }
     }
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

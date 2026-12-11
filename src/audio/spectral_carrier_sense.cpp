@@ -544,13 +544,38 @@ void SpectralCarrierSense::learn(int64_t now_ms) {
             history_slot_[k] = (history_slot_[k] + 1) % depth;
             history_count_[k] = std::min(history_count_[k] + 1, depth);
             const size_t count = history_count_[k];
+            // floor_ (the busy tests' reference) is the rank floor(p n) order statistic the
+            // thresholds were derived for. raw_floor_ (the in-band noise power, noiseFloorShape) is
+            // the noise law's p quantile read without that rank's bias: past min_depth the bin holds
+            // the law truncated under its kNoiseLowerTail quantile (the admission test), and the
+            // k-th smallest of n sits at F = k / (n + 1) on average, so it is the order statistic at
+            // k = p_t (n + 1), p_t the percentile on the truncated law, between its neighbours. The
+            // rank floor(p n) read the in-band noise +0.1 dB high (rank 14 of 48 sits at F = 0.306,
+            // the truncation adds as much; BUG-NOISE-FLOOR-ORDER-STATISTIC, SnrTruth). Moving the
+            // busy reference with it tripled the noise-only false busies (13 against the budget's 4
+            // in 2400 s, CTest SpectralCarrierSense): the thresholds lean on that bias
+            // (BUG-CS-THRESHOLD-LEANS-ON-FLOOR-BIAS).
             const size_t rank = std::min(count - 1, static_cast<size_t>(config_.floor_percentile *
                                                                         static_cast<double>(count)));
+            const double p = config_.floor_percentile;
+            const double pt = count >= min_depth ? (p - kNoiseLowerTail) / (1.0 - kNoiseLowerTail) : p;
+            const double at = std::clamp(pt * static_cast<double>(count + 1) - 1.0, 0.0,
+                                         static_cast<double>(count - 1));
+            const size_t lo = static_cast<size_t>(at);
             scratch_.assign(ring, ring + count);
+            std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(lo),
+                             scratch_.end());
+            const double x_lo = scratch_[lo];
+            const double x_next = lo + 1 < count
+                                      ? static_cast<double>(*std::min_element(
+                                            scratch_.begin() + static_cast<std::ptrdiff_t>(lo + 1),
+                                            scratch_.end()))
+                                      : x_lo;
             std::nth_element(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(rank),
                              scratch_.end());
             floor_[k] = static_cast<float>(scratch_[rank] / quantile_unit_);
-            raw_floor_[k] = floor_[k];
+            raw_floor_[k] = static_cast<float>(
+                (x_lo + (at - static_cast<double>(lo)) * (x_next - x_lo)) / quantile_unit_);
         }
         if (k >= bin_lo_ && k < bin_hi_ && history_count_[k] < min_depth) all_ready = false;
     }

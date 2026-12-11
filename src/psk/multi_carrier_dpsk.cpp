@@ -389,6 +389,11 @@ struct MultiCarrierDPSKDemodulator::MfskFrame {
     size_t nsym = 0;  // symbol times in the frame
     size_t m_sz = 0;  // M, as an index
     std::vector<double> mag, E;  // each tone's correlator magnitude and energy [symbol * m_sz + tone]
+    // The tones' correlator cross-talk: leak[d * m_sz + m] is the energy a steady tone d puts in
+    // tone m's correlator, relative to its own (1 on the diagonal). The tones sit 2000/15 Hz apart,
+    // not on the 1/T grid, so a sent tone leaks -25..-48 dB into every other (BUG-MFSK-READING-CEILING).
+    std::vector<double> leak;
+    std::vector<double> En;      // E with the strongest tone's cross-talk taken out of the others
     double s2 = 0.0;             // the frame's noise per tone
     NoiseLevelProfile noise_prof;
     std::vector<double> s2_sym;  // each symbol's noise per tone (empty: s2 throughout)
@@ -453,6 +458,22 @@ void MultiCarrierDPSKDemodulator::correlateMfskTones(SampleSpan data, MfskFrame&
     f.E.assign(nsym * m_sz, 0.0);
     std::vector<double>& mag = f.mag;
     std::vector<double>& E = f.E;
+    // |sum_n e^{j theta n}|^2 / N^2, theta = 2 pi (f_d - f_m) / fs: the rectangular correlator's
+    // response to a steady tone off its frequency (the CFO shifts every tone alike; the image term
+    // at f_d + f_m is ~2 % of this and is left out).
+    f.leak.assign(m_sz * m_sz, 0.0);
+    for (size_t d = 0; d < m_sz; ++d) {
+        for (size_t m = 0; m < m_sz; ++m) {
+            if (m == d) {
+                f.leak[d * m_sz + m] = 1.0;
+                continue;
+            }
+            const double x = M_PI * (static_cast<double>(tones[d]) - static_cast<double>(tones[m])) / fs;
+            const double den = static_cast<double>(N) * std::sin(x);
+            const double g = std::abs(den) > 1e-12 ? std::sin(static_cast<double>(N) * x) / den : 1.0;
+            f.leak[d * m_sz + m] = g * g;
+        }
+    }
     for (size_t s = 0; s < nsym; ++s) {
         const float* sym = data.data() + s * static_cast<size_t>(N);
         double cfo_phase0 = 0.0;
@@ -488,13 +509,26 @@ void MultiCarrierDPSKDemodulator::estimateMfskNoiseAndSignal(MfskFrame& f) {
     std::vector<double>& s2_sym = f.s2_sym;
     std::vector<double> rest;
     rest.reserve(nsym * (m_sz - 1));
-    double sum_all = 0.0;
+    // The noise is read from the energies with the strongest tone's cross-talk taken out of the
+    // others (MfskFrame::leak): left in, it floored the noise at ~-33 dB of the tone and capped
+    // the data-aided SNR (in-band 22 dB at a 35 dB channel, -1.2 dB at 9 dB). Its own energy
+    // carries noise, so the subtraction takes |g|^2 of that noise too: <= 0.003 dB.
+    const bool have_leak = f.leak.size() == m_sz * m_sz;
+    std::vector<double>& En = f.En;
+    En = E;
+    double sum_all = 0.0, leak_sum = 0.0;
     for (size_t s = 0; s < nsym; ++s) {
         const auto b = E.begin() + static_cast<std::ptrdiff_t>(s * m_sz);
-        const auto mx = std::max_element(b, b + M);
-        for (auto it = b; it != b + M; ++it) {
-            sum_all += *it;
-            if (it != mx) rest.push_back(*it);
+        const size_t mx = static_cast<size_t>(std::max_element(b, b + M) - b);
+        for (size_t m = 0; m < static_cast<size_t>(M); ++m) {
+            sum_all += E[s * m_sz + m];
+            if (m == mx) continue;
+            if (have_leak) {
+                const double k = f.leak[mx * m_sz + m];
+                leak_sum += k;
+                En[s * m_sz + m] = std::max(E[s * m_sz + m] - E[s * m_sz + mx] * k, 0.0);
+            }
+            rest.push_back(En[s * m_sz + m]);
         }
     }
     const auto mid = rest.begin() + static_cast<std::ptrdiff_t>(rest.size() / 2);
@@ -502,13 +536,15 @@ void MultiCarrierDPSKDemodulator::estimateMfskNoiseAndSignal(MfskFrame& f) {
     s2 = std::max(*mid / std::log(2.0), 1e-30);
     // Each symbol's own noise (INV-MCDPSK-NOISE-BINS-001): the tones other than the strongest
     // carry only noise. The frame-wide median above is the noise BETWEEN atmospheric crashes.
-    noise_prof = mfskNoiseProfile(E, nsym, m_sz);
+    noise_prof = mfskNoiseProfile(En, nsym, m_sz);
     if (noise_prof.valid) {
         s2 = std::max(noise_prof.mean, 1e-30);
         s2_sym = noise_prof.shrunk;
         for (auto& v : s2_sym) v = std::max(v, 1e-3 * s2);
     }
-    f.a2 = std::max(sum_all / static_cast<double>(nsym) - static_cast<double>(M) * s2,
+    // The tone's energy over all the correlators is its own times (1 + its cross-talk).
+    const double spread = 1.0 + (nsym > 0 ? leak_sum / static_cast<double>(nsym) : 0.0);
+    f.a2 = std::max((sum_all / static_cast<double>(nsym) - static_cast<double>(M) * s2) / spread,
                     1e-3 * s2);
 }
 
@@ -570,7 +606,10 @@ void MultiCarrierDPSKDemodulator::estimateMfskToneLevels(MfskFrame& f) {
     const size_t nsym = f.nsym;
     const size_t m_sz = f.m_sz;
     if (m_sz < 8 || nsym < 16) return;
-    const std::vector<double>& E = f.E;
+    // The tones' noise gains and lost energies come from the cross-talk-free energies, the domain
+    // the frame's noise was read in (estimateMfskNoiseAndSignal); the strongest tone's own energy
+    // is the same in both.
+    const std::vector<double>& E = f.En.size() == f.E.size() ? f.En : f.E;
     const double ln2 = std::log(2.0);
     std::vector<std::vector<double>> cells(m_sz);
     for (auto& c : cells) c.reserve(nsym);
@@ -838,7 +877,9 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
 void MultiCarrierDPSKDemodulator::updateMfskDataAidedSNR(const MfskFrame& f) {
     const double s2 = f.s2;
     const double a2 = f.a2;
-    const double snr_inband = (a2 / s2) * static_cast<double>(config_.getSymbolRate()) /
+    // The tones' power as the reference filter passes it (in_band::powerResponse; tones used alike).
+    const double snr_inband = (a2 / s2) * static_cast<double>(config_.getSymbolRate()) *
+                              in_band::meanPowerResponse(config_.getMfskToneFreqs(), config_.sample_rate) /
                               in_band::noiseBandwidthHz(config_.sample_rate);
     last_data_aided_snr_valid_ = false;
     if (snr_inband > 0.0 && std::isfinite(snr_inband)) {
@@ -1647,6 +1688,18 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
     double residual_power = 0.0;
     double rx_power = 0.0;  // raw received in-band power (physical SNR)
     size_t sample_count = 0;
+    size_t fit_count = 0;
+    // The fit is a rectangular-symbol model; the transmitted training is band-limited, so each
+    // symbol's carrier-phase restart splatters around its boundary and the model misses it there:
+    // the residual read -11 dB of the signal in a boundary's first and last 64 samples, -30 inside
+    // (BUG-MCDPSK-TRAINING-SNR-CEILING: it capped the training SNR at ~16 dB). Signal and residual
+    // are compared on the symbol interiors: an output counts when its input window lies at least G
+    // from a boundary, G = the sender's TX band filter's and this in-band filter's half-lengths
+    // (both 101 taps by default) plus 1/32 symbol of frame-timing error. The received power (the
+    // physical SNR) is a power, not a fit: it keeps the whole span.
+    const int kDelay = static_cast<int>(in_band::kTaps - 1) / 2;
+    const int kGuard = std::min(static_cast<int>(in_band::kTaps - 1) + config_.samples_per_symbol / 32,
+                                config_.samples_per_symbol / 4);
     FIRFilter signal_filter = in_band::filter(config_.sample_rate);
     FIRFilter residual_filter = in_band::filter(config_.sample_rate);
     FIRFilter rx_filter = in_band::filter(config_.sample_rate);
@@ -1689,18 +1742,23 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
             const float signal_in_band = signal_filter.process(fitted);
             const float residual_in_band = residual_filter.process(residual);
             const float rx_in_band = rx_filter.process(sample);
-            signal_power += static_cast<double>(signal_in_band) * signal_in_band;
-            residual_power += static_cast<double>(residual_in_band) * residual_in_band;
             rx_power += static_cast<double>(rx_in_band) * rx_in_band;
             ++sample_count;
+            const int at = sym * config_.samples_per_symbol + i - kDelay;  // the output's input centre
+            const int pos = at % config_.samples_per_symbol;
+            if (at >= 0 && pos >= kGuard && pos < config_.samples_per_symbol - kGuard) {
+                signal_power += static_cast<double>(signal_in_band) * signal_in_band;
+                residual_power += static_cast<double>(residual_in_band) * residual_in_band;
+                ++fit_count;
+            }
         }
     }
 
-    if (sample_count == 0) {
+    if (sample_count == 0 || fit_count == 0) {
         return;
     }
-    signal_power /= static_cast<double>(sample_count);
-    residual_power /= static_cast<double>(sample_count);
+    signal_power /= static_cast<double>(fit_count);
+    residual_power /= static_cast<double>(fit_count);
     rx_power /= static_cast<double>(sample_count);
 
     // PHYSICAL channel SNR (handoff §2): (P_rx − N)/N over the exact
@@ -1840,9 +1898,11 @@ MultiCarrierDPSKDemodulator::updateDataAidedSNREstimate(const std::vector<float>
     const double mean_rho = snr_sum / block_count;
     // Over the reference FIR's noise bandwidth (in_band::noiseBandwidthHz, 2606 Hz), the passband
     // the training estimator and the AWGN truth ratio over.
+    // The carriers' power as the reference filter passes it (in_band::powerResponse).
     const double snr_inband =
-        mean_rho * static_cast<double>(nc) *
-        static_cast<double>(symbol_rate) / in_band::noiseBandwidthHz(config_.sample_rate);
+        mean_rho * static_cast<double>(nc) * static_cast<double>(symbol_rate) *
+        in_band::meanPowerResponse(carrier_freqs_, config_.sample_rate) /
+        in_band::noiseBandwidthHz(config_.sample_rate);
     if (snr_inband <= 0.0) {
         return;
     }
