@@ -30,14 +30,21 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
         return false;
     }
 
-    char fields[256];
+    const SnrReading reading = frameSnrReading(result);
+    const int64_t heard_ms = clock_.ms();
+    char channel_field[48] = "";
+    if (reading.channel.estimated()) {
+        std::snprintf(channel_field, sizeof(channel_field), ",\"channel_db\":%.1f",
+                      reading.channel.boundDb());
+    }
+    char fields[288];
     std::snprintf(fields, sizeof(fields),
                   "{\"snr_db\":%.1f,\"cfo_hz\":%.1f,"
                   "\"cw_ok\":%d,\"cw_failed\":%d,"
-                  "\"snr_source\":\"%s\"}",
+                  "\"snr_source\":\"%s\"%s}",
                   result.snr_db, result.cfo_hz,
                   result.codewords_ok, result.codewords_failed,
-                  snrSourceToString(result.snr_source));
+                  snrSourceToString(result.snr_source), channel_field);
     ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
         "phy", "frame.rx", fields);
 
@@ -49,12 +56,16 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
         s.frames_received++;
         s.synced = true;
     });
+    if (reading.channel.estimated()) {
+        std::lock_guard<std::mutex> lock(stats_mutex_);
+        heard_channel_ = {reading.channel, heard_ms};
+    }
 
     if (rx_frame_waveform_cb_) {
         rx_frame_waveform_cb_(result.decoded_mcdpsk, result.decoded_mcdpsk_mod);
     }
     if (raw_data_callback_) {
-        raw_data_callback_(frame_data, result.physical_turn_complete, frameSnrReading(result));
+        raw_data_callback_(frame_data, result.physical_turn_complete, reading);
     }
 
     last_rx_complete_ms_ = clock_.ms();

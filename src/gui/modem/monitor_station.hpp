@@ -22,6 +22,7 @@
 
 #include "gui/modem/station_action.hpp"
 #include "protocol/frame_v2.hpp"
+#include "ultra/snr_scale.hpp"
 #include "ultra/types.hpp"
 
 #include <array>
@@ -71,7 +72,10 @@ struct MonitorEvent {
     protocol::WaveformMode waveform = protocol::WaveformMode::MC_DPSK;
     Modulation modulation = Modulation::AUTO;
     CodeRate code_rate = CodeRate::AUTO;
+    // The frame's channel SNR (INV-SNR-SCALE-001, dB on the dial; NaN: it measured none), the bound
+    // it stands for when the reading fell outside its estimator's range (snr_status).
     float snr_db = NAN;
+    snr_scale::ChannelStatus snr_status = snr_scale::ChannelStatus::NotMeasured;
     float cfo_hz = NAN;
     float evm_db = NAN;
     size_t frame_bytes = 0;

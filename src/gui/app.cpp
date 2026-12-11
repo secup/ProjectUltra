@@ -708,7 +708,11 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
             data_mode_gen_seen_cw_ = cw_count;
             data_mode_generation_.fetch_add(1, std::memory_order_release);
         }
-        connected_peer_snr_valid_ = std::isfinite(snr_db) && snr_db >= 0.0f;
+        // The peer's report (its channel SNR of our signal) only when it came on the wire; the
+        // stale sentinel is no report.
+        connected_peer_snr_valid_ =
+            snr_is_wire && std::isfinite(snr_db) &&
+            snr_db > protocol::connection_policy::kConnectSnrStaleSentinelDb + 0.5f;
         if (connected_peer_snr_valid_) {
             connected_peer_snr_db_ = snr_db;
             stats_.current_snr_db = snr_db;
@@ -746,61 +750,25 @@ App::App(const Options& opts) : options_(opts), simulation_enabled_(opts.enable_
         ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
             "protocol", "waveform.negotiated", diag_fields);
 
-        // Format display with waveform info and channel quality. Prefer the LOCAL
-        // live OFDM LTS broadband reading (fresh per decoded frame — what the
-        // RX-AUTHORITY verdict actually uses) over the wire byte: the wire value is
-        // the PEER's snapshot and on several paths is frozen at the handshake-era
-        // connect reading (measured: "13 dB" all run on a dial-20 channel). Label
-        // the source so the operator knows which meter they are reading. The wire
-        // byte can also carry the -10 dB stale sentinel (no reading fresher than
-        // 3*Tc at the sender) — render that as n/a, never as a number.
-        char link_snr_text[24];
-        // Lock-free LAST-VALID atomics, not the stats-queue snapshot: the queue's
-        // has_ofdm flag is per-drained-result and a control decode (the MODE_CHANGE
-        // frame itself!) clears it right before this line renders, which would show
-        // "(wire)" mid-transfer.
-        if (modem_.hasLastOFDMBroadbandSNR() &&
-            std::isfinite(modem_.getLastOFDMBroadbandSNR())) {
-            snprintf(link_snr_text, sizeof(link_snr_text), "%.1f dB (lts)",
-                     modem_.getLastOFDMBroadbandSNR());
-        } else if (snr_db <=
-                   protocol::connection_policy::kConnectSnrStaleSentinelDb + 0.5f) {
-            snprintf(link_snr_text, sizeof(link_snr_text), "n/a");
-        } else {
-            snprintf(link_snr_text, sizeof(link_snr_text), "%d dB (wire)",
-                     static_cast<int>(snr_db));
-        }
-        // Two-SNR display: the link value above is the demod-USABLE (effective)
-        // SNR — the right rate-selection input but NOT the channel's S:N (the
-        // gap between them is the hardware chain's implementation loss). Show
-        // the locally measured physical channel SNR beside it when available.
-        // BETA readout (BUG-PHYSICAL-SNR-RIG-REF): power ratio of the connect
-        // sequence's training span vs the frame's own inter-chirp noise.
+        // Our channel SNR (operator_snr.hpp: the session's recent frames, or the handshake's last
+        // frame at the connect) and the peer's report of how it hears us, when it sent one.
+        char link_snr_text[48];
+        formatOperatorChannelSnr(link_snr_text, sizeof(link_snr_text), station_.operatorChannelSnr());
         char channel_snr_text[48] = "";
-        {
-            float mean_db = 0.0f, spread_db = 0.0f;
-            const size_t n = modem_.physicalSnrStats(mean_db, spread_db);
-            if (n >= 3) {
-                // §5: on fading, the channel is a distribution — report the
-                // linear-domain (fade-averaged) mean and the dB spread across
-                // the recent frames instead of a single-snapshot flicker.
-                snprintf(channel_snr_text, sizeof(channel_snr_text),
-                         ", channel %.1f±%.1f dB", mean_db, spread_db);
-            } else if (modem_.hasLastPhysicalSnr()) {
-                snprintf(channel_snr_text, sizeof(channel_snr_text),
-                         ", channel~%.1f dB (1 frame)", modem_.lastPhysicalSnrDb());
-            }
+        if (connected_peer_snr_valid_) {
+            snprintf(channel_snr_text, sizeof(channel_snr_text), ", peer hears us %.1f dB",
+                     connected_peer_snr_db_);
         }
         char buf[300];
         if (waveform == protocol::WaveformMode::MC_DPSK) {
             snprintf(buf, sizeof(buf),
-                     "[MODE] MC-DPSK 8 carriers %s (usable RX SNR=%s%s, peer fading=%s, local fading=%.2f %s)",
+                     "[MODE] MC-DPSK 8 carriers %s (channel SNR=%s%s, peer fading=%s, local fading=%.2f %s)",
                      codeRateToString(rate), link_snr_text, channel_snr_text,
                      peer_fading_text,
                      local_fading, local_quality);
         } else {
             snprintf(buf, sizeof(buf),
-                     "[MODE] %s %s %s (usable RX SNR=%s%s, peer fading=%s, local fading=%.2f %s)",
+                     "[MODE] %s %s %s (channel SNR=%s%s, peer fading=%s, local fading=%.2f %s)",
                      wf_name, modulationToString(mod), codeRateToString(rate),
                      link_snr_text, channel_snr_text, peer_fading_text,
                      local_fading, local_quality);
@@ -2380,21 +2348,10 @@ void App::render() {
     } else {
         snprintf(goodput_text, sizeof(goodput_text), "n/a");
     }
-    const bool status_connected =
-        protocol_.getState() == protocol::ConnectionState::CONNECTED;
-    const auto status_snr = updateSnrBallistics(
-        selectOperatorSNRDisplay(mstats, status_connected), status_connected);
-    char status_snr_text[80];
-    if (status_snr.valid) {
-        // The measured SNR and its estimator (no simulator-dial equivalent: see the sidebar meter).
-        snprintf(status_snr_text, sizeof(status_snr_text), "%.1f dB (%s)",
-                 status_snr.snr_db, snrSourceToString(status_snr.source));
-    } else if (connected_peer_snr_valid_) {
-        snprintf(status_snr_text, sizeof(status_snr_text), "%.1f dB (wire_peer)",
-                 connected_peer_snr_db_);
-    } else {
-        snprintf(status_snr_text, sizeof(status_snr_text), "-- dB (none)");
-    }
+    // The channel SNR (operator_snr.hpp, INV-SNR-SCALE-001): the session's recent frames, or idle
+    // the last frame heard.
+    char status_snr_text[48];
+    formatOperatorChannelSnr(status_snr_text, sizeof(status_snr_text), station_.operatorChannelSnr());
     ImGui::Text("Mode: %s | SNR: %s | TX: %d | RX: %d | PHY: %d bps | Goodput: %s | RXQ: %.0f ms (pk %.0f) | OF: %llu/%llu | %s%s",
                 mode_str, status_snr_text, mstats.frames_sent, mstats.frames_received,
                 mstats.throughput_bps, goodput_text,
@@ -3820,52 +3777,22 @@ void App::stopTxNow(const char* reason) {
     appendRxLogLine("[SYS] TX stopped immediately");
 }
 
-OperatorSNRDisplay App::updateSnrBallistics(const OperatorSNRDisplay& raw, bool connected) {
-    // Idle/disconnected: no ballistics — the live idle reading is what to show, and the
-    // last connected value is stale. Reset so a new connection warms from scratch.
-    if (!connected) {
-        snr_ballistics_valid_ = false;
-        snr_ballistics_have_raw_ = false;
-        return raw;
-    }
+// The meter's colour (display only, no decision reads it): below the OFDM floor only the robust
+// MC-DPSK modes carry (orange), OFDM's lower rungs up to 15 dB (yellow), the dense rungs above
+// (green); grey when no frame in the meter's window measured it.
+static ImVec4 operatorSnrColor(const OperatorChannelSnr& s) {
+    const bool fresh = s.valid && !s.stale &&
+                       (s.session || (s.age_ms >= 0 && s.age_ms <= static_cast<int64_t>(kOperatorSnrPoolMaxAgeMs)));
+    if (!fresh) return ImVec4(0.3f, 0.3f, 0.3f, 1.0f);
+    if (s.db < protocol::kOfdmChannelFloorAwgnDb) return ImVec4(1.0f, 0.4f, 0.2f, 1.0f);
+    if (s.db < 15.0f) return ImVec4(0.8f, 0.8f, 0.0f, 1.0f);
+    return ImVec4(0.2f, 1.0f, 0.2f, 1.0f);
+}
 
-    // Advance the EMA at most once per UI frame (both the channel-status meter and the
-    // bottom status line call this in the same frame; only the first advances). And only
-    // fold a NEW measurement: between bursts the modem holds the same per-burst sample, so
-    // updating every frame would converge to it and defeat the smoothing.
-    const int frame = ImGui::GetFrameCount();
-    if (frame != snr_ballistics_frame_) {
-        snr_ballistics_frame_ = frame;
-        if (raw.valid) {
-            const bool new_sample =
-                !snr_ballistics_have_raw_ || raw.snr_db != snr_ballistics_last_raw_db_;
-            if (new_sample) {
-                snr_ballistics_last_raw_db_ = raw.snr_db;
-                snr_ballistics_have_raw_ = true;
-                if (!snr_ballistics_valid_) {
-                    snr_ballistics_db_ = raw.snr_db;  // snap on the first sample
-                } else {
-                    // Mild asymmetry: respond a little faster to a DROP than a rise, so a
-                    // genuine fade is shown promptly and we never hold a stale-optimistic
-                    // reading, while per-burst spikes are damped. ~3-5 samples to settle.
-                    const float alpha = (raw.snr_db < snr_ballistics_db_) ? 0.35f : 0.22f;
-                    snr_ballistics_db_ += alpha * (raw.snr_db - snr_ballistics_db_);
-                }
-                snr_ballistics_valid_ = true;
-                snr_ballistics_source_ = raw.source;
-            }
-        }
-        // raw invalid while connected (between-burst gap): HOLD the smoothed value.
-    }
-
-    if (!snr_ballistics_valid_) {
-        return raw;  // not warmed yet — show whatever raw says (likely "-- dB")
-    }
-    OperatorSNRDisplay out;
-    out.valid = true;
-    out.snr_db = snr_ballistics_db_;
-    out.source = snr_ballistics_source_;
-    return out;
+// The bar spans the modem's working range on the dial: the 16-FSK floor (-15) to 40 dB.
+static float operatorSnrBarFraction(const OperatorChannelSnr& s) {
+    if (!s.valid || !std::isfinite(s.db)) return 0.0f;
+    return std::max(0.0f, std::min(1.0f, (s.db + 15.0f) / 55.0f));
 }
 
 void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data_mod, CodeRate data_rate,
@@ -3877,9 +3804,9 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
     // During an active connection, show the OFDM in-band DECODE SNR (the real link SNR) and hold it
     // through between-burst gaps; when idle/disconnected, prefer the live idle reading (the last
     // OFDM value is stale then).
-    const bool prefer_ofdm_snr = (conn_state == protocol::ConnectionState::CONNECTED);
-    const auto operator_snr =
-        updateSnrBallistics(selectOperatorSNRDisplay(stats, prefer_ofdm_snr), prefer_ofdm_snr);
+    const OperatorChannelSnr operator_snr = station_.operatorChannelSnr();
+    char operator_snr_text[48];
+    formatOperatorChannelSnr(operator_snr_text, sizeof(operator_snr_text), operator_snr);
 
     // Row 1: Connection state + Channel Quality (only when connected) + SNR bar
     if (conn_state == protocol::ConnectionState::DISCONNECTED) {
@@ -3888,27 +3815,25 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
         ImGui::SameLine();
         ImGui::TextDisabled("[Standby]");
         ImGui::SameLine();
-        ImGui::Text("%s:", operator_snr.valid
-                    ? snrSourceDisplayLabel(operator_snr.source) : "SNR");
+        // Idle: the last frame this station heard, and how long ago.
+        ImGui::Text("Channel SNR:");
         ImGui::SameLine();
-        ImVec4 snr_color = ImVec4(0.3f, 0.3f, 0.3f, 1.0f);
-        float snr_normalized = 0.0f;
-        char snr_text[24];
-        snprintf(snr_text, sizeof(snr_text), "-- dB");
-        if (operator_snr.valid) {
-            snr_normalized = std::max(0.0f, std::min(1.0f, operator_snr.snr_db / 40.0f));
-            if (operator_snr.snr_db >= 25.0f) {
-                snr_color = ImVec4(0.2f, 1.0f, 0.2f, 1.0f);
-            } else if (operator_snr.snr_db >= 15.0f) {
-                snr_color = ImVec4(0.8f, 0.8f, 0.0f, 1.0f);
+        char snr_text[72];
+        if (operator_snr.valid && operator_snr.age_ms >= 0) {
+            const int64_t age_s = operator_snr.age_ms / 1000;
+            if (age_s < 120) {
+                snprintf(snr_text, sizeof(snr_text), "%s (heard %llds ago)", operator_snr_text,
+                         static_cast<long long>(age_s));
             } else {
-                snr_color = ImVec4(1.0f, 0.4f, 0.2f, 1.0f);
+                snprintf(snr_text, sizeof(snr_text), "%s (heard %lld min ago)", operator_snr_text,
+                         static_cast<long long>(age_s / 60));
             }
-            snprintf(snr_text, sizeof(snr_text), "%.1f dB", operator_snr.snr_db);
+        } else {
+            snprintf(snr_text, sizeof(snr_text), "%s", operator_snr_text);
         }
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, snr_color);
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, operatorSnrColor(operator_snr));
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-        ImGui::ProgressBar(snr_normalized, ImVec2(-1, 16), snr_text);
+        ImGui::ProgressBar(operatorSnrBarFraction(operator_snr), ImVec2(-1, 16), snr_text);
         ImGui::PopStyleColor();
     } else if (conn_state == protocol::ConnectionState::CONNECTING) {
         // Connecting - show our outgoing mode, no channel quality yet
@@ -4005,45 +3930,24 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
         }
 
         // Row 2: Our SNR measurement
-        const bool connected_snr_valid = operator_snr.valid || connected_peer_snr_valid_;
-        const float connected_snr_db = operator_snr.valid
-            ? operator_snr.snr_db
-            : connected_peer_snr_db_;
-        const char* connected_snr_label = operator_snr.valid
-            ? snrSourceDisplayLabel(operator_snr.source)
-            : "peer SNR";
         ImVec4 sync_color = stats.synced ? ImVec4(0.2f, 1.0f, 0.2f, 1.0f) : ImVec4(0.5f, 0.5f, 0.5f, 1.0f);
         ImGui::TextColored(sync_color, "%s", stats.synced ? "SYNC" : "----");
         ImGui::SameLine();
-        ImGui::Text("%s:", connected_snr_valid ? connected_snr_label : "SNR");
+        // Our channel SNR (the session's recent frames) and, when the peer reported it, how the
+        // peer hears us (its channel SNR of our signal, CONNECT_ACK / MODE_CHANGE).
+        ImGui::Text("Channel SNR:");
         ImGui::SameLine();
-
-        // SNR bar - color indicates signal strength
-        float snr_normalized = connected_snr_valid
-            ? std::max(0.0f, std::min(1.0f, connected_snr_db / 40.0f))
-            : 0.0f;
-        // Color based on SNR value (green=good signal, yellow=moderate, red=weak)
-        ImVec4 snr_color;
-        if (!connected_snr_valid) {
-            snr_color = ImVec4(0.3f, 0.3f, 0.3f, 1.0f);
-        } else if (connected_snr_db >= 25.0f) {
-            snr_color = ImVec4(0.2f, 1.0f, 0.2f, 1.0f);  // Green
-        } else if (connected_snr_db >= 15.0f) {
-            snr_color = ImVec4(0.8f, 0.8f, 0.0f, 1.0f);  // Yellow
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, operatorSnrColor(operator_snr));
+        char snr_text[80];
+        if (connected_peer_snr_valid_) {
+            snprintf(snr_text, sizeof(snr_text), "%s%s | peer hears us %.1f dB", operator_snr_text,
+                     operator_snr.stale ? " (stale)" : "", connected_peer_snr_db_);
         } else {
-            snr_color = ImVec4(1.0f, 0.4f, 0.2f, 1.0f);  // Orange-red
-        }
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, snr_color);
-        char snr_text[40];
-        if (connected_snr_valid) {
-            // The measured SNR, nothing else: the "~X dial" companion mapped it to the simulator's
-            // dial (the gate's --snr-db), a calibration convention with no meaning on a radio.
-            snprintf(snr_text, sizeof(snr_text), "%.1f dB", connected_snr_db);
-        } else {
-            snprintf(snr_text, sizeof(snr_text), "-- dB");
+            snprintf(snr_text, sizeof(snr_text), "%s%s", operator_snr_text,
+                     operator_snr.stale ? " (stale)" : "");
         }
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-        ImGui::ProgressBar(snr_normalized, ImVec2(-1, 16), snr_text);
+        ImGui::ProgressBar(operatorSnrBarFraction(operator_snr), ImVec2(-1, 16), snr_text);
         ImGui::PopStyleColor();
 
         // §14.36 adaptive-rate observability: pre-FEC decode headroom

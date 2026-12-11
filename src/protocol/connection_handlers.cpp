@@ -516,6 +516,10 @@ void Connection::commitConnectEntryMode(const v2::ConnectFrame& frame, ConnectEn
 void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string& src_call,
                                 const ConnectEntryPick& p) {
     const uint8_t cw_byte = static_cast<uint8_t>(data_frame_cw_count_);
+    // The SNR byte: the channel SNR this pick read (the handshake's frames, INV-SNR-SCALE-001), the
+    // peer's "peer hears us"; the stale sentinel when no frame measured one.
+    const float wire_channel_db =
+        std::isfinite(p.channel_db) ? p.channel_db : connection_policy::kConnectSnrStaleSentinelDb;
 
     // Prefer full-callsign CONNECT_ACK when the initiator callsign is known,
     // fallback to hash-only ACK when we only have src_hash.
@@ -527,7 +531,7 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         auto ack = v2::ConnectFrame::makeConnectAck(local_call_, src_call,
                                                     static_cast<uint8_t>(negotiated_mode_),
                                                     data_modulation_, data_code_rate_,
-                                                    p.snr_db, p.entry_fading,
+                                                    wire_channel_db, p.entry_fading,
                                                     cw_byte, p.rung_id);
         if (p.forced_rung) {
             ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
@@ -541,7 +545,7 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         auto ack = v2::ConnectFrame::makeConnectAckByHash(local_call_, frame.src_hash,
                                                            static_cast<uint8_t>(negotiated_mode_),
                                                            data_modulation_, data_code_rate_,
-                                                           p.snr_db, p.entry_fading,
+                                                           wire_channel_db, p.entry_fading,
                                                            cw_byte, p.rung_id);
         if (p.forced_rung) {
             ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
@@ -568,7 +572,7 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         a.rung = p.rung_id;
         a.forced_profile = p.forced_rung;
         a.phy_mask_v1 = phy_mask_v1_negotiated_;
-        a.snr_db = p.snr_db;
+        a.snr_db = wire_channel_db;
         a.fading_index = p.entry_fading;
         a.tx_release_ms = 10u * txRelease10ms();
         const auto back = v2::unpackConnectAckWord(v2::packConnectAckWord(a));
@@ -587,12 +591,12 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
     // body has ended and replay is safe.
     call_.answered(ack_data, tone, tone_domain, tone_narrowband);
     if (tone) {
-        LOG_MODEM(INFO, "Connection: Sent CONNECT_ACK as a tone burst (domain 0x%03X, SNR=%.1f dB (%s))",
-                  static_cast<unsigned>(tone_domain), p.snr_db, snrSourceToString(p.snr_source));
+        LOG_MODEM(INFO, "Connection: Sent CONNECT_ACK as a tone burst (domain 0x%03X, channel SNR=%.1f dB)",
+                  static_cast<unsigned>(tone_domain), wire_channel_db);
         return;
     }
-    LOG_MODEM(INFO, "Connection: Sending CONNECT_ACK (%zu bytes, SNR=%.1f dB (%s))",
-              ack_data.size(), p.snr_db, snrSourceToString(p.snr_source));
+    LOG_MODEM(INFO, "Connection: Sending CONNECT_ACK (%zu bytes, channel SNR=%.1f dB)",
+              ack_data.size(), wire_channel_db);
     transmitFrame(ack_data);
 }
 

@@ -958,6 +958,16 @@ private:
     // MODE_CHANGE wire embed: pool mean over ALL qualifying readings younger than
     // 3*Tc, else the -10 dB stale sentinel (wire byte 0 — the receiver's existing
     // "peer SNR n/a" rendering; no receiver change).
+    // The CHANNEL SNR for the wire (INV-SNR-SCALE-001): the MODE_CHANGE byte - and the CONNECT_ACK's,
+    // the handshake's pool - carries this link's channel SNR over its recent frames
+    // (kChannelSnrRecent*), the bound for a bound, else the stale sentinel. The peer shows it ("peer
+    // hears us"); no decision on either end reads it. (Until 2026-12-11 the byte carried wireSnrDb, a
+    // data-aided dB mean ~5.4 dB under the dial for MC-DPSK, 7 more for 16-FSK.)
+    float wireChannelSnrDb() const {
+        const ChannelSnrEstimate e =
+            channel_snr_pool_.estimate(kChannelSnrRecentMaxAgeMs, kChannelSnrRecentFrames);
+        return e.valid() ? e.boundDb() : connection_policy::kConnectSnrStaleSentinelDb;
+    }
     float wireSnrDb() const {
         const uint64_t tc_ms = connectSnrPoolTcMs();  // <= UINT32_MAX: 3*Tc can't overflow
         const float agg = connect_snr_pool_.clusteredDbMeanDb(

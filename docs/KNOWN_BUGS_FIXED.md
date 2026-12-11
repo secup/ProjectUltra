@@ -15,6 +15,17 @@ re-learns a small rise itself within its 4.1 s history. That frame's gap stood 3
 still switches: a draw that rare is what a two-sigma bound allows, and the truth tests now judge the
 bounds' miss RATE (`truth_judge.hpp`), not any single miss. **Verified:** the fading certification passes on every channel with this frame inside the bounds' miss rate (MC-DPSK Poor: 1 of 6) (CHANGELOG 2026-12-11).
 
+### BUG-OPERATOR-SNR-MIXED-SCALES (fixed 2026-12-11) — the meter, SN, the monitor and the wire SNR byte each showed a different scale
+**Found by:** the slice 3d inventory of every shown or sent SNR (2026-12-11). **Cause:** the operator
+meter chose among routed per-estimator readings (OFDM LTS average, MC-DPSK control / data-aided, idle
+chirp), 2-12 dB apart on one channel, with a display EMA and the peer's wire value as fallback; the TNC's
+SN read the same through `getStats()`'s overlay and its query fell back to the protocol's 15 dB seed;
+the monitor gave a burst's members one value and a held candidate its sync quality; the CONNECT_ACK and
+MODE_CHANGE bytes carried data-aided dB means off the dial. **Fix:** one shown value, the channel SNR
+(`gui/modem/operator_snr.hpp`, INV-SNR-SCALE-001's display rule): the session's recent pool, else the last
+frame heard; each monitor frame and member its own; the wire byte the channel SNR. **Verified:**
+CTest `OperatorSnr`, `TncBridge`; full CTest 219/219; five GUI-gate sessions on the build (the engine-trace re-recording) PASS (CHANGELOG 2026-12-11).
+
 ### BUG-LATE-JOIN-MEMBER-INDEX (fixed 2026-12-11) — a late join filed its member as the group's first and sliced past the burst's end
 **Found by:** the fading certification (`SnrTruthOfdm`, ITU Good, 500 Hz 16QAM R2/3, noise +4): member 0's
 channel SNR read -7.2 dB on a 5.2 dB channel. `TRUTH_FOCUS` replay: the descriptor decoded, member 0 (LTS

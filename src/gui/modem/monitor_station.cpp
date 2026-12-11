@@ -545,7 +545,8 @@ std::vector<SessionFollower::Command> SessionFollower::onFrame(const Heard& f) {
 struct MonitorStation::Report {
     Bytes data;
     int64_t t_ms = 0;
-    float snr_db = NAN;
+    float snr_db = NAN;  // the channel SNR (MonitorEvent::snr_db)
+    snr_scale::ChannelStatus snr_status = snr_scale::ChannelStatus::NotMeasured;
     float cfo_hz = NAN;
     float evm_db = NAN;
     WaveformMode waveform = WaveformMode::MC_DPSK;
@@ -695,7 +696,10 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
         const DecodeResult* result = r->last ? &*r->last : nullptr;
         modeOf(rep, result);
         if (result) {
-            rep.snr_db = result->snr_db;
+            if (result->channel_snr.estimated()) {
+                rep.snr_db = result->channel_snr.boundDb();
+                rep.snr_status = result->channel_snr.status;
+            }
             rep.cfo_hz = result->cfo_hz;
             if (result->has_evm_snr_db) rep.evm_db = result->evm_snr_db;
         }
@@ -708,6 +712,9 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
         // `frames` holds the decoded members in order; bit i of `frame_mask` says member i decoded
         // (16 bits: members past it are decoded ones only).
         const size_t members = std::max<size_t>(group_size, frames.size());
+        // Each member's own channel SNR (until 2026-12-11 every member showed the decoder's last
+        // OFDM LTS average, one value for the whole group).
+        const std::vector<snr_scale::ChannelSnr> channel = r->modem.getLastGroupChannelSnrFrames();
         size_t next = 0;
         for (size_t i = 0; i < members && next < frames.size(); ++i) {
             if (i < 16 && ((frame_mask >> i) & 1u) == 0) continue;
@@ -716,7 +723,10 @@ std::unique_ptr<MonitorStation::Receiver> MonitorStation::makeReceiver(const std
             modeOf(rep, nullptr);
             rep.burst_group = group_seq;
             rep.burst_index = static_cast<int>(i);
-            if (r->modem.hasLastOFDMBroadbandSNR()) rep.snr_db = r->modem.getLastOFDMBroadbandSNR();
+            if (i < channel.size() && channel[i].estimated()) {
+                rep.snr_db = channel[i].boundDb();
+                rep.snr_status = channel[i].status;
+            }
             r->reports.push_back(std::move(rep));
         }
     });
@@ -1082,7 +1092,7 @@ void MonitorStation::releaseHeld(PendingSeed& pending, uint32_t src, uint32_t ds
             rep.data = protocol::ofdm_frame::rebuildFrame(h.c.info, h.c.header, h.c.cw_count, src, dst);
         }
         rep.t_ms = h.t_ms;
-        rep.snr_db = h.c.snr_db;
+        // No SNR: a held candidate carries its sync correlation quality, which is not one.
         rep.cfo_hz = h.c.cfo_hz;
         rep.waveform = h.c.waveform;
         rep.modulation = h.c.modulation;
@@ -1390,6 +1400,7 @@ void MonitorStation::handleReport(Receiver* by, Report& rep, bool isolate) {
     ev.t_ms = rep.t_ms;
     ev.receiver = by->label;
     ev.snr_db = rep.snr_db;
+    ev.snr_status = rep.snr_status;
     ev.cfo_hz = rep.cfo_hz;
     ev.evm_db = rep.evm_db;
     const auto header = v2::parseHeader(rep.data);

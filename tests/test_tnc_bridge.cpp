@@ -43,8 +43,6 @@ struct FakeProtocolEngine : ProtocolEnginePort {
     std::vector<Bytes> sent_binary;
     std::vector<std::string> sent_files;
     size_t backlog_bytes = 0;
-    float measured_snr = 12.4f;
-    SNRSource measured_snr_source = SNRSource::OFDM_BROADBAND;
     ConnectionState state = ConnectionState::DISCONNECTED;
     WaveformMode preferred_mode = WaveformMode::AUTO;
     WaveformMode negotiated_mode = WaveformMode::OFDM_CHIRP;
@@ -134,14 +132,6 @@ struct FakeProtocolEngine : ProtocolEnginePort {
 
     std::string getRemoteCallsign() const override {
         return remote_call;
-    }
-
-    float getMeasuredSNR() const override {
-        return measured_snr;
-    }
-
-    SNRSource getMeasuredSNRSource() const override {
-        return measured_snr_source;
     }
 
     WaveformMode getNegotiatedMode() const override {
@@ -534,6 +524,10 @@ int main() {
         h.bridge.start();
         h.bridge.reportOperatorSnr(9.0f);  // before the session: not the link's reading
         expect(h.sink.snr.empty(), "no SN before CONNECTED");
+        expect(h.bridge.getCurrentSNR_db() == 0, "nothing heard: the query answers 0");
+        h.bridge.noteHeardChannelSnr(9.0f);  // a frame heard before the session
+        expect(h.sink.snr.empty() && h.bridge.getCurrentSNR_db() == 9,
+               "a frame heard answers the query, never posts SN");
         h.bridge.startConnect("VK2A", "VK2B");
         h.engine.emitConnection(ConnectionState::CONNECTED, "VK2B");
         h.bridge.reportOperatorSnr(14.26f);
@@ -545,8 +539,9 @@ int main() {
                "SN carries the operator SNR at 0.1 dB");
         expect(h.bridge.getCurrentSNR_db() == 11, "the SN query answers the reported SNR");
         h.engine.emitConnection(ConnectionState::DISCONNECTED, "Remote disconnected");
-        h.engine.measured_snr = 3.0f;
-        expect(h.bridge.getCurrentSNR_db() == 3, "after the session the query is the protocol's");
+        expect(h.bridge.getCurrentSNR_db() == 9, "after the session the query is the last frame heard");
+        h.bridge.noteHeardChannelSnr(3.0f);
+        expect(h.bridge.getCurrentSNR_db() == 3, "a newer frame heard answers it");
         h.bridge.reportOperatorSnr(11.0f);
         expect(h.sink.snr.size() == 2, "no SN after DISCONNECTED");
     });
@@ -732,24 +727,26 @@ int main() {
 
     runner.run("getCurrentSNR_db rounds to nearest int", [] {
         Harness h;
-        h.engine.measured_snr = 12.4f;
+        h.bridge.noteHeardChannelSnr(12.4f);
         expect(h.bridge.getCurrentSNR_db() == 12, "12.4 → 12");
-        h.engine.measured_snr = 12.6f;
+        h.bridge.noteHeardChannelSnr(12.6f);
         expect(h.bridge.getCurrentSNR_db() == 13, "12.6 → 13");
-        h.engine.measured_snr = std::numeric_limits<float>::quiet_NaN();
-        expect(h.bridge.getCurrentSNR_db() == 0, "NaN should map to 0");
+        h.bridge.noteHeardChannelSnr(std::numeric_limits<float>::quiet_NaN());
+        expect(h.bridge.getCurrentSNR_db() == 13, "NaN is no reading: the last one stands");
+        h.bridge.noteHeardChannelSnr(-8.6f);
+        expect(h.bridge.getCurrentSNR_db() == -9, "a negative channel SNR rounds to nearest");
     });
 
     runner.run("getStats fills snapshot from engine + bridge", [] {
         Harness h;
         h.engine.backlog_bytes = 256;
-        h.engine.measured_snr = 18.2f;
+        h.bridge.noteHeardChannelSnr(18.2f);
         h.engine.data_modulation = ultra::Modulation::DQPSK;
         h.engine.data_code_rate = ultra::CodeRate::R1_2;
         ultra::tnc::ModemStats s = h.bridge.getStats();
         expect(s.tx_backlog_bytes == 256, "tx_backlog_bytes mismatch");
         expect(s.snr_db == 18, "snr_db should be rounded engine value");
-        expect(s.snr_source == "ofdm_broadband", "snr_source should be named");
+        expect(s.snr_source == "channel_heard", "snr_source names the channel SNR's origin");
         expect(s.modulation == "DQPSK", "modulation string");
         expect(s.code_rate == "R1/2", "code_rate string");
     });

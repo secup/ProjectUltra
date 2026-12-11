@@ -1588,7 +1588,7 @@ void Connection::handleLatentStartupProbeTimeoutRollback() {
               base);
     // ACK silence does not prove whether the receiver adopted the target descriptor.
     // Always use the robust control-plane handshake, even when move-epoch is enabled.
-    requestModeChange(rollback.mod, rollback.rate, wireSnrDb(),
+    requestModeChange(rollback.mod, rollback.rate, wireChannelSnrDb(),
                       v2::ModeChangeReason::STARTUP_PROBE_TIMEOUT);
     if (!mode_change_pending_ ||
         pending_reason_ != v2::ModeChangeReason::STARTUP_PROBE_TIMEOUT) {

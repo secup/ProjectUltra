@@ -97,14 +97,6 @@ public:
         return engine_.getRemoteCallsign();
     }
 
-    float getMeasuredSNR() const override {
-        return engine_.getMeasuredSNR();
-    }
-
-    SNRSource getMeasuredSNRSource() const override {
-        return engine_.getMeasuredSNRSource();
-    }
-
     protocol::WaveformMode getNegotiatedMode() const override {
         return engine_.getNegotiatedMode();
     }
@@ -771,17 +763,18 @@ int TNCBridge::getTxBacklogBytes() const {
 }
 
 int TNCBridge::getCurrentSNR_db() const {
-    // In a session: the operator SNR last reported (the value SN carries). Otherwise the
-    // protocol's last measurement.
-    const int tenths = operator_snr_tenths_.load(std::memory_order_acquire);
-    if (tenths != kNoOperatorSnr) {
-        return static_cast<int>(std::lround(tenths / 10.0));
-    }
-    const float snr = engine_.getMeasuredSNR();
-    if (!std::isfinite(snr)) {
-        return 0;
-    }
-    return static_cast<int>(std::lround(snr));
+    // The channel SNR (INV-SNR-SCALE-001): in a session the value SN last carried, else the last
+    // frame heard, else 0 (nothing measured: until 2026-12-11 the protocol's scalar answered, a
+    // routed reading off the dial or the 15 dB seed of a station that had heard nothing).
+    int tenths = operator_snr_tenths_.load(std::memory_order_acquire);
+    if (tenths == kNoOperatorSnr) tenths = heard_snr_tenths_.load(std::memory_order_acquire);
+    if (tenths == kNoOperatorSnr) return 0;
+    return static_cast<int>(std::lround(tenths / 10.0));
+}
+
+void TNCBridge::noteHeardChannelSnr(float db) {
+    if (!std::isfinite(db)) return;
+    heard_snr_tenths_.store(static_cast<int>(std::lround(db * 10.0f)), std::memory_order_release);
 }
 
 int TNCBridge::getCurrentBitrate_bps() const {
@@ -837,7 +830,10 @@ ModemStats TNCBridge::getStats() const {
     out.modulation = modulationToString(engine_.getDataModulation());
     out.waveform = protocol::waveformModeToString(engine_.getNegotiatedMode());
     out.snr_db = getCurrentSNR_db();
-    out.snr_source = snrSourceToString(engine_.getMeasuredSNRSource());
+    out.snr_source =
+        operator_snr_tenths_.load(std::memory_order_acquire) != kNoOperatorSnr ? "channel_session"
+        : heard_snr_tenths_.load(std::memory_order_acquire) != kNoOperatorSnr  ? "channel_heard"
+                                                                               : "none";
     out.bitrate_bps = getCurrentBitrate_bps();
     out.tx_backlog_bytes = getTxBacklogBytes();
     return out;

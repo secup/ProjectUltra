@@ -38,6 +38,24 @@ BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
 
+### BUG-ENTRY-CAP-RAISES-RATE (open, 2026-12-11) — P3: `capInitialOFDMRate` raises a fading entry pick to QPSK R2/3
+**Where:** `waveform_selection.hpp:563`, the 4-argument `capInitialOFDMRate`: on QPSK, channel >= 18 dB and
+fading index >= 0.13 it returns R2/3 whatever the ladder picked, against its own contract ("never above
+what the ladder supports"). **Effect:** on ITU Good it never binds (8PSK R2/3 is picked first); on a
+Moderate verdict (the follow's OFDM entry, `connection_follow.cpp:291`) at a channel of ~20-23 dB it
+raises a QPSK R1/4/R1/2 pick to R2/3. Found by the decision-constants inventory
+(`docs/DECISION_CONSTANTS_REGISTER.md`). **Next:** make it a cap (`min(ladder, R2/3)`), GUI A/B on
+Moderate 20 dB.
+
+### BUG-WIENER-UNRESOLVED-SELECTIVITY-PRIOR (open, 2026-12-11) — P3 candidate: an unresolved selectivity frame gets the 1 ms Good prior
+**Where:** `channel_equalizer_lts.cpp:714`: `FLAT_OR_GOOD` (`classifySelectivity`, neither the Moderate nor the
+Poor test confident, `frequency_selectivity.hpp:264`) sets the Wiener frequency prior to 1 ms. The
+comment says "a selective or unread frame keeps the robust 2 ms", but unresolved is not flat: about half
+of ITU Poor snapshots are unresolved (59 of 124, `lts_cfo_update.hpp:76-79`), and every frame at low
+SNR. A 2 ms channel then interpolates with a prior half its width (BUG-WIENER-PRIOR-TOO-NARROW's
+mechanism). **Next:** measure ITU Poor 5-15 dB with the 1 ms prior on unresolved frames against 2 ms
+(`measure_ack_fer`, post-tail-fix), then the GUI gate.
+
 ### BUG-OFDM-NARROW-POWER-RATIO-LOW-OUTLIER (open, 2026-12-11) — P3: one 500 Hz member's LTS power ratio read 24 % low at the floor
 **Where:** the OFDM channel SNR's power ratio (`frameLtsSpanPower` over the receiver's floor,
 `populateOfdmDecodeMetrics`), a 500 Hz 16QAM R2/3 member at a true -0.75 dB channel on ITU Good.

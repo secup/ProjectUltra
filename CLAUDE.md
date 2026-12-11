@@ -501,6 +501,10 @@ wrong domain. The speed stack (structure acquisition, measured anchors, turbo, E
 entry floors) is the only path since 2026-12-04: the `ULTRA_FAST` umbrella and its `=0` baseline were
 deleted (R19, operator decision to drop the rig-A/B baselines).
 
+**Priority 2.5 (decision constants, 2026-12-11):** `docs/DECISION_CONSTANTS_REGISTER.md` — every number that
+turns a measurement into a decision, tagged CERT / derived / decoding-scale / policy / suspect / hand-set / fitted,
+with the re-measurement order. Read it before trusting or tuning a threshold; update its row when you change one.
+
 **Priority 2.5 (hardware truth):** `docs/ANALOG_CHAIN_VERIFIED_2026_07_26.md` — the Pi5→IONOS→Mac
 analog chain MEASURED CLEAN (tilt 0.7 dB, SNDR 30.7 dB = 0.36 dB at dial 20, PAPR 9.7 dB normal).
 **Read this before blaming hardware for an SNR shortfall** — it exists because 5.3 dB was once

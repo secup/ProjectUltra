@@ -161,6 +161,14 @@ public:
     int64_t lastRxSignalMs() const;
     int64_t lastRxSubstantiveMs() const;  // accepted-decode evidence only
     int64_t lastAnchoredBackstopMs() const;  // INV-TONE-ACK-005 provenance
+    // The channel SNR (INV-SNR-SCALE-001) of the last frame this station delivered - addressed to
+    // it or broadcast, any sender - and when (station clock ms; -1: none yet). The idle meter
+    // (StationCore::operatorChannelSnr); a session's meter reads the session's pool.
+    struct HeardChannelSnr {
+        snr_scale::ChannelSnr channel;
+        int64_t at_ms = -1;
+    };
+    HeardChannelSnr lastHeardChannelSnr() const;
     // Two-SNR model: last PHYSICAL in-band channel SNR (power ratio vs the
     // burst-time noise ref) measured at the connect sequence. BETA — see
     // BUG-PHYSICAL-SNR-RIG-REF. Valid=false until first data-bearing frame.
@@ -864,6 +872,7 @@ private:
     // Statistics
     LoopbackStats stats_;
     mutable std::mutex stats_mutex_;
+    HeardChannelSnr heard_channel_;  // deliverFrame; stats_mutex_
 
     // Callbacks
     FrameDataCallback raw_data_callback_;

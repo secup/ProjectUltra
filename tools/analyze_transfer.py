@@ -299,7 +299,9 @@ RECEIVER_PATTERNS = {
     'ack_built':   re.compile(r'SR-ARQ: Sent TONE-BURST ack base=(?P<base>\d+) \(next=(?P<next>\d+)\) bitmap=(?P<bm>0x[0-9A-Fa-f]+)'),
     'sack_timer':  re.compile(r'SR-ARQ: SACK timer expired, sending SACK'),
     'data_rx':     re.compile(r'RX << DATA seq=(?P<seq>\d+)'),
-    'mode':        re.compile(r'\[MODE\] OFDM (?P<rung>\S+ \S+).*?usable RX SNR=(?P<snr>[\d.]+)'),
+    # "channel SNR=" since 2026-12-11 (the channel SNR on the dial, "<=" / ">=" for a bound); older
+    # logs say "usable RX SNR=".
+    'mode':        re.compile(r'\[MODE\] OFDM (?P<rung>\S+ \S+).*?(?:usable RX|channel) SNR=(?:<=|>=)?(?P<snr>-?[\d.]+)'),
     # Keep this before `crater`: the same line contains both phrases and parse()
     # records the first match.  Group callbacks already provide the authoritative
     # 0/N count; this event exists to count the forced re-anchor action.

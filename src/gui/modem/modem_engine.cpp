@@ -1309,6 +1309,11 @@ int64_t ModemEngine::lastRxSignalMs() const {
     return streaming_decoder_ ? streaming_decoder_->lastRxSignalMs() : -1000000;
 }
 
+ModemEngine::HeardChannelSnr ModemEngine::lastHeardChannelSnr() const {
+    std::lock_guard<std::mutex> lock(stats_mutex_);
+    return heard_channel_;
+}
+
 bool ModemEngine::hasLastPhysicalSnr() const {
     return streaming_decoder_ && streaming_decoder_->hasLastPhysicalSnr();
 }

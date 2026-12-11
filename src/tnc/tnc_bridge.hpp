@@ -72,8 +72,6 @@ public:
     virtual size_t getTxBacklogBytes() const = 0;
     virtual protocol::ConnectionState getState() const = 0;
     virtual std::string getRemoteCallsign() const = 0;
-    virtual float getMeasuredSNR() const = 0;
-    virtual SNRSource getMeasuredSNRSource() const = 0;
     virtual protocol::WaveformMode getNegotiatedMode() const = 0;
     virtual void setPreferredMode(protocol::WaveformMode mode) = 0;
     virtual protocol::ConnectionStats getStats() const = 0;
@@ -168,9 +166,12 @@ public:
     int getCurrentBitrate_bps() const override;
     // The data rung changed: report its information rate to the host (BITRATE) and to STATS.
     void reportSessionDataRate(int bps);
-    // A frame decoded: the operator in-band SNR the GUI shows for it (selectOperatorSNRDisplay,
-    // 3 kHz reference) goes to the host as SN while CONNECTED, and answers the SN query.
+    // The operator's channel SNR (StationCore::operatorChannelSnr, INV-SNR-SCALE-001; dB on the
+    // dial), the value the GUI meter shows. In a session: the session's recent frames, posted to the
+    // host as SN on each 0.1 dB change while CONNECTED, and the SN query's answer.
     void reportOperatorSnr(float db);
+    // Outside a session: the last frame heard (the SN query's answer there; never posted).
+    void noteHeardChannelSnr(float db);
     State getState() const override;
     ModemStats getStats() const override;
 
@@ -252,6 +253,7 @@ private:
     // The last operator SNR reported in this session, in 0.1 dB; kNoOperatorSnr outside one.
     static constexpr int kNoOperatorSnr = std::numeric_limits<int>::min();
     std::atomic<int> operator_snr_tenths_{kNoOperatorSnr};
+    std::atomic<int> heard_snr_tenths_{kNoOperatorSnr};  // noteHeardChannelSnr
     // A received block failed its integrity check: the session ends from tick() (the file
     // callback runs under the engine lock). BUG-TNC-FAILED-BLOCK-SILENT.
     std::atomic<bool> failed_receive_disconnect_{false};

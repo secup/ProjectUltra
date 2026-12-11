@@ -792,6 +792,13 @@ target_include_directories(test_sync_controller_phase PRIVATE
 target_link_libraries(test_sync_controller_phase PRIVATE ultra_core)
 add_test(NAME SyncControllerPhase COMMAND test_sync_controller_phase)
 
+add_executable(test_operator_snr test_operator_snr.cpp)
+target_include_directories(test_operator_snr PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_link_libraries(test_operator_snr PRIVATE ultra_core)
+add_test(NAME OperatorSnr COMMAND test_operator_snr)
+
 add_executable(test_snr_source_routing test_snr_source_routing.cpp)
 target_include_directories(test_snr_source_routing PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
@@ -1500,6 +1507,7 @@ ultra_enable_test_warnings(
     test_streaming_signal_policy.cpp
     test_sync_controller_phase.cpp
     test_snr_source_routing.cpp
+    test_operator_snr.cpp
     test_tx_burst_normalization.cpp
     test_hardware_tx_normalization.cpp
     test_streaming_mc_dpsk.cpp

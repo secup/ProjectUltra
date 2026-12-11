@@ -1940,6 +1940,16 @@ LTS published nothing - never a reading carried from an earlier frame).
 - A DECODING SNR (MC-DPSK data-aided, OFDM EVM / per-carrier) stays on its waveform: it measures what
   the demodulator sees, the clip's distortion included, and decides the rung within a waveform.
   Waveform choice, the follow's crossings, displays and logs read the channel SNR.
+- What an operator, a host or the peer is SHOWN is the channel SNR (2026-12-11,
+  `gui/modem/operator_snr.hpp`): the GUI meter and status line, the TNC's `SN` (posted while connected)
+  and the SN query / `STATS`, the `[MODE]` line, the monitor's per-frame column (each burst member its
+  own), and the SNR byte of the CONNECT_ACK (frame and tone) and MODE_CHANGE (`wireChannelSnrDb`), which
+  the peer shows as "peer hears us". Connected: the session's pool over its recent frames
+  (`kChannelSnrRecent*`: 8 frames within 60 s; none recent: its last frame, marked stale); not
+  connected: the last frame the station decoded, with its age. A bound shows as one ("<=" / ">=").
+  Never a routed per-estimator reading, a display EMA, the peer's value under our label, or a
+  correlation quality (a held monitor candidate's `sync_snr_` is not an SNR). StationCore caches it
+  in `tick()`; a reader never takes the protocol lock (the GUI render loop feeds the receiver).
 - Two readings of a span, one rule (`snr_scale::preferInFrame`, 2026-12-11): the POWER RATIO (the
   span's power over a noise reference beside the frame: MC-DPSK the burst's gap or the receiver's
   floor, OFDM the floor) is P/N by definition on any channel but multiplies its reference's error by

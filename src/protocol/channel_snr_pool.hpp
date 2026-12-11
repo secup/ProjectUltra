@@ -15,6 +15,7 @@
 #include "ultra/snr_reading.hpp"
 #include "ultra/snr_scale.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -31,7 +32,21 @@ struct ChannelSnrEstimate {
     snr_scale::ChannelStatus status = snr_scale::ChannelStatus::NotMeasured;
     uint32_t frames = 0;
     bool valid() const { return frames > 0 && std::isfinite(db); }
+    // The value a pooled bound stands for (ChannelSnr::boundDb): the estimate, or its range's edge.
+    float boundDb() const {
+        if (status == snr_scale::ChannelStatus::AtMost && std::isfinite(lo_db)) return std::max(db, lo_db);
+        if (status == snr_scale::ChannelStatus::AtLeast && std::isfinite(hi_db)) return std::min(db, hi_db);
+        return db;
+    }
 };
+
+// The link's channel SNR NOW, for what is shown or reported (the operator's meter, the TNC's SN,
+// the MODE_CHANGE / CONNECT_ACK byte the peer shows): the pool over its recent frames. A wideband
+// group carries up to 16 frames (500 Hz: 2, MC-DPSK: 1-3 a burst), so 8 frames are the last group or
+// the last few MC-DPSK bursts; a minute bounds the staleness of a slow MC-DPSK link's reading (a
+// 16-FSK R1/4 round runs ~30-60 s at the floor).
+inline constexpr uint64_t kChannelSnrRecentMaxAgeMs = 60000;
+inline constexpr size_t kChannelSnrRecentFrames = 8;
 
 class ChannelSnrPool {
 public:

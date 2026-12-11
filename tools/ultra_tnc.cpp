@@ -531,6 +531,15 @@ public:
         // StationCore: the protocol's tick on the station clock (after this loop's audio), then
         // listen-before-ACK for a deferred tone ACK.
         station_.tick();
+        // The host's SN: the channel SNR the GUI meter shows (StationCore::operatorChannelSnr) -
+        // in a session its recent frames (posted on change; a stale one is not re-posted), outside
+        // one the last frame heard (the SN query's answer). BUG-TNC-SN-NEVER-POSTED.
+        const ultra::gui::OperatorChannelSnr op = station_.operatorChannelSnr();
+        if (op.valid && op.session && !op.stale) {
+            bridge_.reportOperatorSnr(op.db);
+        } else if (op.valid && !op.session) {
+            bridge_.noteHeardChannelSnr(op.db);
+        }
     }
 
     // Receive is blanked from the moment our own audio is queued until its last sample is on the air
@@ -937,17 +946,9 @@ private:
         // The TNC's own reaction to a decoded frame: success telemetry (frame.rx). StationCore
         // feeds the tone-ACK staircase first.
         ultra::gui::ModemProtocolFrontendHooks hooks;
-        hooks.after_rx_data = [this](const Bytes& data, float snr_db, float fading,
-                                     ultra::SNRSource snr_source, bool used_for_quality,
-                                     float /*channel_db*/) {
-            // The host's SN: the operator in-band SNR the GUI shows while connected (OFDM's
-            // decode SNR, else the frame's physical in-band reading - MC-DPSK's data-aided one).
-            // The bridge reports it only inside a session. BUG-TNC-SN-NEVER-POSTED.
-            const auto operator_snr =
-                ultra::gui::selectOperatorSNRDisplay(modem_.getStats(), /*prefer_ofdm=*/true);
-            if (operator_snr.valid) {
-                bridge_.reportOperatorSnr(operator_snr.snr_db);
-            }
+        hooks.after_rx_data = [](const Bytes& data, float snr_db, float fading,
+                                 ultra::SNRSource snr_source, bool used_for_quality,
+                                 float channel_db) {
             // fading is NaN when the decoder measured none: JSON null, not "nan".
             char fading_json[16];
             if (std::isfinite(fading)) {
@@ -955,12 +956,19 @@ private:
             } else {
                 std::snprintf(fading_json, sizeof(fading_json), "null");
             }
-            char fields[224];
+            // channel_db: this link's frame's channel SNR (INV-SNR-SCALE-001), NaN otherwise.
+            char channel_json[16];
+            if (std::isfinite(channel_db)) {
+                std::snprintf(channel_json, sizeof(channel_json), "%.1f", channel_db);
+            } else {
+                std::snprintf(channel_json, sizeof(channel_json), "null");
+            }
+            char fields[256];
             std::snprintf(fields, sizeof(fields),
                           "{\"bytes\":%zu,\"snr_db\":%.1f,\"snr_source\":\"%s\","
-                          "\"fading\":%s,\"quality_sample\":%s}",
-                          data.size(), snr_db, ultra::snrSourceToString(snr_source), fading_json,
-                          used_for_quality ? "true" : "false");
+                          "\"channel_db\":%s,\"fading\":%s,\"quality_sample\":%s}",
+                          data.size(), snr_db, ultra::snrSourceToString(snr_source), channel_json,
+                          fading_json, used_for_quality ? "true" : "false");
             ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "frame.rx", fields);
         };
         station_.install(std::move(fe), std::move(hooks));

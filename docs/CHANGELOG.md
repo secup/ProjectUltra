@@ -13,6 +13,58 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: What the operator, the host and the peer see is the channel SNR (slice 3d)
+
+**What broke** (BUG-OPERATOR-SNR-MIXED-SCALES): nothing shown or sent read the certified channel SNR.
+- The GUI meter and status line showed whichever estimator had spoken last: the OFDM LTS meter's running
+  average (1.9-5.4 dB under the dial by rung), an MC-DPSK control or data-aided reading (~5.4 dB under it,
+  16-FSK a further 7 dB), or idle the last chirp's level over the floor. A display EMA smoothed the
+  jumps; a missing reading fell back to the peer's wire value labelled as ours.
+- The TNC's `SN` read the same selector from `getStats()`'s overlay - the primary decoder's last OFDM
+  reading, on frames the dual-listen decoder delivered (the BUG-SNR-READING-OVERLAY hazard) - and the SN
+  query outside a session answered the protocol's scalar: the 15 dB seed of a station that had heard
+  nothing.
+- The monitor showed the routed reading per frame, one LTS average for every member of a burst, and a
+  held candidate's chirp correlation quality as its SNR.
+- The CONNECT_ACK byte carried the handshake's data-aided dB mean (the MC-DPSK reading scale), the
+  MODE_CHANGE byte a dB mean of data-aided and LTS readings across both scales.
+
+**What changed:**
+- `gui/modem/operator_snr.hpp` (new): connected, the session's pool over its recent frames
+  (`protocol::kChannelSnrRecent*`: 8 frames within 60 s; none: its last, marked stale); not connected,
+  the last frame the station decoded (`ModemEngine::lastHeardChannelSnr`, set in `deliverFrame`) and its
+  age; a bound shown as one (`<=` / `>=`, `ChannelSnrEstimate::boundDb`). `StationCore::operatorChannelSnr`
+  caches it in `tick()`, so the GUI render loop (which feeds the receiver) and the TNC never take the
+  protocol lock for it.
+- GUI: the meter, status line and `[MODE]` line show it; "peer hears us X dB" when the peer reported one
+  (wire values only); the ballistics EMA and the wire fallback are deleted.
+- TNC: `SN` posts it on each 0.1 dB change while connected (from the main loop after `station_.tick()`,
+  no longer per frame); the SN query answers it, outside a session the last frame heard, else 0;
+  `STATS snr_source` = `channel_session` / `channel_heard` / `none`; `frame.rx` carries `channel_db`.
+  The bridge's `getMeasuredSNR` / `getMeasuredSNRSource` engine calls are gone.
+- Monitor: each frame's channel SNR, each burst member its own (`getLastGroupChannelSnrFrames`), none for
+  a held candidate; the window marks a bound.
+- Wire (format unchanged): the CONNECT_ACK and tone CONNECT_ACK byte carry the channel SNR the pick read
+  (`ConnectEntryPick::channel_db`), the MODE_CHANGE byte `Connection::wireChannelSnrDb` (the recent pool).
+  No decision on either end reads either; `wireSnrDb` stays for `decisionSnrDb` until R27.
+- `frame.rx` diagnostics carry `channel_db`; `tools/analyze_transfer.py` reads the new `[MODE]` line.
+- REMOVAL_BACKLOG R27 lists what this left without a reader (the old selector, two never-rendered widgets).
+  The operator decided (2026-12-11) that R27 deletes `ULTRA_PAPR_SNR_CORRECTION` too.
+- `docs/DECISION_CONSTANTS_REGISTER.md` (new): every constant that turns a measurement into a decision,
+  tagged by what it rests on (certified, derived, decoding-scale, policy, suspect, hand-set, fitted), with
+  the re-measurement order. Two defects it found are open: BUG-ENTRY-CAP-RAISES-RATE,
+  BUG-WIENER-UNRESOLVED-SELECTIVITY-PRIOR.
+
+**Test verification:** Full CTest 214/219 at first: the five `EngineTraceFixture_*_bravo` replays diverged
+at the tone CONNECT_ACK (AWGN 20, record 48: its byte now carries the channel SNR, 20.0 dB, where it carried
+the 14.2 dB data-aided reading), the intended wire change. Re-recorded with
+`tools/make_engine_trace_fixtures.sh` (five GUI-gate sessions on this build, all PASS, beside a running
+GUI A/B: AWGN 20 1660 bps, Good 5 390, dip 380, floor 40, 500 Hz 500; first recording 1670 / 490 / 360 /
+40 / 500); all 10 replay, full CTest 219/219. New CTest `OperatorSnr` (the shown value: recent pool,
+stale fallback, the last frame heard and its age, bound formatting); `TncBridge` (SN on the session and
+heard values, `STATS snr_source`), `SNRSourceRouting`, `MonitorTraffic` pass. No decision reads what
+changed, so no throughput A/B of its own; the landing A/B's head carries it.
+
 ## 2026-12-11: OFDM from 0.5 dB on the dial, AWGN and fading alike - the crossover measured on the channel SNR's scale
 
 **What broke:** the OFDM floors on the channel SNR (`kOfdmChannelFloorAwgnDb` 3.0, `kOfdmChannelFloorFadingDb`

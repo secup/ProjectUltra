@@ -495,7 +495,27 @@ void StationCore::tick() {
     const bool half_open = protocol_.awaitingConnectAckConfirmation() &&
                            modem_.getWaveformMode() == WaveformMode::OFDM_NARROW;
     if (half_open != modem_.halfOpenReceiveActive()) modem_.setHalfOpenReceive(half_open);
+    // The operator's channel SNR, read here on the front end's loop (the protocol lock is the tick's;
+    // the meter and the TNC read the cache).
+    {
+        const bool connected = state() == protocol::ConnectionState::CONNECTED;
+        protocol::ChannelSnrEstimate recent, last;
+        if (connected) {
+            recent = protocol_.channelSnrEstimate(kOperatorSnrPoolMaxAgeMs, kOperatorSnrPoolFrames);
+            if (!recent.valid()) last = protocol_.channelSnrEstimate(UINT64_MAX, 1);
+        }
+        const ModemEngine::HeardChannelSnr heard = modem_.lastHeardChannelSnr();
+        const OperatorChannelSnr shown = operatorChannelSnrFrom(
+            connected, recent, last, heard.channel, heard.at_ms >= 0 ? now - heard.at_ms : -1);
+        std::lock_guard<std::mutex> lk(operator_snr_mutex_);
+        operator_snr_ = shown;
+    }
     maybeFireDeferredAck();
+}
+
+OperatorChannelSnr StationCore::operatorChannelSnr() const {
+    std::lock_guard<std::mutex> lk(operator_snr_mutex_);
+    return operator_snr_;
 }
 
 // Listen-before-ACK poll: a deferred ACK keys after confirmed quiet. At the deadline, energy-only

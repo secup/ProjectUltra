@@ -610,7 +610,7 @@ sizing, Tc derivation), which read the raw value.
   `training_visible`, the excision, the broadband guard and item 8. Prove with `PingGapSpectral`'s
   anchor half and the corpus.
 
-### R27. The SNR offset zoo (slice 3e of the one channel SNR, INV-SNR-SCALE-001) — `QUEUED 2026-12-11` (blocked on slices 3c/3d: the staircase, displays, TNC and wire still read the old scale)
+### R27. The SNR offset zoo (slice 3e of the one channel SNR, INV-SNR-SCALE-001) — `QUEUED 2026-12-11` (3c staircase and 3d displays / TNC / monitor / wire done 2026-12-11: unblocked)
 
 **Why dead:** since 2026-12-11 the connect pick, `negotiateMode` and the follow's up-crossing read the
 pooled channel SNR (`ChannelSnrPool`), each OFDM rung judged at its own data span's measured level.
@@ -628,13 +628,21 @@ if no consumer remains; `recommendWaveformAndRate(float, float)` and `ModemEngin
 once the GUI's recommendation reads the channel SNR; `tx_level::readingBelowChannelDb` /
 `kMcDpskReadingBelowChannelDb` / `channelSnrDb(reading)` (INV-SNR-READING-001's reading-level map) once
 no consumer converts a reading.
+Left by 3d (2026-12-11; no front end reads them): `gui::selectOperatorSNRDisplay`, `OperatorSNRDisplay`,
+`isOperatorPhysicalSNRSource`, `snrSourceDisplayLabel` and their tests in `test_snr_source_routing.cpp`
+(their one caller is `widgets/controls.cpp`, a ControlPanel the App never renders - with `widgets/status.cpp`'s
+StatusPanel and `ultra::ModemStats::current_snr_db`, which only they read: delete the two widgets with
+them); `ModemEngine::getStats()`'s live SNR overlay and `LoopbackStats`' routed SNR fields if no log reads
+them; the dead PROBE_ACK `ChannelReport::snr_db` (frame_v2, no caller); `Connection::wireSnrDb` /
+`decisionSnrDb` (the old-scale data-aided dB mean: the wire moved to `wireChannelSnrDb`; its decision
+consumers - `recommendCWCountForChannel`'s SNR input, eight call sites - move to the channel SNR first).
 
 **KEEP (anti-footgun):** the DECODING SNRs (MC-DPSK data-aided, OFDM EVM / per-carrier, the MIESM selector):
 they decide the rung within a waveform and stay on it. `ULTRA_OFDM_FLOOR_AWGN_DB` / `_GOOD_DB` stay (now
 the dial floors, `ofdmChannelFloorDb`; a real radio's distortion moves the OFDM waterfall). The span level
 tables (`snr_scale.hpp`) and CTests `SnrTruth` / `SnrTruthOfdm`. The connect pool's fading clustering
 (`clusteredFadingIndex`, `effectiveCount`): the class input still comes from it.
-**OPERATOR DECISION NEEDED before deleting `ULTRA_PAPR_SNR_CORRECTION`** (on the 2026-12-04 KEEP list as a
+**Operator decision 2026-12-11: DELETE `ULTRA_PAPR_SNR_CORRECTION`** (asked before deleting it) (on the 2026-12-04 KEEP list as a
 bench switch: "wrong on a bench whose noise tracks the signal level (IONOS)"). The one-scale pick assumes
 a noise floor that does not follow the transmitter, as on the air; a bench whose noise tracks the signal
 reads every span at one SNR, so its channel SNR differs across waveforms by the span levels. The switch

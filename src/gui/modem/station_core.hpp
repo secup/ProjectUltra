@@ -26,6 +26,7 @@
 #include "gui/modem/callbook.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/modem_protocol_binding.hpp"
+#include "gui/modem/operator_snr.hpp"
 #include "gui/modem/tone_ack_staircase.hpp"
 #include "gui/modem/tx_level_model.hpp"
 #include "protocol/protocol_engine.hpp"
@@ -112,6 +113,9 @@ public:
     void noteTransmitted(const char* context, float peak);
 
     bool teardownActive() const { return teardown_active_.load(std::memory_order_acquire); }
+    // The operator's channel SNR (operator_snr.hpp, INV-SNR-SCALE-001): what the GUI meter and the
+    // TNC's SN / STATS show. Any thread; refreshed by tick(), so a reader never waits on the protocol.
+    OperatorChannelSnr operatorChannelSnr() const;
     protocol::ConnectionState state() const { return state_.load(std::memory_order_relaxed); }
 
     // Frame classes (protocol v2 header).
@@ -147,6 +151,8 @@ private:
     std::vector<float> ack_defer_samples_;
     int64_t ack_defer_deadline_ms_ = 0;  // station clock
     int64_t last_protocol_tick_ms_ = -1;  // tick(): the clock at the last protocol tick
+    mutable std::mutex operator_snr_mutex_;  // leaf lock
+    OperatorChannelSnr operator_snr_;
     int ack_defer_quiet_ticks_ = 0;
     bool ack_defer_inbound_group_complete_ = false;
     int64_t ack_defer_armed_substantive_ms_ = 0;

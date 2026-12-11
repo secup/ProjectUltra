@@ -140,7 +140,7 @@ void Connection::executeEscapeDrop(const char* trigger) {
                   codeRateToString(esc_rate), trigger);
         // Wire SNR embed: freshness-gated pool aggregate (stale sentinel when nothing
         // < 3*Tc).
-        requestModeChange(esc_mod, esc_rate, wireSnrDb(),
+        requestModeChange(esc_mod, esc_rate, wireChannelSnrDb(),
                           v2::ModeChangeReason::CHANNEL_DEGRADED);
         return;
     }
@@ -161,7 +161,7 @@ void Connection::executeEscapeDrop(const char* trigger) {
     ++consecutive_escape_drops_;
     LOG_MODEM(WARN, "Connection: ESCAPE-drop %s -> %s (%s) via MODE_CHANGE",
               codeRateToString(esc_from_rate), codeRateToString(robust), trigger);
-    requestModeChange(esc_from_mod, robust, wireSnrDb(),
+    requestModeChange(esc_from_mod, robust, wireChannelSnrDb(),
                       v2::ModeChangeReason::CHANNEL_DEGRADED);
 }
 
@@ -1100,14 +1100,14 @@ void Connection::maybeObeyAuthorityCommand(uint8_t cmd_idx,
     }
     // A DOWN command may arrive mid-window: the descriptor regrid is era-safe there
     // because the ARQ abort bumps the move-epoch.
-    const bool desc_committed = tryDescriptorModeSwitch(mod, rate, wireSnrDb(), reason);
+    const bool desc_committed = tryDescriptorModeSwitch(mod, rate, wireChannelSnrDb(), reason);
     if (!desc_committed) {
         // A synchronized MODE_CHANGE launch needs its own give-up semantics. If the peer
         // applies R2/3 but every control ACK is lost, resuming base-rung DATA would
         // create a split-geometry session. The timeout path recognizes this reason
         // and disconnects instead of resuming ambiguous file intents.
         requestModeChange(
-            mod, rate, wireSnrDb(),
+            mod, rate, wireChannelSnrDb(),
             valid_startup_probe ? v2::ModeChangeReason::STARTUP_PROBE_BEGIN
                                 : reason);
     }

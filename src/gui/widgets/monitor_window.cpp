@@ -351,7 +351,10 @@ void MonitorWindow::addEvent(const MonitorEvent& ev) {
                 row.mode = std::string(waveformLabel(ev.waveform)) + " " +
                            modulationToString(ev.modulation) + " " + codeRateToString(ev.code_rate);
             }
-            row.snr = oneDecimal(ev.snr_db, " dB");
+            row.snr = (ev.snr_status == snr_scale::ChannelStatus::AtMost    ? "<="
+                       : ev.snr_status == snr_scale::ChannelStatus::AtLeast ? ">="
+                                                                            : "") +
+                      oneDecimal(ev.snr_db, " dB");
             row.cfo = oneDecimal(ev.cfo_hz, " Hz");
             if (ev.has_frame_type && protocol::v2::isDataFrame(ev.frame_type)) {
                 // A DATA frame's bytes are a fragment of a message, block or file: the reassembled
