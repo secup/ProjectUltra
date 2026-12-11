@@ -2757,11 +2757,13 @@ fade (the OFDM index's decoded-only pool read ITU Poor 3 dB as AWGN), hence `abo
 design from 200 fixed-seed Good draws per frame): AWGN null z mean -0.4..+0.5, sd 0.7-1.4, 6 of 2234
 frames above 3 (0.27 %). Good, one frame alone (seed bases 100/200/300 x 60 trials, none and 300-2400
 Hz; the filter does not change the channel draw, so 1237 independent realisations): false AWGN 3
-realisations, 0.24 % (95 % 0.05-0.7 %) against the 0.13 % design - 16-FSK 2 of 703 (-4..3 dB), DBPSK 1 of
-535 (6..15 dB). Each is a Good channel that held still over the whole CONNECT (16-FSK z -0.4..-0.7), and
+realisations (16-FSK 2 of 703 at -4..3 dB, DBPSK 1 of 535 at 6..15 dB), consistent with the design (1.6
+expected; P(>= 3) = 0.22). Mechanism: a still Good stretch over the whole CONNECT (16-FSK z -0.4..-0.7), and
 each frame's design skew was below -1 (-1.37..-2.15), where the clamp loosens the bound; unclamped, only 1
-of the 6 frames (one filter's copy of one realisation) stays out, so the clamp is not the cause. The single-frame rate is the worst case; pooling over a session's frames needs the
-channel still across all of them.
+of the 6 frames (one filter's copy of one realisation) stays out, so the clamp is not the cause. A class re-evaluated every frame turns this per-frame rate into a per-session one on a
+still channel, correlated across nearby frames: the binding gives AWGN only on pooled evidence spanning
+at least 2 decorrelation times of the design channel (Tc(0.1 Hz) = 4.23 s, the OFDM profile's constant;
+2-3 MC-DPSK frames); FADING may decide on any frame (the safe error); UNKNOWN until then.
 **Known gaps:** a radio's ALC releasing over 100 ms - seconds is a smooth amplitude the temporal
 statistic reads as fading (the safe direction); `above_knee` goes when the receiver reports evidence
 from every present frame, CRC or not (receiver slice 5).
