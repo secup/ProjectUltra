@@ -1,0 +1,4 @@
+seeds reproducing every modelled decision (MISSING_INPUT: the seed rung): 4,5,7
+21192 sent=ofdm:16QAM R2/3 MATCH
+30258 sent=ofdm:16QAM R2/3 NOT_MODELLED: the composer's FINAL hold (mirror commands ofdm:64QAM R2/3)
+seed 4: 1 match, 0 diff, 1 not modelled
