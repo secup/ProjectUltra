@@ -747,6 +747,12 @@ line and decode row, all five cases).
 **Verified:** CTest `StreamingMCDPSK` new "behind a static ripple" cases (16-FSK temporal 0.30 -> 0.007, limit
 0.02; DBPSK 0.032, limit 0.06); full gate and GUI A/B below.
 
+**GUI A/B** (300-2400 Hz IF filter, 1 KB, seeds 1-3, base dd05a253): AWGN -6 and -8 dB 6/6 PASS on both
+arms, 50 bps. Good -3 dB: base 2/3 PASS (seed 1 lost the link at 331 s), this change 3/3. CONNECT class on filtered
+AWGN: Good in 4 of 6 before, AWGN in 6 of 6 after. Rungs and ACK lengths unchanged: at these SNRs no consumer
+reads the class. Good -3 dB seed 1 read AWGN (index 0.08 at a -14 dB reading, a CONNECT inside a fade):
+the fixed-threshold index's costly error, which `fading_cfar::classify` answers UNKNOWN.
+
 
 ---
 
