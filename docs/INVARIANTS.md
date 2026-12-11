@@ -3025,6 +3025,36 @@ make a tone's power vary in time. DBPSK's temporal term was already per carrier 
 **Test:** CTest `StreamingMCDPSK` "fading components (16-FSK CONNECT) behind a static ripple" (y = x + 0.5 x[n-10]:
 temporal 0.30 before, 0.007 now; limit 0.02).
 
+### INV-MCDPSK-TEMPORAL-Z-001: an MC-DPSK frame's temporal fading evidence is a self-normalised lagged statistic with a design-channel reference (2026-12-11)
+
+**Rule:** each MC-DPSK frame (DBPSK/DQPSK carriers, 16-FSK tones) publishes z and its design triple
+(`getTemporalFadingZ`, `...ZDesign`, `...ZDesignSd`, `...ZDesignSkew`, `src/psk/multi_carrier_dpsk_demodulator.hpp`).
+- z: each cell's power deviation d (from its group's mean, the noise level's drift removed) times its
+  group's next cell at least `kZLag` = 2 symbols later; one time step's products summed over the groups;
+  z = (sum + centering) / sqrt(sum of squared terms). Centering adds SS_g / (n (n - 1)) per pair (a
+  group's own mean makes its deviations correlate -sigma^2 / n). ~N(0, 1) with no fading, no noise model.
+- design: a parametric bootstrap of the frame's own cells through 200 fixed-seed ITU-R F.1487 Good draws
+  (two equal Rayleigh paths 0.5 ms apart, Gaussian Doppler sigma 0.05 Hz, 32 sinusoids per path), cached
+  per (symbol count, symbol period); mean, sd and skewness of the draws' z.
+- 16-FSK (PROTOTYPE until the decoder's known-symbol seam): only confident cells (posterior >= 0.9) enter,
+  so the bootstrap drops a faded cell whose signal-to-noise falls below the frame's lowest kept cell.
+**Why:** the TX's peak control scales whole symbols to 0.58-0.70 on every carrier: a variance test read
+z 114 at 30 dB AWGN. Lagged products cancel anything white in time (noise, QRN, clipping, the TX's
+common-mode gain); a fade is smooth over seconds (Good coherence ~3 s). Lag 2: a symbol's power carries
+its predecessor's transition (16-FSK repeated tones alternate +-2-3 %, adjacent pairs read z -3 at 30 dB).
+A fixed threshold on z cannot class a channel (its fading reading grows with SNR and frame length); the
+design triple puts every frame on one scale for `fading_cfar::classify` (INV-FADING-CFAR-001).
+**Measured** (`tools/lowsnr_floor --connect`, seed bases 11 and 21, -8..30 dB, none / 300-2400 /
+500-2500 Hz): AWGN z mean -0.4..+0.5, sd 0.7-1.4, 6 of 2234 frames above 3 (0.27 %); Good z vs design
+means within +-0.8, standardised residual sd 1.05, skew -0.84 to -1.35. Clipped DATA (LOW_CLIP, h = 0):
+16-FSK / 16-FSK-F 0 +- 1 on AWGN; DBPSK 1.38 (sd 0.06) at 15-30 dB with lowsnr's constant 0x5A payload
+(a deterministic clip pattern; random payloads not yet measured). Good DATA reads FADING on every frame
+from 0 dB.
+**Known gaps:** a radio's ALC releasing over 100 ms - seconds reads as fading (the safe direction); the
+DBPSK clip bias above; evidence on decoded frames only (the class's `above_knee` gate).
+**Test:** none of its own yet (the validation is `lowsnr_floor` FIDX); the session class consumes it
+when the evidence binding lands.
+
 ### INV-MCDPSK-TEMPORAL-MEASURED-001: a DBPSK carrier enters the temporal fading index only if its signal is measured (2026-12-11)
 **Rule:** in `noiseBinFadingAndSnr` and `updateFadingIndices` (`src/psk/multi_carrier_dpsk.cpp`) carrier c's
 signal estimate a2_c = mean(|x|^2) - noise is MEASURED iff a2_c > 3 sqrt(v0 / K) (`signalMeasured`,

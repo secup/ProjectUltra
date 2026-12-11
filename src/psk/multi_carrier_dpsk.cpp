@@ -1,3 +1,8 @@
+#include <random>
+#include <memory>
+#include <mutex>
+#include <map>
+#include <cstdio>
 // multi_carrier_dpsk.cpp - MC-DPSK modulator and demodulator member functions (see the headers).
 
 #include "psk/multi_carrier_dpsk.hpp"
@@ -223,6 +228,8 @@ void MultiCarrierDPSKDemodulator::reset() {
     corr_next_phase_ = 0.0;
     carrier_magnitudes_.clear();
     temporal_fading_index_ = 0.0f;
+    temporal_fading_z_ = std::numeric_limits<float>::quiet_NaN();
+    temporal_fading_z_design_ = temporal_fading_z_design_sd_ = temporal_fading_z_design_skew_ = std::numeric_limits<float>::quiet_NaN();
     last_snr_valid_ = false;
     last_snr_db_ = 0.0f;
     last_data_aided_snr_valid_ = false;
@@ -822,6 +829,7 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
     const std::vector<double>& post = f.post;
     std::vector<double> tone_sum(m_sz, 0.0), tone_sq(m_sz, 0.0);
     std::vector<int> tone_n(m_sz, 0);
+    std::vector<ZGroup> z_groups(m_sz);  // each tone's decided cells (INV-MCDPSK-TEMPORAL-Z-001)
     double e_sum = 0.0;
     int n_conf = 0;
     for (size_t s = 0; s < nsym; ++s) {
@@ -836,8 +844,11 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
         tone_sum[best] += e;
         tone_sq[best] += e * e;
         ++tone_n[best];
+        z_groups[best].cells.push_back({s, e, f.noise_at(s, best)});
     }
     temporal_fading_index_ = 0.0f;
+    temporal_fading_z_ = std::numeric_limits<float>::quiet_NaN();
+    temporal_fading_z_design_ = temporal_fading_z_design_sd_ = temporal_fading_z_design_skew_ = std::numeric_limits<float>::quiet_NaN();
     carrier_magnitudes_.assign(m_sz, 0.0f);
     if (n_conf >= 8) {
         const double mean_e = e_sum / n_conf;
@@ -861,6 +872,13 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
         }
         const double fade_var = dof > 0 ? std::max(0.0, excess_ss / dof) : 0.0;
         temporal_fading_index_ = static_cast<float>(0.5 * std::sqrt(fade_var) / a2_hat);
+        const std::vector<float> tone_f = config_.getMfskToneFreqs();
+        for (size_t m = 0; m < m_sz; ++m) z_groups[m].freq_hz = m < tone_f.size() ? tone_f[m] : 0.0;
+        double edge = std::numeric_limits<double>::infinity();
+        for (const ZGroup& grp : z_groups)
+            for (const ZCell& x : grp.cells)
+                if (x.noise > 0.0) edge = std::min(edge, (x.p - x.noise) / x.noise);
+        setTemporalZ(z_groups, nsym, std::isfinite(edge) ? edge : std::numeric_limits<double>::quiet_NaN());
         // Per-tone mean power minus the noise, shrunk toward the frame mean by its estimation
         // variance (tones seen few times carry little evidence).
         double tone_var_sum = 0.0, est_var_sum = 0.0;
@@ -1519,6 +1537,8 @@ void MultiCarrierDPSKDemodulator::updateFadingIndices(const DpskFrame& f, int va
         double temporal_cv_sum = 0.0;
         int valid_carriers = 0, unmeasured_carriers = 0;
         std::vector<double> d2;
+        std::vector<ZGroup> z_groups;  // INV-MCDPSK-TEMPORAL-Z-001: each live carrier's cells (steady noise s2)
+        const std::vector<float> carrier_f = config_.getCarrierFreqs();
         d2.reserve(static_cast<size_t>(valid_symbols));
         for (int c = 0; c < config_.num_carriers; c++) {
             if (carrier_mag_sum[c] / valid_symbols < 0.001f) continue;  // dead carrier
@@ -1540,6 +1560,17 @@ void MultiCarrierDPSKDemodulator::updateFadingIndices(const DpskFrame& f, int va
             std::nth_element(d2.begin(), mid, d2.end());
             const double s2 = std::max(*mid / (2.0 * std::log(2.0)), 1e-30);
             const double mean_p = p_sum / valid_symbols;
+            // INV-MCDPSK-TEMPORAL-Z-001: lag-1 products of each cell's deviation (steady noise s2).
+            {
+                ZGroup grp;
+                grp.freq_hz = static_cast<size_t>(c) < carrier_f.size() ? carrier_f[static_cast<size_t>(c)] : 0.0;
+                for (int sym = 0; sym < valid_symbols; sym++)
+                    grp.cells.push_back({static_cast<size_t>(sym),
+                                         std::norm(std::complex<double>(
+                                             cached_syms[static_cast<size_t>(sym) * config_.num_carriers + c])),
+                                         s2});
+                z_groups.push_back(std::move(grp));
+            }
             // INV-MCDPSK-TEMPORAL-MEASURED-001, as on the noise-bin path (noise variance s2^2 at a2 = 0).
             if (!signalMeasured(mean_p - s2, s2 * s2, static_cast<size_t>(valid_symbols))) {
                 ++unmeasured_carriers;
@@ -1555,8 +1586,11 @@ void MultiCarrierDPSKDemodulator::updateFadingIndices(const DpskFrame& f, int va
             (valid_carriers > 0)       ? static_cast<float>(temporal_cv_sum / valid_carriers)
             : (unmeasured_carriers > 0) ? std::numeric_limits<float>::quiet_NaN()
                                         : 0.0f;
+        setTemporalZ(z_groups, static_cast<size_t>(valid_symbols));
     } else {
         temporal_fading_index_ = 0.0f;
+        temporal_fading_z_ = std::numeric_limits<float>::quiet_NaN();
+        temporal_fading_z_design_ = temporal_fading_z_design_sd_ = temporal_fading_z_design_skew_ = std::numeric_limits<float>::quiet_NaN();
     }
 }
 
@@ -1985,6 +2019,160 @@ const MultiCarrierDPSKDemodulator::NoiseBinPlan& MultiCarrierDPSKDemodulator::no
     return noise_plan_;
 }
 
+// INV-MCDPSK-TEMPORAL-Z-001 (declaration comments in multi_carrier_dpsk_demodulator.hpp).
+float MultiCarrierDPSKDemodulator::lagZ(const std::vector<ZGroup>& groups, size_t nsym) {
+    std::vector<double> pair(nsym, 0.0);  // keyed by the earlier cell's symbol
+    double centering = 0.0;
+    std::vector<double> d;
+    for (const ZGroup& grp : groups) {
+        const size_t n = grp.cells.size();
+        if (n < 2) continue;
+        double mp = 0.0, mn = 0.0;
+        for (const ZCell& x : grp.cells) {
+            mp += x.p;
+            mn += x.noise;
+        }
+        mp /= static_cast<double>(n);
+        mn /= static_cast<double>(n);
+        d.resize(n);
+        double ss = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            d[i] = grp.cells[i].p - mp - (grp.cells[i].noise - mn);
+            ss += d[i] * d[i];
+        }
+        size_t pairs = 0, j = 0;
+        for (size_t i = 0; i < n; ++i) {
+            if (j <= i) j = i + 1;
+            while (j < n && grp.cells[j].sym < grp.cells[i].sym + kZLag) ++j;
+            if (j >= n) break;
+            const size_t key = grp.cells[i].sym;
+            if (key < nsym) pair[key] += d[i] * d[j];
+            ++pairs;
+        }
+        // Deviations from the group's own mean correlate -sigma^2 / n per pair: SS / (n (n - 1)) each.
+        centering += ss / (static_cast<double>(n) * static_cast<double>(n - 1)) * static_cast<double>(pairs);
+    }
+    double num = centering, den = 0.0;
+    for (double q : pair) {
+        num += q;
+        den += q * q;
+    }
+    return den > 0.0 ? static_cast<float>(num / std::sqrt(den)) : std::numeric_limits<float>::quiet_NaN();
+}
+
+namespace {
+// ITU-R F.1487 Good, as the simulator's Watterson runs it: two equal independent Rayleigh paths
+// 0.5 ms apart, Gaussian Doppler with 2 sigma = 0.1 Hz. Each draw: both paths' complex gains at the
+// frame's symbol times, a sum of 32 sinusoids of N(0, sigma^2) frequencies (power 1/2 per path).
+struct DesignDraws {
+    size_t nsym = 0;
+    std::vector<std::complex<double>> u, v;  // [draw * nsym + k]
+};
+constexpr int kDesignDraws = 200;
+constexpr double kDesignDelayS = 0.5e-3;
+constexpr double kDesignDopplerSigmaHz = 0.05;
+
+std::shared_ptr<const DesignDraws> designDraws(size_t nsym, double ts) {
+    static std::mutex mu;
+    static std::map<std::pair<size_t, long long>, std::shared_ptr<const DesignDraws>> cache;
+    const auto key = std::make_pair(nsym, static_cast<long long>(std::llround(ts * 1e7)));
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    auto dd = std::make_shared<DesignDraws>();
+    dd->nsym = nsym;
+    dd->u.resize(static_cast<size_t>(kDesignDraws) * nsym);
+    dd->v.resize(static_cast<size_t>(kDesignDraws) * nsym);
+    std::mt19937_64 rng(0x6f6f64ull);  // fixed: every frame of a geometry reads the same draws
+    std::normal_distribution<double> doppler(0.0, kDesignDopplerSigmaHz);
+    std::uniform_real_distribution<double> phase(0.0, 2.0 * M_PI);
+    constexpr int kSines = 32;
+    const double amp = std::sqrt(0.5 / kSines);
+    for (int dr = 0; dr < kDesignDraws; ++dr) {
+        for (auto* path : {&dd->u, &dd->v}) {
+            double fm[kSines], ph[kSines];
+            for (int m = 0; m < kSines; ++m) {
+                fm[m] = doppler(rng);
+                ph[m] = phase(rng);
+            }
+            for (size_t k = 0; k < nsym; ++k) {
+                std::complex<double> h(0.0, 0.0);
+                const double t = static_cast<double>(k) * ts;
+                for (int m = 0; m < kSines; ++m) h += std::polar(amp, 2.0 * M_PI * fm[m] * t + ph[m]);
+                (*path)[static_cast<size_t>(dr) * nsym + k] = h;
+            }
+        }
+    }
+    cache.emplace(key, dd);
+    return dd;
+}
+}  // namespace
+
+void MultiCarrierDPSKDemodulator::setTemporalZ(const std::vector<ZGroup>& groups, size_t nsym, double select_edge) {
+    temporal_fading_z_ = lagZ(groups, nsym);
+    temporal_fading_z_design_ = std::numeric_limits<float>::quiet_NaN();
+    temporal_fading_z_design_sd_ = std::numeric_limits<float>::quiet_NaN();
+    temporal_fading_z_design_skew_ = std::numeric_limits<float>::quiet_NaN();
+    if (!std::isfinite(temporal_fading_z_) || nsym < 2) return;
+    // This frame through the design channel: each cell's signal part (P - noise) times the draw's
+    // power gain there, normalised to the draw's mean over the frame's cells (the frame keeps its own
+    // power), plus the noise; the same statistic on each draw.
+    const auto dd = designDraws(nsym, 1.0 / static_cast<double>(config_.getSymbolRate()));
+    std::vector<ZGroup> faded = groups, kept;
+    std::vector<double> zd;
+    zd.reserve(kDesignDraws);
+    for (int dr = 0; dr < kDesignDraws; ++dr) {
+        const size_t base = static_cast<size_t>(dr) * nsym;
+        double gsum = 0.0;
+        size_t gn = 0;
+        for (size_t gi = 0; gi < groups.size(); ++gi) {
+            const std::complex<double> rot = std::polar(1.0, -2.0 * M_PI * groups[gi].freq_hz * kDesignDelayS);
+            for (size_t ci = 0; ci < groups[gi].cells.size(); ++ci) {
+                const size_t k = std::min(groups[gi].cells[ci].sym, nsym - 1);
+                const double gpow = std::norm(dd->u[base + k] + dd->v[base + k] * rot);
+                faded[gi].cells[ci].p = gpow;  // the gain, for now
+                gsum += gpow;
+                ++gn;
+            }
+        }
+        const double gmean = gn > 0 ? gsum / static_cast<double>(gn) : 1.0;
+        if (!(gmean > 0.0)) continue;
+        for (size_t gi = 0; gi < groups.size(); ++gi) {
+            for (size_t ci = 0; ci < groups[gi].cells.size(); ++ci) {
+                const ZCell& x = groups[gi].cells[ci];
+                faded[gi].cells[ci].p = (x.p - x.noise) * faded[gi].cells[ci].p / gmean + x.noise;
+            }
+        }
+        if (std::isfinite(select_edge)) {
+            kept = faded;
+            for (ZGroup& grp : kept) {
+                grp.cells.erase(std::remove_if(grp.cells.begin(), grp.cells.end(),
+                                               [&](const ZCell& x) {
+                                                   return !(x.noise > 0.0) || (x.p - x.noise) / x.noise < select_edge;
+                                               }),
+                                grp.cells.end());
+            }
+        }
+        const float z = lagZ(std::isfinite(select_edge) ? kept : faded, nsym);
+        if (std::isfinite(z)) zd.push_back(z);
+    }
+    if (zd.size() >= 3) {
+        const double nz = static_cast<double>(zd.size());
+        double mz = 0.0;
+        for (double z : zd) mz += z;
+        mz /= nz;
+        double m2 = 0.0, m3 = 0.0;
+        for (double z : zd) {
+            m2 += (z - mz) * (z - mz);
+            m3 += (z - mz) * (z - mz) * (z - mz);
+        }
+        const double sd = std::sqrt(m2 / (nz - 1.0));
+        temporal_fading_z_design_ = static_cast<float>(mz);
+        temporal_fading_z_design_sd_ = static_cast<float>(sd);
+        if (sd > 0.0) temporal_fading_z_design_skew_ = static_cast<float>((m3 / nz) / std::pow(m2 / nz, 1.5));
+    }
+}
+
 MultiCarrierDPSKDemodulator::NoiseLevelProfile
 MultiCarrierDPSKDemodulator::noiseLevelProfile(const std::vector<double>& n, size_t count, double r) {
     NoiseLevelProfile p;
@@ -2082,6 +2270,9 @@ bool MultiCarrierDPSKDemodulator::noiseBinFadingAndSnr(const std::vector<Complex
         dpskNoiseProfile(bins, n_bins, valid_symbols, valid_symbols, &bin_mean);
     if (!prof.valid) return false;
     double temporal_cv_sum = 0.0, signal_sum = 0.0, noise_sum = 0.0;
+    // INV-MCDPSK-TEMPORAL-Z-001: per symbol pair (k, k+1), the sum over carriers of the lag-1 products.
+    std::vector<ZGroup> z_groups;  // INV-MCDPSK-TEMPORAL-Z-001: each live carrier's cells
+    const std::vector<float> carrier_f = config_.getCarrierFreqs();
     int valid_carriers = 0, measured_carriers = 0;
     for (int c = 0; c < nc; ++c) {
         if (carrier_mag_sum[c] / valid_symbols < 0.001f) continue;  // dead carrier
@@ -2099,6 +2290,14 @@ bool MultiCarrierDPSKDemodulator::noiseBinFadingAndSnr(const std::vector<Complex
         signal_sum += std::max(mean_p - s_mean, 0.0);
         noise_sum += s_mean;
         ++valid_carriers;
+        {
+            ZGroup grp;  // each cell's noise: its symbol's level on this carrier's gain
+            grp.freq_hz = static_cast<size_t>(c) < carrier_f.size() ? carrier_f[static_cast<size_t>(c)] : 0.0;
+            for (size_t k = 0; k < K; ++k)
+                grp.cells.push_back({k, std::norm(std::complex<double>(cached_syms[k * nc + c])),
+                                     g * (k < prof.shrunk.size() ? prof.shrunk[k] : prof.mean)});
+            z_groups.push_back(std::move(grp));
+        }
         // INV-MCDPSK-TEMPORAL-MEASURED-001: a carrier whose signal the frame cannot tell from zero
         // carries no CV (its 1/a2 is a pole: 11-37 on ITU Good behind a filter at -2..3 dB).
         if (!signalMeasured(mean_p - s_mean, prof.noiseVarianceOfPower(g, 0.0), K)) continue;
@@ -2111,6 +2310,7 @@ bool MultiCarrierDPSKDemodulator::noiseBinFadingAndSnr(const std::vector<Complex
     temporal_fading_index_ = measured_carriers > 0
                                  ? static_cast<float>(temporal_cv_sum / measured_carriers)
                                  : std::numeric_limits<float>::quiet_NaN();
+    setTemporalZ(z_groups, K);
     // The carrier correlator (sum / n) of white noise of variance v per sample has power v / n.
     last_noise_var_per_sample_ =
         (noise_sum / valid_carriers) * static_cast<double>(config_.samples_per_symbol);

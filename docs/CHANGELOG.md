@@ -13,6 +13,23 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: MC-DPSK frames carry temporal fading evidence on one scale: z and its design-channel triple (INV-MCDPSK-TEMPORAL-Z-001)
+
+**What was broken:** the MC-DPSK temporal fading index is a CV whose fading reading grows with SNR and
+frame length, so no fixed threshold separates AWGN from fading at every SNR (BUG-FADING-CLASS-LATCHED-AT-CONNECT
+needs an AWGN verdict that rules fading out). A variance-based significance test failed on the TX's own
+peak control (z 114 at 30 dB AWGN).
+
+**What changed:** `MultiCarrierDPSKDemodulator` computes z from lagged power products (lag 2) per carrier
+or 16-FSK tone, and z_design / sd / skew from a cached 200-draw ITU Good bootstrap of the frame's own
+cells; 16-FSK's bootstrap emulates its confident-cell selection (a labelled prototype). Getters only: no
+consumer reads them until the evidence binding (Layer 5) and `fading_cfar::classify` are wired.
+
+**Test verification:** clean build + ctest 251/251 (no behaviour change: nothing reads the new getters).
+Validation: `lowsnr_floor --connect` with the FIDX print extended locally (numbers in the invariant).
+
+---
+
 ## 2026-12-11: One CONNECT wire image (Layer 4 slice 4)
 
 **What was duplicated:** a handshake frame goes out as a fixed LDPC frame whose v2 header names its
@@ -659,6 +676,7 @@ SelectiveRepeatARQ, SelectiveRepeatPolicy, ConnectionPolicy pass. No golden touc
 sweep and GUI gate (no reader of any deleted name, so nothing for them to measure).
 
 ---
+
 
 ## 2026-12-11: a DBPSK carrier whose signal the frame cannot measure no longer sets the temporal fading index (BUG-MCDPSK-TEMPORAL-WEAK-CARRIER-BLOWUP)
 
