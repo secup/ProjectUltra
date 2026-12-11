@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: `tools/wasapi_capture_probe` - is the Windows capture chain linear and fixed-gain? (tool, Windows only)
+
+The GUI captures through SDL2's WASAPI backend in shared mode without `AUDCLNT_STREAMOPTIONS_RAW`, so
+the endpoint's capture processing (AGC, noise suppression, vendor effects) reaches the modem unless the
+operator disabled it; nothing measured whether it does. New tool (no project dependencies, `if(WIN32)`
+target): `list` (endpoints, mix format, enhancements switch, raw support), `open --in I` (initialises
+the capture stream as SDL does and with RAW, never starts it), `loop` (stepped tone out, capture in,
+per-step tone gain and noise floor, VERDICT), `analyze` (the analysis on a saved capture), `selftest`
+(synthetic linear / AGC / noise-gate captures: classified LINEAR, PROCESSED, PROCESSED). Design and the
+rig-laptop measurement matrix: docs/WINDOWS_CAPTURE_RAW_MODE_DESIGN.md. No production code changed.
+
 ## 2026-12-11: What the operator, the host and the peer see is the channel SNR (slice 3d)
 
 **What broke** (BUG-OPERATOR-SNR-MIXED-SCALES): nothing shown or sent read the certified channel SNR.

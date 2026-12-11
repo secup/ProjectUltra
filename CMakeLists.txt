@@ -715,6 +715,12 @@ if(ULTRA_BUILD_TOOLS)
     )
     target_link_libraries(mfsk_proto PRIVATE ultra_core ota_channel_core)
     # Low-SNR frame decode rate through the production encoder/decoder (peak-limited TX).
+    # Windows capture-chain fidelity (docs/WINDOWS_RIG_AUDIO_CHECKLIST.md): stepped-tone loop through
+    # WASAPI shared mode as SDL opens it, or with AUDCLNT_STREAMOPTIONS_RAW. No project dependencies.
+    if(WIN32)
+        add_executable(wasapi_capture_probe tools/wasapi_capture_probe.cpp)
+        target_link_libraries(wasapi_capture_probe PRIVATE ole32)
+    endif()
     add_executable(lowsnr_floor tools/lowsnr_floor.cpp)
     target_link_libraries(lowsnr_floor PRIVATE ultra_modem_engine_tools)
     # BUG-MONITOR-MCDPSK-NO-JOIN measurement: junk seeds solved from MC-DPSK first-frame hypotheses
