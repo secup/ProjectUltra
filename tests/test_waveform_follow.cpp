@@ -365,8 +365,7 @@ struct ConnectionAdaptiveTestAccess {
     static uint8_t authorityAfterGroup(Connection& c, const std::vector<float>& evm_db) {
         c.burst_obs_frame_evm_db_ = evm_db;
         const auto n = static_cast<uint8_t>(evm_db.size());
-        c.updateRxAuthorityCommand(/*all_ok=*/true, /*quality=*/1.0f, /*full_crater=*/false,
-                                   /*delivered_fraction=*/1.0f, n, n, /*geometry_proven=*/true);
+        c.updateRxAuthorityCommand(/*all_ok=*/true, n, n, /*geometry_proven=*/true);
         return c.rx_authority_cmd_;
     }
     static bool sendFixedData(Connection& c, const Bytes& payload, uint8_t flags) {

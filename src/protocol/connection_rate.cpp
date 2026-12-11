@@ -133,7 +133,6 @@ void Connection::executeEscapeDrop(const char* trigger) {
         // here can leave the receiver slicing the new rate as the stale one for
         // minutes.  Always use the synchronized MODE_CHANGE exchange; the
         // peer keeps the old geometry until it decodes and ACKs the request.
-        ++consecutive_escape_drops_;
         LOG_MODEM(WARN, "Connection: ESCAPE-drop %s %s -> %s %s (%s) via MODE_CHANGE",
                   modulationToString(esc_from_mod),
                   codeRateToString(esc_from_rate), modulationToString(esc_mod),
@@ -158,7 +157,6 @@ void Connection::executeEscapeDrop(const char* trigger) {
     if (robust == data_code_rate_) return;
     const Modulation esc_from_mod = data_modulation_;
     const CodeRate esc_from_rate = data_code_rate_;
-    ++consecutive_escape_drops_;
     LOG_MODEM(WARN, "Connection: ESCAPE-drop %s -> %s (%s) via MODE_CHANGE",
               codeRateToString(esc_from_rate), codeRateToString(robust), trigger);
     requestModeChange(esc_from_mod, robust, wireSnrDb(),
@@ -199,8 +197,7 @@ void Connection::failClosedLatentStartupProbeUnknown(const char* origin) {
 //     pay, veto a dead rung, or demote a hold that does not pay.
 // The pick is then snapped to a locally enabled rung and bounded by the 500 Hz climb rule and the
 // one-shot startup probe below. Multi-rung moves in both directions are possible.
-void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_crater,
-                                          float delivered_fraction,
+void Connection::updateRxAuthorityCommand(bool all_ok,
                                           uint8_t delivered_frames,
                                           uint8_t group_size,
                                           bool geometry_proven) {
@@ -286,9 +283,7 @@ void Connection::updateRxAuthorityCommand(bool all_ok, float quality, bool full_
     const int M = group_size > 0 ? static_cast<int>(group_size) : 5;
     const int k = group_size > 0
                       ? std::clamp(static_cast<int>(delivered_frames), 0, M)
-                      : ((delivered_fraction >= 0.0f)
-                             ? static_cast<int>(std::lround(delivered_fraction * M))
-                             : (all_ok ? M : 0));
+                      : (all_ok ? M : 0);
     constexpr int kStartupMinTrustedGroupFrames = 4;
     const bool geometry_known = geometry_proven && group_size > 0;
     const bool trusted_group =
@@ -1360,7 +1355,6 @@ void Connection::noteArqRoundOutcome(int progress_frames, const char* origin) {
         }
         zero_progress_rounds_ = 0;
         retx_pace_hold_ms_ = 0;
-        consecutive_escape_drops_ = 0;  // channel proved alive — end the silent escape episode
         // GROUP-SIZE LEVER: a CLEAN round = full retire, nothing left in flight
         // (an ack with holes leaves retransmits in flight). Two in a row unlock
         // the escalated 11.5 s ceiling (burstAirtimeBudgetFrames); anything
@@ -2171,7 +2165,6 @@ void Connection::resetAdaptiveDecisionState() {
     goodput_last_verdict_ = {};
     goodput_last_verdict_valid_ = false;
     burst_clean_group_streak_ = 0;
-    consecutive_escape_drops_ = 0;
 }
 
 } // namespace protocol
