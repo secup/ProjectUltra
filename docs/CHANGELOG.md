@@ -49,6 +49,13 @@ CallSetup, FastHandshake, CallBandwidth, CliLoopback, SnrTruth*): 62/62. INV-SNR
 MAP "SNR reading" row; ARCHITECTURE_PLAN B7 annotated (left: the binding's Doppler coherence verdict
 still reads the primary).
 
+**GUI/TNC A/B** (base e32aa62a vs 0a33340d, paired side by side, 7.3 Hz): every run PASS on both arms.
+Seconds base / test: AWGN 20 dB 21 KB seeds 42-44 60/60, 59/59, 59/59; Good 10 dB 8 KB 80/80, 75/72,
+97/99; Good 3 dB 2 KB seeds 42-43 103/101, 64/64; total 597 -> 594 (neutral, as designed). TNC
+`reconnect` (Good 10 dB, seeds 1-2) PASS both arms; session 2's CONNECT (heard by the idle receiver)
+fed `fading=nan` on the base in both seeds, `fading=0.30` / `0.41` with the fix (the idle receiver's
+ITU Good reading); session 1's CONNECT 0.38 / 0.35 on both arms.
+
 ---
 
 ## 2026-12-11: An entry pick without a fading reading is "unmeasured": classed fading, "unknown" on the CONNECT_ACK
