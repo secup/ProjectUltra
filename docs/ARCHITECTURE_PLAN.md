@@ -389,7 +389,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - a `LinkSync` per peer, shared by the decoders.
 - **First slices:**
   1. Dead code and comments (done: 8db21e69).
-  2. Split `signal_policy.hpp`.
+  2. Split `signal_policy.hpp` (done: b1c60206).
   3. Move the metrics out.
   4. Reuse the ChirpSync buffers.
   5. One phantom-bound function.
