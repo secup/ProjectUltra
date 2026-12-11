@@ -38,19 +38,11 @@ struct ARQStats {
     int timeouts = 0;
     int failed = 0;                     // Exceeded max retries
     int out_of_order = 0;               // Out-of-order frames (SR)
-    int sacks_sent = 0;                 // Selective ACKs sent (SR)
     int sacks_received = 0;             // Sender-valid ACK/SACKs received, incl. valid duplicates (SR)
-    int stale_acks_ignored = 0;         // ACK rejected as too old
     int future_acks_ignored = 0;        // ACK rejected as implausibly ahead
     int fabricated_acks_dropped = 0;    // ack referenced a seq NEVER SENT — corrupt/aliased/foreign, dropped
     int duplicate_acks_ignored = 0;     // ACK suppressed by dedup window
-    // SACK trigger-reason counters (instrumentation, exclusive bumps —
-    // each SACK send increments exactly one of these so the four sum equals
-    // sacks_sent). Used to identify the dominant trigger before tuning.
-    int sack_trigger_threshold = 0;     // in-order tail / filled hole / window's worth
-    int sack_trigger_out_of_order = 0;  // the same, on an out-of-order frame
-    int sack_trigger_timer = 0;         // partial-burst SACK timer flushed pending
-    int sack_trigger_out_of_window = 0; // DATA arrived outside RX window
+    int sack_trigger_out_of_window = 0; // ACKs triggered by DATA outside the RX window
     int stale_epoch_acks_ignored = 0;   // ACK ignored: move-epoch != current TX epoch
                                         // (BUG-ARQ-SEQ-COLLISION)
     int descriptor_anchor_adoptions = 0;  // RX anchored to the peer's era/base from a burst
@@ -625,7 +617,6 @@ private:
         int rx_base_advance = 0;    // how far the receive window moved on this frame
     };
     struct InWindowAckPlan {
-        bool out_of_order = false;  // the frame that triggers it (trigger-reason counter)
         bool immediate_ack = false;
         bool arm_delayed_timer = false;
     };

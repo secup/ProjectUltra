@@ -452,17 +452,6 @@ inline size_t mcDpskWindowSizeForTiming(const MCDPSKFrameTiming& timing) {
     return selected;
 }
 
-inline size_t mcDpskWindowSizeForTiming(uint32_t data_frame_ms) {
-    if (data_frame_ms == 0) return 1;
-
-    // Round-trip-safe cap of 3 (see the MCDPSKFrameTiming overload above for the
-    // rig-validated rationale). This coarse overload is not on the production window path
-    // (connection.cpp uses the timing overload); kept consistent to avoid a stale bound.
-    constexpr uint32_t kTargetBurstMs = 19000;
-    const size_t by_burst = std::max<size_t>(1, kTargetBurstMs / data_frame_ms);
-    return std::clamp<size_t>(by_burst, 1, kMcDpskMaxWindow);
-}
-
 // Sender ACK RTO for an MC-DPSK selective-repeat window burst. It MUST exceed the real
 // half-duplex ACK round-trip, else the sender blind-resends the whole window before the
 // legitimate ACK lands -> doubled airtime -> the FINAL file chunk is never reached in a

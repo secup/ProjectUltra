@@ -332,7 +332,7 @@ and merges one frame reported by two receivers (within 4.5 s; 1.5 s from one rec
 `enterConnected` (`connection_session.cpp:970`, the call `:1070`) → `configureArqForCurrentDataMode` (`connection_arq.cpp:877`).
 
 **ARQ — ONE subsystem (Transport Merge, 2026-06-06):**
-- `SelectiveRepeatARQ` is the only ARQ class (`selective_repeat_arq.hpp:85`); `ARQConfig` / `ARQStats` live in the same header (`:19`, `:35`). `StopAndWaitARQ` (`arq.{hpp,cpp}`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` were DELETED 2026-12-04: `Connection` holds `SelectiveRepeatARQ arq_` by value (`connection.hpp:1005`) and nothing called through the interface or the factory outside tests.
+- `SelectiveRepeatARQ` is the only ARQ class (`selective_repeat_arq.hpp:72`); `ARQConfig` / `ARQStats` live in the same header (`:18`, `:30`; the write-only counters `sacks_sent`, `stale_acks_ignored` and the three frame-SACK trigger counters were DELETED 2026-12-11, L6 slice 1). `StopAndWaitARQ` (`arq.{hpp,cpp}`), the `IARQController` interface, `createARQController` / `ARQMode` / `arqModeToString` (`arq_interface.{hpp,cpp}`) and CTest `StopWaitARQ` were DELETED 2026-12-04: `Connection` holds `SelectiveRepeatARQ arq_` by value (`connection.hpp:1064`) and nothing called through the interface or the factory outside tests.
 - `SelectiveRepeatARQ arq_` (`connection.hpp`): the SINGLE data transport for ALL modes — MC-DPSK
   data, OFDM_NARROW data, OFDM-wideband file/message, and all control ACKs. Window per mode —
   MC-DPSK `mcDpskWindowSizeForTiming` (1–3: `kMcDpskMaxWindow`, the round-trip-safe cap since 2026-07-01), OFDM_NARROW `narrowOFDMArqWindowFrames(cw)` = two bursts
