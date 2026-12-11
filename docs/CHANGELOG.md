@@ -37,7 +37,7 @@ Mirror reports, 0 differing decisions in every fixture:
 | narrow500_bravo | 5 / 1 | 5 / 0 |
 
 Every seed 0-4 reproduces every modelled decision. **Verified:** CTest L7* and EngineTrace* 43/43,
-then the full gate (below).
+then the full gate: clean build, ctest 250/250.
 
 ---
 
