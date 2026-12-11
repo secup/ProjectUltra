@@ -981,6 +981,25 @@ into, so host-side timings carry no remote-link delay.
 attached by host:port: short, reconnect and short again, all PASS on the same two TNC processes (AWGN
 10 dB; connects 6.3-7.6 s, as the self-started rig). Not run on the hardware rig yet; the IONOS path
 is covered by ionos_ctl's own stand-in test below.
+## 2026-12-10: L7 shadow D2b - the production mirror: 0 unexplained decisions on the corpus
+
+**What.** `tests/test_l7_mirror.cpp` (CTest `L7Mirror_<fixture>`) runs production's own OFDM rung decision,
+`OfdmRateAuthority::decide`, on the observations D1 extracts from each recorded session - no `Connection`, no
+replay - and compares each tone ACK's rung with the one production sent. It models what `Connection` does
+around the call from observation fields only: the measured-channel guard, `min(popcount(mask), M)`, an anchored
+no-group burst (probe fail-closed, then a crater grade per `shouldGradeAnchoredBackstopAsCrater`), and a crossing
+to OFDM restarting the rate state (`resetAdaptiveDecisionState` + `resetOfdmLadderState`; the observation gained
+`crossed_to_ofdm`, plus the raw per-frame EVM, carrier readings and within-frame motion the authority consumes).
+
+**Result on the 10 fixtures (32 tone ACKs).** 18 MATCH, 0 DIFF, 14 NOT_MODELLED: the ACK composer's FINAL hold
+(3: the last group repeats the current rung; the mirror's own command is printed), the follow's up-crossings (2)
+and MC-DPSK rungs (9). MISSING_INPUT: the latent seed rung (the connect pick before its first-group cap) is not
+recorded; the mirror runs every seed and pins which reproduce production (awgn20: 4, 5, 7 - the connect-pick
+grid of L7 slice 6 independently gives 5 for a wideband AWGN connect at 16-30 dB; dip: 0, 2; good5: 0-2).
+
+**Next (mac dev's channel-SNR slice):** the trace gains the per-frame LTS reading (record 56) and, to close the
+seed gap, should record the latent seed rung at connect.
+
 ## 2026-12-10: L7 shadow D2a - the OFDM rung decision extracted into OfdmRateAuthority (identity)
 
 **What.** `Connection::updateRxAuthorityCommand`'s decision (the latent controller's seed and update, the EVM

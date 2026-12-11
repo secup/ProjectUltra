@@ -1629,6 +1629,15 @@ foreach(fixture ${ULTRA_ENGINE_TRACE_FIXTURES})
                      ${CMAKE_SOURCE_DIR}/tests/data/l7_decisions/${fixture_name}.txt
                      ${CMAKE_SOURCE_DIR}/tests/data/l7_observations/${fixture_name}.txt)
 endforeach()
+# L7 shadow design D2: production's OFDM rung decision re-run on the observations (tests/data/l7_mirror/).
+add_executable(test_l7_mirror test_l7_mirror.cpp)
+target_include_directories(test_l7_mirror PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_l7_mirror PRIVATE ultra_core)
+foreach(fixture ${ULTRA_ENGINE_TRACE_FIXTURES})
+    get_filename_component(fixture_name ${fixture} NAME_WE)
+    add_test(NAME L7Mirror_${fixture_name}
+             COMMAND test_l7_mirror ${fixture} ${CMAKE_SOURCE_DIR}/tests/data/l7_mirror/${fixture_name}.txt)
+endforeach()
 
 # Layer 8 CallSetup on its own: the accept table and each call lifetime (src/protocol/call_setup.hpp).
 add_executable(test_call_setup test_call_setup.cpp)

@@ -1,0 +1,8 @@
+seeds reproducing every modelled decision (MISSING_INPUT: the seed rung): 0,1,2,3,4,5,6,7,8,9,10,11,12
+31000 sent=ofdm:8PSK R2/3 MATCH
+43580 sent=ofdm:8PSK R2/3 MATCH
+56138 sent=ofdm:8PSK R2/3 MATCH
+67436 sent=ofdm:8PSK R2/3 MATCH
+78756 sent=ofdm:64QAM R3/4 MATCH
+88964 sent=ofdm:8PSK R2/3 NOT_MODELLED: the composer's FINAL hold (mirror commands ofdm:64QAM R3/4)
+seed 0: 5 match, 0 diff, 1 not modelled

@@ -54,6 +54,7 @@ std::vector<LinkObservation> extractObservations(const std::vector<Record>& reco
                 mod = static_cast<Modulation>(r.u8());
                 rate = static_cast<CodeRate>(r.u8());
                 cw = r.i32();
+                if (waveform == WaveformMode::OFDM_CHIRP) cur.crossed_to_ofdm = true;
                 break;
             }
             case Kind::OutModeNegotiated:
@@ -75,6 +76,14 @@ std::vector<LinkObservation> extractObservations(const std::vector<Record>& reco
                 break;
             case Kind::FrameEvms:
                 evms = decodeFloats(r);
+                cur.frame_evm_db = evms;
+                cur.frame_carriers = decodeCarrierReadings(r);
+                break;
+            case Kind::FrameTemporalCvs:
+                cur.frame_tcv = decodeFloats(r);
+                break;
+            case Kind::BurstChannelMeasured:
+                cur.channel_measured = true;
                 break;
             case Kind::BurstGroup: {
                 const BurstGroupObs g = BurstGroupObs::decode(r);
