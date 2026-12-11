@@ -13,6 +13,19 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the TNC station moves to src/tnc (L9 slice 6, a pure move)
+
+**What.** `UltraTNCStation` (audio over SDL or OTASim, PTT, the modem, StationCore and the TNC bridge),
+with the helpers it uses (`audioDeviceLabel`, `printTncAudioDeviceHint`, `simPeakLimitedTx`), moved
+from `tools/ultra_tnc.cpp` to `src/tnc/tnc_station.hpp` (namespace `ultra::tnc::station`). The 735-line
+class block is byte-identical apart from `static` -> `inline` on `simPeakLimitedTx`, which a header needs;
+the two free helpers gained `inline` the same way. `tools/ultra_tnc.cpp` keeps `main`, logging, the
+console terminal and PTT config (606 lines, was 1345). The operator-SN `after_rx_data` hook is unchanged
+byte for byte. CTest `UltraGuiOtaClient`'s source checks read both files; the MAP and INVARIANTS
+references to the old file's line numbers (already stale) now point at the header.
+
+**Verification.** ctest 209/209; `ultra_tnc` starts and prints its warnings as before.
+
 ## 2026-12-10: the TNC warns of options that do nothing (L9 slice 2)
 
 **What broke.** `ultra_tnc` accepted options its configuration never reads, silently: a PTT setting for

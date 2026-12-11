@@ -693,7 +693,7 @@ a heard CONNECT, a CONNECT_NAK's hash-only peer named `~CALL`), `TNCSession` (`0
 `CallbookWriter::saveIfDirty` :315), `monitor_station.cpp` (`nameOf` :585, learning :1255),
 `src/protocol/connection_session.cpp:986` (`on_session_callsigns_`), `connection_handlers.cpp:309`, `:754`,
 `station_core.cpp:73`, `src/tnc/tnc_monitor.cpp` (`station`), `src/gui/widgets/monitor_window.cpp`
-(`stationText`), `src/gui/app.cpp:423`, `tools/ultra_tnc.cpp:702` (`openCallbook`).
+(`stationText`), `src/gui/app.cpp:423`, `src/tnc/tnc_station.hpp:472` (`openCallbook`).
 
 ---
 

@@ -5,7 +5,7 @@
 //                      (takes the engine mutex; modem_protocol_binding.hpp).
 //   decode thread:     ProtocolEngine (engine mutex held) -> Connection's disconnected callback ->
 //                      notifyConnectionChanged -> StationCore::onConnectionChanged -> an ended session's
-//                      fe.quiesce_input(true) -> input_audio_mutex_.lock() (tools/ultra_tnc.cpp).
+//                      fe.quiesce_input(true) -> input_audio_mutex_.lock() (src/tnc/tnc_station.hpp).
 // This test keeps the engine's real lock (an engine API that ends a call under its mutex: abort from
 // CONNECTING) and runs ultra_tnc's quiesce shape from a station callback: the InputQuiesceGate it uses
 // since 2026-12-08 (until then quiesce locked the input mutex itself, and this test deadlocked), against

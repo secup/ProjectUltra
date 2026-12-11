@@ -162,7 +162,10 @@ void checkGuiHarqWiring() {
                         "forEachRxDecoder([&](StreamingDecoder* d) { d->setSoftCombineBuffer(buffer); });",
                         "ModemEngine does not forward the HARQ buffer to its StreamingDecoders");
 
-    const auto ultra_tnc = readSourceFile("tools/ultra_tnc.cpp");
+    // The TNC front end: its main (tools/ultra_tnc.cpp) and its station (src/tnc/tnc_station.hpp,
+    // moved there 2026-12-10).
+    const auto ultra_tnc =
+        readSourceFile("tools/ultra_tnc.cpp") + "\n" + readSourceFile("src/tnc/tnc_station.hpp");
     checkSourceContains(ultra_tnc,
                         "engine_.setSoftCombiningHARQ(true);",
                         "ultra_tnc HARQ production default is not enabled");
