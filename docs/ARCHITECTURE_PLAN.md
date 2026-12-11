@@ -446,7 +446,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - The encoder picks the FEC by sniffing bytes.
   - Three LDPC decode schedules exist.
   - The two compact layouts disagree on rate semantics.
-  - The CONNECT byte patch appears twice.
+  - The CONNECT byte patch appears twice (one builder since slice 4, `v2::connectWireImage`).
   - It decodes OFDM frames that no longer exist on the air.
 - **Missing:**
   - combining across regrouping, and incremental redundancy;
@@ -462,7 +462,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   1. TX golden vectors.
   2. Dead API (done: 892311ea).
   3. Resolve the CW1+ KEEP conflict.
-  4. One CONNECT wire image.
+  4. One CONNECT wire image (done: e933a782).
   5. Layouts into `wire/`.
   6. One scrambler.
   7. One LDPC service with a per-rate cache (B10).
