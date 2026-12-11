@@ -409,7 +409,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - LLR laws differ: 1/σ for DPSK, 1/σ² plus a stack of inflation factors for OFDM.
   - The DQPSK map is natural binary, not Gray.
   - D8PSK can be selected but is broken.
-  - The carrier interleaver is named "CarrierLdpc", runs on turbo frames, and covers wideband only.
+  - The carrier interleaver is still named "CarrierLdpc" in the wire format, `fec/` and `gui/modem` (Layer 3's names went in slice 2), runs on turbo frames, and covers wideband only.
   - Its reset relies on rebuilding objects.
   - It computes every FFT twice per data symbol.
 - **Missing:**
@@ -424,7 +424,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - a thin `IWaveform` (about 15 methods) with typed capability queries.
 - **First slices:**
   1. Dead code (done: 9db2f100).
-  2. Names and comments.
+  2. Names and comments (done: 30383f15).
   3. One source for the duplicated tables.
   4. `SnrScale`.
   5. One frame state per demodulator.
