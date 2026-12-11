@@ -199,14 +199,12 @@ if(SDL2_FOUND)
     target_sources(test_tnc_session PRIVATE
         ../tools/ultra_tnc_config.cpp
         ../src/gui/audio_engine.cpp
-        ${ULTRA_STREAMING_DECODER_SOURCES}
-        ../src/gui/modem/streaming_encoder.cpp
-        ${ULTRA_MODEM_ENGINE_SOURCES}
     )
     target_include_directories(test_tnc_session PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
         ${CMAKE_CURRENT_SOURCE_DIR}/../tools
     )
+    target_link_libraries(test_tnc_session PRIVATE ultra_modem_engine)
     target_compile_definitions(test_tnc_session PRIVATE
         ULTRA_TNC_TESTING
         SDL_MAIN_HANDLED
@@ -997,15 +995,8 @@ add_test(NAME ToneAckStaircase COMMAND test_tone_ack_staircase)
 # 2026-05-30 cli_simulator/SimulatedStation retirement.
 add_executable(test_hardware_tx_normalization
     test_hardware_tx_normalization.cpp
-    ../src/gui/modem/modem_engine.cpp
-    ../src/gui/modem/modem_rx.cpp
-    ../src/gui/modem/modem_rx_decode.cpp
-    ../src/gui/modem/modem_mode.cpp
-    ../src/gui/modem/modem_dual_listen.cpp
-    ../src/gui/modem/modem_carrier_sense.cpp
-    ${ULTRA_STREAMING_DECODER_SOURCES}
-    ../src/gui/modem/streaming_encoder.cpp
 )
+target_link_libraries(test_hardware_tx_normalization PRIVATE ultra_modem_engine)
 target_include_directories(test_hardware_tx_normalization PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1020,15 +1011,8 @@ set_tests_properties(TxBurstHardwareNormalization PROPERTIES
 # sender sent on the other (docs/DUAL_LISTEN_DESIGN_2026_11_11.md).
 add_executable(test_dual_listen_engine
     test_dual_listen_engine.cpp
-    ../src/gui/modem/modem_engine.cpp
-    ../src/gui/modem/modem_rx.cpp
-    ../src/gui/modem/modem_rx_decode.cpp
-    ../src/gui/modem/modem_mode.cpp
-    ../src/gui/modem/modem_dual_listen.cpp
-    ../src/gui/modem/modem_carrier_sense.cpp
-    ${ULTRA_STREAMING_DECODER_SOURCES}
-    ../src/gui/modem/streaming_encoder.cpp
 )
+target_link_libraries(test_dual_listen_engine PRIVATE ultra_modem_engine)
 target_include_directories(test_dual_listen_engine PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1042,8 +1026,8 @@ set_tests_properties(DualListenEngine PROPERTIES TIMEOUT 300)
 # wideband callers.
 add_executable(test_station_tx_thread
     test_station_tx_thread.cpp
-    ${ULTRA_MODEM_ENGINE_SOURCES}
 )
+target_link_libraries(test_station_tx_thread PRIVATE ultra_modem_engine)
 target_include_directories(test_station_tx_thread PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1054,8 +1038,8 @@ set_tests_properties(StationTxThread PROPERTIES TIMEOUT 120)
 
 add_executable(test_call_bandwidth
     test_call_bandwidth.cpp
-    ${ULTRA_MODEM_ENGINE_SOURCES}
 )
+target_link_libraries(test_call_bandwidth PRIVATE ultra_modem_engine)
 target_include_directories(test_call_bandwidth PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1072,8 +1056,8 @@ endforeach()
 # (BUG-CONNECT-ACK-TONE-STALE-STAIRCASE).
 add_executable(test_connect_ack_tone_station
     test_connect_ack_tone_station.cpp
-    ${ULTRA_MODEM_ENGINE_SOURCES}
 )
+target_link_libraries(test_connect_ack_tone_station PRIVATE ultra_modem_engine)
 target_include_directories(test_connect_ack_tone_station PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1089,8 +1073,8 @@ set_tests_properties(ConnectAckToneStation PROPERTIES TIMEOUT 300)
 # following one heard CONNECT.
 add_executable(test_monitor_station
     test_monitor_station.cpp
-    ${ULTRA_MODEM_ENGINE_SOURCES}
 )
+target_link_libraries(test_monitor_station PRIVATE ultra_modem_engine)
 target_include_directories(test_monitor_station PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1143,8 +1127,8 @@ set_tests_properties(MonitorJoin PROPERTIES TIMEOUT 300)
 # producer never waits, an overflow is dropped and counted, a stop never joins).
 add_executable(test_monitor_traffic
     test_monitor_traffic.cpp
-    ${ULTRA_MODEM_ENGINE_SOURCES}
 )
+target_link_libraries(test_monitor_traffic PRIVATE ultra_modem_engine)
 target_include_directories(test_monitor_traffic PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1158,8 +1142,8 @@ set_tests_properties(MonitorTraffic PROPERTIES TIMEOUT 300)
 # still re-acknowledges a repeated DISCONNECT, and ignores a CONNECT to another station.
 add_executable(test_close_grace_call
     test_close_grace_call.cpp
-    ${ULTRA_MODEM_ENGINE_SOURCES}
 )
+target_link_libraries(test_close_grace_call PRIVATE ultra_modem_engine)
 target_include_directories(test_close_grace_call PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1172,15 +1156,8 @@ set_tests_properties(CloseGraceCall PROPERTIES TIMEOUT 600)
 # under ThreadSanitizer; a smoke test otherwise).
 add_executable(test_engine_concurrency
     test_engine_concurrency.cpp
-    ../src/gui/modem/modem_engine.cpp
-    ../src/gui/modem/modem_rx.cpp
-    ../src/gui/modem/modem_rx_decode.cpp
-    ../src/gui/modem/modem_mode.cpp
-    ../src/gui/modem/modem_dual_listen.cpp
-    ../src/gui/modem/modem_carrier_sense.cpp
-    ${ULTRA_STREAMING_DECODER_SOURCES}
-    ../src/gui/modem/streaming_encoder.cpp
 )
+target_link_libraries(test_engine_concurrency PRIVATE ultra_modem_engine)
 target_include_directories(test_engine_concurrency PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1191,15 +1168,8 @@ set_tests_properties(EngineConcurrency PROPERTIES TIMEOUT 300)
 
 add_executable(test_encoder_rebuild_race
     test_encoder_rebuild_race.cpp
-    ../src/gui/modem/modem_engine.cpp
-    ../src/gui/modem/modem_rx.cpp
-    ../src/gui/modem/modem_rx_decode.cpp
-    ../src/gui/modem/modem_mode.cpp
-    ../src/gui/modem/modem_dual_listen.cpp
-    ../src/gui/modem/modem_carrier_sense.cpp
-    ${ULTRA_STREAMING_DECODER_SOURCES}
-    ../src/gui/modem/streaming_encoder.cpp
 )
+target_link_libraries(test_encoder_rebuild_race PRIVATE ultra_modem_engine)
 target_include_directories(test_encoder_rebuild_race PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1210,8 +1180,8 @@ set_tests_properties(EncoderRebuildRace PROPERTIES TIMEOUT 300)
 
 add_executable(test_reset_feed_race
     test_reset_feed_race.cpp
-    ${ULTRA_MODEM_ENGINE_SOURCES}
 )
+target_link_libraries(test_reset_feed_race PRIVATE ultra_modem_engine)
 target_include_directories(test_reset_feed_race PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1260,8 +1230,8 @@ set_tests_properties(ResetFeedRaceRxTime PROPERTIES TIMEOUT 300
 # BUG-CONNECTED-DATAMODE-OVERTAKEN: the connect pick, set after CONNECTED, is what the receiver runs.
 add_executable(test_connected_datamode_order
     test_connected_datamode_order.cpp
-    ${ULTRA_MODEM_ENGINE_SOURCES}
 )
+target_link_libraries(test_connected_datamode_order PRIVATE ultra_modem_engine)
 target_include_directories(test_connected_datamode_order PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools
@@ -1491,15 +1461,8 @@ endif()
 # threshold carry, and the clipper on a production burst.
 add_executable(test_peak_control
     test_peak_control.cpp
-    ../src/gui/modem/modem_engine.cpp
-    ../src/gui/modem/modem_rx.cpp
-    ../src/gui/modem/modem_rx_decode.cpp
-    ../src/gui/modem/modem_mode.cpp
-    ../src/gui/modem/modem_dual_listen.cpp
-    ../src/gui/modem/modem_carrier_sense.cpp
-    ${ULTRA_STREAMING_DECODER_SOURCES}
-    ../src/gui/modem/streaming_encoder.cpp
 )
+target_link_libraries(test_peak_control PRIVATE ultra_modem_engine)
 target_include_directories(test_peak_control PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/../tools

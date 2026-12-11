@@ -13,6 +13,20 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: ModemEngine compiled once, as a library (L9 slice 4)
+
+**What.** The ModemEngine source set (`ULTRA_MODEM_ENGINE_SOURCES`: the engine, the station, the monitor
+and the streaming encoder/decoder) was compiled into `ultra_gui`, `ultra_tnc`, `ultra`, a tools-only library
+and 14 test programs, each its own copy (19 source-list uses; the largest translation units in the tree).
+Now one `STATIC` library, `ultra_modem_engine`, defined whether or not tools are built; every one of them
+links it, and `ultra_modem_engine_tools` is its alias, so the tools and the tests under
+`if(TARGET ultra_modem_engine_tools)` link unchanged. CMake only: no source changed. The sources read no
+definition a consumer sets (`ULTRA_TNC_TESTING`, `ULTRA_HAVE_SDL2` and `SDL_MAIN_HANDLED` are read
+outside them), so one compile is the same code for every consumer.
+
+**Verification.** ctest 209/209 (TxGolden pins every transmission, the replay corpus the receiver); only
+`ultra_modem_engine.vcxproj` in the solution compiles `modem_engine.cpp`.
+
 ## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
 
 **What broke:** the remote rig's IONOS gets firmware Rev 2.06, whose USB-serial interface (for

@@ -609,17 +609,31 @@ set(ULTRA_MODEM_ENGINE_SOURCES
     ${ULTRA_STREAMING_MODEM_SOURCES}
 )
 
+# ModemEngine and the station around it, compiled ONCE (L9 slice 4, 2026-12-10). The GUI, the TNC,
+# the CLI, the measurement tools and every test that drives the real engine link this library;
+# until then each recompiled the source set (about 13 copies of the largest translation units in
+# the tree). The sources read no consumer-set definition, so one compile is the same code for all.
+add_library(ultra_modem_engine STATIC ${ULTRA_MODEM_ENGINE_SOURCES})
+target_include_directories(ultra_modem_engine PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tools
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+)
+target_link_libraries(ultra_modem_engine PUBLIC ultra_core ota_channel_core)
+# The measurement tools' name for it (before 2026-12-10 a tools-only copy).
+add_library(ultra_modem_engine_tools ALIAS ultra_modem_engine)
+
 # Command-line modem tool
 if(ULTRA_BUILD_TOOLS)
     add_executable(ultra
         src/main.cpp
-        ${ULTRA_MODEM_ENGINE_SOURCES}
     )
     target_include_directories(ultra PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/tools
     )
-    target_link_libraries(ultra PRIVATE ultra_core ota_channel_core ultra_tool_wav_io)
+    target_link_libraries(ultra PRIVATE ultra_modem_engine ultra_core ota_channel_core ultra_tool_wav_io)
 
     # otasim_ctl - admin CLI for the OTASim server (SetChannel etc.)
     add_executable(otasim_ctl
@@ -686,17 +700,7 @@ if(ULTRA_BUILD_TOOLS)
 
     # Peak-control Phase 0 (docs/PEAK_CONTROL_DESIGN_2026_11_21.md): clip curves on real
     # ModemEngine::transmitBurst bursts, every wideband rung. Measurement only.
-    # The ModemEngine source set compiled ONCE for every measurement tool that drives the real
-    # engine (each tool used to recompile it: the largest translation units in the tree, and
-    # two or three parallel copies starved the CI Linux runner, 2026-11-22).
-    add_library(ultra_modem_engine_tools STATIC ${ULTRA_MODEM_ENGINE_SOURCES})
-    target_include_directories(ultra_modem_engine_tools PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/tools
-        ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
-    )
-    target_link_libraries(ultra_modem_engine_tools PUBLIC ultra_core ota_channel_core)
+    # The tools link ultra_modem_engine_tools: the alias of ultra_modem_engine (above).
 
     # tx_golden: a fingerprint of every transmission ModemEngine keys (each TX entry point x
     # waveform x rung x VOX, plus the frontends' level normalizers). The replay corpus checks only
@@ -814,8 +818,6 @@ if(ULTRA_BUILD_TOOLS)
             tools/ultra_tnc_config.cpp
             ${ULTRA_AUDIO_ENGINE_SOURCE}
             ${ULTRA_PTT_SOURCES}
-            ${ULTRA_STREAMING_MODEM_SOURCES}
-            ${ULTRA_MODEM_ENGINE_SOURCES}
         )
         target_include_directories(ultra_tnc PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -825,7 +827,7 @@ if(ULTRA_BUILD_TOOLS)
             ULTRA_HAVE_SDL2
             SDL_MAIN_HANDLED
         )
-        target_link_libraries(ultra_tnc PRIVATE ultra_core ota_channel_core ultra_otasim_client)
+        target_link_libraries(ultra_tnc PRIVATE ultra_modem_engine ultra_core ota_channel_core ultra_otasim_client)
         ultra_link_hamlib(ultra_tnc)
     else()
         message(STATUS "ultra_tnc disabled: SDL2 not found")
@@ -893,7 +895,6 @@ if(ULTRA_BUILD_GUI)
             src/gui/app.cpp
             ${ULTRA_AUDIO_ENGINE_SOURCE}
             ${ULTRA_PTT_SOURCES}
-            ${ULTRA_MODEM_ENGINE_SOURCES}
             src/gui/widgets/constellation.cpp
             src/gui/widgets/controls.cpp
             src/gui/widgets/status.cpp
@@ -919,6 +920,7 @@ if(ULTRA_BUILD_GUI)
         )
 
         target_link_libraries(ultra_gui PRIVATE
+            ultra_modem_engine
             ultra_core
             ota_channel_core
             ultra_otasim_client

@@ -613,7 +613,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - The station is assembled twice and configured through two schemas.
   - There are three half-duplex receive policies.
   - The TNC station lives in `tools/`.
-  - `ModemEngine` is compiled about 13 times.
+  - `ModemEngine` is compiled about 13 times. (Done 2026-12-10: once, `ultra_modem_engine`.)
   - Scenario scripting lives inside the production App.
   - The TNC's PTT is never exercised by the sweep.
 - **Missing:**

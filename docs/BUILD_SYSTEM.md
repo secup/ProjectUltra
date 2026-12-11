@@ -111,7 +111,8 @@ that older notes may name: `src/gui/modem/waveform_state.hpp` (never included, 2
 | `ota_simulator_service` | The OTASim server (`src/ota_simulator_service/`) |
 | `ultra_otasim_client` | The stations' OTASim audio backend (`src/otasim_client/`) |
 | `ultra_tool_wav_io` | WAV I/O for tools (`tools/io/wav_io.cpp`) |
-| `ultra_modem_engine_tools` | `ULTRA_MODEM_ENGINE_SOURCES` as a library for tools (tools only) |
+| `ultra_modem_engine` | `ULTRA_MODEM_ENGINE_SOURCES` (ModemEngine, the station, the monitor, the streaming encoder/decoder) compiled once; `ultra_gui`, `ultra_tnc`, `ultra`, the measurement tools and every engine test link it (2026-12-10) |
+| `ultra_modem_engine_tools` | alias of `ultra_modem_engine` (the tools' name for it) |
 | `ultra_replay_lib` | The replay runner behind `ultra_replay` (tools only) |
 | `ultra_hamlib` | INTERFACE target carrying Hamlib (`ULTRA_HAVE_LIBHAMLIB=1`) |
 | `ultra_build_info` | Custom target: refreshes `generated/include/ultra/build_info.hpp` (git commit / dirty / tag) at BUILD time |
