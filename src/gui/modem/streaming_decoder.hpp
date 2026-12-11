@@ -619,6 +619,15 @@ public:
     // handshake's shared-chirp view). A decoder that never ran one - dual-listen's MC-DPSK
     // decoder in a fallback spell - reports 0.0 that means "unmeasured", not "AWGN".
     bool hasLastFadingIndex() const { return last_fading_index_valid_.load(); }
+    // MEASUREMENT ONLY (tools and tests; no decision reads it): the frequency and temporal terms of
+    // the last MC-DPSK fading index this decoder read from its waveform (the index is their sum,
+    // MultiCarrierDPSKDemodulator::getFadingIndex). false until an MC-DPSK frame was measured.
+    bool getLastFadingComponents(float& frequency, float& temporal) const {
+        if (!last_fading_components_valid_.load(std::memory_order_acquire)) return false;
+        frequency = last_fading_frequency_.load(std::memory_order_relaxed);
+        temporal = last_fading_temporal_.load(std::memory_order_relaxed);
+        return true;
+    }
 
     // Channel coherence-TIME (Doppler) discriminator: separates Good (slow fading, high
     // score) from Moderate (fast, low score) where fading_index is blind. Trust the score
@@ -2134,6 +2143,10 @@ private:
     std::atomic<uint32_t> rx_level_verdict_seq_{0};
     std::atomic<float> last_fading_index_{0.0f};
     std::atomic<bool> last_fading_index_valid_{false};
+    // getLastFadingComponents (measurement only), latched by sessionFadingIndex's MC-DPSK read.
+    mutable std::atomic<float> last_fading_frequency_{0.0f};
+    mutable std::atomic<float> last_fading_temporal_{0.0f};
+    mutable std::atomic<bool> last_fading_components_valid_{false};
     // NaN = the frame measured no fading (an OFDM session index whose pool does not resolve the
     // class boundary, INV-OFDM-FADING-INDEX-001): the consumers get NaN ("unmeasured") and keep their
     // last measurement; the stored value stays for the unguarded displays.

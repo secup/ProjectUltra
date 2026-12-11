@@ -1874,6 +1874,7 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     tone_ack_offset_reset_requested_.store(true, std::memory_order_release);  // feeder applies
     last_fading_index_.store(0.0f);
     last_fading_index_valid_.store(false);
+    last_fading_components_valid_.store(false);
     // Doppler-coherence disc: SLOW per-connection channel-state estimator (needs ~31 per-frame
     // |H|^2 snapshots to validate). It MUST survive ModemEngine::clearRxBuffer's reset (before
     // 2026-12-10 it ran before every half-duplex turnaround) — otherwise its snapshot pool

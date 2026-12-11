@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: MC-DPSK fading index, its two terms readable (measurement only)
+
+**What:** the MC-DPSK CONNECT fading index is the frequency CV of the per-carrier (per-tone) magnitudes
+plus the noise-corrected temporal CV; the decoder published only the sum, so the CFAR design's question -
+which term a receive IF filter moves (docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md) - could only be
+estimated from the audio. **Changed:** `IWaveform::getFadingComponents` (false by default; OFDM has no such
+split), `MCDPSKWaveform::getFadingComponents` (the source `getFadingIndex` reads: the 16-FSK handshake
+override or the DPSK demodulator); `StreamingDecoder::getLastFadingComponents`, latched where
+`sessionFadingIndex` reads the MC-DPSK index, cleared on reset. **No behaviour change:** no decision reads
+it (tools and tests only). **Verified:** CTest `StreamingMCDPSK` `runFadingComponents`: a DBPSK CONNECT and
+a 16-FSK CONNECT at AWGN 20 dB through the production decoder publish both terms, their sum equals the
+published index (1e-4), neither reads as fading (DBPSK 0.002 + 0.028, 16-FSK 0.001 + 0.003 from the bare
+encoder - the ~0.09 floor through the production TX chain is the transmitter's, not the decoder's).
+Build note: adding a virtual to `IWaveform` changes every waveform's vtable; the MSBuild tree's
+incremental tracking missed the dependants here (heap corruption at start) - rebuild clean.
+
 ## 2026-12-11: One channel SNR, slice 3e - the offset zoo is gone (R27)
 
 **What was dead:** since slices 3b-3d the connect pick, `negotiateMode`, the follow's up-crossing, the
