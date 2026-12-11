@@ -1343,6 +1343,15 @@ turned out to rest on a raw-rate error corrected 2026-08-02 (pilots counted as p
 **Recovery.** Nothing is lost. The folder is in git history up to `a65d50b`; restore any file
 with `git show a65d50b:fable_analysis/<file>`.
 
+### R28. The connect-waveform setter and getter (Layer 8 slice 3) — **DONE 2026-12-11**
+
+**What went:** `Connection::connect_waveform_` (always MC-DPSK), `Connection` / `ProtocolEngine::
+getConnectWaveform` / `setInitialConnectWaveform` (no host caller), engine-trace config key
+`InitialConnectWaveform` = 11 (reserved). **KEEP:** the clear - CallSetup's `ConnectWaveform` action and
+the connect-waveform callback (it puts the modem's connect waveform back to MC-DPSK at each call; the
+replay and the monitor apply it as `StationAction::ConnectWaveform`), and `applyConnectionStateToModem`'s
+reset on DISCONNECTED. **Open (Mac-owned):** `ModemEngine::getConnectWaveform` has no reader.
+
 ### R22. `ModemEngine::isTurnaroundActive` / `getTurnaroundRemaining` — `DONE 2026-12-04`
 
 **Scope:** the two methods in `src/gui/modem/modem_carrier_sense.cpp` and their declarations in
