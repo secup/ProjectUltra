@@ -12,7 +12,9 @@
 //     chirp more than 1 Hz from HZ is then clamped to it (limitConnectedCFODrift).
 //   --burst N: N compact DATA frames as one burst (one chirp, data-only continuations), as the
 //     session sends a window; frames decoded are counted (N per trial).
-//   --seed-base S: offsets every trial's channel seed (independent runs of the same case).
+//   --seed-base S: offsets every trial's channel seed (independent runs of the same case; --connect too).
+// --connect: the CONNECT frames' decode rate, reading and fading index (mean+-sd and p05/p50/p95 over the
+//   decoded CONNECTs); LOW_FIDX=1 also prints every reading to stderr as FIDX,frame,snr,seed_base,trial,index.
 //   stderr: "# cfo_step redecodes= adopted=" summed over the run.
 // LOW_IF=LO-HI: the receiving radio's IF filter (e.g. 1250-1750) in every mode.
 #include "ultra/in_band.hpp"
@@ -39,6 +41,9 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+// --seed-base S (every mode, --connect included).
+static uint64_t g_seed_base = 0;
 
 using namespace ultra;
 namespace v2 = ultra::protocol::v2;
@@ -144,6 +149,8 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
         std::vector<double> snr_sum(snrs.size(), 0.0), fade_sum(snrs.size(), 0.0), fade_sq(snrs.size(), 0.0),
             phys_sum(snrs.size(), 0.0);
         std::vector<int> nphys(snrs.size(), 0);
+        std::vector<std::vector<double>> fades(snrs.size());  // every decoded CONNECT's fading index
+        const bool trace_fidx = std::getenv("LOW_FIDX") && std::getenv("LOW_FIDX")[0] == '1';
         // The production TX path, as a station keys it (BUG-TOOLS-TX-CHAIN-NO-CHIRP-LIFT): ModemEngine's
         // TX filter, control clip and MC-DPSK chirp lift. The CONNECT - the first one the 2-codeword
         // DBPSK frame, a retry the 16-FSK handshake frame. Every burst at the same 0.5 peak, as
@@ -164,7 +171,8 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                 std::vector<float> audio(48000, 0.0f);
                 audio.insert(audio.end(), frame.begin(), frame.end());
                 audio.resize(audio.size() + 96000, 0.0f);
-                audio = receiveThroughChannel(std::move(audio), snrs[si], ch_type, cfo, uint64_t(t) * 1000 + si,
+                audio = receiveThroughChannel(std::move(audio), snrs[si], ch_type, cfo,
+                                              g_seed_base * 1000000ull + uint64_t(t) * 1000 + si,
                                               noise_loop, uint64_t(t) * 7919 + si + 1);
                 gui::StreamingDecoder dec;
                 dec.setLogPrefix("LOW");
@@ -180,6 +188,11 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                     if (r.success && v2::isConnectFrame(r.frame_type)) {
                         if (dec.hasLastFadingIndex()) {
                             const double f = dec.getLastFadingIndex();
+                            fades[si].push_back(f);
+                            if (trace_fidx) {
+                                std::fprintf(stderr, "FIDX,%s,%.1f,%llu,%d,%.4f\n", mfsk ? "fsk" : "dbpsk",
+                                             snrs[si], static_cast<unsigned long long>(g_seed_base), t, f);
+                            }
                             fade_sum[si] += f;
                             fade_sq[si] += f * f;
                             ++nfade[si];
@@ -207,6 +220,15 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
             const double v = nfade[i] > 1 ? std::max(0.0, (fade_sq[i] - nfade[i] * m * m) / (nfade[i] - 1)) : 0.0;
             std::printf(" %.2f+-%.2f", m, std::sqrt(v));
         }
+        // Its tails (the entry classification is a threshold on ONE reading, so the quantiles matter,
+        // not the mean): p05 / p50 / p95 of the decoded CONNECTs' readings.
+        std::printf("  fading p05/p50/p95:");
+        for (auto& v : fades) {
+            if (v.empty()) { std::printf(" -"); continue; }
+            std::sort(v.begin(), v.end());
+            auto q = [&](double p) { return v[std::min(v.size() - 1, size_t(p * double(v.size() - 1) + 0.5))]; };
+            std::printf(" %.3f/%.3f/%.3f", q(0.05), q(0.5), q(0.95));
+        }
         std::printf("  physical(lin mean, n):");
         for (size_t i = 0; i < snrs.size(); ++i)
             std::printf(" %.1f/%d", nphys[i] ? 10.0 * std::log10(phys_sum[i] / nphys[i]) : -99.0, nphys[i]);
@@ -219,7 +241,6 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
 namespace {
 float g_held_cfo_hz = std::numeric_limits<float>::quiet_NaN();
 int g_burst_frames = 1;
-uint64_t g_seed_base = 0;
 uint64_t g_step_redecodes = 0;
 uint64_t g_steps_adopted = 0;
 }  // namespace

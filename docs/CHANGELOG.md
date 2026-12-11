@@ -13,6 +13,18 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: `lowsnr_floor --connect` honours `--seed-base` and prints the fading index's tails (tool fix)
+
+Broken: the CONNECT mode seeded every trial's channel as `t * 1000 + si`, ignoring `--seed-base`, so
+"independent" runs repeated the same 30 trials; and it printed only the fading index's mean +- sd,
+while the entry classification thresholds ONE reading (its tails, not its mean, decide the error).
+Changed (`tools/lowsnr_floor.cpp`): the seed base offsets the CONNECT channel seed as it already did
+the DATA path's; the summary line adds `fading p05/p50/p95` over the decoded CONNECTs; `LOW_FIDX=1`
+prints every reading to stderr (`FIDX,frame,snr,seed_base,trial,index`). Default output otherwise
+unchanged. Verified: `LOW_FIDX=1 LOW_SNRS=5 lowsnr_floor --connect --channel awgn --trials 3
+--seed-base 2|3` gives different readings per base. Used for docs/THRESHOLD_REMEASURE_2026_12_11.md
+(200 CONNECTs per cell).
+
 ## 2026-12-11: OFDM from 0.5 dB on the dial, AWGN and fading alike - the crossover measured on the channel SNR's scale
 
 **What broke:** the OFDM floors on the channel SNR (`kOfdmChannelFloorAwgnDb` 3.0, `kOfdmChannelFloorFadingDb`
