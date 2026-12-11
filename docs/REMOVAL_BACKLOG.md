@@ -600,8 +600,8 @@ sizing, Tc derivation), which read the raw value.
 - **R26a. The FAST handshake frame's receive half and the reply mirror** (INV-HANDSHAKE-FAST-001 (2),
   (3)): no station sends a fast first CONNECT any more (the choice read the PONG). Scope:
   `mc_handshake_fast_stage_` / `mc_handshake_fast_frame_` and the fixed-CONNECT wait's fast stage
-  (`streaming_ofdm_decode.cpp` `peekMcDpskFirstCodeword`), `DecodeResult::handshake_fast`,
-  `ModemEngine::armHandshakeFrameEncoding`'s fast mirror and `peer_handshake_fast_`, the encoder's fast
+  (`streaming_mcdpsk_decode.cpp` `peekMcDpskFirstCodeword`, `decodeFastHandshakeStage`),
+  `DecodeResult::handshake_fast`, `ModemEngine::armHandshakeFrameEncoding`'s fast mirror and `peer_handshake_fast_`, the encoder's fast
   arm, `test_fast_handshake.cpp`. KEEP: the M-FSK handshake frame (16-FSK retry) and its combiner.
   Blocker: none (wire break unreleased); prove with the replay corpus (no fast frames in it after re-record).
 - **R26b. Rename and prune the gap reading:** `ping_gap_spectral.hpp` -> a lock-gap module; drop the

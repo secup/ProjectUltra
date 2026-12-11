@@ -13,6 +13,61 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Receiver orchestration, file moves (Layer 5 slice 2)
+
+**What was wrong** (ARCHITECTURE_PLAN Layer 5 card, "Wrong"): MC-DPSK code lived in the OFDM file.
+`streaming_ofdm_decode.cpp` held the MC-DPSK stages of the frame decode (the connected decoder's
+OFDM-anchor test and its lock gap reading, the first-frame stages, the FAST handshake stage, the CW0
+peek and its fixed-CONNECT wait, the chirp CFO step's settlement), the untracked-soft-bit fallback around
+`decodeMCDPSKFrame` and the MC-DPSK burst continuation's stalled-feed test; `streaming_mcdpsk_decode.cpp`
+held the decoder's audio clock, which only OFDM burst code reads.
+
+**What moved** (code moves only: every body byte-identical, checked by script against eb5bc532; no
+signature, class layout or `streaming_decoder.hpp` change):
+- To `streaming_mcdpsk_decode.cpp`, a new section "MC-DPSK stages of the frame decode" in the order
+  `decodeCurrentFrame` runs them: `prepareLockWindow`, `lockGapSummary` (file-static), `readLockGap`,
+  `connectedLockIsOfdmAnchor`, `decodeMcDpskFirstFrameStages`, `decodeFastHandshakeStage`,
+  `peekMcDpskFirstCodeword`, `settleMcDpskChirpCfoStep`; `decodeMcDpskFrameWithUntrackedFallback` next
+  to `decodeMCDPSKFrame`, which it wraps; `mcBurstAudioStalled` before its one caller,
+  `continueMCDPSKCompactBurst`.
+- To `streaming_decoder.cpp` (the shared core), after `samplesInBuffer`: `audioClockSamples` (its readers
+  are the OFDM burst group, late-join and chase-combining gates) and `streamPosOfAbs` (read by both
+  families).
+- To `streaming_decode_internal.hpp`: `StreamingDecoder::FrameDecodeAttempt`, the per-frame state the
+  stages hand on, now used in both files (with the `decode_policy` alias and the includes it needs).
+- Includes: `streaming_ofdm_decode.cpp` drops `handshake_mfsk.hpp`, `ping_gap_spectral.hpp` and
+  `waveform/mc_dpsk_waveform.hpp` (nothing in it uses them now) and includes the internal header;
+  `streaming_mcdpsk_decode.cpp` adds `ping_gap_spectral.hpp`, `streaming_control_profile.hpp`, `<cstdio>`,
+  `<string>`.
+- Lines: `streaming_ofdm_decode.cpp` 4024 -> 3552, `streaming_mcdpsk_decode.cpp` 1522 -> 1940,
+  `streaming_decoder.cpp` 2008 -> 2020, `streaming_decode_internal.hpp` 21 -> 78. No new file, so no
+  CMakeLists change.
+
+**Left in place, and why:**
+- `decodeCurrentFrame` and the stages both families run (`sliceFrameFromRing`, `advancePastFalseOFDMLock`,
+  `rejectUnusableSoftBits` / `rejectFalseLockOnWeakLlrs`, `deliverDecodedFrame`, `samplesConsumedByFrame`,
+  `advancePastDecodedFrame`, `decodeFrame`). Their MC-DPSK branches (the 16-FSK look-ahead in
+  `selectFrameSampleRequirement`, the handshake-profile restore scope, the failed MC-DPSK decode's short
+  advance, the lost-first-frame hook, `decodeFrame`'s MC-DPSK dispatch, the MC-DPSK turn-end marker) are
+  blocks inside shared functions: moving them means splitting those functions, a rewrite that belongs to
+  the `FrameReceiver` split (ARCHITECTURE_PLAN Step 4), not to a move.
+- No other OFDM-only code was in `streaming_mcdpsk_decode.cpp`; its OFDM mentions are comments and the
+  shared seed space (`ofdm_data_frame`'s seed conversions).
+- Doc line numbers: the MAP rows whose functions moved now cite the new file and line, and the MAP rows
+  citing either decode file's lines were re-verified (several were stale from earlier slices: the M-FSK
+  handshake row named a `tryFixedConnectFrame` that no longer exists, now `decodeFixedConnectFrame` ->
+  `decodeHandshakeMfskFrame`); REMOVAL_BACKLOG R26a's scope names the new file. Line numbers in KNOWN_BUGS
+  and the fixed-bug and CHANGELOG history are of their date and were not touched.
+
+**Verification:**
+- Replay corpus (`tools/replay_corpus.sh -j 2`, 16 cases, 32 bundles): the reference build at eb5bc532
+  (the slice-1 tree's build) against this build, `--compare` IDENTICAL, 32/32 SAME (frames and tone-ACK
+  detections).
+- `ctest --test-dir build --output-on-failure -j4`: 219/219 pass (fresh Release configure), including the
+  10 EngineTraceFixture replays and ProtocolHarness.
+
+---
+
 ## 2026-12-11: The light-LTS acceptance rule no longer reads the session's rung (BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION)
 
 **What broke:** the connected decoder judged a light-LTS sync candidate by `signal_policy::lightSyncThresholds(is_coherent, ...)`

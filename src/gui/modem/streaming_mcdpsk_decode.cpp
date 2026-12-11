@@ -1,12 +1,15 @@
-// StreamingDecoder module - MC-DPSK compact frames and their burst continuation, control-frame decode
+// StreamingDecoder module - MC-DPSK: its stages of the frame decode (decodeCurrentFrame), compact
+// frames and their burst continuation, control-frame and handshake decode
 // Split from streaming_ofdm_decode.cpp (code move only).
 
 #include "streaming_decoder.hpp"
 #include "handshake_mfsk.hpp"
+#include "ping_gap_spectral.hpp"
 #include "protocol/connection_policy.hpp"  // MC-DPSK data constellations
 #include "protocol/mcdpsk_frame.hpp"
 #include "protocol/ofdm_data_frame.hpp"
 #include "gui/modem/monitor_seed_book.hpp"
+#include "streaming_control_profile.hpp"
 #include "streaming_decode_policy.hpp"
 #include "streaming_frame_policy.hpp"
 #include "sync/signal_policy.hpp"
@@ -21,9 +24,11 @@
 #include <cmath>
 #include <cassert>
 #include <cstdlib>
+#include <cstdio>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <string>
 #include <utility>
 #include "streaming_decode_internal.hpp"
 
@@ -74,6 +79,383 @@ void StreamingDecoder::finishMCDPSKBurstContinuation(size_t search_pos, size_t s
 }
 
 // ============================================================================
+// MC-DPSK stages of the frame decode (decodeCurrentFrame), in the order it runs them
+// ============================================================================
+// The lock's training span and the window after it, at the MC-DPSK profile's symbol length: the gap
+// reading (readLockGap) the connected decoder's OFDM-anchor test runs on (connectedLockIsOfdmAnchor).
+void StreamingDecoder::prepareLockWindow(FrameDecodeAttempt& ctx) {
+    const size_t mc_dpsk_symbol_samples =
+        (!ctx.is_ofdm && waveform_)
+            ? static_cast<size_t>(std::max(1, waveform_->getSamplesPerSymbol()))
+            : 512;
+    ctx.lock_training_skip = 9 * mc_dpsk_symbol_samples;
+    ctx.lock_check_samples = std::max(
+        frame_policy::kLockGapCheckSamples, 3 * mc_dpsk_symbol_samples);
+}
+
+// The gap reading's measurements for a log line.
+static std::string lockGapSummary(const frame_policy::LockGapReading& g) {
+    if (!g.spectral) return "spectral=unread";
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+                  "dpsk_x=%.1f mfsk_x=%.1f thr=%.1f fc_thr=%.1f ofdm_z=%.1f/%.1f level=%.2f "
+                  "train_x=%.1f train_visible=%d excised=%d unpassed=%d silence=%d noise_arm=%s",
+                  g.dpsk_x, g.mfsk_x, g.threshold, g.first_contact_threshold, g.ofdm_z,
+                  g.ofdm_threshold, g.level_ratio,
+                  g.training_x, g.training_visible ? 1 : 0, g.excised, g.unpassed, g.silence_slots,
+                  g.measured ? "on" : "off");
+    return buf;
+}
+
+// The gap reading of this frame's window: the training, the window after it and the frame's two
+// silent spans - the gap between the chirps and the gap after the down chirp, read from the ring,
+// kSilenceGuardMs trimmed at each end - judged by ping_gap_spectral.
+frame_policy::LockGapReading StreamingDecoder::readLockGap(const FrameDecodeAttempt& ctx) {
+    frame_policy::LockGapReading out;
+    const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
+    if (!mc || ctx.frame_buffer.size() < ctx.lock_training_skip + ctx.lock_check_samples) {
+        return out;
+    }
+    const MultiCarrierDPSKConfig& profile = mc->getConfig();
+    const auto plan = ping_gap_spectral::planFor(profile);
+    const auto chirp = profile.getChirpConfig();
+    const double fs = static_cast<double>(profile.sample_rate);
+    const size_t chirp_samples = static_cast<size_t>(fs * chirp.duration_ms / 1000.0);
+    const size_t gap_samples = static_cast<size_t>(fs * chirp.gap_ms / 1000.0);
+    const size_t guard = static_cast<size_t>(fs * ping_gap_spectral::kSilenceGuardMs / 1000.0);
+    if (gap_samples <= 2 * guard) return out;
+    // [UP][GAP][DOWN][GAP][TRAINING]: each silent span's start, samples before the training.
+    std::vector<size_t> span_back = {gap_samples, 2 * gap_samples + chirp_samples};
+    std::vector<std::vector<float>> spans;
+    std::shared_ptr<const audio::NoiseFloorShape> noise_floor;
+    {
+        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+        // The floor from before the frame's up chirp: the carrier sense learns a weak frame into
+        // its floor while it plays (noise_floor_history_).
+        const size_t frame_back = 2 * (gap_samples + chirp_samples);
+        if (ctx.frame_sync_abs >= frame_back) {
+            noise_floor = noiseFloorBeforeLocked(ctx.frame_sync_abs - frame_back);
+        }
+        const auto& ring = sync_controller_.ring_;
+        const size_t fed = ring.total_fed_;
+        const size_t oldest =
+            fed > ring.buffer_capacity_samples_ ? fed - ring.buffer_capacity_samples_ : 0;
+        for (size_t back : span_back) {
+            if (ctx.frame_sync_abs < back || ctx.frame_sync_abs - back + guard < oldest) continue;
+            const size_t start_abs = ctx.frame_sync_abs - back + guard;
+            const size_t len = gap_samples - 2 * guard;
+            if (start_abs + len > fed) continue;
+            std::vector<float> span(len);
+            for (size_t i = 0; i < len; ++i) {
+                span[i] = ring.buffer_[ring.absoluteToRingLocked(start_abs + i)];
+            }
+            spans.push_back(std::move(span));
+        }
+    }
+    std::vector<std::pair<const float*, size_t>> silence;
+    for (const auto& s : spans) silence.emplace_back(s.data(), s.size());
+    const auto v = ping_gap_spectral::evaluate(
+        plan, static_cast<double>(sync_cfo_), ctx.frame_buffer.data(), ctx.lock_training_skip,
+        ctx.frame_buffer.data() + ctx.lock_training_skip, ctx.lock_check_samples, silence,
+        static_cast<double>(frame_policy::kGapInformativeMarginDb), noise_floor.get());
+    out.spectral = v.valid;
+    out.training_visible = v.valid && v.training_visible;
+    out.concentrated = v.valid && v.concentrated;
+    out.ofdm_anchor = v.valid && v.ofdm_anchor;
+    out.measured = v.valid;
+    out.gap_is_noise = v.gap_is_noise;
+    out.gap_is_noise_first_contact = v.gap_is_noise_first_contact;
+    out.informative = v.informative;
+    out.dpsk_x = static_cast<float>(v.dpsk_x);
+    out.mfsk_x = static_cast<float>(v.mfsk_x);
+    out.threshold = static_cast<float>(v.threshold);
+    out.training_x = static_cast<float>(v.training_x);
+    out.level_ratio = static_cast<float>(v.level_ratio);
+    out.ofdm_z = static_cast<float>(v.ofdm_z);
+    out.ofdm_threshold = static_cast<float>(v.ofdm_threshold);
+    out.first_contact_threshold = static_cast<float>(v.first_contact_threshold);
+    out.excised = v.excised;
+    out.unpassed = v.unpassed;
+    out.silence_slots = v.silence_slots;
+    return out;
+}
+
+// A connected MC-DPSK burst's first frame: the staged slice, the compact DATA frame, the other
+// rungs, the 16-FSK look-ahead and the lost-frame judgement.
+// MC-DPSK rate change: the sender changes constellation between bursts (on the receiver's
+// command, or by itself after a timeout) and a lost command leaves either one on the air. A
+// first frame whose first codeword fails here is re-demodulated at the other constellation
+// BEFORE the false-lock verdict: a DBPSK frame read as DQPSK has near-zero soft
+// bits and would be thrown away as a false lock.
+// True when the frame is finished here (delivered, or waiting for the next stage or the 16-FSK
+// look-ahead); a lost compact DATA first frame is marked for the burst continuation.
+// BUG-LISTENER-LOCKS-OFDM-CHIRP: a connected MC-DPSK decoder - the dual-listen listener in an OFDM
+// session, or the primary while the peer crosses to OFDM - locks every wideband OFDM anchor, whose
+// dual chirp is the MC-DPSK profile's. Its training span then starts with the anchor's LTS pair and
+// carries no MC-DPSK training: the gap reading's OFDM-anchor test (INV-PING-SPECTRAL-001 item 6,
+// Rayleigh's test on the pair, judged only where the training does not show; 1e-3 on noise). Until
+// 2026-12-06 the decoder staged toward a CONNECT-sized span, failed every decode and shed 4.9 s of
+// audio per anchor, during which a robust frame from the peer went unheard.
+bool StreamingDecoder::connectedLockIsOfdmAnchor(FrameDecodeAttempt& ctx) {
+    if (ctx.is_ofdm || !connected_ || mode_ != protocol::WaveformMode::MC_DPSK ||
+        mcDpskStageIndex() != 0) {
+        return false;
+    }
+    const frame_policy::LockGapReading g = readLockGap(ctx);
+    mc_lock_training_visible_ = g.measured && g.training_visible;
+    mc_lock_training_judged_abs_ = ctx.frame_sync_abs;
+    if (!(g.measured && g.ofdm_anchor)) return false;
+    ++ofdm_anchor_locks_dropped_;
+    LOG_MODEM(INFO, "[%s] Connected MC-DPSK lock is an OFDM anchor (LTS pair z=%.1f/%.1f, no MC-DPSK training "
+              "or 16-FSK payload) - dropped, re-searching (%s)",
+              log_prefix_.c_str(), g.ofdm_z, g.ofdm_threshold, lockGapSummary(g).c_str());
+    return true;
+}
+
+bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
+    if (connectedLockIsOfdmAnchor(ctx)) {
+        advancePastFalseOFDMLock(ctx);
+        state_ = DecoderState::SEARCHING;
+        return true;
+    }
+    const bool mc_staged_slice = !ctx.is_ofdm && connected_ &&
+        mode_ == protocol::WaveformMode::MC_DPSK && !ctx.soft_bits.empty() &&
+        ctx.requirement.mode == decode_policy::DecodeSampleMode::ControlPeek &&
+        ctx.frame_len < mcDpskFullFirstFrameSamples();
+    if (mc_staged_slice) {
+        // BUG-MCDPSK-CONTROL-WAITS-DATA-SPAN / BUG-MCDPSK-FIRST-FRAME-LOOKAHEAD-LATENCY: a slice
+        // shorter than the longest frame the peer may send. A frame header (at the configured rung or
+        // another of the ladder: a control frame keyed at the sender's rung) goes on to the v2 path
+        // (a control frame); a compact data frame that decodes is delivered; anything else waits
+        // for the next stage and is decoded there as before.
+        // No CFO-step hypothesis here: a compact DATA frame has no header and may still decode at
+        // the held CFO at a later stage - a frame that decodes never pays for a hypothesis. The
+        // final stage (below) asks it after the compact decode failed too.
+        if (decodeMcDpskFrameAtOtherRung(ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits)) {
+            LOG_MODEM(INFO, "[%s] MC-DPSK control frame decoded from its own span (%zu samples)",
+                      log_prefix_.c_str(), ctx.frame_len);
+        } else {
+            if (auto compact = decodeMcDpskCompactFirstFrame(ctx.frame_buffer, ctx.decode_cfo,
+                                                             ctx.soft_bits)) {
+                LOG_MODEM(INFO, "[%s] MC-DPSK compact first frame decoded from a %zu-sample span",
+                          log_prefix_.c_str(), ctx.frame_len);
+                mc_first_frame_failures_in_row_ = 0;
+                const int rung = protocol::connection_policy::mcDpskRungIndexFor(
+                    waveform_->getModulation());
+                if (mc_dpsk_margin_callback_ && rung >= 0 &&
+                    rung + 1 < protocol::connection_policy::kMcDpskRungCount) {
+                    mc_dpsk_margin_callback_(
+                        mcDpskUpperRungMarginTest(ctx.frame_buffer, sync_cfo_));
+                }
+                deliverMcDpskCompactFirstFrame(std::move(*compact), ctx.frame_sync_abs,
+                                               ctx.gen_at_start);
+                return true;
+            }
+            if (mc_monitor_candidate_frame_) {  // cleared by the continuation
+                // A monitor scout's seed candidate (BUG-MONITOR-MCDPSK-NO-JOIN): the frame is
+                // final - a compact DATA frame, no control frame to wait for - and its burst
+                // continues at the candidate's rung, as after a lost first frame.
+                ctx.mc_lost_compact_first_frame = true;
+                ctx.result_ready = true;
+                advancePastDecodedFrame(ctx);
+                return true;
+            }
+            mc_stage_index_ = mcDpskStageIndex() + 1;
+            mc_stage_sync_pos_ = sync_position_ + 1;
+            state_ = DecoderState::SYNC_FOUND;
+            return true;
+        }
+    } else if (!ctx.is_ofdm && connected_ && mode_ == protocol::WaveformMode::MC_DPSK &&
+        !ctx.soft_bits.empty()) {
+        // Compact DATA frame first (one turbo codeword, fixed length); anything else — a control
+        // frame, a lost frame — goes on to the v2 path with the constellation retry.
+        if (mcDpskCompactActive()) {
+            if (auto compact = decodeMcDpskCompactFirstFrame(ctx.frame_buffer, ctx.decode_cfo,
+                                                             ctx.soft_bits)) {
+                mc_mfsk_lookahead_pending_ = false;
+                mc_first_frame_failures_in_row_ = 0;
+                // Evidence for the receiver's up-step, before the frame (and the burst's ACK) is
+                // delivered: only at a rung with one above it.
+                const int rung = protocol::connection_policy::mcDpskRungIndexFor(
+                    waveform_->getModulation());
+                if (mc_dpsk_margin_callback_ && rung >= 0 &&
+                    rung + 1 < protocol::connection_policy::kMcDpskRungCount) {
+                    mc_dpsk_margin_callback_(
+                        mcDpskUpperRungMarginTest(ctx.frame_buffer, sync_cfo_));
+                }
+                deliverMcDpskCompactFirstFrame(std::move(*compact), ctx.frame_sync_abs,
+                                               ctx.gen_at_start);
+                return true;
+            }
+            if (mc_monitor_candidate_frame_) {  // cleared by the continuation
+                // A monitor scout's seed candidate (BUG-MONITOR-MCDPSK-NO-JOIN): the frame is
+                // final - a compact DATA frame, no control frame to wait for - and its burst
+                // continues at the candidate's rung, as after a lost first frame.
+                ctx.mc_lost_compact_first_frame = true;
+                ctx.result_ready = true;
+                advancePastDecodedFrame(ctx);
+                return true;
+            }
+        }
+        // A one-codeword frame (a control frame) keyed at another rung decodes at once: try the other
+        // rungs before waiting a 16-FSK frame's span (~7 s of audio) for a lost 16-FSK data frame.
+        const bool other_rung_frame = decodeMcDpskFrameAtOtherRung(
+            ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits, &ctx.mc_step_cfo_hz);
+        // The frame failed at every DPSK rung in a DPSK-sized window. If the session can drop to
+        // 16-FSK below the configured rung and the data section carries energy, wait for a 16-FSK
+        // frame's span and try again (the compact first-frame decode iterates every rung).
+        if (!other_rung_frame && !mc_mfsk_lookahead_pending_ && mcDpskCompactActive() &&
+            mcDpskMfskLookaheadWanted(ctx.frame_buffer)) {
+            mc_mfsk_lookahead_pending_ = true;
+            state_ = DecoderState::SYNC_FOUND;
+            LOG_MODEM(INFO, "[%s] MC-DPSK first frame failed at the DPSK rungs with data energy: "
+                      "waiting for a 16-FSK frame's span", log_prefix_.c_str());
+            return true;
+        }
+        mc_mfsk_lookahead_pending_ = false;
+        const bool lost_data_frame =
+            !other_rung_frame && mcDpskFirstFrameLostWithData(ctx.frame_buffer, ctx.soft_bits, ctx.frame_sync_abs);
+        if (mcDpskCompactActive() && !mcDpskCw0IsFrameHeader(ctx.soft_bits, code_rate_)) {
+            // On a dual-listen listener only an MC-DPSK lock counts toward the 16-FSK look-ahead:
+            // an OFDM anchor faded past its LTS pair fails here too, and during a fade two in a row
+            // armed a 10.5 s look-ahead (BUG-LISTENER-MFSK-LOOKAHEAD-BLIND again, replay wb_dip0).
+            if (lockIsMcDpskFrameForThisRole(ctx.frame_sync_abs)) ++mc_first_frame_failures_in_row_;
+            ctx.mc_lost_compact_first_frame = lost_data_frame;
+        }
+    }
+    return false;
+}
+
+// FAST handshake frame stage (set by the fixed-CONNECT wait in peekMcDpskFirstCodeword): the slice
+// is one DBPSK codeword at the handshake profile. A decode is the whole frame; otherwise wait for
+// the 2-CW one.
+// Honoured only while provably live - a disconnected MC-DPSK decoder awaiting exactly the one
+// codeword the stage asked for - so a stage left over by a reset elsewhere never resizes an
+// unrelated frame. Not keyed on the handshake-profile switch: a wideband idle decoder already runs
+// DBPSK and never switches (keyed on it, the stage would be dropped there, the 1-CW slice decoded
+// at R1/4 and the 2-CW wait never come: every CONNECT would fail, M-FSK retries included).
+// True when the frame waits for the 2-CW fixed CONNECT.
+bool StreamingDecoder::decodeFastHandshakeStage(FrameDecodeAttempt& ctx) {
+    const bool fast_stage_live = mc_handshake_fast_stage_ && !ctx.is_ofdm && !connected_ &&
+                                 pending_total_cw_ == v2::kHandshakeMfskCodewords;
+    mc_handshake_fast_stage_ = false;
+    if (fast_stage_live) {
+        mc_handshake_fast_frame_.clear();
+        constexpr size_t kFastBits = v2::LDPC_CODEWORD_BITS;
+        if (ctx.soft_bits.size() >= kFastBits) {
+            std::vector<float> cw(ctx.soft_bits.begin(), ctx.soft_bits.begin() + kFastBits);
+            auto fstatus = v2::decodeFixedFrame(cw, v2::kHandshakeMfskRate,
+                                                v2::kHandshakeMfskCodewords);
+            if (fstatus.allSuccess()) {
+                Bytes assembled = fstatus.reassemble();
+                const auto fhdr = v2::parseHeader(assembled);
+                if (fhdr.valid && v2::isConnectFrame(fhdr.type)) {
+                    mc_handshake_fast_frame_ = std::move(assembled);
+                    stampRxSubstantive();
+                }
+            }
+        }
+        if (mc_handshake_fast_frame_.empty()) {
+            pending_total_cw_ = v2::kConnectFrameCodewords;
+            state_ = DecoderState::SYNC_FOUND;
+            LOG_MODEM(INFO, "[%s] No FAST handshake frame at one codeword; waiting for the %d-CW "
+                            "fixed CONNECT frame (%d samples)",
+                      log_prefix_.c_str(), pending_total_cw_,
+                      waveform_->getMinSamplesForCWCount(pending_total_cw_));
+            return true;
+        }
+        LOG_MODEM(INFO, "[%s] FAST handshake frame decoded at one codeword", log_prefix_.c_str());
+    }
+    return false;
+}
+
+// CW0 peek for MC-DPSK (a 1-CW slice): a frame header declaring more codewords than the slice holds
+// waits for them; a failed CW0 waits for the fixed CONNECT frame (its FAST
+// one-codeword stage first on a disconnected decoder). True when the frame waits here.
+bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
+    constexpr size_t LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
+    if (pending_total_cw_ == 0 && !ctx.is_ofdm && ctx.soft_bits.size() >= LDPC_BLOCK) {
+        std::vector<float> cw0(ctx.soft_bits.begin(), ctx.soft_bits.begin() + LDPC_BLOCK);
+        frame_decoder_.codec_->setRate(ctx.rate);
+        auto [peek_ok, peek_data] = frame_decoder_.codec_->decode(cw0);
+
+        if (peek_ok && peek_data.size() >= 4 && peek_data[0] == 0x55 && peek_data[1] == 0x4C) {
+            // A decoded CW0 with valid magic IS substantive peer-TX
+            // evidence (LDPC-decoded header — not a false-lock reject).
+            // Without this stamp the MC-DPSK path is invisible to the
+            // ack-repeat evidence gate: the silent repeat keys up over the
+            // peer's already-arriving burst (CCA can't see a quiet-chain
+            // MC-DPSK burst), wiping frame 1 -> a full RTO.
+            stampRxSubstantive();
+            auto hdr = v2::parseHeader(peek_data);
+            if (hdr.valid && hdr.total_cw > 1) {
+                int avail_cw = static_cast<int>(ctx.soft_bits.size() / LDPC_BLOCK);
+                if (avail_cw < hdr.total_cw) {
+                    pending_total_cw_ = hdr.total_cw;
+                    state_ = DecoderState::SYNC_FOUND;
+                    LOG_MODEM(INFO, "[%s] CW0 peek: need %d CWs (have %d) — waiting for %d samples",
+                              log_prefix_.c_str(), hdr.total_cw, avail_cw,
+                              waveform_->getMinSamplesForCWCount(hdr.total_cw));
+                    return true;
+                }
+            }
+        } else {
+            // CW0 failed: the lock is the fixed CONNECT frame (a caller at a disconnected decoder, a
+            // half-open CONNECT retry at a connected one) until that frame fails too.
+            pending_total_cw_ = v2::kConnectFrameCodewords;
+            // The CONNECT rides the handshake's control profile (#72): size and demodulate it
+            // there, whatever constellation this decoder holds. Not only while connected: after
+            // a session the decoder that ran OFDM becomes the idle MC-DPSK primary still on its
+            // own default constellation (DQPSK), which would size the CONNECT at 90 symbols
+            // instead of 171 and never decode the next caller's
+            // (BUG-SECOND-SESSION-CONNECT-GEOMETRY).
+            const auto handshake = streaming_control_profile::profileForMCDPSK();
+            if (auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+                mc && mc->getModulation() != handshake.modulation) {
+                mc_handshake_saved_waveform_mod_ = mc->getModulation();
+                mc_handshake_saved_session_mod_ = current_modulation_;
+                mc->configure(handshake.modulation, handshake.rate);
+                mc_handshake_profile_frame_ = true;
+            }
+            // FAST handshake frame first (handshake_mfsk.hpp): one R1/2 codeword on
+            // the same DBPSK carriers is due at the first codeword's span; the 2-CW frame after.
+            // Only on a disconnected decoder: only an initiator's FIRST CONNECT goes fast, and a
+            // connected listener waits for CONNECT retries (half-open replay) - staged there, the
+            // stage would be dropped and the retry never decoded (a faded fast CONNECT_ACK
+            // would leave every 16-FSK retry unanswered).
+            if (!connected_) {
+                pending_total_cw_ = v2::kHandshakeMfskCodewords;
+                mc_handshake_fast_stage_ = true;
+            }
+            state_ = DecoderState::SYNC_FOUND;
+            LOG_MODEM(INFO,
+                      "[%s] MC-DPSK CW0 failed with data energy; waiting for %d-CW fixed CONNECT frame (%d samples)",
+                      log_prefix_.c_str(), pending_total_cw_,
+                      waveform_->getMinSamplesForCWCount(pending_total_cw_));
+            return true;
+        }
+    }
+    return false;
+}
+
+// After the decode: an MC-DPSK frame whose header appeared only at its chirp's CFO reading
+// (decodeMcDpskFrameAtOtherRung) adopts that step when it decoded, else logs that there is none.
+void StreamingDecoder::settleMcDpskChirpCfoStep(FrameDecodeAttempt& ctx) {
+    if (std::isfinite(ctx.mc_step_cfo_hz)) {
+        if (ctx.result.success) {
+            // INV-CFO-007: an MC-DPSK frame whose header appeared only at its chirp's reading
+            // decoded there - the CRC proves the step.
+            adoptCrcProvenCfoStep(ctx.mc_step_cfo_hz, ctx.decode_cfo, "MC-DPSK frame", "chirp");
+            ctx.result.cfo_hz = ctx.mc_step_cfo_hz;
+        } else {
+            LOG_MODEM(INFO, "[%s] CFO-step hypothesis: MC-DPSK frame failed at %.2f Hz and at its "
+                      "chirp's reading %.2f Hz: no step",
+                      log_prefix_.c_str(), ctx.decode_cfo, ctx.mc_step_cfo_hz);
+        }
+    }
+}
+
+// ============================================================================
 // MC-DPSK v2 frames: one-codeword control frames and the handshake (fixed CONNECT family, the
 // FAST and M-FSK handshake frames). DATA never rides a v2 frame here: a session's DATA frames are
 // compact (decodeMcDpskCompactFirstFrame / continueMCDPSKCompactBurst).
@@ -96,6 +478,35 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrame(const std::vector<float>& soft_
         last_mc_dpsk_rx_modulation_.store(static_cast<int>(mod), std::memory_order_relaxed);
     }
     return result;
+}
+
+// MC-DPSK frames decode sequentially (no frame interleaving). A tracked frame that fails is decoded
+// again from the same demodulation's untracked soft bits: the residual tracker can never cost a
+// frame.
+DecodeResult StreamingDecoder::decodeMcDpskFrameWithUntrackedFallback(
+    const std::vector<float>& soft_bits, CodeRate rate, size_t bytes_per_cw, float snr, float cfo) {
+    DecodeResult tracked = decodeMCDPSKFrame(soft_bits, rate, bytes_per_cw, snr, cfo);
+    // Residual-tracker no-harm guarantee: if the tracked frame fails, decode the untracked
+    // soft bits of the SAME demodulation (present only when a correction was applied).
+    if (!tracked.success) {
+        if (auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get())) {
+            const auto untracked = mc->takeUntrackedSoftBits();
+            if (untracked.size() == soft_bits.size()) {
+                DecodeResult plain = decodeMCDPSKFrame(untracked, rate, bytes_per_cw, snr, cfo);
+                if (plain.success) {
+                    LOG_MODEM(INFO, "[%s] MC-DPSK: tracked frame failed, untracked decode OK "
+                                    "(residual tracker overruled by LDPC)",
+                              log_prefix_.c_str());
+                    return plain;
+                }
+            }
+        }
+        // The header codeword decoded (a real frame), the rest did not: lost.
+        if (tracked.codewords_ok > 0 && waveform_) {
+            noteMcDpskFrameLost(static_cast<int>(waveform_->getModulation()));
+        }
+    }
+    return tracked;
 }
 
 bool StreamingDecoder::mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bits,
@@ -559,18 +970,6 @@ McDpskDataCombiner::Geometry StreamingDecoder::mcDpskCombinerGeometry() const {
     return g;
 }
 
-int64_t StreamingDecoder::audioClockSamples() {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    return static_cast<int64_t>(lifetime_fed_);
-}
-
-uint64_t StreamingDecoder::streamPosOfAbs(uint64_t frame_abs) {
-    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-    const uint64_t fed = sync_controller_.ring_.total_fed_;
-    const uint64_t behind = fed >= frame_abs ? fed - frame_abs : 0;
-    return lifetime_fed_ >= behind ? lifetime_fed_ - behind : 0;
-}
-
 std::optional<Bytes> StreamingDecoder::recoverMcDpskDataFrame(const std::vector<float>& soft,
                                                               uint64_t stream_pos) {
     // The combiner matches receptions under the session's seed: a monitor scout has none.
@@ -1020,6 +1419,25 @@ void StreamingDecoder::maybeReleaseMcDpskTailReport() {
                     "%d frame(s) to acknowledge",
               log_prefix_.c_str(), delivered);
     if (mc_dpsk_burst_tail_lost_callback_) mc_dpsk_burst_tail_lost_callback_(delivered);
+}
+
+bool StreamingDecoder::mcBurstAudioStalled(size_t samples_needed) {
+    const auto now = std::chrono::steady_clock::now();
+    const size_t fed = sync_controller_.ring_.total_fed_;
+    if (fed != mc_burst_wait_fed_) {
+        mc_burst_wait_fed_ = fed;
+        mc_burst_wait_start_time_ = now;
+        return false;
+    }
+    // (In real time the feed advances every block, so this is a wall-clock bound measured
+    // across a stopped feed; a feed behind real time never trips it.)
+    const auto elapsed_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - mc_burst_wait_start_time_)
+            .count();
+    constexpr long long kRateHz = 48000;  // the decoder's fixed audio rate
+    const long long needed_ms =
+        (static_cast<long long>(samples_needed) * 1000 + kRateHz - 1) / kRateHz;
+    return elapsed_ms > needed_ms + 1000;
 }
 
 void StreamingDecoder::continueMCDPSKCompactBurst() {

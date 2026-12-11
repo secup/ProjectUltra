@@ -1710,6 +1710,18 @@ size_t StreamingDecoder::samplesInBuffer() const {
     return std::min(sync_controller_.ring_.total_fed_.load(), sync_controller_.ring_.buffer_capacity_samples_);
 }
 
+int64_t StreamingDecoder::audioClockSamples() {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    return static_cast<int64_t>(lifetime_fed_);
+}
+
+uint64_t StreamingDecoder::streamPosOfAbs(uint64_t frame_abs) {
+    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+    const uint64_t fed = sync_controller_.ring_.total_fed_;
+    const uint64_t behind = fed >= frame_abs ? fed - frame_abs : 0;
+    return lifetime_fed_ >= behind ? lifetime_fed_ - behind : 0;
+}
+
 bool StreamingDecoder::isSynced() const {
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
     return state_ == DecoderState::SYNC_FOUND || state_ == DecoderState::DECODING
