@@ -1,0 +1,12 @@
+21247 ofdm-group burst=0 OFDM-CHIRP QPSK R1/2 cw=8 k=5/5 mask=0x001f proven=1 snr=[-/7.7 -/6.8 -/6.6 -/7.5 -/7.8] fading=0.48 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=4 word=3 ofdm:QPSK R2/3 adv=0
+31965 ofdm-group burst=5 OFDM-CHIRP QPSK R2/3 cw=8 k=4/5 mask=0x001b proven=1 snr=[-/7.5 -/6.5 -/5.9x -/6.9 -/8.7] fading=0.48 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=6 word=3 ofdm:QPSK R2/3 adv=0
+39449 ofdm-group burst=7 OFDM-CHIRP QPSK R2/3 cw=8 k=2/5 mask=0x0003 proven=1 snr=[-/8.4 -/6.0 -/4.3x -/4.2x -/4.4x] fading=0.48 coh=- doppler=- level=1 margin=0 done=0 -> ACK g=10 word=2 ofdm:QPSK R1/2 adv=0
+74240 anchored-no-group burst=0 OFDM-CHIRP QPSK R2/3 cw=8 k=0/0 mask=0x0000 proven=0 snr=[] fading=0.48 coh=- doppler=- level=- margin=0 done=0 -> ACK g=10 word=2 ofdm:QPSK R1/2 adv=0
+89955 anchored-no-group burst=0 OFDM-CHIRP QPSK R2/3 cw=8 k=0/0 mask=0x0000 proven=0 snr=[] fading=0.48 coh=- doppler=- level=- margin=0 done=0 -> ACK g=10 word=2 ofdm:QPSK R1/2 adv=0
+107096 anchored-no-group burst=0 OFDM-CHIRP QPSK R2/3 cw=8 k=0/0 mask=0x0000 proven=0 snr=[] fading=0.48 coh=- doppler=- level=- margin=0 done=0 -> ACK g=10 word=2 ofdm:QPSK R1/2 adv=0
+112295 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=1/1 mask=0x0000 proven=0 snr=[-/-8.3] fading=0.48 coh=- doppler=- level=- margin=0 done=0 -> ACK g=11 word=14 mcdpsk:16FSK-F adv=0
+122951 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=1/1 mask=0x0000 proven=0 snr=[11.1/6.4] fading=0.48 coh=- doppler=- level=- margin=1 done=0 -> ACK g=12 word=5 ofdm:8PSK R2/3 adv=0
+146736 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=1/1 mask=0x0000 proven=0 snr=[8.6/4.3] fading=0.48 coh=- doppler=- level=- margin=1 done=0 -> ACK g=13 word=15 mcdpsk:DQPSK adv=0
+153134 mcdpsk-frames burst=0 MC-DPSK DQPSK R1/4 cw=3 k=1/1 mask=0x0000 proven=0 snr=[1.0/1.7] fading=0.48 coh=- doppler=- level=- margin=0 done=0 -> ACK g=14 word=1 ofdm:QPSK R1/4 adv=0
+161611 ofdm-group burst=15 OFDM-CHIRP QPSK R1/4 cw=4 k=8/8 mask=0x00ff proven=1 snr=[-/10.0 -/10.3 -/10.2 -/10.4 -/10.6 -/10.6 -/10.6 -/10.4] fading=0.48 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=22 word=3 ofdm:QPSK R2/3 adv=0
+170803 ofdm-group burst=23 OFDM-CHIRP QPSK R2/3 cw=8 k=5/5 mask=0x001f proven=1 snr=[-/7.8 -/7.6 -/10.1 -/11.4 -/10.9] fading=0.48 coh=- doppler=- level=0 margin=0 done=1 -> ACK g=27 word=3 ofdm:QPSK R2/3 adv=0

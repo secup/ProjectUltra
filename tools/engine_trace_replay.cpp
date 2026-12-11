@@ -1,12 +1,14 @@
 // Replays an engine trace (ultra_gui --engine-trace FILE) through a fresh ProtocolEngine and
 // reports whether this build reproduces it record for record (N2, src/protocol/engine_trace.hpp).
 //   engine_trace_replay FILE [--dump | --decisions]
+// --observations prints what the receiver knew at each tone ACK (engine_trace_observations.hpp).
 // --decisions prints the trace's rate and waveform decisions (engine_trace_decisions.hpp) and
 // nothing else: the command that regenerates tests/data/l7_decisions/<fixture>.txt.
 // Exit 0: identical; 1: a divergence (the first one is printed); 2: the file cannot be read.
 
 #include "protocol/engine_trace.hpp"
 #include "protocol/engine_trace_decisions.hpp"
+#include "protocol/engine_trace_observations.hpp"
 #include "protocol/engine_trace_replay.hpp"
 
 #include <cstdio>
@@ -30,6 +32,13 @@ int main(int argc, char** argv) {
     }
     if (argc > 2 && std::strcmp(argv[2], "--decisions") == 0) {
         for (const std::string& line : extractDecisions(records)) std::printf("%s\n", line.c_str());
+        return 0;
+    }
+    if (argc > 2 && std::strcmp(argv[2], "--observations") == 0) {
+        // What the receiver knew at each tone ACK (L7 shadow design D1).
+        for (const auto& o : extractObservations(records)) {
+            std::printf("%s\n", describeObservation(o).c_str());
+        }
         return 0;
     }
     if (argc > 2 && std::strcmp(argv[2], "--dump") == 0) {
