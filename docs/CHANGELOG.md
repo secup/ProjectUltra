@@ -13,6 +13,25 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
+
+**What broke:** the remote rig's IONOS gets firmware Rev 2.06, whose USB-serial interface (for
+automated tests) ends a command on LF only. `ionos_ctl.py` sent a bare CR, so on 2.06 no command would
+ever complete. It also read only the first reply line, never the new `ACK <state> GEN=<n> OK|ERROR`
+confirmation, and found the port only by its macOS/Linux name (a Windows host sees COMn).
+
+**What changed:** commands end in CR LF (the firmware trims the CR). A setting counts only when the
+firmware said OK and confirmed it with `ACK ... OK`; debug lines in between are kept aside. `--status`
+prints and `status()` parses the STATUS line (mode, S:N, revision, gains, levels, build).
+`--expect-rev` refuses a simulator still on older firmware. New `--offset-hz` (the link's frequency
+offset) and `--bandwidth` options. Ports are found by the PJRC USB vendor id, so Windows COMn ports
+are found too. The module can be imported to drive a sweep (`open_port`, `command`, `status`).
+
+**Test verification:** run against a stand-in that answers like the 2.06 firmware: LF-terminated,
+OK/? then ACK, a calibration block interleaved. It covers set and confirm, a range error, an unknown
+command and STATUS parsing. A bare CR completes nothing there. Not yet run on the hardware: the
+rig's IONOS is flashed first.
+
 ## 2026-12-10: Q6 R1b - the connect anchors join the rung catalog; one speed order
 
 **What was wrong.**
