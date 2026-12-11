@@ -542,6 +542,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - an in-process link harness.
 
 ### Layer 7: Rate and waveform control
+- **Design:** `docs/L7_RATE_CONTROL_DESIGN.md` (2026-12-10, for review): the 14 deciders with file:line, the target
+  structure, the composer's precedence, and the up-crossing evidence rule derived from the cost of a failed crossing.
 - **Does:** picks the waveform and entry rung at connect; in session, the receiver commands rungs in the tone ACK, plus the MC-DPSK↔OFDM crossings.
 - **Wrong:**
   - 12 independent deciders, each with its own model; conflicts are settled by call order.
