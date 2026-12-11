@@ -1,6 +1,5 @@
 seeds reproducing every modelled decision (MISSING_INPUT: the seed rung): 0,1,2
-50168 sent=ofdm:QPSK R1/2 MATCH
-60922 sent=ofdm:QPSK R1/2 MATCH
-68822 sent=ofdm:QPSK R1/2 MATCH
-74218 sent=ofdm:QPSK R1/2 MATCH
-seed 0: 4 match, 0 diff, 0 not modelled
+60980 sent=ofdm:QPSK R1/4 MATCH
+70380 sent=ofdm:QPSK R1/2 MATCH
+78390 sent=ofdm:QPSK R1/2 MATCH
+seed 0: 3 match, 0 diff, 0 not modelled

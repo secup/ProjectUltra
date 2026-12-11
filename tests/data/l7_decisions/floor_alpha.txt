@@ -1,3 +1,3 @@
-5001 connect-waveform MC-DPSK
-38111 negotiate MC-DPSK
-38111 mode 16FSK-F R1/4 cw=3 carriers=8 sps=1024
+4990 connect-waveform MC-DPSK
+41420 negotiate MC-DPSK
+41420 mode 16FSK-F R1/4 cw=3 carriers=8 sps=1024

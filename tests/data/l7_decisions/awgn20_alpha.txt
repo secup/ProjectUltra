@@ -1,4 +1,4 @@
-5008 connect-waveform MC-DPSK
-11205 negotiate OFDM-CHIRP
-11205 mode QPSK R1/2 cw=8 carriers=0 sps=0
-23559 mode 16QAM R2/3 cw=16 carriers=0 sps=0
+4990 connect-waveform MC-DPSK
+10790 negotiate OFDM-CHIRP
+10790 mode QPSK R1/2 cw=8 carriers=0 sps=0
+23150 mode 16QAM R2/3 cw=16 carriers=0 sps=0

@@ -1,10 +1,10 @@
 seeds reproducing every modelled decision (MISSING_INPUT: the seed rung): 0,1,2,3,4,5,6,7,8,9,10,11,12
-62957 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-87187 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-111451 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-135689 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-159864 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-184104 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-208304 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-227299 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+66230 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+90460 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+114660 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+138850 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+163090 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+187280 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+211560 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+230570 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
 seed 0: 0 match, 0 diff, 8 not modelled

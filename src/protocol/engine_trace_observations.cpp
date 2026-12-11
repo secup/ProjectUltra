@@ -4,6 +4,7 @@
 #include "protocol/engine_trace_decisions.hpp"
 
 #include <cmath>
+#include <limits>
 #include <cstdio>
 
 namespace ultra {
@@ -32,11 +33,25 @@ std::vector<LinkObservation> extractObservations(const std::vector<Record>& reco
     LinkObservation cur;  // what arrived since the previous ACK
     std::vector<float> evms;
     bool in_mcdpsk_frame = false;
+    // An MC-DPSK frame's channel SNR (Kind::ChannelSnr, the dial scale, INV-SNR-SCALE-001): the
+    // binding adds it with the frame's other feeds, before or after the frame's RxFrameMcDpsk
+    // record, so it waits here for the frame it belongs to. (Until 2026-12-11 the ChannelQuality
+    // record carried it as physical_db, deleted with the connect pick's physical cap, R27.)
+    float mcdpsk_channel_db = std::numeric_limits<float>::quiet_NaN();
+    auto attach_mcdpsk_channel = [&] {
+        if (!in_mcdpsk_frame || cur.frames.empty() || !std::isfinite(mcdpsk_channel_db)) return;
+        FrameSnr& f = cur.frames.back();
+        f.channel_valid = true;
+        f.channel_db = mcdpsk_channel_db;
+        f.channel_src = ChannelSnrSource::McDpskPhysical;
+        mcdpsk_channel_db = std::numeric_limits<float>::quiet_NaN();
+    };
 
     auto reset_pending = [&] {
         cur = LinkObservation{};
         evms.clear();
         in_mcdpsk_frame = false;
+        mcdpsk_channel_db = std::numeric_limits<float>::quiet_NaN();
     };
     reset_pending();
 
@@ -122,6 +137,7 @@ std::vector<LinkObservation> extractObservations(const std::vector<Record>& reco
                 cur.event = ObservationEvent::McDpskFrames;
                 cur.frames.push_back(FrameSnr{});
                 in_mcdpsk_frame = true;
+                attach_mcdpsk_channel();
                 break;
             }
             case Kind::McDpskFrameLost:
@@ -137,11 +153,6 @@ std::vector<LinkObservation> extractObservations(const std::vector<Record>& reco
                 }
                 if (in_mcdpsk_frame && !cur.frames.empty()) {
                     FrameSnr& f = cur.frames.back();
-                    if (std::isfinite(q.physical_db)) {
-                        f.channel_valid = true;
-                        f.channel_db = q.physical_db;
-                        f.channel_src = ChannelSnrSource::McDpskPhysical;
-                    }
                     if (q.data_aided && std::isfinite(q.snr_db)) {
                         f.decoding_valid = true;
                         f.decoding_db = q.snr_db;
@@ -158,6 +169,16 @@ std::vector<LinkObservation> extractObservations(const std::vector<Record>& reco
                 imp.coherence_score = score;
                 imp.doppler_valid = valid && std::isfinite(doppler);
                 imp.doppler_hz = doppler;
+                break;
+            }
+            case Kind::ChannelSnr: {
+                const ChannelSnrObs c = ChannelSnrObs::decode(r);
+                if (c.level != ReadingLevel::Ofdm &&
+                    c.channel.status == snr_scale::ChannelStatus::Measured &&
+                    std::isfinite(c.channel.db)) {
+                    mcdpsk_channel_db = c.channel.db;
+                    attach_mcdpsk_channel();
+                }
                 break;
             }
             case Kind::RxData:
