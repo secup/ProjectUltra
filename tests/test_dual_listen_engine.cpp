@@ -263,6 +263,72 @@ float peerCfoWhileConnectIsDelivered(float connect_cfo_hz = 7.3f) {
     return at_connect;
 }
 
+// H8: only a frame of this station's peer sets the peer CFO. BRAVO (callsign set: it filters by
+// address) hears a stranger's CONNECT (CHARLY -> DELTA) at 3.0 Hz, then ALPHA's CONNECT to it at 7.3 Hz.
+// Returns the peer CFO the engine held as each frame was decoded (the decode observer runs after the
+// frame's CFO bookkeeping, before its delivery) and whether each was decoded at all (the check is
+// vacuous otherwise). Until the fix the stranger's CONNECT set the peer CFO to 3.0 Hz, which seeds
+// the listener at every crossing.
+struct StrangerCfo {
+    bool stranger_decoded = false;
+    float after_stranger = NAN;
+    bool caller_decoded = false;
+    float after_caller = NAN;
+};
+StrangerCfo peerCfoAroundStrangerConnect() {
+    auto connectFrom = [](const char* from, const char* to) {
+        ModemEngine tx;  // not connected: the handshake profile
+        tx.setLogPrefix(from);
+        return tx.transmit(v2::ConnectFrame::makeConnect(from, to, 0xF0, 0xFF).serialize());
+    };
+    auto shifted = [](const std::vector<float>& burst, float cfo_hz) {
+        namespace occ = ultra::ota_channel_core;
+        occ::ChannelConfig cfg;
+        cfg.type = occ::ChannelType::PASSTHROUGH;
+        cfg.cfo_hz = cfo_hz;
+        occ::RngRoot root(0x5eedu);
+        auto model = occ::createChannelModel(cfg, root, "stranger-cfo");
+        std::vector<float> in(24000, 0.0f);
+        in.insert(in.end(), burst.begin(), burst.end());
+        in.insert(in.end(), 3 * 48000, 0.0f);
+        std::vector<float> out;
+        model->process(std::span<const float>(in.data(), in.size()), 0, out);
+        return out;
+    };
+    std::vector<float> air = shifted(connectFrom("CHARLY", "DELTA"), 3.0f);
+    const auto caller = shifted(connectFrom("ALPHA", "BRAVO"), 7.3f);
+    air.insert(air.end(), caller.begin(), caller.end());
+    std::mt19937 rng(31);
+    std::normal_distribution<double> bg(0.0, 1e-3);
+    for (auto& v : air) v += static_cast<float>(bg(rng));
+
+    ModemEngine rx;
+    rx.setLogPrefix("BRAVO");
+    rx.setLocalCallsign("BRAVO");
+    rx.setSynchronousMode(true);
+    StrangerCfo out;
+    const uint32_t charly = v2::hashCallsign("CHARLY");
+    const uint32_t alpha = v2::hashCallsign("ALPHA");
+    rx.setDecodeObserver([&](const DecodeResult& r) {
+        const auto h = v2::parseHeader(r.frame_data);
+        if (!r.success || !h.valid || h.type != v2::FrameType::CONNECT) return;
+        const float held = rx.peerCfoKnownForTesting() ? rx.peerCfoHzForTesting() : NAN;
+        if (h.src_hash == charly) {
+            out.stranger_decoded = true;
+            out.after_stranger = held;
+        } else if (h.src_hash == alpha) {
+            out.caller_decoded = true;
+            out.after_caller = held;
+        }
+    });
+    constexpr size_t kChunk = 960;
+    for (size_t i = 0; i < air.size(); i += kChunk) {
+        rx.feedAudio(air.data() + i, std::min(kChunk, air.size() - i));
+        rx.processRxBuffer();
+    }
+    return out;
+}
+
 // INV-HANDSHAKE-TONE-ACK-001: a tone CONNECT_ACK carries no chirp and its CRC-verified offset is
 // coarse (half a hypothesis step), so it seeds no session CFO: the peer's first chirp-anchored group
 // measures it. (Until 2026-12-10 the PONG's chirp reading seeded it when the tone agreed; there is no
@@ -819,6 +885,17 @@ int main() {
         std::printf("peer CFO while a 0 Hz CONNECT is delivered: %.2f Hz\n", zero);
         check(std::isfinite(zero) && std::abs(zero) < 0.5f,
               "a peer measured at 0 Hz is a measurement: the session gets its CFO reference");
+    }
+    {
+        const StrangerCfo st = peerCfoAroundStrangerConnect();
+        std::printf("stranger's CONNECT (3.00 Hz): decoded=%d, peer CFO after it %.2f; "
+                    "caller's CONNECT (7.30 Hz): decoded=%d, peer CFO %.2f\n",
+                    st.stranger_decoded, st.after_stranger, st.caller_decoded, st.after_caller);
+        check(st.stranger_decoded && !std::isfinite(st.after_stranger),
+              "a stranger's CONNECT to another station sets no peer CFO (H8)");
+        check(st.caller_decoded && std::isfinite(st.after_caller) &&
+                  std::abs(st.after_caller - 7.3f) < 0.5f,
+              "the caller's CONNECT to this station still seeds the peer CFO");
     }
     {
         check(!std::isfinite(peerCfoAfterToneConnectAck(7.3f, 200)) &&

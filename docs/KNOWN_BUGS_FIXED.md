@@ -3,6 +3,26 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-PEER-CFO-FROM-STRANGER-FRAME (fixed 2026-12-11) — a stranger's frame set this station's peer CFO and handshake state
+**Found by:** the Layer 5 audit (ARCHITECTURE_PLAN H8). **Cause:** the session decoders' frame callback
+(`modem_dual_listen.cpp`) saved every decoded frame's CFO as the peer's (`peer_cfo_hz_`) BEFORE
+`deliverFrame`'s address filter, and every handshake frame set the call's bandwidth, the peer's handshake
+framing (M-FSK / fast) and, for a CONNECT_ACK / CONNECT_NAK, reset this station's CONNECT retry count. A
+stranger's frame - a CONNECT between two other stations on the frequency, a third station calling this
+one mid-session - did all of it. **Effect (busy band only):** the session's CFO reference, which seeds the
+dual-listen listener at every waveform crossing (`configureListener`) and the session decoders at
+`setConnected`, took the stranger's dial offset; a stranger's CONNECT_ACK reset the caller's retry ladder.
+The two-station gate cannot show it (every frame there is the peer's).
+**Fix:** `ModemEngine::framePeerEvidence` (`modem_rx_decode.cpp`): a frame speaks for the peer when it is
+addressed to this station (not a broadcast) and, in a session, sent by the session's peer
+(`mcdpsk_peer_hash_`, now atomic: written by the CONNECTED action, read on the decode threads); a compact
+frame carries the session pair's CRC; no local callsign = every frame (as `deliverFrame`). The callback
+gates the peer CFO and the handshake block on it. **Verified:** CTest `DualListenEngine`: BRAVO hears a
+stranger's CONNECT (CHARLY -> DELTA, 3.0 Hz, decoded) then ALPHA's CONNECT to it (7.3 Hz): the peer CFO
+stays unmeasured after the stranger's frame and is 7.30 Hz at the caller's (the red-before run was not
+made: the old code is not rebuilt with new tests here). Targeted ctest 72/72; GUI smoke (two stations:
+identity by construction) in the CHANGELOG.
+
 ### BUG-DECODER-CALLBACK-REWIRE-RACE (fixed 2026-12-11, found the same day; Layer 5 audit hazard H1) — P3: the decoders' callbacks are reassigned while their decode threads call them
 **Found by:** the Layer 5 receiver audit (ARCHITECTURE_PLAN B6, hazard H1), by reading.
 **Cause:** `ModemEngine::wireDecoderRoleCallbacks()` re-set nine `std::function` callbacks on every decoder

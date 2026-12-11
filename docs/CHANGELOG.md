@@ -13,6 +13,32 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Only the peer's frames set its CFO and handshake state (BUG-PEER-CFO-FROM-STRANGER-FRAME, H8)
+
+**What was broken:** the session decoders' frame callback (`modem_dual_listen.cpp`) saved every decoded
+frame's CFO as the peer's before `deliverFrame`'s address filter, and every handshake frame set the call
+bandwidth, the peer's handshake framing and (CONNECT_ACK / CONNECT_NAK) reset the CONNECT retry count -
+whoever sent it. On a busy frequency a stranger's frame (a CONNECT between two other stations, a third
+station calling mid-session) replaced the session's CFO reference, which seeds the dual-listen listener at
+every crossing and the decoders at `setConnected`.
+
+**What changed:** `ModemEngine::framePeerEvidence(result)` (`modem_rx_decode.cpp`): addressed to this
+station (not a broadcast) and, in a session, sent by the session's peer; compact frames (the session
+pair's CRC) and stations without a callsign (tools that hear everything, as `deliverFrame`) pass. The
+callback gates the peer CFO and the handshake block on it. `mcdpsk_local_hash_` / `mcdpsk_peer_hash_` are
+atomic (written by the CONNECTED action, read on the decode threads).
+
+**Verified:** CTest `DualListenEngine` new check: BRAVO decodes a stranger's CONNECT (CHARLY -> DELTA,
+3.0 Hz) and keeps no peer CFO; ALPHA's CONNECT to it (7.3 Hz) seeds 7.30 Hz. Targeted ctest (DualListen,
+CloseGrace, CallSetup, FastHandshake, CallBandwidth, ConnectAckTone, StationCore, TNC, ProtocolHarness,
+EngineTrace, Monitor, ResetFeed, CliLoopback, handshake/CFO): 72/72. GUI smoke (a two-station gate hears
+no stranger: identity by construction), seed 42: AWGN 20 21 KB 59 s, Good 10 8 KB 80 s, Good 3 2 KB 102 s
+(the earlier base at 0 Hz: 60 / 80 / 103 s); Good 10 at `--cfo-hz 7.3` PASS 80 s with `setConnected:
+seeded CFO=7.35 Hz from handshake`. INV (session CFO seed) amended; MAP "Chirp CFO acceptance" row;
+ARCHITECTURE_PLAN H7/H8 noted.
+
+---
+
 ## 2026-12-11: Receiver orchestration, the decoders' callbacks are installed once (Layer 5 slice 4; H1, BUG-DECODER-CALLBACK-REWIRE-RACE)
 
 **What was broken** (ARCHITECTURE_PLAN B6, Layer 5 hazard H1): `ModemEngine` reassigned its decoders'
@@ -177,7 +203,7 @@ CallSetup, FastHandshake, CallBandwidth, CliLoopback, SnrTruth*): 62/62. INV-SNR
 MAP "SNR reading" row; ARCHITECTURE_PLAN B7 annotated (left: the binding's Doppler coherence verdict
 still reads the primary).
 
-**GUI/TNC A/B** (base e32aa62a vs 0a33340d, paired side by side, 7.3 Hz): every run PASS on both arms.
+**GUI/TNC A/B** (base e32aa62a vs 0a33340d, paired side by side, the gates' default 0 Hz dial offset; this line said 7.3 Hz until corrected the same day): every run PASS on both arms.
 Seconds base / test: AWGN 20 dB 21 KB seeds 42-44 60/60, 59/59, 59/59; Good 10 dB 8 KB 80/80, 75/72,
 97/99; Good 3 dB 2 KB seeds 42-43 103/101, 64/64; total 597 -> 594 (neutral, as designed). TNC
 `reconnect` (Good 10 dB, seeds 1-2) PASS both arms; session 2's CONNECT (heard by the idle receiver)

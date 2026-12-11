@@ -77,6 +77,8 @@ void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
             s.synced = result.success;
         });
 
+        // Only a frame of this station's peer sets the peer's CFO and handshake state (H8).
+        const bool peer_evidence = delivered && framePeerEvidence(result);
         if (delivered) {
             // The peer's CFO, from this frame, before it is delivered: delivering the CONNECT (or
             // CONNECT_ACK) enters the session, and setConnected seeds the decoders' session CFO
@@ -88,13 +90,13 @@ void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
             // A measured 0 Hz is a measurement: well-calibrated rigs sit within a fraction of a hertz,
             // and a magnitude test here (or at the two seeding sites) would leave such a session with
             // no reference at all (BUG-PEER-CFO-ZERO-SENTINEL).
-            if (std::isfinite(result.cfo_hz)) {
+            if (peer_evidence && std::isfinite(result.cfo_hz)) {
                 peer_cfo_hz_ = result.cfo_hz;
                 peer_cfo_known_ = true;
             }
-            if (result.frame_type == v2::FrameType::CONNECT ||
-                result.frame_type == v2::FrameType::CONNECT_ACK ||
-                result.frame_type == v2::FrameType::CONNECT_NAK) {
+            if (peer_evidence && (result.frame_type == v2::FrameType::CONNECT ||
+                                  result.frame_type == v2::FrameType::CONNECT_ACK ||
+                                  result.frame_type == v2::FrameType::CONNECT_NAK)) {
                 // A handshake frame heard while not connected names the call's bandwidth, before the
                 // reply is built inside this delivery: the CONNECT opens the call on its chirp's
                 // bandwidth, and the CONNECT_ACK / CONNECT_NAK answers on the caller's.
@@ -361,7 +363,7 @@ void ModemEngine::applyStoredDecoderSettings(StreamingDecoder* decoder) {
     if (tone_ack_cb_) decoder->setToneBurstAckCallback(tone_ack_cb_);
     if (tone_ack_predicate_) decoder->setToneBurstAckAcceptancePredicate(tone_ack_predicate_);
     if (tone_ack_span_provider_) decoder->setToneBurstAckInFlightSpanProvider(tone_ack_span_provider_);
-    decoder->setMcDpskSessionAddresses(mcdpsk_local_hash_, mcdpsk_peer_hash_);
+    decoder->setMcDpskSessionAddresses(mcdpsk_local_hash_.load(), mcdpsk_peer_hash_.load());
     decoder->setBurstTransportRxEnabled(burst_transport_rx_enabled_);
     if (carrier_ldpc_interleaver_set_) decoder->setCarrierLdpcInterleaver(carrier_ldpc_interleaver_);
     if (monitor_seed_book_) decoder->setMonitorSeedBook(monitor_seed_book_);

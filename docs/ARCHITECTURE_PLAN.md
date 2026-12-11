@@ -483,7 +483,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - Session rules live in the receiver.
   - Duplication: CFO re-demod ×6, rung search ×5, combiners ×3 (readiness sizing ×2 is one function
     since slice 3).
-  - Hazards H1-H9 (B1, B6, B7). H1 (callbacks rewired under a running decode thread) fixed 2026-12-11 (slice 4, 203c8a31). H6 (the per-TX echo clear) is gone since 2026-12-10 (the keyed receiver gets zeros, B1). H5 (the codeword count changes between readiness and decode, set from another thread) is real: `holdTruncatedBurstFrame` still guards it (slice 3).
+  - Hazards H1-H9 (B1, B6, B7). H1 (callbacks rewired under a running decode thread) fixed 2026-12-11 (slice 4, 203c8a31). H6 (the per-TX echo clear) is gone since 2026-12-10 (the keyed receiver gets zeros, B1). H5 (the codeword count changes between readiness and decode, set from another thread) is real: `holdTruncatedBurstFrame` still guards it (slice 3). H7 fixed 2026-12-11 (a frame's fading is its own decoder's). H8 fixed 2026-12-11 (`framePeerEvidence`: only the peer's frames set its CFO and handshake state).
 - **Missing:**
   - per-stage telemetry;
   - a CPU budget across hypotheses;

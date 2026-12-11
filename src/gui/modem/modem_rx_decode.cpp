@@ -20,6 +20,18 @@ namespace v2 = protocol::v2;
 // FRAME DELIVERY AND NOTIFICATION
 // ============================================================================
 
+bool ModemEngine::framePeerEvidence(const DecodeResult& result) const {
+    const std::string local_call = filter_callsign_.str();
+    if (local_call.empty()) return true;
+    const auto header = v2::parseHeader(result.frame_data);
+    if (!header.valid) return true;  // compact: the session pair's CRC
+    if (header.dst_hash != v2::hashCallsign(local_call)) return false;  // another's, or broadcast
+    const uint32_t peer = mcdpsk_peer_hash_.load(std::memory_order_relaxed);
+    // In a session the peer is known: a third station calling this one is not it. Before the
+    // session (the handshake) the frame addressed here is the caller's or the called station's.
+    return !(connected_.load(std::memory_order_relaxed) && peer != 0 && header.src_hash != peer);
+}
+
 bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecoder& source) {
     const Bytes& frame_data = result.frame_data;
     // The station's LIVE callsign (setLocalCallsign; tracks runtime MYCALL changes), never the log

@@ -790,8 +790,9 @@ private:
     ToneBurstAckAcceptancePredicate tone_ack_predicate_;
     std::function<size_t()> tone_ack_span_provider_;
     fec::SoftCombineBuffer* soft_combine_buffer_ = nullptr;
-    uint32_t mcdpsk_local_hash_ = 0;
-    uint32_t mcdpsk_peer_hash_ = 0;
+    // Atomic: set by the session's CONNECTED action, read on the decode threads (framePeerEvidence).
+    std::atomic<uint32_t> mcdpsk_local_hash_{0};
+    std::atomic<uint32_t> mcdpsk_peer_hash_{0};
     std::shared_ptr<MonitorSeedBook> monitor_seed_book_;  // monitor only
     StreamingDecoder::MonitorCfoPrior monitor_cfo_prior_ = StreamingDecoder::MonitorCfoPrior::Station;
     bool monitor_rung_ladder_ = false;
@@ -865,6 +866,14 @@ private:
     // notifications for such frames.
     // `source` is the decoder that decoded the frame: its fading reading rides the frame's SnrReading.
     bool deliverFrame(const DecodeResult& result, const StreamingDecoder& source);
+    // Whether a decoded frame speaks for this station's peer, so that its CFO, its chirp's bandwidth
+    // and its handshake framing may set the peer's (H8): addressed to this station, and inside a
+    // session sent by the session's peer. A stranger's frame (a CONNECT to another station, a third
+    // station calling mid-session) overwrote the session's CFO reference, which seeds the listener at
+    // every crossing, and its CONNECT_ACK reset this station's CONNECT retry count. Compact frames
+    // (no v2 header) carry a CRC seeded by the session pair: the peer's. No local callsign (a tool
+    // that hears every station, as deliverFrame): every frame.
+    bool framePeerEvidence(const DecodeResult& result) const;
     // One phy "burst.frame" journal record per member of a delivered OFDM burst group (decoded or
     // not): its channel SNR and EVM SNR, and the station clock at delivery. The group bypasses
     // deliverFrame, so without it a session's OFDM data frames left no per-frame reading in the journal

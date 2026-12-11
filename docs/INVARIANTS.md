@@ -182,6 +182,12 @@ a delivered frame's CFO BEFORE delivering it, so the CONNECT / CONNECT_ACK that 
 seeds it with its own reading. Whether the peer's CFO is measured is a flag (`peer_cfo_known_`), never
 a magnitude test: a peer at 0 Hz is measured (BUG-PEER-CFO-ZERO-SENTINEL — both seeding sites skipped
 |CFO| <= 0.01 Hz, so a session between well-calibrated rigs had no reference at all).
+**Amended 2026-12-11 (BUG-PEER-CFO-FROM-STRANGER-FRAME, ARCHITECTURE_PLAN H8):** only a frame of this
+station's peer sets the peer's CFO, its call bandwidth, its handshake framing and the CONNECT retry
+count (`ModemEngine::framePeerEvidence`, `modem_rx_decode.cpp`): addressed to this station (never a
+broadcast or another station's frame), and inside a session sent by the session's peer (its address
+from the CONNECTED action); a compact frame (no v2 header) carries the session pair's CRC. A station
+with no callsign (a tool that hears every station) takes every frame, as `deliverFrame` does.
 **Test:** `StreamingSignalPolicy` (phantom seed outvoted, single phantom chirp clamped, weak lock
 ignored, certificate wins), `DualListenEngine` (seed is the handshake frame's own CFO; a 0 Hz CONNECT
 is a measurement).
