@@ -65,6 +65,40 @@ struct Case {
 // the gate's --snr-db, an optional recorded noise bed (LOW_NOISE_WAV, the channel's own noise 60 dB
 // down, as OTASim's real_hf_loop), the modem band-pass, and the impulse blanker as ModemEngine runs it
 // (LOW_BLANK=0 turns it off).
+// LOW_IF_CHEB=LO-HI: an analog-style SSB/IF filter - 6-pole Chebyshev type I, 1 dB passband ripple, as a
+// highpass at LO and a lowpass at HI (cascaded RBJ biquads, bilinear) - whose skirts roll off gradually and
+// whose passband ripples, unlike the windowed-sinc --rx-filter (LOW_IF), which is flat to its cutoffs.
+static void applyChebyshevIf(std::vector<float>& x, double lo, double hi) {
+    constexpr int kN = 6;
+    const double eps = std::sqrt(std::pow(10.0, 0.1) - 1.0);
+    const double v = std::asinh(1.0 / eps) / kN;
+    struct Bq { double b0, b1, b2, a1, a2, z1 = 0, z2 = 0; };
+    std::vector<Bq> bq;
+    for (int k = 1; k <= kN / 2; ++k) {
+        const double th = (2.0 * k - 1.0) * M_PI / (2.0 * kN);
+        const double sg = std::sinh(v) * std::sin(th), om = std::cosh(v) * std::cos(th);
+        const double w0n = std::sqrt(sg * sg + om * om), q = w0n / (2.0 * sg);
+        for (int hp = 0; hp < 2; ++hp) {
+            const double f0 = hp ? lo / w0n : hi * w0n;  // LP: pole radius scales up; HP: s -> wc/s inverts it
+            const double w = 2.0 * M_PI * f0 / 48000.0, cw = std::cos(w), al = std::sin(w) / (2.0 * q);
+            const double a0 = 1.0 + al;
+            Bq b;
+            if (hp) { b.b0 = (1 + cw) / 2; b.b1 = -(1 + cw); b.b2 = (1 + cw) / 2; }
+            else    { b.b0 = (1 - cw) / 2; b.b1 = 1 - cw;    b.b2 = (1 - cw) / 2; }
+            b.b0 /= a0; b.b1 /= a0; b.b2 /= a0; b.a1 = -2 * cw / a0; b.a2 = (1 - al) / a0;
+            bq.push_back(b);
+        }
+    }
+    for (auto& b : bq) {
+        for (float& s : x) {  // transposed direct form II
+            const double y = b.b0 * s + b.z1;
+            b.z1 = b.b1 * s - b.a1 * y + b.z2;
+            b.z2 = b.b2 * s - b.a2 * y;
+            s = float(y);
+        }
+    }
+}
+
 static std::vector<float> receiveThroughChannel(std::vector<float> audio, float snr_db,
                                                 ota_channel_core::ChannelType ch_type, float cfo,
                                                 uint64_t seed,
@@ -85,6 +119,12 @@ static std::vector<float> receiveThroughChannel(std::vector<float> audio, float 
     }
     // LOW_IF=LO-HI: the receiving radio's IF filter (e.g. 1250-1750, a 500 Hz filter), signal and noise
     // alike, as the gate's --rx-filter (RxBandpassChannelModel).
+    if (const char* f = std::getenv("LOW_IF_CHEB")) {
+        const float lo = float(std::atof(f));
+        const char* dash = std::strchr(f, '-');
+        const float hi = dash ? float(std::atof(dash + 1)) : 0.0f;
+        if (hi > lo && lo > 0.0f) applyChebyshevIf(audio, lo, hi);
+    }
     if (const char* f = std::getenv("LOW_IF")) {
         const float lo = float(std::atof(f));
         const char* dash = std::strchr(f, '-');
@@ -175,6 +215,30 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                 audio = receiveThroughChannel(std::move(audio), snrs[si], ch_type, cfo,
                                               g_seed_base * 1000000ull + uint64_t(t) * 1000 + si,
                                               noise_loop, uint64_t(t) * 7919 + si + 1);
+                // LOW_FCAR=1 (DBPSK CONNECT): each carrier's received power over the frame's last 3 s
+                // (the payload, clear of the chirp) - the sum of the exact DFT bins within +-30 Hz of
+                // the carrier - for the frequency-selectivity statistics the decoder does not expose.
+                std::vector<double> fcar;
+                if (!mfsk && std::getenv("LOW_FCAR") && std::getenv("LOW_FCAR")[0] == '1') {
+                    const size_t n = 144000, end = 48000 + frame.size(), beg = end > n ? end - n : 0;
+                    for (float fc : cfg.getCarrierFreqs()) {
+                        double pw = 0.0;
+                        const int k0 = int(std::ceil((fc + cfo - 30.0) * n / 48000.0)),
+                                  k1 = int(std::floor((fc + cfo + 30.0) * n / 48000.0));
+                        for (int k = k0; k <= k1; ++k) {  // Goertzel at bin k
+                            const double w = 2.0 * M_PI * k / double(n), c = 2.0 * std::cos(w);
+                            double s1 = 0.0, s2 = 0.0;
+                            for (size_t i = beg; i < end; ++i) {
+                                const double s0 = audio[i] + c * s1 - s2;
+                                s2 = s1;
+                                s1 = s0;
+                            }
+                            pw += s1 * s1 + s2 * s2 - c * s1 * s2;
+                        }
+                        fcar.push_back(pw / (double(n) * n));
+                    }
+                }
+                double fcar_index = -1.0;
                 gui::StreamingDecoder dec;
                 dec.setLogPrefix("LOW");
                 dec.setMode(protocol::WaveformMode::MC_DPSK, false);
@@ -190,6 +254,7 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                         if (dec.hasLastFadingIndex()) {
                             const double f = dec.getLastFadingIndex();
                             fades[si].push_back(f);
+                            fcar_index = f;
                             if (trace_fidx) {
                                 std::fprintf(stderr, "FIDX,%s,%.1f,%llu,%d,%.4f,%.2f\n", mfsk ? "fsk" : "dbpsk",
                                              snrs[si], static_cast<unsigned long long>(g_seed_base), t, f,
@@ -205,6 +270,12 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                         if (r.has_physical_snr_db) { phys_sum[si] += std::pow(10.0, r.physical_snr_db / 10.0); ++nphys[si]; }
                         break;
                     }
+                }
+                if (!fcar.empty()) {
+                    std::fprintf(stderr, "FCAR,%.1f,%llu,%d,%.4f", snrs[si], static_cast<unsigned long long>(g_seed_base),
+                                 t, fcar_index);
+                    for (double v : fcar) std::fprintf(stderr, ",%.6g", v);
+                    std::fprintf(stderr, "\n");
                 }
             }
         }

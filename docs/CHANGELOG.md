@@ -801,6 +801,11 @@ the CONNECT's data-aided in-band SNR). Default output otherwise
 unchanged. Verified: `LOW_FIDX=1 LOW_SNRS=5 lowsnr_floor --connect --channel awgn --trials 3
 --seed-base 2|3` gives different readings per base. Used for docs/THRESHOLD_REMEASURE_2026_12_11.md
 (200 CONNECTs per cell).
+Also for the CFAR design's filter question (docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md): `LOW_FCAR=1`
+prints each DBPSK CONNECT's per-carrier received power over its payload (`FCAR,snr,seed_base,trial,index,
+P0..P7`; exact DFT bins within +-30 Hz of each carrier), and `LOW_IF_CHEB=LO-HI` applies an analog-style
+IF filter (6-pole Chebyshev-I, 1 dB ripple, high- and lowpass; skirts and passband ripple the
+windowed-sinc `LOW_IF` lacks).
 
 ## 2026-12-11: OFDM from 0.5 dB on the dial, AWGN and fading alike - the crossover measured on the channel SNR's scale
 
