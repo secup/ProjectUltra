@@ -1591,11 +1591,11 @@ bool MultiCarrierDPSKDemodulator::processGotChirp() {
     SampleSpan data_span(sample_buffer_.data() + data_start, data_samples);
     soft_bits_ = demodulateSoft(data_span);
     // Both spans are measured; the decoder picks the one that speaks for the frame. The training is
-    // the 8-carrier DPSK pattern summed in phase: on a peak-normalized burst it rides several dB
-    // under a DPSK data span (~6 dB under a DQPSK DATA frame's) and further under a 16-FSK payload
-    // (constant envelope at the full peak), so the payload-referenced physical SNR (handoff §2
-    // option (a)) is the data span's. On the training a 16-FSK frame read ~6 dB low and failed the
-    // 3 dB presence gate at a 7 dB channel (DualListenEngine).
+    // a fixed 8-carrier DPSK pattern: its carriers' cross terms send it 2.0 dB under a DQPSK data
+    // span (measured on the TX audio), and further under a 16-FSK payload (constant envelope at the
+    // full peak), so the payload-referenced physical SNR (handoff §2 option (a)) is the data span's.
+    // On the training a 16-FSK frame read ~6 dB low and failed the 3 dB presence gate at a 7 dB
+    // channel (DualListenEngine).
     updateDataSpanPhysicalSNR(data_span);
 
     // Consume processed samples. The CFO phase continues at the next sample (a data-only

@@ -121,6 +121,11 @@ public:
         return demodulator_ ? demodulator_->lastNoiseVariancePerSample() : 0.0;
     }
     size_t framePreambleSamples() const { return demodulator_ ? demodulator_->preambleSamples() : 0; }
+    // Measure the payload span's physical SNR over exactly `data` (a frame's own data symbols; the
+    // first frame's decode window also holds the other hypotheses' spans and the next frames).
+    void measurePayloadSpan(SampleSpan data) {
+        if (demodulator_) demodulator_->updateDataSpanPhysicalSNR(data);
+    }
     float estimatedCFO() const override;
     std::vector<std::complex<float>> getConstellationSymbols() const override;
 

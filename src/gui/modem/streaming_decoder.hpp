@@ -1486,6 +1486,9 @@ private:
                                                               float decode_cfo,
                                                               std::vector<float>& soft_bits);
     DecodeResult makeMcDpskCompactResult(Bytes v2_frame, float snr_db, float cfo_hz);
+    // A decoded first frame's payload physical SNR over its own data symbols only (`codewords` at
+    // the waveform's decoded rung), never the whole decode window (BUG-MCDPSK-FIRST-FRAME-PAYLOAD-SPAN).
+    void measureMcDpskFirstFramePayload(const std::vector<float>& frame_buffer, int codewords);
     // INV-MCDPSK-DATA-COMBINE-001: failed compact DATA frames, matched by content and combined with
     // later copies of the same frame (and resends of decoded frames recognised). Decode thread only;
     // a session end clears it at the next use (mc_data_combiner_clear_requested_, any thread).

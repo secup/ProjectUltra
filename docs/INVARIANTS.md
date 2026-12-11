@@ -2932,8 +2932,13 @@ the burst length is the sender's choice and the receiver acknowledges at the bur
 frame, so a receive window must never shrink with it (the two ends' spells age differently). The
 pick's physical bound comes from the same frames (each reading carries its frame's physical SNR,
 `ConnectSnrPool::physicalMeanDb`), never from the decoder's spell-wide ring. "Its frame's" is
-literal: a compact burst continuation has no training span and measures its own data span
-(`updateDataSpanPhysicalSNR`); a frame that cannot measure publishes nothing - never the burst's
+literal, and so is its span: a DATA frame's physical SNR is its payload's (first frame and burst
+continuation alike, `updateDataSpanPhysicalSNR`; a continuation has no training span), a DPSK v2 control
+frame's is its training's, the span the connect pick's bound was measured on (`PhysicalSpan`,
+`populateDecodeMetrics`). The training is not its data's level: a fixed carrier pattern 2.0 dB under a
+DQPSK data span on the TX audio, and at in-band 2 dB a first DQPSK frame's training read ~6 dB under its
+own reading and its burst's continuations (BUG-MCDPSK-PHYSICAL-TRAINING-SPAN). A frame that cannot
+measure publishes nothing - never the burst's
 first-frame snapshot again (BUG-MCDPSK-PHYSICAL-REPUBLISHED: one fade state read as three). A frame
 whose CRC passed measures at any excess over its noise reference: the 3 dB signal-presence test
 (P_rx > 2 N) keeps noise-only and failed spans out and no more; on a decoded frame it refused every

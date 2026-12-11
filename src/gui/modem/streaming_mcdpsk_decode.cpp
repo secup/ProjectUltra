@@ -622,6 +622,23 @@ DecodeResult StreamingDecoder::makeMcDpskCompactResult(Bytes v2_frame, float snr
     return result;
 }
 
+void StreamingDecoder::measureMcDpskFirstFramePayload(const std::vector<float>& frame_buffer,
+                                                      int codewords) {
+    auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
+    if (!mc) return;
+    // The decode window holds the longest hypothesis's span: a frame of another geometry, and the
+    // burst's next frames. Measured over all of it, a first frame re-demodulated at another rung
+    // read its successor's level into its own (CTest StreamingMCDPSK: 18.6 dB where its own span
+    // reads 20.6, the next frame 6 dB down). A span the window does not hold measures nothing.
+    const size_t start = mc->framePreambleSamples();
+    const int data = mc->getDataOnlySamplesForCompactFrame(codewords);
+    if (data <= 0 || start + static_cast<size_t>(data) > frame_buffer.size()) {
+        mc->measurePayloadSpan(SampleSpan());
+        return;
+    }
+    mc->measurePayloadSpan(SampleSpan(frame_buffer.data() + start, static_cast<size_t>(data)));
+}
+
 std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     const std::vector<float>& frame_buffer, float decode_cfo, std::vector<float>& soft_bits) {
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
@@ -669,6 +686,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     auto decoded = attempt(soft_bits, decoded_cw);
     if (decoded.ok) {
         adoptGeometry(decoded_cw);
+        measureMcDpskFirstFramePayload(frame_buffer, decoded_cw);
         return makeMcDpskCompactResult(std::move(decoded.v2_frame), sync_snr_, sync_cfo_);
     }
     const Modulation configured = mc->getModulation();
@@ -690,6 +708,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
                       log_prefix_.c_str(), modulationToString(alt), modulationToString(configured));
             soft_bits = std::move(alt_bits);
             adoptGeometry(decoded_cw);
+            measureMcDpskFirstFramePayload(frame_buffer, decoded_cw);
             return makeMcDpskCompactResult(std::move(decoded.v2_frame), sync_snr_, sync_cfo_);
         }
     }
@@ -739,6 +758,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
                                       "chirp");
                 soft_bits = std::move(step_bits);
                 adoptGeometry(decoded_cw);
+                measureMcDpskFirstFramePayload(frame_buffer, decoded_cw);
                 return makeMcDpskCompactResult(std::move(decoded.v2_frame), sync_snr_, step_cfo);
             }
         }
@@ -764,6 +784,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     soft_bits = mc->getSoftBits();
     // INV-MCDPSK-DATA-COMBINE-001: a copy of a frame that failed before (or a resend of one decoded).
     if (auto recovered = recoverMcDpskDataFrame(soft_bits, current_frame_stream_pos_)) {
+        measureMcDpskFirstFramePayload(frame_buffer, configured_cw);
         return makeMcDpskCompactResult(std::move(*recovered), sync_snr_, sync_cfo_);
     }
     return std::nullopt;

@@ -68,9 +68,10 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     // Which span: the payload, the span the frame's data and its reading experience (handoff §2
     // option (a), payload-referenced), on the scale of the frame's reading. Only a DPSK v2 control
     // frame (the handshake) speaks with its training span, the span the connect pick's physical
-    // bound was measured on. A DATA frame's training rides ~6 dB under its data on a peak-limited
-    // transmitter: measured there, a DQPSK DATA frame read ~6 dB under its own reading and under
-    // the burst's continuation frames (BUG-MCDPSK-PHYSICAL-TRAINING-SPAN).
+    // bound was measured on. A DPSK training is not its data's level: its fixed carrier pattern
+    // sends it 2.0 dB under a DQPSK data span (measured on the TX audio), and at in-band 2 dB its
+    // span read ~6 dB under the frame's own reading and its burst's continuation frames
+    // (BUG-MCDPSK-PHYSICAL-TRAINING-SPAN; the other ~4 dB is open, BUG-MCDPSK-TRAINING-PHYSICAL-LOW).
     // Which frames: the 3 dB presence test keeps a noise-only span (a PING training span, a failed
     // frame) out; a frame whose CRC passed has answered presence, so its reading stands down to
     // 0 dB of excess. Without that no MC-DPSK DATA frame below a physical 0 dB (DQPSK at in-band
