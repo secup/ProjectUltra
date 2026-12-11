@@ -1,0 +1,8 @@
+62957 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=4/4 mask=0x0000 proven=0 snr=[-/-15.4 -/-15.0 -/-14.8 -/-15.2] fading=0.00 coh=- doppler=- level=- margin=0 done=0 -> ACK g=2 word=14 mcdpsk:16FSK-F adv=0
+87187 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=3/3 mask=0x0000 proven=0 snr=[-/-15.5 -/-15.3 -/-15.6] fading=0.00 coh=- doppler=- level=- margin=0 done=0 -> ACK g=5 word=14 mcdpsk:16FSK-F adv=0
+111451 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=3/3 mask=0x0000 proven=0 snr=[-/-15.2 -/-15.4 -/-15.0] fading=0.00 coh=- doppler=- level=- margin=0 done=0 -> ACK g=8 word=14 mcdpsk:16FSK-F adv=0
+135689 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=3/3 mask=0x0000 proven=0 snr=[-/-15.0 -/-15.2 -/-15.0] fading=0.00 coh=- doppler=- level=- margin=0 done=0 -> ACK g=11 word=14 mcdpsk:16FSK-F adv=0
+159864 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=3/3 mask=0x0000 proven=0 snr=[-/-15.1 -/-14.7 -/-14.3] fading=0.00 coh=- doppler=- level=- margin=0 done=0 -> ACK g=14 word=14 mcdpsk:16FSK-F adv=0
+184104 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=3/3 mask=0x0000 proven=0 snr=[-/-15.6 -/-14.8 -/-14.6] fading=0.00 coh=- doppler=- level=- margin=0 done=0 -> ACK g=17 word=14 mcdpsk:16FSK-F adv=0
+208304 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=3/3 mask=0x0000 proven=0 snr=[-/-15.1 -/-15.5 -/-14.8] fading=0.00 coh=- doppler=- level=- margin=0 done=0 -> ACK g=20 word=14 mcdpsk:16FSK-F adv=0
+227299 mcdpsk-frames burst=0 MC-DPSK 16FSK-F R1/4 cw=3 k=2/2 mask=0x0000 proven=0 snr=[-/-15.2 -/-15.0] fading=0.00 coh=- doppler=- level=- margin=0 done=1 -> ACK g=22 word=14 mcdpsk:16FSK-F adv=0

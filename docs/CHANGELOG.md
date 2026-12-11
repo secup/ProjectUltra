@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: L7 shadow D1 - what the receiver knew at each tone ACK, from the engine traces
+
+**What.** `trace::extractObservations` (`src/protocol/engine_trace_observations.{hpp,cpp}`, offline only:
+nothing in the product calls it) walks an engine trace and builds one `LinkObservation` per `OutToneAck`:
+the receive event (an OFDM group, an anchored burst with no group, or the MC-DPSK frames since the last ACK),
+the session mode, k/M and mask, per frame the two SNRs of docs/L7_SHADOW_MODE_DESIGN.md as today's traces
+hold them, the impairments, the RX level verdict, and the word production sent. `engine_trace_replay X.uetr
+--observations` prints them. CTest `L7Observations_<fixture>`: one observation per `ack` line of the
+fixture's decision golden (same time, same word), and the lines equal `tests/data/l7_observations/`.
+
+**What the traces lack (the MISSING_INPUT list so far).** OFDM frames have no channel SNR (the LTS meter's
+per-frame reading is not recorded); MC-DPSK frames at the floor fixture (-15 dB) have none either
+(`physical_db` NaN: the physical-SNR presence gate mac dev is fixing); the coherence verdict is never valid
+in these five sessions; selectivity and the Wiener Doppler are not recorded.
+
 ## 2026-12-10: L7 slice 1 - every recorded session's rate and waveform decisions, pinned
 
 **Why.** The L7 rebuild (docs/L7_RATE_CONTROL_DESIGN.md) replaces 14 rate/waveform deciders. A fixture replay
