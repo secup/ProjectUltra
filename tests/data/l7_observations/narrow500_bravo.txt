@@ -1,6 +1,5 @@
-31000 ofdm-group burst=0 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/17.1 -/16.7] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=1 word=5 ofdm:8PSK R2/3 adv=0
-43580 ofdm-group burst=2 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/17.2 -/17.2] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=3 word=5 ofdm:8PSK R2/3 adv=0
-56138 ofdm-group burst=4 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/15.9 -/16.0] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=5 word=5 ofdm:8PSK R2/3 adv=0
-67436 ofdm-group burst=6 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/16.5 -/16.0] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=7 word=5 ofdm:8PSK R2/3 adv=0
-78756 ofdm-group burst=8 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/16.1 -/16.4] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=9 word=12 ofdm:64QAM R3/4 adv=3
-88964 ofdm-group burst=9 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/16.0 -/15.9] fading=0.01 coh=- doppler=- level=0 margin=0 done=1 -> ACK g=10 word=5 ofdm:8PSK R2/3 adv=3
+30610 ofdm-group burst=0 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/15.9 -/15.6] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=1 word=5 ofdm:8PSK R2/3 adv=0
+43210 ofdm-group burst=2 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/16.3 -/16.1] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=3 word=5 ofdm:8PSK R2/3 adv=0
+55740 ofdm-group burst=4 OFDM-NARROW 8PSK R2/3 cw=8 k=2/2 mask=0x0003 proven=1 snr=[-/15.8 -/16.2] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=5 word=12 ofdm:64QAM R3/4 adv=3
+68390 ofdm-group burst=6 OFDM-NARROW 64QAM R3/4 cw=16 k=2/2 mask=0x0003 proven=1 snr=[-/20.8 -/20.7] fading=0.01 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=7 word=12 ofdm:64QAM R3/4 adv=3
+79710 ofdm-group burst=6 OFDM-NARROW 64QAM R3/4 cw=16 k=2/2 mask=0x0003 proven=1 snr=[-/20.4 -/20.5] fading=0.01 coh=- doppler=- level=0 margin=0 done=1 -> ACK g=8 word=12 ofdm:64QAM R3/4 adv=3

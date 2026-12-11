@@ -1,7 +1,7 @@
-10150 negotiate OFDM-CHIRP
-10150 mode QPSK R1/2 cw=8 carriers=0 sps=0
-21192 prior 16QAM R2/3 cw=16
-21192 ack g=4 ACK word=8 ofdm:16QAM R2/3 probe=0 advisory=0 complete=1
-25588 mode 16QAM R2/3 cw=16 carriers=0 sps=0
-30258 prior 16QAM R2/3 cw=16
-30258 ack g=8 ACK word=8 ofdm:16QAM R2/3 probe=0 advisory=0 complete=1
+10140 negotiate OFDM-CHIRP
+10140 mode QPSK R1/2 cw=8 carriers=0 sps=0
+20810 prior 16QAM R2/3 cw=16
+20810 ack g=4 ACK word=8 ofdm:16QAM R2/3 probe=0 advisory=0 complete=1
+25190 mode 16QAM R2/3 cw=16 carriers=0 sps=0
+29880 prior 16QAM R2/3 cw=16
+29880 ack g=8 ACK word=8 ofdm:16QAM R2/3 probe=0 advisory=0 complete=1

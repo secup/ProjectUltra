@@ -1,3 +1,4 @@
-5016 connect-waveform MC-DPSK
-15705 negotiate OFDM-NARROW
-15705 mode 8PSK R2/3 cw=8 carriers=0 sps=0
+4990 connect-waveform MC-DPSK
+15300 negotiate OFDM-NARROW
+15300 mode 8PSK R2/3 cw=8 carriers=0 sps=0
+56460 mode 64QAM R3/4 cw=16 carriers=0 sps=0

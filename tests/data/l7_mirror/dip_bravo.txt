@@ -1,14 +1,12 @@
-seeds reproducing every modelled decision (MISSING_INPUT: the seed rung): 0,2
-21247 sent=ofdm:QPSK R2/3 MATCH
-31965 sent=ofdm:QPSK R2/3 MATCH
-39449 sent=ofdm:QPSK R1/2 MATCH
-74240 sent=ofdm:QPSK R1/2 MATCH
-89955 sent=ofdm:QPSK R1/2 MATCH
-107096 sent=ofdm:QPSK R1/2 MATCH
-112295 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-122951 sent=ofdm:8PSK R2/3 NOT_MODELLED: an up-crossing to OFDM (WaveformFollowPolicy)
-146736 sent=mcdpsk:DQPSK NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
-153134 sent=ofdm:QPSK R1/4 NOT_MODELLED: an up-crossing to OFDM (WaveformFollowPolicy)
-161611 sent=ofdm:QPSK R2/3 MATCH
-170803 sent=ofdm:QPSK R2/3 NOT_MODELLED: the composer's FINAL hold (mirror commands ofdm:8PSK R2/3)
-seed 0: 7 match, 0 diff, 5 not modelled
+seeds reproducing every modelled decision (MISSING_INPUT: the seed rung): 0,1,2,3,4
+20370 sent=ofdm:QPSK R2/3 MATCH
+30660 sent=ofdm:QPSK R2/3 MATCH
+38590 sent=ofdm:QPSK R2/3 MATCH
+73360 sent=ofdm:QPSK R2/3 MATCH
+89100 sent=ofdm:QPSK R2/3 MATCH
+104830 sent=ofdm:QPSK R2/3 MATCH
+111410 sent=mcdpsk:16FSK-F NOT_MODELLED: MC-DPSK rung (McDpskRateAuthority)
+122020 sent=ofdm:QPSK R1/2 NOT_MODELLED: an up-crossing to OFDM (WaveformFollowPolicy)
+130700 sent=ofdm:QPSK R1/2 MATCH
+139790 sent=ofdm:QPSK R1/2 MATCH
+seed 0: 8 match, 0 diff, 2 not modelled

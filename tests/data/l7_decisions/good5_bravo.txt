@@ -1,11 +1,9 @@
-37467 negotiate OFDM-CHIRP
-37467 mode QPSK R1/4 cw=4 carriers=0 sps=0
-50168 prior QPSK R1/2 cw=8
-50168 ack g=7 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=0 complete=1
-54962 mode QPSK R1/2 cw=8 carriers=0 sps=0
-60922 prior QPSK R1/2 cw=8
-60922 ack g=8 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=1 complete=1
-68822 prior QPSK R1/2 cw=8
-68822 ack g=8 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=1 complete=1
-74218 prior QPSK R1/2 cw=8
-74218 ack g=13 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=1 complete=1
+32550 negotiate OFDM-CHIRP
+32550 mode QPSK R1/4 cw=4 carriers=0 sps=0
+60980 prior QPSK R1/4 cw=4
+60980 ack g=4 ACK word=1 ofdm:QPSK R1/4 probe=0 advisory=0 complete=1
+70380 prior QPSK R1/2 cw=8
+70380 ack g=12 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=1 complete=1
+72480 mode QPSK R1/2 cw=8 carriers=0 sps=0
+78390 prior QPSK R1/2 cw=8
+78390 ack g=17 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=1 complete=1

@@ -13,6 +13,32 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: L7 shadow stack on the one-SNR main (R27): MC-DPSK channel readings from the ChannelSnr record; goldens re-pinned
+
+The L7 stack (slice 1, D1, slice 3, D2a, D2b; written on 2026-12-10's truth-align) rebased onto main
+(fading-land, 5f32836f). Two things R27 changed under it:
+- `ChannelQualityObs::physical_db` was deleted with the connect pick's physical cap. D1's observation
+  extractor took each MC-DPSK frame's channel SNR from it. It now reads the frame's `Kind::ChannelSnr`
+  record (`ProtocolEngine::addChannelSnr`, the dial scale, INV-SNR-SCALE-001), which the binding adds
+  with the frame's other feeds. The reading waits for the frame's `RxFrameMcDpsk` record if it comes
+  first. Only Measured, non-OFDM readings count.
+- The ten engine-trace fixtures were re-recorded on main. The L7 goldens pin each fixture's own
+  decisions, so they were regenerated from the new fixtures:
+  `engine_trace_replay --decisions / --observations`, `test_l7_mirror --print`.
+
+Mirror reports, 0 differing decisions in every fixture:
+
+| fixture | before (old fixture) | after (new fixture) |
+|---|---|---|
+| awgn20_bravo | 1 match / 1 not modelled | 1 / 1 |
+| dip_bravo | 7 / 5 | 8 / 2 |
+| floor_bravo | 0 / 8 | 0 / 8 |
+| good5_bravo | 4 / 0 | 3 / 0 |
+| narrow500_bravo | 5 / 1 | 5 / 0 |
+
+Every seed 0-4 reproduces every modelled decision. **Verified:** CTest L7* and EngineTrace* 43/43,
+then the full gate (below).
+
 ## 2026-12-11: The sending station's channel class is "unmeasured", never AWGN; the codeword count is the one both ends agree on
 
 **What was broken** (gate run logs, docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md Addendum 3; design
