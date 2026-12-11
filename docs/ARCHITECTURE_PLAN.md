@@ -123,7 +123,9 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
 - **B4** The descriptor is unaddressed (CRC-16, no session hash), so another QSO's descriptor can reconfigure our receiver.
 - **B5** The CFO ingest clamp is 2 Hz, while the LTS correction may legally move up to 4.8 Hz. A correct 4 Hz correction arrives as 2.
 - **B6** Thread hazards:
-  - callbacks are rewired while the decode thread may be calling them;
+  - callbacks are rewired while the decode thread may be calling them. **Fixed 2026-12-11 (Layer 5 slice 4, 203c8a31, H1,
+    INV-DECODER-CALLBACKS-001):** each decoder's callbacks are installed once, before its thread runs; the
+    engine's targets are read at call time (`CallbackSlot`);
   - nested ring mutexes (a latent deadlock);
   - the TX filter is rebuilt without the TX lock while a transmission renders.
 - **B7** Frames found by the listener or idle decoder reach the protocol carrying the primary decoder's SNR and fading. **SNR fixed 2026-12-10** (INV-SNR-READING-001), **fading fixed 2026-12-11** (`SnrReading::fading_index`, the source decoder's; BUG-IDLE-RECEIVER-CONNECT-NO-FADING). Left: the binding's Doppler coherence verdict (`setChannelCoherence`) still reads the primary decoder - OFDM-only, and a listener's frame that moves the session flips the pair first; a listener's OFDM control frame that does not would carry the primary's verdict.
@@ -481,7 +483,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - Session rules live in the receiver.
   - Duplication: CFO re-demod ×6, rung search ×5, combiners ×3 (readiness sizing ×2 is one function
     since slice 3).
-  - Hazards H1-H9 (B1, B6, B7).
+  - Hazards H1-H9 (B1, B6, B7). H1 (callbacks rewired under a running decode thread) fixed 2026-12-11 (slice 4, 203c8a31). H6 (the per-TX echo clear) is gone since 2026-12-10 (the keyed receiver gets zeros, B1). H5 (the codeword count changes between readiness and decode, set from another thread) is real: `holdTruncatedBurstFrame` still guards it (slice 3).
 - **Missing:**
   - per-stage telemetry;
   - a CPU budget across hypotheses;
@@ -500,7 +502,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   1. Dead code (done: eb5bc532).
   2. File moves (done: 648cf60c).
   3. One readiness function (done: 10c61e5a).
-  4. Install the callbacks once (H1).
+  4. Install the callbacks once, H1 (done: 203c8a31).
   5. `RxEventSink`.
   6. `HypothesisRunner`.
   7. Split `DecodeResult`.
