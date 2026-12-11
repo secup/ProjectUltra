@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: tnc_scenario.py runs on the hardware rig (attach mode)
+
+**What changed:** `--rig-alpha HOST:PORT --rig-bravo HOST:PORT` attach the driver to two TNCs already
+running on real audio, instead of starting OTASim and two `--sim-audio` TNCs. `--ionos-port` sets
+the IONOS before each scenario: `--channel` gives the preset, `--snr-db` the S:N and `--cfo-hz` the
+frequency offset. Its STATUS line (firmware revision, input level) goes to the events log and
+metrics. Between scenarios each TNC is reset: callsign, ABORT, LISTEN OFF. Six scenarios read a
+TNC's own log or start a third station (bw_switch, not_listening, console and the three monitor
+scenarios); the rig skips them and says so. Run the driver on the machine the IONOS is plugged
+into, so host-side timings carry no remote-link delay.
+
+**Test verification:** a local OTASim stack (two `--sim-audio` TNCs started once), with the driver
+attached by host:port: short, reconnect and short again, all PASS on the same two TNC processes (AWGN
+10 dB; connects 6.3-7.6 s, as the self-started rig). Not run on the hardware rig yet; the IONOS path
+is covered by ionos_ctl's own stand-in test below.
+
 ## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
 
 **What broke:** the remote rig's IONOS gets firmware Rev 2.06, whose USB-serial interface (for

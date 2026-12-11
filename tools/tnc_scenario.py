@@ -10,6 +10,17 @@ side: the lines on the command port, the bytes on the data port, and when they a
 
 Writes <out>/<scenario>/{summary.txt,events.log,alpha.log,bravo.log,serve.log} and prints one
 RESULT line per scenario. Exit code 0 only when every scenario passed.
+
+The hardware rig (station <-> IONOS HF simulator <-> station): attach to two TNCs already running on
+real audio, and set the IONOS over USB before each scenario (--channel / --snr-db / --cfo-hz become
+its preset, S:N and frequency offset; tools/ionos_ctl.py, firmware Rev 2.06+). Run the driver on the
+machine the IONOS is plugged into, so the host-side timings carry no remote-link delay:
+
+  tools/tnc_scenario.py --rig-alpha 127.0.0.1:8300 --rig-bravo pi5.local:8300 --ionos-port COM5 \
+      --scenario short,bulk_then_short --channel good --snr-db 15 --out rig_good15
+
+Each TNC must listen on an address the driver reaches (--bind). Scenarios that read a TNC's own log
+file or need a third station are skipped there, and the run says which.
 """
 import argparse
 import os
@@ -68,8 +79,9 @@ def free_port_pair():
 class Host:
     """One client attached to a TNC: command lines and data bytes, each timestamped."""
 
-    def __init__(self, name, port, log, t0):
+    def __init__(self, name, port, log, t0, host="127.0.0.1"):
         self.name = name
+        self.host = host
         self.log = log
         self.t0 = t0
         self.lines = []  # (t, line)
@@ -89,7 +101,7 @@ class Host:
         deadline = time.monotonic() + 15
         while True:
             try:
-                return socket.create_connection(("127.0.0.1", port), timeout=5)
+                return socket.create_connection((self.host, port), timeout=5)
             except OSError:
                 if time.monotonic() > deadline:
                     raise Fail(f"{self.name}: cannot connect to port {port}")
@@ -185,6 +197,14 @@ class Host:
         with self.lock:
             return len(self.lines)
 
+    def close(self):
+        for sock in (self.cmd, self.dat):
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+
     def seen(self, pred, start=0):
         with self.lock:
             return [(t, l) for t, l in self.lines[start:] if pred(l)]
@@ -231,6 +251,8 @@ class Rig:
         # A third station, CHARLIE, on the same channel (the monitor scenario's MONITOR ON TNC).
         self.monitor = monitor
         self.args = args
+        # The hardware rig: attach to two running TNCs instead of starting OTASim and TNCs.
+        self.attached = bool(args.rig_alpha)
         self.out = outdir
         os.makedirs(outdir, exist_ok=True)
         self.events = open(os.path.join(outdir, "events.log"), "w")
@@ -249,6 +271,8 @@ class Rig:
         self.log(f"METRIC {key}={value}")
 
     def start(self):
+        if self.attached:
+            return self.start_attached()
         a = self.args
         tokens = os.path.join(self.out, "tokens.conf")
         with open(tokens, "w") as f:
@@ -349,7 +373,55 @@ class Rig:
         self.bravo = station("bravo", "BRAVO")
         self.charlie = station("charlie", "CHARLIE") if self.monitor else None
 
+    def start_attached(self):
+        a = self.args
+        if a.ionos_port:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import ionos_ctl
+            preset = ionos_ctl.PRESET_CMD.get(a.channel)
+            if preset is None:
+                raise Fail(f"the IONOS has no '{a.channel}' channel ({', '.join(ionos_ctl.PRESET_CMD)})")
+            with ionos_ctl.open_port(a.ionos_port) as ser:
+                for cmd in (f"{preset}:{round(a.snr_db)}", f"OFFSET:{round(a.cfo_hz)}"):
+                    r = ionos_ctl.command(ser, cmd)
+                    self.log(f"IONOS {cmd}: reply={r.reply} ack={r.ack}")
+                    if not r.ok:
+                        raise Fail(f"IONOS refused {cmd}: reply={r.reply} ack={r.ack}")
+                st = ionos_ctl.command(ser, "STATUS")
+                if not st.ok:
+                    raise Fail("IONOS: no STATUS reply")
+                self.log(f"IONOS {st.reply}")
+                fields = ionos_ctl.parse_status(st.reply)
+                self.metric("ionos_rev", fields.get("REV"))
+                self.metric("ionos_input_mvpp", fields.get("INPUT_MVPP"))
+        self.t0 = time.monotonic()
+        stations = {}
+        for name, call, spec in (("alpha", "ALPHA", a.rig_alpha), ("bravo", "BRAVO", a.rig_bravo)):
+            host, _, port = spec.rpartition(":")
+            h = Host(call, int(port), self.log, self.t0, host=host)
+            # Whatever the previous scenario left: no session, no listening. Each host connection
+            # starts without a callsign, and LISTEN needs one; ABORT with no session answers WRONG.
+            h.command(f"MYCALL {call}")
+            h.command("ABORT")
+            h.command("LISTEN OFF")
+            stations[name] = h
+        time.sleep(3)  # an ABORTed session's DISCONNECT goes out first
+        self.alpha, self.bravo = stations["alpha"], stations["bravo"]
+        self.charlie = None
+
     def stop(self):
+        if self.attached:
+            for h in (getattr(self, "alpha", None), getattr(self, "bravo", None)):
+                if h is None:
+                    continue
+                try:
+                    h.command("ABORT", timeout=5)
+                    h.command("LISTEN OFF", timeout=5)
+                except Fail:
+                    pass
+                h.close()
+            self.events.close()
+            return
         for p in reversed(self.procs):
             if p.poll() is None:
                 p.send_signal(signal.SIGTERM)
@@ -1255,6 +1327,10 @@ def sc_monitor_file(rig):
         raise Fail(f"CHARLIE: MONITOR SAVE OFF -> {r}")
 
 
+# Scenarios the hardware rig cannot run: they read a TNC's own log file or start a station.
+ATTACH_UNSUPPORTED = {"bw_switch", "not_listening", "console", "monitor", "monitor_late",
+                      "monitor_file"}
+
 SCENARIOS = {
     "commands": sc_commands,
     "short": sc_short,
@@ -1357,6 +1433,13 @@ def main():
                    help="with --vox: the stations are not told their VOX delay (the pre-fix A/B arm)")
     p.add_argument("--out", required=True)
     p.add_argument("--verbose", action="store_true")
+    p.add_argument("--rig-alpha", default=None, metavar="HOST:PORT",
+                   help="hardware rig: attach to a running ALPHA TNC (command port) instead of "
+                        "starting OTASim and two TNCs; needs --rig-bravo")
+    p.add_argument("--rig-bravo", default=None, metavar="HOST:PORT")
+    p.add_argument("--ionos-port", default=None,
+                   help="hardware rig: the IONOS's serial port; each scenario sets its preset "
+                        "(--channel), S:N (--snr-db) and frequency offset (--cfo-hz)")
     p.add_argument("--bin-dir", default=None,
                    help="directory holding ultra_tnc and ota_simulator (default: <repo>/build; "
                         "build/Release on Windows)")
@@ -1369,10 +1452,18 @@ def main():
     if hasattr(signal, "SIGALRM"):
         signal.signal(signal.SIGALRM, on_alarm)
 
+    if bool(args.rig_alpha) != bool(args.rig_bravo):
+        sys.exit("--rig-alpha and --rig-bravo go together")
     names = list(SCENARIOS) if args.scenario == "all" else args.scenario.split(",")
     for n in names:
         if n not in SCENARIOS:
             sys.exit(f"unknown scenario {n}")
+    if args.rig_alpha:
+        skipped = [n for n in names if n in ATTACH_UNSUPPORTED]
+        if skipped:
+            print(f"# hardware rig: skipping {', '.join(skipped)} (they need the TNCs' own logs "
+                  "or a third station)", flush=True)
+        names = [n for n in names if n not in ATTACH_UNSUPPORTED]
     os.makedirs(args.out, exist_ok=True)
     ok = True
     for n in names:
