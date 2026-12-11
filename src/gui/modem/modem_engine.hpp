@@ -560,6 +560,8 @@ public:
 
     // MC-DPSK configuration
     int getMCDPSKCarriers() const { return mc_dpsk_config_.num_carriers; }
+    // The MC-DPSK geometry this engine renders and decodes (CTest SnrTruth locates its spans).
+    const MultiCarrierDPSKConfig& mcDpskConfig() const { return mc_dpsk_config_; }
 
     // §14.36 live decoder state for the GUI's RX panel. Reflects the descriptor-
     // driven rate switch from adaptive bursts (not just the negotiated rate).

@@ -742,6 +742,12 @@ if(TARGET ultra_modem_engine_tools)
     target_link_libraries(test_tx_ledger_hash PRIVATE ultra_modem_engine_tools)
     add_test(NAME TxLedgerHash COMMAND test_tx_ledger_hash)
     set_tests_properties(TxLedgerHash PROPERTIES TIMEOUT 300)
+    # Every SNR the receiver publishes for a frame against the truth: the clean span's in-band
+    # power over the added noise's, spans located on the production TX render.
+    add_executable(test_snr_truth test_snr_truth.cpp)
+    target_link_libraries(test_snr_truth PRIVATE ultra_modem_engine_tools)
+    add_test(NAME SnrTruth COMMAND test_snr_truth)
+    set_tests_properties(SnrTruth PROPERTIES LABELS slow TIMEOUT 1200)
 endif()
 
 add_executable(test_streaming_signal_policy test_streaming_signal_policy.cpp
