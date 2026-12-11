@@ -1045,6 +1045,14 @@ inline constexpr CodeRate kHandshakeMfskRate = CodeRate::R1_2;
 inline constexpr int kHandshakeMfskCodewords = 1;
 static_assert(17 + ConnectFrame::PAYLOAD_SIZE + 2 <= static_cast<size_t>(kHandshakeMfskCodewords) * 40,
               "a ConnectFrame must fit its M-FSK R1/2 frame");
+// The CONNECT wire image: a handshake frame's bytes as a fixed frame of `codewords` codewords carries
+// them. The v2 header's codeword count (byte 12) says `codewords`, and the header CRC (bytes 15-16,
+// over 0-14) and the frame CRC (the last two bytes) are recomputed over it. ConnectFrame::serialize
+// writes kConnectFrameCodewords, so the 2-codeword R1/4 frame passes unchanged and the one-codeword
+// frames (16-FSK, FAST: kHandshakeMfskCodewords) are re-stamped. A frame shorter than a v2 header + CRC,
+// or already carrying `codewords`, is returned as it is. The one builder of the patch: the encoder's
+// CONNECT frame and handshake_mfsk::wireBytes both call it.
+Bytes connectWireImage(const Bytes& frame_bytes, int codewords);
 // The DISCONNECT's seq, echoed by its ACK. NOT unique on an ACK: a selective ACK carries its cumulative
 // base, rx_base - 1, which is 0xFFFF while its receiver has nothing in order in the epoch (the session's
 // first frame lost, SelectiveRepeatARQ::sendSack), and ARQ sequence numbers wrap through it. Tell the

@@ -1278,6 +1278,21 @@ void ConnectFrame::setSrcCallsign(const std::string& call) {
     }
 }
 
+Bytes connectWireImage(const Bytes& frame_bytes, int codewords) {
+    Bytes tx = frame_bytes;
+    if (tx.size() >= DataFrame::HEADER_SIZE + DataFrame::CRC_SIZE && tx[12] != codewords) {
+        tx[12] = static_cast<uint8_t>(codewords);
+        const uint16_t hcrc = ControlFrame::calculateCRC(tx.data(), 15);
+        tx[15] = (hcrc >> 8) & 0xFF;
+        tx[16] = hcrc & 0xFF;
+        const size_t fcrc_offset = tx.size() - DataFrame::CRC_SIZE;
+        const uint16_t fcrc = ControlFrame::calculateCRC(tx.data(), fcrc_offset);
+        tx[fcrc_offset] = (fcrc >> 8) & 0xFF;
+        tx[fcrc_offset + 1] = fcrc & 0xFF;
+    }
+    return tx;
+}
+
 
 bool hasPhyMaskV1Capability(const ConnectFrame& frame) {
     if (frame.type == FrameType::CONNECT_ACK) {

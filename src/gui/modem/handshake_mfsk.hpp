@@ -40,22 +40,11 @@ inline bool fits(const MultiCarrierDPSKConfig& profile) {
     return dbpsk_symbols == mfsk_symbols && spacing >= 2.0f * mfsk.getSymbolRate();
 }
 
-// The handshake frame's bytes as the M-FSK frame carries them: the header's codeword count says
-// kHandshakeMfskCodewords, both CRCs recomputed. The encoder sends exactly these.
+// The handshake frame's bytes as the one-codeword frame (16-FSK or FAST) carries them: the CONNECT
+// wire image at kHandshakeMfskCodewords (protocol::v2::connectWireImage). The encoder sends exactly
+// these; the decoder rebuilds them to recognise a retry.
 inline Bytes wireBytes(const Bytes& frame_data) {
-    Bytes tx = frame_data;
-    if (tx.size() >= protocol::v2::DataFrame::HEADER_SIZE + 2 &&
-        tx[12] != protocol::v2::kHandshakeMfskCodewords) {
-        tx[12] = static_cast<uint8_t>(protocol::v2::kHandshakeMfskCodewords);
-        const uint16_t hcrc = protocol::v2::ControlFrame::calculateCRC(tx.data(), 15);
-        tx[15] = (hcrc >> 8) & 0xFF;
-        tx[16] = hcrc & 0xFF;
-        const size_t fcrc_offset = tx.size() - 2;
-        const uint16_t fcrc = protocol::v2::ControlFrame::calculateCRC(tx.data(), fcrc_offset);
-        tx[fcrc_offset] = (fcrc >> 8) & 0xFF;
-        tx[fcrc_offset + 1] = fcrc & 0xFF;
-    }
-    return tx;
+    return protocol::v2::connectWireImage(frame_data, protocol::v2::kHandshakeMfskCodewords);
 }
 
 // FAST HANDSHAKE FRAME (INV-HANDSHAKE-FAST-001): the same one-codeword R1/2 handshake frame

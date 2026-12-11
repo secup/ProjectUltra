@@ -1124,7 +1124,7 @@ Bytes StreamingEncoder::wireIdentity(const Bytes& frame_data) const {
 
 Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
     applyPendingNarrowbandControl();
-    Bytes tx_data = frame_data;  // Mutable copy for header patching
+    const Bytes& tx_data = frame_data;
 
     bool is_ofdm = protocol::isOFDMMode(mode_);
 
@@ -1141,20 +1141,9 @@ Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {
         }
 
         if (is_connect_frame) {
-            if (tx_data.size() >= v2::DataFrame::HEADER_SIZE &&
-                tx_data[12] != v2::kConnectFrameCodewords) {
-                tx_data[12] = v2::kConnectFrameCodewords;
-                uint16_t hcrc = v2::ControlFrame::calculateCRC(tx_data.data(), 15);
-                tx_data[15] = (hcrc >> 8) & 0xFF;
-                tx_data[16] = hcrc & 0xFF;
-                const size_t fcrc_offset = tx_data.size() - 2;
-                uint16_t fcrc = v2::ControlFrame::calculateCRC(tx_data.data(), fcrc_offset);
-                tx_data[fcrc_offset] = (fcrc >> 8) & 0xFF;
-                tx_data[fcrc_offset + 1] = fcrc & 0xFF;
-            }
-
             Bytes encoded = v2::encodeFixedFrame(
-                tx_data, CodeRate::R1_4, v2::kConnectFrameCodewords);
+                v2::connectWireImage(tx_data, v2::kConnectFrameCodewords), CodeRate::R1_4,
+                v2::kConnectFrameCodewords);
             LOG_MODEM(INFO, "[%s] MC-DPSK fixed CONNECT: %zu bytes -> %d CWs (%zu coded, frame_interleave=yes)",
                       log_prefix_.c_str(), tx_data.size(),
                       v2::kConnectFrameCodewords, encoded.size());

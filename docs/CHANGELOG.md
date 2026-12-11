@@ -13,6 +13,42 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: One CONNECT wire image (Layer 4 slice 4)
+
+**What was duplicated:** a handshake frame goes out as a fixed LDPC frame whose v2 header names its
+codeword count (byte 12), with the header CRC (bytes 15-16, over 0-14) and the frame CRC (last two
+bytes) over that count. The patch that re-stamps byte 12 and both CRCs was written twice: in
+`StreamingEncoder::encodeFrameBytes`'s MC-DPSK CONNECT branch (2 codewords, R1/4; a no-op in
+production, since `ConnectFrame::serialize` already writes `kConnectFrameCodewords`) and in
+`handshake_mfsk::wireBytes` (the one-codeword 16-FSK and FAST frames, `kHandshakeMfskCodewords`). The
+two copies had different size guards (>= 17 bytes, >= 19 bytes) that agree on every frame the encoder's
+branch admits (> 20 bytes).
+
+**What changed:** `v2::connectWireImage(bytes, codewords)` (`frame_v2.{hpp,cpp}`) is the one builder.
+The encoder's CONNECT branch encodes `connectWireImage(tx_data, kConnectFrameCodewords)`;
+`handshake_mfsk::wireBytes` is now its one-codeword wrapper (kept: the decoder,
+`streaming_mcdpsk_decode.cpp`, and CTest MfskJointCombining call it). `encodeFrameBytes` no longer copies its input
+(the copy existed only for the in-place patch). Byte-identical by construction: same guard on every
+admitted frame, same CRC ranges, same byte order.
+
+**Verification:**
+- Fresh Release configure + build.
+- Equivalence check (scratch program linked against `libultra_core.a`): the two old copies, verbatim,
+  against `connectWireImage` over 2,000 random frames at every length 0-80 bytes (byte 12 forced to 1
+  or 2 in half of them) and the real CONNECT / CONNECT_ACK / CONNECT_NAK frames: 282,006 cases, 0
+  mismatches (a negative control with the wrong codeword count finds 124,003).
+- CTest TxGolden passes; `tools/tx_golden_compare.sh` against the reference build (0ca09353): TX
+  IDENTICAL, 238 cases (they include the first CONNECT (2-codeword DBPSK) and its retry (16-FSK
+  through `wireBytes`), wideband and 500 Hz, with and without VOX; the FAST first CONNECT is not a TX
+  golden case: the equivalence check and CTest FastHandshake cover it).
+- Replay corpus (32 bundles, 476 frames): `--compare` IDENTICAL, 32/32 SAME.
+- `ctest --test-dir build --output-on-failure -j3`: 251/251 pass, including the 10 EngineTraceFixture
+  replays, ProtocolHarness, FastHandshake, MfskJointCombining, DualListenEngine and FrameV2.
+- MAP: §3 row "CONNECT wire image", §7 item 4e (consolidated 2→1), the shifted `parseCallsign` /
+  OFDM DATA refusal / FAST handshake rows' file:line.
+
+---
+
 ## 2026-12-11: FEC and framing, dead API (Layer 4 slice 2)
 
 **What was dead, and why it is provably unreachable** (no caller in src/, tools/ or tests/; the build
