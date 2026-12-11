@@ -61,17 +61,13 @@ struct ConnectionAdaptiveTestAccess {
         c.arq_.setCallsigns(c.local_call_, c.remote_call_);
         c.configureArqForCurrentDataMode();
     }
-    static void verdict(Connection& c, bool all_ok, float quality) {
-        c.updateRxAuthorityCommand(all_ok, quality);
-    }
+    static void verdict(Connection& c, bool all_ok) { c.updateRxAuthorityCommand(all_ok); }
     // A group's verdict with its geometry (k of m delivered, proven or not on the wire) and its
     // frames' EVM readings (dB, one per frame; empty: none measured).
     static void groupVerdict(Connection& c, uint8_t k, uint8_t m, bool proven,
                              const std::vector<float>& evm_db = {}) {
         c.burst_obs_frame_evm_db_ = evm_db;
-        c.updateRxAuthorityCommand(/*all_ok=*/k == m, /*quality=*/k == m ? 1.0f : 0.0f,
-                                   /*full_crater=*/k == 0,
-                                   static_cast<float>(k) / static_cast<float>(m), k, m, proven);
+        c.updateRxAuthorityCommand(/*all_ok=*/k == m, k, m, proven);
     }
     static uint8_t rxCmd(const Connection& c) { return c.rx_authority_cmd_; }
     // GROUP-SIZE gate: drive the clean-round streak and read
@@ -156,7 +152,7 @@ static bool test_clean_never_commands_down() {
     Connection c;
     TA::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.05f, Modulation::QAM8);
     c.noteBurstChannelMeasured();  // no SNR is an input: a stale-low meter cannot reach the verdict
-    TA::verdict(c, /*all_ok=*/true, /*quality=*/0.95f);
+    TA::verdict(c, /*all_ok=*/true);
     const uint8_t cur = coherentRungIndexFor(Modulation::QAM8, CodeRate::R2_3);
     if (TA::rxCmd(c) < cur)
         FAIL("clean-group verdict commanded below the working rung");
@@ -170,7 +166,7 @@ static bool test_no_observation_no_command() {
 
     Connection c;
     TA::makeConnectedOFDM(c, CodeRate::R3_4, 20.0f, 0.05f, Modulation::QPSK);
-    TA::verdict(c, true, 0.9f);
+    TA::verdict(c, true);
     if (TA::rxCmd(c) != kRungIdxNone) FAIL("commanded without an observation");
     PASS();
     return true;

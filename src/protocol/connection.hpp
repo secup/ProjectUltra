@@ -1319,11 +1319,6 @@ private:
     // Consecutive zero-progress resend rounds at the current rung (§1.1); reset on ANY
     // progress, on mode change (applyDataMode — a new era), enterConnected and reset().
     int zero_progress_rounds_ = 0;
-    // Consecutive escape drops with NO intervening ACK progress. Used to bound a
-    // collapse episode through a fade null; every escape itself uses synchronized
-    // MODE_CHANGE because silence does not prove descriptor receipt. Reset on any
-    // ACK progress (noteArqRoundOutcome) and at QSO boundaries.
-    int consecutive_escape_drops_ = 0;
     // Active trough-pacing hold (sender-local, ticks down in the CONNECTED tick BEFORE
     // runDeferredArqRefill; gates the turn refill — trigger #1. The slot-RTO trigger #2 is
     // gated by SelectiveRepeatARQ::deferPendingRetransmits armed alongside this).
@@ -1466,8 +1461,7 @@ private:
     // SENDER: last non-zero command index acted on (dedup — ACK repeats re-carry
     // the same command; obey once per distinct target).
     uint8_t tx_authority_last_obeyed_ = 0;
-    void updateRxAuthorityCommand(bool all_ok, float quality, bool full_crater = false,
-                                  float delivered_fraction = -1.0f,
+    void updateRxAuthorityCommand(bool all_ok,
                                   uint8_t delivered_frames = 0,
                                   uint8_t group_size = 0,
                                   bool geometry_proven = false);

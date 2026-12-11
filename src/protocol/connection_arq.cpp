@@ -113,20 +113,10 @@ void Connection::onBurstGroupReceived(uint16_t group_seq, const std::vector<Byte
     // the ARQ emits its tone-burst ACK (endGroupReceiveAndAck below), so the command
     // rides THIS ACK — the crater is visible to the sender one whole escape-detection
     // cycle (~2×RTO) earlier than its own zero-progress evidence.
-    // Delivered fraction for the goodput-graded crater predicate: frame_mask
-    // bits are the DELIVERED frames of this group (the full-crater arm below
-    // reads mask==0 as zero delivered), so popcount/group_size is the measured
-    // per-group delivery. Only meaningful with a known group size — pass -1
-    // otherwise so the predicate keeps its binary form.
+    // frame_mask bits are the DELIVERED frames of this group: k of the group's M.
     const uint8_t delivered_frames = static_cast<uint8_t>(
         std::min<unsigned>(std::popcount(frame_mask), group_size));
-    const float delivered_fraction =
-        (group_size > 0)
-            ? static_cast<float>(delivered_frames) / static_cast<float>(group_size)
-            : -1.0f;
-    updateRxAuthorityCommand(all_ok, quality, /*full_crater=*/!all_ok && frame_mask == 0,
-                             delivered_fraction, delivered_frames, group_size,
-                             geometry_proven);
+    updateRxAuthorityCommand(all_ok, delivered_frames, group_size, geometry_proven);
     // ALC RUNAWAY GUARD: a fully-failed group invalidates any
     // accumulated LOW-level streak — those readings were fade-trough artifacts,
     // not drive-starvation evidence (see the SACK-emit advisory gate).
@@ -673,7 +663,7 @@ void Connection::noteAnchoredBurstNoGroup(bool payload_seen) {
     // the lost descriptor leaves M unknowable; skip the selector observation
     // rather than inventing the latent controller's fallback 0/5 sample.
     if (connection_policy::shouldGradeAnchoredBackstopAsCrater(payload_seen)) {
-        updateRxAuthorityCommand(/*all_ok=*/false, /*quality=*/0.0f, /*full_crater=*/true);
+        updateRxAuthorityCommand(/*all_ok=*/false);
     } else if (payload_seen) {
         LOG_MODEM(INFO,
                   "Connection: ANCHORED-BURST selector observation withheld — "
