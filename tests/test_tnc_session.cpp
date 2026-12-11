@@ -169,17 +169,23 @@ struct Harness {
     FakeModemAdapter modem;
     std::vector<std::string> lines;
     std::vector<std::vector<uint8_t>> data_out;
+    // The operator-facing warnings (TNCSession::warnInertCommand), captured instead of logged.
+    std::vector<std::string> warnings;
     TNCSession session;
 
     Harness()
         : session(
               modem,
               [this](std::string_view line) { lines.emplace_back(line); },
-              [this](const std::vector<uint8_t>& bytes) { data_out.push_back(bytes); }) {}
+              [this](const std::vector<uint8_t>& bytes) { data_out.push_back(bytes); }) {
+        session.setWarningSinkForTesting(
+            [this](std::string_view line) { warnings.emplace_back(line); });
+    }
 
     void clear() {
         lines.clear();
         data_out.clear();
+        warnings.clear();
     }
 };
 
@@ -1209,6 +1215,45 @@ int main() {
         Harness h;
         h.session.handleControlLine("COMPRESSION BAD");
         expectLines(h, {"WRONG\r"});
+    });
+    // Accepted commands with no effect here still answer OK (mail clients send them at startup)
+    // and each says so in one warning line; live commands and refused ones warn nothing.
+    runner.run("every inert command is OK and warns once, naming itself", [] {
+        const std::vector<std::pair<std::string, std::string>> inert = {
+            {"CHAT ON", "CHAT ON"},           {"CHAT OFF", "CHAT OFF"},
+            {"CWID ON", "CWID ON"},           {"CWID OFF", "CWID OFF"},
+            {"PUBLIC ON", "PUBLIC ON"},       {"PUBLIC OFF", "PUBLIC OFF"},
+            {"P2P", "P2P"},                   {"P2P SESSION", "P2P"},
+            {"WINLINK", "WINLINK"},           {"WINLINK SESSION", "WINLINK"},
+            {"IGNOREKISSDCD", "IGNOREKISSDCD"}, {"IGNOREKISSDCD X Y", "IGNOREKISSDCD"},
+            {"RETRIES 10", "RETRIES"},        {"CALLINT 0", "CALLINT"},
+        };
+        for (const auto& [command, name] : inert) {
+            Harness h;
+            h.session.handleControlLine(command);
+            expectLines(h, {"OK\r"});
+            expect(h.warnings.size() == 1, command + ": one warning");
+            expect(h.warnings[0].rfind(name + " accepted, no effect: ", 0) == 0,
+                   command + ": warning names the command: " + h.warnings[0]);
+        }
+    });
+    runner.run("refused inert commands warn nothing", [] {
+        for (const char* command : {"CHAT MAYBE", "CWID MAYBE", "PUBLIC", "P2P OTHER",
+                                    "WINLINK OTHER", "RETRIES nope", "CALLINT -1"}) {
+            Harness h;
+            h.session.handleControlLine(command);
+            expectLines(h, {"WRONG\r"});
+            expect(h.warnings.empty(), std::string(command) + ": no warning");
+        }
+    });
+    runner.run("live commands warn nothing", [] {
+        Harness h;
+        for (const char* command : {"VERSION", "MYCALL N0CALL", "LISTEN ON", "LISTEN OFF",
+                                    "COMPRESSION TEXT", "COMPRESSION OFF", "BW500", "BW2300",
+                                    "BUFFER", "SN", "BITRATE", "STATS", "MONITOR OFF"}) {
+            h.session.handleControlLine(command);
+        }
+        expect(h.warnings.empty(), "no warning from a live command");
     });
     runner.run("CHAT ON is OK", [] {
         Harness h;

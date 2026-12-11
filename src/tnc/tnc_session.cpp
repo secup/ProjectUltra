@@ -3,6 +3,7 @@
 #include "protocol/compression.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ultra/display_safe.hpp"
+#include "ultra/logging.hpp"
 #include "ultra/version.hpp"
 
 #include <algorithm>
@@ -208,7 +209,7 @@ bool TNCSession::handleControlLine(std::string_view line) {
     } else if (command == "IGNOREKISSDCD") {
         cmdIgnoreKissDcd(args);
     } else if (command == "RETRIES" || command == "CALLINT") {
-        cmdIntegerNoop(args);
+        cmdIntegerNoop(command, args);
     } else if (command == "STATS") {
         cmdStats(args);
     } else if (command.rfind("BW", 0) == 0) {
@@ -1113,12 +1114,10 @@ void TNCSession::cmdChat(std::string_view args) {
     }
 
     const std::string mode = toUpper(tokens.front());
-    if (mode == "ON") {
-        chat_enabled_ = true;
+    if (mode == "ON" || mode == "OFF") {
         emitOK();
-    } else if (mode == "OFF") {
-        chat_enabled_ = false;
-        emitOK();
+        warnInertCommand("CHAT " + mode,
+                         "this TNC has no chat mode (SN reports run regardless; SENDMSG sends a message)");
     } else {
         emitWrong();
     }
@@ -1132,12 +1131,9 @@ void TNCSession::cmdCwid(std::string_view args) {
     }
 
     const std::string mode = toUpper(tokens.front());
-    if (mode == "ON") {
-        cwid_enabled_ = true;
+    if (mode == "ON" || mode == "OFF") {
         emitOK();
-    } else if (mode == "OFF") {
-        cwid_enabled_ = false;
-        emitOK();
+        warnInertCommand("CWID " + mode, "this TNC never sends a CW identification");
     } else {
         emitWrong();
     }
@@ -1190,6 +1186,7 @@ void TNCSession::cmdPublic(std::string_view args) {
     const std::string mode = toUpper(tokens.front());
     if (mode == "ON" || mode == "OFF") {
         emitOK();
+        warnInertCommand("PUBLIC " + mode, "this TNC has no public mode");
     } else {
         emitWrong();
     }
@@ -1199,6 +1196,7 @@ void TNCSession::cmdP2P(std::string_view args) {
     const auto tokens = splitWhitespace(args);
     if (tokens.empty() || (tokens.size() == 1 && toUpper(tokens.front()) == "SESSION")) {
         emitOK();
+        warnInertCommand("P2P", "every session is the same kind here");
     } else {
         emitWrong();
     }
@@ -1208,6 +1206,7 @@ void TNCSession::cmdWinlink(std::string_view args) {
     const auto tokens = splitWhitespace(args);
     if (tokens.empty() || (tokens.size() == 1 && toUpper(tokens.front()) == "SESSION")) {
         emitOK();
+        warnInertCommand("WINLINK", "every session is the same kind here");
     } else {
         emitWrong();
     }
@@ -1216,14 +1215,27 @@ void TNCSession::cmdWinlink(std::string_view args) {
 void TNCSession::cmdIgnoreKissDcd(std::string_view args) {
     (void)args;
     emitOK();
+    warnInertCommand("IGNOREKISSDCD", "this TNC has no KISS port");
 }
 
-void TNCSession::cmdIntegerNoop(std::string_view args) {
+void TNCSession::cmdIntegerNoop(std::string_view command, std::string_view args) {
     int value = 0;
     if (parseNonNegativeInt(args, value)) {
         emitOK();
+        warnInertCommand(command, command == "RETRIES"
+                                      ? "the link sets its own retries"
+                                      : "the link sets its own call timing");
     } else {
         emitWrong();
+    }
+}
+
+void TNCSession::warnInertCommand(std::string_view command, std::string_view reason) {
+    std::string line = std::string(command) + " accepted, no effect: " + std::string(reason);
+    if (warn_) {
+        warn_(line);
+    } else {
+        LOG_WARN("TNC", "%s", line.c_str());
     }
 }
 

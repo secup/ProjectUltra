@@ -1208,6 +1208,10 @@ int main(int argc, char** argv) {
              cfg.callsign.c_str(), cfg.bind_address.c_str(),
              static_cast<unsigned>(cfg.port), static_cast<unsigned>(cfg.port + 1),
              ultra::logLevelName(cfg.log_level));
+    // Options the operator set that this run ignores (inertOptionWarnings): said once, here.
+    for (const std::string& warning : ultra::tnc::config::inertOptionWarnings(cfg)) {
+        LOG_WARN("OPERATOR", "config: %s", warning.c_str());
+    }
     LOG_INFO("AUDIO",
              "TX drive (tx_drive=%.3f) now controls per-burst peak target, "
              "not post-mix attenuation. Previous tx_drive = 0.8 behavior is "

@@ -38,6 +38,19 @@ BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
 
+### BUG-TNC-CWID-NOT-SENT (open, 2026-12-11; Layer 9 slice 2) — P3: the TNC answers `CWID ON` with OK and never sends a CW identification
+
+- Evidence: `TNCSession::cmdCwid` (`src/tnc/tnc_session.cpp`) stored the flag in `cwid_enabled_`, which
+  nothing read (deleted 2026-12-11); no CW keyer exists anywhere in `src/` or `tools/`. A mail client
+  turns CW ID on for the operator, gets OK, and the station identifies only by the callsigns its
+  handshake frames carry (data frames carry 24-bit hashes).
+- Why a bug, not only an inert option: the host asked for an identification the TNC says it will
+  give. Whether a CW ID is needed is the operator's and the band's rule; the TNC must not claim one.
+- Since 2026-12-11 the TNC logs `CWID ON accepted, no effect: this TNC never sends a CW identification`.
+- Fix options: a CW ID at the end of a session (a keyed tone at the station's callsign, inside the
+  passband, with its own T/R timing), or answer `CWID ON` with WRONG. Either is a behaviour change
+  (the second changes a reply mail clients send at startup: check what they do on WRONG first).
+
 ### BUG-OFDM-CHANNEL-SNR-HIGH-READS-LOW (open, 2026-12-11; tools/rig_snr_truth.py) — P3: an OFDM burst member's channel SNR reads ~0.5 dB low from 20 dB up
 
 - Evidence: GUI gate AWGN seed 42 with `--record`, each OFDM burst member's journaled `channel_db`

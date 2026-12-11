@@ -13,6 +13,52 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The TNC warns about options and commands it accepts and ignores (Layer 9 slice 2)
+
+**What was broken:** `ultra_tnc` accepted options and host commands that change nothing, silently: an
+operator (or a mail client) setting one was told nothing. Found by reading every `Config` field's readers
+(`tools/ultra_tnc.cpp`) and every command handler (`src/tnc/tnc_session.cpp`):
+
+Inert host commands (reply `OK`, no effect):
+- `CHAT ON|OFF` (stored in `chat_enabled_`, read by nothing; SN reports run regardless since 2026-12-08);
+- `CWID ON|OFF` (stored in `cwid_enabled_`, read by nothing; no CW keyer exists: **BUG-TNC-CWID-NOT-SENT**,
+  the host is told OK to an identification the TNC never sends);
+- `PUBLIC ON|OFF`, `P2P [SESSION]`, `WINLINK [SESSION]`, `IGNOREKISSDCD ...`, `RETRIES <n>`, `CALLINT <n>`
+  (answered OK and nothing else: client compatibility).
+
+Inert options (config key / CLI flag):
+- `ofdm_config` / `--ofdm-config` always (read by nothing since the TNC runs StationCore, 2026-12-02, and
+  ignored before that: the NVIS preset was the same geometry; REMOVAL_BACKLOG R28);
+- `ota_host`, `ota_udp_host`, `token`, `station_id`, `session_id` without `--sim-audio`;
+- `audio_output`, `audio_input` with `--sim-audio`;
+- a PTT backend's settings while that backend is not the one keying (`makePttConfig` reads one:
+  `ptt_hamlib_model/port/baud/ptt` without `--ptt-hamlib`, `ptt_cat_host/port` without `--ptt-cat`,
+  `ptt_serial_baud/line`, `ptt_inactive_high` without `--ptt-serial-port`).
+
+Checked live (no warning): `--snr` (seeds the SNR used until a measured reading, `Connection::measured_snr_db_`),
+`--mod` / `--rate` (the forced profile), `--papr-reduction`, `--tx-drive` (with `--sim-audio` too),
+`--vox-delay-ms`, `COMPRESSION` (the data-port framing), `BW2750` (documented as `BW2300`).
+
+**What changed:**
+- `TNCSession::warnInertCommand` (`src/tnc/tnc_session.cpp`): each inert command still replies `OK`
+  (mail clients send them at startup; the TNC scenario's `commands` case pins those replies) and logs one
+  `LOG_WARN("TNC", "<CMD> accepted, no effect: <why>")`. `chat_enabled_` / `cwid_enabled_` deleted (no reader).
+- `inertOptionWarnings(const Config&)` (`tools/ultra_tnc_config.cpp`): one line per ignored option the
+  operator set (never one at its default); `ultra_tnc` logs each at startup as
+  `config: <option> has no effect: <why>` (`LOG_WARN`, OPERATOR). `Config::ofdm_config_set` records an
+  explicit `ofdm_config`. Help text and `ultra_tnc.conf.example` say `--ofdm-config` has no effect.
+- Docs: TNC_INTERFACE command list; MAP row "TNC inert options and commands warn" (and the stale
+  `tnc_session.cpp` / `ultra_tnc_config.cpp` line references of four other rows); KNOWN_BUGS
+  BUG-TNC-CWID-NOT-SENT; REMOVAL_BACKLOG R28 (`--ofdm-config`, KEEP: old config files must still load).
+
+Operator-only: no modem, protocol or host-reply change.
+
+**Verification:** CTest `TNCSession` (every inert command is OK and warns once naming itself; refused
+forms and 13 live commands warn nothing) and `UltraTNCConfig` (a default config is silent; each inert
+option warns, each live one does not, an option on the backend that reads it does not); full ctest below.
+`ultra_tnc --ofdm-config nvis --token abc --ptt-cat-port 4533` logs the three warnings. The TNC sweep was
+not run (this changes no protocol or simulator path).
+
 ## 2026-12-11: Frontend and tool docs say what the code does (Layer 9 slice 1)
 
 **What was broken:** the frontend docs described a station that no longer exists. Each statement below

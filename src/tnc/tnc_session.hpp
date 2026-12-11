@@ -16,6 +16,7 @@ class TNCSession {
 public:
     using EmitFn = std::function<void(std::string_view line)>;
     using DataOutFn = std::function<void(const std::vector<uint8_t>&)>;
+    using WarnFn = std::function<void(std::string_view line)>;
 
     TNCSession(ModemAdapter& modem, EmitFn cmd_emit, DataOutFn data_out);
 
@@ -60,18 +61,21 @@ public:
     static std::vector<uint8_t> encodePayloadForWire(
         const std::vector<uint8_t>& payload, bool compression_enabled);
 
+    // Where the warning for an accepted command that has no effect goes (warnInertCommand).
+    // Default: the log (LOG_WARN, category TNC). Tests capture it here.
+    void setWarningSinkForTesting(WarnFn sink) { warn_ = std::move(sink); }
+
 private:
     ModemAdapter& modem_;
     EmitFn cmd_emit_;
     DataOutFn data_out_;
+    WarnFn warn_;
 
     State state_ = State::IDLE;
     std::string mycall_;
     std::vector<std::string> secondary_calls_;
     int bandwidth_hz_ = kDefaultBandwidthHz;
     bool compression_enabled_ = false;
-    bool chat_enabled_ = false;
-    bool cwid_enabled_ = false;
     bool pending_inbound_ = false;
     // The host's standing LISTEN ON (until LISTEN OFF). A session that ends returns to listening,
     // not READY, so a second call the modem accepts still reaches the host
@@ -212,7 +216,11 @@ private:
     void cmdP2P(std::string_view args);
     void cmdWinlink(std::string_view args);
     void cmdIgnoreKissDcd(std::string_view args);
-    void cmdIntegerNoop(std::string_view args);
+    void cmdIntegerNoop(std::string_view command, std::string_view args);
+    // An accepted command that changes nothing here (CHAT, CWID, PUBLIC, P2P, WINLINK,
+    // IGNOREKISSDCD, RETRIES, CALLINT): the host still gets OK - mail clients send them at
+    // startup - and the operator gets one warning line saying it had no effect.
+    void warnInertCommand(std::string_view command, std::string_view reason);
     void cmdStats(std::string_view args);
 
     void flushDataTxBuffer();
