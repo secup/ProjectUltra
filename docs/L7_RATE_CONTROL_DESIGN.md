@@ -119,7 +119,26 @@ Here:
 
 The picked rung is the `argmax_r P_r * goodput_r` among those that clear the rule, so the pick and the gate are one decision and cannot disagree.
 
-**Your case under this rule.** At a reading of -0.4 dB on AWGN, the posterior's mass above the QPSK R1/4 follow floor (2.5 dB on the data scale) is tiny for any sigma near 1-1.5 dB. The receiver stays on MC-DPSK and the log says why ("P = 0.02 < p* = 0.4"), with or without a physical reading.
+**The AWGN 2 dB case (corrected after review).** The first draft concluded that a -0.4 dB reading keeps the link
+on MC-DPSK. That is wrong, and that rule would fail the proof gate. mac dev's GUI A/B at AWGN dial 2 dB, 8 KB
+(q1c-sanity, docs fc7db09f):
+- every up-crossing came from a 16-FSK-F burst (selection -3.5 dB on its scale), never from DQPSK (-0.4 on its own);
+- sessions that crossed ran 290-530 bps;
+- the session that stayed on DQPSK ran 90 bps until it fell back to 16-FSK-F and crossed at 306 s (362 s for the file, against 139 s).
+
+So at dial 2 OFDM R1/4 decodes and pays 3-6x. The -3.5 and the -0.4 are the same channel on two reading scales,
+which is exactly what `channelSnrDb` must map. Consequences:
+- **`g50(r, class)` for the follow is calibrated on measured decode** on the channel scale (forced-rung GUI runs),
+  not on the 2.5 dB follow floor, which is a data-scale threshold from BUG-FOLLOW-ENTRY-TWO-SCALES.
+- **Slice 6's golden grid and slice 8's proof include AWGN dial 1, 2 and 3** with their measured outcomes. Dial 2
+  must cross.
+
+**Sigma near the floor.** The physical reading is unbiased with sigma ~1.5 dB only above ~0 dB of excess power.
+Below that, the noise-reference error dominates: a 1 dB under-estimate of N at a true physical -3 dB reads -0.5.
+Sigma is modelled as growing as the excess falls to 0 (`P_rx/N - 1`, the power-ratio estimator's propagated
+error), not as a constant. This matters once BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED is fixed (mac's
+`phys-gate`): CRC-passed frames will then publish physical readings down to 0 dB of excess, and today's
+"not physically bounded" block on every DQPSK crossing at dial 1-3 goes away.
 
 The down-crossing (#10, #13) gets the mirror rule: leave OFDM when `P(OFDM rung floor delivers)` falls below the same cost ratio, with the silence evidence (empty groups, RTO rounds) as observations of g, not as counts.
 
@@ -136,13 +155,16 @@ The down-crossing (#10, #13) gets the mirror rule: leave OFDM when `P(OFDM rung 
 
 ## 5. Open questions for review
 
-- Q1: §3's "to verify". Partial answer from the code: `streaming_sync_acquisition.cpp:279` routes the data-aided
+- Q1 (fields settled in review: `SnrReading` already carries `data_aided` = `mcdpsk_snr_routed_data_aided`, via
+  `frameSnrReading` in streaming_decoder.hpp, and `physical_db` from `has_physical_snr_db`; no new field). Partial answer from the code: `streaming_sync_acquisition.cpp:279` routes the data-aided
   reading only when the frame decoded (`result.success`); otherwise the same `MCDPSK_IN_BAND` tag carries the
   single-fade-state training snapshot, which no CRC verified. The reading's flag (`mcdpsk_snr_routed_data_aided`)
-  must therefore travel in `SnrReading` so §3 can tell the two apart. Still open: which of the two the 18-40 dB
+  is the one §3 reads to tell the two apart. Still open: which of the two the 18-40 dB
   dip readings were. If they were CRC-routed, the lower-bound model fails on fading (a fade-averaged linear mean
   over a frame that straddles the dip's end), and §3 needs the physical cross-check after all. Your corpus
   re-record can answer it: grep `MC-DPSK SNR: training=.. data_aided=.. (routed=..)` in a dip run.
-- Q2: moving #12 (escape) to the receiver changes behaviour on a link whose ACK path works but whose receiver EVM looks fine for a frame that keeps failing (a pathological frame: a tone, a spur). Keep a sender fallback only when the same frame fails at least N heard rounds AND the receiver's command did not move? I propose yes, as a labelled safety net counted in the journal.
-- Q3: sticky steady at the sender (§2) versus a wire bit (Layer 4).
+- Q2 (decided): the sender's stuck-frame escape stays as a labelled safety net until the receiver-side observation
+  is proven on the GUI, then is deleted in its own slice.
+- Q3 (decided): steady is sticky at the sender. That slice's proof reports the airtime it costs today: the extra
+  descriptors per 500 Hz session.
 - Q4: cw per frame commanded by the receiver needs a word the tone ACK does not have. Until Layer 4 gives it one, the sender keeps choosing cw, but from the CONNECT-time value and the command's rung, not from its local SNR.
