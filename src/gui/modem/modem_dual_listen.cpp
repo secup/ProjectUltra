@@ -252,7 +252,7 @@ void ModemEngine::setIdleReceiveReason(std::atomic<bool>& reason, bool active, c
     if (!idle_rx_) {
         idle_rx_ = std::make_unique<StreamingDecoder>();
         idle_rx_->setStationClock(&clock_);
-        idle_rx_->setRealTimeAudio(true);
+        idle_rx_->setRealTimeAudio(rx_real_time_audio_.load());
         idle_rx_->setNoiseFloorSource(&spectral_carrier_sense_);
         idle_rx_->setLogPrefix(log_prefix_.str() + "/idle");
         // Every decoded result passes onIdleReceiverFrame, which keeps what a reason asks for.
@@ -355,8 +355,16 @@ void ModemEngine::stopRxIdleThread() {
     if (idle_rx_) idle_rx_->clearShutdown();
 }
 
+void ModemEngine::setRealTimeAudioForTesting(bool on) {
+    rx_real_time_audio_.store(on);
+    for (int slot = 0; slot < 2; ++slot) {
+        if (StreamingDecoder* decoder = streaming_decoder_.slot(slot)) decoder->setRealTimeAudio(on);
+    }
+    // The idle receiver is built (unlocked) on the protocol thread; it reads the flag when it is.
+}
+
 void ModemEngine::applyStoredDecoderSettings(StreamingDecoder* decoder) {
-    decoder->setRealTimeAudio(true);
+    decoder->setRealTimeAudio(rx_real_time_audio_.load());
     decoder->setLogPrefix(decoder == streaming_decoder_.slot(1) ? log_prefix_.str() + "/listen"
                                                                  : log_prefix_.str());
     if (soft_combine_buffer_) decoder->setSoftCombineBuffer(soft_combine_buffer_);

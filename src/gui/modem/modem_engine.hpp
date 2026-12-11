@@ -221,6 +221,12 @@ public:
         return {last_tx_waveform_, last_tx_modulation_};
     }
     bool peerCfoKnownForTesting() const { return peer_cfo_known_.load(); }
+    // Real-time audio (the default): a decoder that falls behind live sheds the oldest unsearched
+    // audio (SyncController LOAD-SHED, BUG-DECODE-BACKLOG). A test whose verdict is not the
+    // machine's speed turns it off: the session's decoder slots now, any receive decoder built
+    // later (a sanitizer build on a slow runner decodes slower than real time; CTest
+    // ResetFeedRaceGroupSize).
+    void setRealTimeAudioForTesting(bool on);
     // The receiver's session CFO knowledge: each decoder slot's CFO tracker (a dual-listen flip
     // swaps roles, not objects; a sender's offset is the link's, whatever waveform it uses) and
     // the peer CFO. A station never needs it: its receiver hears only its peer. A monitor's
@@ -748,6 +754,7 @@ private:
     mutable std::recursive_mutex tx_mutex_;
     protocol::WaveformMode last_tx_waveform_ = protocol::WaveformMode::MC_DPSK;  // under tx_mutex_
     Modulation last_tx_modulation_ = Modulation::DBPSK;                         // under tx_mutex_
+    std::atomic<bool> rx_real_time_audio_{true};  // setRealTimeAudioForTesting
     mutable std::vector<Bytes> last_tx_ledger_;  // lastTxLedgerForTesting(), under tx_mutex_
 
     // RX chain: streaming_decoder_ (its own waveform and codec); no separate demodulator here.

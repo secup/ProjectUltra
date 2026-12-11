@@ -13,6 +13,34 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: ResetFeedRaceGroupSize scores its race, not the machine's speed (test fix)
+
+**What broke:** the Sanitizer (linux) CI job failed `ResetFeedRaceGroupSize`: "1 of 2 bursts whole
+after the race (0 of 3 during it; 1 groups, 0 frames)". The decoder's own log shows why. On that
+runner (its sanitizer step took 98 min, against 52 the run before) the ASAN decoder searched ~0.75 s of
+audio in 0.7-0.8 s, beside the dual-listen decoder and three other tests. It fell behind live and the
+production load-shed (`SyncController`, stay within 2 s of the antenna, BUG-DECODE-BACKLOG) skipped
+0.4 s that held the last group's start. It then locked mid-burst on a member's LTS as a group start
+and waited 58 s for audio past the end of the test's stream; nothing was fed after the stream's 0.5 s
+tail. The race itself was not involved.
+
+**What changed (test only, behaviour unchanged):**
+- `ModemEngine::setRealTimeAudioForTesting(bool)`: the engine's real-time flag (default on) is now
+  one member, read wherever it sets a receive decoder up (`applyStoredDecoderSettings`, the idle
+  receiver). The hook sets it and the session's two decoder slots. Production never calls it.
+- The test turns the shed off. Its verdict is the race's effect on the decoder, not whether the
+  machine decodes in real time.
+- It keeps feeding the noise floor in real time while it waits, as a sound card does.
+- It scores the clean bursts by group sequence: before, a raced burst that a lagging decoder
+  completed after the race counted as a clean one.
+
+**Verification:** ResetFeedRaceGroupSize PASS alone and as 8 concurrent copies (Release), as 6 and 32
+concurrent copies of an ASAN/UBSAN build (the CI sanitizer flags): 32/32 PASS, no primary shed, the
+slowest search 153 ms. No local run fell behind live as the CI runner did, so the slow path this fixes
+was not reproduced here; the CI sanitizer job is its check. ResetFeedRace family 11/11.
+
+---
+
 ## 2026-12-11: Every delivered frame carries its own fading measurement (INV-FADING-EVIDENCE-001; BUG-FADING-CLASS-LATCHED-AT-CONNECT step 1)
 
 **What was missing:** the protocol's channel class (AWGN / fading) is set at CONNECT and never moves

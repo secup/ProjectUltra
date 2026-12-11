@@ -14,6 +14,7 @@
 #include "protocol/frame_v2.hpp"
 
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -312,12 +313,24 @@ int main() {
         rx.setLogPrefix("BRAVO");
         rx.setSynchronousMode(false);
         rx.joinConnectedSession(protocol::WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_2);
+        // The verdict is the race's effect on the decoder, not the machine's speed: a sanitizer build
+        // on a slow runner decodes slower than real time, and the real-time load-shed (stay within
+        // 2 s of live) then skipped the last group's start (CI 2026-12-11: "1 of 2 bursts whole").
+        rx.setRealTimeAudioForTesting(false);
+        // Each burst's group sequence is b + 1; the clean bursts are scored by sequence, so a raced
+        // burst a lagging decoder completes after the race ends is never counted as a clean one.
         std::atomic<int> groups{0}, complete{0};
-        rx.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>&, bool all_ok, float, uint16_t,
-                                     uint8_t, bool) {
+        std::atomic<uint32_t> whole_seqs{0};
+        rx.setBurstGroupCallback([&](uint16_t seq, const std::vector<Bytes>&, bool all_ok, float,
+                                     uint16_t, uint8_t, bool) {
             groups.fetch_add(1);
-            if (all_ok) complete.fetch_add(1);
+            if (all_ok) {
+                complete.fetch_add(1);
+                if (seq < 32) whole_seqs.fetch_or(1u << seq);
+            }
         });
+        uint32_t clean_seqs = 0;
+        for (int b = kBursts - kCleanBursts; b < kBursts; ++b) clean_seqs |= 1u << (b + 1);
         std::atomic<int> frames{0};
         rx.setRawDataCallback([&](const Bytes&, bool) { frames.fetch_add(1); });
         std::atomic<bool> done{false};
@@ -342,19 +355,30 @@ int main() {
         feed(0, clean_from);
         done.store(true);
         session.join();
-        const int raced = complete.load();
         feed(clean_from, ofdm.size());
-        // Bounded by work: returns as soon as both clean groups are in; the ceiling only lengthens
-        // a failure (a sanitizer build's decoder can trail the feed by many seconds).
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-        while (complete.load() < raced + kCleanBursts && std::chrono::steady_clock::now() < until) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        // A sound card keeps delivering audio after the last burst: the wait feeds the noise floor
+        // in real time. Bounded by work: it returns as soon as both clean groups are in; the ceiling
+        // only lengthens a failure (a sanitizer build's decoder can trail the feed by seconds).
+        std::vector<float> tail(kChunk);
+        size_t tail_fed = 0;
+        const auto tail_t0 = std::chrono::steady_clock::now();
+        const auto until = tail_t0 + std::chrono::seconds(60);
+        while ((whole_seqs.load() & clean_seqs) != clean_seqs &&
+               std::chrono::steady_clock::now() < until) {
+            for (auto& v : tail) v = static_cast<float>(noise(rng));
+            rx.feedAudio(tail.data(), tail.size());
+            tail_fed += tail.size();
+            std::this_thread::sleep_until(tail_t0 +
+                                          std::chrono::microseconds(tail_fed * 1000000 / kFs));
         }
         rx.setConnected(false);
-        const bool ok = complete.load() - raced == kCleanBursts;
-        std::printf("%s %d of %d bursts whole after the race (%d of %d during it; %d groups, %d frames); "
+        const uint32_t whole = whole_seqs.load();
+        const int clean_whole = static_cast<int>(std::bitset<32>(whole & clean_seqs).count());
+        const int raced_whole = static_cast<int>(std::bitset<32>(whole & ~clean_seqs).count());
+        const bool ok = clean_whole == kCleanBursts;
+        std::printf("%s %d of %d bursts whole after the race (%d of %d raced ones; %d groups, %d frames); "
                     "data mode set %lld times from another thread\n",
-                    ok ? "[PASS]" : "[FAIL]", complete.load() - raced, kCleanBursts, raced,
+                    ok ? "[PASS]" : "[FAIL]", clean_whole, kCleanBursts, raced_whole,
                     kBursts - kCleanBursts, groups.load(), frames.load(), sets.load());
         return ok ? 0 : 1;
     }
