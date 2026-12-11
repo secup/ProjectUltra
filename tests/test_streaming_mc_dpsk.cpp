@@ -1228,8 +1228,16 @@ bool runListenerGateClearedByCompletedTurn(bool clear_on_turn_end = true, int fe
 // The fading index's two terms (measurement only, StreamingDecoder::getLastFadingComponents): a
 // CONNECT - the DBPSK frame and the 16-FSK retry - decoded through the production decoder publishes
 // both, they sum to the published index, and on AWGN neither term reads as fading.
-bool runFadingComponents(bool mfsk, const Bytes& serialized) {
-    const char* name = mfsk ? "fading components (16-FSK CONNECT)" : "fading components (DBPSK CONNECT)";
+//
+// static_shape: the received audio also passes a STATIC frequency-selective response, y = x + 0.5 x[n - 10]
+// (gain 1.4 at 500 Hz falling to 0.5 at ~2400 Hz, 10 samples: no inter-symbol spill) - a receiver's IF filter, a still two-path
+// channel. A fixed gain cannot make a carrier's power vary in time: the temporal term must stay at the
+// AWGN level. 16-FSK sends one tone per symbol, so about the frame mean the tones' gains read as time
+// variation (0.07-0.11 behind a real IF filter until INV-MFSK-TONE-TEMPORAL-001, 2026-12-11).
+bool runFadingComponents(bool mfsk, const Bytes& serialized, bool static_shape = false) {
+    const std::string name = std::string(mfsk ? "fading components (16-FSK CONNECT)"
+                                              : "fading components (DBPSK CONNECT)") +
+                             (static_shape ? " behind a static ripple" : "");
     auto cfg = mc_dpsk_presets::level8();
     cfg.samples_per_symbol = 1024;
     StreamingEncoder encoder;
@@ -1247,6 +1255,11 @@ bool runFadingComponents(bool mfsk, const Bytes& serialized) {
     channel.configure(20.0f, ultra::ota_channel_core::ChannelType::AWGN);
     channel.transmitFromA(audio);
     audio = channel.receiveForB(audio.size());
+    if (static_shape) {
+        std::vector<float> y(audio.size());
+        for (size_t n = 0; n < audio.size(); ++n) y[n] = audio[n] + (n >= 10 ? 0.5f * audio[n - 10] : 0.0f);
+        audio.swap(y);
+    }
 
     StreamingDecoder decoder;
     decoder.setLogPrefix("TEST");
@@ -1274,10 +1287,12 @@ bool runFadingComponents(bool mfsk, const Bytes& serialized) {
     const float index = decoder.getLastFadingIndex();
     // AWGN 20 dB from the bare encoder: frequency ~0.002 and temporal ~0.03 (DBPSK), both ~0.001-0.003
     // (16-FSK). Through the production TX chain (TX filter, control clip, peak level) the index reads
-    // ~0.09 (docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md): that floor is the transmitter's, not the
-    // decoder's. 0.13 is the AWGN class boundary.
+    // ~0.04 / 0.003 (tools/lowsnr_floor --connect; the ~0.09 once read there was the tool's own receive
+    // FIR). 0.13 is the AWGN class boundary. Behind the static ripple the frequency term reads the shape
+    // (any value); the temporal term stays at the AWGN level: 16-FSK < 0.02, DBPSK < 0.06.
+    const float temporal_max = static_shape ? (mfsk ? 0.02f : 0.06f) : 0.13f;
     if (std::fabs(frequency + temporal - index) > 1e-4f || frequency < 0.0f || temporal < 0.0f ||
-        frequency >= 0.13f || temporal >= 0.13f) {
+        (!static_shape && frequency >= 0.13f) || temporal >= temporal_max) {
         std::cout << "FAIL: " << name << " frequency " << frequency << " + temporal " << temporal
                   << " vs index " << index << "\n";
         return false;
@@ -1321,6 +1336,8 @@ int main() {
                      connect_serialized, v2::FrameType::CONNECT)) return 1;
     if (!runFadingComponents(false, connect_serialized)) return 1;
     if (!runFadingComponents(true, connect_serialized)) return 1;
+    if (!runFadingComponents(false, connect_serialized, true)) return 1;
+    if (!runFadingComponents(true, connect_serialized, true)) return 1;
     if (!runEncoderRefusesDataOutsideCompact()) return 1;
     if (!runContinuousBurstLoopback()) return 1;
     if (!runControlFrameConstellationRetry(Modulation::DQPSK, Modulation::DBPSK)) return 1;

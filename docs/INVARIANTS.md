@@ -2945,6 +2945,25 @@ lock-order edge; a callback may replace its own slot).
 running. Prove with `ULTRA_RESET_FEED_MODE=callbacks build/tests/test_reset_feed_race` (CTest
 `ResetFeedRaceCallbacks`) under TSan.
 
+### INV-MFSK-TONE-TEMPORAL-001: the 16-FSK temporal fading term is each tone's variation about its own mean (2026-12-11)
+**Rule:** `updateMfskFadingIndices` (`src/psk/multi_carrier_dpsk.cpp`) measures the temporal term on the decided
+tone's power E about EACH TONE'S OWN MEAN, pooled over the tones (confident symbols, posterior >= 0.9):
+- tone m's n_m cells give SS_m = sum (E - mean_m)^2; the noise's share of a cell's variance is
+  v_m = `noiseVarianceOfPower(g_m, a2_m)` with a2_m = mean_m - s2 g_m;
+- fade_var = sum_m [SS_m - (n_m - 1) v_m] / sum_m (n_m - 1); index 0.5 sqrt(fade_var) / a2 (frame a2);
+- tones seen once drop out (no within-tone degree of freedom).
+E[SS_m] = (n_m - 1) Var_m exactly, and v_m is linear in the tone's signal estimate, so the numerator has mean
+zero on a non-fading channel for ANY n_m: the null does not depend on the frame's length (16-FSK CONNECT,
+16-FSK, 16-FSK-F frames alike) and needs no tuned offset.
+
+**Why:** 16-FSK sends one tone per symbol. About the frame mean, a fixed gain per tone (a receiver's IF filter, a
+still multipath response) reads as time variation: 0.003 -> 0.072 behind 100-2900 Hz, 0.111 behind 300-2400 at
+30 dB AWGN, and 9-10 of 10 clean CONNECTs classed fading (BUG-FADING-INDEX-IF-FILTER). A static gain cannot
+make a tone's power vary in time. DBPSK's temporal term was already per carrier and is unchanged.
+
+**Test:** CTest `StreamingMCDPSK` "fading components (16-FSK CONNECT) behind a static ripple" (y = x + 0.5 x[n-10]:
+temporal 0.30 before, 0.007 now; limit 0.02).
+
 ### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)
 **Rule:** the 16-FSK soft metric reads cell (s, m) over the noise n_s g_m and against the signal A_m^2
 (`estimateMfskToneLevels`, `src/psk/multi_carrier_dpsk.cpp:566`).

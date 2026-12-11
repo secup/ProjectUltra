@@ -104,6 +104,12 @@ On DBPSK the temporal term does not depend on the filter (0.035-0.045). On 16-FS
 symbol turns the filter's gain across the tones into time variation. "Temporal alone" therefore holds
 for DBPSK only. For 16-FSK the temporal statistic must first normalise each tone by its own mean power
 (a src/psk change; ping mac dev first).
+**UPDATE 2026-12-11 (win/mfsk-tone-temporal):** the 16-FSK temporal term is now per tone
+(INV-MFSK-TONE-TEMPORAL-001). Clean CONNECTs classed fading (index >= 0.13), 16-FSK, 10 per SNR at -6/0/10/30 dB:
+behind 100-2900 Hz 37/40 -> 6/40 (all 6 at -6 dB); behind 300-2400 40/40 -> 11/40 (8 at -6, 3 at 0). ITU Good
+37/38 and Moderate 39/39 unchanged. What is left is the FREQUENCY term (0.064-0.10 behind these filters) and
+low-SNR spread. DBPSK is unchanged (bit-identical readings); its frequency term carries the filter
+(0.066-0.16): the CFAR / temporal-only classification is still open.
 
 **Effect.** Every in-session consumer that reads the raw index against 0.13 treats the clean link as
 fading: the tone-ACK staircase (a 408 ms ACK becomes 850 ms at 1-13 dB) and the coherence-adjusted

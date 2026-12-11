@@ -800,8 +800,16 @@ std::vector<float> MultiCarrierDPSKDemodulator::computeMfskSoftBits(MfskFrame& f
 
 // Fading index, noise-corrected. At the decided tone E = |a + n|^2 with n ~ CN(0, s2): without
 // fading E has mean a^2 + s2 and variance 2 a^2 s2 + s2^2. Only the variance beyond that is the
-// channel's. Temporal: the excess variance of E over the frame (confident symbols only, so a
-// wrong tone decision is not read as a fade), as an amplitude CV ~ power CV / 2. Frequency:
+// channel's. Temporal (INV-MFSK-TONE-TEMPORAL-001, 2026-12-11): the excess variance of E about EACH
+// TONE'S OWN MEAN, pooled over the tones (confident symbols only, so a wrong tone decision is not
+// read as a fade), as an amplitude CV ~ power CV / 2. One tone per symbol: about the frame mean, a
+// receiver's IF filter (a fixed gain per tone) read as time variation - 0.003 -> 0.07 behind 2.8 kHz,
+// 0.11 behind 300-2400 at 30 dB AWGN (BUG-FADING-INDEX-IF-FILTER). The tone means are estimated from
+// the same cells: tone m's n_m cells give SS_m = sum (E - mean_m)^2 with E[SS_m] = (n_m - 1) Var_m
+// exactly (independent cells), so the pooled numerator sum_m [SS_m - (n_m - 1) v_m] has mean ZERO on a
+// non-fading channel for any n_m - 16-FSK and 16-FSK-F frames alike - where v_m, the noise's share
+// of tone m's cell variance, is linear in the tone's signal estimate (so unbiased with it). Tones
+// seen once carry no within-tone degree of freedom and drop out. Frequency:
 // the per-tone mean powers' spread beyond their estimation variance. At low SNR the raw
 // amplitude spread is all noise: uncorrected, AWGN reads 0.55-0.8 (a fading class) at -4..-10 dB,
 // which moves the connect pick to its fading threshold.
@@ -812,9 +820,9 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
     const double s2 = f.s2;
     const NoiseLevelProfile& noise_prof = f.noise_prof;
     const std::vector<double>& post = f.post;
-    std::vector<double> tone_sum(m_sz, 0.0);
+    std::vector<double> tone_sum(m_sz, 0.0), tone_sq(m_sz, 0.0);
     std::vector<int> tone_n(m_sz, 0);
-    double e_sum = 0.0, e_sq = 0.0;
+    double e_sum = 0.0;
     int n_conf = 0;
     for (size_t s = 0; s < nsym; ++s) {
         size_t best = 0;
@@ -824,9 +832,9 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
         if (post[s * m_sz + best] < 0.9) continue;
         const double e = E[s * m_sz + best];
         e_sum += e;
-        e_sq += e * e;
         ++n_conf;
         tone_sum[best] += e;
+        tone_sq[best] += e * e;
         ++tone_n[best];
     }
     temporal_fading_index_ = 0.0f;
@@ -838,8 +846,20 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
         // included (a crash is not a fade).
         const double noise_var = noise_prof.valid ? noise_prof.noiseVarianceOfPower(1.0, a2_hat)
                                                   : 2.0 * a2_hat * s2 + s2 * s2;
-        const double var_e = std::max(0.0, e_sq / n_conf - mean_e * mean_e);
-        const double fade_var = std::max(0.0, var_e - noise_var);
+        double excess_ss = 0.0;
+        int dof = 0;
+        for (size_t m = 0; m < m_sz; ++m) {
+            if (tone_n[m] < 2) continue;
+            const double mean_m = tone_sum[m] / tone_n[m];
+            const double g_m = f.tone_g.empty() ? 1.0 : f.tone_g[m];
+            const double a2_m = std::max(mean_m - s2 * g_m, 1e-3 * s2);
+            const double v_m = noise_prof.valid ? noise_prof.noiseVarianceOfPower(g_m, a2_m)
+                                                : 2.0 * a2_m * s2 * g_m + s2 * s2 * g_m * g_m;
+            const double ss_m = std::max(0.0, tone_sq[m] - tone_n[m] * mean_m * mean_m);
+            excess_ss += ss_m - (tone_n[m] - 1) * v_m;
+            dof += tone_n[m] - 1;
+        }
+        const double fade_var = dof > 0 ? std::max(0.0, excess_ss / dof) : 0.0;
         temporal_fading_index_ = static_cast<float>(0.5 * std::sqrt(fade_var) / a2_hat);
         // Per-tone mean power minus the noise, shrunk toward the frame mean by its estimation
         // variance (tones seen few times carry little evidence).
