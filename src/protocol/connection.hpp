@@ -737,10 +737,15 @@ public:
         connect_snr_pool_.addReading(snr_db, source, data_aided, fading_index);
         if (std::isfinite(fading_index)) {
             fading_index_ = fading_index;
+            fading_measured_ = true;
             ms_since_fading_update_ = 0;
         }
     }
     float getFadingIndex() const { return fading_index_; }
+    // Whether this end has taken a fading reading this session. A data SENDER hears its peer
+    // only as tone ACKs, which feed nothing: its fading_index_ is the 0.0 default, which is
+    // "unmeasured", never "AWGN" ("measured" is a flag, never a value; BUG-SENDER-FADING-NEVER-MEASURED).
+    bool fadingMeasured() const { return fading_measured_; }
     // When the peer, sending to this end, resends the group in flight (ms after its key-up): the
     // INFLIGHT-RTO table both ends build, for the last group this end framed (the window before any).
     // The listen-before-ACK deadline reads it; 0 outside a connected wideband OFDM session.
@@ -884,16 +889,27 @@ private:
                source == SNRSource::MCDPSK_IN_BAND;
     }
 
+    // The Doppler this end paces its own waits on (resend hold, control retry spacing, the
+    // connect-SNR pool's Tc): its measured Doppler when its coherence verdict is valid (the
+    // verdict's class when the readout is not estimable), else the DECLARED design point, ITU-R
+    // F.1487 Good 0.1 Hz (Tc 4230 ms). An end without a verdict - every data sender today, and the
+    // receiver until enough OFDM data pools - has no channel measurement for this, and the fading
+    // index alone cannot give one: below kFadingGoodMax it maps to 0.1 Hz, and
+    // coherenceAdjustedFadingIndex never places an unverdicted index at or above it. A local
+    // choice, never one both ends must agree on (those use agreedFrameCodewords).
+    float pacingDopplerHz() const {
+        if (!coherence_valid_) return connection_policy::kGoodHFDesignDopplerHz;
+        return connection_policy::retxTroughDopplerHz(coherence_doppler_hz_, fading_index_,
+                                                      coherence_score_, coherence_valid_);
+    }
+
     // ── connect-SNR pool accessors ──
-    // Tc for decorrelation clustering / wire freshness — the SAME derivation chain as
-    // the retx trough pacing (measured Doppler when the coherence verdict is valid,
-    // else the ITU-R design Doppler of the coherence-adjusted fading class); no tuned
-    // ms constants. AWGN class => UINT32_MAX (all readings are one stationary cluster).
+    // Tc for decorrelation clustering / wire freshness — the pacing Doppler's coherence time
+    // (pacingDopplerHz); no tuned ms constants. Every class gives a finite Tc: AWGN and Good
+    // 4230 ms, Moderate (by a valid verdict) 846 ms. (Until 2026-12-11 this comment said "AWGN
+    // class => UINT32_MAX"; that holds only for a Doppler <= 0, which no path produces.)
     uint64_t connectSnrPoolTcMs() const {
-        const float doppler_hz = coherence_valid_ ? coherence_doppler_hz_ : 0.0f;
-        return connection_policy::coherenceTimeMsForDoppler(
-            connection_policy::retxTroughDopplerHz(doppler_hz, fading_index_,
-                                                   coherence_score_, coherence_valid_));
+        return connection_policy::coherenceTimeMsForDoppler(pacingDopplerHz());
     }
     // Entry-pick value: clustered dB-mean of the handshake population (data-aided
     // MCDPSK_IN_BAND readings; no age gate — the pool is cleared at connection
@@ -935,6 +951,7 @@ private:
     // on the wire). Stale -> -1.0, which encodeFadingIndex maps to the wire "unknown"
     // byte 0 -> the receiver's n/a render.
     float wireFadingIndex() const {
+        if (!fading_measured_) return -1.0f;
         const uint64_t fresh_ms =
             connectSnrPoolTcMs() * connection_policy::kConnectWireSnrFreshTcMultiple;
         return ms_since_fading_update_ <= fresh_ms ? fading_index_ : -1.0f;
@@ -989,6 +1006,14 @@ private:
     // tick beside the SNR pool). Starts stale so a never-measured value can't
     // masquerade as fresh on the wire.
     uint32_t ms_since_fading_update_ = 0x7FFFFFFF;
+    // fading_index_ holds a reading of THIS session (setChannelQuality); cleared with the pools
+    // at the session boundary (clearFadingReading).
+    bool fading_measured_ = false;
+    void clearFadingReading() {
+        fading_index_ = 0.0f;
+        fading_measured_ = false;
+        ms_since_fading_update_ = 0x7FFFFFFF;
+    }
     float coherence_score_ = 0.0f;   // Doppler coherence (|H|^2 autocorr); high=Good slow fading
     float coherence_doppler_hz_ = 0.0f;  // measured RMS Doppler (Hz) riding the coherence feed;
                                          // 0 = not estimable (retx trough pacing falls back to
@@ -1776,9 +1801,9 @@ private:
     // MODE_CHANGE exchange (out of scope — see the .cpp block comment).
     bool tryDescriptorModeSwitch(Modulation mod, CodeRate rate, float measured_snr,
                                  uint8_t reason);
-    // The codeword count a sender's descriptor switch gives (mod, rate) on the channel as this end
-    // measures it (recommendCWCountForChannel): the sender's own rule, and - both ends seeing one
-    // channel - the receiver's best guess of the sender's choice.
+    // The codeword count a sender's descriptor switch gives (mod, rate): agreedFrameCodewords, which
+    // reads no channel measurement, so the receiver's prediction for a lost descriptor is exact
+    // (only the receiver measures the channel; until 2026-12-11 each end read its own).
     int channelFrameCodewordsFor(Modulation mod, CodeRate rate) const;
     // INV-DESC-RUNG-PRIOR-001: the rung the tone ACK being keyed commands, to the modem.
     void publishRxRungPrior(uint8_t ack_command_word);

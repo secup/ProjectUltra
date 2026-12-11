@@ -1301,6 +1301,8 @@ void Connection::reset() {
     // handshake scope); the defer one-shot re-arms for the next handshake.
     connect_snr_pool_.clear();
     channel_snr_pool_.clear();
+    // ...and no fading reading either (the wire byte, the entry pick's fallback).
+    clearFadingReading();
     setDisconnectTeardownActive(false);
     emitFailedMessageRecords(failed_message_records);
     LOG_MODEM(DEBUG, "Connection: Full reset");

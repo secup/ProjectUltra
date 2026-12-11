@@ -13,6 +13,63 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The sending station's channel class is "unmeasured", never AWGN; the codeword count is the one both ends agree on
+
+**What was broken** (gate run logs, docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md Addendum 3; design
+docs/SENDER_CHANNEL_CLASS_DESIGN_2026_12_11.md, reviewed by the Mac workstream):
+- BUG-SENDER-FADING-NEVER-MEASURED: the data sender hears its peer only as tone ACKs, which feed no
+  reading. Its `fading_index_` stayed at the 0.0 default for the whole session (0 quality feeds in every
+  run checked) and every sender-side consumer read that as a measured AWGN channel.
+- INV-DESC-RUNG-PRIOR-001 rested on "both ends measure one channel": the receiver predicted a lost
+  descriptor's codeword count from ITS class while the sender announced one from its (unmeasured) class.
+  Identical today (neither end ever holds a Moderate verdict in a burst session), but the receiver's
+  per-frame evidence feed (Layer 5) would have made them differ on Moderate, and every lost descriptor
+  would then have been decoded at the wrong count.
+- BUG-MODE-CHANGE-FADING-UNGATED-FIRST-SEND: the MODE_CHANGE's first send carried the raw
+  `fading_index_`, its retries the freshness-gated `wireFadingIndex()`. On ITU Good the peer showed
+  `fading=0.00` (AWGN) from a first send (widebatch/good_6_50_500_s1, 144.150 s) and `fading=-1.00` (n/a)
+  from a retry (ab6/A_g10_s3, 90.406 s).
+- BUG-FADING-READING-LEAKS-ACROSS-SESSIONS: the session boundary cleared the SNR pools but not
+  `fading_index_` or its freshness clock. A new session's MODE_CHANGE byte (fresh for 3 Tc, 12.7 s) and
+  the entry pick's fallback could read the previous session's channel.
+- connection.hpp's "AWGN class => UINT32_MAX" Tc comment was wrong: every class gives a finite Tc
+  (4230 ms; 846 ms on a valid Moderate verdict).
+
+**What changed** (src/protocol only):
+- `Connection::fading_measured_` / `fadingMeasured()`, set by a reading and cleared with the pools at
+  the session boundary (`clearFadingReading`, `enterDisconnected` and `reset`).
+- `connection_policy::agreedFrameCodewords(mod, rate, waveform)` is the rung's baseline
+  `recommendCWCount` and reads no channel. It is now used by the MC->OFDM crossing, `requestModeChange`,
+  `tryDescriptorModeSwitch` / `channelFrameCodewordsFor` (sender commit and receiver prior alike) and the
+  startup-probe / climb payload gates.
+- `Connection::pacingDopplerHz()` is the measured Doppler (or the verdict's class) when the coherence
+  verdict is valid, else the declared design point (ITU-R Good 0.1 Hz). It is used by the zero-progress
+  resend hold, both control-retry spacings and the connect-SNR pool's Tc.
+- MODE_CHANGE: one fading byte (`pending_fading_index_`, computed at the request) on the first send and
+  on every retry. An end without a reading sends "unknown".
+- The connect pick's CONNECT_ACK codeword count (the responder's own class, sent on the wire) is
+  unchanged.
+
+**Why it is identity on today's flow:** without a valid coherence verdict `retxTroughDopplerHz` gives
+0.1 Hz for every fading index (`coherenceAdjustedFadingIndex` never places an unverdicted index at
+Moderate). At 0.1 Hz the coherence walk returns the baseline for every rung (CTest ConnectionPolicy).
+The only change on the air is the MODE_CHANGE's display byte.
+
+**Verified:** CTest ConnectionAdaptive (1168/1168), with 4 new tests:
+- `test_mode_change_fading_byte_is_one_value`: first send == retry byte for byte; unmeasured -> unknown;
+  measured 0.42 on both copies.
+- `test_fading_reading_is_per_session`.
+- `test_lost_descriptor_prior_matches_the_unmeasured_sender`: every OFDM rung, receiver holding a Moderate
+  verdict, sender none. The receiver's prediction == the sender's count == the baseline, and the old
+  Moderate walk differs on some rung.
+- `test_pacing_doppler_is_the_design_point_without_a_verdict`: fading 0-2.0 -> 0.1 Hz and Tc 4230 ms; a
+  valid verdict paces on its Doppler.
+
+Full gate: clean build, ctest 219/219 passed (incl. the EngineTraceReplay recorded sessions). The Moderate frame cap is not deleted; it comes back only through
+the wire, after a GUI A/B (design doc).
+
+---
+
 ## 2026-12-11: MC-DPSK fading index, its two terms readable (measurement only)
 
 **What:** the MC-DPSK CONNECT fading index is the frequency CV of the per-carrier (per-tone) magnitudes

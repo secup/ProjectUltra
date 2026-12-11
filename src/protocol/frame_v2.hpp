@@ -1030,8 +1030,9 @@ inline constexpr int kMinFixedFrameCodewords = 1;
 // coherence exposure, HALF the LTS/header overhead per bit; 16QAM ceiling 3.3k ->
 // ~3.9k). This cap is the wire/clamp LIMIT — actual selection stays per-mod/per-rate
 // in recommendCWCount* (QAM16 baseline 16), and the
-// coherence walk in recommendCWCountForChannel still shrinks frames whenever frame
-// airtime would exceed the measured coherence time (adaptivity rule).
+// coherence walk in recommendCWCountForChannel shrinks the CONNECT_ACK's count whenever frame
+// airtime would exceed the coherence time of the responder's class; in a session the count is
+// the rung's baseline both ends agree on (agreedFrameCodewords, 2026-12-11).
 inline constexpr int kMaxFixedFrameCodewords = 16;
 inline constexpr int kDefaultFixedFrameCodewords = 4;
 // The MC-DPSK CONNECT / CONNECT_ACK / CONNECT_NAK fixed frame: the smallest R1/4 codeword count

@@ -449,6 +449,19 @@ inline int recommendCWCountForChannel(Modulation mod,
     return recommendCWCountForFading(mod, rate, waveform, fading_index, doppler_hz);
 }
 
+// The codeword count a rung's data frame carries in a session: a value BOTH ends must agree on,
+// so it is computed from what both ends know (the rung), never from one end's channel reading.
+// The sender announces it (burst descriptor cw_per_frame, MODE_CHANGE cw_count); a receiver that
+// loses a descriptor predicts it (INV-DESC-RUNG-PRIOR-001). Only the receiver measures the channel:
+// a coherence-capped count from its verdict would differ from the unmeasured sender's, and every
+// lost descriptor would then be decoded at the wrong count. The rung's baseline - what every
+// session consumer computed until 2026-12-11 (they ran at the Good design Doppler, whose walk
+// returns the baseline; CTest ConnectionPolicy pins it). A Moderate frame cap comes back only
+// through the wire (docs/SENDER_CHANNEL_CLASS_DESIGN_2026_12_11.md).
+inline int agreedFrameCodewords(Modulation mod, CodeRate rate, WaveformMode waveform) {
+    return recommendCWCount(mod, rate, waveform);
+}
+
 inline uint32_t bitsPerMCDPSKCarrier(Modulation mod) {
     switch (mod) {
         case Modulation::DBPSK: return 1;

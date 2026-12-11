@@ -2184,9 +2184,10 @@ shortened code worth ~2 dB on a fading channel, from the same air bits.
 
 **Rule:** every tone ACK a station keys in an OFDM session hands its decoders the rung that ACK
 commands (`Connection::publishRxRungPrior` -> `ModemEngine::setRxRungPrior` ->
-`StreamingDecoder::setCommandedRungPrior`), with the codeword count the sender's rule gives that rung
-on the channel as this end measures it (`Connection::channelFrameCodewordsFor`, the expression
-`tryDescriptorModeSwitch` commits); an ACK that commands no OFDM rung hands over none. A connected OFDM
+`StreamingDecoder::setCommandedRungPrior`), with the codeword count the sender gives that rung: the
+rung's agreed count, which reads no channel measurement (`Connection::channelFrameCodewordsFor` ->
+`connection_policy::agreedFrameCodewords`, the expression `tryDescriptorModeSwitch` commits; only the
+receiver measures the channel, so a count from either end's reading would differ, 2026-12-11); an ACK that commands no OFDM rung hands over none. A connected OFDM
 frame outside any descriptor's group, after its control-first peek, while that rung differs from the
 rung in use and no decode has settled it since that ACK, is demodulated at the commanded rung first
 (its own pilot grid, codeword count and frame length; the slice holds both rungs' frames) and, on a CRC

@@ -1100,19 +1100,15 @@ void Connection::requestModeChange(Modulation new_mod, CodeRate new_rate,
     mode_change_busy_hold_ms_ = 0;
     pending_ladder_rung_id_ = currentLadderRungId();
 
-    // CW count for the new rung: uses the Doppler-coherence-REFINED fading index
-    // (BUG-DOPPLER-COHERENCE-MODECHANGE-WIPE follow-through: this is the mid-stream
-    // negotiate site, where the coherence verdict CAN be valid — equals the raw
-    // fading_index until it is). No SNR input: measured_snr is the wire's report only.
-    pending_cw_count_ = static_cast<uint8_t>(connection_policy::recommendCWCountForChannel(
-        new_mod, new_rate, negotiated_mode_,
-        connection_policy::coherenceAdjustedFadingIndex(
-            fading_index_, coherence_score_, coherence_valid_)));
+    // CW count for the new rung: the count both ends agree on (agreedFrameCodewords - the peer
+    // predicts it for a lost descriptor; no channel or SNR input).
+    pending_cw_count_ = static_cast<uint8_t>(
+        connection_policy::agreedFrameCodewords(new_mod, new_rate, negotiated_mode_));
 
     mode_change_seq_++;
     auto frame = v2::ControlFrame::makeModeChange(local_call_, remote_call_,
                                                    mode_change_seq_, new_mod, new_rate,
-                                                   measured_snr, fading_index_, reason,
+                                                   measured_snr, pending_fading_index_, reason,
                                                    pending_cw_count_,
                                                    pending_ladder_rung_id_);
     transmitFrame(frame.serialize());
