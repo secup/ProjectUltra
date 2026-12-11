@@ -1,6 +1,6 @@
 # Known Bugs
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 ## Purpose
 Track only currently relevant issues that can affect reliability, throughput, or release quality.
@@ -37,6 +37,26 @@ BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT
 BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE (P4, the receiver rebuild removes it),
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
+
+### BUG-DQPSK-DATA-READING-FLOOR (open, 2026-12-10; Q1c, for the receiver rebuild) — P3: a DQPSK DATA frame's SNR reading tops out at ~4.4 dB, and reads high near the bottom of its range
+**Symptom:** found by CTest `SnrReadingCalibration` (INV-SNR-READING-001). The data-aided reading of
+a DQPSK DATA frame sent in a burst never exceeds ~4.4 dB, on any channel:
+- 4.5 dB on a channel where the CONNECT reads 27 dB, and with the clip off 25 dB;
+- GUI AWGN 12 dB: 2.9-3.6 dB, against a physical 8.4 dB from the same frames;
+- on a noisy channel the ceiling combines with the noise: 2.6 dB, where DBPSK reads 7.0 (the
+  ceiling predicts 2.56).
+
+The data clip (h = 0) causes it. DBPSK carriers all sit at 0 or pi, so the clip's distortion lands
+in phase and the phase-based estimator does not see it. DQPSK's quarter-turn phases let it through.
+At the bottom of its range the reading runs high instead: GUI AWGN 1 dB reads -0.6 dB, where the
+level model with the ceiling predicts -2.5, probably decision errors folding into the estimate.
+**Cost:** the follow's crossing from DQPSK to OFDM is judged low. It needs a burst at >= -0.4 dB
+(AWGN), so it crosses, but the first OFDM rung is picked on the capped reading: GUI AWGN 1 -> 12 dB
+step: QPSK R1/4 at "3.2 dB" on a 12 dB channel. The EVM climb takes over after the first groups.
+**Fix:** read the channel, not the waveform's own distortion. Either the physical reading when the
+data-aided one is distortion-limited (the AWGN rule `connectSelectionSnrDb` already has, which the
+follow cannot use without the physical spread), or an estimator that removes the clip's known
+floor, as it removes the ICI floor.
 
 ### BUG-PAPR-OFFSET-ONE-RUNG (open, 2026-12-10; for L7's rate rebuild) — P3: the connect-time rate pick credits every OFDM rung with the lowest rung's TX level gap
 **Symptom:** found by CTest `TxLevelModel` (INV-SNR-PAPR-001). The connect pick and the follow

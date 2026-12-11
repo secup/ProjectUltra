@@ -724,6 +724,12 @@ if(TARGET ultra_modem_engine_tools)
     target_link_libraries(test_tx_level_model PRIVATE ultra_modem_engine_tools)
     add_test(NAME TxLevelModel COMMAND test_tx_level_model)
     set_tests_properties(TxLevelModel PROPERTIES LABELS tx TIMEOUT 300)
+    # Each waveform's SNR reading against a CONNECT's on one channel, through the receiver's own
+    # estimators (INV-SNR-READING-001): the measured table behind readingBelowChannelDb.
+    add_executable(test_snr_reading_calibration test_snr_reading_calibration.cpp)
+    target_link_libraries(test_snr_reading_calibration PRIVATE ultra_modem_engine_tools)
+    add_test(NAME SnrReadingCalibration COMMAND test_snr_reading_calibration)
+    set_tests_properties(SnrReadingCalibration PROPERTIES LABELS slow TIMEOUT 600)
 endif()
 
 add_executable(test_streaming_signal_policy test_streaming_signal_policy.cpp
