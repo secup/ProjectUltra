@@ -13,6 +13,77 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The light-LTS acceptance rule no longer reads the session's rung (BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION)
+
+**What broke:** the connected decoder judged a light-LTS sync candidate by `signal_policy::lightSyncThresholds(is_coherent, ...)`
+with `is_coherent = (modulation == QPSK || BPSK)` (`streaming_sync_acquisition.cpp`), a test written 2026-02 when every other
+OFDM rung was differential DQPSK / D8PSK. The OFDM band is coherent-only since 2026-12-05, so 8PSK-64QAM took the
+differential arms (docs/ARCHITECTURE_PLAN.md B9):
+- the warm cadence window (where every light pass runs since 2026-12-05): a floor of 0.52 narrowed by sqrt(9600 / 2176)
+  to **0.248** (500 Hz: 0.50 to 0.238), against **0.50** for QPSK/BPSK. The sqrt law scales an amplitude by the window
+  ratio; the score's noise maximum moves with the log of the window, not its square root. The noise law
+  (`ltsPairNoiseExceedance`, noise confined to the band) puts the window's ceiling at 0.44 wideband and 0.66 at 500 Hz,
+  and noise alone crosses 0.25 in ~13 % (wideband) / ~35 % (500 Hz) of windows. A dense-rung frame whose LTS sat in a fade
+  was placed at the detector's peak, possibly a noise peak, where QPSK's went to the WARM position gate;
+- a cold window: QPSK/BPSK 0.90/0.85 with no weak accept and a 0.55 `s16-warm-handoff` override around it, every other
+  rung 0.52/0.45 with the reject-streak ladder.
+
+What the rule judges is the light LTS's score: one Zadoff-Chu pair on every carrier, the same for every rung. Its noise
+law (occupied band x symbol time, the window) and its value on a real frame (the LTS's SNR, the channel) do not depend
+on the payload constellation, so no derived reason exists for a rung input.
+
+**What changed:**
+- `src/sync/signal_policy.hpp`: `lightSyncThresholds(is_narrowband, connected, streak, window...)` and
+  `evaluateLightSyncCandidate(found, corr, connected, streak, thresholds)` lose `is_coherent`. Warm window:
+  `kWarmWindowFloor` 0.50 (renamed from `kWarmWindowCoherentFloor`), no weak band, the WARM position gate below it, both
+  grids. Cold window (the full-anchor fallback, which already passed "not coherent" for every frame): unchanged.
+  Deleted: the 0.90/0.85 arm, `deriveNarrowWindowMagnitudeThreshold` (the sqrt law) and `threshold_reduction_db`.
+- `src/sync/sync_controller.{hpp,cpp}`: `acceptLightSyncCandidate` / `detectConnectedLightSync` lose `is_coherent`; the
+  0.55 `s16-warm-handoff` override is deleted (it bypassed the 0.90 cold gate; with no gate at 0.90 a rejected candidate
+  is under 0.52, so it could not fire). The fallback calls the cold rule without the hard-wired flag.
+- `src/gui/modem/streaming_sync_acquisition.cpp`: the decoder's rule is `StreamingDecoder::connectedLightSyncThresholds`
+  (the call `runSyncDetectors` makes, public for the test): the grid and the window, no modulation.
+- QPSK/BPSK are unchanged on every reachable path (the light pass runs only on the due warm window, whose rule they
+  already had); the fallback is unchanged.
+- Docs: INV-SYNC-LTS-002 (new), MAP rows + §7 5i, DECISION_CONSTANTS_REGISTER, ADAPTIVITY_AUDIT. The 0.50 floor stays
+  hand-set (it sits just above the wideband ceiling 0.44 and below the 500 Hz one 0.66): deriving it from
+  `ltsPairNoiseThreshold` per grid is the open follow-up; it moves every rung, QPSK and 500 Hz included, and needs its
+  own A/B.
+
+**Test verification:**
+- CTest `StreamingSignalPolicy` `test_light_sync_thresholds_same_for_every_rung` (new): the production decoder in a
+  connected session at BPSK, QPSK, 8PSK, 16QAM, 32QAM, 64QAM on the wideband and 500 Hz grids; the warm window must give
+  the WARM floor with no weak band, a cold window the fallback's rule. Before the fix 12 checks failed: dense warm 0.248
+  wideband / 0.238 at 500 Hz, QPSK/BPSK cold 0.90. `SyncControllerPhase`
+  `test_warm_window_subfloor_score_takes_the_predicted_position` (new): a warm score of 0.30 / 0.40 / 0.47 is processed at
+  the predicted position, 0.50 at the detector's peak. Targeted CTest (every test that includes the sync / decoder
+  headers, EngineTrace*, ProtocolHarness, DualListenEngine): 95/95; the EngineTrace fixtures replay unchanged (they
+  replay the protocol engine, which this does not touch).
+- GUI A/B, base 869b736e vs this change, arms side by side, seeds 42 / 43 / 44, seconds (every run PASS on both arms):
+
+| case | seed 42 | seed 43 | seed 44 | total |
+|---|---|---|---|---|
+| AWGN 20 dB, 21 KB | 59 / 59 | 59 / 59 | 60 / 60 | 178 -> 178 |
+| Good 20 dB, 21 KB | 89 / 89 | 72 / 72 | 97 / 97 | 258 -> 258 |
+| AWGN 25 dB, 21 KB | 53 / 53 | 53 / 53 | 53 / 53 | 159 -> 159 |
+| Moderate 20 dB, 8 KB | 50 / 55 | 48 / 48 | 44 / 44 | 142 -> 147 |
+| AWGN 5 dB, 4 KB (QPSK only) | 46 / 46 | 46 / 46 | 47 / 47 | 139 -> 139 |
+| Good 5 dB, 4 KB (QPSK only) | 103 / 101 | 65 / 65 | 121 / 120 | 289 -> 286 |
+
+- The mechanism: the 23 dense-rung warm windows of the test arm (AWGN 20: 6, AWGN 25: 3, Good 20: 11, Moderate 20: 3)
+  were judged at `threshold=0.50`, the base's same windows at `threshold=0.25`. One decision moved (Good 20 seed 44, 74.3
+  s, 8PSK R2/3 group start): base accepted corr 0.45 at the peak, the fix rejected 0.47 and position-gated it; the group
+  ended the same in both (frame 1 lost, 2-5 decoded, the same ACK). Every other dense-rung score was >= 0.58 or under
+  0.25 (0.20 / 0.21), decided the same under both rules. Moderate 20 seed 42's +5 s is not the change: the base ran only QPSK there
+  (its three warm windows at 0.93 / 0.95 / 0.72 decided alike in both arms); the test arm's receiver commanded 8PSK R2/3
+  at 49 s from its EVM readings, which differ run to run in the real-time sim. The QPSK controls ran the same rule in
+  both arms: warm scores 0.21-0.50, every one under 0.50 position-gated (the base's one 0.50, Good 5 seed 43, kept
+  its peak). An observation for the floor's follow-up: on the
+  moved event the detector's peak (matched filter 0.47) sat ~4 samples from the LTS and the predicted position ~30-36
+  (`SCO-PT anchor offset` 3.9 vs 36.3): just above the wideband noise ceiling, the peak was the better estimate.
+
+---
+
 ## 2026-12-11: Receiver orchestration, dead code (Layer 5 slice 1; B10)
 
 **What was dead, and why it is provably unreachable:**

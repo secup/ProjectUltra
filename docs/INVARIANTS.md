@@ -838,7 +838,9 @@ keyed on "QPSK or BPSK" (written 2026-02, when the other OFDM rungs were differe
 dense-rung frame whose LTS sat in a fade was placed at a noise peak instead of its predicted position
 (BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION).
 **Test:** `StreamingSignalPolicy` (`test_light_sync_thresholds_same_for_every_rung`: the production
-decoder in a connected session at BPSK-64QAM, wideband and 500 Hz, gets one rule).
+decoder in a connected session at BPSK-64QAM, wideband and 500 Hz, gets one rule); `SyncControllerPhase`
+(`test_warm_window_subfloor_score_takes_the_predicted_position`: a warm score under the floor goes to the
+predicted position).
 
 ## Structure Acquisition Invariants (2026-11-08; the only connected group-start search since 2026-12-04, R15)
 

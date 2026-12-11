@@ -156,6 +156,39 @@ void test_position_gate_absolute_past_the_ring() {
     CHECK(!elsewhere.position_gated, "a window that does not hold the predicted frame: no gate");
 }
 
+// BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION: in the warm window, the decision is the rule's, the same
+// for every rung (the rule has no rung input). A score at or above the WARM floor places the frame
+// at the detector's peak; a score under it - including the 0.25-0.50 band where 8PSK-64QAM used to
+// lock on the peak (their floor was 0.25) - is rejected and the WARM position gate processes the
+// predicted frame instead. No weak accept, whatever the reject streak.
+void test_warm_window_subfloor_score_takes_the_predicted_position() {
+    namespace sp = sync::signal_policy;
+    const auto th = sp::lightSyncThresholds(/*is_narrowband=*/false, /*connected=*/true,
+                                            /*streak=*/0, /*narrow_expected_window=*/true,
+                                            /*wide=*/9600, /*narrow=*/2176);
+    for (const float corr : {0.30f, 0.40f, 0.47f}) {
+        SyncController sc;
+        sc.reset();
+        sc.resetFrameArrivalTracking();
+        const size_t now_abs = 480000;
+        sc.seedArrivalAfterDelay(now_abs, /*delay_samples=*/4800, /*confidence=*/0.8f);
+        const size_t expected_abs = now_abs + 4800;
+        const auto a = sc.acceptLightSyncCandidate(
+            /*detector_found=*/true, corr, /*connected=*/true, /*known_cfo=*/0.0f,
+            /*search_start_abs=*/expected_abs - 960, /*window=*/4416, th);
+        CHECK(a.found && a.position_gated && a.position_gate_abs == expected_abs,
+              "warm window: a sub-floor score is processed at the predicted position");
+    }
+    SyncController sc;
+    sc.reset();
+    sc.resetFrameArrivalTracking();
+    sc.seedArrivalAfterDelay(480000, 4800, 0.8f);
+    const auto peak = sc.acceptLightSyncCandidate(true, sp::kWarmWindowFloor, true, 0.0f,
+                                                  480000 + 4800 - 960, 4416, th);
+    CHECK(peak.found && !peak.position_gated,
+          "warm window: a score at the WARM floor keeps the detector's peak");
+}
+
 }  // namespace
 
 // BUG-LOADSHED-SKIPS-DESCRIPTOR-GROUP: a descriptor decoded late leaves the cursor at its group's
@@ -321,6 +354,7 @@ int main() {
     test_position_gate_absolute_past_the_ring();
     test_load_shed_holds_at_a_late_descriptors_group();
     test_light_search_only_on_a_due_cadence_window();
+    test_warm_window_subfloor_score_takes_the_predicted_position();
 
     std::cout << (tests_failed == 0 ? "PASS" : "FAIL") << ": " << (tests_run - tests_failed)
               << "/" << tests_run << " sync-controller phase checks\n";

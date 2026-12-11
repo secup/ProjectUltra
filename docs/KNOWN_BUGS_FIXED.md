@@ -19,7 +19,9 @@ full-anchor fallback already used. Deleted: the 0.90/0.85 arm, the sqrt law, the
 no gate sits at 0.90). QPSK/BPSK and the fallback are unchanged on every reachable path. **Verified:**
 CTest `StreamingSignalPolicy` `test_light_sync_thresholds_same_for_every_rung` (the production decoder at
 BPSK-64QAM, both grids; failed 12 checks before the fix: dense warm 0.248 / 0.238, QPSK/BPSK cold 0.90);
-targeted CTest 95/95, the EngineTrace fixtures unchanged; GUI A/B in CHANGELOG 2026-12-11.
+`SyncControllerPhase` `test_warm_window_subfloor_score_takes_the_predicted_position`; targeted CTest 95/95,
+the EngineTrace fixtures unchanged; GUI A/B (6 cases x 3 seeds, all PASS both arms: AWGN 20/25, Good 20, QPSK
+controls even; Moderate 20 +5 s on one seed from a different rung path, not this rule) in CHANGELOG 2026-12-11.
 
 ### BUG-SENDER-FADING-NEVER-MEASURED (fixed 2026-12-11) — the data sender's channel class was an unmeasured 0.0 read as AWGN
 **Found by:** gate run logs (CFAR design Addendum 3). In every run checked, the data sender had 0
