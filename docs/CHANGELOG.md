@@ -13,6 +13,39 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Link dead code (ARCHITECTURE_PLAN Layer 6, slice 1)
+
+**What was there.** Link-layer state that nothing reads, left behind by earlier deletions:
+- `Connection::burst_rx_ever_receiving_`, `burst_rx_group_seq_`, `burst_rx_group_open_`,
+  `burst_rx_group_frames_` (`connection.hpp`): declared, never referenced. They belonged to the
+  `BurstStopAndWaitController` deleted with the Transport Merge (2026-06-06, R1b); REMOVAL_BACKLOG
+  R1 follow-up (2) named them for the sweep.
+- `ARQStats::sacks_sent` (bumped next to `acks_sent` on every ACK, the same count),
+  `stale_acks_ignored`, `sack_trigger_threshold`, `sack_trigger_out_of_order`, `sack_trigger_timer`:
+  written by `SelectiveRepeatARQ`, read by nothing (GUI, TNC, protocol engine, tools and tests
+  checked). The trigger counters were the frame-SACK plane's tuning instrumentation (deleted
+  2026-12-10, L6 (b)); `InWindowAckPlan::out_of_order` fed only them.
+- The `mcDpskWindowSizeForTiming(uint32_t data_frame_ms)` overload (`connection_policy_arq.hpp`):
+  no caller in src/, tools/ or tests/ (every call passes an `MCDPSKFrameTiming`); its own comment
+  said it was off the production path.
+
+**What changed.** All of the above deleted. `sack_trigger_out_of_window` stays (SelectiveRepeat's
+duplicate-DATA test reads it). No behaviour change: no deleted name had a reader.
+
+**Not deleted (candidates, see the Layer 6 report):** the RFC 6298 RTT estimator
+(`maybeSampleRTT` / `updateRTO`): it is floored at the configured timeout and capped at
+max(12 s, configured), so wherever the configured timeout is >= 12 s (MC-DPSK, 500 Hz) it returns the
+configured value, and the wideband round rearms its on-air frames with an explicit deadline
+(`rearmTransmittedDataFrames`); it can still move a configured timeout below 12 s, so removing it is a
+behaviour question for a later slice. Test-only accessors (`getAvailableSlots`, `getRxBaseSeq`,
+`getTxInFlightCap`, `FileTransferController::hasHealthyStagedData` / `pendingChunkCount` /
+`rxHeldBytes`) stay: tests observe state through them.
+
+**Verification.** Windows `ctest -C Release` (clean rebuild): 251/251. The protocol-trace nets pass
+unchanged: ProtocolHarness, EngineTrace, EngineTraceReplay and every recorded EngineTraceFixture;
+SelectiveRepeatARQ, SelectiveRepeatPolicy, ConnectionPolicy pass. No golden touched. Not run: TNC
+sweep and GUI gate (no reader of any deleted name, so nothing for them to measure).
+
 ## 2026-12-11: Receiver orchestration, the decoders' callbacks are installed once (Layer 5 slice 4; H1, BUG-DECODER-CALLBACK-REWIRE-RACE)
 
 **What was broken** (ARCHITECTURE_PLAN B6, Layer 5 hazard H1): `ModemEngine` reassigned its decoders'

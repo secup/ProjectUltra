@@ -702,7 +702,6 @@ void SelectiveRepeatARQ::traceInWindowDataRx(const v2::DataFrame& frame, uint16_
 SelectiveRepeatARQ::InWindowAckPlan SelectiveRepeatARQ::planInWindowAck(
         const InWindowDataRx& rx, bool frame_more_frag, bool frame_final) const {
     InWindowAckPlan plan;
-    plan.out_of_order = rx.out_of_order;
 
     // HALF-DUPLEX tone-burst ack: each ack is a full keyup + T/R turnaround, so we
     // must NOT ack per frame (three ACK bursts in a row for one burst). Coalesce to
@@ -748,12 +747,6 @@ SelectiveRepeatARQ::InWindowAckPlan SelectiveRepeatARQ::planInWindowAck(
 // Send the planned immediate SACK, or arm the delayed SACK timer.
 void SelectiveRepeatARQ::sendOrArmInWindowSack(const InWindowAckPlan& plan) {
     if (plan.immediate_ack) {
-        // Each SACK send increments exactly one trigger counter.
-        if (plan.out_of_order) {
-            stats_.sack_trigger_out_of_order++;
-        } else {
-            stats_.sack_trigger_threshold++;
-        }
         sendSack();
         sack_pending_ = false;
         sack_timer_ms_ = 0;
@@ -959,7 +952,6 @@ bool SelectiveRepeatARQ::ackAdmissible(uint16_t seq, uint32_t bitmap, uint8_t ac
     const auto ack_freshness = arq_policy::classifyAckFreshness(seq, tx_base_seq_, txSpan());
     const uint16_t ack_base = (tx_base_seq_ - 1) & 0xFFFF;
     if (ack_freshness == arq_policy::AckFreshness::Stale) {
-        stats_.stale_acks_ignored++;
         LOG_MODEM(INFO, "SR-ARQ: Stale ACK seq=%d < base-1=%d, ignoring", seq, ack_base);
         if (ultra::phyDiagnosticsEnabled()) {
             std::ostringstream oss;
@@ -1150,7 +1142,6 @@ void SelectiveRepeatARQ::tick(uint32_t elapsed_ms) {
     if (sack_pending_) {
         if (elapsed_ms >= sack_timer_ms_) {
             LOG_MODEM(DEBUG, "SR-ARQ: SACK timer expired, sending SACK");
-            stats_.sack_trigger_timer++;
             sendSack();
             sack_pending_ = false;
             sack_timer_ms_ = 0;
@@ -1408,8 +1399,7 @@ bool SelectiveRepeatARQ::onToneBurstAck(uint8_t group_seq6, uint32_t bitmap,
 
 void SelectiveRepeatARQ::endGroupReceiveAndAck() {
     group_ack_deferred_ = false;
-    // MOVE-EPOCH unanchored interregnum: total ack silence (see sendSack) — skip the
-    // trigger counter too so the "trigger counters sum to sacks_sent" invariant holds.
+    // MOVE-EPOCH unanchored interregnum: total ack silence (see sendSack).
     if (rx_epoch_wait_rebase_) {
         LOG_MODEM(WARN, "SR-ARQ: MOVE-EPOCH unanchored — group ack suppressed");
         return;
@@ -1419,7 +1409,6 @@ void SelectiveRepeatARQ::endGroupReceiveAndAck() {
     // even an all-duplicate group re-confirms the receiver's window state so a sender
     // retransmit can never deadlock waiting for an ack it will never get. One keyup per
     // received burst = the half-duplex-correct cadence.
-    stats_.sack_trigger_threshold++;
     sendSack();
     sack_pending_ = false;
     sack_timer_ms_ = 0;
@@ -1543,7 +1532,6 @@ void SelectiveRepeatARQ::sendSack() {
         return;
     }
     {
-        stats_.sacks_sent++;
         stats_.acks_sent++;
         rx_final_delivered_since_sack_ = false;
         // base= is the WIRE value = highest-received (rx_base-1); next= is the

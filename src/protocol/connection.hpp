@@ -1603,22 +1603,6 @@ private:
     void ladderTelemetryStart();
     void ladderTelemetryNoteRung(Modulation mod, CodeRate rate, bool count_move);
     void ladderTelemetryFinish(bool success);
-    // §SR-ARQ correctness: the receiver's file assembler SILENTLY DROPS FILE_DATA
-    // that arrives before the FILE_START metadata establishes RECEIVING. In a
-    // partial burst the metadata frame can fail while data frames in the SAME burst
-    // decode — acking those (per the decoder's frame_mask) tells the sender they
-    // landed when they were dropped → a permanent gap (an offset-0 loss stalls
-    // the transfer). So the RX must NOT ack a burst delivered before RECEIVING;
-    // it NACKs the whole burst until metadata establishes the stream. This latch
-    // distinguishes "not receiving yet" (NACK) from "already finalized" (a late dup
-    // after our final ACK was lost → ack so the sender completes, not retries to death).
-    bool burst_rx_ever_receiving_ = false;
-    // RX group assembly for the burst transport: frames of the in-flight group
-    // accumulate here (keyed by the descriptor group_seq) until the group is
-    // complete, then are handed to burst_transport_.onGroupReceived().
-    uint16_t burst_rx_group_seq_ = 0;
-    bool burst_rx_group_open_ = false;
-    std::vector<Bytes> burst_rx_group_frames_;
     // Size of the last group this end framed with proven geometry (0 = none yet): the
     // anchored-burst backstop's estimate of a group whose descriptor was lost.
     size_t last_rx_group_frames_ = 0;
