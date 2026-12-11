@@ -208,14 +208,25 @@ public:
     // The second argument is decoder-owned physical-turn provenance.  Keep a
     // one-argument overload for tools/tests that only consume decoded bytes;
     // those clients cannot accidentally manufacture completion evidence.
+    // The three-argument form also gets the frame's own SNR reading (INV-SNR-READING-001): the
+    // protocol reads a frame's SNR from it, never from getStats(), whose live overlay belongs to the
+    // primary decoder.
+    using FrameDataCallback =
+        std::function<void(const Bytes&, bool physical_turn_complete, const SnrReading&)>;
     using RawDataCallback = std::function<void(const Bytes&, bool physical_turn_complete)>;
     using LegacyRawDataCallback = std::function<void(const Bytes&)>;
-    void setRawDataCallback(RawDataCallback callback) {
+    void setRawDataCallback(FrameDataCallback callback) {
         raw_data_callback_ = std::move(callback);
+    }
+    void setRawDataCallback(RawDataCallback callback) {
+        raw_data_callback_ =
+            [callback = std::move(callback)](const Bytes& data, bool turn, const SnrReading&) {
+                if (callback) callback(data, turn);
+            };
     }
     void setRawDataCallback(LegacyRawDataCallback callback) {
         raw_data_callback_ =
-            [callback = std::move(callback)](const Bytes& data, bool) {
+            [callback = std::move(callback)](const Bytes& data, bool, const SnrReading&) {
                 if (callback) callback(data);
             };
     }
@@ -830,7 +841,7 @@ private:
     mutable std::mutex stats_mutex_;
 
     // Callbacks
-    RawDataCallback raw_data_callback_;
+    FrameDataCallback raw_data_callback_;
     BurstGroupCallback burst_group_callback_;
     bool burst_transport_rx_enabled_ = true;  // unconditional — burst is THE OFDM file path (no env gate)
     DataSyncAcceptedCallback data_sync_accepted_callback_;

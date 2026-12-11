@@ -54,7 +54,7 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
         rx_frame_waveform_cb_(result.decoded_mcdpsk, result.decoded_mcdpsk_mod);
     }
     if (raw_data_callback_) {
-        raw_data_callback_(frame_data, result.physical_turn_complete);
+        raw_data_callback_(frame_data, result.physical_turn_complete, frameSnrReading(result));
     }
 
     last_rx_complete_ms_ = clock_.ms();

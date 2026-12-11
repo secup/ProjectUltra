@@ -120,6 +120,8 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
         notePhysicalSnrSample(result.ofdm_broadband_snr_db);
         result.snr_db = result.ofdm_broadband_snr_db;
         result.snr_source = SNRSource::OFDM_BROADBAND;
+        result.snr_mod = waveform_->getModulation();
+        result.snr_rate = waveform_->getCodeRate();
         last_ofdm_broadband_snr_db_valid_.store(true);
         last_ofdm_broadband_snr_db_.store(result.ofdm_broadband_snr_db);
     }

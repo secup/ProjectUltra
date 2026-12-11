@@ -725,7 +725,89 @@ void checkBurstTailLost() {
 
 }  // namespace
 
+// INV-SNR-READING-001: a frame reaches the protocol with its own SNR reading. A receiver on OFDM that
+// hears an OFDM frame and then, through its listener decoder, an MC-DPSK frame (it does not cross:
+// a control frame on the other waveform, or a frame before the protocol follows) gets each frame's
+// reading tagged with the waveform it was read on. getStats() at the MC-DPSK delivery overlays the
+// primary decoder's last OFDM reading (BUG-SNR-READING-OVERLAY): what the protocol read until
+// 2026-12-11.
+struct FrameReadingCase {
+    std::vector<std::string> heard;
+    std::vector<SnrReading> readings;
+    std::vector<SNRSource> snapshot_sources;
+};
+
+FrameReadingCase readingTravelsWithFrame() {
+    const SenderAudio audio = senderAudio();
+    std::mt19937 rng(11);
+    auto noisy = [&](const std::vector<float>& a, double snr_db) {
+        double p = 0.0;
+        size_t n = 0;
+        for (float v : a) if (v != 0.0f) { p += static_cast<double>(v) * v; ++n; }
+        p /= static_cast<double>(std::max<size_t>(1, n));
+        std::normal_distribution<float> g(0.0f, static_cast<float>(
+            std::sqrt(p / std::pow(10.0, snr_db / 10.0) * 24000.0 / 2900.0)));
+        std::vector<float> out(a);
+        for (float& v : out) v += g(rng);
+        return out;
+    };
+    FrameReadingCase out;
+    ModemEngine rx;
+    rx.setLogPrefix("BRAVO");
+    rx.setSynchronousMode(true);
+    rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
+    rx.crossConnectedWaveform(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4,
+                              audio.ofdm_cw, 0, 0);
+    rx.setMcDpskSessionAddresses(v2::hashCallsign("BRAVO"), v2::hashCallsign("ALPHA"));
+    rx.setRxWaveformObservedCallback([](WaveformMode) {});  // the protocol does not follow (yet)
+    rx.setRawDataCallback([&](const Bytes& data, bool, const SnrReading& reading) {
+        out.heard.push_back(payloadText(data));
+        out.readings.push_back(reading);
+        out.snapshot_sources.push_back(rx.getStats().snr_source);
+    });
+    constexpr size_t kChunk = 960;
+    auto feedAll = [&](const std::vector<float>& a) {
+        for (size_t i = 0; i < a.size(); i += kChunk) {
+            rx.feedAudio(a.data() + i, std::min(kChunk, a.size() - i));
+            rx.processRxBuffer();
+        }
+    };
+    const std::vector<float> silence(48000, 0.0f);
+    feedAll(silence);
+    feedAll(noisy(audio.ofdm, 15.0));
+    feedAll(silence);
+    feedAll(noisy(audio.mcdpsk, 10.0));
+    feedAll(silence);
+    feedAll(silence);
+    return out;
+}
+
+void checkReadingTravelsWithFrame() {
+    const auto c = readingTravelsWithFrame();
+    for (size_t i = 0; i < c.heard.size(); ++i) {
+        std::printf("frame %zu '%s': reading %.1f dB %s level=%s mod=%d; getStats() source=%s\n", i,
+                    c.heard[i].c_str(), c.readings[i].db, snrSourceToString(c.readings[i].source),
+                    readingLevelToString(c.readings[i].level), static_cast<int>(c.readings[i].mod),
+                    snrSourceToString(c.snapshot_sources[i]));
+    }
+    check(c.heard.size() == 2 && c.heard[0] == kOfdmText && c.heard[1] == kMcText,
+          "the OFDM frame, then the MC-DPSK frame through the listener decoder");
+    if (c.heard.size() != 2) return;
+    check(c.readings[0].source == SNRSource::OFDM_BROADBAND &&
+              c.readings[0].level == ReadingLevel::Ofdm &&
+              c.readings[0].mod == Modulation::QPSK && c.readings[0].rate == CodeRate::R1_4,
+          "the OFDM frame's reading is an OFDM reading at its rung (QPSK R1/4)");
+    check(c.readings[1].source == SNRSource::MCDPSK_IN_BAND &&
+              c.readings[1].level == ReadingLevel::McDpskControl &&
+              c.readings[1].mod == Modulation::MFSK16_FAST,
+          "the MC-DPSK frame's reading is its own (16-FSK-F, on the control scale), not the "
+          "primary decoder's last OFDM reading");
+    check(std::isfinite(channelSnrDb(c.readings[0])) && std::isfinite(channelSnrDb(c.readings[1])),
+          "both readings map onto the channel scale");
+}
+
 int main() {
+    checkReadingTravelsWithFrame();
     checkGapCrashBurst("compact");
     checkBurstTailLost();
     {

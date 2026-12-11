@@ -5,6 +5,7 @@
 #include "frame_v2.hpp"
 #include "connection_policy_channel.hpp"
 #include "waveform_selection.hpp"
+#include "ultra/tx_level.hpp"
 #include "ultra/types.hpp"
 
 #include <algorithm>
@@ -16,13 +17,11 @@ namespace ultra {
 namespace protocol {
 namespace connection_policy {
 
-// An MC-DPSK reading's offset from the channel SNR on the production TX path: the DPSK frame (8-carrier
-// sum, h = 6 control clip / h = 0 data clip) averages this far under the transmitter's peak relative to a
-// full-peak tone (GUI gate, --tx-model hardware: the DBPSK CONNECT read -5.3/-5.4 dB at a 0 dB
-// channel and 14.2 at 20 dB; the gate's level log put its payload 5.45 dB under the noise reference).
-// 16-FSK readings are reported on the same scale (kMfskOverDbpskReadingDb). Whatever is measured on the
+// An MC-DPSK CONNECT reading's offset under the channel SNR on the production TX path: defined with
+// the TX level model (ultra/tx_level.hpp), where every waveform's offset is taken against it. 16-FSK
+// readings are reported on the same scale (kMfskOverDbpskReadingDb). Whatever is measured on the
 // channel scale (a crossover, the tone ACK's edges) maps to readings through it.
-inline constexpr float kMcDpskReadingBelowChannelDb = 5.4f;
+inline constexpr float kMcDpskReadingBelowChannelDb = tx_level::kMcDpskReadingBelowChannelDb;
 
 // ═══════════ Connect-SNR pool (BUG-CONNECT-SNR-VARIANCE) ═══════════
 // A single reading is a SINGLE fade realization (rig MPG@20: per-connect readings

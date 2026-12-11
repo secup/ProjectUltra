@@ -30,6 +30,13 @@
 
 namespace ultra::tx_level {
 
+// How far a DBPSK CONNECT's reading sits under the channel SNR on the production (peak-limited) TX:
+// its 8-carrier sum (h = 6 control clip) averages this far under the peak relative to a full-peak
+// signal (GUI gate, --tx-model hardware: the CONNECT read -5.3/-5.4 dB at a 0 dB channel and 14.2 at
+// 20 dB; the gate's level log put its payload 5.45 dB under the noise reference). Every other
+// waveform's offset is taken against it (ultra/snr_reading.hpp: readingBelowChannelDb).
+inline constexpr float kMcDpskReadingBelowChannelDb = 5.4f;
+
 // Handshake level minus OFDM level (dB), both at one peak: > 0 when the OFDM rung rides lower.
 // Wideband OFDM rungs with peak control on (the default). NaN for a rung not in the table.
 inline float ofdmBelowHandshakeDb(Modulation mod, CodeRate rate) {

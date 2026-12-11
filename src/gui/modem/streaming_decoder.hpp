@@ -54,6 +54,7 @@
 #include "protocol/connection_policy_channel.hpp"      // the fading index's decorrelation time
 #include "protocol/connection_policy_connect_snr.hpp"  // ... and its pooling horizon
 #include <array>
+#include "ultra/snr_reading.hpp"
 #include <vector>
 #include <deque>
 #include <queue>
@@ -144,6 +145,10 @@ struct DecodeResult {
     // estimate rather than the training snapshot. The saturation lower-bound rule
     // in connectSelectionSnrDb() is only valid for the data-aided source.
     bool mcdpsk_snr_routed_data_aided = false;
+    // The rung an OFDM_BROADBAND snr_db was read at (the waveform's at demodulation): its level
+    // under the channel depends on it (frameSnrReading, ultra/snr_reading.hpp).
+    Modulation snr_mod = Modulation::AUTO;
+    CodeRate snr_rate = CodeRate::AUTO;
     float ofdm_internal_snr_db = 0.0f;      // Demodulator internal LLR/channel-quality scale.
     float sync_quality_db = 0.0f;           // Chirp correlation confidence; not physical SNR.
     float lts_fading_index = 0.0f;  // Per-carrier LTS/pilot fading index
@@ -171,6 +176,25 @@ struct DecodeResult {
     std::vector<uint8_t> cw_used_perturbation;
     std::vector<int> cw_harq_attempts;
 };
+
+// The SNR reading a decoded frame carries to the protocol (INV-SNR-READING-001): its routed value,
+// tagged with the waveform it was read on.
+inline SnrReading frameSnrReading(const DecodeResult& r) {
+    SnrReading out;
+    out.db = r.snr_db;
+    out.source = r.snr_source;
+    out.data_aided = r.mcdpsk_snr_routed_data_aided;
+    if (r.snr_source == SNRSource::OFDM_BROADBAND) {
+        out.level = ReadingLevel::Ofdm;
+        out.mod = r.snr_mod;
+        out.rate = r.snr_rate;
+    } else if (r.snr_source == SNRSource::MCDPSK_IN_BAND) {
+        out.level = mcDpskReadingLevel(r.decoded_mcdpsk_mod, protocol::v2::isDataFrame(r.frame_type));
+        out.mod = r.decoded_mcdpsk_mod;
+    }
+    if (r.has_physical_snr_db && std::isfinite(r.physical_snr_db)) out.physical_db = r.physical_snr_db;
+    return out;
+}
 
 // Decoder statistics for GUI display
 struct DecoderStats {

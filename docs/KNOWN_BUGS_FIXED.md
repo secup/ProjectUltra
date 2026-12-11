@@ -3,6 +3,24 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-SNR-READING-OVERLAY (FIXED 2026-12-11) — P2 (a wrong SNR, ~10 dB off, on the follow path): a frame from the other dual-listen decoder was fed as the primary decoder's last OFDM reading
+**Symptom:** found from reading while designing Q1b. A test reproduced it: a receiver on OFDM heard an
+OFDM frame (13.0 dB), then an MC-DPSK frame through its listener decoder (reading 2.3 dB). At the
+MC-DPSK delivery `getStats()` said 13.0 dB `ofdm_broadband`, and that is what the protocol was fed.
+The frame's own reading was lost. The stale value went into the connection's scalar, its pool (wire
+SNR) and the frontend hooks.
+**Root cause:** the protocol binding read each frame's SNR from `ModemEngine::getStats()`. That shared
+snapshot's live overlay replaces `snr_db` with the PRIMARY decoder's last OFDM reading whenever that
+decoder holds one. A frame the other dual-listen decoder delivered (an MC-DPSK frame while the session
+is still on OFDM: a control frame, or a frame before the protocol follows) got the overlay, not its
+own reading.
+**Fix:** the reading travels with the frame (INV-SNR-READING-001). `frameSnrReading(DecodeResult)`
+builds it where the decoder routed it. `deliverFrame` hands it to the three-argument
+`setRawDataCallback`, and the binding feeds the protocol from it.
+**Test:** DualListenEngine "the MC-DPSK frame's reading is its own (16-FSK-F, on the control scale),
+not the primary decoder's last OFDM reading" (the test prints `getStats()` beside it: `ofdm_broadband`
+on the MC-DPSK frame).
+
 ### BUG-CONTROL-ACK-RETIRES-DATA (FIXED 2026-12-10) — P2 (file bytes lost, no error): a control ACK frame was read as a cumulative data ACK
 **Symptom:** found from reading during L6 (c), confirmed by a test that fails on the old routing. In a session, an ACK
 control frame that did not answer the pending MODE_CHANGE (a late duplicate re-ACK: `handleModeChange` sends one per

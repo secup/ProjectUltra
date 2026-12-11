@@ -13,6 +13,40 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Q1b - a frame's SNR reading travels with the frame, tagged with its waveform
+
+**What broke:** the protocol read each decoded frame's SNR from `ModemEngine::getStats()`, a shared
+snapshot. That snapshot's live overlay writes the PRIMARY decoder's last OFDM reading over it. A frame
+the other dual-listen decoder delivered was therefore fed as that stale OFDM reading: an MC-DPSK frame
+heard while the session was still on OFDM (a control frame on the other waveform, or a frame before
+the protocol follows). The stale reading went into the connection's scalar, its pool and the wire
+SNR, and the frame's own reading was lost (BUG-SNR-READING-OVERLAY). Separately, nothing said which
+waveform a reading was taken on. Each waveform leaves a peak-limited transmitter at its own average
+level, so readings of one channel differ by several dB between a CONNECT, a DBPSK DATA frame and each
+OFDM rung, and every consumer that mixed them mixed scales (shared_quantities_map §1, M1-M5).
+
+**What changed:** `include/ultra/snr_reading.hpp`: `SnrReading` (value, source, data-aided, level,
+OFDM rung, physical SNR).
+- The level is the waveform the reading was taken on: `McDpskControl`, `McDpskData`, `Ofdm` with its
+  rung, or `Unknown`.
+- `channelSnrDb` / `tx_level::readingBelowChannelDb` are the one map onto the channel (dial) scale.
+  The 5.4 dB CONNECT offset moves into `ultra/tx_level.hpp`, and the protocol's
+  `kMcDpskReadingBelowChannelDb` aliases it.
+- The decoder records the rung of an OFDM reading (`DecodeResult::snr_mod/snr_rate`).
+  `frameSnrReading` builds the frame's reading, and `deliverFrame` hands it to the new three-argument
+  `setRawDataCallback`.
+- The protocol binding feeds `setMeasuredSNR` / `setChannelQuality` from it.
+- The connection's consumers still read the raw value; Q1c moves them to `channelSnrDb` one at a
+  time, each with its proof.
+
+**Test verification:**
+full ctest 210/210. New CTest `SnrReading` pins each offset against its source: CONNECT 5.4,
+DATA 5.4 - 2.94 = 2.46, every OFDM rung 5.4 + its catalog crest gap (QPSK R1/2: 2.57), unknown = NaN.
+`DualListenEngine` checks the frame's reading: OFDM 13.0 dB at QPSK R1/4, then the listener's MC-DPSK
+frame 2.3 dB on the control scale. `getStats()` beside it said `ofdm_broadband` at that delivery: the
+bug, reproduced. `EngineTrace` / `EngineTraceReplay` / `Replay` / `TxLevelModel` / `RungCatalog`
+unchanged. GUI smoke: see the proof line below.
+
 ## 2026-12-10: tnc_scenario.py runs on the hardware rig (attach mode)
 
 **What changed:** `--rig-alpha HOST:PORT --rig-bravo HOST:PORT` attach the driver to two TNCs already

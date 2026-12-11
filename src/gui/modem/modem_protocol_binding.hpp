@@ -49,10 +49,13 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // (hooks captured by copy here AND in the burst-group binding below — both delivery
     // paths must feed the frontend's SNR observation.)
     modem.setRawDataCallback(
-        [&modem, &protocol, hooks](const Bytes& data, bool physical_turn_complete) {
-            const auto stats = modem.getStats();
-            const float snr_db = stats.snr_db;
-            const SNRSource snr_source = stats.snr_source;
+        [&modem, &protocol, hooks](const Bytes& data, bool physical_turn_complete,
+                                   const SnrReading& reading) {
+            // The frame's own reading (INV-SNR-READING-001), not getStats(): its live overlay
+            // is the primary decoder's last OFDM reading, which it put on frames the other
+            // dual-listen decoder delivered (BUG-SNR-READING-OVERLAY).
+            const float snr_db = reading.db;
+            const SNRSource snr_source = reading.source;
             // A decoder that never measured a fading index (dual-listen's MC-DPSK decoder in a
             // fallback spell) reports 0.0 = unmeasured; passed on, it would tell the connection the
             // channel was AWGN and the up-crossing pick would drop its fading basis (on an ITU Good
@@ -63,7 +66,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // of this link: it sets no SNR and enters no pool (A4).
             const bool our_link = protocol.rxFrameMeasuresOurLink(data);
             const bool use_quality = our_link && protocol.shouldUseRxFrameForChannelQuality(data);
-            const bool snr_data_aided = stats.mcdpsk_snr_routed_data_aided;
+            const bool snr_data_aided = reading.data_aided;
             // One SNR feed per frame: setChannelQuality sets the same scalar and adds the frame's
             // pool reading with its fading and physical SNR; calling both entered a quality frame
             // twice (BUG-CONNECT-POOL-DOUBLE-INSERT).
@@ -74,13 +77,12 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 // Whose path each SNR reading measured (the transmitter, by the frame's src_hash;
                 // a frame without a v2 header - compact data - is the session pair's by its CRC).
                 const auto h = protocol::v2::parseHeader(data);
-                LOG_MODEM(DEBUG, "SNR feed: %s src=%06X dst=%06X %.1f dB %s%s fading=%.2f physical=%.1f%s",
+                LOG_MODEM(DEBUG, "SNR feed: %s src=%06X dst=%06X %.1f dB %s %s%s fading=%.2f physical=%.1f%s",
                           h.valid ? protocol::v2::frameTypeToString(h.type) : "compact",
                           h.valid ? static_cast<unsigned>(h.src_hash) : 0u,
                           h.valid ? static_cast<unsigned>(h.dst_hash) : 0u, snr_db,
-                          snrSourceToString(snr_source), snr_data_aided ? " data-aided" : "",
-                          measured_fading,
-                          stats.has_frame_physical_snr_db ? stats.frame_physical_snr_db : NAN,
+                          snrSourceToString(snr_source), readingLevelToString(reading.level),
+                          snr_data_aided ? " data-aided" : "", measured_fading, reading.physical_db,
                           use_quality ? " (quality)" : "");
             }
             {
@@ -92,9 +94,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
             }
             if (use_quality) {
                 protocol.setChannelQuality(snr_db, measured_fading, snr_source, snr_data_aided,
-                                           stats.has_frame_physical_snr_db
-                                               ? stats.frame_physical_snr_db
-                                               : NAN);
+                                           reading.physical_db);
                 // Doppler coherence (Good/Moderate discriminator) — refines the channel
                 // classification once enough OFDM data has pooled (see design doc). The
                 // approximate dopplerHz readout rides the same feed (retx trough-pacing

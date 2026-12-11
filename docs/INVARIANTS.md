@@ -1861,6 +1861,35 @@ learner had three faults:
 - it counted a 16-FSK CONNECT retry as handshake;
 - the TNC never learned it.
 
+### INV-SNR-READING-001: a frame's SNR reading travels with the frame, tagged with its waveform
+
+**Rule:** the decoder routes one SNR per frame, and the frame reaches the protocol with that reading
+(`frameSnrReading(DecodeResult)`, `ultra/snr_reading.hpp`; the three-argument
+`ModemEngine::setRawDataCallback`). Never re-read a frame's SNR from `getStats()`: its live overlay
+puts the primary decoder's last OFDM reading on the snapshot, so a frame the other dual-listen decoder
+delivered was fed as that stale OFDM reading (BUG-SNR-READING-OVERLAY, fixed 2026-12-11).
+
+The reading carries its level, the waveform it was taken on. The level comes from the transmitter: each
+waveform leaves a peak-limited transmitter at its own average level under the peak.
+- `McDpskControl`: a v2 frame at the control clip. 16-FSK readings are mapped onto this scale where
+  they are measured (`kMfskOverDbpskReadingDb`).
+- `McDpskData`: a compact DBPSK / DQPSK DATA frame at the data clip.
+- `Ofdm`: the frame's rung.
+- `Unknown`: the idle meter, whose chirp reference is not verified against the dial.
+
+`channelSnrDb(reading)` is the one map onto the channel (dial) scale,
+`tx_level::readingBelowChannelDb`:
+- `McDpskControl`: `kMcDpskReadingBelowChannelDb` (5.4 dB, measured);
+- `McDpskData`: 5.4 minus the data clip's gain over the control clip (`peak_control`, 2.94 dB);
+- `Ofdm`: 5.4 plus the rung's crest gap from the catalog (INV-SNR-PAPR-001).
+
+Anything that compares, pools or averages readings of different waveforms converts through
+`channelSnrDb`. The connection's consumers still read the raw value; they move over one at a time,
+each with a GUI proof (Q1c). The OFDM offset assumes that the LTS reading sits at the burst's typical
+level. Measure that per rung at a known dial before a consumer depends on it.
+Pinned by CTest `SnrReading` (each offset against its source) and `DualListenEngine` (the frame's
+reading, OFDM then MC-DPSK through the listener).
+
 ### INV-OFDM-FRAME-001: a session's OFDM DATA frame says where it sits in its physical turn
 
 **Rule:** a sender inside a session (ModemEngine has the session's addresses)

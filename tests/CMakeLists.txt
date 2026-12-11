@@ -483,6 +483,10 @@ add_executable(test_rung_catalog test_rung_catalog.cpp)
 target_link_libraries(test_rung_catalog PRIVATE ultra_core)
 add_test(NAME RungCatalog COMMAND test_rung_catalog)
 
+add_executable(test_snr_reading test_snr_reading.cpp)
+target_link_libraries(test_snr_reading PRIVATE ultra_core)
+add_test(NAME SnrReading COMMAND test_snr_reading)
+
 add_executable(test_latent_rate_controller test_latent_rate_controller.cpp)
 target_link_libraries(test_latent_rate_controller PRIVATE ultra_core)
 add_test(NAME LatentRateController COMMAND test_latent_rate_controller)
