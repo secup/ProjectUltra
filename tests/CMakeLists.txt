@@ -1608,6 +1608,17 @@ foreach(fixture ${ULTRA_ENGINE_TRACE_FIXTURES})
     add_test(NAME EngineTraceFixture_${fixture_name} COMMAND test_engine_trace_replay ${fixture})
 endforeach()
 
+# L7 slice 1: each recorded session's rate and waveform decisions, pinned (tests/data/l7_decisions/).
+add_executable(test_l7_decisions test_l7_decisions.cpp)
+target_include_directories(test_l7_decisions PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_l7_decisions PRIVATE ultra_core)
+add_test(NAME L7Decisions COMMAND test_l7_decisions)
+foreach(fixture ${ULTRA_ENGINE_TRACE_FIXTURES})
+    get_filename_component(fixture_name ${fixture} NAME_WE)
+    add_test(NAME L7Decisions_${fixture_name}
+             COMMAND test_l7_decisions ${fixture} ${CMAKE_SOURCE_DIR}/tests/data/l7_decisions/${fixture_name}.txt)
+endforeach()
+
 # Layer 8 CallSetup on its own: the accept table and each call lifetime (src/protocol/call_setup.hpp).
 add_executable(test_call_setup test_call_setup.cpp)
 target_include_directories(test_call_setup PRIVATE ${CMAKE_SOURCE_DIR}/src)

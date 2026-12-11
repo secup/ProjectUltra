@@ -981,6 +981,20 @@ into, so host-side timings carry no remote-link delay.
 attached by host:port: short, reconnect and short again, all PASS on the same two TNC processes (AWGN
 10 dB; connects 6.3-7.6 s, as the self-started rig). Not run on the hardware rig yet; the IONOS path
 is covered by ionos_ctl's own stand-in test below.
+## 2026-12-10: L7 slice 1 - every recorded session's rate and waveform decisions, pinned
+
+**Why.** The L7 rebuild (docs/L7_RATE_CONTROL_DESIGN.md) replaces 14 rate/waveform deciders. A fixture replay
+already fails when the engine's behaviour moves, but at the first record that moved, as bytes. The rebuild needs
+the decisions themselves, readable, so a changed decision can be named and explained.
+
+**What.** `engine_trace_decisions.{hpp,cpp}`: `extractDecisions` turns a trace's decision outputs into one line
+each: every tone ACK's 5-bit command word with the rung it names (catalog name, the startup-probe flag apart), its
+drive advisory and type; every committed data mode; every waveform crossing; the receiver's rung prior; the
+connect waveform. The frame mask is left out (it is the receiver's decode, not a rate decision). CTest
+`L7Decisions_<fixture>` replays each `tests/fixtures/engine_trace/*.uetr` (it must replay, so its decisions are
+this build's) and compares them with `tests/data/l7_decisions/<fixture>.txt`, naming the first decision that
+moved. `engine_trace_replay FILE --decisions` regenerates a golden: after a corpus re-record, that diff is the
+behaviour change to review. `L7Decisions` checks the rung-word naming against the rung catalog.
 
 ## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
 

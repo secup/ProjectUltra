@@ -1,0 +1,7 @@
+5004 connect-waveform MC-DPSK
+41021 negotiate OFDM-CHIRP
+41021 mode QPSK R1/4 cw=4 carriers=0 sps=0
+52907 mode QPSK R1/2 cw=8 carriers=0 sps=0
+62016 advise 1 g=8
+70019 advise 1 g=8
+75327 advise 1 g=13

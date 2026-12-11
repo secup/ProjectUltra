@@ -1,0 +1,15 @@
+5016 connect-waveform MC-DPSK
+11218 negotiate OFDM-CHIRP
+11218 mode QPSK R1/2 cw=8 carriers=0 sps=0
+23979 mode QPSK R2/3 cw=8 carriers=0 sps=0
+40490 mode QPSK R1/2 cw=8 carriers=0 sps=0
+105272 cross MC-DPSK 16FSK-F R1/4 cw=3 carriers=8 sps=1024
+105272 mode 16FSK-F R1/4 cw=3 carriers=8 sps=1024
+123971 cross OFDM-CHIRP 8PSK R2/3 cw=12 carriers=0 sps=0
+123971 mode 8PSK R2/3 cw=12 carriers=0 sps=0
+139715 cross MC-DPSK 16FSK-F R1/4 cw=3 carriers=8 sps=1024
+139715 mode 16FSK-F R1/4 cw=3 carriers=8 sps=1024
+147793 mode DQPSK R1/4 cw=3 carriers=8 sps=1024
+154218 cross OFDM-CHIRP QPSK R1/4 cw=4 carriers=0 sps=0
+154218 mode QPSK R1/4 cw=4 carriers=0 sps=0
+162824 mode QPSK R2/3 cw=8 carriers=0 sps=0
