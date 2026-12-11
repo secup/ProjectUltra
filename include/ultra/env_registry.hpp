@@ -6,13 +6,25 @@
 // and the gate's summary.env.
 //
 // The table is the only list. CTest `EnvRegistry` scans src/ and include/: a name read there and
-// missing here fails, and so does a name here the code no longer reads. Adding a switch is a
+// missing here fails, and so does a name here the code no longer reads. The other way round, a
+// process reports every ULTRA_* name set in its environment that is not here
+// (`unknownEnvironment`): the GUI, the TNC and the CLI print it at start-up, the journal records it. Adding a switch is a
 // decision (no new env knobs during the freeze, ARCHITECTURE_PLAN §5); removing one removes its row.
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#if defined(_WIN32)
+#include <stdlib.h>  // _environ
+#define ULTRA_ENV_REGISTRY_ENVIRON _environ
+#else
+extern char** environ;
+#define ULTRA_ENV_REGISTRY_ENVIRON environ
+#endif
 
 namespace ultra::env {
 
@@ -154,6 +166,44 @@ inline std::vector<EnvSetting> nonDefaultEnvironment() {
         if (const char* v = std::getenv(s.name)) out.push_back({&s, v});
     }
     return out;
+}
+
+// ULTRA_* names the product does not read but its tooling does (a gate script's variable a shell may
+// export to the stations it starts). Not switches: no class, no default.
+inline constexpr const char* kToolingEnvNames[] = {
+    "ULTRA_REPLAY_CORPUS",          // tools/replay_corpus.sh
+    "ULTRA_SCENARIO_PAYLOAD_SEED",  // tools/gui_qso_scenario.sh
+};
+
+// Every ULTRA_* name set in this process's environment that is neither a switch nor a tooling name:
+// a typo, or a switch this build no longer has (many were removed 2026-12-04 - an operator still
+// setting one believes it acts). Sorted by name, each once.
+inline std::vector<std::string> unknownEnvironment() {
+    std::vector<std::string> out;
+    for (char** e = ULTRA_ENV_REGISTRY_ENVIRON; e != nullptr && *e != nullptr; ++e) {
+        const char* entry = *e;
+        if (std::strncmp(entry, "ULTRA_", 6) != 0) continue;
+        const char* eq = std::strchr(entry, '=');
+        const std::string name = eq ? std::string(entry, static_cast<size_t>(eq - entry)) : std::string(entry);
+        if (findEnvSwitch(name) != nullptr) continue;
+        bool tooling = false;
+        for (const char* t : kToolingEnvNames) tooling = tooling || name == t;
+        if (tooling) continue;
+        out.push_back(name);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+// One line per unknown name, for a frontend's start-up (empty when none).
+inline std::string unknownEnvironmentReport() {
+    std::string report;
+    for (const auto& name : unknownEnvironment()) {
+        report += "WARNING: environment variable " + name +
+                  " is not a switch of this build (a typo, or a removed switch): it has no effect\n";
+    }
+    return report;
 }
 
 // "NAME=value NAME=value" (empty when none), for a log line or summary.env.

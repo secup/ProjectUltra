@@ -15,6 +15,7 @@
  */
 
 #define _USE_MATH_DEFINES
+#include "ultra/env_registry.hpp"
 #include <cmath>
 
 #include "gui/modem/callbook.hpp"
@@ -1028,6 +1029,7 @@ int runMonitorRx(const char* input_file, double start_s, bool join_mid_qso,
 // ============================================================================
 int main(int argc, char* argv[]) {
     signal(SIGINT, signalHandler);
+    std::fputs(ultra::env::unknownEnvironmentReport().c_str(), stderr);
 
     struct LogFileCloser {
         void operator()(std::FILE* file) const {

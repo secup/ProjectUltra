@@ -283,6 +283,12 @@ void DiagnosticsRecorder::start(SessionMeta meta) {
                                        "\",\"value\":\"" + value.substr(0, 200) + "\"}";
             emitText("app", "app.env", fields.c_str());
         }
+        // ULTRA_* names set that this build does not read (a typo, a removed switch): the
+        // operator believes they act; the journal says they did not.
+        for (const auto& name : env::unknownEnvironment()) {
+            const std::string fields = "{\"name\":\"" + jsonEscape(name).substr(0, 200) + "\"}";
+            emitText("app", "app.env_unknown", fields.c_str());
+        }
     }
     writer_thread_ = std::thread(&DiagnosticsRecorder::writerLoop, this);
     cleanupStorage();

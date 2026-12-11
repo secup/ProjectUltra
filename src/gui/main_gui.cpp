@@ -26,6 +26,7 @@
 #include <atomic>
 #include <ultra/logging.hpp>
 #include <ultra/build_info.hpp>
+#include <ultra/env_registry.hpp>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -443,6 +444,13 @@ int main(int argc, char* argv[]) {
     signal(SIGTERM, startupSignalHandler);
     writeStartupLog("CRT crash handlers installed");
 #endif
+    {
+        const std::string unknown_env = ultra::env::unknownEnvironmentReport();
+        if (!unknown_env.empty()) {
+            std::fputs(unknown_env.c_str(), stderr);
+            writeStartupLog("%s", unknown_env.c_str());
+        }
+    }
     std::set_terminate([]() {
         writeStartupLog("std::terminate invoked");
 #ifdef _WIN32

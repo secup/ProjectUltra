@@ -13,6 +13,22 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: N5 - a switch this build does not have is reported (L9 slice 3)
+
+**What broke.** 13 A/B switches were deleted on 2026-12-04 and more before; a station started with one
+still set (`ULTRA_FAST=0`, a script's old export, a typo) ran the default silently, and the operator or
+the A/B believed the switch acted. The registry (`include/ultra/env_registry.hpp`) listed what is read
+but nothing looked at what is set.
+
+**What changed.** `env::unknownEnvironment()` walks the process environment for `ULTRA_*` names that are
+neither in `kEnvSwitches` nor in the new `kToolingEnvNames` (names only the gate scripts read).
+`ultra_gui` (stderr and the start-up log), `ultra_tnc` and `ultra` print one WARNING line per name at
+start-up; `DiagnosticsRecorder` journals each as `app.env_unknown`. Nothing refuses to start.
+
+**Verification.** CTest `EnvRegistry` (new check: an unregistered name and a removed switch are reported,
+a registered switch and a tooling name are not, sorted); ctest 209/209; `ULTRA_FAST=0 ultra` and
+`ULTRA_TYPO_X=1 ultra_tnc --version` print the warning.
+
 ## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
 
 **What broke:** the remote rig's IONOS gets firmware Rev 2.06, whose USB-serial interface (for

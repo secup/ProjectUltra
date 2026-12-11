@@ -551,6 +551,10 @@ class, default, purpose; 43 switches). CTest `EnvRegistry` fails when a read `UL
 or a row is no longer read. Each journal records the switches set (`app.env`), and the gate's
 summary.env records them as `ENV_NONDEFAULT`. A knob added or deleted must update that table in the
 same change.
+The other way round (L9 slice 3, 2026-12-10): `env::unknownEnvironment()` lists every `ULTRA_*` name
+set that is neither a switch nor a tooling name (`kToolingEnvNames`: `ULTRA_REPLAY_CORPUS`,
+`ULTRA_SCENARIO_PAYLOAD_SEED`); the GUI, the TNC and the CLI print a WARNING per name at start-up, and
+the journal records each as `app.env_unknown`.
 
 **2026-12-04 (operator decision: defaults are the only path):** 13 A/B switches of 12 default-on
 features were deleted, each feature now unconditional: `ULTRA_WIENER_SMOOTHING`,

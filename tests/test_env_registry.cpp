@@ -3,6 +3,7 @@
 // have a row in kEnvSwitches, and every row must still be read; the table is sorted and unique, and
 // nonDefaultEnvironment() reports exactly what is set.
 
+#include <algorithm>
 #include "ultra/env_registry.hpp"
 
 #include <cstdio>
@@ -113,7 +114,32 @@ static void testNonDefaultEnvironment() {
     unsetVar("ULTRA_NOT_REGISTERED");
 }
 
+static void testUnknownEnvironment() {
+    setVar("ULTRA_NOT_REGISTERED", "1");
+    setVar("ULTRA_FAST", "0");  // removed 2026-12-04: an operator may still set it
+    setVar("ULTRA_LOCK_RATE", "1");
+    setVar("ULTRA_SCENARIO_PAYLOAD_SEED", "7");
+    const auto unknown = unknownEnvironment();
+    auto has = [&](const char* n) {
+        return std::find(unknown.begin(), unknown.end(), std::string(n)) != unknown.end();
+    };
+    CHECK(has("ULTRA_NOT_REGISTERED") && has("ULTRA_FAST"), "unknown names not reported (%zu found)",
+          unknown.size());
+    CHECK(!has("ULTRA_LOCK_RATE"), "a registered switch reported as unknown");
+    CHECK(!has("ULTRA_SCENARIO_PAYLOAD_SEED"), "a tooling name reported as unknown");
+    CHECK(std::is_sorted(unknown.begin(), unknown.end()), "unknown names not sorted");
+    CHECK(unknownEnvironmentReport().find("ULTRA_FAST is not a switch") != std::string::npos,
+          "the report does not name a removed switch");
+    unsetVar("ULTRA_NOT_REGISTERED");
+    unsetVar("ULTRA_FAST");
+    unsetVar("ULTRA_LOCK_RATE");
+    unsetVar("ULTRA_SCENARIO_PAYLOAD_SEED");
+    CHECK(!has("x") && unknownEnvironment().empty() == (unknownEnvironmentReport().empty()),
+          "report and list disagree");
+}
+
 int main() {
+    testUnknownEnvironment();
     testRegistryMatchesSources();
     testTableSortedUniqueComplete();
     testNonDefaultEnvironment();

@@ -20,6 +20,7 @@
 #include "tnc/tnc_server.hpp"
 #include "ultra/build_info.hpp"
 #include "ultra/display_safe.hpp"
+#include "ultra/env_registry.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 
 #include "ultra_tnc_config.hpp"
@@ -1120,6 +1121,7 @@ int main(int argc, char** argv) {
     if (!configureLogging(cfg, log_file)) {
         return 1;
     }
+    std::cerr << ultra::env::unknownEnvironmentReport();
 
     if (cfg.help) {
         ultra::tnc::config::printUsage(std::cout);
