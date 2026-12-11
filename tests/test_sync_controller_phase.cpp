@@ -147,12 +147,12 @@ void test_position_gate_absolute_past_the_ring() {
     th.narrow_expected_window = true;
     const size_t expected_abs = now_abs + 4800;
     const auto gated = sc.acceptLightSyncCandidate(
-        /*detector_found=*/false, /*correlation=*/0.10f, /*is_coherent=*/true, /*connected=*/true,
+        /*detector_found=*/false, /*correlation=*/0.10f, /*connected=*/true,
         /*known_cfo=*/0.0f, /*search_start_abs=*/expected_abs - 1000, /*window=*/4416, th);
     CHECK(gated.found && gated.position_gated && gated.position_gate_abs == expected_abs,
           "WARM narrow window past the ring: the predicted frame is processed (position gate)");
     const auto elsewhere = sc.acceptLightSyncCandidate(
-        false, 0.10f, true, true, 0.0f, /*search_start_abs=*/expected_abs + 100, 4416, th);
+        false, 0.10f, true, 0.0f, /*search_start_abs=*/expected_abs + 100, 4416, th);
     CHECK(!elsewhere.position_gated, "a window that does not hold the predicted frame: no gate");
 }
 

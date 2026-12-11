@@ -1,5 +1,7 @@
+#include "gui/modem/streaming_decoder.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/signal_policy.hpp"
+#include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/types.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "ultra/dsp.hpp"
@@ -131,92 +133,162 @@ void test_invalid_ofdm_lts_training() {
 }
 
 void test_light_sync_thresholds() {
-    auto coherent = lightSyncThresholds(true, false, true, 99);
-    CHECK_CLOSE(coherent.min_confidence, 0.90f, 0.0001f,
-                "coherent threshold should stay strict");
-    CHECK_CLOSE(coherent.weak_floor, 0.85f, 0.0001f, "coherent weak floor");
-
-    auto narrow = lightSyncThresholds(false, true, true, 0);
+    auto narrow = lightSyncThresholds(true, true, 0);
     CHECK_CLOSE(narrow.min_confidence, 0.50f, 0.0001f, "narrowband threshold");
     CHECK_CLOSE(narrow.weak_floor, 0.40f, 0.0001f, "narrowband weak floor");
 
-    auto connected = lightSyncThresholds(false, false, true, 0);
+    auto connected = lightSyncThresholds(false, true, 0);
     CHECK_CLOSE(connected.min_confidence, 0.52f, 0.0001f, "connected threshold");
     CHECK_CLOSE(connected.weak_floor, 0.45f, 0.0001f, "connected weak floor");
 
-    auto warm = lightSyncThresholds(false, false, true, 0, true, 9600, 2176);
-    const float expected_warm_threshold =
-        deriveNarrowWindowMagnitudeThreshold(0.52f, 9600, 2176);
+    // The warm cadence window: the WARM floor and the position gate, no weak band.
+    auto warm = lightSyncThresholds(false, true, 0, true, 9600, 2176);
     CHECK(warm.narrow_expected_window, "warm expected-window threshold should report narrow mode");
     CHECK_CLOSE(warm.false_positive_window_reduction, 9600.0f / 2176.0f, 0.001f,
                 "warm threshold should expose window reduction factor");
-    CHECK_CLOSE(warm.threshold_reduction_db,
-                10.0f * std::log10(9600.0f / 2176.0f), 0.001f,
-                "warm threshold should expose dB reduction");
-    CHECK_CLOSE(warm.min_confidence, expected_warm_threshold, 0.0001f,
-                "warm threshold should be derived from window-size reduction");
-    CHECK(warm.min_confidence > 0.24f && warm.min_confidence < 0.26f,
-          "warm threshold should land near 0.25 for the current narrow window");
+    CHECK_CLOSE(warm.min_confidence, kWarmWindowFloor, 0.0001f, "warm window takes the WARM floor");
+    CHECK(warm.weak_floor == warm.min_confidence, "warm window has no weak band");
+    // A reject streak does not move it (the position gate, not a relaxed bar, catches a faded LTS).
+    auto warm_streak = lightSyncThresholds(false, true, 99, true, 9600, 2176);
+    CHECK_CLOSE(warm_streak.min_confidence, kWarmWindowFloor, 0.0001f,
+                "warm window floor is independent of the reject streak");
+    // The floor stands above the score's noise ceiling in the window: the noise law (worst case,
+    // noise as narrow as the signal) at the connected search's false-lock budget, wideband grid
+    // (n_sym = 59 carriers x 1120 / 1024 samples; the candidate span 2176 = 1.94 symbols).
+    const double budget = connectedSearchPassFalseLockBudget(4800, 48000.0);
+    const float wide_noise_ceiling =
+        ltsPairNoiseThreshold(59.0 * 1120.0 / 1024.0, 2176.0 / 1120.0, budget);
+    CHECK(wide_noise_ceiling > 0.40f && wide_noise_ceiling < kWarmWindowFloor,
+          "wideband: the WARM floor sits just above the window's noise ceiling (~0.44)");
 
     // The 500 Hz grid's group start is descriptor-located too (BUG-NARROW-WARM-GROUP-START-COLD-GATE):
-    // its coherent QPSK frame gets the WARM floor and the position gate, not the cold 0.90 gate.
-    auto narrow_warm_coherent = lightSyncThresholds(true, true, true, 0, true, 9600, 6656);
-    CHECK(narrow_warm_coherent.narrow_expected_window,
-          "500 Hz warm window must enable the position gate");
-    CHECK_CLOSE(narrow_warm_coherent.min_confidence, kWarmWindowCoherentFloor, 0.0001f,
-                "500 Hz coherent group start takes the WARM floor, not 0.90");
-    auto narrow_warm_dense = lightSyncThresholds(false, true, true, 0, true, 9600, 6656);
-    CHECK(narrow_warm_dense.narrow_expected_window,
-          "500 Hz dense-rung warm window must enable the position gate");
-    CHECK_CLOSE(narrow_warm_dense.min_confidence,
-                deriveNarrowWindowMagnitudeThreshold(0.50f, 9600, 6656), 0.0001f,
-                "500 Hz dense-rung warm threshold narrows from the 500 Hz gate");
+    // the WARM floor and the position gate, not a cold gate.
+    auto narrow_warm = lightSyncThresholds(true, true, 0, true, 9600, 2176);
+    CHECK(narrow_warm.narrow_expected_window, "500 Hz warm window must enable the position gate");
+    CHECK_CLOSE(narrow_warm.min_confidence, kWarmWindowFloor, 0.0001f,
+                "500 Hz group start takes the WARM floor");
 
-    auto disconnected = lightSyncThresholds(false, false, false, 0);
+    auto disconnected = lightSyncThresholds(false, false, 0);
     CHECK_CLOSE(disconnected.min_confidence, 0.65f, 0.0001f, "disconnected threshold");
     CHECK_CLOSE(disconnected.weak_floor, 0.55f, 0.0001f, "disconnected weak floor");
 
-    auto relaxed = lightSyncThresholds(false, false, true, 5);
+    auto relaxed = lightSyncThresholds(false, true, 5);
     CHECK_CLOSE(relaxed.min_confidence, 0.50f, 0.0001f, "reject streak should relax threshold");
 
-    auto floor = lightSyncThresholds(false, false, true, 99);
+    auto floor = lightSyncThresholds(false, true, 99);
     CHECK_CLOSE(floor.min_confidence, 0.40f, 0.0001f, "relaxation should have a hard floor");
     CHECK_CLOSE(floor.weak_floor, 0.35f, 0.0001f,
                 "long reject streak should enable connected OFDM rescue floor");
 }
 
+// BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION (docs/ARCHITECTURE_PLAN.md B9): the light-LTS acceptance
+// rule a connected decoder applies is the same for every OFDM rung. The statistic is the score of
+// the light LTS - a Zadoff-Chu pair on every carrier, the same whatever the data constellation - so
+// neither its noise law (ltsPairNoiseExceedance: occupied band, symbol time, window) nor its value
+// on a real frame (the LTS's SNR, the channel) depends on the rung. The decoder keyed the rule on
+// "QPSK or BPSK": 8PSK-64QAM, coherent like QPSK (the OFDM band has carried no differential rung
+// since 2026-12-05), took the deleted differential rung's arm - in the warm window a floor of 0.52
+// narrowed by sqrt(window ratio) to 0.25, under the window's noise ceiling (~0.44 wideband), so a
+// dense-rung frame whose LTS sat in a fade was placed at a noise peak instead of the predicted
+// position (the WARM position gate). Through the production decoder, every OFDM modulation on both
+// grids: the warm window takes the WARM floor with no weak band, and a cold window the connected
+// rule the full-anchor fallback applies to every frame.
+void test_light_sync_thresholds_same_for_every_rung() {
+    using ultra::CodeRate;
+    using ultra::Modulation;
+    using ultra::ModemConfig;
+    using ultra::protocol::WaveformMode;
+    // The warm cadence plan's candidate span (frame_arrival_policy::planWarmSearchWindow: +-20 ms
+    // plus the slack), both grids.
+    constexpr size_t kWarmCandidateSpan = 2 * 960 + 256;
+    const Modulation mods[] = {Modulation::BPSK,  Modulation::QPSK,  Modulation::QAM8,
+                               Modulation::QAM16, Modulation::QAM32, Modulation::QAM64};
+    const auto expect = [](bool cond, const std::string& msg) {
+        ++tests_run;
+        if (!cond) {
+            ++tests_failed;
+            std::cout << "FAIL: " << msg << "\n";
+        }
+    };
+    for (const bool narrow : {false, true}) {
+        const WaveformMode mode = narrow ? WaveformMode::OFDM_NARROW : WaveformMode::OFDM_CHIRP;
+        for (const Modulation mod : mods) {
+            const CodeRate rate = CodeRate::R2_3;
+            ModemConfig cfg =
+                narrow ? ultra::presets::narrowbandOFDM() : ultra::presets::balanced();
+            cfg.modulation = mod;
+            cfg.code_rate = rate;
+            cfg.use_pilots = true;
+            cfg.pilot_spacing = ultra::ofdm_link_adaptation::recommendedPilotSpacing(mod, rate);
+            ultra::gui::StreamingDecoder decoder;
+            decoder.setConnectedOFDMMode(mode, cfg, mod, rate);
+            const std::vector<float> quiet(4800, 0.0f);
+            decoder.feedAudio(quiet);
+            decoder.processBuffer();  // the owner applies the connected mode
+            const std::string label = std::string(narrow ? "500 Hz " : "wideband ") +
+                                      ultra::modulationToString(mod);
+            expect(decoder.isConnected() && decoder.getModulation() == mod,
+                   label + ": the decoder runs the session's rung");
+
+            const auto warm = decoder.connectedLightSyncThresholds(true, kWarmCandidateSpan);
+            expect(warm.narrow_expected_window,
+                   label + " warm window: the WARM position gate is armed");
+            expect(std::abs(warm.min_confidence - kWarmWindowFloor) <= 1e-4f,
+                   label + " warm window: the WARM floor " +
+                       std::to_string(kWarmWindowFloor) + ", got " +
+                       std::to_string(warm.min_confidence));
+            expect(warm.weak_floor == warm.min_confidence,
+                   label + " warm window: no weak-accept band (the position gate is the fallback)");
+
+            const auto cold = decoder.connectedLightSyncThresholds(false, 0);
+            // The full-anchor fallback's rule (SyncController::detectFullAnchorFallback): the one
+            // a frame of unknown rung gets.
+            const auto fallback = lightSyncThresholds(narrow, true, 0);
+            expect(!cold.narrow_expected_window, label + " cold window: no position gate");
+            expect(std::abs(cold.min_confidence - fallback.min_confidence) <= 1e-4f &&
+                       std::abs(cold.weak_floor - fallback.weak_floor) <= 1e-4f,
+                   label + " cold window: the connected rule " +
+                       std::to_string(fallback.min_confidence) + ", got " +
+                       std::to_string(cold.min_confidence));
+        }
+    }
+}
+
 void test_light_sync_decision() {
     LightSyncThresholds thresholds{0.52f, 0.45f};
 
-    auto not_found = evaluateLightSyncCandidate(false, 0.0f, false, true, 7, thresholds);
+    auto not_found = evaluateLightSyncCandidate(false, 0.0f, true, 7, thresholds);
     CHECK(!not_found.found, "not-found input should stay not found");
     CHECK(not_found.next_reject_streak == 7, "not-found input should preserve reject streak");
 
-    auto strong = evaluateLightSyncCandidate(true, 0.80f, false, true, 7, thresholds);
+    auto strong = evaluateLightSyncCandidate(true, 0.80f, true, 7, thresholds);
     CHECK(strong.found, "strong candidate should be accepted");
     CHECK(!strong.weak_accept, "strong candidate should not be weak accept");
     CHECK(strong.next_reject_streak == 0, "strong candidate should clear reject streak");
 
-    auto rejected = evaluateLightSyncCandidate(true, 0.43f, false, true, 0, thresholds);
+    auto rejected = evaluateLightSyncCandidate(true, 0.43f, true, 0, thresholds);
     CHECK(!rejected.found, "low-correlation candidate should reject");
     CHECK(rejected.rejected, "low-correlation candidate should set rejected flag");
     CHECK(rejected.next_reject_streak == 1, "rejection should increment streak");
 
-    auto weak = evaluateLightSyncCandidate(true, 0.46f, false, true, 3, thresholds);
+    auto weak = evaluateLightSyncCandidate(true, 0.46f, true, 3, thresholds);
     CHECK(weak.found, "weak candidate should be accepted after reject streak");
     CHECK(weak.weak_accept, "weak candidate should report weak accept");
     CHECK(weak.next_reject_streak == 1, "weak accept should decay reject streak");
 
     auto rescued = evaluateLightSyncCandidate(
-        true, 0.36f, false, true, 8,
-        lightSyncThresholds(false, false, true, 8));
+        true, 0.36f, true, 8,
+        lightSyncThresholds(false, true, 8));
     CHECK(rescued.found, "late connected OFDM rescue candidate should be accepted");
     CHECK(rescued.weak_accept, "late connected OFDM rescue should report weak accept");
 
-    auto coherent = evaluateLightSyncCandidate(true, 0.86f, true, true, 10,
-                                               LightSyncThresholds{0.90f, 0.85f});
-    CHECK(!coherent.found, "coherent modes should not weak-accept below threshold");
-    CHECK(coherent.next_reject_streak == 11, "coherent rejection should increment streak");
+    // The warm window has no weak band (weak_floor == min_confidence): a sub-floor candidate is
+    // rejected whatever the streak, and the WARM position gate places the frame instead.
+    auto warm = evaluateLightSyncCandidate(true, 0.47f, true, 10,
+                                           lightSyncThresholds(false, true, 10, true, 9600, 2176));
+    CHECK(!warm.found, "warm window: no weak accept below the WARM floor");
+    CHECK(warm.rejected, "warm window: a sub-floor candidate is rejected");
+    CHECK(warm.next_reject_streak == 11, "warm-window rejection should increment streak");
 }
 
 void test_cfo_drift_limit() {
@@ -703,6 +775,7 @@ int main() {
     test_presync_llr_quality();
     test_invalid_ofdm_lts_training();
     test_light_sync_thresholds();
+    test_light_sync_thresholds_same_for_every_rung();
     test_light_sync_decision();
     test_cfo_drift_limit();
     test_connected_anchor_cfo_seed();

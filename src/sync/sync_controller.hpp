@@ -28,8 +28,8 @@ namespace ultra {
 namespace sync {
 
 // The connected-data ("light LTS") acceptance verdict for one detect tick.
-// Returned by acceptLightSyncCandidate(): folds signal_policy::evaluateLightSyncCandidate,
-// the coherent warm-override, and the WARM position-gating into one decision.
+// Returned by acceptLightSyncCandidate(): folds signal_policy::evaluateLightSyncCandidate and the
+// WARM position-gating into one decision.
 // When position_gated, the decoder maps position_gate_abs → sync_result.start_sample
 // (= position_gate_abs - search_start), applies position_gate_cfo, and zeroes correlation.
 struct LightSyncAcceptance {
@@ -118,14 +118,15 @@ public:
     void seedArrivalAfterDelay(size_t total_fed_abs, size_t delay_samples, float confidence);
 
     // The connected-data light-LTS acceptance decision (called from
-    // StreamingDecoder::searchForSync). Folds signal_policy::evaluateLightSyncCandidate, the
-    // coherent warm-override, and the WARM position-gating into one verdict, and
+    // StreamingDecoder::searchForSync). Folds signal_policy::evaluateLightSyncCandidate and the
+    // WARM position-gating into one verdict, and
     // updates the owned sync_reject_streak_. The decoder still runs the detector and builds the
     // search buffer; it hands the candidate (detector_found, correlation) + window geometry
     // (search_start, search_window_len) here, then applies the returned position gate to
-    // sync_result. `connected`/`is_coherent` mirror the decoder's connected_ / coherent-data flag.
+    // sync_result. `connected` mirrors the decoder's connected_. No input names the session's
+    // rung: the light LTS is the same for every rung (signal_policy::lightSyncThresholds).
     LightSyncAcceptance acceptLightSyncCandidate(
-        bool detector_found, float correlation, bool is_coherent, bool connected,
+        bool detector_found, float correlation, bool connected,
         float known_cfo, size_t search_start_abs, size_t search_window_len,
         const signal_policy::LightSyncThresholds& thresholds);
 
@@ -166,7 +167,7 @@ public:
     // compares it with next_expected_frame_sample_, which is absolute).
     bool detectConnectedLightSync(
         IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start_abs,
-        bool is_coherent, bool connected,
+        bool connected,
         const signal_policy::LightSyncThresholds& thresholds, float corr_detect_threshold,
         float known_cfo, SyncResult& sync_result);
 

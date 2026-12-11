@@ -3,6 +3,24 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION (fixed 2026-12-11) — the light-LTS acceptance rule was keyed on "QPSK or BPSK"
+**Found by:** the 2026-12-04 audit (open since, P3); docs/ARCHITECTURE_PLAN.md B9. **Cause:** the decoder
+passed `is_coherent = (modulation == QPSK || BPSK)` to `signal_policy::lightSyncThresholds` (written
+2026-02, when every other OFDM rung was differential). The OFDM band has been coherent-only since
+2026-12-05, so 8PSK-64QAM took the differential rung's arms: in the warm cadence window a floor of 0.52
+narrowed by sqrt(window ratio) to 0.25 (500 Hz: 0.24), under the window's noise ceiling (the noise law:
+0.44 wideband, 0.66 at 500 Hz; band-limited noise alone crosses 0.25 in ~13 % of wideband windows), so a
+dense-rung frame whose LTS sat in a fade was placed at a noise peak instead of its predicted position (the
+WARM position gate); QPSK/BPSK alone had a cold 0.90 gate and a 0.55 override around it. The light LTS is
+one Zadoff-Chu pair for every rung: neither the score's noise law nor its value on a frame depends on the
+constellation. **Fix:** the rule reads the grid and the window only (INV-SYNC-LTS-002): warm window
+`kWarmWindowFloor` 0.50, no weak band, position gate below; cold window the connected floors the
+full-anchor fallback already used. Deleted: the 0.90/0.85 arm, the sqrt law, the 0.55 override (dead once
+no gate sits at 0.90). QPSK/BPSK and the fallback are unchanged on every reachable path. **Verified:**
+CTest `StreamingSignalPolicy` `test_light_sync_thresholds_same_for_every_rung` (the production decoder at
+BPSK-64QAM, both grids; failed 12 checks before the fix: dense warm 0.248 / 0.238, QPSK/BPSK cold 0.90);
+targeted CTest 95/95, the EngineTrace fixtures unchanged; GUI A/B in CHANGELOG 2026-12-11.
+
 ### BUG-SENDER-FADING-NEVER-MEASURED (fixed 2026-12-11) — the data sender's channel class was an unmeasured 0.0 read as AWGN
 **Found by:** gate run logs (CFAR design Addendum 3). In every run checked, the data sender had 0
 quality feeds for the whole session (its peer reaches it only as tone ACKs). `fading_index_` stayed at

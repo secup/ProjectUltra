@@ -878,6 +878,21 @@ bool StreamingDecoder::acquireSyncSearchWindow(SyncSearchAttempt& ctx) {
     return true;
 }
 
+// The light-LTS acceptance rule for this decoder's window: the grid and the window, never the
+// session's rung - the light LTS is the same Zadoff-Chu pair for every rung, so its score's noise
+// law and its value on a real frame do not depend on the constellation (signal_policy::
+// lightSyncThresholds; until 2026-12-11 a QPSK/BPSK test here sent 8PSK-64QAM to the deleted
+// differential rung's rule, BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION).
+signal_policy::LightSyncThresholds StreamingDecoder::connectedLightSyncThresholds(
+    bool warm_window, size_t candidate_span_samples) {
+    const bool is_narrowband = (mode_ == protocol::WaveformMode::OFDM_NARROW);
+    const size_t light_sync_candidate_window_samples =
+        warm_window ? candidate_span_samples : LIGHT_SEARCH_SIZE;
+    return signal_policy::lightSyncThresholds(
+        is_narrowband, connected_, sync_controller_.syncRejectStreak(),
+        warm_window, LIGHT_SEARCH_SIZE, light_sync_candidate_window_samples);
+}
+
 // Runs the planned detector on the window: light LTS sync, the frame-structure detector, or the
 // dual chirp (with the full-anchor LTS fallback and, idle, the narrowband dual-listen chirp).
 void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
@@ -886,28 +901,10 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
 
     waveform_->reset();
 
-    // When connected, use light sync (LTS training symbols, no chirp) after the
-    // first connected OFDM frame has established an OFDM-specific chirp+LTS anchor.
-    // Reject false positives where data autocorrelation produces spurious peaks
-    // (observed up to 0.63). Real LTS correlation is always >0.81 even on
-    // moderate fading.
-    // Coherent modes need higher sync quality — badly-synced frames always fail
-    // because stale LTS phases can't be recovered by DD tracking alone.
-    const bool is_coherent = (current_modulation_ == Modulation::QPSK ||
-                              current_modulation_ == Modulation::BPSK);
-    // Narrowband LTS has ~35% of wideband energy (21 vs 59 carriers) → lower correlation peak
+    // When connected, use light sync (LTS training symbols, no chirp) on the warm cadence window.
     const bool is_narrowband = (mode_ == protocol::WaveformMode::OFDM_NARROW);
-    // LTS sync thresholds.
-    // True LTS peaks: 0.85-0.99 (clean), but Moderate SNR12 hardware traces
-    // show real tail DATA can dip to ~0.52-0.56. Data autocorrelation noise is
-    // usually 0.20-0.45; candidates admitted near the low end still pass the
-    // downstream LLR/LDPC gates before they can be accepted as frames.
-    const size_t light_sync_candidate_window_samples =
-        ctx.used_warm_narrow_window ? ctx.warm_narrow_candidate_span_samples : LIGHT_SEARCH_SIZE;
-    const auto light_sync_thresholds = signal_policy::lightSyncThresholds(
-        is_coherent, is_narrowband, connected_, sync_controller_.syncRejectStreak(),
-        ctx.used_warm_narrow_window, LIGHT_SEARCH_SIZE,
-        light_sync_candidate_window_samples);
+    const auto light_sync_thresholds = connectedLightSyncThresholds(
+        ctx.used_warm_narrow_window, ctx.warm_narrow_candidate_span_samples);
 
     if (ctx.use_light_search) {
         // The connected-data light-LTS DETECTION + acceptance live on the controller
@@ -919,7 +916,7 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
         ctx.found = sync_controller_.detectConnectedLightSync(
             waveform_.get(), ctx.search_buffer.data(), ctx.search_buffer.size(),
             ctx.search_start_abs,
-            is_coherent, connected_, light_sync_thresholds, CORR_DETECT_THRESHOLD,
+            connected_, light_sync_thresholds, CORR_DETECT_THRESHOLD,
             cfo_tracker_.tracked(), ctx.sync_result);
     } else if (ctx.structure_anchor_search) {
         // One search pass per CORRELATION_STEP of new audio: a per-pass false-lock budget of

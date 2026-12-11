@@ -146,11 +146,14 @@ void SyncController::noteFrameArrivalSyncMiss() {
 
 // --- connected-data light-LTS acceptance ------------------------------------------------------
 // The acceptance block of StreamingDecoder::searchForSync: signal_policy::evaluateLightSyncCandidate
-// + the coherent warm-override + the WARM position-gating, folded into one verdict. The decoder
+// + the WARM position-gating, folded into one verdict. The decoder
 // runs the detector, builds the search buffer, and applies the position gate to
 // sync_result (start_sample/cfo_hz/correlation); this owns the sync_reject_streak_ update.
+// (A WARM override that accepted a coherent-QPSK candidate from 0.55 under the 0.90 cold gate lived
+// here until 2026-12-11: the light LTS runs only in the warm window, whose floor is 0.50 for every
+// rung, so it could no longer fire - BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION.)
 LightSyncAcceptance SyncController::acceptLightSyncCandidate(
-    bool detector_found, float correlation, bool is_coherent, bool connected,
+    bool detector_found, float correlation, bool connected,
     float known_cfo, size_t search_start_abs, size_t search_window_len,
     const signal_policy::LightSyncThresholds& thresholds) {
     LightSyncAcceptance result;
@@ -158,35 +161,9 @@ LightSyncAcceptance SyncController::acceptLightSyncCandidate(
 
     // Reject clear false positives (noise floor is ~0.2-0.4)
     auto sync_decision = signal_policy::evaluateLightSyncCandidate(
-        detector_found, correlation, is_coherent, connected,
+        detector_found, correlation, connected,
         sync_reject_streak_, thresholds);
-    // Warm-handoff override: the coherent-QPSK
-    // sync threshold is 0.90 because stale LTS phases can't be
-    // recovered by in-frame tracking alone. In the warm-handoff regime we
-    // are NOT stale — the BURST_HEADER just decoded with a fresh
-    // anchor and seeded the tracked CFO. This override is a
-    // BACKSTOP for a group-start DATA frame whose light-LTS dips just
-    // under 0.90 right after a known-good anchor. Group-boundary
-    // acquisition re-arms the descriptor anchor every group
-    // (noteGroupDelivered), which keeps the contiguous data correlating
-    // high (~0.91), so this override rarely fires.
-    constexpr float kS16WarmHandoffMinCorrelation = 0.55f;
-    const bool s16_warm_override =
-        is_coherent &&
-        derivePhase() == frame_arrival_policy::WarmSyncPhase::WARM &&
-        sync_decision.rejected && detector_found &&
-        correlation >= kS16WarmHandoffMinCorrelation;
-    if (s16_warm_override) {
-        LOG_MODEM(INFO,
-            "[%s] s16-warm-handoff: ACCEPT light-LTS sync corr=%.2f "
-            "(WARM phase, conf=%.2f, threshold-floor=%.2f); coherent "
-            "0.90 gate bypassed",
-            log_prefix_.c_str(), correlation,
-            frame_arrival_confidence_, kS16WarmHandoffMinCorrelation);
-        sync_decision.found = true;
-        sync_decision.rejected = false;
-        sync_decision.next_reject_streak = 0;
-    } else if (detector_found && correlation < thresholds.min_confidence) {
+    if (detector_found && correlation < thresholds.min_confidence) {
         if (sync_decision.weak_accept) {
             LOG_MODEM(INFO, "[%s] DATA sync weak-accepted (corr=%.2f < %.2f, streak=%llu)",
                       log_prefix_.c_str(), correlation,
@@ -634,7 +611,7 @@ SearchWindowResult SyncController::acquireSearchWindow(
 // data_sync_accepted_callback_.
 bool SyncController::detectConnectedLightSync(
     IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start_abs,
-    bool is_coherent, bool connected,
+    bool connected,
     const signal_policy::LightSyncThresholds& thresholds, float corr_detect_threshold,
     float known_cfo, SyncResult& sync_result) {
     // ACK-LISTEN tone-lock guard (see the setter comment in the header): while the
@@ -659,7 +636,7 @@ bool SyncController::detectConnectedLightSync(
         sync_result, known_cfo, corr_detect_threshold);
 
     auto accept = acceptLightSyncCandidate(
-        found, sync_result.correlation, is_coherent, connected,
+        found, sync_result.correlation, connected,
         known_cfo, search_start_abs, search_len,
         thresholds);
     if (accept.position_gated) {
@@ -743,18 +720,12 @@ FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
     const bool light_found = waveform->detectDataSync(
         SampleSpan(search_data, search_len),
         light_sync_result, known_cfo, corr_detect_threshold);
-    // In connected OFDM the next frame type is unknown at acquisition time. Even when the data
-    // profile is coherent QPSK/QAM, ACK/SACK/TURN controls use a hardened R1/4 control profile and
-    // are validated by the downstream control-first LDPC parse. Do not apply the coherent-data sync
-    // threshold to this full-anchor fallback, or real control frames in Good fading can be rejected
-    // before the robust decoder can see them.
-    const bool unknown_frame_uses_control_sync_threshold = false;
+    // A cold window: the connected rule (signal_policy::lightSyncThresholds), the same for every
+    // frame whatever its rung or type - the light LTS does not depend on either.
     const auto fallback_thresholds = signal_policy::lightSyncThresholds(
-        unknown_frame_uses_control_sync_threshold, is_narrowband,
-        connected, sync_reject_streak_);
+        is_narrowband, connected, sync_reject_streak_);
     auto sync_decision = signal_policy::evaluateLightSyncCandidate(
-        light_found, light_sync_result.correlation,
-        unknown_frame_uses_control_sync_threshold, connected,
+        light_found, light_sync_result.correlation, connected,
         sync_reject_streak_, fallback_thresholds);
     if (light_found && light_sync_result.correlation < fallback_thresholds.min_confidence) {
         if (sync_decision.weak_accept) {

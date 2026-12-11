@@ -583,35 +583,6 @@ assumes the first captured sample came at recorder start. (4) Waveform labels ar
 names ("OFDM 500 Hz", "MC-DPSK 8 carriers"; the replay parser now accepts them). The replay corpus works
 around (1)-(3) from the gate's `--record` audio and the GUI log (`tools/make_replay_bundle.sh`).
 
-### BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION (open, 2026-12-04) — P3: the light-LTS acceptance threshold is keyed on the data modulation
-
-**UPDATE 2026-12-06 (triage):** Mechanism unchanged; the line moved: `is_coherent = (QPSK || BPSK)` is
-`streaming_sync_acquisition.cpp:754`, `lightSyncThresholds` `:765` (thresholds
-`signal_policy.hpp:217-259`, `kWarmWindowCoherentFloor` `:198`; the controller calls it again at
-`sync_controller.cpp:766`; the 0.55 WARM override `kS16WarmHandoffMinCorrelation` is coherent-only,
-`sync_controller.cpp:171-176`). Next unchanged: one threshold from the LTS statistic's noise law and the
-window's false-alarm volume.
-
-`signal_policy::lightSyncThresholds(is_coherent, ...)` with `is_coherent = (current_modulation_ ==
-QPSK || == BPSK)` (streaming_sync_acquisition.cpp ~630): QPSK/BPSK sessions accept a light LTS at
-0.90 (weak 0.85), every other connected rung - 8PSK through 64QAM, all coherent - at 0.52 (weak
-0.45). The LTS is the same known sequence whatever the data constellation, so its detection
-statistic's noise distribution does not depend on the modulation; the threshold should come from a
-false-alarm budget over the window (as the structure detector's Gamma law does). Low measured
-impact today (Good 5 dB: 3 of 122 rejects at 0.53 against the 0.90 bar), but it is the
-single-modulation special case CLAUDE.md's adaptivity rule forbids, and QPSK - the low-SNR rung -
-carries the strictest bar.
-**2026-12-05 (scope narrowed by the BUG-WARM-HANDOFF-LIGHT-SEARCH-GRINDS fix):** the light LTS now
-runs only on the due warm cadence window, never on a scan of unknown positions, so the 0.90 bar no
-longer stands between a search and a frame (wb_poor15's scan rejected a 0.74 candidate and never
-acquired the frame behind it; the structure detector does). What remains keyed on the modulation:
-wideband, the narrow window's acceptance floor (QPSK/BPSK `kWarmWindowCoherentFloor` 0.50; every
-other rung 0.52 narrowed by the window ratio to 0.25) - with the WARM position gate behind it this
-picks only the timing estimate (the detected peak
-or the predicted position), not whether the frame is processed; 500 Hz (no position gate there),
-QPSK needs 0.90 (0.55 through the WARM override) where 8PSK-64QAM need 0.50. Fix direction unchanged:
-one threshold from the LTS statistic's noise law and the window's false-alarm volume.
-
 ### BUG-FOLLOW-UPCROSS-FADING-COINFLIP (OPEN 2026-12-02) — P2: ITU Good 5 dB seed 44: 8 KB never finished (main 6e6a1331 and the StationCore branch) (P2 -> P3 2026-12-06)
 
 **MEASURED 2026-12-06 (GUI, main 4388e0b5, --cfo-hz 7.3; outputs /tmp/nm_*):** Good 5 dB, 8 KB, seeds 44/42/43/45/46: all PASS, 176/129/125/112/110 s (seed 44: 16 RTOs). The original symptom (seed 44 never finishes) is gone. The expected-throughput up-crossing rule remains the design item: P2 -> P3.

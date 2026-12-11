@@ -16,6 +16,10 @@ namespace {
 int tests_run = 0;
 int tests_failed = 0;
 
+// The connected decoder runs detectDataSync at this score (StreamingDecoder::CORR_DETECT_THRESHOLD)
+// and judges the candidate with signal_policy's acceptance rule afterwards.
+constexpr float kDecoderCorrDetectThreshold = 0.15f;
+
 #define CHECK(cond, msg) \
     do { \
         ++tests_run; \
@@ -260,10 +264,12 @@ bool test_ofdm_chirp_data_preamble_awgn_warm_sync() {
     constexpr size_t wide_window_samples = 9600;
     constexpr size_t narrow_candidate_span = 2176;
     const auto thresholds = signal_policy::lightSyncThresholds(
-        false, false, true, 0, true, wide_window_samples, narrow_candidate_span);
+        false, true, 0, true, wide_window_samples, narrow_candidate_span);
 
     SyncResult sync;
-    CHECK(rx.detectDataSync(SampleSpan(audio), sync, 4.0f, thresholds.min_confidence),
+    // The detector runs at the decoder's CORR_DETECT_THRESHOLD (0.15, where the known-CFO matched
+    // filter may drive the lock); the acceptance rule then judges the score, as in production.
+    CHECK(rx.detectDataSync(SampleSpan(audio), sync, 4.0f, kDecoderCorrDetectThreshold),
           "OFDM-CHIRP warm data: SNR10 LTS should sync with known-CFO matched filter");
     CHECK(sync.detected, "OFDM-CHIRP warm data: sync result should be marked detected");
     CHECK(sync.correlation >= thresholds.min_confidence,
@@ -360,7 +366,7 @@ bool test_ofdm_chirp_data_preamble_noise_false_sync_rate() {
     constexpr size_t wide_window_samples = 9600;
     constexpr size_t narrow_candidate_span = 2176;
     const auto thresholds = signal_policy::lightSyncThresholds(
-        false, false, true, 0, true, wide_window_samples, narrow_candidate_span);
+        false, true, 0, true, wide_window_samples, narrow_candidate_span);
     CHECK(thresholds.narrow_expected_window,
           "OFDM-CHIRP noise: threshold should be the warm expected-window threshold");
 
@@ -384,9 +390,9 @@ bool test_ofdm_chirp_data_preamble_noise_false_sync_rate() {
         waveform.reset();
         const bool raw_found = waveform.detectDataSync(
             SampleSpan(noise.data() + offset, window_samples),
-            sync, 0.0f, thresholds.min_confidence);
+            sync, 0.0f, kDecoderCorrDetectThreshold);
         const auto decision = signal_policy::evaluateLightSyncCandidate(
-            raw_found, sync.correlation, false, true, 0, thresholds);
+            raw_found, sync.correlation, true, 0, thresholds);
         if (decision.found) {
             ++false_syncs;
         }

@@ -771,7 +771,7 @@ if(TARGET ultra_modem_engine_tools)
 endif()
 
 add_executable(test_streaming_signal_policy test_streaming_signal_policy.cpp
-    ../src/sync/cfo_tracker.cpp)
+    ${ULTRA_STREAMING_DECODER_SOURCES})
 target_include_directories(test_streaming_signal_policy PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
 )

@@ -824,6 +824,22 @@ sliced at stride from this lock (INV-SCO-001), so the error hit whole groups: ~3
 ~6 dB of EVM (BUG-LTS-EARLY-EXIT).
 **Test:** `WaveformLoopback` (`test_ofdm_chirp_data_preamble_timing_high_snr`).
 
+### INV-SYNC-LTS-002: the light-LTS acceptance rule never reads the session's rung (2026-12-11)
+
+**Rule:** `signal_policy::lightSyncThresholds` takes the grid (wideband / 500 Hz), the connection
+state, the reject streak and the window - never the modulation or code rate. The warm cadence window
+takes `kWarmWindowFloor` with no weak band and the WARM position gate below it; a cold window takes the
+connected floors and their reject-streak ladder. Any future change to a floor derives it from the
+score's noise law over the window (`ltsPairNoiseThreshold`) for that grid, the same for every rung.
+**Why:** the score is the light LTS's - a Zadoff-Chu pair on every carrier, identical for every rung
+- so neither its noise law nor its value on a real frame depends on the payload constellation. A rule
+keyed on "QPSK or BPSK" (written 2026-02, when the other OFDM rungs were differential) sent coherent
+8PSK-64QAM to the differential rung's warm floor, 0.25, under the window's noise ceiling (~0.44): a
+dense-rung frame whose LTS sat in a fade was placed at a noise peak instead of its predicted position
+(BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION).
+**Test:** `StreamingSignalPolicy` (`test_light_sync_thresholds_same_for_every_rung`: the production
+decoder in a connected session at BPSK-64QAM, wideband and 500 Hz, gets one rule).
+
 ## Structure Acquisition Invariants (2026-11-08; the only connected group-start search since 2026-12-04, R15)
 
 ### INV-SYNC-STRUCT-001: Structure detection is for GROUP STARTS only

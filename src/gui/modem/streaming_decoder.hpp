@@ -849,6 +849,13 @@ public:
         sync_controller_.ring_.search_floor_abs_ = 0;
         sync_controller_.ring_.search_floor_abs_valid_ = false;
     }
+    // The light-LTS acceptance thresholds this decoder applies to a connected light search
+    // (runSyncDetectors -> SyncController::detectConnectedLightSync). `warm_window`: the warm
+    // cadence plan's narrow window (SearchWindowResult::used_warm_narrow_window), whose candidate
+    // span is `candidate_span_samples`. Public for CTest StreamingSignalPolicy.
+    // Owner thread (reads the reject streak, applying a posted clear).
+    ::ultra::sync::signal_policy::LightSyncThresholds connectedLightSyncThresholds(
+        bool warm_window, size_t candidate_span_samples);
     // This decoder is the dual-listen listener (ModemEngine::configureListener; the flip in
     // setWaveformMode): its MC-DPSK locks include faded OFDM anchors, so a lost first frame
     // continues as a burst only on MC-DPSK evidence (continueMcDpskCompactBurstAfterLostFirstFrame).
