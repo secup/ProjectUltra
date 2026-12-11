@@ -109,11 +109,8 @@ public:
     void setNoiseReferenceRMS(float rms) override {
         if (demodulator_) demodulator_->setNoiseReferenceRMS(rms);
     }
-    bool hasPhysicalSNR() const override {
-        return demodulator_ && demodulator_->hasPhysicalSNR();
-    }
-    bool hasPhysicalSNRMeasured() const override {
-        return demodulator_ && demodulator_->hasPhysicalSNRMeasured();
+    PhysicalSnr physicalSnr(PhysicalSpan span) const override {
+        return demodulator_ ? demodulator_->physicalSnr(span) : PhysicalSnr{};
     }
     // The last frame's measured noise (INV-MCDPSK-NOISE-BINS-001): per-data-symbol levels over the
     // frame mean, the mean as a per-sample variance, and where the data starts in a frame span.
@@ -124,9 +121,6 @@ public:
         return demodulator_ ? demodulator_->lastNoiseVariancePerSample() : 0.0;
     }
     size_t framePreambleSamples() const { return demodulator_ ? demodulator_->preambleSamples() : 0; }
-    float getPhysicalSNRdB() const override {
-        return demodulator_ ? demodulator_->getPhysicalSNRdB() : 0.0f;
-    }
     float estimatedCFO() const override;
     std::vector<std::complex<float>> getConstellationSymbols() const override;
 

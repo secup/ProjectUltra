@@ -214,9 +214,8 @@ void MultiCarrierDPSKDemodulator::reset() {
     soft_bits_.clear();
     prev_symbols_.assign(config_.num_carriers, Complex(1.0f, 0.0f));
     cfo_hz_ = 0.0f;
-    last_physical_snr_valid_ = false;
-    last_physical_snr_measured_ = false;
-    last_physical_snr_db_ = 0.0f;
+    physical_training_ = {};
+    physical_payload_ = {};
     noise_ref_rms_ = 0.0f;
     corr_cfo_hz_ = 0.0f;
     corr_origin_ = nullptr;
@@ -1503,34 +1502,33 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateDataOnly(SampleSpan da
                         static_cast<double>(data.size()) /
                         static_cast<double>(config_.sample_rate);
     corr_origin_ = nullptr;
+    physical_training_ = {};  // a continuation has no training span
     updateDataSpanPhysicalSNR(data);
     return bits;
 }
 
 void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
-    last_physical_snr_valid_ = false;
-    last_physical_snr_measured_ = false;
-    last_physical_snr_db_ = 0.0f;
+    physical_payload_ = {};
     if (noise_ref_rms_ <= 0.0f || data.size() <= 2 * in_band::kTaps) {
         return;
     }
     const double rx_power = in_band::spanPower(data, in_band::kTaps, config_.sample_rate).mean;
     const double p_n =
         static_cast<double>(noise_ref_rms_) * static_cast<double>(noise_ref_rms_);
-    // Measured at any excess over the reference; the signal-presence test is 3 dB over it (a
-    // decoded frame's CRC answers presence on its own, populateDecodeMetrics).
+    // Measured at any excess over the reference; the signal-presence test is 3 dB over it (on raw
+    // power). A decoded frame's CRC answers presence on its own (populateDecodeMetrics).
     if (p_n > 0.0 && rx_power > p_n) {
         // A 16-FSK payload (constant envelope at the peak) carries kMfskOverDbpskReadingDb more
         // average power than the DPSK span every consumer of the physical SNR was calibrated on
         // (the fading selection's physical cap, the follow's OFDM judgment): it is published on
         // the DPSK scale, as its reading is (BUG-MFSK-PHYSICAL-SNR-SCALE: published raw, a
         // 16-FSK-F burst at a fade crest caps the selection ~6 dB high and commands OFDM at
-        // ITU Good -2..-5 dB). The presence gate above stays on the raw power.
+        // ITU Good -2..-5 dB).
         const float scale_db = config_.isMfsk() ? kMfskOverDbpskReadingDb : 0.0f;
-        last_physical_snr_db_ =
+        physical_payload_.db =
             static_cast<float>(10.0 * std::log10((rx_power - p_n) / p_n)) - scale_db;
-        last_physical_snr_measured_ = true;
-        last_physical_snr_valid_ = rx_power > 2.0 * p_n;
+        physical_payload_.measured = true;
+        physical_payload_.present = rx_power > 2.0 * p_n;
     }
 }
 
@@ -1592,15 +1590,13 @@ bool MultiCarrierDPSKDemodulator::processGotChirp() {
     size_t data_start = full_preamble;
     SampleSpan data_span(sample_buffer_.data() + data_start, data_samples);
     soft_bits_ = demodulateSoft(data_span);
-    if (config_.isMfsk()) {
-        // A 16-FSK frame's payload is constant-envelope at the full peak while its training is
-        // the 8-carrier DPSK pattern (several dB lower in average power on a peak-normalized
-        // burst): the payload-referenced physical SNR (handoff §2 option (a)) is its data span's.
-        // On the training it read ~6 dB low and failed the 3 dB presence gate at a 7 dB channel,
-        // so a 16-FSK-F fallback frame carried no physical evidence for the up-crossing
-        // (DualListenEngine).
-        updateDataSpanPhysicalSNR(data_span);
-    }
+    // Both spans are measured; the decoder picks the one that speaks for the frame. The training is
+    // the 8-carrier DPSK pattern summed in phase: on a peak-normalized burst it rides several dB
+    // under a DPSK data span (~6 dB under a DQPSK DATA frame's) and further under a 16-FSK payload
+    // (constant envelope at the full peak), so the payload-referenced physical SNR (handoff §2
+    // option (a)) is the data span's. On the training a 16-FSK frame read ~6 dB low and failed the
+    // 3 dB presence gate at a 7 dB channel (DualListenEngine).
+    updateDataSpanPhysicalSNR(data_span);
 
     // Consume processed samples. The CFO phase continues at the next sample (a data-only
     // burst continuation starts exactly there).
@@ -1623,9 +1619,8 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
     // abstaining later frame (signal-presence gate refused) must not
     // republish the previous frame's value into the distribution ring
     // and the SNR-SANITY comparison.
-    last_physical_snr_valid_ = false;
-    last_physical_snr_measured_ = false;
-    last_physical_snr_db_ = 0.0f;
+    physical_training_ = {};
+    physical_payload_ = {};  // a new frame: its data span is measured after demodulation
     if (training.size() < training_samples_ ||
         config_.training_symbols <= 0 ||
         config_.num_carriers <= 0) {
@@ -1727,10 +1722,10 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
         const double p_n = static_cast<double>(noise_ref_rms_) *
                            static_cast<double>(noise_ref_rms_);
         if (p_n > 0.0 && rx_power > p_n) {
-            last_physical_snr_db_ = static_cast<float>(
+            physical_training_.db = static_cast<float>(
                 10.0 * std::log10((rx_power - p_n) / p_n));
-            last_physical_snr_measured_ = true;
-            last_physical_snr_valid_ = rx_power > 2.0 * p_n;  // the presence test
+            physical_training_.measured = true;
+            physical_training_.present = rx_power > 2.0 * p_n;  // the presence test
         }
     }
     if (signal_power <= 0.0 || residual_power <= std::numeric_limits<double>::min()) {

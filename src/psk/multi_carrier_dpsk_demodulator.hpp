@@ -3,6 +3,7 @@
 // multi_carrier_dpsk_demodulator.hpp - the MC-DPSK / M-FSK demodulator (large bodies in the .cpp).
 
 #include "multi_carrier_dpsk_config.hpp"
+#include "ultra/physical_snr.hpp"
 #include "ultra/types.hpp"
 #include "sync/chirp_sync.hpp"
 #include <cstdlib>
@@ -86,13 +87,12 @@ public:
     // burst noise, and real-radio fade state matches only within the frame.
     void setNoiseReferenceRMS(float rms) { noise_ref_rms_ = rms; }
     float noiseReferenceRMS() const { return noise_ref_rms_; }
-    // The physical SNR passed the 3 dB signal-presence test (P_rx > 2 N): it stands for a span
-    // nothing else vouches for.
-    bool hasPhysicalSNR() const { return last_physical_snr_valid_; }
-    // The span's power exceeds the noise reference at all (P_rx > N): getPhysicalSNRdB() holds its
-    // value. A frame whose CRC passed publishes it down to 0 dB of excess, below the presence test
-    // (StreamingDecoder::populateDecodeMetrics, BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED).
-    bool hasPhysicalSNRMeasured() const { return last_physical_snr_measured_; }
+    // The last frame's physical SNR over each of its spans (ultra/physical_snr.hpp): the training
+    // (none on a burst continuation) and the payload. Which one speaks for the frame is the
+    // decoder's rule (StreamingDecoder::populateDecodeMetrics).
+    const PhysicalSnr& physicalSnr(PhysicalSpan span) const {
+        return span == PhysicalSpan::Training ? physical_training_ : physical_payload_;
+    }
     // The last DPSK frame's noise-referenced in-band SNR (noise bins, ratio of the means) and the
     // CV of its per-symbol noise level (0 on stationary noise, large under atmospheric crashes).
     bool hasNoiseBinSNR() const { return last_noise_bin_snr_valid_; }
@@ -109,7 +109,6 @@ public:
     const std::vector<float>& lastCarrierFactors() const { return last_carrier_factors_; }
     // Samples from the start of a frame span (training) to its first data symbol.
     size_t preambleSamples() const { return training_samples_ + ref_samples_; }
-    float getPhysicalSNRdB() const { return last_physical_snr_db_; }
 
     // Set CFO (from external estimation like dual chirp)
     void setCFO(float cfo_hz) { cfo_hz_ = cfo_hz; }
@@ -518,9 +517,8 @@ private:
     bool last_snr_valid_ = false;
     float last_snr_db_ = 0.0f;
     float noise_ref_rms_ = 0.0f;         // burst-time N (set per frame by the decoder)
-    bool last_physical_snr_valid_ = false;     // P_rx > 2 N (the presence test)
-    bool last_physical_snr_measured_ = false;  // P_rx > N: last_physical_snr_db_ holds the value
-    float last_physical_snr_db_ = 0.0f;  // physical channel SNR (dial convention)
+    PhysicalSnr physical_training_{};  // this frame's training span (none on a continuation)
+    PhysicalSnr physical_payload_{};   // this frame's data span
     // #58: data-aided fade-averaged SNR over the last demodulated data span.
     bool last_data_aided_snr_valid_ = false;
     float last_data_aided_snr_db_ = 0.0f;

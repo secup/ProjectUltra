@@ -63,21 +63,39 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
                                              float residual_cfo_hz,
                                              bool channel_evidence_ok) const {
     stampRxSignal();  // decoder evidence of incoming signal (per-frame)
-    // Per-frame physical channel SNR from the waveform (power ratio over the
-    // exact training span vs THIS frame's burst-time noise ref) — never a
-    // handshake-latched value. The 3 dB presence test keeps a noise-only span (a PING training span,
-    // a failed frame) out; a frame whose CRC passed has answered presence, so its reading stands down
-    // to 0 dB of excess. Without that no MC-DPSK DATA frame below a physical 0 dB (DQPSK at in-band
+    // Per-frame physical channel SNR from the waveform (power ratio over one of the frame's spans
+    // vs THIS frame's burst-time noise ref) — never a handshake-latched value.
+    // Which span: the payload, the span the frame's data and its reading experience (handoff §2
+    // option (a), payload-referenced), on the scale of the frame's reading. Only a DPSK v2 control
+    // frame (the handshake) speaks with its training span, the span the connect pick's physical
+    // bound was measured on. A DATA frame's training rides ~6 dB under its data on a peak-limited
+    // transmitter: measured there, a DQPSK DATA frame read ~6 dB under its own reading and under
+    // the burst's continuation frames (BUG-MCDPSK-PHYSICAL-TRAINING-SPAN).
+    // Which frames: the 3 dB presence test keeps a noise-only span (a PING training span, a failed
+    // frame) out; a frame whose CRC passed has answered presence, so its reading stands down to
+    // 0 dB of excess. Without that no MC-DPSK DATA frame below a physical 0 dB (DQPSK at in-band
     // ~1-3 dB) carried one, and the follow, which crosses up only on a physically bounded reading,
     // never crossed from DQPSK (BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED).
-    if (!is_ofdm && waveform_ &&
-        (waveform_->hasPhysicalSNR() || (result.success && waveform_->hasPhysicalSNRMeasured()))) {
-        const float phys = waveform_->getPhysicalSNRdB();
-        last_physical_snr_db_.store(phys);
-        last_physical_snr_valid_.store(true);
-        notePhysicalSnrSample(mcDpskPhysicalSampleOf(result, phys));  // §5: distribution ring
-        result.has_physical_snr_db = std::isfinite(phys);
-        result.physical_snr_db = phys;
+    if (!is_ofdm && waveform_) {
+        const Modulation mod = result.decoded_mcdpsk_mod != Modulation::AUTO
+                                   ? result.decoded_mcdpsk_mod
+                                   : waveform_->getModulation();
+        const bool dpsk_control = !isMfskModulation(mod) &&
+                                  !(result.success && protocol::v2::isDataFrame(result.frame_type));
+        // A DPSK frame whose training did not measure falls to its payload (a burst continuation
+        // has no training span).
+        const PhysicalSnr training = waveform_->physicalSnr(PhysicalSpan::Training);
+        const PhysicalSnr chosen = (dpsk_control && training.measured)
+                                       ? training
+                                       : waveform_->physicalSnr(PhysicalSpan::Payload);
+        if (chosen.present || (result.success && chosen.measured)) {
+            const float phys = chosen.db;
+            last_physical_snr_db_.store(phys);
+            last_physical_snr_valid_.store(true);
+            notePhysicalSnrSample(mcDpskPhysicalSampleOf(result, phys));  // §5: distribution ring
+            result.has_physical_snr_db = std::isfinite(phys);
+            result.physical_snr_db = phys;
+        }
     }
     result.sync_correlation = sync_correlation_;
     result.sync_quality_db = result.snr_db;

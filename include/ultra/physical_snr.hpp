@@ -1,0 +1,27 @@
+#pragma once
+// A frame's physical SNR: (P_rx - N) / N, the power of one of its spans over the burst-time noise
+// reference (MultiCarrierDPSKDemodulator; docs/SNR_CALIBRATION_HANDOFF_2026_07_08.md §2).
+//
+// A frame has up to two spans, and on a peak-limited transmitter they sit at different average
+// levels under the burst's peak: a DPSK frame's training sums every carrier in phase and rides
+// ~6 dB under its data. Which span speaks for a frame is the decoder's rule
+// (StreamingDecoder::populateDecodeMetrics, INV-SNR-READING-001): the payload, the span the data
+// and its reading experience, except a DPSK v2 control frame (the handshake), whose physical bound
+// the connect pick was measured on with the training span.
+
+#include <cstdint>
+
+namespace ultra {
+
+enum class PhysicalSpan : uint8_t {
+    Training,  // the frame's training symbols (a burst continuation has none)
+    Payload,   // the frame's data span (a 16-FSK span on the control scale, like its reading)
+};
+
+struct PhysicalSnr {
+    float db = 0.0f;
+    bool measured = false;  // P_rx > N: db holds the value
+    bool present = false;   // P_rx > 2 N: the 3 dB signal-presence test (for a span no CRC vouches for)
+};
+
+}  // namespace ultra
