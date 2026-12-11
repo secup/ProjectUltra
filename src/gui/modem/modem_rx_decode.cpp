@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 namespace ultra {
 namespace gui {
@@ -32,6 +33,37 @@ bool ModemEngine::framePeerEvidence(const DecodeResult& result) const {
     return !(connected_.load(std::memory_order_relaxed) && peer != 0 && header.src_hash != peer);
 }
 
+namespace {
+// A frame's own fading evidence as journal fields (INV-FADING-EVIDENCE-001), empty when it measured
+// none: ff_index / ff_freq / ff_temp (the waveform's index and its terms), ff_z (the temporal term
+// against its no-fading null), ff_zd / ff_zsd / ff_zsk (the design channel's z: mean, spread, skew), ff_k / ff_nc
+// (symbols, carriers), coh / dop (the decoder's Doppler verdict at the frame).
+std::string fadingEvidenceJournalFields(const FadingEvidence& ff) {
+    if (!ff.measured) return {};
+    std::string out;
+    char buf[40];
+    auto put = [&](const char* key, float v, int decimals) {
+        if (!std::isfinite(v)) return;
+        std::snprintf(buf, sizeof(buf), ",\"%s\":%.*f", key, decimals, static_cast<double>(v));
+        out += buf;
+    };
+    put("ff_index", ff.index, 3);
+    put("ff_freq", ff.frequency, 3);
+    put("ff_temp", ff.temporal, 3);
+    put("ff_z", ff.temporal_z, 2);
+    put("ff_zd", ff.temporal_z_design, 2);
+    put("ff_zsd", ff.temporal_z_design_sd, 2);
+    put("ff_zsk", ff.temporal_z_design_skew, 2);
+    if (ff.symbols > 0) out += ",\"ff_k\":" + std::to_string(ff.symbols);
+    if (ff.carriers > 0) out += ",\"ff_nc\":" + std::to_string(ff.carriers);
+    if (ff.coherence_valid) {
+        put("coh", ff.coherence_score, 3);
+        put("dop", ff.doppler_hz, 2);
+    }
+    return out;
+}
+}  // namespace
+
 bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecoder& source) {
     const Bytes& frame_data = result.frame_data;
     // The station's LIVE callsign (setLocalCallsign; tracks runtime MYCALL changes), never the log
@@ -48,6 +80,7 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
 
     SnrReading reading = frameSnrReading(result);
     if (source.hasLastFadingIndex()) reading.fading_index = source.getLastFadingIndex();
+    reading.frame_fading = result.frame_fading;
     const int64_t heard_ms = clock_.ms();
     // channel_db is the value a consumer acts on (a bound's edge when the reading is outside its
     // estimator's certified range); ch_status and ch_est_db say which, and what was read.
@@ -63,18 +96,23 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
     // the frame ends at or before that sample of the station's receive recording (`-rec`
     // <base>_rx.f32 holds exactly the fed samples). tools/rig_snr_truth.py places frames with it.
     // fading: the delivering decoder's reading (SnrReading::fading_index), absent when unmeasured.
-    char fading_field[32] = "";
+    // fading: the delivering decoder's latched index (SnrReading::fading_index), absent when unmeasured;
+    // ff_*: the frame's own evidence (fadingEvidenceJournalFields).
+    std::string fading_field;
     if (std::isfinite(reading.fading_index)) {
-        std::snprintf(fading_field, sizeof(fading_field), ",\"fading\":%.3f", reading.fading_index);
+        char latched[32];
+        std::snprintf(latched, sizeof(latched), ",\"fading\":%.3f", reading.fading_index);
+        fading_field = latched;
     }
-    char fields[352];
+    fading_field += fadingEvidenceJournalFields(reading.frame_fading);
+    char fields[576];
     std::snprintf(fields, sizeof(fields),
                   "{\"snr_db\":%.1f,\"cfo_hz\":%.1f,"
                   "\"cw_ok\":%d,\"cw_failed\":%d,"
                   "\"snr_source\":\"%s\"%s%s,\"wf\":\"%s\",\"rx_sample\":%llu}",
                   result.snr_db, result.cfo_hz,
                   result.codewords_ok, result.codewords_failed,
-                  snrSourceToString(result.snr_source), channel_field, fading_field,
+                  snrSourceToString(result.snr_source), channel_field, fading_field.c_str(),
                   result.decoded_mcdpsk ? modulationToString(result.decoded_mcdpsk_mod) : "OFDM",
                   static_cast<unsigned long long>(clock_.samples()));
     ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
@@ -108,6 +146,7 @@ void ModemEngine::journalBurstGroupFrames(const StreamingDecoder& decoder, uint1
                                           uint16_t frame_mask, uint8_t group_size) const {
     const auto& channel = decoder.getLastGroupChannelSnrFrames();
     const auto& evm = decoder.getLastGroupEvmSnrFrames();
+    const auto& fading = decoder.getLastGroupFadingEvidenceFrames();
     const size_t n = std::max<size_t>(group_size, channel.size());
     const unsigned long long rx_sample = static_cast<unsigned long long>(clock_.samples());
     for (size_t i = 0; i < n && i < 16; ++i) {
@@ -123,12 +162,14 @@ void ModemEngine::journalBurstGroupFrames(const StreamingDecoder& decoder, uint1
         if (i < evm.size() && std::isfinite(evm[i])) {
             std::snprintf(evm_field, sizeof(evm_field), ",\"evm_db\":%.1f", evm[i]);
         }
-        char fields[320];
+        const std::string fading_field =
+            i < fading.size() ? fadingEvidenceJournalFields(fading[i]) : std::string();
+        char fields[512];
         std::snprintf(fields, sizeof(fields),
-                      "{\"group_seq\":%u,\"idx\":%zu,\"n\":%u,\"ok\":%d%s%s,\"wf\":\"OFDM\","
+                      "{\"group_seq\":%u,\"idx\":%zu,\"n\":%u,\"ok\":%d%s%s%s,\"wf\":\"OFDM\","
                       "\"rx_sample\":%llu}",
                       static_cast<unsigned>(group_seq), i, static_cast<unsigned>(group_size), ok ? 1 : 0,
-                      channel_field, evm_field, rx_sample);
+                      channel_field, evm_field, fading_field.c_str(), rx_sample);
         ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "burst.frame", fields);
     }
 }

@@ -25,6 +25,48 @@
 
 namespace ultra {
 
+// One received frame's OWN fading measurement (INV-FADING-EVIDENCE-001): what this frame's
+// demodulation read, never pooled across frames, never a decoder's latched value. A channel-class
+// decision pools these over the session; SnrReading::fading_index stays the decoder's latched index
+// for the consumers that read it today. All indices are on the amplitude-equivalent scale (power
+// coefficient of variation / 2) the class boundaries use (protocol::kFading*Max).
+struct FadingEvidence {
+    bool measured = false;  // the frame measured its channel (false: every field below is unset)
+    // The waveform's own index for this frame (MC-DPSK/16-FSK: frequency + temporal; OFDM: the
+    // LTS reading as the session index pools it).
+    float index = std::numeric_limits<float>::quiet_NaN();
+    // Across-carrier (per-tone) selectivity of this frame alone: a static IF filter or a still
+    // multipath reads here as much as fading does - never a class verdict on its own.
+    float frequency = std::numeric_limits<float>::quiet_NaN();
+    // The channel's variation IN TIME, which a static response cannot produce. MC-DPSK/16-FSK: the
+    // noise-corrected temporal CV of each carrier's (tone's) power over the frame; OFDM: the LTS
+    // reading against the session's static carrier profile (fading_index.hpp), NaN until the session
+    // has a profile decorrelated from this frame.
+    float temporal = std::numeric_limits<float>::quiet_NaN();
+    // temporal's departure from its no-fading null, in standard errors of that null at this frame's
+    // noise (OFDM: c / sqrt(Var c) of the profiled reading). NaN: the waveform has no null law for it.
+    float temporal_z = std::numeric_limits<float>::quiet_NaN();
+    // What temporal_z would read, in expectation and spread, on the smallest fading the class
+    // decision must not miss (the design channel: ITU Good, two equal Rayleigh paths 0.5 ms apart at
+    // 0.1 Hz Doppler), from THIS frame's geometry, length and noise. The source derives it, because
+    // the channel-to-statistic map is the waveform's own (MC-DPSK: Doppler over the frame span; OFDM:
+    // delay over the band). A pooled z far enough below the pooled design mean rules fading out.
+    // NaN: not derived.
+    float temporal_z_design = std::numeric_limits<float>::quiet_NaN();
+    float temporal_z_design_sd = std::numeric_limits<float>::quiet_NaN();
+    // ... and its skewness: a Rayleigh pair that holds nearly steady for a frame gives the design
+    // reading a heavy LOWER tail (MC-DPSK bootstrap -0.84..-1.35; OFDM's noise-free two-path law
+    // -0.64), which a bound 3 sd under the mean ignores. NaN: 0 - only beside a derived mean and sd.
+    float temporal_z_design_skew = std::numeric_limits<float>::quiet_NaN();
+    int symbols = 0;   // symbols per carrier (tone) the temporal term was taken over; 0 unknown
+    int carriers = 0;  // carriers (tones) that entered it; 0 unknown
+    // The Doppler-coherence verdict (Good vs Moderate) of the decoder that decoded the frame, as it
+    // stood at this frame (OFDM; invalid elsewhere).
+    bool coherence_valid = false;
+    float coherence_score = std::numeric_limits<float>::quiet_NaN();
+    float doppler_hz = std::numeric_limits<float>::quiet_NaN();
+};
+
 enum class ReadingLevel : uint8_t {
     Unknown = 0,    // no waveform known: the idle meter (chirp-referenced, not verified against the
                     // dial), a configured seed, a replayed trace
@@ -69,6 +111,8 @@ struct SnrReading {
     // Never another decoder's: the idle receiver's CONNECT reached the protocol with the reset session
     // decoder's "unmeasured" (BUG-IDLE-RECEIVER-CONNECT-NO-FADING, INV-SNR-READING-001).
     float fading_index = std::numeric_limits<float>::quiet_NaN();
+    // This frame's own fading measurement (FadingEvidence, INV-FADING-EVIDENCE-001).
+    FadingEvidence frame_fading;
 
     bool valid() const { return std::isfinite(db) && source != SNRSource::NONE; }
 };

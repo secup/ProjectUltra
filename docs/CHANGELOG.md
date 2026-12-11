@@ -13,6 +13,57 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Every delivered frame carries its own fading measurement (INV-FADING-EVIDENCE-001; BUG-FADING-CLASS-LATCHED-AT-CONNECT step 1)
+
+**What was missing:** the protocol's channel class (AWGN / fading) is set at CONNECT and never moves
+in a session. Part of the reason was that nothing per frame existed to move it: an MC-DPSK DATA frame
+reached the protocol with its decoder's latched index (the CONNECT's: 17 feeds of 0.42 in one gate run while
+the demodulator's per-frame temporal term ranged 0.00-4), and the OFDM decoder's per-LTS readings stayed
+inside its session pool.
+
+**What changed (measurement only, no decision reads it):** `FadingEvidence` (`include/ultra/snr_reading.hpp`)
+on every `SnrReading` (`frame_fading`) and `DecodeResult`:
+- the waveform's index, its frequency term, its temporal term;
+- the temporal term's z against its no-fading null;
+- the z the design channel (ITU Good) would produce here, with its spread and skew;
+- symbols, carriers;
+- the decoder's Doppler verdict at this frame.
+
+Filled in `populateDecodeMetrics`:
+- OFDM: `sessionFadingIndex(decoded, &frame)`, the LTS's reading as `SessionIndex::add` (now returning it)
+  took it, only for an LTS that joined the pool. Temporal and z = c / sqrt(Var c) only once the reading is
+  against a decorrelated static profile.
+- MC-DPSK: from `getFadingComponents`, this frame's demodulation. z, the design pair and K / carriers stay
+  NaN / 0 until the demodulator provides them: on `win/mcdpsk-temporal-z`, and the OFDM design pair once
+  `LtsPowers` carries the carrier spacing.
+
+Burst members copy their template's; erasure and unheard members are cleared (their waveform's last LTS is
+another member's). A burst member never passes through `deliverFrame` (a GUI Good 10 dB session: BRAVO's
+journal held 1 `frame.rx`, the CONNECT, and 41 `burst.frame`), so an OFDM session's evidence rides the group
+path: `StreamingDecoder` / `ModemEngine::getLastGroupFadingEvidenceFrames()` beside the members' channel SNRs.
+This is also why an OFDM session's class never moved after CONNECT. `fadingEvidenceJournalFields` writes
+`ff_index / ff_freq / ff_temp / ff_z / ff_zd / ff_zsd / ff_zsk / ff_k / ff_nc / coh / dop` on `frame.rx` and on each
+`burst.frame`.
+
+**Verified:**
+- Replay corpus IDENTICAL against 0ca09353 (every bundle, frames and tone ACKs).
+- Targeted ctest 74/74 (DualListen, CloseGrace, CallSetup, handshake, StationCore, TNC, ProtocolHarness,
+  EngineTrace, Monitor, ResetFeed, CliLoopback, FadingIndex, StreamingMcDpsk, SnrTruth, TxGolden, Burst).
+- New CTest `FrameFadingEvidence`, one receiver each:
+  - MC-DPSK DBPSK DATA: flat-burst frames read temporal 0.23 / 0.24, the frames of a burst swinging
+    1 +- 0.7 at 1.5 Hz read 0.49 / 0.51 (the swing alone: 0.40), while the decoder's latched index did not
+    move.
+  - OFDM burst (4 members, QPSK R1/2): the group callback holds one evidence slot per member, each
+    decoded member measured, each from its own LTS.
+  - OFDM QPSK R1/2: 8 flat frames, then 3 two-path frames (0.8 at 2 ms). The first frame has a frequency
+    term and no temporal one; the 7 profiled flat frames read |z| <= 2.5; the two-path frames read index
+    0.31-0.33 (the two-path Rayleigh mean (1/3)(cos 2 pi df tau - |s|^2) is 0.33 on this grid) and z 131-182.
+- The 0.23 flat DBPSK temporal term (noise 15 dB under the modem reference, data clip) is the TX clip's
+  per-symbol gain that the variance statistic cannot null; the decision will run on a lag-1 statistic
+  (Windows, `win/mcdpsk-temporal-z`).
+
+---
+
 ## 2026-12-11: The channel class, a three-state CFAR test on temporal fading evidence (INV-FADING-CFAR-001)
 
 **What was broken:** the class of a session came from one CONNECT reading of the fading index, a
@@ -278,6 +329,7 @@ line and decode row, all five cases).
 
 **Verified:** CTest `StreamingMCDPSK` new "behind a static ripple" cases (16-FSK temporal 0.30 -> 0.007, limit
 0.02; DBPSK 0.032, limit 0.06); full gate and GUI A/B below.
+
 
 ---
 

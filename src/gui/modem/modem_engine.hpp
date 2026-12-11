@@ -155,6 +155,8 @@ public:
     std::vector<FrameCarrierReadings> getLastGroupFrameCarriers() const;
     // The group's frames' channel SNRs (INV-SNR-SCALE-001), the same scope.
     std::vector<snr_scale::ChannelSnr> getLastGroupChannelSnrFrames() const;
+    // The group decoder's members' own fading evidence (INV-FADING-EVIDENCE-001), group-callback scope.
+    std::vector<FadingEvidence> getLastGroupFadingEvidenceFrames() const;
     // The group's frames' within-frame pilot magnitude variation (-1 where unmeasured).
     std::vector<float> getLastGroupTemporalCvFrames() const;
     bool getDopplerCoherenceValid() const;

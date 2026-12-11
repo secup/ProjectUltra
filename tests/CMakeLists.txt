@@ -747,6 +747,11 @@ if(TARGET ultra_modem_engine_tools)
     target_link_libraries(test_snr_reading_calibration PRIVATE ultra_modem_engine_tools)
     add_test(NAME SnrReadingCalibration COMMAND test_snr_reading_calibration)
     set_tests_properties(SnrReadingCalibration PROPERTIES LABELS slow TIMEOUT 600)
+    # Every delivered frame carries its own fading evidence (INV-FADING-EVIDENCE-001).
+    add_executable(test_frame_fading_evidence test_frame_fading_evidence.cpp)
+    target_link_libraries(test_frame_fading_evidence PRIVATE ultra_modem_engine_tools)
+    add_test(NAME FrameFadingEvidence COMMAND test_frame_fading_evidence)
+    set_tests_properties(FrameFadingEvidence PROPERTIES TIMEOUT 300)
     # The replay score's premise (N4, tools/replay_score.py): a decoded frame's bytes hash to what
     # its sender rendered, for v2 control frames and both compact DATA layouts.
     add_executable(test_tx_ledger_hash test_tx_ledger_hash.cpp)

@@ -126,6 +126,16 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     } else {
         populateMcDpskDecodeMetrics(result, residual_cfo_hz);
         if (waveform_) {
+            // The frame's own fading measurement (INV-FADING-EVIDENCE-001): the waveform's terms
+            // from its last demodulation, this frame's (a read: nothing latches here).
+            float frequency = NAN, temporal = NAN;
+            if (waveform_->getFadingComponents(frequency, temporal) &&
+                (std::isfinite(frequency) || std::isfinite(temporal))) {
+                result.frame_fading.measured = true;
+                result.frame_fading.index = waveform_->getFadingIndex();
+                result.frame_fading.frequency = frequency;
+                result.frame_fading.temporal = temporal;
+            }
             // A decoded 16-FSK frame's data-aided reading is its payload's channel SNR too (never
             // clipped), certified lower than the physical: on its own span's scale (it is published
             // on the DPSK scale, kMfskOverDbpskReadingDb under it).
@@ -160,13 +170,19 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
     // The session index (its admission: a real LTS pair or a decoded frame). Not gated on the LTS
     // timing estimate: the phase slope carries the channel's mean delay too (ITU Poor, 2 ms, put 3 of
     // 5 decoded members of a gate recording beyond the fading meter's 24 samples, Good 5 dB 16 of 30).
-    result.lts_fading_index = sessionFadingIndex(result.success || channel_evidence_ok);
+    result.lts_fading_index = sessionFadingIndex(result.success || channel_evidence_ok, &result.frame_fading);
     result.pilot_frequency_cv = waveform_->getLastPilotFrequencyCV();
     result.pilot_temporal_cv = waveform_->getLastPilotTemporalCV();
     result.pilot_temporal_autocov = waveform_->getLastPilotTemporalAutocov();
     result.pilot_symbol_mean_cv = waveform_->getLastPilotSymbolMeanCV();
     result.lts_residual_cfo_hz = waveform_->getLastLTSResidualCFOHz();
     noteDopplerCoherenceSnapshot(result, channel_evidence_ok);
+    // The Doppler verdict as this frame left it (the decoder's, never another's).
+    if (result.frame_fading.measured) {
+        result.frame_fading.coherence_valid = result.doppler_coherence_valid;
+        result.frame_fading.coherence_score = result.doppler_coherence_score;
+        result.frame_fading.doppler_hz = result.doppler_hz;
+    }
     result.snr_source = SNRSource::SYNC_QUALITY;
     if (result.has_ofdm_broadband_snr_db) {
         // §5: the recalibrated OFDM broadband reading is truth-calibrated
@@ -242,12 +258,15 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
 // without deep notches, and a decoded-only pool read ITU Poor 3 dB as AWGN. The same LTS is asked for
 // several times (the burst member's meter, its metrics template, the group's re-population): each
 // serial joins the profile and the pool at most once.
-float StreamingDecoder::sessionFadingIndex(bool decoded) const {
+float StreamingDecoder::sessionFadingIndex(bool decoded, FadingEvidence* frame) const {
+    if (frame) *frame = FadingEvidence{};
     if (!waveform_) return 0.0f;
     if (fading_profile_reset_requested_.exchange(false, std::memory_order_acq_rel)) {
         fading_profile_.reset();
         fading_serial_ = 0;
         fading_serial_added_ = false;
+        fading_serial_reading_ = {};
+        fading_serial_profiled_ = false;
     }
     ofdm::fading_index::LtsPowers powers;
     const uint64_t serial = waveform_->getLastLtsPowers(powers);
@@ -267,12 +286,28 @@ float StreamingDecoder::sessionFadingIndex(bool decoded) const {
     if (serial != fading_serial_) {
         fading_serial_ = serial;
         fading_serial_added_ = false;
+        fading_serial_reading_ = {};
+        fading_serial_profiled_ = false;
     }
     const bool evidence =
         decoded || static_cast<double>(waveform_->getLastLTSPairChi()) >= lts_cfo::kEvidenceChi;
     if (evidence && !fading_serial_added_) {
-        fading_profile_.add(powers, t_s);
+        fading_serial_reading_ = fading_profile_.add(powers, t_s, &fading_serial_profiled_);
         fading_serial_added_ = true;
+    }
+    // The LTS's own evidence: only an LTS that joined the pool measured the channel (a pair that is
+    // not a real training pair measured noise). Its temporal term needs the static profile: before
+    // one exists, the reading holds the static response too.
+    if (frame && fading_serial_added_ && fading_serial_reading_.valid()) {
+        const ofdm::fading_index::Reading& r = fading_serial_reading_;
+        frame->measured = true;
+        frame->index = ofdm::fading_index::indexOf(r.c);
+        frame->frequency = ofdm::fading_index::frameIndex(powers);
+        if (fading_serial_profiled_) {
+            frame->temporal = frame->index;
+            frame->temporal_z = r.var > 0.0 ? static_cast<float>(r.c / std::sqrt(r.var))
+                                            : std::numeric_limits<float>::quiet_NaN();
+        }
     }
     return fading_profile_.published(t_s);
 }

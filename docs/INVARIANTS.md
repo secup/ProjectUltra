@@ -2787,6 +2787,31 @@ frames publish no fading, so that reading set the class of the whole session.
 **Test:** `ConnectionPolicy` (`test_fading_index_classes`, the trough-pacing fallback, the trough
 suppression pool).
 
+### INV-FADING-EVIDENCE-001: every delivered frame carries its own fading measurement, never a latched one (2026-12-11)
+
+- **Rule:** a decoded frame hands the protocol `SnrReading::frame_fading` (`FadingEvidence`,
+  `include/ultra/snr_reading.hpp`), filled from THIS frame's demodulation in `populateDecodeMetrics`:
+  - OFDM: the frame's LTS reading as `SessionIndex::add` took it, only if that LTS joined the pool
+    (a real pair or a decoded frame); its temporal term and z only against a static profile decorrelated
+    from the frame;
+  - MC-DPSK / 16-FSK: the waveform's terms from its last demodulation (this frame's).
+
+  A frame that did not demodulate (a burst erasure, an unheard member) carries none: the waveform's last
+  LTS is another frame's.
+  An OFDM burst member never passes `deliverFrame`: its evidence reaches the protocol on the group path
+  (`getLastGroupFadingEvidenceFrames()`, beside the members' channel SNRs), never on a `SnrReading`.
+- **Why:** the decoder's latched index (`SnrReading::fading_index`) does not follow the channel in a
+  session (MC-DPSK DATA never refreshes it; an OFDM burst session never fed the protocol after CONNECT:
+  BUG-FADING-CLASS-LATCHED-AT-CONNECT). A class decision that pools per-frame evidence needs each frame's
+  own measurement, with its null law (z), and what the smallest fading worth classing would read on this
+  frame (z_design, sd), derived by the source from its own geometry (MC-DPSK: Doppler over the frame span;
+  OFDM: delay over the band).
+- **Classify on the temporal term, never the frequency term:** a static IF filter or a still multipath
+  reads in a frame's across-carrier selectivity exactly as fading does (BUG-FADING-INDEX-IF-FILTER).
+- **Test:** CTest `FrameFadingEvidence` (one receiver: MC-DPSK frames' temporal follows a flat then a
+  swinging channel while the latched index does not move; OFDM flat frames' z stays in the null after the
+  profile exists, two-path frames' z is far outside it).
+
 ### INV-OFDM-FADING-INDEX-001: the OFDM fading index is the pooled lag-1 carrier-power autocovariance against the session's static profile (2026-12-05)
 **Rule:** an OFDM frame's READING (`src/ofdm/fading_index.hpp`, `frameReading`) is computed from its
 2-LTS averaged channel estimate X_k = H_k + e_k over every carrier (data and pilot, by LOGICAL carrier):

@@ -1240,6 +1240,7 @@ void StreamingDecoder::applyPendingModeLocked() {
     last_group_frame_carriers_.clear();
     last_group_temporal_cv_frames_.clear();
     last_group_channel_snr_frames_.clear();
+    last_group_fading_evidence_frames_.clear();
     last_group_evm_carrier_counts_.clear();
     burst_arm_provenance_ = BurstArmProvenance::NONE;
     burst_substantive_members_ = 0;
@@ -1963,6 +1964,7 @@ void StreamingDecoder::resetDecodeOwnedLocked(bool reset_doppler_coherence) {
     last_group_frame_carriers_.clear();
     last_group_temporal_cv_frames_.clear();
     last_group_channel_snr_frames_.clear();
+    last_group_fading_evidence_frames_.clear();
     last_group_evm_carrier_counts_.clear();
     burst_arm_provenance_ = BurstArmProvenance::NONE;
     burst_substantive_members_ = 0;

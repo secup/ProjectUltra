@@ -644,6 +644,7 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
         burst_predecoded_.emplace_back();  // erasure: no pre-decode
         DecodeResult m;
         populateDecodeMetrics(m, protocol::isOFDMMode(mode_), 0.0f);
+        m.frame_fading = {};  // not demodulated: the waveform's last LTS is an earlier frame's
         burst_metric_templates_.push_back(m);
         beginBurstDiagnosticsGroup(frame_sync_abs, burst_soft_buffer_.back(), join_rms,
                                    0.0f, burst_cfo_);
@@ -740,9 +741,12 @@ void StreamingDecoder::finalizeGroupEvmSnr(bool geometry_proven,
                                       FrameCarrierReadings{});
     last_group_channel_snr_frames_.assign(static_cast<size_t>(std::max(0, expected_physical_frames)),
                                           snr_scale::ChannelSnr{});
+    last_group_fading_evidence_frames_.assign(static_cast<size_t>(std::max(0, expected_physical_frames)),
+                                              FadingEvidence{});
     for (size_t i = 0; i < burst_metric_templates_.size() && i < last_group_channel_snr_frames_.size();
          ++i) {
         last_group_channel_snr_frames_[i] = burst_metric_templates_[i].channel_snr;
+        last_group_fading_evidence_frames_[i] = burst_metric_templates_[i].frame_fading;
     }
     for (size_t i = 0; i < burst_metric_templates_.size() && i < last_group_temporal_cv_frames_.size();
          ++i) {
@@ -1535,6 +1539,7 @@ DecodeResult StreamingDecoder::unheardMemberTemplate() {
     DecodeResult m;
     populateDecodeMetrics(m, protocol::isOFDMMode(mode_), 0.0f);
     m.channel_snr = {};
+    m.frame_fading = {};  // the other member's LTS
     m.has_evm_snr_db = false;
     m.evm_carrier_count = 0;
     m.frame_carriers = {};
@@ -1574,6 +1579,7 @@ DecodeResult StreamingDecoder::decodeBurstLogicalFrame(int i, const std::vector<
         result.ofdm_internal_snr_db = metrics.ofdm_internal_snr_db;
         result.sync_quality_db = metrics.sync_quality_db;
         result.lts_fading_index = metrics.lts_fading_index;
+        result.frame_fading = metrics.frame_fading;
         result.sync_correlation = metrics.sync_correlation;
         result.lts_residual_cfo_hz = metrics.lts_residual_cfo_hz;
     } else {

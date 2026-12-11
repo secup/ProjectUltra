@@ -1289,6 +1289,11 @@ std::vector<snr_scale::ChannelSnr> ModemEngine::getLastGroupChannelSnrFrames() c
     return d ? d->getLastGroupChannelSnrFrames() : std::vector<snr_scale::ChannelSnr>{};
 }
 
+std::vector<FadingEvidence> ModemEngine::getLastGroupFadingEvidenceFrames() const {
+    StreamingDecoder* d = groupDecoder();
+    return d ? d->getLastGroupFadingEvidenceFrames() : std::vector<FadingEvidence>{};
+}
+
 std::vector<float> ModemEngine::getLastGroupEvmSnrFrames() const {
     StreamingDecoder* d = groupDecoder();
     return d ? d->getLastGroupEvmSnrFrames() : std::vector<float>{};

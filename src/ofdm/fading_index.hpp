@@ -208,14 +208,17 @@ public:
     }
 
     // Adds a frame that is channel evidence (a real LTS pair) at stream time t_s: its reading joins the
-    // pool now, its normalized powers the profile once they are decorrelated.
-    void add(const LtsPowers& f, double t_s) {
-        if (!matchGeometry(f.power.size())) return;
+    // pool now, its normalized powers the profile once they are decorrelated. Returns that reading
+    // (invalid if the frame measured none); *profiled says whether it was read against a profile.
+    Reading add(const LtsPowers& f, double t_s, bool* profiled = nullptr) {
+        if (profiled) *profiled = false;
+        if (!matchGeometry(f.power.size())) return Reading{};
         const Reading r = reading(f, t_s);
+        if (profiled) *profiled = folded_ > 0;
         if (r.valid()) pool_.push_back({t_s, r, folded_ > 0});
         while (pool_.size() > kMaxEntries) pool_.pop_front();
         const double m = meanSignal(f);
-        if (!(m > 0.0) || !std::isfinite(m)) return;
+        if (!(m > 0.0) || !std::isfinite(m)) return r;
         Pending e;
         e.t_s = t_s;
         e.q.resize(f.power.size(), std::numeric_limits<double>::quiet_NaN());
@@ -225,6 +228,7 @@ public:
         pending_.push_back(std::move(e));
         // A stream clock that stood still must not grow the queue without bound.
         while (pending_.size() > kMaxEntries) pending_.pop_front();
+        return r;
     }
 
 private:

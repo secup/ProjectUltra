@@ -161,6 +161,9 @@ struct DecodeResult {
     float ofdm_internal_snr_db = 0.0f;      // Demodulator internal LLR/channel-quality scale.
     float sync_quality_db = 0.0f;           // Chirp correlation confidence; not physical SNR.
     float lts_fading_index = 0.0f;  // Per-carrier LTS/pilot fading index
+    // This frame's own fading measurement (INV-FADING-EVIDENCE-001), handed to the protocol on its
+    // SnrReading; populateDecodeMetrics fills it.
+    FadingEvidence frame_fading;
     float lts_timing_offset_samples = 0.0f;  // LTS phase-slope timing diagnostic.
     float pilot_frequency_cv = 0.0f;  // Data-pilot corroboration of static selectivity.
     float pilot_temporal_cv = 0.0f;
@@ -921,6 +924,12 @@ public:
     const std::vector<snr_scale::ChannelSnr>& getLastGroupChannelSnrFrames() const {
         return last_group_channel_snr_frames_;
     }
+    // The group's frames' own fading evidence (DecodeResult::frame_fading, INV-FADING-EVIDENCE-001:
+    // unmeasured where a frame measured none). A burst member reaches the protocol through the group
+    // callback, never deliverFrame, so this is its evidence's only path. Decode-thread / group-callback scope.
+    const std::vector<FadingEvidence>& getLastGroupFadingEvidenceFrames() const {
+        return last_group_fading_evidence_frames_;
+    }
     // The group's frames' within-frame channel motion (normalized lag-1 autocovariance of each
     // carrier's pilot |H|, OFDMDemodulator getLastPilotTemporalAutocov; -1 where unmeasured).
     const std::vector<float>& getLastGroupTemporalCvFrames() const {
@@ -1572,7 +1581,8 @@ private:
     // The session fading index (INV-OFDM-FADING-INDEX-001, ofdm/fading_index.hpp) after the
     // waveform's last LTS joined it if it is evidence (a real LTS pair, or `decoded`); NaN while the
     // pooled readings cannot resolve the class boundary. MC-DPSK: the waveform's own index.
-    float sessionFadingIndex(bool decoded) const;
+    // frame (optional): the measured LTS's (MC-DPSK frame's) own evidence, INV-FADING-EVIDENCE-001.
+    float sessionFadingIndex(bool decoded, FadingEvidence* frame = nullptr) const;
     void populateMcDpskDecodeMetrics(DecodeResult& result, float residual_cfo_hz) const;
     void excludeImplausibleUsableSnr(DecodeResult& result) const;
     void resetFrameArrivalTrackingLocked();
@@ -2188,6 +2198,8 @@ private:
     mutable std::atomic<bool> fading_profile_reset_requested_{false};
     mutable uint64_t fading_serial_ = 0;          // the last LTS asked about
     mutable bool fading_serial_added_ = false;    // that LTS has joined the profile
+    mutable ofdm::fading_index::Reading fading_serial_reading_;  // that LTS's reading, as it joined
+    mutable bool fading_serial_profiled_ = false;  // ... read against a decorrelated static profile
     // The frame being decoded on the lifetime sample clock (copyFrameFromRing /
     // copyBurstBlockFromRing, decode thread): the fading profile's time base.
     uint64_t fading_stream_pos_ = 0;
@@ -2304,6 +2316,7 @@ private:
     std::vector<FrameCarrierReadings> last_group_frame_carriers_;
     std::vector<float> last_group_temporal_cv_frames_;
     std::vector<snr_scale::ChannelSnr> last_group_channel_snr_frames_;
+    std::vector<FadingEvidence> last_group_fading_evidence_frames_;
     std::vector<size_t> last_group_evm_carrier_counts_;
     void finalizeGroupEvmSnr(bool geometry_proven, int expected_physical_frames);
     // GEOMETRIC ACK GATE: absolute sample at which the burst currently
