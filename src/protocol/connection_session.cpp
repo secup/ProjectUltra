@@ -718,10 +718,8 @@ uint32_t Connection::modeChangeRetryMs() const {
     // engineering bound so an implausibly slow/noisy estimate cannot recreate the
     // old multi-tens-of-seconds freeze.  Standard Good/Moderate/Poor design Dopplers
     // yield Tc=4230/846/423 ms, all already covered by the 8 s control floor.
-    const float retry_doppler_hz = connection_policy::retxTroughDopplerHz(
-        coherence_doppler_hz_, fading_index_, coherence_score_, coherence_valid_);
     const uint32_t coherence_ms = connection_policy::coherenceTimeMsForDoppler(
-        retry_doppler_hz);
+        pacingDopplerHz());
     const uint64_t decorrelation_floor_ms = std::min<uint32_t>(
         coherence_ms, connection_policy::kRetxTroughDeferAbsCapMs);
 
@@ -782,10 +780,8 @@ uint32_t Connection::disconnectRetryIntervalMs() const {
         connection_policy::computeWideOFDMAckTimeoutMs(
             control_mod, CodeRate::R1_4, /*window_size=*/1,
             connection_policy::kCarrierSenseSackCoalesceMs, /*cw_count=*/1);
-    const float retry_doppler_hz = connection_policy::retxTroughDopplerHz(
-        coherence_doppler_hz_, fading_index_, coherence_score_, coherence_valid_);
     const uint64_t decorrelation_floor_ms = std::min<uint32_t>(
-        connection_policy::coherenceTimeMsForDoppler(retry_doppler_hz),
+        connection_policy::coherenceTimeMsForDoppler(pacingDopplerHz()),
         connection_policy::kRetxTroughDeferAbsCapMs);
 
     return static_cast<uint32_t>(std::min<uint64_t>(
@@ -1116,6 +1112,8 @@ void Connection::enterDisconnected(const std::string& reason) {
     // into the next handshake's entry pick.
     connect_snr_pool_.clear();
     channel_snr_pool_.clear();
+    // ...and no fading reading either (the wire byte, the entry pick's fallback).
+    clearFadingReading();
 
     // Reset connect waveform to DPSK for next connection attempt
     connect_waveform_ = WaveformMode::MC_DPSK;

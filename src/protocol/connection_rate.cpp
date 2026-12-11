@@ -794,10 +794,8 @@ bool Connection::startupProbeHasSufficientPayload() const {
     const auto progress = file_transfer_.getProgress();
     if (progress.total_bytes <= progress.transferred_bytes) return false;
 
-    const int cw = connection_policy::recommendCWCountForChannel(
-        Modulation::QPSK, CodeRate::R2_3, negotiated_mode_,
-        connection_policy::coherenceAdjustedFadingIndex(
-            fading_index_, coherence_score_, coherence_valid_));
+    const int cw = connection_policy::agreedFrameCodewords(
+        Modulation::QPSK, CodeRate::R2_3, negotiated_mode_);
     const int physical_cw = cw;
     const size_t frame_payload =
         v2::ofdmSessionPayloadCapacity(CodeRate::R2_3, physical_cw);
@@ -840,10 +838,8 @@ bool Connection::authorityClimbHasSufficientPayload(
     // busy would under-count already-submitted bytes, so keep the busy guard at the
     // caller immediately ahead of this one.
     const size_t remaining = file_transfer_.remainingTxBytes();
-    const int cw = connection_policy::recommendCWCountForChannel(
-        target_mod, target_rate, negotiated_mode_,
-        connection_policy::coherenceAdjustedFadingIndex(
-            fading_index_, coherence_score_, coherence_valid_));
+    const int cw = connection_policy::agreedFrameCodewords(
+        target_mod, target_rate, negotiated_mode_);
     const int physical_cw = cw;
     const size_t frame_payload =
         v2::ofdmSessionPayloadCapacity(target_rate, physical_cw);
@@ -1403,7 +1399,7 @@ void Connection::noteArqRoundOutcome(int progress_frames, const char* origin) {
         return;  // a rate change is already re-anchoring the era; don't stack a hold on it
     }
     const uint32_t elapsed_ms = elapsedSinceLastDataBurstEndMs();
-    const float doppler_hz = coherence_valid_ ? coherence_doppler_hz_ : 0.0f;
+    const float doppler_hz = pacingDopplerHz();
     const uint32_t hold_ms = connection_policy::retxTroughDeferMs(
         doppler_hz, fading_index_, coherence_score_, coherence_valid_,
         zero_progress_rounds_, elapsed_ms);
@@ -1412,10 +1408,8 @@ void Connection::noteArqRoundOutcome(int progress_frames, const char* origin) {
     }
     retx_pace_hold_ms_ = hold_ms;                 // trigger #1: turn refill (runDeferredArqRefill)
     arq_.deferPendingRetransmits(hold_ms);        // trigger #2: per-slot RTO (one state, both)
-    const float tc_s = static_cast<float>(connection_policy::coherenceTimeMsForDoppler(
-        connection_policy::retxTroughDopplerHz(doppler_hz, fading_index_,
-                                               coherence_score_, coherence_valid_))) /
-        1000.0f;
+    const float tc_s =
+        static_cast<float>(connection_policy::coherenceTimeMsForDoppler(doppler_hz)) / 1000.0f;
     LOG_MODEM(WARN,
               "Connection: TROUGH-PACING defer %ums (round %d, Tc=%.2fs, elapsed=%ums, %s)",
               hold_ms, zero_progress_rounds_, tc_s, elapsed_ms, origin);
@@ -1922,17 +1916,16 @@ void Connection::commitPendingModeChange(const char* outcome) {
     runDeferredArqRefill();
 }
 
+// The SENDER's count for the rung: the agreed one, not this (receiving) end's channel reading -
+// the sender has none (BUG-SENDER-FADING-NEVER-MEASURED).
 int Connection::channelFrameCodewordsFor(Modulation mod, CodeRate rate) const {
-    return connection_policy::recommendCWCountForChannel(
-        mod, rate, negotiated_mode_,
-        connection_policy::coherenceAdjustedFadingIndex(fading_index_, coherence_score_,
-                                                        coherence_valid_));
+    return connection_policy::agreedFrameCodewords(mod, rate, negotiated_mode_);
 }
 
 // INV-DESC-RUNG-PRIOR-001. The sender obeys the rung an ACK commands at its next burst and names
 // it in that burst's descriptor; a receiver that loses the descriptor still knows what it
-// commanded. Handed to the modem with the codeword count the sender's rule gives that rung on this
-// channel (both ends measure one channel). An ACK that commands no OFDM rung (none, an MC-DPSK
+// commanded. Handed to the modem with the codeword count the sender gives that rung
+// (agreedFrameCodewords: only this end measures the channel, so the count reads none of it). An ACK that commands no OFDM rung (none, an MC-DPSK
 // rung, a crossing word, an MC-DPSK session) hands over none.
 void Connection::publishRxRungPrior(uint8_t ack_command_word) {
     if (!on_rx_rung_prior_) return;
@@ -1970,9 +1963,9 @@ bool Connection::tryDescriptorModeSwitch(Modulation mod, CodeRate rate,
     if (!ofdmRateLadderActive()) return false;
     if (mode_change_pending_) return false;  // a MODE_CHANGE exchange is already in flight
 
-    // CW pick: IDENTICAL to requestModeChange (the Doppler-coherence-refined channel
-    // recommendation) so the descriptor announces the same frame geometry a MODE_CHANGE
-    // would negotiate. measured_snr is the caller's WIRE value (wireChannelSnrDb(), possibly the
+    // CW pick: IDENTICAL to requestModeChange (agreedFrameCodewords) so the descriptor announces
+    // the same frame geometry a MODE_CHANGE would negotiate, and the receiver predicts for a lost
+    // descriptor. measured_snr is the caller's WIRE value (wireChannelSnrDb(), possibly the
     // stale sentinel): it reaches commitLocalModeSwitch for the wire only, never the geometry.
     const int cw = channelFrameCodewordsFor(mod, rate);
 

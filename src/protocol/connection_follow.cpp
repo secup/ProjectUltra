@@ -387,10 +387,7 @@ bool Connection::applyWaveformCrossing(uint8_t session_word, const char* reason)
         mod = pick.mod;
         rate = pick.rate;
         rung_id = LadderRungId::OFDM_CHIRP;
-        cw = connection_policy::recommendCWCountForChannel(
-            mod, rate, WaveformMode::OFDM_CHIRP,
-            connection_policy::coherenceAdjustedFadingIndex(
-                fading_index_, coherence_score_, coherence_valid_));
+        cw = connection_policy::agreedFrameCodewords(mod, rate, WaveformMode::OFDM_CHIRP);
     } else {
         return false;
     }

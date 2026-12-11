@@ -400,6 +400,15 @@ struct ConnectionAdaptiveTestAccess {
         return c.mode_change_seq_;
     }
 
+    // The sender's channel class (docs/SENDER_CHANNEL_CLASS_DESIGN_2026_12_11.md).
+    static float wireFadingIndex(const Connection& c) { return c.wireFadingIndex(); }
+    static float pacingDopplerHz(const Connection& c) { return c.pacingDopplerHz(); }
+    static uint64_t connectSnrPoolTcMs(const Connection& c) { return c.connectSnrPoolTcMs(); }
+    static int channelFrameCodewordsFor(const Connection& c, Modulation mod, CodeRate rate) {
+        return c.channelFrameCodewordsFor(mod, rate);
+    }
+    static uint8_t pendingCwCount(const Connection& c) { return c.pending_cw_count_; }
+
     static size_t arqWindow(const Connection& c) {
         return c.arq_.getWindowSize();
     }
@@ -1122,6 +1131,119 @@ void test_remote_mode_change_ack_is_single_by_default() {
 // 18.2 s deadline lost to the 21-30 s pipeline and retried spuriously EVERY trough
 // exchange). With the host provider reporting keyed, ticks must neither decrement
 // nor fire the deadline; on key-up the deadline resumes from where it held.
+// docs/SENDER_CHANNEL_CLASS_DESIGN_2026_12_11.md step 4 (BUG-MODE-CHANGE-FADING-UNGATED-FIRST-SEND):
+// a MODE_CHANGE's first send and its retries carry ONE fading byte, computed at the request. An end
+// without a reading this session sends "unknown", never 0.00 (AWGN); one with a fresh reading
+// sends it on every copy. Until 2026-12-11 the first send carried the raw fading_index_ (0.00 on
+// an unmeasured sender, shown "AWGN" at the peer) and the retries the gated value (-1, "n/a").
+void test_mode_change_fading_byte_is_one_value() {
+    auto first_and_retry = [](Connection& c, std::vector<Bytes>& tx_frames) {
+        c.setTransmitCallback([&](const Bytes& d) { tx_frames.push_back(d); });
+        c.requestModeChange(Modulation::QPSK, CodeRate::R1_2, 20.0f,
+                            v2::ModeChangeReason::CHANNEL_DEGRADED);
+        c.tick(ConnectionAdaptiveTestAccess::modeChangeRetryMs(c));
+    };
+    {   // Unmeasured: the session's handshake fed no reading (a data sender's state).
+        Connection c;
+        ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.0f);
+        std::vector<Bytes> tx;
+        first_and_retry(c, tx);
+        CHECK(tx.size() == 2, "MODE_CHANGE first send + one retry");
+        CHECK(tx[0] == tx[1], "unmeasured: the first send and the retry are the same frame");
+        auto f = v2::ControlFrame::deserialize(tx[0]);
+        CHECK(f && f->type == v2::FrameType::MODE_CHANGE, "first send is a MODE_CHANGE");
+        CHECK(f->getModeChangeInfo().fading_index < 0.0f,
+              "unmeasured end sends unknown (-1), not 0.00 AWGN");
+    }
+    {   // Measured this session: the reading rides every copy.
+        Connection c;
+        ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.0f);
+        c.setChannelQuality(20.0f, 0.42f, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+        std::vector<Bytes> tx;
+        first_and_retry(c, tx);
+        CHECK(tx.size() == 2 && tx[0] == tx[1], "measured: first send and retry are the same frame");
+        auto f = v2::ControlFrame::deserialize(tx[0]);
+        CHECK(f && std::fabs(f->getModeChangeInfo().fading_index - 0.42f) < 0.006f,
+              "measured: the reading (0.42) is on the wire");
+    }
+}
+
+// Step 1: a fading reading belongs to its session. The protocol layer cleared the SNR pools at the
+// session boundary but kept fading_index_ and its freshness clock: the next session's MODE_CHANGE
+// byte (fresh for 3 Tc, 12.7 s) and the entry pick's fallback read the previous peer's channel.
+void test_fading_reading_is_per_session() {
+    Connection c;
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.0f);
+    CHECK(!c.fadingMeasured(), "no reading fed: unmeasured");
+    c.setChannelQuality(20.0f, 0.42f, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+    CHECK(c.fadingMeasured() && std::fabs(ConnectionAdaptiveTestAccess::wireFadingIndex(c) - 0.42f) < 1e-6f,
+          "a reading this session is measured and fresh on the wire");
+    ConnectionAdaptiveTestAccess::enterDisconnected(c);
+    CHECK(!c.fadingMeasured(), "the session boundary clears the reading");
+    CHECK(c.getFadingIndex() == 0.0f, "the cleared index is the default");
+    CHECK(ConnectionAdaptiveTestAccess::wireFadingIndex(c) < 0.0f,
+          "the next session's wire byte is unknown, not the previous peer's 0.42");
+}
+
+// Step 2 (INV-DESC-RUNG-PRIOR-001): the codeword count a receiver predicts for a lost descriptor is
+// the count the sender announces, for every OFDM rung, though only the receiver measures the channel.
+// Here the receiver holds a confident Moderate verdict and the sender none: until 2026-12-11 each end
+// read its own channel class, and the receiver's 0.5 Hz walk predicted a shorter frame than the
+// sender sent.
+void test_lost_descriptor_prior_matches_the_unmeasured_sender() {
+    Connection rx;
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(rx, CodeRate::R2_3, 20.0f, 0.0f);
+    rx.setChannelQuality(20.0f, 0.60f, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+    rx.setChannelCoherence(connection_policy::kCoherenceModerateThreshold - 0.1f, 0.5f, /*valid=*/true);
+    const float rx_class = connection_policy::coherenceAdjustedFadingIndex(0.60f,
+        connection_policy::kCoherenceModerateThreshold - 0.1f, true);
+    CHECK(rx_class >= kFadingGoodMax, "the receiver's verdict is Moderate");
+    int capped_rungs = 0;
+    for (uint8_t idx = kRungIdxQpskR14; idx < kRungIdxCount; ++idx) {
+        const CoherentPick pick = coherentRungFromIndex(idx);
+        Connection tx;
+        ConnectionAdaptiveTestAccess::makeConnectedOFDM(tx, CodeRate::R1_4, 20.0f, 0.0f);
+        tx.requestModeChange(pick.mod, pick.rate, 20.0f, v2::ModeChangeReason::CHANNEL_IMPROVED);
+        const int sent = ConnectionAdaptiveTestAccess::pendingCwCount(tx);
+        const int predicted = ConnectionAdaptiveTestAccess::channelFrameCodewordsFor(rx, pick.mod, pick.rate);
+        CHECK(sent == predicted, "rung " << int(idx) << ": receiver predicts " << predicted
+              << " codewords, the sender sends " << sent);
+        CHECK(sent == connection_policy::recommendCWCount(pick.mod, pick.rate, WaveformMode::OFDM_CHIRP),
+              "rung " << int(idx) << ": the agreed count is the rung's baseline");
+        if (connection_policy::recommendCWCountForChannel(pick.mod, pick.rate, WaveformMode::OFDM_CHIRP,
+                                                          rx_class) != sent) {
+            ++capped_rungs;
+        }
+    }
+    CHECK(capped_rungs > 0, "the Moderate walk caps some rung (the case this test guards)");
+}
+
+// Step 3: an end without a coherence verdict paces on the declared design point (ITU-R Good 0.1 Hz,
+// Tc 4230 ms), whatever its fading index - identity with the old derivation, which mapped every
+// unverdicted index to 0.1 Hz. A valid verdict paces on its measurement.
+void test_pacing_doppler_is_the_design_point_without_a_verdict() {
+    for (float fading : {0.0f, 0.05f, 0.13f, 0.42f, 0.70f, 0.99f, 2.0f}) {
+        CHECK(connection_policy::retxTroughDopplerHz(0.0f, fading, 0.0f, false) ==
+                  connection_policy::kGoodHFDesignDopplerHz,
+              "the old unverdicted derivation is 0.1 Hz at fading " << fading);
+        Connection c;
+        ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.0f);
+        c.setChannelQuality(20.0f, fading, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+        CHECK(ConnectionAdaptiveTestAccess::pacingDopplerHz(c) == connection_policy::kGoodHFDesignDopplerHz,
+              "no verdict: the design point at fading " << fading);
+        CHECK(ConnectionAdaptiveTestAccess::connectSnrPoolTcMs(c) == 4230u,
+              "no verdict: the pool's Tc is 4230 ms (not UINT32_MAX) at fading " << fading);
+    }
+    Connection c;
+    ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.0f);
+    c.setChannelQuality(20.0f, 0.60f, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+    c.setChannelCoherence(0.2f, 0.8f, /*valid=*/true);
+    CHECK(ConnectionAdaptiveTestAccess::pacingDopplerHz(c) == 0.8f, "a valid verdict paces on its Doppler");
+    c.setChannelCoherence(0.2f, 0.0f, /*valid=*/true);
+    CHECK(ConnectionAdaptiveTestAccess::pacingDopplerHz(c) == connection_policy::kModerateHFDesignDopplerHz,
+          "a valid Moderate verdict without a readout paces on Moderate's 0.5 Hz");
+}
+
 void test_mode_change_retry_holds_while_tx_keyed() {
     Connection c;
     ConnectionAdaptiveTestAccess::makeConnectedOFDM(
@@ -7004,6 +7126,10 @@ int main() {
     test_remote_mode_change_reconfigures_arq();
     test_remote_mode_change_ack_is_single_by_default();
     test_mode_change_retry_holds_while_tx_keyed();
+    test_mode_change_fading_byte_is_one_value();
+    test_fading_reading_is_per_session();
+    test_lost_descriptor_prior_matches_the_unmeasured_sender();
+    test_pacing_doppler_is_the_design_point_without_a_verdict();
     test_duplicate_mode_change_single_reack_no_reapply();
     test_wide_ofdm_prices_the_receiver_ack_hold();
     test_control_ack_frame_does_not_retire_data();

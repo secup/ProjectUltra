@@ -19,7 +19,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-FADING-THETA-TAIL-BIASED, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-FADING-CLASS-LATCHED-AT-CONNECT, BUG-FADING-INDEX-IF-FILTER, BUG-FADING-THETA-TAIL-BIASED, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
@@ -37,6 +37,53 @@ BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT
 BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE (P4, the receiver rebuild removes it),
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
+
+### BUG-FADING-CLASS-LATCHED-AT-CONNECT (open, 2026-12-11) — P2: in a session the protocol layer's channel class is the handshake's
+**Evidence** (gate run logs, debug level, truth-align 2026-12-08..10; docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md
+Addendum 3):
+- **(a) OFDM.** Burst sessions never refresh `fading_index_` or the coherence verdict. In 5 of 5 OFDM runs
+  the receiver's quality feeds after `Now CONNECTED` number 0. good_10_s8 BRAVO: `[ 10.600] SNR feed: CONNECT
+  ... fading=0.39 ... (quality)` and nothing until DISCONNECT, while its decoder's verdict went valid at
+  97.717 s (`[GOOD] ... doppler=0.088 Hz`) and its LTS index moved 0.39 -> 0.18.
+- **(b) MC-DPSK.** Sessions re-feed the latched CONNECT index. ackbatch/good_0_50_500_s1: 17 DATA feeds,
+  all `fading=0.42` = the CONNECT's, while the demodulator's per-frame temporal fading ranged 0.00-4. Each
+  one adds the copy to the connect-SNR pool and resets the wire freshness.
+
+**Effect:** every in-session consumer of the class (the follow's ladder pick, the tone-ACK staircase,
+the coherence-adjusted pacing on the receiver) runs on one handshake reading.
+**Fix:** the receiver's per-frame evidence feed (Layer 5, the Mac workstream: each MC-DPSK frame's
+temporal index, each OFDM burst's LTS index and Doppler verdict, one pool entry per measurement). It
+must not land before the sender's agreed codeword count (CHANGELOG 2026-12-11, done), or a receiver's
+Moderate verdict would mispredict a lost descriptor's count.
+
+### BUG-FADING-INDEX-IF-FILTER (open, 2026-12-11) — P2: a clean channel behind a real IF filter reads as fading
+**Mechanism.** The MC-DPSK CONNECT fading index adds the frequency CV of the per-carrier (per-tone)
+magnitudes to the temporal CV. A receiver's IF/SSB filter shapes the carriers' amplitudes (ripple,
+skirts), so the frequency CV measures the station's filter, not the channel.
+
+**Measured** (`lowsnr_floor --connect` with `LOW_IF_CHEB`, a 6-pole Chebyshev-I IF model, AWGN 20-30 dB;
+against 0.090 with no filter and the 0.13 AWGN boundary):
+
+| filter | DBPSK | 16-FSK |
+|---|---|---|
+| 2.8 kHz (100-2900, 200-3000) | 0.130-0.135 | 0.166-0.172 |
+| 300-2400 Hz | 0.230-0.246 | (same range, both frames) |
+| filter edge on the outer carriers | 0.33-0.37 (both frames) | |
+
+The decoder's own components (2026-12-11 accessor) read 0.03 / 0.004 with no TX chain: the ~0.09
+no-filter floor comes from the TX chain.
+
+**Effect.** Every in-session consumer that reads the raw index against 0.13 treats the clean link as
+fading: the tone-ACK staircase (a 408 ms ACK becomes 850 ms at 1-13 dB) and the coherence-adjusted
+pacing. The connect pick shrinks the reading by 0.129/sqrt(N_eff) first, so it still classes AWGN
+behind 2.8 kHz at N_eff = 1; behind 300-2400 it flips to fading once two readings are pooled.
+The OTASim gate's `--rx-filter` (a flat windowed sinc) does not show it unless its cutoff sits on a
+carrier.
+
+**Fix** (design: docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md): class AWGN vs fading on the temporal CV
+alone (a static filter cannot make a carrier's power vary in time). Test it against a CFAR null table
+per frame type and measured SNR, in one function for the connect pick and the session.
+**Next:** the low-SNR temporal null table (-8..30 dB, both frames, three filter widths, median variant).
 
 ### BUG-ENTRY-CAP-RAISES-RATE (open, 2026-12-11) — P3: `capInitialOFDMRate` raises a fading entry pick to QPSK R2/3
 **Where:** `waveform_selection.hpp:563`, the 4-argument `capInitialOFDMRate`: on QPSK, channel >= 18 dB and

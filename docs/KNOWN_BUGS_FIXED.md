@@ -3,6 +3,33 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-SENDER-FADING-NEVER-MEASURED (fixed 2026-12-11) — the data sender's channel class was an unmeasured 0.0 read as AWGN
+**Found by:** gate run logs (CFAR design Addendum 3). In every run checked, the data sender had 0
+quality feeds for the whole session (its peer reaches it only as tone ACKs). `fading_index_` stayed at
+its 0.0 default and `coherence_valid_` false, and every sender consumer read it as AWGN: the crossing
+and MODE_CHANGE codeword counts, the probe / climb payload gates, the resend hold, the control retry
+spacing and the MODE_CHANGE byte (0.00 on the wire).
+**Fix:** "measured" is a flag (`fadingMeasured()`). The codeword count both ends must agree on reads no
+channel (`agreedFrameCodewords`). Local pacing uses the measured Doppler or the declared 0.1 Hz design
+point (`pacingDopplerHz`). An unmeasured end sends "unknown". Identity on today's flow.
+**Verified:** CTest ConnectionAdaptive (CHANGELOG 2026-12-11).
+
+### BUG-MODE-CHANGE-FADING-UNGATED-FIRST-SEND (fixed 2026-12-11) — one MODE_CHANGE said "AWGN" or "n/a" depending on which copy was heard
+**Found by:** gate run logs. widebatch/good_6_50_500_s1: BRAVO decoded the first send, `fading=0.00`,
+displayed `peer_fading=0.00 AWGN` on ITU Good. ab6/A_g10_s3: BRAVO decoded the retry, `fading=-1.00`.
+**Cause:** `requestModeChange` serialized the raw `fading_index_`; `tickModeChangeRetry` the gated
+`pending_fading_index_`.
+**Fix:** both copies carry `pending_fading_index_`. Display only (the peer's
+`notifyDataModeChanged`). **Verified:** CTest `test_mode_change_fading_byte_is_one_value`.
+
+### BUG-FADING-READING-LEAKS-ACROSS-SESSIONS (fixed 2026-12-11) — a new session could read the previous peer's fading
+**Found by:** code reading during the sender fix. `enterDisconnected` / `reset` cleared the connect-SNR
+and channel-SNR pools but not `fading_index_` or `ms_since_fading_update_`. A session opened within
+3 Tc (12.7 s) sent the previous session's reading as fresh in its MODE_CHANGE, and the entry pick's
+fallback (`rateSelectionFadingIndex` with no pooled reading) read it.
+**Fix:** `clearFadingReading()` beside the pool clears. **Verified:** CTest
+`test_fading_reading_is_per_session`.
+
 ### BUG-NARROW-WARM-GROUP-START-COLD-GATE (fixed 2026-12-11) — a 500 Hz group start at low SNR was judged by the cold 0.90 gate
 **Found by:** the landing A/B, 500 Hz AWGN 0 dB seed 42 (FAIL at 625 s; main 152 s). **Cause:**
 `lightSyncThresholds` excluded the 500 Hz grid from the descriptor-located window rule (WARM floor 0.50 +
