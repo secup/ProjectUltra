@@ -24,7 +24,8 @@ Held out of the tail:
     ~5 s IDENT, priced as its own term, once early from a responder named by no frame, then every
     8 min per station);
   - expired windows (no ACK decoded: a lost ACK, not a response time).
-Split: 'clean' rounds (the ACK reports no holes, mask 0) vs 'holes' (the receiver lost frames; a
+Split: 'clean' rounds (a NEW group acknowledged with no holes, mask 0) vs 'holes' (the receiver lost
+frames, or lost the whole group and repeated its previous ACK, same group_seq, mask 0; a
 lost tail is answered by its group timeout, round_timing's rx_response term, not by the guard).
 The split holds for OFDM only: an MC-DPSK ACK reads mask 0 whether or not a compact frame was lost
 (the loss shows as a base that did not advance), so every MC-DPSK round lands in 'clean'.
@@ -40,7 +41,7 @@ TS = re.compile(r'^\[\s*([\d.]+)\]')
 TXB = re.compile(r'\] TX Burst: (\d+) frames -> (\d+) samples \(([^,)]+)')
 SEED = re.compile(r'warm-sync arrival seeded from local TX: now=(\d+) delay=(\d+)')
 ARM = re.compile(r'ToneBurstAckMonitor armed: window_samples=(\d+) fed=(\d+) deadline=(\d+)')
-DET = re.compile(r'ToneBurstAck monitor: detected .*mask=0x([0-9A-Fa-f]+) .*symbol_ms=(\d+) stream_offset=(\d+)')
+DET = re.compile(r'ToneBurstAck monitor: detected group_seq=(\d+) .*mask=0x([0-9A-Fa-f]+) .*symbol_ms=(\d+) stream_offset=(\d+)')
 EXP = re.compile(r'ToneBurstAckMonitor: armed window EXPIRED')
 ID_AHEAD = 'ahead of the tone ACK'
 
@@ -70,6 +71,7 @@ def scan(log, out):
                     if m:
                         peer_ids.append(float(m.group(1)))
     burst = seed = arm = orphan = None
+    last_seq = None  # the group_seq of the previous ACK this log decoded
     with open(log, encoding='utf-8', errors='replace') as f:
         for line in f:
             tm = TS.search(line)
@@ -110,9 +112,15 @@ def scan(log, out):
                 arm = None
                 continue
             m = DET.search(line)
-            if not (m and arm):
+            if not m:
                 continue
-            mask, sym, start = int(m.group(1), 16), int(m.group(2)), int(m.group(3))
+            seq, mask, sym, start = int(m.group(1)), int(m.group(2), 16), int(m.group(3)), int(m.group(4))
+            # An ACK naming the group the previous ACK named is a repeat: the receiver decoded
+            # nothing new (a whole group lost), whatever its mask says.
+            repeat = seq == last_seq
+            last_seq = seq
+            if not arm:
+                continue
             end, deadline, mode, wall_end = arm
             arm = None
             ack_end = start + ACK_SYMBOLS * sym * FS // 1000
@@ -127,7 +135,7 @@ def scan(log, out):
                 out['ident'].append((run, mode, sym, round(resp)))
                 continue
             out['rounds'].append({'run': run, 'mode': mode, 'resp': resp, 'margin': (deadline - ack_end) * 1000.0 / FS,
-                                  'sym': sym, 'clean': mask == 0,
+                                  'sym': sym, 'clean': mask == 0 and not repeat,
                                   'vox': any(tag in run for tag in VOX_TAGS)})
 
 
