@@ -1300,6 +1300,7 @@ void Connection::reset() {
     // The connect-SNR pool is per-session (its entry horizon IS the
     // handshake scope); the defer one-shot re-arms for the next handshake.
     connect_snr_pool_.clear();
+    channel_snr_pool_.clear();
     setDisconnectTeardownActive(false);
     emitFailedMessageRecords(failed_message_records);
     LOG_MODEM(DEBUG, "Connection: Full reset");

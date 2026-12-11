@@ -58,6 +58,7 @@ const char* kindName(Kind kind) {
         case Kind::RxLevelVerdict: return "RxLevelVerdict";
         case Kind::BurstChannelMeasured: return "BurstChannelMeasured";
         case Kind::InboundCallBandwidth: return "InboundCallBandwidth";
+        case Kind::ChannelSnr: return "ChannelSnr";
         case Kind::QueryTxActive: return "QueryTxActive";
         case Kind::QueryChannelBusy: return "QueryChannelBusy";
         case Kind::QueryRxActivity: return "QueryRxActivity";

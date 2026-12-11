@@ -1274,23 +1274,23 @@ bool ModemEngine::hasFadingIndex() const {
 }
 
 std::vector<float> ModemEngine::getLastGroupTemporalCvFrames() const {
-    return streaming_decoder_ ? streaming_decoder_->getLastGroupTemporalCvFrames()
-                              : std::vector<float>{};
+    StreamingDecoder* d = groupDecoder();
+    return d ? d->getLastGroupTemporalCvFrames() : std::vector<float>{};
 }
 
 std::vector<FrameCarrierReadings> ModemEngine::getLastGroupFrameCarriers() const {
-    return streaming_decoder_ ? streaming_decoder_->getLastGroupFrameCarriers()
-                              : std::vector<FrameCarrierReadings>{};
+    StreamingDecoder* d = groupDecoder();
+    return d ? d->getLastGroupFrameCarriers() : std::vector<FrameCarrierReadings>{};
 }
 
 std::vector<snr_scale::ChannelSnr> ModemEngine::getLastGroupChannelSnrFrames() const {
-    return streaming_decoder_ ? streaming_decoder_->getLastGroupChannelSnrFrames()
-                              : std::vector<snr_scale::ChannelSnr>{};
+    StreamingDecoder* d = groupDecoder();
+    return d ? d->getLastGroupChannelSnrFrames() : std::vector<snr_scale::ChannelSnr>{};
 }
 
 std::vector<float> ModemEngine::getLastGroupEvmSnrFrames() const {
-    return streaming_decoder_ ? streaming_decoder_->getLastGroupEvmSnrFrames()
-                              : std::vector<float>{};
+    StreamingDecoder* d = groupDecoder();
+    return d ? d->getLastGroupEvmSnrFrames() : std::vector<float>{};
 }
 
 float ModemEngine::getDopplerCoherenceScore() const {

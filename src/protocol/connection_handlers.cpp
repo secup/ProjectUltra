@@ -14,23 +14,6 @@
 namespace ultra {
 namespace protocol {
 
-// Recommend data mode based on SNR, fading, and the NEGOTIATED waveform
-// Uses shared recommendDataMode() algorithm from waveform_selection.hpp
-// IMPORTANT: waveform should be the negotiated/forced waveform, NOT auto-selected
-static void recommendDataModeForWaveform(float snr_db, SNRSource snr_source,
-                                          float fading_index,
-                                          WaveformMode waveform,
-                                          Modulation& mod, CodeRate& rate) {
-    // Use shared algorithm for modulation and rate selection
-    recommendDataMode(snr_db, waveform, mod, rate, fading_index);
-
-    // SNR_sel: the caller passes the #58 basis-CORRECTED selection value here (not the
-    // raw measurement) — label it so rig notes don't read it as measured SNR.
-    LOG_MODEM(INFO, "recommendDataModeForWaveform: SNR_sel=%.1f (%s), fading=%.2f, waveform=%s -> %s %s",
-              snr_db, snrSourceToString(snr_source), fading_index,
-              waveformModeToString(waveform), modulationToString(mod), codeRateToString(rate));
-}
-
 static bool commonSupportsWaveform(uint8_t local_caps, uint8_t remote_caps, WaveformMode mode) {
     const uint8_t bit = connection_policy::modeToCapabilityBit(mode);
     return bit != 0 && (local_caps & bit) != 0 && (remote_caps & bit) != 0;
@@ -278,19 +261,12 @@ Connection::ConnectEntryPick Connection::readConnectEntryInputs(const v2::Connec
             connectSnrPoolTcMs(), /*handshake_only=*/true,
             /*max_age_ms=*/UINT64_MAX));
     const SNRSource snr_source = measured_snr_source_;
-    const bool rate_selection_snr_valid = measured_snr_valid_;
-    // #58: SELECTION uses the basis-corrected value (fade-effective reading vs
-    // dial-calibrated floors/anchors, connection_policy::connectSelectionSnrDb);
-    // the fade basis (dialEquivalentSnrDb) is applied exactly ONCE, here, downstream
-    // of the pool aggregation (the pool population is the SAME one the basis was
-    // calibrated on, so it composes unchanged).
-    const bool selection_snr_data_aided = rateSelectionSnrDataAided();
-    const float selection_snr_db =
-        connection_policy::connectSelectionSnrDb(snr_db, entry_fading,
-                                                 selection_snr_data_aided,
-                                                 physical_channel_mean_db_,
-                                                 physical_channel_n_,
-                                                 physical_channel_spread_db_);
+    // THE PICK READS THE CHANNEL SNR (INV-SNR-SCALE-001): the handshake's frames on one scale, the
+    // dial, whatever waveform carried them (channel_snr_pool_, cleared per session) - no reading
+    // offset, fading basis or PAPR correction. snr_db above stays the wire's and the log's value.
+    const ChannelSnrEstimate channel =
+        channel_snr_pool_.estimate(UINT64_MAX, ChannelSnrPool::kConnectPickFrames);
+    const bool channel_valid = channel.valid();
 
     const Modulation forced_mod = static_cast<Modulation>(frame.initial_modulation);
     const CodeRate forced_rate = static_cast<CodeRate>(frame.initial_code_rate);
@@ -316,28 +292,16 @@ Connection::ConnectEntryPick Connection::readConnectEntryInputs(const v2::Connec
     // with no prior OFDM data, honors the pool), then the Good/Moderate coherence verdict.
     const float rate_fading = connection_policy::coherenceAdjustedFadingIndex(
         entry_fading, coherence_score_, coherence_valid_);
-    // Peak-limited transmitter: OFDM is judged at the SNR it will actually get, the MC-DPSK
-    // rungs at the measured one (connection_policy::selectLadderRungPaprCorrected).
-    const float papr_offset_db = txPaprOffsetDb();
-    const float ofdm_selection_snr_db = selection_snr_db - papr_offset_db;
-    const auto selected_rung = rate_selection_snr_valid
-        ? connection_policy::selectLadderRungPaprCorrected(selection_snr_db, rate_fading,
-                                                           papr_offset_db)
+    const auto selected_rung = channel_valid
+        ? connection_policy::selectLadderRungOnChannel(channel.db, rate_fading)
         : connection_policy::ladderRungForId(LadderRungId::ROBUST);
-    if (rate_selection_snr_valid && papr_offset_db != 0.0f) {
-        const auto uncorrected =
-            connection_policy::selectLadderRung(selection_snr_db, rate_fading);
-        LOG_MODEM(INFO,
-                  "Connection: PAPR correction %.1f dB (peak-limited TX): OFDM judged at "
-                  "%.1f dB, measured %.1f dB -> %s%s",
-                  papr_offset_db, ofdm_selection_snr_db, selection_snr_db, selected_rung.name,
-                  uncorrected.id != selected_rung.id
-                      ? (isOFDMMode(uncorrected.waveform) ? " (uncorrected pick would be OFDM)"
-                                                          : " (uncorrected pick would be MC-DPSK)")
-                      : "");
-    }
+    LOG_MODEM(INFO,
+              "Connection: channel SNR %.1f dB over %u frame(s) (%s, range %.1f..%.1f), %s -> %s",
+              channel.db, static_cast<unsigned>(channel.frames),
+              snr_scale::channelStatusToString(channel.status), channel.lo_db, channel.hi_db,
+              connection_policy::fadingLabel(rate_fading), selected_rung.name);
     const bool ladder_selected =
-        rate_selection_snr_valid &&
+        channel_valid &&
         !forced_profile && !forced_waveform &&
         commonSupportsWaveform(config_.mode_capabilities, remote_caps,
                                selected_rung.waveform);
@@ -346,8 +310,7 @@ Connection::ConnectEntryPick Connection::readConnectEntryInputs(const v2::Connec
     p.snr_db = snr_db;
     p.entry_fading = entry_fading;
     p.snr_source = snr_source;
-    p.selection_snr_db = selection_snr_db;
-    p.ofdm_selection_snr_db = ofdm_selection_snr_db;
+    p.channel_db = channel_valid ? channel.db : std::numeric_limits<float>::quiet_NaN();
     p.rate_fading = rate_fading;
     p.forced_mod = forced_mod;
     p.forced_rate = forced_rate;
@@ -364,8 +327,8 @@ void Connection::negotiateConnectWaveform(const ConnectEntryPick& p, uint8_t rem
     if (p.ladder_selected) {
         negotiated_mode_ = p.selected_rung.waveform;
         LOG_MODEM(INFO,
-                  "Connection: Adaptive ladder selected %s (SNR=%.1f sel=%.1f (%s), fading=%.2f %s (raw %.2f))",
-                  p.selected_rung.name, p.snr_db, p.selection_snr_db,
+                  "Connection: Adaptive ladder selected %s (channel SNR=%.1f, reading %.1f (%s), fading=%.2f %s (raw %.2f))",
+                  p.selected_rung.name, p.channel_db, p.snr_db,
                   snrSourceToString(p.snr_source), p.entry_fading,
                   connection_policy::fadingLabel(p.entry_fading), fading_index_);
     } else {
@@ -386,18 +349,21 @@ void Connection::negotiateConnectWaveform(const ConnectEntryPick& p, uint8_t rem
 void Connection::pickConnectEntryRung(ConnectEntryPick& p) {
     // If waveform is AUTO, select based on SNR/fading first
     if (negotiated_mode_ == WaveformMode::AUTO) {
-        auto rec = recommendWaveformAndRate(p.selection_snr_db, p.rate_fading);
-        negotiated_mode_ = rec.waveform;
-        LOG_MODEM(INFO, "Connection: Auto-selected waveform %s based on SNR=%.1f (%s), fading=%.2f",
-                  waveformModeToString(negotiated_mode_), p.snr_db,
-                  snrSourceToString(p.snr_source), p.entry_fading);
+        negotiated_mode_ =
+            std::isfinite(p.channel_db) &&
+                    isOFDMMode(connection_policy::selectLadderRungOnChannel(p.channel_db, p.rate_fading).waveform)
+                ? WaveformMode::OFDM_CHIRP
+                : WaveformMode::MC_DPSK;
+        LOG_MODEM(INFO, "Connection: Auto-selected waveform %s based on channel SNR=%.1f, fading=%.2f",
+                  waveformModeToString(negotiated_mode_), p.channel_db, p.entry_fading);
     }
 
-    // Get recommended mode based on SNR, fading AND the negotiated waveform
-    // This ensures MC-DPSK uses R1/4, OFDM uses appropriate rate, etc.
-    recommendDataModeForWaveform(isOFDMMode(negotiated_mode_) ? p.ofdm_selection_snr_db
-                                                              : p.selection_snr_db,
-                                 p.snr_source, p.rate_fading, negotiated_mode_, p.rec_mod, p.rec_rate);
+    // The rung for the negotiated waveform: OFDM rungs each judged at their own data span's SNR on
+    // this channel (recommendDataModeOnChannel); a channel with no estimate gets the floor rung.
+    recommendDataModeOnChannel(p.channel_db, negotiated_mode_, p.rec_mod, p.rec_rate, p.rate_fading);
+    LOG_MODEM(INFO, "Connection: entry rung on channel SNR %.1f dB (fading %.2f, %s) -> %s %s",
+              p.channel_db, p.rate_fading, waveformModeToString(negotiated_mode_),
+              modulationToString(p.rec_mod), codeRateToString(p.rec_rate));
 
     if (p.ladder_selected) {
         p.rung_id = p.selected_rung.id;
@@ -411,7 +377,11 @@ void Connection::pickConnectEntryRung(ConnectEntryPick& p) {
     // estimate, #58) can overestimate first OFDM frame quality. Start one step more
     // robust when channel is borderline.
     if (isOFDMMode(negotiated_mode_) && entryRateCapsApply()) {
-        CodeRate capped = capInitialOFDMRate(p.ofdm_selection_snr_db, p.rate_fading, p.rec_rate, p.rec_mod);
+        // On the floor rung's data scale (the highest-level data, so the ladder half of the cap
+        // never binds below the per-rung pick; its fading R2/3 basis reads the anchors' scale).
+        const float floor_data_snr_db = OfdmDataSnrOnChannel{
+            p.channel_db, negotiated_mode_ == WaveformMode::OFDM_NARROW}(Modulation::QPSK, CodeRate::R1_4);
+        CodeRate capped = capInitialOFDMRate(floor_data_snr_db, p.rate_fading, p.rec_rate, p.rec_mod);
         if (capped != p.rec_rate) {
             LOG_MODEM(INFO, "Connection: Bootstrap cap %s -> %s for initial OFDM setup (SNR=%.1f (%s), fading=%.2f)",
                       codeRateToString(p.rec_rate), codeRateToString(capped), p.snr_db,
@@ -1482,12 +1452,8 @@ WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_
             return family;
         }
     }
-    const bool rate_selection_snr_valid = measured_snr_valid_;
-    // #58: selection compares against dial-calibrated thresholds — use the
-    // basis-corrected value (fade-effective reading + fading penalty). The input is the
-    // pool aggregate (same accessor as handleConnect's entry pick, so the forced
-    // negotiation path can't disagree with the ladder path within one handshake), and
-    // the fading input is pooled the same way (rateSelectionFadingIndex).
+    // The waveform the channel SNR picks (INV-SNR-SCALE-001; the same pick as the entry ladder's):
+    // MC-DPSK when the handshake measured no channel.
     const float entry_fading_raw = rateSelectionFadingIndex();
     // Entry classification shrinkage — same rationale as handleConnect (see the
     // helper's provenance comment).
@@ -1496,21 +1462,22 @@ WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_
         connect_snr_pool_.effectiveCount(
             connectSnrPoolTcMs(), /*handshake_only=*/true,
             /*max_age_ms=*/UINT64_MAX));
-    float snr = rate_selection_snr_valid
-        ? connection_policy::connectSelectionSnrDb(rateSelectionSnrDb(), entry_fading,
-                                                   rateSelectionSnrDataAided(),
-                                                   physical_channel_mean_db_,
-                                                   physical_channel_n_,
-                                                   physical_channel_spread_db_)
-        : 0.0f;
+    const ChannelSnrEstimate channel =
+        channel_snr_pool_.estimate(UINT64_MAX, ChannelSnrPool::kConnectPickFrames);
+    const float rate_fading =
+        connection_policy::coherenceAdjustedFadingIndex(entry_fading, coherence_score_, coherence_valid_);
+    const WaveformMode by_channel =
+        channel.valid() &&
+                isOFDMMode(connection_policy::selectLadderRungOnChannel(channel.db, rate_fading).waveform)
+            ? WaveformMode::OFDM_CHIRP
+            : WaveformMode::MC_DPSK;
     WaveformMode selected = connection_policy::selectNegotiatedMode(
         config_.mode_capabilities,
         remote_caps,
         remote_pref,
         narrowband_override_,
         config_.preferred_mode,
-        snr,
-        entry_fading);
+        by_channel);
 
     if (common == 0) {
         LOG_MODEM(WARN, "Connection: No common waveform modes! Falling back to OFDM");
@@ -1547,25 +1514,11 @@ WaveformMode Connection::negotiateMode(uint8_t remote_caps, WaveformMode remote_
         }
     }
 
-    // AUTO mode: Use shared algorithm from waveform_selection.hpp
-    // This ensures negotiateMode and recommendDataModeWithFading use same logic
-    LOG_MODEM(INFO, "Connection: AUTO mode selection, SNR_sel=%.1f dB (%s), fading_index=%.2f (%s)",
-              snr, snrSourceToString(measured_snr_source_), entry_fading,
-              connection_policy::fadingLabel(entry_fading));
-
-    auto rec = recommendWaveformAndRate(
-        snr, connection_policy::coherenceAdjustedFadingIndex(entry_fading, coherence_score_,
-                                                             coherence_valid_));
-
-    // Check if selected mode is supported by both sides
-    if (selected == rec.waveform &&
-        (common & connection_policy::modeToCapabilityBit(selected))) {
-        LOG_MODEM(INFO, "Connection: Selected %s (SNR_sel=%.1f (%s), fading=%.2f %s)",
-                  waveformModeToString(selected),
-                  snr,
-                  snrSourceToString(measured_snr_source_),
-                  entry_fading,
-                  connection_policy::fadingLabel(entry_fading));
+    // AUTO mode: the channel SNR's pick, when both ends support it.
+    if (selected == by_channel && (common & connection_policy::modeToCapabilityBit(selected))) {
+        LOG_MODEM(INFO, "Connection: Selected %s (channel SNR=%.1f dB over %u frame(s), fading=%.2f %s)",
+                  waveformModeToString(selected), channel.db, static_cast<unsigned>(channel.frames),
+                  rate_fading, connection_policy::fadingLabel(rate_fading));
         return selected;
     }
 

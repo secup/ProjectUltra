@@ -244,13 +244,11 @@ bool Connection::waveformFollowActive() const {
 }
 
 Connection::SessionPick Connection::sessionLadderPick() const {
-    // The connect-time chain (handleConnect) on the readings of the burst this ACK closes: the
-    // question is what the channel carries NOW. The whole spell's pool would keep a dip's own
-    // readings and drag the fresh ones down, so every return from a fade would land below the
-    // pre-fade rung. The
-    // one-burst gate and its backoff guard against a burst caught at a fade crest.
+    // The connect pick on the frames of the burst this ACK closes: the question is what the channel
+    // carries NOW. The whole spell would keep a dip's frames and drag the fresh ones down, so every
+    // return from a fade would land below the pre-fade rung. The one-burst gate and its backoff
+    // guard against a burst caught at a fade crest.
     const uint64_t burst_ms = mcDpskBurstSpanMs();
-    const float snr_db = rateSelectionSnrDb(burst_ms);
     // The class: the burst's own fading when its frames measured one; MC-DPSK frames measure none,
     // so a fallback spell reads the class its OFDM spell measured, pooled at the down-crossing
     // (follow_spell_fading_, shrunk by ITS cluster count) - the session scalar only without one.
@@ -265,51 +263,32 @@ Connection::SessionPick Connection::sessionLadderPick() const {
     }
     const float entry_fading =
         connection_policy::entryClassificationFadingIndex(entry_fading_raw, fading_clusters);
-    const bool data_aided = rateSelectionSnrDataAided(burst_ms);
-    // The physical evidence of the same frames: the decoder's ring spans the whole spell, so after
-    // a dip it would hold the dip and cap every returned burst, keeping bursts that read 10-15 dB
-    // on MC-DPSK.
-    SessionPick pick;
-    pick.physical_db = connect_snr_pool_.physicalMeanDb(/*handshake_only=*/true, burst_ms,
-                                                        pick.physical_n);
-    pick.reading_db = snr_db;
-    // With no reading from this burst, rateSelectionSnrDb returns the session's scalar, which a
-    // down-crossing does not clear: it still holds the last OFDM reading from before the fade.
-    pick.burst_reading =
-        std::isfinite(connect_snr_pool_.clusteredDbMeanDb(connectSnrPoolTcMs(),
-                                                          /*handshake_only=*/true, burst_ms));
-    pick.selection_snr_db = connection_policy::connectSelectionSnrDb(
-        snr_db, entry_fading, data_aided, pick.physical_n > 0 ? pick.physical_db : 0.0f,
-        pick.physical_n);
     const float rate_fading = connection_policy::coherenceAdjustedFadingIndex(
         entry_fading, coherence_score_, coherence_valid_);
-    // The OFDM judgment in a session was validated on the session's DBPSK DATA readings, which ride
-    // above the control-frame scale (the scale of the PAPR offset's reference) by the data's
-    // peak-control gain. A 16-FSK frame reports on the control scale (kMfskOverDbpskReadingDb), so
-    // when this burst's readings are 16-FSK the OFDM judgment carries them to the data scale of the
-    // rung they replace (16-FSK-F takes DBPSK's); the MC-DPSK rungs keep the control
-    // scale their crossovers were set on. Without it a true AWGN 3-4 dB link stays on 16-FSK-F
-    // until a DQPSK burst reads high enough.
-    // The judgment is made against the FOLLOW's floors (ofdmFollowFloorShiftDb), validated on this
-    // data scale; the entry floors are measured on the CONNECT's control scale. Judged against the
-    // entry floors, the follow crosses at dial ~0 dB (40m power line 0 dB: 304 s against 177 s;
-    // AWGN 2 dB: 214 against 135); put on the control scale with them, it stops crossing at AWGN
-    // 3 dB (212 s against 104). One scale for both needs the follow's crossover measured on it.
-    const float mfsk_to_data_db = isMfskModulation(rx_mcdpsk_last_modulation_)
-                                      ? peak_control::mcDpskDbpskDataOverControlReadingDb()
-                                      : 0.0f;
-    const float papr_offset_db = txPaprOffsetDb() - mfsk_to_data_db;
+    // THE CHANNEL SNR (INV-SNR-SCALE-001): this burst's frames on the dial, the scale the entry pick
+    // reads, so the follow crosses at the entry's measured crossovers (until 2026-12-11 it judged
+    // DBPSK DATA readings against floors of its own, 2.5 / 5 dB). Each frame's estimate is its own
+    // span's power ratio - an MC-DPSK frame's training or payload power over the burst's noise - so
+    // a listener's data-aided reading of 18-40 dB in a 0 dB dip (BUG: it once commanded OFDM there)
+    // never enters it.
+    SessionPick pick;
+    const ChannelSnrEstimate burst = channel_snr_pool_.estimate(burst_ms);
+    pick.burst_reading = burst.valid();
+    // Without one from this burst, the last frame's speaks for the MC-DPSK rung's floor only (the
+    // controller's lowest rung); it never commands a crossing.
+    const ChannelSnrEstimate channel = pick.burst_reading ? burst : channel_snr_pool_.estimate(UINT64_MAX, 1);
+    pick.channel_db = channel.db;
+    pick.channel_frames = channel.frames;
     pick.rate_fading = rate_fading;
-    pick.papr_offset_db = papr_offset_db;
-    pick.rung = connection_policy::selectLadderRungPaprCorrected(
-        pick.selection_snr_db, rate_fading, papr_offset_db,
-        ofdmFollowFloorShiftDb(rate_fading));
+    pick.rung = channel.valid() ? connection_policy::selectLadderRungOnChannel(channel.db, rate_fading)
+                                : connection_policy::ladderRungForId(LadderRungId::ROBUST_MID);
     pick.mod = pick.rung.modulation;
     pick.rate = pick.rung.code_rate;
     if (pick.rung.waveform == WaveformMode::OFDM_CHIRP) {
-        const float ofdm_snr_db = pick.selection_snr_db - papr_offset_db;
-        recommendDataMode(ofdm_snr_db, WaveformMode::OFDM_CHIRP, pick.mod, pick.rate, rate_fading);
-        pick.rate = capInitialOFDMRate(ofdm_snr_db, rate_fading, pick.rate, pick.mod);
+        recommendDataModeOnChannel(channel.db, WaveformMode::OFDM_CHIRP, pick.mod, pick.rate, rate_fading);
+        const float floor_data_snr_db =
+            OfdmDataSnrOnChannel{channel.db, /*narrow=*/false}(Modulation::QPSK, CodeRate::R1_4);
+        pick.rate = capInitialOFDMRate(floor_data_snr_db, rate_fading, pick.rate, pick.mod);
     }
     return pick;
 }
@@ -568,31 +547,25 @@ uint8_t Connection::upCrossingWordForAck(bool clean) {
         rx_command_.clearUpCommanded();
     }
     const SessionPick pick = sessionLadderPick();
-    // Only this burst's readings speak for the channel now. Without one the pick would run on the
-    // session's pre-fade scalar: after following the peer down, the first MC-DPSK ACK would command
-    // a high OFDM rung on a reading from before the fade, the crossing fails, and the real return
-    // waits one MC-DPSK round longer.
-    // And the reading must be physically bounded: a burst with no physical SNR (training-span power
-    // over burst-time noise) has nothing to hold its usable reading under the channel (usable <=
-    // channel). In an ITU Good 2-minute 0 dB dip the dual-listen listener's first MC-DPSK frame can
-    // read a data-aided 18-40 dB while its own training estimate reads -5..+5, with no physical
-    // reading in the burst; commanding OFDM on it fails the crossing and doubles the run. Every
-    // genuine return carries a physical reading.
+    // Only this burst's frames speak for the channel now. Without one the pick would run on a
+    // pre-fade value: after following the peer down, the first MC-DPSK ACK would command a high
+    // OFDM rung on a reading from before the fade, the crossing fails, and the real return waits one
+    // MC-DPSK round longer.
+    // The channel SNR is a span power ratio (the physical SNR on the dial), never a data-aided
+    // reading: in an ITU Good 2-minute 0 dB dip the dual-listen listener's first MC-DPSK frame could
+    // read a data-aided 18-40 dB while its training read -5..+5; commanding OFDM on that failed the
+    // crossing and doubled the run. A burst whose frames measured no channel SNR commands nothing.
     const uint8_t ofdm_rung =
-        (pick.burst_reading && pick.physical_n > 0 &&
-         pick.rung.waveform == WaveformMode::OFDM_CHIRP)
+        (pick.burst_reading && pick.rung.waveform == WaveformMode::OFDM_CHIRP)
             ? coherentRungIndexFor(pick.mod, pick.rate)
             : kRungIdxNone;
     const uint8_t command = up_crossing_gate_.observe(clean, ofdm_rung);
     LOG_MODEM(INFO,
-              "Connection: WAVEFORM FOLLOW rx: burst %s, pick %s %s %s (sel %.1f dB, fading %.2f, "
-              "papr %.1f dB; reading %.1f%s, physical %.1f dB x%u) -> %s (run %d)",
+              "Connection: WAVEFORM FOLLOW rx: burst %s, pick %s %s %s (channel SNR %.1f dB x%u%s, "
+              "fading %.2f) -> %s (run %d)",
               clean ? "clean" : "loss", pick.rung.name, modulationToString(pick.mod),
-              codeRateToString(pick.rate), pick.selection_snr_db, pick.rate_fading,
-              pick.papr_offset_db, pick.reading_db,
-              !pick.burst_reading ? " - none from this burst, no evidence"
-                                  : (pick.physical_n == 0 ? " - not physically bounded" : ""),
-              pick.physical_n > 0 ? pick.physical_db : 0.0f, pick.physical_n,
+              codeRateToString(pick.rate), pick.channel_db, pick.channel_frames,
+              pick.burst_reading ? "" : " - none from this burst, no evidence", pick.rate_fading,
               command != kRungIdxNone ? "COMMAND OFDM" : "stay", up_crossing_gate_.run());
     if (command == kRungIdxNone) {
         return 0;

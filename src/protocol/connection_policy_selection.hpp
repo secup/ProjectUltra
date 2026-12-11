@@ -233,6 +233,33 @@ inline LadderRung selectLadderRung(float snr_db, float fading_index) {
     return selectLadderRung(snr_db, classifyChannel(fading_index));
 }
 
+// THE LADDER RUNG ON THE CHANNEL SNR (INV-SNR-SCALE-001): the connect pick and the waveform follow on
+// one scale, every threshold a crossover measured on the dial. OFDM at or above the class's floor
+// (ofdmChannelFloorDb); below it the MC-DPSK rung: 16-FSK under the 16-FSK / 16-FSK-F crossover
+// (AWGN -11, fading -12 dB, kMcDpskRungModulations' table: AWGN 16-FSK 8/20 at -12 dB where 16-FSK-F
+// is 0/20, both 20/20 at -10; ITU Good 16-FSK-F carries more at -10 and the same at -12), 16-FSK-F
+// above it. DQPSK is never a connect pick: below the OFDM floor it does not pay (its thresholds,
+// mcDpskLadderRung, sit above the dial OFDM floors); in a session the receiver commands it on its
+// own evidence. Moderate and Poor use the fading value. ULTRA_FORCE_MCDPSK_RUNG pins an MC-DPSK rung
+// (diagnostic), as for selectLadderRung.
+inline constexpr float kMfskCrossoverAwgnDb = -11.0f;
+inline constexpr float kMfskCrossoverFadingDb = -12.0f;
+inline LadderRung selectLadderRungOnChannel(float channel_db, float fading_index) {
+    if (const char* e = std::getenv("ULTRA_FORCE_MCDPSK_RUNG")) {
+        const std::string s(e);
+        if (s == "LOW")      return ladderRungForId(LadderRungId::ROBUST_LOW);
+        if (s == "MID")      return ladderRungForId(LadderRungId::ROBUST_MID);
+        if (s == "ROBUST")   return ladderRungForId(LadderRungId::ROBUST);
+        if (s == "STANDARD") return ladderRungForId(LadderRungId::STANDARD);
+    }
+    const FadingClass cls = classifyFading(fading_index);
+    if (channel_db >= ofdmChannelFloorDb(static_cast<int>(cls))) {
+        return ladderRungForId(LadderRungId::OFDM_CHIRP);
+    }
+    const float mfsk_below = cls == FadingClass::AWGN ? kMfskCrossoverAwgnDb : kMfskCrossoverFadingDb;
+    return ladderRungForId(channel_db < mfsk_below ? LadderRungId::ROBUST_LOW : LadderRungId::ROBUST_MID);
+}
+
 // PEAK-LIMITED TRANSMITTER: PAPR CORRECTION OF THE CONNECT-TIME PICK (ULTRA_PAPR_SNR_CORRECTION,
 // default on). The connect SNR is measured on the peer's MC-DPSK handshake frames. A transmitter
 // that scales every burst to the same PEAK (the hardware TX path, normalizeTxBurstForHardware; a
@@ -290,13 +317,14 @@ inline uint8_t modeToCapabilityBit(WaveformMode mode) {
     }
 }
 
+// by_channel: the waveform the link's channel SNR picks (selectLadderRungOnChannel), taken when no
+// preference or override names one.
 inline WaveformMode selectNegotiatedMode(uint8_t local_caps,
                                          uint8_t remote_caps,
                                          WaveformMode remote_pref,
                                          WaveformMode narrowband_override,
                                          WaveformMode local_pref,
-                                         float snr_db,
-                                         float fading_index) {
+                                         WaveformMode by_channel) {
     const uint8_t common = local_caps & remote_caps;
     if (common == 0) {
         // No overlap in advertised capabilities: fall back to MC-DPSK, the
@@ -319,9 +347,8 @@ inline WaveformMode selectNegotiatedMode(uint8_t local_caps,
         return local_pref;
     }
 
-    const auto rec = recommendWaveformAndRate(snr_db, fading_index);
-    if (common & modeToCapabilityBit(rec.waveform)) {
-        return rec.waveform;
+    if (common & modeToCapabilityBit(by_channel)) {
+        return by_channel;
     }
 
     if (common & ModeCapabilities::OFDM_CHIRP) return WaveformMode::OFDM_CHIRP;

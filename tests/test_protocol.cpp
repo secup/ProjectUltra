@@ -81,6 +81,17 @@ static int tests_passed = 0;
 // v2 Frame Tests
 // ============================================================================
 
+// The channel SNR of the link a test's SNR feed describes (INV-SNR-SCALE-001): the binding feeds
+// each decoded frame's beside its reading, and the connect pick reads it.
+void feedChannel(ProtocolEngine& e, float channel_db) {
+    ultra::snr_scale::ChannelSnr c;
+    c.db = channel_db;
+    c.lo_db = -20.0f;
+    c.hi_db = 40.0f;
+    c.status = ultra::snr_scale::ChannelStatus::Measured;
+    e.addChannelSnr(c, ultra::ReadingLevel::McDpskControl);
+}
+
 bool test_control_frame_serialization() {
     TEST("v2 Control frame serialization/deserialization");
 
@@ -868,6 +879,7 @@ bool test_forced_modulation_selects_its_waveform() {
         a.setLocalCallsign("F1ABC");
         b.setLocalCallsign("F2DEF");
         b.setChannelQuality(snr_db, 0.05f, ultra::SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+        feedChannel(b, snr_db);
         SimulatedChannel channel(a, b);
         if (!a.connect("F2DEF")) return false;
         channel.run(50, 100);
@@ -911,6 +923,7 @@ bool test_environment_force_handshake_precedence() {
         stationB.setChannelQuality(20.0f, 0.50f,
                                    ultra::SNRSource::MCDPSK_IN_BAND,
                                    /*data_aided=*/true);
+        feedChannel(stationB, 20.0f);
 
         SimulatedChannel channel(stationA, stationB);
         if (!stationA.connect("K2DEF")) return false;
@@ -952,6 +965,7 @@ bool test_environment_force_handshake_precedence() {
         stationB.setChannelQuality(20.0f, 0.50f,
                                    ultra::SNRSource::MCDPSK_IN_BAND,
                                    /*data_aided=*/true);
+        feedChannel(stationB, 20.0f);
         SimulatedChannel channel(stationA, stationB);
         if (!stationA.connect("E2DEF")) {
             FAIL("initiator-only env-force CONNECT was not queued");
@@ -982,6 +996,7 @@ bool test_environment_force_handshake_precedence() {
         stationB.setChannelQuality(20.0f, 0.50f,
                                    ultra::SNRSource::MCDPSK_IN_BAND,
                                    /*data_aided=*/true);
+        feedChannel(stationB, 20.0f);
         SimulatedChannel channel(stationA, stationB);
         channel.setDropAtoB(true);
         if (!stationA.connect("L2DEF")) {
@@ -1015,6 +1030,7 @@ bool test_environment_force_handshake_precedence() {
         stationB.setChannelQuality(20.0f, 0.50f,
                                    ultra::SNRSource::MCDPSK_IN_BAND,
                                    /*data_aided=*/true);
+        feedChannel(stationB, 20.0f);
         SimulatedChannel channel(stationA, stationB);
         if (!stationA.connect("P2DEF")) {
             FAIL("responder-only env-force CONNECT was not initiated");
@@ -1064,6 +1080,7 @@ bool test_environment_force_handshake_precedence() {
     stationB.setChannelQuality(20.0f, 0.50f,
                                ultra::SNRSource::MCDPSK_IN_BAND,
                                /*data_aided=*/true);
+    feedChannel(stationB, 20.0f);
     SimulatedChannel channel(stationA, stationB);
     stationA.connect("N2DEF");
     channel.run(50, 100);
@@ -1088,6 +1105,7 @@ bool test_environment_force_handshake_precedence() {
     rateB.setChannelQuality(20.0f, 0.50f,
                             ultra::SNRSource::MCDPSK_IN_BAND,
                             /*data_aided=*/true);
+    feedChannel(rateB, 20.0f);
     SimulatedChannel rate_channel(rateA, rateB);
     rateA.connect("R2DEF");
     rate_channel.run(50, 100);
@@ -1112,6 +1130,7 @@ bool test_environment_force_handshake_precedence() {
         diffB.setLocalCallsign("D2DEF");
         diffB.setChannelQuality(20.0f, 0.50f, ultra::SNRSource::MCDPSK_IN_BAND,
                                 /*data_aided=*/true);
+        feedChannel(diffB, 20.0f);
         SimulatedChannel diff_channel(diffA, diffB);
         diffA.connect("D2DEF");
         diff_channel.run(50, 100);
@@ -1511,6 +1530,7 @@ struct AnsweringStation {
         engine.setLocalCallsign("K2DEF");
         engine.setChannelQuality(20.0f, 0.50f, ultra::SNRSource::MCDPSK_IN_BAND,
                                  /*data_aided=*/true);
+        feedChannel(engine, 20.0f);
         engine.setTxDataCallback([this](const Bytes& data, bool) {
             ++frames_keyed;
             if (auto frame = v2::ConnectFrame::deserialize(data)) {
@@ -1836,6 +1856,7 @@ bool test_physical_turn_provenance_stays_on_input_boundary() {
     stationA.setLocalCallsign("W1ABC");
     stationB.setLocalCallsign("K2DEF");
     stationB.setMeasuredSNR(20.0f, ultra::SNRSource::OFDM_BROADBAND);
+    feedChannel(stationB, 20.0f);
 
     SimulatedChannel channel(stationA, stationB);
     stationA.connect("K2DEF");
@@ -1911,6 +1932,7 @@ bool test_burst_tail_lost_acknowledges_delivered_frames() {
     stationA.setLocalCallsign("W1ABC");
     stationB.setLocalCallsign("K2DEF");
     stationB.setMeasuredSNR(20.0f, ultra::SNRSource::OFDM_BROADBAND);
+    feedChannel(stationB, 20.0f);
 
     SimulatedChannel channel(stationA, stationB);
     stationA.connect("K2DEF");
@@ -2039,6 +2061,7 @@ bool test_send_binary_roundtrip_arbitrary_bytes() {
     stationA.setLocalCallsign("W1ABC");
     stationB.setLocalCallsign("K2DEF");
     stationB.setMeasuredSNR(25.0f);  // Keep this byte-preservation test on OFDM.
+    feedChannel(stationB, 25.0f);
 
     Bytes received;
     stationB.setDataReceivedCallback([&](const Bytes& data, bool more_data) {
@@ -2215,6 +2238,7 @@ bool test_binary_delivery_callback_can_reenter_protocol_engine() {
     stationA.setLocalCallsign("W1ABC");
     stationB.setLocalCallsign("K2DEF");
     stationB.setMeasuredSNR(25.0f);  // Keep this callback-contract test on OFDM.
+    feedChannel(stationB, 25.0f);
 
     bool callback_entered = false;
     bool callback_saw_connected = false;
@@ -2691,6 +2715,7 @@ bool test_tone_connect_ack() {
         stationA.setLocalCallsign("W1ABC");
         stationB.setLocalCallsign("K2DEF");
         stationB.setMeasuredSNR(20.0f, ultra::SNRSource::OFDM_BROADBAND);
+        feedChannel(stationB, 20.0f);
 
         std::vector<std::pair<uint16_t, uint32_t>> expects;  // (domain, window)
         if (initiator_hears_tone) {

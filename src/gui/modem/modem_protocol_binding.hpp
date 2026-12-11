@@ -73,6 +73,11 @@ inline void wireModemToProtocol(ModemEngine& modem,
             if (our_link && !use_quality) {
                 protocol.setMeasuredSNR(snr_db, snr_source, snr_data_aided);
             }
+            // The frame's channel SNR (one scale, INV-SNR-SCALE-001): every frame of this link,
+            // whatever carried it, before onRxData (the reply to it reads the pool).
+            if (our_link && reading.channel.estimated()) {
+                protocol.addChannelSnr(reading.channel, reading.level);
+            }
             {
                 // Whose path each SNR reading measured (the transmitter, by the frame's src_hash;
                 // a frame without a v2 header - compact data - is the session pair's by its CRC).
@@ -180,6 +185,12 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // channel: no rung is commanded before it. Only the fact is consumed.
             if (modem.hasLastOFDMBroadbandSNR()) {
                 protocol.noteBurstChannelMeasured();
+            }
+            // The members' channel SNRs (each its own LTS reading, INV-SNR-SCALE-001), before
+            // onBurstGroupReceived: this group's ACK reads the pool. A group's members are this
+            // link's by their session-seeded CRC.
+            for (const snr_scale::ChannelSnr& c : modem.getLastGroupChannelSnrFrames()) {
+                if (c.estimated()) protocol.addChannelSnr(c, ReadingLevel::Ofdm);
             }
             // The group's per-frame EVM and carriers for the EVM rate selector.
             protocol.setBurstFrameEvms(modem.getLastGroupEvmSnrFrames(),

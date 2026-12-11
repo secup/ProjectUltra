@@ -375,6 +375,48 @@ void runConnect(float noise_db, int frames, std::mt19937& rng) {
     }
 }
 
+// The 500 Hz handshake profile (setNarrowbandControl: a station whose operator chose 500 Hz, or a
+// call that heard a narrowband chirp): its CONNECT, DBPSK on 4 carriers behind the 1 s narrowband
+// chirp, from a linear transmitter.
+McGeometry narrowGeometry(const ModemEngine& tx) {
+    MultiCarrierDPSKConfig cfg = mc_dpsk_presets::narrowband();
+    cfg.bits_per_symbol = tx.mcDpskConfig().bits_per_symbol;  // WaveformFactory::createNarrowbandMCDPSK
+    return mcGeometry(cfg);
+}
+
+Air narrowConnect(ModemEngine& tx, uint8_t tag, float noise_db, std::mt19937& rng) {
+    tx.setLocalCallsign(kLocal);
+    tx.setNarrowbandControl(true);
+    return onAir(tx.transmit(v2::ConnectFrame::makeConnect(kLocal, kPeer, 0xFF, tag).serialize()), noise_db, rng);
+}
+
+void runConnectNarrow(float noise_db, int frames, std::mt19937& rng) {
+    for (int k = 0; k < frames; ++k) {
+        ModemEngine tx;
+        tx.setLogPrefix("TX");
+        const Air a = narrowConnect(tx, 0x00, noise_db, rng);
+        const McGeometry g = narrowGeometry(tx);
+        const size_t t0 = locateTraining(a, g);
+        const Span training{t0, t0 + g.training};
+        ModemEngine rx;
+        rx.setLogPrefix("RX");
+        rx.setSynchronousMode(true);
+        rx.setLocalCallsign(kPeer);
+        for (const DecodeResult& r : receive(rx, a.heard)) {
+            if (r.frame_type != v2::FrameType::CONNECT) continue;
+            const std::string fam = "CONNECT DBPSK 500Hz";
+            if (r.has_physical_snr_db) {
+                addRow(fam, "physical", "train", noise_db, a.trueSnrDb(training), r.physical_snr_db,
+                       noiseRefErrDb(a, training, r.physical_snr_db));
+            }
+            if (r.has_mcdpsk_training_snr_db) {
+                addRow(fam, "training", "train", noise_db, a.trueSnrDb(training), r.mcdpsk_training_snr_db);
+            }
+            scoreChannel(fam, "train", noise_db, a, training, r.channel_snr);
+        }
+    }
+}
+
 void runMcDpskBurst(Modulation mod, float noise_db, int bursts, std::mt19937& rng) {
     const bool mfsk = isMfskModulation(mod);
     const float scale = mfsk ? kMfskOverDbpskReadingDb : 0.0f;
@@ -550,6 +592,27 @@ void spanLevels() {
                         ract.end - ract.begin, act.end - act.begin, rt0 - ract.begin);
         }
     }
+    // The 500 Hz handshake profile: a linear TX, so each burst's own crest sets its levels - more
+    // renders, and the table holds their mean.
+    for (int k = 0; k < 12; ++k) {
+        ModemEngine tx;
+        const Air a = narrowConnect(tx, static_cast<uint8_t>(k), -200.0f, rng);
+        const McGeometry g = narrowGeometry(tx);
+        const size_t t0 = locateTraining(a, g);
+        const Span act = activeSpan(a.clean);
+        using SS = snr_scale::Span;
+        snr_scale::SpanId chirp{SS::McDpskChirp, Modulation::DBPSK, CodeRate::AUTO, true, true};
+        snr_scale::SpanId train{SS::McDpskTraining, Modulation::DBPSK, CodeRate::AUTO, true, true};
+        snr_scale::SpanId data{SS::McDpskPayload, Modulation::DBPSK, CodeRate::AUTO, true, true};
+        noteLevel("MC-DPSK chirp (500 Hz CONNECT)", levelBelowPeakDb(a, {act.begin, act.begin + g.chirp}), chirp);
+        noteLevel("500 Hz CONNECT training", levelBelowPeakDb(a, {t0, t0 + g.training}), train);
+        noteLevel("500 Hz CONNECT data", levelBelowPeakDb(a, {t0 + g.training + g.reference, act.end - g.reference}),
+                  data);
+        if (k == 0) {
+            std::printf("  500 Hz CONNECT: %zu samples active, chirp %zu, training at %zu\n", act.end - act.begin,
+                        g.chirp, t0 - act.begin);
+        }
+    }
     for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK, Modulation::MFSK16, Modulation::MFSK16_FAST}) {
         for (int b = 0; b < 3; ++b) {
             McPair p(mod);
@@ -682,6 +745,8 @@ int main() {
 
     std::printf("== CONNECT (v2, DBPSK control) ==\n");
     for (float noise : levels) runConnect(noise, 3, rng);
+    std::printf("== CONNECT 500 Hz (v2, DBPSK control, the narrowband handshake profile) ==\n");
+    for (float noise : levels) runConnectNarrow(noise, 3, rng);
     for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK, Modulation::MFSK16,
                            Modulation::MFSK16_FAST}) {
         std::printf("== MC-DPSK DATA %s ==\n", modulationToString(mod));
@@ -704,6 +769,8 @@ int main() {
     if (!fading) {
     judge("CONNECT DBPSK", "physical", -6.0, 40.0, 1.0);
     judge("CONNECT DBPSK", "training", -6.0, 16.0, 1.0);
+    judge("CONNECT DBPSK 500Hz", "physical", -6.0, 40.0, 1.0);
+    judge("CONNECT DBPSK 500Hz", "training", -6.0, 16.0, 1.0);
     judge("CONNECT DBPSK", "data-aided", linear_tx ? -6.0 : 1.0, linear_tx ? 20.0 : 0.0, 1.0);
     for (const char* m : {"DBPSK", "DQPSK", "16FSK", "16FSK-F"}) {
         const std::string fam = std::string("MC-DPSK DATA ") + m;
@@ -720,6 +787,7 @@ int main() {
     // The one channel SNR (INV-SNR-SCALE-001): every frame type against the dial, wherever its
     // estimator rates it measured, and every waveform the same channel at each noise level.
     judge("CONNECT DBPSK", "channel", -60.0, 80.0, 1.0);
+    judge("CONNECT DBPSK 500Hz", "channel", -60.0, 80.0, 1.0);
     for (const char* m : {"DBPSK", "DQPSK", "16FSK", "16FSK-F"}) {
         judge(std::string("MC-DPSK DATA ") + m, "channel", -60.0, 80.0, 1.0);
     }

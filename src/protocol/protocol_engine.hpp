@@ -309,6 +309,13 @@ public:
     float getMeasuredSNR() const;
     SNRSource getMeasuredSNRSource() const;
 
+    // A decoded frame's channel SNR (Connection::addChannelSnr, INV-SNR-SCALE-001). The binding feeds
+    // every frame of this station's link, an OFDM group's members included, BEFORE the frame (or
+    // group) is handed to the protocol: the reply to it reads the pool.
+    void addChannelSnr(const snr_scale::ChannelSnr& channel, ReadingLevel level);
+    // The link's channel SNR (Connection::channelSnrEstimate).
+    ChannelSnrEstimate channelSnrEstimate(uint64_t max_age_ms = UINT64_MAX,
+                                          size_t max_frames = ChannelSnrPool::kCapacity) const;
     // Set channel quality including fading detection; physical_db: the frame's physical channel
     // SNR when its waveform measured one (NAN otherwise).
     void setChannelQuality(float snr_db, float fading_index,

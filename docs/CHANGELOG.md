@@ -13,6 +13,67 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: One channel SNR, slice 3b - the connect pick and the follow read the channel SNR
+
+**What was broken:** the waveform and the entry rung were judged on a chain of conversions. The connect
+pick read the MC-DPSK CONNECT's data-aided reading, added a fading basis, bounded it by a physical
+saturation bound, and judged OFDM at it minus ONE PAPR offset (QPSK R1/4's crest gap) for every rung -
+while peak control backs the denser constellations further off the peak (64QAM's data 3.3 dB under QPSK
+R1/4's, wideband). The follow judged DBPSK DATA-scale readings against floors of its own (2.5 / 5 dB,
+BUG-FOLLOW-ENTRY-TWO-SCALES) because its readings sat on another scale than the entry's. And a 500 Hz
+handshake frame got the wideband 8-carrier level table (slice 2 published NotMeasured for it instead).
+
+**What changed:**
+- `ChannelSnrPool` (`src/protocol/channel_snr_pool.hpp`): each frame's channel SNR with its age; a LINEAR
+  power mean (a dB mean reads Rayleigh ~2.5 dB low), its range the frames' ranges' mean, its status judged
+  on the pool. `Connection::addChannelSnr` / `channelSnrEstimate`, `ProtocolEngine` the same (trace record
+  `ChannelSnr` = 56, replayed). The binding feeds every our-link frame's `reading.channel` and an OFDM
+  group's `getLastGroupChannelSnrFrames`. Cleared with the session; kept across a follow crossing.
+- The pick on the dial: `selectLadderRungOnChannel` (OFDM from 3.0 dB AWGN / 2.5 fading - the
+  2026-12-01 measured OFDM / MC-DPSK crossovers on the peak-limited TX - and 11.5 Moderate, derived from
+  the old judged 14 dB, unmeasured; 16-FSK below -11 dB AWGN / -12 fading, 16-FSK-F above), and each OFDM
+  rung at its own data span's SNR: `recommendDataModeOnChannel` / `OfdmDataSnrOnChannel`
+  (`snr_scale::spanSnrDb(channel, {OfdmData, mod, rate})`; the new `Span::OfdmData` level table, measured by
+  CTest `SnrTruthOfdm` beside the LTS levels, wideband and 500 Hz). The ladder selectors are templated on
+  a per-rung SNR (`selectCoherentOFDMBy`, `selectNarrowCoherentOFDMBy`, `recommendDataModeBy`).
+- Consumers moved: `readConnectEntryInputs` / `pickConnectEntryRung` (the handshake's last four frames,
+  `ChannelSnrPool::kConnectPickFrames`, the connect pool's horizon), `negotiateMode` (`selectNegotiatedMode`
+  takes the channel's waveform), the follow's `sessionLadderPick` (the burst's frames,
+  `mcDpskBurstSpanMs`); the up-crossing needs a channel SNR from the burst (a span power ratio, never a
+  data-aided reading). `capInitialOFDMRate` reads the floor rung's data SNR.
+- 500 Hz MC-DPSK (the handshake profile, 4 carriers, DBPSK, a linear TX): its own span levels
+  (`SpanId::narrow` for the MC-DPSK spans), measured by CTest `SnrTruth` (500 Hz CONNECT levels over 12
+  renders; its physical, training and channel SNR judged against the truth); the decoder publishes its
+  channel SNR again.
+- `ModemEngine`'s group getters read the decoder that delivered the group (`groupDecoder()`, thread-local,
+  per engine, restored for nesting). Hardening: a listener's delivery flips the pair before the callback
+  (the follow crosses synchronously, GUI log), so the primary was already that decoder.
+- Tests: `ChannelSnrPool` (linear mean, Rayleigh unbiased, bounds, windows, capacity, reset);
+  `ConnectionPolicy` `test_channel_snr_pick` (the floors' edges, 16-FSK below the crossover, the OFDM rung
+  the fastest whose own data clears its anchor, monotone in the channel, worked points AWGN 19/20 dB);
+  `WaveformFollow` and `Protocol` feed channel SNRs beside their readings (the follow's floor cases now sit
+  between the fading and AWGN dial floors; a return at dial 20 on Good lands on QPSK R2/3: 8PSK R2/3's
+  data reads 16.5 dB there, under its 17 dB anchor); the protocol harness feeds the dial.
+
+**How it is properly fixed:** one number for the channel, measured on each frame's own span and
+referred to the transmitter's peak, and each rung judged on the span its decoder will see - the
+PAPR offset, the fading basis and the follow's second scale have nothing left to correct.
+INV-SNR-SCALE-001 (the consumers).
+
+**Test verification:** build clean. CTests `ChannelSnrPool`, `ConnectionPolicy`, `WaveformPolicy`,
+`Protocol`, `ConnectionAdaptive`, `WaveformFollow`, `SnrReading`, `EngineTrace`, `EngineTraceReplay`,
+`ProtocolHarness` (goldens re-recorded: AWGN 20 commands 16QAM R2/3 after its first group where it
+commanded QPSK R3/4; AWGN 15 enters at QPSK R1/2 where it entered at R1/4 - the old chain judged OFDM
+on a reading 5.8 dB under the dial), `DualListenEngine`, `CliLoopback`, `SnrReadingCalibration`,
+`TxGolden`, `SnrTruthOfdm` / `SnrTruthOfdmLinearTx`, `SnrTruth` / `SnrTruthLinearTx` all pass. The 500 Hz
+handshake: training -6.05 dB, chirp -0.47 under the peak, sd < 0.01 over 12 renders (four equal carriers
+reach their coherent sum: 10 log10(4) = 6.02 dB); its channel SNR within +0.18 / -0.07 / +0.16 / +0.19 dB
+of the dial at 34 / 24 / 14 / 8 dB, +0.72 at 1.8 dB (the physical's range edge); every family's mean
+within 0.5 dB of the dial wherever it is measured. The engine-trace fixtures moved (the pick reads
+`ChannelSnr` records the old traces lack): re-recorded in the next commit. GUI A/B against slice 2: below.
+
+---
+
 ## 2026-12-11: One channel SNR, slice 2 - every frame publishes its channel SNR; the OFDM TX clip fixed twice
 
 **What was broken.**

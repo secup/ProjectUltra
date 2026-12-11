@@ -5,6 +5,7 @@
 #include "protocol/selective_repeat_arq_policy.hpp"
 
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <iostream>
 
@@ -392,44 +393,123 @@ void test_ofdm_profile_selection() {
           "OFDM SACK policy should use a small coalescing timer, not burst-tail guessing");
 }
 
+// The waveform the channel SNR picks (the connect pick's and negotiateMode's input).
+WaveformMode byChannel(float channel_db, float fading) {
+    return isOFDMMode(selectLadderRungOnChannel(channel_db, fading).waveform) ? WaveformMode::OFDM_CHIRP
+                                                                              : WaveformMode::MC_DPSK;
+}
+
 void test_negotiated_mode_selection() {
     const uint8_t all = ModeCapabilities::ALL;
     CHECK(selectNegotiatedMode(all, all, WaveformMode::MC_DPSK, WaveformMode::AUTO,
-                               WaveformMode::AUTO, 20.0f, 0.0f) == WaveformMode::MC_DPSK,
+                               WaveformMode::AUTO, byChannel(20.0f, 0.0f)) == WaveformMode::MC_DPSK,
           "remote explicit preference should win when common");
 
     // OFDM_NARROW (coherent OFDM): a station that
     // heard a narrowband chirp keeps the session narrowband, and a CONNECT that asks for it
     // gets it.
     CHECK(selectNegotiatedMode(all, all, WaveformMode::AUTO, WaveformMode::OFDM_NARROW,
-                               WaveformMode::OFDM_CHIRP, 20.0f, 0.0f) == WaveformMode::OFDM_NARROW,
+                               WaveformMode::OFDM_CHIRP, byChannel(20.0f, 0.0f)) == WaveformMode::OFDM_NARROW,
           "narrowband override selects OFDM_NARROW");
     CHECK(selectNegotiatedMode(all, all, WaveformMode::OFDM_NARROW, WaveformMode::AUTO,
-                               WaveformMode::AUTO, 20.0f, 0.0f) == WaveformMode::OFDM_NARROW,
+                               WaveformMode::AUTO, byChannel(20.0f, 0.0f)) == WaveformMode::OFDM_NARROW,
           "a CONNECT that prefers OFDM_NARROW gets it");
     // An automatic session never lands on narrowband: the auto pick is MC-DPSK or wideband.
     for (float snr : {0.0f, 5.0f, 10.0f, 20.0f, 30.0f}) {
         for (float fading : {0.0f, 0.5f, 1.0f}) {
             CHECK(selectNegotiatedMode(all, all, WaveformMode::AUTO, WaveformMode::AUTO,
-                                       WaveformMode::AUTO, snr, fading) !=
+                                       WaveformMode::AUTO, byChannel(snr, fading)) !=
                       WaveformMode::OFDM_NARROW,
                   "an automatic negotiation never picks OFDM_NARROW");
         }
     }
 
     CHECK(selectNegotiatedMode(all, all, WaveformMode::AUTO, WaveformMode::AUTO,
-                               WaveformMode::OFDM_CHIRP, 20.0f, 0.0f) == WaveformMode::OFDM_CHIRP,
+                               WaveformMode::OFDM_CHIRP, byChannel(20.0f, 0.0f)) == WaveformMode::OFDM_CHIRP,
           "local preference should win when common");
 
     CHECK(selectNegotiatedMode(all, ModeCapabilities::MC_DPSK, WaveformMode::AUTO,
-                               WaveformMode::AUTO, WaveformMode::AUTO,
-                               20.0f, 0.0f) == WaveformMode::MC_DPSK,
+                               WaveformMode::AUTO, WaveformMode::AUTO, byChannel(20.0f, 0.0f)) == WaveformMode::MC_DPSK,
           "fallback should select common maintained mode when recommendation unavailable");
 
     CHECK(selectNegotiatedMode(0, ModeCapabilities::MC_DPSK, WaveformMode::AUTO,
-                               WaveformMode::AUTO, WaveformMode::AUTO,
-                               20.0f, 0.0f) == WaveformMode::MC_DPSK,
+                               WaveformMode::AUTO, WaveformMode::AUTO, byChannel(20.0f, 0.0f)) == WaveformMode::MC_DPSK,
           "no common modes should fall back to MC-DPSK (universal floor), never OFDM_COX");
+}
+
+// THE PICK ON THE CHANNEL SNR (INV-SNR-SCALE-001): OFDM at the measured crossovers on the dial, the
+// MC-DPSK rungs at theirs, every OFDM rung judged at its own data span's SNR.
+void test_channel_snr_pick() {
+    const float awgn = 0.0f, good = 0.4f, moderate = 0.9f;
+    CHECK(!isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorAwgnDb - 0.05f, awgn).waveform) &&
+              isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorAwgnDb, awgn).waveform),
+          "AWGN: OFDM from the measured 3 dB crossover on the dial");
+    CHECK(!isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorFadingDb - 0.05f, good).waveform) &&
+              isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorFadingDb, good).waveform),
+          "fading: OFDM from the measured 2.5 dB crossover");
+    CHECK(!isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorModerateDb - 0.05f, moderate).waveform) &&
+              isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorModerateDb, moderate).waveform),
+          "Moderate (the coherence verdict's class): OFDM from 11.5 dB");
+    CHECK(selectLadderRungOnChannel(-11.05f, awgn).id == LadderRungId::ROBUST_LOW &&
+              selectLadderRungOnChannel(-11.0f, awgn).id == LadderRungId::ROBUST_MID &&
+              selectLadderRungOnChannel(-12.05f, good).id == LadderRungId::ROBUST_LOW &&
+              selectLadderRungOnChannel(-12.0f, good).id == LadderRungId::ROBUST_MID,
+          "16-FSK below the 16-FSK / 16-FSK-F crossover (AWGN -11, fading -12 dB), 16-FSK-F above");
+    for (float c = -20.0f; c < kOfdmChannelFloorAwgnDb; c += 0.25f) {
+        const LadderRungId id = selectLadderRungOnChannel(c, awgn).id;
+        if (id != LadderRungId::ROBUST_LOW && id != LadderRungId::ROBUST_MID) {
+            CHECK(false, "below the OFDM floor the connect pick is 16-FSK or 16-FSK-F, never DQPSK");
+            break;
+        }
+    }
+
+    // Each OFDM rung at its own data span: the picked rung's data clears its anchor, no faster rung's
+    // does, and the pick never gets slower as the channel improves.
+    for (const float fading : {awgn, good, moderate}) {
+        const int cls = static_cast<int>(classifyFading(fading));
+        double last_bits = 0.0;
+        bool ok = true, monotone = true;
+        for (float c = 0.0f; c <= 45.0f; c += 0.25f) {
+            Modulation mod = Modulation::AUTO;
+            CodeRate rate = CodeRate::AUTO;
+            recommendDataModeOnChannel(c, WaveformMode::OFDM_CHIRP, mod, rate, fading);
+            const OfdmDataSnrOnChannel data{c, false};
+            bool past_pick = false;
+            for (const auto& r : kWideCoherentLadder) {
+                const bool clears = data(r.mod, r.rate) >= r.min_snr_db[cls];
+                if (r.mod == mod && r.rate == rate) {
+                    past_pick = true;
+                    if (!clears && !(mod == Modulation::QPSK && rate == CodeRate::R1_4)) ok = false;
+                } else if (!past_pick && clears) {
+                    ok = false;  // a faster rung cleared its anchor
+                }
+            }
+            const double bits = getBitsPerSymbol(mod) * ofdmCodeRateValue(rate);
+            if (bits + 1e-9 < last_bits) monotone = false;
+            last_bits = bits;
+        }
+        CHECK(ok, "the OFDM rung on the channel: the fastest whose own data clears its anchor");
+        CHECK(monotone, "the OFDM rung on the channel never gets slower as the channel improves");
+    }
+    // A worked point: AWGN at 20 dB on the dial. 8PSK R2/3's data rides 4.82 dB under the peak:
+    // 20 + 1.29 - 4.82 = 16.5 dB clears its 16 dB anchor.
+    {
+        Modulation mod = Modulation::AUTO;
+        CodeRate rate = CodeRate::AUTO;
+        recommendDataModeOnChannel(20.0f, WaveformMode::OFDM_CHIRP, mod, rate, awgn);
+        CHECK(mod == Modulation::QAM8 && rate == CodeRate::R2_3, "AWGN 20 dB on the dial: 8PSK R2/3");
+        recommendDataModeOnChannel(19.0f, WaveformMode::OFDM_CHIRP, mod, rate, awgn);
+        CHECK(mod == Modulation::QPSK && rate == CodeRate::R3_4,
+              "AWGN 19 dB: 8PSK R2/3's data reads 15.5 dB, under its anchor -> QPSK R3/4");
+    }
+    // No channel measured: the floor rung.
+    {
+        Modulation mod = Modulation::AUTO;
+        CodeRate rate = CodeRate::AUTO;
+        recommendDataModeOnChannel(std::numeric_limits<float>::quiet_NaN(), WaveformMode::OFDM_CHIRP, mod,
+                                   rate, awgn);
+        CHECK(mod == Modulation::QPSK && rate == CodeRate::R1_4, "no channel SNR: the QPSK R1/4 floor rung");
+    }
 }
 
 void test_auto_data_mode_boundaries() {
@@ -438,8 +518,7 @@ void test_auto_data_mode_boundaries() {
     CodeRate rate = CodeRate::AUTO;
 
     WaveformMode waveform = selectNegotiatedMode(
-        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO,
-        20.0f, 0.30f);
+        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO, byChannel(20.0f, 0.30f));
     CHECK(waveform == WaveformMode::OFDM_CHIRP,
           "GOOD fading SNR20 auto-negotiates OFDM_CHIRP");
     recommendDataMode(20.0f, waveform, mod, rate, 0.30f);
@@ -470,8 +549,7 @@ void test_auto_data_mode_boundaries() {
           "GOOD fading just under the R2/3 gate selects coherent QPSK R1/2");
 
     waveform = selectNegotiatedMode(
-        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO,
-        16.9f, 0.30f);
+        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO, byChannel(16.9f, 0.30f));
     CHECK(waveform == WaveformMode::OFDM_CHIRP,
           "GOOD fading SNR16.9 remains above the OFDM floor");
     recommendDataMode(16.9f, waveform, mod, rate, 0.30f);
@@ -481,8 +559,7 @@ void test_auto_data_mode_boundaries() {
           "GOOD fading SNR16.9 is above the R2/3 gate (>=15)");
 
     waveform = selectNegotiatedMode(
-        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO,
-        ofdmEntryFloorGoodDb() - 0.1f, 0.30f);
+        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO, byChannel(ofdmChannelFloorDb(1) - 0.1f, 0.30f));
     CHECK(waveform == WaveformMode::MC_DPSK,
           "GOOD fading below the OFDM entry floor keeps MC-DPSK");
     recommendDataMode(9.9f, waveform, mod, rate, 0.30f);
@@ -490,8 +567,7 @@ void test_auto_data_mode_boundaries() {
           "MC-DPSK floor still uses DQPSK R1/4");
 
     waveform = selectNegotiatedMode(
-        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO,
-        20.0f, 0.05f);
+        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO, byChannel(20.0f, 0.05f));
     CHECK(waveform == WaveformMode::OFDM_CHIRP,
           "AWGN SNR20 auto-negotiates OFDM_CHIRP");
     recommendDataMode(20.0f, waveform, mod, rate, 0.05f);
@@ -500,8 +576,7 @@ void test_auto_data_mode_boundaries() {
           "AWGN SNR20 selects QAM8 R2/3 (top enabled AWGN rung)");
 
     waveform = selectNegotiatedMode(
-        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO,
-        20.0f, 0.90f);
+        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO, byChannel(20.0f, 0.90f));
     CHECK(waveform == WaveformMode::OFDM_CHIRP,
           "Moderate fading SNR20 auto-negotiates OFDM_CHIRP");
     recommendDataMode(20.0f, waveform, mod, rate, 0.90f);
@@ -510,8 +585,7 @@ void test_auto_data_mode_boundaries() {
 
     // No Poor class (R25, INV-FADING-CLASS-001): an index above 1.10 negotiates as Moderate.
     waveform = selectNegotiatedMode(
-        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO,
-        20.0f, 1.20f);
+        all, all, WaveformMode::AUTO, WaveformMode::AUTO, WaveformMode::AUTO, byChannel(20.0f, 1.20f));
     CHECK(waveform == WaveformMode::OFDM_CHIRP,
           "an index of 1.20 at SNR 20 negotiates as Moderate: OFDM_CHIRP (no Poor class)");
 }
@@ -1916,6 +1990,7 @@ int main() {
     test_mc_dpsk_window_timing();
     test_ofdm_profile_selection();
     test_negotiated_mode_selection();
+    test_channel_snr_pick();
     test_auto_data_mode_boundaries();
     test_recommend_cw_count();
     test_candidate_specific_burst_geometry();

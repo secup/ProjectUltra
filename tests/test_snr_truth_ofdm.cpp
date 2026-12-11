@@ -954,7 +954,7 @@ void txLevels(const std::vector<Family>& fams) {
         const OfdmGeom g = ofdmGeometry(p.tx.getConfig(), f.mod, f.rate, p.cw);
         p.tx.transmitBurst(p.frames(77, f), 4);  // the warm burst is what most of a session sends
         double lts_data = 0.0, data_ce = 0.0, below_conn = 0.0, lts_conv = 0.0, data_conv = 0.0;
-        std::vector<double> lts_ce;
+        std::vector<double> lts_ce, data_ce_bursts;
         for (int b = 0; b < kBursts; ++b) {
             const std::vector<float> burst =
                 p.tx.transmitBurst(p.frames(same_payload ? 77u : 77u + 101u * static_cast<uint32_t>(b), f), 4);
@@ -971,6 +971,7 @@ void txLevels(const std::vector<Family>& fams) {
             }
             if (n == 0) continue;
             lts_ce.push_back(db(lp / n) - ce_db);
+            data_ce_bursts.push_back(db(dp / n) - ce_db);
             if (std::getenv("TRUTH_LEVELS_ONLY")) {
                 // Where the burst's peak sample sits, and each member's LTS level.
                 size_t at = 0;
@@ -1014,8 +1015,23 @@ void txLevels(const std::vector<Family>& fams) {
         // mean here (or 3 burst sd); a linear TX's level is its burst's random crest (one burst
         // scatters ~0.5 dB), judged within 1.5 dB.
         const double allow = peak_control::enabled() ? std::max(0.15, 3.0 * sd) : 1.5;
-        const bool ok = std::isfinite(table) && std::fabs(m - table) <= allow;
+        // The data span's level the same way (the anchors' scale: the pick on the channel SNR judges
+        // each rung at what its data sees, snr_scale::spanSnrDb).
+        double dm = 0.0, dm2 = 0.0;
+        for (double x : data_ce_bursts) { dm += x; dm2 += x * x; }
+        dm /= nb;
+        const double dsd = std::sqrt(std::max(0.0, dm2 / nb - dm * dm));
+        snr_scale::SpanId did = id;
+        did.span = snr_scale::Span::OfdmData;
+        const double data_table = snr_scale::levelDb(did);
+        const double data_allow = peak_control::enabled() ? std::max(0.15, 3.0 * dsd) : 1.5;
+        const bool data_ok = std::isfinite(data_table) && std::fabs(dm - data_table) <= data_allow;
+        const bool ok = std::isfinite(table) && std::fabs(m - table) <= allow && data_ok;
         if (!ok) ++failures;
+        if (!data_ok) {
+            std::printf("  %-18s data level %+.2f dB (sd %.2f) against snr_scale's %+.2f: FAIL\n",
+                        f.name().c_str(), dm, dsd, data_table);
+        }
         std::printf("  %-18s %+9.2f %+9.2f %+9.2f %+11.2f %+11.2f %+9.2f %+9.2f %9.2f %+6.2f %s\n",
                     f.name().c_str(), lts_data / nb, data_ce / nb, m, below_conn / nb, catalog, lts_conv / nb,
                     data_conv / nb, sd, table, ok ? "ok" : "FAIL");
@@ -1025,7 +1041,8 @@ void txLevels(const std::vector<Family>& fams) {
                 "   in-band level, the catalog's tx_crest_below_handshake_db definition; conv: the occupied\n"
                 "   cells' power over the reference-FIR in-band power of the LTS / data span - how far the\n"
                 "   meter's per-cell x Nc*df/B conversion over-reads the in-band SNR; LTS sd: over the bursts;\n"
-                "   snr_scale: ultra/snr_scale.hpp's LTS level, judged within max(0.15, 3 sd))\n");
+                "   snr_scale: ultra/snr_scale.hpp's LTS level, judged within max(0.15, 3 sd); its data\n"
+                "   level is judged against data-CE the same way)\n");
 }
 
 }  // namespace

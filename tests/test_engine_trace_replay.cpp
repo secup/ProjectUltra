@@ -128,6 +128,14 @@ Session recordSession(const fs::path& dir) {
         for (int i = 0; i < 3000; ++i) f.put(static_cast<char>(rng() & 0xFF));
     }
     b.engine.setChannelQuality(18.0f, 0.05f, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+    {
+        snr_scale::ChannelSnr c;
+        c.db = 17.3f;
+        c.lo_db = -6.0f;
+        c.hi_db = 34.0f;
+        c.status = snr_scale::ChannelStatus::Measured;
+        b.engine.addChannelSnr(c, ReadingLevel::McDpskControl);
+    }
 
     auto step = [&](int n) {
         for (int i = 0; i < n; ++i) {
@@ -293,7 +301,8 @@ int main(int argc, char** argv) {
     CHECK(hasKind(s.alpha, Kind::QuerySteadyClock), "the steady clock's readings are recorded");
     CHECK(hasKind(s.alpha, Kind::QueryTxActive) && hasKind(s.alpha, Kind::QueryChannelBusy),
           "the providers' answers are recorded");
-    CHECK(hasKind(s.bravo, Kind::RxData) && hasKind(s.bravo, Kind::ChannelQuality),
+    CHECK(hasKind(s.bravo, Kind::RxData) && hasKind(s.bravo, Kind::ChannelQuality) &&
+              hasKind(s.bravo, Kind::ChannelSnr),
           "the receive path's inputs are recorded");
 
     expectReplays(s.alpha, "ALPHA (sender)");

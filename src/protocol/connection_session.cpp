@@ -1115,6 +1115,7 @@ void Connection::enterDisconnected(const std::string& reason) {
     // Session boundary — nothing in the connect-SNR pool may leak
     // into the next handshake's entry pick.
     connect_snr_pool_.clear();
+    channel_snr_pool_.clear();
 
     // Reset connect waveform to DPSK for next connection attempt
     connect_waveform_ = WaveformMode::MC_DPSK;

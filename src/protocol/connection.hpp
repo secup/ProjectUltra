@@ -8,6 +8,7 @@
 #include "data_turn.hpp"
 #include "close_state.hpp"
 #include "call_setup.hpp"
+#include "channel_snr_pool.hpp"
 #include <algorithm>
 #include <atomic>
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
@@ -700,6 +701,18 @@ public:
         connect_snr_pool_.addReading(snr_db, source, data_aided);
     }
     float getMeasuredSNR() const { return measured_snr_db_; }
+    // A decoded frame's channel SNR (INV-SNR-SCALE-001), from any waveform, of a frame that measures
+    // this station's link (rxFrameMeasuresOurLink; an OFDM group's members by their session CRC).
+    // One scale: the pool survives a waveform crossing. Cleared at the session boundaries.
+    void addChannelSnr(const snr_scale::ChannelSnr& channel, ReadingLevel level) {
+        channel_snr_pool_.add(channel, level);
+    }
+    // The link's channel SNR over the newest `max_frames` frames younger than `max_age_ms`.
+    ChannelSnrEstimate channelSnrEstimate(uint64_t max_age_ms = UINT64_MAX,
+                                          size_t max_frames = ChannelSnrPool::kCapacity) const {
+        return channel_snr_pool_.estimate(max_age_ms, max_frames);
+    }
+    const ChannelSnrPool& channelSnrPool() const { return channel_snr_pool_; }
     // Whether a received frame measures this station's link (A4): its SNR may set the scalar and
     // enter the connect pool, and it proves the peer alive. A compact frame does (its CRC is seeded
     // by the session pair); a v2 frame does when it is addressed to this station and, in a bound
@@ -1023,6 +1036,9 @@ private:
     // Connection::tick (modem-time); cleared in reset()/enterDisconnected() so
     // nothing leaks across sessions. Consumed via rateSelectionSnrDb()/wireSnrDb().
     connection_policy::ConnectSnrPool connect_snr_pool_;
+    // The link's channel SNR, every waveform on one scale (channel_snr_pool.hpp); aged beside the
+    // connect pool, cleared with it at the session boundaries - and NOT at a waveform crossing.
+    ChannelSnrPool channel_snr_pool_;
     float fading_index_ = 0.0f;      // last measured fading index (class scale, kFading*Max)
     // Modem-time ms since fading_index_ was last measured (saturating; aged in
     // tick beside the SNR pool). Starts stale so a never-measured value can't
@@ -1482,15 +1498,12 @@ private:
         connection_policy::LadderRung rung;
         Modulation mod = Modulation::DBPSK;
         CodeRate rate = CodeRate::R1_4;
-        float selection_snr_db = 0.0f;
-        float reading_db = 0.0f;        // the burst's pooled reading
-        float physical_db = 0.0f;       // the burst's physical evidence (linear mean)
-        uint32_t physical_n = 0;        // readings that carried one
-        // The reading came from this burst's frames. False: none qualified, and the session's
-        // last scalar SNR stood in (with the pool on, that scalar predates the spell).
+        float channel_db = 0.0f;        // the channel SNR the pick read (INV-SNR-SCALE-001)
+        uint32_t channel_frames = 0;    // the frames it pooled
+        // The channel SNR came from this burst's frames. False: none measured one, and the last
+        // frame's stood in (it names the MC-DPSK floor rung only; it commands no crossing).
         bool burst_reading = true;
         float rate_fading = 0.0f;       // the class input the ladder saw
-        float papr_offset_db = 0.0f;    // the peak-control correction it applied
     };
     SessionPick sessionLadderPick() const;
     uint64_t mcDpskBurstSpanMs() const;
@@ -1501,6 +1514,7 @@ private:
     // The connect-SNR pool and the verdict age share one clock (Connection::tick).
     void ageConnectSnrReadings(uint64_t elapsed_ms) {
         connect_snr_pool_.tick(elapsed_ms);
+        channel_snr_pool_.tick(elapsed_ms);
         if (ms_since_rx_burst_verdict_ != UINT64_MAX) {
             ms_since_rx_burst_verdict_ += elapsed_ms;
         }
@@ -1971,8 +1985,9 @@ private:
         float snr_db = 0.0f;
         float entry_fading = 0.0f;
         SNRSource snr_source = SNRSource::NONE;
-        float selection_snr_db = 0.0f;
-        float ofdm_selection_snr_db = 0.0f;
+        // The handshake's channel SNR (channel_snr_pool_, INV-SNR-SCALE-001), the pick's input; NaN
+        // when no frame measured one.
+        float channel_db = std::numeric_limits<float>::quiet_NaN();
         float rate_fading = 0.0f;
         Modulation forced_mod = Modulation::AUTO;  // the CONNECT's force
         CodeRate forced_rate = CodeRate::AUTO;

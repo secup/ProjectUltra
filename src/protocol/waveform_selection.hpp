@@ -9,6 +9,7 @@
 #include "protocol/frame_v2.hpp"  // WaveformMode
 #include "protocol/rung_catalog.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
+#include "ultra/snr_scale.hpp"
 #include "ultra/types.hpp"        // CodeRate
 
 #include <array>
@@ -74,6 +75,38 @@ inline float ofdmEntryFloorGoodDb() {
         return kOFDMEntryFloorGoodMeasuredDb;
     }();
     return v;
+}
+
+// THE OFDM FLOORS ON THE CHANNEL SNR (INV-SNR-SCALE-001; the connect pick and the waveform follow
+// alike, one scale). The measured crossovers above are on the dial (the gate's --snr-db, which the
+// channel SNR estimates): OFDM ahead of MC-DPSK from dial ~3 dB on AWGN and ~2.5 dB on ITU Good
+// (forced OFDM against forced MC-DPSK, peak-limited TX, 2026-12-01). The judged floors (0.5 / 2.0
+// above) reach them only through the CONNECT reading's 5.45 dB, the 2.9 dB PAPR correction and the
+// fading basis; the follow, on DBPSK DATA readings, needed floors of its own (2.5 / 5). Moderate: no
+// crossover was measured; 11.5 dB is where the judged floor of 14 sat (a Moderate DBPSK reading
+// with its +5 dB fading basis, then the PAPR correction: dial - 5.45 + 5 + 2.9). The class only
+// exists once the coherence verdict has OFDM data, so it binds the follow, never the connect pick.
+// ULTRA_OFDM_FLOOR_AWGN_DB / ULTRA_OFDM_FLOOR_GOOD_DB (rig-dependent: a real radio's distortion moves
+// the OFDM waterfall) set these, on the dial since 2026-12-11. Read once.
+inline constexpr float kOfdmChannelFloorAwgnDb = 3.0f;
+inline constexpr float kOfdmChannelFloorFadingDb = 2.5f;
+inline constexpr float kOfdmChannelFloorModerateDb = 11.5f;
+inline float ofdmChannelFloorDb(int fading_class /* FadingClass */) {
+    static const float awgn = [] {
+        if (const char* e = std::getenv("ULTRA_OFDM_FLOOR_AWGN_DB")) {
+            const float f = std::strtof(e, nullptr);
+            if (f >= -10.0f && f <= 30.0f) return f;
+        }
+        return kOfdmChannelFloorAwgnDb;
+    }();
+    static const float good = [] {
+        if (const char* e = std::getenv("ULTRA_OFDM_FLOOR_GOOD_DB")) {
+            const float f = std::strtof(e, nullptr);
+            if (f >= -10.0f && f <= 30.0f) return f;
+        }
+        return kOfdmChannelFloorFadingDb;
+    }();
+    return fading_class == 0 ? awgn : fading_class == 1 ? good : kOfdmChannelFloorModerateDb;
 }
 
 // Fading-class boundaries on the amplitude-equivalent scale (power CV / 2): the OFDM index
@@ -230,28 +263,58 @@ struct CoherentPick {
     CodeRate rate;
 };
 
+// The ladders' picks read each rung at an SNR given by rung_snr(mod, rate): one scalar for every
+// rung (selectCoherentOFDM, the reading-scale callers), or on the channel SNR each rung's own data
+// span (OfdmDataSnrOnChannel).
+//
 // The connect-time narrowband pick: the highest kNarrowCoherentLadder rung the SNR clears, else
 // QPSK R1/4. One column for every fading class.
-inline CoherentPick selectNarrowCoherentOFDM(float snr_db, float /*fading_index*/) {
+template <typename RungSnr>
+inline CoherentPick selectNarrowCoherentOFDMBy(const RungSnr& rung_snr) {
     for (const auto& row : kNarrowCoherentLadder) {
-        if (snr_db >= row.min_snr_db[0]) {
+        if (rung_snr(row.mod, row.rate) >= row.min_snr_db[0]) {
             return {row.mod, row.rate};
         }
     }
     return {Modulation::QPSK, CodeRate::R1_4};
 }
+inline CoherentPick selectNarrowCoherentOFDM(float snr_db, float /*fading_index*/) {
+    return selectNarrowCoherentOFDMBy([snr_db](Modulation, CodeRate) { return snr_db; });
+}
 
 // Highest wideband ladder rung whose per-class anchor the (snr, fading) clears. Falls back
 // to the QPSK R1/4 floor (the last entry always qualifies once above the entry floor).
-inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
+template <typename RungSnr>
+inline CoherentPick selectCoherentOFDMBy(const RungSnr& rung_snr, float fading_index) {
     const int cls = static_cast<int>(classifyFading(fading_index));
     for (const auto& rung : kWideCoherentLadder) {
-        if (snr_db >= rung.min_snr_db[cls]) {
+        if (rung_snr(rung.mod, rung.rate) >= rung.min_snr_db[cls]) {
             return {rung.mod, rung.rate};
         }
     }
     return {Modulation::QPSK, CodeRate::R1_4};
 }
+inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
+    return selectCoherentOFDMBy([snr_db](Modulation, CodeRate) { return snr_db; }, fading_index);
+}
+
+// A rung judged on the CHANNEL SNR (INV-SNR-SCALE-001): the in-band SNR its own data span gets
+// there, channel + the peak-over-channel constant + the span's level under the peak
+// (snr_scale::spanSnrDb, levels measured on the production render). The anchors are on that scale:
+// each was measured on the data's in-band SNR (rung_catalog.hpp, CONNECT ANCHORS). Peak control
+// backs the denser constellations further off the peak (64QAM data 3.3 dB under QPSK R1/4's,
+// wideband), so a channel clears a dense rung later than one scalar would say - the job the PAPR
+// correction did with one offset for every rung. NaN for a rung the scale does not table (never
+// picked).
+struct OfdmDataSnrOnChannel {
+    float channel_db;
+    bool narrow;
+    float operator()(Modulation mod, CodeRate rate) const {
+        snr_scale::SpanId id{snr_scale::Span::OfdmData, mod, rate};
+        id.narrow = narrow;
+        return snr_scale::spanSnrDb(channel_db, id);
+    }
+};
 
 // The canonical rung index (kRungIdx*) and every per-rung property: rung_catalog.hpp.
 
@@ -546,8 +609,9 @@ inline WaveformRecommendation recommendWaveformAndRate(float snr_db, float fadin
 // For OFDM_NARROW: the narrowband ladder (selectNarrowCoherentOFDM).
 // For MC-DPSK: Always DQPSK R1/4
 //
-inline void recommendDataMode(float snr_db, WaveformMode waveform,
-                               Modulation& mod, CodeRate& rate, float fading_index = 0.0f) {
+template <typename RungSnr>
+inline void recommendDataModeBy(const RungSnr& rung_snr, WaveformMode waveform,
+                                Modulation& mod, CodeRate& rate, float fading_index) {
     // Test-only override: ULTRA_FORCE_DATA_MOD / ULTRA_FORCE_DATA_RATE
     // bypass the corresponding automatic choice so we can probe a specific rung on a
     // live channel.  A complete pair short-circuits the selector; a one-field force
@@ -579,7 +643,7 @@ inline void recommendDataMode(float snr_db, WaveformMode waveform,
 
     // OFDM_NARROW: the measured narrowband ladder (kNarrowCoherentLadder).
     if (waveform == WaveformMode::OFDM_NARROW) {
-        const CoherentPick pick = selectNarrowCoherentOFDM(snr_db, fading_index);
+        const CoherentPick pick = selectNarrowCoherentOFDMBy(rung_snr);
         mod = pick.mod;
         rate = pick.rate;
         apply_environment_force();
@@ -588,10 +652,21 @@ inline void recommendDataMode(float snr_db, WaveformMode waveform,
 
     // OFDM band is COHERENT-ONLY. The single coherent ladder picks BOTH modulation and rate
     // from the measured per-fading-class anchors. See docs/RATE_LADDER_ANCHORS.md.
-    const CoherentPick pick = selectCoherentOFDM(snr_db, fading_index);
+    const CoherentPick pick = selectCoherentOFDMBy(rung_snr, fading_index);
     mod = pick.mod;
     rate = pick.rate;
     apply_environment_force();
+}
+inline void recommendDataMode(float snr_db, WaveformMode waveform,
+                              Modulation& mod, CodeRate& rate, float fading_index = 0.0f) {
+    recommendDataModeBy([snr_db](Modulation, CodeRate) { return snr_db; }, waveform, mod, rate,
+                        fading_index);
+}
+// The same on the link's channel SNR: every OFDM rung judged at its own data span's SNR.
+inline void recommendDataModeOnChannel(float channel_db, WaveformMode waveform,
+                                       Modulation& mod, CodeRate& rate, float fading_index = 0.0f) {
+    recommendDataModeBy(OfdmDataSnrOnChannel{channel_db, waveform == WaveformMode::OFDM_NARROW},
+                        waveform, mod, rate, fading_index);
 }
 
 // Conservative raw-PHY bitrate estimate per waveform mode. Used by

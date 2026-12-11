@@ -1943,6 +1943,23 @@ LTS published nothing - never a reading carried from an earlier frame).
 - Changing a frame layout, a clip headroom, the chirp lift or the TX filter moves span levels: re-run
   `TRUTH_LEVELS_ONLY=1 build/tests/test_snr_truth` and `..._ofdm` (both PC on and
   ULTRA_PEAK_CONTROL=0) and update the table.
+- Each MC-DPSK profile has its own levels: the wideband 8-carrier session profile, and the 500 Hz
+  4-carrier handshake profile (`SpanId::narrow`; a linear TX - no peak-control curve covers it - so its
+  table holds the mean over renders and `SnrTruth` judges it within 3 sd of the run).
+- THE CONSUMERS (slice 3, 2026-12-11). The connection pools every frame's channel SNR with its age
+  (`ChannelSnrPool`, `Connection::addChannelSnr`, trace record `ChannelSnr`): a LINEAR power mean (a dB
+  mean reads a Rayleigh channel ~2.5 dB low), its range the mean of the frames' ranges, its status judged
+  on the pool. Cleared with the session; kept across a follow crossing (the channel did not change).
+  - The connect pick (`readConnectEntryInputs` / `pickConnectEntryRung`, `negotiateMode`) and the
+    follow's up-crossing (`sessionLadderPick`, the frames of the burst being acknowledged) pick on it:
+    `selectLadderRungOnChannel` - OFDM from the measured OFDM / MC-DPSK crossovers on the dial (AWGN
+    3.0, fading 2.5 dB, 2026-12-01 on the peak-limited TX; Moderate 11.5, derived from the old judged
+    14 dB and not measured), 16-FSK below -11 dB AWGN / -12 fading, 16-FSK-F above - and each OFDM rung
+    at its own data span's SNR, `spanSnrDb(channel, OfdmData rung)` (`recommendDataModeOnChannel`;
+    the rung anchors are the data span's in-band SNR). The OFDM data span level per rung replaces the
+    one PAPR offset (INV-SNR-PAPR-001) for these consumers, and the follow has no floors of its own.
+  - No channel SNR (no frame measured one): MC-DPSK (a forced OFDM waveform: its floor rung, QPSK R1/4),
+    never a reading of another scale.
 
 ### INV-SNR-READING-001: a frame's SNR reading travels with the frame, tagged with its waveform
 

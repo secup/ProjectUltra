@@ -1415,6 +1415,24 @@ void ProtocolEngine::setChannelQuality(float snr_db, float fading_index,
     connection_.setChannelQuality(snr_db, fading_index, source, data_aided, physical_db);
 }
 
+void ProtocolEngine::addChannelSnr(const snr_scale::ChannelSnr& channel, ReadingLevel level) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    if (tracing()) {
+        trace::ChannelSnrObs o;
+        o.channel = channel;
+        o.level = level;
+        BodyWriter w;
+        o.encode(w);
+        traceRecord(Kind::ChannelSnr, w.take());
+    }
+    connection_.addChannelSnr(channel, level);
+}
+
+ChannelSnrEstimate ProtocolEngine::channelSnrEstimate(uint64_t max_age_ms, size_t max_frames) const {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    return connection_.channelSnrEstimate(max_age_ms, max_frames);
+}
+
 void ProtocolEngine::setChannelCoherence(float coherence_score, float doppler_hz,
                                          bool valid) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);

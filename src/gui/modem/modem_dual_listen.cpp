@@ -124,8 +124,15 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
             }
             updateStats([&](LoopbackStats& s) { s.synced = all_ok; });
             if (burst_group_callback_) {
+                // The group's per-frame metrics are this decoder's (groupDecoder()).
+                const ModemEngine* const outer_engine = t_group_engine_;
+                StreamingDecoder* const outer_decoder = t_group_decoder_;
+                t_group_engine_ = this;
+                t_group_decoder_ = decoder;
                 burst_group_callback_(group_seq, frames, all_ok, quality, frame_mask,
                                       group_size, geometry_proven);
+                t_group_engine_ = outer_engine;
+                t_group_decoder_ = outer_decoder;
             }
             last_rx_complete_ms_ = clock_.ms();
         });

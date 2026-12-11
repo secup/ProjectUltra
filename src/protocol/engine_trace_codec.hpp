@@ -203,6 +203,26 @@ struct ChannelQualityObs {
     }
 };
 
+// A decoded frame's channel SNR (ProtocolEngine::addChannelSnr).
+struct ChannelSnrObs {
+    snr_scale::ChannelSnr channel;
+    ReadingLevel level = ReadingLevel::Unknown;
+
+    void encode(BodyWriter& w) const {
+        w.f32(channel.db).f32(channel.lo_db).f32(channel.hi_db)
+            .u8(static_cast<uint8_t>(channel.status)).u8(static_cast<uint8_t>(level));
+    }
+    static ChannelSnrObs decode(BodyReader& r) {
+        ChannelSnrObs o;
+        o.channel.db = r.f32();
+        o.channel.lo_db = r.f32();
+        o.channel.hi_db = r.f32();
+        o.channel.status = static_cast<snr_scale::ChannelStatus>(r.u8());
+        o.level = static_cast<ReadingLevel>(r.u8());
+        return o;
+    }
+};
+
 }  // namespace trace
 }  // namespace protocol
 }  // namespace ultra

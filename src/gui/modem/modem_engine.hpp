@@ -140,7 +140,11 @@ public:
     // Doppler coherence (Good/Moderate discriminator) from the OFDM demodulator.
     float getDopplerCoherenceScore() const;
     // EVM rate selector: every data frame's EVM SNR of the group just delivered to the
-    // group callback (NaN where unmeasured). Decode-thread / group-callback scope.
+    // group callback (NaN where unmeasured). Decode-thread / group-callback scope: inside the
+    // callback these four read the decoder that DELIVERED the group (groupDecoder()). A listener's
+    // group reaches the callback after its delivery flipped the pair (noteListenerDelivery -> the
+    // follow's crossing, synchronous), so the primary was that decoder; reading the deliverer holds
+    // whatever the order.
     std::vector<float> getLastGroupEvmSnrFrames() const;
     std::vector<FrameCarrierReadings> getLastGroupFrameCarriers() const;
     // The group's frames' channel SNRs (INV-SNR-SCALE-001), the same scope.
@@ -757,6 +761,15 @@ private:
     // `->` and the boolean test address the PRIMARY (the session's current waveform); with
     // dual-listen the pair also holds a listener on the other waveform (rx_decoder_pair.hpp).
     RxDecoderPair streaming_decoder_;
+    // The decoder whose group the burst-group callback is delivering on THIS thread (each decoder
+    // slot decodes on its own thread, so a member would race), with the engine it belongs to: two
+    // engines on one thread (a synchronous test pair) can nest one's delivery inside the other's.
+    // Set and restored around the callback; groupDecoder(): it when this engine's, else the primary.
+    static inline thread_local const ModemEngine* t_group_engine_ = nullptr;
+    static inline thread_local StreamingDecoder* t_group_decoder_ = nullptr;
+    StreamingDecoder* groupDecoder() const {
+        return (t_group_engine_ == this && t_group_decoder_) ? t_group_decoder_ : streaming_decoder_.primary();
+    }
     // Dual-listen (waveform follow): the second decoder slot runs the other waveform while
     // a wideband session is connected (modem_dual_listen.cpp). Stored here so a decoder created or
     // re-roled later gets the same callbacks and settings as the first.

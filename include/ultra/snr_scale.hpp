@@ -44,6 +44,7 @@ enum class Span : uint8_t {
     McDpskTraining,  // the training symbols (a v2 control frame's physical SNR is read here)
     McDpskPayload,   // a compact DATA frame's data symbols (its physical SNR is read here)
     OfdmLts,         // an OFDM frame's two-symbol LTS (the LTS meter)
+    OfdmData,        // an OFDM frame's data symbols (what the rung's decoder sees; the anchors' scale)
 };
 
 struct SpanId {
@@ -51,7 +52,7 @@ struct SpanId {
     Modulation mod = Modulation::AUTO;  // MC-DPSK: the frame's modulation; OFDM: the rung's
     CodeRate rate = CodeRate::AUTO;     // OFDM: the rung's
     bool control = false;               // MC-DPSK: a v2 control frame (the control clip)
-    bool narrow = false;                // OFDM_NARROW (500 Hz)
+    bool narrow = false;                // 500 Hz: OFDM_NARROW, or the MC-DPSK handshake profile
 };
 
 namespace detail {
@@ -68,6 +69,14 @@ inline constexpr McDpskLevel kTrainingMfskData{-9.34f, -9.34f};
 inline constexpr McDpskLevel kPayloadDbpsk{-3.58f, -9.35f};
 inline constexpr McDpskLevel kPayloadDqpsk{-3.50f, -9.35f};
 inline constexpr McDpskLevel kPayloadMfsk{-0.26f, -0.26f};  // 16-FSK and 16-FSK-F: constant envelope
+// MC-DPSK 500 Hz (the handshake profile, mc_dpsk_presets::narrowband: 4 carriers 1289-1711 Hz,
+// 1024-sample symbols, DBPSK; no M-FSK frame fits it, handshake_mfsk::fits). No peak control profile
+// covers it (ModemEngine::applyPeakControl): a linear TX, the training's power under the burst's own
+// crest. Four equal carriers reach their coherent sum in every frame, so that crest is 10 log10(4):
+// the training and data ride 6.02 dB under the peak (-6.05 in band), the same in each of 12 renders
+// (sd < 0.01 dB); the 1 s narrowband chirp at -0.47. CTest SnrTruth, 2026-12-11.
+inline constexpr float kNarrowChirpControl = -0.47f;
+inline constexpr float kNarrowTrainingControl = -6.05f;
 
 // OFDM LTS span, dB under A^2 / 2, per rung, wideband (59 carriers) and 500 Hz (21 carriers), on the
 // production TX (peak control on): CTest SnrTruthOfdm, four warm bursts of different payloads, each
@@ -99,7 +108,27 @@ inline constexpr std::array<OfdmLevel, 12> kOfdmLts{{
 // for every constellation (OFDM symbols are Gaussian-like): the mean over 48 bursts per geometry (LTS
 // bodies); one burst scatters ~0.5 dB around it (and longer bursts sit lower).
 inline constexpr float kOfdmLtsLinearWide = -10.16f;
-inline constexpr float kOfdmLtsLinearNarrow = -9.70f;inline float pick(const McDpskLevel& l) { return peak_control::enabled() ? l.production : l.linear; }
+inline constexpr float kOfdmLtsLinearNarrow = -9.70f;
+// OFDM data span, dB under A^2 / 2, the same measurement (CTest SnrTruthOfdm's level table, data-CE):
+// the denser the constellation, the further peak control backs its data off the peak.
+inline constexpr std::array<OfdmLevel, 12> kOfdmData{{
+    {Modulation::QPSK, CodeRate::R1_4, -3.64f, -2.97f},
+    {Modulation::QPSK, CodeRate::R1_2, -3.95f, -3.29f},
+    {Modulation::QPSK, CodeRate::R2_3, -3.99f, -3.27f},
+    {Modulation::QPSK, CodeRate::R3_4, -4.38f, -3.68f},
+    {Modulation::QAM8, CodeRate::R2_3, -4.82f, -4.14f},
+    {Modulation::QAM8, CodeRate::R3_4, -4.82f, -4.16f},
+    {Modulation::QAM16, CodeRate::R1_2, -5.46f, -4.77f},
+    {Modulation::QAM16, CodeRate::R2_3, -5.44f, -4.75f},
+    {Modulation::QAM16, CodeRate::R3_4, -5.42f, -4.76f},
+    {Modulation::QAM32, CodeRate::R2_3, -6.11f, -5.47f},
+    {Modulation::QAM64, CodeRate::R2_3, -6.94f, -6.28f},
+    {Modulation::QAM64, CodeRate::R3_4, -6.90f, -6.29f},
+}};
+inline constexpr float kOfdmDataLinearWide = -10.21f;
+inline constexpr float kOfdmDataLinearNarrow = -9.71f;
+
+inline float pick(const McDpskLevel& l) { return peak_control::enabled() ? l.production : l.linear; }
 
 }  // namespace detail
 
@@ -108,11 +137,14 @@ inline float levelDb(const SpanId& id) {
     constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
     switch (id.span) {
         case Span::McDpskChirp:
+            if (id.narrow) return id.control ? detail::kNarrowChirpControl : kNaN;
             return detail::pick(id.control ? detail::kChirpControl : detail::kChirpData);
         case Span::McDpskTraining:
+            if (id.narrow) return id.control ? detail::kNarrowTrainingControl : kNaN;
             if (id.control) return detail::pick(detail::kTrainingControl);
             return detail::pick(isMfskModulation(id.mod) ? detail::kTrainingMfskData : detail::kTrainingDpskData);
         case Span::McDpskPayload:
+            if (id.narrow) return kNaN;  // a 500 Hz frame is a DBPSK control frame: read on its training
             // 16-FSK: one constant envelope, control (the M-FSK CONNECT) or data alike
             if (isMfskModulation(id.mod)) return detail::pick(detail::kPayloadMfsk);
             if (id.control) return kNaN;  // a DPSK control frame's physical is read on its training
@@ -128,6 +160,15 @@ inline float levelDb(const SpanId& id) {
                 return id.narrow ? r.narrow : r.wide;
             }
             return kNaN;
+        case Span::OfdmData:
+            for (const auto& r : detail::kOfdmData) {
+                if (r.mod != id.mod || r.rate != id.rate) continue;
+                if (!peak_control::enabled()) {
+                    return id.narrow ? detail::kOfdmDataLinearNarrow : detail::kOfdmDataLinearWide;
+                }
+                return id.narrow ? r.narrow : r.wide;
+            }
+            return kNaN;
     }
     return kNaN;
 }
@@ -135,6 +176,12 @@ inline float levelDb(const SpanId& id) {
 // The channel SNR (the dial) a span's power-ratio SNR implies; NaN when the span is not tabled.
 inline float channelDb(float span_snr_db, const SpanId& id) {
     return span_snr_db - levelDb(id) - kPepOverChannelDb;
+}
+// The inverse: the in-band SNR a span gets on a channel (the dial); NaN when the span is not tabled.
+// The rung anchors are on an OFDM data span's in-band SNR (rung_catalog.hpp): a pick made on the
+// channel SNR judges each rung at what its own data will see.
+inline float spanSnrDb(float channel_db, const SpanId& id) {
+    return channel_db + kPepOverChannelDb + levelDb(id);
 }
 
 // A frame's channel SNR and how far it can be trusted. An estimator is certified over a range of its
@@ -211,11 +258,13 @@ inline float ofdmLtsHiDb(bool narrow) {
 // (`mfsk_data_aided_span_db`, the payload span's own scale: 16-FSK is never clipped, so its decoding
 // SNR is its channel SNR on that span). `training`: the physical was read on the training span.
 inline ChannelSnr mcDpskChannel(float physical_span_db, bool training, Modulation mod, bool control,
-                                float mfsk_data_aided_span_db = std::numeric_limits<float>::quiet_NaN()) {
+                                float mfsk_data_aided_span_db = std::numeric_limits<float>::quiet_NaN(),
+                                bool narrow = false) {
     SpanId id;
     id.span = training ? Span::McDpskTraining : Span::McDpskPayload;
     id.mod = mod;
     id.control = control;
+    id.narrow = narrow;
     ChannelSnr out = fromSpan(physical_span_db, id,
                               training ? kMcDpskPhysicalTrainingLoDb : kMcDpskPhysicalPayloadLoDb,
                               kMcDpskPhysicalHiDb);

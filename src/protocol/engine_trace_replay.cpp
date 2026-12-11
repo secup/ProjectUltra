@@ -469,6 +469,11 @@ private:
                 e.setChannelQuality(o.snr_db, o.fading_index, o.source, o.data_aided, o.physical_db);
                 break;
             }
+            case Kind::ChannelSnr: {
+                const ChannelSnrObs o = ChannelSnrObs::decode(r);
+                e.addChannelSnr(o.channel, o.level);
+                break;
+            }
             case Kind::ChannelCoherence: {
                 const float score = r.f32();
                 const float doppler = r.f32();

@@ -126,8 +126,11 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
                 (result.success && isMfskModulation(channel_mod) && result.has_mcdpsk_data_aided_snr_db)
                     ? result.mcdpsk_data_aided_snr_db + kMfskOverDbpskReadingDb
                     : std::numeric_limits<float>::quiet_NaN();
-            result.channel_snr = snr_scale::mcDpskChannel(channel_span_db, channel_on_training, channel_mod,
-                                                         channel_control, mfsk_data_aided);
+            // Each profile its own span levels (CTest SnrTruth): the wideband 8-carrier session
+            // profile, and the 500 Hz 4-carrier handshake profile (a linear TX).
+            result.channel_snr =
+                snr_scale::mcDpskChannel(channel_span_db, channel_on_training, channel_mod, channel_control,
+                                         mfsk_data_aided, waveformIsNarrowbandMcDpsk());
         }
     }
 }

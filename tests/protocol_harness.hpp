@@ -577,6 +577,14 @@ inline void Harness::feedFrameSnr(Station& rx, const Bytes& frame, bool mcdpsk) 
     } else {
         e.setMeasuredSNR(reading, src, mcdpsk);
     }
+    // The frame's channel SNR (INV-SNR-SCALE-001): certified within ~0.5 dB of the dial on every
+    // span, so the harness gives the dial itself.
+    ultra::snr_scale::ChannelSnr channel;
+    channel.db = ch_.snr_db;
+    channel.lo_db = -30.0f;
+    channel.hi_db = 50.0f;
+    channel.status = ultra::snr_scale::ChannelStatus::Measured;
+    e.addChannelSnr(channel, mcdpsk ? ultra::ReadingLevel::McDpskControl : ultra::ReadingLevel::Ofdm);
 }
 
 inline void Harness::deliverFinished() {

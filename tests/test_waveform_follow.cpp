@@ -244,14 +244,27 @@ struct ConnectionAdaptiveTestAccess {
     static void feedMcDpskSnr(Connection& c, float snr_db, float fading) {
         c.setChannelQuality(snr_db, fading, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
     }
-    // A decoded MC-DPSK frame with its physical SNR (training-span power vs burst-time noise).
+    // A frame's channel SNR (INV-SNR-SCALE-001), what the binding feeds beside the reading.
+    static void feedChannel(Connection& c, float channel_db, ReadingLevel level) {
+        snr_scale::ChannelSnr ch;
+        ch.db = channel_db;
+        ch.lo_db = -20.0f;
+        ch.hi_db = 40.0f;
+        ch.status = snr_scale::ChannelStatus::Measured;
+        c.addChannelSnr(ch, level);
+    }
+    // A decoded MC-DPSK frame with its physical SNR (its span's power over the burst's noise): the
+    // channel SNR the follow reads is that physical measurement on the dial.
     static void feedMcDpskFrame(Connection& c, float snr_db, float fading, float physical_db) {
         c.setChannelQuality(snr_db, fading, SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true,
                             physical_db);
+        if (std::isfinite(physical_db)) feedChannel(c, physical_db, ReadingLevel::McDpskData);
     }
-    // A decoded OFDM frame's reading with the fading its LTS measured (the binding's feed).
+    // A decoded OFDM frame's reading with the fading its LTS measured (the binding's feed); its LTS
+    // reading is its channel SNR.
     static void feedOfdmFrame(Connection& c, float snr_db, float fading) {
         c.setChannelQuality(snr_db, fading, SNRSource::OFDM_BROADBAND, /*data_aided=*/false);
+        feedChannel(c, snr_db, ReadingLevel::Ofdm);
     }
     static void noteOfdmGroup(Connection& c, bool delivered_any) {
         c.noteRxOfdmGroupForFollow(delivered_any);
@@ -541,9 +554,9 @@ void test_waveform_follow_down_crossing_forgets_stale_evidence() {
               "a fade read at -1 dB never commands OFDM, whatever the channel was before it");
         ConnectionAdaptiveTestAccess::agePool(c, 19000);  // a 3-frame cycle
     }
-    // The fade's own physical measurement bounds the boost the same way. (A fade is relative to the
-    // follow's Good floor, kOFDMFollowFloorGoodDb: the values were set under a 5 dB floor.)
-    const float fade_shift = protocol::kOFDMFollowFloorGoodDb - 5.0f;
+    // The fade's own channel SNR keeps it there. (A fade is relative to the fading OFDM floor on the
+    // channel SNR, kOfdmChannelFloorFadingDb: the values were set under a 5 dB floor.)
+    const float fade_shift = protocol::kOfdmChannelFloorFadingDb - 5.0f;
     c.setPhysicalChannelStats(1.5f + fade_shift, 2.0f, 3);
     for (int burst = 0; burst < 3; ++burst) {
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, -1.0f + fade_shift, 0.6f, 1.5f + fade_shift);
@@ -886,12 +899,14 @@ void test_waveform_follow_return_reads_the_latest_burst() {
     ConnectionAdaptiveTestAccess::agePool(c, 30000);  // the channel is back
     c.setPhysicalChannelStats(18.0f, 2.0f, 6);
     for (int frame = 0; frame < 3; ++frame) {
-        ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 14.0f, 0.6f, 18.0f);
+        ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 14.0f, 0.6f, 20.0f);  // channel SNR: the dial
     }
     const uint8_t rung = connection_policy::decodeOfdmRungCommand(
         ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));
-    CHECK(rung >= kRungIdxQam8R23,
-          "the return lands where the returned channel says (8PSK R2/3), not on the fade's floor");
+    // Dial 20 on Good: QPSK R2/3's data reads 20 + 1.29 - 3.99 = 17.3 dB, over its 15 dB anchor; with
+    // the fade's frames pooled in, the channel would read ~16.4 dB and the pick QPSK R1/2.
+    CHECK(rung != kRungIdxNone && rung >= kRungIdxQpskR23,
+          "the return lands where the returned channel says (QPSK R2/3), not on the fade's floor");
 }
 
 // With one-frame bursts the burst being acknowledged is one frame. A full window's span (3 frames +
@@ -907,7 +922,7 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
               c, connection_policy::encodeMcDpskRungCommand(0)),
           "the fade crosses down");
     bool stayed = true;
-    const float fade_shift = protocol::kOFDMFollowFloorGoodDb - 5.0f;  // fades follow the follow's floor
+    const float fade_shift = protocol::kOfdmChannelFloorFadingDb - 5.0f;  // fades follow the floor
     for (float fade : {-3.0f, -5.0f, -1.0f}) {  // one-frame bursts in the fade, each acknowledged
         fade += fade_shift;
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, fade, 0.6f, fade + 0.5f);
@@ -917,10 +932,10 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
     }
     CHECK(stayed, "the fade's bursts stay on MC-DPSK");
     c.setPhysicalChannelStats(18.0f, 2.0f, 6);
-    ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 14.0f, 0.6f, 18.0f);  // the channel is back
+    ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 14.0f, 0.6f, 20.0f);  // the channel is back
     const uint8_t rung = connection_policy::decodeOfdmRungCommand(
         ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));
-    CHECK(rung != kRungIdxNone && rung >= kRungIdxQam8R23,
+    CHECK(rung != kRungIdxNone && rung >= kRungIdxQpskR23,
           "the first clean one-frame burst commands OFDM where the returned channel says");
 }
 
@@ -928,7 +943,7 @@ void test_waveform_follow_return_reads_a_one_frame_burst() {
 // spans the whole spell: after a dip it held the dip (mean 0.4 dB) and capped every returned burst at
 // 2.4 dB (GUI, ITU Good dip, seed 44: two bursts reading 10-15 dB stayed on MC-DPSK, +21 s).
 void test_waveform_follow_return_reads_the_burst_physical_evidence() {
-    const float fade_shift = protocol::kOFDMFollowFloorGoodDb - 5.0f;  // fades follow the follow's floor
+    const float fade_shift = protocol::kOfdmChannelFloorFadingDb - 5.0f;  // fades follow the floor
     for (const float burst_physical : {16.0f, 1.0f + fade_shift}) {
         Connection c;
         ConnectionAdaptiveTestAccess::makeConnectedOFDM(c, CodeRate::R2_3, 20.0f, 0.6f,
@@ -980,12 +995,14 @@ void test_waveform_follow_spell_keeps_the_measured_channel_class() {
             (void)ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true);
             ConnectionAdaptiveTestAccess::agePool(c, 8500);
         }
-        // The returned frame reads just under the AWGN floor (5.7 dB in the GUI run, against the
-        // 6 dB floor of the time), so the class it is judged in decides the crossing.
-        const float returned_reading = connection_policy::ofdmEntryFloorFor(
-                                           connection_policy::ChannelClassification::AWGN) -
-                                       0.3f;
-        ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, returned_reading, spell_fading, 17.6f);
+        // The returned frame's channel SNR sits between the fading floor and the AWGN floor (on the
+        // dial OFDM crosses over at 2.5 dB on fading, 3.0 on AWGN), so the class it is judged in
+        // decides the crossing.
+        static_assert(protocol::kOfdmChannelFloorFadingDb < protocol::kOfdmChannelFloorAwgnDb,
+                      "the test sits between the two floors");
+        const float returned_channel =
+            0.5f * (protocol::kOfdmChannelFloorFadingDb + protocol::kOfdmChannelFloorAwgnDb);
+        ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 5.7f, spell_fading, returned_channel);
         const uint8_t rung = connection_policy::decodeOfdmRungCommand(
             ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));
         if (!read_as_awgn) {
@@ -1015,8 +1032,11 @@ void test_waveform_follow_spell_class_is_pooled_over_the_ofdm_spell() {
     CHECK(ConnectionAdaptiveTestAccess::obeyCrossing(
               c, connection_policy::encodeMcDpskRungCommand(0)),
           "the fade crosses down");
-    // A returned frame: data-aided 5.7 dB (a lower bound on fading), physical 9 dB.
-    ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 5.7f, NAN, 9.0f);
+    // A returned frame: data-aided 5.7 dB (a lower bound on fading); its channel SNR sits between the
+    // fading and the AWGN floors, so only the pooled class (Good) takes it to OFDM - the last OFDM
+    // frame's 0.21, shrunk to AWGN, would not.
+    ConnectionAdaptiveTestAccess::feedMcDpskFrame(
+        c, 5.7f, NAN, 0.5f * (protocol::kOfdmChannelFloorFadingDb + protocol::kOfdmChannelFloorAwgnDb));
     const uint8_t rung = connection_policy::decodeOfdmRungCommand(
         ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));
     CHECK(rung != kRungIdxNone,

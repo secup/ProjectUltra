@@ -487,6 +487,12 @@ add_executable(test_snr_reading test_snr_reading.cpp)
 target_link_libraries(test_snr_reading PRIVATE ultra_core)
 add_test(NAME SnrReading COMMAND test_snr_reading)
 
+# The link's channel SNR pool (INV-SNR-SCALE-001): linear mean, every frame pooled, the pool judged
+# against its range, aged on the connection's tick, cleared per session.
+add_executable(test_channel_snr_pool test_channel_snr_pool.cpp)
+target_link_libraries(test_channel_snr_pool PRIVATE ultra_core)
+add_test(NAME ChannelSnrPool COMMAND test_channel_snr_pool)
+
 add_executable(test_latent_rate_controller test_latent_rate_controller.cpp)
 target_link_libraries(test_latent_rate_controller PRIVATE ultra_core)
 add_test(NAME LatentRateController COMMAND test_latent_rate_controller)

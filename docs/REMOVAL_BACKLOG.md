@@ -610,6 +610,36 @@ sizing, Tc derivation), which read the raw value.
   `training_visible`, the excision, the broadband guard and item 8. Prove with `PingGapSpectral`'s
   anchor half and the corpus.
 
+### R27. The SNR offset zoo (slice 3e of the one channel SNR, INV-SNR-SCALE-001) — `QUEUED 2026-12-11` (blocked on slices 3c/3d: the staircase, displays, TNC and wire still read the old scale)
+
+**Why dead:** since 2026-12-11 the connect pick, `negotiateMode` and the follow's up-crossing read the
+pooled channel SNR (`ChannelSnrPool`), each OFDM rung judged at its own data span's measured level.
+The chain that converted an MC-DPSK reading into an OFDM judgment - a fading basis, a physical
+saturation bound, one PAPR offset for every rung, the follow's own floors on a second scale - has no
+pick left to serve once the staircase and the displays move.
+
+**Scope (after 3c/3d, each grep-verified):** `connection_policy::connectSelectionSnrDb` (three overloads)
+and `kConnectSnrFadeBasisDb`; `selectLadderRungPaprCorrected`; `selectLadderRung` / `ofdmEntryFloorFor` /
+`ofdmEntryFloorAwgnDb` / `ofdmEntryFloorGoodDb` / `kOFDMEntryFloor*` (the judged-scale floors);
+`kOFDMFollowFloorAwgnDb` / `kOFDMFollowFloorGoodDb` / `ofdmFollowFloorShiftDb`; `Connection::txPaprOffsetDb`,
+`setTxPaprOffsetDb`, `QueryTxPaprOffset` (trace) and `TxLevelModel`'s offset path if nothing else reads it;
+`SessionPick`'s old fields (gone already); `ConnectSnrPool::physicalMeanDb` and `ConnectSnrReading::physical_db`
+if no consumer remains; `recommendWaveformAndRate(float, float)` and `ModemEngine::recommendWaveformAndRate`
+once the GUI's recommendation reads the channel SNR; `tx_level::readingBelowChannelDb` /
+`kMcDpskReadingBelowChannelDb` / `channelSnrDb(reading)` (INV-SNR-READING-001's reading-level map) once
+no consumer converts a reading.
+
+**KEEP (anti-footgun):** the DECODING SNRs (MC-DPSK data-aided, OFDM EVM / per-carrier, the MIESM selector):
+they decide the rung within a waveform and stay on it. `ULTRA_OFDM_FLOOR_AWGN_DB` / `_GOOD_DB` stay (now
+the dial floors, `ofdmChannelFloorDb`; a real radio's distortion moves the OFDM waterfall). The span level
+tables (`snr_scale.hpp`) and CTests `SnrTruth` / `SnrTruthOfdm`. The connect pool's fading clustering
+(`clusteredFadingIndex`, `effectiveCount`): the class input still comes from it.
+**OPERATOR DECISION NEEDED before deleting `ULTRA_PAPR_SNR_CORRECTION`** (on the 2026-12-04 KEEP list as a
+bench switch: "wrong on a bench whose noise tracks the signal level (IONOS)"). The one-scale pick assumes
+a noise floor that does not follow the transmitter, as on the air; a bench whose noise tracks the signal
+reads every span at one SNR, so its channel SNR differs across waveforms by the span levels. The switch
+no longer reaches any pick (2026-12-11); whether that bench needs an equivalent is the operator's call.
+
 ## Dead code — audit-confirmed (verify no test-tool dependency, then cut)
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
