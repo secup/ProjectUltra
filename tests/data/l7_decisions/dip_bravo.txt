@@ -1,0 +1,32 @@
+10205 negotiate OFDM-CHIRP
+10205 mode QPSK R1/2 cw=8 carriers=0 sps=0
+21247 prior QPSK R2/3 cw=8
+21247 ack g=4 ACK word=3 ofdm:QPSK R2/3 probe=0 advisory=0 complete=1
+26016 mode QPSK R2/3 cw=8 carriers=0 sps=0
+31965 prior QPSK R2/3 cw=8
+31965 ack g=6 ACK word=3 ofdm:QPSK R2/3 probe=0 advisory=0 complete=1
+39449 prior QPSK R1/2 cw=8
+39449 ack g=10 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=0 complete=1
+74240 prior QPSK R1/2 cw=8
+74240 ack g=10 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=0 complete=0
+89955 prior QPSK R1/2 cw=8
+89955 ack g=10 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=0 complete=0
+107096 prior QPSK R1/2 cw=8
+107096 ack g=10 ACK word=2 ofdm:QPSK R1/2 probe=0 advisory=0 complete=0
+112295 cross MC-DPSK 16FSK-F R1/4 cw=3 carriers=8 sps=1024
+112295 mode 16FSK-F R1/4 cw=3 carriers=8 sps=1024
+112295 prior none
+112295 ack g=11 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1
+122951 prior none
+122951 ack g=12 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
+146736 prior none
+146736 ack g=13 ACK word=15 mcdpsk:DQPSK probe=0 advisory=0 complete=1
+153134 prior none
+153134 ack g=14 ACK word=1 ofdm:QPSK R1/4 probe=0 advisory=0 complete=1
+161611 cross OFDM-CHIRP QPSK R1/4 cw=4 carriers=0 sps=0
+161611 mode QPSK R1/4 cw=4 carriers=0 sps=0
+161611 prior QPSK R2/3 cw=8
+161611 ack g=22 ACK word=3 ofdm:QPSK R2/3 probe=0 advisory=0 complete=1
+164924 mode QPSK R2/3 cw=8 carriers=0 sps=0
+170803 prior QPSK R2/3 cw=8
+170803 ack g=27 ACK word=3 ofdm:QPSK R2/3 probe=0 advisory=0 complete=1
