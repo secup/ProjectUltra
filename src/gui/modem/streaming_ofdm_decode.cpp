@@ -82,20 +82,7 @@ bool hasCleanFadingMeasurementTiming(const DecodeResult& result) {
 }
 
 void copyCodewordDiagnostics(DecodeResult& result, const v2::CodewordStatus& status) {
-    result.cw_decoded.clear();
-    result.cw_decoded.reserve(status.decoded.size());
-    for (bool decoded : status.decoded) {
-        result.cw_decoded.push_back(decoded ? 1 : 0);
-    }
     result.cw_iterations = status.iterations;
-    result.cw_unsatisfied_checks = status.unsatisfied_checks;
-    result.cw_llr_abs_mean = status.llr_abs_mean;
-    result.cw_llr_abs_min = status.llr_abs_min;
-    result.cw_llr_abs_p10 = status.llr_abs_p10;
-    result.cw_llr_abs_p50 = status.llr_abs_p50;
-    result.cw_llr_abs_p90 = status.llr_abs_p90;
-    result.cw_used_perturbation = status.used_perturbation;
-    result.cw_harq_attempts = status.harq_attempts;
 }
 
 // The codeword count a decoded fixed DATA frame's own header declares (0 when it declares none).
@@ -1147,7 +1134,7 @@ std::pair<bool, Bytes> StreamingDecoder::decodeControlFirstCodeword(
     // the decoder).
     // UNCLAMPED: the per-update drift clamp guards the
     // tracker against UNVERIFIED pilot residuals. This frame is CRC/LDPC
-    // valid, so the CFO it decoded with (pre-correction + LTS/pilot
+    // valid, so the CFO it decoded with (its prior + LTS/pilot
     // residual) is proven and is what gets certified. Clamping it first
     // would certify an intermediate instead (e.g. an LTS-corrected 2.7 Hz
     // dual-chirp phantom stored as 0.7 Hz after a 2.0 Hz clamp), leaving the
@@ -2400,24 +2387,16 @@ void StreamingDecoder::recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx) {
             auto short_bits = waveform_->getSoftBits();
 
             if (short_bits.size() >= LDPC_BLOCK) {
-                // Try R1/4 first (control frames hardened), then code_rate_ fallback
-                auto trySmallFrame = [&](CodeRate sr) -> bool {
-                    auto [ok2, data2] = robustDecodeSingleCW(
-                        short_bits.data(), LDPC_BLOCK, sr, log_prefix_.c_str());
-                    if (!ok2 || data2.size() < 4 || data2[0] != 0x55 || data2[1] != 0x4C)
-                        return false;
+                // At R1/4 only: nothing sends a one-codeword LDPC frame at the session rate.
+                auto [ok2, data2] = robustDecodeSingleCW(
+                    short_bits.data(), LDPC_BLOCK, CodeRate::R1_4, log_prefix_.c_str());
+                if (ok2 && data2.size() >= 4 && data2[0] == 0x55 && data2[1] == 0x4C) {
                     auto hdr2 = v2::parseHeader(data2);
                     if (hdr2.valid && hdr2.total_cw == 1) {
                         // 1-CW control frame — decode via decodeFrame (has R1/4 fast-path)
                         ctx.result = decodeFrame(short_bits, sync_snr_, sync_cfo_);
                         ctx.frame_len = one_cw_s;
-                        return true;
                     }
-                    return false;
-                };
-
-                if (!trySmallFrame(CodeRate::R1_4) && ctx.rate != CodeRate::R1_4) {
-                    trySmallFrame(ctx.rate);
                 }
             }
         }
@@ -3166,11 +3145,10 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
                   log_prefix_.c_str(), result.codewords_ok, cw_status.decoded.size());
 
         // Step 2b: If the frame decode failed, check if it's a 1-CW control frame
-        // Catches ACK frames that were escalated to fixed-frame decode by a failed peek
-        // Try R1/4 first (control frames hardened), then code_rate_ fallback
+        // Catches control frames that were escalated to fixed-frame decode by a failed peek.
+        // Every OFDM control frame is one R1/4 codeword; nothing sends a one-codeword LDPC
+        // frame at the session rate.
         if (salvageOneCodewordControlFrame(soft_bits, CodeRate::R1_4, result))
-            return result;
-        if (rate != CodeRate::R1_4 && salvageOneCodewordControlFrame(soft_bits, rate, result))
             return result;
     }
 
@@ -3848,8 +3826,8 @@ bool StreamingDecoder::resolveRungTrial(FrameDecodeAttempt& ctx) {
 // rungs it can ride are the session ladder's: the rungs a receiver may command
 // (coherentRungLocallyEnabled; a 500 Hz session climbs the same set up to narrowRungCap), each at
 // the codeword count its sender derives without a channel measurement
-// (receiverRateCommandCandidateCWCount, the frame-duration rule). A wideband sender on a fading
-// channel may shorten that frame (recommendCWCountForFading): such frames stay unrecovered here.
+// (receiverRateCommandCandidateCWCount, the frame-duration rule); each rung is sliced and decoded
+// at that count only.
 // Acquisition comes first: while the ladder is on, the frame-structure search tests every pilot
 // grid of the ladder too (syncStructurePriorGridLocked), or a frame on a grid the receiver's own
 // rung does not use is never found (500 Hz QPSK R2/3 on its 8-symbol grid, a receiver at the

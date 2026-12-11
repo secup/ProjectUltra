@@ -172,18 +172,9 @@ struct DecodeResult {
     float doppler_hz = 0.0f;               // RMS Doppler spread (Hz), regression-derived
     bool doppler_coherence_valid = false;  // enough pooled data for a trustworthy verdict
 
-    // Failure-attribution diagnostics. Populated for OFDM fixed-codeword
-    // decode attempts; unused by normal receive behavior.
-    std::vector<uint8_t> cw_decoded;
+    // Decoder iterations per codeword of an OFDM fixed-frame decode (a burst group's quality reads
+    // their maximum).
     std::vector<int> cw_iterations;
-    std::vector<int> cw_unsatisfied_checks;
-    std::vector<float> cw_llr_abs_mean;
-    std::vector<float> cw_llr_abs_min;
-    std::vector<float> cw_llr_abs_p10;
-    std::vector<float> cw_llr_abs_p50;
-    std::vector<float> cw_llr_abs_p90;
-    std::vector<uint8_t> cw_used_perturbation;
-    std::vector<int> cw_harq_attempts;
 };
 
 // The SNR reading a decoded frame carries to the protocol (INV-SNR-READING-001): its routed value,
@@ -403,7 +394,7 @@ public:
         tone_ack_crc_domain_.store(domain, std::memory_order_relaxed);
     }
     // The tone CONNECT_ACK's carrier-offset prior (INV-HANDSHAKE-TONE-ACK-001): the reverse link's
-    // dial offset from the PONG's dual chirp and that reading's multipath phantom bound, searched
+    // dial offset as the call's tone CONNECT_ACK read it and that reading's bound, searched
     // while the tracker holds no value of its own (it never does before the session). NaN: none
     // (the +-100 Hz acquisition range). Any thread; applied on the next feed, like the band. The
     // prior is published with release after its bound, so a feed that acquires a prior reads the
@@ -1541,10 +1532,8 @@ private:
     void publishMcDpskCompactAirEnd(bool burst_continues, uint64_t frame_end_abs,
                                     size_t frame_samples, int frames_left);
 
-    // CFO pre-correction: remove CFO from real passband samples before demodulation.
-    // Uses Hilbert transform → analytic signal → complex rotation → real part.
-    // After pre-correction, waveform should be told CFO=0.
-    // Returns the CFO value used for pre-correction (for feedback adjustment).
+    // The frame's measurements into result: its SNR readings (routed, physical, channel), CFO,
+    // fading and Doppler statistics.
     // channel_evidence_ok: the caller's REAL decode verdict for this frame, used ONLY to
     // admit channel-statistics evidence (the Doppler-coherence snapshot). Needed because the
     // BURST path calls this with a freshly default-constructed metrics TEMPLATE whose
@@ -1797,7 +1786,6 @@ private:
         spread_db = static_cast<float>(std::sqrt(var / n));
         return n;
     }
-    float sync_gap_error_samples_ = 0.0f; // Dual-chirp timing error for current frame
     float sync_chirp_cfo_hz_ = 0.0f;      // CFO the dual chirp's spacing implies (before the tracker)
     // The dual chirp's reading when the tracker did not take it (clamped or held, INV-CFO-007);
     // NaN when taken or not a chirp. The MC-DPSK frame's CFO-step hypothesis.
@@ -1807,8 +1795,8 @@ private:
     bool sync_from_full_anchor_fallback_ = false;
     // The current sync came from the structure detector (the connected group-start search).
     bool sync_from_structure_anchor_ = false;
-    // warm_sync_phase_ + last_frame_* live in sync_controller_ (accessed as
-    // sync_controller_.<field>).
+    // The warm-sync phase (derived, SyncController::derivePhase) and the frame-arrival state
+    // (last_frame_*) live in sync_controller_.
 
     // The owner of OFDM sync + burst-z state: the audio ring, the warm-sync phase and
     // frame-arrival prediction, and the burst descriptor.
@@ -1817,7 +1805,7 @@ private:
     // reads it as the known CFO and the per-frame demod feedback stores the pilot-corrected value
     // back (the feedback invariant).
     sync::CFOTracker cfo_tracker_;
-    // The FEC decode stage: owns the decode primitives (codec + channel interleaver).
+    // The FEC decode stage: owns the decode primitive (the LDPC codec).
     FrameDecoder frame_decoder_;
 
     // Reset generation counter - incremented on reset(), checked after slow operations
@@ -1832,7 +1820,6 @@ private:
     std::atomic<uint64_t> audio_activity_events_{0};
 
     // Active waveform for demodulation (handles its own sync internally)
-    WaveformFactory waveform_factory_;
     std::unique_ptr<IWaveform> waveform_;
 
     // BUG-DISCONNECT-WAVEFORM-SWAP-SIGSEGV. setMode() runs on the
@@ -2205,7 +2192,6 @@ private:
 
     // Logging
     LogPrefix log_prefix_{"StreamingDecoder"};  // any thread reads it (BUG-LISTENER-SETTINGS-CROSS-THREAD)
-    int feed_iter_ = 0;         // Feed counter (per-instance)
 
     // Burst accumulation state (valid only in BURST_ACCUMULATING)
     // BUG-BURST-HEADNULL-DROP observability: sync-accepted frames consumed by the

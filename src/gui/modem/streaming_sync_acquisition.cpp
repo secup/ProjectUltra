@@ -1399,7 +1399,6 @@ void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
     sync_snr_ =
         chirpSyncQualityDb(ctx.sync_result.correlation);
     sync_correlation_ = ctx.sync_result.correlation;
-    sync_gap_error_samples_ = ctx.sync_result.gap_error_samples;
     sync_chirp_cfo_hz_ = ctx.sync_result.cfo_hz;
     // INV-CFO-007 (BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND): a dual chirp's reading the tracker did
     // not take - the connected clamp replaced it, or a step waits for its second reading - is the

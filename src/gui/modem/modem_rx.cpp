@@ -86,7 +86,6 @@ void ModemEngine::stopRxDecodeThread() {
     if (!rx_decode_running_) return;
 
     rx_decode_running_ = false;
-    rx_decode_cv_.notify_all();
 
     // Signal the slot-0 StreamingDecoder (this thread's object) to wake up and exit
     StreamingDecoder* decoder = streaming_decoder_.slot(0);
@@ -121,7 +120,6 @@ void ModemEngine::rxDecodeLoopFor(StreamingDecoder* decoder, std::atomic<bool>& 
         // StreamingDecoder handles BOTH connected and disconnected modes:
         // - Circular buffer with sliding window chirp detection
         // - Correct IWaveform call sequence (fixes BUG-002)
-        // - PING detection via energy ratio
         // - Frame delivery via callbacks (set when the decoder was wired)
         // This loop drives one decoder object; dual-listen runs a second loop on the other slot.
         // ====================================================================
@@ -172,7 +170,7 @@ void ModemEngine::feedAudio(const float* samples, size_t count) {
         const char* e = std::getenv("ULTRA_RX_BLANKER");
         return !(e && e[0] == '0');
     }();
-    if (blanker_env_on && rx_blanker_enabled_) {
+    if (blanker_env_on) {
         rx_blank_buf_.resize(count);
         rx_blanker_.process(samples, rx_blank_buf_.data(), count);
         samples = rx_blank_buf_.data();

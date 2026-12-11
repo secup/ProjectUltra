@@ -13,6 +13,59 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Receiver orchestration, dead code (Layer 5 slice 1; B10)
+
+**What was dead, and why it is provably unreachable:**
+- **B10, the session-rate one-codeword LDPC salvage** (`streaming_ofdm_decode.cpp`). After a failed
+  OFDM fixed-frame decode, `decodeFrame` Step 2b decoded the first 648 bits as a one-codeword LDPC frame at
+  R1/4 and then once more at the session rate; `recoverOfdmSmallControlFrame` did the same on its 1-CW
+  re-slice. No OFDM sender has emitted a one-codeword LDPC frame at any rate but R1/4 since the LDPC data
+  frame went (db8f0d37, R23): `StreamingEncoder::encodeFrameBytes` LDPC-encodes only control frames, always
+  at R1/4, and everything else is one turbo codeword. The cost was real: `robustDecodeSingleCW` keeps one
+  LDPC decoder per thread keyed by rate, so each such frame rebuilt the parity-check matrix twice (to the
+  session rate and back to R1/4, ~50-75 ms each on a Pi 5) on the decode thread. Both R1/4 tries stay (the
+  REMOVAL_BACKLOG KEEP entries, now worded "at R1/4"); every `robustDecodeSingleCW` call is at R1/4 now.
+- **`DecodeResult`'s failure-attribution copies** `cw_decoded`, `cw_unsatisfied_checks`,
+  `cw_llr_abs_mean/min/p10/p50/p90`, `cw_used_perturbation`, `cw_harq_attempts`: copied on every OFDM
+  fixed-frame decode, read by nothing since their only reader, the FAIL_ATTR log, went with
+  `ULTRA_FAILURE_ATTRIBUTION` (3dfc3fd0). `cw_iterations` stays (the burst group's quality reads it).
+- **Members never used or never read:** `StreamingDecoder::waveform_factory_` (`WaveformFactory` is all
+  static), `feed_iter_` and `sync_gap_error_samples_` (written only); `ModemEngine::rx_decode_mutex_` (never
+  used), `rx_decode_cv_` (notified, never waited on), `rx_blanker_enabled_` (never written: the blanker
+  gate is `ULTRA_RX_BLANKER` alone).
+- **Constants never used:** nine of `modem_rx_constants.hpp`'s twelve (the three injection constants stay).
+- **Stale comments naming deleted code:** the Hilbert CFO pre-corrector on `populateDecodeMetrics`, the
+  channel interleaver on `frame_decoder_`, a stored warm-sync phase, PING detection in the decode loop, the
+  PONG as the tone CONNECT_ACK's prior (it is the call's reverse-link reading), "waiting for PINGs", and the
+  monitor rung ladder's note that a fading sender may shorten its frame (the session's frame codeword count is
+  the rung's baseline).
+
+**Kept, with the reason** (listed in the MAP §7 5i and REMOVAL_BACKLOG):
+- `decodeFrame` Step 1's probe at the session rate when that rate is not R1/4 (`probeOfdmFirstCodeword`,
+  after the R1/4 fast path): the same dead class as B10, but a KEEP entry names Step 1; a candidate.
+- `ModemEngine::setBurstTransportRxEnabled` and `burst_transport_rx_enabled_` (constant true in production):
+  CTest ResetFeedRaceListener's listener-settings mode drives the setter while both decoders run (it tests the
+  cross-thread settings path, not this flag alone), and `applyStoredDecoderSettings`' call also applies a
+  decoder's pending mode when the caller owns that decoder - not provably neutral to drop.
+- The decoder's `burst_transport_rx_ == false` branches: production-dead, but CTest OfdmCompactFrame turns
+  the flag off to read per-frame positions (the test checks more than that path).
+- `SyncResult::gap_error_samples` / `DualChirpResult::gap_error_samples`, now unread, and the
+  `CodewordStatus` fields the deleted copies read: lower layers, left for their own slices.
+- `DecodeResult::ofdm_lts_power_span_db` (written, unread): added 2026-12-10 as the OFDM frame's power-ratio
+  reading (INV-SNR-SCALE-001); left to that work.
+- `recoverFrameAtNearbySync`'s D8PSK branch: D8PSK can still be selected in settings, so the branch is
+  reachable; ARCHITECTURE_PLAN B8 (D8PSK broken end to end) decides it, not this slice.
+
+**Verification:**
+- Replay corpus (`tools/replay_corpus.sh`, 32 bundles, 476 frames): the reference build (869b736e) against
+  this build, `--compare` IDENTICAL, 32/32 SAME; the base-vs-base control (the reference against this
+  worktree's own build of 869b736e, before the deletions) IDENTICAL too. The corpus replays synchronously,
+  so it cannot see the decode-thread time B10's two matrix rebuilds cost a live receiver.
+- `ctest --test-dir build --output-on-failure -j4`: 219/219 pass (fresh Release configure), including the
+  10 EngineTraceFixture replays, ProtocolHarness, OfdmCompactFrame and ResetFeedRaceListener.
+
+---
+
 ## 2026-12-11: The sending station's channel class is "unmeasured", never AWGN; the codeword count is the one both ends agree on
 
 **What was broken** (gate run logs, docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md Addendum 3; design

@@ -475,8 +475,8 @@ void StreamingDecoder::feedAudio(const float* samples, size_t count) {
         } else if (const float pong_hz =
                        tone_ack_handshake_prior_hz_.load(std::memory_order_acquire);
                    std::isfinite(pong_hz)) {
-            // A tone CONNECT_ACK's wait: the PONG's chirp reading, an uncertified dual-chirp value
-            // like the tracker's (INV-HANDSHAKE-TONE-ACK-001).
+            // The call's reverse-link reading (setToneAckHandshakePrior, INV-HANDSHAKE-TONE-ACK-001),
+            // searched while the tracker holds no value of its own.
             prior_hz = pong_hz;
             halfwidth_hz = tone_ack_handshake_halfwidth_hz_.load(std::memory_order_relaxed);
         }
@@ -1427,7 +1427,7 @@ void StreamingDecoder::setOFDMConfig(const ModemConfig& config) {
         static_cast<int>(config.pilot_spacing));
 
     // Only recreate waveform if currently in an OFDM mode.
-    // When in MC-DPSK mode (e.g., disconnected waiting for PINGs), do NOT replace
+    // When in MC-DPSK mode (e.g., disconnected waiting for a CONNECT), do NOT replace
     // the MC-DPSK waveform — that would break chirp-based sync detection.
     if (req_mode_ == protocol::WaveformMode::MC_DPSK) {
         LOG_MODEM(INFO, "StreamingDecoder: OFDM config stored (mode=MC-DPSK, not replacing waveform)");
@@ -1787,7 +1787,6 @@ void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // DESCRIPTOR-GROUP's hold must never outlive its ring epoch).
     sync_controller_.shed_protect_valid_ = false;
     sync_controller_.shed_protect_until_abs_ = 0;
-    feed_iter_ = 0;
     overflow_events_ = 0;
     sync_controller_.requestRejectStreakClear();  // the decode thread's: posted
     sync_controller_.expect_full_ofdm_anchor_ = preserve_anchor_wait;
@@ -1930,7 +1929,6 @@ void StreamingDecoder::resetDecodeOwnedLocked(bool reset_doppler_coherence) {
     deferred_future_sync_ = {};
     pending_handshake_mcdpsk_connect_ = {};
     sync_correlation_ = 0.0f;
-    sync_gap_error_samples_ = 0.0f;
     sync_chirp_cfo_hz_ = 0.0f;
     sync_cfo_step_hypothesis_hz_ = std::numeric_limits<float>::quiet_NaN();
     mc_burst_step_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();

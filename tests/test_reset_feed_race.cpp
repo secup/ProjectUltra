@@ -2,8 +2,9 @@
 // decoder resets it runs) is called on whatever thread ends the session - the decode thread for a
 // received frame, the protocol tick on the main loop, the GUI's render thread - while the feeding
 // thread may be inside ModemEngine::feedAudio. StreamingDecoder::feedAudio feeds the tone-ACK
-// monitor before its ring-buffer lock ("no mutex needed", one feeder assumed); rx_decode_mutex_ is
-// declared and never used. Nothing visible orders a reset against a feed. This test runs both on two
+// monitor before its ring-buffer lock ("no mutex needed", one feeder assumed); the engine's
+// rx_decode_mutex_ was declared and never used (deleted 2026-12-11). Nothing visible orders a reset
+// against a feed. This test runs both on two
 // threads: one feeds real CONNECTs in 20 ms chunks (the decoders work on them), the other flips the
 // connected state. Run it under a sanitizer (-fsanitize=thread; /fsanitize=address on MSVC) for a
 // deterministic report; a plain build may crash. It checks that feeding still decodes afterwards.

@@ -824,7 +824,6 @@ private:
     bool synchronous_mode_ = false;
     std::thread rx_decode_thread_;
     std::atomic<bool> rx_decode_running_{false};
-    std::condition_variable rx_decode_cv_;
     // Dual-listen: the second decoder slot's own decode thread (bound to the object, not the role).
     std::thread rx_listener_thread_;
     std::atomic<bool> rx_listener_running_{false};
@@ -848,7 +847,6 @@ private:
     void processIdleReceiver();
     void startRxIdleThread();
     void stopRxIdleThread();
-    std::mutex rx_decode_mutex_;
 
     void rxDecodeLoop();
     void rxDecodeLoopFor(StreamingDecoder* decoder, std::atomic<bool>& running);
@@ -905,7 +903,6 @@ private:
     // Impulse blanker on everything received (INV-RX-BLANKER-001); ULTRA_RX_BLANKER=0 turns it
     // off (A/B). Audio thread only.
     dsp::ImpulseBlanker rx_blanker_;
-    bool rx_blanker_enabled_ = true;
     std::vector<float> rx_blank_buf_;
     uint64_t rx_blank_samples_since_log_ = 0;
     uint64_t rx_blanked_at_last_log_ = 0;
