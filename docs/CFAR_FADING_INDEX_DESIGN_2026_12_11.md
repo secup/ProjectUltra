@@ -353,3 +353,65 @@ at N_eff = 1 and flips to fading behind 300-2400 once two readings are pooled. T
 docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md): class AWGN vs fading on the temporal CV alone (a static
 filter cannot make a carrier's power vary in time), against a CFAR null table per frame type and measured
 SNR, in one function for the connect pick and the session.
+
+## Addendum 3: the audit's unverified claims, checked in gate run logs (2026-12-11)
+
+Logs: this workstream's own `gui_qso_scenario.sh` runs (debug log level), built from truth-align at
+2026-12-08..10: wideband OFDM sessions (`widebatch3/*`, 5 runs, Good 10/15 and AWGN 10), MC-DPSK sessions
+(`ackbatch/*`, AWGN 0 and Good 0), and two runs with a MODE_CHANGE retry (`ab6/A_g10_s3`,
+`widebatch/good_6_50_500_s1`). The protocol layer takes a fading reading only through the binding's
+`SNR feed: ... (quality)` (modem_protocol_binding.hpp:103-112: `setChannelQuality` and
+`setChannelCoherence`, both under `use_quality`).
+
+(a) In-session OFDM burst data never refreshes `fading_index_` or the coherence verdict: CONFIRMED.
+In all 5 OFDM runs, the receiver's quality feeds after `Now CONNECTED` number 0; its only feeds are the
+CONNECT (quality) and the DISCONNECT (no `(quality)` tag). good_10_s8 BRAVO:
+`[ 10.600] SNR feed: CONNECT ... 3.2 dB mcdpsk_in_band data-aided fading=0.39 ... (quality)` and
+`[185.378] SNR feed: DISCONNECT ... fading=0.31 physical=nan` - nothing between, while the decoder's own
+verdict went valid at `[ 97.717] Doppler coherence: score=0.455 doppler=0.088 Hz [GOOD] ... (Wiener->Good
+0.1Hz/1ms)` and its LTS index moved 0.39 -> 0.18 (the MODE_CHANGE display, which reads the MODEM, shows
+`local_fading=0.24` at 106.98 s and `0.18` at 122.17 s). The protocol layer kept 0.39 and no verdict for
+the whole session; consumers #7 and #9-#15 run on the handshake reading.
+
+(b) MC-DPSK sessions re-feed the latched CONNECT index into the pool: CONFIRMED. Every in-session MC-DPSK
+DATA feed carries the CONNECT's value, while the demodulator's per-frame temporal fading moves:
+ackbatch/good_0_50_500_s1 BRAVO: `[ 39.146] SNR feed: CONNECT ... -11.0 dB ... fading=0.42 (quality)`, then
+`[ 57.715] SNR feed: DATA ... -10.6 dB ... fading=0.42 (quality)` and 17 DATA feeds all `fading=0.42`, while
+the `MC-DPSK noise bins ... temporal fading` lines of the same session range 0.00-4 (the seed-2 run: 48
+feeds, all 0.42). AWGN 0 (awgn_0_none_s1): 13 DATA feeds, all `fading=0.10` = the CONNECT's. Each is a
+quality feed, so each adds the latched value to the connect-SNR pool and resets `ms_since_fading_update_`
+(connection.hpp:740-743): the pool fills with copies of one reading (N_eff inflates unless clustered
+away by Tc) and `wireFadingIndex()` stays fresh. (The OFDM feeds of the same run after a crossing carry
+`fading=nan`.)
+
+(c) MODE_CHANGE's first send carries the raw `fading_index_`, its retries the gated `wireFadingIndex()`:
+CONFIRMED (code: connection_handlers.cpp:1095 and 1125-1126; connection.cpp:847), and seen on the air at
+the sender's peer:
+- widebatch/good_6_50_500_s1: ALPHA `[136.670] Requesting MODE_CHANGE to QPSK R1/4`, retry at 151.170;
+  BRAVO decoded the FIRST send: `[144.150] MODE_CHANGE from ALPHA: QPSK R1/4 (SNR=-20.0 dB (wire_peer),
+  fading=0.00, ...)`, displayed `peer_fading=0.00 AWGN` on an ITU Good channel.
+- ab6/A_g10_s3: ALPHA requests at 78.750, retries at 88.511; BRAVO decoded the RETRY: `[ 90.406]
+  MODE_CHANGE from ALPHA: QPSK R1/2 (SNR=-20.0 dB (wire_peer), fading=-1.00, ...)` (the gated "unknown").
+The same frame therefore says "AWGN" or "unknown" depending on which copy is heard.
+
+New, from the same logs - the SENDING station never takes a fading reading. In every run above, the
+data sender (ALPHA, the initiator) has 0 quality feeds for the whole session (1-2 feeds, all IDENT or
+non-quality); its peer's frames reach it as tone ACKs, which feed nothing. Its `fading_index_` stays at
+its default 0.0 (connection.hpp:1052) and `coherence_valid_` false: every sender-side consumer of coh(raw)
+(#9 crossing CW, #10 MODE_CHANGE CW + wire byte, #11, #12 resend hold, #13 control retry spacing) runs
+on "AWGN, never measured" - the 0.00 on the wire in (c) is that default, not a measurement. (The
+sender's display `local_fading=0.00 AWGN` reads its modem, which also measured nothing.)
+
+(d) connection.hpp:917 "AWGN class => UINT32_MAX": the comment is WRONG (code reading; no log line
+prints this Tc). `connectSnrPoolTcMs()` passes `doppler_hz = 0` when no verdict is valid ->
+`retxTroughDopplerHz` (connection_policy_arq.hpp:269-276) returns `designDopplerForFadingIndex(coh)`,
+which is 0.1 Hz for every index < 0.76 (connection_policy_channel.hpp:27-29) -> `coherenceTimeMsForDoppler
+(0.1)` = 4230 ms (pinned by tests/test_connection_policy.cpp:676). UINT32_MAX is returned only for a
+Doppler <= 0, which the design-Doppler path never produces: AWGN and Good cluster the pool identically
+(4230 ms; wire freshness 3 x 4230 ms).
+
+For the CFAR change this means: the AWGN/fading class must be computed on the RECEIVING side from fresh
+readings, and the change cannot rest on `fading_index_` as it flows today - in session it is the
+handshake value (receiver) or a never-measured 0.0 (sender). Feeding the decoder's own per-frame
+readings (the temporal index of each MC-DPSK frame, the LTS index / verdict of each OFDM burst) into the
+protocol layer is a prerequisite, a separate change of its own.
