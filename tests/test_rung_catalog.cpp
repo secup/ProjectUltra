@@ -76,35 +76,35 @@ double miCodeGapBits(uint8_t rung) {
 }
 float latentThetaForRung(uint8_t idx) {
     switch (idx) {
-        case 1: return 4.9f;
-        case 2: return 7.3f;
-        case 3: return 10.3f;
-        case 4: return 12.3f;
-        case 5: return 14.7f;
-        case 6: return 17.1f;
-        case 7: return 13.7f;
-        case 8: return 17.8f;
-        case 9: return 19.5f;
-        case 10: return 22.3f;
-        case 11: return 24.5f;
-        case 12: return 25.7f;
+        case 1: return 3.7f;
+        case 2: return 5.5f;
+        case 3: return 7.9f;
+        case 4: return 9.6f;
+        case 5: return 11.7f;
+        case 6: return 13.4f;
+        case 7: return 10.5f;
+        case 8: return 13.9f;
+        case 9: return 15.7f;
+        case 10: return 17.7f;
+        case 11: return 19.4f;
+        case 12: return 21.3f;
         default: return 99.0f;
     }
 }
 float latentNarrowThetaForRung(uint8_t idx) {
     switch (idx) {
-        case 1: return -2.0f;
-        case 2: return 0.2f;
-        case 3: return 2.8f;
-        case 4: return 4.4f;
-        case 5: return 7.4f;
-        case 6: return 9.4f;
-        case 7: return 7.8f;
-        case 8: return 11.0f;
-        case 9: return 13.0f;
-        case 10: return 17.8f;
-        case 11: return 19.6f;
-        case 12: return 22.0f;
+        case 1: return -4.0f;
+        case 2: return -0.7f;
+        case 3: return 1.6f;
+        case 4: return 3.1f;
+        case 5: return 5.7f;
+        case 6: return 7.1f;
+        case 7: return 5.7f;
+        case 8: return 8.6f;
+        case 9: return 10.2f;
+        case 10: return 13.3f;
+        case 11: return 15.6f;
+        case 12: return 17.4f;
         default: return 99.0f;
     }
 }

@@ -71,6 +71,8 @@ inline constexpr float kNoRungDb = 99.0f;
 inline constexpr double kMiGapJointBits = 0.045;
 // The latent controller's logistic slopes (/dB), one per link geometry: the median of the measured
 // per-rung fits (latent_rate_controller.hpp). A property of the channel geometry, not of a rung.
+// Held at the 2026-11-08 values with the 2026-12-11 theta re-measure; that sweep's medians are ~0.50
+// wide and ~0.41 at 500 Hz, to be A/B'd as their own arm.
 inline constexpr float kThetaSlopeWidePerDb = 0.41f;
 inline constexpr float kThetaSlopeNarrowPerDb = 0.29f;
 
@@ -181,29 +183,29 @@ inline constexpr float kOff = kRungDisabledDb;
 inline constexpr OfdmRung kOfdm[] = {
     // id               mod                rate            eta     MI gap  meas.  theta W theta N crest
     //   connect: AWGN    Good    Moderate     500 Hz
-    {kRungIdxQpskR14,  Modulation::QPSK,  CodeRate::R1_4,  3.8f,  0.090, true,   4.9f,  -2.0f, -3.76f,
+    {kRungIdxQpskR14,  Modulation::QPSK,  CodeRate::R1_4,  3.8f,  0.090, true,   3.7f,  -4.0f, -3.76f,
      {8.0f,  8.0f,  14.0f}, kOff},
-    {kRungIdxQpskR12,  Modulation::QPSK,  CodeRate::R1_2,  4.7f,  0.050, true,   7.3f,   0.2f, -3.34f,
+    {kRungIdxQpskR12,  Modulation::QPSK,  CodeRate::R1_2,  4.7f,  0.050, true,   5.5f,  -0.7f, -3.34f,
      {10.0f, 10.0f, 18.0f}, 8.0f},
-    {kRungIdxQpskR23,  Modulation::QPSK,  CodeRate::R2_3,  6.05f, 0.040, true,  10.3f,   2.8f, -3.37f,
+    {kRungIdxQpskR23,  Modulation::QPSK,  CodeRate::R2_3,  6.05f, 0.040, true,   7.9f,   1.6f, -3.37f,
      {12.0f, 15.0f, 20.0f}, 12.0f},
-    {kRungIdxQpskR34,  Modulation::QPSK,  CodeRate::R3_4,  6.65f, 0.035, true,  12.3f,   4.4f, -2.99f,
+    {kRungIdxQpskR34,  Modulation::QPSK,  CodeRate::R3_4,  6.65f, 0.035, true,   9.6f,   3.1f, -2.99f,
      {15.0f, 20.0f, kOff}, 15.0f},
-    {kRungIdxQam8R23,  Modulation::QAM8,  CodeRate::R2_3,  9.1f,  0.055, true,  14.7f,   7.4f, -2.54f,
+    {kRungIdxQam8R23,  Modulation::QAM8,  CodeRate::R2_3,  9.1f,  0.055, true,  11.7f,   5.7f, -2.54f,
      {16.0f, 17.0f, kOff}, 17.0f},
-    {kRungIdxQam8R34,  Modulation::QAM8,  CodeRate::R3_4, 10.0f,  kMiGapJointBits, false, 17.1f, 9.4f, -2.54f,
+    {kRungIdxQam8R34,  Modulation::QAM8,  CodeRate::R3_4, 10.0f,  kMiGapJointBits, false, 13.4f, 7.1f, -2.54f,
      {kOff, kOff, kOff}, kOff},
-    {kRungIdxQam16R12, Modulation::QAM16, CodeRate::R1_2, 10.85f, kMiGapJointBits, false, 13.7f, 7.8f, -1.95f,
+    {kRungIdxQam16R12, Modulation::QAM16, CodeRate::R1_2, 10.85f, kMiGapJointBits, false, 10.5f, 5.7f, -1.95f,
      {kOff, kOff, kOff}, kOff},
-    {kRungIdxQam16R23, Modulation::QAM16, CodeRate::R2_3, 11.75f, 0.040, true,  17.8f,  11.0f, -1.94f,
+    {kRungIdxQam16R23, Modulation::QAM16, CodeRate::R2_3, 11.75f, 0.040, true,  13.9f,   8.6f, -1.94f,
      {kOff, 26.0f, kOff}, kOff},
-    {kRungIdxQam16R34, Modulation::QAM16, CodeRate::R3_4, 12.3f,  0.035, true,  19.5f,  13.0f, -1.97f,
+    {kRungIdxQam16R34, Modulation::QAM16, CodeRate::R3_4, 12.3f,  0.035, true,  15.7f,  10.2f, -1.97f,
      {kOff, 27.0f, kOff}, kOff},
-    {kRungIdxQam32R23, Modulation::QAM32, CodeRate::R2_3, 15.5f,  0.050, true,  22.3f,  17.8f, -1.25f,
+    {kRungIdxQam32R23, Modulation::QAM32, CodeRate::R2_3, 15.5f,  0.050, true,  17.7f,  13.3f, -1.25f,
      {kOff, 28.0f, kOff}, kOff},
-    {kRungIdxQam64R23, Modulation::QAM64, CodeRate::R2_3, 17.4f,  0.030, true,  24.5f,  19.6f, -0.50f,
+    {kRungIdxQam64R23, Modulation::QAM64, CodeRate::R2_3, 17.4f,  0.030, true,  19.4f,  15.6f, -0.50f,
      {kOff, 30.0f, kOff}, kOff},
-    {kRungIdxQam64R34, Modulation::QAM64, CodeRate::R3_4, 17.95f, 0.030, true,  25.7f,  22.0f, -0.49f,
+    {kRungIdxQam64R34, Modulation::QAM64, CodeRate::R3_4, 17.95f, 0.030, true,  21.3f,  17.4f, -0.49f,
      {kOff, 32.0f, kOff}, kOff},
 };
 inline constexpr std::size_t kOfdmCount = sizeof(kOfdm) / sizeof(kOfdm[0]);

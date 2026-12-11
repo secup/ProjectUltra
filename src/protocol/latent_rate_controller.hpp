@@ -118,6 +118,16 @@ inline bool latentStartupProbeAllowedByOperator() {
 // arbitrary units as the latent x. The absolute scale is IRRELEVANT (it cancels); only the
 // spacing carries information.
 //
+// RE-MEASURED 2026-12-11 (BUG-FADING-THETA-TAIL-BIASED; A/B pending): the catalog's theta_wide_db
+// now holds the ITU Good 50 %-FER points of tools/latent_anchor_sweep.py on the fixed simulator
+// (SimulatedChannel no longer holds each faded frame's last 18.7 ms), every rung incl. 32/64QAM,
+// 6 seeds x 24 frames per 2 dB point: QPSK R1/4 3.7, R1/2 5.5, R2/3 7.9, R3/4 9.6, 8PSK R2/3 11.7,
+// R3/4 13.4, 16QAM R1/2 10.5, R2/3 13.9, R3/4 15.7, 32QAM R2/3 17.7, 64QAM R2/3 19.4, R3/4 21.3 dB.
+// Most of the 1.2-5.1 dB shift was already stale on main (PHY changes since 2026-11-08); the tail
+// fix is 0.4-0.7 dB of it (1.3-1.6 on 32/64QAM). The slope stays 0.41 (measured median now ~0.50,
+// a separate arm). docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md, addendum 2026-12-11. The tables
+// below are the 2026-11-08 measurement, kept as its record.
+//
 // MEASURED FOR EVERY RUNG on the current PHY (measured-noise LLRs; the CFO chain correct
 // for a real dial offset) at PRODUCTION geometry — measure_ack_fer
 // --geometry production (QPSK cw8 / 8PSK cw12 / 16QAM cw16, MEDIUM CP) --preroll-ms 300
@@ -197,6 +207,12 @@ inline float latentSeedXForRung(uint8_t idx) {
 }
 
 // ── 500 Hz LINK MODEL (OFDM_NARROW) ─────────────────────────────────────────
+//
+// RE-MEASURED 2026-12-11 (A/B pending): theta_narrow_db holds the same method's thetas on the fixed
+// simulator (ML at the shared slope 0.29, grid -8..28 dB, 6 seeds x 24 frames): QPSK R1/4 -4.0,
+// R1/2 -0.7, R2/3 1.6, R3/4 3.1, 8PSK R2/3 5.7, R3/4 7.1, 16QAM R1/2 5.7, R2/3 8.6, R3/4 10.2,
+// 32QAM R2/3 13.3, 64QAM R2/3 15.6, R3/4 17.4 dB (free-fit slope median now ~0.41; 0.29 held, a
+// separate arm). The table below is the earlier measurement.
 //
 // The table above is a WIDEBAND measurement: 59 carriers over 2.8 kHz, where a fade takes part of
 // the band and the frame's other carriers carry it. A 500 Hz channel fades FLAT, so a rung's FER

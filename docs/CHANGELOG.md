@@ -13,6 +13,24 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The latent controller's fading thetas re-measured on the fixed simulator (A/B pending)
+
+**What was wrong.** The latent rate controller's ITU Good 50 %-FER points (`theta_wide_db`) and its 500 Hz set
+(`theta_narrow_db`) were measured on a `SimulatedChannel` that held each faded frame's last 18.7 ms
+(BUG-FADING-THETA-TAIL-BIASED) and, more, on the PHY of 2026-11-08: re-measured, every Good theta sits 1.2-5.1 dB
+lower (500 Hz 0.9-4.6 dB), the dense rungs most. The controller reads only their spacing, so the stale table
+made the dense rungs look 3-5 dB further away than they are.
+
+**What changed.** `rung_catalog.hpp`: both theta columns set to the re-measured values (table and method in
+`docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md`, addendum 2026-12-11; 144 frames per SNR point, every rung incl.
+32/64QAM). The slopes (0.41 wide, 0.29 at 500 Hz) are unchanged in this change; the sweep's medians are ~0.50 and
+~0.41, a separate arm. `latent_rate_controller.hpp`: dated notes over the old tables. `tests/test_rung_catalog.cpp`:
+the frozen theta tables follow. Attribution, measured on a pre-fix build: the tail fix itself is 0.4-0.7 dB of
+theta (1.3-1.6 on 32/64QAM, ~0-0.4 at 500 Hz); the rest was already stale on main.
+
+**Verification.** ctest on Windows MSVC Release: 218/218 (RungCatalog with the new frozen tables, LatentRateController, ConnectionAdaptive, RxAuthority; the ten engine-trace fixtures still replay record for record: no recorded session's ACK changes, they are short and climb on EVM, so they neither support nor refute the table). **A/B pending:** GUI A/B against truth-align
+(mac dev) before this merges. 8PSK R3/4 (0/144 lost at Good 24 dB) is a re-enable candidate for its own A/B.
+
 ## 2026-12-11: The channel SNR's last fading outliers - a late join in the wrong slot, a chance-high noise gap, a judge stricter than the claims
 
 **What broke:** after the simulator latency fix (next entry) the fading certification still failed three

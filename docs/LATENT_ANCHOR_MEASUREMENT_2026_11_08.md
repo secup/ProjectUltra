@@ -118,3 +118,62 @@ but each failure costs the GUI resends, anchors and craters). It stays default-o
 - The controller observes groups of correlated frames; the frame-level FER here is the right
   per-frame quantity, and the controller's tempering (n_eff 2.2 per 5-frame group) handles the
   correlation.
+
+## Addendum 2026-12-11: re-measured on the fixed simulator (A/B pending)
+
+**Why.** `SimulatedChannel` held each faded frame's last 18.7 ms (BUG-SIMCHANNEL-FADED-TAIL-HELD, fixed in
+a9b78afc), so every fading anchor here was measured on frames with a damaged tail (BUG-FADING-THETA-TAIL-BIASED).
+Re-measured on truth-align a9b78afc, Windows MSVC Release.
+
+**Method.** Wideband: `tools/latent_anchor_sweep.py` unchanged (production geometry, `--preroll-ms 300 --cfo-hz 7.3`,
+6 seeds 11-89 x 24 frames = **144 frames per SNR point**, 2 dB grid), 24 workers, 1458 cells, 0 errors. Where the
+sweep's fixed grid starts below a rung's 50 % point (8PSK R3/4, 16QAM R1/2, R2/3, R3/4) three points 6 dB lower
+were added with the same command and seeds; 32QAM R2/3 and 64QAM R2/3, R3/4 (not in the sweep) with the same
+command at 10-34 dB. theta = the logit-interpolated 50 %-FER point, as section 1. 500 Hz: the method of
+`latent_rate_controller.hpp` (`--waveform narrow --geometry production --config data4_full --preroll-ms 200
+--cfo-hz 7.3 --tx-peak 0.5 --peak-control`, ITU Good), grid widened to -8..28 dB, the same 6 seeds x 24 frames,
+theta by maximum likelihood at the shared slope 0.29 with the controller's success clamps [0.035, 0.965].
+
+| rung | Good old | Good new | change | Moderate new | 500 Hz old | 500 Hz new | change |
+|---|---|---|---|---|---|---|---|
+| QPSK R1/4 | 4.9 | 3.7 | -1.2 | 3.8 | -2.0 | -4.0 | -2.0 |
+| QPSK R1/2 | 7.3 | 5.5 | -1.8 | 6.2 | 0.2 | -0.7 | -0.9 |
+| QPSK R2/3 | 10.3 | 7.9 | -2.4 | 8.4 | 2.8 | 1.6 | -1.2 |
+| QPSK R3/4 | 12.3 | 9.6 | -2.7 | 9.7 | 4.4 | 3.1 | -1.3 |
+| 8PSK R2/3 | 14.7 | 11.7 | -3.0 | 11.9 | 7.4 | 5.7 | -1.7 |
+| 8PSK R3/4 | 17.1 | 13.4 | -3.7 | 13.6 | 9.4 | 7.1 | -2.3 |
+| 16QAM R1/2 | 13.7 | 10.5 | -3.2 | 11.0 | 7.8 | 5.7 | -2.1 |
+| 16QAM R2/3 | 17.8 | 13.9 | -3.9 | 14.4 | 11.0 | 8.6 | -2.4 |
+| 16QAM R3/4 | 19.5 | 15.7 | -3.8 | 15.8 | 13.0 | 10.2 | -2.8 |
+| 32QAM R2/3 | 22.3 | 17.7 | -4.6 | 18.3 | 17.8 | 13.3 | -4.5 |
+| 64QAM R2/3 | 24.5 | 19.4 | -5.1 | 20.1 | 19.6 | 15.6 | -4.0 |
+| 64QAM R3/4 | 25.7 | 21.3 | -4.4 | 22.3 | 22.0 | 17.4 | -4.6 |
+
+Moderate sits 0.1-1.0 dB above Good on every rung (the Good thetas still serve it, as section 1 found).
+
+**Slopes** (20-70 % band fit). Good: 0.49 0.38 0.52 0.52 0.54 0.41 0.43 0.52 0.53 0.47 0.49 0.53, median ~0.50
+(the controller holds 0.41). 500 Hz free ML fits: 0.38 0.45 0.42 0.40 0.42 0.39 0.44 0.41 0.41 0.43 0.40 0.36,
+median ~0.41 (the controller holds 0.29). The slopes are left for their own A/B arm.
+
+**Residuals** (measured FER minus the band logistic, at every point with 3-97 % FER; mean (residual/s.e.)^2 per
+rung, Good QPSK R1/4 .. 16QAM R3/4): 0.9 3.3 0.8 1.3 0.6 1.7 2.6 0.8 1.5; Moderate 2.0 2.7 0.9 1.3 1.4 2.7 2.0
+0.6 0.4. The largest misfits are in the tails (QPSK R1/2 Good +9.7 pp at 2 dB, -8.2 at 8 dB; 16QAM R1/2 +8.7 at
+6 dB; 8PSK R3/4 -8.1 at 16 dB), a waterfall flatter than the logistic far from theta. The interpolated theta,
+the band fit and the free ML fit agree within 0.3 dB on every wideband rung.
+
+**Attribution: most of the shift is not the tail fix.** The same command and seeds on a pre-fix build (main's
+PHY and simulator, b10b0dab), ITU Good, FER pre-fix -> fixed: QPSK R2/3 8 dB 56 -> 49 %, 8PSK R2/3 12 dB 51 -> 46,
+16QAM R2/3 14 dB 58 -> 49, 18 dB 14 -> 11, 32QAM R2/3 18 dB 60 -> 45, 64QAM R2/3 20 dB 61 -> 42; 500 Hz
+8PSK R2/3 6 dB 43 -> 42, 16QAM R2/3 8 dB 51 -> 47. Through the slopes the tail fix is worth 0.4-0.7 dB of theta
+on QPSK-16QAM, 1.3-1.6 dB on 32/64QAM and ~0-0.4 dB at 500 Hz; the rest (1-3.5 dB) was already stale on main:
+this table predates PHY changes such as the two-sided Wiener interpolation (2026-12-03). So the candidate is the
+whole table, not a tail correction.
+
+**8PSK R3/4 (candidate, its own A/B).** ITU Good: 0/144 frames lost at 24 dB (5/144 at 22, 6/144 at 20,
+14/144 at 18; theta 13.4, slope 0.41); 2/144 at 24 dB on the pre-fix build. The "38.9 % FER @ 24 dB" that keeps it
+disabled (`docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md`) belongs to a much older PHY. All its connect anchors are
+`kOff`, so it is commandable nowhere: re-enabling it is a separate change with its own GUI A/B.
+
+**State.** `theta_wide_db` and `theta_narrow_db` in `rung_catalog.hpp` carry the new values on
+`win/theta-2026-12-11` (off truth-align a9b78afc); the slopes are unchanged. Shipping waits on the GUI A/B
+against truth-align.

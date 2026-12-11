@@ -62,6 +62,13 @@ changes the rungs' SPACING, which the controller's one latent offset cannot abso
 Good thetas sit too high. AWGN anchors and the EVM thresholds (GUI-gate frames, AWGN harness runs) are
 unaffected. **Next:** re-run the Good/Moderate half of the latent sweep on the fixed simulator, refit
 theta, re-check 8PSK R3/4 on fading, then a GUI A/B (Good/Moderate 12-24 dB, 3 seeds).
+**Measured 2026-12-11 (Windows, a9b78afc; A/B pending):** the full re-measure is in the addendum of
+`docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md`; `win/theta-2026-12-11` carries it. Every Good theta moves down
+1.2-5.1 dB (500 Hz 0.9-4.6 dB), but MOST OF THE SHIFT WAS ALREADY STALE ON MAIN: the same command and seeds on
+a pre-fix build put the tail fix at 0.4-0.7 dB of theta on QPSK-16QAM, 1.3-1.6 dB on 32/64QAM and ~0-0.4 dB at
+500 Hz (e.g. 16QAM R2/3 18 dB 14 -> 11 % FER on the sweep's command: production geometry, 7.3 Hz CFO, preroll
+300; the 36.8 -> 16.0 % above is a different command line). 8PSK R3/4 Good 24 dB: 0/144 lost (2/144 pre-fix):
+a re-enable candidate for its own A/B.
 
 ### BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED (open, 2026-12-10; found in the SNR-SANITY A/B) — P2: a DQPSK session at in-band 1-3 dB never crosses up to OFDM
 **Symptom:** GUI AWGN 2 dB seed 43 (cc7e8b9d): the receiver climbed 16-FSK-F -> DQPSK, and from then on
