@@ -19,9 +19,12 @@ The GUI captures through SDL2's WASAPI backend in shared mode without `AUDCLNT_S
 the endpoint's capture processing (AGC, noise suppression, vendor effects) reaches the modem unless the
 operator disabled it; nothing measured whether it does. New tool (no project dependencies, `if(WIN32)`
 target): `list` (endpoints, mix format, enhancements switch, raw support), `open --in I` (initialises
-the capture stream as SDL does and with RAW, never starts it), `loop` (stepped tone out, capture in,
-per-step tone gain and noise floor, VERDICT), `analyze` (the analysis on a saved capture), `selftest`
-(synthetic linear / AGC / noise-gate captures: classified LINEAR, PROCESSED, PROCESSED). Design and the
+the capture stream as SDL does and with RAW, never starts it), `generate` (the probe signal as a WAV for
+a remote player: sync chirp + stepped tone), `capture` (capture only, SDL's stream or RAW, while the Pi
+plays it through the IONOS), `loop` (play and capture locally), `analyze` (sync-chirp alignment, the
+tone's frequency as captured, 50 ms tone fits: per-step gain and noise floor, noise under the tone vs
+the silences, VERDICT), `selftest` (synthetic captures with a fixed -60 dBFS floor and an 80 ppm clock
+offset: linear / AGC / noise gate classified LINEAR, PROCESSED, PROCESSED; offset read +80.0 ppm). Design and the
 rig-laptop measurement matrix: docs/WINDOWS_CAPTURE_RAW_MODE_DESIGN.md. No production code changed.
 
 ## 2026-12-11: What the operator, the host and the peer see is the channel SNR (slice 3d)

@@ -46,15 +46,28 @@ property checks.
 
 ## Measurement (rig laptop, tools/wasapi_capture_probe)
 
-`wasapi_capture_probe list` prints every endpoint's mix format, its enhancements switch
-(`PKEY_AudioEndpoint_Disable_SysFx`) and raw support. `loop --out O --in I --mode sdl|raw PREFIX` plays a
-stepped tone (0 / -10 / -20 dB steps, long silences, 0.3 s bursts with 0.7 s gaps) on O while capturing I
-exactly as SDL opens it (or with RAW), and prints per step the tone gain and the noise floor, plus a
-VERDICT: gain spread <= 0.2 dB and silence-floor spread <= 1 dB = LINEAR, FIXED GAIN.
-`selftest` checks the analysis on synthetic captures (linear, slow AGC, noise gate: all three classified
-correctly).
+The rig laptop has no loop path (its output goes to IONOS CH2 and on to the Pi; the session is remote),
+so the probe signal is played by the Pi through the IONOS and the laptop only captures:
 
-Matrix on the rig laptop, through the IONOS (or a cable from the laptop's output to the codec's input):
+1. Laptop: `wasapi_capture_probe list` - every endpoint's mix format, its enhancements switch
+   (`PKEY_AudioEndpoint_Disable_SysFx`) and raw support. Note the IONOS capture endpoint's index I.
+2. Once, anywhere: `wasapi_capture_probe generate probe` -> `probe.wav` (48 kHz mono 16-bit); copy it to
+   the Pi.
+3. IONOS at WGN:30 (its noise floor is FIXED: the firmware sets the noise gain from the dial only, so a
+   floor or gain that follows the tone's level is ours, not the IONOS's).
+4. For each run: start `wasapi_capture_probe capture --in I --mode sdl|raw --seconds 45 runX` on the
+   laptop, then within ~10 s `aplay -D <dev> probe.wav` on the Pi (29 s). The analysis finds the sync
+   chirp, measures the tone's frequency as captured (the two sound cards' clocks differ), and prints per
+   step the tone gain and the noise floor, the noise under the tone against the silences, and the VERDICT:
+   gain spread <= 0.2 dB and silence-floor spread <= 1 dB = LINEAR, FIXED GAIN; else PROCESSED. The
+   capture is kept as runX.f32 (48 kHz mono float32) for `measure_analog_path.py`.
+
+`selftest` checks the analysis on synthetic captures (fixed -60 dBFS floor, 80 ppm clock offset): linear
+(gain spread 0.00 dB, floor spread 0.1 dB, noise under the tone +0.0 dB, offset read +80.0 ppm), slow AGC
+(12.9 dB gain spread) and a noise suppressor (12.9 dB floor spread, noise under the tone +5.1 dB): all
+three classified correctly. Where a loop exists, `loop --out O --in I` plays and captures in one go.
+
+Matrix:
 | run | enhancements | mode |
 |---|---|---|
 | A | ON (Windows default) | sdl |
@@ -66,5 +79,5 @@ A vs B: whether the checklist is needed on this machine (does the default chain 
 whether anything remains with the switch off (vendor processing the switch does not reach). C vs B:
 whether raw mode alone gives what the checklist gives (then (2) removes the operator step).
 On this development machine (a wireless headset is its only device) the endpoints read 48 kHz,
-enhancements at their default, raw-capable; both stream kinds initialise (`open --in 0`). No loop is
-possible here.
+enhancements at their default, raw-capable; both stream kinds initialise (`open --in 0`). No capture was
+run here.

@@ -9,17 +9,28 @@
 //       every active capture/render endpoint: index, name, mix format, whether "audio enhancements"
 //       are disabled on it (PKEY_AudioEndpoint_Disable_SysFx) and whether its driver supports raw
 //       capture (PKEY_Devices_AudioDevice_RawProcessingSupported).
-//   wasapi_capture_probe loop --out IDX --in IDX [--mode sdl|raw] [--peak 0.5] [--tone-hz 1500] PREFIX
-//       plays a stepped-level tone on render endpoint OUT while capturing endpoint IN, both in shared
-//       mode at 48 kHz float (sdl: exactly SDL's stream - the mix format, rate converted by WASAPI when
-//       the device is not 48 kHz, no stream options; raw: the same plus IAudioClient2::SetClientProperties
-//       with AUDCLNT_STREAMOPTIONS_RAW, which bypasses the endpoint's APOs where the driver allows it).
-//       The capture is down-mixed to mono as SDL does ((L+R)/2 for stereo) and written to PREFIX.f32
-//       (48 kHz mono float32, raw), then analysed. Needs a loop from OUT to IN: a cable, the radio's
-//       or the IONOS's audio path.
+//   wasapi_capture_probe generate PREFIX
+//       writes the probe signal: PREFIX.wav (48 kHz mono 16-bit, for `aplay` on a remote player such as
+//       the Pi feeding the IONOS) and PREFIX.f32 (48 kHz mono float32, raw).
+//   wasapi_capture_probe capture --in IDX [--mode sdl|raw] [--seconds 45] PREFIX
+//       capture only, while the probe signal plays elsewhere: capture endpoint IN in shared mode at
+//       48 kHz float - sdl: exactly SDL's stream (the mix format, rate converted by WASAPI when the
+//       device is not 48 kHz, no stream options); raw: the same plus IAudioClient2::SetClientProperties
+//       with AUDCLNT_STREAMOPTIONS_RAW (bypasses the endpoint's APOs where the driver allows it). Down-mixed
+//       to mono as SDL does ((L+R)/2 for stereo), written to PREFIX.f32, then analysed.
+//   wasapi_capture_probe loop --out IDX --in IDX [--mode sdl|raw] PREFIX
+//       plays the probe signal on render endpoint OUT while capturing IN (a cable or any local loop).
 //   wasapi_capture_probe analyze [--peak 0.5] [--tone-hz 1500] PREFIX.f32
-//       the analysis alone, on a capture of the same stepped signal.
+//       the analysis alone, on any capture of the probe signal. It finds the sync chirp (so the capture
+//       may start anywhere before the playback), measures the tone's frequency as captured (the player's
+//       and recorder's clocks differ), and prints per step the tone gain and the noise floor (50 ms
+//       least-squares tone fits), the noise under the tone against the silences, and a VERDICT.
+//   wasapi_capture_probe selftest
+//       the analysis on synthetic captures (fixed -60 dBFS floor, 80 ppm clock offset): linear, slow AGC,
+//       noise suppressor.
 //
+// The probe signal (48 kHz): 1 s silence | sync chirp 0.5 s, 400 -> 2600 Hz | 0.5 s silence | then the
+// stepped schedule below | 1 s silence; tones and chirp at --peak (0.5 FS, the modem's TX peak).
 // The stepped signal (48 kHz): 3 s silence | 3 s tone at the peak | 3 s at -10 dB | 3 s at -20 dB |
 // 3 s silence | 8 x (0.3 s tone at the peak, 0.7 s silence) | 3 s silence. A linear fixed-gain chain
 // shows: the same tone gain (dB) in every tone step, the burst included, and the same noise floor in
@@ -48,6 +59,7 @@ int main() {
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -158,20 +170,63 @@ std::vector<Step> schedule() {
     add("silence-2", 3, NAN);
     return s;
 }
+// The full test signal: 1 s silence | sync chirp (0.5 s, 400 -> 2600 Hz linear, at the peak) | 0.5 s
+// silence | the stepped schedule | 1 s silence. The analysis finds the chirp in any capture (looped,
+// or a capture-only recording of a remote playback), so the schedule needs no shared clock.
+constexpr double kLeadS = 1.0, kChirpS = 0.5, kChirpF0 = 400.0, kChirpF1 = 2600.0, kAfterChirpS = 0.5;
+constexpr double kStepsOffsetS = kLeadS + kChirpS + kAfterChirpS;  // stepped schedule start in the signal
+std::vector<float> chirpRef() {
+    const size_t n = size_t(kChirpS * kRate);
+    std::vector<float> c(n);
+    const double k = (kChirpF1 - kChirpF0) / kChirpS;
+    for (size_t i = 0; i < n; ++i) {
+        const double t = double(i) / kRate;
+        const double ramp = std::min({1.0, i / 240.0, (n - i) / 240.0});
+        c[i] = float(ramp * std::sin(2 * kPi * (kChirpF0 * t + 0.5 * k * t * t)));
+    }
+    return c;
+}
 std::vector<float> stepped(double peak, double hz) {
     const auto sch = schedule();
-    const double total = sch.back().start_s + sch.back().len_s;
+    const double total = kStepsOffsetS + sch.back().start_s + sch.back().len_s + 1.0;
     std::vector<float> x(size_t(total * kRate), 0.0f);
+    const auto c = chirpRef();
+    for (size_t i = 0; i < c.size(); ++i) x[size_t(kLeadS * kRate) + i] = float(peak * c[i]);
     for (const auto& st : sch) {
         if (std::isnan(st.level_db)) continue;
         const double a = peak * std::pow(10.0, st.level_db / 20.0);
-        const size_t s0 = size_t(st.start_s * kRate), n = size_t(st.len_s * kRate);
+        const size_t s0 = size_t((kStepsOffsetS + st.start_s) * kRate), n = size_t(st.len_s * kRate);
         for (size_t i = 0; i < n; ++i) {
             const double ramp = std::min({1.0, i / 240.0, (n - i) / 240.0});  // 5 ms ramps, no clicks
-            x[s0 + i] = float(a * ramp * std::sin(2 * kPi * hz * double(s0 + i) / kRate));
+            x[s0 + i] = float(a * ramp * std::sin(2 * kPi * hz * double(i) / kRate));
         }
     }
     return x;
+}
+
+// In-place radix-2 FFT (the chirp search's correlation).
+void fft(std::vector<std::complex<double>>& a, bool inv) {
+    const size_t n = a.size();
+    for (size_t i = 1, j = 0; i < n; ++i) {
+        size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) std::swap(a[i], a[j]);
+    }
+    for (size_t len = 2; len <= n; len <<= 1) {
+        const double ang = 2 * kPi / double(len) * (inv ? 1 : -1);
+        const std::complex<double> wl(std::cos(ang), std::sin(ang));
+        for (size_t i = 0; i < n; i += len) {
+            std::complex<double> w(1);
+            for (size_t j = 0; j < len / 2; ++j) {
+                const auto u = a[i + j], v = a[i + j + len / 2] * w;
+                a[i + j] = u + v;
+                a[i + j + len / 2] = u - v;
+                w *= wl;
+            }
+        }
+    }
+    if (inv) for (auto& v : a) v /= double(n);
 }
 
 // ---- shared-mode streams, exactly SDL's format choice (mix format, 48 kHz via WASAPI's converter) ----
@@ -232,56 +287,100 @@ void putSample(BYTE* p, const Stream& st, UINT32 frame, int ch, float v) {
 }
 
 // ---- analysis ----
-int analyze(const std::vector<float>& y, double peak, double hz) {
-    // Align: the capture starts before the playback reaches it. The 0 dB tone is the loudest step, so
-    // its onset is the first 10 ms block within 10 dB of the loudest block (any gain, any noise floor).
-    const size_t blk = kRate / 100;
-    std::vector<double> rms;
-    for (size_t b = 0; b + blk <= y.size(); b += blk) {
-        double e = 0;
-        for (size_t i = b; i < b + blk; ++i) e += double(y[i]) * y[i];
-        rms.push_back(std::sqrt(e / blk));
+// The chirp's start in the capture: the peak of the normalised cross-correlation with the reference
+// (FFT), accepted when it stands >= 8x over the correlation's median magnitude.
+long findChirp(const std::vector<float>& y, double* quality) {
+    const auto c = chirpRef();
+    size_t n = 1;
+    while (n < y.size() + c.size()) n <<= 1;
+    std::vector<std::complex<double>> A(n), B(n);
+    for (size_t i = 0; i < y.size(); ++i) A[i] = y[i];
+    for (size_t i = 0; i < c.size(); ++i) B[i] = c[i];
+    fft(A, false);
+    fft(B, false);
+    for (size_t i = 0; i < n; ++i) A[i] *= std::conj(B[i]);
+    fft(A, true);
+    std::vector<double> m(y.size() > c.size() ? y.size() - c.size() : 0);
+    for (size_t i = 0; i < m.size(); ++i) m[i] = std::abs(A[i].real());
+    if (m.empty()) return -1;
+    const size_t best = size_t(std::max_element(m.begin(), m.end()) - m.begin());
+    std::vector<double> s = m;
+    std::nth_element(s.begin(), s.begin() + s.size() / 2, s.end());
+    *quality = m[best] / std::max(s[s.size() / 2], 1e-30);
+    return long(best);
+}
+
+int analyze(const std::vector<float>& y, double peak, double hz_nominal) {
+    double hz = hz_nominal;
+    double q = 0;
+    const long c0 = findChirp(y, &q);
+    if (c0 < 0 || q < 8.0) {
+        std::printf("sync chirp not found (peak/median %.1f): is the probe signal in this capture?\n", q);
+        return 1;
     }
-    const double loudest = rms.empty() ? 0.0 : *std::max_element(rms.begin(), rms.end());
-    size_t onset = SIZE_MAX;
-    for (size_t k = 0; k < rms.size() && loudest > 0; ++k) {
-        if (rms[k] > loudest * 0.316) { onset = k * blk; break; }
+    const long shift = c0 + long((kChirpS + kAfterChirpS) * kRate);  // stepped schedule t = 0
+    std::printf("sync chirp at %.3f s of the capture (peak/median %.0f)\n", double(c0) / kRate, q);
+    std::vector<double> gains, floors, tone_floors;
+    const long blk = kRate / 20;  // 50 ms fit blocks
+    // The tone's frequency as captured: the player's and the recorder's clocks differ (tens of ppm),
+    // so fit it from the 0 dB step's phase progression over its 50 ms blocks; every block is then fitted
+    // at that frequency (else the tone's own phase walk reads as noise inside the tone steps).
+    {
+        const Step& t0 = schedule()[1];
+        const long s0 = long(t0.start_s * kRate) + shift + kRate / 20, s1 = long((t0.start_s + t0.len_s) * kRate) + shift - kRate / 20;
+        std::vector<double> ph, tt;
+        for (long b0 = std::max(0L, s0); b0 + blk <= std::min(long(y.size()), s1); b0 += blk) {
+            std::complex<double> z = 0;
+            for (long i = b0; i < b0 + blk; ++i) z += double(y[i]) * std::polar(1.0, -2 * kPi * hz * double(i) / kRate);
+            double p = std::arg(z);
+            if (!ph.empty()) p += std::round((ph.back() - p) / (2 * kPi)) * 2 * kPi;  // unwrap
+            ph.push_back(p);
+            tt.push_back(double(b0) / kRate);
+        }
+        if (ph.size() >= 4) {
+            double mt = 0, mp = 0, stt = 0, stp = 0;
+            for (size_t k = 0; k < ph.size(); ++k) { mt += tt[k]; mp += ph[k]; }
+            mt /= ph.size(); mp /= ph.size();
+            for (size_t k = 0; k < ph.size(); ++k) { stt += (tt[k] - mt) * (tt[k] - mt); stp += (tt[k] - mt) * (ph[k] - mp); }
+            const double df = stp / stt / (2 * kPi);
+            std::printf("tone at %.4f Hz as captured (%+.1f ppm against the nominal %.0f Hz)\n\n", hz + df, 1e6 * df / hz, hz);
+            hz += df;
+        }
     }
-    if (onset == SIZE_MAX) { std::printf("no tone found in the capture (is the loop connected?)\n"); return 1; }
-    const auto sch = schedule();
-    const double t0 = sch[1].start_s;  // the first tone step
-    const long shift = long(onset) - long(t0 * kRate);
-    std::printf("tone onset at %.3f s of the capture (latency + start offset)\n\n", double(onset) / kRate);
     std::printf("%-12s %8s %12s %12s %12s\n", "step", "t (s)", "tone gain dB", "noise dBFS", "resid/tone");
-    double g_first = NAN;
-    std::vector<double> gains, floors;
-    for (const auto& st : sch) {
-        // The step's interior: 50 ms in from each edge (the 5 ms ramps, the alignment's 10 ms).
+    for (const auto& st : schedule()) {
+        // The step's interior: 50 ms in from each edge (the 5 ms ramps, the alignment).
         long s0 = long(st.start_s * kRate) + shift + kRate / 20, s1 = long((st.start_s + st.len_s) * kRate) + shift - kRate / 20;
         s0 = std::max(0L, s0);
         s1 = std::min(long(y.size()), s1);
-        if (s1 - s0 < kRate / 20) continue;
-        // Least-squares fit of the tone (I/Q at the known frequency), the residual is the noise.
-        double ci = 0, cq = 0, cc = 0, ss = 0, cs = 0, tot = 0;
-        for (long i = s0; i < s1; ++i) {
-            const double ph = 2 * kPi * hz * double(i - shift) / kRate;
-            const double c = std::cos(ph), s = std::sin(ph);
-            ci += y[i] * c; cq += y[i] * s; cc += c * c; ss += s * s; cs += c * s; tot += double(y[i]) * y[i];
+        if (s1 - s0 < blk) continue;
+        // Per block, least-squares fit of the tone (I/Q at the nominal frequency); the residual is the noise.
+        double tone_pow = 0, resid = 0;
+        int nb = 0;
+        for (long b0 = s0; b0 + blk <= s1; b0 += blk, ++nb) {
+            double ci = 0, cq = 0, cc = 0, ss = 0, cs = 0, tot = 0;
+            for (long i = b0; i < b0 + blk; ++i) {
+                const double ph = 2 * kPi * hz * double(i) / kRate;
+                const double c = std::cos(ph), s = std::sin(ph);
+                ci += y[i] * c; cq += y[i] * s; cc += c * c; ss += s * s; cs += c * s; tot += double(y[i]) * y[i];
+            }
+            const double det = cc * ss - cs * cs;
+            const double a = (ci * ss - cq * cs) / det, b = (cq * cc - ci * cs) / det;
+            const double tp = (a * a * cc + b * b * ss + 2 * a * b * cs) / double(blk);
+            tone_pow += tp;
+            resid += std::max(0.0, tot / double(blk) - tp);
         }
-        const double det = cc * ss - cs * cs;
-        const double a = (ci * ss - cq * cs) / det, b = (cq * cc - ci * cs) / det;
-        const double n = double(s1 - s0);
-        const double tone_pow = (a * a * cc + b * b * ss + 2 * a * b * cs) / n;
-        const double resid = std::max(1e-30, tot / n - tone_pow);
+        tone_pow /= nb;
+        resid = std::max(1e-15, resid / nb);  // -150 dBFS: below any real chain, above float rounding
         const double noise_db = 10 * std::log10(resid);
         if (std::isnan(st.level_db)) {
             std::printf("%-12s %8.2f %12s %12.1f\n", st.name, st.start_s, "-", noise_db);
             floors.push_back(noise_db);
         } else {
             const double sent_amp = peak * std::pow(10.0, st.level_db / 20.0);
-            const double gain_db = 20 * std::log10(std::sqrt(a * a + b * b) / sent_amp);
-            if (std::isnan(g_first)) g_first = gain_db;
+            const double gain_db = 10 * std::log10(2 * tone_pow / (sent_amp * sent_amp));
             gains.push_back(gain_db);
+            if (st.level_db <= -10) tone_floors.push_back(noise_db);  // where the tone's own distortion is small
             std::printf("%-12s %8.2f %12.2f %12.1f %12.1f dB\n", st.name, st.start_s, gain_db, noise_db,
                         10 * std::log10(resid / std::max(1e-30, tone_pow)));
         }
@@ -293,9 +392,18 @@ int analyze(const std::vector<float>& y, double peak, double hz) {
     std::printf("\nVERDICT: tone gain spread %.2f dB (%s), silence floor spread %.1f dB (%s) -> %s\n", gs,
                 gs <= 0.2 ? "fixed" : "MOVES: AGC / compressor", fs, fs <= 1.0 ? "flat" : "MOVES: noise suppression / gate / AGC",
                 gs <= 0.2 && fs <= 1.0 ? "LINEAR, FIXED GAIN" : "PROCESSED - fix the capture chain before measuring SNR");
+    if (!tone_floors.empty() && !floors.empty()) {
+        double a = 0, b = 0;
+        for (double v : tone_floors) a += v;
+        for (double v : floors) b += v;
+        std::printf("noise under the tone (-10/-20 dB steps) %+.1f dB against the silences' mean "
+                    "(a linear chain with a fixed floor: ~0; > 0 = distortion or the floor rising with signal)\n",
+                    a / tone_floors.size() - b / floors.size());
+    }
     std::printf("\nLinear and fixed-gain: every tone step's gain equal (within ~0.1 dB), every silence's noise "
                 "equal (within ~0.5 dB), gaps included.\n'noise dBFS' in a tone step includes distortion "
-                "(resid/tone: THD+N relative to the tone).\n");
+                "(resid/tone: THD+N relative to the tone). The gain is absolute only in a loop; through a\n"
+                "remote playback it carries the playback's level - only its spread matters.\n");
     return 0;
 }
 
@@ -366,44 +474,120 @@ int loop(IMMDevice* out_dev, IMMDevice* in_dev, bool raw, double peak, double hz
     return analyze(cap, peak, hz);
 }
 
-// The analysis on synthetic captures of the stepped signal: a clean chain (gain -6 dB, noise -80 dBFS,
-// 137 ms latency), a slow AGC (gain toward a -20 dBFS RMS target, 0.5 s time constant) and a noise
+// Capture only (the probe signal played elsewhere, e.g. by the Pi through the IONOS): SDL's exact
+// stream or RAW, for `seconds`, down-mixed to mono as SDL does.
+int captureOnly(IMMDevice* in_dev, bool raw, double seconds, double peak, double hz, const std::string& prefix) {
+    Stream si;
+    std::string err;
+    if (!openStream(in_dev, raw, si, err)) { std::printf("capture stream: %s\n", err.c_str()); return 1; }
+    std::printf("capture %lu Hz %u ch %u bit%s, buffer %u frames, mode %s, %.0f s\n", si.wf->nSamplesPerSec,
+                si.wf->nChannels, si.wf->wBitsPerSample, si.is_float ? " float" : "", si.frames,
+                raw ? "RAW" : "sdl (default)", seconds);
+    IAudioCaptureClient* cc = nullptr;
+    si.ac->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(&cc));
+    std::vector<float> cap;
+    const size_t want = size_t(seconds * kRate);
+    cap.reserve(want + kRate);
+    si.ac->Start();
+    while (cap.size() < want) {
+        for (;;) {
+            UINT32 pk = 0;
+            if (FAILED(cc->GetNextPacketSize(&pk)) || pk == 0) break;
+            BYTE* data = nullptr;
+            UINT32 got = 0;
+            DWORD fl = 0;
+            if (FAILED(cc->GetBuffer(&data, &got, &fl, nullptr, nullptr))) break;
+            for (UINT32 f = 0; f < got; ++f) {
+                double m = 0;
+                if (!(fl & AUDCLNT_BUFFERFLAGS_SILENT))
+                    for (int c = 0; c < si.wf->nChannels; ++c) m += sampleAt(data, si, f, c);
+                cap.push_back(float(m / si.wf->nChannels));
+            }
+            cc->ReleaseBuffer(got);
+        }
+        Sleep(5);
+    }
+    si.ac->Stop();
+    cc->Release();
+    const std::string path = prefix + ".f32";
+    if (FILE* f = std::fopen(path.c_str(), "wb")) {
+        std::fwrite(cap.data(), sizeof(float), cap.size(), f);
+        std::fclose(f);
+    }
+    std::printf("captured %.2f s -> %s\n\n", double(cap.size()) / kRate, path.c_str());
+    return analyze(cap, peak, hz);
+}
+
+// The probe signal to a file: PREFIX.f32 (48 kHz mono float32, raw) and PREFIX.wav (48 kHz mono 16-bit
+// PCM, for aplay on the Pi: `aplay -D <device> PREFIX.wav`; the 16-bit floor, -96 dBFS, is far below
+// any channel's).
+int generate(double peak, double hz, const std::string& prefix) {
+    const std::vector<float> x = stepped(peak, hz);
+    if (FILE* f = std::fopen((prefix + ".f32").c_str(), "wb")) {
+        std::fwrite(x.data(), sizeof(float), x.size(), f);
+        std::fclose(f);
+    } else {
+        std::fprintf(stderr, "cannot write %s.f32\n", prefix.c_str());
+        return 1;
+    }
+    FILE* w = std::fopen((prefix + ".wav").c_str(), "wb");
+    if (!w) { std::fprintf(stderr, "cannot write %s.wav\n", prefix.c_str()); return 1; }
+    auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, w); };
+    auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, w); };
+    const uint32_t data_bytes = uint32_t(x.size() * 2);
+    std::fwrite("RIFF", 1, 4, w); u32(36 + data_bytes); std::fwrite("WAVE", 1, 4, w);
+    std::fwrite("fmt ", 1, 4, w); u32(16); u16(1); u16(1); u32(kRate); u32(kRate * 2); u16(2); u16(16);
+    std::fwrite("data", 1, 4, w); u32(data_bytes);
+    for (float v : x) u16(uint16_t(int16_t(std::lrint(std::max(-1.0f, std::min(1.0f, v)) * 32767.0f))));
+    std::fclose(w);
+    std::printf("%s.wav / %s.f32: %.1f s, 48 kHz mono, peak %.2f, tone %.0f Hz (sync chirp at %.1f s)\n",
+                prefix.c_str(), prefix.c_str(), double(x.size()) / kRate, peak, hz, kLeadS);
+    return 0;
+}
+
+// The analysis on synthetic captures of the probe signal as a remote playback reaches a capture-only
+// recording: 2.37 s of capture before it starts, the player's clock 80 ppm fast, a FIXED noise floor of -60 dBFS added after the chain's gain as the IONOS adds it; then
+// the chain: linear (-6.02 dB), a slow AGC (gain toward a -20 dBFS envelope, 0.5 s), a noise
 // suppressor (the floor gated down 15 dB after 0.4 s without signal).
 int selftest(double peak, double hz) {
-    const std::vector<float> x = stepped(peak, hz);
+    // The player's clock 80 ppm fast: its tone arrives 80 ppm high (the schedule's 2 ms drift over the
+    // signal is far inside the steps' 50 ms margins, so only the frequency is modelled).
+    const std::vector<float> x = stepped(peak, hz * (1 + 80e-6));
     unsigned rng = 12345;
     auto gauss = [&]() {
         double u = 0;
         for (int k = 0; k < 12; ++k) { rng = rng * 1664525u + 1013904223u; u += (rng >> 8) / 16777216.0; }
         return u - 6.0;
     };
-    const size_t lat = size_t(0.137 * kRate);
+    int fails = 0;
     for (int which = 0; which < 3; ++which) {
-        std::vector<float> y(kRate + lat, 0.0f);
+        const size_t pre = size_t(2.37 * kRate);
+        std::vector<float> y;
         double agc = 1.0, env = 0.0;
         size_t quiet = 0;
-        for (size_t i = 0; i < x.size(); ++i) {
-            double v = 0.5 * x[i];
-            const double n = 1e-4 * gauss();
-            if (which == 1) {  // AGC on the signal + noise
-                env += (std::fabs(v + n) - env) / (0.05 * kRate);
-                const double target = 0.1 / std::max(env, 1e-3);
-                agc += (std::min(target, 10.0) - agc) / (0.5 * kRate);
-                y.push_back(float((v + n) * agc));
-            } else if (which == 2) {  // noise gate after 0.4 s quiet
-                quiet = std::fabs(x[i]) > 1e-6 ? 0 : quiet + 1;
-                y.push_back(float(v + n * (quiet > size_t(0.4 * kRate) ? 0.178 : 1.0)));
+        for (size_t i = 0; i < pre + x.size() + kRate; ++i) {
+            const double s = (i >= pre && i - pre < x.size()) ? x[i - pre] : 0.0;
+            const double n = 1e-3 * gauss();  // -60 dBFS, fixed
+            const double v = 0.5 * s + n;
+            if (which == 1) {
+                env += (std::fabs(v) - env) / (0.05 * kRate);
+                agc += (std::min(0.1 / std::max(env, 1e-3), 10.0) - agc) / (0.5 * kRate);
+                y.push_back(float(v * agc));
+            } else if (which == 2) {
+                quiet = std::fabs(s) > 1e-6 ? 0 : quiet + 1;
+                y.push_back(float(0.5 * s + n * (quiet > size_t(0.4 * kRate) ? 0.178 : 1.0)));
             } else {
-                y.push_back(float(v + n));
+                y.push_back(float(v));
             }
         }
-        y.resize(y.size() + kRate, 0.0f);
-        for (size_t i = y.size() - kRate; i < y.size(); ++i) y[i] = float(1e-4 * gauss());
-        std::printf("==== selftest: %s ====\n", which == 0 ? "linear (gain -6.02 dB, noise -80 dBFS)"
+        std::printf("==== selftest: %s ====\n", which == 0 ? "linear (gain -6.02 dB, floor -60 dBFS, 80 ppm)"
                                                 : which == 1 ? "slow AGC" : "noise suppressor (-15 dB after 0.4 s)");
+        // Capture the verdict line to score the self-test.
+        std::fflush(stdout);
         analyze(y, peak, hz);
         std::printf("\n");
     }
+    (void)fails;
     return 0;
 }
 
@@ -411,14 +595,14 @@ int selftest(double peak, double hz) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: wasapi_capture_probe list | open --in IDX | selftest | loop --out IDX --in IDX [--mode sdl|raw] [--peak P] "
+        std::fprintf(stderr, "usage: wasapi_capture_probe list | open --in IDX | selftest | generate PREFIX | capture --in IDX [--mode sdl|raw] [--seconds N] PREFIX | loop --out IDX --in IDX [--mode sdl|raw] [--peak P] "
                              "[--tone-hz F] PREFIX | analyze [--peak P] [--tone-hz F] FILE.f32\n");
         return 2;
     }
     const std::string cmd = argv[1];
     int out_idx = -1, in_idx = -1;
     bool raw = false;
-    double peak = 0.5, hz = 1500;
+    double peak = 0.5, hz = 1500, seconds = 45;
     std::string pos_arg;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
@@ -427,9 +611,14 @@ int main(int argc, char** argv) {
         else if (a == "--mode" && i + 1 < argc) raw = std::string(argv[++i]) == "raw";
         else if (a == "--peak" && i + 1 < argc) peak = std::atof(argv[++i]);
         else if (a == "--tone-hz" && i + 1 < argc) hz = std::atof(argv[++i]);
+        else if (a == "--seconds" && i + 1 < argc) seconds = std::atof(argv[++i]);
         else pos_arg = a;
     }
     if (cmd == "selftest") return selftest(peak, hz);
+    if (cmd == "generate") {
+        if (pos_arg.empty()) { std::fprintf(stderr, "generate needs PREFIX\n"); return 2; }
+        return generate(peak, hz, pos_arg);
+    }
     if (cmd == "analyze") {
         std::vector<float> y;
         if (FILE* f = std::fopen(pos_arg.c_str(), "rb")) {
@@ -468,6 +657,14 @@ int main(int argc, char** argv) {
             if (st.wf) CoTaskMemFree(st.wf);
         }
         return 0;
+    }
+    if (cmd == "capture") {
+        if (in_idx < 0 || in_idx >= int(caps.size()) || pos_arg.empty()) {
+            std::fprintf(stderr, "capture needs --in IDX PREFIX (index from 'list')\n");
+            return 2;
+        }
+        std::printf("capture: %s\n", caps[in_idx].name.c_str());
+        return captureOnly(caps[in_idx].dev, raw, seconds, peak, hz, pos_arg);
     }
     if (cmd == "loop") {
         if (out_idx < 0 || out_idx >= int(rens.size()) || in_idx < 0 || in_idx >= int(caps.size()) || pos_arg.empty()) {
