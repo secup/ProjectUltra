@@ -1,0 +1,2 @@
+21192 ofdm-group burst=0 OFDM-CHIRP QPSK R1/2 cw=8 k=5/5 mask=0x001f proven=1 snr=[-/12.3 -/12.0 -/12.2 -/12.0 -/12.2] fading=0.03 coh=- doppler=- level=0 margin=0 done=0 -> ACK g=4 word=8 ofdm:16QAM R2/3 adv=0
+30258 ofdm-group burst=5 OFDM-CHIRP 16QAM R2/3 cw=16 k=4/4 mask=0x000f proven=1 snr=[-/14.5 -/14.6 -/14.4 -/14.5] fading=0.03 coh=- doppler=- level=0 margin=0 done=1 -> ACK g=8 word=8 ofdm:16QAM R2/3 adv=0
