@@ -13,6 +13,7 @@
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "latent_rate_controller.hpp"
 #include "evm_rate_selector.hpp"
+#include "ofdm_rate_authority.hpp"
 #include "file_transfer.hpp"
 #include "ultra/types.hpp"
 #include "fec/soft_combine.hpp"
@@ -98,15 +99,7 @@ struct ConnectionStats {
     int descriptor_mode_switches = 0;
 };
 
-// Exact counterfactual wire tuple used by the outcome-fitted rate selector: the
-// candidate rung's CW count, frame budget and airtime alongside the scored value.
-struct LatentRateCandidateGeometry {
-    LatentRateController::RungGeometry value;
-    int cw_count = 0;
-    size_t frames_per_cycle = 0;
-    uint32_t burst_airtime_ms = 0;
-    bool force_full_group_start = false;
-};
+// LatentRateCandidateGeometry: ofdm_rate_authority.hpp.
 
 /**
  * Connection Manager
@@ -1452,9 +1445,7 @@ private:
     size_t mcdpsk_probe_cap_frames_ = 0;
     int mcdpsk_probe_command_group_seq_ = -1;
     int rx_mcdpsk_margin_ = -1;  // -1 no test this burst, 0 failed, 1 passed
-    // Consecutive clean (all_ok) group verdicts at the receiver: burst-ceiling prediction and
-    // the latent selector's escalation evidence.
-    int rx_auth_clean_streak_ = 0;
+    // (The consecutive clean group verdicts at the receiver: OfdmRateAuthority::cleanStreak.)
     // GROUP-SIZE LEVER: consecutive clean (full-retire, no-hole) ack rounds at
     // the current rung; >=2 unlocks the escalated burst-airtime ceiling.
     int burst_clean_group_streak_ = 0;
@@ -1466,6 +1457,7 @@ private:
                                   uint8_t group_size = 0,
                                   bool geometry_proven = false);
     void failClosedLatentStartupProbeUnknown(const char* origin);
+    OfdmRateShared rateShared();  // the authority's view of the state Connection shares
     void resetAdaptiveDecisionState();
     void resetOfdmLadderState();
 
@@ -1536,20 +1528,15 @@ private:
     // OFDM sender: rounds without progress at one rung -> MC-DPSK (polled before the escapes).
     void maybeCrossDownOnCollapse();
 
-    // Outcome-fitted latent rate state; consumes no SNR, so no calibration
-    // offset can reach the rate decision.
-    LatentRateController latent_ctl_;
-    // Effective-SNR selector (evm_rate_selector.hpp) — per-rung counterfactual success from the
-    // decision-directed EVM of recently received frames (evm_rate_selector.hpp).
-    EvmRateSelector evm_selector_;
+    // The receiver's OFDM rung decision (ofdm_rate_authority.hpp): the outcome-fitted latent
+    // controller, the EVM selector, the clean streak, the within-frame steadiness record and the
+    // verdict clock. updateRxAuthorityCommand feeds it one group at a time.
+    OfdmRateAuthority ofdm_rate_;
     // This group's per-data-frame EVM SNR (dB, NaN = not measured), fed by the modem binding
     // before onBurstGroupReceived and consumed by the selector exactly once.
     std::vector<float> burst_obs_frame_evm_db_;
     std::vector<FrameCarrierReadings> burst_obs_frame_carriers_;
     std::vector<float> burst_obs_frame_tcv_;
-    // The last three groups' worst within-frame variation (-1: a group with an unmeasured frame).
-    std::array<float, 3> recent_group_max_tcv_{{-1.0f, -1.0f, -1.0f}};
-    size_t recent_group_tcv_count_ = 0;
     std::atomic<float> tx_papr_offset_db_{0.0f};
     std::function<float(float)> papr_offset_read_;   // setLockFreeReadHooks
     std::function<bool(bool)> id_lead_unsent_read_;
@@ -1587,8 +1574,6 @@ private:
     uint16_t tx_authority_ack_frame_mask_ = 0;
     uint8_t tx_authority_ack_move_epoch_ = 0;
     uint8_t tx_authority_ack_lowest_cmd_ = kRungIdxNone;
-    std::chrono::steady_clock::time_point goodput_last_verdict_{};
-    bool goodput_last_verdict_valid_ = false;
 
 public:
     // ANCHORED-BURST ACK BACKSTOP: the decoder accepted an expected full

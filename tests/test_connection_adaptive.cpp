@@ -686,23 +686,23 @@ struct ConnectionAdaptiveTestAccess {
     }
 
     static int latentObservations(const Connection& c) {
-        return c.latent_ctl_.observations();
+        return c.ofdm_rate_.latent().observations();
     }
 
     static int latentDecisions(const Connection& c) {
-        return c.latent_ctl_.decisions();
+        return c.ofdm_rate_.latent().decisions();
     }
 
     static bool latentHasPrior(const Connection& c) {
-        return c.latent_ctl_.havePrior();
+        return c.ofdm_rate_.latent().havePrior();
     }
 
     static float latentPosteriorMean(const Connection& c) {
-        return c.latent_ctl_.posteriorMean();
+        return c.ofdm_rate_.latent().posteriorMean();
     }
 
     static bool latentVerdictClockValid(const Connection& c) {
-        return c.goodput_last_verdict_valid_;
+        return c.ofdm_rate_.verdictClockValid();
     }
 
     static void setLatentBootstrapRung(Connection& c, uint8_t rung) {
@@ -763,7 +763,7 @@ struct ConnectionAdaptiveTestAccess {
     }
 
     static void seedLatentPrior(Connection& c, float x, float sigma_db) {
-        c.latent_ctl_.seedPrior(x, sigma_db);
+        c.ofdm_rate_.latent().seedPrior(x, sigma_db);
         c.latent_bootstrap_rung_ = kRungIdxNone;
     }
 

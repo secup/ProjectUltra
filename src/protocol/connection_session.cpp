@@ -976,8 +976,7 @@ void Connection::enterConnected(bool automatic_rate_allowed) {
     rx_steady_channel_ = false;
     peer_reports_steady_ = false;
     burst_obs_frame_tcv_.clear();
-    recent_group_max_tcv_ = {{-1.0f, -1.0f, -1.0f}};
-    recent_group_tcv_count_ = 0;
+    ofdm_rate_.resetRecentGroupTcv();
     escape_silence_hold_logged_ = false;
     probation_.reset();
     up_crossing_held_groups_ = -1;
@@ -1058,7 +1057,7 @@ void Connection::enterDisconnected(const std::string& reason) {
     rx_rebase_voice_seq_seen_ = -1;
     rx_authority_cmd_ = 0;
     tx_authority_last_obeyed_ = 0;
-    rx_auth_clean_streak_ = 0;
+    ofdm_rate_.cleanStreak() = 0;
     burst_channel_measured_ = false;
     last_applied_mode_change_valid_ = false;  // MODE_CHANGE dedup is session-scoped
     close_.resetCloser();
