@@ -5,7 +5,10 @@
 #include "sync/acquisition_mode.hpp"
 #include "streaming_decode_internal.hpp"  // FrameSampleRequirement
 #include "streaming_decode_policy.hpp"
-#include "sync/signal_policy.hpp"
+#include "sync/cfo_policy.hpp"             // chirp phantom bound
+#include "sync/light_sync_policy.hpp"      // light-LTS thresholds
+#include "sync/lts_pair_noise_law.hpp"     // the connected search's false-lock budget
+#include "sync/training_start_policy.hpp"  // classifyDetectedTrainingStart
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "ultra/in_band.hpp"

@@ -1,6 +1,6 @@
 #include "sync/cfo_tracker.hpp"
 
-#include "sync/signal_policy.hpp"   // limitConnectedCFODrift + kMaxSyncCFODriftHz
+#include "sync/cfo_policy.hpp"   // limitConnectedCFODrift + kMaxSyncCFODriftHz
 #include "ultra/logging.hpp"        // LOG_MODEM
 
 #include <cmath>

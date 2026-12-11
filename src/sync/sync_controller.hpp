@@ -16,7 +16,7 @@
 #include "waveform/waveform_interface.hpp"   // IWaveform, SyncResult, SampleSpan
 #include "protocol/frame_v2.hpp"             // protocol::v2::ControlFrame::BurstHeaderInfo
 #include "sync/frame_arrival_policy.hpp"     // WarmSyncPhase + warm-sync timing helpers
-#include "sync/signal_policy.hpp"            // LightSyncThresholds + light-sync acceptance
+#include "sync/light_sync_policy.hpp"        // LightSyncThresholds + light-sync acceptance
 #include "sync/sync_ring_buffer.hpp"         // SyncRingBuffer — the owned audio ring
 
 #include <cstddef>

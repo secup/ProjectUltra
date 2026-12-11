@@ -905,8 +905,8 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
 
 ### BUG-CFO-DRIFT-NOT-FOLLOWED-ON-AIR (open, 2026-12-01; downgraded by measurement) — P3: kChirpTrustCorr (0.85) is a simulator-SNR prototype
 
-**UPDATE 2026-12-06 (triage):** unchanged: `kChirpTrustCorr = 0.85` (`signal_policy.hpp:42`) still gates
-the median vote (`cfo_tracker.hpp:191-192`) and the low-confidence clamp (`signal_policy.hpp:348-371`);
+**UPDATE 2026-12-06 (triage):** unchanged: `kChirpTrustCorr = 0.85` (`cfo_policy.hpp:22`) still gates
+the median vote (`cfo_tracker.hpp:192-193`) and the low-confidence clamp (`cfo_policy.hpp:60-88`);
 e44be0f0 (a CFO step proven by the CRC of the frame that failed) added a step path but no on-air vote.
 Next unchanged.
 

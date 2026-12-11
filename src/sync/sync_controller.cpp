@@ -1,4 +1,5 @@
 #include "sync/sync_controller.hpp"
+#include "sync/digital_silence.hpp"  // kDigitalSilenceRms
 #include <atomic>
 
 #include "ultra/logging.hpp"   // LOG_MODEM (shared logging header; src/sync already uses LOG_SYNC)

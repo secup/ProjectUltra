@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sync/signal_policy.hpp"   // PilotCFOUpdate (return type of ingestPilotCfo)
+#include "sync/cfo_policy.hpp"   // PilotCFOUpdate (return type of ingestPilotCfo)
 
 #include <algorithm>
 #include <array>

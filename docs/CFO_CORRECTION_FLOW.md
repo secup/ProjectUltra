@@ -528,7 +528,7 @@ symbols.
 | `src/sync/chirp_sync.hpp` | Chirp generation, `ChirpSync::detectDualChirp` (the only chirp CFO estimator) |
 | `src/sync/cfo_acquisition.hpp` | The acquisition range (+-100 Hz wideband, +-50 Hz narrowband), INV-CFO-008 |
 | `src/sync/cfo_tracker.hpp/.cpp` | `CFOTracker`: tracked value, chirp arbitration, chirp median, CFO step, certification / revocation, `ingestPilotCfo` |
-| `src/sync/signal_policy.hpp` | `limitConnectedCFODrift`, `connectedAnchorCFOSeed`, `combinePilotCFO`, `chirpMultipathPhantomBoundHz`, `kChirpTrustCorr` |
+| `src/sync/cfo_policy.hpp` | `limitConnectedCFODrift`, `connectedAnchorCFOSeed`, `combinePilotCFO`, `chirpMultipathPhantomBoundHz`, `kChirpTrustCorr` (namespace `signal_policy`; `sync/signal_policy.hpp` includes it) |
 | `src/ofdm/lts_cfo_update.hpp` | LTS frame-correction decision (significance test, MMSE gain, prior sigma) |
 | `src/ofdm/cpe_cfo.hpp` | Frame CFO from the CPE trajectory; the certificate tests (`certifies`, `confirms`) |
 | `src/ofdm/ofdm_stream_processor.cpp` | `OFDMDemodulator::setFrequencyOffset()`, `setFrequencyOffsetWithPhase()`, `setCfoPriorSigmaHz()`, `processPresynced()`, `getFrequencyOffset()`, `getFrameCfoMeasurement()` |

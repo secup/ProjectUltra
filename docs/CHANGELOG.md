@@ -13,6 +13,44 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Sync and acquisition, `signal_policy.hpp` split by responsibility (Layer 2 slice 2)
+
+Moves and includes only: every declaration left `src/sync/signal_policy.hpp` unchanged, in its
+namespace (`ultra::sync::signal_policy`), for one of six headers:
+- `sync/cfo_policy.hpp` - the chirp / pilot CFO clamps (`kMaxSyncCFODriftHz`, `kMaxPilotCFODriftHz`),
+  `kChirpTrustCorr`, the multipath phantom bound (`chirpMultipathPhantomBoundHz`,
+  `kWidebandChirpPhantomBoundHz`), `limitConnectedCFODrift`, `connectedAnchorCFOSeed`, `combinePilotCFO`;
+- `sync/light_sync_policy.hpp` - light-LTS acceptance (`LightSyncThresholds`, the relax / rescue
+  constants, `kWarmWindowFloor`, `lightSyncThresholds`, `evaluateLightSyncCandidate`);
+- `sync/lts_pair_noise_law.hpp` - the connected search's false group-start budget and the light-LTS
+  score's noise law (`connectedSearchPassFalseLockBudget`, `ltsPairNoiseExceedance`, `ltsPairNoiseThreshold`);
+- `sync/false_lock_policy.hpp` - the pre-decode LLR false-lock gate (`kMinLLR*`, `kNearZeroLLR`,
+  `kMaxErasureLikeFraction`, `kNoiseZeroDominatedFraction`, `meanAbsLLR`, `evaluatePreSyncLLR`) and the
+  LTS training test (`invalidOFDMLTSTraining`, `kMinLTSSignalPower`, `kMinLTSChannelMagnitude`);
+- `sync/training_start_policy.hpp` - `classifyDetectedTrainingStart`;
+- `sync/digital_silence.hpp` - `kDigitalSilenceRms`.
+
+`signal_policy.hpp` stays as the header that includes all six: the decode stages outside this layer
+(`streaming_ofdm_decode.cpp`, `streaming_burst_interleave.cpp`, `streaming_decoder.cpp`,
+`streaming_mcdpsk_decode.cpp`), the waveforms (`ofdm_chirp_waveform.cpp`, `tone_burst_detector.cpp`) and
+the tests keep including it. The sync layer's own files include the part they use: `cfo_tracker.hpp/.cpp`
+-> `cfo_policy.hpp`; `sync_controller.hpp` -> `light_sync_policy.hpp`, `sync_controller.cpp` +
+`digital_silence.hpp`; `streaming_sync_acquisition.cpp` -> `cfo_policy`, `light_sync_policy`,
+`lts_pair_noise_law`, `training_start_policy`. The six headers together include what `signal_policy.hpp`
+did (`ultra/band_plan.hpp`, `<algorithm>`, `<cmath>`, `<cstddef>`, `<cstdint>`, `<cstdlib>`, `<limits>`).
+
+Why: one 464-line header held six unrelated policies (the CFO clamps beside the LLR false-lock gates
+beside the light-LTS rule). Each now has its own header, and the sync layer includes only what it uses;
+a step toward Layer 2's `FrequencyTracker` and search planner (docs/ARCHITECTURE_PLAN.md). The 400
+non-blank lines of the old namespace body are the six parts' lines, verbatim (checked as a multiset; only
+`kMinLTSSignalPower` / `kMinLTSChannelMagnitude` moved, beside `invalidOFDMLTSTraining`, their reader).
+
+**Verified:** Release reconfigure + build (no warnings beyond the existing ones); CTest TxGolden passes and
+`tools/tx_golden_compare.sh` against the base build (0ca09353): TX IDENTICAL, 238 cases; replay corpus
+(`tools/replay_corpus.sh -j 2`, base vs this build): IDENTICAL, 32/32 bundles SAME; `ctest -j3`: 251/251 pass.
+
+---
+
 ## 2026-12-11: Sync and acquisition, dead code and stale comments (Layer 2 slice 1)
 
 Behaviour-neutral (replay corpus IDENTICAL, TX golden bit-exact). Scope: `src/sync/` and the sync
