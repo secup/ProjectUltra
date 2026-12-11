@@ -163,3 +163,63 @@ diffs by code, the first divergence in full, and the counterfactual estimate's s
   (cw per frame, the parent design's Q4) is flagged `CAP` and waits for Layer 4.
 - The shadow consumes the decoding SNR only from CRC-passed frames, and the channel SNR with its sigma,
   which grows as the excess falls toward 0 dB (parent design §3).
+
+## 9. MC-DPSK's rung decision: map and McDpskRateAuthority design (read-only, 2026-12-10)
+
+Line numbers are at win/l7-d2-authority (b10b0dab). This is a map only: the consumer slice rewrites what
+these paths read, so no code moves until it lands.
+
+### 9.1 Where it lives
+
+| Piece | Where | Role |
+|---|---|---|
+| `McDpskRateController` | `connection_policy_rungs.hpp:190-262` | The decision: down one rung on a loss at the commanded rung (never below `lowest_allowed`, back-off x2 up to 8x); up one rung after `probe_after_` clean bursts at the commanded rung that also passed the margin test. Already pure: no Connection, no clock. |
+| first-probe price | `connection_policy_rungs.hpp:301` `mcDpskFirstProbeAfterCleanBursts` | The first run's length from the frame timing of the start rung and the one above (config: carriers, sps, cw). |
+| reset | `connection_rate.cpp:1286-1297` (in `applyDataMode`) | `reset(start_rung, first_probe)` on every negotiated MC-DPSK mode; also clears the burst counter, the sender's command ordering and probe cap. |
+| burst verdict | `connection_follow.cpp:107-155` `mcDpskRungCommandForAck` | Called from the ACK composer. A verdict only when frames arrived since the last command AND the ACK closes the turn or reports a hole. clean = closes turn and no hole; margin from the decoder; `lowest_allowed` = 0 if the session pick names 16-FSK, else 16-FSK-F. |
+| frame-lost evidence | `connection_follow.cpp:157-187` `noteRxMcDpskFrameLost` | A loss applied at once (not at the ACK). Ignored when the frame is unattributed and an up-crossing is commanded (the peer's OFDM burst). Same `lowest_allowed`. |
+| decoder hooks | `connection.hpp:647-674`: `noteRxMcDpskModulation` (counter + last rung), `noteRxMcDpskMargin` | The margin is `mcDpskUpperRungMarginTest` (first frame re-decoded at 4x noise), `streaming_ofdm_decode.cpp:1840-1845, 1876-1882`, only at a rung with one above. |
+| composer | `connection.cpp:239-244` | In an MC-DPSK session the word replaces the OFDM authority's bits. |
+| precedence | `connection_follow.cpp:144-153` | An up-crossing word (`upCrossingWordForAck`, `:560`) replaces the rung; a repeat of a pending/commanded crossing returns `rx_command_.word()`. Follow-owned. |
+| sender side (not the decision) | `connection_follow.cpp:17-69` apply, `:78-105` timeout fallback, `:189-222` obey | The sender applies the command (pin, `carries`, probe cap) and drops a rung on a silent RTO (into 16-FSK only on the second). |
+
+### 9.2 Which SNR it reads
+
+Exactly one input: `lowest_allowed`, from `sessionLadderPick()` (`connection_follow.cpp:246`), i.e.
+`rateSelectionSnrDb(burst_ms)` (pool, data-aided flag), the physical pool mean, the handshake fading index (or
+the follow spell's), `connectSelectionSnrDb`, coherence, and the MFSK-to-data-scale shift. Everything else is
+outcome: clean/loss, the margin test, the rung frames decoded at. So the consumer slice changes the floor and
+nothing else; the up/down rule is SNR-free.
+
+### 9.3 McDpskRateAuthority (proposed, same shape as OfdmRateAuthority)
+
+```
+struct McDpskBurstObservation {   // one per verdict-bearing ACK
+    int  rung;            // rung the burst decoded at (-1 none)
+    bool closes_turn;     // tone_ack_group_complete_context_
+    bool reports_hole;    // sack bitmap != 0
+    int  margin;          // -1 no test, 0 failed, 1 passed
+    int  floor_rung;      // lowest_allowed: today from sessionLadderPick, the one SNR-derived input
+};
+class McDpskRateAuthority {
+    McDpskRateController ctl_; uint32_t frames_since_command_; int margin_; int last_rung_;
+  public:
+    void reset(int start_rung, int first_probe_after);
+    void noteFrame(int rung); void noteMargin(bool);            // the decoder hooks
+    bool frameLost(int rung, int floor_rung, bool up_commanded); // applied at once
+    std::optional<int> burstVerdict(bool closes_turn, bool reports_hole, int floor_rung); // nullopt: no verdict
+    int command() const;
+};
+```
+
+Connection keeps: computing `floor_rung` (the consumer slice's input), the follow precedence (up-crossing and
+repeat words), the composer, and the whole sender side. Identity proof as D2a: the dip/floor fixtures replay
+record for record (they carry `McDpskModulation` 4/23, `McDpskMargin` 2/8, `RxFrameMcDpsk` 5/24 per BRAVO
+session; no `McDpskFrameLost` yet: the re-recorded corpus should include a session that loses frames).
+
+### 9.4 Mirror coverage it would add
+
+The 9 MC-DPSK ACKs D2b marks NOT_MODELLED become modelled, given one MISSING_INPUT: `floor_rung`. It is not
+recorded; until record 56 carries the readings it needs, the mirror can try both values (0 and 16-FSK-F) as it
+does the OFDM seed. The extractor needs the margin and frame-lost records in the observation (both exist in the
+trace format: kinds 50 and 46).
