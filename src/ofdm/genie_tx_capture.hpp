@@ -14,8 +14,9 @@
 // ALIGNMENT — why an in-order FIFO cursor cannot work
 // ---------------------------------------------------------------------------
 // An in-order FIFO (one push per TX data symbol, one consuming read per
-// equalize()) assumes a 1:1 pairing. Measured on the live decoder, that premise is
-// false in BOTH directions:
+// equalize()) assumes a 1:1 pairing. Measured on the live decoder (when OFDM data frames
+// were N LDPC codewords; the pass list has changed since, the argument has not), that
+// premise is false in BOTH directions:
 //
 //   * The decoder equalizes the SAME physical symbol 2-6 times. A clean 4-CW frame
 //     runs three passes over the same audio — a control-first peek (7 symbols, at the

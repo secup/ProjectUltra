@@ -435,7 +435,7 @@ std::vector<float> presyncedSoftBits(const ModemConfig& rx_config, const Samples
     }
     while (demod.hasPendingData()) {
         const auto chunk = demod.getSoftBits();
-        if (chunk.size() != demod.getActiveLDPCBlockSize()) break;
+        if (chunk.size() != demod.getAirBlockBits()) break;
         soft_bits.insert(soft_bits.end(), chunk.begin(), chunk.end());
     }
     if (tracked_cfo_hz) *tracked_cfo_hz = demod.getFrequencyOffset();

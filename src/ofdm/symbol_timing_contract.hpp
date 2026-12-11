@@ -2,9 +2,10 @@
 
 // Actual symbol timestamps and all estimator reset rules.
 //
-// This is documentation, not code. The arithmetic half is executable and pinned
-// by the `CyclicPrefixGeometry` test (tests/test_cyclic_prefix_geometry.cpp);
-// this file is the single statement of WHICH clock each quantity is on and
+// This is documentation, not code (no source file includes it). The stride and CP
+// arithmetic of §1 is pinned by the `CyclicPrefixGeometry` test
+// (tests/test_cyclic_prefix_geometry.cpp); this file is the single statement of
+// WHICH clock each quantity is on and
 // WHEN estimator state disappears. Both are prerequisites for comparing a channel
 // estimate against simulator truth: truth H is a function of absolute sample time,
 // and an estimate is only meaningful relative to the FFT window it was measured in.
@@ -79,7 +80,7 @@
 //
 // Full demodulator reset:
 //   ofdm_stream_processor.cpp OFDMDemodulator::reset() -- everything
-//       above PLUS CFO -> 0 and chirp_cfo_estimated -> false.
+//       above PLUS CFO -> 0 and cfo_preset -> false.
 //   streaming_sync_acquisition.cpp runSyncDetectors()  waveform_->reset() at the top
 //       of EVERY sync search.
 //   streaming_ofdm_decode.cpp retryBurstMarkerFrameTiming(), recoverFrameAtNearbySync():

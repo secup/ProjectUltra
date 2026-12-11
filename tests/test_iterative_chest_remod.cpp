@@ -181,11 +181,11 @@ size_t runRoundTrip(const Case& c, std::mt19937& rng) {
 
     OFDMChirpWaveform tx(cfg);
     tx.configure(c.mod, c.rate);
-    tx.setCarrierLdpcInterleaverEnabled(c.carrier_ldpc);
+    tx.setCarrierInterleaverEnabled(c.carrier_ldpc);
 
     OFDMChirpWaveform rx(cfg);
     rx.configure(c.mod, c.rate);
-    rx.setCarrierLdpcInterleaverEnabled(c.carrier_ldpc);
+    rx.setCarrierInterleaverEnabled(c.carrier_ldpc);
 
     const size_t data_carriers = dataCarriers(tx);
     require(data_carriers > 0, "no data carriers");

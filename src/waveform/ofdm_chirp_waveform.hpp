@@ -1,15 +1,17 @@
 #pragma once
 
-// OFDMChirpWaveform - OFDM with chirp synchronization
+// OFDMChirpWaveform - coherent OFDM with chirp synchronization
 //
-// Combines robust chirp sync with OFDM modulation for mid-range SNR.
-// Works at 10-17 dB where Schmidl-Cox struggles but DPSK is too slow.
+// The OFDM band (wideband OFDM_CHIRP, 500 Hz OFDM_NARROW) above the MC-DPSK floor. Coherent only:
+// pilot-aided BPSK, QPSK, 8PSK and 16/32/64QAM; differential modulation lives in MC-DPSK, and any
+// other configured modulation falls back to QPSK.
 //
 // Features:
-// - Chirp preamble for robust sync at lower SNR than Schmidl-Cox
-// - DPSK modulation for robust fading paths
-// - Pilot-aided coherent QAM16 for high-SNR data paths
-// - Good fading performance with frequency diversity
+// - Dual-chirp preamble for cold sync (connect, first groups, resends); connected data frames are
+//   found on their light LTS pair or by the frame-structure search (no chirp)
+// - Scattered pilots with two-sided Wiener interpolation for fading channels
+// - Frequency diversity across carriers; the carrier interleaver (wire name CarrierLDPC V1) on
+//   the wideband geometry
 // - CFO-tolerant via complex correlation chirp detection
 
 #include "waveform_interface.hpp"
@@ -66,7 +68,7 @@ public:
     Samples generateSettlingSymbols(size_t count) override;
     Samples modulate(const Bytes& encoded_data) override;
     void setCarrierMask(uint64_t active_mask) override;
-    void setCarrierLdpcInterleaverEnabled(bool enabled) override;
+    void setCarrierInterleaverEnabled(bool enabled) override;
 
     // ========================================================================
     // IWaveform - RX
@@ -122,7 +124,7 @@ public:
     Modulation getConstellationModulation() const override;
 
     // ========================================================================
-    // IWaveform - GUI Display
+    // IWaveform - Frame geometry and sizing
     // ========================================================================
 
     int getCarrierCount() const override { return static_cast<int>(config_.num_carriers); }
@@ -147,7 +149,7 @@ public:
     static constexpr int kDataSyncQuietSearchSymbols = 4;
     float getLastTimingOffsetSamples() const override;
 
-    // Pilot spacing for interleaver geometry
+    // The data pilot grid in use (the encoder's and decoder's data-carrier count)
     int getPilotSpacing() const override { return config_.pilot_spacing; }
 
     // Get internal config
@@ -165,8 +167,8 @@ private:
     void initComponents();
     sync::ChirpConfig getChirpConfig() const;
     void configurePilotsForCodeRate(CodeRate rate);
-    bool carrierLdpcPlumbingEligible() const;
-    bool carrierLdpcCodewordCountSupported(size_t codeword_count) const;
+    bool carrierInterleaverGeometryEligible() const;
+    bool carrierInterleaverBlockCountSupported(size_t air_blocks) const;
     void invalidateDataSyncTemplate();
     bool ensureDataSyncTemplate(int symbol_samples);
 
@@ -198,7 +200,7 @@ private:
     // is not (the CFO is kept across reset() for continuous tracking).
     bool has_last_cfo_ = false;
     uint64_t carrier_mask_ = UINT64_MAX;
-    bool carrier_ldpc_interleaver_enabled_ = false;
+    bool carrier_interleaver_enabled_ = false;
     bool rx_carrier_erasure_enabled_ = false;
     bool synced_ = false;
     std::vector<float> soft_bits_;

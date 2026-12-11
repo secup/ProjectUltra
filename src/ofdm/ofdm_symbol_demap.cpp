@@ -97,7 +97,8 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
     auto& constellation_update = constellation_update_scratch;
     constellation_update.clear();
 
-    // Phase inversion detection (disabled - raw data can have extreme bias)
+    // First-symbol polarity statistics: a debug log only (no LLR sign flip - raw data can have
+    // extreme bias)
     if (soft_bits.empty() && !equalized.empty()) {
         int pos_count = 0, neg_count = 0;
         for (const auto& s : equalized) {

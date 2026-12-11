@@ -25,7 +25,9 @@ public:
     ~OFDMModulator();
 
     // Modulate data bytes into audio samples.
-    // carrier_mask_enabled is used by OFDM_CHIRP CarrierLDPC plumbing only.
+    // With carrier_mask_enabled, every carrier (data or pilot) whose logical bit in
+    // active_carrier_mask is clear is sent as zero. Only OFDMChirpWaveform enables it, for an
+    // explicit carrier mask under the carrier interleaver (wire name CarrierLDPC V1).
     Samples modulate(ByteSpan data, Modulation mod,
                      uint64_t active_carrier_mask = UINT64_MAX,
                      bool carrier_mask_enabled = false);
@@ -61,16 +63,19 @@ public:
     explicit OFDMDemodulator(const ModemConfig& config);
     ~OFDMDemodulator();
 
-    // Get soft bits for FEC decoder (better than hard decisions)
+    // Take the next air block of LLRs (getAirBlockBits() of them, fewer only for a short tail).
     std::vector<float> getSoftBits();
 
-    // Get estimated SNR in dB on the demodulator's internal LLR scale.
+    // The demodulator's internal channel-quality SNR (dB): the LTS pair's SNR on the decode-path
+    // noise scale (the noise of the two-symbol average, so 3.01 dB above the single-symbol SNR;
+    // clamped to 5-40 dB). Its per-symbol pilot smoothing never runs with scattered pilots (every
+    // coherent OFDM config; updatePilotSnrEstimate). Not on the calibrated in-band scale, and no
+    // LLR input.
     float getEstimatedSNR() const;
 
-    // Get the last in-band SNR estimate derived from OFDM pilot/LTS residuals.
-    // The accessor name is historical. This is separate from getEstimatedSNR(),
-    // which remains the demodulator's internal per-carrier quality value for
-    // LLR scaling.
+    // The LTS meter's in-band SNR (dB) of the last frame (the repeated-LTS difference noise; LTS
+    // only, no pilot residual). "Broadband" in the name is historical (the SNRSource tag is
+    // OFDM_BROADBAND); the reading is in-band. Not an LLR input either.
     bool hasLastOFDMBroadbandSNREstimate() const;
     float getLastOFDMBroadbandSNREstimate() const;
     // The LTS meter's reading (in-band SNR of the LTS span) of the last processPresynced pass only,
@@ -90,7 +95,8 @@ public:
     // fraction, ofdm/effective_snr.hpp); one-shot like takeEvmSnr. False when not measured.
     bool takeFrameCarriers(FrameCarrierReadings& out);
 
-    // Get estimated frequency offset in Hz (from pilot phase tracking)
+    // The CFO (Hz) the last frame was demodulated at: the preset value (setFrequencyOffset*)
+    // plus the LTS residual correction applied to it, if any. No per-symbol pilot tracking moves it.
     float getFrequencyOffset() const;
 
     // Get the last LTS-derived timing offset in samples.
@@ -122,25 +128,26 @@ public:
     // Check if demodulator is currently synchronized (processing a frame)
     bool isSynced() const;
 
-    // Check if demodulator has pending data (samples in buffer or accumulated soft bits)
-    // Used to avoid premature reset between codewords of multi-codeword frames
+    // True while the last processPresynced pass's soft bits remain to be taken with getSoftBits().
     bool hasPendingData() const;
 
-    // LDPC codeword bit count used as the "we have a codeword's worth of soft
-    // bits" gate inside processPresynced and getSoftBits (648, one Z=27 codeword).
-    size_t getActiveLDPCBlockSize() const;
+    // The air block in bits (648): the unit a frame's air bits are counted in (cw x 648, turbo
+    // data and LDPC control alike). getSoftBits() hands LLRs out one block at a time, and
+    // processPresynced() reports ready from one block.
+    size_t getAirBlockBits() const;
 
     // Process pre-synced samples: the demodulator does not search for frames.
     // The caller's acquisition (OFDMChirpWaveform: chirp, warm LTS, frame
     // structure) supplies the timing and, through setFrequencyOffset*, the CFO.
     //
     // ROBUST ACQUISITION:
-    // - samples should start at the first OFDM symbol after chirp
+    // - samples start at the frame's first training (LTS) symbol
     // - training_symbols: number of LTS training symbols at start (default: 2)
     //   These are used for channel estimation (not decoded as data)
     // - Remaining symbols are demodulated as data
     //
-    // Returns true when enough soft bits accumulated for LDPC decode
+    // Returns true when the pass produced at least one air block of soft bits (it then publishes
+    // the frame's EVM reading).
     bool processPresynced(SampleSpan samples, int training_symbols = 2);
 
     // Reset state (e.g., after sync loss)
@@ -172,13 +179,15 @@ public:
     float getLastLTSPairChi() const;
 
     // Override the Wiener correlation-model parameters (Doppler Hz / delay spread s) from a
-    // measured channel-class verdict (ADAPTIVITY_AUDIT Case #2). Until set, the env-aware
-    // Moderate-HF default is used. The StreamingDecoder pushes the coherence-derived values.
+    // measured channel-class verdict (ADAPTIVITY_AUDIT Case #2): the StreamingDecoder pushes
+    // 0.1 Hz / 1 ms on a confident Good Doppler-coherence verdict. Until set, each frame uses its
+    // own priors (Doppler from its pilots, delay spread from its LTS), else the robust 1 Hz / 2 ms.
     void setWienerChannelParams(float doppler_hz, float delay_spread_s);
 
-    // RX-local carrier erasure is only LDPC-safe for multi-codeword OFDM
-    // frames. Callers that know they are decoding a 1-CW control frame must
-    // leave this disabled.
+    // RX-local carrier erasure: equalize() flags the carriers whose |H|^2 / sigma^2 is below
+    // RX_ERASURE_GAMMA_FLOOR_LINEAR (-6 dB) and demodulateSymbol() writes zero LLRs for them.
+    // Meant for frames of two or more air blocks; callers decoding a one-codeword control frame
+    // leave it disabled.
     void setRXCarrierErasureEnabled(bool enabled);
 
 private:
@@ -191,7 +200,7 @@ private:
     bool estimateChannelFromTraining(const float*& ptr, size_t& remaining, int training_symbols);
     void publishPresyncedPassContext(SampleSpan samples, int training_symbols, size_t remaining);
     void demodulateDataSymbols(const float* ptr, size_t remaining);
-    void logFirstCodewordLlrStats() const;
+    void logFirstAirBlockLlrStats() const;
 };
 
 } // namespace ultra

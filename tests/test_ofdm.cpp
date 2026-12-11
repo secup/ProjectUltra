@@ -95,7 +95,7 @@ bool checkPresyncedRoundTrip(ultra::Modulation mod, const char* mod_name) {
     std::vector<float> llrs;
     while (rx.hasPendingData()) {
         const auto chunk = rx.getSoftBits();
-        if (chunk.size() != rx.getActiveLDPCBlockSize()) break;
+        if (chunk.size() != rx.getAirBlockBits()) break;
         llrs.insert(llrs.end(), chunk.begin(), chunk.end());
     }
     const size_t tx_bits = tx_data.size() * 8;

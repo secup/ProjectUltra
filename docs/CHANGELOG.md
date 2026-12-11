@@ -13,6 +13,103 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: PHY waveforms, names and comments (Layer 3 slice 2)
+
+**Renames** (mechanical: every user updated; the wire name CarrierLDPC V1, `BURST_FLAG_CARRIER_LDPC`, the
+`fec/carrier_ldpc_interleaver.*` files and the `gui/modem` / protocol names stay for their own layers):
+- The carrier interleaver runs on turbo frames as well as LDPC ones, over the frame's 648-bit air blocks:
+  - `IWaveform::setCarrierLdpcInterleaverEnabled` -> `setCarrierInterleaverEnabled` (call sites in
+    `streaming_decoder.cpp`, `streaming_encoder.cpp`, `streaming_ofdm_decode.cpp`, two tests);
+  - in `OFDMChirpWaveform`: `carrier_ldpc_interleaver_enabled_` -> `carrier_interleaver_enabled_`,
+    `carrierLdpcPlumbingEligible` -> `carrierInterleaverGeometryEligible`,
+    `carrierLdpcCodewordCountSupported` -> `carrierInterleaverBlockCountSupported`,
+    `applyCarrierLdpcForward/Inverse` -> `applyCarrierInterleaverForward/Inverse`,
+    `carrier_ldpc_active` -> `carrier_interleaver_active`;
+  - its constants: `LDPC_CODEWORD_BITS/BYTES` -> `AIR_BLOCK_BITS/BYTES`, `CARRIER_LDPC_MASK_CARRIERS` ->
+    `CARRIER_INTERLEAVER_CARRIERS`, `CARRIER_LDPC_MIN/MAX_CODEWORDS` -> `CARRIER_INTERLEAVER_MIN/MAX_BLOCKS`;
+  - its locals `codeword_count` -> `air_blocks`, `full_codewords` -> `whole_air_blocks`.
+- `OFDMDemodulator::getActiveLDPCBlockSize` -> `getAirBlockBits` and `Impl::active_ldpc_block_size` ->
+  `air_block_bits`: the demodulator's 648-bit soft-bit block, on turbo frames too.
+- `Impl::chirp_cfo_estimated` -> `cfo_preset`: any `setFrequencyOffset*` sets it (every OFDMChirpWaveform frame),
+  not only a chirp.
+- `OFDMDemodulator::logFirstCodewordLlrStats` -> `logFirstAirBlockLlrStats`.
+- `LtsTraining::valid_symbols` -> `processed_symbols`: `accumulateLtsSymbols` counts every symbol it processes.
+- `DopplerCoherenceEstimator::snapshotCount` -> `readingCount` (it counts lag-1 readings, not the snapshots
+  held; the call site in `streaming_sync_acquisition.cpp` follows); `DopplerCoherenceEstimator::configure(float)`,
+  whose body was only `reset()` after slice 1, is gone: its test and `channel_discriminator_probe` call `reset()`.
+
+**Stale comments corrected** (the false ones; each now says what the code does):
+- `IWaveform` and `OFDMChirpWaveform`:
+  - the headers named Schmidl-Cox sync, DPSK modulation, QAM16 only and a 10-17 dB range;
+  - "LDPC-encoded bits" and "LLR values for LDPC decoder" where the bits are turbo or LDPC;
+  - "safe multi-CW LDPC geometry" for the erasure gate (two or more air blocks);
+  - the group-start marker "only for OFDM_CHIRP" (500 Hz too);
+  - the "GUI DISPLAY" section, which holds the frame-sizing queries;
+  - "Ncw=1 DQPSK ... 5 LDPC base columns" on the one-block frame;
+  - "LDPC-Z" as a descriptor field;
+  - "the test harness applies CFO" for the CFO phase reference.
+- OFDM demodulator (`include/ultra/ofdm.hpp`, `demodulator_impl.hpp`, `ofdm_stream_processor.cpp`,
+  `channel_equalizer_*.cpp`, `demodulator_constants.hpp`, `soft_demap.hpp`, `ofdm_symbol_demap.cpp`,
+  `ofdm_sync.cpp`, `genie_tx_capture.hpp`):
+  - LDPC-only wording on decoder-agnostic paths;
+  - "CarrierLDPC plumbing";
+  - "internal LLR scale" for `getEstimatedSNR` (the LTS SNR);
+  - "pilot phase tracking" for `getFrequencyOffset` (preset CFO plus the LTS correction);
+  - the LTS fallback's "a symbol was non-finite" (it runs when fewer than two training symbols were passed);
+  - "read-only, not consumed by any decision" on the frequency-selectivity reading (it sets
+    `frame_delay_prior_s_`);
+  - "base for rate selection" on `last_delay_spread_ms` (log only);
+  - the DD tracker in the present tense;
+  - section headers naming files that no longer exist;
+  - two commented-out code lines removed.
+- Tone ACK and helpers:
+  - the 75 Hz spacing "> 1/T suffices" (orthogonal only at the 200 ms rung; the crosstalk per rung is now
+    stated);
+  - a "sliding FFT" detector (Goertzel per tone);
+  - a wrong processing-gain derivation;
+  - the rung word's rung_cmd bits as "the low part" (the high part);
+  - "nibble-block" SECDED that "detects 2";
+  - the CRC span (30 bits, with move_epoch and the domain);
+  - "circular buffer";
+  - the default `buffer_capacity_samples` "accommodates" the rungs (it cannot hold 200 ms);
+  - "±50 Hz acquisition" (±100 Hz);
+  - "Golub-Welsch" for a Newton iteration on the Hermite recurrence;
+  - the Doppler estimator as "never alters any decode decision" (its verdict sets the Wiener prior);
+  - `symbol_timing_contract.hpp`'s "the arithmetic half is executable" (its one function went in slice 1);
+  - `tools/gen_bicm_mi.cpp`'s usage line (`--points`; the parser reads `--nodes`).
+- Docs that named the old identifiers: MODEM_INFRASTRUCTURE_MAP (the carrier-interleaver row, and the
+  tone-ACK staircase row: 200 ms rung, 12 ms fading edge 11 dB on the channel-SNR axis), INVARIANTS,
+  CFO_CORRECTION_FLOW; REMOVAL_BACKLOG's KEEP note on `kSymbolMsWeakSNR` (it is the staircase's 200 ms
+  rung, not "detector-level tests only").
+
+**Left, with the reason:**
+- `has/getLastOFDMBroadbandSNREstimate` (an in-band reading): the name runs through `IWaveform`,
+  `StreamingDecoder`, `ModemEngine`, `SNRSource::OFDM_BROADBAND` and the tests; a cross-layer rename, its
+  comment fixed.
+- Log strings with old names (`ldpc_block=`, `CW0 stats`, `valid training symbol(s)`, `Using chirp CFO`,
+  `snaps=`): output, so not this slice's to change.
+- `prev_pilot_phases` (REMOVAL_BACKLOG KEEP): comment only.
+- D8PSK wording (`constellation_map.hpp`, `soft_demap.hpp`): B8 decides it.
+
+**Found while reading, not fixed** (neutral slice):
+- The temporal pilot-noise proxy never pairs a pilot in production (`smoothPilotsAndMeasureTemporalNoise`):
+  scattered pilots move every symbol, so `updatePilotSnrEstimate`'s smoothing never fires and
+  `getEstimatedSNR` is the clamped LTS SNR. A dead-code candidate (`prev_pilot_phases` is on a KEEP list).
+- `RX_ERASURE_GAMMA_FLOOR_LINEAR` (-6 dB) was justified for DQPSK and has not been re-derived for coherent
+  OFDM (an adaptivity item).
+
+**Line counts** (37 files, comments and renames): 19665 -> 19699.
+
+**Verification:**
+- TX golden: `ctest -R TxGolden` passes; `tools/tx_golden_compare.sh` against the reference build: TX
+  IDENTICAL, 238 cases.
+- Replay corpus (32 bundles, 476 frames, 65 tone-ACK detections): `--compare` against the reference build
+  IDENTICAL, 32/32 SAME.
+- `ctest --test-dir build --output-on-failure -j3`: 251/251 pass; no new compiler warnings; the edited tools
+  (`channel_discriminator_probe`, `gen_bicm_mi`) rebuilt.
+
+---
+
 ## 2026-12-11: PHY waveforms, dead code (Layer 3 slice 1)
 
 **What was dead, and why it is provably unreachable** (src/ofdm/, src/waveform/ and the tone-ACK code;

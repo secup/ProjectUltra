@@ -40,8 +40,8 @@ using SampleSpan = const float*;
 struct DecodeAlignedResult {
     std::optional<ToneBurstAckPayload> payload;
     PayloadDecodeStats stats;
-    // Aggregate confidence: minimum over the payload symbols. Useful as a
-    // single-number quality metric.
+    // Minimum over the payload symbols of each symbol's strongest/second-strongest tone-magnitude
+    // ratio (1.0 = tie, >>1 = clear): a single-number quality metric.
     float min_confidence = 0.0f;
     // Every Costas symbol decided on its own pattern tone (INV-TONE-ACK-008). The pattern is four
     // distinct tones; an ACK at a rung >= 2x slower, read at this rung, puts at most three of its
@@ -52,15 +52,16 @@ struct DecodeAlignedResult {
 
 struct DetectAndDecodeResult {
     DecodeAlignedResult decode;
-    // Index of the FIRST sample of the FIRST Costas symbol within the
-    // input buffer. Only meaningful when costas_correlation_peak > threshold.
+    // Index of the FIRST sample of the FIRST Costas symbol within the input buffer: the decoded
+    // burst's when sync_acquired, else the strongest timing candidate's.
     size_t detected_offset_samples = 0;
     // Carrier-offset hypothesis (Hz) the reported burst was decoded at (or, without a decode,
     // the hypothesis of the strongest timing candidate), and how many were searched.
     float detected_frequency_offset_hz = 0.0f;
     int frequency_hypotheses = 1;
-    // Costas-pattern matched-filter peak energy. Higher = stronger
-    // pattern lock. Detection threshold is symbol_ms-dependent.
+    // Costas statistic of the reported candidate: the sum over the 4 Costas symbols of the
+    // expected tone's Goertzel magnitude (square-law combined with the diversity subband). It
+    // scales with the input level; the level-free detection measure is costas_noise_ratio below.
     float costas_correlation_peak = 0.0f;
     // What NOISE alone gives that statistic at these tones over this window, and the peak's ratio
     // to it: the level-free detection measure (candidates need >= kCostasNoiseRatioFloor).

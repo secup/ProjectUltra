@@ -52,14 +52,15 @@ struct OFDMDemodulator::Impl {
     std::vector<float> per_carrier_h_error_var_;
     float noise_variance = 0.1f;
 
-    // SNR estimation (from pilots)
+    // Internal channel-quality SNR (getEstimatedSNR): set from the LTS pair on the decode-path noise
+    // scale; updatePilotSnrEstimate's per-symbol smoothing never runs with scattered pilots (every
+    // coherent OFDM config). No LLR input. snr_symbol_count is read only by a debug log.
     float estimated_snr_linear = 1.0f;
     float snr_alpha = 0.3f;
     int snr_symbol_count = 0;
 
-    // Measurement-quality in-band SNR estimate for operator display and future
-    // adaptation. Valid only after OFDM LTS/pilot residuals have been measured;
-    // unlike estimated_snr_linear, this must not feed LLR scaling.
+    // The LTS meter's in-band SNR of the last frame (updateLastSNREstimate; the LTS pair only, no
+    // pilot residual), read through getLastOFDMBroadbandSNREstimate. Never an LLR input.
     bool last_snr_db_estimate_valid = false;
     float last_snr_db_estimate = 0.0f;
     // The LTS meter's reading of THIS physical frame (processPresynced pass), not carried over from
@@ -158,13 +159,13 @@ struct OFDMDemodulator::Impl {
     // This frame's Doppler prior from its own pilots (prefillWienerPilots, wiener_smoothing.hpp);
     // <= 0: the robust default.
     float frame_doppler_prior_hz_ = -1.0f;
-    // Public channel-quality fading index. Coherent modes keep this on the
-    // payload-independent LTS estimate; differential modes can use pilot-only
-    // frequency CV plus temporal CV.
+    // Public channel-quality fading index (getFadingIndex): the LTS single-frame index
+    // (channel_equalizer_lts.cpp). updatePilotFadingStats overwrites it with a pilot-magnitude index,
+    // and updatePilotFadingIndex restores the LTS value after it: a coherent payload ripples the
+    // pilot magnitudes, the payload-independent LTS does not.
     float public_fading_index = 0.0f;
-    // RMS delay spread (ms) from the LTS channel impulse response (IFFT of H(f)).
-    // Frequency-selectivity base for rate selection — single-snapshot from the connect
-    // frame, and (unlike fading_index) actually discriminates the delay-spread classes.
+    // RMS delay spread (ms) from the LTS channel impulse response (IFFT of H(f)), per frame.
+    // Read only by measureLtsDelaySpread's log; no decision uses it.
     float last_delay_spread_ms = 0.0f;
     // Pilot |H| statistics over the frame for the pilot fading index, per LOGICAL carrier (scattered
     // pilots rotate, so a pilot slot visits a different carrier each symbol; keyed by slot, the band's
@@ -186,17 +187,19 @@ struct OFDMDemodulator::Impl {
     // pool. The decoder feeds it one per-frame |H|^2 snapshot from getLastLTSChannelMagnitude().
     // See docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md.
 
-    // Wiener correlation-model parameters. Default to the ROBUST prior (kRobustDopplerHz /
-    // kRobustDelaySpreadS: ITU Poor, 1 Hz / 2 ms). When the
-    // decoder has a confident Good Doppler-coherence verdict it pushes 0.1 Hz / 1 ms here (less
-    // forgetting; ADAPTIVITY_AUDIT Case #2). override_active_ false => the robust default.
+    // Wiener correlation-model override. When the decoder has a confident Good Doppler-coherence
+    // verdict it pushes 0.1 Hz / 1 ms here (less forgetting; ADAPTIVITY_AUDIT Case #2).
+    // override_active_ false => each frame's own priors (frame_doppler_prior_hz_,
+    // frame_delay_prior_s_), else the ROBUST prior (kRobustDopplerHz / kRobustDelaySpreadS: ITU
+    // Poor, 1 Hz / 2 ms).
     bool wiener_params_override_active_ = false;
     float wiener_doppler_hz_override_ = 0.5f;
     float wiener_delay_spread_s_override_ = 1.0e-3f;
 
-    // LDPC codeword block size for the "we have a codeword's worth" gate inside
-    // processPresynced: 648, one Z=27 codeword (N is fixed across rates; never changed).
-    size_t active_ldpc_block_size = 648;
+    // The air block in bits: 648, the unit a frame's air bits are counted in (cw x 648, turbo data
+    // and LDPC control alike; never changed). getSoftBits hands soft bits out in blocks of it and
+    // processPresynced reports ready from one block.
+    size_t air_block_bits = 648;
 
     // Output data
     std::vector<float> soft_bits;
@@ -206,12 +209,12 @@ struct OFDMDemodulator::Impl {
     mutable std::mutex constellation_mutex;
     // Modulation of the symbols currently in constellation_symbols. The buffer is
     // reset whenever the modulation changes so the GUI never overlays, e.g., a
-    // 16QAM data frame and a DQPSK control/ACK frame into one smeared cloud.
+    // 16QAM data frame and a QPSK control/ACK frame into one smeared cloud.
     Modulation constellation_mod_ = Modulation::QPSK;
-    // Visualization-only LDPC air-bit span for the current OFDM frame. The
-    // modulator pads the last OFDM symbol with zero carriers when N*648 LDPC bits
-    // do not fill the final symbol; those carriers are not data and must not be
-    // rendered as constellation points. Decode still receives the unchanged soft
+    // Air-bit span of the current OFDM frame, for the display and the cells that carry code
+    // (cellCarriesCode). The modulator pads the last OFDM symbol with zero carriers when the
+    // frame's cw x 648 air bits do not fill the final symbol; those carriers are not data and
+    // must not be rendered as constellation points. Decode still receives the unchanged soft
     // bits and ignores the incomplete trailing chunk as before.
     size_t constellation_air_bit_index_ = 0;
     size_t constellation_valid_air_bits_ = static_cast<size_t>(-1);
@@ -237,7 +240,7 @@ struct OFDMDemodulator::Impl {
 
     // Frequency offset estimation and correction
     float freq_offset_hz = 0.0f;
-    bool chirp_cfo_estimated = false;  // True if CFO was set externally (e.g., chirp)
+    bool cfo_preset = false;  // True once setFrequencyOffset* set the CFO (every OFDMChirpWaveform frame)
     // Prior sigma (Hz) of the CFO this frame starts from (lts_cfo_update.hpp): 0 = certified
     // by a decoded frame (no LTS frame correction), +inf = no information (LTS takes over),
     // otherwise the uncertified dual-chirp phantom sigma. Set per frame by the decoder.
@@ -250,14 +253,19 @@ struct OFDMDemodulator::Impl {
     // residual CFO measurement. Cleared with the LTS residual at each frame's LTS estimate.
     std::vector<float> cpe_trajectory;
     std::vector<Complex> cpe_lts_reference;  // full-band LTS channel estimate of this frame
+    // The previous data symbol's pilot LS channel estimates by pilot slot (complex H, not phases:
+    // the name is historical), and the logical carriers they were on. Only the temporal noise
+    // proxy reads them (smoothPilotsAndMeasureTemporalNoise), and it pairs a slot only on the same
+    // carrier: with scattered pilots (every coherent OFDM config) it never does.
     std::vector<Complex> prev_pilot_phases;
     std::vector<size_t> prev_pilot_logical_indices;
     float freq_correction_phase = 0.0f;
 
-    // Symbol timing recovery
+    // The LTS timing offset in samples, from its phase slope (getLastTimingOffsetSamples)
     float timing_offset_samples = 0.0f;
 
-    // Carrier phase recovery
+    // Carrier phase correction: always the identity. Coherent OFDM does no carrier phase recovery
+    // (the LTS H carries the channel phase); carrier_phase_initialized only gates a debug log.
     Complex carrier_phase_correction = Complex(1, 0);
     bool carrier_phase_initialized = false;
 
@@ -323,7 +331,7 @@ struct OFDMDemodulator::Impl {
     Impl(const ModemConfig& cfg);
 
     // ==========================================================================
-    // INITIALIZATION (demodulator.cpp)
+    // INITIALIZATION (ofdm_demodulator_setup.cpp)
     // ==========================================================================
     void setupCarriers();
     void activateCarrierPattern(size_t symbol_index);
@@ -331,12 +339,13 @@ struct OFDMDemodulator::Impl {
     void buildInterpTable();
 
     // ==========================================================================
-    // TRAINING CFO (ofdm_sync.cpp) - processPresynced() without an external CFO
+    // TRAINING CFO (ofdm_sync.cpp) - processPresynced() without a preset CFO (no production
+    // caller: OFDMChirpWaveform always presets one)
     // ==========================================================================
     float estimateCFOFromTraining(const float* samples, size_t num_symbols, float coarse_cfo_hz = 0.0f);
 
     // ==========================================================================
-    // CHANNEL ESTIMATION & EQUALIZATION (channel_equalizer.cpp)
+    // CHANNEL ESTIMATION & EQUALIZATION (channel_equalizer_baseband/_lts/_pilot/_equalize.cpp)
     // ==========================================================================
     const std::vector<Complex>& toBaseband(SampleSpan samples);
     const std::vector<Complex>& extractSymbol(const std::vector<Complex>& baseband, size_t offset);
@@ -417,7 +426,7 @@ struct OFDMDemodulator::Impl {
     void applyMeasuredLlrNoise(const std::vector<Complex>& freq_domain, Modulation mod);
 
     // ==========================================================================
-    // DEMODULATION (demodulator.cpp)
+    // DEMODULATION (ofdm_symbol_demap.cpp)
     // ==========================================================================
     void demodulateSymbol(const std::vector<Complex>& equalized, Modulation mod);
     // Append symbols to the constellation buffer, resetting it (and recording the

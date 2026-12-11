@@ -72,11 +72,11 @@ void OFDMDemodulator::Impl::applyGenieDataAidedChannel(const std::vector<Complex
     // carries the proof and is the valid CSI bound.
     //
     // ALIGNMENT. The capture is addressed by ABSOLUTE SAMPLE POSITION, never by a FIFO
-    // cursor: this decoder equalizes the same physical symbol 2-6 times per frame
-    // (control-first peek at the CONTROL carrier geometry, CW0 header peek,
-    // authoritative pass, smallframe/sync-recovery/cw-discovery retries), so a
-    // consuming cursor over-runs the capture by +14 entries per frame. Three guards make a mispair impossible
-    // rather than merely unlikely:
+    // cursor: this decoder equalizes the same physical symbol several times per frame
+    // (control-first peek at the CONTROL carrier geometry, authoritative pass, retries; when
+    // this was measured, on the LDPC data frame, also a CW0 header peek: 2-6 passes), so a
+    // consuming cursor over-runs the capture (+14 entries per frame then). Three guards make a
+    // mispair impossible rather than merely unlikely:
     //   1. presynced-only — the streaming SYNCED path has no absolute anchor.
     //   2. position match within half a symbol — a re-slice retry (+/-8 samples) still
     //      resolves to the right symbol; a symbol the encoder never sent resolves to
@@ -179,7 +179,7 @@ void OFDMDemodulator::Impl::mmseEqualizeDataCarriers(const std::vector<Complex>&
     // carrier_noise_var below models THERMAL noise only (sigma^2/(|H|^2+sigma^2)); on a
     // fading channel the true post-eq residual is dominated by per-carrier H-ESTIMATE
     // error, which the demapper otherwise asserts at full confidence -> confident-wrong
-    // LLRs that poison the LDPC (fatal for tight 16QAM, absorbed by QPSK's margins).
+    // LLRs that poison the decoder (fatal for tight 16QAM, absorbed by QPSK's margins).
     // kHerrLlrK scales the pilot-anchored Wiener error_var into the noise NUMERATOR: nv =
     // (sigma^2 + k*err_var*|H|^2)/(|H|^2+sigma^2), for every constellation. Against
     // per-modulation inflations (a "soft gray zone" (gamma+0.5)/gamma for QAM16+, a relative-fade
@@ -189,8 +189,8 @@ void OFDMDemodulator::Impl::mmseEqualizeDataCarriers(const std::vector<Complex>&
     // and identical on every AWGN waterfall point (eps_H ~ 0 on a flat channel); stacked on the
     // gray-zone inflation it double-counts (QAM16 good@24 2720 -> 2020 bps).
     // k=1.0 is the measured optimum: a k-tune (0.5/1.0/2.0) on 16QAM R2/3 sp8 Good@20 peaks at
-    // 1.0; k=2.0 over-inflates (suppresses good carriers -> LDPC starves, CW-fails spike), k=0.5
-    // under-weights. The Wiener error_var IS a calibrated variance, so trust it 1:1.
+    // 1.0; k=2.0 over-inflates (suppresses good carriers -> the decoder starves, CW-fails spike),
+    // k=0.5 under-weights. The Wiener error_var IS a calibrated variance, so trust it 1:1.
     // Measured against k=0 (moderate@20): confident-wrong CW-fails -86 %, failed groups -75 %.
     // Uses a variance the RX already computes; ~0 on flat/AWGN, so no AWGN regression by
     // construction.
@@ -306,9 +306,10 @@ void OFDMDemodulator::Impl::applyMeasuredLlrNoise(const std::vector<Complex>& fr
     // estimate error). The true post-equalization error also holds what no model
     // here captures exactly: channel-estimate interpolation/staleness error,
     // residual CFO/timing phase, TX/RX EVM. When the model under-reads the
-    // truth, LLRs exceed MAX_LLR and clip to +/-20. The LDPC is NORMALIZED
-    // MIN-SUM — invariant to a uniform LLR scale — so the scale matters ONLY
-    // through that clip, and a fully clipped frame decodes as hard decisions.
+    // truth, LLRs exceed MAX_LLR and clip to +/-20. Both decoders are invariant to a
+    // uniform LLR scale (turbo data frames: scaled max-log-MAP; LDPC control frames:
+    // normalized min-sum), so the scale matters ONLY through that clip, and a fully
+    // clipped frame decodes as hard decisions.
     // Measured (measure_ack_fer, ITU Good, 96 frames/cell): 8PSK R3/4
     // FER 29% @24 dB RISING to 40% @40-60 dB; FER climbing with SNR is that
     // saturation's signature.

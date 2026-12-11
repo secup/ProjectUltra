@@ -228,7 +228,7 @@ ProbeResult runProbe(const occ::WattersonChannel::Config& cfg, uint64_t seed,
     // snapshots at ~frame_len*Tsym spacing separate Good/Moderate (the real-modem constraint).
     {
         ultra::DopplerCoherenceEstimator est;
-        est.configure(kTsym);
+        est.reset();
         const int flen = (frame_len > 0) ? frame_len : 51;
         for (int m0 = 0; m0 + flen <= n_symbols; m0 += flen) {
             float acc = 0.0f;

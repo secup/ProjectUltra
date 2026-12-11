@@ -13,8 +13,9 @@
 namespace ultra {
 namespace bicm_mi_compute {
 
-// Gauss-Hermite nodes/weights for weight exp(-x^2) (Golub-Welsch via Newton on H_n, the classic
-// recurrence of the normalized Hermite polynomials).
+// Gauss-Hermite nodes/weights for weight exp(-x^2): Newton iteration on the recurrence of the
+// normalized Hermite polynomials from asymptotic initial guesses (not the Golub-Welsch eigenvalue
+// method).
 inline void gaussHermite(int n, std::vector<double>& x, std::vector<double>& w) {
     x.assign(n, 0.0);
     w.assign(n, 0.0);

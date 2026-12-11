@@ -258,7 +258,7 @@ bool StreamingDecoder::processWaveformForCodewords(SampleSpan samples,
         protocol::isOFDMMode(mode_) &&
         expected_codewords >= 2 &&
         expected_codewords <= v2::kMaxFixedFrameCodewords;
-    waveform_->setCarrierLdpcInterleaverEnabled(allow_carrier_ldpc);
+    waveform_->setCarrierInterleaverEnabled(allow_carrier_ldpc);
     waveform_->setRXCarrierErasureEnabled(allow_rx_erasure);
     // Every OFDM frame demod passes here: tell the LTS stage whether the CFO it starts from is
     // certified (lts_cfo_update.hpp). Uncertified = fresh chirp / revoked: the LTS pair corrects.

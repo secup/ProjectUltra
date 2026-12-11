@@ -18,11 +18,11 @@
 namespace ultra {
 
 namespace {
-constexpr size_t LDPC_CODEWORD_BITS = 648;
-constexpr size_t LDPC_CODEWORD_BYTES = LDPC_CODEWORD_BITS / 8;
-constexpr size_t CARRIER_LDPC_MASK_CARRIERS = 59;
-constexpr size_t CARRIER_LDPC_MIN_CODEWORDS = 2;
-constexpr size_t CARRIER_LDPC_MAX_CODEWORDS = 8;
+constexpr size_t AIR_BLOCK_BITS = 648;
+constexpr size_t AIR_BLOCK_BYTES = AIR_BLOCK_BITS / 8;
+constexpr size_t CARRIER_INTERLEAVER_CARRIERS = 59;
+constexpr size_t CARRIER_INTERLEAVER_MIN_BLOCKS = 2;
+constexpr size_t CARRIER_INTERLEAVER_MAX_BLOCKS = 8;
 constexpr uint64_t ALL_ON_CARRIER_MASK = UINT64_MAX;
 
 bool isSupportedChirpModulation(Modulation mod) {
@@ -69,8 +69,8 @@ std::vector<size_t> buildDataLogicalCarrierIndices(const ModemConfig& config) {
     return logical_indices;
 }
 
-Bytes applyCarrierLdpcForward(const Bytes& encoded, size_t codeword_count) {
-    const size_t total_bits = codeword_count * LDPC_CODEWORD_BITS;
+Bytes applyCarrierInterleaverForward(const Bytes& encoded, size_t air_blocks) {
+    const size_t total_bits = air_blocks * AIR_BLOCK_BITS;
     std::vector<uint8_t> in_bits(total_bits, 0);
     for (size_t i = 0; i < encoded.size() && i * 8 < total_bits; ++i) {
         for (int b = 0; b < 8 && i * 8 + static_cast<size_t>(b) < total_bits; ++b) {
@@ -79,7 +79,7 @@ Bytes applyCarrierLdpcForward(const Bytes& encoded, size_t codeword_count) {
         }
     }
 
-    const auto interleaver = fec::buildCarrierInterleaverV1(codeword_count);
+    const auto interleaver = fec::buildCarrierInterleaverV1(air_blocks);
     std::vector<uint8_t> out_bits(total_bits, 0);
     for (size_t i = 0; i < total_bits; ++i) {
         out_bits[interleaver[i]] = in_bits[i];
@@ -118,14 +118,14 @@ std::vector<float> eraseMaskedCarrierLLRs(std::vector<float> air_llrs,
     return air_llrs;
 }
 
-std::vector<float> applyCarrierLdpcInverse(std::vector<float> air_llrs,
-                                           size_t codeword_count) {
-    const size_t total_bits = codeword_count * LDPC_CODEWORD_BITS;
+std::vector<float> applyCarrierInterleaverInverse(std::vector<float> air_llrs,
+                                                  size_t air_blocks) {
+    const size_t total_bits = air_blocks * AIR_BLOCK_BITS;
     if (air_llrs.size() < total_bits) {
         return air_llrs;
     }
 
-    const auto deinterleaver = fec::buildCarrierDeinterleaverV1(codeword_count);
+    const auto deinterleaver = fec::buildCarrierDeinterleaverV1(air_blocks);
     std::vector<float> out(total_bits, 0.0f);
     for (size_t air = 0; air < total_bits; ++air) {
         out[deinterleaver[air]] = air_llrs[air];
@@ -248,15 +248,15 @@ void OFDMChirpWaveform::configurePilotsForCodeRate(CodeRate rate) {
         ofdm_link_adaptation::recommendedPilotSpacing(config_.modulation, rate);
 }
 
-bool OFDMChirpWaveform::carrierLdpcPlumbingEligible() const {
+bool OFDMChirpWaveform::carrierInterleaverGeometryEligible() const {
     return mode_ == protocol::WaveformMode::OFDM_CHIRP &&
-           config_.num_carriers == CARRIER_LDPC_MASK_CARRIERS &&
+           config_.num_carriers == CARRIER_INTERLEAVER_CARRIERS &&
            (config_.fft_size == 512 || config_.fft_size == 1024);
 }
 
-bool OFDMChirpWaveform::carrierLdpcCodewordCountSupported(size_t codeword_count) const {
-    return codeword_count >= CARRIER_LDPC_MIN_CODEWORDS &&
-           codeword_count <= CARRIER_LDPC_MAX_CODEWORDS;
+bool OFDMChirpWaveform::carrierInterleaverBlockCountSupported(size_t air_blocks) const {
+    return air_blocks >= CARRIER_INTERLEAVER_MIN_BLOCKS &&
+           air_blocks <= CARRIER_INTERLEAVER_MAX_BLOCKS;
 }
 
 void OFDMChirpWaveform::configure(Modulation mod, CodeRate rate) {
@@ -405,28 +405,27 @@ Samples OFDMChirpWaveform::modulate(const Bytes& encoded_data) {
     uint64_t effective_mask = ALL_ON_CARRIER_MASK;
     bool mask_enabled = false;
 
-    const size_t codeword_count = encoded_data.size() / LDPC_CODEWORD_BYTES;
-    const bool full_codewords =
-        !encoded_data.empty() && (encoded_data.size() % LDPC_CODEWORD_BYTES == 0);
-    const bool eligible = carrierLdpcPlumbingEligible() && full_codewords;
+    const size_t air_blocks = encoded_data.size() / AIR_BLOCK_BYTES;
+    const bool whole_air_blocks =
+        !encoded_data.empty() && (encoded_data.size() % AIR_BLOCK_BYTES == 0);
+    const bool eligible = carrierInterleaverGeometryEligible() && whole_air_blocks;
     const bool masked_carriers =
-        !isAllOnMask(carrier_mask_, CARRIER_LDPC_MASK_CARRIERS);
-    const bool carrier_ldpc_active = eligible &&
-        codeword_count != 1 &&
-        carrierLdpcCodewordCountSupported(codeword_count) &&
-        (carrier_ldpc_interleaver_enabled_ || masked_carriers);
+        !isAllOnMask(carrier_mask_, CARRIER_INTERLEAVER_CARRIERS);
+    const bool carrier_interleaver_active = eligible &&
+        air_blocks != 1 &&
+        carrierInterleaverBlockCountSupported(air_blocks) &&
+        (carrier_interleaver_enabled_ || masked_carriers);
 
-    if (eligible && codeword_count == 1) {
-        // Ncw=1 DQPSK can put a one-carrier erasure into only 5 LDPC base
-        // columns, so a 1-CW frame is always all-on and keeps 1-CW PHY
-        // headers/control frames in the plain (un-permuted) ordering.
+    if (eligible && air_blocks == 1) {
+        // A one-block frame (PHY headers and control frames: one LDPC codeword) is always all-on and
+        // keeps the plain (un-permuted) ordering: the interleaver needs two blocks to spread a carrier.
         effective_mask = ALL_ON_CARRIER_MASK;
-    } else if (carrier_ldpc_active) {
-        // CarrierLDPC is the final TX bit permutation before the air grid.
-        // It is mandatory when RX may insert carrier erasures, and also
-        // runs for explicit carrier masks. Direct waveform callers keep
-        // the default false flag, preserving deterministic all-on byte identity.
-        tx_data = applyCarrierLdpcForward(encoded_data, codeword_count);
+    } else if (carrier_interleaver_active) {
+        // The carrier interleaver (wire name CarrierLDPC V1) is the final TX bit permutation before
+        // the air grid, over the frame's 648-bit air blocks (turbo or LDPC alike). It is mandatory
+        // when RX may insert carrier erasures, and also runs for explicit carrier masks. Direct
+        // waveform callers keep the default false flag, preserving deterministic all-on byte identity.
+        tx_data = applyCarrierInterleaverForward(encoded_data, air_blocks);
         if (masked_carriers) {
             effective_mask = carrier_mask_;
             mask_enabled = true;
@@ -441,8 +440,8 @@ void OFDMChirpWaveform::setCarrierMask(uint64_t active_mask) {
     carrier_mask_ = active_mask;
 }
 
-void OFDMChirpWaveform::setCarrierLdpcInterleaverEnabled(bool enabled) {
-    carrier_ldpc_interleaver_enabled_ = enabled;
+void OFDMChirpWaveform::setCarrierInterleaverEnabled(bool enabled) {
+    carrier_interleaver_enabled_ = enabled;
 }
 
 bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float threshold) {
@@ -454,7 +453,7 @@ bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float
     // mislocating one, so trying it first is safe for both anchor types.
     // A streaming search window can contain a weaker, complete BURST_HEADER
     // anchor followed by the stronger full anchor of its DATA group.  The
-    // descriptor is the authority for modulation/rate/LDPC-Z, so skipping it
+    // descriptor is the authority for modulation/rate/codewords, so skipping it
     // makes the marked DATA LTS get decoded as the hardened control profile.
     // Consume the earliest complete pair; light-LTS acquisition is a separate
     // path and is unaffected.
@@ -1329,8 +1328,8 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
     timing::ScopedTimer _profile_(timing::globalDecoderProfile().ofdm_process_total);
 
     // Calculate the initial CFO phase based on elapsed samples since audio start
-    // The test harness applies CFO to the entire audio stream from sample 0.
-    // By the time we reach training_start_sample_, the CFO has accumulated:
+    // The CFO rotates the whole audio stream from its first sample (a radio's dial offset; the
+    // gate's OTASim frequency shift). By the time we reach training_start_sample_, it has accumulated:
     //   phase = -2π × CFO × elapsed_samples / sample_rate
     //
     // We need to start CFO correction from this accumulated phase, not from 0.
@@ -1384,37 +1383,37 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
 
     if (ready) {
         // Retrieve ALL soft bits from demodulator. getSoftBits() returns one
-        // codeword-sized chunk (the demod's block size) per call.
-        const size_t codeword_bits = demodulator_->getActiveLDPCBlockSize();
+        // air block (the demodulator's block size) per call.
+        const size_t air_block_bits = demodulator_->getAirBlockBits();
         soft_bits_.clear();
         while (demodulator_->hasPendingData()) {
             auto chunk = demodulator_->getSoftBits();
-            if (chunk.size() != codeword_bits) break;
+            if (chunk.size() != air_block_bits) break;
             soft_bits_.insert(soft_bits_.end(), chunk.begin(), chunk.end());
         }
 
-        // CarrierLDPC interleaves in 648-bit AIR-BLOCK units (LDPC_CODEWORD_BITS); TX
-        // computes Ncw = encoded_bytes / 81, so RX counts the same blocks (soft_bits / 648)
+        // The carrier interleaver works in 648-bit AIR-BLOCK units (AIR_BLOCK_BITS); TX
+        // counts encoded_bytes / 81 blocks, so RX counts the same blocks (soft_bits / 648)
         // or the de-interleave length + permutation diverge from TX.
-        const size_t codeword_count = soft_bits_.size() / LDPC_CODEWORD_BITS;
-        const bool eligible = carrierLdpcPlumbingEligible() &&
+        const size_t air_blocks = soft_bits_.size() / AIR_BLOCK_BITS;
+        const bool eligible = carrierInterleaverGeometryEligible() &&
             !soft_bits_.empty() &&
-            (soft_bits_.size() % LDPC_CODEWORD_BITS == 0);
+            (soft_bits_.size() % AIR_BLOCK_BITS == 0);
         const bool masked_carriers =
-            !isAllOnMask(carrier_mask_, CARRIER_LDPC_MASK_CARRIERS);
-        const bool carrier_ldpc_active = eligible &&
-            codeword_count != 1 &&
-            carrierLdpcCodewordCountSupported(codeword_count) &&
-            (carrier_ldpc_interleaver_enabled_ || masked_carriers);
-        if (eligible && codeword_count == 1) {
-            // Ncw=1 stays in the plain (un-permuted) ordering, as on TX.
-        } else if (carrier_ldpc_active) {
+            !isAllOnMask(carrier_mask_, CARRIER_INTERLEAVER_CARRIERS);
+        const bool carrier_interleaver_active = eligible &&
+            air_blocks != 1 &&
+            carrierInterleaverBlockCountSupported(air_blocks) &&
+            (carrier_interleaver_enabled_ || masked_carriers);
+        if (eligible && air_blocks == 1) {
+            // One block stays in the plain (un-permuted) ordering, as on TX.
+        } else if (carrier_interleaver_active) {
             std::vector<float> air_llrs = std::move(soft_bits_);
             if (masked_carriers) {
                 air_llrs = eraseMaskedCarrierLLRs(std::move(air_llrs),
                                                   config_, carrier_mask_);
             }
-            soft_bits_ = applyCarrierLdpcInverse(std::move(air_llrs), codeword_count);
+            soft_bits_ = applyCarrierInterleaverInverse(std::move(air_llrs), air_blocks);
         }
 
         // Feed back pilot-corrected CFO from demodulator

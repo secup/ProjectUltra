@@ -8,7 +8,7 @@
 // The expectation over the complex noise is a product Gauss-Hermite rule (kNodes per axis), exact for
 // the Gaussian weight; the likelihood ratios use log-sum-exp (no max-log approximation).
 //
-// Usage: gen_bicm_mi [--points N] [--out path]   (default: the full table to stdout)
+// Usage: gen_bicm_mi [--nodes N] [--out path]   (quadrature nodes, default 48; the full table to stdout)
 #include "ofdm/bicm_mi_compute.hpp"
 
 #include <cstdio>

@@ -1,4 +1,4 @@
-// Channel Estimation and Equalization for OFDM
+// OFDM baseband conversion (CFO-corrected mix-down) and the symbol FFT
 // Part of OFDMDemodulator::Impl
 
 #define _USE_MATH_DEFINES

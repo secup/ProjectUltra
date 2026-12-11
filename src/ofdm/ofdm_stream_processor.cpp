@@ -114,8 +114,8 @@ std::vector<float> OFDMDemodulator::getSoftBits() {
         LOG_DEMOD(TRACE, "First 24 LLRs: %s", buf);
     }
 
-    // Return one full codeword's worth (active_ldpc_block_size).
-    const size_t block = impl_->active_ldpc_block_size;
+    // Return one air block's worth (air_block_bits).
+    const size_t block = impl_->air_block_bits;
     if (impl_->soft_bits.size() <= block) {
         auto bits = std::move(impl_->soft_bits);
         impl_->soft_bits.clear();
@@ -129,8 +129,8 @@ std::vector<float> OFDMDemodulator::getSoftBits() {
     }
 }
 
-size_t OFDMDemodulator::getActiveLDPCBlockSize() const {
-    return impl_->active_ldpc_block_size;
+size_t OFDMDemodulator::getAirBlockBits() const {
+    return impl_->air_block_bits;
 }
 
 float OFDMDemodulator::getEstimatedSNR() const {
@@ -262,9 +262,9 @@ void OFDMDemodulator::setFrequencyOffset(float cfo_hz) {
     impl_->freq_offset_hz = cfo_hz;
     // Reset correction phase so it starts from 0 with the new offset
     impl_->freq_correction_phase = 0.0f;
-    // Mark that CFO was explicitly provided (e.g., from chirp detection)
-    // This tells processPresynced() to trust this value instead of re-estimating
-    impl_->chirp_cfo_estimated = true;
+    // Mark that the CFO was preset: processPresynced() trusts it instead of estimating one from
+    // the training symbols
+    impl_->cfo_preset = true;
 }
 
 void OFDMDemodulator::setFrequencyOffsetWithPhase(float cfo_hz, float initial_phase_rad) {
@@ -274,7 +274,7 @@ void OFDMDemodulator::setFrequencyOffsetWithPhase(float cfo_hz, float initial_ph
     // Set initial correction phase to match accumulated CFO phase at this point
     impl_->freq_correction_phase = initial_phase_rad;
     // Mark that CFO was explicitly provided
-    impl_->chirp_cfo_estimated = true;
+    impl_->cfo_preset = true;
 }
 
 Symbol OFDMDemodulator::getConstellationSymbols() const {
@@ -296,14 +296,12 @@ bool OFDMDemodulator::hasPendingData() const {
 }
 
 bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols) {
-    // Process samples after external sync (chirp preamble)
+    // Process samples after external sync (OFDMChirpWaveform's acquisition: chirp, warm LTS or
+    // frame structure)
     //
     // ROBUST ACQUISITION SEQUENCE:
     // 1. First 'training_symbols' are known LTS sequence - use for channel estimation
     // 2. Remaining symbols are data - demodulate them
-    //
-    // This mirrors the Schmidl-Cox approach: LTS for channel est, then data.
-    // The chirp replaces STS for more robust timing sync at low SNR.
 
     // This call owns exactly one physical-frame EVM observation.  Invalidate
     // the prior pass before every exit, including the too-short-input path.
@@ -332,12 +330,12 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
 
     demodulateDataSymbols(ptr, remaining);
 
-    logFirstCodewordLlrStats();
+    logFirstAirBlockLlrStats();
 
     LOG_DEMOD(DEBUG, "OFDM processPresynced: %d symbols, %zu soft bits, need %d",
-              impl_->synced_symbol_count.load(), impl_->soft_bits.size(), impl_->active_ldpc_block_size);
+              impl_->synced_symbol_count.load(), impl_->soft_bits.size(), impl_->air_block_bits);
 
-    const bool ready = impl_->soft_bits.size() >= impl_->active_ldpc_block_size;
+    const bool ready = impl_->soft_bits.size() >= impl_->air_block_bits;
     if (ready) {
         // Publish only after the last data symbol in this physical frame has
         // contributed.  A non-ready pass remains invalid (fail closed).
@@ -370,8 +368,6 @@ void OFDMDemodulator::resetFrameState() {
     // Preserve pre-set CFO and phase (e.g., from chirp-based estimation)
     // If CFO was explicitly set via setFrequencyOffsetWithPhase(), the phase
     // contains the accumulated CFO phase at processing start - DON'T reset it!
-    // impl_->freq_offset_hz = 0.0f;  // KEEP the pre-set value!
-    // impl_->freq_correction_phase = 0.0f;  // KEEP the pre-set value if explicitly set!
     LOG_SYNC(INFO, "processPresynced: pre-set CFO=%.2f Hz, initial_phase=%.1f°",
              impl_->freq_offset_hz, impl_->freq_correction_phase * 180.0f / M_PI);
     impl_->prev_pilot_phases.clear();
@@ -405,17 +401,18 @@ void OFDMDemodulator::resetFrameState() {
 // The frame's coarse CFO, before the LTS residual correction.
 void OFDMDemodulator::selectCoarseCfo(const float* ptr, int training_symbols) {
     // === PHASE 1a: CFO handling ===
-    // If chirp-based CFO was provided, TRUST it completely.
+    // If a CFO was preset (setFrequencyOffset*: every OFDMChirpWaveform frame), TRUST it completely;
+    // the other two arms run only for a caller that presets none (no production caller).
     // The training symbol correlation doesn't work well because:
     // 1. Training symbols are identical in freq domain but not time domain
     // 2. Mixer phase advancement between symbols causes spurious phase
     //
     // The second stage is the LTS residual-CFO correction applied after this coarse value
     // (src/ofdm/lts_cfo_update.hpp; the whole chain in docs/CFO_CORRECTION_FLOW.md).
-    if (impl_->chirp_cfo_estimated) {
+    if (impl_->cfo_preset) {
         LOG_SYNC(INFO, "Using chirp CFO: %.1f Hz (trusted)", impl_->freq_offset_hz);
     } else if (training_symbols >= 2 && std::abs(impl_->freq_offset_hz) < 0.1f) {
-        // No chirp CFO available - try training estimation (may be inaccurate)
+        // No CFO preset - try training estimation (may be inaccurate)
         float cfo = impl_->estimateCFOFromTraining(ptr, training_symbols, 0.0f);
         impl_->freq_offset_hz = cfo;
         LOG_SYNC(INFO, "CFO from training: %.1f Hz (no chirp available)", cfo);
@@ -481,7 +478,7 @@ void OFDMDemodulator::publishPresyncedPassContext(SampleSpan samples, int traini
                          "data_syms=%zu sym_samples=%zu abs_train=%zu ldpc_block=%zu mod=%d\n",
                          ++tr.pass, tr.site, samples.size(), training_symbols,
                          remaining / impl_->symbol_samples, impl_->symbol_samples,
-                         pc.abs_train, impl_->active_ldpc_block_size,
+                         pc.abs_train, impl_->air_block_bits,
                          static_cast<int>(impl_->config.modulation));
         }
     }
@@ -501,7 +498,7 @@ void OFDMDemodulator::demodulateDataSymbols(const float* ptr, size_t remaining) 
     impl_->constellation_capacity_air_bits_ = complete_data_symbols * bits_per_symbol;
     impl_->constellation_valid_air_bits_ =
         (bits_per_symbol > 0)
-            ? (impl_->constellation_capacity_air_bits_ / impl_->active_ldpc_block_size) * impl_->active_ldpc_block_size
+            ? (impl_->constellation_capacity_air_bits_ / impl_->air_block_bits) * impl_->air_block_bits
             : 0;
 
     impl_->prefillWienerPilots(ptr, complete_data_symbols);
@@ -530,7 +527,7 @@ void OFDMDemodulator::demodulateDataSymbols(const float* ptr, size_t remaining) 
 }
 
 // Debug: count positive vs negative soft bits to check for all-zero demod issue
-void OFDMDemodulator::logFirstCodewordLlrStats() const {
+void OFDMDemodulator::logFirstAirBlockLlrStats() const {
     int pos_count = 0, neg_count = 0, zero_count = 0;
     float min_abs = 999, max_abs = 0;
     for (size_t i = 0; i < std::min(impl_->soft_bits.size(), size_t(648)); i++) {
@@ -577,7 +574,7 @@ void OFDMDemodulator::reset() {
 
     impl_->freq_offset_hz = 0.0f;
     impl_->freq_correction_phase = 0.0f;
-    impl_->chirp_cfo_estimated = false;
+    impl_->cfo_preset = false;
     impl_->prev_pilot_phases.clear();
     impl_->prev_pilot_logical_indices.clear();
 

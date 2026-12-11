@@ -1,7 +1,9 @@
 // OFDM training-symbol CFO estimate (part of OFDMDemodulator::Impl)
 //
 // Production frames are found by OFDMChirpWaveform (chirp / warm LTS / frame structure)
-// and demodulated by processPresynced(), which can call the estimator below.
+// and demodulated by processPresynced(), which calls the estimator below only when no CFO was
+// preset (setFrequencyOffset*). OFDMChirpWaveform presets one for every frame, so it does not
+// run in production.
 
 #define _USE_MATH_DEFINES
 #include <cmath>

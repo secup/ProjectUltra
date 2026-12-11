@@ -76,7 +76,7 @@ void runChannel(DopplerCoherenceEstimator& est, float sigma_hz, uint32_t seed,
     t1.init(sigma_hz, rng);
     t2.init(sigma_hz, rng);
     std::normal_distribution<float> noise(0.0f, per_symbol_noise);
-    est.configure(kSymbolPeriodS);
+    est.reset();
     for (int f = 0; f < n_frames; ++f) {
         double acc = 0.0;
         for (int s = 0; s < syms_per_frame; ++s) {

@@ -46,7 +46,7 @@ inline std::vector<float> demapQPSK(Complex sym, float noise_var) {
     return {clipLLR(sym.real() * scale), clipLLR(sym.imag() * scale)};
 }
 
-// Coherent 8PSK max-log metrics for the LDPC demapper (demap8PSK). Keep this
+// Coherent 8PSK max-log metrics for the soft demapper (demap8PSK). Keep this
 // calculation in one place: any other consumer of the 8PSK posterior metric must
 // call it rather than carry a private copy that can silently drift apart.
 inline std::array<float, 3> psk8MaxLogDistanceDeltas(Complex sym) {

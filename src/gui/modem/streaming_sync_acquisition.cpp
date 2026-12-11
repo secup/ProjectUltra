@@ -376,7 +376,7 @@ void StreamingDecoder::noteDopplerCoherenceSnapshot(DecodeResult& result,
                   "[%s] Doppler coherence: score=%.3f doppler=%.3f Hz [%s] area=%.3f [%s] (snaps=%zu) "
                   "vs fading_index=%.3f%s",
                   log_prefix_.c_str(), sc, result.doppler_hz, cls, area, acls,
-                  doppler_coherence_.snapshotCount(), result.lts_fading_index,
+                  doppler_coherence_.readingCount(), result.lts_fading_index,
                   confident_good ? " (Wiener->Good 0.1Hz/1ms)" : "");
     }
 }

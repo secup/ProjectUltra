@@ -172,7 +172,7 @@ void ToneBurstAckMonitor::runDetectionPass() {
     // For each candidate symbol duration, try to detect+decode in the
     // current buffer. Take the FIRST CRC-passing decode (the §15.5
     // staircase implicitly suggests trying short first, then longer if
-    // not found — but the dominant channel duration is set by negotiated
+    // not found — but the peer picks one rung from its measured channel
     // SNR, so a single duration usually wins).
     for (uint32_t symbol_ms : cfg_.symbol_durations_ms) {
         RungScan scan;

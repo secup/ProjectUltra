@@ -1,9 +1,10 @@
 #pragma once
 
 // DopplerCoherenceEstimator — measures HF channel coherence TIME (Doppler spread) to tell
-// Good (slow fading) from Moderate (fast). The production fading_index measures fade DEPTH
-// (|H| CV), identical for the equal-gain 2-path CCIR Good (RMS Doppler 0.05 Hz) and Moderate
-// (0.25 Hz) presets — chance-level classification. What differs is the fading RATE.
+// Good (slow fading) from Moderate (fast). The production fading index measures fade DEPTH
+// (the across-carrier power spread, fading_index.hpp), identical for the equal-gain 2-path CCIR
+// Good (RMS Doppler 0.05 Hz) and Moderate (0.25 Hz) presets — chance-level classification. What
+// differs is the fading RATE.
 //
 // METHOD — PER-FRAME |H|^2 SNAPSHOTS (not within-frame symbols). OFDM wideband uses BURST
 // transport: each data frame is only ~9 OFDM symbols (~0.2 s), far too short to see a ~1 s
@@ -25,8 +26,10 @@
 //  - SNR-robust: white per-snapshot estimation noise (already reduced ~sqrt(symbols/frame) by the
 //    intra-frame average) inflates only the zero-lag variance — a constant floor that biases
 //    lag>=1 down equally and is absorbed by the threshold / the ln-vs-lag^2 slope.
-//  - READ-ONLY: observes pilot magnitudes; never alters the channel estimate, equalization, or
-//    any decode decision. Consumption is separately gated on valid().
+//  - READ-ONLY itself: it observes each frame's LTS magnitude and changes nothing. Its callers act
+//    on the verdict only once valid(): StreamingDecoder sets the Wiener prior on a confident Good,
+//    and the score feeds the protocol's channel class (setChannelCoherence,
+//    modem_protocol_binding.hpp).
 //  - Caveat (documented): snapshot-INDEX lags assume the inter-frame cadence is in the ~1-2 s
 //    discrimination zone (true for OFDM burst). A future mode with a very different cadence would
 //    want real per-frame timestamps; that hardening is a tracked follow-up.
@@ -39,11 +42,6 @@ namespace ultra {
 
 class DopplerCoherenceEstimator {
 public:
-    // symbol_period_s = (FFT + CP) / sample_rate (used only for the rough Doppler-Hz readout).
-    void configure(float /*symbol_period_s*/) {
-        reset();
-    }
-
     // Clear all state (per connection / mode).
     void reset() {
         snaps_.clear();
@@ -85,8 +83,9 @@ public:
         }
     }
 
-    // Diagnostics (for logging): number of per-frame autocorrelation readings averaged so far.
-    size_t snapshotCount() const { return score_n_; }
+    // Diagnostics (for logging): number of per-frame autocorrelation readings averaged so far
+    // (not the snapshots held: a reading needs kMinSnapsForReading of them).
+    size_t readingCount() const { return score_n_; }
 
     // True once enough readings have been averaged for a trustworthy verdict.
     bool valid() const { return score_n_ >= kMinReadings; }
@@ -104,8 +103,9 @@ public:
 
     // CUMULATIVE-MEAN coherence-AREA: Sum_{tau=1..kAreaLags} normalized |H|^2 autocovariance, averaged
     // over the transfer. The radio-agnostic Good/Moderate discriminator (see addSnapshot). Good >0 (rig
-    // ~+0.09, sim ~+0.66), Moderate <0 (~−0.10) on ANY audio path; threshold ~0 (hysteresis enter 0.05 /
-    // exit 0.00, connection_policy::kCoherenceArea*). 0 until valid().
+    // ~+0.09, sim ~+0.66), Moderate <0 (~−0.10) on ANY audio path; threshold ~0 (enter 0.05 / exit
+    // 0.00, connection_policy::kCoherenceArea*). LOGGED ONLY: StreamingDecoder classifies it with those
+    // constants for its log line; no decision reads it. 0 until valid().
     float coherenceArea() const {
         return (area_n_ > 0) ? static_cast<float>(area_sum_ / static_cast<double>(area_n_)) : 0.0f;
     }

@@ -41,9 +41,10 @@ struct ToneBurstAckPayload {
     AckType type = AckType::Ack;
 
     // drive_advisory: 2-bit software-ALC TX-drive feedback: 0=hold, 1=up (+0.5 dB), 2=down (-2 dB fast),
-    // 3=reserved (treat as hold). The receiver sets it from its per-burst RX level
-    // verdict (LOW = chain-noise-limited for 2 consecutive bursts -> up; CLIPPED
-    // crest-factor signature -> down immediately). CRC-covered on the wire.
+    // 3=reserved, read as hold (on a 500 Hz ACK: steady-hold, kDriveAdvisorySteadyHold). The
+    // receiver sets it from its per-burst RX level verdict (LOW = chain-noise-limited for 2
+    // consecutive bursts -> up; CLIPPED crest-factor signature -> down immediately). CRC-covered
+    // on the wire.
     uint8_t drive_advisory = 0;
 
     // move_epoch: 2-bit ARQ move-epoch echo (BUG-ARQ-SEQ-COLLISION
@@ -83,6 +84,8 @@ struct ToneBurstAckPayload {
 // with the 2 drive-advisory bits appended above them, using CRC-12-CCITT
 // (poly 0x80F, init 0xFFF); under the production span the message is 30 bits
 // (rung_cmd appended as message bits 28..29 — kPayloadCrcMessageBitsCmd).
+// move_epoch and the CRC domain are folded into the field too (tone_burst_payload.cpp,
+// payloadCrc).
 // The 44-bit payload is carried in a uint64_t. All offsets/widths come from
 // tone_burst_constants.hpp (kBitOffset*/
 // kPayload*Bits) — this comment is descriptive; the code reads the constants.
@@ -94,8 +97,8 @@ struct ToneBurstAckPayload {
 //
 // We use a 12-bit CRC (rather than 16) to keep the packet small: 12 bits at
 // ~1 bit/symbol after 4-FSK + (15,11) Hamming means ~3-4 fewer symbols on
-// air. CRC-12 still catches all 1-3 bit bursts and >99.9% of random errors
-// for our 26-bit message — overkill for ACK semantics.
+// air. CRC-12 still catches every error burst up to 12 bits and passes a random
+// pattern with probability 2^-12 (99.98% caught) on our 30-bit message.
 
 // CRC-span binding for the parameter-less overloads below: rungCmdCrcSpanEnabled()
 // is always true (the receiver's absolute rung command is permanent).
@@ -136,7 +139,7 @@ bool verifyPayloadCRC(uint64_t raw);
 // Per-block: take 11 info bits, append 4 parity bits, total 15 coded bits.
 // We do NOT use the extended SECDED variant (which would add a 16th parity
 // bit). For our packet size, the gain from SECDED is modest and costs an
-// extra symbol per block.
+// extra coded bit per block (4 bits, 2 symbols per ACK).
 //
 // Encoding scheme (systematic, standard textbook):
 //   Bit positions 1..15 (1-indexed):

@@ -572,9 +572,8 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     }
 
 
-    // Carrier phase recovery: compute average phase offset on first symbol
-    // Skip for coherent modes (QPSK, BPSK) — the LTS provides accurate H that includes
-    // the correct channel phase. MMSE equalization (conj(H)*rx / |H|²+σ²) naturally
+    // No carrier phase recovery (OFDM is coherent-only): the LTS provides accurate H that
+    // includes the correct channel phase. MMSE equalization (conj(H)*rx / |H|²+σ²) naturally
     // removes the phase. Applying carrier_phase_correction removes phase from H but NOT
     // from the received signal, leaving a residual rotation in the equalized output.
     if (!carrier_phase_initialized) {
@@ -582,7 +581,7 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
         LOG_DEMOD(DEBUG, "Carrier phase recovery: SKIPPED for coherent mode (LTS provides accurate H)");
     }
 
-    // Apply carrier phase correction to all H estimates (identity for coherent modes)
+    // Apply carrier phase correction to all H estimates (always the identity, see above)
     for (size_t i = 0; i < h_ls_all.size(); ++i) {
         h_ls_all[i] *= carrier_phase_correction;
     }
@@ -621,9 +620,9 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
                                         noise_power_sum, noise_count);
 
     // Interpolate between pilots. Each data carrier's estimate is the pilot interpolation
-    // (two-sided Wiener). There is no decision-directed tracking: a coherent DD Kalman tracker
-    // (8PSK/16QAM on a flat channel) recovers fewer frames than the pilots alone on AWGN at
-    // every waterfall point measured but one.
+    // (two-sided Wiener). There is no decision-directed tracking: the coherent DD Kalman tracker
+    // (8PSK/16QAM on a flat channel, deleted 2026-12-04, 3d681d3b) recovered fewer frames than
+    // the pilots alone on AWGN at every waterfall point measured but one.
     interpolateDataCarrierChannel(wiener_noise_norm);
 
     injectGenieTrueH();
@@ -721,9 +720,9 @@ void OFDMDemodulator::Impl::logFirstDataSymbolPilots(const std::vector<Complex>&
 }
 
 void OFDMDemodulator::Impl::updatePilotFadingIndex(const std::vector<Complex>& h_ls_all) {
-    // Fading index: normalized magnitude variance (0 = flat, >0.1 = fading).
-    // Compute it before temporal SNR estimation because H[n]-H[n-1] is a valid
-    // noise proxy only when the pilot channel is near-static across symbols.
+    // This symbol's pilot fading index: the coefficient of variation of the pilots' |H| across
+    // the band (0 = flat, >0.1 = fading), kept in last_fading_index (read only by the pilot
+    // statistics' fallback and the logs).
     float h_mag_mean = 0.0f;
     for (size_t i = 0; i < h_ls_all.size(); ++i) {
         h_mag_mean += std::abs(h_ls_all[i]);
@@ -916,22 +915,15 @@ void OFDMDemodulator::Impl::injectGenieTrueH() {
 
 void OFDMDemodulator::Impl::updatePilotSnrEstimate(float signal_power, float noise_power_sum,
                                                    size_t noise_count) {
-    // Update noise variance and SNR
-    // Note: noise_count == 1 means first symbol fallback (no prev_pilot_phases yet)
-    // In that case, noise_power_sum = signal_power / DEFAULT_SNR_LINEAR is already the variance
-    //
-    // FADING CHANNELS:
-    // On fading channels, H[n] - H[n-1] includes BOTH noise AND fading variation.
-    // The temporal comparison cannot distinguish them, causing noise_variance to be
-    // massively overestimated → compressed LLRs → LDPC decode failure.
-    //
-    // Solution: Detect fading from pilot magnitude variance and use LTS-based SNR
-    // estimate when fading is significant. The pilots still track the channel
-    // (for equalization), but we don't let fading contaminate noise_variance.
-
-    // Store for internal OFDM demapper access. The externally reported fading
-    // index is accumulated from raw pilot LS magnitudes before interpolation can
-    // modify data-carrier channel estimates.
+    // noise_variance is never updated here: it keeps the frame's LTS estimate. The temporal pilot
+    // difference H[n] - H[n-1] holds the channel's motion as well as noise (on a fading channel
+    // it reads the noise far high: compressed LLRs, failed decodes), so it only decides whether
+    // estimated_snr_linear (getEstimatedSNR, no LLR input) follows the pilots' signal power below.
+    // A symbol with no pilot pair arrives as noise_count == 1 (the fallback of
+    // smoothPilotsAndMeasureTemporalNoise, noise_power_sum = signal_power / DEFAULT_SNR_LINEAR).
+    // With scattered pilots (ModemConfig::scattered_pilots, on for every coherent OFDM config) no
+    // pilot slot sits on the previous symbol's carrier, so every symbol takes that fallback and
+    // estimated_snr_linear keeps its LTS value.
     LOG_DEMOD(DEBUG, "Pilot quality: fading_index=%.3f in_band_snr=%.1f dB "
               "(public=%.3f)",
               last_fading_index,
@@ -946,7 +938,7 @@ void OFDMDemodulator::Impl::updatePilotSnrEstimate(float signal_power, float noi
         // - Coherent first symbol: fallback to 15 dB overwrites accurate LTS (e.g., at SNR=20+)
         // - Coherent subsequent: includes fading variation on fading channels
         //
-        // Only update estimated_snr_linear for display/rate-adaptation purposes.
+        // Only estimated_snr_linear (getEstimatedSNR) follows the pilots.
         if (noise_count > 1) {
             float instantaneous_snr = signal_power / std::max(noise_variance, 1e-6f);
             instantaneous_snr = std::max(0.1f, std::min(10000.0f, instantaneous_snr));
@@ -954,10 +946,5 @@ void OFDMDemodulator::Impl::updatePilotSnrEstimate(float signal_power, float noi
         }
     }
 }
-
-// =============================================================================
-// CHANNEL INTERPOLATION
-// =============================================================================
-
 
 } // namespace ultra

@@ -119,7 +119,7 @@ snapshot of a two-path Rayleigh channel reads flat on about half the frames (59 
   `estimatedCFO()` returns `last_cfo_` when `has_last_cfo_` says a sync or a frame measured it, 0 Hz included)
 - `src/gui/modem/streaming_ofdm_decode.cpp`, `streaming_burst_interleave.cpp` (feedback:
   `cfo_tracker_.ingestPilotCfo(...)`; the tracked CFO lives in `sync::CFOTracker`, it was `last_cfo_`)
-- `src/ofdm/demodulator_impl.hpp` (chirp_cfo_estimated flag)
+- `src/ofdm/demodulator_impl.hpp` (`cfo_preset` flag, named `chirp_cfo_estimated` until 2026-12-11: any preset CFO sets it)
 
 ---
 

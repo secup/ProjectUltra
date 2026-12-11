@@ -154,7 +154,7 @@ ChirpSync::detectDualChirp() → result.cfo_hz   (via OFDMChirpWaveform / MCDPSK
       BUG-WEAK-CHIRP-ESTABLISHES-CFO)
   → decode: waveform_->setFrequencyOffset(decode_cfo)
   → OFDMChirpWaveform::process() → demodulator_->setFrequencyOffsetWithPhase(cfo, phase)
-  → OFDMDemodulator::Impl: freq_offset_hz = cfo, chirp_cfo_estimated = true
+  → OFDMDemodulator::Impl: freq_offset_hz = cfo, cfo_preset = true
 ```
 
 **Structure acquisition (2026-11-08; the only connected group-start search since 2026-12-04,
@@ -535,7 +535,7 @@ symbols.
 | `src/ofdm/channel_equalizer_baseband.cpp` | `toBaseband()` per-sample correction |
 | `src/ofdm/channel_equalizer_lts.cpp` | `estimateChannelFromLTS()`: LTS residual estimation and correction |
 | `src/ofdm/channel_equalizer_pilot.cpp` | `updateChannelEstimate()`: CPE correction, CPE trajectory (no pilot CFO tracker: deleted 2026-12-05) |
-| `src/ofdm/demodulator_impl.hpp` | State: `freq_offset_hz`, `freq_correction_phase`, `chirp_cfo_estimated`, `cfo_prior_sigma_hz` |
+| `src/ofdm/demodulator_impl.hpp` | State: `freq_offset_hz`, `freq_correction_phase`, `cfo_preset` (was `chirp_cfo_estimated`), `cfo_prior_sigma_hz` |
 | `src/ofdm/ofdm_sync.cpp` | `estimateCFOFromTraining()` (fallback in `processPresynced()` when no CFO was set; not reached from `OFDMChirpWaveform::process()`, which always sets one) |
 | `src/waveform/ofdm_chirp_waveform.cpp` | `process()` CFO feedback and initial phase, `setCfoPriorCertified()`, the preamble-less detectors' `measured_cfo_hz` |
 | `src/gui/modem/streaming_sync_acquisition.cpp` | `StreamingDecoder::searchForSync`: chirp seeding, the burst's own CFO on a cold tracker |

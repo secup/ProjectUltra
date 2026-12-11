@@ -20,12 +20,13 @@ public:
     // Create MC-DPSK with a full PHY preset
     static WaveformPtr createMCDPSK(const MultiCarrierDPSKConfig& config);
 
-    // Create narrowband MC-DPSK (4 carriers, 500 Hz band, narrowband chirp)
+    // Create narrowband MC-DPSK on the preset alone (4 carriers, 500 Hz band, narrowband chirp,
+    // the preset's DQPSK): used for the idle dual-listen's chirp detection only.
     static WaveformPtr createNarrowbandMCDPSK();
     // The session's MC-DPSK waveform on the narrowband geometry: carriers, symbol length and
     // chirp from mc_dpsk_presets::narrowband(), the constellation (bits per symbol) from the
-    // session config, as createMCDPSK(session) takes it. Every modem-side narrowband waveform is
-    // built this way so it carries the same constellation as its wideband counterpart.
+    // session config, as createMCDPSK(session) takes it. Every modem-side narrowband waveform that
+    // demodulates is built this way so it carries the same constellation as its wideband counterpart.
     static WaveformPtr createNarrowbandMCDPSK(const MultiCarrierDPSKConfig& session);
 };
 

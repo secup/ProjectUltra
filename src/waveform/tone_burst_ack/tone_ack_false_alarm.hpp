@@ -19,7 +19,8 @@
 // as the data requires. Below F0 there is no data: the floor never goes under it.
 // CRC-passing noise payloads are uniform (4242 measured: type, epoch, group_seq flat; frame_mask
 // popcount binomial(16, 1/2)), so the predicate's pass probability follows from field widths.
-// The move-epoch echo is not counted (it is off unless enabled), nor the 2.2 cap's own margin.
+// The ACK voice's move-epoch match (always checked, SelectiveRepeatARQ::isToneBurstAckPlausible: a
+// further 1/4 on uniform noise) is not counted, nor the 2.2 cap's own margin: both keep the floor high.
 // Measured on the detector of 2026-11-22 (span-pooled noise reference). The per-candidate reference
 // with the preamble check (2026-12-08, INV-TONE-ACK-004/008) passes fewer CRC noise decodes at every F
 // on the same windows (~25 armed hours, every rung, search 0 and +-4.8 Hz: 8 vs 48 at F >= 1.4, 2 vs 5
@@ -29,8 +30,8 @@
 // listening). It returns 2.36 for a full 16-frame window, i.e. the 2.2 widest-span floor (the cap) is
 // this rule at the widest span; 8 in flight 1.90, 5 1.72, 3 1.60, 1-2 1.5.
 // Outside the measured conditions the floor stays at kCostasNoiseRatioFloor: a wider carrier
-// search (the +-50 Hz acquisition case: more hypotheses, higher noise maxima) or the narrowband
-// band plan (no diversity: a wider noise statistic).
+// search (the +-100 Hz acquisition search, kToneAckCfoAcquisitionHalfWidthHz: more hypotheses,
+// higher noise maxima) or the narrowband band plan (no diversity: a wider noise statistic).
 #include "tone_burst_detector.hpp"
 
 #include <algorithm>

@@ -22,9 +22,9 @@ using Samples = std::vector<float>;
 // Phase-continuous FSK: when switching frequency at a symbol boundary, the
 // instantaneous phase carries over from the previous symbol. This avoids
 // spectral splatter (sidelobes from instantaneous phase jumps) that would
-// otherwise leak energy into the adjacent OFDM data band. Mandatory for HF
-// — discontinuous FSK ("CPFSK with reset") is brutally broad-spectrum and
-// real radios would never accept it.
+// otherwise spread energy outside the tone subband, into neighbouring
+// channels. Mandatory for HF: discontinuous-phase FSK is brutally
+// broad-spectrum.
 //
 // Modulation is sample-by-sample:
 //   phase[n+1] = phase[n] + 2*pi*f_tone / Fs
@@ -60,13 +60,13 @@ public:
     Samples encodeDibits(const std::vector<uint8_t>& dibits,
                          uint32_t symbol_ms = kBaselineSymbolMs);
 
-    // Reset the internal phase accumulator to 0. Tests use this for
-    // determinism; production resets at the start of each burst anyway.
+    // Reset the internal phase accumulator to 0. Tests and tools use this for
+    // determinism; production builds a fresh encoder per ACK (streaming_encoder.cpp).
     void resetPhase() { phase_ = 0.0f; phase_b_ = 0.0f; }
 
 private:
     // Current instantaneous phase (radians), preserved across encode() calls.
-    // Tests can reset() before each call for byte-exact comparison.
+    // Tests can resetPhase() before each call for byte-exact comparison.
     float phase_ = 0.0f;
     float phase_b_ = 0.0f;  // diversity subband
     bool diversity_ = true;

@@ -241,12 +241,12 @@ void test_carrier_ldpc_all_on_roundtrip() {
 
         OFDMChirpWaveform interleaved_tx(cfg);
         interleaved_tx.configure(cfg.modulation, cfg.code_rate);
-        interleaved_tx.setCarrierLdpcInterleaverEnabled(true);
+        interleaved_tx.setCarrierInterleaverEnabled(true);
         const Samples interleaved_audio = transmitDataPreambleFrame(interleaved_tx, encoded);
 
         OFDMChirpWaveform interleaved_rx(cfg);
         interleaved_rx.configure(cfg.modulation, cfg.code_rate);
-        interleaved_rx.setCarrierLdpcInterleaverEnabled(true);
+        interleaved_rx.setCarrierInterleaverEnabled(true);
         const std::vector<float> interleaved_llrs = processFrame(interleaved_rx, interleaved_audio);
 
         require(interleaved_llrs.size() == baseline_llrs.size(),

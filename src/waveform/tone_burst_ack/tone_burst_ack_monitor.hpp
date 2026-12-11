@@ -4,8 +4,9 @@
 // Wraps the ToneBurstDetector with the streaming-audio machinery of the
 // production path:
 //   - feedAudio() interface matching StreamingDecoder's pattern
-//   - sliding circular buffer big enough to hold one full burst at the
-//     longest staircase duration + guard time
+//   - a bounded linear buffer (the oldest samples dropped past
+//     buffer_capacity_samples); production sizes it to one full burst at the
+//     longest staircase duration + guard (StreamingDecoder)
 //   - runs detection at a configurable cadence (every N samples) to keep
 //     CPU bounded
 //   - emits a callback when a tone-burst ACK is decoded
@@ -90,10 +91,12 @@ public:
         // ACK-deaf). Default OFF = whole-buffer sweep (always-on polling tests
         // pin it); the PRODUCTION armed path enables it.
         bool tail_window_sweep = false;
-        // Maximum samples the internal sliding buffer holds. Needs to be at
-        // least kTotalSymbols × max_symbol_ms × kSampleRate / 1000 + slack.
-        // For 100 ms max symbol: 34 × 100 × 48 = 163,200. Default = 180,000
-        // (~3.75 s) accommodates 100 ms + guard.
+        // Maximum samples the internal buffer holds. Needs to be at least
+        // kTotalSymbols × max_symbol_ms × kSampleRate / 1000 + slack.
+        // The default 180,000 (3.75 s) holds the 100 ms rung (163,200) + guard but NOT the
+        // 200 ms rung of the default symbol_durations_ms (326,400): a monitor left at the
+        // default WARNs once and never decodes 200 ms. StreamingDecoder sizes it from the
+        // slowest scanned rung (336,000).
         size_t buffer_capacity_samples = 180000;
         // Suppress duplicate detections within this many samples of the
         // previous successful decode. Prevents re-firing on the same burst
@@ -114,7 +117,7 @@ public:
         // full burst of context — gapless by induction (hw jumps to the buffer
         // end each pass; a tone straddling the end is re-covered on the next
         // pass because its start sits above hw − needed). Steady-state cost ≈
-        // 2×needed per small bin (the 100 ms bin already sweeps ~the full
+        // 2×needed per small bin (the slowest rung's bin already sweeps ~the full
         // buffer); a backlog chunk pays a one-off proportional sweep,
         // bounded by buffer_capacity_samples.
         bool gapless_armed_sweep = false;
@@ -125,7 +128,7 @@ public:
     // measured at the tones (kCostasNoiseRatioFloor), never to this.
     //   sum over kCostasSymbols of (samples_per_symbol/2) × kToneAmplitude
     // (Goertzel magnitude for a matched tone of amplitude A over N
-    // samples is N·A/2.)
+    // samples is N·A/2), times 1/sqrt(2) for the diversity ACK.
     static float idealCostasPeak(uint32_t symbol_ms,
                                   bool diversity = toneDiversityFor(ToneAckBand::Wideband));
 
@@ -138,8 +141,8 @@ public:
     ToneBurstAckMonitor();
     explicit ToneBurstAckMonitor(Config cfg);
 
-    // Audio thread: append samples to the internal buffer. Cheap (memcpy
-    // into a circular buffer). Triggers detection passes at the configured
+    // Audio thread: append samples to the internal buffer. Cheap (an append
+    // to the linear buffer). Triggers detection passes at the configured
     // cadence; on a successful decode invokes the callback synchronously.
     void feedAudio(const float* samples, size_t count);
     void feedAudio(const std::vector<float>& samples) {
@@ -198,7 +201,7 @@ public:
     bool isArmed() const { return armed_; }
 
     // Reset internal state — drops the audio buffer + suppression window.
-    // Use between protocol sessions.
+    // Tests use it; production keeps one monitor for the StreamingDecoder's lifetime.
     void reset();
 
     // For tests + diagnostics.

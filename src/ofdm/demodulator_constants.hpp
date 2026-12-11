@@ -1,7 +1,7 @@
 #pragma once
 
-// Demodulator constants - centralized for maintainability
-// All magic numbers from demodulator.cpp extracted here
+// Constants of the OFDM demodulator (OFDMDemodulator::Impl, src/ofdm/*.cpp), its soft demapper
+// (soft_demap.hpp) and the pilot pattern (pilot_pattern.hpp), in one place
 
 #include <cstddef>
 #include <cstdint>
@@ -14,7 +14,7 @@ namespace demod_constants {
 // =============================================================================
 // LLR clipping to prevent overconfident decisions
 // On fading channels, channel estimation errors can produce huge LLRs
-// that are confidently WRONG. Clipping allows LDPC to correct them.
+// that are confidently WRONG. Clipping lets the decoder correct them.
 // Value of 20.0 allows proper soft information at high SNR while still
 // preventing runaway values on fading channels.
 constexpr float MAX_LLR = 20.0f;
@@ -22,7 +22,7 @@ constexpr float MAX_LLR = 20.0f;
 // Minimum LLR magnitude — keep very small to avoid numerical issues
 // but allow near-zero LLRs for faded carriers (soft erasure).
 // A large floor (e.g. 0.5) forces random-sign weak decisions on faded carriers
-// instead of letting LDPC treat them as erasures.
+// instead of letting the decoder treat them as erasures.
 constexpr float MIN_LLR_MAG = 0.01f;
 
 // =============================================================================
@@ -33,15 +33,17 @@ constexpr uint32_t PILOT_RNG_SEED = 0x50494C54;  // "PILT" in ASCII
 // =============================================================================
 // CHANNEL ESTIMATION
 // =============================================================================
-// Default SNR assumption for first symbol (15 dB = 31.6 linear)
+// SNR assumed where none is measured (15 dB = 31.6 linear): the one-training-symbol LTS fallback
+// and the temporal pilot noise proxy's no-pair fallback
 constexpr float DEFAULT_SNR_LINEAR = 31.6f;
 
 // RX-local hard-erasure floor. gamma_k = |H_k|^2 / sigma^2 is measured from
 // the current frame's LTS and per-symbol pilot tracking. Hardware Watterson
-// Good/Moderate showed -3 dB still carries useful LDPC soft information; hard
-// erasure is justified only when the bit channel is effectively noise. Below
-// -6 dB, DQPSK differential evidence is dominated by reference noise, so LLR=0
-// is safer than signed but misleading evidence.
+// Good/Moderate showed -3 dB still carries useful soft information; hard
+// erasure is justified only when the bit channel is effectively noise. The -6 dB
+// floor was set when OFDM carried DQPSK, whose differential evidence is dominated by
+// reference noise below it, so LLR=0 was safer than signed but misleading evidence.
+// OFDM is coherent-only now, and the floor has not been re-derived for coherent evidence.
 constexpr float RX_ERASURE_GAMMA_FLOOR_LINEAR = 0.25f;  // -6.02 dB
 
 // Per-carrier adaptive LLR scaling: variance-to-noise inflation factor

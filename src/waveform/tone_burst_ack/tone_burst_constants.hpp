@@ -8,8 +8,10 @@
 // PHY theorist
 //   - 4-FSK gives 2 bits/symbol; 44-bit payload + (15,11) Hamming + 4-symbol
 //     Costas sync = 34 symbols total = 850 ms at 40 baud (25 ms/sym).
-//   - Tones spaced 75 Hz apart in a 300 Hz subband. 75 Hz > Δf for orthogonal
-//     FSK at this baud (orthogonality threshold = 1/T_sym = 40 Hz).
+//   - Tones spaced 75 Hz apart in a 300 Hz subband. Noncoherent FSK is exactly
+//     orthogonal only at multiples of 1/T, and 75 Hz is one only at 200 ms (15/T).
+//     Elsewhere a Goertzel at one tone hears another at |sinc(pi df T)|: at most
+//     -19 dB at 12 ms (1/T = 83 Hz > 75), -24 dB at 25 and 50 ms, -27 dB at 100 ms.
 //   - Costas pattern at start (4 symbols across the 4 frequencies in a
 //     specific order) lets the receiver verify "an ACK is arriving" with a
 //     known-pattern matched filter — distinguishes the burst from noise that
@@ -22,23 +24,25 @@
 //   - Symbol duration 25 ms = 1200 samples at 48 kHz. FFT bin resolution
 //     for a 1200-sample window is 40 Hz; tone separation 75 Hz puts each
 //     tone in a distinct bin with ample margin.
-//   - Receiver runs a sliding 1200-sample FFT focused on the four ACK
-//     tone bins (4 complex multiplies + 4 magnitudes per sample = trivial).
+//   - The receiver runs a Goertzel per tone (per subband and carrier-offset
+//     hypothesis) on each symbol window; its timing sweep reads every window
+//     from prefix sums (tone_burst_detector.hpp), every 100 ms while armed
+//     (StreamingDecoder's monitor).
 //
 // HF veteran operator
 //   - The ACK owns the half-duplex slot, so sharing frequencies with the OFDM
 //     data band (140-2906 Hz) costs nothing. SSB radios pass 2400-2700 cleanly;
 //     rolloff steepens past 2700.
-//   - Voice operators use tone bursts at these frequencies routinely
-//     (CTCSS, repeater identification). Real-radio proven path.
+//   - Audio tones are what an SSB voice chain carries most cleanly: a single
+//     tone is its tune and ALC test signal.
 //
 // First principles
-//   - Processing gain for matched-filter detection on a known tone in a
-//     narrow subband: 10·log₁₀(2·T·BW) = 10·log₁₀(2·0.025·40) = +3 dB per
-//     symbol. Over 34 symbols → +18 dB cumulative integration. With 4-FSK
-//     discrimination (~2 dB extra cost over 2-FSK), net detection floor
-//     ~-2 dB in-band SNR for the 850 ms baseline duration. Longer
-//     integration extends the floor lower (§15.5 staircase).
+//   - A tone symbol of duration T in noise of in-band power N over a noise
+//     bandwidth B has Es/N0 = SNR_in-band + 10·log₁₀(B·T): +18.8 dB at 25 ms
+//     in 3 kHz. The 4 Costas symbols integrate for detection; each of the 30
+//     payload symbols carries its own dibit, so doubling T buys 3 dB per
+//     symbol: the §15.5 staircase. Measured floors: the table at
+//     symbolMsForSNR below.
 
 #pragma once
 
@@ -59,9 +63,10 @@ inline constexpr uint32_t kSampleRate = 48000;
 inline constexpr uint32_t kSubbandLowHz = 2400;   // bottom of the tone subband
 inline constexpr uint32_t kSubbandHighHz = 2700;  // top of the tone subband
 
-// 4-FSK tone frequencies, spaced 75 Hz apart, centered in the subband.
-// Each tone is at an integer multiple of 25 Hz so 1200-sample symbol
-// windows hit exact integer cycles (suppresses leakage in the FFT bin).
+// 4-FSK tone frequencies, 75 Hz apart from the subband's lower edge, on the 25 Hz grid. The
+// detector evaluates a Goertzel at each tone's own frequency (plus the carrier-offset hypothesis),
+// so no symbol window has to hold whole cycles: at 25 ms the tones run 60, 61.875, 63.75 and
+// 65.625 cycles.
 inline constexpr std::array<float, 4> kToneFreqHz = {{
     2400.0f,  // tone 0 -> dibit 0b00
     2475.0f,  // tone 1 -> dibit 0b01
@@ -92,12 +97,13 @@ inline constexpr std::array<float, 4> kToneFreqHzDiversity = {{
 // BAND PLAN. A narrowband session (OFDM_NARROW, the 500 Hz channel 1250-1750 Hz)
 // keeps its ACKs inside that channel: a radio's 500 Hz filter passes nothing of the wideband
 // plan (2400-2625 Hz, diversity 1075-1300 Hz). The narrowband plan moves the four tones down by
-// kNarrowbandToneShiftHz to 1375 / 1450 / 1525 / 1600 Hz (on the 25 Hz grid; with the +-50 Hz
-// acquisition search and the main lobe of the shortest 12 ms symbol they stay inside the
-// channel) and has no diversity subband: a second subband inside 500 Hz fades with the first
-// (branch power correlation cos^2(pi df tau) = 0.8 at df = 225 Hz, tau = 0.5 ms), so the single
-// tone keeps the full amplitude instead (+3 dB on AWGN). Both stations pick the plan from the
-// negotiated waveform, so it needs no signalling.
+// kNarrowbandToneShiftHz to 1375 / 1450 / 1525 / 1600 Hz (on the 25 Hz grid; with a dial offset
+// inside the narrowband +-50 Hz acquisition range, sync::kNarrowbandCfoAcquisitionRangeHz, and the
+// main lobe of the shortest 12 ms symbol they stay inside the channel) and has no diversity
+// subband: a second subband inside 500 Hz fades with the first (branch power correlation
+// cos^2(pi df tau) = 0.8 at df = 225 Hz, tau = 0.5 ms), so the single tone keeps the full
+// amplitude instead (+3 dB on AWGN). Both stations pick the plan from the negotiated waveform, so
+// it needs no signalling.
 enum class ToneAckBand : uint8_t { Wideband, Narrowband };
 inline constexpr float kNarrowbandToneShiftHz = -1025.0f;
 inline float toneShiftHzFor(ToneAckBand band) {
@@ -122,8 +128,8 @@ inline constexpr uint32_t kBitsPerSymbol = 2;  // 4-FSK -> 2 bits/sym
 // Timing
 // ============================================================================
 
-// Baseline (Good-channel) symbol duration. The §15.5 staircase scales
-// duration with negotiated SNR; this is the default for SNR >= 12 dB.
+// The 25 ms rung: the symbol duration an encoder, detector or monitor call uses when given none.
+// A session's ACK takes its rung from the staircase (symbolMsForChannelSnr below).
 inline constexpr uint32_t kBaselineSymbolMs = 25;
 inline constexpr uint32_t kBaselineSymbolSamples =
     (kSampleRate * kBaselineSymbolMs) / 1000;  // 1200 samples @ 48 kHz
@@ -283,12 +289,15 @@ inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 //   bits  6..21  frame_mask (16 bits, 1 = frame OK, 0 = frame FAIL) — 16 bits so a coherent
 //                high-throughput window (16 frames) is fully SACK-addressable (see
 //                connection_policy kToneBurstAckWindowCapFrames)
-//   bits 22..24  rate_hint (3 bits, RateController feedback per §14.43)
+//   bits 22..24  rate_hint (3 bits; on an ACK, the low 3 bits of the receiver's absolute
+//                rung word, see rung_cmd)
 //   bit  25      type (0 = ACK, 1 = NACK; receiver always emits a burst)
-//   bits 26..37  crc12 (CRC-12 over the 26 useful bits AND the 2 drive-advisory bits
-//                = 28 message bits; see kPayloadCrcMessageBits below)
+//   bits 26..37  crc12 (CRC-12 over the 26 useful bits, the 2 drive-advisory bits and the
+//                2 rung_cmd bits = 30 message bits under the production span, with move_epoch
+//                and the CRC domain folded in; see kPayloadCrcMessageBitsCmd below)
 //   bits 38..39  drive_advisory (software-ALC TX-drive feedback:
-//                0 = hold, 1 = up (+0.5 dB), 2 = down (-2 dB), 3 = reserved/treat-as-hold.
+//                0 = hold, 1 = up (+0.5 dB), 2 = down (-2 dB), 3 = reserved, read as hold
+//                (on a 500 Hz ACK: steady-hold, kDriveAdvisorySteadyHold below).
 //                Receiver-derived from the per-burst RX level verdict — see
 //                BUG-QAM16-RIG-LEVEL-BUDGET / ULTRA_SOFTWARE_ALC.)
 //   bits 40..41  move_epoch (2 bits, BUG-ARQ-SEQ-COLLISION structural fix): the
@@ -299,9 +308,9 @@ inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 //                its old CRC (tone_burst_payload.cpp, payloadCrc). Before, Hamming alone
 //                protected it, and a 2-bit error in block 3 mis-corrected onto the sender's
 //                CURRENT era passed the CRC: a stale ACK then retired new-era seqs.
-//   bits 42..43  rung_cmd (2 bits). On an ACK, [rate_hint|rung_cmd] is the receiver
+//   bits 42..43  rung_cmd (2 bits). On an ACK, rate_hint | rung_cmd << 3 is the receiver
 //                authority's absolute 5-bit rung word; rung_cmd = 3 on a NACK is the
-//                WAITING-REBASE voice. CRC-COVERED (unlike move_epoch): a corrupted
+//                WAITING-REBASE voice. CRC-COVERED inside the message span: a corrupted
 //                command fails ACTIVE (a wrong-rate burst) rather than SAFE (ignored),
 //                so the CRC message is 30 bits (kPayloadCrcMessageBitsCmd;
 //                rungCmdCrcSpanEnabled() is always true). The pack/verify entry points
@@ -310,10 +319,10 @@ inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 // WIRE FORMAT: no version field on the tone-burst payload — both stations MUST run the
 // same layout. A mixed-layout pair mis-parses every ACK -> CRC fail -> retx storm.
 //
-// FEC: (15,11) Hamming code applied per nibble-block. 44 payload bits ->
+// FEC: (15,11) Hamming code applied per 11-bit block. 44 payload bits ->
 // four 11-bit groups, each encoded to 15 coded bits = 60 coded
-// bits = 30 symbols at 4-FSK. Hamming corrects 1 bit error per block,
-// detects 2.
+// bits = 30 symbols at 4-FSK. Hamming corrects 1 bit error per block
+// (d_min 3: a 2-bit error is mis-corrected, which the CRC catches).
 
 inline constexpr uint32_t kPayloadBits = 44;       // raw payload incl. CRC + move_epoch + rung_cmd
 inline constexpr uint32_t kPayloadUsefulBits = 26; // bits before CRC (6+16+3+1)
@@ -358,7 +367,7 @@ static_assert(kBitOffsetFrameMask == kBitOffsetGroupSeq + kPayloadGroupSeqBits &
 // bits, in the epoch-0-neutral form (tone_burst_payload.cpp, payloadCrc).
 // The rung_cmd bits (42..43) are appended as message bits 28..29 under the 30-bit span
 // (kPayloadCrcMessageBitsCmd, the production span) — a corrupted command fails ACTIVE,
-// so unlike the epoch it must be CRC-checked.
+// so it must be CRC-checked.
 inline constexpr uint32_t kPayloadCrcMessageBits =
     kPayloadUsefulBits + kPayloadDriveAdvisoryBits;  // 28 (span without rung_cmd)
 inline constexpr uint32_t kPayloadCrcMessageBitsCmd =
@@ -375,9 +384,9 @@ inline constexpr uint8_t kDriveAdvisoryReserved = 3;  // treat as hold
 // advisory treats it as hold.
 inline constexpr uint8_t kDriveAdvisorySteadyHold = kDriveAdvisoryReserved;
 
-// Rung-command wire values. On an ACK the 2 bits are the low part of the absolute
-// rung word (see the layout above); the relative DownOne/DownHard values are neither
-// emitted nor consumed.
+// Rung-command wire values. On an ACK the 2 bits are the HIGH part of the absolute
+// rung word (rate_hint | rung_cmd << 3, see the layout above); kRungCmdNone and
+// kRungCmdDownHard name no production command (tests only).
 inline constexpr uint8_t kRungCmdNone = 0;      // no command
 inline constexpr uint8_t kRungCmdDownHard = 2;  // crater: sender's escape target
 inline constexpr uint8_t kRungCmdReserved = 3;  // WAITING-REBASE voice on a NACK
@@ -431,8 +440,9 @@ static_assert(kTotalSymbols == 34, "expected 34 total symbols");
 // Tone amplitude (TX scaling)
 // ============================================================================
 
-// Single tone at the soundcard. PAPR is 0 dB (a sine has PAR = 3 dB amplitude
-// to RMS, but only one tone is active at a time). Keep peak well below clipping.
+// Peak amplitude of the rendered ACK. A narrowband ACK is one tone at this peak (PAPR 3 dB); a
+// wideband ACK sums two half-amplitude tones (the diversity subband) to the same peak (PAPR
+// 6 dB). How the dial relates to it: kAckSweepToDialDb.
 inline constexpr float kToneAmplitude = 0.45f;  // peak; 0 dBFS = 1.0
 
 }  // namespace tone_burst_ack

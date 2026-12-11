@@ -6,7 +6,7 @@
 // only requires implementing this interface.
 //
 // Design principles:
-// 1. Waveform owns its sync method (ChirpSync, Schmidl-Cox, etc.)
+// 1. Waveform owns its sync method (the dual chirp; OFDM's light-LTS and frame-structure searches)
 // 2. Waveform handles both TX (modulation) and RX (demodulation)
 // 3. Waveform exposes status for GUI display
 // 4. CFO correction is handled internally by the waveform
@@ -120,17 +120,17 @@ public:
         return {};
     }
 
-    // Modulate encoded data (LDPC-encoded bits packed as bytes)
+    // Modulate encoded data (the FEC's coded bits, turbo or LDPC, packed as bytes)
     // Returns audio samples ready for transmission
     virtual Samples modulate(const Bytes& encoded_data) = 0;
 
     // Optional OFDM_CHIRP carrier mask. Default is all-on; non-OFDM waveforms ignore it.
     virtual void setCarrierMask(uint64_t active_mask) { (void)active_mask; }
 
-    // Optional OFDM_CHIRP CarrierLDPC v1 bit permutation. TX applies the
-    // forward permutation before carrier mapping; RX applies the inverse before
-    // LDPC decode. Non-OFDM waveforms ignore it.
-    virtual void setCarrierLdpcInterleaverEnabled(bool enabled) { (void)enabled; }
+    // Optional OFDM_CHIRP carrier interleaver (wire name CarrierLDPC V1): a bit permutation over
+    // the frame's 648-bit air blocks (turbo or LDPC). TX applies the forward permutation before
+    // carrier mapping; RX applies the inverse before the FEC decoder. Non-OFDM waveforms ignore it.
+    virtual void setCarrierInterleaverEnabled(bool enabled) { (void)enabled; }
 
 
     // ========================================================================
@@ -200,11 +200,11 @@ public:
     virtual void setAbsoluteTrainingPosition(size_t pos) { (void)pos; }
 
     // Get soft bits from last process() call
-    // Returns LLR values for LDPC decoder
+    // Returns LLR values for the FEC decoder (turbo or LDPC)
     virtual std::vector<float> getSoftBits() = 0;
 
-    // RX-local carrier erasure is waveform-specific and must be enabled only
-    // by callers that know the current frame has safe multi-CW LDPC geometry.
+    // RX-local carrier erasure is waveform-specific and must be enabled only by callers that know
+    // the current frame has two or more air blocks (the caller's condition, streaming_ofdm_decode.cpp).
     virtual void setRXCarrierErasureEnabled(bool enabled) { (void)enabled; }
 
     // Reset internal state (call between frames)
@@ -273,7 +273,7 @@ public:
     virtual void setWienerChannelParams(float /*doppler_hz*/, float /*delay_spread_s*/) {}
 
     // Burst group-start marker: true if last detectDataSync() detected negated LTS1
-    // Only meaningful for OFDM_CHIRP (uses LTS autocorrelation sign)
+    // Only meaningful for OFDM (OFDMChirpWaveform, wideband and 500 Hz; uses LTS autocorrelation sign)
     virtual bool groupStartMarkerLatched() const { return false; }
     // The light-LTS sync score (detectDataSync) noise reaches with probability `budget` per search
     // (signal_policy::ltsPairNoiseThreshold over this geometry); 0 = no group-start marker here.
@@ -294,7 +294,7 @@ public:
     virtual Modulation getConstellationModulation() const { return Modulation::QPSK; }
 
     // ========================================================================
-    // GUI DISPLAY
+    // FRAME GEOMETRY AND SIZING (the encoder's and decoder's buffer arithmetic)
     // ========================================================================
 
     // Pilot spacing (0 = no pilots). Used by encoder/decoder to compute data carrier count.

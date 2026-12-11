@@ -1204,7 +1204,7 @@ void StreamingDecoder::applyPendingModeLocked() {
         pending_waveform_options_ = false;
         if (waveform_) {
             waveform_->setCarrierMask(carrier_mask_);
-            waveform_->setCarrierLdpcInterleaverEnabled(use_carrier_ldpc_interleaver_);
+            waveform_->setCarrierInterleaverEnabled(use_carrier_ldpc_interleaver_);
         }
     }
     if (!pending_mode_apply_) return;
@@ -1273,7 +1273,7 @@ void StreamingDecoder::setCarrierLdpcInterleaver(bool enable) {
     if (owner == std::thread::id{} || owner == std::this_thread::get_id()) {
         use_carrier_ldpc_interleaver_ = enable;
     }
-    if (pending_waveform_) pending_waveform_->setCarrierLdpcInterleaverEnabled(enable);
+    if (pending_waveform_) pending_waveform_->setCarrierInterleaverEnabled(enable);
     pending_waveform_options_ = true;
     if (ownerContextLocked()) applyPendingModeLocked();
 }
