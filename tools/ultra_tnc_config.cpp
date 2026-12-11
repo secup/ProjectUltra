@@ -191,7 +191,8 @@ void printUsage(std::ostream& out) {
         << "  --rate <auto|r1_4|r1_2|r2_3|r3_4>\n"
         << "  --mod <auto|dqpsk>\n"
         << "  --expert                    Allow lab-only forced PHY modes in --mod\n"
-        << "  --ofdm-config <default|nvis>\n"
+        << "  --ofdm-config <default|nvis> No effect (kept for old configs; the protocol\n"
+        << "                              negotiates the OFDM geometry)\n"
         << "  --ptt-serial-port <path>    Serial device for hardware PTT\n"
         << "                              (e.g. /dev/cu.usbserial or COM3)\n"
         << "  --ptt-serial-baud <N>       Serial baud (default: 9600; line\n"
@@ -256,6 +257,63 @@ void printUsage(std::ostream& out) {
         << "  %APPDATA%\\ultra_tnc\\config (or ultra_tnc.conf there).\n";
 }
 
+std::vector<std::string> inertOptionWarnings(const Config& cfg) {
+    std::vector<std::string> out;
+    const Config defaults;
+    auto inert = [&out](const char* option, const char* reason) {
+        out.push_back(std::string(option) + " has no effect: " + reason);
+    };
+    if (cfg.ofdm_config_set) {
+        inert("--ofdm-config (ofdm_config)",
+              "every session runs the OFDM geometry the protocol negotiates");
+    }
+    if (!cfg.sim_audio) {
+        const char* why = "it configures OTASim audio, used only with --sim-audio";
+        if (!cfg.ota_host.empty()) inert("--ota-host (ota_host)", why);
+        if (!cfg.ota_udp_host.empty()) inert("--ota-udp-host (ota_udp_host)", why);
+        if (!cfg.token.empty()) inert("--token (token)", why);
+        if (!cfg.station_id.empty()) inert("--station-id (station_id)", why);
+        if (cfg.session_id != defaults.session_id) inert("--session-id (session_id)", why);
+    } else {
+        const char* why = "--sim-audio carries the audio through OTASim, not a sound card";
+        if (!cfg.audio_output.empty()) inert("--audio-output (audio_output)", why);
+        if (!cfg.audio_input.empty()) inert("--audio-input (audio_input)", why);
+    }
+    // makePttConfig (ultra_tnc.cpp) reads one backend's settings: Hamlib, else rigctld CAT, else
+    // the serial port; parseArgs refuses more than one.
+    if (!cfg.ptt_hamlib) {
+        const char* why = "built-in Hamlib PTT is off (--ptt-hamlib)";
+        if (cfg.ptt_hamlib_model != defaults.ptt_hamlib_model) {
+            inert("--ptt-hamlib-model (ptt_hamlib_model)", why);
+        }
+        if (!cfg.ptt_hamlib_port.empty()) inert("--ptt-hamlib-port (ptt_hamlib_port)", why);
+        if (cfg.ptt_hamlib_baud != defaults.ptt_hamlib_baud) {
+            inert("--ptt-hamlib-baud (ptt_hamlib_baud)", why);
+        }
+        if (cfg.ptt_hamlib_ptt != defaults.ptt_hamlib_ptt) {
+            inert("--ptt-hamlib-ptt (ptt_hamlib_ptt)", why);
+        }
+    }
+    if (!cfg.ptt_cat) {
+        const char* why = "rigctld CAT PTT is off (--ptt-cat)";
+        if (cfg.ptt_cat_host != defaults.ptt_cat_host) inert("--ptt-cat-host (ptt_cat_host)", why);
+        if (cfg.ptt_cat_port != defaults.ptt_cat_port) inert("--ptt-cat-port (ptt_cat_port)", why);
+    }
+    if (cfg.ptt_serial_port.empty()) {
+        const char* why = "serial PTT is off (no --ptt-serial-port)";
+        if (cfg.ptt_serial_baud != defaults.ptt_serial_baud) {
+            inert("--ptt-serial-baud (ptt_serial_baud)", why);
+        }
+        if (cfg.ptt_serial_line != defaults.ptt_serial_line) {
+            inert("--ptt-serial-line (ptt_serial_line)", why);
+        }
+        if (cfg.ptt_inactive_high != defaults.ptt_inactive_high) {
+            inert("--ptt-inactive-high (ptt_inactive_high)", why);
+        }
+    }
+    return out;
+}
+
 bool applyConfigKey(const std::string& key, const std::string& value, Config& cfg) {
     if (key == "audio_output" || key == "audio-output") {
         cfg.audio_output = value;
@@ -310,6 +368,7 @@ bool applyConfigKey(const std::string& key, const std::string& value, Config& cf
         if (preset == "default") cfg.ofdm_config = OFDMConfigPreset::Default;
         else if (preset == "nvis") cfg.ofdm_config = OFDMConfigPreset::Nvis;
         else return false;
+        cfg.ofdm_config_set = true;
     } else if (key == "ptt_serial_port" || key == "ptt-serial-port") {
         cfg.ptt_serial_port = value;
     } else if (key == "ptt_serial_baud" || key == "ptt-serial-baud") {
@@ -614,6 +673,7 @@ bool parseArgs(int argc, char** argv, Config& cfg) {
                 std::cerr << "Unknown OFDM config (use default or nvis)\n";
                 return false;
             }
+            cfg.ofdm_config_set = true;
         } else if (arg == "--ptt-serial-port") {
             auto value = requireValue("--ptt-serial-port");
             if (!value) return false;

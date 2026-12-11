@@ -55,8 +55,16 @@ The TNC shell accepts the Phase 1/2 command set:
 - `STATS` (ProjectUltra extension; see below.)
 - `SENDMSG`, `SENDFILE` (ProjectUltra extensions; see below.)
 - `MONITOR ON|OFF`, `MONITOR SAVE <dir>|OFF` (ProjectUltra extensions; see "Monitoring the frequency".)
-- `COMPRESSION`, `CHAT`, `CWID`
-- `PUBLIC`, `P2P`, client-mode probes, `IGNOREKISSDCD`, `RETRIES`, `CALLINT`
+- `COMPRESSION`
+- `CHAT`, `CWID`, `PUBLIC`, `P2P`, `WINLINK`, `IGNOREKISSDCD`, `RETRIES`, `CALLINT`: accepted for
+  client compatibility (`OK`), with no effect here. Each one the host sends logs a warning
+  (`<CMD> accepted, no effect: <why>`); the reply is unchanged. `CWID ON` sends no CW identification
+  (BUG-TNC-CWID-NOT-SENT).
+
+Options set in `ultra_tnc.conf` or on the command line that the run ignores are logged as warnings at
+startup (`config: <option> has no effect: <why>`): `--ofdm-config` always (every session runs the OFDM
+geometry the protocol negotiates), the OTASim options without `--sim-audio`, the sound-card options
+with it, and a PTT backend's settings while that backend is not the one keying the radio.
 
 ### STATS
 

@@ -16,6 +16,7 @@
 #include <iosfwd>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ultra::tnc::config {
 
@@ -44,7 +45,10 @@ struct Config {
     bool papr_reduction = ultra::phy::kPaprReductionDefaultEnabled;
     ultra::CodeRate forced_rate = ultra::CodeRate::AUTO;
     ultra::Modulation forced_mod = ultra::Modulation::AUTO;
+    // Accepted for old config files, read by nothing: every session runs the OFDM geometry the
+    // protocol negotiates (the NVIS preset was that same geometry). inertOptionWarnings reports it.
     OFDMConfigPreset ofdm_config = OFDMConfigPreset::Default;
+    bool ofdm_config_set = false;
     std::string ptt_serial_port;
     int ptt_serial_baud = 9600;
     std::string ptt_serial_line = "rts";
@@ -111,6 +115,12 @@ bool loadConfigFile(const std::string& path, Config& cfg);
 std::string findDefaultConfigFile();
 
 void printUsage(std::ostream& out);
+
+// One line per option the operator set that this run ignores: an option no code reads
+// (ofdm_config), or one whose backend is not in use (an OTASim option without sim_audio, a sound
+// card with it, a PTT backend's settings while another or none keys the radio). ultra_tnc logs
+// each as a warning at startup; an option at its default is never reported.
+std::vector<std::string> inertOptionWarnings(const Config& cfg);
 
 // argv parser. Loads explicit/default config first (skipped for
 // --help / --list-audio-devices so a bad config doesn't lock the

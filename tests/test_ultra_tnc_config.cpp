@@ -330,6 +330,119 @@ void test_applyConfigKey_ofdm_config() {
     pass("applyConfigKey: ofdm_config default/nvis only");
 }
 
+// One warning names the option; at its default (or on the backend that reads it) none.
+bool warnsAbout(const Config& cfg, const std::string& option) {
+    for (const std::string& w : inertOptionWarnings(cfg)) {
+        if (w.rfind(option + " has no effect: ", 0) == 0) return true;
+    }
+    return false;
+}
+
+void test_inert_options_default_config_warns_nothing() {
+    Config cfg;
+    CHECK(inertOptionWarnings(cfg).empty(), "a default config warns nothing");
+    pass("inertOptionWarnings: default config is silent");
+}
+
+void test_inert_option_ofdm_config_warns() {
+    for (const char* preset : {"default", "nvis"}) {
+        Config cfg;
+        CHECK(applyConfigKey("ofdm_config", preset, cfg), "accepted");
+        CHECK(warnsAbout(cfg, "--ofdm-config (ofdm_config)"), "ofdm_config set warns");
+        CHECK(inertOptionWarnings(cfg).size() == 1, "only that one");
+    }
+    Config cli;
+    TempFile empty_config("");  // an explicit config: no default one on this machine leaks in
+    const std::string config_path = empty_config.str();
+    Argv b{"ultra_tnc", "--config", config_path.c_str(), "--ofdm-config", "nvis"};
+    CHECK(parseArgs(b.argc(), b.data(), cli), "--ofdm-config accepted");
+    CHECK(warnsAbout(cli, "--ofdm-config (ofdm_config)"), "--ofdm-config warns");
+    pass("inertOptionWarnings: ofdm_config / --ofdm-config always warns");
+}
+
+void test_inert_options_otasim_without_sim_audio() {
+    const std::pair<const char*, const char*> keys[] = {
+        {"ota_host", "--ota-host (ota_host)"},
+        {"ota_udp_host", "--ota-udp-host (ota_udp_host)"},
+        {"token", "--token (token)"},
+        {"station_id", "--station-id (station_id)"},
+        {"session_id", "--session-id (session_id)"},
+    };
+    for (const auto& [key, option] : keys) {
+        Config off;
+        CHECK(applyConfigKey(key, "x9", off), "accepted");
+        CHECK(warnsAbout(off, option), "an OTASim option without sim_audio warns");
+        Config on;
+        on.sim_audio = true;
+        CHECK(applyConfigKey(key, "x9", on), "accepted");
+        CHECK(!warnsAbout(on, option), "with sim_audio it is live: no warning");
+    }
+    Config lobby;
+    CHECK(applyConfigKey("session_id", "lobby", lobby), "accepted");
+    CHECK(inertOptionWarnings(lobby).empty(), "session_id at its default warns nothing");
+    pass("inertOptionWarnings: OTASim options warn only without sim_audio");
+}
+
+void test_inert_options_sound_card_with_sim_audio() {
+    for (const auto& [key, option] :
+         {std::pair<const char*, const char*>{"audio_output", "--audio-output (audio_output)"},
+          std::pair<const char*, const char*>{"audio_input", "--audio-input (audio_input)"}}) {
+        Config sim;
+        sim.sim_audio = true;
+        CHECK(applyConfigKey(key, "USB Audio CODEC", sim), "accepted");
+        CHECK(warnsAbout(sim, option), "a sound card with sim_audio warns");
+        Config card;
+        CHECK(applyConfigKey(key, "USB Audio CODEC", card), "accepted");
+        CHECK(!warnsAbout(card, option), "without sim_audio it is live: no warning");
+    }
+    pass("inertOptionWarnings: sound-card options warn only with sim_audio");
+}
+
+void test_inert_options_ptt_backend_settings() {
+    struct Case { const char* key; const char* value; const char* option; const char* enable_key;
+                  const char* enable_value; };
+    const Case cases[] = {
+        {"ptt_hamlib_model", "3085", "--ptt-hamlib-model (ptt_hamlib_model)", "ptt_hamlib", "true"},
+        {"ptt_hamlib_port", "COM5", "--ptt-hamlib-port (ptt_hamlib_port)", "ptt_hamlib", "true"},
+        {"ptt_hamlib_baud", "19200", "--ptt-hamlib-baud (ptt_hamlib_baud)", "ptt_hamlib", "true"},
+        {"ptt_hamlib_ptt", "rts", "--ptt-hamlib-ptt (ptt_hamlib_ptt)", "ptt_hamlib", "true"},
+        {"ptt_cat_host", "10.0.0.2", "--ptt-cat-host (ptt_cat_host)", "ptt_cat", "true"},
+        {"ptt_cat_port", "4533", "--ptt-cat-port (ptt_cat_port)", "ptt_cat", "true"},
+        {"ptt_serial_baud", "4800", "--ptt-serial-baud (ptt_serial_baud)", "ptt_serial_port", "COM3"},
+        {"ptt_serial_line", "dtr", "--ptt-serial-line (ptt_serial_line)", "ptt_serial_port", "COM3"},
+        {"ptt_inactive_high", "true", "--ptt-inactive-high (ptt_inactive_high)", "ptt_serial_port",
+         "COM3"},
+    };
+    for (const Case& c : cases) {
+        Config off;
+        CHECK(applyConfigKey(c.key, c.value, off), "accepted");
+        CHECK(warnsAbout(off, c.option), "a PTT backend's setting while it is off warns");
+        CHECK(inertOptionWarnings(off).size() == 1, "only that one");
+        Config on;
+        CHECK(applyConfigKey(c.enable_key, c.enable_value, on), "backend on");
+        CHECK(applyConfigKey(c.key, c.value, on), "accepted");
+        CHECK(inertOptionWarnings(on).empty(), "the backend in use reads it: no warning");
+    }
+    pass("inertOptionWarnings: PTT settings warn only while their backend is off");
+}
+
+void test_live_options_warn_nothing() {
+    Config cfg;
+    const std::pair<const char*, const char*> live[] = {
+        {"audio_output", "none"}, {"audio_input", "none"}, {"callsign", "W1AW"},
+        {"port", "8400"},         {"bind", "0.0.0.0"},     {"snr", "12"},
+        {"tx_drive", "0.4"},      {"papr_reduction", "off"}, {"rate", "r1_2"},
+        {"mod", "dqpsk"},         {"receive_dir", "."},    {"callbook", "none"},
+        {"vox_delay_ms", "300"},  {"log_level", "debug"},  {"log_category", "tnc"},
+        {"log_file", "x.log"},    {"console", "true"},
+    };
+    for (const auto& [key, value] : live) {
+        CHECK(applyConfigKey(key, value, cfg), "accepted");
+    }
+    CHECK(inertOptionWarnings(cfg).empty(), "no live option warns");
+    pass("inertOptionWarnings: live options warn nothing");
+}
+
 void test_applyConfigKey_log_settings() {
     Config cfg;
     CHECK(applyConfigKey("log_level", "debug", cfg), "debug log level ok");
@@ -632,6 +745,12 @@ int main() {
     test_applyConfigKey_ptt_cat_settings();
     test_applyConfigKey_unknown_key_rejected();
     test_applyConfigKey_ofdm_config();
+    test_inert_options_default_config_warns_nothing();
+    test_inert_option_ofdm_config_warns();
+    test_inert_options_otasim_without_sim_audio();
+    test_inert_options_sound_card_with_sim_audio();
+    test_inert_options_ptt_backend_settings();
+    test_live_options_warn_nothing();
     test_applyConfigKey_log_settings();
 
     // loadConfigFile

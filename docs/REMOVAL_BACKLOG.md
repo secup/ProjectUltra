@@ -679,6 +679,23 @@ a noise floor that does not follow the transmitter, as on the air; a bench whose
 reads every span at one SNR, so its channel SNR differs across waveforms by the span levels. The switch
 no longer reaches any pick (2026-12-11); whether that bench needs an equivalent is the operator's call.
 
+### R28. `ultra_tnc --ofdm-config` / `ofdm_config` (`OFDMConfigPreset`) — `QUEUED` (2026-12-11, Layer 9 slice 2)
+
+**Why dead:** parsed, stored, read by nothing. Since 2026-12-02 (StationCore) the TNC sets no OFDM
+config of its own; before that `createOFDMConfig` ignored it too ("the NVIS preset shares the same
+geometry"). Every session runs the geometry the protocol negotiates. Since 2026-12-11 setting it logs
+a warning (`inertOptionWarnings`).
+
+**Scope:** `Config::ofdm_config` / `ofdm_config_set` and `OFDMConfigPreset` (`tools/ultra_tnc_config.hpp`),
+both parsers' branches and the help line (`tools/ultra_tnc_config.cpp`), the `using OFDMConfigPreset` in
+`tools/ultra_tnc.cpp`, its line in `tools/ultra_tnc.conf.example`, `test_applyConfigKey_ofdm_config` and
+the ofdm_config case of `test_inert_option_ofdm_config_warns` (`tests/test_ultra_tnc_config.cpp`).
+
+**KEEP:** a config file that still says `ofdm_config = ...` must keep loading: an unknown key fails the
+whole file (`applyConfigKey` -> `loadConfigFile` false -> the TNC does not start, and a mail client that
+launched it sees no TNC). Either accept and ignore the key (with the warning) for a release, or remove
+it only with a release note. `ModemConfig` / `presets::*` are not this.
+
 ## Dead code — audit-confirmed (verify no test-tool dependency, then cut)
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
