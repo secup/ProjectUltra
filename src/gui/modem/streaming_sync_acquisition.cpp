@@ -70,7 +70,7 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
         const float phys = waveform_->getPhysicalSNRdB();
         last_physical_snr_db_.store(phys);
         last_physical_snr_valid_.store(true);
-        notePhysicalSnrSample(phys);  // §5: distribution ring
+        notePhysicalSnrSample(mcDpskPhysicalSampleOf(result, phys));  // §5: distribution ring
         result.has_physical_snr_db = std::isfinite(phys);
         result.physical_snr_db = phys;
     }
@@ -117,7 +117,8 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
         // (OFDMSnrCalibration ±1.5 dB) — feed the channel-SNR distribution
         // ring so the mean±spread display keeps updating through OFDM
         // transfers (MC-DPSK frames stop at the handshake).
-        notePhysicalSnrSample(result.ofdm_broadband_snr_db);
+        notePhysicalSnrSample(PhysicalSnrSample{result.ofdm_broadband_snr_db, ReadingLevel::Ofdm,
+                                                waveform_->getModulation()});
         result.snr_db = result.ofdm_broadband_snr_db;
         result.snr_source = SNRSource::OFDM_BROADBAND;
         result.snr_mod = waveform_->getModulation();
@@ -348,9 +349,17 @@ void StreamingDecoder::populateMcDpskDecodeMetrics(
 //     never a single sample — on fading, usable and any one physical
 //     sample are different fade instants; the invariant usable<=channel
 //     only binds same-moment or distribution-vs-distribution.
+// (3) Like with like: the reference is the ring's samples at this frame's level and modulation. A
+//     physical reading is the power of its own frame's span, so frames sent at different levels read
+//     one channel at different values; against a ring of 16-FSK-F frames every DQPSK DATA reading
+//     (~4 dB above them on a peak-limited TX) was convicted, and the waveform follow judged a DQPSK
+//     spell on the last 16-FSK-F reading (BUG-SNR-SANITY-CROSS-LEVEL).
 void StreamingDecoder::excludeImplausibleUsableSnr(DecodeResult& result) const {
+    if (result.snr_source != SNRSource::MCDPSK_IN_BAND) return;
+    const PhysicalSnrSample self = mcDpskPhysicalSampleOf(result, result.snr_db);
+    if (self.level == ReadingLevel::Unknown) return;
     float ph_mean = 0.0f, ph_spread = 0.0f;
-    const size_t ph_n = physicalSnrStats(ph_mean, ph_spread);
+    const size_t ph_n = physicalSnrStatsAt(self.level, self.mod, ph_mean, ph_spread);
     if (result.snr_source == SNRSource::MCDPSK_IN_BAND &&
         connected_ &&
         ph_n >= 3 &&
@@ -1204,8 +1213,8 @@ void StreamingDecoder::noteChirpSpanPowerSample(const SyncSearchAttempt& ctx) {
                     }
                 }
                 const double p_sig = (p_c - p_n) / lift;
-                notePhysicalSnrSample(static_cast<float>(
-                    10.0 * std::log10(p_sig / p_n)));
+                notePhysicalSnrSample(PhysicalSnrSample{static_cast<float>(
+                    10.0 * std::log10(p_sig / p_n))});  // a chirp: level Unknown
                 // The peer's measured received power: the idle SNR's signal
                 // reference (no assumed transmit level, INV-RX-LEVEL-001).
                 if (p_sig > 0.0 && std::isfinite(p_sig)) {

@@ -246,7 +246,7 @@ void ModemEngine::deliverIdleReceiverFrame(const DecodeResult& r) {
         s.synced = true;
     });
     if (r.has_physical_snr_db && std::isfinite(r.physical_snr_db) && streaming_decoder_) {
-        streaming_decoder_->notePhysicalSnrSample(r.physical_snr_db);
+        streaming_decoder_->notePhysicalSnrSample(mcDpskPhysicalSampleOf(r, r.physical_snr_db));
     }
     if (decode_observer_) decode_observer_(r);
     if (deliverFrame(r)) notifyFrameParsed(r.frame_data, r.frame_type);

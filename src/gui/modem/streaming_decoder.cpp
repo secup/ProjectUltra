@@ -1046,7 +1046,7 @@ bool StreamingDecoder::resetFalseOFDMStateAfterRecoveredConnect(
     if (candidate.measurements.valid) {
         {
             std::lock_guard<std::mutex> physical_lock(physical_ring_mutex_);
-            physical_ring_db_ = candidate.measurements.physical_ring_db;
+            physical_ring_ = candidate.measurements.physical_ring;
             physical_ring_count_ = candidate.measurements.physical_ring_count;
         }
         last_ofdm_broadband_snr_db_valid_.store(
@@ -1323,8 +1323,7 @@ void StreamingDecoder::setHandshakeConfirmationPending(bool pending) {
         half_open_measurement_snapshot_ = {};
         {
             std::lock_guard<std::mutex> physical_lock(physical_ring_mutex_);
-            half_open_measurement_snapshot_.physical_ring_db =
-                physical_ring_db_;
+            half_open_measurement_snapshot_.physical_ring = physical_ring_;
             half_open_measurement_snapshot_.physical_ring_count =
                 physical_ring_count_;
         }

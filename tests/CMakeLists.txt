@@ -724,6 +724,12 @@ if(TARGET ultra_modem_engine_tools)
     target_link_libraries(test_tx_level_model PRIVATE ultra_modem_engine_tools)
     add_test(NAME TxLevelModel COMMAND test_tx_level_model)
     set_tests_properties(TxLevelModel PROPERTIES LABELS tx TIMEOUT 300)
+    # The SNR-SANITY test compares a reading with physical readings of its own level
+    # (BUG-SNR-SANITY-CROSS-LEVEL): a 16-FSK-F spell, then DQPSK, on one receiver.
+    add_executable(test_snr_sanity_levels test_snr_sanity_levels.cpp)
+    target_link_libraries(test_snr_sanity_levels PRIVATE ultra_modem_engine_tools)
+    add_test(NAME SnrSanityLevels COMMAND test_snr_sanity_levels)
+    set_tests_properties(SnrSanityLevels PROPERTIES TIMEOUT 300)
     # Each waveform's SNR reading against a CONNECT's on one channel, through the receiver's own
     # estimators (INV-SNR-READING-001): the measured table behind readingBelowChannelDb.
     add_executable(test_snr_reading_calibration test_snr_reading_calibration.cpp)

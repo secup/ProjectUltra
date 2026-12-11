@@ -196,6 +196,29 @@ inline SnrReading frameSnrReading(const DecodeResult& r) {
     return out;
 }
 
+// One sample of the decoder's physical-SNR ring, tagged with the level of what it measured. A
+// physical reading is the power of its own span over the noise, so frames sent at different levels
+// read one channel at different values: on a peak-limited transmitter a DQPSK DATA frame (data clip)
+// reads ~4 dB above the 16-FSK-F frames before it (INV-SNR-READING-001). Unknown: a chirp's reading,
+// or a frame whose waveform is not known.
+struct PhysicalSnrSample {
+    float db = 0.0f;
+    ReadingLevel level = ReadingLevel::Unknown;
+    Modulation mod = Modulation::AUTO;
+};
+
+// The level a decoded MC-DPSK frame's physical reading was taken at: the level its SNR reading
+// carries (frameSnrReading), Unknown when the frame's rung is not known.
+inline PhysicalSnrSample mcDpskPhysicalSampleOf(const DecodeResult& r, float db) {
+    PhysicalSnrSample s;
+    s.db = db;
+    if (r.decoded_mcdpsk_mod != Modulation::AUTO) {
+        s.level = mcDpskReadingLevel(r.decoded_mcdpsk_mod, protocol::v2::isDataFrame(r.frame_type));
+        s.mod = r.decoded_mcdpsk_mod;
+    }
+    return s;
+}
+
 // Decoder statistics for GUI display
 struct DecoderStats {
     uint64_t frames_decoded = 0;
@@ -638,25 +661,18 @@ public:
     float lastPhysicalSnrDb() const { return last_physical_snr_db_.load(); }
     // Handoff §5: distribution over the recent physical readings.
     // Returns readings-count; mean is linear-domain (fade-averaged), spread
-    // is the dB standard deviation of the samples.
+    // is the dB standard deviation of the samples. Every sample, whatever its level.
     size_t physicalSnrStats(float& mean_db, float& spread_db) const {
-        std::lock_guard<std::mutex> lk(physical_ring_mutex_);
-        const size_t n = std::min(physical_ring_count_, kPhysicalSnrRing);
-        if (n == 0) { mean_db = 0.0f; spread_db = 0.0f; return 0; }
-        double lin_sum = 0.0, db_sum = 0.0;
-        for (size_t i = 0; i < n; ++i) {
-            lin_sum += std::pow(10.0, physical_ring_db_[i] / 10.0);
-            db_sum += physical_ring_db_[i];
-        }
-        mean_db = static_cast<float>(10.0 * std::log10(lin_sum / n));
-        const double db_mean = db_sum / n;
-        double var = 0.0;
-        for (size_t i = 0; i < n; ++i) {
-            const double d = physical_ring_db_[i] - db_mean;
-            var += d * d;
-        }
-        spread_db = static_cast<float>(std::sqrt(var / n));
-        return n;
+        return physicalSnrStatsWhere(mean_db, spread_db,
+                                     [](const PhysicalSnrSample&) { return true; });
+    }
+    // The same over the samples taken at one level and modulation: the physical readings a
+    // reading of that waveform is comparable with (the SNR-SANITY test).
+    size_t physicalSnrStatsAt(ReadingLevel level, Modulation mod, float& mean_db,
+                              float& spread_db) const {
+        return physicalSnrStatsWhere(mean_db, spread_db, [&](const PhysicalSnrSample& s) {
+            return s.level == level && s.mod == mod;
+        });
     }
     // A declared channel change (a waveform-follow crossing into MC-DPSK): the distribution
     // restarts, as reset() does for a new QSO.
@@ -666,9 +682,9 @@ public:
         std::lock_guard<std::mutex> lk(physical_ring_mutex_);
         physical_ring_count_ = 0;
     }
-    void notePhysicalSnrSample(float db) const {
+    void notePhysicalSnrSample(const PhysicalSnrSample& sample) const {
         std::lock_guard<std::mutex> lk(physical_ring_mutex_);
-        physical_ring_db_[physical_ring_count_ % kPhysicalSnrRing] = db;
+        physical_ring_[physical_ring_count_ % kPhysicalSnrRing] = sample;
         ++physical_ring_count_;
     }
     // The latest group start on the sample clock, whichever path found it (an accepted full anchor,
@@ -1674,7 +1690,7 @@ private:
         // is proven to be CONNECT. A genuine first OFDM frame confirms the
         // handshake and discards this snapshot without restoring it.
         bool valid = false;
-        std::array<float, kPhysicalSnrRing> physical_ring_db{};
+        std::array<PhysicalSnrSample, kPhysicalSnrRing> physical_ring{};
         size_t physical_ring_count = 0;
         bool ofdm_snr_valid = false;
         float ofdm_snr_db = 0.0f;
@@ -1721,8 +1737,32 @@ private:
     // as the dB standard deviation. ~8 readings ≈ 15-40 s of frames ≈ several
     // coherence times on Good.
     mutable std::mutex physical_ring_mutex_;
-    mutable std::array<float, kPhysicalSnrRing> physical_ring_db_{};
+    mutable std::array<PhysicalSnrSample, kPhysicalSnrRing> physical_ring_{};
     mutable size_t physical_ring_count_ = 0;
+    template <typename Keep>
+    size_t physicalSnrStatsWhere(float& mean_db, float& spread_db, Keep keep) const {
+        std::lock_guard<std::mutex> lk(physical_ring_mutex_);
+        const size_t held = std::min(physical_ring_count_, kPhysicalSnrRing);
+        double lin_sum = 0.0, db_sum = 0.0;
+        size_t n = 0;
+        for (size_t i = 0; i < held; ++i) {
+            if (!keep(physical_ring_[i])) continue;
+            lin_sum += std::pow(10.0, physical_ring_[i].db / 10.0);
+            db_sum += physical_ring_[i].db;
+            ++n;
+        }
+        if (n == 0) { mean_db = 0.0f; spread_db = 0.0f; return 0; }
+        mean_db = static_cast<float>(10.0 * std::log10(lin_sum / n));
+        const double db_mean = db_sum / n;
+        double var = 0.0;
+        for (size_t i = 0; i < held; ++i) {
+            if (!keep(physical_ring_[i])) continue;
+            const double d = physical_ring_[i].db - db_mean;
+            var += d * d;
+        }
+        spread_db = static_cast<float>(std::sqrt(var / n));
+        return n;
+    }
     float sync_gap_error_samples_ = 0.0f; // Dual-chirp timing error for current frame
     float sync_chirp_cfo_hz_ = 0.0f;      // CFO the dual chirp's spacing implies (before the tracker)
     // The dual chirp's reading when the tracker did not take it (clamped or held, INV-CFO-007);

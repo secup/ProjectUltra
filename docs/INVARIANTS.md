@@ -1885,10 +1885,23 @@ waveform leaves a peak-limited transmitter at its own average level under the pe
 
 Anything that compares, pools or averages readings of different waveforms converts through
 `channelSnrDb`. The connection's consumers still read the raw value; they move over one at a time,
-each with a GUI proof (Q1c). The OFDM offset assumes that the LTS reading sits at the burst's typical
-level. Measure that per rung at a known dial before a consumer depends on it.
-Pinned by CTest `SnrReading` (each offset against its source) and `DualListenEngine` (the frame's
-reading, OFDM then MC-DPSK through the listener).
+each with a GUI proof (Q1c). Measured per level by CTest `SnrReadingCalibration` (one transmitter
+peak, white noise, the receiver's own estimators): every commandable OFDM rung reads its catalog
+offset from the CONNECT within 0.5 dB, and DBPSK DATA its +2.94 dB where noise dominates. DQPSK DATA
+does not: the data clip caps its reading near 4.4 dB (BUG-DQPSK-DATA-READING-FLOOR), so no consumer
+converts a DQPSK reading yet.
+
+A physical reading (the power of a frame's span over the noise) has a level too. Each sample of the
+decoder's physical ring carries its frame's level and modulation (`PhysicalSnrSample`,
+`mcDpskPhysicalSampleOf`; a chirp's reading is `Unknown`). The SNR-SANITY test convicts a reading only
+against samples of its own level and modulation (`physicalSnrStatsAt`). Against the whole ring, a
+DQPSK DATA reading sat ~4 dB above the 16-FSK-F frames before it, so every DQPSK reading was dropped
+and the waveform follow judged a DQPSK spell on the last 16-FSK-F reading
+(BUG-SNR-SANITY-CROSS-LEVEL, fixed 2026-12-10). `physicalSnrStats` (every sample) still feeds the
+connect pick's physical cap and the display unchanged.
+Pinned by CTest `SnrReading` (each offset against its source), `DualListenEngine` (the frame's
+reading, OFDM then MC-DPSK through the listener) and `SnrSanityLevels` (a 16-FSK-F spell, then DQPSK,
+on one receiver: every DQPSK reading reaches the protocol).
 
 ### INV-OFDM-FRAME-001: a session's OFDM DATA frame says where it sits in its physical turn
 
