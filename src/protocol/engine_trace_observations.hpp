@@ -76,6 +76,14 @@ struct LinkObservation {
     bool payload_seen = false;  // AnchoredNoGroup
     bool upper_rung_margin = false;  // MC-DPSK: McDpskMargin
     std::vector<FrameSnr> frames;
+    // The OFDM group's raw per-frame inputs, as the rate authority consumes them (not printed):
+    // EVM SNR (dB, NaN unmeasured), per-carrier readings, within-frame lag-1 autocovariance.
+    std::vector<float> frame_evm_db;
+    std::vector<FrameCarrierReadings> frame_carriers;
+    std::vector<float> frame_tcv;
+    bool channel_measured = false;  // BurstChannelMeasured before this ACK
+    bool crossed_to_ofdm = false;   // a waveform crossing to wideband OFDM before this ACK (the
+                                    // follow restarts the OFDM rate state, as at connect)
     Impairments imp;
     bool rx_level_valid = false;
     int rx_level_verdict = 0;
