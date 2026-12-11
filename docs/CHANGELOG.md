@@ -770,7 +770,8 @@ Broken: the CONNECT mode seeded every trial's channel as `t * 1000 + si`, ignori
 while the entry classification thresholds ONE reading (its tails, not its mean, decide the error).
 Changed (`tools/lowsnr_floor.cpp`): the seed base offsets the CONNECT channel seed as it already did
 the DATA path's; the summary line adds `fading p05/p50/p95` over the decoded CONNECTs; `LOW_FIDX=1`
-prints every reading to stderr (`FIDX,frame,snr,seed_base,trial,index`). Default output otherwise
+prints every reading to stderr (`FIDX,frame,snr,seed_base,trial,index,reading`, the reading being
+the CONNECT's data-aided in-band SNR). Default output otherwise
 unchanged. Verified: `LOW_FIDX=1 LOW_SNRS=5 lowsnr_floor --connect --channel awgn --trials 3
 --seed-base 2|3` gives different readings per base. Used for docs/THRESHOLD_REMEASURE_2026_12_11.md
 (200 CONNECTs per cell).

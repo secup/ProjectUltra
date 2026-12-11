@@ -14,7 +14,8 @@
 //     session sends a window; frames decoded are counted (N per trial).
 //   --seed-base S: offsets every trial's channel seed (independent runs of the same case; --connect too).
 // --connect: the CONNECT frames' decode rate, reading and fading index (mean+-sd and p05/p50/p95 over the
-//   decoded CONNECTs); LOW_FIDX=1 also prints every reading to stderr as FIDX,frame,snr,seed_base,trial,index.
+//   decoded CONNECTs); LOW_FIDX=1 also prints every reading to stderr as FIDX,frame,snr,seed_base,trial,index,reading
+//   (reading: the CONNECT's data-aided in-band SNR, -99 when unmeasured).
 //   stderr: "# cfo_step redecodes= adopted=" summed over the run.
 // LOW_IF=LO-HI: the receiving radio's IF filter (e.g. 1250-1750) in every mode.
 #include "ultra/in_band.hpp"
@@ -190,8 +191,9 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                             const double f = dec.getLastFadingIndex();
                             fades[si].push_back(f);
                             if (trace_fidx) {
-                                std::fprintf(stderr, "FIDX,%s,%.1f,%llu,%d,%.4f\n", mfsk ? "fsk" : "dbpsk",
-                                             snrs[si], static_cast<unsigned long long>(g_seed_base), t, f);
+                                std::fprintf(stderr, "FIDX,%s,%.1f,%llu,%d,%.4f,%.2f\n", mfsk ? "fsk" : "dbpsk",
+                                             snrs[si], static_cast<unsigned long long>(g_seed_base), t, f,
+                                             r.has_mcdpsk_data_aided_snr_db ? r.mcdpsk_data_aided_snr_db : -99.0f);
                             }
                             fade_sum[si] += f;
                             fade_sq[si] += f * f;
