@@ -478,6 +478,10 @@ add_executable(test_waveform_policy test_waveform_policy.cpp)
 target_link_libraries(test_waveform_policy PRIVATE ultra_core)
 add_test(NAME WaveformPolicy COMMAND test_waveform_policy)
 
+add_executable(test_fading_cfar test_fading_cfar.cpp)
+target_link_libraries(test_fading_cfar PRIVATE ultra_core)
+add_test(NAME FadingCfar COMMAND test_fading_cfar)
+
 # The rung catalog (INV-RUNG-001): every per-rung table it replaced, frozen, against it.
 add_executable(test_rung_catalog test_rung_catalog.cpp)
 target_link_libraries(test_rung_catalog PRIVATE ultra_core)

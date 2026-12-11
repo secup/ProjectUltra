@@ -72,6 +72,8 @@ the coherence-adjusted pacing on the receiver) runs on one handshake reading.
 temporal index, each OFDM burst's LTS index and Doppler verdict, one pool entry per measurement). It
 must not land before the sender's agreed codeword count (CHANGELOG 2026-12-11, done), or a receiver's
 Moderate verdict would mispredict a lost descriptor's count.
+**Progress (2026-12-11):** the classifier the feed lands in is `fading_cfar::classify` (FADING / AWGN /
+UNKNOWN, INV-FADING-CFAR-001, CTest `FadingCfar`); not wired until the feed exists.
 
 ### BUG-FADING-INDEX-IF-FILTER (open, 2026-12-11) — P2: a clean channel behind a real IF filter reads as fading
 **Mechanism.** The MC-DPSK CONNECT fading index adds the frequency CV of the per-carrier (per-tone)

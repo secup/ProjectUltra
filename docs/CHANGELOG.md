@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The channel class, a three-state CFAR test on temporal fading evidence (INV-FADING-CFAR-001)
+
+**What was broken:** the class of a session came from one CONNECT reading of the fading index, a
+fixed threshold on a statistic whose scale depends on SNR, filter and frame length
+(BUG-FADING-CLASS-LATCHED-AT-CONNECT), and a reading that could not rule fading out still said AWGN.
+
+**What changed:** `src/protocol/fading_cfar.hpp`, `fading_cfar::classify`: FADING iff the pooled z
+exceeds 3; AWGN iff the summed z falls below the pooled design reading's 0.13 % point (first-order
+Cornish-Fisher with the design's skew, clamped to |g| <= 1), over frames above their rung's decode knee;
+UNKNOWN otherwise, treated as fading. Not wired yet: the feeds (the frame path's FadingEvidence and the
+group members) land with the evidence binding (Layer 5 l5-evidence) and the receiver's per-frame events.
+
+**Test verification:** CTest `FadingCfar` (verdicts, pooling, the skew and its clamp, the knee gate,
+frames without a design). Validation numbers in INV-FADING-CFAR-001.
+
 ## 2026-12-11: Receiver orchestration, the decoders' callbacks are installed once (Layer 5 slice 4; H1, BUG-DECODER-CALLBACK-REWIRE-RACE)
 
 **What was broken** (ARCHITECTURE_PLAN B6, Layer 5 hazard H1): `ModemEngine` reassigned its decoders'

@@ -2733,6 +2733,36 @@ the recorded HF noise bed at three levels and three seeds, the AWGN dial, an SSB
 40 dB down, a 12 s transmission and 3 s bursts at +10 dB), `SpectralCarrierSense` (decisions unchanged),
 `DualListenEngine` (the listener's physical reading after an OFDM spell).
 
+### INV-FADING-CFAR-001: the channel class is a three-state CFAR test on the frames' temporal evidence (2026-12-11)
+
+**Rule:** `fading_cfar::classify` (`src/protocol/fading_cfar.hpp`) turns the frames' temporal-fading
+evidence into FADING, AWGN or UNKNOWN. Each frame gives z (its temporal statistic over the statistic's
+own standard error, ~N(0, 1) with no fading) and, from its own cells, what z would read on the design
+channel (ITU-R F.1487 Good): mean z_design, spread z_sd, skew z_skew.
+- FADING: sum z / sqrt(N) > 3 (Stouffer; a channel that does not fade reads this 0.13 % of the time).
+- AWGN: sum z below the pooled design reading's 0.13 % point, mean + sqrt(V) (-3 + 4 g / 3), V = sum
+  z_sd^2, g = sum z_skew z_sd^3 / V^1.5 clamped to [-1, 1] (first-order Cornish-Fisher; beyond |g| = 1
+  the term overshoots). Only frames that carry z_design and z_sd, and whose source vouches they sit
+  above their rung's decode knee (`above_knee`), count toward AWGN; a missing skew reads 0 there.
+- UNKNOWN otherwise. Consumers treat it as fading (`treatAsFading`).
+The frequency term is never read: a static response (an IF filter) cannot be told from
+frequency-selective fading in one frame.
+**Why:** reading a fading channel as AWGN is the costly error (BUG-FADING-CLASS-LATCHED-AT-CONNECT: one
+CONNECT reading set the class of a whole session), so AWGN must rule fading out, not merely fail to
+detect it. The design reading's lower tail is heavy (a Rayleigh pair can hold nearly steady for a frame:
+skew -0.84 to -1.35 on MC-DPSK Good), and a symmetric 3 sd bound read 2.3 % of Good frames as AWGN.
+Evidence rides decoded frames only, and below the knee the frames that decode are the ones that did not
+fade (the OFDM index's decoded-only pool read ITU Poor 3 dB as AWGN), hence `above_knee`.
+**Measured** (`tools/lowsnr_floor --connect`, 20 CONNECTs per cell, -8..30 dB, none and 300-2400 Hz,
+design from 200 fixed-seed Good draws per frame): AWGN null z mean -0.4..+0.5, sd 0.7-1.4, 6 of 2234
+frames above 3 (0.27 %); Good: DBPSK false AWGN 0 of 128 frames 0-30 dB; 16-FSK 2 channel realisations
+of ~350 frames (0 dB dial, steady over the whole CONNECT), so the AWGN error is < ~1 % (95 %), not yet
+shown at 0.13 %. The 5000-frame run (16-FSK -4..3 dB, DBPSK 6..15 dB) is pending.
+**Known gaps:** a radio's ALC releasing over 100 ms - seconds is a smooth amplitude the temporal
+statistic reads as fading (the safe direction); `above_knee` goes when the receiver reports evidence
+from every present frame, CRC or not (receiver slice 5).
+**Test:** `FadingCfar`.
+
 ### INV-FADING-CLASS-001: the fading index classes AWGN or fading; Moderate is the coherence verdict's (2026-12-06)
 
 **Rule:** a fading index reading decides only AWGN vs fading. At or above `kFadingGoodMax` it enters
