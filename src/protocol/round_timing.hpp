@@ -138,4 +138,53 @@ inline LegacyWideRound wideWindowRoundAsPricedToday(uint32_t burst_ms,
     return r;
 }
 
+// ---------------------------------------------------------------------------------------------
+// T2b (2026-12-10): the wideband burst round with its REAL terms, beside the legacy pricing the
+// consumers still read. The RTO value does not change: mac dev and win dev agreed (2026-12-10)
+// that tightening it buys under 0.3 % (15 of 1255 wideband ACK windows expired over 12096 s of
+// GUI sessions) for real late-ACK risk. This form names what the RTO must cover, and CTest
+// RoundTiming proves the legacy RTO covers it at every wideband geometry for the symbol lengths
+// wideband ACKs use. The cover is thin in the worst case: a lost tail (the group-timeout envelope),
+// a 50 ms-symbol ACK and p99.9 jitter leave 567 ms (1859 ms at 12 ms symbols). The ~2.5 s seen as
+// the least margin over 1224 observed rounds never met that worst case. At 100 ms symbols the
+// legacy RTO would fall short by 1.1 s; the receiver's symbol cap (toneAckSymbolMsCapSinceAnchor)
+// is what keeps such an ACK off the air.
+//
+// Measured (tools/ack_response_tail.py over 144 GUI gate runs: AWGN 3-20, Good 3-20, Moderate
+// 20, VOX off and 50:500, 2dac922c binaries): from the burst's end to the tone ACK's first symbol,
+// a clean round (a new group acknowledged with no hole) took p50 640, p99 1033, p99.9 1056, max
+// 1167 ms over n = 1007 rounds. A round with a lost tail is answered by the group-timeout envelope
+// (rx_response + decode), measured max 5590 ms (n = 217) inside it. Scheduling jitter (the stream
+// clock against wall-clock log times) p99.9 649 ms. Wideband staircase picks: 12, 25 and 50 ms
+// symbols only (1136 picks).
+inline constexpr uint32_t kMeasuredCleanResponseMaxMs = 1167;  // n = 1007
+inline constexpr uint32_t kMeasuredJitterP999Ms = 649;
+inline constexpr uint32_t kToneAckSymbols = 34;
+
+struct MeasuredWideRound {
+    uint32_t burst_ms = 0;
+    uint32_t response_ms = 0;  // max(clean measured, lost-tail envelope + decode lag when N > 1)
+    uint32_t ack_ms = 0;       // the tone ACK itself: 34 symbols
+    uint32_t jitter_ms = 0;
+    uint32_t rto_ms = 0;
+};
+
+inline MeasuredWideRound wideBurstRoundMeasured(uint32_t keyed_burst_ms, uint32_t remaining_data_ms,
+                                                uint32_t longest_frame_ms, uint32_t ack_symbol_ms) {
+    MeasuredWideRound r;
+    r.burst_ms = keyed_burst_ms;
+    // A burst of one frame has no tail to lose: its frame decodes (a clean response) or the
+    // receiver never learns of the group (no ACK at all). Only a burst with frames after the
+    // first can be answered by the group-timeout envelope.
+    const uint32_t envelope = remaining_data_ms > 0
+                                  ? receiverResponseFromMs(remaining_data_ms) + decodeLagFromMs(longest_frame_ms)
+                                  : 0u;
+    r.response_ms = envelope > kMeasuredCleanResponseMaxMs ? envelope : kMeasuredCleanResponseMaxMs;
+    r.ack_ms = kToneAckSymbols * ack_symbol_ms;
+    r.jitter_ms = kMeasuredJitterP999Ms;
+    const uint64_t total = static_cast<uint64_t>(r.burst_ms) + r.response_ms + r.ack_ms + r.jitter_ms;
+    r.rto_ms = static_cast<uint32_t>(total < 0xFFFFFFFFull ? total : 0xFFFFFFFFull);
+    return r;
+}
+
 }  // namespace ultra::protocol::round_timing

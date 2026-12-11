@@ -137,6 +137,56 @@ int main() {
               "the legacy burst round is the sum of its named terms");
     }
 
+    // T2b: the legacy burst RTO covers the round priced with its real terms (worst case: lost-tail
+    // envelope, p99.9 jitter) at every rung x codewords x frames, for the symbol lengths wideband
+    // ACKs use (12/25/50 ms); 100 and 200 ms are reported, not required.
+    {
+        for (uint32_t sym : {12u, 25u, 50u, 100u, 200u}) {
+            int cases = 0, uncovered = 0;
+            long worst = 1L << 30;
+            std::string worst_at;
+            for (const auto& rung : kWideCoherentLadder) {
+                for (int cw = 1; cw <= 16; ++cw) {
+                    for (size_t n = 1; n <= 16; ++n) {
+                        const uint64_t fs = cp::wideOFDMWireFrameSamplesForCodewords(
+                            rung.mod, rung.rate, v2::sanitizeFixedFrameCodewords(cw));
+                        const uint64_t ws = cp::wideOFDMWireBurstSamples(
+                            rung.mod, rung.rate, n, v2::sanitizeFixedFrameCodewords(cw), false,
+                            Modulation::QPSK);
+                        const uint32_t burst = cp::postProcessedTxDurationFromSamplesMs(ws);
+                        const uint32_t rem = cp::sampleDurationCeilMs((n - 1) * fs);
+                        const uint32_t fr = cp::sampleDurationCeilMs(fs);
+                        const uint32_t legacy = cp::unifiedBurstAckTimeoutMs(rung.mod, rung.rate, cw, n,
+                                                                             Modulation::QPSK, 0);
+                        const rt::MeasuredWideRound m = rt::wideBurstRoundMeasured(burst, rem, fr, sym);
+                        const long spare = static_cast<long>(legacy) - static_cast<long>(m.rto_ms);
+                        ++cases;
+                        if (spare < worst) {
+                            worst = spare;
+                            worst_at = std::string(modulationToString(rung.mod)) + " " +
+                                       codeRateToString(rung.rate) + " cw=" + std::to_string(cw) +
+                                       " N=" + std::to_string(n);
+                        }
+                        if (spare < 0) ++uncovered;
+                    }
+                }
+            }
+            std::printf("T2b cover, %3u ms ACK symbols: %d geometries, least spare %ld ms (%s), %d uncovered\n",
+                        sym, cases, worst, worst_at.c_str(), uncovered);
+            if (sym <= 50u) {
+                CHECK(uncovered == 0, "the legacy RTO covers the measured worst-case round at a "
+                                      "wideband ACK symbol");
+            }
+        }
+        const rt::MeasuredWideRound m = rt::wideBurstRoundMeasured(9000, 7000, 1100, 25);
+        CHECK(m.rto_ms == m.burst_ms + m.response_ms + m.ack_ms + m.jitter_ms,
+              "the measured round is the sum of its named terms");
+        CHECK(m.response_ms == rt::receiverResponseFromMs(7000) + rt::decodeLagFromMs(1100),
+              "a burst with a tail prices the lost-tail envelope");
+        CHECK(rt::wideBurstRoundMeasured(1000, 0, 0, 12).response_ms >= rt::kMeasuredCleanResponseMaxMs,
+              "the response is never below the measured clean maximum");
+    }
+
     // The table: every wideband rung at its recommended frame size and a full window's burst
     // (capped by the airtime ceiling as the sender caps it), old model against round_timing.
     //   old       connection_policy::unifiedBurstAckTimeoutMs (descriptor chirp always, a second

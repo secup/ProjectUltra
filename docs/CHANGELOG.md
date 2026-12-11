@@ -13,6 +13,26 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: L6 T2b - the wideband round priced with its real terms (RTO unchanged)
+
+**Decision (mac dev and win dev).** No RTO change on wideband: 15 of 1255 wideband ACK windows expired over
+12096 s of GUI sessions, so even 2.5 s off every timeout saves 0.3 % of airtime, against real late-ACK risk.
+
+**What.** `round_timing::wideBurstRoundMeasured` prices the burst round with what it contains: the keyed burst,
+the response (the measured clean maximum, 1167 ms over n = 1007 rounds, or for a burst with frames after the
+first the lost-tail group-timeout envelope plus decode lag), the tone ACK itself (34 symbols) and the measured
+scheduling jitter (p99.9 649 ms). Measured with `tools/ack_response_tail.py` over 144 GUI gate runs. The
+consumers still read the legacy pricing.
+
+**Result (CTest RoundTiming, 3072 geometries per symbol length).** The legacy RTO covers the worst-case round at
+every wideband geometry for the symbols wideband ACKs used (12/25/50 ms; 1136 staircase picks, none longer), but
+thinly: 1859 ms to spare at 12 ms symbols, 1417 at 25, **567 at 50** (64QAM R3/4, one codeword, two frames).
+This corrects win dev's earlier statement to mac dev that the legacy terms cover the round with at least 2.5 s
+to spare: 2.5 s was the least margin seen over 1224 observed rounds, none of which met the worst case (lost tail,
+50 ms symbols, p99.9 jitter). At 100 ms symbols the legacy RTO falls 1.1 s short; the receiver's tone-ACK symbol
+cap is what keeps such an ACK off the air. A one-frame burst has no tail to lose, so it prices only the clean
+response.
+
 ## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
 
 **What broke:** the remote rig's IONOS gets firmware Rev 2.06, whose USB-serial interface (for
