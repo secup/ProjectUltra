@@ -13,6 +13,38 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: the 16-FSK temporal fading term is per tone: a receiver's IF filter no longer reads as fading
+
+**What was wrong:** the 16-FSK fading index's temporal term was the decided tone's power variance about the
+FRAME mean. 16-FSK sends one tone per symbol, so a fixed gain per tone (a receiver's IF filter, a still multipath
+response) read as time variation. Clean CONNECTs (30 dB AWGN) read 0.072 behind 100-2900 Hz and 0.111 behind
+300-2400, against 0.003 with no filter. 9-10 of 10 classed fading (>= 0.13) at every SNR
+(BUG-FADING-INDEX-IF-FILTER).
+
+**Changed** (`updateMfskFadingIndices`, `src/psk/multi_carrier_dpsk.cpp`; INV-MFSK-TONE-TEMPORAL-001): the
+variance is taken about each tone's own mean and pooled with n_m - 1 degrees of freedom per tone, less each
+tone's noise share. The null is exactly zero-mean for any number of symbols per tone (16-FSK and 16-FSK-F
+frames alike), with no tuned offset. The frequency term and DBPSK are unchanged.
+
+**Measured** (`tools/lowsnr_floor --connect`, 10 CONNECTs per SNR, seed base 5; base = combo-land e32aa62a):
+
+| channel | 16-FSK temporal, 30 dB: base -> now | classed fading, -6/0/10/30 dB: base -> now |
+|---|---|---|
+| AWGN, no filter | 0.0026 -> 0.0029 | 0/40 -> 0/40 |
+| AWGN behind 100-2900 | 0.072 -> 0.0047 | 37/40 -> 6/40 (all at -6 dB) |
+| AWGN behind 300-2400 | 0.111 -> 0.0076 | 40/40 -> 11/40 (8 at -6, 3 at 0) |
+| ITU Good | 0.360 -> 0.239 | 37/38 -> 37/38 |
+| ITU Moderate | 0.469 -> 0.414 | 39/39 -> 39/39 |
+
+On Good the temporal term falls because the tone-to-tone part of a slow (0.1 Hz) fade now lands in the frequency
+term. The index still classes every Good/Moderate CONNECT the same. DBPSK readings are bit-identical (every FIDX
+line and decode row, all five cases).
+
+**Verified:** CTest `StreamingMCDPSK` new "behind a static ripple" cases (16-FSK temporal 0.30 -> 0.007, limit
+0.02; DBPSK 0.032, limit 0.06); full gate and GUI A/B below.
+
+---
+
 ## 2026-12-11: Only the peer's frames set its CFO and handshake state (BUG-PEER-CFO-FROM-STRANGER-FRAME, H8)
 
 **What was broken:** the session decoders' frame callback (`modem_dual_listen.cpp`) saved every decoded
@@ -36,6 +68,7 @@ no stranger: identity by construction), seed 42: AWGN 20 21 KB 59 s, Good 10 8 K
 (the earlier base at 0 Hz: 60 / 80 / 103 s); Good 10 at `--cfo-hz 7.3` PASS 80 s with `setConnected:
 seeded CFO=7.35 Hz from handshake`. INV (session CFO seed) amended; MAP "Chirp CFO acceptance" row;
 ARCHITECTURE_PLAN H7/H8 noted.
+
 
 ---
 
