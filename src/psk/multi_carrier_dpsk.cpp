@@ -1517,7 +1517,7 @@ void MultiCarrierDPSKDemodulator::updateFadingIndices(const DpskFrame& f, int va
         const double step = 2.0 * M_PI / static_cast<double>(1 << bps);
         const double offset = (bps == 2) ? M_PI / 4.0 : 0.0;
         double temporal_cv_sum = 0.0;
-        int valid_carriers = 0;
+        int valid_carriers = 0, unmeasured_carriers = 0;
         std::vector<double> d2;
         d2.reserve(static_cast<size_t>(valid_symbols));
         for (int c = 0; c < config_.num_carriers; c++) {
@@ -1540,14 +1540,21 @@ void MultiCarrierDPSKDemodulator::updateFadingIndices(const DpskFrame& f, int va
             std::nth_element(d2.begin(), mid, d2.end());
             const double s2 = std::max(*mid / (2.0 * std::log(2.0)), 1e-30);
             const double mean_p = p_sum / valid_symbols;
-            const double a2 = std::max(mean_p - s2, 1e-3 * s2);
+            // INV-MCDPSK-TEMPORAL-MEASURED-001, as on the noise-bin path (noise variance s2^2 at a2 = 0).
+            if (!signalMeasured(mean_p - s2, s2 * s2, static_cast<size_t>(valid_symbols))) {
+                ++unmeasured_carriers;
+                continue;
+            }
+            const double a2 = mean_p - s2;
             const double var_p = std::max(0.0, p_sq / valid_symbols - mean_p * mean_p);
             const double fade_var = std::max(0.0, var_p - (2.0 * a2 * s2 + s2 * s2));
             temporal_cv_sum += 0.5 * std::sqrt(fade_var) / a2;
             valid_carriers++;
         }
         temporal_fading_index_ =
-            (valid_carriers > 0) ? static_cast<float>(temporal_cv_sum / valid_carriers) : 0.0f;
+            (valid_carriers > 0)       ? static_cast<float>(temporal_cv_sum / valid_carriers)
+            : (unmeasured_carriers > 0) ? std::numeric_limits<float>::quiet_NaN()
+                                        : 0.0f;
     } else {
         temporal_fading_index_ = 0.0f;
     }
@@ -2075,7 +2082,7 @@ bool MultiCarrierDPSKDemodulator::noiseBinFadingAndSnr(const std::vector<Complex
         dpskNoiseProfile(bins, n_bins, valid_symbols, valid_symbols, &bin_mean);
     if (!prof.valid) return false;
     double temporal_cv_sum = 0.0, signal_sum = 0.0, noise_sum = 0.0;
-    int valid_carriers = 0;
+    int valid_carriers = 0, measured_carriers = 0;
     for (int c = 0; c < nc; ++c) {
         if (carrier_mag_sum[c] / valid_symbols < 0.001f) continue;  // dead carrier
         const double g = 0.5 * (bin_mean[static_cast<size_t>(c)] + bin_mean[static_cast<size_t>(c) + 1]) /
@@ -2089,15 +2096,21 @@ bool MultiCarrierDPSKDemodulator::noiseBinFadingAndSnr(const std::vector<Complex
         const double mean_p = p_sum / static_cast<double>(K);
         const double var_p = std::max(0.0, p_sq / static_cast<double>(K) - mean_p * mean_p);
         const double s_mean = g * prof.mean;
-        const double a2 = std::max(mean_p - s_mean, 1e-3 * s_mean);
-        const double fade_var = std::max(0.0, var_p - prof.noiseVarianceOfPower(g, a2));
-        temporal_cv_sum += 0.5 * std::sqrt(fade_var) / a2;
         signal_sum += std::max(mean_p - s_mean, 0.0);
         noise_sum += s_mean;
         ++valid_carriers;
+        // INV-MCDPSK-TEMPORAL-MEASURED-001: a carrier whose signal the frame cannot tell from zero
+        // carries no CV (its 1/a2 is a pole: 11-37 on ITU Good behind a filter at -2..3 dB).
+        if (!signalMeasured(mean_p - s_mean, prof.noiseVarianceOfPower(g, 0.0), K)) continue;
+        const double a2 = mean_p - s_mean;
+        const double fade_var = std::max(0.0, var_p - prof.noiseVarianceOfPower(g, a2));
+        temporal_cv_sum += 0.5 * std::sqrt(fade_var) / a2;
+        ++measured_carriers;
     }
     if (valid_carriers == 0 || !(noise_sum > 0.0)) return false;
-    temporal_fading_index_ = static_cast<float>(temporal_cv_sum / valid_carriers);
+    temporal_fading_index_ = measured_carriers > 0
+                                 ? static_cast<float>(temporal_cv_sum / measured_carriers)
+                                 : std::numeric_limits<float>::quiet_NaN();
     // The carrier correlator (sum / n) of white noise of variance v per sample has power v / n.
     last_noise_var_per_sample_ =
         (noise_sum / valid_carriers) * static_cast<double>(config_.samples_per_symbol);

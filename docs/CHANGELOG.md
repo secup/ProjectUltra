@@ -13,6 +13,45 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: a DBPSK carrier whose signal the frame cannot measure no longer sets the temporal fading index (BUG-MCDPSK-TEMPORAL-WEAK-CARRIER-BLOWUP)
+
+**What was wrong:** the DBPSK temporal index is the mean over carriers of 0.5 sqrt(fade_var_c) / a2_c, with
+a2_c = mean(|x|^2) - noise floored at 1e-3 x the noise. A carrier the frame cannot measure (a deep flat fade, an
+IF filter's skirt, low SNR) has a2_c near that floor, and its CV, with the frame's mean, has a pole there:
+`lowsnr_floor --connect` on ITU Good behind 300-2400 / 500-2500 Hz read 20.3 and 37.1 at -2 dB and 11.1 at 3 dB
+(3 of ~2500 decoded DBPSK CONNECTs). One such reading dominates any mean pool of the index for its whole span.
+
+**What changed** (`src/psk/multi_carrier_dpsk.cpp`, `multi_carrier_dpsk_demodulator.hpp`,
+INV-MCDPSK-TEMPORAL-MEASURED-001):
+- `signalMeasured(a2, v0, K)`: a carrier's a2 counts as measured when it clears zero by 3 standard errors of the
+  K-symbol mean under no signal, a2 > 3 sqrt(v0 / K), v0 = the noise's own power variance
+  (`NoiseLevelProfile::noiseVarianceOfPower(g, 0)` on the noise-bin path, s2^2 without bins). One-sided false
+  pass 0.13 %, the same 3-sigma rule as the CFAR null.
+- An unmeasured carrier drops out of the temporal pool only (the pool is the mean over MEASURED carriers);
+  it still counts in the frame's signal and noise sums, so the SNR is unchanged. The 1e-3 floor is gone.
+- A frame with no measured carrier reports temporal NaN, "unmeasured" (`noteFadingIndex(NaN)`: consumers keep
+  their last reading), never a huge number.
+- 16-FSK is untouched (its a2 is the frame's, `updateMfskFadingIndices`).
+
+**Verified:**
+- Paired `lowsnr_floor --connect` (seed base 11, 40 trials, -8..30 dB, the identical SNR list per arm):
+  - 16-FSK identical everywhere;
+  - DBPSK AWGN without a filter: 0 of 307 lines differ;
+  - behind 300-2400: AWGN 8/309 lines differ, Good 22/260 (20.3 -> 0.18, 11.1 -> 0.35);
+  - Good behind 500-2500: 11/254 (37.1 -> 0.15; max 0.295);
+  - null maxima and the per-SNR counts at >= 0.13 unchanged; no NaN produced.
+- CTest `StreamingMCDPSK` "fading components (DBPSK CONNECT) with one carrier notched out" (0 dB AWGN,
+  one carrier removed by a 6-pass notch): the reading is finite and within the AWGN limit (0.019; 0.0165 before).
+  It pins the measured-carrier path; it does not reproduce the pole, which needs a carrier near the
+  3-sigma edge (60 seeds scanned on the old code: none blew up), so the paired `lowsnr_floor` runs above are
+  the reproduction.
+- Clean build, ctest 251/251 (on win/mfsk-tone-temporal f07bb06d).
+
+**Still open:** the dead-carrier skip `carrier_mag_sum / valid_symbols < 0.001f` is an absolute receive-level test
+(INV-RX-LEVEL-001); see BUG-MCDPSK-TEMPORAL-WEAK-CARRIER-BLOWUP.
+
+---
+
 ## 2026-12-11: the 16-FSK temporal fading term is per tone: a receiver's IF filter no longer reads as fading
 
 **What was wrong:** the 16-FSK fading index's temporal term was the decided tone's power variance about the
