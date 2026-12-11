@@ -45,7 +45,15 @@ DATA 5.4 - 2.94 = 2.46, every OFDM rung 5.4 + its catalog crest gap (QPSK R1/2: 
 `DualListenEngine` checks the frame's reading: OFDM 13.0 dB at QPSK R1/4, then the listener's MC-DPSK
 frame 2.3 dB on the control scale. `getStats()` beside it said `ofdm_broadband` at that delivery: the
 bug, reproduced. `EngineTrace` / `EngineTraceReplay` / `Replay` / `TxLevelModel` / `RungCatalog`
-unchanged. GUI smoke: see the proof line below.
+unchanged. GUI smoke on cc77c25e, seed 43, 0 crash lines, 0 ACK wiring errors:
+- AWGN 20: 1640 bps (35 s), as the Q1a runs (1640);
+- Good 10: 970 bps (49 s);
+- AWGN -6: 50 bps (219 s);
+- the dip 15 -> -4 -> 3 dB: PASS, 12 KB at 530 bps in 200 s.
+
+In that dip run the listener decoder tried five MC-DPSK frames in the dip, and all failed. No frame
+reached the protocol through the listener, so the changed path is proven by `DualListenEngine`, not
+by this run.
 
 ## 2026-12-10: tnc_scenario.py runs on the hardware rig (attach mode)
 
