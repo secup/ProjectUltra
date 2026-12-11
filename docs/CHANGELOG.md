@@ -13,6 +13,49 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Landing proof - one channel SNR (truth-align, cd63eb65) against main (e9b67e27)
+
+**What it measures:** the whole truth-align stack as it lands: the certified channel SNR on every
+decision, OFDM from 0.5 dB on the dial (AWGN and fading), the operator/host/peer displays on the
+channel SNR (slice 3d), the offset zoo deleted (slice 3e, R27) and the 500 Hz group-start fix.
+
+**Wideband + 500 Hz, GUI gate, seeds 42-44, base and test arms run side by side, total transfer
+seconds over the three seeds** (A/B on 1d51f0b0, the stack before slice 3e and the 500 Hz fix; slice
+3e replays every recorded session record for record, so it moves no decision):
+
+| case | main | landing | change |
+|---|---|---|---|
+| AWGN 1 dB, 2 KB | 642 | 207 | -67.8 % |
+| AWGN 3 dB, 2 KB | 237 | 147 | -38.0 % |
+| AWGN 5 dB, 4 KB | 140 | 140 | 0 |
+| Good 1 dB, 2 KB | 794 | 458 | -42.3 % |
+| Good 2 dB, 2 KB | 460 | 342 | -25.7 % |
+| Good 5 dB, 4 KB | 307 | 275 | -10.4 % |
+| Good 8 dB, 4 KB | 176 | 172 | -2.3 % |
+| Moderate 12 dB, 4 KB | 171 | 162 | -5.3 % |
+| AWGN 20 dB, 21 KB | 209 | 180 | -13.9 % |
+| Good 20 dB, 21 KB | 254 | 260 | +2.4 % |
+| dip (Good 15 -> -4 -> 15 dB), 6 KB | 492 | 442 | -10.2 % |
+| floor (AWGN -8 dB), 1 KB | 671 | 661 | -1.5 % |
+
+Every wideband run passed on both arms; wideband total 4553 -> 3446 s (-24 %). The 500 Hz AWGN 0 dB
+case FAILED 3/3 on 1d51f0b0 (BUG-NARROW-WARM-GROUP-START-COLD-GATE, fixed in cd63eb65), so the 500 Hz
+cases were re-run on the final head:
+
+**500 Hz, the final head cd63eb65 against main, seeds 42-44:**
+
+| case | main | landing | change |
+|---|---|---|---|
+| AWGN -3 dB, 1 KB | 735 | 267 | -63.7 % |
+| AWGN 0 dB, 2 KB | 454 | 297 | -34.6 % |
+| AWGN 15 dB, 4 KB | 326 | 308 | -5.5 % |
+| Good 15 dB, 4 KB | 413 | 320 | -22.5 % |
+
+12/12 passed on both arms; total 1928 -> 1192 s (-38 %). No case slower beyond seed noise (Good 20 dB
++2.4 %: +8.5 / -5.2 / +3.2 % per seed).
+
+---
+
 ## 2026-12-11: Rig SNR tools: per-frame channel-SNR truth from recordings, capture-chain level-dependence probe
 
 **What broke:** nothing in the modem. The rig had no way to check the channel SNR the modem certifies
