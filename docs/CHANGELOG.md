@@ -28,7 +28,7 @@ Inert host commands (reply `OK`, no effect):
 
 Inert options (config key / CLI flag):
 - `ofdm_config` / `--ofdm-config` always (read by nothing since the TNC runs StationCore, 2026-12-02, and
-  ignored before that: the NVIS preset was the same geometry; REMOVAL_BACKLOG R28);
+  ignored before that: the NVIS preset was the same geometry; REMOVAL_BACKLOG R29);
 - `ota_host`, `ota_udp_host`, `token`, `station_id`, `session_id` without `--sim-audio`;
 - `audio_output`, `audio_input` with `--sim-audio`;
 - a PTT backend's settings while that backend is not the one keying (`makePttConfig` reads one:
@@ -49,7 +49,7 @@ Checked live (no warning): `--snr` (seeds the SNR used until a measured reading,
   explicit `ofdm_config`. Help text and `ultra_tnc.conf.example` say `--ofdm-config` has no effect.
 - Docs: TNC_INTERFACE command list; MAP row "TNC inert options and commands warn" (and the stale
   `tnc_session.cpp` / `ultra_tnc_config.cpp` line references of four other rows); KNOWN_BUGS
-  BUG-TNC-CWID-NOT-SENT; REMOVAL_BACKLOG R28 (`--ofdm-config`, KEEP: old config files must still load).
+  BUG-TNC-CWID-NOT-SENT; REMOVAL_BACKLOG R29 (`--ofdm-config`, KEEP: old config files must still load).
 
 Operator-only: no modem, protocol or host-reply change.
 
