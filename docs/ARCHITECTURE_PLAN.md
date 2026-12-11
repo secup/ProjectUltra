@@ -388,7 +388,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - `FrequencyTracker` with one phantom-bound function;
   - a `LinkSync` per peer, shared by the decoders.
 - **First slices:**
-  1. Dead code and comments.
+  1. Dead code and comments (done: 8db21e69).
   2. Split `signal_policy.hpp`.
   3. Move the metrics out.
   4. Reuse the ChirpSync buffers.
