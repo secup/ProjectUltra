@@ -210,28 +210,6 @@ inline std::vector<float> demapQAM64(Complex sym, float noise_var) {
     return llrs;
 }
 
-// 256-QAM soft demapping
-inline std::vector<float> demapQAM256(Complex sym, float noise_var) {
-    std::vector<float> llrs(8);
-    float I = sym.real();
-    float Q = sym.imag();
-    float scale = 2.0f / noise_var;
-
-    // I bits (bits 7,6,5,4 of 8-bit word)
-    llrs[0] = clipLLR(-scale * I);
-    llrs[1] = clipLLR(scale * (std::abs(I) - QAM256_D8));
-    llrs[2] = clipLLR(scale * (std::abs(std::abs(I) - QAM256_D8) - QAM256_D4));
-    llrs[3] = clipLLR(scale * (std::abs(std::abs(std::abs(I) - QAM256_D8) - QAM256_D4) - QAM256_D2));
-
-    // Q bits (bits 3,2,1,0 of 8-bit word)
-    llrs[4] = clipLLR(-scale * Q);
-    llrs[5] = clipLLR(scale * (std::abs(Q) - QAM256_D8));
-    llrs[6] = clipLLR(scale * (std::abs(std::abs(Q) - QAM256_D8) - QAM256_D4));
-    llrs[7] = clipLLR(scale * (std::abs(std::abs(std::abs(Q) - QAM256_D8) - QAM256_D4) - QAM256_D2));
-
-    return llrs;
-}
-
 // =============================================================================
 // CHANNEL ESTIMATION ERROR MARGIN HELPER
 // =============================================================================

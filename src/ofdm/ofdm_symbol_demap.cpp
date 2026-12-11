@@ -44,10 +44,8 @@ float constellationRelativeRingVariance(Modulation mod) {
 
 size_t bitsPerCarrier(Modulation mod) {
     switch (mod) {
-        case Modulation::DBPSK:
         case Modulation::BPSK:
             return 1;
-        case Modulation::DQPSK:
         case Modulation::QPSK:
             return 2;
         case Modulation::D8PSK:
@@ -59,8 +57,6 @@ size_t bitsPerCarrier(Modulation mod) {
             return 5;
         case Modulation::QAM64:
             return 6;
-        case Modulation::QAM256:
-            return 8;
         default:
             return 2;
     }
@@ -116,7 +112,6 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
                 equalized.size() > 2 ? equalized[2].real() : 0.0f,
                 equalized.size() > 2 ? equalized[2].imag() : 0.0f);
 
-        llr_sign_flip = false;
         float neg_ratio = float(neg_count) / equalized.size();
         LOG_DEMOD(DEBUG, "Symbol polarity: %.0f%% negative, %.0f%% positive (no flip)",
                   neg_ratio * 100, (1.0f - neg_ratio) * 100);
@@ -145,8 +140,6 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
             carrier_eq_mag_var_[i] += MAG_EMA_ALPHA * (delta * delta - carrier_eq_mag_var_[i]);
         }
     }
-
-    float llr_sign = llr_sign_flip ? -1.0f : 1.0f;
 
     // Coherent-only OFDM: no differential reference state — OFDM never carries a
     // differential modulation (differential lives in MC-DPSK).
@@ -190,14 +183,13 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
 
         switch (mod) {
             case Modulation::BPSK:
-                soft_bits.push_back(soft_demap::demapBPSK(sym, nv) * llr_sign);
+                soft_bits.push_back(soft_demap::demapBPSK(sym, nv));
                 if (display_payload_carrier) {
                     constellation_update.push_back(sym);
                 }
                 break;
             case Modulation::QPSK: {
                 auto llrs = soft_demap::demapQPSK(sym, nv);
-                for (auto& llr : llrs) llr *= llr_sign;
                 soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
                 if (display_payload_carrier) {
                     constellation_update.push_back(sym);
@@ -206,7 +198,6 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
             }
             case Modulation::QAM8: {
                 auto llrs = soft_demap::demap8PSK(sym, nv);
-                for (auto& llr : llrs) llr *= llr_sign;
                 soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
                 if (display_payload_carrier) {
                     // Coherent 8PSK plots the equalized point like QPSK/QAM. Projecting it onto the
@@ -218,7 +209,6 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
             }
             case Modulation::QAM16: {
                 auto llrs = soft_demap::demapQAM16(sym, nv);
-                for (auto& llr : llrs) llr *= llr_sign;
                 soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
                 if (display_payload_carrier) {
                     constellation_update.push_back(sym);
@@ -227,7 +217,6 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
             }
             case Modulation::QAM32: {
                 auto llrs = soft_demap::demapQAM32(sym, nv);
-                for (auto& llr : llrs) llr *= llr_sign;
                 soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
                 if (display_payload_carrier) {
                     constellation_update.push_back(sym);
@@ -236,16 +225,6 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
             }
             case Modulation::QAM64: {
                 auto llrs = soft_demap::demapQAM64(sym, nv);
-                for (auto& llr : llrs) llr *= llr_sign;
-                soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
-                if (display_payload_carrier) {
-                    constellation_update.push_back(sym);
-                }
-                break;
-            }
-            case Modulation::QAM256: {
-                auto llrs = soft_demap::demapQAM256(sym, nv);
-                for (auto& llr : llrs) llr *= llr_sign;
                 soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
                 if (display_payload_carrier) {
                     constellation_update.push_back(sym);
@@ -254,7 +233,6 @@ void OFDMDemodulator::Impl::demodulateSymbol(const std::vector<Complex>& equaliz
             }
             default: {
                 auto llrs = soft_demap::demapQPSK(sym, nv);
-                for (auto& llr : llrs) llr *= llr_sign;
                 soft_bits.insert(soft_bits.end(), llrs.begin(), llrs.end());
             }
         }

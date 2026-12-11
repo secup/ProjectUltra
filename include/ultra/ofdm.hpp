@@ -8,9 +8,6 @@ namespace cpe_cfo { struct FrameMeasurement; }  // src/ofdm/cpe_cfo.hpp
 namespace ofdm { namespace fading_index { struct LtsPowers; } }  // src/ofdm/fading_index.hpp
 
 
-// Forward declarations
-class FFT;
-
 /**
  * OFDM Modulator
  *

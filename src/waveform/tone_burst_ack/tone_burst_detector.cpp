@@ -385,7 +385,6 @@ DecodeAlignedResult ToneBurstDetector::decodeAlignedAt(SampleSpan samples,
     // Demap the kPayloadSymbols (30) payload symbols.
     std::vector<uint8_t> dibits;
     dibits.reserve(kPayloadSymbols);
-    result.per_symbol_confidence.reserve(kPayloadSymbols);
     float min_conf = 1e30f;
 
     for (uint32_t s = 0; s < kPayloadSymbols; ++s) {
@@ -396,7 +395,6 @@ DecodeAlignedResult ToneBurstDetector::decodeAlignedAt(SampleSpan samples,
         float conf = 0.0f;
         const uint8_t dibit = demapDibit(mags, conf);
         dibits.push_back(dibit);
-        result.per_symbol_confidence.push_back(conf);
         if (conf < min_conf) min_conf = conf;
     }
     result.min_confidence = min_conf;

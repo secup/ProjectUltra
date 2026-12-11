@@ -26,7 +26,7 @@ using namespace demod_constants;
 // the data carriers, weighted by the reference filter's response at each (estimateLtsSignalAndNoise),
 // noise_power = the single-symbol FFT-bin noise (2 x the averaged estimate's,
 // from the repeated-LTS difference). Level-invariant: a ratio of two measured powers (INV-RX-LEVEL-001).
-void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float noise_power, float alpha,
+void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float noise_power,
                                                   size_t carriers) {
     if (!(signal_power > 0.0f) || !(noise_power > 0.0f)) {
         return;
@@ -70,13 +70,8 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float nois
         lts_frame_reading_sd_db =
             static_cast<float>(10.0 / std::log(10.0) * (1.0 + 1.0 / snr) * std::sqrt(rel2));
     }
-    if (!last_snr_db_estimate_valid) {
-        last_snr_db_estimate = in_band_snr_db;
-        last_snr_db_estimate_valid = true;
-    } else {
-        const float a = std::clamp(alpha, 0.0f, 1.0f);
-        last_snr_db_estimate = a * in_band_snr_db + (1.0f - a) * last_snr_db_estimate;
-    }
+    last_snr_db_estimate = in_band_snr_db;
+    last_snr_db_estimate_valid = true;
 }
 
 const std::vector<float>& OFDMDemodulator::Impl::ltsMeterDataCarrierWeights() const {
@@ -379,7 +374,6 @@ void OFDMDemodulator::Impl::estimateLtsResidualCfo(LtsTraining& lts) {
                 lts_cfo::frameCorrection(residual_cfo, sigma_r, cfo_prior_sigma_hz, cfo_valid);
             const float applied_cfo =
                 pair_evidence ? static_cast<float>(cfo_update.correction_hz) : 0.0f;
-            last_lts_cfo_gain = applied_cfo != 0.0f ? static_cast<float>(cfo_gain) : 0.0f;
             // A significant reading the prior cannot explain and this stage did not apply (a
             // certified prior, or beyond an uncertified one's support): a false pair or a CFO
             // step. The decoder asks the frame's CRC (lts_cfo::stepHypothesisHz, INV-CFO-007).
@@ -599,7 +593,7 @@ void OFDMDemodulator::Impl::estimateLtsSignalAndNoise(const LtsTraining& lts) {
             const float lts_diff_single_symbol_var = 2.0f * lts_noise_var;
             const float meter_signal_power =
                 meter_wsum > 0.0 ? static_cast<float>(meter_signal_wsum / meter_wsum) : lts_signal_power;
-            updateLastSNREstimate(meter_signal_power, lts_diff_single_symbol_var, 1.0f,
+            updateLastSNREstimate(meter_signal_power, lts_diff_single_symbol_var,
                                   static_cast<size_t>(count));
 
             LOG_DEMOD(INFO, "LTS SNR estimate: internal=%.1f dB in_band=%.1f dB "
@@ -703,7 +697,6 @@ void OFDMDemodulator::Impl::measureLtsFrequencySelectivity(const LtsTraining& lt
         ? ofdm::FrequencySelectivity{}
         : ofdm::measureFrequencySelectivitySegmented(seg_ptr.data(), seg_len.data(),
                                                      seg_ptr.size(), df_hz);
-    last_freq_selectivity = fs;
     frame_delay_prior_s_ = -1.0f;  // robust unless this frame's LTS reads flat
     if (fs.valid) {
         const auto cls = ofdm::classifySelectivity(fs);

@@ -292,13 +292,7 @@ bool OFDMDemodulator::isSynced() const {
 }
 
 bool OFDMDemodulator::hasPendingData() const {
-    if (impl_->state.load() != Impl::State::SYNCED) {
-        return false;
-    }
-    if (!impl_->soft_bits.empty()) {
-        return true;
-    }
-    return impl_->rx_buffer.size() >= impl_->symbol_samples;
+    return impl_->state.load() == Impl::State::SYNCED && !impl_->soft_bits.empty();
 }
 
 bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols) {
@@ -359,7 +353,6 @@ bool OFDMDemodulator::processPresynced(SampleSpan samples, int training_symbols)
 void OFDMDemodulator::resetFrameState() {
     // Reset state but preserve config
     impl_->soft_bits.clear();
-    impl_->rx_buffer.clear();
     impl_->synced_symbol_count.store(0);
     impl_->mixer.reset();
 
@@ -494,8 +487,7 @@ void OFDMDemodulator::publishPresyncedPassContext(SampleSpan samples, int traini
     }
 }
 
-// Every complete data symbol: pilot tracking, equalization, soft demapping into soft_bits. The
-// incomplete tail stays in rx_buffer.
+// Every complete data symbol: pilot tracking, equalization, soft demapping into soft_bits.
 void OFDMDemodulator::demodulateDataSymbols(const float* ptr, size_t remaining) {
     // === PHASE 2: Process data symbols ===
     LOG_DEMOD(DEBUG, "DATA phase: first_sample=%.6f, remaining=%zu", *ptr, remaining);
@@ -535,12 +527,6 @@ void OFDMDemodulator::demodulateDataSymbols(const float* ptr, size_t remaining) 
         ++data_symbol_index;
         ++impl_->synced_symbol_count;
     }
-
-    if (data_offset < remaining) {
-        impl_->rx_buffer.assign(ptr + data_offset, ptr + remaining);
-    } else {
-        impl_->rx_buffer.clear();
-    }
 }
 
 // Debug: count positive vs negative soft bits to check for all-zero demod issue
@@ -572,7 +558,6 @@ void OFDMDemodulator::logFirstCodewordLlrStats() const {
 void OFDMDemodulator::reset() {
     impl_->state.store(Impl::State::SEARCHING);
     impl_->synced_symbol_count.store(0);
-    impl_->rx_buffer.clear();
     impl_->soft_bits.clear();
     std::fill(impl_->channel_estimate.begin(), impl_->channel_estimate.end(), Complex(1, 0));
     impl_->snr_symbol_count = 0;

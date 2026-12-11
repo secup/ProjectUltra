@@ -99,15 +99,6 @@ inline Complex mapBits(uint32_t bits, Modulation mod) {
             int q_bits = bits & 0x7;
             return Complex(levels[i_bits] * scale, levels[q_bits] * scale);
         }
-        case Modulation::QAM256: {
-            // 256-QAM: 8 bits -> I(4 bits) + Q(4 bits)
-            // Gray-coded: {-15,-13,-9,-11,-1,-3,-7,-5,15,13,9,11,1,3,7,5}
-            static const float levels[] = {-15,-13,-9,-11,-1,-3,-7,-5,15,13,9,11,1,3,7,5};
-            static const float scale = 0.0645497224367903f;  // 1/sqrt(170) for unit power
-            int i_bits = (bits >> 4) & 0xF;
-            int q_bits = bits & 0xF;
-            return Complex(levels[i_bits] * scale, levels[q_bits] * scale);
-        }
         default:
             return QPSK_MAP[bits & 3];
     }
@@ -125,15 +116,13 @@ inline const std::vector<Complex>& points(Modulation mod) {
     };
     static const std::vector<Complex> bpsk = build(Modulation::BPSK), qpsk = build(Modulation::QPSK),
                                       qam8 = build(Modulation::QAM8), qam16 = build(Modulation::QAM16),
-                                      qam32 = build(Modulation::QAM32), qam64 = build(Modulation::QAM64),
-                                      qam256 = build(Modulation::QAM256);
+                                      qam32 = build(Modulation::QAM32), qam64 = build(Modulation::QAM64);
     switch (mod) {
         case Modulation::BPSK: return bpsk;
         case Modulation::QAM8: return qam8;
         case Modulation::QAM16: return qam16;
         case Modulation::QAM32: return qam32;
         case Modulation::QAM64: return qam64;
-        case Modulation::QAM256: return qam256;
         default: return qpsk;
     }
 }

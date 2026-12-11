@@ -75,9 +75,6 @@ public:
     // IDENTITY
     // ========================================================================
 
-    // Human-readable name (e.g., "MC-DPSK", "OFDM-COX")
-    virtual std::string getName() const = 0;
-
     // Capabilities for mode selection logic
     virtual WaveformCapabilities getCapabilities() const = 0;
 
@@ -99,7 +96,6 @@ public:
     // Get current configuration
     virtual Modulation getModulation() const = 0;
     virtual CodeRate getCodeRate() const = 0;
-    virtual float getFrequencyOffset() const = 0;
 
     // ========================================================================
     // TX PATH
@@ -221,9 +217,6 @@ public:
     // Is demodulator currently synced?
     virtual bool isSynced() const = 0;
 
-    // Does demodulator have data ready?
-    virtual bool hasData() const = 0;
-
     // Demodulator-internal SNR scale from the current signal (dB).
     virtual float estimatedSNR() const = 0;
 
@@ -253,7 +246,7 @@ public:
     // The waveform's fading index on the amplitude-equivalent scale (power CV / 2) the class
     // boundaries read (protocol::kFadingAwgnMax...). OFDM: the last LTS's single-frame value
     // (INV-OFDM-FADING-INDEX-001); MC-DPSK: frequency CV + temporal CV of its carriers.
-    virtual float getFadingIndex() const { return 0.0f; }
+    virtual float getFadingIndex() const = 0;
     // MEASUREMENT ONLY (no decision reads it): the two terms getFadingIndex() adds, for a waveform
     // whose index is such a sum (MC-DPSK: frequency CV of the per-carrier / per-tone magnitudes, and
     // the noise-corrected temporal CV). false = the waveform's index has no such split (OFDM).
@@ -331,10 +324,7 @@ public:
 
     // Get minimum samples for a frame with exactly N codewords
     // Used by decoder to compute exact buffer sizes after peeking CW0 header
-    virtual int getMinSamplesForCWCount(int num_cw) const {
-        // Default: 1 CW = control frame, N CWs = full frame
-        return (num_cw <= 1) ? getMinSamplesForControlFrame() : getMinSamplesForFrame();
-    }
+    virtual int getMinSamplesForCWCount(int num_cw) const = 0;
 };
 
 // Convenience alias

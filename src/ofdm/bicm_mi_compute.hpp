@@ -47,14 +47,13 @@ inline void gaussHermite(int n, std::vector<double>& x, std::vector<double>& w) 
 }
 
 struct Constellation {
-    Modulation mod;
     const char* name;
     int bits;
     std::vector<std::complex<double>> points;  // index = bit label
 };
 
 inline Constellation build(Modulation mod, const char* name, int bits) {
-    Constellation c{mod, name, bits, {}};
+    Constellation c{name, bits, {}};
     for (uint32_t b = 0; b < (1u << bits); ++b) {
         const Complex p = ofdm_constellation::mapBits(b, mod);
         c.points.emplace_back(p.real(), p.imag());

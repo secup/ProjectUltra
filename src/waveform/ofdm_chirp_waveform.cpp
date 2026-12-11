@@ -237,8 +237,7 @@ WaveformCapabilities OFDMChirpWaveform::getCapabilities() const {
     caps.requires_pilots = config_.use_pilots;
 
     // Chirp preamble + training
-    caps.preamble_duration_ms = chirp_sync_ ? (chirp_sync_->getTotalSamples() * 1000.0f / config_.sample_rate)
-                                            : 1200.0f;
+    caps.preamble_duration_ms = chirp_sync_->getTotalSamples() * 1000.0f / config_.sample_rate;
 
     return caps;
 }
@@ -276,10 +275,8 @@ void OFDMChirpWaveform::configure(Modulation mod, CodeRate rate) {
     // Reinitialize with new config
     initComponents();
 
-    const int pilot_count = config_.use_pilots
-        ? ofdm_link_adaptation::pilotCount(static_cast<int>(config_.num_carriers),
-                                           static_cast<int>(config_.pilot_spacing))
-        : 0;
+    const int pilot_count = ofdm_link_adaptation::pilotCount(static_cast<int>(config_.num_carriers),
+                                                             static_cast<int>(config_.pilot_spacing));
     const int data_carriers = ofdm_link_adaptation::dataCarrierCount(
         static_cast<int>(config_.num_carriers),
         config_.use_pilots,
@@ -291,7 +288,6 @@ void OFDMChirpWaveform::configure(Modulation mod, CodeRate rate) {
 }
 
 void OFDMChirpWaveform::setCfoPriorCertified(bool certified) {
-    if (!demodulator_) return;
     if (certified) {
         demodulator_->setCfoPriorSigmaHz(0.0);
         return;
@@ -305,7 +301,6 @@ void OFDMChirpWaveform::setCfoPriorCertified(bool certified) {
 }
 
 void OFDMChirpWaveform::setCfoPriorUninformed() {
-    if (!demodulator_) return;
     // A receiver that never heard its sender's chirp (a monitor that tuned in mid-QSO): the
     // sender's offset is bounded only by what the LTS pair can tell apart. The pair's phase step
     // over one symbol period T wraps at +-pi, so its reading is unambiguous over +-1/(2T)
@@ -320,9 +315,7 @@ void OFDMChirpWaveform::setCfoPriorUninformed() {
 
 void OFDMChirpWaveform::setFrequencyOffset(float cfo_hz) {
     cfo_hz_ = cfo_hz;
-    if (demodulator_) {
-        demodulator_->setFrequencyOffset(cfo_hz);
-    }
+    demodulator_->setFrequencyOffset(cfo_hz);
 }
 
 void OFDMChirpWaveform::setTxFrequencyOffset(float cfo_hz) {
@@ -336,10 +329,6 @@ void OFDMChirpWaveform::setTxFrequencyOffset(float cfo_hz) {
 }
 
 Samples OFDMChirpWaveform::generatePreamble() {
-    if (!chirp_sync_ || !modulator_) {
-        return Samples();
-    }
-
     // Generate: [CHIRP][TRAINING_SYMBOLS]
     Samples chirp = chirp_sync_->generate();
     Samples training = modulator_->generateTrainingSymbols(2);
@@ -353,7 +342,7 @@ Samples OFDMChirpWaveform::generatePreamble() {
 }
 
 Samples OFDMChirpWaveform::generateSettlingSymbols(size_t count) {
-    if (!modulator_ || count == 0) {
+    if (count == 0) {
         return Samples();
     }
     // Fixed SplitMix64 content, one symbol per draw (enough bits for any profile: all carriers x
@@ -404,10 +393,6 @@ Samples OFDMChirpWaveform::generateSettlingSymbols(size_t count) {
 }
 
 Samples OFDMChirpWaveform::generateDataPreamble() {
-    if (!modulator_) {
-        return Samples();
-    }
-
     // Light preamble: just training symbols (no chirp)
     // Saves ~1.2 seconds per frame when already connected
     // Receiver uses known CFO from previous frames
@@ -416,10 +401,6 @@ Samples OFDMChirpWaveform::generateDataPreamble() {
 
 
 Samples OFDMChirpWaveform::modulate(const Bytes& encoded_data) {
-    if (!modulator_) {
-        return Samples();
-    }
-
     Bytes tx_data = encoded_data;
     uint64_t effective_mask = ALL_ON_CARRIER_MASK;
     bool mask_enabled = false;
@@ -465,10 +446,6 @@ void OFDMChirpWaveform::setCarrierLdpcInterleaverEnabled(bool enabled) {
 }
 
 bool OFDMChirpWaveform::detectSync(SampleSpan samples, SyncResult& result, float threshold) {
-    if (!chirp_sync_) {
-        return false;
-    }
-
     group_start_marker_latched_ = false;
     group_start_marker_detected_ = false;
 
@@ -761,10 +738,7 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     // The grids tested: control, the data grid in use, and - while a commanded rung is in doubt
     // (INV-DESC-RUNG-PRIOR-001) - that rung's grid, so a member of a switched burst whose
     // descriptor was lost is found on its own pilots. Every template enters the union bound.
-    std::vector<int> spacings{ctrl_sp};
-    if (config_.use_pilots && ofdm_link_adaptation::isCoherentModulation(config_.modulation)) {
-        spacings.push_back(static_cast<int>(config_.pilot_spacing));
-    }
+    std::vector<int> spacings{ctrl_sp, static_cast<int>(config_.pilot_spacing)};
     if (structure_prior_pilot_spacing_ > 0) spacings.push_back(structure_prior_pilot_spacing_);
     // A monitor receiver that never heard the session's rung tests every grid of its ladder.
     for (int sp : structure_ladder_pilot_spacings_) {
@@ -772,20 +746,12 @@ bool OFDMChirpWaveform::detectFrameStructure(SampleSpan samples, SyncResult& res
     }
     std::sort(spacings.begin(), spacings.end());
     spacings.erase(std::unique(spacings.begin(), spacings.end()), spacings.end());
-    // The pilot pattern is scattered only on a coherent constellation, and every rung of the ladder
-    // is coherent: a monitor receiver still at a differential profile (no pick heard) builds the
-    // ladder's grids as QPSK. A station (no ladder) builds them at its own modulation, as before.
-    const Modulation grid_mod =
-        (!structure_ladder_pilot_spacings_.empty() &&
-         !ofdm_link_adaptation::isCoherentModulation(config_.modulation))
-            ? Modulation::QPSK
-            : config_.modulation;
     // Built first, pointed to after (templateFor may reallocate the cache).
-    for (int sp : spacings) templateFor(sp, sp == ctrl_sp ? Modulation::QPSK : grid_mod);
+    for (int sp : spacings) templateFor(sp, sp == ctrl_sp ? Modulation::QPSK : config_.modulation);
     std::vector<const StructTemplate*> tpls;
     tpls.push_back(&templateFor(ctrl_sp, Modulation::QPSK));  // the control grid first
     for (int sp : spacings) {
-        if (sp != ctrl_sp) tpls.push_back(&templateFor(sp, grid_mod));
+        if (sp != ctrl_sp) tpls.push_back(&templateFor(sp, config_.modulation));
     }
 
     if (!structure_fft_ || structure_fft_in_.size() != static_cast<size_t>(N)) {
@@ -1361,9 +1327,6 @@ void OFDMChirpWaveform::setAbsoluteTrainingPosition(size_t pos) {
 
 bool OFDMChirpWaveform::process(SampleSpan samples) {
     timing::ScopedTimer _profile_(timing::globalDecoderProfile().ofdm_process_total);
-    if (!demodulator_) {
-        return false;
-    }
 
     // Calculate the initial CFO phase based on elapsed samples since audio start
     // The test harness applies CFO to the entire audio stream from sample 0.
@@ -1422,9 +1385,7 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
     if (ready) {
         // Retrieve ALL soft bits from demodulator. getSoftBits() returns one
         // codeword-sized chunk (the demod's block size) per call.
-        const size_t codeword_bits =
-            demodulator_ ? demodulator_->getActiveLDPCBlockSize()
-                         : LDPC_CODEWORD_BITS;
+        const size_t codeword_bits = demodulator_->getActiveLDPCBlockSize();
         soft_bits_.clear();
         while (demodulator_->hasPendingData()) {
             auto chunk = demodulator_->getSoftBits();
@@ -1456,8 +1417,6 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
             soft_bits_ = applyCarrierLdpcInverse(std::move(air_llrs), codeword_count);
         }
 
-        last_snr_ = demodulator_->getEstimatedSNR();
-
         // Feed back pilot-corrected CFO from demodulator
         // On fading channels, chirp-based CFO can be wrong. The demodulator's
         // pilot tracking and LTS residual estimation correct it. Propagate
@@ -1481,7 +1440,7 @@ bool OFDMChirpWaveform::process(SampleSpan samples) {
 }
 
 Symbol OFDMChirpWaveform::getLastDataCarrierSymbolsForTesting() const {
-    return modulator_ ? modulator_->getLastDataCarrierSymbolsForTesting() : Symbol{};
+    return modulator_->getLastDataCarrierSymbolsForTesting();
 }
 
 std::vector<float> OFDMChirpWaveform::getSoftBits() {
@@ -1490,15 +1449,11 @@ std::vector<float> OFDMChirpWaveform::getSoftBits() {
 
 void OFDMChirpWaveform::setRXCarrierErasureEnabled(bool enabled) {
     rx_carrier_erasure_enabled_ = enabled;
-    if (demodulator_) {
-        demodulator_->setRXCarrierErasureEnabled(enabled);
-    }
+    demodulator_->setRXCarrierErasureEnabled(enabled);
 }
 
 void OFDMChirpWaveform::reset() {
-    if (demodulator_) {
-        demodulator_->reset();
-    }
+    demodulator_->reset();
     soft_bits_.clear();
     synced_ = false;
     has_absolute_training_start_sample_ = false;
@@ -1509,46 +1464,36 @@ void OFDMChirpWaveform::reset() {
 }
 
 bool OFDMChirpWaveform::isSynced() const {
-    return synced_ || (demodulator_ && demodulator_->isSynced());
-}
-
-bool OFDMChirpWaveform::hasData() const {
-    return !soft_bits_.empty() || (demodulator_ && demodulator_->hasPendingData());
+    return synced_ || demodulator_->isSynced();
 }
 
 float OFDMChirpWaveform::estimatedSNR() const {
-    if (demodulator_) {
-        return demodulator_->getEstimatedSNR();
-    }
-    return last_snr_;
+    return demodulator_->getEstimatedSNR();
 }
 
 bool OFDMChirpWaveform::frameLtsSnrDb(float& db, float& sd_db) const {
-    return demodulator_ && demodulator_->frameLtsSnrDb(db, sd_db);
+    return demodulator_->frameLtsSnrDb(db, sd_db);
 }
 
 bool OFDMChirpWaveform::frameLtsSpanPower(double& power, size_t& outputs) const {
-    return demodulator_ && demodulator_->frameLtsSpanPower(power, outputs);
+    return demodulator_->frameLtsSpanPower(power, outputs);
 }
 
 bool OFDMChirpWaveform::hasLastOFDMBroadbandSNREstimate() const {
-    return demodulator_ && demodulator_->hasLastOFDMBroadbandSNREstimate();
+    return demodulator_->hasLastOFDMBroadbandSNREstimate();
 }
 
 float OFDMChirpWaveform::getLastOFDMBroadbandSNREstimate() const {
-    if (demodulator_) {
-        return demodulator_->getLastOFDMBroadbandSNREstimate();
-    }
-    return 0.0f;
+    return demodulator_->getLastOFDMBroadbandSNREstimate();
 }
 
 bool OFDMChirpWaveform::takeFrameCarriers(FrameCarrierReadings& out) {
-    return demodulator_ && demodulator_->takeFrameCarriers(out);
+    return demodulator_->takeFrameCarriers(out);
 }
 
 bool OFDMChirpWaveform::takeEvmSnrEstimate(float& evm_snr_db,
                                            size_t& carrier_count) {
-    return demodulator_ && demodulator_->takeEvmSnr(evm_snr_db, carrier_count);
+    return demodulator_->takeEvmSnr(evm_snr_db, carrier_count);
 }
 
 float OFDMChirpWaveform::estimatedCFO() const {
@@ -1557,121 +1502,75 @@ float OFDMChirpWaveform::estimatedCFO() const {
     if (has_last_cfo_) {
         return last_cfo_;
     }
-    if (demodulator_) {
-        return demodulator_->getFrequencyOffset();
-    }
-    return cfo_hz_;
+    return demodulator_->getFrequencyOffset();
 }
 
 float OFDMChirpWaveform::getFadingIndex() const {
-    if (demodulator_) {
-        return demodulator_->getFadingIndex();
-    }
-    return 0.0f;
+    return demodulator_->getFadingIndex();
 }
 
 uint64_t OFDMChirpWaveform::getLastLtsPowers(ofdm::fading_index::LtsPowers& out) const {
-    return demodulator_ ? demodulator_->getLastLtsPowers(out) : 0;
+    return demodulator_->getLastLtsPowers(out);
 }
 
 void OFDMChirpWaveform::setWienerChannelParams(float doppler_hz, float delay_spread_s) {
-    if (demodulator_) {
-        demodulator_->setWienerChannelParams(doppler_hz, delay_spread_s);
-    }
+    demodulator_->setWienerChannelParams(doppler_hz, delay_spread_s);
 }
 
 float OFDMChirpWaveform::getLastPilotFrequencyCV() const {
-    if (demodulator_) {
-        return demodulator_->getLastPilotFrequencyCV();
-    }
-    return 0.0f;
+    return demodulator_->getLastPilotFrequencyCV();
 }
 
 float OFDMChirpWaveform::getLastPilotTemporalAutocov() const {
-    return demodulator_ ? demodulator_->getLastPilotTemporalAutocov() : -1.0f;
+    return demodulator_->getLastPilotTemporalAutocov();
 }
 
 float OFDMChirpWaveform::getLastPilotTemporalCV() const {
-    if (demodulator_) {
-        return demodulator_->getLastPilotTemporalCV();
-    }
-    return 0.0f;
+    return demodulator_->getLastPilotTemporalCV();
 }
 
 float OFDMChirpWaveform::getLastPilotSymbolMeanCV() const {
-    if (demodulator_) {
-        return demodulator_->getLastPilotSymbolMeanCV();
-    }
-    return 0.0f;
+    return demodulator_->getLastPilotSymbolMeanCV();
 }
 
 float OFDMChirpWaveform::getLastTimingOffsetSamples() const {
-    if (demodulator_) {
-        return demodulator_->getLastTimingOffsetSamples();
-    }
-    return 0.0f;
+    return demodulator_->getLastTimingOffsetSamples();
 }
 
 float OFDMChirpWaveform::getLastLTSSignalPower() const {
-    if (demodulator_) {
-        return demodulator_->getLastLTSSignalPower();
-    }
-    return 1.0f;
+    return demodulator_->getLastLTSSignalPower();
 }
 
 float OFDMChirpWaveform::getLastLTSChannelMagnitude() const {
-    if (demodulator_) {
-        return demodulator_->getLastLTSChannelMagnitude();
-    }
-    return 1.0f;
+    return demodulator_->getLastLTSChannelMagnitude();
 }
 
 float OFDMChirpWaveform::getLastLTSPairChi() const {
-    return demodulator_ ? demodulator_->getLastLTSPairChi() : 0.0f;
+    return demodulator_->getLastLTSPairChi();
 }
 
 cpe_cfo::FrameMeasurement OFDMChirpWaveform::getFrameCfoMeasurement() const {
-    return demodulator_ ? demodulator_->getFrameCfoMeasurement() : cpe_cfo::FrameMeasurement{};
+    return demodulator_->getFrameCfoMeasurement();
 }
 
 float OFDMChirpWaveform::getLastLTSResidualCFOHz() const {
-    if (demodulator_) {
-        return demodulator_->getLastLTSResidualCFOHz();
-    }
-    return 0.0f;
+    return demodulator_->getLastLTSResidualCFOHz();
 }
 
 std::vector<std::complex<float>> OFDMChirpWaveform::getConstellationSymbols() const {
-    if (demodulator_) {
-        return demodulator_->getConstellationSymbols();
-    }
-    return {};
+    return demodulator_->getConstellationSymbols();
 }
 
 Modulation OFDMChirpWaveform::getConstellationModulation() const {
-    if (demodulator_) {
-        return demodulator_->getConstellationModulation();
-    }
-    return Modulation::QPSK;
+    return demodulator_->getConstellationModulation();
 }
 
 int OFDMChirpWaveform::getSamplesPerSymbol() const {
-    if (modulator_) {
-        return static_cast<int>(modulator_->samplesPerSymbol());
-    }
-    // Fallback calculation
-    int cp_samples = 0;
-    switch (config_.cp_mode) {
-        case CyclicPrefixMode::SHORT:  cp_samples = config_.fft_size / 8; break;
-        case CyclicPrefixMode::MEDIUM: cp_samples = config_.fft_size / 4; break;
-        case CyclicPrefixMode::LONG:   cp_samples = config_.fft_size / 2; break;
-    }
-    return config_.fft_size + cp_samples;
+    return static_cast<int>(modulator_->samplesPerSymbol());
 }
 
 int OFDMChirpWaveform::getPreambleSamples() const {
-    int chirp_total = chirp_sync_ ? static_cast<int>(chirp_sync_->getTotalSamples())
-                                  : static_cast<int>(config_.sample_rate * 1.2f);  // ~1.2 sec default
+    int chirp_total = static_cast<int>(chirp_sync_->getTotalSamples());
     int training = 2 * getSamplesPerSymbol();  // 2 OFDM training symbols
     return chirp_total + training;
 }

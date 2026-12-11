@@ -316,10 +316,6 @@ bool MCDPSKWaveform::isSynced() const {
     return synced_ || (demodulator_ && demodulator_->isSynced());
 }
 
-bool MCDPSKWaveform::hasData() const {
-    return !soft_bits_.empty() || (demodulator_ && demodulator_->hasPendingData());
-}
-
 float MCDPSKWaveform::estimatedSNR() const {
     return last_snr_;
 }

@@ -10,11 +10,6 @@ namespace ultra {
 namespace demod_constants {
 
 // =============================================================================
-// LDPC
-// =============================================================================
-constexpr size_t LDPC_BLOCK_SIZE = 648;
-
-// =============================================================================
 // LLR LIMITS
 // =============================================================================
 // LLR clipping to prevent overconfident decisions
@@ -36,16 +31,8 @@ constexpr float MIN_LLR_MAG = 0.01f;
 constexpr uint32_t PILOT_RNG_SEED = 0x50494C54;  // "PILT" in ASCII
 
 // =============================================================================
-// TIMING RECOVERY
-// =============================================================================
-constexpr float TIMING_ALPHA = 0.3f;  // Smoothing factor for timing estimate
-
-// =============================================================================
 // CHANNEL ESTIMATION
 // =============================================================================
-// Phase difference threshold for interpolation vs nearest-pilot
-constexpr float PHASE_INTERPOLATION_THRESHOLD = 1.5708f;  // π/2 = 90°
-
 // Default SNR assumption for first symbol (15 dB = 31.6 linear)
 constexpr float DEFAULT_SNR_LINEAR = 31.6f;
 
@@ -72,9 +59,6 @@ constexpr float QAM16_THRESHOLD = 0.6324555320336759f;  // 2/sqrt(10)
 constexpr float QAM32_SCALE = 0.1961161351381840f;  // 1/sqrt(26)
 constexpr float QAM64_D2 = 0.3086067f;  // 2/sqrt(42)
 constexpr float QAM64_D4 = 0.6172134f;  // 4/sqrt(42)
-constexpr float QAM256_D2 = 0.1290994f;  // 2/sqrt(170)
-constexpr float QAM256_D4 = 0.2581989f;  // 4/sqrt(170)
-constexpr float QAM256_D8 = 0.5163978f;  // 8/sqrt(170)
 
 // =============================================================================
 // CHANNEL ESTIMATION ERROR MARGINS

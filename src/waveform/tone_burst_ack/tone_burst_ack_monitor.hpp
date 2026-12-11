@@ -133,7 +133,6 @@ public:
     void setBand(ToneAckBand band) { detector_.setBand(band); }
     // The CRC domain a burst must verify in (ToneBurstDetector::setCrcDomain).
     void setCrcDomain(uint16_t domain) { detector_.setCrcDomain(domain); }
-    uint16_t crcDomain() const { return detector_.crcDomain(); }
     bool diversity() const { return detector_.diversity(); }
 
     ToneBurstAckMonitor();
@@ -153,8 +152,6 @@ public:
     void setFrequencyPrior(float offset_hz, float halfwidth_hz) {
         detector_.setFrequencyPrior(offset_hz, halfwidth_hz);
     }
-    float frequencyPriorHz() const { return detector_.frequencyPriorHz(); }
-    float frequencyHalfWidthHz() const { return detector_.frequencyHalfWidthHz(); }
 
     // Install the callback. May be called once; subsequent calls replace.
     void setCallback(ToneBurstAckCallback cb) { callback_ = std::move(cb); }
@@ -212,7 +209,6 @@ public:
     uint64_t semanticCandidatesRejected() const {
         return semantic_candidates_rejected_;
     }
-    const Config& config() const { return cfg_; }
 
 private:
     // Run one detection pass over the current buffer contents. Iterates

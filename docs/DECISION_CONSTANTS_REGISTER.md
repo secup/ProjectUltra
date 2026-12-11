@@ -134,9 +134,9 @@ ln 1000, t(n-1) 3 sigma, phantom bound from F.1487 Poor, uniform priors), SCO 3 
 | MC-DPSK | physical presence 2 x p_n (not the chi-square test beside it), LLR variance 0.5/0.01/20, jitter-tracker gates, 16-FSK posterior 0.9, trim 0.2, beta 1 | **HAND** |
 | Conventions | `kSelfNoiseZ` 2.0 (its comment cites a z the rise test no longer uses), `kGapInformativeMarginDb` 3 | **POL** without a budget |
 
-**Dead:** `TIMING_ALPHA`, `PHASE_INTERPOLATION_THRESHOLD`,
-`last_delay_spread_ms` (computed, unread), `ACTIVITY_GATE_*` (log only). (`kMinBurstContinuationLLR`
-deleted 2026-12-11, ARCHITECTURE_PLAN Layer 2 slice 1.)
+**Dead:** `last_delay_spread_ms` (computed, unread), `ACTIVITY_GATE_*` (log only). (Deleted 2026-12-11:
+`kMinBurstContinuationLLR`, ARCHITECTURE_PLAN Layer 2 slice 1; `TIMING_ALPHA` and
+`PHASE_INTERPOLATION_THRESHOLD`, Layer 3 slice 1.)
 
 ## Work order
 

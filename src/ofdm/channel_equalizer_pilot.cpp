@@ -42,21 +42,6 @@ constexpr size_t kWienerSmoothingHistoryPerCarrier = 64;
 constexpr size_t kWienerMaxTimeObs = 4;
 constexpr size_t kWienerMaxFreqObs = 16;
 
-bool coherentPublicFadingUsesLTS(Modulation mod) {
-    switch (mod) {
-        case Modulation::BPSK:
-        case Modulation::QPSK:
-        case Modulation::QAM8:
-        case Modulation::QAM16:
-        case Modulation::QAM32:
-        case Modulation::QAM64:
-        case Modulation::QAM256:
-            return true;
-        default:
-            return false;
-    }
-}
-
 }  // namespace
 
 void OFDMDemodulator::Impl::resetWienerPilotHistory() {
@@ -562,13 +547,6 @@ void OFDMDemodulator::Impl::updateChannelEstimate(const std::vector<Complex>& fr
     // - First data symbol: alpha=1.0 (use the pilot estimate directly; the channel
     //   has changed since the LTS).
     // - Subsequent symbols: alpha=0.9 to track channel changes quickly.
-    bool has_pilots = !pilot_carrier_indices.empty();
-    if (!has_pilots) {
-        prev_pilot_phases.clear();
-        prev_pilot_logical_indices.clear();
-        ++snr_symbol_count;
-        return;
-    }
 
     // Use soft_bits.empty() to detect first DATA symbol (snr_symbol_count may be > 0 from LTS)
     bool is_first_data_symbol = soft_bits.empty();
@@ -762,19 +740,15 @@ void OFDMDemodulator::Impl::updatePilotFadingIndex(const std::vector<Complex>& h
     const float fading_index =
         (h_mag_mean > 0.01f) ? std::sqrt(h_mag_variance) / h_mag_mean : 0.0f;
     last_fading_index = fading_index;
-    if (coherentPublicFadingUsesLTS(config.modulation)) {
-        // Coherent QAM/BPSK data-symbol pilot magnitudes are useful for
-        // equalization, but the real-passband coherent payload can imprint
-        // symbol-dependent pilot magnitude ripple that is not RF fading. Keep
-        // the public meter on the payload-independent LTS channel estimate
-        // while still retaining pilot frequency/temporal components as a
-        // measurement-validity cross-check for static notches.
-        const float lts_public_fading = public_fading_index;
-        updatePilotFadingStats(h_ls_all);
-        public_fading_index = lts_public_fading;
-    } else {
-        updatePilotFadingStats(h_ls_all);
-    }
+    // Coherent QAM/BPSK data-symbol pilot magnitudes are useful for
+    // equalization, but the real-passband coherent payload can imprint
+    // symbol-dependent pilot magnitude ripple that is not RF fading. Keep
+    // the public meter on the payload-independent LTS channel estimate
+    // while still retaining pilot frequency/temporal components as a
+    // measurement-validity cross-check for static notches.
+    const float lts_public_fading = public_fading_index;
+    updatePilotFadingStats(h_ls_all);
+    public_fading_index = lts_public_fading;
 }
 
 void OFDMDemodulator::Impl::smoothPilotsAndMeasureTemporalNoise(

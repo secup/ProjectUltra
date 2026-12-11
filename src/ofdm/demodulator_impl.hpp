@@ -16,9 +16,6 @@
 
 namespace ultra {
 
-// Forward declaration
-class LDPCDecoder;
-
 struct OFDMDemodulator::Impl {
     ModemConfig config;
     FFT fft;
@@ -36,8 +33,6 @@ struct OFDMDemodulator::Impl {
     std::atomic<State> state{State::SEARCHING};
     std::atomic<int> synced_symbol_count{0};
 
-    // Sample buffer
-    Samples rx_buffer;
     size_t symbol_samples;
 
     // Reused OFDM hot-path scratch. These buffers are single-thread owned by
@@ -155,11 +150,6 @@ struct OFDMDemodulator::Impl {
         static std::atomic<uint64_t> serial{0};
         return serial.fetch_add(1, std::memory_order_relaxed) + 1;
     }
-    // First-frame channel-class discriminator (frequency selectivity). Measured from the
-    // same averaged LTS H as last_fading_index, but reads the ripple STRUCTURE rather than
-    // its variance, so it can separate Good from Moderate (which the CV provably cannot —
-    // BUG-FADING-INDEX-BLIND). Read-only; not consumed by any decision yet.
-    ofdm::FrequencySelectivity last_freq_selectivity{};
     // This frame's frequency-correlation prior (Wiener), set at its LTS (channel_equalizer_lts.cpp):
     // 1 ms (ITU Good's two 0.5 ms-apart paths, sqrt(3)-equivalent uniform profile) when the LTS reads
     // no Moderate/Poor ripple (FLAT_OR_GOOD / GOOD), the robust 2 ms otherwise (no reading, or a
@@ -252,7 +242,6 @@ struct OFDMDemodulator::Impl {
     // by a decoded frame (no LTS frame correction), +inf = no information (LTS takes over),
     // otherwise the uncertified dual-chirp phantom sigma. Set per frame by the decoder.
     double cfo_prior_sigma_hz = std::numeric_limits<double>::infinity();
-    float last_lts_cfo_gain = 0.0f;  // K applied by the last LTS residual update (diagnostic)
     // The last LTS pair's CFO-step hypothesis: the TOTAL CFO it read (the CFO the frame ran at
     // plus lts_cfo::stepHypothesisHz); NaN when none. The decoder demodulates a frame that failed
     // its CRC once more at it.
@@ -294,9 +283,6 @@ struct OFDMDemodulator::Impl {
     // pattern), frame-relative; reset to 0 with the per-frame state. It is also the Wiener
     // history's time axis: the frame's LTS seeds it at -1 and the history is reset per frame.
     size_t current_data_symbol_index_ = 0;
-
-    // Phase inversion detection
-    bool llr_sign_flip = false;
 
     // Per-carrier noise variance after equalization
     std::vector<float> carrier_noise_var;
@@ -356,7 +342,7 @@ struct OFDMDemodulator::Impl {
     const std::vector<Complex>& extractSymbol(const std::vector<Complex>& baseband, size_t offset);
     void updateChannelEstimate(const std::vector<Complex>& freq_domain);
     void estimateChannelFromLTS(const float* training_samples, size_t num_symbols);
-    void updateLastSNREstimate(float signal_power, float noise_power, float alpha, size_t carriers);
+    void updateLastSNREstimate(float signal_power, float noise_power, size_t carriers);
     // The LTS meter's per-carrier -> in-band conversion for this geometry (cached on it).
     double ltsMeterInBandGainDb() const;
     // Each data carrier's reference-filter power response |H_ref(f_c)|^2, in data_carrier_indices

@@ -38,30 +38,6 @@ WaveformPtr WaveformFactory::create(protocol::WaveformMode mode) {
     }
 }
 
-WaveformPtr WaveformFactory::create(protocol::WaveformMode mode, const ModemConfig& config) {
-    switch (mode) {
-        case protocol::WaveformMode::MC_DPSK: {
-            MultiCarrierDPSKConfig mc_cfg;
-            mc_cfg.sample_rate = static_cast<float>(config.sample_rate);
-            // Other fields use defaults
-            return std::make_unique<MCDPSKWaveform>(mc_cfg);
-        }
-
-        case protocol::WaveformMode::OFDM_CHIRP:
-            return std::make_unique<OFDMChirpWaveform>(config);
-
-        case protocol::WaveformMode::OFDM_NARROW:
-            return std::make_unique<OFDMChirpWaveform>(config, protocol::WaveformMode::OFDM_NARROW);
-
-        default:
-            return create(mode);
-    }
-}
-
-WaveformPtr WaveformFactory::createMCDPSK(int num_carriers) {
-    return std::make_unique<MCDPSKWaveform>(num_carriers);
-}
-
 WaveformPtr WaveformFactory::createMCDPSK(const MultiCarrierDPSKConfig& config) {
     return std::make_unique<MCDPSKWaveform>(config);
 }

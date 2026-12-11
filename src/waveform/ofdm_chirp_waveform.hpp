@@ -40,9 +40,6 @@ public:
     // IWaveform - Identity
     // ========================================================================
 
-    std::string getName() const override {
-        return mode_ == protocol::WaveformMode::OFDM_NARROW ? "OFDM-Narrow" : "OFDM-Chirp";
-    }
     WaveformCapabilities getCapabilities() const override;
 
     // ========================================================================
@@ -59,7 +56,6 @@ public:
     static float cfoPhaseAtSample(float cfo_hz, uint64_t n, float sample_rate);
     Modulation getModulation() const override { return config_.modulation; }
     CodeRate getCodeRate() const override { return config_.code_rate; }
-    float getFrequencyOffset() const override { return cfo_hz_; }
 
     // ========================================================================
     // IWaveform - TX
@@ -102,7 +98,6 @@ public:
     // ========================================================================
 
     bool isSynced() const override;
-    bool hasData() const override;
     float estimatedSNR() const override;
     bool hasLastOFDMBroadbandSNREstimate() const override;
     bool frameLtsSnrDb(float& db, float& sd_db) const override;
@@ -198,7 +193,6 @@ private:
 
     // State
     float cfo_hz_ = 0.0f;
-    float last_snr_ = 0.0f;
     float last_cfo_ = 0.0f;
     // Set with last_cfo_ (a sync or a demodulated frame measured it); never cleared, as last_cfo_
     // is not (the CFO is kept across reset() for continuous tracking).

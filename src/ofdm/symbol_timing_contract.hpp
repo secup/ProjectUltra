@@ -115,19 +115,3 @@
 // That last point matters for anyone building on the oracles: any per-frame
 // truth-vs-estimate comparison must either restrict itself to group-head frames or
 // fix the continuation-path anchor first.
-namespace ultra::ofdm::symbol_timing {
-
-// Absolute sample index at which data symbol `s` of a frame begins its FFT window.
-// See §1 above for the definition of each term.
-inline long long absoluteFftWindowStart(long long frame_anchor_sample,
-                                        int training_symbols,
-                                        int data_symbol_index,
-                                        int symbol_stride_samples,
-                                        int cyclic_prefix_samples) {
-    return frame_anchor_sample +
-           static_cast<long long>(training_symbols + data_symbol_index) *
-               static_cast<long long>(symbol_stride_samples) +
-           static_cast<long long>(cyclic_prefix_samples);
-}
-
-}  // namespace ultra::ofdm::symbol_timing

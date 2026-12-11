@@ -17,12 +17,6 @@ public:
     // Returns nullptr if mode is not supported
     static WaveformPtr create(protocol::WaveformMode mode);
 
-    // Create with specific configuration
-    static WaveformPtr create(protocol::WaveformMode mode, const ModemConfig& config);
-
-    // Create MC-DPSK with specific carrier count
-    static WaveformPtr createMCDPSK(int num_carriers);
-
     // Create MC-DPSK with a full PHY preset
     static WaveformPtr createMCDPSK(const MultiCarrierDPSKConfig& config);
 

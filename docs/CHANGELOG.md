@@ -13,6 +13,82 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: PHY waveforms, dead code (Layer 3 slice 1)
+
+**What was dead, and why it is provably unreachable** (src/ofdm/, src/waveform/ and the tone-ACK code;
+nothing in src/psk/, src/sync/, src/protocol/ or src/fec/ changed):
+- **Three `IWaveform` virtuals no caller reached** (67 -> 64 methods, not counting the destructor):
+  `getName`, `getFrequencyOffset` and `hasData`, with their MC-DPSK and OFDM overrides; `getFadingIndex`
+  and `getMinSamplesForCWCount` lost default bodies that both implementations override (now pure).
+  `WaveformFactory::create(WaveformMode, const ModemConfig&)` and `createMCDPSK(int)`: no caller.
+- **`OFDMChirpWaveform`'s null guards** on `modulator_`, `demodulator_` and `chirp_sync_` (about 35
+  functions, with their fallbacks: `getCapabilities`' 1200 bps, `estimatedSNR`'s write-only `last_snr_`,
+  `estimatedCFO`'s `cfo_hz_`, `getSamplesPerSymbol`'s CP switch, `getPreambleSamples`' "1.2 s"): every
+  constructor, `configure()` and `setTxFrequencyOffset()` run `initComponents()`, which builds all three, and
+  the class can be neither copied (unique_ptr members) nor moved (user-declared destructor), so no
+  moved-from object exists.
+- **Branches unreachable on the coherent-only OFDM band** (2026-12-05): the waveform coerces its modulation to
+  an OFDM-carried one (`ofdm_link_adaptation::isOfdmCarriedModulation`: BPSK, QPSK, 8PSK, 16/32/64QAM) and
+  `configurePilotsForCodeRate` always sets `use_pilots`. Gone: `configure()`'s pilot-less count,
+  `detectFrameStructure`'s "data grid only when coherent" test and its differential-profile `grid_mod` (a
+  monitor scout's ladder grids are built at its own coherent modulation, as before);
+  `coherentPublicFadingUsesLTS` (true for every carried modulation); `bitsPerCarrier`'s DBPSK/DQPSK labels;
+  the 256QAM mapper case, constellation points, `demapQAM256` and its `QAM256_D2/D4/D8` (no rung and no
+  coerced config reaches 256QAM; the wire value and `CE_MARGIN_QAM256` stay).
+- **Demodulator state never read or constant:** `Impl::rx_buffer` (filled with each pass's incomplete tail,
+  cleared at every pass's start; `hasPendingData` read it only after `soft_bits`, which a pass that leaves a
+  tail has already filled), `last_freq_selectivity` and `last_lts_cfo_gain` (written, never read),
+  `llr_sign_flip` and its `llr_sign` multiply (constant +1); `updateLastSNREstimate`'s `alpha` and its EMA arm
+  (its one caller passes 1.0, and `resetFrameState` clears the estimate before it, so the arm was unreachable
+  and gave the same value); `updateChannelEstimate`'s pilot-less early return (its one caller tests for
+  pilots); the forward declarations `class FFT` and `class LDPCDecoder`.
+- **Constants and members never used:** `LDPC_BLOCK_SIZE`, `TIMING_ALPHA`, `PHASE_INTERPOLATION_THRESHOLD`
+  (`demodulator_constants.hpp`); `absoluteFftWindowStart` (`symbol_timing_contract.hpp`, now comments only:
+  it is the documentation the CyclicPrefixGeometry test points to); `Constellation::mod`
+  (`bicm_mi_compute.hpp`); `DopplerCoherenceEstimator::symbol_period_s_`; the tone ACK's
+  `kToneSeparationHz`, `kRungCmdDownOne`, `kBaselineTotalMs`/`Samples`, `ToneBurstDetector::crcDomain`,
+  `DecodeAlignedResult::per_symbol_confidence`, and `ToneBurstAckMonitor`'s `crcDomain`,
+  `frequencyPriorHz`, `frequencyHalfWidthHz` and `config()`.
+
+**Kept, with the reason** (MAP §7 5m):
+- `SyncResult::gap_error_samples` (written by both waveforms, read by nothing): deleting it edits
+  `mc_dpsk_waveform.cpp` beyond a virtual removal, outside this slice's MC-DPSK scope.
+- `IWaveform::setTxFrequencyOffset` and `WaveformCapabilities::requires_pilots`: CTest
+  `WaveformLoopback` uses them.
+- `OFDMChirpWaveform::getMinSamplesForFrame`: no caller reaches the OFDM override, but the virtual is pure
+  and MC-DPSK reaches its own through `getMinSamplesForControlFrame`.
+- D8PSK (ARCHITECTURE_PLAN B8): `bitsPerCarrier` keeps its 3-bit case. It never reaches the OFDM PHY
+  (coerced to QPSK); if it did, `mapBits` would send `QPSK_MAP[bits & 3]` while 3 bits are taken per
+  carrier, and the demapper's default would emit 2 LLRs where `bitsPerCarrier` counts 3.
+- The REMOVAL_BACKLOG KEEP entries in these files (the eps_H term, erasure flags, `evm_dd_accum_`, the CPE
+  trajectory, `prev_pilot_phases`, `Impl::estimateCFOFromTraining`, the `toBaseband` NCO,
+  `setFrequencyOffsetWithPhase`, the tone ACK's frequency and weak-SNR constants, the per-modulation CE
+  margins, `CARRIER_ADAPTIVE_K`, the full chirp+LTS preamble, the warm-LTS S-C-style metric).
+
+**Found, not fixed** (neutral slice; reported for their own changes):
+- `ToneBurstAckMonitor::Config::buffer_capacity_samples` defaults to 180000, below the 326,400 samples the
+  200 ms rung needs (`tone_burst_ack_monitor.hpp:97`); latent: the decoder sets 336,000
+  (`streaming_decoder.cpp:151`), and the monitor warns once when a rung cannot fit.
+- `tools/gen_bicm_mi.cpp:11`: the usage line says `--points`; the parser reads `--nodes`.
+- `selectCoarseCfo`'s no-CFO branch (`ofdm_stream_processor.cpp:417-419`) lets `estimateCFOFromTraining`
+  (`ofdm_sync.cpp:29-70`) read two training symbols before `estimateChannelFromTraining`'s length check
+  (`processPresynced` guarantees one symbol): a latent out-of-bounds read, unreachable while production
+  always sets a CFO.
+
+**Line counts** (23 files): 9034 -> 8707. `ofdm_chirp_waveform.cpp` 1710 -> 1609,
+`waveform_factory.cpp` 84 -> 60, `channel_equalizer_pilot.cpp` 989 -> 963, `soft_demap.hpp` 265 -> 243,
+`ofdm_symbol_demap.cpp` 268 -> 246.
+
+**Verification:**
+- TX golden: `ctest -R TxGolden` passes; `tools/tx_golden_compare.sh` against the reference build (base
+  0ca09353): TX IDENTICAL, 238 cases.
+- Replay corpus (`tools/replay_corpus.sh`, 32 bundles, 476 frames, 65 tone-ACK detections): the reference
+  build against this build, `--compare` IDENTICAL, 32/32 SAME.
+- `ctest --test-dir build --output-on-failure -j3`: 251/251 pass (Release configure); no new compiler
+  warnings.
+
+---
+
 ## 2026-12-11: Sync and acquisition, `signal_policy.hpp` split by responsibility (Layer 2 slice 2)
 
 Moves and includes only: every declaration left `src/sync/signal_policy.hpp` unchanged, in its

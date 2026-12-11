@@ -40,9 +40,6 @@ using SampleSpan = const float*;
 struct DecodeAlignedResult {
     std::optional<ToneBurstAckPayload> payload;
     PayloadDecodeStats stats;
-    // Per-payload-symbol confidence: ratio of strongest-tone magnitude to
-    // second-strongest. 1.0 = tie (worst), >>1 = clearly the right tone.
-    std::vector<float> per_symbol_confidence;
     // Aggregate confidence: minimum over the payload symbols. Useful as a
     // single-number quality metric.
     float min_confidence = 0.0f;
@@ -139,7 +136,6 @@ public:
     // The CRC domain a payload must verify in (tone_burst_payload.hpp kDataAckCrcDomain: data ACKs;
     // a tone CONNECT_ACK verifies in its call's domain).
     void setCrcDomain(uint16_t domain) { crc_domain_ = static_cast<uint16_t>(domain & 0xFFF); }
-    uint16_t crcDomain() const { return crc_domain_; }
     float frequencyHalfWidthHz() const { return freq_halfwidth_hz_; }
     // Half a Goertzel bin, 1 / (2 T): the hypothesis spacing.
     static float frequencyHypothesisStepHz(uint32_t symbol_ms) {

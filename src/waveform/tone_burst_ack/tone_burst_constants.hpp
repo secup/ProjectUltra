@@ -115,7 +115,6 @@ inline bool toneDiversityFor(ToneAckBand band) {
 // wide stays on the conservative candidate floor (tone_ack_false_alarm.hpp).
 inline constexpr float kToneAckCfoAcquisitionHalfWidthHz = sync::kCfoAcquisitionRangeHz;
 
-inline constexpr uint32_t kToneSeparationHz = 75;
 inline constexpr uint32_t kNumTones = 4;
 inline constexpr uint32_t kBitsPerSymbol = 2;  // 4-FSK -> 2 bits/sym
 
@@ -380,7 +379,6 @@ inline constexpr uint8_t kDriveAdvisorySteadyHold = kDriveAdvisoryReserved;
 // rung word (see the layout above); the relative DownOne/DownHard values are neither
 // emitted nor consumed.
 inline constexpr uint8_t kRungCmdNone = 0;      // no command
-inline constexpr uint8_t kRungCmdDownOne = 1;   // one rung more robust
 inline constexpr uint8_t kRungCmdDownHard = 2;  // crater: sender's escape target
 inline constexpr uint8_t kRungCmdReserved = 3;  // WAITING-REBASE voice on a NACK
 // (BUG-UNANCHORED-SILENCE-ESCAPE): the unanchored receiver's only
@@ -428,10 +426,6 @@ inline constexpr uint32_t kPayloadSymbols =
 
 inline constexpr uint32_t kTotalSymbols = kCostasSymbols + kPayloadSymbols;  // 34
 static_assert(kTotalSymbols == 34, "expected 34 total symbols");
-
-inline constexpr uint32_t kBaselineTotalMs = kTotalSymbols * kBaselineSymbolMs;  // 850 ms
-inline constexpr uint32_t kBaselineTotalSamples =
-    kTotalSymbols * kBaselineSymbolSamples;  // 40800 samples
 
 // ============================================================================
 // Tone amplitude (TX scaling)

@@ -40,10 +40,7 @@ namespace ultra {
 class DopplerCoherenceEstimator {
 public:
     // symbol_period_s = (FFT + CP) / sample_rate (used only for the rough Doppler-Hz readout).
-    void configure(float symbol_period_s) {
-        symbol_period_s_ = (symbol_period_s > 1e-6f && symbol_period_s < 1.0f)
-                               ? symbol_period_s
-                               : 0.024f;
+    void configure(float /*symbol_period_s*/) {
         reset();
     }
 
@@ -155,7 +152,6 @@ private:
     static constexpr float kNominalCadenceS = 1.6f;  // approx OFDM burst inter-frame spacing (Hz readout only)
     static constexpr int kAreaLags = 5;              // coherence-area sums normalized autocov over lags 1..5
 
-    float symbol_period_s_ = 0.024f;  // retained for API symmetry / future timestamp-based cadence
     std::deque<float> snaps_;         // per-frame |H|^2, sliding window
     double score_sum_ = 0.0;          // sum of per-frame lag-1 autocorrelation readings
     size_t score_n_ = 0;              // number of readings (cumulative-mean denominator)

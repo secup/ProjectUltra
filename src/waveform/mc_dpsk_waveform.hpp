@@ -35,7 +35,6 @@ public:
     // IWaveform - Identity
     // ========================================================================
 
-    std::string getName() const override { return "MC-DPSK"; }
     WaveformCapabilities getCapabilities() const override;
 
     // ========================================================================
@@ -47,7 +46,6 @@ public:
     void setTxFrequencyOffset(float cfo_hz) override;
     Modulation getModulation() const override { return modulation_; }
     CodeRate getCodeRate() const override { return code_rate_; }
-    float getFrequencyOffset() const override { return cfo_hz_; }
 
     // ========================================================================
     // IWaveform - TX
@@ -95,7 +93,6 @@ public:
     // ========================================================================
 
     bool isSynced() const override;
-    bool hasData() const override;
     bool hasEstimatedSNR() const { return last_snr_valid_; }
     float estimatedSNR() const override;
     // #58 data-aided fade-averaged SNR over the last demodulated frame's whole
