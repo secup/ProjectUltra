@@ -920,13 +920,17 @@ private:
     // Good/Moderate boundary 0.65 — one 0.66 reading would mis-class a true-Good
     // channel Moderate and enter at QPSK R1/4 (see
     // docs/CONNECT_ENTRY_CALIBRATION_2026_07_03.md). Falls back to the scalar
-    // fading_index_ when no qualifying reading carries fading. Entry-pick consumers ONLY;
+    // fading_index_ when no qualifying reading carries fading, and to NaN ("unmeasured") when this
+    // session took no reading at all (a CONNECT the close-grace idle receiver decoded reaches the
+    // protocol without one, BUG-IDLE-RECEIVER-CONNECT-NO-FADING): never the 0.0 default, which would
+    // class the link AWGN. Entry-pick consumers ONLY;
     // non-entry uses of fading_index_ (window sizing, file-block sizing, wire
     // freshness, Tc derivation) intentionally keep the live scalar.
     float rateSelectionFadingIndex(uint64_t max_age_ms = UINT64_MAX) const {
         const float agg = connect_snr_pool_.clusteredFadingIndex(
             connectSnrPoolTcMs(), /*handshake_only=*/true, max_age_ms);
-        return std::isfinite(agg) ? agg : fading_index_;
+        if (std::isfinite(agg)) return agg;
+        return fading_measured_ ? fading_index_ : std::numeric_limits<float>::quiet_NaN();
     }
     // The CHANNEL SNR for the wire (INV-SNR-SCALE-001): the MODE_CHANGE byte - and the CONNECT_ACK's,
     // the handshake's pool - carries this link's channel SNR over its recent frames
@@ -1931,6 +1935,9 @@ private:
     struct ConnectEntryPick {
         float snr_db = 0.0f;
         float entry_fading = 0.0f;
+        // Whether a fading reading backed entry_fading (else it is the unmeasured class input, and
+        // the CONNECT_ACK's fading byte says "unknown").
+        bool entry_fading_measured = false;
         SNRSource snr_source = SNRSource::NONE;
         // The handshake's channel SNR (channel_snr_pool_, INV-SNR-SCALE-001), the pick's input; NaN
         // when no frame measured one.

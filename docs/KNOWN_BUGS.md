@@ -71,6 +71,8 @@ but that decoder's reading never reaches the binding. The half-open path deliver
   first session: classed AWGN, CONNECT_ACK `peer_fading=0.00`. Both runs picked QPSK R1/4 at 10 dB; the class
   matters for the entry column / R2/3 cap from ~12 dB.
 
+**UPDATE 2026-12-11 (protocol half done):** an entry pick without a reading is now "unmeasured": it is
+classed fading and the CONNECT_ACK byte says unknown (CHANGELOG 2026-12-11). Open for the receiver half.
 **Fix (receiver side, Layer 5):** the frame's own reading travels with the frame (`DecodeResult` / `SnrReading`,
 as the SNR already does, INV-SNR-READING-001), not from the session decoder's atomics. Also, an entry pick with no
 fading reading should be "unmeasured", not AWGN, and so should the CONNECT_ACK's fading byte.

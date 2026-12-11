@@ -309,6 +309,7 @@ Connection::ConnectEntryPick Connection::readConnectEntryInputs(const v2::Connec
     ConnectEntryPick p;
     p.snr_db = snr_db;
     p.entry_fading = entry_fading;
+    p.entry_fading_measured = std::isfinite(entry_fading_raw);
     p.snr_source = snr_source;
     p.channel_db = channel_valid ? channel.db : std::numeric_limits<float>::quiet_NaN();
     p.rate_fading = rate_fading;
@@ -525,13 +526,15 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
     // fallback to hash-only ACK when we only have src_hash.
     // Wire fading byte: entry_fading — the SAME treatment as the SNR byte (the
     // pool aggregate), so
-    // the initiator's display shows the value that actually drove this pick.
+    // the initiator's display shows the value that actually drove this pick; "unknown" (-1) when no
+    // reading drove it.
+    const float wire_entry_fading = p.entry_fading_measured ? p.entry_fading : -1.0f;
     Bytes ack_data;
     if (!src_call.empty()) {
         auto ack = v2::ConnectFrame::makeConnectAck(local_call_, src_call,
                                                     static_cast<uint8_t>(negotiated_mode_),
                                                     data_modulation_, data_code_rate_,
-                                                    wire_channel_db, p.entry_fading,
+                                                    wire_channel_db, wire_entry_fading,
                                                     cw_byte, p.rung_id);
         if (p.forced_rung) {
             ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
@@ -545,7 +548,7 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         auto ack = v2::ConnectFrame::makeConnectAckByHash(local_call_, frame.src_hash,
                                                            static_cast<uint8_t>(negotiated_mode_),
                                                            data_modulation_, data_code_rate_,
-                                                           wire_channel_db, p.entry_fading,
+                                                           wire_channel_db, wire_entry_fading,
                                                            cw_byte, p.rung_id);
         if (p.forced_rung) {
             ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
@@ -573,7 +576,7 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         a.forced_profile = p.forced_rung;
         a.phy_mask_v1 = phy_mask_v1_negotiated_;
         a.snr_db = wire_channel_db;
-        a.fading_index = p.entry_fading;
+        a.fading_index = wire_entry_fading;
         a.tx_release_ms = 10u * txRelease10ms();
         const auto back = v2::unpackConnectAckWord(v2::packConnectAckWord(a));
         const bool fits = back && back->waveform == a.waveform && back->modulation == a.modulation &&
