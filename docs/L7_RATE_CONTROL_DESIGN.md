@@ -150,7 +150,7 @@ The down-crossing (#10, #13) gets the mirror rule: leave OFDM when `P(OFDM rung 
 4. **Merge the classifiers** into `LinkState::Classifier`. Identity on the fixtures (slice 1 proves it).
 5. **RungCatalog:** done (Q6 R1/R1b).
 6. **Pure `connect_pick`** with a golden grid: SNR (-15..30, 0.5 dB) x class x bandwidth x PAPR on/off -> waveform/rung/cw. Identity first, extracted from #1 by moving code, proven against the grid generated from today's chain.
-7. **Shadow mode:** `IRateDecider` (`decide(LinkObservation, LinkState) -> RateProposal{word, reason, evidence}`) runs beside production and journals `rate/shadow prod=.. shadow=.. reason=..`. `tools/replay_score.py` (N4) gets a decision-diff report. Swap it in only when every diff on the corpus is explained.
+7. **Shadow mode:** `IRateDecider` (`decide(LinkObservation, LinkState) -> RateProposal{word, reason, evidence}`) runs beside production and journals `rate/shadow prod=.. shadow=.. reason=..`. `tools/replay_score.py` (N4) gets a decision-diff report. Swap it in only when every diff on the corpus is explained. Harness design: `docs/L7_SHADOW_MODE_DESIGN.md`.
 8. **Swap and prove** on the GUI gate: multi-seed AWGN / Good / Moderate, a dip, a 500 Hz case. Report ALPHA's keyed % (BUG-BURST-SIZING-NO-DUTY-TERM: the swap must not raise it).
 
 ## 5. Open questions for review
