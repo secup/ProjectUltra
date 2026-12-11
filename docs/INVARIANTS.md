@@ -2761,9 +2761,13 @@ Evidence rides decoded frames only, and below the knee the frames that decode ar
 fade (the OFDM index's decoded-only pool read ITU Poor 3 dB as AWGN), hence `above_knee`.
 **Measured** (`tools/lowsnr_floor --connect`, 20 CONNECTs per cell, -8..30 dB, none and 300-2400 Hz,
 design from 200 fixed-seed Good draws per frame): AWGN null z mean -0.4..+0.5, sd 0.7-1.4, 6 of 2234
-frames above 3 (0.27 %); Good: DBPSK false AWGN 0 of 128 frames 0-30 dB; 16-FSK 2 channel realisations
-of ~350 frames (0 dB dial, steady over the whole CONNECT), so the AWGN error is < ~1 % (95 %), not yet
-shown at 0.13 %. The 5000-frame run (16-FSK -4..3 dB, DBPSK 6..15 dB) is pending.
+frames above 3 (0.27 %). Good, one frame alone (seed bases 100/200/300 x 60 trials, none and 300-2400
+Hz; the filter does not change the channel draw, so 1237 independent realisations): false AWGN 3
+realisations, 0.24 % (95 % 0.05-0.7 %) against the 0.13 % design - 16-FSK 2 of 703 (-4..3 dB), DBPSK 1 of
+535 (6..15 dB). Each is a Good channel that held still over the whole CONNECT (16-FSK z -0.4..-0.7), and
+each frame's design skew was below -1 (-1.37..-2.15), where the clamp loosens the bound: unclamped, 1
+of the 3 stays out. The single-frame rate is the worst case; pooling over a session's frames needs the
+channel still across all of them.
 **Known gaps:** a radio's ALC releasing over 100 ms - seconds is a smooth amplitude the temporal
 statistic reads as fading (the safe direction); `above_knee` goes when the receiver reports evidence
 from every present frame, CRC or not (receiver slice 5).
