@@ -38,6 +38,21 @@ BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
 
+### BUG-BURST-SIZING-NO-DUTY-TERM (open, 2026-12-10; measured by win dev in the T2b guard batch; for L7 / the RateController design) — P3: burst length has no duty-cycle term, and the sender is keyed 60-80 % of a low-SNR session
+**Measured:** OTASim's own record (`e2e_server.log`: each station's transmitted chunks and each 10 ms block it
+received, on the session clock) over 33 GUI gate runs at AWGN 0-3, Good 0-5 and the 500 Hz floor. The sending
+station is keyed 60-80 % of the session (ALPHA: 305 of 447 s at AWGN 0, 650 of 961 s at Good 0 with VOX, 154 of
+188 s at 500 Hz -3 dB), in transmissions of 10-15 s on average. The receiving station is keyed 10-30 %.
+**Cause:** a burst is sized by an airtime target alone: wideband OFDM 8.6 s (`configuredBaseBurstAirtimeMs`),
+11.5 s for dense rungs after two clean groups, a 12 s ceiling; MC-DPSK 1-3 frames up to ~19 s
+(`mcDpskWindowSizeForTiming`); 500 Hz one 16-codeword burst plus its anchor (~14 s). Nothing bounds the keyed
+fraction. At low SNR the slow rungs fill the target, so the sender keys for most of the session.
+**Why it matters:** a 100 W PA on a continuous digital mode derates or needs air between transmissions (CLAUDE.md,
+PA duty cycle). A shorter RTO (round_timing T2b) shortens the gaps and raises the keyed fraction further, so T2b
+reports the sender's keyed % before and after and may not raise it at low SNR.
+**Wanted:** a duty term in burst sizing (the RateController / L7), derived from a stated PA duty bound, not from a
+throughput target.
+
 ### BUG-PAPR-OFFSET-ONE-RUNG (open, 2026-12-10; for L7's rate rebuild) — P3: the connect-time rate pick credits every OFDM rung with the lowest rung's TX level gap
 **Symptom:** found by CTest `TxLevelModel` (INV-SNR-PAPR-001). The connect pick and the follow
 choose the OFDM entry rate at `reading - offset`. The offset is the crest gap of the lowest rung,
@@ -128,6 +143,12 @@ about 170 ms of the tone's Costas header. A station is told its radio's VOX dela
 never its attack. The long CONNECT chirp survives the same cut.
 **Open question:** whether real VOX attack times reach 300 ms. Measure them, or find them in radio manuals, before
 sizing the fill from an attack setting.
+**More evidence (2026-12-10, T2b guard batch, not yet diagnosed):** `--bandwidth 500 --rx-filter 1250-1750 --channel
+awgn --snr-db -3 --vox 50:500 --seed 3` failed: link lost at 272 s. BRAVO keyed 12 tone ACKs (100 ms symbols), ALPHA
+decoded 3, and 8 of its windows expired. The same row passed on seeds 1 and 2, and without VOX on seed 3. Its 50 ms
+attack is shorter than the ~130 ms fill, so the mechanism above does not obviously explain it. In the same rows, 4 of the
+ACKs that were decoded ended only 0.68-0.99 s before the sender's RTO (`tools/ack_response_tail.py`), so ACKs ending
+after the RTO are the other candidate. Logs: `ultra_evidence/2026-12-10_n500_awgn-3_vox_s3_toneack_lost` (win box).
 
 ### BUG-FAILED-PROBE-CAPS-EVM-CLIMB (open, 2026-12-10; A6, found by reading; the RateController rebuild removes it) — P3: a failed startup probe caps the measured EVM climb at QPSK R1/2 for the QSO
 `Connection::updateRxAuthorityCommand` (`connection_rate.cpp`, `latent_startup_probe_failed_`) clamps EVERY later rung

@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: tools/ack_response_tail.py - the tone-ACK response tail of GUI gate runs (L6 T2b's gate)
+
+**What.** The measurement round_timing's guard is priced on: for every DATA round in a set of gate runs, the time
+from the burst's end to its tone ACK's first symbol, and what the sender's RTO left after the ACK, all on the
+sender's ACK-monitor stream. Each round is computed a second time from wall-clock log times; a round whose two
+readings differ by more than 0.5 s (a CPU-starved station, whose stream counter runs behind and reads the response
+LOW) is dropped. Rounds where the peer keyed its station ID ahead of the ACK are held out and priced separately.
+OFDM rounds are split by whether the ACK reports holes (a lost tail is the receiver's group timeout, not the guard).
+A family with fewer than 1000 rounds is labelled: its p99.9 is not estimable.
+
+**First result (58 runs at AWGN 0-3, Good 0-5, the 500 Hz floor, VOX off and 50:500; 820 rounds; ms):** response
+p50 / p99 / max - MC-DPSK 775 / 1357 / 6568 (n = 559), wideband OFDM clean 808 / 3026 / 4229 (n = 133), with holes
+897 / 5590 / 5590 (n = 48), 500 Hz 1068 / 1428 / 1703 (n = 80). Station-ID rounds: 58. Scheduling jitter p99 411,
+p99.9 667. 4 ACKs (0.5 %) ended within 1.2 s of the RTO, all at 500 Hz -3 dB with VOX (min 680 ms); no wideband ACK came
+closer than 2543 ms. Also filed: BUG-BURST-SIZING-NO-DUTY-TERM (the sender keyed 60-80 % at low SNR).
 ## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
 
 **What broke:** the remote rig's IONOS gets firmware Rev 2.06, whose USB-serial interface (for
