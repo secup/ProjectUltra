@@ -13,6 +13,59 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: N4 slice 1 - the TX ledger and the replay score; the SNR calibration covers 16-FSK and 500 Hz
+
+**What was missing:** the replay corpus could prove only that two builds decode a recording
+IDENTICALLY (fingerprints). The receiver rebuild (Layer 5, docs/ARCHITECTURE_PLAN.md) decodes
+differently by design and needs a score, and a score needs the truth: what the peer sent. Bundles had
+none. The journal's `phy/frame.tx` came only from `transmit()` (CONNECT, control frames), with no
+frame identity; burst members (all DATA) and tone ACKs left no line. Separately, the SNR reading
+calibration's header claimed the 16-FSK mapping, but its body never measured a 16-FSK frame, nor any
+500 Hz rung.
+
+**What changed:**
+- `include/ultra/fnv1a.hpp`: the one frame hash (FNV-1a 64). The replay runner's and the monitor's
+  copies now call it.
+- `ModemEngine` (`journalTxFrame`): one `phy/frame.tx` line per rendered frame, with `hash`, and with
+  `group` / `member` / `members` for a burst member (`transmitBurst`). One `phy/tone_ack.tx` line per
+  tone burst (`transmitToneBurstAck`: group, type, mask, rate hint, rung, drive, epoch, symbol ms,
+  CRC domain).
+- `tools/replay_score.py`: replays each bundle and scores it against the PEER bundle's ledger:
+  frames heard / sent, false frames, tones heard / sent, false tones, CPU s. `--compare A B` gives
+  per-bundle and total deltas and a verdict (exit 1 if B is worse). See docs/REPLAY_CORPUS.md "Scores".
+- The ledger records each frame as the receiver will deliver it. The first test run found two
+  differences between the bytes the protocol handed the modem and the bytes a receiver delivers: the
+  encoder stamps PHYSICAL_BURST_END on the last frame of an OFDM burst, and a compact MC-DPSK DATA
+  frame is rebuilt at the receiver with the session's codeword count in `total_cw` (the header CRC
+  follows). `StreamingEncoder::wireIdentity()` (with `mcdpsk_frame::wireFrame()`, the receiver's
+  `rebuildFrame` applied to the frame's info block) and `lastBurstWireFrames()` give the on-air form;
+  `transmit()` and `transmitBurst()` journal that.
+- CTest `TxLedgerHash`: every frame a ModemEngine receiver delivers hashes to a line of its sender's
+  ledger, and every ledger line arrives. Covered: a v2 CONNECT alone, MC-DPSK compact DATA bursts on
+  16-FSK-F and DQPSK (flagged as the protocol fragments a message: a burst continuation listens on only
+  after a MORE_FRAG frame), an OFDM QPSK R1/2 burst.
+- `SnrReadingCalibration`: adds MC-DPSK DATA on 16-FSK and 16-FSK-F (predicted: the CONNECT's level,
+  `mcDpskReadingLevel`) with a check of the level each frame carries, three 500 Hz rungs (QPSK R1/2,
+  8PSK R2/3, 16QAM R2/3) against the wideband crest-gap prediction, and a third noise level (a
+  CONNECT reads ~-2 dB) for MC-DPSK, the range a session runs 16-FSK. Each family is judged where it
+  runs; two reading ceilings above that range are recorded, not judged (BUG-MFSK-READING-CEILING,
+  BUG-NARROW-PSK-READING-CEILING).
+
+**Test verification:**
+- `TxLedgerHash` PASS (4 families, every frame matched; before the wire-identity fix 6 failures).
+- `SnrReadingCalibration` PASS. Reading minus the CONNECT's, against the prediction:
+
+| waveform | CONNECT ~27 dB | CONNECT ~4.4 dB | CONNECT ~-2 dB | predicted |
+|---|---|---|---|---|
+| MC-DPSK DATA 16-FSK | -18.26 (ceiling) | -1.59 (ceiling) | **+0.19** | 0.00 |
+| MC-DPSK DATA 16-FSK-F | -18.40 (ceiling) | -1.61 (ceiling) | **+0.24** | 0.00 |
+| MC-DPSK DATA DBPSK | -3.35 (clip) | **+2.34** | **+2.82** | +2.94 |
+| 500 Hz QPSK R1/2 | -1.33 (ceiling) | **+3.42** | - | +2.83 |
+| 500 Hz 8PSK R2/3 | -0.66 (ceiling) | **+1.71** | - | +1.73 |
+| 500 Hz 16QAM R2/3 | **+1.16** | - | - | +1.03 |
+
+  Every commandable wideband OFDM rung within 0.4 dB of its crest gap (unchanged).
+
 ## 2026-12-10: SNR-SANITY compares a reading with physical readings of its own level
 
 **What broke:** SNR-SANITY (`excludeImplausibleUsableSnr`, `streaming_sync_acquisition.cpp`) rejects a

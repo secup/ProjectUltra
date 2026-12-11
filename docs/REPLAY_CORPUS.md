@@ -153,6 +153,52 @@ rejected by the predicate; no candidate was dropped as preceding its arm or as a
 Those paths of the monitor are not covered by the corpus: prove a change to them with the unit
 tests.
 
+## Scores: judging a receiver that decodes differently
+
+A fingerprint proves a refactor decodes *identically*. A rebuilt receiver (the L5 rebuild,
+docs/ARCHITECTURE_PLAN.md) decodes differently by design, so it is judged on a score:
+`tools/replay_score.py` replays each station's bundle and matches what it decoded against what its
+PEER transmitted.
+
+**The TX ledger.** Every frame ModemEngine renders for the air writes one `phy/frame.tx` journal line
+with the FNV-1a 64 of the frame's bytes (`"hash"`, `include/ultra/fnv1a.hpp`, the same hash as the
+fingerprints' `payload_hash`); a burst member also carries `group`, `member` and `members`. Every
+tone burst (data ACK / NACK and the tone CONNECT_ACK) writes a `phy/tone_ack.tx` line: group, type,
+mask, rate hint, rung, drive, epoch, symbol length, CRC domain. The lines are written when the audio
+is rendered, so a burst the front end then refuses to key still has its lines. Both stations'
+bundles carry their own ledger, so an on-air recording scores the same way once both ends sent
+their bundles. CTest `TxLedgerHash` holds the premise: a decoded frame's bytes are exactly the bytes
+its sender rendered, for a v2 control frame and for both compact DATA layouts (MC-DPSK 16-FSK-F and
+DQPSK bursts, an OFDM burst), which the receiver rebuilds.
+
+**The scores**, per bundle (one station of one case):
+
+| score | meaning |
+|---|---|
+| `frames_sent` | distinct frames the peer rendered (by hash: a resend of the same bytes counts once) |
+| `frames_heard` | of those, how many the replay decoded |
+| `frames_false` | frames decoded that neither station rendered: a false CRC pass, or a rebuilt frame whose bytes differ from the sender's |
+| `tones_sent` / `tones_heard` | tone bursts the peer rendered, and how many the replay's tone-ACK monitor reported with the same type, group and mask |
+| `tones_false` | tone detections matching no rendered tone |
+| `cpu_s` | the replay process's user + system CPU |
+
+```
+tools/replay_score.py --build build --out /tmp/a.json        # score one build
+tools/replay_score.py --build ../other/build --out /tmp/b.json
+tools/replay_score.py --compare /tmp/a.json /tmp/b.json      # per bundle and totals; exit 1 if B is worse
+```
+
+`--compare` calls B worse when any total moves the wrong way (fewer frames or tones heard, more
+false ones); CPU is reported, not judged. The peer's transmissions are what the recording build's
+answers made them (resends of what it missed; a resend has the same bytes, so it counts once), so a
+better receiver is scored on the recorded conversation, not on the shorter one it would have had:
+the GUI gate measures that.
+
+A corpus recorded before the ledger existed (before 2026-12-10) has nothing to score against; the
+scorer says so. Not yet built (ARCHITECTURE_PLAN §7.2): per-stage counts, the oracle metrics, a
+corpus manifest pinned to a wire version (each case's `case.cmd` records its commit; the scorer
+prints them and `--compare` warns when two scores used different recordings), several seeds per case.
+
 ## Determinism and its limits
 
 The same build replaying the corpus twice gives identical fingerprints (2026-12-04: all 28 bundles,

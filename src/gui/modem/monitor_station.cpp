@@ -2,6 +2,7 @@
 // Design and measurements: docs/MONITOR_MODE_DESIGN_2026_12_07.md.
 
 #include "gui/modem/monitor_station.hpp"
+#include "ultra/fnv1a.hpp"
 
 #include "fec/soft_combine.hpp"
 #include "gui/modem/callbook.hpp"
@@ -31,14 +32,7 @@ namespace cp = protocol::connection_policy;
 using protocol::ConnectionState;
 using protocol::WaveformMode;
 
-uint64_t monitorFrameFnv(const Bytes& bytes) {
-    uint64_t h = 0xcbf29ce484222325ULL;
-    for (uint8_t b : bytes) {
-        h ^= b;
-        h *= 0x100000001b3ULL;
-    }
-    return h;
-}
+uint64_t monitorFrameFnv(const Bytes& bytes) { return fnv1a64(bytes); }
 
 // ============================================================================
 // MonitorEventQueue

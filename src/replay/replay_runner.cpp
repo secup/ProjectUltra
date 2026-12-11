@@ -1,4 +1,5 @@
 #include "replay/replay_runner.hpp"
+#include "ultra/fnv1a.hpp"
 
 #include "fec/soft_combine.hpp"
 #include "gui/modem/modem_engine.hpp"
@@ -23,16 +24,7 @@ using ultra::gui::DecodeResult;
 using ultra::gui::ModemEngine;
 namespace v2 = ultra::protocol::v2;
 
-std::string fnv1a64Hex(const std::vector<uint8_t>& bytes) {
-    uint64_t h = 0xcbf29ce484222325ULL;
-    for (uint8_t b : bytes) {
-        h ^= b;
-        h *= 0x100000001b3ULL;
-    }
-    char buf[17];
-    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));
-    return buf;
-}
+using ultra::fnv1a64Hex;
 
 // The mode the receiver held when it delivered a frame: the engine's waveform and its active
 // decoder's constellation and rate (a burst descriptor or an MC-DPSK rung retry moves those

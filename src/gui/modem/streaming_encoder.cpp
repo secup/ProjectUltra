@@ -583,6 +583,7 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     BurstAnchorOptions anchor_options) {
     applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
+    last_burst_wire_frames_.clear();
     if (frame_data_list.empty()) return {};
     if (!waveform_) {
         LOG_MODEM(ERROR, "[%s] No waveform!", log_prefix_.c_str());
@@ -606,6 +607,10 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     const std::vector<Bytes> wire_frame_data_list =
         streaming_frame_policy::preparePhysicalBurstFrames(
             frame_data_list, stamp_physical_end);
+    last_burst_wire_frames_.reserve(wire_frame_data_list.size());
+    for (const auto& fd : wire_frame_data_list) {
+        last_burst_wire_frames_.push_back(wireIdentity(fd));
+    }
 
     // A one-frame connected OFDM DATA turn has no following in-burst frame to
     // refresh timing if the receiver's warm LTS state is stale. Treat it as a
@@ -1052,6 +1057,19 @@ int StreamingEncoder::calculateDataCarriers() const {
         static_cast<int>(ofdm_config_.num_carriers),
         ofdm_config_.use_pilots,
         static_cast<int>(ofdm_config_.pilot_spacing));
+}
+
+Bytes StreamingEncoder::wireIdentity(const Bytes& frame_data) const {
+    // The compact branch of encodeFrameBytes: MC-DPSK DATA in a session.
+    if (!protocol::isOFDMMode(mode_) && frame_data.size() >= 3 &&
+        v2::isDataFrame(static_cast<v2::FrameType>(frame_data[2])) &&
+        mc_dpsk_compact_frames_.load(std::memory_order_relaxed)) {
+        if (auto rebuilt = protocol::mcdpsk_frame::wireFrame(frame_data, fixed_frame_codewords_,
+                                                             code_rate_, modulation_)) {
+            return *rebuilt;
+        }
+    }
+    return frame_data;
 }
 
 Bytes StreamingEncoder::encodeFrameBytes(const Bytes& frame_data) {

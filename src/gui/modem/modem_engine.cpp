@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include "modem_engine.hpp"
+#include "ultra/fnv1a.hpp"
 #include "diagnostics/diagnostics_recorder.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/evm_rate_selector.hpp"
@@ -454,6 +455,30 @@ std::vector<float> ModemEngine::encodeTxFrame(const Bytes& data, TxFramePlan& pl
     return samples;
 }
 
+// The TX ledger (N4, docs/REPLAY_CORPUS.md "Scores"): one phy/frame.tx line per frame rendered for
+// the air, with the FNV-1a 64 of its bytes - the hash a receiver's replay gives the frame it
+// decodes - so a recording is scored against what its peer sent. A burst member carries its group
+// and its place in it. Rendered is not keyed: a burst the front end refused still has its lines.
+static void journalTxFrame(const Bytes& data, size_t samples, protocol::WaveformMode waveform,
+                           Modulation mod, CodeRate rate, int group, int member, int members) {
+    char fields[320];
+    int n = std::snprintf(fields, sizeof(fields),
+                          "{\"bytes\":%zu,\"hash\":\"%s\",\"samples\":%zu,\"waveform\":\"%s\","
+                          "\"mod\":\"%s\",\"rate\":\"%s\"",
+                          data.size(), ultra::fnv1a64Hex(data).c_str(), samples,
+                          protocol::waveformModeToString(waveform), modulationToString(mod),
+                          codeRateToString(rate));
+    if (n > 0 && group >= 0 && static_cast<size_t>(n) < sizeof(fields)) {
+        n += std::snprintf(fields + n, sizeof(fields) - static_cast<size_t>(n),
+                           ",\"group\":%d,\"member\":%d,\"members\":%d", group, member, members);
+    }
+    if (n > 0 && static_cast<size_t>(n) + 1 < sizeof(fields)) {
+        fields[n] = '}';
+        fields[n + 1] = '\0';
+    }
+    ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "frame.tx", fields);
+}
+
 // transmit(): the encoded frame's log line, its phy/frame.tx diagnostics record and the
 // ULTRA_TXLAT_DIAG stamp.
 void ModemEngine::recordTxFrame(const Bytes& data, const std::vector<float>& samples,
@@ -463,16 +488,9 @@ void ModemEngine::recordTxFrame(const Bytes& data, const std::vector<float>& sam
               protocol::waveformModeToString(plan.waveform_mode),
               modulationToString(plan.modulation),
               plan.use_light ? "light" : "full");
-    char fields[256];
-    std::snprintf(fields, sizeof(fields),
-                  "{\"bytes\":%zu,\"samples\":%zu,\"waveform\":\"%s\","
-                  "\"mod\":\"%s\",\"rate\":\"%s\"}",
-                  data.size(), samples.size(),
-                  protocol::waveformModeToString(plan.waveform_mode),
-                  modulationToString(plan.modulation),
-                  codeRateToString(plan.code_rate));
-    ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
-        "phy", "frame.tx", fields);
+    last_tx_ledger_.assign(1, streaming_encoder_ ? streaming_encoder_->wireIdentity(data) : data);
+    journalTxFrame(last_tx_ledger_[0], samples.size(), plan.waveform_mode, plan.modulation,
+                   plan.code_rate, -1, 0, 0);
 
     if (std::getenv("ULTRA_TXLAT_DIAG")) {
         // Logs the SAMPLE COUNT so burst airtime is measured (n/48000) rather than modelled
@@ -653,6 +671,17 @@ std::vector<float> ModemEngine::transmitBurst(
               log_prefix_.c_str(), frame_data_list.size(), samples.size(),
               protocol::waveformModeToString(waveform_mode_),
               modulationToString(data_modulation_));
+    // The frames as they went on the air (the encoder's burst-end stamp, the compact rebuild form).
+    const std::vector<Bytes>& wire_frames = streaming_encoder_->lastBurstWireFrames().size() ==
+                                                    frame_data_list.size()
+                                                ? streaming_encoder_->lastBurstWireFrames()
+                                                : frame_data_list;
+    last_tx_ledger_ = wire_frames;
+    for (size_t i = 0; i < wire_frames.size(); ++i) {
+        journalTxFrame(wire_frames[i], samples.size(), waveform_mode_, data_modulation_,
+                       data_code_rate_, static_cast<int>(group_seq), static_cast<int>(i),
+                       static_cast<int>(wire_frames.size()));
+    }
 
     if (std::getenv("ULTRA_TXLAT_DIAG")) {
         // Logs the SAMPLE COUNT so burst airtime is measured (n/48000) rather than modelled
@@ -831,6 +860,23 @@ std::vector<float> ModemEngine::transmitToneBurstAck(
                   : "ACK",
               static_cast<unsigned>(payload.frame_mask),
               samples.size());
+    if (!samples.empty()) {
+        // The TX ledger's tone line (journalTxFrame): the fields a receiver's replay reports for
+        // each detection, and the CRC domain (the data ACKs' 0, or a call's tone CONNECT_ACK).
+        char fields[256];
+        std::snprintf(fields, sizeof(fields),
+                      "{\"group\":%u,\"type\":\"%s\",\"mask\":%u,\"rate_hint\":%u,\"rung\":%u,"
+                      "\"drive\":%u,\"epoch\":%u,\"symbol_ms\":%u,\"domain\":%u,\"samples\":%zu}",
+                      static_cast<unsigned>(payload.group_seq),
+                      payload.type == ultra::waveform::tone_burst_ack::AckType::Nack ? "NACK" : "ACK",
+                      static_cast<unsigned>(payload.frame_mask),
+                      static_cast<unsigned>(payload.rate_hint),
+                      static_cast<unsigned>(payload.rung_cmd),
+                      static_cast<unsigned>(payload.drive_advisory),
+                      static_cast<unsigned>(payload.move_epoch), static_cast<unsigned>(symbol_ms),
+                      static_cast<unsigned>(crc_domain), samples.size());
+        ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "tone_ack.tx", fields);
+    }
     return postProcessTx(samples, /*lead_in_ms=*/kAckLeadInMs, /*tail_ms=*/-1,
                          vox_fill.empty() ? nullptr : &vox_fill);
 }

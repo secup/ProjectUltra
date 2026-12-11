@@ -184,6 +184,12 @@ public:
     void setKnownCFO(float cfo_hz);
     // The peer CFO setConnected seeds the session's decoders with (the last delivered frame's).
     float peerCfoHzForTesting() const { return peer_cfo_hz_.load(); }
+    // The frames the last transmit() / transmitBurst() wrote to the TX ledger (phy/frame.tx), in
+    // their on-air identity (StreamingEncoder::wireIdentity); CTest TxLedgerHash.
+    std::vector<Bytes> lastTxLedgerForTesting() const {
+        std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);
+        return last_tx_ledger_;
+    }
     // The waveform and constellation the last transmit() keyed its frame on (CTest ResetFeedRaceCrossing).
     std::pair<protocol::WaveformMode, Modulation> lastTxPlanForTesting() const {
         std::lock_guard<std::recursive_mutex> tx_lock(tx_mutex_);
@@ -728,6 +734,7 @@ private:
     mutable std::recursive_mutex tx_mutex_;
     protocol::WaveformMode last_tx_waveform_ = protocol::WaveformMode::MC_DPSK;  // under tx_mutex_
     Modulation last_tx_modulation_ = Modulation::DBPSK;                         // under tx_mutex_
+    mutable std::vector<Bytes> last_tx_ledger_;  // lastTxLedgerForTesting(), under tx_mutex_
 
     // RX chain: streaming_decoder_ (its own waveform and codec); no separate demodulator here.
 

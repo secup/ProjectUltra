@@ -65,23 +65,53 @@ std::optional<Bytes> encode(ByteSpan v2_data_frame, int codewords, CodeRate rate
     return encode(v2_data_frame, codewords, rate, Modulation::DBPSK);
 }
 
-std::optional<Bytes> encode(ByteSpan v2_data_frame, int codewords, CodeRate rate, Modulation mod) {
-    const auto frame = v2::DataFrame::deserialize(v2_data_frame);
-    if (!frame || frame->type != v2::FrameType::DATA) {
+namespace {
+
+// The information block a v2 DATA frame becomes (the turbo code's input): its flags, seq, payload
+// length and payload, zero-padded. nullopt when the session rung cannot carry the frame.
+std::optional<Bytes> infoBlockOf(const v2::DataFrame& frame, int codewords, CodeRate rate,
+                                 Modulation mod) {
+    if (frame.type != v2::FrameType::DATA) {
         return std::nullopt;
     }
     const size_t info = infoBytesFor(codewords, rate);
-    if (!carries(codewords, rate, mod) || frame->payload.size() > payloadCapacity(codewords, rate)) {
+    if (!carries(codewords, rate, mod) || frame.payload.size() > payloadCapacity(codewords, rate)) {
         return std::nullopt;
     }
     Bytes block(info, 0);
-    block[0] = frame->flags;
-    block[1] = static_cast<uint8_t>(frame->seq >> 8);
-    block[2] = static_cast<uint8_t>(frame->seq & 0xFF);
-    block[3] = static_cast<uint8_t>(frame->payload.size());
-    std::copy(frame->payload.begin(), frame->payload.end(), block.begin() + kHeaderBytes);
-    return fec::turbo::encode(block, airBitsFor(codewords, mod),
+    block[0] = frame.flags;
+    block[1] = static_cast<uint8_t>(frame.seq >> 8);
+    block[2] = static_cast<uint8_t>(frame.seq & 0xFF);
+    block[3] = static_cast<uint8_t>(frame.payload.size());
+    std::copy(frame.payload.begin(), frame.payload.end(), block.begin() + kHeaderBytes);
+    return block;
+}
+
+}  // namespace
+
+std::optional<Bytes> encode(ByteSpan v2_data_frame, int codewords, CodeRate rate, Modulation mod) {
+    const auto frame = v2::DataFrame::deserialize(v2_data_frame);
+    if (!frame) {
+        return std::nullopt;
+    }
+    const auto block = infoBlockOf(*frame, codewords, rate, mod);
+    if (!block) {
+        return std::nullopt;
+    }
+    return fec::turbo::encode(*block, airBitsFor(codewords, mod),
                               sessionCrcSeed(frame->src_hash, frame->dst_hash));
+}
+
+std::optional<Bytes> wireFrame(ByteSpan v2_data_frame, int codewords, CodeRate rate, Modulation mod) {
+    const auto frame = v2::DataFrame::deserialize(v2_data_frame);
+    if (!frame) {
+        return std::nullopt;
+    }
+    const auto block = infoBlockOf(*frame, codewords, rate, mod);
+    if (!block) {
+        return std::nullopt;
+    }
+    return rebuildFrame(*block, codewords, rate, frame->src_hash, frame->dst_hash);
 }
 
 DecodeResult decode(std::span<const float> air_llrs, int codewords, CodeRate rate,

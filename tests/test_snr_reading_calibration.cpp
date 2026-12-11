@@ -4,7 +4,9 @@
 // SnrReading's conversion says how far each waveform's reading sits from a CONNECT's on one channel:
 // 5.4 - readingBelowChannelDb(level). That rests on two things the TX level test does not see:
 // that each estimator reads its waveform's own average level (the OFDM meter reads the LTS and
-// pilots, not the clipped data), and the 16-FSK mapping. Here each waveform is rendered by
+// pilots, not the clipped data), and the 16-FSK mapping (a 16-FSK DATA frame reads on the control
+// scale, like a CONNECT). Covered: the CONNECT, MC-DPSK DATA on DBPSK / DQPSK / 16-FSK / 16-FSK-F,
+// every commandable wideband OFDM rung and three 500 Hz rungs. Here each waveform is rendered by
 // ModemEngine, scaled to one transmitter peak (sim::normalizeTxBurstForHardware, a radio's TX
 // path), passed through white noise at one in-band level, and decoded by a ModemEngine receiver; the
 // reading the frame carries to the protocol is compared with the CONNECT's.
@@ -26,6 +28,7 @@
 #include <cstdio>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ultra;
@@ -39,9 +42,11 @@ constexpr const char* kLocal = "VE2ABC";
 constexpr const char* kPeer = "W1AW";
 constexpr float kRadioPeak = 0.8f;
 // In-band noise floors, re the modem reference RMS 0.3048: a quiet channel every OFDM rung decodes on
-// (a CONNECT reads ~27 dB), and a noisy one (~3 dB) where clip distortion is small beside the noise.
+// (a CONNECT reads ~27 dB), a noisy one (a CONNECT reads ~4.5 dB) where clip distortion is small beside
+// the noise, and a weak one (~-1.5 dB) in the range a session runs 16-FSK.
 constexpr float kNoiseQuietRms = 0.3048f * 0.0316f;  // -30 dB
 constexpr float kNoiseNoisyRms = 0.3048f * 0.5f;     // -6 dB
+constexpr float kNoiseWeakRms = 0.3048f;             // 0 dB
 constexpr int kFrames = 3;                           // frames per waveform (noise realizations)
 constexpr float kToleranceDb = 1.0f;
 
@@ -150,13 +155,16 @@ Level mcDpskDataLevel(Modulation mod, std::mt19937& rng, float noise_rms) {
     return out;
 }
 
-Level ofdmLevel(Modulation mod, CodeRate rate, std::mt19937& rng) {
-    Level out{std::string("OFDM ") + modulationToString(mod) + " " + codeRateToString(rate), {}, {}};
+Level ofdmLevel(WaveformMode mode, Modulation mod, CodeRate rate, std::mt19937& rng,
+                float noise_rms = kNoiseQuietRms) {
+    Level out{std::string(mode == WaveformMode::OFDM_NARROW ? "OFDM 500 Hz " : "OFDM ") +
+                  modulationToString(mod) + " " + codeRateToString(rate),
+              {}, {}};
     for (int k = 0; k < kFrames; ++k) {
         ModemEngine tx;
         tx.setLogPrefix("TX");
         tx.setLocalCallsign(kLocal);
-        tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, mod, rate);
+        tx.joinConnectedSession(mode, mod, rate);
         tx.setCarrierLdpcInterleaver(true);
         tx.setMcDpskSessionAddresses(v2::hashCallsign(kLocal), v2::hashCallsign(kPeer));
         const int cw = tx.getFixedFrameCodewords();
@@ -167,11 +175,11 @@ Level ofdmLevel(Modulation mod, CodeRate rate, std::mt19937& rng) {
         ModemEngine rx;
         rx.setLogPrefix("RX");
         rx.setSynchronousMode(true);
-        rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, mod, rate);
+        rx.joinConnectedSession(mode, mod, rate);
         rx.setCarrierLdpcInterleaver(true);
         rx.setMcDpskSessionAddresses(v2::hashCallsign(kPeer), v2::hashCallsign(kLocal));
-        rx.crossConnectedWaveform(WaveformMode::OFDM_CHIRP, mod, rate, cw, 0, 0);
-        for (const auto& r : receive(rx, onAir(burst, rng, kNoiseQuietRms))) {
+        rx.crossConnectedWaveform(mode, mod, rate, cw, 0, 0);
+        for (const auto& r : receive(rx, onAir(burst, rng, noise_rms))) {
             if (r.source == SNRSource::OFDM_BROADBAND) {
                 out.readings.push_back(r.db);
                 out.last = r;
@@ -188,7 +196,7 @@ int main() {
     std::mt19937 rng(20261211);
     std::printf("every burst at peak %.2f; noise re the modem reference RMS\n", kRadioPeak);
     std::printf("%-30s %8s %10s %10s %s\n", "waveform", "reading", "vs CONNECT", "predicted", "frames");
-    for (float noise : {kNoiseQuietRms, kNoiseNoisyRms}) {
+    for (float noise : {kNoiseQuietRms, kNoiseNoisyRms, kNoiseWeakRms}) {
         const Level connect = connectLevel(rng, noise);
         const float ref = mean(connect.readings);
         std::printf("-- noise %.0f dB --\n%-30s %8.2f %10s %10s %zu\n",
@@ -214,24 +222,56 @@ int main() {
         // dominates; well above it the clip's distortion caps the reading (~24 dB on the quiet
         // channel). DQPSK's reading is capped near 4.5 dB in-band by a phase-domain distortion floor
         // the clip leaves on it (BUG-DQPSK-DATA-READING-FLOOR): the conversion does not hold for it.
-        for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK}) {
+        // 16-FSK is constant-envelope (the clip leaves it whole) and its readings are mapped onto the
+        // control scale (kMfskOverDbpskReadingDb, fitted at -12..-8 dB): it reads like a CONNECT where
+        // a session runs it. Above that its reading flattens (BUG-MFSK-READING-CEILING: ~9 dB on the
+        // control scale on the quiet channel, 1.6 dB low on the noisy one).
+        for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK, Modulation::MFSK16,
+                               Modulation::MFSK16_FAST}) {
             const Level l = mcDpskDataLevel(mod, rng, noise);
+            const ReadingLevel level = mcDpskReadingLevel(mod, /*data_frame=*/true);
             const float predicted = tx_level::kMcDpskReadingBelowChannelDb -
-                                    tx_level::readingBelowChannelDb(ReadingLevel::McDpskData, mod,
-                                                                    CodeRate::AUTO);
+                                    tx_level::readingBelowChannelDb(level, mod, CodeRate::AUTO);
             const char* skip = nullptr;
             if (mod == Modulation::DQPSK) skip = "BUG-DQPSK-DATA-READING-FLOOR";
-            else if (noise == kNoiseQuietRms) skip = "the data clip's distortion caps it here";
-            compare(l, predicted, "the data clip's gain over the control clip", skip);
+            else if (mod == Modulation::DBPSK && noise == kNoiseQuietRms)
+                skip = "the data clip's distortion caps it here";
+            else if (isMfskModulation(mod) && noise != kNoiseWeakRms)
+                skip = "BUG-MFSK-READING-CEILING";
+            check(l.readings.empty() || l.last.level == level,
+                  l.name + ": carries its level (" + readingLevelToString(level) + ")");
+            compare(l, predicted,
+                    level == ReadingLevel::McDpskData ? "the data clip's gain over the control clip"
+                                                      : "the CONNECT's level",
+                    skip);
         }
-        if (noise != kNoiseQuietRms) continue;
+        if (noise == kNoiseWeakRms) continue;  // below the OFDM rungs judged here
         for (uint8_t id : protocol::rung::kBySpeed) {
+            if (noise != kNoiseQuietRms) break;
             const auto* r = protocol::rung::ofdm(id);
             if (!protocol::rung::commandable(*r)) continue;
-            const Level l = ofdmLevel(r->mod, r->rate, rng);
+            const Level l = ofdmLevel(WaveformMode::OFDM_CHIRP, r->mod, r->rate, rng);
             compare(l, tx_level::kMcDpskReadingBelowChannelDb -
                            tx_level::readingBelowChannelDb(ReadingLevel::Ofdm, r->mod, r->rate),
                     "its rung's crest gap from the CONNECT");
+        }
+        // 500 Hz (OFDM_NARROW, 21 carriers): the same in-band convention (noise in 3 kHz, the
+        // transmitter's peak), so the same conversion must hold. Its connect pick reads the
+        // narrowband handshake; a 500 Hz frame's reading on the channel scale is what the climb's
+        // decisions and the monitor compare.
+        // On the quiet channel its QPSK and 8PSK readings flatten near 26 dB, under 16QAM's at the
+        // same channel (BUG-NARROW-PSK-READING-CEILING); 16QAM R2/3 is judged there, QPSK and 8PSK
+        // on the noisy channel.
+        for (const auto& [mod, rate] : {std::pair{Modulation::QPSK, CodeRate::R1_2},
+                                        std::pair{Modulation::QAM8, CodeRate::R2_3},
+                                        std::pair{Modulation::QAM16, CodeRate::R2_3}}) {
+            const bool psk = mod != Modulation::QAM16;
+            if (!psk && noise != kNoiseQuietRms) continue;
+            const Level l = ofdmLevel(WaveformMode::OFDM_NARROW, mod, rate, rng, noise);
+            compare(l, tx_level::kMcDpskReadingBelowChannelDb -
+                           tx_level::readingBelowChannelDb(ReadingLevel::Ofdm, mod, rate),
+                    "its rung's crest gap from the CONNECT",
+                    psk && noise == kNoiseQuietRms ? "BUG-NARROW-PSK-READING-CEILING" : nullptr);
         }
     }
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);

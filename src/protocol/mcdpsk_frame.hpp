@@ -65,6 +65,13 @@ bool carries(int codewords, CodeRate rate, Modulation mod);
 // CRC seed for the direction src -> dst (24-bit callsign hashes); never 0.
 uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash);
 
+// The v2 DATA frame a receiver rebuilds from this frame's compact air form (decode()'s output, built
+// by rebuildFrame from encode()'s information block): flags, seq and payload as sent, with the
+// frame's addresses and the session's codeword count. A sender's frame can differ from it in
+// total_cw; the TX ledger hashes this form, so a sent frame and its decode match by value
+// (tools/replay_score.py). nullopt when encode() would refuse the frame.
+std::optional<Bytes> wireFrame(ByteSpan v2_data_frame, int codewords, CodeRate rate, Modulation mod);
+
 // Encode a serialized v2 DATA frame into the frame's air bits, packed MSB-first
 // (airBitsFor(codewords) / 8 bytes). nullopt when the bytes are not a valid v2 DATA frame or
 // the payload does not fit.

@@ -56,6 +56,28 @@ evidence. (The compact MC-DPSK DATA paths call `populateDecodeMetrics` only for 
 gate for spans no CRC vouches for; then GUI A/B at AWGN 1/2/3 and Good 2/5, several seeds. The L7
 WaveformFollow rebuild owns the up-crossing evidence rule itself.
 
+### BUG-MFSK-READING-CEILING (open, 2026-12-10; N4, for the receiver rebuild) — P3: a 16-FSK frame's SNR reading flattens above the 16-FSK range
+**Symptom:** CTest `SnrReadingCalibration`, MC-DPSK DATA on 16-FSK and 16-FSK-F, reading minus the
+DBPSK CONNECT's on the same channel (predicted 0, `kMfskOverDbpskReadingDb` maps it onto the control
+scale): +0.2 dB where a CONNECT reads ~-2 dB, -1.6 dB where it reads 4.4 dB, -18.3 dB where it reads
+27 dB (16-FSK reads ~9 dB there, on the control scale).
+**Impact:** small. A session runs 16-FSK below ~3 dB, where the mapping holds (the constant was fitted
+at -12..-8 dB on the GUI gate). Above it a 16-FSK reading under-states the channel: the follow's
+up-crossing judges OFDM on the reading, so a 16-FSK burst on a strong channel argues for OFDM less
+than the channel would. One cause to test: the noncoherent tone-energy noise estimate takes the
+signal's own leakage into the other tones' bins (a continuous-phase tone leaks -25.6 dB into a tone's
+correlator, multi_carrier_dpsk.cpp), a floor ~15 dB under the tone before the mapping.
+**Fix direction:** in the receiver rebuild's estimator work: subtract the known leakage, or take the
+noise from bins outside the tone set; re-measure the mapping at -12, -6, 0 and +10 dB.
+
+### BUG-NARROW-PSK-READING-CEILING (open, 2026-12-10; N4) — P3: 500 Hz QPSK and 8PSK readings flatten near 26 dB
+**Symptom:** CTest `SnrReadingCalibration`: on a channel where the CONNECT reads 27.3 dB, 500 Hz QPSK
+R1/2 reads 26.0 dB and 8PSK R2/3 26.6 dB, below 16QAM R2/3's 28.4 dB on the same channel (their crest
+gaps predict QPSK 1.8 dB ABOVE 16QAM). Where the CONNECT reads 4.4 dB they read within 0.6 dB of the
+prediction. Wideband QPSK and 8PSK hold the prediction at 27 dB.
+**Impact:** none found: 500 Hz QPSK / 8PSK run below ~17 dB and the climb past 8PSK R2/3 judges frame
+EVMs. Cause not looked at (a 500 Hz estimate floor on the PSK rungs' pilot grid is one candidate).
+
 ### BUG-DQPSK-DATA-READING-FLOOR (open, 2026-12-10; Q1c, for the receiver rebuild) — P3: a DQPSK DATA frame's SNR reading tops out at ~4.4 dB, and reads high near the bottom of its range
 **Symptom:** found by CTest `SnrReadingCalibration` (INV-SNR-READING-001). The data-aided reading of
 a DQPSK DATA frame sent in a burst never exceeds ~4.4 dB, on any channel:

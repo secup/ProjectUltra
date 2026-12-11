@@ -736,6 +736,12 @@ if(TARGET ultra_modem_engine_tools)
     target_link_libraries(test_snr_reading_calibration PRIVATE ultra_modem_engine_tools)
     add_test(NAME SnrReadingCalibration COMMAND test_snr_reading_calibration)
     set_tests_properties(SnrReadingCalibration PROPERTIES LABELS slow TIMEOUT 600)
+    # The replay score's premise (N4, tools/replay_score.py): a decoded frame's bytes hash to what
+    # its sender rendered, for v2 control frames and both compact DATA layouts.
+    add_executable(test_tx_ledger_hash test_tx_ledger_hash.cpp)
+    target_link_libraries(test_tx_ledger_hash PRIVATE ultra_modem_engine_tools)
+    add_test(NAME TxLedgerHash COMMAND test_tx_ledger_hash)
+    set_tests_properties(TxLedgerHash PROPERTIES TIMEOUT 300)
 endif()
 
 add_executable(test_streaming_signal_policy test_streaming_signal_policy.cpp

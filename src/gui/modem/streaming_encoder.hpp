@@ -246,6 +246,14 @@ public:
     // True when the last encodeBurstLight() output STARTS with a chirp-less frame (a LIGHT
     // descriptor): the caller then fills the key-up lead-in with settling symbols.
     bool lastBurstStartsChirpless() const { return last_burst_starts_chirpless_; }
+    // A frame as a receiver rebuilds it from what this encoder puts on the air now (its identity in
+    // the TX ledger, ModemEngine::journalTxFrame): a compact MC-DPSK DATA frame's rebuilt v2 form
+    // (mcdpsk_frame::wireFrame: the session's codeword count in total_cw), any other frame itself.
+    Bytes wireIdentity(const Bytes& frame_data) const;
+    // The caller's frames of the last encodeBurstLight() call as they went on the air (the
+    // PHYSICAL_BURST_END stamp included), each as wireIdentity() gives it. The encoder's own frames
+    // (the burst descriptor) are not in it.
+    const std::vector<Bytes>& lastBurstWireFrames() const { return last_burst_wire_frames_; }
     // `samples` of settling fill (the LAST samples of whole settling symbols, so the fill
     // ends on a symbol boundary right before the burst), raised-cosine ramped at its start.
     std::vector<float> settlingLeadInFill(size_t samples);
@@ -318,6 +326,7 @@ private:
     bool handshake_fast_once_ = false;
     bool last_frame_handshake_fast_ = false;
     size_t last_mcdpsk_chirp_span_ = 0;
+    std::vector<Bytes> last_burst_wire_frames_;  // lastBurstWireFrames()
     Modulation last_frame_mod_ = Modulation::AUTO;
     CodeRate last_frame_rate_ = CodeRate::R1_4;
     bool papr_reduction_enabled_ = phy::kPaprReductionDefaultEnabled;
