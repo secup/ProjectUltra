@@ -2970,6 +2970,24 @@ make a tone's power vary in time. DBPSK's temporal term was already per carrier 
 **Test:** CTest `StreamingMCDPSK` "fading components (16-FSK CONNECT) behind a static ripple" (y = x + 0.5 x[n-10]:
 temporal 0.30 before, 0.007 now; limit 0.02).
 
+### INV-MCDPSK-TEMPORAL-MEASURED-001: a DBPSK carrier enters the temporal fading index only if its signal is measured (2026-12-11)
+**Rule:** in `noiseBinFadingAndSnr` and `updateFadingIndices` (`src/psk/multi_carrier_dpsk.cpp`) carrier c's
+signal estimate a2_c = mean(|x|^2) - noise is MEASURED iff a2_c > 3 sqrt(v0 / K) (`signalMeasured`,
+`multi_carrier_dpsk_demodulator.hpp`): v0 is the noise's own power variance (`noiseVarianceOfPower(g, 0)`; s2^2
+without noise bins), K the carrier's symbols. The granularity is the CARRIER:
+- an unmeasured carrier drops out of the temporal pool (the mean of 0.5 sqrt(fade_var_c) / a2_c over measured
+  carriers), but still counts in the frame's signal and noise sums, so the SNR is unchanged;
+- only a frame with NO measured carrier reports temporal NaN (unmeasured; consumers keep their last reading).
+Never floor a2_c to keep the CV finite: the CV has a pole at a2_c = 0, and a floored carrier read 11-37.
+
+**Why:** a deep flat fade or an IF filter's skirt leaves a carrier the frame cannot tell from noise. Its CV is
+then noise over noise and dominated the frame's mean (BUG-MCDPSK-TEMPORAL-WEAK-CARRIER-BLOWUP). 3 sigma is
+the one-sided 0.13 % false-pass rule of the CFAR null; nothing is tuned.
+
+**Test:** CTest `StreamingMCDPSK` "fading components (DBPSK CONNECT) with one carrier notched out" (finite,
+within the AWGN limit); the pole itself reproduces only in `lowsnr_floor --connect` on ITU Good behind 300-2400 /
+500-2500 Hz (20.3 / 37.1 / 11.1 before, 0.18 / 0.15 / 0.35 after).
+
 ### INV-MFSK-TONE-LLR-001: each 16-FSK tone's metric carries its own noise and signal (2026-12-09)
 **Rule:** the 16-FSK soft metric reads cell (s, m) over the noise n_s g_m and against the signal A_m^2
 (`estimateMfskToneLevels`, `src/psk/multi_carrier_dpsk.cpp:566`).

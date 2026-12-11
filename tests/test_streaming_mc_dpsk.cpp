@@ -1234,10 +1234,16 @@ bool runListenerGateClearedByCompletedTurn(bool clear_on_turn_end = true, int fe
 // channel. A fixed gain cannot make a carrier's power vary in time: the temporal term must stay at the
 // AWGN level. 16-FSK sends one tone per symbol, so about the frame mean the tones' gains read as time
 // variation (0.07-0.11 behind a real IF filter until INV-MFSK-TONE-TEMPORAL-001, 2026-12-11).
-bool runFadingComponents(bool mfsk, const Bytes& serialized, bool static_shape = false) {
+//
+// notch_carrier: one DPSK carrier removed (a second-order notch at its frequency, ~25 Hz wide, applied
+// six times), at 0 dB: its signal power estimate is noise. INV-MCDPSK-TEMPORAL-MEASURED-001: the carrier is
+// not measured and carries no CV; before, its 1/a2 pole read 10-40.
+bool runFadingComponents(bool mfsk, const Bytes& serialized, bool static_shape = false,
+                         bool notch_carrier = false) {
     const std::string name = std::string(mfsk ? "fading components (16-FSK CONNECT)"
                                               : "fading components (DBPSK CONNECT)") +
-                             (static_shape ? " behind a static ripple" : "");
+                             (static_shape ? " behind a static ripple" : "") +
+                             (notch_carrier ? " with one carrier notched out" : "");
     auto cfg = mc_dpsk_presets::level8();
     cfg.samples_per_symbol = 1024;
     StreamingEncoder encoder;
@@ -1252,13 +1258,27 @@ bool runFadingComponents(bool mfsk, const Bytes& serialized, bool static_shape =
     }
     ultra::ota_channel_core::SimulatedChannel channel;
     channel.setSeed(0x5a18u);
-    channel.configure(20.0f, ultra::ota_channel_core::ChannelType::AWGN);
+    channel.configure(notch_carrier ? 0.0f : 20.0f, ultra::ota_channel_core::ChannelType::AWGN);
     channel.transmitFromA(audio);
     audio = channel.receiveForB(audio.size());
     if (static_shape) {
         std::vector<float> y(audio.size());
         for (size_t n = 0; n < audio.size(); ++n) y[n] = audio[n] + (n >= 10 ? 0.5f * audio[n - 10] : 0.0f);
         audio.swap(y);
+    }
+    if (notch_carrier) {
+        const double f0 = cfg.getCarrierFreqs()[3], fs = 48000.0, q = f0 / 25.0;
+        const double w0 = 2.0 * 3.14159265358979323846 * f0 / fs, alpha = std::sin(w0) / (2.0 * q), a0 = 1.0 + alpha;
+        const double b0 = 1.0 / a0, b1 = -2.0 * std::cos(w0) / a0, b2 = 1.0 / a0;
+        const double a1 = -2.0 * std::cos(w0) / a0, a2 = (1.0 - alpha) / a0;
+        for (int pass = 0; pass < 6; ++pass) {
+            double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+            for (float& v : audio) {
+                const double x0 = v, y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+                x2 = x1; x1 = x0; y2 = y1; y1 = y0;
+                v = static_cast<float>(y0);
+            }
+        }
     }
 
     StreamingDecoder decoder;
@@ -1291,8 +1311,10 @@ bool runFadingComponents(bool mfsk, const Bytes& serialized, bool static_shape =
     // FIR). 0.13 is the AWGN class boundary. Behind the static ripple the frequency term reads the shape
     // (any value); the temporal term stays at the AWGN level: 16-FSK < 0.02, DBPSK < 0.06.
     const float temporal_max = static_shape ? (mfsk ? 0.02f : 0.06f) : 0.13f;
-    if (std::fabs(frequency + temporal - index) > 1e-4f || frequency < 0.0f || temporal < 0.0f ||
-        (!static_shape && frequency >= 0.13f) || temporal >= temporal_max) {
+    const bool shaped = static_shape || notch_carrier;  // the frequency term reads the shape
+    if (!std::isfinite(temporal) ||
+        std::fabs(frequency + temporal - index) > 1e-4f || frequency < 0.0f || temporal < 0.0f ||
+        (!shaped && frequency >= 0.13f) || temporal >= temporal_max) {
         std::cout << "FAIL: " << name << " frequency " << frequency << " + temporal " << temporal
                   << " vs index " << index << "\n";
         return false;
@@ -1338,6 +1360,7 @@ int main() {
     if (!runFadingComponents(true, connect_serialized)) return 1;
     if (!runFadingComponents(false, connect_serialized, true)) return 1;
     if (!runFadingComponents(true, connect_serialized, true)) return 1;
+    if (!runFadingComponents(false, connect_serialized, false, true)) return 1;
     if (!runEncoderRefusesDataOutsideCompact()) return 1;
     if (!runContinuousBurstLoopback()) return 1;
     if (!runControlFrameConstellationRetry(Modulation::DQPSK, Modulation::DBPSK)) return 1;

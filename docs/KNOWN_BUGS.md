@@ -123,6 +123,24 @@ alone (a static filter cannot make a carrier's power vary in time). Test it agai
 per frame type and measured SNR, in one function for the connect pick and the session.
 **Next:** the low-SNR temporal null table (-8..30 dB, both frames, three filter widths, median variant).
 
+### BUG-MCDPSK-TEMPORAL-WEAK-CARRIER-BLOWUP (pole FIXED 2026-12-11; absolute dead-carrier test open) — P3: one unmeasurable carrier sent the DBPSK temporal index to 10-40
+**Where:** `noiseBinFadingAndSnr` (`src/psk/multi_carrier_dpsk.cpp`, the per-carrier loop): the temporal index
+is the MEAN over carriers of 0.5 sqrt(fade_var_c) / a2_c, with a2_c floored at 1e-3 x the carrier's noise.
+**Effect:** a carrier whose signal the frame cannot measure (a deep flat fade, a filter skirt, at low SNR) has
+a2_c near the floor, so its CV, and with it the frame's mean, explodes. Measured (`lowsnr_floor --connect`, ITU
+Good, 40 CONNECTs per cell): temporal 20.3 and 37.1 at -2 dB, 11.1 at 3 dB, 3 of ~2500 decoded DBPSK CONNECTs,
+all behind an IF filter. One such reading dominates any mean pool of the index (the connect pool, the staircase's
+window) for its whole span. It classes a fading channel as fading, so the direction is right but the magnitude
+is meaningless. Also, the dead-carrier skip (`carrier_mag_sum[c] / valid_symbols < 0.001f`) is an absolute
+receive-level test (INV-RX-LEVEL-001): at -40 dB receive gain every carrier passes it, at +10 dB a filtered-out
+one may not.
+**Fixed (the pole), 2026-12-11:** a carrier enters the temporal pool only if its a2 clears 3 sigma of the
+noise's own power variance (INV-MCDPSK-TEMPORAL-MEASURED-001); a frame with none reports NaN (unmeasured).
+Paired `lowsnr_floor`: 20.3 -> 0.18, 37.1 -> 0.15, 11.1 -> 0.35; AWGN without a filter bit-identical.
+**Still open:** the absolute `0.001f` dead-carrier test. Replace it with the same a2-over-noise test for the
+signal/noise sums as well (it moves the SNR reading of a frame with a filtered-out carrier, so it needs the
+MCDPSKSnrCalibration CTest and a paired GUI A/B).
+
 ### BUG-ENTRY-CAP-RAISES-RATE (open, 2026-12-11) — P3: `capInitialOFDMRate` raises a fading entry pick to QPSK R2/3
 **Where:** `waveform_selection.hpp:563`, the 4-argument `capInitialOFDMRate`: on QPSK, channel >= 18 dB and
 fading index >= 0.13 it returns R2/3 whatever the ladder picked, against its own contract ("never above

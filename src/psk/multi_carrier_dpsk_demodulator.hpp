@@ -421,6 +421,17 @@ private:
 
     static NoiseLevelProfile noiseLevelProfile(const std::vector<double>& n, size_t count, double r);
 
+    // INV-MCDPSK-TEMPORAL-MEASURED-001: a carrier's signal power estimate a2 = mean(P) - noise is
+    // MEASURED when it clears zero by kSignalMeasuredSigmas standard errors of the K-symbol mean
+    // under no signal (the noise's own power variance v0, NoiseLevelProfile::noiseVarianceOfPower at
+    // a2 = 0): a2 > 3 sqrt(v0 / K). One-sided Gaussian false-pass 0.13 %, the same 3-sigma rule as
+    // the LTS significance tests. Below it the carrier's temporal CV, 0.5 sqrt(fade_var) / a2, has a
+    // pole at a2 = 0 and is not a reading; a frame with no measured carrier reports NaN (unmeasured).
+    static constexpr double kSignalMeasuredSigmas = 3.0;
+    static bool signalMeasured(double a2, double noise_power_var, size_t K) {
+        return K > 0 && a2 > kSignalMeasuredSigmas * std::sqrt(noise_power_var / static_cast<double>(K));
+    }
+
     // A 16-FSK frame's per-symbol noise: of the M tones one carries the signal, so the r-th smallest
     // of the other n = M - 1 (r = ceil(n/2), their median) is order statistic r of n exponentials:
     // mean s sum_{i<r} 1/(n-i), variance s^2 sum_{i<r} 1/(n-i)^2 (Renyi). Divided by that mean it
