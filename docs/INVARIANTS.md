@@ -2759,8 +2759,8 @@ frames above 3 (0.27 %). Good, one frame alone (seed bases 100/200/300 x 60 tria
 Hz; the filter does not change the channel draw, so 1237 independent realisations): false AWGN 3
 realisations, 0.24 % (95 % 0.05-0.7 %) against the 0.13 % design - 16-FSK 2 of 703 (-4..3 dB), DBPSK 1 of
 535 (6..15 dB). Each is a Good channel that held still over the whole CONNECT (16-FSK z -0.4..-0.7), and
-each frame's design skew was below -1 (-1.37..-2.15), where the clamp loosens the bound: unclamped, 1
-of the 3 stays out. The single-frame rate is the worst case; pooling over a session's frames needs the
+each frame's design skew was below -1 (-1.37..-2.15), where the clamp loosens the bound; unclamped, only 1
+of the 6 frames (one filter's copy of one realisation) stays out, so the clamp is not the cause. The single-frame rate is the worst case; pooling over a session's frames needs the
 channel still across all of them.
 **Known gaps:** a radio's ALC releasing over 100 ms - seconds is a smooth amplitude the temporal
 statistic reads as fading (the safe direction); `above_knee` goes when the receiver reports evidence
