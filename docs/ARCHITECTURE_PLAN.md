@@ -404,7 +404,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
 ### Layer 3: PHY waveforms
 - **Does:** bits ↔ audio for MC-DPSK, 16-FSK, coherent OFDM (wideband and 500 Hz) and the 4-FSK tone ACK; on receive, returns LLRs plus channel observations.
 - **Wrong:**
-  - `IWaveform` has 66 virtual methods, and the decoder downcasts 28 times.
+  - `IWaveform` has 64 virtual methods (67 before slice 1), and the decoder downcasts 28 times.
   - 16-FSK is a flag inside DPSK: it sends unused training, and its tones are not orthogonal.
   - LLR laws differ: 1/σ for DPSK, 1/σ² plus a stack of inflation factors for OFDM.
   - The DQPSK map is natural binary, not Gray.
@@ -423,7 +423,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - `phy/mcdpsk`, `phy/mfsk` and `phy/tone_ack` as separate modules;
   - a thin `IWaveform` (about 15 methods) with typed capability queries.
 - **First slices:**
-  1. Dead code.
+  1. Dead code (done: 9db2f100).
   2. Names and comments.
   3. One source for the duplicated tables.
   4. `SnrScale`.
