@@ -35,13 +35,20 @@ The impairments come beside them. None of them is an SNR:
   INV-FADING-CLASS-001). The class is `ChannelClassification` (slice 4's single classifier).
 - **Doppler:** the per-frame pilot lag-1 estimate the Wiener prior already computes
   (`channel_equalizer_pilot.cpp:180-189`, Jakes inversion in [0.1, 1] Hz). As far as I found, it is not
-  exported to the protocol today. Exporting it is an L5 change (mac dev's area) and a prerequisite.
+  exported to the protocol today. mac dev will export it on `DecodeResult` with the impairment metrics in the
+  channel-SNR slice; until then it is `MISSING_INPUT`.
+- **Channel SNR censoring (mac dev, 2026-12-10):** the OFDM LTS meter is certified only up to a ceiling on
+  the production TX, about 28 dB wideband and 20 dB at 500 Hz (BUG-OFDM-LTS-METER-CLIP-FLOOR). There it is a
+  lower bound, carried as `AT_CEILING`, not a point value. Below a 0 dB per-carrier SNR it gives no reading
+  (BUG-OFDM-LTS-METER-LOW-CENSOR), so an OFDM frame can decode with no channel SNR: `channel_valid = false`.
 - **Selectivity:** `classifySelectivity` (`ofdm/frequency_selectivity.hpp`), with `UNDETERMINED` kept as a
   value, never mapped to a class.
 
 ```cpp
 struct FrameSnr {            // one per frame span found, decoded or not
     float channel_db;  float channel_sigma_db;  ChannelSnrSource channel_src;  // MCDPSK_PHYSICAL | OFDM_LTS
+    bool  channel_valid;                 // false: an OFDM frame below the LTS meter's 0 dB per-carrier floor
+    Censor channel_censor;               // NONE | AT_CEILING (LTS meter ~28 dB wideband, ~20 dB at 500 Hz)
     bool  decoded;                                                             // its CRC passed
     float decoding_db; float decoding_sigma_db; DecodingSnrSource decoding_src;// valid only if decoded
 };
