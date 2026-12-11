@@ -225,6 +225,7 @@ struct ConnectionAdaptiveTestAccess {
         c.configureArqForCurrentDataMode();
     }
     // The receiver's word for the ACK that closes one MC-DPSK burst (clean = end of turn, no hole).
+    static float sessionPickFading(const Connection& c) { return c.sessionLadderPick().rate_fading; }
     static uint8_t mcDpskAckWord(Connection& c, bool clean) {
         c.rx_mcdpsk_last_modulation_ = c.data_modulation_;
         ++c.rx_mcdpsk_frames_since_command_;
@@ -995,22 +996,22 @@ void test_waveform_follow_spell_keeps_the_measured_channel_class() {
             (void)ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true);
             ConnectionAdaptiveTestAccess::agePool(c, 8500);
         }
-        // The returned frame's channel SNR sits between the fading floor and the AWGN floor (on the
-        // dial OFDM crosses over at 2.5 dB on fading, 3.0 on AWGN), so the class it is judged in
-        // decides the crossing.
-        static_assert(protocol::kOfdmChannelFloorFadingDb < protocol::kOfdmChannelFloorAwgnDb,
-                      "the test sits between the two floors");
-        const float returned_channel =
-            0.5f * (protocol::kOfdmChannelFloorFadingDb + protocol::kOfdmChannelFloorAwgnDb);
+        // The returned frame: the class the pick judges it in sets the OFDM floor (Moderate), the
+        // entry rate and the 16-FSK crossover. (Until the floors met at 0.5 dB on 2026-12-11 this test
+        // placed the frame between the AWGN and fading floors and read the crossing.)
+        const float returned_channel = protocol::kOfdmChannelFloorFadingDb + 5.0f;
         ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 5.7f, spell_fading, returned_channel);
+        const protocol::FadingClass cls =
+            protocol::classifyFading(ConnectionAdaptiveTestAccess::sessionPickFading(c));
         const uint8_t rung = connection_policy::decodeOfdmRungCommand(
             ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));
+        CHECK(rung != kRungIdxNone, "the returned frame commands OFDM");
         if (!read_as_awgn) {
-            CHECK(rung != kRungIdxNone,
-                  "on the session's measured class (Good) the returned frame commands OFDM");
+            CHECK(cls == protocol::FadingClass::GOOD,
+                  "a spell whose frames measure no fading keeps the session's measured class (Good)");
         } else {
-            CHECK(rung == kRungIdxNone,
-                  "control: read as AWGN the same frame stays under the AWGN floor");
+            CHECK(cls == protocol::FadingClass::AWGN,
+                  "control: frames that measured AWGN are judged AWGN");
         }
     }
 }
@@ -1032,15 +1033,16 @@ void test_waveform_follow_spell_class_is_pooled_over_the_ofdm_spell() {
     CHECK(ConnectionAdaptiveTestAccess::obeyCrossing(
               c, connection_policy::encodeMcDpskRungCommand(0)),
           "the fade crosses down");
-    // A returned frame: data-aided 5.7 dB (a lower bound on fading); its channel SNR sits between the
-    // fading and the AWGN floors, so only the pooled class (Good) takes it to OFDM - the last OFDM
-    // frame's 0.21, shrunk to AWGN, would not.
-    ConnectionAdaptiveTestAccess::feedMcDpskFrame(
-        c, 5.7f, NAN, 0.5f * (protocol::kOfdmChannelFloorFadingDb + protocol::kOfdmChannelFloorAwgnDb));
+    // A returned frame: data-aided 5.7 dB (a lower bound on fading). The pick judges it in the pooled
+    // class (Good) - the last OFDM frame's 0.21, shrunk to AWGN, would give it the AWGN entry rate.
+    ConnectionAdaptiveTestAccess::feedMcDpskFrame(c, 5.7f, NAN,
+                                                  protocol::kOfdmChannelFloorFadingDb + 5.0f);
+    CHECK(protocol::classifyFading(ConnectionAdaptiveTestAccess::sessionPickFading(c)) ==
+              protocol::FadingClass::GOOD,
+          "the pick reads the OFDM spell's pooled class (Good), not the last frame's");
     const uint8_t rung = connection_policy::decodeOfdmRungCommand(
         ConnectionAdaptiveTestAccess::mcDpskAckWord(c, true));
-    CHECK(rung != kRungIdxNone,
-          "on the OFDM spell's pooled class (Good) the returned frame commands OFDM");
+    CHECK(rung != kRungIdxNone, "the returned frame commands OFDM");
 }
 
 // A fallback spell sends one frame per burst while a return is likely (the burst length is the return

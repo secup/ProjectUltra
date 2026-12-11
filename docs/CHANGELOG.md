@@ -13,6 +13,31 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: OFDM from 0.5 dB on the dial, AWGN and fading alike - the crossover measured on the channel SNR's scale
+
+**What broke:** the OFDM floors on the channel SNR (`kOfdmChannelFloorAwgnDb` 3.0, `kOfdmChannelFloorFadingDb`
+2.5) were the 2026-12-01 crossovers, read on the old judged scale (the CONNECT reading plus the PAPR
+correction and the fading basis) and carried to the dial unchanged. Measured on the dial they are wrong by
+2-2.5 dB: between 1 and 3 dB the pick kept sessions on MC-DPSK where OFDM delivers 2.6-3x faster.
+
+**What changed:** `src/protocol/waveform_selection.hpp`: both floors 0.5 dB (Moderate keeps 11.5, not
+measured). The comment block carries the table. The AWGN / Good class still sets the OFDM entry rate and the
+16-FSK crossover; `test_waveform_follow`'s two spell-class tests, which placed a frame between the two old
+floors and read the crossing, now read the class the pick judges in (`sessionPickFading`).
+
+**Measurement** (GUI gate, forced OFDM QPSK R1/4 against forced MC-DPSK DQPSK R1/4, `--tx-model hardware`,
+2 KB, seeds 42-44; time to deliver OFDM / MC-DPSK, summed over seeds; every run PASS):
+
+| dial | -1 dB | 0 dB | 1 dB | 2 dB | 3 dB |
+|---|---|---|---|---|---|
+| AWGN | 1.38 | 1.63 | 0.32 | 0.31 | 0.49 |
+| ITU Good | 0.97 (1 seed) | 1.23 | 0.39 | 0.37 (2 seeds) | 0.42 |
+
+OFDM's waterfall lies between 0 and 1 dB on both channels; the automatic MC-DPSK rung there is 16-FSK-F,
+slower than the race's DQPSK, so OFDM's margin above the floor is wider than measured.
+
+**Test verification:** full CTest 218/218 (`ConnectionPolicy` pins the 0.5 dB boundaries; `WaveformFollow` reads the spell class through `sessionPickFading`). GUI A/B against main: the combined landing A/B (CHANGELOG, next entry up when run).
+
 ## 2026-12-11: The channel SNR's last fading outliers - a late join in the wrong slot, a chance-high noise gap, a judge stricter than the claims
 
 **What broke:** after the simulator latency fix (next entry) the fading certification still failed three

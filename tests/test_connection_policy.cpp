@@ -443,10 +443,10 @@ void test_channel_snr_pick() {
     const float awgn = 0.0f, good = 0.4f, moderate = 0.9f;
     CHECK(!isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorAwgnDb - 0.05f, awgn).waveform) &&
               isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorAwgnDb, awgn).waveform),
-          "AWGN: OFDM from the measured 3 dB crossover on the dial");
+          "AWGN: OFDM from the measured 0.5 dB crossover on the dial");
     CHECK(!isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorFadingDb - 0.05f, good).waveform) &&
               isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorFadingDb, good).waveform),
-          "fading: OFDM from the measured 2.5 dB crossover");
+          "fading: OFDM from the measured 0.5 dB crossover");
     CHECK(!isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorModerateDb - 0.05f, moderate).waveform) &&
               isOFDMMode(selectLadderRungOnChannel(kOfdmChannelFloorModerateDb, moderate).waveform),
           "Moderate (the coherence verdict's class): OFDM from 11.5 dB");

@@ -78,18 +78,24 @@ inline float ofdmEntryFloorGoodDb() {
 }
 
 // THE OFDM FLOORS ON THE CHANNEL SNR (INV-SNR-SCALE-001; the connect pick and the waveform follow
-// alike, one scale). The measured crossovers above are on the dial (the gate's --snr-db, which the
-// channel SNR estimates): OFDM ahead of MC-DPSK from dial ~3 dB on AWGN and ~2.5 dB on ITU Good
-// (forced OFDM against forced MC-DPSK, peak-limited TX, 2026-12-01). The judged floors (0.5 / 2.0
-// above) reach them only through the CONNECT reading's 5.45 dB, the 2.9 dB PAPR correction and the
-// fading basis; the follow, on DBPSK DATA readings, needed floors of its own (2.5 / 5). Moderate: no
-// crossover was measured; 11.5 dB is where the judged floor of 14 sat (a Moderate DBPSK reading
-// with its +5 dB fading basis, then the PAPR correction: dial - 5.45 + 5 + 2.9). The class only
-// exists once the coherence verdict has OFDM data, so it binds the follow, never the connect pick.
-// ULTRA_OFDM_FLOOR_AWGN_DB / ULTRA_OFDM_FLOOR_GOOD_DB (rig-dependent: a real radio's distortion moves
-// the OFDM waterfall) set these, on the dial since 2026-12-11. Read once.
-inline constexpr float kOfdmChannelFloorAwgnDb = 3.0f;
-inline constexpr float kOfdmChannelFloorFadingDb = 2.5f;
+// alike, one scale). Measured on the dial (the gate's --snr-db, which the channel SNR estimates),
+// 2026-12-11: forced OFDM QPSK R1/4 against forced MC-DPSK DQPSK R1/4, peak-limited TX, 2 KB, seeds
+// 42-44, time to deliver (OFDM / MC-DPSK, summed over seeds):
+//   AWGN      -1 dB 1.38   0 dB 1.63   1 dB 0.32   2 dB 0.31   3 dB 0.49
+//   ITU Good   0 dB 1.23   1 dB 0.39   2 dB 0.37   3 dB 0.42
+// OFDM's QPSK R1/4 waterfall lies between 0 and 1 dB on both channels (fading costs it no more than
+// MC-DPSK there: both pay the flat fade), so one floor serves AWGN and Good: 0.5 dB, the crossover's
+// midpoint (the pooled estimate's error at the floor is a fraction of the 1 dB bracket). The
+// automatic MC-DPSK rung there is 16-FSK-F, slower than the DQPSK of the race, so OFDM's margin above
+// the floor is wider than measured. Until 2026-12-11 they were 3.0 / 2.5 dB: the 2026-12-01
+// crossovers, read on the old judged scale and carried to the dial. Moderate: no crossover measured;
+// 11.5 dB is where the judged floor of 14 sat (a Moderate DBPSK reading with its +5 dB fading basis,
+// then the PAPR correction: dial - 5.45 + 5 + 2.9). The class only exists once the coherence verdict
+// has OFDM data, so it binds the follow, never the connect pick. The AWGN / Good class still sets the
+// OFDM entry rate and the 16-FSK crossover. ULTRA_OFDM_FLOOR_AWGN_DB / ULTRA_OFDM_FLOOR_GOOD_DB
+// (rig-dependent: a real radio's distortion moves the OFDM waterfall) set these, on the dial. Read once.
+inline constexpr float kOfdmChannelFloorAwgnDb = 0.5f;
+inline constexpr float kOfdmChannelFloorFadingDb = 0.5f;
 inline constexpr float kOfdmChannelFloorModerateDb = 11.5f;
 inline float ofdmChannelFloorDb(int fading_class /* FadingClass */) {
     static const float awgn = [] {

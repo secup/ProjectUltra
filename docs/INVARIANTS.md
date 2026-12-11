@@ -1968,7 +1968,8 @@ LTS published nothing - never a reading carried from an earlier frame).
   - The connect pick (`readConnectEntryInputs` / `pickConnectEntryRung`, `negotiateMode`) and the
     follow's up-crossing (`sessionLadderPick`, the frames of the burst being acknowledged) pick on it:
     `selectLadderRungOnChannel` - OFDM from the measured OFDM / MC-DPSK crossovers on the dial (AWGN
-    3.0, fading 2.5 dB, 2026-12-01 on the peak-limited TX; Moderate 11.5, derived from the old judged
+    and fading 0.5 dB: forced OFDM QPSK R1/4 against MC-DPSK DQPSK R1/4, peak-limited TX, 2026-12-11,
+    OFDM slower at 0 dB and 2.6-3x faster at 1 dB on both; Moderate 11.5, derived from the old judged
     14 dB and not measured), 16-FSK below -11 dB AWGN / -12 fading, 16-FSK-F above - and each OFDM rung
     at its own data span's SNR, `spanSnrDb(channel, OfdmData rung)` (`recommendDataModeOnChannel`;
     the rung anchors are the data span's in-band SNR). The OFDM data span level per rung replaces the
