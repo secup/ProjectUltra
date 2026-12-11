@@ -1156,6 +1156,17 @@ private:
     // Check if we have enough samples to decode
     void checkIfReadyToDecode();
 
+    // How many samples a frame at sync_position_ needs in the ring before it is decoded, which is
+    // also the length its decode slices: ONE computation for the readiness gate
+    // (checkIfReadyToDecode) and the slice (selectFrameSampleRequirement), so the two cannot
+    // disagree (streaming_ofdm_decode.cpp; FrameSampleRequirement in streaming_decode_internal.hpp).
+    struct FrameSampleRequirement;
+    FrameSampleRequirement frameSampleRequirement(bool is_ofdm, bool at_readiness);
+    // The frame's audio in the ring (buffer_mutex_ held): the samples from sync_position_ to the
+    // write position, and a copy of the first n of them (n <= samplesFromSyncLocked()).
+    size_t samplesFromSyncLocked() const;
+    void copyFromSyncLocked(size_t n, std::vector<float>& out) const;
+
     // Decode the current frame
     void decodeCurrentFrame();
 

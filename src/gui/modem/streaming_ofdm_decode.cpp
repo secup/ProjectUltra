@@ -451,10 +451,14 @@ bool StreamingDecoder::sliceFrameFromRing(FrameDecodeAttempt& ctx) {
     return false;
 }
 
-// How many samples this frame decodes from: a codeword count a peek or a descriptor declared, a
-// control-sized peek, a whole fixed data frame, or the MC-DPSK first-frame look-ahead.
-void StreamingDecoder::selectFrameSampleRequirement(FrameDecodeAttempt& ctx) {
-    // Determine how many samples to copy from buffer
+// How many samples a frame at sync_position_ needs, which is what its decode slices: a codeword count
+// a peek or a descriptor declared, a control-sized peek, a whole fixed data frame, or the MC-DPSK
+// first-frame look-ahead. The readiness gate (checkIfReadyToDecode) waits for exactly this and the
+// slice (selectFrameSampleRequirement) cuts exactly this: until 2026-12-11 each held its own copy,
+// which had to resolve the same requirement or a group-start frame was truncated (ARCHITECTURE_PLAN
+// Layer 5 slice 3). at_readiness only names the caller in the log.
+StreamingDecoder::FrameSampleRequirement StreamingDecoder::frameSampleRequirement(
+    bool is_ofdm, bool at_readiness) {
     // Strategy depends on mode and state:
     // - pending_total_cw_ > 0: exact size from prior CW0 peek
     // - Connected OFDM, first pass: control-sized peek, then configured fixed-CW data buffer
@@ -464,64 +468,83 @@ void StreamingDecoder::selectFrameSampleRequirement(FrameDecodeAttempt& ctx) {
     // is cleared during the SEARCH→sync transition, so the group-start frame is sized via
     // the ConnectedOFDMBurst fallback (full data frame) keyed on this latch + the burst
     // regime; sized as a control peek it would never reach burst accumulation.
-    ctx.control_only_receive =
-        ctx.is_ofdm && connected_ &&
+    FrameSampleRequirement need;
+    need.control_only_receive =
+        is_ofdm && connected_ &&
         control_only_receive_.load(std::memory_order_acquire);
-    // A speculative DATA peek may have armed a fixed-CW continuation immediately
-    // before the lifecycle entered DISCONNECTING.  Retire that decoder-owned
-    // continuation at this decode-thread boundary so teardown always starts with
-    // the normal hardened control peek.  Likewise, ignore a sign-only burst marker:
-    // DATA groups are not legal during this phase.
-    if (ctx.control_only_receive && pending_total_cw_ > 0) {
+    // The lifecycle may enter DISCONNECTING after a speculative connected DATA peek has armed a
+    // fixed-CW continuation but before the rest of that DATA geometry arrives. Waiting for the
+    // obsolete length at readiness would keep the decode from its control-only cleanup and strand
+    // the real hardened DISCONNECT ACK behind that wait; at the slice, teardown must start with the
+    // normal hardened control peek. So both retire the decoder-owned DATA continuation (the slice
+    // again, for a phase change between the two processBuffer iterations). Likewise, ignore a
+    // sign-only burst marker: DATA groups are not legal during this phase.
+    if (need.control_only_receive && pending_total_cw_ > 0) {
         LOG_MODEM(INFO,
-                  "[%s] Control-only RX: discarding pending %d-CW DATA escalation",
-                  log_prefix_.c_str(), pending_total_cw_);
+                  "[%s] %s: discarding pending %d-CW DATA escalation",
+                  log_prefix_.c_str(),
+                  at_readiness ? "Control-only RX readiness" : "Control-only RX",
+                  pending_total_cw_);
         pending_total_cw_ = 0;
     }
-    ctx.burst_latched =
-        !ctx.control_only_receive && waveform_ && waveform_->groupStartMarkerLatched();
-    ctx.burst_regime_active = burst_transport_rx_;
+    need.burst_latched =
+        !need.control_only_receive && waveform_ && waveform_->groupStartMarkerLatched();
+    need.burst_regime_active = burst_transport_rx_;
     const size_t pending_samples = pending_total_cw_ > 0
         ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(pending_total_cw_))
         : 0;
-    const size_t ofdm_control_samples = (ctx.is_ofdm && connected_)
+    const size_t ofdm_control_samples = (is_ofdm && connected_)
         ? getOFDMControlFrameSamplesForCurrentMode()
         : 0;
-    const size_t full_frame_samples = (ctx.is_ofdm && connected_)
+    need.full_frame_samples = (is_ofdm && connected_)
         ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(dataFrameCodewords()))
         : 0;
-    ctx.control_frame_samples = mcDpskControlPeekSamples();
-    ctx.requirement = decode_policy::selectDecodeSampleRequirement(
+    need.control_frame_samples = mcDpskControlPeekSamples();
+    need.requirement = decode_policy::selectDecodeSampleRequirement(
         pending_total_cw_,
-        ctx.is_ofdm,
+        is_ofdm,
         connected_,
-        ctx.burst_regime_active,
-        ctx.burst_latched,
+        need.burst_regime_active,
+        need.burst_latched,
         pending_samples,
         ofdm_control_samples,
-        full_frame_samples,
-        ctx.control_frame_samples);
+        need.full_frame_samples,
+        need.control_frame_samples);
     // A 16-FSK lookahead outranks a pending codeword count: a frame that failed at the DPSK rungs
     // may first have been taken for a fixed CONNECT (pending_total_cw_ = 2), and that 2-CW span
     // would cut the 16-FSK frame the lookahead waits for short again, on every resend
     // (BUG-MFSK-LOOKAHEAD-CUT-BY-CONNECT-WAIT, TNC marathon ITU Good 10 dB: 9 resends lost).
-    if (mc_mfsk_lookahead_pending_ && !ctx.is_ofdm &&
-        ctx.control_frame_samples > ctx.requirement.samples) {
-        ctx.requirement.samples = ctx.control_frame_samples;
+    if (mc_mfsk_lookahead_pending_ && !is_ofdm &&
+        need.control_frame_samples > need.requirement.samples) {
+        need.requirement.samples = need.control_frame_samples;
     }
     // A rung trial's full-frame slice holds both rungs' frames (INV-DESC-RUNG-PRIOR-001).
-    if (decode_policy::isFullFrameRequirement(ctx.requirement.mode)) {
-        ctx.requirement.samples = std::max(ctx.requirement.samples, rungTrialSpanSamples());
+    if (decode_policy::isFullFrameRequirement(need.requirement.mode)) {
+        need.requirement.samples = std::max(need.requirement.samples, rungTrialSpanSamples());
     }
     // Monitor only: an escalated lone frame's slice holds the longest frame of the session's
     // ladder (setMonitorRungLadder); the demodulation at the rung in use still sees its own span.
-    if (ctx.requirement.mode == decode_policy::DecodeSampleMode::PendingCodewords) {
+    if (need.requirement.mode == decode_policy::DecodeSampleMode::PendingCodewords) {
         const size_t ladder = monitorLadderSpanSamples();
-        if (ladder > ctx.requirement.samples) {
-            ctx.monitor_in_use_samples = ctx.requirement.samples;
-            ctx.requirement.samples = ladder;
+        if (ladder > need.requirement.samples) {
+            need.monitor_in_use_samples = need.requirement.samples;
+            need.requirement.samples = ladder;
         }
     }
+    return need;
+}
+
+// The slice's length: the frame's sample requirement (frameSampleRequirement, the one the readiness
+// gate released the frame on).
+void StreamingDecoder::selectFrameSampleRequirement(FrameDecodeAttempt& ctx) {
+    const FrameSampleRequirement need =
+        frameSampleRequirement(ctx.is_ofdm, /*at_readiness=*/false);
+    ctx.control_only_receive = need.control_only_receive;
+    ctx.burst_latched = need.burst_latched;
+    ctx.burst_regime_active = need.burst_regime_active;
+    ctx.requirement = need.requirement;
+    ctx.control_frame_samples = need.control_frame_samples;
+    ctx.monitor_in_use_samples = need.monitor_in_use_samples;
     ctx.frame_len = ctx.requirement.samples;
 
     // DIAGNOSTIC (ULTRA_EQ_TRACE=1)
@@ -548,19 +571,25 @@ void StreamingDecoder::copyFrameFromRing(FrameDecodeAttempt& ctx) {
         fading_stream_pos_ = current_frame_stream_pos_;
     }
 
-    size_t available;
-    if (sync_controller_.ring_.write_pos_ >= sync_position_) {
-        available = sync_controller_.ring_.write_pos_ - sync_position_;
-    } else {
-        available = sync_controller_.ring_.buffer_capacity_samples_ - sync_position_ + sync_controller_.ring_.write_pos_;
-    }
-
-    ctx.frame_len = std::min(ctx.frame_len, available);
+    ctx.frame_len = std::min(ctx.frame_len, samplesFromSyncLocked());
     ctx.frame_truncated = ctx.frame_len < ctx.requirement.samples;
+    copyFromSyncLocked(ctx.frame_len, ctx.frame_buffer);
+}
 
-    ctx.frame_buffer.resize(ctx.frame_len);
-    for (size_t i = 0; i < ctx.frame_len; i++) {
-        ctx.frame_buffer[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + i)];
+// The frame's audio in the ring, from sync_position_ to the write position (buffer_mutex_ held).
+size_t StreamingDecoder::samplesFromSyncLocked() const {
+    const auto& ring = sync_controller_.ring_;
+    return ring.write_pos_ >= sync_position_
+        ? ring.write_pos_ - sync_position_
+        : ring.buffer_capacity_samples_ - sync_position_ + ring.write_pos_;
+}
+
+// out = the first n of those samples (buffer_mutex_ held; n <= samplesFromSyncLocked()).
+void StreamingDecoder::copyFromSyncLocked(size_t n, std::vector<float>& out) const {
+    const auto& ring = sync_controller_.ring_;
+    out.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        out[i] = ring.buffer_[ring.wrapRingIndexLocked(sync_position_ + i)];
     }
 }
 
@@ -3256,16 +3285,8 @@ bool StreamingDecoder::fallBackFromRungTrial(FrameDecodeAttempt& ctx, const char
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         setDecodeProfileLocked(rung_trial_.in_use.mod, rung_trial_.in_use.rate);
-        auto& ring = sync_controller_.ring_;
-        const size_t available =
-            ring.write_pos_ >= sync_position_
-                ? ring.write_pos_ - sync_position_
-                : ring.buffer_capacity_samples_ - sync_position_ + ring.write_pos_;
-        want = std::min(want, available);
-        ctx.frame_buffer.resize(want);
-        for (size_t i = 0; i < want; ++i) {
-            ctx.frame_buffer[i] = ring.buffer_[ring.wrapRingIndexLocked(sync_position_ + i)];
-        }
+        want = std::min(want, samplesFromSyncLocked());
+        copyFromSyncLocked(want, ctx.frame_buffer);
         ctx.frame_len = want;
     }
     if (ctx.burst_marker) {
@@ -3455,16 +3476,9 @@ bool StreamingDecoder::recoverLoneFrameAtMonitorRungs(FrameDecodeAttempt& ctx) {
         } else {
             {
                 std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                auto& ring = sync_controller_.ring_;
-                const size_t available =
-                    ring.write_pos_ >= sync_position_
-                        ? ring.write_pos_ - sync_position_
-                        : ring.buffer_capacity_samples_ - sync_position_ + ring.write_pos_;
-                if (available < span) continue;  // the audio ended inside this rung's frame
-                slice.resize(span);
-                for (size_t i = 0; i < span; ++i) {
-                    slice[i] = ring.buffer_[ring.wrapRingIndexLocked(sync_position_ + i)];
-                }
+                // the audio ended inside this rung's frame
+                if (samplesFromSyncLocked() < span) continue;
+                copyFromSyncLocked(span, slice);
                 setDecodeProfileLocked(g.mod, g.rates.front());
             }
             waveform_->setFrequencyOffset(ctx.decode_cfo);

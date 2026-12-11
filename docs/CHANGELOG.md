@@ -13,6 +13,68 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Receiver orchestration, one readiness function (Layer 5 slice 3)
+
+**What was duplicated** (ARCHITECTURE_PLAN Layer 5 card, "readiness sizing ×2"): how many samples a
+frame at the sync must have in the ring before it is decoded was computed twice, once by the readiness
+gate (`checkIfReadyToDecode`, `streaming_sync_acquisition.cpp`, commented "Mirrors decodeCurrentFrame")
+and once by the decode's slice (`selectFrameSampleRequirement`, `streaming_ofdm_decode.cpp`): the
+control-only discard of a pending DATA escalation, the group-start marker latch, the burst regime, the
+pending / control / full-frame / MC-DPSK peek spans, `selectDecodeSampleRequirement`, the 16-FSK
+look-ahead, the rung trial's two-rung span and the monitor's ladder span. The two had to agree ("both
+must resolve the same requirement or the group-start frame is truncated", the readiness copy's own
+comment), and every rule added since (the 16-FSK look-ahead, the rung trial, the monitor ladder) was
+added twice. The ring-span formula from `sync_position_` (and the copy loop after it) was written out
+at five sites.
+
+**Were they equivalent?** Yes, statement for statement at ad040438 (readiness
+`streaming_sync_acquisition.cpp:1609-1668`, slice `streaming_ofdm_decode.cpp:456-525`), with three
+differences that change no decision: the log line of the discarded escalation ("Control-only RX
+readiness:" / "Control-only RX:"), the monitor ladder step (readiness `max`, the slice the same `max`
+plus the rung-in-use span it records), and the readiness-only structure-lock member wait
+(`structureLockInDeclaredGroup`), which by design lengthens only the wait, never the slice.
+
+**What is one now** (behaviour-neutral):
+- `StreamingDecoder::frameSampleRequirement(is_ofdm, at_readiness)` (`streaming_ofdm_decode.cpp`)
+  computes the requirement once and returns `FrameSampleRequirement` (`streaming_decode_internal.hpp`:
+  the requirement plus the latch, regime, control-only flag, full-frame and control spans, and the
+  monitor's rung-in-use span). `at_readiness` only keeps each caller's log text.
+- `checkIfReadyToDecode` reads it and adds only the structure-lock member wait; the frame timeout is
+  unchanged. `selectFrameSampleRequirement` copies it into the frame's `FrameDecodeAttempt` and keeps
+  the `ULTRA_EQ_TRACE` line.
+- `samplesFromSyncLocked` / `copyFromSyncLocked` read the frame's audio from the ring at every site that
+  reads it at `sync_position_`: readiness, `copyFrameFromRing`, `fallBackFromRungTrial`,
+  `recoverLoneFrameAtMonitorRungs`, `lateJoinBurstAccumulation` (`streaming_burst_interleave.cpp`).
+- `streaming_sync_acquisition.cpp` includes `streaming_decode_internal.hpp` (for the struct).
+- Lines: `streaming_sync_acquisition.cpp` 1727 -> 1669, `streaming_ofdm_decode.cpp` 3552 -> 3566,
+  `streaming_burst_interleave.cpp` 1755 -> 1744, `streaming_decoder.hpp` 2470 -> 2481,
+  `streaming_decode_internal.hpp` 78 -> 93 (net -29).
+
+**Kept, and why:** `holdTruncatedBurstFrame`. With one function the two calls can no longer disagree by
+code, but they still run in different `processBuffer` iterations: `applyPendingConnectedOFDMMode` /
+`applyPendingDescriptorDataMode` run at the top of the decoding iteration, and `setFixedFrameCodewords`
+is written from another thread, so the requirement can still grow between readiness and slice. The
+guard is for that race, not for the duplication. The ring-span formula at other positions
+(`corrected_sync_pos`, `retry_sync`, `burst_next_pos_`, `mc_burst_next_pos_`) is left: one helper for
+them belongs in `SyncRingBuffer` (src/sync, outside this slice).
+
+**Docs:** MAP rows "Frame-wait timeouts", "Burst group-start truncation guard", "Monitor join mid-QSO",
+"Descriptorless rung hypotheses" cite the new function and lines; every MAP citation into the five
+touched files whose line moved was renumbered (checked by script against the old file); §7 item 4d.
+
+**Verification:**
+- Replay corpus (`tools/replay_corpus.sh -j 2`, 16 cases, 32 bundles): the reference build at
+  ad040438 against this build, `--compare` IDENTICAL, 32/32 SAME (frames and tone-ACK detections). The
+  two builds' replay logs are also equal line for line once timings are stripped (32/32). The corpus
+  never reaches the control-only discard, the truncation hold or the structure-lock member wait (none
+  of their log lines in either build); CTests `StreamingConfig` (the control-only readiness discard),
+  `BurstStaleGeometry` (the truncation hold), `BurstStructureMemberAnchor` (the member wait) and
+  `MonitorStation_*` (the ladder span) do.
+- `ctest --test-dir build --output-on-failure -j4`: 250/250 pass (fresh Release configure), including
+  the 10 EngineTraceFixture replays and ProtocolHarness.
+
+---
+
 ## 2026-12-11: A frame's fading reading is its own decoder's (BUG-IDLE-RECEIVER-CONNECT-NO-FADING, receiver half; ARCHITECTURE_PLAN B7)
 
 **What was broken:** the modem->protocol binding fed every frame's fading from

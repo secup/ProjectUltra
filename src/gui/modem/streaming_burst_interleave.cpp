@@ -569,19 +569,8 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     std::vector<float> block;
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        size_t available;
-        if (sync_controller_.ring_.write_pos_ >= sync_position_) {
-            available = sync_controller_.ring_.write_pos_ - sync_position_;
-        } else {
-            available = sync_controller_.ring_.buffer_capacity_samples_ - sync_position_ +
-                        sync_controller_.ring_.write_pos_;
-        }
-        if (available < data_block) return false;
-        block.assign(data_block, 0.0f);
-        for (size_t i = 0; i < data_block; ++i) {
-            block[i] = sync_controller_.ring_.buffer_[
-                sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + i)];
-        }
+        if (samplesFromSyncLocked() < data_block) return false;
+        copyFromSyncLocked(data_block, block);
     }
     float sum_sq = 0.0f;
     for (float s : block) sum_sq += s * s;

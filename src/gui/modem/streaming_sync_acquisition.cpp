@@ -3,6 +3,7 @@
 #include "ultra/snr_scale.hpp"
 #include "streaming_decoder.hpp"
 #include "sync/acquisition_mode.hpp"
+#include "streaming_decode_internal.hpp"  // FrameSampleRequirement
 #include "streaming_decode_policy.hpp"
 #include "sync/signal_policy.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
@@ -1587,12 +1588,7 @@ void StreamingDecoder::checkIfReadyToDecode() {
     size_t available;
     {
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-
-        if (sync_controller_.ring_.write_pos_ >= sync_position_) {
-            available = sync_controller_.ring_.write_pos_ - sync_position_;
-        } else {
-            available = sync_controller_.ring_.buffer_capacity_samples_ - sync_position_ + sync_controller_.ring_.write_pos_;
-        }
+        available = samplesFromSyncLocked();
     }
 
     // Check elapsed time after selecting the sample requirement: the wait follows the
@@ -1606,66 +1602,12 @@ void StreamingDecoder::checkIfReadyToDecode() {
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         now - sync_start_time_).count();
 
-    // Calculate how much we need — must match decodeCurrentFrame() buffer sizing.
-    bool is_ofdm_here = protocol::isOFDMMode(mode_);
-    const bool control_only_receive =
-        is_ofdm_here && connected_ &&
-        control_only_receive_.load(std::memory_order_acquire);
-    // The lifecycle may enter DISCONNECTING after a connected DATA peek has
-    // armed a fixed-CW continuation but before the rest of that DATA geometry
-    // arrives.  Waiting for the obsolete length here prevents decodeCurrentFrame
-    // from reaching its control-only cleanup and can strand the real hardened
-    // DISCONNECT ACK behind that wait.  Retire decoder-owned DATA continuation at
-    // this readiness boundary; decodeCurrentFrame repeats the guard to cover a
-    // phase change between these two processBuffer iterations.
-    if (control_only_receive && pending_total_cw_ > 0) {
-        LOG_MODEM(INFO,
-                  "[%s] Control-only RX readiness: discarding pending %d-CW DATA escalation",
-                  log_prefix_.c_str(), pending_total_cw_);
-        pending_total_cw_ = 0;
-    }
-    // Mirrors decodeCurrentFrame: burst_latched = group-start marker detected; the
-    // ConnectedOFDMBurst full-frame sizing is keyed on the marker + the burst regime.
-    bool burst_latched =
-        !control_only_receive && waveform_ && waveform_->groupStartMarkerLatched();
-    const bool burst_regime_active = burst_transport_rx_;
-    const size_t pending_samples = pending_total_cw_ > 0
-        ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(pending_total_cw_))
-        : 0;
-    const size_t ofdm_control_samples = (is_ofdm_here && connected_)
-        ? getOFDMControlFrameSamplesForCurrentMode()
-        : 0;
-    // Mirrors decodeCurrentFrame's slice sizing: both must resolve the same
-    // requirement or the group-start frame is truncated.
-    const size_t full_frame_samples = (is_ofdm_here && connected_)
-        ? static_cast<size_t>(waveform_->getMinSamplesForCWCount(dataFrameCodewords()))
-        : 0;
-    const size_t control_frame_samples = mcDpskControlPeekSamples();
-    auto requirement = decode_policy::selectDecodeSampleRequirement(
-        pending_total_cw_,
-        is_ofdm_here,
-        connected_,
-        burst_regime_active,
-        burst_latched,
-        pending_samples,
-        ofdm_control_samples,
-        full_frame_samples,
-        control_frame_samples);
-    // A 16-FSK lookahead outranks a pending codeword count: a frame that failed at the DPSK rungs
-    // may first have been taken for a fixed CONNECT (pending_total_cw_ = 2), and that 2-CW span
-    // would cut the 16-FSK frame the lookahead waits for short again, on every resend
-    // (BUG-MFSK-LOOKAHEAD-CUT-BY-CONNECT-WAIT, TNC marathon ITU Good 10 dB: 9 resends lost).
-    if (mc_mfsk_lookahead_pending_ && !is_ofdm_here && control_frame_samples > requirement.samples) {
-        requirement.samples = control_frame_samples;
-    }
-    // A rung trial's full-frame slice holds both rungs' frames (INV-DESC-RUNG-PRIOR-001).
-    if (decode_policy::isFullFrameRequirement(requirement.mode)) {
-        requirement.samples = std::max(requirement.samples, rungTrialSpanSamples());
-    }
-    // Monitor only (setMonitorRungLadder): decodeCurrentFrame's lone-frame slice length.
-    if (requirement.mode == decode_policy::DecodeSampleMode::PendingCodewords) {
-        requirement.samples = std::max(requirement.samples, monitorLadderSpanSamples());
-    }
+    // What we need: the length the decode slices (frameSampleRequirement, computed once for both),
+    // lengthened only by the readiness-only member wait below.
+    const FrameSampleRequirement need =
+        frameSampleRequirement(protocol::isOFDMMode(mode_), /*at_readiness=*/true);
+    auto requirement = need.requirement;
+    const size_t full_frame_samples = need.full_frame_samples;
     // Structure acquisition: a structure lock lands about one template span into a frame (its
     // window is the template span + backtrack + probe; wideband ~0.45 s), long before a 2.5 s
     // chirp-window lock would. When it
@@ -1676,7 +1618,7 @@ void StreamingDecoder::checkIfReadyToDecode() {
     // slice and the group geometry are unchanged.
     // Only inside the declared group's air span: a lock past it is the next turn (its
     // descriptor), which waited a whole data frame here (BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT).
-    if (sync_from_structure_anchor_ && !burst_latched &&
+    if (sync_from_structure_anchor_ && !need.burst_latched &&
         sync_controller_.have_burst_descriptor_ && full_frame_samples > requirement.samples) {
         uint64_t lock_abs = 0;
         {

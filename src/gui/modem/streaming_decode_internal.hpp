@@ -1,6 +1,7 @@
 // StreamingDecoder - what the streaming_*_decode.cpp translation units share: the frame decode's
-// per-frame state (FrameDecodeAttempt, handed between decodeCurrentFrame's stages in either file)
-// and stateless inline helpers. Private to src/gui/modem.
+// per-frame state (FrameDecodeAttempt, handed between decodeCurrentFrame's stages in either file),
+// the frame's sample requirement (FrameSampleRequirement, also read by the readiness gate in
+// streaming_sync_acquisition.cpp) and stateless inline helpers. Private to src/gui/modem.
 #pragma once
 
 #include "streaming_decoder.hpp"
@@ -19,12 +20,26 @@ namespace gui {
 namespace v2 = protocol::v2;  // same alias as the including .cpp files
 namespace decode_policy = streaming_decode_policy;
 
+// A frame's sample requirement after a sync (frameSampleRequirement): what the readiness gate waits
+// for and what the decode slices, and what the computation read on the way.
+struct StreamingDecoder::FrameSampleRequirement {
+    bool control_only_receive = false;  // connected OFDM in a teardown: control frames only
+    bool burst_latched = false;         // a group-start marker is latched
+    bool burst_regime_active = false;
+    decode_policy::DecodeSampleRequirement requirement;
+    size_t full_frame_samples = 0;     // one whole data frame (connected OFDM, else 0)
+    size_t control_frame_samples = 0;  // the MC-DPSK control peek / 16-FSK look-ahead span
+    // Monitor only (setMonitorRungLadder): the rung in use's frame span when the requirement was
+    // lengthened to hold the longest frame of the session's ladder; 0 otherwise.
+    size_t monitor_in_use_samples = 0;
+};
+
 // One frame's decode in decodeCurrentFrame: its slice of the ring and what each stage learns about
 // it, handed from stage to stage.
 struct StreamingDecoder::FrameDecodeAttempt {
     uint32_t gen_at_start = 0;  // reset_generation_ when the decode began (resetDuringDecode)
     bool is_ofdm = false;
-    // The sample requirement (selectFrameSampleRequirement).
+    // The sample requirement (selectFrameSampleRequirement, from frameSampleRequirement).
     bool control_only_receive = false;
     bool burst_latched = false;  // a group-start marker is latched
     bool burst_regime_active = false;
