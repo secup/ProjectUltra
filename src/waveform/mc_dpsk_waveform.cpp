@@ -259,6 +259,8 @@ std::vector<float> MCDPSKWaveform::mfskSoftBitsOfLastFrame(int tones, size_t dat
         pending_mfsk_snr_valid_ = true;
         pending_mfsk_snr_db_ = demod.getDataAidedSNRdB();
         pending_mfsk_fading_index_ = demod.getFadingIndex();
+        pending_mfsk_fading_frequency_ = demod.getFrequencyFadingIndex();
+        pending_mfsk_fading_temporal_ = demod.getTemporalFadingIndex();
     }
     return demod.getSoftBits();
 }
@@ -271,6 +273,8 @@ void MCDPSKWaveform::adoptPendingMfskReading(float reading_offset_db) {
     last_data_aided_snr_ = pending_mfsk_snr_db_ - reading_offset_db;
     mfsk_fading_override_valid_ = true;
     mfsk_fading_override_ = pending_mfsk_fading_index_;
+    mfsk_fading_override_frequency_ = pending_mfsk_fading_frequency_;
+    mfsk_fading_override_temporal_ = pending_mfsk_fading_temporal_;
     pending_mfsk_snr_valid_ = false;
 }
 
@@ -404,6 +408,21 @@ float MCDPSKWaveform::getFadingIndex() const {
         return demodulator_->getFadingIndex();
     }
     return 0.0f;
+}
+
+bool MCDPSKWaveform::getFadingComponents(float& frequency, float& temporal) const {
+    // The same source getFadingIndex() reads, split into its two terms (the index is their sum).
+    if (mfsk_fading_override_valid_) {
+        frequency = mfsk_fading_override_frequency_;
+        temporal = mfsk_fading_override_temporal_;
+        return true;
+    }
+    if (demodulator_) {
+        frequency = demodulator_->getFrequencyFadingIndex();
+        temporal = demodulator_->getTemporalFadingIndex();
+        return true;
+    }
+    return false;
 }
 
 } // namespace ultra

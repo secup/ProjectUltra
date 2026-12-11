@@ -254,6 +254,10 @@ public:
     // boundaries read (protocol::kFadingAwgnMax...). OFDM: the last LTS's single-frame value
     // (INV-OFDM-FADING-INDEX-001); MC-DPSK: frequency CV + temporal CV of its carriers.
     virtual float getFadingIndex() const { return 0.0f; }
+    // MEASUREMENT ONLY (no decision reads it): the two terms getFadingIndex() adds, for a waveform
+    // whose index is such a sum (MC-DPSK: frequency CV of the per-carrier / per-tone magnitudes, and
+    // the noise-corrected temporal CV). false = the waveform's index has no such split (OFDM).
+    virtual bool getFadingComponents(float& /*frequency*/, float& /*temporal*/) const { return false; }
     // OFDM: the last LTS's carrier powers and estimate variance and its serial (0 = none); the
     // decoder measures them against the session's static profile.
     virtual uint64_t getLastLtsPowers(ofdm::fading_index::LtsPowers& /*out*/) const { return 0; }

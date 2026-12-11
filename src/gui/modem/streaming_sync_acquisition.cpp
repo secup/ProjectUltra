@@ -252,8 +252,14 @@ float StreamingDecoder::sessionFadingIndex(bool decoded) const {
     const uint64_t serial = waveform_->getLastLtsPowers(powers);
     if (serial == 0) {
         // An OFDM frame with no LTS measured nothing; MC-DPSK has its own index.
-        return protocol::isOFDMMode(mode_) ? std::numeric_limits<float>::quiet_NaN()
-                                           : waveform_->getFadingIndex();
+        if (protocol::isOFDMMode(mode_)) return std::numeric_limits<float>::quiet_NaN();
+        float frequency = 0.0f, temporal = 0.0f;
+        if (waveform_->getFadingComponents(frequency, temporal)) {  // measurement only
+            last_fading_frequency_.store(frequency, std::memory_order_relaxed);
+            last_fading_temporal_.store(temporal, std::memory_order_relaxed);
+            last_fading_components_valid_.store(true, std::memory_order_release);
+        }
+        return waveform_->getFadingIndex();
     }
     const double t_s = static_cast<double>(fading_stream_pos_) /
                        static_cast<double>(ultra::waveform::tone_burst_ack::kSampleRate);

@@ -1225,6 +1225,68 @@ bool runListenerGateClearedByCompletedTurn(bool clear_on_turn_end = true, int fe
     return ok;
 }
 
+// The fading index's two terms (measurement only, StreamingDecoder::getLastFadingComponents): a
+// CONNECT - the DBPSK frame and the 16-FSK retry - decoded through the production decoder publishes
+// both, they sum to the published index, and on AWGN neither term reads as fading.
+bool runFadingComponents(bool mfsk, const Bytes& serialized) {
+    const char* name = mfsk ? "fading components (16-FSK CONNECT)" : "fading components (DBPSK CONNECT)";
+    auto cfg = mc_dpsk_presets::level8();
+    cfg.samples_per_symbol = 1024;
+    StreamingEncoder encoder;
+    encoder.setMode(protocol::WaveformMode::MC_DPSK);
+    encoder.setMCDPSKConfig(cfg);
+    encoder.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
+    encoder.setHandshakeMfskOnce(mfsk);
+    auto audio = withSilence(encoder.encodeFrame(serialized));
+    if (encoder.lastFrameWasHandshakeMfsk() != mfsk) {
+        std::cout << "FAIL: " << name << " encoder did not send the requested frame\n";
+        return false;
+    }
+    ultra::ota_channel_core::SimulatedChannel channel;
+    channel.setSeed(0x5a18u);
+    channel.configure(20.0f, ultra::ota_channel_core::ChannelType::AWGN);
+    channel.transmitFromA(audio);
+    audio = channel.receiveForB(audio.size());
+
+    StreamingDecoder decoder;
+    decoder.setLogPrefix("TEST");
+    decoder.setMode(protocol::WaveformMode::MC_DPSK, false);  // the idle responder hears the CONNECT cold
+    decoder.setMCDPSKConfig(cfg);
+    decoder.setDataMode(Modulation::DBPSK, CodeRate::R1_4);
+    float f0 = 0.0f, t0 = 0.0f;
+    if (decoder.getLastFadingComponents(f0, t0)) {
+        std::cout << "FAIL: " << name << " components valid before any frame\n";
+        return false;
+    }
+    feedInChunks(decoder, audio);
+    bool connect_seen = false;
+    while (decoder.hasFrame()) {
+        const auto r = decoder.getFrame();
+        if (r.success && v2::isConnectFrame(r.frame_type)) connect_seen = true;
+    }
+    float frequency = -1.0f, temporal = -1.0f;
+    if (!connect_seen || !decoder.hasLastFadingIndex() ||
+        !decoder.getLastFadingComponents(frequency, temporal)) {
+        std::cout << "FAIL: " << name << " connect=" << connect_seen
+                  << " index=" << decoder.hasLastFadingIndex() << " (no components)\n";
+        return false;
+    }
+    const float index = decoder.getLastFadingIndex();
+    // AWGN 20 dB from the bare encoder: frequency ~0.002 and temporal ~0.03 (DBPSK), both ~0.001-0.003
+    // (16-FSK). Through the production TX chain (TX filter, control clip, peak level) the index reads
+    // ~0.09 (docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md): that floor is the transmitter's, not the
+    // decoder's. 0.13 is the AWGN class boundary.
+    if (std::fabs(frequency + temporal - index) > 1e-4f || frequency < 0.0f || temporal < 0.0f ||
+        frequency >= 0.13f || temporal >= 0.13f) {
+        std::cout << "FAIL: " << name << " frequency " << frequency << " + temporal " << temporal
+                  << " vs index " << index << "\n";
+        return false;
+    }
+    std::cout << "PASS: " << name << " frequency " << frequency << " + temporal " << temporal
+              << " = index " << index << "\n";
+    return true;
+}
+
 int main() {
     setLogLevel(std::getenv("TEST_LOG") ? LogLevel::INFO : LogLevel::ERROR);
 
@@ -1257,6 +1319,8 @@ int main() {
                      data_serialized, v2::FrameType::DATA)) return 1;
     if (!runLoopback("robust connect", mc_dpsk_presets::robust(), Modulation::DQPSK,
                      connect_serialized, v2::FrameType::CONNECT)) return 1;
+    if (!runFadingComponents(false, connect_serialized)) return 1;
+    if (!runFadingComponents(true, connect_serialized)) return 1;
     if (!runEncoderRefusesDataOutsideCompact()) return 1;
     if (!runContinuousBurstLoopback()) return 1;
     if (!runControlFrameConstellationRetry(Modulation::DQPSK, Modulation::DBPSK)) return 1;

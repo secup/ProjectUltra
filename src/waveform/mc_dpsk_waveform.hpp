@@ -180,6 +180,7 @@ public:
     // Get fading index (0-1, higher = more fading)
     // Based on per-carrier signal magnitude variance
     float getFadingIndex() const override;
+    bool getFadingComponents(float& frequency, float& temporal) const override;
 
 
 private:
@@ -205,8 +206,12 @@ private:
     MultiCarrierDPSKDemodulator::MfskObservation last_mfsk_observation_;
     float pending_mfsk_snr_db_ = 0.0f;
     float pending_mfsk_fading_index_ = 0.0f;
+    float pending_mfsk_fading_frequency_ = 0.0f;
+    float pending_mfsk_fading_temporal_ = 0.0f;
     bool mfsk_fading_override_valid_ = false;
     float mfsk_fading_override_ = 0.0f;
+    float mfsk_fading_override_frequency_ = 0.0f;
+    float mfsk_fading_override_temporal_ = 0.0f;
     bool last_data_aided_snr_valid_ = false;
     float last_cfo_ = 0.0f;
 };
