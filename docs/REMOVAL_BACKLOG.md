@@ -679,7 +679,7 @@ a noise floor that does not follow the transmitter, as on the air; a bench whose
 reads every span at one SNR, so its channel SNR differs across waveforms by the span levels. The switch
 no longer reaches any pick (2026-12-11); whether that bench needs an equivalent is the operator's call.
 
-### R28. `ultra_tnc --ofdm-config` / `ofdm_config` (`OFDMConfigPreset`) — `QUEUED` (2026-12-11, Layer 9 slice 2)
+### R29. `ultra_tnc --ofdm-config` / `ofdm_config` (`OFDMConfigPreset`) — `QUEUED` (2026-12-11, Layer 9 slice 2)
 
 **Why dead:** parsed, stored, read by nothing. Since 2026-12-02 (StationCore) the TNC sets no OFDM
 config of its own; before that `createOFDMConfig` ignored it too ("the NVIS preset shares the same
