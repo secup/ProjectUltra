@@ -38,6 +38,23 @@ BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
 
+### BUG-OFDM-CHANNEL-SNR-HIGH-READS-LOW (open, 2026-12-11; tools/rig_snr_truth.py) — P3: an OFDM burst member's channel SNR reads ~0.5 dB low from 20 dB up
+
+- Evidence: GUI gate AWGN seed 42 with `--record`, each OFDM burst member's journaled `channel_db`
+  (`burst.frame`) against the truth `tools/rig_snr_truth.py` measures from the TX and RX recordings
+  (the truth itself reads the dial within 0.06 dB at 10-30 dB). Modem minus truth, mean of the burst
+  members: dial 20 -0.38 (n 8), 30 -0.47 (n 8), 20 with 7.3 Hz CFO -0.58, 20 with 50 ppm -0.46; at 10 dB
+  +0.31 (n 12) and +0.02 (with CFO and clock offset). Per-frame scatter about +-1 dB. Docs:
+  docs/RIG_SNR_PROCEDURE_2026_12_12.md.
+- Inside the channel meter's certified tolerance (1 dB bias, CTest SnrTruthOfdm, whose 32QAM rows read
+  -0.03..-0.14 dB), so no decision is wrong by more than its claim, and the low-SNR decisions (OFDM
+  entry at 0.5 dB) sit where the bias is ~0. Not yet explained: SnrTruthOfdm's channel rows do not show
+  it, the gate's members do. Suspects to test, in order: the members' LTS span vs the table's span level
+  per rung (QPSK R1/2, R2/3 here); a residual-CFO / timing term in the LTS pair difference that only
+  shows above ~20 dB; the gate's TX path (`--tx-model hardware`) vs the test's.
+- Next: the rig session (2026-12-12) gives the same comparison on hardware; then a SnrTruthOfdm row
+  at the gate's exact rung and dial.
+
 ### BUG-ENTRY-CAP-RAISES-RATE (open, 2026-12-11) — P3: `capInitialOFDMRate` raises a fading entry pick to QPSK R2/3
 **Where:** `waveform_selection.hpp:563`, the 4-argument `capInitialOFDMRate`: on QPSK, channel >= 18 dB and
 fading index >= 0.13 it returns R2/3 whatever the ladder picked, against its own contract ("never above
@@ -1457,6 +1474,18 @@ two `>/dev/null 2>&1` redirections pointed at files) and read the termination me
 theorise first — the harness is hiding the answer, not lacking one.
 
 ### BUG-PHYSICAL-SNR-RIG-REF (open, 2026-07-07) — P3: the physical in-band SNR read below the effective SNR on the IONOS bench
+
+**UPDATE 2026-12-11 (IONOS firmware source):** the "S:N-machine tracker" hypothesis is REFUTED. The
+IONOS firmware (github.com/ARSFI/HFSimulator, MIT; `AdjustS_N` in both the 2.03 sketch the rig ran in
+July and 2.06) sets the noise and signal mixer gains from the dial alone, from a fixed-amplitude noise
+source (`whiteOut.amplitude(.6452)`); the measured input level only feeds the display. Its noise floor
+is FIXED, so the gap cannot carry more IONOS noise than the training span. The dial is calibrated for
+a 1000 mV p-p sine at its input (the calibration comment: 150 mV rms at mixIQ1234 against 235 mV
+noise, +4.28 - 0.41 dB): S:N_true = dial + 20 log10(Vrms_in / 353.6 mV), so the channel SNR is
+dial + 20 log10(Vpp_peak / 1000 mV) - 1.29 dB for every waveform. In July the receiver was a Mac
+(USB Sound Blaster, CoreAudio, no capture processing), so the remaining suspect is our own gap
+measurement on real audio. The 2026-12-12 rig session measures the noise per span (chirp, gap,
+training, data) from the recordings (`tools/rig_snr_truth.py`, docs/RIG_SNR_PROCEDURE_2026_12_12.md).
 
 **UPDATE 2026-12-06 (triage):** no longer display-only: the physical reading caps the fading entry pick
 (`boundByPhysicalEvidenceDb`, `connection_policy_connect_snr.hpp:391-411`) and feeds the connect pool;
