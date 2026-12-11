@@ -236,3 +236,120 @@ Conclusion and change to the plan:
   separately (its decoder index moved with the filter by +0.06-0.09 on AWGN, the frequency part's share
   cannot be split without the decoder's components), and Good below 20 dB. A measurement build that logs
   both components (a decoder accessor, no behaviour change) is the next step after the landing.
+
+## Addendum 2: preconditions for any behaviour change (review round 2, 2026-12-11)
+
+Target (operator, 2026-12-11): the design point is a WIDE 2.8 kHz receive filter; the modem must still
+work behind narrower ones. Everything below is stated for 2.8 kHz first.
+
+### (3) Filter widths: one temporal table covers them; the ISI term only when a filter edge sits on a carrier
+
+`LOW_IF_CHEB` (6-pole Chebyshev-I, 1 dB ripple per section, so up to ~2 dB across the band: a
+crystal-filter-like, pessimistic shape - a DSP radio's filter is likely flatter, so these raw-index rises
+are an upper estimate). 20 and 30 dB, 60 CONNECTs per cell. Carriers at 500-2500 Hz; the Chebyshev's
+response at the 8 carriers is in brackets.
+
+| filter | width | raw index AWGN, DBPSK / 16-FSK | temporal estimate AWGN (median) | Good / Moderate detected on the temporal null |
+|---|---|---|---|---|
+| none | - | 0.089-0.090 / 0.090 | 0.034-0.035 | 98 / 100 % |
+| C 100-2900 | 2.8 kHz | 0.130-0.131 / 0.166 | 0.033-0.034 | 98 / 100 % |
+| C 200-3000 | 2.8 kHz | 0.133-0.135 / 0.172 | 0.034-0.035 | 98 / 100 % |
+| C 200-2800 | 2.6 kHz | 0.134-0.135 / 0.178-0.179 | 0.032-0.034 | 97 / 100 % |
+| C 300-2700 | 2.4 kHz | 0.119-0.120 / 0.147 | 0.037-0.038 | 97 / 100 % |
+| C 300-2400 | 2.1 kHz (top carrier -3.9 dB) | 0.230-0.234 / 0.246 | 0.034-0.038 | 97 / 100 % |
+| C 400-2500 | 2.1 kHz centred | 0.135 / 0.157 | 0.038-0.039 | 97 / 100 % |
+| C 500-2500 | 2.0 kHz, edges ON the outer carriers | 0.156 / 0.180-0.181 | 0.061 | 99 / 100 % |
+| F 500-2500 (brick) | 2.0 kHz, edges ON the outer carriers | 0.333-0.335 / 0.373 | 0.086-0.089 | 100 / 100 % |
+
+(Null = every AWGN CONNECT behind every filter, q99 0.089; Good's temporal p05 is 0.098-0.108 behind every
+filter.)
+
+- 2.8 kHz (the target) and every common width down to 2.1 kHz: the temporal AWGN null is 0.033-0.039,
+  the same as with no filter - ONE table covers them, with ~0.06 of margin to Good's 5th percentile.
+- The ISI term appears only when a filter edge falls ON a carrier (500-2500, both edges at the outer
+  carriers): 0.061 with analog skirts, 0.089 with the brick wall - then the null's q99 meets Good's p05.
+  It is not a width effect (300-2400 cuts the top carrier by 3.9 dB and adds nothing): it is the edge
+  carriers' symbols borrowing energy from their neighbours. Proposed handling, to be measured with the
+  accessor: aggregate the per-carrier temporal values by their MEDIAN (or trimmed mean) across the 8
+  carriers instead of the mean - two edge carriers then cannot move it - rather than a separate table.
+
+### (1) Every consumer of the CONNECT fading index / class (source 39f0e37d)
+
+Read-only audit; the rows marked (v) were re-verified by reading the line. "entry" =
+`entryClassificationFadingIndex` (raw - 0.129/sqrt(N_eff), Moderate removed: effective AWGN boundary
+0.259 at N_eff = 1, 0.22 at 2); "coh" = `coherenceAdjustedFadingIndex` (below 0.13 it returns the raw value
+and ignores the coherence verdict (v), connection_policy_channel.hpp:101).
+
+| # | consumer | file:line | reads | what an AWGN <-> fading flip changes |
+|---|---|---|---|---|
+| 1 | responder entry pick | connection_handlers.cpp:257-296 | entry -> coh | OFDM floor 0.5 = 0.5 since 1d51f0b0: none; MC-DPSK rung: 16-FSK vs 16-FSK-F crossover -11 / -12 dB (connection_policy_selection.hpp:245-262 (v)) - only a channel at [-12, -11) dB |
+| 2 | AUTO waveform | connection_handlers.cpp:354 | coh | none (0.5 = 0.5) |
+| 3 | OFDM entry rung (ladder column) | connection_handlers.cpp:363; waveform_selection.hpp:294-301 | coh -> `classifyFading` | AWGN vs Good column: QPSK R2/3 12 vs 15, R3/4 15 vs 20, 8PSK R2/3 16 vs 17; 16QAM-64QAM AWGN column DISABLED (rung_catalog.hpp:134-140 (v): "the hazard is the classifier") vs Good 26-32. An AWGN read enters higher at 12-20 dB but tops out at 8PSK R2/3 |
+| 4 | initial rate cap | connection_handlers.cpp:384; waveform_selection.hpp:563-566 (v) | coh >= 0.13 | fading + QPSK + >= 18 dB caps at R2/3; AWGN keeps R3/4 (500 Hz too) |
+| 5 | CONNECT CW count | connection_handlers.cpp:489 | entry | AWGN and Good share the 0.1 Hz design Doppler (Tc 4.23 s): none |
+| 6 | initiator `negotiateMode` | connection_handlers.cpp:1461-1475 | entry -> coh | as #2 |
+| 7 | waveform follow `sessionLadderPick` | connection_follow.cpp:255-291 | entry -> coh | as #1 + #3 + #4; an AWGN read also disables the coherence verdict, so the Moderate floor (11.5 dB) and column never apply |
+| 8 | MC-DPSK lowest rung | connection_follow.cpp:126-128, 177-179 | #7's rung | [-12, -11) dB: 16-FSK allowed vs floor at 16-FSK-F |
+| 9 | MC->OFDM crossing CW | connection_follow.cpp:390-394 | coh(raw) | only a Moderate verdict that an AWGN read suppresses (0.5 Hz / 846 ms shortening) |
+| 10 | MODE_CHANGE CW + wire byte | connection_handlers.cpp:1116-1127 | coh(raw); raw on the wire | as #9; wire byte display-only at the peer |
+| 11 | probe / climb payload gates, RX rung prior CW | connection_rate.cpp:797, 847, 1933-1937 | coh(raw) | as #9 |
+| 12 | zero-progress resend hold | connection_rate.cpp:1415-1426; connection_policy_arq.hpp:269-276 | measured Doppler, else design Doppler of coh(raw) | AWGN = Good 0.1 Hz: none (except a suppressed Moderate verdict) |
+| 13 | control retry spacing | connection_session.cpp:721, 785 | as #12 | as #12 |
+| 14 | connect-SNR pool Tc / N_eff / wire freshness | connection.hpp:918-1003 | as #12 | AWGN = Good: none. Its comment "AWGN class => UINT32_MAX" (connection.hpp:917 (v)) does not match the derivation the audit traced (4230 ms) - to confirm |
+| 15 | tone-ACK staircase | tone_ack_staircase.hpp:88 (v) | RAW median of the last 5 readings >= 0.13 | ACK symbol length: AWGN 12 ms from +1 dB on its sweep axis, fading only from 13 dB (25 ms between) - e.g. a 408 ms vs 850 ms ACK at 1-13 dB |
+| 16 | OFDM LTS index publication | streaming_decoder.hpp:2162-2169 | `kFadingAwgnMax` as a config | not a class consumer: when the LTS index publishes at all |
+| 17 | CONNECT_ACK wire (data + tone) | connection_handlers.cpp:534, 548, 576; connect_ack_tone.hpp:76-78 | entry | initiator decodes it for display only (connection_handlers.cpp:628) |
+
+Display / log only: app.cpp:278-288 and 724-773; station_core.cpp:360-366; the log lines in
+connection_handlers.cpp and connection_data.cpp; trace / replay / session summary.
+Not consumers: the Wiener priors (the decoder's own coherence verdict and LTS delay), the latent
+controller / theta columns, `EvmRateSelector`, LLR / noise priors, the ARQ window.
+Dead outside tests: `recommendWaveformAndRate` (waveform_selection.hpp:586, modem_mode.cpp:458),
+`selectLadderRung` / `selectLadderRungPaprCorrected` / `mcDpskLadderRung` / `ofdmEntryFloorFor`,
+`ofdmFollowFloorShiftDb`, `connectSelectionSnrDb` / `dialEquivalentSnrDb` - so `ofdmEntryFloorGoodDb` 2.0
+and the follow's 2.5 / 5 no longer drive anything (CLAUDE.md still quotes them).
+
+Risks the switch must respect:
+- **#3 / #4 are the unlock hazard.** The 16QAM+ AWGN column is disabled BECAUSE this classifier was not
+  trusted. A temporal test that classes more links AWGN lowers the connect pick on high-SNR fading links
+  that read AWGN (8PSK R2/3 instead of 16QAM+ at >= 26 dB) and lifts the R2/3 cap; one that classes more
+  links fading does the reverse. Re-enabling the AWGN 16QAM column is a separate decision, only after the
+  temporal test's miss rate on fading is measured at those SNRs.
+- **coh below 0.13 ignores the coherence verdict (#7, #9-#13):** a fading link read as AWGN can never be
+  Moderate. The temporal test lowers that risk (Good 97-98 %, Moderate 100 % detected) but does not remove it.
+- **Two boundaries today:** the connect pick classes at 0.259 (shrunk), the session consumers (#9-#15) at
+  raw 0.13 - the same reading can be AWGN at entry and fading in the session. The CFAR test must replace
+  BOTH (one function, the pooled null), or the split stays.
+- Inferred by the audit, NOT verified by a run (check in a session log before relying on them): in-session
+  OFDM burst data never refreshes `fading_index_` / the coherence verdict (burst members skip the
+  per-frame delivery, streaming_burst_interleave.cpp:1403-1409 (v) - whether that is the only feed is the
+  open part); MC-DPSK sessions may keep re-feeding the latched CONNECT index into the pool; MODE_CHANGE's
+  first send puts the ungated raw index on the wire, its retries the gated one.
+
+### (2) The temporal null at low SNR (-8..10 dB), both frames - after the landing
+
+Needs the decoder's temporal component itself (the index - proxy estimate above is only valid where
+noise does not bias the proxy, i.e. at high SNR). Plan: the measurement-only accessor (frequency and
+temporal components, MC-DPSK demodulator -> StreamingDecoder, no behaviour change), then the AWGN-only
+table run as in the null table above (seed bases 11-15, every dial dB -8..30, 40 CONNECTs) for both
+frames, evaluated on seeds 1-5 and behind C 100-2900 / C 300-2400 / C 500-2500, with the median-across-
+carriers variant alongside.
+
+### (4) KNOWN_BUGS entry (draft; to be filed with the change)
+
+### BUG-FADING-INDEX-IF-FILTER (OPEN) - P2: a clean channel behind a real IF filter reads as fading
+
+The MC-DPSK CONNECT fading index adds the frequency CV of the per-carrier (per-tone) magnitudes to the
+temporal CV. A receiver's IF/SSB filter shapes the carriers' amplitudes (ripple, skirts), so the frequency
+CV measures the station's filter, not the channel. Simulated (`lowsnr_floor --connect`, a 6-pole
+Chebyshev-I IF model, AWGN 20-30 dB): the raw index reads 0.130-0.135 (DBPSK) / 0.166-0.172 (16-FSK)
+behind a 2.8 kHz filter, 0.230-0.246 behind a 300-2400 Hz one, 0.33-0.37 with a filter edge on the outer
+carriers - against 0.090 with no filter and the 0.13 AWGN boundary. Effect today: every in-session
+consumer that reads the raw index against 0.13 treats the clean link as fading - the tone-ACK staircase
+(longer ACKs: a 408 ms ACK becomes 850 ms at 1-13 dB), the coherence-adjusted CW / resend pacing - while
+the connect pick, which shrinks the reading by 0.129/sqrt(N_eff) first, still classes AWGN behind 2.8 kHz
+at N_eff = 1 and flips to fading behind 300-2400 once two readings are pooled. The OTASim gate's
+`--rx-filter` (a flat windowed sinc) does not show it unless its cutoff sits on a carrier. Fix (design:
+docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md): class AWGN vs fading on the temporal CV alone (a static
+filter cannot make a carrier's power vary in time), against a CFAR null table per frame type and measured
+SNR, in one function for the connect pick and the session.
