@@ -981,6 +981,18 @@ into, so host-side timings carry no remote-link delay.
 attached by host:port: short, reconnect and short again, all PASS on the same two TNC processes (AWGN
 10 dB; connects 6.3-7.6 s, as the self-started rig). Not run on the hardware rig yet; the IONOS path
 is covered by ionos_ctl's own stand-in test below.
+## 2026-12-10: L7 slice 3 - dead rate-control state removed (identity)
+
+**What.** From the L7 inventory: `updateRxAuthorityCommand` loses three parameters, `quality` and `full_crater`
+(never read in its body) and `delivered_fraction` (it set `k` only when the group size was unknown, and there `k`
+reaches only the LATENT-RATE log). `Connection::consecutive_escape_drops_` is gone: every escape drop
+incremented it and ACK progress and QSO boundaries reset it, but no code read it, although its comment said it
+bounded a collapse episode. The test hooks and the checks that pinned the counter went with it (40 hook calls
+rewritten mechanically; three direct test calls by hand, one of which would otherwise have converted a float
+quality into `delivered_frames` silently).
+
+**Proof.** The engine-trace fixtures replay record for record (every rate decision unchanged); ctest 209/209.
+The only visible change: with no group size, the LATENT-RATE log prints k as all-or-nothing.
 ## 2026-12-10: L7 shadow D1 - what the receiver knew at each tone ACK, from the engine traces
 
 **What.** `trace::extractObservations` (`src/protocol/engine_trace_observations.{hpp,cpp}`, offline only:
