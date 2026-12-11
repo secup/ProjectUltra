@@ -87,8 +87,23 @@ against 0.090 with no filter and the 0.13 AWGN boundary):
 | 300-2400 Hz | 0.230-0.246 | (same range, both frames) |
 | filter edge on the outer carriers | 0.33-0.37 (both frames) | |
 
-The decoder's own components (2026-12-11 accessor) read 0.03 / 0.004 with no TX chain: the ~0.09
-no-filter floor comes from the TX chain.
+**UPDATE 2026-12-11 (win/cfar-table):** the ~0.09 no-filter floor was `lowsnr_floor`'s own receive
+FIR (the in-band reference FIR, which no production receiver or OTASim station runs), not the TX chain.
+The tool no longer applies it (`LOW_RXBP=1` restores it). Without it, the production TX chain reads
+0.0385 = 0.0035 freq + 0.0350 temporal on DBPSK and 0.003 on 16-FSK (30 dB AWGN). The table above
+includes the FIR. Re-measured without it (30 dB, 5 trials, index = freq + temporal):
+
+| filter | DBPSK | 16-FSK |
+|---|---|---|
+| none | 0.039 = 0.004 + 0.035 | 0.003 = 0.000 + 0.003 |
+| 100-2900 / 200-3000 | 0.101-0.102 = 0.065 + 0.035 | 0.128-0.136 = 0.063 + 0.065-0.072 |
+| 300-2400 | 0.202 = 0.162 + 0.041 | 0.209 = 0.098 + 0.111 |
+| 500-2500 | 0.125 = 0.080 + 0.045 | 0.142 = 0.064 + 0.078 |
+
+On DBPSK the temporal term does not depend on the filter (0.035-0.045). On 16-FSK it does: one tone per
+symbol turns the filter's gain across the tones into time variation. "Temporal alone" therefore holds
+for DBPSK only. For 16-FSK the temporal statistic must first normalise each tone by its own mean power
+(a src/psk change; ping mac dev first).
 
 **Effect.** Every in-session consumer that reads the raw index against 0.13 treats the clean link as
 fading: the tone-ACK staircase (a 408 ms ACK becomes 850 ms at 1-13 dB) and the coherence-adjusted
@@ -97,7 +112,7 @@ behind 2.8 kHz at N_eff = 1; behind 300-2400 it flips to fading once two reading
 The OTASim gate's `--rx-filter` (a flat windowed sinc) does not show it unless its cutoff sits on a
 carrier.
 
-**Fix** (design: docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md): class AWGN vs fading on the temporal CV
+**Fix** (design: docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md, branch win/cfar-fading-index-design): class AWGN vs fading on the temporal CV
 alone (a static filter cannot make a carrier's power vary in time). Test it against a CFAR null table
 per frame type and measured SNR, in one function for the connect pick and the session.
 **Next:** the low-SNR temporal null table (-8..30 dB, both frames, three filter widths, median variant).

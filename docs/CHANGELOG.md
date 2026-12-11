@@ -428,6 +428,46 @@ on the payload constellation, so no derived reason exists for a rung input.
   10 EngineTraceFixture replays, ProtocolHarness, OfdmCompactFrame and ResetFeedRaceListener.
 
 ---
+## 2026-12-11: lowsnr_floor: no receive FIR (it made the "0.09 floor"); the fading index's two terms per CONNECT
+
+**What was wrong:** `tools/lowsnr_floor` ran the received audio through the in-band reference FIR
+(`in_band::coefficients()`, 101 taps, 50-2950 Hz). The production receive path has no band filter
+(`ModemEngine::rebuildFilters`, TX only), and OTASim's receiver hears its audio unfiltered (OTASim uses
+the FIR only to measure a noise loop's power). The FIR's gain is not flat over the 500-2500 Hz carriers.
+
+Measured with the new per-CONNECT components (30 dB AWGN, 5 trials; index = frequency + temporal):
+
+| chain | DBPSK | 16-FSK |
+|---|---|---|
+| default, with the FIR (before) | 0.090 = 0.055 + 0.035 | 0.090 = 0.044 + 0.046 |
+| no peak control | 0.078 (temporal -0.010) | unchanged (constant envelope) |
+| no blanker / CFO 0 | unchanged / -0.003 | unchanged / -0.003 |
+| no FIR (now) | 0.0385 = 0.0035 + 0.0350 | 0.0029 = 0.0001 + 0.0028 |
+
+The "~0.09 high-SNR floor" (BUG-FADING-INDEX-IF-FILTER; the CFAR design on win/cfar-fading-index-design) was this tool's FIR. The
+production chain reads 0.0385 / 0.003, the encoder-direct CTest 0.030 / 0.004. Decode rates are the same
+with and without it (CONNECT, AWGN -12..-4 dB, 20 trials: DBPSK 0/0/0/0/0, 16-FSK 11/20/20/20/20 both ways).
+
+**Changed (tools only):**
+- No receive FIR by default; `LOW_RXBP=1` restores it.
+- `LOW_FIDX` lines add the index's two terms (`StreamingDecoder::getLastFadingComponents`):
+  `FIDX,frame,snr,seed_base,trial,index,reading,frequency,temporal`.
+
+**Behind an IF filter, re-measured without the FIR** (`LOW_IF_CHEB`, 6-pole Chebyshev 1 dB, 30 dB):
+
+| filter | DBPSK | 16-FSK |
+|---|---|---|
+| 100-2900 | 0.102 = 0.066 + 0.036 | 0.136 = 0.063 + 0.072 |
+| 200-3000 | 0.101 = 0.065 + 0.035 | 0.128 = 0.063 + 0.065 |
+| 300-2400 | 0.202 = 0.162 + 0.041 | 0.209 = 0.098 + 0.111 |
+| 400-2500 | 0.092 = 0.055 + 0.038 | 0.102 = 0.051 + 0.051 |
+| 500-2500 | 0.125 = 0.080 + 0.045 | 0.142 = 0.064 + 0.078 |
+
+- On DBPSK the temporal term is filter-immune (0.035-0.045).
+- On 16-FSK it is NOT: each symbol rides one of 16 tones, so the filter's gain across the tones becomes
+  time variation (0.003 -> 0.05-0.11). The CFAR design's "temporal alone" holds for DBPSK only. For 16-FSK
+  the temporal statistic must first normalise each tone by its own mean power (a demodulator change,
+  src/psk). BUG-FADING-INDEX-IF-FILTER updated.
 
 ## 2026-12-11: The sending station's channel class is "unmeasured", never AWGN; the codeword count is the one both ends agree on
 

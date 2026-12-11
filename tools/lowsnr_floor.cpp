@@ -14,10 +14,14 @@
 //     session sends a window; frames decoded are counted (N per trial).
 //   --seed-base S: offsets every trial's channel seed (independent runs of the same case; --connect too).
 // --connect: the CONNECT frames' decode rate, reading and fading index (mean+-sd and p05/p50/p95 over the
-//   decoded CONNECTs); LOW_FIDX=1 also prints every reading to stderr as FIDX,frame,snr,seed_base,trial,index,reading
-//   (reading: the CONNECT's data-aided in-band SNR, -99 when unmeasured).
+//   decoded CONNECTs); LOW_FIDX=1 also prints every reading to stderr as
+//   FIDX,frame,snr,seed_base,trial,index,reading,frequency,temporal
+//   (reading: the CONNECT's data-aided in-band SNR, -99 when unmeasured; frequency + temporal: the
+//   index's two terms, StreamingDecoder::getLastFadingComponents, -1 when not published).
 //   stderr: "# cfo_step redecodes= adopted=" summed over the run.
 // LOW_IF=LO-HI: the receiving radio's IF filter (e.g. 1250-1750) in every mode.
+// LOW_RXBP=1: also the in-band reference FIR on the received audio (the pre-2026-12-11 behaviour;
+//   no production receiver has it).
 #include "ultra/in_band.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/modem_engine.hpp"
@@ -137,7 +141,14 @@ static std::vector<float> receiveThroughChannel(std::vector<float> audio, float 
             audio.swap(y);
         }
     }
-    {
+    // No receive band filter: the production receive path has none (ModemEngine::rebuildFilters, the
+    // TX only) and OTASim's receiver hears its audio unfiltered. Until 2026-12-11 this tool ran the
+    // received audio through the in-band reference FIR (101 taps, 50-2950 Hz): its gain is not flat
+    // over the 500-2500 Hz carriers, so it alone read as a 0.05 frequency CV on every CONNECT (and
+    // 0.045 temporal on 16-FSK, whose tone hopping turns a static gain shape into time variation) -
+    // the "0.09 high-SNR floor"; decode rates are unchanged (-12..-4 dB, 20 trials). LOW_RXBP=1 puts
+    // it back, for comparison with older numbers.
+    if (std::getenv("LOW_RXBP") && std::getenv("LOW_RXBP")[0] == '1') {
         const auto& taps = ultra::in_band::coefficients();
         std::vector<float> y(audio.size(), 0.0f);
         const size_t L = taps.size(), d = L / 2;
@@ -256,9 +267,12 @@ static int runConnect(int trials, float cfo, ota_channel_core::ChannelType ch_ty
                             fades[si].push_back(f);
                             fcar_index = f;
                             if (trace_fidx) {
-                                std::fprintf(stderr, "FIDX,%s,%.1f,%llu,%d,%.4f,%.2f\n", mfsk ? "fsk" : "dbpsk",
+                                float fq = -1.0f, tm = -1.0f;
+                                if (!dec.getLastFadingComponents(fq, tm)) fq = tm = -1.0f;
+                                std::fprintf(stderr, "FIDX,%s,%.1f,%llu,%d,%.4f,%.2f,%.4f,%.4f\n", mfsk ? "fsk" : "dbpsk",
                                              snrs[si], static_cast<unsigned long long>(g_seed_base), t, f,
-                                             r.has_mcdpsk_data_aided_snr_db ? r.mcdpsk_data_aided_snr_db : -99.0f);
+                                             r.has_mcdpsk_data_aided_snr_db ? r.mcdpsk_data_aided_snr_db : -99.0f,
+                                             fq, tm);
                             }
                             fade_sum[si] += f;
                             fade_sq[si] += f * f;
