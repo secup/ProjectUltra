@@ -563,11 +563,7 @@ Modulation Connection::robustControlModulation() const {
 // capped like every other credited probability, on the same geometry the latent controller prices.
 float Connection::evmPredictedGoodput(const LatentRateController::RungGeometryTable& geometry,
                                       uint8_t rung) const {
-    if (rung >= kRungIdxCount || !geometry[rung].valid()) return 0.0f;
-    const float p =
-        std::min(evm_selector_.successProb(rung), LatentRateController::kCapProb);
-    return geometry[rung].useful_bytes_per_frame *
-           static_cast<float>(geometry[rung].frames_per_cycle) * p / geometry[rung].cycle_s;
+    return ofdm_rate_.evmPredictedGoodput(geometry, rung);
 }
 
 bool Connection::peerDecodesRobustControl() const {

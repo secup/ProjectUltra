@@ -474,6 +474,7 @@ add_library(ultra_core STATIC
     src/protocol/engine_trace_replay.cpp
     src/protocol/engine_trace_decisions.cpp
     src/protocol/engine_trace_observations.cpp
+    src/protocol/ofdm_rate_authority.cpp
     src/protocol/off_air_file.cpp
     src/protocol/compression.cpp
     src/gui/image_util.cpp

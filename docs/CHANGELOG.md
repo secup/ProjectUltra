@@ -1160,6 +1160,32 @@ into, so host-side timings carry no remote-link delay.
 attached by host:port: short, reconnect and short again, all PASS on the same two TNC processes (AWGN
 10 dB; connects 6.3-7.6 s, as the self-started rig). Not run on the hardware rig yet; the IONOS path
 is covered by ionos_ctl's own stand-in test below.
+## 2026-12-10: L7 shadow D2a - the OFDM rung decision extracted into OfdmRateAuthority (identity)
+
+**What.** `Connection::updateRxAuthorityCommand`'s decision (the latent controller's seed and update, the EVM
+selector's climb / hold-must-pay / dead-rung veto / demotion, the startup probe, the 500 Hz climb rule and
+ceiling, the flat-fading hold) moved into `OfdmRateAuthority::decide` (`src/protocol/ofdm_rate_authority.{hpp,cpp}`)
+as a mechanical rename of the same code. Its inputs are explicit:
+- `OfdmRateObservation`: the group's outcome (k of M, all_ok, geometry proven), its frames' decoding SNR in
+  today's form (EVM dB and per-carrier readings), their within-frame motion, the time. It reads no channel
+  SNR (the path never did); a channel-SNR field joins it in the one-scale SNR rework.
+- `OfdmRateSession`: the current rung, the bandwidth, the data modulation and cw, the operator pins.
+- No `Connection`: a candidate rung's priced geometry and whether a switch carries an anchor depend only on the
+  bandwidth and the rung, so `latentRateCandidateGeometry(narrow, ...)` and `rateSwitchCarriesAnchor(narrow, ...)`
+  became free functions beside the authority (the `Connection` methods of those names delegate).
+- `OfdmRateShared`: the state other Connection code also reads or resets (the command, the steady flag, the
+  latent seed rung, the startup probe's flags), by reference, so `connection.cpp`, `connection_handlers.cpp`
+  and `connection_follow.cpp` are untouched.
+The authority owns the latent controller, the EVM selector, the clean streak, the within-frame steadiness ring
+and the verdict clock (formerly `latent_ctl_`, `evm_selector_`, `rx_auth_clean_streak_`, `recent_group_*`,
+`goodput_last_verdict_*`). `failClosedLatentStartupProbeUnknown` and `evmPredictedGoodput` delegate to it.
+`LatentRateCandidateGeometry` moved to the new header. The guards (not connected, OFDM channel not measured)
+stay in `updateRxAuthorityCommand`.
+
+**Proof.** ctest 230/230: the ten engine-trace fixtures replay record for record (every tone-ACK word and
+clock query in order), `L7Decisions_*` and `L7Observations_*` identical, `ConnectionAdaptive` and
+`RxAuthority` pass. GUI smoke (Good 20 dB, seed 42, R3/4, 21 KB, Windows): PASS, 2 file CRCs OK, 2620 bps in 82 s.
+
 ## 2026-12-10: L7 slice 3 - dead rate-control state removed (identity)
 
 **What.** From the L7 inventory: `updateRxAuthorityCommand` loses three parameters, `quality` and `full_crater`
