@@ -44,9 +44,10 @@ public:
 
     // Arbitrate a chirp-measured CFO against the tracked value, using the chirp's
     // CORRELATION as confidence. A multipath-distorted (low-correlation) chirp reads a false CFO,
-    // so a large jump is rejected to the tracked value — at EVERY stage including the pre-connect
-    // PING, so a phantom never establishes — and an already-established CFO is additionally
-    // protected on a connected link (signal_policy::limitConnectedCFODrift, logging the clamp).
+    // so a large jump is rejected to the tracked value — at EVERY stage including the handshake
+    // (not connected), so a phantom never establishes — and an already-established CFO is
+    // additionally protected on a connected link (signal_policy::limitConnectedCFODrift, logging
+    // the clamp).
     // Returns the accepted CFO; does NOT store (the caller applies any diag override, then stores).
     //
     // Beyond the chirp's multipath phantom bound (INV-CFO-007, `phantom_bound_hz`,

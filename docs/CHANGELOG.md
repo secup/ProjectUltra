@@ -13,6 +13,69 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Sync and acquisition, dead code and stale comments (Layer 2 slice 1)
+
+Behaviour-neutral (replay corpus IDENTICAL, TX golden bit-exact). Scope: `src/sync/` and the sync
+parts of `streaming_sync_acquisition.cpp`.
+
+**What was dead, and why:**
+- `signal_policy::kMinBurstContinuationLLR` (2.0): no reference anywhere (DECISION_CONSTANTS_REGISTER
+  already listed it dead).
+- `frame_arrival_policy::SuccessfulFrameUpdate::had_previous_prediction`: written by
+  `updateOnSuccessfulFrame`, read nowhere in src, tools or tests.
+- `SyncController::last_frame_arrival_error_valid_` (private): written in three places, never read.
+- `SyncController::detectFullAnchorFallback`'s `search_start` and `min_search` parameters: its body never
+  read them. With them went the two ring positions that existed only to be passed there:
+  `SearchWindowResult::search_start` and `StreamingDecoder::SyncSearchAttempt::search_start` (and the
+  `absoluteToRingLocked` call, a const read, that filled the latter on a deferred replay).
+- Two copies of the search backtrack (a local `SEARCH_BACKTRACK = 9600` in `rejectReplayedSyncLocked`,
+  the chirp hint's `+ 9600` lead) now read `SyncController::kSearchBacktrackSamples` (9600).
+- Unused includes: `<cstring>` in `sco_tracker.hpp`, `<cstdlib>` in `sync_controller.cpp`; an orphan
+  comment ("Observability counters ...") with no code under it at the end of
+  `streaming_sync_acquisition.cpp`.
+
+**Stale comments fixed** (they now say what the code does):
+- PING/PONG (removed 2026-12-10, b5c89447): the acquisition range's "PING's chirp signature"
+  (`cfo_acquisition.hpp`; it is `streaming_frame_policy::chirpSignatureReal`), the chirp clamp "at the
+  pre-connect PING" (`cfo_tracker.hpp`, `signal_policy::limitConnectedCFODrift`: the handshake), and in
+  `streaming_sync_acquisition.cpp` the dual-listen notes, the inter-chirp gap's false-alarm reference
+  (`ping_gap_spectral::kFalseAlarmProbability`), the chirp-span sample's anchor list, the chirp lift
+  bound ("the most a chirp is lifted"; the PING's measurement kept, marked removed) and the chirp-trust list.
+- Differential OFDM and removed instrumentation: the WARM position gate's "~0.15 at DQPSK R1/4", the
+  full-anchor fallback's "control (non-coherent) threshold" (it is the cold-window rule,
+  `lightSyncThresholds` without a window) and "§16 phase-5 trace" / "Instrumentation".
+- `chirp_sync.hpp`: "repeated 2-3 times, ~1.5 s" (one up- and one down-chirp, 1.2 s wideband); "works
+  reliably down to -20 dB SNR" (no measurement backs it); the down-chirp search length "avoids the slow
+  time-domain fallback" (deleted 2026-12-06, BUG-CHIRP-TD-COARSE-GRID; the comment now states the
+  window); a test-harness Hilbert note; wideband-only frequencies on the shared generator and templates.
+- `signal_policy::connectedAnchorCFOSeed`: "the per-frame LTS refine is gated off on fading
+  (cv >= 0.20)" - that gate went 2026-11-08 (BUG-LTS-CFO-SEED-GATE); the LTS correction leaves a
+  certified prior alone (`lts_cfo_update.hpp`, K -> 0).
+- `SyncRingBuffer` "owns the running noise-floor estimate" (deleted 2026-12-06); `sync_controller.hpp`'s
+  `frame_v2.hpp` include note and its "MODE_CHANGE_ACK" example (no such frame type); `cfo_tracker.cpp`'s
+  caller (`syncCfoForAcceptedSync`, not `searchForSync`); the search-size notes (a "~24k" light window:
+  it is `LIGHT_SEARCH_SIZE`, 9600, unless the warm cadence plan sizes it; and "the thresholds are scaled
+  from" it: since 2026-12-11 it only decides which window is warm, and the ratio is logged); the
+  narrowband MC-DPSK carriers (1289-1711 Hz); the noise law's CTest (StreamingSignalPolicy).
+
+**Kept, with the reason:**
+- `DualChirpResult::gap_error_samples` (`chirp_sync.hpp`): read only by `src/waveform` to fill
+  `SyncResult::gap_error_samples`, which nothing reads; both go together in Layer 3's slice.
+- `SuccessfulFrameUpdate::within_tight_window` (CTest StreamingBufferPolicy reads it),
+  `SyncController::reset()` (test-only by design), `last_frame_arrival_error_samples_` (the arrival
+  DEBUG log reads it).
+- `acquisition_mode.hpp`'s comment block with no code under it: the REMOVAL_BACKLOG keeps the deleted
+  500 Hz switches' documentation there.
+- Standard includes in the headers: a translation unit can lean on them (`modem_engine.cpp` calls
+  `std::getenv` without `<cstdlib>`).
+
+**Verified:** fresh Release configure + build; CTest TxGolden passes and `tools/tx_golden_compare.sh`
+against the base build (0ca09353): TX IDENTICAL, 238 cases; replay corpus (`tools/replay_corpus.sh -j 2`,
+base vs this build): IDENTICAL, 32/32 bundles SAME, 476 frames; `ctest -j3`: 251/251 pass (incl. the
+EngineTraceFixture replays and ProtocolHarness).
+
+---
+
 ## 2026-12-11: ResetFeedRaceGroupSize scores its race, not the machine's speed (test fix)
 
 **What broke:** the Sanitizer (linux) CI job failed `ResetFeedRaceGroupSize`: "1 of 2 bursts whole

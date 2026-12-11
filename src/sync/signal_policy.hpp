@@ -16,7 +16,6 @@ namespace signal_policy {
 inline constexpr float kMinLLRForSingleCWDecode = 1.5f;
 inline constexpr float kMinLLRForEscalation = 1.5f;
 inline constexpr float kMinPreSyncLLR = 1.5f;
-inline constexpr float kMinBurstContinuationLLR = 2.0f;
 inline constexpr float kNearZeroLLR = 0.1f;
 inline constexpr float kMaxErasureLikeFraction = 0.30f;
 // SHAPE-BASED false-lock rejection: the fraction of
@@ -198,7 +197,7 @@ inline double connectedSearchPassFalseLockBudget(size_t step_samples, double sam
 // No fitted parameter. Measured (detectDataSync on band-limited noise, 2000 passes per point):
 // 500 Hz (n_sym 23) P(>=0.50) 0.065 / P(>=0.55) 0.017 / P(>=0.60) 0.0015 against 0.083 / 0.020
 // / 0.0036; wideband (n_sym 64.5) P(>=0.35) 0.011-0.016 / P(>=0.40) 0.0010 against 0.016 / 0.0013.
-// CTest SignalPolicy pins the law against detectDataSync on noise.
+// CTest StreamingSignalPolicy pins the law against detectDataSync on noise.
 inline double ltsPairNoiseExceedance(double t, double n_sym, double region_symbols) {
     if (!(t > 0.0) || n_sym <= 1.0 || region_symbols <= 0.0) return 1.0;
     if (t >= 1.0) return 0.0;
@@ -383,9 +382,9 @@ inline CFODriftDecision limitConnectedCFODrift(bool connected,
 
     // Reject a large CFO jump we cannot trust and KEEP the tracked value. Two triggers:
     //  (1) LOW-CONFIDENCE chirp (correlation < kChirpTrustCorr): a fade-jittered chirp peak
-    //      manufactures a phantom CFO. Gated at EVERY stage, INCLUDING the connected=false PING,
-    //      so the phantom never ESTABLISHES in `known` — the root the connected-only clamp could
-    //      not reach (by the time we are connected the PING already poisoned `known`).
+    //      manufactures a phantom CFO. Gated at EVERY stage, INCLUDING connected=false (the
+    //      handshake), so the phantom never ESTABLISHES in `known` — the root the connected-only
+    //      clamp could not reach (by the time a station is connected the handshake set `known`).
     //  (2) the original connected clamp: an established (MEASURED) CFO is protected from a
     //      drifting chirp even at high correlation.
     // A genuine first acquisition (clean high-corr chirp, even a large real dial offset) is NOT
@@ -408,8 +407,8 @@ inline CFODriftDecision limitConnectedCFODrift(bool connected,
 // (oscillator drift ~mHz/s). Inverse-variance combining puts <5% weight on the
 // chirp — the principled limit is: keep the warm value. The drift clamp above
 // cannot catch this (sub-1 Hz phantoms pass unconditionally; >1 Hz passes at
-// high corr while tracked ~= 0), the per-frame LTS refine is gated off on
-// fading (channel_equalizer_lts cv >= 0.20), and the poisoned seed propagates
+// high corr while tracked ~= 0), the per-frame LTS correction leaves a certified
+// prior alone (src/ofdm/lts_cfo_update.hpp: K -> 0), and the poisoned seed propagates
 // to every frame of the group (burst_cfo_) — measured 0/N group kills at 16QAM
 // (~10 deg phase margin) at 17-24 dB min-frame SNR: 25% of full-anchor groups
 // failed vs 0% of warm-LTS groups over 4 gate runs. Cold acquisition (no

@@ -26,10 +26,12 @@ namespace signal_policy = ::ultra::sync::signal_policy;
 
 namespace {
 
-// Search buffer sizing depends on sync mode:
-// - Chirp sync (disconnected): needs ~120k samples for dual chirp correlation
-// - Light sync (connected, LTS): needs only ~24k samples (LTS is ~1024 samples)
-// Using a smaller buffer when connected cuts per-hop latency from ~2.8s to <1s
+// Search buffer sizes (planSyncSearch):
+// - the full dual-chirp anchor search (connected): 120000 samples, the largest window a dual chirp
+//   is searched in (the other chirp searches take preamble + 65000, at most this);
+// - light LTS (connected): LIGHT_SEARCH_SIZE unless the warm cadence plan sizes the window; it is
+//   also the wide reference of signal_policy::lightSyncThresholds (the warm floor applies to a
+//   window narrower than it; the ratio is logged).
 constexpr size_t CHIRP_MAX_SEARCH = 120000;   // ~2.5s for dual chirp detection
 constexpr size_t LIGHT_SEARCH_SIZE = 9600;    // ~0.20s for connected LTS-only detection
 
@@ -585,7 +587,6 @@ struct StreamingDecoder::SyncSearchAttempt {
     bool disconnected_mc_dpsk = false;
     // The search window (a deferred replay, a chirp hint, or the controller's window).
     std::vector<float> search_buffer;
-    size_t search_start = 0;
     size_t search_start_abs = 0;
     bool used_warm_timed_window = false;
     bool used_warm_narrow_window = false;
@@ -772,8 +773,8 @@ void StreamingDecoder::planSyncSearch(SyncSearchAttempt& ctx, size_t preamble) {
         structure_span > 0 && !announced_narrow_chirp &&
         !handshake_confirmation_pending_.load(std::memory_order_acquire);
     // Buffer sizing by search type:
-    //  - light LTS: the warm cadence plan sizes it (SyncController::acquireSearchWindow);
-    //    LIGHT_SEARCH_SIZE is the wide-window reference its thresholds are scaled from.
+    //  - light LTS: LIGHT_SEARCH_SIZE, unless the warm cadence plan sizes it
+    //    (SyncController::acquireSearchWindow).
     //  - full dual-chirp anchor: MUST be the full chirp search size. The reduced
     //    connected window (preamble+65k ≈ 96k) is a light-LTS latency optimization and
     //    is WRONG for dual-chirp detection: when the search position lags live audio
@@ -814,7 +815,6 @@ bool StreamingDecoder::takeDeferredFutureSyncWindow(SyncSearchAttempt& ctx) {
         } else {
             ctx.search_buffer = std::move(deferred_future_sync_.search_buffer);
             ctx.search_start_abs = deferred_future_sync_.search_start_abs;
-            ctx.search_start = sync_controller_.ring_.absoluteToRingLocked(ctx.search_start_abs);
             ctx.min_search = ctx.search_buffer.size();
             ctx.used_warm_timed_window =
                 deferred_future_sync_.used_warm_timed_window;
@@ -846,7 +846,8 @@ void StreamingDecoder::takeExternalChirpHintWindow(SyncSearchAttempt& ctx) {
         // (2 x 28800 samples at 48 kHz) before it. A lead of one search backtrack (the TX lead-in,
         // CFO peak shift and the two slots' feed skew) and a tail through the OFDM LTS.
         constexpr size_t kHintChirpSpan = 57600;
-        constexpr size_t kHintLead = kHintChirpSpan + 9600;
+        constexpr size_t kHintLead =
+            kHintChirpSpan + sync::SyncController::kSearchBacktrackSamples;
         constexpr size_t kHintTail = 24000;
         std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
         if (external_anchor_valid_) {
@@ -879,7 +880,6 @@ void StreamingDecoder::takeExternalChirpHintWindow(SyncSearchAttempt& ctx) {
                         sync_controller_.ring_.wrapRingIndexLocked(ring_start + i)];
                 }
                 ctx.search_start_abs = start_abs;
-                ctx.search_start = ring_start;
                 ctx.min_search = ctx.search_buffer.size();
                 ctx.replaying_external_anchor = true;
                 ctx.use_full_ofdm_anchor_search = true;
@@ -902,7 +902,6 @@ bool StreamingDecoder::acquireSyncSearchWindow(SyncSearchAttempt& ctx) {
             CORRELATION_STEP);
         if (!win.ready) return false;
         ctx.search_buffer = std::move(win.search_buffer);
-        ctx.search_start = win.search_start;
         ctx.search_start_abs = win.search_start_abs;
         ctx.min_search = win.min_search;
         ctx.used_warm_timed_window = win.used_warm_timed_window;
@@ -972,17 +971,15 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
             ctx.sync_result, CORR_DETECT_THRESHOLD);
 
         if (!ctx.found && ctx.use_full_ofdm_anchor_search) {
-            // The full-anchor light-LTS fallback (the §16 phase-5 trace +
-            // detectDataSync + control-threshold evaluation + streak update + weak-accept) lives on
-            // the controller; the decoder passes its waveform + the search window and fires the
-            // data-sync-accepted callback on success.
+            // The full-anchor light-LTS fallback (detectDataSync + the cold-window rule + streak
+            // update + weak-accept) lives on the controller; the decoder passes its waveform + the
+            // search window and fires the data-sync-accepted callback on success.
             // The LTS-type fallback keeps the strict post-frame floor: skip the chirp-only lead
             // (false LTS locks in a decoded frame's tail are what the floor exists to stop).
             auto fb = sync_controller_.detectFullAnchorFallback(
                 waveform_.get(), ctx.search_buffer.data() + ctx.pre_floor_lead,
-                ctx.search_buffer.size() - ctx.pre_floor_lead, ctx.search_start,
-                ctx.min_search, is_narrowband, connected_, CORR_DETECT_THRESHOLD,
-                cfo_tracker_.tracked(),
+                ctx.search_buffer.size() - ctx.pre_floor_lead, is_narrowband, connected_,
+                CORR_DETECT_THRESHOLD, cfo_tracker_.tracked(),
                 signal_policy::connectedSearchPassFalseLockBudget(
                     CORRELATION_STEP,
                     static_cast<double>(protocol::connection_policy::kOFDMSampleRate)),
@@ -1006,7 +1003,7 @@ void StreamingDecoder::runSyncDetectors(SyncSearchAttempt& ctx) {
 // Dual-listen while idle, both ways (BUG-STICKY-NARROWBAND-DETECTION): the bandwidth is the CALL's,
 // not the station's. An idle decoder listens on the wideband MC-DPSK waveform and searches the 500 Hz
 // chirp when that finds nothing; after a narrowband lock its waveform is the 500 Hz profile (the
-// CONNECT that follows a narrowband PING rides it), and then the wideband chirp is the other one.
+// rest of that call rides it), and then the wideband chirp is the other one.
 // Without that search the station stayed deaf to every wideband caller after one 500 Hz call.
 void StreamingDecoder::tryOtherBandwidthDualListenSync(SyncSearchAttempt& ctx) {
     if (ctx.found || connected_) return;
@@ -1062,7 +1059,7 @@ void StreamingDecoder::tryNarrowbandDualListenSync(SyncSearchAttempt& ctx) {
         // Lazy-init narrowband waveform on first use
         if (!narrow_waveform_initialized_) {
             // Create narrowband MC-DPSK waveform for chirp detection
-            // Uses 1250-1750 Hz chirp, 4 carriers @ 1300-1700 Hz
+            // Uses 1250-1750 Hz chirp, 4 carriers 1289-1711 Hz
             narrow_waveform_ = WaveformFactory::createNarrowbandMCDPSK();
             narrow_waveform_initialized_ = true;
             LOG_MODEM(INFO, "[%s] Dual-listen: narrowband MC-DPSK waveform initialized",
@@ -1077,7 +1074,7 @@ void StreamingDecoder::tryNarrowbandDualListenSync(SyncSearchAttempt& ctx) {
 
             // A narrowband lock switches this idle receiver to narrowband for good, so it must be
             // a real narrowband dual chirp: correlation at the detection threshold and an offset
-            // inside the acquisition range. A wideband PONG's sweep crosses 1250-1750 Hz; a
+            // inside the acquisition range. A wideband chirp's sweep crosses 1250-1750 Hz; a
             // fragment of it can match at very low corr with a large gap error (e.g. 58.9 Hz on
             // the narrow chirp's 96 samples/Hz, under ChirpSync's 100 Hz sanity bound) and leave
             // the station deaf to every wideband caller (BUG-FALSE-NARROWBAND-LOCK).
@@ -1149,7 +1146,7 @@ void StreamingDecoder::acceptDetectedSync(SyncSearchAttempt& ctx) {
     if (ctx.found) {
         sync_controller_.announced_chirp_anchor_ = false;  // consumed by this acquisition
         // The lock's own bandwidth, every lock, both ways (BUG-STICKY-NARROWBAND-DETECTION: a
-        // NARROW reading was never undone, so every later PING read narrowband).
+        // NARROW reading was never undone, so every later call read narrowband).
         if (ctx.narrow_sync_found) {
             detected_bandwidth_.store(BandwidthMode::NARROW, std::memory_order_release);
             // Switch only after the training position is live. A deferred lock
@@ -1238,7 +1235,7 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
             // unless this gap reads significantly above it (the noise has risen since the floor
             // learned it): above the floor by z of the gap's own sampling error
             // (in_band::meanPowerRelativeSd), z at the receiver's noise-law false-alarm probability
-            // 1e-3 (the PING gap verdict's, ping_gap_spectral kFalseAlarmProbability; one-sided
+            // 1e-3 (the gap verdict's, ping_gap_spectral::kFalseAlarmProbability; one-sided
             // z = 3.09). At z = 2, until 2026-12-11, 2.3 % of frames on constant noise took a gap that
             // chance had put >= 2 sigma high: their channel read low by its excess x (1 + 1/snr), an
             // ITU Poor CONNECT at a true -3.7 dB span -13.8 (SnrTruth, BUG-NOISE-RISE-FALSE-SWITCH). A gap
@@ -1276,8 +1273,8 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
 // nulls — the data-span physical correctly abstains in a trough
 // (its anti-noise gate), which would leave the entry cap blind
 // exactly where the affine boost is most dangerous (entry off a
-// trough with an empty ring). Every dual-chirp anchor
-// (PING, PONG, CONNECT, CONNECT_ACK) contributes one
+// trough with an empty ring). Every dual-chirp lock (the
+// CONNECT and every other chirp-anchored frame) contributes one
 // sample: in-band power of the up-chirp span vs THIS frame's
 // gap noise ref, latched only ≥3 dB above it (a false lock on
 // noise reads ~0 and is refused). Convention: chirp-referenced
@@ -1316,12 +1313,13 @@ void StreamingDecoder::noteChirpSpanPowerSample(const SyncSearchAttempt& ctx) {
                 // entry pick to 8-codeword frames and slows 4 of 6 fading pairs).
                 // Without a measurable training the largest lift is assumed
                 // (conservative: the cap only gets stricter). Measured chirp/training
-                // at the receiver: PING 2.97 dB pre-lift, 8.97 lifted (exact); a DBPSK
+                // at the receiver: a PING (removed 2026-12-10) 2.97 dB pre-lift, 8.97 lifted
+                // (exact); a DBPSK
                 // CONNECT 4.99 / 8.74 (its training is trimmed by the control clip) and a
                 // 16-FSK CONNECT 5.88 / 5.88 read 2.0-2.9 dB under their pre-lift value:
                 // the frame type is unknown here, and the error is left on the
                 // conservative side.
-                double lift = 4.0;  // 6.02 dB, the most a PING's chirp is lifted
+                double lift = 4.0;  // 6.02 dB, the most a chirp is lifted
                 const auto* mcw =
                     dynamic_cast<const MCDPSKWaveform*>(waveform_.get());
                 const size_t carriers =
@@ -1488,8 +1486,8 @@ bool StreamingDecoder::rejectReplayedSyncLocked() {
         if (dist < 200) {
             LOG_MODEM(INFO, "[%s] Anti-replay: duplicate sync at pos=%zu (prev=%zu), skipping",
                       log_prefix_.c_str(), sync_position_, last_decoded_sync_pos_);
-            constexpr size_t SEARCH_BACKTRACK = 9600;
-            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + SEARCH_BACKTRACK + CORRELATION_STEP);
+            sync_controller_.ring_.correlation_pos_ = sync_controller_.ring_.wrapRingIndexLocked(
+                sync_position_ + sync::SyncController::kSearchBacktrackSamples + CORRELATION_STEP);
             return true;
         }
     }
@@ -1554,7 +1552,7 @@ float StreamingDecoder::syncCfoForAcceptedSync(SyncSearchAttempt& ctx) {
     // beats the fade-jittered chirp gap estimate (sigma 0.3-1.15 Hz), whose
     // sub-clamp phantoms kill ~25% of full-anchor groups at 16QAM (0/N, all
     // frames, confident-but-rotated LLRs) vs 0% on the warm-LTS path. Cold /
-    // idle / PING / MC-DPSK / narrow keep full chirp trust (other arm + the
+    // idle / MC-DPSK / narrow keep full chirp trust (other arm + the
     // pilot_seeded fallback inside).
     // A detector that measured the burst's own CFO (structure acquisition: the LTS1->LTS2
     // rotation; light-LTS sync: the pair's rotation) reports it beside the known value it
@@ -1697,8 +1695,6 @@ void StreamingDecoder::checkIfReadyToDecode() {
         state_ = DecoderState::DECODING;
     }
 }
-
-// Observability counters for robust decode paths (check via debugger or periodic log)
 
 } // namespace gui
 } // namespace ultra

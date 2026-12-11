@@ -30,10 +30,10 @@ float CFOTracker::clampReference(const char* log_prefix) const {
     return tracked_now;
 }
 
-// The post-found CFO handling of StreamingDecoder::searchForSync: the `limitConnectedCFODrift`
-// clamp + its "CFO sanity" log. Returns measured when un-clamped, accepted when clamped. The caller
-// still applies the ULTRA_DIAG_FORCE_SYNC_CFO diag override and stores the final value back into
-// the tracker.
+// The chirp CFO handling of an accepted sync (StreamingDecoder::syncCfoForAcceptedSync): the
+// `limitConnectedCFODrift` clamp + its "CFO sanity" log. Returns measured when un-clamped, accepted
+// when clamped. The caller still applies the ULTRA_DIAG_FORCE_SYNC_CFO diag override and stores the
+// final value back into the tracker.
 float CFOTracker::seedFromChirp(float measured_cfo, float correlation, bool connected,
                                 const char* log_prefix, float phantom_bound_hz) {
     const float known = clampReference(log_prefix);

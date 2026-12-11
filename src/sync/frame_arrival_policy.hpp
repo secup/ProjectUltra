@@ -49,7 +49,6 @@ inline const char* warmSyncPhaseName(WarmSyncPhase phase) {
 }
 
 struct SuccessfulFrameUpdate {
-    bool had_previous_prediction = false;
     bool within_tight_window = true;
     bool has_arrival_error = false;
     int64_t arrival_error_samples = 0;
@@ -95,7 +94,6 @@ inline SuccessfulFrameUpdate updateOnSuccessfulFrame(
     size_t tight_window_samples = kDefaultTightWindowSamples) {
 
     SuccessfulFrameUpdate update;
-    update.had_previous_prediction = has_previous_prediction;
 
     if (actual_frame_end_sample < actual_frame_start_sample) {
         actual_frame_end_sample = actual_frame_start_sample;

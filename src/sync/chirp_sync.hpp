@@ -9,10 +9,10 @@
 // - Proven technique used by industry-leading commercial HF modems
 //
 // Design:
-// - Linear up-chirp: 300 Hz -> 2700 Hz over 500ms
-// - Repeated 2-3 times with short gaps
-// - Total duration: ~1.5 seconds
-// - Detection via FFT-based matched filter correlation (fast!)
+// - An up-chirp f_start -> f_end, then a down-chirp f_end -> f_start, each followed by a gap:
+//   [up][gap][down][gap] (wideband 300 -> 2700 Hz in 500 ms with 100 ms gaps: 1.2 s; the 500 Hz
+//   plan's chirps: include/ultra/band_plan.hpp)
+// - Detection via FFT-based matched filter correlation
 
 #include "ultra/band_plan.hpp"
 #include "ultra/types.hpp"
@@ -66,7 +66,7 @@ public:
         Samples output(getTotalSamples(), 0.0f);
 
         float T = config_.duration_ms / 1000.0f;
-        float k = (config_.f_end - config_.f_start) / T;  // Chirp rate (Hz/s) = 4800
+        float k = (config_.f_end - config_.f_start) / T;  // Chirp rate (Hz/s), 4800 wideband
 
         // Apply CFO offset (for testing - simulates radio frequency error)
         float cfo = config_.tx_cfo_hz;
@@ -75,17 +75,17 @@ public:
                      cfo, config_.f_start, cfo, config_.f_end, cfo);
         }
 
-        // ===== Generate UP-CHIRP (300 → 2700 Hz) =====
-        float f_start_up = config_.f_start + cfo;  // 300 + CFO
+        // ===== Generate UP-CHIRP (f_start → f_end) =====
+        float f_start_up = config_.f_start + cfo;
         for (size_t i = 0; i < chirp_samples; i++) {
             float t = static_cast<float>(i) / config_.sample_rate;
             float phase = 2.0f * M_PI * (f_start_up * t + 0.5f * k * t * t);
             output[i] = config_.amplitude * edgeGain(i, chirp_samples) * std::sin(phase);
         }
 
-        // ===== Generate DOWN-CHIRP (2700 → 300 Hz) =====
+        // ===== Generate DOWN-CHIRP (f_end → f_start) =====
         size_t down_start = chirp_samples + gap_samples;
-        float f_start_down = config_.f_end + cfo;  // 2700 + CFO
+        float f_start_down = config_.f_end + cfo;
         for (size_t i = 0; i < chirp_samples; i++) {
             float t = static_cast<float>(i) / config_.sample_rate;
             // Down-chirp: starts at f_end, decreases by k*t
@@ -101,7 +101,6 @@ public:
     // ========================================================================
     //
     // Uses up-chirp + down-chirp pair for robust CFO and timing recovery.
-    // Works reliably down to -20 dB SNR!
     //
     // How it works:
     //   - UP chirp correlation peak shifts by: Δn_up = -CFO × Fs / k
@@ -230,9 +229,9 @@ public:
         // With ±100 Hz CFO, position shifts by up to ±1000 samples (100 Hz * 10 samples/Hz)
         size_t down_search_start = up_pos + chirp_len / 2;
         size_t expected_down_pos = up_pos + chirp_len + gap_samples;
-        // Search margin: ensure buffer is large enough to use FFT (>= 2 * chirp_len = 48000)
-        // This avoids slow time-domain fallback
-        size_t min_search_len = 2 * chirp_len + 1000;  // 49000 samples to ensure FFT path
+        // The search window ends at the later of 10000 samples past the expected down-chirp's end
+        // and two chirp lengths + 1000 samples (49000 wideband) past its start, within the buffer.
+        size_t min_search_len = 2 * chirp_len + 1000;
         size_t down_search_end = std::min(samples.size(),
             std::max(expected_down_pos + 10000 + chirp_len, down_search_start + min_search_len));
 
@@ -302,10 +301,7 @@ public:
         // position shifts with CFO. The raw shift is approximately:
         //   up_chirp: shifts by -CFO × cfo_to_samples
         //   down_chirp: shifts by +CFO × cfo_to_samples
-        // where cfo_to_samples = sample_rate / chirp_rate ≈ 10 samples/Hz.
-        //
-        // Note: The test harness now uses FFT-based Hilbert transform which has
-        // NO group delay, so we don't need any delay correction here.
+        // where cfo_to_samples = sample_rate / chirp_rate ≈ 10 samples/Hz (wideband).
 
         float up_correction = result.cfo_hz * cfo_to_samples;
         float down_correction = -result.cfo_hz * cfo_to_samples;
@@ -338,9 +334,9 @@ public:
 
 private:
     ChirpConfig config_;
-    Samples up_chirp_template_;        // Up-chirp sin (300→2700 Hz)
+    Samples up_chirp_template_;        // Up-chirp sin (f_start → f_end)
     Samples up_chirp_template_cos_;    // Up-chirp cos (for complex correlation)
-    Samples down_chirp_template_;      // Down-chirp sin (2700→300 Hz)
+    Samples down_chirp_template_;      // Down-chirp sin (f_end → f_start)
     Samples down_chirp_template_cos_;  // Down-chirp cos (for complex correlation)
     float template_energy_ = 0.0f;
     float down_template_energy_ = 0.0f;
@@ -619,14 +615,14 @@ private:
     // Generate phase for UP-chirp at time t
     float generateUpChirpPhase(float t) const {
         float T = config_.duration_ms / 1000.0f;
-        float k = (config_.f_end - config_.f_start) / T;  // +4800 Hz/s
+        float k = (config_.f_end - config_.f_start) / T;  // +4800 Hz/s wideband
         return 2.0f * M_PI * (config_.f_start * t + 0.5f * k * t * t);
     }
 
     // Generate phase for DOWN-chirp at time t
     float generateDownChirpPhase(float t) const {
         float T = config_.duration_ms / 1000.0f;
-        float k = (config_.f_end - config_.f_start) / T;  // 4800 Hz/s
+        float k = (config_.f_end - config_.f_start) / T;  // 4800 Hz/s wideband
         // Down-chirp starts at f_end and decreases
         return 2.0f * M_PI * (config_.f_end * t - 0.5f * k * t * t);
     }

@@ -1,7 +1,8 @@
 #pragma once
 // The modem's carrier-offset acquisition range: every stage that searches for, or accepts, a dial
-// offset it holds no estimate of (the dual chirp's sanity bound, the PING's chirp signature, the
-// tone ACK's no-prior search, the MC-DPSK training refinement) spans +-this many Hz around 0.
+// offset it holds no estimate of (the dual chirp's sanity bound, a frame's chirp signature
+// (streaming_frame_policy::chirpSignatureReal), the tone ACK's no-prior search, the MC-DPSK
+// training refinement) spans +-this many Hz around 0.
 //
 // Wideband: two transceivers' offset is their reference error times the carrier. Rigs with a TCXO
 // hold +-0.5-1 ppm, rigs without one +-4-10 ppm: a TCXO rig against an un-compensated one is

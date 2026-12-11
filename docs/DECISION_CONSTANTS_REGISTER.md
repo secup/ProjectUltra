@@ -122,7 +122,7 @@ ln 1000, t(n-1) 3 sigma, phantom bound from F.1487 Poor, uniform priors), SCO 3 
 
 | Kind | Constants | Basis |
 |---|---|---|
-| Absolute levels (INV-RX-LEVEL-001) | `kMinLTSSignalPower` 1e-3 AND `kMinLTSChannelMagnitude` 0.05 (false-lock reject, signal_policy.hpp:174); \|h\|, \|H\| > 0.01 in the LTS CFO pair and pilot fading stats; MC-DPSK 0.001 gates (multi_carrier_dpsk.cpp:197, 271, 1439, 1504) | **HAND**, absolute. Estimated to trip 35-65 dB down; MC-DPSK's may sit inside the -40 dB `--rx-gain-db` range: run it to know |
+| Absolute levels (INV-RX-LEVEL-001) | `kMinLTSSignalPower` 1e-3 AND `kMinLTSChannelMagnitude` 0.05 (false-lock reject, signal_policy.hpp:173); \|h\|, \|H\| > 0.01 in the LTS CFO pair and pilot fading stats; MC-DPSK 0.001 gates (multi_carrier_dpsk.cpp:197, 271, 1439, 1504) | **HAND**, absolute. Estimated to trip 35-65 dB down; MC-DPSK's may sit inside the -40 dB `--rx-gain-db` range: run it to know |
 | Correlation gates beside a derived law | light-LTS accept 0.52/0.45, 0.50/0.40, 0.65/0.55 + relax/rescue/weak-accept ladder (cold window); `kWarmWindowFloor` 0.50 (warm window); `kMinSyncRecoveryCorrelation` 0.80; `kExpectedAnchorHoldCorr` 0.60; timing-placement 0.95/0.5/0.45 | **HAND**. `ltsPairNoiseThreshold` already gives the noise law: 0.44 for the wideband warm window (the 0.50 floor sits just above it), 0.66 for the 500 Hz one (the floor admits a noise peak ~1 % of passes), 0.70 / 0.46 over the fallback's 8-symbol region (the 500 Hz 0.50/0.40 sits below it). No gate reads the rung since 2026-12-11: the QPSK/BPSK-only 0.90/0.85 (`is_coherent`), the sqrt-narrowed 0.25 every other rung took in the warm window and the 0.55 `kS16WarmHandoffMinCorrelation` override are deleted (BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION). Until 2026-12-11 the 500 Hz group start had no window rule at all (BUG-NARROW-WARM-GROUP-START-COLD-GATE) |
 | Second fixed floor | `CORR_DETECT_THRESHOLD` 0.15 on the 500 Hz dual-listen candidate (streaming_sync_acquisition.cpp:1046) and the CFO-establish gate | **HAND**; contradicts chirp_sync.hpp's "no second fixed floor" |
 | Chirp trust | `kChirpTrustCorr` 0.85 | **HAND** ("PROTOTYPE"); a correlation, so SNR-dependent: at low SNR no chirp may move the CFO |
@@ -134,8 +134,9 @@ ln 1000, t(n-1) 3 sigma, phantom bound from F.1487 Poor, uniform priors), SCO 3 
 | MC-DPSK | physical presence 2 x p_n (not the chi-square test beside it), LLR variance 0.5/0.01/20, jitter-tracker gates, 16-FSK posterior 0.9, trim 0.2, beta 1 | **HAND** |
 | Conventions | `kSelfNoiseZ` 2.0 (its comment cites a z the rise test no longer uses), `kGapInformativeMarginDb` 3 | **POL** without a budget |
 
-**Dead:** `kMinBurstContinuationLLR`, `TIMING_ALPHA`, `PHASE_INTERPOLATION_THRESHOLD`,
-`last_delay_spread_ms` (computed, unread), `ACTIVITY_GATE_*` (log only).
+**Dead:** `TIMING_ALPHA`, `PHASE_INTERPOLATION_THRESHOLD`,
+`last_delay_spread_ms` (computed, unread), `ACTIVITY_GATE_*` (log only). (`kMinBurstContinuationLLR`
+deleted 2026-12-11, ARCHITECTURE_PLAN Layer 2 slice 1.)
 
 ## Work order
 

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <utility>
 
 namespace ultra {
@@ -61,7 +60,6 @@ void SyncController::resetFrameArrivalTracking() {
     last_frame_arrival_valid_ = false;
     last_frame_start_sample_ = 0;
     last_frame_end_sample_ = 0;
-    last_frame_arrival_error_valid_ = false;
     last_frame_arrival_error_samples_ = 0;
 }
 
@@ -87,7 +85,6 @@ void SyncController::noteFrameArrivalSuccess(size_t frame_start_abs, size_t fram
     last_frame_arrival_valid_ = true;
     last_frame_start_sample_ = frame_start_abs;
     last_frame_end_sample_ = frame_end_abs;
-    last_frame_arrival_error_valid_ = update.has_arrival_error;
     last_frame_arrival_error_samples_ = update.arrival_error_samples;
 
     if (update.has_arrival_error) {
@@ -177,8 +174,8 @@ LightSyncAcceptance SyncController::acceptLightSyncCandidate(
         }
     }
 
-    // WARM position-gating (docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md). At low SNR the warm light-LTS
-    // correlation floors at NOISE (~0.15 measured at DQPSK R1/4 AWGN@10), so the frame is
+    // WARM position-gating (docs/SYNC_ACQUISITION_FIX_PLAN_2026_05_31.md). At low SNR the warm
+    // light-LTS correlation sinks to the NOISE level, so the frame is
     // UNFINDABLE by search and the normal gate rejects it — even though the cadence
     // prediction is correct (descriptor-seeded, contiguous frames) and the data decodes.
     // So in WARM with the narrow
@@ -222,7 +219,6 @@ void SyncController::seedArrivalAfterDelay(size_t total_fed_abs, size_t delay_sa
     frame_arrival_confidence_ =
         frame_arrival_policy::clampConfidence(std::max(frame_arrival_confidence_, confidence));
     consecutive_sync_misses_ = 0;
-    last_frame_arrival_error_valid_ = false;
     last_frame_arrival_error_samples_ = 0;
 
     LOG_MODEM(DEBUG,
@@ -515,7 +511,6 @@ SearchWindowResult SyncController::acquireSearchWindow(
         // Signal present - back up search start to catch chirp that might have started
         // in the lead-in silence. The TX lead-in is ~150ms (7200 samples), so we should
         // back up at least that much to ensure the chirp START is in our search window.
-        // FIX: We may have skipped past the chirp start during low-RMS phases.
         constexpr size_t SEARCH_BACKTRACK = kSearchBacktrackSamples; // slightly more than lead-in
 
         if (!used_warm_timed_window) {
@@ -595,7 +590,6 @@ SearchWindowResult SyncController::acquireSearchWindow(
 
     result.ready = true;
     result.search_buffer = std::move(search_buffer);
-    result.search_start = search_start;
     result.search_start_abs = search_start_abs;
     result.min_search = min_search;
     result.used_warm_timed_window = used_warm_timed_window;
@@ -688,12 +682,12 @@ FullAnchorFallbackResult SyncController::detectStructureAnchor(
 }
 
 // The connected full-anchor light-LTS fallback (the `if (!found && use_full_ofdm_anchor_search)`
-// block of searchForSync's else branch): detector call, control-threshold evaluation, streak
-// update, weak-accept. Only the data_sync_accepted_callback_ fire stays in the decoder.
+// block of StreamingDecoder::runSyncDetectors): detector call, cold-window rule, streak update,
+// weak-accept. Only the data_sync_accepted_callback_ fire stays in the decoder.
 FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
-    IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
-    size_t min_search, bool is_narrowband, bool connected, float corr_detect_threshold,
-    float known_cfo, double false_alarm_budget, SyncResult& sync_result) {
+    IWaveform* waveform, const float* search_data, size_t search_len, bool is_narrowband,
+    bool connected, float corr_detect_threshold, float known_cfo, double false_alarm_budget,
+    SyncResult& sync_result) {
     FullAnchorFallbackResult result;
     applyRequestedRejectStreakClear();
 
@@ -714,7 +708,7 @@ FullAnchorFallbackResult SyncController::detectFullAnchorFallback(
         return result;
     }
 
-    // Instrumentation: detectSync failed to lock the descriptor chirp.
+    // detectSync missed the full anchor's chirp: the light LTS in the same window.
     SyncResult light_sync_result;
     // known_cfo is the tracked CFO (passed in from the decoder's CFOTracker).
     const bool light_found = waveform->detectDataSync(

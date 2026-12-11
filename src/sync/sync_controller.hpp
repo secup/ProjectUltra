@@ -14,7 +14,7 @@
 
 #include "ultra/log_prefix.hpp"
 #include "waveform/waveform_interface.hpp"   // IWaveform, SyncResult, SampleSpan
-#include "protocol/frame_v2.hpp"             // protocol::WaveformMode
+#include "protocol/frame_v2.hpp"             // protocol::v2::ControlFrame::BurstHeaderInfo
 #include "sync/frame_arrival_policy.hpp"     // WarmSyncPhase + warm-sync timing helpers
 #include "sync/signal_policy.hpp"            // LightSyncThresholds + light-sync acceptance
 #include "sync/sync_ring_buffer.hpp"         // SyncRingBuffer — the owned audio ring
@@ -47,7 +47,6 @@ struct LightSyncAcceptance {
 struct SearchWindowResult {
     bool   ready = false;
     std::vector<float> search_buffer;
-    size_t search_start = 0;
     // Absolute identity of search_buffer[0], captured under the same ring lock as
     // the copy.  Consumers must not reconstruct this later from the modular index:
     // the audio writer may wrap the ring between the copy and detector completion.
@@ -196,10 +195,11 @@ public:
         float known_cfo, double false_alarm_budget, SyncResult& sync_result);
 
     // The connected full-anchor light-LTS fallback (the `if (!found && use_full_ofdm_anchor_search)`
-    // block of searchForSync's else branch). Runs after
-    // a full-chirp re-anchor detectSync miss: tries detectDataSync, evaluates it with the control
-    // (non-coherent) threshold, updates the owned sync_reject_streak_, and accepts a weak DATA sync
-    // so real control frames in fading aren't rejected before the robust decoder sees them. The
+    // block of StreamingDecoder::runSyncDetectors). Runs after a full-chirp re-anchor detectSync
+    // miss: tries detectDataSync, evaluates it with the cold-window rule
+    // (signal_policy::lightSyncThresholds without a window), updates the owned sync_reject_streak_,
+    // and accepts a weak DATA sync so real control frames in fading aren't rejected before the
+    // robust decoder sees them. The
     // waveform is PASSED; sync_result carries the failed-chirp correlation in (for the sync-failure
     // trace) and the accepted fallback out. The decoder fires its callback when found.
     // A lock that read the group-start marker keeps it only when its score is significant against
@@ -209,9 +209,9 @@ public:
     // sign (half of them) held the decoder a whole data frame while the expected chirp went past
     // (BUG-NARROW-FIRST-ANCHOR-FALSE-FALLBACK). An insignificant lock is judged as an unmarked frame.
     FullAnchorFallbackResult detectFullAnchorFallback(
-        IWaveform* waveform, const float* search_data, size_t search_len, size_t search_start,
-        size_t min_search, bool is_narrowband, bool connected, float corr_detect_threshold,
-        float known_cfo, double false_alarm_budget, SyncResult& sync_result);
+        IWaveform* waveform, const float* search_data, size_t search_len, bool is_narrowband,
+        bool connected, float corr_detect_threshold, float known_cfo, double false_alarm_budget,
+        SyncResult& sync_result);
 
     void setLogPrefix(const std::string& prefix) { log_prefix_ = prefix; }
 
@@ -280,8 +280,8 @@ public:
     // detectFullAnchorFallback) return not-found unconditionally — a threshold cannot
     // gate this (the tone scores 0.94, above every decayed threshold). The full
     // dual-chirp path (detectSync) stays live: a tone cannot fake an up+down chirp
-    // pair at the exact 28800-sample gap, so a real full-anchor control frame (e.g. a
-    // MODE_CHANGE_ACK) is still acquired during the window. Not-found leaves
+    // pair at the exact 28800-sample gap, so a real full-anchor control frame (one sent
+    // with the dual chirp) is still acquired during the window. Not-found leaves
     // reject streaks untouched (a suppressed window is not
     // acquisition failure evidence). Set per search pass by the decoder from
     // (connected && OFDM mode && monitor.isArmed()); auto-clears when the ACK decodes
@@ -363,8 +363,7 @@ private:
     bool     last_frame_arrival_valid_ = false;
     size_t   last_frame_start_sample_ = 0;
     size_t   last_frame_end_sample_ = 0;
-    bool     last_frame_arrival_error_valid_ = false;
-    int64_t  last_frame_arrival_error_samples_ = 0;
+    int64_t  last_frame_arrival_error_samples_ = 0;  // the arrival log line only
 
     // Log prefix mirrored from StreamingDecoder (e.g. "[BRAVO]") so the warm-sync log lines
     // emitted from here keep their station tag.
