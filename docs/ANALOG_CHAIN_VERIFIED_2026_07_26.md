@@ -54,6 +54,10 @@ peak/RMS of a whole file. **Reproduce (3)-(4):** `tools/measure_analog_path.py` 
   ratio normalised so a sine reads 1.00, with dB = 20·log10(CF).** Verified: a sine read
   `CF 1, 0.01 dB`; our OFDM payload (voltage peak/RMS 3.06, i.e. 3.06/√2 = 2.16) read `CF ≈ 2.10,
   6.5 dB`. An earlier prediction of ~4.7 used the power convention and was wrong.
+- ⚠ **CORRECTION 2026-12-11 (firmware 2.06 source, `HFSim_BFD_2_06.ino` `AdjustS_N`):** the noise gain
+  is set from the dial ONLY and the noise source is fixed, so the input level sets the S:N one for one:
+  channel SNR = dial + 20 log10(Vpp_peak / 1000 mV) - 1.29 dB (Vpp_peak = a sine at the burst's digital
+  peak). The bullet below is wrong on that point; see `docs/RIG_SNR_PROCEDURE_2026_12_12.md` §0.
 - **S:N is SYNTHESISED from the dial** ("Adjusting the S:N lower should increase the noise"). The
   simulator has **no fixed noise floor** our signal must climb above. Therefore on this bench
   **absolute level and PAPR do NOT set SNR.** PAPR is a real-radio lever (peak-limited PA), not a

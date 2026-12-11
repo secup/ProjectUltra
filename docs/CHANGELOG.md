@@ -13,6 +13,60 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Rig SNR tools: per-frame channel-SNR truth from recordings, capture-chain level-dependence probe
+
+**What broke:** nothing in the modem. The rig had no way to check the channel SNR the modem certifies
+(INV-SNR-SCALE-001) against what was actually sent and received: the July bench reading
+(BUG-PHYSICAL-SNR-RIG-REF, gap noise 4-5 dB hotter than the burst's) was attributed by subtraction, and
+no tool could say whether a receiving computer's capture path processes the audio (OS enhancements, AGC,
+noise suppression make the noise follow the signal). The IONOS firmware 2.06 source settles its side:
+the noise gain comes from the dial only (`AdjustS_N`) and the noise source is fixed, so the input level
+sets the S:N one for one (channel SNR = dial + 20 log10(Vpp_peak / 1000 mV) - 1.29 dB) and the July gap
+noise cannot come from it; `docs/ANALOG_CHAIN_VERIFIED_2026_07_26.md` §2 said the opposite (corrected).
+
+**What changed:**
+- `frame.rx` (receiver diagnostics journal, `modem_rx_decode.cpp`) carries `rx_sample` (the station clock
+  at delivery = an index of the station's `-rec` RX recording), `wf` (the frame's waveform: the MC-DPSK
+  modulation or OFDM), and with `channel_db` its status `ch_status` and the raw estimate `ch_est_db`.
+  An OFDM burst group's members never passed `deliverFrame`, so a session's OFDM data frames left no
+  per-frame reading in the journal: each delivered group now journals one phy `burst.frame` record per
+  member (`ModemEngine::journalBurstGroupFrames`: group, index, decoded or not, `channel_db` / status /
+  estimate, `evm_db`, `rx_sample`). Consumers key by field and event; nothing else reads them.
+- `tools/rig_snr_truth.py` (new, Python 3 + numpy): from the sender's TX recording, the receiver's RX
+  recording and the receiver's journal, per transmitted burst: locate (block-coherent search, then a
+  delay x frequency search on content), the TX->RX clock ratio pooled over the session (cross-spectrum
+  delays per 0.5 s chunk, chirp and tone chunks skipped), a least-squares fit RX = g_b (h * TX) + residual
+  (16-tap complex FIR, one gain per 50 ms), the residual through the modem's in-band reference FIR with
+  the fit's degrees of freedom corrected: per burst the peak, crest (the simulator's CF convention), gain,
+  in-band noise and truth; the noise per span type (chirp / gap / training / data) and TX level relative
+  to the burst's silences, and its slope against the signal level across bursts; per decoded frame the
+  truth against `channel_db`. Non-fading channels only (fading: CTests SnrTruth / SnrTruthOfdm).
+  `--selftest` checks it on synthetic known truth.
+- `tools/measure_analog_path.py`: `generate --steps` (the multitone under a stepped envelope: 0 / -10 dB,
+  silences, 5 x 0.2 s bursts, a 1 s chirp followed by a multitone 8 dB under it), `analyze --track` (noise
+  and signal gain per 20 ms window against the window's signal level, per segment and per level step with
+  a fitted settling time constant, a verdict; `--ref` re-analyses any other probe, e.g. the Windows
+  capture-chain probe's), `analyze --tone HZ` (one sine's in-band S/N and the channel SNR of a burst of
+  that peak), `selftest-track`.
+- `docs/RIG_SNR_PROCEDURE_2026_12_12.md`: the remote rig session step by step (firmware, simulator state,
+  the Windows audio checklist, the capture-chain probe with the level calibration, WGN 0-30 sessions,
+  the fading index per dial, the truth analysis) and the tools' validation.
+
+**Test verification:** `rig_snr_truth.py --selftest`: 6/6 bursts, truth within -0.07..+0.23 dB at dial 10
+and -0.03..+0.10 dB at 25, clock +40.6 / +37.6 ppm (true +37). `measure_analog_path.py selftest-track`: a
+fixed floor reads FIXED NOISE FLOOR (0/18 steps settle, clock +29.99 ppm of +30); a one-pole RMS follower
+(attack 60 ms, decay 300 ms) reads LEVEL-DEPENDENT with median tau 72 / 287 ms against the follower's own
+75 / 300 ms. GUI gate recordings (AWGN, seed 42, 2 KB, this build):
+in the data direction every burst's truth is the dial within 0.14 dB at 0 dB and 0.06 dB at 10 / 20 / 30 dB,
+with a 7.3 Hz dial offset (read +7.30) and a 50 ppm clock offset (read +49.6 / +49.9); the reverse
+direction's short bursts within +-0.65 dB except one 30 dB tone ACK (-2.9, its received burst differs
+from its recording; open). The modem's `channel_db` against the truth: MC-DPSK CONNECT within 0.07 dB at
+10-30 dB, MC-DPSK DATA +0.03 dB mean at 0 dB (+-0.6 per frame), OFDM burst members +0.31 / +0.02 dB at 10
+and -0.38..-0.58 dB at 20-30 (+-1 dB per frame). Table: `docs/RIG_SNR_PROCEDURE_2026_12_12.md`. CTests
+Diagnostics and Replay pass on this build.
+
+---
+
 ## 2026-12-11: One channel SNR, slice 3e - the offset zoo is gone (R27)
 
 **What was dead:** since slices 3b-3d the connect pick, `negotiateMode`, the follow's up-crossing, the

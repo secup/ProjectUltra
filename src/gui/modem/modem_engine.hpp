@@ -862,6 +862,12 @@ private:
     // our own reflected TX).  Callers must suppress protocol/UI/diagnostic receive
     // notifications for such frames.
     bool deliverFrame(const DecodeResult& result);
+    // One phy "burst.frame" journal record per member of a delivered OFDM burst group (decoded or
+    // not): its channel SNR and EVM SNR, and the station clock at delivery. The group bypasses
+    // deliverFrame, so without it a session's OFDM data frames left no per-frame reading in the journal
+    // (tools/rig_snr_truth.py compares them with the recordings).
+    void journalBurstGroupFrames(const StreamingDecoder& decoder, uint16_t group_seq,
+                                 uint16_t frame_mask, uint8_t group_size) const;
     void notifyFrameParsed(const Bytes& frame_data, protocol::v2::FrameType frame_type);
     void updateStats(std::function<void(LoopbackStats&)> updater);
 

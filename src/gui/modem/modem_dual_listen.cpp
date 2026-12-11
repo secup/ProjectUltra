@@ -123,6 +123,7 @@ void ModemEngine::wireDecoderCoreCallbacks(StreamingDecoder* decoder) {
                 noteListenerDelivery(decoder);
             }
             updateStats([&](LoopbackStats& s) { s.synced = all_ok; });
+            journalBurstGroupFrames(*decoder, group_seq, frame_mask, group_size);
             if (burst_group_callback_) {
                 // The group's per-frame metrics are this decoder's (groupDecoder()).
                 const ModemEngine* const outer_engine = t_group_engine_;

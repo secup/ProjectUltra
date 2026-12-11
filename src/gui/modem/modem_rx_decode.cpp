@@ -7,6 +7,10 @@
 #include "ultra/display_safe.hpp"
 #include "ultra/logging.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
 namespace ultra {
 namespace gui {
 
@@ -32,19 +36,29 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
 
     const SnrReading reading = frameSnrReading(result);
     const int64_t heard_ms = clock_.ms();
-    char channel_field[48] = "";
+    // channel_db is the value a consumer acts on (a bound's edge when the reading is outside its
+    // estimator's certified range); ch_status and ch_est_db say which, and what was read.
+    char channel_field[112] = "";
     if (reading.channel.estimated()) {
-        std::snprintf(channel_field, sizeof(channel_field), ",\"channel_db\":%.1f",
-                      reading.channel.boundDb());
+        std::snprintf(channel_field, sizeof(channel_field),
+                      ",\"channel_db\":%.1f,\"ch_status\":\"%s\",\"ch_est_db\":%.1f",
+                      reading.channel.boundDb(),
+                      snr_scale::channelStatusToString(reading.channel.status),
+                      reading.channel.db);
     }
-    char fields[288];
+    // rx_sample: the station clock when the frame was delivered - the receive audio fed so far, so
+    // the frame ends at or before that sample of the station's receive recording (`-rec`
+    // <base>_rx.f32 holds exactly the fed samples). tools/rig_snr_truth.py places frames with it.
+    char fields[320];
     std::snprintf(fields, sizeof(fields),
                   "{\"snr_db\":%.1f,\"cfo_hz\":%.1f,"
                   "\"cw_ok\":%d,\"cw_failed\":%d,"
-                  "\"snr_source\":\"%s\"%s}",
+                  "\"snr_source\":\"%s\"%s,\"wf\":\"%s\",\"rx_sample\":%llu}",
                   result.snr_db, result.cfo_hz,
                   result.codewords_ok, result.codewords_failed,
-                  snrSourceToString(result.snr_source), channel_field);
+                  snrSourceToString(result.snr_source), channel_field,
+                  result.decoded_mcdpsk ? modulationToString(result.decoded_mcdpsk_mod) : "OFDM",
+                  static_cast<unsigned long long>(clock_.samples()));
     ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
         "phy", "frame.rx", fields);
 
@@ -70,6 +84,35 @@ bool ModemEngine::deliverFrame(const DecodeResult& result) {
 
     last_rx_complete_ms_ = clock_.ms();
     return true;
+}
+
+void ModemEngine::journalBurstGroupFrames(const StreamingDecoder& decoder, uint16_t group_seq,
+                                          uint16_t frame_mask, uint8_t group_size) const {
+    const auto& channel = decoder.getLastGroupChannelSnrFrames();
+    const auto& evm = decoder.getLastGroupEvmSnrFrames();
+    const size_t n = std::max<size_t>(group_size, channel.size());
+    const unsigned long long rx_sample = static_cast<unsigned long long>(clock_.samples());
+    for (size_t i = 0; i < n && i < 16; ++i) {
+        const bool ok = ((frame_mask >> i) & 1u) != 0;
+        char channel_field[112] = "";
+        if (i < channel.size() && channel[i].estimated()) {
+            std::snprintf(channel_field, sizeof(channel_field),
+                          ",\"channel_db\":%.1f,\"ch_status\":\"%s\",\"ch_est_db\":%.1f",
+                          channel[i].boundDb(), snr_scale::channelStatusToString(channel[i].status),
+                          channel[i].db);
+        }
+        char evm_field[32] = "";
+        if (i < evm.size() && std::isfinite(evm[i])) {
+            std::snprintf(evm_field, sizeof(evm_field), ",\"evm_db\":%.1f", evm[i]);
+        }
+        char fields[320];
+        std::snprintf(fields, sizeof(fields),
+                      "{\"group_seq\":%u,\"idx\":%zu,\"n\":%u,\"ok\":%d%s%s,\"wf\":\"OFDM\","
+                      "\"rx_sample\":%llu}",
+                      static_cast<unsigned>(group_seq), i, static_cast<unsigned>(group_size), ok ? 1 : 0,
+                      channel_field, evm_field, rx_sample);
+        ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "burst.frame", fields);
+    }
 }
 
 void ModemEngine::notifyFrameParsed(const Bytes& frame_data, protocol::v2::FrameType frame_type) {
