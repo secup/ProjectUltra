@@ -121,8 +121,8 @@ int main() {
     // The receiver climbs to DQPSK (the sender switches between bursts; the receiver re-demodulates a
     // failed first frame at the other rungs).
     tx.setDataMode(Modulation::DQPSK, CodeRate::R1_4);
-    int dqpsk_frames = 0, dqpsk_kept = 0;
-    double dqpsk_sum = 0.0;
+    int dqpsk_frames = 0, dqpsk_kept = 0, dqpsk_physical = 0;
+    double dqpsk_sum = 0.0, dqpsk_physical_sum = 0.0;
     for (int b = 0; b < 3; ++b, ++group) {
         for (const auto& d : receive(rx, onAir(dataBurst(tx, group), rng))) {
             // Every frame of these bursts is DQPSK (an excluded reading loses its waveform tag).
@@ -131,6 +131,10 @@ int main() {
                         snrSourceToString(d.reading.source), d.reading.physical_db);
             dqpsk_sum += d.reading.db;  // the reading, whatever source it was routed as
             if (d.reading.source == SNRSource::MCDPSK_IN_BAND) ++dqpsk_kept;
+            if (std::isfinite(d.reading.physical_db)) {
+                ++dqpsk_physical;
+                dqpsk_physical_sum += d.reading.physical_db;
+            }
         }
     }
     const double fsk_physical_db = fsk_physical > 0 ? 10.0 * std::log10(fsk_physical_lin / fsk_physical) : NAN;
@@ -143,6 +147,19 @@ int main() {
           "DQPSK reads > 2.5 dB above the 16-FSK-F physical ring (the case the old test convicted)");
     check(dqpsk_frames > 0 && dqpsk_kept == dqpsk_frames,
           "every DQPSK frame reaches the protocol with its MC-DPSK reading");
+    // A decoded frame's physical SNR stands below the 3 dB presence test (its CRC answered presence):
+    // these DQPSK spans measure ~0 dB physical, which the presence test refused, so no DQPSK burst
+    // at in-band 1-3 dB carried a physical reading and the follow never crossed up from DQPSK
+    // (BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED). The physical reading and the data-aided one measure
+    // the same span here; they agree within the physical cap's margin (kPhysicalEntryCapMarginDb).
+    const double dqpsk_physical_mean =
+        dqpsk_physical > 0 ? dqpsk_physical_sum / dqpsk_physical : NAN;
+    std::printf("DQPSK physical readings %d of %d, mean %.2f dB\n", dqpsk_physical, dqpsk_frames,
+                dqpsk_physical_mean);
+    check(dqpsk_frames > 0 && dqpsk_physical == dqpsk_frames,
+          "every decoded DQPSK frame carries its physical SNR");
+    check(dqpsk_physical > 0 && std::fabs(dqpsk_physical_mean - dqpsk_sum / dqpsk_frames) <= 2.0,
+          "the DQPSK physical SNR agrees with the reading within 2 dB");
 
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

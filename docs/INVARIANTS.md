@@ -2934,7 +2934,12 @@ pick's physical bound comes from the same frames (each reading carries its frame
 `ConnectSnrPool::physicalMeanDb`), never from the decoder's spell-wide ring. "Its frame's" is
 literal: a compact burst continuation has no training span and measures its own data span
 (`updateDataSpanPhysicalSNR`); a frame that cannot measure publishes nothing - never the burst's
-first-frame snapshot again (BUG-MCDPSK-PHYSICAL-REPUBLISHED: one fade state read as three). A frame whose
+first-frame snapshot again (BUG-MCDPSK-PHYSICAL-REPUBLISHED: one fade state read as three). A frame
+whose CRC passed measures at any excess over its noise reference: the 3 dB signal-presence test
+(P_rx > 2 N) keeps noise-only and failed spans out and no more; on a decoded frame it refused every
+physical SNR below 0 dB, so a DQPSK burst at in-band 1-3 dB never carried one and the way back up
+never started from DQPSK (BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED; `populateDecodeMetrics`, pinned by
+CTest `SnrSanityLevels`). A frame whose
 decoder never measured a fading index carries none (NAN), never 0.0: the spell keeps the session's
 measured channel class (BUG-FOLLOW-SPELL-FADING-AWGN) - the fading POOLED over the OFDM spell at the
 down-crossing (`follow_spell_fading_`, shrunk by its own cluster count), never the last frame's single

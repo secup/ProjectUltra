@@ -86,7 +86,13 @@ public:
     // burst noise, and real-radio fade state matches only within the frame.
     void setNoiseReferenceRMS(float rms) { noise_ref_rms_ = rms; }
     float noiseReferenceRMS() const { return noise_ref_rms_; }
+    // The physical SNR passed the 3 dB signal-presence test (P_rx > 2 N): it stands for a span
+    // nothing else vouches for.
     bool hasPhysicalSNR() const { return last_physical_snr_valid_; }
+    // The span's power exceeds the noise reference at all (P_rx > N): getPhysicalSNRdB() holds its
+    // value. A frame whose CRC passed publishes it down to 0 dB of excess, below the presence test
+    // (StreamingDecoder::populateDecodeMetrics, BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED).
+    bool hasPhysicalSNRMeasured() const { return last_physical_snr_measured_; }
     // The last DPSK frame's noise-referenced in-band SNR (noise bins, ratio of the means) and the
     // CV of its per-symbol noise level (0 on stationary noise, large under atmospheric crashes).
     bool hasNoiseBinSNR() const { return last_noise_bin_snr_valid_; }
@@ -512,7 +518,8 @@ private:
     bool last_snr_valid_ = false;
     float last_snr_db_ = 0.0f;
     float noise_ref_rms_ = 0.0f;         // burst-time N (set per frame by the decoder)
-    bool last_physical_snr_valid_ = false;
+    bool last_physical_snr_valid_ = false;     // P_rx > 2 N (the presence test)
+    bool last_physical_snr_measured_ = false;  // P_rx > N: last_physical_snr_db_ holds the value
     float last_physical_snr_db_ = 0.0f;  // physical channel SNR (dial convention)
     // #58: data-aided fade-averaged SNR over the last demodulated data span.
     bool last_data_aided_snr_valid_ = false;

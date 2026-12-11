@@ -64,7 +64,10 @@ public:
     // power-ratio channel SNR out. Default no-op — only waveforms with a
     // known-power training span (MC-DPSK) implement it.
     virtual void setNoiseReferenceRMS(float) {}
-    virtual bool hasPhysicalSNR() const { return false; }
+    virtual bool hasPhysicalSNR() const { return false; }  // passed the 3 dB presence test
+    // Measured at any excess over the noise (a decoded frame publishes it, the CRC answering
+    // presence); defaults to the presence test where a waveform does not tell them apart.
+    virtual bool hasPhysicalSNRMeasured() const { return hasPhysicalSNR(); }
     virtual float getPhysicalSNRdB() const { return 0.0f; }
 
     // ========================================================================

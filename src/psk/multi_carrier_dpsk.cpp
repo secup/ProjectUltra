@@ -215,6 +215,7 @@ void MultiCarrierDPSKDemodulator::reset() {
     prev_symbols_.assign(config_.num_carriers, Complex(1.0f, 0.0f));
     cfo_hz_ = 0.0f;
     last_physical_snr_valid_ = false;
+    last_physical_snr_measured_ = false;
     last_physical_snr_db_ = 0.0f;
     noise_ref_rms_ = 0.0f;
     corr_cfo_hz_ = 0.0f;
@@ -1508,6 +1509,7 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateDataOnly(SampleSpan da
 
 void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
     last_physical_snr_valid_ = false;
+    last_physical_snr_measured_ = false;
     last_physical_snr_db_ = 0.0f;
     if (noise_ref_rms_ <= 0.0f || data.size() <= 2 * in_band::kTaps) {
         return;
@@ -1515,8 +1517,9 @@ void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
     const double rx_power = in_band::spanPower(data, in_band::kTaps, config_.sample_rate).mean;
     const double p_n =
         static_cast<double>(noise_ref_rms_) * static_cast<double>(noise_ref_rms_);
-    // The training span's signal-presence gate (3 dB over the reference).
-    if (p_n > 0.0 && rx_power > 2.0 * p_n) {
+    // Measured at any excess over the reference; the signal-presence test is 3 dB over it (a
+    // decoded frame's CRC answers presence on its own, populateDecodeMetrics).
+    if (p_n > 0.0 && rx_power > p_n) {
         // A 16-FSK payload (constant envelope at the peak) carries kMfskOverDbpskReadingDb more
         // average power than the DPSK span every consumer of the physical SNR was calibrated on
         // (the fading selection's physical cap, the follow's OFDM judgment): it is published on
@@ -1526,7 +1529,8 @@ void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
         const float scale_db = config_.isMfsk() ? kMfskOverDbpskReadingDb : 0.0f;
         last_physical_snr_db_ =
             static_cast<float>(10.0 * std::log10((rx_power - p_n) / p_n)) - scale_db;
-        last_physical_snr_valid_ = true;
+        last_physical_snr_measured_ = true;
+        last_physical_snr_valid_ = rx_power > 2.0 * p_n;
     }
 }
 
@@ -1620,6 +1624,7 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
     // republish the previous frame's value into the distribution ring
     // and the SNR-SANITY comparison.
     last_physical_snr_valid_ = false;
+    last_physical_snr_measured_ = false;
     last_physical_snr_db_ = 0.0f;
     if (training.size() < training_samples_ ||
         config_.training_symbols <= 0 ||
@@ -1721,10 +1726,11 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
     if (noise_ref_rms_ > 0.0f) {
         const double p_n = static_cast<double>(noise_ref_rms_) *
                            static_cast<double>(noise_ref_rms_);
-        if (p_n > 0.0 && rx_power > 2.0 * p_n) {
+        if (p_n > 0.0 && rx_power > p_n) {
             last_physical_snr_db_ = static_cast<float>(
                 10.0 * std::log10((rx_power - p_n) / p_n));
-            last_physical_snr_valid_ = true;
+            last_physical_snr_measured_ = true;
+            last_physical_snr_valid_ = rx_power > 2.0 * p_n;  // the presence test
         }
     }
     if (signal_power <= 0.0 || residual_power <= std::numeric_limits<double>::min()) {

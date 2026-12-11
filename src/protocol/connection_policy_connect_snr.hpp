@@ -389,9 +389,11 @@ inline constexpr float kDataAidedAwgnToleranceDb = 1.0f;
 // strong links, the affine one on 48 connects all at 20 dB), so it stands only where an
 // independent physical measurement bounds it: min(boost, physical mean + margin). With no physical
 // measurement, the reading and the bounds derived from the reading itself are all the evidence
-// there is. Every physical producer records only frames whose signal power exceeds the noise, so
-// on a channel below 0 dB the ring is empty; an uncapped boost there would select a rung
-// (e.g. DQPSK from a -3.9 dB reading on ITU Good -3 dB) that never decodes.
+// there is. A physical reading needs its span's power above the noise: a frame whose CRC passed
+// publishes it down to 0 dB of excess, a span nothing vouches for only 3 dB over the noise
+// (StreamingDecoder::populateDecodeMetrics, BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED). Deep below
+// 0 dB the ring stays empty; an uncapped boost there would select a rung (e.g. DQPSK from a
+// -3.9 dB reading on ITU Good -3 dB) that never decodes.
 inline float boundByPhysicalEvidenceDb(float boosted_db, float reading_bound_db,
                                        float physical_mean_db, uint32_t physical_n) {
     if (physical_n == 0) {

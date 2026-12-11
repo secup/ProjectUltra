@@ -65,8 +65,13 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     stampRxSignal();  // decoder evidence of incoming signal (per-frame)
     // Per-frame physical channel SNR from the waveform (power ratio over the
     // exact training span vs THIS frame's burst-time noise ref) — never a
-    // handshake-latched value.
-    if (!is_ofdm && waveform_ && waveform_->hasPhysicalSNR()) {
+    // handshake-latched value. The 3 dB presence test keeps a noise-only span (a PING training span,
+    // a failed frame) out; a frame whose CRC passed has answered presence, so its reading stands down
+    // to 0 dB of excess. Without that no MC-DPSK DATA frame below a physical 0 dB (DQPSK at in-band
+    // ~1-3 dB) carried one, and the follow, which crosses up only on a physically bounded reading,
+    // never crossed from DQPSK (BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED).
+    if (!is_ofdm && waveform_ &&
+        (waveform_->hasPhysicalSNR() || (result.success && waveform_->hasPhysicalSNRMeasured()))) {
         const float phys = waveform_->getPhysicalSNRdB();
         last_physical_snr_db_.store(phys);
         last_physical_snr_valid_.store(true);

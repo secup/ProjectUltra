@@ -112,6 +112,9 @@ public:
     bool hasPhysicalSNR() const override {
         return demodulator_ && demodulator_->hasPhysicalSNR();
     }
+    bool hasPhysicalSNRMeasured() const override {
+        return demodulator_ && demodulator_->hasPhysicalSNRMeasured();
+    }
     // The last frame's measured noise (INV-MCDPSK-NOISE-BINS-001): per-data-symbol levels over the
     // frame mean, the mean as a per-sample variance, and where the data starts in a frame span.
     const std::vector<double>* lastNoiseLevels() const {
