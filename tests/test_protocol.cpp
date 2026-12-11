@@ -16,6 +16,7 @@
 #include "helpers/temp_dir.hpp"
 #include <iostream>
 #include <cassert>
+#include <limits>
 #include <queue>
 #include <fstream>
 #include <cstdio>
@@ -90,6 +91,55 @@ void feedChannel(ProtocolEngine& e, float channel_db) {
     c.hi_db = 40.0f;
     c.status = ultra::snr_scale::ChannelStatus::Measured;
     e.addChannelSnr(c, ultra::ReadingLevel::McDpskControl);
+}
+
+// BUG-IDLE-RECEIVER-CONNECT-NO-FADING, the protocol half: a responder whose handshake carried no fading
+// reading answers with the fading byte "unknown" and classes the link fading, never AWGN. (Its CONNECT
+// was decoded by the close-grace idle receiver, whose reading the binding does not pass; the 0.0
+// default read as AWGN.) With a reading, the byte carries it.
+bool test_connect_ack_fading_unmeasured_is_unknown() {
+    TEST("CONNECT_ACK fading byte: unknown without a reading, the reading with one");
+    auto ack_fading = [](float fed_fading, float& out) -> bool {
+        ConnectionConfig config;
+        config.auto_accept = true;
+        ProtocolEngine a(config);
+        ProtocolEngine b(config);
+        a.setLocalCallsign("U1ABC");
+        b.setLocalCallsign("U2DEF");
+        b.setChannelQuality(20.0f, fed_fading, ultra::SNRSource::MCDPSK_IN_BAND, /*data_aided=*/true);
+        feedChannel(b, 20.0f);
+        std::queue<Bytes> to_a, to_b;
+        bool got = false;
+        a.setTxDataCallback([&](const Bytes& d, bool) { to_b.push(d); });
+        b.setTxDataCallback([&](const Bytes& d, bool) {
+            auto f = v2::ConnectFrame::deserialize(d);
+            if (f && f->type == v2::FrameType::CONNECT_ACK && !got) {
+                out = v2::decodeFadingIndex(f->mode_capabilities);
+                got = true;
+            }
+            to_a.push(d);
+        });
+        if (!a.connect("U2DEF")) return false;
+        for (int i = 0; i < 60 && !got; ++i) {
+            while (!to_b.empty()) { b.onRxData(to_b.front()); to_b.pop(); }
+            while (!to_a.empty()) { a.onRxData(to_a.front()); to_a.pop(); }
+            a.tick(100);
+            b.tick(100);
+        }
+        return got;
+    };
+    float unmeasured = 0.0f, measured = -2.0f;
+    if (!ack_fading(std::numeric_limits<float>::quiet_NaN(), unmeasured)) FAIL("no CONNECT_ACK (unmeasured)");
+    if (!(unmeasured < 0.0f)) FAIL("an unmeasured responder put a fading value on the wire, not unknown");
+    if (!ack_fading(0.42f, measured)) FAIL("no CONNECT_ACK (measured)");
+    if (!(measured >= 0.0f)) FAIL("a measured responder sent unknown");
+    // The class an unmeasured entry pick uses: fading (the representative Good channel), not AWGN.
+    if (connection_policy::entryClassificationFadingIndex(std::numeric_limits<float>::quiet_NaN(), 1) <
+        kFadingAwgnMax) {
+        FAIL("an unmeasured entry pick classes AWGN");
+    }
+    PASS();
+    return true;
 }
 
 bool test_control_frame_serialization() {
@@ -2837,6 +2887,7 @@ int main() {
     test_file_transfer_live_receive_with_queued_message_sends_no_standalone_request();
 
     std::cout << "\nCompression Tests:\n";
+    test_connect_ack_fading_unmeasured_is_unknown();
     test_compression_basic();
 
     std::cout << "\n=== Results: " << tests_passed << "/" << tests_run << " passed ===\n";

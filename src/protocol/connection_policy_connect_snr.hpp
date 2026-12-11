@@ -254,7 +254,15 @@ inline constexpr uint32_t kConnectWireSnrFreshTcMultiple = 3;
 inline constexpr float kConnectFadingSigmaGood = 0.129f;
 // The shrunk reading then classes AWGN or fading only (fadingIndexClassInput): the index carries no
 // Good/Moderate information.
+// The DECLARED design point for an entry pick with no fading reading (NaN): the link is UNMEASURED,
+// and it is classed fading - the representative Good channel - never AWGN. Why: the Good ladder
+// column and the fading R2/3 cap are the conservative side of every class-keyed entry decision (a
+// fading link judged AWGN enters up to 3-5 dB too high, an AWGN link judged Good one rung low), and
+// AWGN and Good share the 0.1 Hz design Doppler, so the codeword count and the pacing do not move.
+// A design point, not a measurement: the CONNECT_ACK's byte says "unknown" (BUG-IDLE-RECEIVER-CONNECT-NO-FADING).
+inline constexpr float kUnmeasuredEntryFadingClassInput = kRepresentativeGoodFadingIndex;
 inline float entryClassificationFadingIndex(float pooled_fading, int n_eff) {
+    if (!std::isfinite(pooled_fading)) return kUnmeasuredEntryFadingClassInput;
     const float shrink =
         kConnectFadingSigmaGood / std::sqrt(static_cast<float>(std::max(n_eff, 1)));
     return fadingIndexClassInput(std::max(0.0f, pooled_fading - shrink));

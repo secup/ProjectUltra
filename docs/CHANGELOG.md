@@ -13,6 +13,40 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: An entry pick without a fading reading is "unmeasured": classed fading, "unknown" on the CONNECT_ACK
+
+**What was broken** (BUG-IDLE-RECEIVER-CONNECT-NO-FADING, the protocol half): a responder whose handshake
+carried no fading reading fell back to `fading_index_`. Since the session-boundary clear that is the 0.0
+default, so the entry pick classed the link AWGN and put `0.00` on the CONNECT_ACK, the initiator showing
+`peer_fading=0.00`. The case is real: a CONNECT the close-grace idle receiver decodes is fed with
+`fading=nan` (TNC reconnect, Good 10, session 2).
+
+**What changed** (src/protocol):
+- `Connection::rateSelectionFadingIndex` returns NaN when the session has no reading
+  (`fading_measured_`), never the default.
+- `connection_policy::entryClassificationFadingIndex(NaN)` returns `kUnmeasuredEntryFadingClassInput`
+  (= the representative Good index), a declared design point with its reason in the code. An
+  unmeasured link is classed fading: the Good column and the fading R2/3 cap are the conservative side
+  of every class-keyed entry decision, and AWGN and Good share the 0.1 Hz design Doppler, so the
+  codeword count and pacing are unchanged. The connect pick, `negotiateMode` and the follow's spell
+  pick all pass through it.
+- `ConnectEntryPick::entry_fading_measured`. The CONNECT_ACK's fading byte (frame and tone) is -1
+  ("unknown", shown n/a) without a reading.
+
+**Identity:** every handshake whose CONNECT carries a reading (the pool has one) picks as before. Only
+the unmeasured case moves, from AWGN to fading.
+- tests/protocol_harness.hpp: the harness fed no fading for EVERY MC-DPSK frame, the CONNECT included.
+  Production's MC-DPSK CONNECT carries the decoder's reading (`sessionFadingIndex`), so the harness's
+  handshake was unmeasured. Its entry seed then moved with this change (receiver word 8 -> 4 at g4 in 4
+  of 5 scenarios). The CONNECT family now carries the channel's fading; MC-DPSK DATA still carries none.
+  With that, the harness goldens pass unchanged.
+- The tone-ACK staircase (#15) does not read the entry class. It reads each frame's own reading (NaN
+  skipped), so an unmeasured CONNECT still gets the 408 ms column until a frame measures fading, as
+  before.
+
+**Verified:** CTest Protocol `test_connect_ack_fading_unmeasured_is_unknown` (unmeasured -> unknown, 0.42
+-> on the wire, the unmeasured class >= the AWGN boundary); ProtocolHarness goldens unchanged; full gate: clean build, ctest 219/219.
+
 ## 2026-12-11: The sending station's channel class is "unmeasured", never AWGN; the codeword count is the one both ends agree on
 
 **What was broken** (gate run logs, docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md Addendum 3; design

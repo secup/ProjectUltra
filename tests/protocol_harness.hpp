@@ -568,7 +568,11 @@ inline void Station::install() {
 inline void Harness::feedFrameSnr(Station& rx, const Bytes& frame, bool mcdpsk) {
     auto& e = *rx.eng_;
     const SNRSource src = mcdpsk ? SNRSource::MCDPSK_IN_BAND : SNRSource::OFDM_BROADBAND;
-    const float fading = mcdpsk ? NAN : ch_.fading_index;
+    // The decoder measures a fading index on an OFDM frame and on the MC-DPSK handshake frames (the
+    // CONNECT family, sessionFadingIndex), none on an MC-DPSK DATA frame. (Until 2026-12-11 every
+    // MC-DPSK frame here carried none, so the harness's handshake was unmeasured.)
+    const bool handshake_frame = mcdpsk && v2::ConnectFrame::deserialize(frame).has_value();
+    const float fading = (mcdpsk && !handshake_frame) ? NAN : ch_.fading_index;
     const float reading = ch_.snr_db + (mcdpsk ? ch_.mcdpsk_reading_offset_db : 0.0f);
     if (!e.rxFrameMeasuresOurLink(frame)) return;
     // The staircase reads the frame's channel SNR (the dial), a frame of this link only.
