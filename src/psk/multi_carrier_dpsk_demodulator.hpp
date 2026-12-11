@@ -11,6 +11,7 @@
 #include <complex>
 #include <cmath>
 #include <algorithm>
+#include <limits>
 
 namespace ultra {
 
@@ -163,6 +164,23 @@ public:
 
     // Get temporal fading index only (Doppler-related magnitude variation over time)
     float getTemporalFadingIndex() const { return temporal_fading_index_; }
+
+    // The temporal term's significance (INV-MCDPSK-TEMPORAL-Z-001): the frame's lagged power products
+    // over their own standard error (see lagZ). ~N(0, 1) on a non-fading channel at any SNR, filter,
+    // frame length or modulation; NaN when unmeasured.
+    float getTemporalFadingZ() const { return temporal_fading_z_; }
+    // What this frame's z would read on the design fading channel (ITU-R F.1487 Good: two equal
+    // Rayleigh paths 0.5 ms apart, 2 sigma = 0.1 Hz Doppler), and its spread over the channel's
+    // realisations: a parametric bootstrap of THIS frame's cells through 200 fixed draws (cached per
+    // symbol count and period; the draws' own error ~5 % is common to a session). The channel class's
+    // AWGN side (fading_cfar::classify) rules fading out only below this reading's 0.13 % point.
+    // NaN: unmeasured.
+    float getTemporalFadingZDesign() const { return temporal_fading_z_design_; }
+    float getTemporalFadingZDesignSd() const { return temporal_fading_z_design_sd_; }
+    // The draws' skewness (third standardised moment): a Rayleigh frame can sit on a near-steady
+    // stretch, so z's lower tail is heavy (Good: -0.8 to -1.35); the class's AWGN bound moves by it
+    // (Cornish-Fisher) - without it 2 % of Good frames fell 3 sd below their design mean.
+    float getTemporalFadingZDesignSkew() const { return temporal_fading_z_design_skew_; }
 
     // Reset state
     void reset();
@@ -428,6 +446,43 @@ private:
     // the LTS significance tests. Below it the carrier's temporal CV, 0.5 sqrt(fade_var) / a2, has a
     // pole at a2 = 0 and is not a reading; a frame with no measured carrier reports NaN (unmeasured).
     static constexpr double kSignalMeasuredSigmas = 3.0;
+
+    // INV-MCDPSK-TEMPORAL-Z-001: the temporal term's significance from LAGGED products. Each cell's
+    // power deviation d (from its carrier's or tone's mean, its noise level's drift removed) times its
+    // group's next cell at least kZLag symbols later: a fade is smooth over seconds (Good's coherence
+    // ~3 s), so it correlates them; noise, QRN crashes and the TX's peak control / clipping are white
+    // in time (the TX scales whole symbols to 0.6-0.7: a variance test read z 114 at 30 dB AWGN), so
+    // they do not. Products of one time step sum over carriers before squaring (the TX's common-mode
+    // clip gain stays inside a term); z = (sum + centering) / sqrt(sum of squared terms), self-
+    // normalised, ~N(0, 1) with no noise model; saturates near sqrt(#terms) on a strong fade.
+    // centering: deviations from a group's own mean of n cells correlate -sigma^2 / n per pair, so each
+    // pair adds SS_g / (n (n - 1)) (16-FSK's ~10 cells per tone read z -1.6 without it).
+    // Known gap: a radio's ALC releases over 100 ms - seconds, a smooth amplitude this reads as fading.
+    struct ZCell {
+        size_t sym;    // symbol index in the frame
+        double p;      // the cell's power
+        double noise;  // its noise level (mean noise power)
+    };
+    struct ZGroup {     // a carrier's cells (DPSK) or a tone's decided cells (16-FSK)
+        double freq_hz = 0.0;
+        std::vector<ZCell> cells;  // in symbol order
+    };
+    // Each cell paired with its group's next cell at least kZLag symbols later; products keyed by the
+    // earlier cell's symbol (a time step's products over carriers sum before squaring).
+    static float lagZ(const std::vector<ZGroup>& groups, size_t nsym);
+    // select_edge: the groups hold only cells a confidence test kept (16-FSK: posterior >= 0.9), the
+    // lowest kept cell's signal-to-noise (P - noise) / noise; a faded cell below it would not have been
+    // kept, so the design bootstrap drops it too (a fade removes its own deepest cells). NaN: every
+    // cell is kept whatever its level (DPSK). PROTOTYPE: replaced by z over every cell of a CRC-passed
+    // frame with its known tones (the decoder's known-symbol seam); Good 16-FSK DATA R1/4 -8 dB false
+    // AWGN 2/10 -> 0 with it.
+    void setTemporalZ(const std::vector<ZGroup>& groups, size_t nsym,
+                      double select_edge = std::numeric_limits<double>::quiet_NaN());
+    // Cells paired at least this many symbols apart: a symbol's power carries its predecessor's
+    // transition (16-FSK repeated tones alternate +-2-3 % at 30 dB AWGN: adjacent pairs read z -3),
+    // so only cells two symbols apart are independent under no fading. Good's coherence is seconds.
+    static constexpr size_t kZLag = 2;
+
     static bool signalMeasured(double a2, double noise_power_var, size_t K) {
         return K > 0 && a2 > kSignalMeasuredSigmas * std::sqrt(noise_power_var / static_cast<double>(K));
     }
@@ -531,6 +586,10 @@ private:
 
     // Temporal fading index (Doppler-related magnitude variation over symbols)
     float temporal_fading_index_ = 0.0f;
+    float temporal_fading_z_ = std::numeric_limits<float>::quiet_NaN();
+    float temporal_fading_z_design_ = std::numeric_limits<float>::quiet_NaN();
+    float temporal_fading_z_design_sd_ = std::numeric_limits<float>::quiet_NaN();
+    float temporal_fading_z_design_skew_ = std::numeric_limits<float>::quiet_NaN();
     bool last_snr_valid_ = false;
     float last_snr_db_ = 0.0f;
     float noise_ref_rms_ = 0.0f;         // burst-time N (set per frame by the decoder)
