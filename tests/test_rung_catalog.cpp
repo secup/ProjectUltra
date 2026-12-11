@@ -234,7 +234,7 @@ CoherentPick selectNarrowCoherentOFDM(float snr_db) {
     return {Modulation::QPSK, CodeRate::R1_4};
 }
 CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
-    const int cls = static_cast<int>(classifyFading(fading_index));
+    const int cls = static_cast<int>(classifyChannel(fading_index));
     for (const auto& rung : kWideCoherentLadder) {
         if (snr_db >= rung.min_snr_db[cls]) return {rung.mod, rung.rate};
     }

@@ -13,6 +13,24 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: L7 slice 4 - one channel classifier (identity)
+
+**What.** The class of a fading index was computed in three places with the same two comparisons:
+`FadingClass` / `classifyFading` (`waveform_selection.hpp`, indexing the rung catalog's per-class columns),
+`connection_policy::ChannelClassification` / `classifyChannel` (`connection_policy_channel.hpp`, 36 uses) and
+`connection_policy::fadingLabel`. Now one enum `ChannelClassification` (AWGN = 0, GOOD = 1, MODERATE = 2: the
+catalog's column order), one `classifyChannel` and `channelClassLabel`, in `waveform_selection.hpp` beside
+`kFadingAwgnMax` / `kFadingGoodMax`. `connection_policy` re-exports them by `using`, so its users are unchanged;
+`fadingLabel` is the label of the class. `FadingClass` / `classifyFading` are gone (two callers:
+`waveform_selection.hpp` and `tests/test_rung_catalog.cpp`).
+
+**Not touched:** which fading index a decision classifies (`fadingIndexClassInput`,
+`entryClassificationFadingIndex`, `coherenceAdjustedFadingIndex`), the connect SNR pool, any threshold or SNR
+value.
+
+**Proof.** ctest 209/209 (engine-trace fixtures replay record for record); ConnectPickGrid 808/808 identical on a
+local check of this change with slice 6's grid applied.
+
 ## 2026-12-10: tools/ionos_ctl.py speaks the IONOS firmware Rev 2.06
 
 **What broke:** the remote rig's IONOS gets firmware Rev 2.06, whose USB-serial interface (for

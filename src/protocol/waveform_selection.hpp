@@ -115,11 +115,25 @@ inline float ofdmFollowFloorShiftDb(float fading_index) {
     return 0.0f;
 }
 
-enum class FadingClass { AWGN = 0, GOOD = 1, MODERATE = 2 };
-inline FadingClass classifyFading(float fading_index) {
-    if (fading_index < kFadingAwgnMax) return FadingClass::AWGN;
-    if (fading_index < kFadingGoodMax) return FadingClass::GOOD;
-    return FadingClass::MODERATE;
+// THE channel class of a fading index (L7 slice 4: the one classifier; until 2026-12-10
+// FadingClass / classifyFading here, ChannelClassification / classifyChannel in
+// connection_policy_channel.hpp and fadingLabel each held a copy of these two comparisons). The
+// values index the rung catalog's per-class columns ([AWGN, GOOD, MODERATE]). Which index to pass
+// (the pooled, the shrunk, the coherence-adjusted) is the caller's: see fadingIndexClassInput and
+// coherenceAdjustedFadingIndex.
+enum class ChannelClassification { AWGN = 0, GOOD = 1, MODERATE = 2 };
+inline ChannelClassification classifyChannel(float fading_index) {
+    if (fading_index < kFadingAwgnMax) return ChannelClassification::AWGN;
+    if (fading_index < kFadingGoodMax) return ChannelClassification::GOOD;
+    return ChannelClassification::MODERATE;
+}
+inline const char* channelClassLabel(ChannelClassification c) {
+    switch (c) {
+        case ChannelClassification::AWGN: return "AWGN";
+        case ChannelClassification::GOOD: return "Good";
+        case ChannelClassification::MODERATE: return "Moderate";
+    }
+    return "Moderate";
 }
 
 // kRungDisabledDb (a connect anchor never cleared): rung_catalog.hpp.
@@ -185,7 +199,7 @@ inline const OFDMCodeRateDescriptor& fallbackOFDMCodeRateDescriptor() {
 struct CoherentRung {
     Modulation mod;
     CodeRate rate;
-    float min_snr_db[3];  // indexed by FadingClass: [AWGN, GOOD, MODERATE]
+    float min_snr_db[3];  // indexed by ChannelClassification: [AWGN, GOOD, MODERATE]
 };
 
 constexpr std::size_t narrowCoherentLadderSize() {
@@ -244,7 +258,7 @@ inline CoherentPick selectNarrowCoherentOFDM(float snr_db, float /*fading_index*
 // Highest wideband ladder rung whose per-class anchor the (snr, fading) clears. Falls back
 // to the QPSK R1/4 floor (the last entry always qualifies once above the entry floor).
 inline CoherentPick selectCoherentOFDM(float snr_db, float fading_index) {
-    const int cls = static_cast<int>(classifyFading(fading_index));
+    const int cls = static_cast<int>(classifyChannel(fading_index));
     for (const auto& rung : kWideCoherentLadder) {
         if (snr_db >= rung.min_snr_db[cls]) {
             return {rung.mod, rung.rate};

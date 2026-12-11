@@ -29,23 +29,10 @@ inline float designDopplerForFadingIndex(float fading_index) {
 }
 inline constexpr float kClarkeCoherenceNumerator = 0.423f;
 
-inline const char* fadingLabel(float fading) {
-    if (fading < kFadingAwgnMax) return "AWGN";
-    if (fading < kFadingGoodMax) return "Good";
-    return "Moderate";
-}
-
-enum class ChannelClassification {
-    AWGN,
-    GOOD,
-    MODERATE,
-};
-
-inline ChannelClassification classifyChannel(float fading) {
-    if (fading < kFadingAwgnMax) return ChannelClassification::AWGN;
-    if (fading < kFadingGoodMax) return ChannelClassification::GOOD;
-    return ChannelClassification::MODERATE;
-}
+// The one classifier lives beside its thresholds (waveform_selection.hpp).
+using ::ultra::protocol::ChannelClassification;
+using ::ultra::protocol::classifyChannel;
+inline const char* fadingLabel(float fading) { return channelClassLabel(classifyChannel(fading)); }
 
 // Good/Moderate discriminator constants (docs/CHANNEL_DISCRIMINATOR_DESIGN_2026_06_15.md).
 // fading_index (fade DEPTH) cannot tell Good from Moderate; the Doppler coherence score
