@@ -13,6 +13,23 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: L7 slice 6 step B - the connect pick is two pure functions (identity)
+
+**What.** `src/protocol/connect_pick.{hpp,cpp}`: `ladderPick` (the adaptive ladder's rung and whether it decides
+the waveform) and `entryRung` (for the negotiated waveform: the recommendation, the bootstrap and entry caps,
+ULTRA_MAX_OFDM_RATE, the environment and CONNECT forces, the committed modulation, codewords per frame, the rung
+id, and the latent seed). Connection gathers the inputs (`Measurement`, `Forces`, read once, environment
+included) and commits the `Entry`; the capability negotiation (`negotiateMode`) stays a member. The bodies of
+`readConnectEntryInputs`, `pickConnectEntryRung` and `commitConnectEntryMode` moved, in their order, with their
+log lines; `ConnectEntryPick` now holds the four stage structs. The two static helpers they used
+(`recommendDataModeForWaveform`, `commonSupportsWaveform`) moved with them.
+Two policy helpers called inside still read diagnostic switches (ULTRA_FORCE_DATA_RATE in capInitialOFDMRate,
+ULTRA_FORCE_MCDPSK_RUNG in selectLadderRung): for the N5 env registry.
+
+**Proof (identity).** CTest ConnectPickGrid: all 808 points identical. EngineTraceFixture_* (10) replay record
+for record; Protocol (forced-modulation and forced-rate connects), ConnectionPolicy, WaveformPolicy, CallSetup
+pass. ctest 210/210.
+
 ## 2026-12-10: L7 slice 6 step A - the connect pick pinned over a golden grid
 
 **Why.** L7 slice 6 extracts the connect pick (readConnectEntryInputs, negotiateConnectWaveform,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "connect_pick.hpp"
 #include "frame_v2.hpp"
 #include "selective_repeat_arq.hpp"
 #include "connection_policy.hpp"
@@ -1968,25 +1969,12 @@ private:
     // handleConnect's steps (connection_handlers.cpp). An answered CONNECT's working set: the
     // handshake's reading and the forces (readConnectEntryInputs), then the entry pick the later
     // steps build from them.
+    // The responder's connect pick (connect_pick.hpp): its inputs, the ladder's pick, the entry.
     struct ConnectEntryPick {
-        float snr_db = 0.0f;
-        float entry_fading = 0.0f;
-        SNRSource snr_source = SNRSource::NONE;
-        float selection_snr_db = 0.0f;
-        float ofdm_selection_snr_db = 0.0f;
-        float rate_fading = 0.0f;
-        Modulation forced_mod = Modulation::AUTO;  // the CONNECT's force
-        CodeRate forced_rate = CodeRate::AUTO;
-        Modulation environment_forced_mod = Modulation::AUTO;  // this station's environment force
-        CodeRate environment_forced_rate = CodeRate::AUTO;
-        bool environment_forced_rung = false;
-        connection_policy::LadderRung selected_rung;
-        bool ladder_selected = false;
-        // The entry pick (pickConnectEntryRung; commitConnectEntryMode settles the rung id).
-        Modulation rec_mod = Modulation::AUTO;
-        CodeRate rec_rate = CodeRate::AUTO;
-        LadderRungId rung_id = LadderRungId::UNKNOWN;
-        bool forced_rung = false;
+        connect_pick::Measurement m;
+        connect_pick::Forces f;
+        connect_pick::LadderPick lp;
+        connect_pick::Entry e;
     };
     // The one answer to an admitted CONNECT, for auto-accept and the operator's accept alike: the
     // session's MODE_CHANGE dedup reset, the peer's capabilities and preference, PHY_MASK_V1, then

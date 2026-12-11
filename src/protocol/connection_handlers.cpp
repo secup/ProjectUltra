@@ -4,6 +4,7 @@
 #include "connection.hpp"
 #include "connect_ack_tone.hpp"
 #include "connection_policy.hpp"
+#include "connect_pick.hpp"
 #include "waveform_selection.hpp"  // Shared waveform/rate selection algorithm
 #include "ultra/logging.hpp"
 #include "sync/sync_ring_buffer.hpp"
@@ -13,28 +14,6 @@
 
 namespace ultra {
 namespace protocol {
-
-// Recommend data mode based on SNR, fading, and the NEGOTIATED waveform
-// Uses shared recommendDataMode() algorithm from waveform_selection.hpp
-// IMPORTANT: waveform should be the negotiated/forced waveform, NOT auto-selected
-static void recommendDataModeForWaveform(float snr_db, SNRSource snr_source,
-                                          float fading_index,
-                                          WaveformMode waveform,
-                                          Modulation& mod, CodeRate& rate) {
-    // Use shared algorithm for modulation and rate selection
-    recommendDataMode(snr_db, waveform, mod, rate, fading_index);
-
-    // SNR_sel: the caller passes the #58 basis-CORRECTED selection value here (not the
-    // raw measurement) — label it so rig notes don't read it as measured SNR.
-    LOG_MODEM(INFO, "recommendDataModeForWaveform: SNR_sel=%.1f (%s), fading=%.2f, waveform=%s -> %s %s",
-              snr_db, snrSourceToString(snr_source), fading_index,
-              waveformModeToString(waveform), modulationToString(mod), codeRateToString(rate));
-}
-
-static bool commonSupportsWaveform(uint8_t local_caps, uint8_t remote_caps, WaveformMode mode) {
-    const uint8_t bit = connection_policy::modeToCapabilityBit(mode);
-    return bit != 0 && (local_caps & bit) != 0 && (remote_caps & bit) != 0;
-}
 
 // =============================================================================
 // THE CALL'S CONNECT
@@ -239,7 +218,7 @@ void Connection::answerConnect(const v2::ConnectFrame& frame, const std::string&
 
     // Preserve an operator-forced modulation/rate exactly. Establish the gate
     // before on_connected can synchronously start payload transmission.
-    enterConnected(/*automatic_rate_allowed=*/!p.forced_rung);
+    enterConnected(/*automatic_rate_allowed=*/!p.e.forced_rung);
     responder_handshake_wait_ms_ = responder_handshake_failsafe_ms;
     // NOTE: Don't call on_handshake_confirmed_ yet - wait for first frame from initiator
 
@@ -247,7 +226,7 @@ void Connection::answerConnect(const v2::ConnectFrame& frame, const std::string&
     // responder's OWN reading, not the peer's wire value. entry_fading:
     // the GUI connect line shows the fading that drove the pick, matching the
     // pooled snr_db it already shows.
-    notifyDataModeChanged(p.snr_db, p.entry_fading, /*snr_is_wire=*/false);
+    notifyDataModeChanged(p.m.snr_db, p.m.entry_fading, /*snr_is_wire=*/false);
 }
 
 // The responder's entry inputs: the handshake's pooled SNR and fading, the selection SNR,
@@ -301,80 +280,54 @@ Connection::ConnectEntryPick Connection::readConnectEntryInputs(const v2::Connec
                   "Connection: malformed ULTRA_FORCE_DATA_MOD/RATE profile on "
                   "responder; ignoring the environment override as one unit");
     }
-    const Modulation environment_forced_mod = environment_force.modulation;
-    const CodeRate environment_forced_rate = environment_force.code_rate;
-    const bool environment_forced_rung = environment_force.forced();
-    const bool forced_profile =
-        forced_mod != Modulation::AUTO || forced_rate != CodeRate::AUTO ||
-        frame.data_frame_cw_count != 0 || environment_forced_rung;
     const bool forced_waveform =
         remote_pref != WaveformMode::AUTO ||
         config_.preferred_mode != WaveformMode::AUTO ||
         narrowband_override_ != WaveformMode::AUTO;
+
+    ConnectEntryPick p;
+    p.m.valid = rate_selection_snr_valid;
+    p.m.snr_db = snr_db;
+    p.m.source = snr_source;
+    p.m.entry_fading = entry_fading;
+    p.m.selection_snr_db = selection_snr_db;
     // Rate/channel decisions use the Doppler-coherence-refined fading index: equals the
     // pooled entry fading until enough OFDM data has pooled (so this CONNECT-time pick,
     // with no prior OFDM data, honors the pool), then the Good/Moderate coherence verdict.
-    const float rate_fading = connection_policy::coherenceAdjustedFadingIndex(
+    p.m.rate_fading = connection_policy::coherenceAdjustedFadingIndex(
         entry_fading, coherence_score_, coherence_valid_);
-    // Peak-limited transmitter: OFDM is judged at the SNR it will actually get, the MC-DPSK
-    // rungs at the measured one (connection_policy::selectLadderRungPaprCorrected).
-    const float papr_offset_db = txPaprOffsetDb();
-    const float ofdm_selection_snr_db = selection_snr_db - papr_offset_db;
-    const auto selected_rung = rate_selection_snr_valid
-        ? connection_policy::selectLadderRungPaprCorrected(selection_snr_db, rate_fading,
-                                                           papr_offset_db)
-        : connection_policy::ladderRungForId(LadderRungId::ROBUST);
-    if (rate_selection_snr_valid && papr_offset_db != 0.0f) {
-        const auto uncorrected =
-            connection_policy::selectLadderRung(selection_snr_db, rate_fading);
-        LOG_MODEM(INFO,
-                  "Connection: PAPR correction %.1f dB (peak-limited TX): OFDM judged at "
-                  "%.1f dB, measured %.1f dB -> %s%s",
-                  papr_offset_db, ofdm_selection_snr_db, selection_snr_db, selected_rung.name,
-                  uncorrected.id != selected_rung.id
-                      ? (isOFDMMode(uncorrected.waveform) ? " (uncorrected pick would be OFDM)"
-                                                          : " (uncorrected pick would be MC-DPSK)")
-                      : "");
+    p.m.papr_offset_db = txPaprOffsetDb();
+    p.f.connect_mod = forced_mod;
+    p.f.connect_rate = forced_rate;
+    p.f.connect_cw = frame.data_frame_cw_count;
+    p.f.env_mod = environment_force.modulation;
+    p.f.env_rate = environment_force.code_rate;
+    p.f.env_rung = environment_force.forced();
+    p.f.operator_max_rate = operatorMaxOfdmRate();
+    if (const char* env = std::getenv("ULTRA_FRAME_CW")) {
+        const int v = std::atoi(env);
+        if (v >= v2::kMinFixedFrameCodewords && v <= v2::kMaxFixedFrameCodewords) p.f.env_frame_cw = v;
     }
-    const bool ladder_selected =
-        rate_selection_snr_valid &&
-        !forced_profile && !forced_waveform &&
-        commonSupportsWaveform(config_.mode_capabilities, remote_caps,
-                               selected_rung.waveform);
-
-    ConnectEntryPick p;
-    p.snr_db = snr_db;
-    p.entry_fading = entry_fading;
-    p.snr_source = snr_source;
-    p.selection_snr_db = selection_snr_db;
-    p.ofdm_selection_snr_db = ofdm_selection_snr_db;
-    p.rate_fading = rate_fading;
-    p.forced_mod = forced_mod;
-    p.forced_rate = forced_rate;
-    p.environment_forced_mod = environment_forced_mod;
-    p.environment_forced_rate = environment_forced_rate;
-    p.environment_forced_rung = environment_forced_rung;
-    p.selected_rung = selected_rung;
-    p.ladder_selected = ladder_selected;
+    p.lp = connect_pick::ladderPick(p.m, p.f, forced_waveform, config_.mode_capabilities, remote_caps);
     return p;
 }
 
 void Connection::negotiateConnectWaveform(const ConnectEntryPick& p, uint8_t remote_caps,
                                           WaveformMode remote_pref) {
-    if (p.ladder_selected) {
-        negotiated_mode_ = p.selected_rung.waveform;
+    if (p.lp.ladder_selected) {
+        negotiated_mode_ = p.lp.rung.waveform;
         LOG_MODEM(INFO,
                   "Connection: Adaptive ladder selected %s (SNR=%.1f sel=%.1f (%s), fading=%.2f %s (raw %.2f))",
-                  p.selected_rung.name, p.snr_db, p.selection_snr_db,
-                  snrSourceToString(p.snr_source), p.entry_fading,
-                  connection_policy::fadingLabel(p.entry_fading), fading_index_);
+                  p.lp.rung.name, p.m.snr_db, p.m.selection_snr_db,
+                  snrSourceToString(p.m.source), p.m.entry_fading,
+                  connection_policy::fadingLabel(p.m.entry_fading), fading_index_);
     } else {
         // Forced presets and explicit waveform preferences use capability
         // negotiation (negotiateMode).
         // The CONNECT's force wins over this station's environment, as for the rung below.
         negotiated_mode_ = negotiateMode(
             remote_caps, remote_pref,
-            p.forced_mod != Modulation::AUTO ? p.forced_mod : p.environment_forced_mod);
+            p.f.connect_mod != Modulation::AUTO ? p.f.connect_mod : p.f.env_mod);
     }
 
     LOG_MODEM(INFO, "Connection: Negotiated waveform mode: %s",
@@ -384,163 +337,25 @@ void Connection::negotiateConnectWaveform(const ConnectEntryPick& p, uint8_t rem
 // The entry rung: the recommendation for the negotiated waveform, the entry caps, the forces
 // (the CONNECT's last), and the latent controller's bootstrap rung.
 void Connection::pickConnectEntryRung(ConnectEntryPick& p) {
-    // If waveform is AUTO, select based on SNR/fading first
-    if (negotiated_mode_ == WaveformMode::AUTO) {
-        auto rec = recommendWaveformAndRate(p.selection_snr_db, p.rate_fading);
-        negotiated_mode_ = rec.waveform;
-        LOG_MODEM(INFO, "Connection: Auto-selected waveform %s based on SNR=%.1f (%s), fading=%.2f",
-                  waveformModeToString(negotiated_mode_), p.snr_db,
-                  snrSourceToString(p.snr_source), p.entry_fading);
-    }
-
-    // Get recommended mode based on SNR, fading AND the negotiated waveform
-    // This ensures MC-DPSK uses R1/4, OFDM uses appropriate rate, etc.
-    recommendDataModeForWaveform(isOFDMMode(negotiated_mode_) ? p.ofdm_selection_snr_db
-                                                              : p.selection_snr_db,
-                                 p.snr_source, p.rate_fading, negotiated_mode_, p.rec_mod, p.rec_rate);
-
-    if (p.ladder_selected) {
-        p.rung_id = p.selected_rung.id;
-        if (p.selected_rung.waveform == WaveformMode::MC_DPSK) {
-            p.rec_mod = p.selected_rung.modulation;
-            p.rec_rate = p.selected_rung.code_rate;
-        }
-    }
-
-    // Bootstrap safety: the connect-time reading (the data-aided fade-averaged
-    // estimate, #58) can overestimate first OFDM frame quality. Start one step more
-    // robust when channel is borderline.
-    if (isOFDMMode(negotiated_mode_) && entryRateCapsApply()) {
-        CodeRate capped = capInitialOFDMRate(p.ofdm_selection_snr_db, p.rate_fading, p.rec_rate, p.rec_mod);
-        if (capped != p.rec_rate) {
-            LOG_MODEM(INFO, "Connection: Bootstrap cap %s -> %s for initial OFDM setup (SNR=%.1f (%s), fading=%.2f)",
-                      codeRateToString(p.rec_rate), codeRateToString(capped), p.snr_db,
-                      snrSourceToString(p.snr_source), p.entry_fading);
-            p.rec_rate = capped;
-        }
-    }
-
-    // ULTRA_MAX_OFDM_RATE responder-side bootstrap cap (experiment knob).
-    if (const CodeRate cap = operatorMaxOfdmRate();
-        cap != CodeRate::AUTO && p.rec_rate > cap) {
-        LOG_MODEM(INFO, "Connection: ULTRA_MAX_OFDM_RATE responder cap %s -> %s",
-                  codeRateToString(p.rec_rate), codeRateToString(cap));
-        p.rec_rate = cap;
-    }
-
-    // Exact environment forces have the same final precedence as the serialized
-    // CONNECT fields below.  ULTRA_MAX_OFDM_RATE and the entry safety policies are
-    // automatic caps; they cannot rewrite an explicit measurement rung.
-    if (p.environment_forced_mod != Modulation::AUTO) {
-        p.rec_mod = p.environment_forced_mod;
-    }
-    if (p.environment_forced_rate != CodeRate::AUTO) {
-        p.rec_rate = p.environment_forced_rate;
-    }
-
-    // Keep the automatic connect verdict as the latent controller's prior;
-    // the conservative first-group rung below is only what goes on air.
-    const uint8_t automatic_latent_seed_rung =
-        isOFDMMode(negotiated_mode_)
-            ? coherentRungIndexFor(p.rec_mod, p.rec_rate)
-            : kRungIdxNone;
-
-    // The first group goes at QPSK R1/2: the connect sample is MC-DPSK-domain
-    // evidence, not a coherent-OFDM payload measurement (five MPG@20 transfers
-    // entering at R3/4 completed 11/25 first-group frames; QPSK R1/2 then ran
-    // 24/24 groups clean).
-    const auto authority_entry = capRxAuthorityInitialRung(
-        p.rec_mod, p.rec_rate, entryRateCapsApply(),
-        p.environment_forced_rung);
-    if (authority_entry.mod != p.rec_mod || authority_entry.rate != p.rec_rate) {
-        LOG_MODEM(INFO,
-                  "Connection: RX-AUTHORITY measured-entry probe %s %s -> QPSK R1/2 "
-                  "(first coherent group owns the next decision)",
-                  modulationToString(p.rec_mod), codeRateToString(p.rec_rate));
-        p.rec_mod = authority_entry.mod;
-        p.rec_rate = authority_entry.rate;
-    }
-
-    // Override with forced values if specified
-    if (p.forced_mod != Modulation::AUTO) {
-        p.rec_mod = p.forced_mod;
-        LOG_MODEM(INFO, "Connection: Using FORCED modulation %s from initiator",
-                  modulationToString(p.rec_mod));
-    }
-
-    if (p.forced_rate != CodeRate::AUTO) {
-        p.rec_rate = p.forced_rate;
-        LOG_MODEM(INFO, "Connection: Using FORCED code rate %s from initiator",
-                  codeRateToString(p.rec_rate));
-    }
-
-    // What the negotiated waveform carries (a differential force runs as QPSK on OFDM): the
-    // CONNECT_ACK commits that, not the request (BUG-FORCED-DIFFERENTIAL-OFDM-SPLIT).
-    if (const Modulation carried = connection_policy::committedModulationFor(negotiated_mode_, p.rec_mod);
-        carried != p.rec_mod) {
-        LOG_MODEM(WARN, "Connection: %s is not carried on %s; committing %s",
-                  modulationToString(p.rec_mod), waveformModeToString(negotiated_mode_),
-                  modulationToString(carried));
-        p.rec_mod = carried;
-    }
-
-    p.forced_rung =
-        p.environment_forced_rung ||
-        p.forced_mod != Modulation::AUTO || p.forced_rate != CodeRate::AUTO;
-    latent_bootstrap_rung_ =
-        isOFDMMode(negotiated_mode_)
-            ? (p.forced_rung
-                   ? coherentRungIndexFor(p.rec_mod, p.rec_rate)
-                   : automatic_latent_seed_rung)
-            : kRungIdxNone;
+    p.e = connect_pick::entryRung(p.m, p.f, p.lp, negotiated_mode_, config_.mc_dpsk_num_carriers,
+                                  config_.mc_dpsk_samples_per_symbol);
+    negotiated_mode_ = p.e.waveform;
+    latent_bootstrap_rung_ = p.e.latent_seed;
 }
 
 // Commit the entry pick as this station's data mode: the frame's codeword count and the rung id.
 void Connection::commitConnectEntryMode(const v2::ConnectFrame& frame, ConnectEntryPick& p) {
+    (void)frame;  // its codeword count reached the pick as Forces::connect_cw
     LOG_MODEM(INFO, "Connection: Initial data mode %s %s (SNR=%.1f dB (%s), forced_mod=%d, forced_rate=%d)",
-              modulationToString(p.rec_mod), codeRateToString(p.rec_rate), p.snr_db,
-              snrSourceToString(p.snr_source),
-              static_cast<int>(p.forced_mod), static_cast<int>(p.forced_rate));
+              modulationToString(p.e.mod), codeRateToString(p.e.rate), p.m.snr_db,
+              snrSourceToString(p.m.source),
+              static_cast<int>(p.f.connect_mod), static_cast<int>(p.f.connect_rate));
 
     // Set our local data mode immediately
-    data_modulation_ = p.rec_mod;
-    data_code_rate_ = p.rec_rate;
+    data_modulation_ = p.e.mod;
+    data_code_rate_ = p.e.rate;
     arq_.setCodeRate(data_code_rate_);  // Update ARQ for correct total_cw calculation
-
-    // Pick negotiated CW count. Honor initiator's forced value if it sent
-    // one (frame.data_frame_cw_count != 0), else auto-pick from rate.
-    // We store the result in data_frame_cw_count_ here BEFORE building
-    // the CONNECT_ACK so it reflects the value the initiator will see on
-    // the wire.
-    int negotiated_cw = (frame.data_frame_cw_count != 0)
-        ? v2::sanitizeFixedFrameCodewords(frame.data_frame_cw_count)
-        : (p.ladder_selected && p.selected_rung.waveform == WaveformMode::MC_DPSK
-            ? p.selected_rung.cw_count
-            : connection_policy::recommendCWCountForChannel(
-                  p.rec_mod, p.rec_rate, negotiated_mode_, p.entry_fading, p.snr_db));
-
-    if (p.rung_id == LadderRungId::UNKNOWN) {
-        if (negotiated_mode_ == WaveformMode::MC_DPSK) {
-            p.rung_id = connection_policy::rungForMCDPSKConfig(
-                p.rec_mod, config_.mc_dpsk_num_carriers,
-                config_.mc_dpsk_samples_per_symbol, negotiated_cw).id;
-        } else if (negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
-            p.rung_id = LadderRungId::OFDM_CHIRP;
-        } else if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
-            p.rung_id = LadderRungId::OFDM_NARROW;
-        }
-    }
-
-    // ULTRA_FRAME_CW env override (responder bootstrap path).
-    if (const char* env = std::getenv("ULTRA_FRAME_CW")) {
-        const int v = std::atoi(env);
-        if (v >= v2::kMinFixedFrameCodewords && v <= v2::kMaxFixedFrameCodewords) {
-            LOG_MODEM(INFO, "Connection: ULTRA_FRAME_CW responder override %d -> %d",
-                      negotiated_cw, v);
-            negotiated_cw = v;
-        }
-    }
-    applyDataMode(p.rec_mod, p.rec_rate, negotiated_cw, p.rung_id);
+    applyDataMode(p.e.mod, p.e.rate, p.e.cw, p.e.rung_id);
 }
 
 void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string& src_call,
@@ -557,9 +372,9 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         auto ack = v2::ConnectFrame::makeConnectAck(local_call_, src_call,
                                                     static_cast<uint8_t>(negotiated_mode_),
                                                     data_modulation_, data_code_rate_,
-                                                    p.snr_db, p.entry_fading,
-                                                    cw_byte, p.rung_id);
-        if (p.forced_rung) {
+                                                    p.m.snr_db, p.m.entry_fading,
+                                                    cw_byte, p.e.rung_id);
+        if (p.e.forced_rung) {
             ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
         }
         if (phy_mask_v1_negotiated_) {
@@ -571,9 +386,9 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         auto ack = v2::ConnectFrame::makeConnectAckByHash(local_call_, frame.src_hash,
                                                            static_cast<uint8_t>(negotiated_mode_),
                                                            data_modulation_, data_code_rate_,
-                                                           p.snr_db, p.entry_fading,
-                                                           cw_byte, p.rung_id);
-        if (p.forced_rung) {
+                                                           p.m.snr_db, p.m.entry_fading,
+                                                           cw_byte, p.e.rung_id);
+        if (p.e.forced_rung) {
             ack.flags |= v2::Flags::CONNECT_FORCED_PROFILE;
         }
         if (phy_mask_v1_negotiated_) {
@@ -595,11 +410,11 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
         a.modulation = data_modulation_;
         a.code_rate = data_code_rate_;
         a.cw_count = data_frame_cw_count_;
-        a.rung = p.rung_id;
-        a.forced_profile = p.forced_rung;
+        a.rung = p.e.rung_id;
+        a.forced_profile = p.e.forced_rung;
         a.phy_mask_v1 = phy_mask_v1_negotiated_;
-        a.snr_db = p.snr_db;
-        a.fading_index = p.entry_fading;
+        a.snr_db = p.m.snr_db;
+        a.fading_index = p.m.entry_fading;
         a.tx_release_ms = 10u * txRelease10ms();
         const auto back = v2::unpackConnectAckWord(v2::packConnectAckWord(a));
         const bool fits = back && back->waveform == a.waveform && back->modulation == a.modulation &&
@@ -618,11 +433,11 @@ void Connection::sendConnectAck(const v2::ConnectFrame& frame, const std::string
     call_.answered(ack_data, tone, tone_domain, tone_narrowband);
     if (tone) {
         LOG_MODEM(INFO, "Connection: Sent CONNECT_ACK as a tone burst (domain 0x%03X, SNR=%.1f dB (%s))",
-                  static_cast<unsigned>(tone_domain), p.snr_db, snrSourceToString(p.snr_source));
+                  static_cast<unsigned>(tone_domain), p.m.snr_db, snrSourceToString(p.m.source));
         return;
     }
     LOG_MODEM(INFO, "Connection: Sending CONNECT_ACK (%zu bytes, SNR=%.1f dB (%s))",
-              ack_data.size(), p.snr_db, snrSourceToString(p.snr_source));
+              ack_data.size(), p.m.snr_db, snrSourceToString(p.m.source));
     transmitFrame(ack_data);
 }
 

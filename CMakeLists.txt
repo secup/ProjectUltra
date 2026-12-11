@@ -472,6 +472,7 @@ add_library(ultra_core STATIC
     src/protocol/file_transfer.cpp
     src/protocol/engine_trace.cpp
     src/protocol/engine_trace_replay.cpp
+    src/protocol/connect_pick.cpp
     src/protocol/off_air_file.cpp
     src/protocol/compression.cpp
     src/gui/image_util.cpp
