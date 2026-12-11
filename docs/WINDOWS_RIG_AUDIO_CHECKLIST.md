@@ -63,6 +63,10 @@ The GUI has no input meter. Use the radio's receive audio + the modem's log:
 - [ ] Radio AF/USB output level set so the strongest expected signal stays well below full scale
       (the capture is float; the codec clips at 0 dBFS). The receiver reads no absolute level, so a low
       level is fine as long as the band noise is clearly above the codec's own floor.
+- [ ] **IONOS bench:** the "radio AF/USB level" is the IONOS CH-OUT gain into the laptop's USB sound
+      card; set it once and keep it fixed for the session. The IONOS INPUT level is set separately (a
+      sine at the production peak reading ~1000 mV p-p, STATUS `INPUT_MVPP_MAXHOLD`; see the rig
+      procedure doc).
 - [ ] After the first received burst, the log line `[ALC-RX] ... peak=P ... verdict=V`: peak below ~0.7,
       verdict OK. `LEVEL ADVISORY: TX clipping suspected` points at the SENDER's drive / ALC;
       `RX level-limited` means the burst is too close to the chain noise (raise the radio's USB/AF
