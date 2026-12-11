@@ -1245,7 +1245,6 @@ void Connection::reset() {
     follow_spell_fading_clusters_ = 0;
     data_modulation_ = Modulation::DQPSK;
     data_code_rate_ = CodeRate::R1_4;
-    connect_waveform_ = WaveformMode::MC_DPSK;  // Reset to DPSK for next connect attempt
     responder_handshake_wait_ms_ = 0;
     close_.reset();
     turn_.reset(/*local_holds=*/false);

@@ -123,7 +123,7 @@ struct Action {
         ExpectConnectAckTone,   // listen in `domain` for `ms` on the call's band (`narrowband`)
         EndConnectAckToneWait,  // stop listening (domain 0)
         PeerTxRelease,          // the caller's transmit release is `ms` (INV-TX-RELEASE-001)
-        ConnectWaveform,        // the modem takes the call's handshake waveform
+        ConnectWaveform,        // the modem's connect waveform goes back to MC-DPSK (the call's)
         OutboundCallStart,      // the modem's per-call state starts afresh
         IncomingCall,           // the operator's prompt shows `text` (empty: it goes away)
         Answer,                 // answer `rx` now: pick, CONNECT_ACK (then answered()), session up

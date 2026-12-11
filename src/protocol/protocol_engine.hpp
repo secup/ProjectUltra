@@ -269,8 +269,6 @@ public:
 
     void setModeNegotiatedCallback(ModeNegotiatedCallback cb);
     void setConnectWaveformChangedCallback(ConnectWaveformChangedCallback cb);
-    WaveformMode getConnectWaveform() const;
-    void setInitialConnectWaveform(WaveformMode mode);
 
     using PhyMaskV1NegotiatedCallback = Connection::PhyMaskV1NegotiatedCallback;
     void setPhyMaskV1NegotiatedCallback(PhyMaskV1NegotiatedCallback cb);

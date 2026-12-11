@@ -3996,22 +3996,16 @@ void App::renderCompactChannelStatus(const LoopbackStats& stats, Modulation data
     }
 
     // Row 2: Waveform + Mode (for non-connected states only)
+    // A call is always placed on MC-DPSK (the CONNECT family, R1/4; its 16-FSK retries are an
+    // MC-DPSK modulation).
     if (conn_state == protocol::ConnectionState::DISCONNECTED) {
-        // Show default connect waveform (DPSK R1/4)
-        auto connect_wf = protocol_.getConnectWaveform();
-        const char* wf_str = waveformDisplayName(connect_wf);
+        const char* wf_str = waveformDisplayName(protocol::WaveformMode::MC_DPSK);
         const bool narrow_selected =
             settings_.forced_waveform == static_cast<uint8_t>(protocol::WaveformMode::OFDM_NARROW);
         ImGui::TextDisabled("%s R1/4 (default)%s", wf_str, narrow_selected ? " - 500 Hz" : "");
     } else if (conn_state == protocol::ConnectionState::CONNECTING) {
-        // Show actual waveform being used for connection attempt (always R1/4)
-        auto connect_wf = protocol_.getConnectWaveform();
-        const char* wf_str = waveformDisplayName(connect_wf);
-        ImVec4 wf_color = (connect_wf == protocol::WaveformMode::OFDM_CHIRP) ? ImVec4(0.4f, 0.8f, 1.0f, 1.0f) :
-                          (connect_wf == protocol::WaveformMode::MC_DPSK) ? ImVec4(0.8f, 0.8f, 0.4f, 1.0f) :
-                          (connect_wf == protocol::WaveformMode::MFSK) ? ImVec4(0.8f, 0.4f, 0.8f, 1.0f) :
-                                                                         ImVec4(0.6f, 0.6f, 0.6f, 1.0f);
-        ImGui::TextColored(wf_color, "%s R1/4 (calling)", wf_str);
+        const char* wf_str = waveformDisplayName(protocol::WaveformMode::MC_DPSK);
+        ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.4f, 1.0f), "%s R1/4 (calling)", wf_str);
     }
     // Connected state already shows mode in Row 1
 

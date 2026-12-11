@@ -636,12 +636,6 @@ public:
         std::function<void(bool valid, Modulation mod, CodeRate rate, int cw_count)>;
     void setRxRungPriorCallback(RxRungPriorCallback cb) { on_rx_rung_prior_ = std::move(cb); }
 
-    // Get current waveform being used for connection attempts
-    WaveformMode getConnectWaveform() const { return connect_waveform_; }
-
-    // Set initial waveform for next connection tests.
-    void setInitialConnectWaveform(WaveformMode mode) { connect_waveform_ = mode; }
-
     // --- Data Mode (modulation + code rate) ---
 
     Modulation getDataModulation() const { return data_modulation_; }
@@ -1188,9 +1182,6 @@ private:
     static constexpr uint32_t DISCONNECT_GRACE_LEGACY_MS = 5000;
     static constexpr uint32_t DISCONNECT_ACK_RETRANSMIT_FLOOR_MS = 2000;
     static constexpr int DISCONNECT_ACK_MAX_PROACTIVE_REPEATS_CAP = 2;
-
-    // Calling waveform for the CONNECT.
-    WaveformMode connect_waveform_ = WaveformMode::MC_DPSK;
 
     // Statistics
     ConnectionStats stats_;

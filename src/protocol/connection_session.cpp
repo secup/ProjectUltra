@@ -157,8 +157,10 @@ void Connection::executeCall(const call::Actions& actions) {
                 if (on_peer_tx_release_) on_peer_tx_release_(peer_tx_release_ms_);
                 break;
             case K::ConnectWaveform:
-                // The call's handshake waveform (pre-set by setInitialConnectWaveform).
-                if (on_connect_waveform_changed_) on_connect_waveform_changed_(connect_waveform_);
+                // The call's handshake waveform: always MC-DPSK (the CONNECT family; its 16-FSK
+                // retries are an MC-DPSK modulation). This clears whatever the modem's connect
+                // waveform was before the call.
+                if (on_connect_waveform_changed_) on_connect_waveform_changed_(WaveformMode::MC_DPSK);
                 break;
             case K::OutboundCallStart:
                 if (on_outbound_call_start_) on_outbound_call_start_();
@@ -1115,9 +1117,6 @@ void Connection::enterDisconnected(const std::string& reason) {
     channel_snr_pool_.clear();
     // ...and no fading reading either (the wire byte, the entry pick's fallback).
     clearFadingReading();
-
-    // Reset connect waveform to DPSK for next connection attempt
-    connect_waveform_ = WaveformMode::MC_DPSK;
 
     setDisconnectTeardownActive(false);
 

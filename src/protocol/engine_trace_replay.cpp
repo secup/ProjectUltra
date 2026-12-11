@@ -337,9 +337,6 @@ private:
             case ConfigKey::ForcedModulation: e.setForcedModulation(static_cast<Modulation>(r.u8())); return;
             case ConfigKey::ForcedCodeRate: e.setForcedCodeRate(static_cast<CodeRate>(r.u8())); return;
             case ConfigKey::SoftCombiningHarq: e.setSoftCombiningHARQ(r.boolean()); return;
-            case ConfigKey::InitialConnectWaveform:
-                e.setInitialConnectWaveform(static_cast<WaveformMode>(r.u8()));
-                return;
             case ConfigKey::OwnTxReleaseMs: e.setOwnTxReleaseMs(r.u32()); return;
             case ConfigKey::HalfDuplexInteractive: e.setHalfDuplexInteractive(r.boolean()); return;
             case ConfigKey::ReceiveDirectory: e.setReceiveDirectory(tempDir().string()); return;

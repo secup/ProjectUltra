@@ -26,7 +26,7 @@ enum class ConfigKey : uint8_t {
     ForcedModulation = 8,     // u8 Modulation
     ForcedCodeRate = 9,       // u8 CodeRate
     SoftCombiningHarq = 10,   // bool
-    InitialConnectWaveform = 11,  // u8 WaveformMode
+    // 11: reserved, was InitialConnectWaveform (no host ever set it; deleted 2026-12-11, Layer 8 slice 3)
     OwnTxReleaseMs = 12,      // u32
     HalfDuplexInteractive = 13,   // bool
     // 14: reserved, was TxPaprOffsetDb (never written; deleted 2026-12-11 with the PAPR correction, R27)

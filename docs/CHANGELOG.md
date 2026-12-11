@@ -13,6 +13,35 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Call control, the dead connect-waveform plumbing removed, its clear kept (Layer 8 slice 3)
+
+**What was dead** (ARCHITECTURE_PLAN Layer 8 card, slice 3): `Connection::connect_waveform_` could only
+be MC-DPSK. Its one setter, `Connection` / `ProtocolEngine::setInitialConnectWaveform`, had no caller in
+`src/`, `tools/` or `tests/` (only the engine-trace replay of its own config record, which no recorded
+trace carries); everything else assigned it MC-DPSK. Its readers: `Connection` / `ProtocolEngine::
+getConnectWaveform` (read only by the GUI's status rows, which then printed MC-DPSK always and carried
+colours for OFDM_CHIRP / MFSK connect waveforms no call uses) and the CallSetup `ConnectWaveform` action.
+
+**What changed:**
+- Deleted `Connection::connect_waveform_`, its two resets (`reset`, `enterDisconnected`),
+  `Connection` / `ProtocolEngine::getConnectWaveform` and `setInitialConnectWaveform`. Engine-trace config
+  key 11 (`InitialConnectWaveform`) is reserved (`engine_trace_codec.hpp`), as key 14 is; the replay fails
+  on a record that names it, so a trace carrying one could not pass silently (none does: every
+  engine-trace CTest replays unchanged).
+- KEPT, the clear: CallSetup's `ConnectWaveform` action at `placeCall` still fires the connect-waveform
+  callback, now with `WaveformMode::MC_DPSK` stated (`connection_session.cpp`), so the modem's connect
+  waveform is MC-DPSK when a call starts (the trace's `OutConnectWaveform` record, and the L7 decision
+  goldens' "connect waveform" lines, are byte-identical); the modem-side reset on DISCONNECTED
+  (`applyConnectionStateToModem`) is untouched.
+- `src/gui/app.cpp` status rows: print MC-DPSK directly (the same text and colour as before).
+
+**Not done (Mac-owned, reported):** `ModemEngine::getConnectWaveform` has no reader either; the modem's
+`connect_waveform_` is set only to MC-DPSK by production paths (a replayed `ConnectWaveform` action names
+what was recorded).
+
+**Verification:** full Release build; `ctest --test-dir build -C Release -j4`: all pass, the protocol
+harness goldens (`ProtocolHarness`), the engine-trace replays and the L7 decision goldens unchanged.
+
 ## 2026-12-11: Call control, comments made true (Layer 8 slice 1)
 
 **What was wrong** (ARCHITECTURE_PLAN Layer 8 card, slice 1): comments in the call-control code that the

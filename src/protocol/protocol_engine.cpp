@@ -1204,17 +1204,6 @@ void ProtocolEngine::setHandshakeConfirmedCallback(HandshakeConfirmedCallback cb
     });
 }
 
-WaveformMode ProtocolEngine::getConnectWaveform() const {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    return connection_.getConnectWaveform();
-}
-
-void ProtocolEngine::setInitialConnectWaveform(WaveformMode mode) {
-    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
-    if (tracing()) traceRecord(Kind::ConfigSet, configBody(trace::ConfigKey::InitialConnectWaveform, std::move(BodyWriter().u8(static_cast<uint8_t>(mode)))));
-    connection_.setInitialConnectWaveform(mode);
-}
-
 // --- Adaptive Data Mode ---
 
 void ProtocolEngine::setMeasuredSNR(float snr_db, SNRSource source, bool data_aided) {
