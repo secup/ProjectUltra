@@ -159,3 +159,80 @@ alpha.
 - `entryClassificationFadingIndex` becomes `connectFadingIsFading(readings)`: the pooled statistic
   against the pooled null; the follow's use of the same shrink (`connection_follow.cpp`) moves with it.
 - Do 1 above first (or with it): it moves the high-SNR null, so the table is generated after it.
+
+## Addendum: behind an RX filter (measured 2026-12-11) - the frequency CV cannot class, the temporal CV can
+
+Question (after review): every real station listens through a ~300-2700 Hz SSB/IF filter whose skirts
+and ripple are not first-order across the carriers; does the high-SNR null survive, and does any
+detrender (around the mean / a 1st-order / a 2nd-order fit) separate filter shape from ITU Good?
+
+Measured: `lowsnr_floor --connect`, AWGN / Good / Moderate, 20 and 30 dB, 3 seed bases x 20 CONNECTs per
+cell, behind two filter models:
+- `F_` the OTASim / gate `--rx-filter` (`RxBandpassChannelModel`, 2047-tap windowed sinc: flat to its
+  cutoffs, a near-brick wall);
+- `C_` a 6-pole Chebyshev-I 1 dB IF filter (`LOW_IF_CHEB`, high- and lowpass: gradual skirts, ~2 dB
+  passband ripple across the carriers - closer to a crystal or DSP SSB filter).
+The DBPSK carriers sit at 500-2500 Hz (8, 286 Hz apart). The decoder exposes only the combined index
+(frequency CV + temporal CV), so the per-carrier profile is measured from the received audio (`LOW_FCAR`:
+each carrier's power over the payload) and the detrenders are applied to it; the temporal component is
+estimated per CONNECT as index - S0 (an approximation: the proxy is not the decoder's exact frequency
+term; in the code, `getTemporalFadingIndex()` gives it exactly).
+
+A. The decoder's raw index on AWGN, median (DBPSK / 16-FSK):
+
+| filter | 20 dB | 30 dB |
+|---|---|---|
+| none | 0.089 / 0.090 | 0.090 / 0.090 |
+| F 300-2700, F 200-2800 | 0.089-0.090 / 0.091 | 0.090 / 0.091-0.092 |
+| F 500-2500 (cutoff on the edge carriers) | 0.333 / 0.373 | 0.335 / 0.373 |
+| C 300-2700 | 0.119 / 0.147 | 0.120 / 0.147 |
+| C 200-2800 | 0.134 / 0.179 | 0.135 / 0.178 |
+| C 500-2500 | 0.156 / 0.180 | 0.156 / 0.181 |
+
+The OTASim filter does not reach the carriers unless its cutoff sits on them; a filter with real skirts
+and ripple puts every clean CONNECT above the simulated null's q99 (0.092) and mostly above 0.13. The
+concern is real, and the gate's `--rx-filter` would not have shown it.
+
+B / C. The frequency statistic with each detrender, the receiver not knowing the filter (AWGN null = every
+AWGN CONNECT behind every filter, both SNRs; threshold its q99):
+
+| statistic | AWGN null q99 (no filter alone) | Good detected | Moderate detected | of Good's dispersion kept |
+|---|---|---|---|---|
+| S0 around the mean (today) | 0.248 (0.059) | 73-76 % (95 % behind F 500-2500) | 28-33 % (87 %) | 100 % |
+| S1 around a 1st-order fit | 0.241 (0.051) | 68-70 % (90 %) | 29-32 % (87 %) | 90 % |
+| S2 around a 2nd-order fit | 0.106 (0.021) | 73-82 % | 78-95 % | 53 % |
+
+No detrender separates filter shape from fading: S1 removes almost nothing a filter adds (the skirts
+and ripple are not a tilt), S2 removes most of the filter but also half of Good (its 2 kHz notch spacing
+is one broad dip across the band, as expected), and none detects even 85 % of Good behind an unknown
+filter. Note also that Moderate's frequency dispersion is SMALLER than Good's (S0 median 0.18-0.22
+against 0.31-0.41): Moderate's 1 ms echo puts ~2 nulls in the band, but its 1 Hz Doppler moves them
+across the 3 s payload, which averages the per-carrier magnitudes flat. The frequency CV is the wrong
+statistic for fading on a 3 s frame.
+
+D. The temporal component (estimated, DBPSK), median [p95 AWGN / p05 fading]:
+
+| filter | AWGN | Good | Moderate |
+|---|---|---|---|
+| none, F 300-2700, F 200-2800, C 300-2700, C 200-2800 | 0.032-0.038 [<= 0.041] | 0.201-0.216 [>= 0.098] | 0.366-0.384 [>= 0.256] |
+| C 500-2500 | 0.061 [0.064] | 0.220-0.225 [>= 0.109] | 0.380-0.392 [>= 0.260] |
+| F 500-2500 | 0.086-0.089 [0.089] | 0.241-0.253 [>= 0.138] | 0.402-0.416 [>= 0.300] |
+
+AWGN null over every filter and both SNRs: q99 0.089 (0.064 without the edge-cutting brick). Detected
+behind every filter: Good 96-100 %, Moderate 100 %. A static filter cannot make a carrier's power vary
+over time; its only trace is a small rise when a cutoff sits on a carrier (its symbols' energy then
+depends on its neighbours: ISI), still below Good's 5th percentile.
+
+Conclusion and change to the plan:
+- Class AWGN vs fading on the TEMPORAL fading index alone (`getTemporalFadingIndex()` - noise-corrected
+  excess power variance over time), with the CFAR null table of THAT statistic per frame type and
+  reading, generated as above. Drop the frequency CV from the AWGN/fading decision (it measures the
+  station's filter more than the channel).
+- The temporal null's high-SNR floor (~0.035 here, from the DBPSK CONNECT's own symbol-power variation
+  - plausibly the control frame's TX clip) is the same behind every filter measured, so it is a
+  property of the transmitter, not the receiver's chain. To verify on hardware: the rig's AWGN CONNECTs
+  should read the same temporal value.
+- Not yet measured: the temporal null at low SNR (the table's job), the 16-FSK frame's temporal component
+  separately (its decoder index moved with the filter by +0.06-0.09 on AWGN, the frequency part's share
+  cannot be split without the decoder's components), and Good below 20 dB. A measurement build that logs
+  both components (a decoder accessor, no behaviour change) is the next step after the landing.
