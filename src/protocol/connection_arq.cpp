@@ -17,12 +17,7 @@ namespace ultra {
 namespace protocol {
 
 bool Connection::rateSwitchCarriesAnchor(uint8_t target_rung) const {
-    if (negotiated_mode_ != WaveformMode::OFDM_NARROW) return false;
-    // The 500 Hz light group start is lost cold at AWGN 0 dB and acquired at 3 dB (500 Hz IF
-    // filter): the floor of cold acquisition on the 2048/21 grid, on the same in-band scale as the
-    // narrowband latent table.
-    constexpr float kNarrowColdAcquisitionFloorDb = 3.0f;
-    return target_rung != kRungIdxNone && latentNarrowThetaForRung(target_rung) < kNarrowColdAcquisitionFloorDb;
+    return protocol::rateSwitchCarriesAnchor(negotiated_mode_ == WaveformMode::OFDM_NARROW, target_rung);
 }
 
 namespace {
@@ -1117,68 +1112,8 @@ bool Connection::usesBoundedVariableMCDPSKFrames() const {
 
 LatentRateCandidateGeometry Connection::latentRateCandidateGeometryFor(
     Modulation mod, CodeRate rate, bool force_full_group_start) const {
-    LatentRateCandidateGeometry out;
-    out.force_full_group_start = force_full_group_start;
-    if (negotiated_mode_ == WaveformMode::OFDM_NARROW) {
-        // A narrowband burst, priced from the same timing its ARQ timeout is built on: every burst
-        // carries the chirp anchor and the descriptor, then the window's 4-codeword frames; the
-        // round adds the tone ACK, the receiver's SACK hold and the turnaround (the wideband median
-        // non-data time plus the hold). A rung switch costs no extra anchor: every burst has one.
-        out.force_full_group_start = false;
-        out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
-            mod, rate, WaveformMode::OFDM_NARROW);
-        const size_t arq_payload = v2::ofdmSessionPayloadCapacity(rate, out.cw_count);
-        if (arq_payload <= FileTransferController::FILE_DATA_OVERHEAD) {
-            return out;
-        }
-        const auto timing = connection_policy::narrowOFDMFrameTiming(mod, rate, out.cw_count);
-        out.frames_per_cycle = connection_policy::narrowOFDMBurstFrames(out.cw_count);
-        out.burst_airtime_ms = connection_policy::kNarrowOFDMFullAnchorExtraMs + timing.ack_ms +
-                               timing.data_ms * static_cast<uint32_t>(out.frames_per_cycle);
-        constexpr uint32_t kMedianNonDataCycleMs = 1790;
-        out.value = {
-            static_cast<float>(arq_payload - FileTransferController::FILE_DATA_OVERHEAD),
-            static_cast<int>(out.frames_per_cycle),
-            static_cast<float>(out.burst_airtime_ms + kMedianNonDataCycleMs +
-                               connection_policy::kToneBurstReceiverSackHoldMs) /
-                1000.0f,
-        };
-        return out;
-    }
-    out.cw_count = connection_policy::receiverRateCommandCandidateCWCount(
-        mod, rate, WaveformMode::OFDM_CHIRP);
-
-    const size_t arq_payload = v2::ofdmSessionPayloadCapacity(
-        rate, out.cw_count);
-    if (arq_payload <= FileTransferController::FILE_DATA_OVERHEAD) {
-        return out;
-    }
-    const size_t candidate_window = connection_policy::ofdmWindowSize(mod, rate);
-    // The sender's clean-ACK streak is private state.  In particular, a receiver
-    // may decode the same clean group repeatedly while every ACK is lost, so its
-    // local clean-group count is not a lower bound on the sender's count.  Price
-    // the guaranteed base ceiling; the sender remains free to exploit its own
-    // delivery-proven escalation when it has actually heard enough clean ACKs.
-    const uint32_t candidate_ceiling = connection_policy::burstAirtimeCeilingMs(
-        mod, rate, /*sender_clean_group_streak=*/0);
-    out.frames_per_cycle = connection_policy::wideOFDMBurstFrameBudget(
-        mod, rate, out.cw_count, candidate_window, candidate_ceiling,
-        force_full_group_start
-            ? connection_policy::kWideOFDMFullAnchorExtraMs
-            : 0u);
-    out.burst_airtime_ms = connection_policy::wideOFDMBurstAirtimeMs(
-        mod, rate, out.frames_per_cycle, out.cw_count);
-    if (force_full_group_start && out.frames_per_cycle > 1) {
-        out.burst_airtime_ms += connection_policy::kWideOFDMFullAnchorExtraMs;
-    }
-
-    constexpr uint32_t kMedianNonDataCycleMs = 1790;
-    out.value = {
-        static_cast<float>(arq_payload - FileTransferController::FILE_DATA_OVERHEAD),
-        static_cast<int>(out.frames_per_cycle),
-        static_cast<float>(out.burst_airtime_ms + kMedianNonDataCycleMs) / 1000.0f,
-    };
-    return out;
+    return latentRateCandidateGeometry(negotiated_mode_ == WaveformMode::OFDM_NARROW, mod, rate,
+                                       force_full_group_start);
 }
 
 void Connection::appendSilentSingletonDescriptorPad(std::vector<Bytes>& frames) const {

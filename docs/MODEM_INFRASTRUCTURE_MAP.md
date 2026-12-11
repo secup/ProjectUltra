@@ -921,7 +921,8 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    per-class anchors) or `selectNarrowCoherentOFDM` over `kNarrowCoherentLadder` (500 Hz, one column);
    `selectOFDMCodeRate` is the rate half of the wideband pick; `capInitialOFDMRate` (bootstrap cap, the
    R2/3 fading basis) and `capRxAuthorityInitialRung` (first group at QPSK R1/2) bound it.
-   **In session** the receiver decides (`Connection::updateRxAuthorityCommand`, `connection_rate.cpp`:
+   **In session** the receiver decides (`Connection::updateRxAuthorityCommand`, `connection_rate.cpp`, which since
+   2026-12-10 hands each group to `OfdmRateAuthority::decide`, `ofdm_rate_authority.{hpp,cpp}`:
    the `LatentRateController` posterior, lifted / held / vetoed by the `EvmRateSelector`
    effective-SNR (per-carrier mutual information) selector) and commands a canonical rung index; it
    reads the ladder only for which rungs are enabled (`coherentRungLocallyEnabled`,
@@ -963,7 +964,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 **Codify (env scaffolding → code-derived, per ADAPT bucket):**
 9b. ~~`ULTRA_RETX_TROUGH_PACING` / `ULTRA_TROUGH_DEFER_TC_FRAC`~~ — **DONE: frozen at their defaults
     2026-11-29 (8fe92b8f, pacing ON).** The trough deferral is permanent
-    (`connection_policy::retxTroughDeferMs`, called from `connection_rate.cpp:1417`); its Tc comes from
+    (`connection_policy::retxTroughDeferMs`, called from `connection_rate.cpp:924`); its Tc comes from
     the measured/design Doppler. KEEP: `executeEscapeDrop`, `lastAckProgressFrames`,
     `setChannelCoherence(score, hz, valid)`.
 9c. ~~`ULTRA_BELOW_WINDOW_FILE_SALVAGE`~~ — **DONE: frozen at its default ON 2026-11-29 (8fe92b8f)**;
@@ -996,7 +997,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
 | `ULTRA_ANCHOR_SKIP_KEEP_STREAK_ON_SWITCH` | 🔴 DELETED 2026-12-04 (R15) with the anchor-skip streak (it was measured harmful 2026-07-26 and default off). | — | — | REMOVED |
 | `ULTRA_LATENT_RATE` | 🔴 **REMOVED 2026-11-25**: the latent selector is the only rung selector; its `=0` opt-out restored a legacy SNR-anchor ladder (`updateRxAuthorityCommand` tail, ~320 lines) that is deleted. | — | — | — |
 | `ULTRA_LATENT_ANCHORS` | 🔴 DELETED 2026-12-04 (R18): the measured set (`latentThetaForRung`, slope 0.41, the anchor-consistent seed) is the only latent calibration; the July 2026 set and `setLatentMeasuredAnchorsForTesting` are gone. | — | `latent_rate_controller.hpp` | REMOVED |
-| ~~`ULTRA_RATE_EVM`~~ | 🔴 DELETED 2026-12-04 (operator decision: defaults are the only path): the effective-SNR CLIMB is the only EVM rate mode (`updateRxAuthorityCommand`, `connection_rate.cpp:381`: lift the latent pick to a rung predicted to decode >= `kCapProb` of the recent frames, one rung until the window holds two groups; climb-must-pay; dead-rung veto; hold-must-pay). Deleted with the switch: `=0` off, the `=1` FULL experiment (the selector deciding every rung with a time-to-finish objective; Good@20 -11..-15 %, BUG-EVM-FULL-CHASES-WINDOW) - `EvmRateMode`, `evmRateSelectionMode/Enabled`, the test overrides, `EvmRateSelector::expectedTimeToDeliver`, `best()`'s `remaining_bytes` objective and `RungGeometry::frame_airtime_s` (read only by it). `docs/EVM_RATE_SELECTION_2026_11_08.md` | — | `src/protocol/evm_rate_selector.hpp`; `connection_rate.cpp:381` | REMOVED |
+| ~~`ULTRA_RATE_EVM`~~ | 🔴 DELETED 2026-12-04 (operator decision: defaults are the only path): the effective-SNR CLIMB is the only EVM rate mode (`OfdmRateAuthority::decide`, `ofdm_rate_authority.cpp`, extracted from `updateRxAuthorityCommand` 2026-12-10: lift the latent pick to a rung predicted to decode >= `kCapProb` of the recent frames, one rung until the window holds two groups; climb-must-pay; dead-rung veto; hold-must-pay). Deleted with the switch: `=0` off, the `=1` FULL experiment (the selector deciding every rung with a time-to-finish objective; Good@20 -11..-15 %, BUG-EVM-FULL-CHASES-WINDOW) - `EvmRateMode`, `evmRateSelectionMode/Enabled`, the test overrides, `EvmRateSelector::expectedTimeToDeliver`, `best()`'s `remaining_bytes` objective and `RungGeometry::frame_airtime_s` (read only by it). `docs/EVM_RATE_SELECTION_2026_11_08.md` | — | `src/protocol/evm_rate_selector.hpp`; `connection_rate.cpp:381` | REMOVED |
 | `ULTRA_ENTRY_PROBE` | 🔴 KNOB REMOVED 2026-11-29 (8fe92b8f, the cleanup-night freeze): frozen at its default (ON); the code keeps only that path. | — | — | REMOVED |
 | `ULTRA_FAST` | 🔴 DELETED 2026-12-04 (R19, operator decision: remove the rig-A/B baselines). Its members' defaults are unconditional: structure acquisition, the measured latent anchors, turbo data frames, the EVM climb, the measured entry floors (0.5 / 2.0 dB); each member knob still overrides. | — | — | REMOVED |
 | `ULTRA_SCO_TRACK` | 🔴 KNOB REMOVED 2026-11-28 (be47cff0, the cleanup-night freeze): frozen at its default (ON); the code keeps only that path. | — | — | REMOVED |
@@ -1028,7 +1029,7 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
     coherence-adjusted fading, `Connection::setBurstChannelObservation` fed by the modem binding;
     since 2026-12-06 only the fact that the OFDM channel was measured, `noteBurstChannelMeasured`:
     the latent controller reads no SNR; since 2026-12-09 a wire-proven group geometry counts as measured
-    too, `connection_rate.cpp:207`, BUG-OFDM-FILTER-CHANNEL-UNMEASURED) through `selectCoherentOFDM` and stamps the canonical rung index
+    too, `connection_rate.cpp` `updateRxAuthorityCommand`'s guard, BUG-OFDM-FILTER-CHANNEL-UNMEASURED) through `selectCoherentOFDM` and stamps the canonical rung index
     (`waveform_selection.hpp kRungIdx*`) into the ACK's reinterpreted `[rate_hint|rung_cmd]`
     bits (5 bits, airtime-neutral); sender obeys via DESC-SWITCH/MODE_CHANGE
     (`maybeObeyAuthorityCommand`, connection.cpp) and its mid-transfer drivers are inert under
