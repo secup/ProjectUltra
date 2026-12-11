@@ -66,7 +66,7 @@ bool Connection::connect(const std::string& remote_call) {
 }
 
 // =============================================================================
-// MANUAL CALL ACCEPT (auto_accept off: "Ask before accepting calls", TNC LISTEN ASK)
+// CALLSETUP'S INPUTS AND ACTIONS (protocol/call_setup.hpp)
 // =============================================================================
 
 // The handshake numbers CallSetup runs on (HandshakeTiming in call_setup.hpp explains each): the
@@ -197,6 +197,7 @@ void Connection::executeCall(const call::Actions& actions) {
     }
 }
 
+// Manual call accept (auto_accept off: "Ask before accepting calls", TNC LISTEN ASK).
 bool Connection::acceptCall() {
     if (state_ != ConnectionState::DISCONNECTED || !call_.hasParkedCall()) {
         LOG_MODEM(WARN, "Connection: No parked call to accept");
@@ -478,10 +479,11 @@ void Connection::maybeConfirmResponderHandshake(const char* evidence) {
     // Initial data mode is already carried in CONNECT_ACK.
 }
 
-// Carrier sense for the call's CONNECTs: keyed ourselves, the energy query, or a chirp the decoder
-// locked within one CONNECT airtime - the peer's CONNECT, whose body may still be on the air. The energy query alone is OFDM-only and reads idle for every handshake frame
-// (the peer sits at the noise floor there), so on its own the retries' listen-before-talk
-// would never hear the peer (BUG-SIMULTANEOUS-CALL-FADING).
+// Carrier sense for the call's CONNECTs: keyed ourselves, the channel-busy query, or a chirp the
+// decoder locked within one CONNECT airtime - the peer's CONNECT, whose body may still be on the
+// air. The channel-busy query (the spectral carrier sense) hears 16-FSK to ~-8 dB and a chirp to
+// ~-6 dB in-band, and the handshake runs to -12 dB: below that only the decoder's lock hears the
+// peer (BUG-SIMULTANEOUS-CALL-FADING).
 bool Connection::handshakeChannelBusy() const {
     if (tx_active_provider_ && tx_active_provider_()) return true;
     if (channel_busy_query_ && channel_busy_query_()) return true;

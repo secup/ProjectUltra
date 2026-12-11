@@ -331,8 +331,9 @@ public:
         channel_busy_query_ = std::move(query);
     }
     // Decoder evidence of an incoming transmission within the last `within_ms` (a chirp lock): the
-    // carrier sense for the handshake, where the peer sits at or below the noise floor and the
-    // energy query reports idle (it is OFDM-only). Protocol mutex held: must be lock-free.
+    // carrier sense for the handshake, where the peer can sit below what the channel-busy query
+    // hears (the spectral carrier sense hears 16-FSK to ~-8 dB, a chirp to ~-6 dB in-band; the
+    // handshake runs to -12 dB). Protocol mutex held: must be lock-free.
     void setRxActivityQuery(std::function<bool(uint32_t within_ms)> query) {
         rx_activity_query_ = std::move(query);
     }
@@ -592,7 +593,9 @@ public:
 
     // Callback when handshake is confirmed (safe to switch to negotiated waveform)
     // For initiator: called immediately after CONNECT_ACK received
-    // For responder: called when first frame received after sending CONNECT_ACK
+    // For responder: called on the first CRC-valid post-CONNECT frame (or burst) from the peer -
+    // never a handshake frame: a duplicate CONNECT says the initiator still lacks the CONNECT_ACK
+    // (maybeConfirmResponderHandshake, isAuthoritativeResponderHandshakeFrame)
     using HandshakeConfirmedCallback = std::function<void()>;
     void setHandshakeConfirmedCallback(HandshakeConfirmedCallback cb) { on_handshake_confirmed_ = cb; }
 
@@ -1730,8 +1733,9 @@ private:
     uint32_t disconnectHardTimeoutMs() const;
     int disconnectAckMaxProactiveRepeats() const;
     uint32_t connectControlFrameAirtimeMs() const;
-    // The same frame with `codewords` control codewords (the FAST first CONNECT and its mirrored
-    // reply are one codeword).
+    // The same frame with `codewords` control codewords (a FAST CONNECT and its mirrored reply are
+    // one codeword; no station sends a fast CONNECT since 2026-12-10, receivers still answer one,
+    // REMOVAL_BACKLOG R26a).
     uint32_t connectControlFrameAirtimeMs(int codewords) const;
     uint32_t connectRetryIntervalMs() const;
     uint32_t responderHandshakeFailSafeMs() const;
