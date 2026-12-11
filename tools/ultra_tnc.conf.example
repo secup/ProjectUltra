@@ -45,4 +45,4 @@ bind         = 127.0.0.1       # 0.0.0.0 to accept LAN clients
 # --- Modem PHY tuning (advanced; defaults are good for most users) ---
 # rate        = auto                            # auto | r1_4 | r1_2 | r2_3 | r3_4
 # mod         = auto                            # auto | dqpsk | d8psk | qpsk | qam16
-# ofdm_config = default                         # default | nvis
+# ofdm_config = default                         # default | nvis (inert: no preset is applied; the TNC warns)

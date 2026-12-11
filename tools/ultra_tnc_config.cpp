@@ -215,13 +215,13 @@ void printUsage(std::ostream& out) {
         << "                              /dev/cu.usbserial-FT001 or COM5)\n"
         << "  --ptt-hamlib-baud <N>       Serial baud (default: 9600)\n"
         << "  --ptt-hamlib-ptt <m>        PTT method: vox | cat | dtr | rts\n"
+        << "                              (default: cat)\n"
         << "  --receive-dir <dir>         where files sent with SENDFILE / the GUI are saved\n"
         << "                              (default: ~/Downloads, else the current directory)\n"
         << "  --callbook <path|none>      remembered callsigns (default: callbook.txt in the\n"
         << "                              per-user ultra_tnc config directory; none = off)\n"
         << "  --vox-delay-ms <ms>         the radio keys by VOX and holds TX this long after the\n"
         << "                              audio (its VOX delay); the peer waits it out (default 0)\n"
-        << "                              (default: cat)\n"
         << "  --log-level <error|warn|info|debug|trace>\n"
         << "                              Console verbosity (default: info)\n"
         << "  --log-category <list>       Comma list: operator,audio,tnc,modem,\n"
@@ -746,6 +746,52 @@ bool parseArgs(int argc, char** argv, Config& cfg) {
         }
     }
     return true;
+}
+
+std::vector<std::string> inertOptionWarnings(const Config& cfg, bool sim_peak_limited_tx) {
+    const Config d;  // the defaults: a value equal to its default is not "set"
+    std::vector<std::string> out;
+    auto warn = [&](const std::string& option, const std::string& why) {
+        out.push_back("WARNING: " + option + " has no effect: " + why);
+    };
+    if (cfg.ofdm_config != d.ofdm_config) {
+        warn("ofdm_config = nvis", "no OFDM preset is applied by this build (every session uses the "
+                                   "default geometry)");
+    }
+    if (cfg.sim_audio) {
+        if (!cfg.audio_output.empty()) warn("audio_output", "--sim-audio carries the audio");
+        if (!cfg.audio_input.empty()) warn("audio_input", "--sim-audio carries the audio");
+        if (!sim_peak_limited_tx && cfg.tx_drive != d.tx_drive) {
+            warn("tx_drive", "--sim-audio scales every burst to one average level unless "
+                             "ULTRA_SIM_PAPR_PENALTY=1");
+        }
+    } else {
+        const char* why = "only --sim-audio reads it";
+        if (!cfg.ota_host.empty()) warn("ota_host", why);
+        if (!cfg.ota_udp_host.empty()) warn("ota_udp_host", why);
+        if (!cfg.token.empty()) warn("token", why);
+        if (!cfg.station_id.empty()) warn("station_id", why);
+        if (cfg.session_id != d.session_id && !cfg.session_id.empty()) warn("session_id", why);
+    }
+    if (cfg.ptt_serial_port.empty()) {
+        const char* why = "no ptt_serial_port is set";
+        if (cfg.ptt_serial_baud != d.ptt_serial_baud) warn("ptt_serial_baud", why);
+        if (lower(cfg.ptt_serial_line) != lower(d.ptt_serial_line)) warn("ptt_serial_line", why);
+        if (cfg.ptt_inactive_high != d.ptt_inactive_high) warn("ptt_inactive_high", why);
+    }
+    if (!cfg.ptt_cat) {
+        const char* why = "ptt_cat is off";
+        if (cfg.ptt_cat_host != d.ptt_cat_host) warn("ptt_cat_host", why);
+        if (cfg.ptt_cat_port != d.ptt_cat_port) warn("ptt_cat_port", why);
+    }
+    if (!cfg.ptt_hamlib) {
+        const char* why = "ptt_hamlib is off";
+        if (cfg.ptt_hamlib_model != d.ptt_hamlib_model) warn("ptt_hamlib_model", why);
+        if (!cfg.ptt_hamlib_port.empty()) warn("ptt_hamlib_port", why);
+        if (cfg.ptt_hamlib_baud != d.ptt_hamlib_baud) warn("ptt_hamlib_baud", why);
+        if (lower(cfg.ptt_hamlib_ptt) != lower(d.ptt_hamlib_ptt)) warn("ptt_hamlib_ptt", why);
+    }
+    return out;
 }
 
 }  // namespace ultra::tnc::config

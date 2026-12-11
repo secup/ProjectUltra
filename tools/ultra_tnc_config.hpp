@@ -16,6 +16,7 @@
 #include <iosfwd>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ultra::tnc::config {
 
@@ -114,5 +115,11 @@ void printUsage(std::ostream& out);
 // --help / --list-audio-devices so a bad config doesn't lock the
 // operator out of recovery modes). CLI flags override config values.
 bool parseArgs(int argc, char** argv, Config& cfg);
+
+// Options the operator set that do nothing in this configuration (a PTT setting for a backend not
+// selected, an OTASim setting without --sim-audio, ...): one line each, for start-up. The station
+// still starts. `sim_peak_limited_tx` is the OTASim TX model (ULTRA_SIM_PAPR_PENALTY=1): without it
+// a --sim-audio burst is scaled to one average level and tx_drive is not read.
+std::vector<std::string> inertOptionWarnings(const Config& cfg, bool sim_peak_limited_tx);
 
 }  // namespace ultra::tnc::config

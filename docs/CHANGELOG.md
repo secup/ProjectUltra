@@ -13,6 +13,25 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-10: the TNC warns of options that do nothing (L9 slice 2)
+
+**What broke.** `ultra_tnc` accepted options its configuration never reads, silently: a PTT setting for
+a backend that is not selected (`ptt_cat_port` with CAT off, `ptt_hamlib_model` without `ptt_hamlib`,
+`ptt_serial_baud` without a serial port), an OTASim setting without `--sim-audio`, audio device names
+under `--sim-audio` (the station returns before opening them), `tx_drive` under `--sim-audio` without
+`ULTRA_SIM_PAPR_PENALTY=1` (bursts go to one average level), and `ofdm_config = nvis`, which nothing
+has read in this build. An operator who edits the wrong block at 2 AM believes it took.
+
+**What changed.** `tnc::config::inertOptionWarnings(cfg, sim_peak_limited_tx)` lists each one (a value
+equal to its default is not "set"); `ultra_tnc` prints one WARNING line per option at start-up (and logs
+it when logging goes to a file). It still starts. `simPeakLimitedTx()` became a free function so the
+warning and the TX path read the switch once. The `--ptt-hamlib-ptt` usage text had its "(default: cat)"
+under `--vox-delay-ms`; moved back.
+
+**Verification.** `UltraTNCConfig` (new `test_inertOptionWarnings`: defaults silent, a stale block of six
+reported, a selected backend's options silent, the two `--sim-audio` cases); ctest 209/209;
+`ultra_tnc --ptt-cat-port 4533` prints the warning once.
+
 ## 2026-12-10: N5 - a switch this build does not have is reported (L9 slice 3)
 
 **What broke.** 13 A/B switches were deleted on 2026-12-04 and more before; a station started with one

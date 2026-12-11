@@ -600,9 +600,65 @@ void test_parseArgs_config_load_failure_propagates() {
     pass("parseArgs: bad --config fails parse (without --help)");
 }
 
+void test_inertOptionWarnings() {
+    auto has = [](const std::vector<std::string>& w, const char* option) {
+        for (const auto& line : w) {
+            if (line.find(std::string("WARNING: ") + option + " has no effect") == 0) return true;
+        }
+        return false;
+    };
+    {
+        const Config cfg;
+        CHECK(inertOptionWarnings(cfg, false).empty(), "the defaults warn of nothing");
+    }
+    {
+        Config cfg;  // a radio station with a stale OTASim / PTT block in its config file
+        cfg.ota_host = "localhost:50051";
+        cfg.token = "t";
+        cfg.ptt_serial_baud = 19200;  // no serial port
+        cfg.ptt_cat_port = 4533;      // CAT off
+        cfg.ptt_hamlib_model = 3085;  // hamlib off
+        cfg.ofdm_config = OFDMConfigPreset::Nvis;
+        const auto w = inertOptionWarnings(cfg, false);
+        CHECK(has(w, "ota_host") && has(w, "token") && has(w, "ptt_serial_baud") &&
+                  has(w, "ptt_cat_port") && has(w, "ptt_hamlib_model") &&
+                  has(w, "ofdm_config = nvis"),
+              "a stale block is not reported (%zu lines)", w.size());
+        CHECK(w.size() == 6, "expected 6 lines, got %zu", w.size());
+    }
+    {
+        Config cfg;  // each option read by the backend that is selected: nothing to say
+        cfg.ptt_serial_port = "COM3";
+        cfg.ptt_serial_baud = 19200;
+        cfg.ptt_serial_line = "dtr";
+        CHECK(inertOptionWarnings(cfg, false).empty(), "a selected serial PTT warns");
+        Config hl;
+        hl.ptt_hamlib = true;
+        hl.ptt_hamlib_model = 3085;
+        hl.ptt_hamlib_ptt = "vox";
+        CHECK(inertOptionWarnings(hl, false).empty(), "a selected hamlib PTT warns");
+    }
+    {
+        Config cfg;  // --sim-audio: devices unused; tx_drive read only on the peak-limited model
+        cfg.sim_audio = true;
+        cfg.ota_host = "localhost:50051";
+        cfg.token = "t";
+        cfg.station_id = "ALPHA";
+        cfg.audio_output = "USB Audio CODEC";
+        cfg.tx_drive = 0.30f;
+        auto w = inertOptionWarnings(cfg, false);
+        CHECK(has(w, "audio_output") && has(w, "tx_drive") && !has(w, "ota_host") && w.size() == 2,
+              "sim-audio lines wrong (%zu)", w.size());
+        w = inertOptionWarnings(cfg, true);
+        CHECK(!has(w, "tx_drive") && w.size() == 1, "tx_drive reported on the peak-limited model");
+    }
+    pass("inertOptionWarnings: stale backends reported, selected ones silent");
+}
+
 }  // namespace
 
 int main() {
+    test_inertOptionWarnings();
     // Strict parsers
     test_parsePositiveIntStrict_basic();
     test_parsePositiveIntStrict_rejects_trailing_garbage();

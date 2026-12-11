@@ -364,6 +364,16 @@ private:
 };
 #endif
 
+// ULTRA_SIM_PAPR_PENALTY=1: the simulated transmitter is peak-limited like a radio (same flag
+// and meaning as the GUI's sim, set by tnc_scenario.py / gui_qso_scenario.sh --tx-model hardware).
+static bool simPeakLimitedTx() {
+    static const bool on = [] {
+        const char* e = std::getenv("ULTRA_SIM_PAPR_PENALTY");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
+
 class UltraTNCStation {
 public:
     UltraTNCStation(const Config& cfg,
@@ -777,16 +787,6 @@ private:
                                  std::memory_order_relaxed);
     }
 
-    // ULTRA_SIM_PAPR_PENALTY=1: the simulated transmitter is peak-limited like a radio (same flag
-    // and meaning as the GUI's sim, set by tnc_scenario.py / gui_qso_scenario.sh --tx-model hardware).
-    static bool simPeakLimitedTx() {
-        static const bool on = [] {
-            const char* e = std::getenv("ULTRA_SIM_PAPR_PENALTY");
-            return e && e[0] == '1';
-        }();
-        return on;
-    }
-
     void configureModem() {
         engine_.setLocalCallsign(cfg_.callsign);
         engine_.setOwnTxReleaseMs(ultra::protocol::connection_policy::ownTxReleaseMs(cfg_.vox_delay_ms));
@@ -1122,6 +1122,12 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::cerr << ultra::env::unknownEnvironmentReport();
+    if (!cfg.help && !cfg.version && !cfg.list_audio) {
+        for (const auto& line : ultra::tnc::config::inertOptionWarnings(cfg, simPeakLimitedTx())) {
+            std::cerr << line << "\n";
+            if (!cfg.log_file.empty()) LOG_WARN("TNC", "%s", line.c_str());  // else stderr has it
+        }
+    }
 
     if (cfg.help) {
         ultra::tnc::config::printUsage(std::cout);
