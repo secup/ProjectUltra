@@ -3,6 +3,14 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-NARROW-WARM-GROUP-START-COLD-GATE (fixed 2026-12-11) — a 500 Hz group start at low SNR was judged by the cold 0.90 gate
+**Found by:** the landing A/B, 500 Hz AWGN 0 dB seed 42 (FAIL at 625 s; main 152 s). **Cause:**
+`lightSyncThresholds` excluded the 500 Hz grid from the descriptor-located window rule (WARM floor 0.50 +
+position gate), a leftover of the differential 500 Hz of 2026-05; coherent 500 Hz QPSK took the cold 0.90
+gate, so a group-start member at ~0 dB (LTS 0.30) was never acquired. Fatal once the late join reported
+the right member (a light-anchored hole repair of member 1 repeated forever). **Fix:** the window rule at
+any bandwidth. **Verified:** CTest `StreamingSignalPolicy`; GUI 500 Hz low-SNR runs (CHANGELOG 2026-12-11).
+
 ### BUG-NOISE-RISE-FALSE-SWITCH (fixed 2026-12-11) — 2.3 % of MC-DPSK frames took a chance-high gap as their noise
 **Found by:** the fading certification (`SnrTruth`, a DBPSK CONNECT at a true -3.7 dB span read -13.8, on
 Good, Moderate and Poor alike: one noise draw). **Cause:** the burst's inter-chirp gap replaces the
