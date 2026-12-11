@@ -128,8 +128,8 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
   - the TX filter is rebuilt without the TX lock while a transmission renders.
 - **B7** Frames found by the listener or idle decoder reach the protocol carrying the primary decoder's SNR and fading.
 - **B8** D8PSK can be selected in settings but is broken end to end.
-- **B9** The light-sync thresholds are keyed on QPSK/BPSK, so 8PSK through 64QAM get the non-coherent thresholds.
-- **B10** On the decode thread, every failed OFDM data frame at a rate other than R1/4 rebuilds the LDPC decoder twice, about 50-75 ms on a Pi 5. This is a salvage path for a frame type that was deleted.
+- **B9** The light-sync thresholds are keyed on QPSK/BPSK, so 8PSK through 64QAM get the non-coherent thresholds. **Fixed 2026-12-11 (4f8d74b0, BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION):** the rule reads only the grid and the window; GUI A/B neutral.
+- **B10** On the decode thread, every failed OFDM data frame at a rate other than R1/4 rebuilds the LDPC decoder twice, about 50-75 ms on a Pi 5. This is a salvage path for a frame type that was deleted. **Fixed 2026-12-11 (eb5bc532, Layer 5 slice 1):** the session-rate tries are deleted; the R1/4 salvage stays.
 
 **C. Transmitter, PTT and simulator fidelity (both)**
 - **C1** PTT timing is right only because of audio buffer latency.
@@ -476,7 +476,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
     - 56 atomics and 6 mutexes;
     - about 45 state setters and 16 callbacks pushed in;
     - the protocol running on up to 5 threads.
-  - MC-DPSK code lives in the OFDM file.
+  - MC-DPSK code lives in the OFDM file (its whole functions moved out in slice 2; its branches inside
+    the stages both families run remain).
   - Session rules live in the receiver.
   - Duplication: readiness sizing ×2, CFO re-demod ×6, rung search ×5, combiners ×3.
   - Hazards H1-H9 (B1, B6, B7).
@@ -495,8 +496,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - `RxEventSink` drained by one thread;
   - `RxRouter`.
 - **First slices:**
-  1. Dead code.
-  2. File moves.
+  1. Dead code (done: eb5bc532).
+  2. File moves (done: 648cf60c).
   3. One readiness function.
   4. Install the callbacks once (H1).
   5. `RxEventSink`.
