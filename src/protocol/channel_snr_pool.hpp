@@ -80,9 +80,9 @@ public:
         for (size_t i = 0; i < count_; ++i) samples_[i].age_ms += elapsed_ms;
     }
 
-    // The connect pick's horizon: the handshake's last frames (a PING, a CONNECT and its retries) -
-    // the four the connect-SNR pool held (ConnectSnrPool), so a frame from an earlier call that never
-    // connected (the pool is cleared at a session's end) rarely enters it.
+    // The connect pick's horizon: the handshake's last four frames (the CONNECT and its retries), so
+    // a frame from an earlier call that never connected (the pool is cleared at a session's end)
+    // rarely enters it.
     static constexpr size_t kConnectPickFrames = 4;
 
     // The newest `max_frames` frames younger than `max_age_ms`.

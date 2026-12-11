@@ -90,7 +90,7 @@ bool Connection::keyConnectAckTone(
 }
 
 // =============================================================================
-// CONNECT FRAME HANDLERS
+// STATION IDENTIFICATION (INV-STATION-ID-001)
 // =============================================================================
 
 bool Connection::stationIdDue(uint32_t limit_ms) {
@@ -164,7 +164,8 @@ void Connection::handleConnect(const v2::ConnectFrame& frame, const std::string&
 
 void Connection::answerInboundConnect(const v2::ConnectFrame& frame, const std::string& src_call) {
     // BUG-MC-RETRY-SPURIOUS: a genuinely NEW inbound connection is being
-    // established (every duplicate/busy/collision case returned above). Clear the
+    // established (CallSetup's accept table, classifyConnect, has already taken every
+    // duplicate/busy/collision case: only its Answer action reaches here). Clear the
     // MODE_CHANGE dedup tuple so a restarted peer's reused seq can't be mistaken
     // for a duplicate of the previous session. Cleared here, in the one answer path, so it
     // covers the operator's accept of a parked call too.
@@ -241,14 +242,15 @@ Connection::ConnectEntryPick Connection::readConnectEntryInputs(const v2::Connec
     // The measured SNR from the modem (set via setMeasuredSNR):
     // this is the connect-SNR-pool aggregate (clustered dB-mean of this
     // handshake's data-aided readings — CONNECT + retry decodes), else the raw
-    // last-write-wins scalar when the pool has no qualifying reading. The same
-    // value feeds the selection, the CW pick, the CONNECT_ACK wire byte and the
-    // logs below, so all views of the pick stay consistent.
+    // last-write-wins scalar when the pool has no qualifying reading. It is the
+    // reading the logs and the host's connect line show; the pick and the
+    // CONNECT_ACK's SNR byte read the channel SNR below (INV-SNR-SCALE-001).
     float snr_db = rateSelectionSnrDb();
     // The entry-pick FADING is pooled exactly like the SNR
-    // (single-frame fading at Watterson Good scatters 0.24-0.74 around the
-    // 0.65 Good/Moderate boundary — one 0.66 CONNECT reading would mis-class a
-    // Good channel Moderate -> QPSK R1/4 entry). With a pool that has no
+    // (single-frame fading at Watterson Good scatters 0.24-0.74, sigma 0.129,
+    // kConnectFadingSigmaGood: one CONNECT reading is one fade realization). The index
+    // classes AWGN or fading only (fadingIndexClassInput, INV-FADING-CLASS-001); Moderate
+    // comes from the coherence verdict. With a pool that has no
     // fading-carrying reading this IS fading_index_.
     // The pool can only average what it has: a clean first-try handshake gives
     // N_eff=1, so ALSO shrink the classification input by the standard error

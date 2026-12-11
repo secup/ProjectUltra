@@ -13,6 +13,38 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Call control, comments made true (Layer 8 slice 1)
+
+**What was wrong** (ARCHITECTURE_PLAN Layer 8 card, slice 1): comments in the call-control code that the
+code contradicts. Each was checked against the code it describes:
+- `Connection::setRxActivityQuery` (`connection.hpp`) and `Connection::handshakeChannelBusy`
+  (`connection_session.cpp`): "the energy query is OFDM-only and reads idle for every handshake frame". The
+  energy CCA was merged into the spectral carrier sense and deleted 2026-12-06 (INV-CS-SPECTRAL-001); the
+  channel-busy query (`ModemEngine::channelBusyForTx`) is that sensor in every mode and hears 16-FSK to
+  ~-8 dB and a chirp to ~-6 dB in-band. The decoder's chirp lock is still needed below that (the handshake
+  runs to -12 dB), which is what the comments now say.
+- `HandshakeConfirmedCallback`: the responder confirms on the first CRC-valid post-CONNECT frame or burst
+  from its peer, never on a handshake frame (`isAuthoritativeResponderHandshakeFrame`), not on "the first
+  frame received".
+- `connectControlFrameAirtimeMs(int)`: the fast first CONNECT is no longer sent (2026-12-10); receivers
+  still answer one (REMOVAL_BACKLOG R26a).
+- `answerInboundConnect`: "every duplicate/busy/collision case returned above" - those cases are
+  CallSetup's accept table (`classifyConnect`) since 2026-12-10; only its Answer action reaches here.
+- `readConnectEntryInputs`: the pooled reading `snr_db` "feeds the selection, the CW pick, the CONNECT_ACK
+  wire byte" - since the one channel SNR (INV-SNR-SCALE-001) the pick and the CONNECT_ACK's SNR byte read
+  the channel SNR (`channel_snr_pool_`); `snr_db` feeds the logs and the host's connect line. The pooled
+  fading's reason named a "0.65 Good/Moderate boundary" a Good reading could cross into Moderate: the
+  boundary is 0.76 and the index alone classes AWGN or fading only (`fadingIndexClassInput`,
+  INV-FADING-CLASS-001).
+- `ChannelSnrPool::kConnectPickFrames`: the handshake's frames included "a PING" (removed 2026-12-10).
+- Two section banners named the wrong code: "CONNECT FRAME HANDLERS" sat over the station-ID code
+  (`connection_handlers.cpp`), "MANUAL CALL ACCEPT" over CallSetup's inputs (`connection_session.cpp`).
+
+**What changed:** comments only (`src/protocol/connection.hpp`, `connection_handlers.cpp`,
+`connection_session.cpp`, `channel_snr_pool.hpp`). No code, no behaviour.
+
+**Verification:** full Release build and `ctest --test-dir build -C Release -j4` (all pass, as before).
+
 ## 2026-12-11: Receiver orchestration, the decoders' callbacks are installed once (Layer 5 slice 4; H1, BUG-DECODER-CALLBACK-REWIRE-RACE)
 
 **What was broken** (ARCHITECTURE_PLAN B6, Layer 5 hazard H1): `ModemEngine` reassigned its decoders'
