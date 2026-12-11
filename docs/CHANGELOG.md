@@ -13,6 +13,124 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The channel SNR's last fading outliers - a late join in the wrong slot, a chance-high noise gap, a judge stricter than the claims
+
+**What broke:** after the simulator latency fix (next entry) the fading certification still failed three
+ways:
+- An ITU Good 500 Hz 16QAM R2/3 member 0 read -7.2 dB on a 5.2 dB channel (BUG-LATE-JOIN-MEMBER-INDEX).
+  A replay of that one burst (`TRUTH_FOCUS`) showed the reading was member 1's - its own LTS at -3.5 dB,
+  inside the reading's bound - filed as member 0: the descriptor had decoded, member 0 faded under the
+  warm search, the structure lock found member 1, and the late join filed every member it joins as the
+  group's first, then sliced the next stride (past the burst's end) as the second. A late-joined member's
+  decode and mask bit sat in another member's slot the same way, and the head erasures a finalize
+  inserted copied the waveform's last frame's channel SNR and EVM.
+- Reviewing that path: the binding fed every delivered group's member readings to the session pool,
+  a marker-only group's too (nothing decoded, no descriptor; BUG-GROUP-CHANNEL-SNR-UNPROVEN), and a
+  failed member's power ratio could stand on `channel_evidence_ok` (process-valid, above the erasure
+  RMS), which noise passes (BUG-OFDM-POWER-RATIO-UNPROVEN-SPAN).
+- One DBPSK CONNECT at a true -3.7 dB span read -13.8 (BUG-NOISE-RISE-FALSE-SWITCH). Its inter-chirp gap
+  drew noise 25 % above the noise power (the harness's realisation of that gap: +0.61 dB; leakage of the
+  faded signal -57 dB), 3.3 sigma of a 2880-sample mean, and the decoder took the gap over its floor
+  because it read 2 sigma above it - the test for "the noise has risen since the floor learned it". Under
+  constant noise that test fires on 2.3 % of frames, each a reading low by its gap's excess x (1 + 1/snr).
+  The same noise draw failed Good, Moderate and Poor alike (the harness draws the noise before the fade).
+- The tests failed a run on any frame outside its bound, and on any mean-error cell beyond 2 standard
+  errors. A bound is a two-sigma claim (it holds with probability 97.7 %); a run judges 100-300 bounds and
+  45-170 cells, so a correct estimator failed some test about one run in four.
+
+**What changed:**
+- The late join knows its member (`streaming_decode_policy::lateJoinMemberIndex`): the descriptor
+  places its group's first LTS exactly (`SyncController::declared_group_first_lts_abs_`: its frame's end,
+  behind the chirp when it announces a full anchor), every member is one stride long, and the lock's
+  distance in strides is the index when it lies within a quarter stride, inside the declared group
+  (else the old tail-anchored path). The join places that many head erasures with no readings
+  (`unheardMemberTemplate`, also the finalize-time head's), the group ends at the declared N, and
+  `accumulateBurstFrames` finalizes a group complete at the join before slicing.
+- `modem_protocol_binding.hpp`: a burst group's channel SNRs enter the pool and the frontend hook only
+  when a member decoded or the descriptor did (`frame_mask != 0 || geometry_proven`).
+  `populateDecodeMetrics`: a failed member's power ratio needs its LTS meter or a decode
+  (`frame_decoded`: the burst pre-decode's success); `channel_evidence_ok` no longer admits it.
+- `streaming_sync_acquisition.cpp`: the gap replaces the floor when it reads above it by
+  `in_band::normalUpperQuantile(1e-3)` = 3.09 of its sampling error, the receiver's noise-law
+  false-alarm probability (ping_gap_spectral). The floor itself re-learns a small rise within its 4.1 s
+  history (a 30th percentile over noise blocks), so the stricter test misses a 0.6-0.9 dB rise only for
+  those seconds; under constant noise it fires on 0.1 % of frames instead of 2.3 %. The CONNECT above
+  (its gap 3.6 sigma over the floor) still switches: such a draw is inside what its two-sigma bound
+  allows, and is judged as part of the bounds' miss rate below.
+- `tests/truth_judge.hpp`: every mean-error cell at the run's family-wise z (Bonferroni over the m judged
+  tests, alpha 5 %), and the violated bounds as a count against Binomial(N, Phi(-2)) in the same family.
+- `SnrTruth`: `TRUTH_DIAG=1` prints each CONNECT's noise realisation (training span, lead, every silent
+  stretch before the training, with the faded signal's leakage there) and stops after the CONNECT section.
+- `SnrTruthOfdm` scores the channel SNRs the session consumes (a proven group's) and counts the others;
+  `TRUTH_FOCUS="<family>|<noise>"` receives only that family's bursts at that level (every burst still
+  goes on the air, so the noise and the fade are the full run's) and prints each frame's true LTS
+  position and channel SNR.
+
+**Test verification:** the static CTests `SnrTruth`, `SnrTruthLinearTx`, `SnrTruthOfdm`, `SnrTruthOfdmLinearTx` pass (103
+cells at z = 3.49 in `SnrTruthOfdm`), with 46 more targeted CTests (50/50, `StreamingDecodePolicy`'s
+`lateJoinMemberIndex` among them). The fading certification (`TRUTH_CHANNEL=good|moderate|poor`; MC-DPSK
+`TRUTH_REPEAT=3`, OFDM `TRUTH_BURSTS=4`) passes on every channel: MC-DPSK 48 / 45 / 44 cells, bounds 0 of
+7 / 0 of 10 / 1 of 6 missed; OFDM 47 / 48 / 43 cells, bounds 1 of 6 / 0 of 5 / 0 of 3, no unproven group.
+The two misses: the CONNECT whose gap drew its noise 3.6 sigma high (ITU Poor), and one 500 Hz 16QAM R2/3
+member at a true -0.75 dB whose LTS power ratio read 24 % low (-8.1 dB, about 4 sigma; its sync 33 samples
+early, its meter's pair noise 20 % high; open, BUG-OFDM-NARROW-POWER-RATIO-LOW-OUTLIER). The
+`TRUTH_FOCUS` replay of the late-join burst: "accumulation at member 2 of 2 - 1 head erasure(s) in place",
+the group complete at 2 with nothing sliced past the burst, the reading in member 1's slot (and at noise 0
+three more late joins at member 2 of 2, two of them now within 0.7 dB of their member's truth).
+
+---
+
+## 2026-12-11: The fading channel model's 18.7 ms latency - the simulator held each burst's tail, the truth tests measured early
+
+**What broke:** `WattersonChannel` (every simulated fading channel) passes its input through a 1793-tap
+analytic filter whose centre tap is 896 samples in: its output lags its input by 896 samples (18.7 ms).
+Nothing said so (a test comment called the front end "delay-compensated"), and three harnesses assumed
+output sample i was input sample i:
+- `SimulatedChannel` (the offline channel of ~20 CTests and the `measure_ack_fer` / `lowsnr_floor` /
+  `fading_index_sweep` / `mfsk_proto` / `peak_control_measure` tools) ran each `transmitFromA` burst through
+  the model alone: the burst's last 896 samples stayed inside the filter until the NEXT burst
+  (BUG-SIMCHANNEL-FADED-TAIL-HELD). A lone frame lost them (about 78 % of a wideband frame's last OFDM
+  symbol, as digital zeros), the next transmission began with them, the receiver's gap between bursts was
+  digital silence (the fading model adds its noise only to what passes through it), and the fade stood
+  still whenever nothing was transmitted. On AWGN the channel has no latency and nothing changed.
+- `SnrTruth` / `SnrTruthOfdm` measured each frame's faded truth power over its span on the clean signal,
+  18.7 ms early (BUG-TRUTH-FADED-SPAN-LAG): a span after silence (a burst's first frame, a member after a
+  gap) counted silence as its signal - the "harness geometry" anomaly of the fading certification (a
+  decoded 500 Hz member's truth 8 dB under its meter and its EVM).
+- `measure_ack_staircase`'s monitor-window diagnostic (`mwin`) placed its window on the input and clipped
+  the faded ACK's last symbols in ~19 % of fading trials.
+`tests/test_channel_truth_h.cpp` pinned the latency as a "-64 sample advance": the 896 samples seen
+through its 200 Hz probe grid, on which a delay is known only modulo 240 samples (896 = 4 x 240 - 64).
+
+**What changed:**
+- `WattersonChannel::latencySamples()` (`models.hpp`): the model's latency, 896 with fading on, 0 without.
+- `SimulatedChannel` (`channel.cpp`): `transmitFromA` queues the transmitter's air signal (after its level
+  and dial offset); `receiveForB` runs the channel on the air signal for the samples it returns, silence
+  included - the channel is a continuous system the receiver hears, as OTASim's is. A burst's tail arrives
+  in the receiver's next pulls, the gaps carry the channel's noise, the fade moves through them.
+- The truth tests run the clean signal plus `latencySamples()` of silence through the model and drop the
+  lead, so the faded signal lines up with the spans located on the clean one.
+- `measure_ack_staircase`: the `mwin` window ends `latencySamples()` later.
+- `test_channel_truth_h`: the comment and the pin say what the -64 is (the latency modulo the grid).
+
+**Test verification:** CTest `ChannelCoreModels` gains `checkWattersonLatency` (a tone switched on at S
+reaches half power at S + 893, `latencySamples` 896; 0 without fading) and
+`checkSimulatedChannelDeliversFadedTail` (ITU Good, 1 s burst pulled in 480-sample blocks: the 700 samples
+after the burst's length carry it at 0.191 RMS against its body's 0.192, the silence after it the noise,
+0.030); `ChannelTruthH` pins the latency through the grid. Every CTest on `SimulatedChannel` passes
+(19/19: ChannelCoreMixer, ConnectionCallCollision, DescriptorKnownBits, DescriptorWindowAnchor,
+EVMSnrCalibration, FadingIndex, FastHandshake, MCDPSKCfoStep, MCDPSKClockOffset, MCDPSKSnrCalibration,
+OFDMControlFrames, OFDMSnrCalibration, PilotFadingStats, Protocol, StreamingConfig, StreamingMCDPSK,
+WienerSmoothing, ChannelCoreModels, ChannelTruthH). `measure_ack_fer --config data4_full --channel good --n 24`, seeds 11-89, 144 frames a cell, held tail vs
+fixed: 16QAM R2/3 18 dB 36.8 -> 16.0 % FER, 22 dB 11.1 -> 2.8 %; 8PSK R2/3 16 dB 25.0 -> 11.1 %; QPSK R3/4 12 dB
+36.1 -> 27.1 % - every fading FER this tool measured was pessimistic, more so the denser the constellation
+(the latent controller's Good thetas came from it: BUG-FADING-THETA-TAIL-BIASED, open). With the faded
+spans aligned the fading certification passes on Good, Moderate and Poor (the outliers entry above).
+OTASim (the GUI gate's channel) streams continuously through each path and never lost a tail; its 18.7 ms
+is a latency like any radio path's.
+
+---
+
 ## 2026-12-11: The channel SNR on multipath - an in-frame reading stands only where it shows no self-noise
 
 **What was broken (BUG-INFRAME-SNR-SELF-NOISE):** the fading certification of the channel SNR (CTests
@@ -54,9 +172,9 @@ are the power ratio's skew in dB near its floor: `ChannelSnr::boundDb` widens a 
 two-sigma limit taken in the linear domain (`upperDb` / `lowerDb`), which holds each. Static CTests
 `SnrTruth`, `SnrTruthLinearTx`, `SnrTruthOfdm`, `SnrTruthOfdmLinearTx`, `MCDPSKSnrCalibration`,
 `OFDMSnrCalibration`, `ConnectionPolicy`, `WaveformPolicy` pass on the final build.
-Open: the OFDM truth harness locates some fading members' LTS spans wrongly (a decoded 500 Hz member's
-truth 8 dB under its meter and EVM, "frame 2's data symbols overrun the next LTS"): harness geometry,
-under investigation.
+The OFDM truth harness's "misplaced span" anomaly (a decoded 500 Hz member's truth 8 dB under its meter
+and EVM) was the harness measuring the faded signal 18.7 ms early (BUG-TRUTH-FADED-SPAN-LAG, the
+latency entry above); the last two Good failures were an unproven group (the outliers entry above).
 
 ## 2026-12-11: One channel SNR, slice 3c - the tone-ACK staircase reads the channel SNR
 

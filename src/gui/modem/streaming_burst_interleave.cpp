@@ -2,6 +2,7 @@
 
 #include "ofdm/genie_tx_capture.hpp"
 #include "streaming_decoder.hpp"
+#include "streaming_decode_policy.hpp"
 #include "streaming_frame_policy.hpp"
 #include "protocol/connection_policy.hpp"  // software-ALC thresholds (RxLevelVerdict)
 #include "sync/signal_policy.hpp"
@@ -326,6 +327,21 @@ void StreamingDecoder::accumulateBurstFrames() {
     // demod-lock-free). reset_generation_ is re-checked inside tryDemodulateNextBurstFrame each call.
     const auto drain_start = std::chrono::steady_clock::now();
     constexpr long kBurstDrainWallBudgetMs = 30;
+    // A group can be complete before any slice: a late join at its last member placed the head
+    // (BUG-LATE-JOIN-MEMBER-INDEX). Slicing first cut a stride past the burst's end.
+    if (static_cast<int>(burst_soft_buffer_.size()) >= burst_group_size) {
+        if (abandonUnprovenGeometryGroup("declared span contained no CRC physical tail")) {
+            return;
+        }
+        finalizeBurstGroup();
+        discardBurstGroupAccumulators();
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            sync_controller_.ring_.correlation_pos_ = burst_next_pos_;
+        }
+        state_ = DecoderState::SEARCHING;
+        return;
+    }
     for (int drained = 0; drained < collection_limit; ++drained) {
         auto result = tryDemodulateNextBurstFrame();
 
@@ -571,6 +587,20 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     for (float s : block) sum_sq += s * s;
     const float join_rms = std::sqrt(sum_sq / static_cast<float>(block.size()));
 
+    // Which member this is (BUG-LATE-JOIN-MEMBER-INDEX): until 2026-12-11 every late join was
+    // filed as the group's first frame and the slicer cut the next stride as the second - on a join
+    // at a 500 Hz group's last member, a stride past the burst's end - so the member's decode, mask
+    // bit, channel SNR and EVM sat in another member's slot.
+    const int declared_frames = sync_controller_.declared_group_frames_ > 0
+                                    ? sync_controller_.declared_group_frames_
+                                    : std::max(2, burst_group_size_);
+    const int join_index =
+        sync_controller_.have_burst_descriptor_
+            ? streaming_decode_policy::lateJoinMemberIndex(
+                  frame_sync_abs, sync_controller_.declared_group_first_lts_abs_, data_block,
+                  declared_frames)
+            : -1;
+
     const float tracked_cfo = cfo_tracker_.tracked();
     waveform_->setAbsoluteTrainingPosition(frame_sync_abs);
     waveform_->setFrequencyOffset(tracked_cfo);
@@ -600,6 +630,13 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     burst_level_sample_count_ = 0;
     burst_level_peak_ = 0.0f;
 
+    // The members before it were not heard: erasures in their own slots, with no readings.
+    for (int i = 0; i < join_index; ++i) {
+        burst_soft_buffer_.push_back(makeActiveBurstErasure());
+        burst_predecoded_.emplace_back();
+        burst_metric_templates_.push_back(unheardMemberTemplate());
+    }
+
     auto soft = ok ? waveform_->getSoftBits() : std::vector<float>{};
     if (ok && !soft.empty()) {
         const float residual = waveform_->estimatedCFO();
@@ -622,7 +659,9 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
         beginBurstDiagnosticsGroup(frame_sync_abs, burst_soft_buffer_.back(), join_rms,
                                    0.0f, burst_cfo_);
     }
-    late_join_head_missing_ = true;
+    // A known index places the head now (the group then ends at the declared N like any other);
+    // an unknown one leaves it to the finalize, tail-anchored.
+    late_join_head_missing_ = join_index < 0;
     headnull_resync_drop_count_ = 0;
     burst_next_pos_ =
         sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + data_block);
@@ -631,20 +670,33 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     scoBeginGroup(static_cast<double>(data_block), 0.0, /*anchor_reliable=*/false);
     // Geometric ack gate (late-join: head unknown — conservative full-group
     // extent from THIS member's actual frame length; refreshed per frame).
-    burst_data_start_abs_ = static_cast<uint64_t>(frame_sync_abs);
+    const uint64_t head_samples =
+        static_cast<uint64_t>(std::max(0, join_index)) * static_cast<uint64_t>(data_block);
+    burst_data_start_abs_ = static_cast<uint64_t>(frame_sync_abs) >= head_samples
+                                ? static_cast<uint64_t>(frame_sync_abs) - head_samples
+                                : static_cast<uint64_t>(frame_sync_abs);
     burst_air_end_provisional_.store(false, std::memory_order_relaxed);
     provisional_burst_anchor_abs_.store(0, std::memory_order_relaxed);
     provisional_burst_anchor_full_chirp_.store(false, std::memory_order_relaxed);
     burst_air_end_abs_.store(
         static_cast<uint64_t>(frame_sync_abs) +
-            static_cast<uint64_t>(std::max(2, burst_group_size_)) *
+            static_cast<uint64_t>(join_index >= 0 ? declared_frames - join_index
+                                                  : std::max(2, burst_group_size_)) *
                 static_cast<uint64_t>(data_block),
         std::memory_order_relaxed);
-    LOG_MODEM(WARN,
-              "[%s] [LATE-JOIN] descriptor-armed accumulation from mid-group member "
-              "(member_decode=%d cw=%d declared_group=%d) — head erasure-filled at finalize",
-              log_prefix_.c_str(), ok ? 1 : 0, fixed_frame_codewords_.load(),
-              std::max(2, burst_group_size_));
+    if (join_index >= 0) {
+        LOG_MODEM(WARN,
+                  "[%s] [LATE-JOIN] descriptor-armed accumulation at member %d of %d "
+                  "(member_decode=%d cw=%d) — %d head erasure(s) in place",
+                  log_prefix_.c_str(), join_index + 1, declared_frames, ok ? 1 : 0,
+                  fixed_frame_codewords_.load(), join_index);
+    } else {
+        LOG_MODEM(WARN,
+                  "[%s] [LATE-JOIN] descriptor-armed accumulation from mid-group member "
+                  "(member_decode=%d cw=%d declared_group=%d) — head erasure-filled at finalize",
+                  log_prefix_.c_str(), ok ? 1 : 0, fixed_frame_codewords_.load(),
+                  std::max(2, burst_group_size_));
+    }
     // A late-join is a group start.
     noteGroupStartAbs(static_cast<uint64_t>(frame_sync_abs));
     state_ = DecoderState::BURST_ACCUMULATING;
@@ -949,7 +1001,10 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         burst_predecoded_.empty() ? true
                                   : (!burst_predecoded_.back().valid ||
                                      burst_predecoded_.back().result.success);
-    pushBurstMetricTemplate(residual_cfo, frame_evidence_ok);
+    // Only a pre-decode that ran and passed its CRC proves the frame is where it was demodulated.
+    const bool frame_decoded = !burst_predecoded_.empty() && burst_predecoded_.back().valid &&
+                               burst_predecoded_.back().result.success;
+    pushBurstMetricTemplate(residual_cfo, frame_evidence_ok, frame_decoded);
     appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
                                    residual_cfo, cfo_update.accepted_cfo,
                                    /*erasure=*/false, /*process_ok=*/true);
@@ -968,10 +1023,11 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
 // channel_evidence_ok: the burst path's REAL per-frame decode verdict. The metrics
 // template's own .success is false by construction here, so without this the coherence
 // estimator receives nothing at all on the file path (see populateDecodeMetrics).
-void StreamingDecoder::pushBurstMetricTemplate(float residual_cfo_hz, bool channel_evidence_ok) {
+void StreamingDecoder::pushBurstMetricTemplate(float residual_cfo_hz, bool channel_evidence_ok,
+                                               bool frame_decoded) {
     DecodeResult metrics;
     populateDecodeMetrics(metrics, protocol::isOFDMMode(mode_), residual_cfo_hz,
-                          channel_evidence_ok);
+                          channel_evidence_ok, frame_decoded);
     burst_metric_templates_.push_back(metrics);
 }
 
@@ -1128,7 +1184,8 @@ std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vecto
     if (!burst_metric_templates_.empty()) {
         burst_metric_templates_.pop_back();
     }
-    pushBurstMetricTemplate(waveform_->estimatedCFO(), /*channel_evidence_ok=*/true);
+    pushBurstMetricTemplate(waveform_->estimatedCFO(), /*channel_evidence_ok=*/true,
+                            /*frame_decoded=*/true);
     return physical_tail;
 }
 
@@ -1465,9 +1522,8 @@ void StreamingDecoder::insertLateJoinHeadErasures(int burst_group_size) {
             const size_t missing = declared - burst_soft_buffer_.size();
             const std::vector<float> erasure = makeActiveBurstErasure();
             burst_soft_buffer_.insert(burst_soft_buffer_.begin(), missing, erasure);
-            DecodeResult m;
-            populateDecodeMetrics(m, protocol::isOFDMMode(mode_), 0.0f);
-            burst_metric_templates_.insert(burst_metric_templates_.begin(), missing, m);
+            burst_metric_templates_.insert(burst_metric_templates_.begin(), missing,
+                                           unheardMemberTemplate());
             // group_seq inference (design F5): the latched seq is the PREVIOUS group's
             // (this group's descriptor died with the head); a NEW group is +1. Resends
             // carry full-chirp anchors and rarely head-null; a wrong guess only affects
@@ -1482,6 +1538,19 @@ void StreamingDecoder::insertLateJoinHeadErasures(int burst_group_size) {
                       static_cast<unsigned>(last_burst_group_seq_));
         }
     }
+}
+
+// A member never demodulated (a late join's missed head): no reading of its own. populateDecodeMetrics
+// reads the waveform's last frame - another member - whose channel SNR and EVM the slot copied.
+DecodeResult StreamingDecoder::unheardMemberTemplate() {
+    DecodeResult m;
+    populateDecodeMetrics(m, protocol::isOFDMMode(mode_), 0.0f);
+    m.channel_snr = {};
+    m.has_evm_snr_db = false;
+    m.evm_carrier_count = 0;
+    m.frame_carriers = {};
+    m.pilot_temporal_autocov = -1.0f;
+    return m;
 }
 
 // One logical frame of the group: its early pre-decode when the cache mirrors the group, else a

@@ -93,6 +93,25 @@ inline constexpr bool structureLockInDeclaredGroup(uint64_t lock_abs, uint64_t g
     return lock_abs < group_start_abs + span;
 }
 
+// Which member of a descriptor-declared group a late join landed on (BUG-LATE-JOIN-MEMBER-INDEX).
+// The descriptor places its group's first member LTS exactly (its own frame's end, behind the chirp
+// when it announces a full anchor) and every member is one stride long, so a member's LTS lies a
+// whole number of strides from it. The index is that number when the lock is within a quarter
+// stride of it (a sync lock is within a CP; the session's clock drift over a group is a few samples)
+// and inside the declared group; -1 otherwise - no geometry, or a lock that belongs to no member of
+// that group (a stale descriptor's): the head is then filled at finalize, as before.
+inline int lateJoinMemberIndex(uint64_t lock_abs, uint64_t first_lts_abs, size_t stride,
+                               int declared_frames) {
+    if (first_lts_abs == 0 || stride == 0 || declared_frames <= 0) return -1;
+    const double strides = (static_cast<double>(lock_abs) - static_cast<double>(first_lts_abs)) /
+                           static_cast<double>(stride);
+    const double k = strides < 0.0 ? -static_cast<double>(static_cast<long long>(-strides + 0.5))
+                                   : static_cast<double>(static_cast<long long>(strides + 0.5));
+    if (k < 0.0 || k >= static_cast<double>(declared_frames)) return -1;
+    if (strides - k > 0.25 || k - strides > 0.25) return -1;
+    return static_cast<int>(k);
+}
+
 inline bool hasSubFixedFrameSoftBits(size_t soft_bits,
                                      int fixed_frame_codewords,
                                      size_t ldpc_block_bits) {

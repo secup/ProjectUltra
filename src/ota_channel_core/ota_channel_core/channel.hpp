@@ -65,7 +65,9 @@ private:
     std::unique_ptr<IChannelModel> channel_a_to_b_;
 
     std::mutex mutex_b_rx_;
-    std::queue<float> buffer_b_rx_;
+    // A's transmitted air signal (after its level and dial offset) not yet heard by B: the channel
+    // runs on it as B receives, silence included (BUG-SIMCHANNEL-FADED-TAIL-HELD).
+    std::queue<float> air_a_to_b_;
 };
 
 }  // namespace ultra::ota_channel_core

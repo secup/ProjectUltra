@@ -444,6 +444,11 @@ public:
     // the conventions the equalizer is invariant to.
     std::complex<float> trueFrequencyResponse(float freq_hz) const;
     size_t multipathDelaySamples() const { return delay_samples_; }
+    // The channel's latency: with fading on, output sample i is input sample i - latencySamples()
+    // through the first path (the analytic filter's centre tap, (taps - 1) / 2 = 896 samples,
+    // 18.7 ms); without fading, none. A harness that measures the faded signal over spans located
+    // on its input must shift by it (the SNR truth tests measured 18.7 ms early until 2026-12-11).
+    size_t latencySamples() const { return config_.fading_enabled ? hilbert_delay_samples_ : 0; }
 
     std::complex<float> fadingTap1ForDiagnostics() const { return fading1_; }
     std::complex<float> fadingTap2ForDiagnostics() const { return fading2_; }

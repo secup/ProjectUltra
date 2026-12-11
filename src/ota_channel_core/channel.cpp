@@ -48,26 +48,33 @@ void SimulatedChannel::configure(float snr_db, ChannelType channel_type) {
     rebuildModels();
 }
 
+// The transmitter's side (its level and dial offset) acts on the burst; the channel acts on the air
+// signal as the receiver hears it, silence included (receiveForB). Until 2026-12-11 the channel
+// processed each burst alone at transmit time: the fading model's 18.7 ms latency kept the burst's
+// last 896 samples inside it until the NEXT burst (a lone frame lost them: about 78 % of a wideband
+// frame's last OFDM symbol), the receiver padded the gap with digital zeros (no noise on a fading
+// channel between bursts), and the fade stood still while nothing was transmitted
+// (BUG-SIMCHANNEL-FADED-TAIL-HELD).
 void SimulatedChannel::transmitFromA(const std::vector<float>& samples) {
     auto normalized = normalizeTxBurst(samples, "A->B");
     auto with_cfo = applyTxCFO(normalized, cfo_phase_a_to_b_);
-    auto processed = applyChannel(with_cfo, *channel_a_to_b_);
 
     std::lock_guard<std::mutex> lock(mutex_b_rx_);
-    for (float sample : processed) {
-        buffer_b_rx_.push(sample);
+    for (float sample : with_cfo) {
+        air_a_to_b_.push(sample);
     }
 }
 
 std::vector<float> SimulatedChannel::receiveForB(size_t count) {
     std::lock_guard<std::mutex> lock(mutex_b_rx_);
-    std::vector<float> result(count, 0.0f);
-    for (size_t i = 0; i < count; ++i) {
-        if (!buffer_b_rx_.empty()) {
-            result[i] = buffer_b_rx_.front();
-            buffer_b_rx_.pop();
-        }
+    // The air signal for these samples: what A keyed, then silence.
+    std::vector<float> air(count, 0.0f);
+    for (size_t i = 0; i < count && !air_a_to_b_.empty(); ++i) {
+        air[i] = air_a_to_b_.front();
+        air_a_to_b_.pop();
     }
+    std::vector<float> result = applyChannel(air, *channel_a_to_b_);
+    result.resize(count, 0.0f);
     addReceiveNoise(result, false);
     return result;
 }

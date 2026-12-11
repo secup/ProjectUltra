@@ -3,6 +3,70 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-NOISE-RISE-FALSE-SWITCH (fixed 2026-12-11) — 2.3 % of MC-DPSK frames took a chance-high gap as their noise
+**Found by:** the fading certification (`SnrTruth`, a DBPSK CONNECT at a true -3.7 dB span read -13.8, on
+Good, Moderate and Poor alike: one noise draw). **Cause:** the burst's inter-chirp gap replaces the
+receiver's floor as the noise reference when it reads 2 sigma above it ("the noise has risen"); under
+constant noise that fires on 2.3 % of frames, each picking a gap that chance put high, and the reading
+falls by the gap's excess x (1 + 1/snr). This gap's noise was 3.3 sigma high (`TRUTH_DIAG`: the realised
+noise there +0.61 dB, the faded signal's leakage -57 dB). **Fix:** the test's threshold is the
+receiver's noise-law false-alarm probability, 1e-3 (z = 3.09, `in_band::normalUpperQuantile`); the floor
+re-learns a small rise itself within its 4.1 s history. That frame's gap stood 3.6 sigma over the floor and
+still switches: a draw that rare is what a two-sigma bound allows, and the truth tests now judge the
+bounds' miss RATE (`truth_judge.hpp`), not any single miss. **Verified:** the fading certification passes on every channel with this frame inside the bounds' miss rate (MC-DPSK Poor: 1 of 6) (CHANGELOG 2026-12-11).
+
+### BUG-LATE-JOIN-MEMBER-INDEX (fixed 2026-12-11) — a late join filed its member as the group's first and sliced past the burst's end
+**Found by:** the fading certification (`SnrTruthOfdm`, ITU Good, 500 Hz 16QAM R2/3, noise +4): member 0's
+channel SNR read -7.2 dB on a 5.2 dB channel. `TRUTH_FOCUS` replay: the descriptor decoded, member 0 (LTS
+at 212320) faded under the warm search, the structure lock found member 1 (LTS 438560, its own channel
+-3.5 dB: the reading's at_most -3.1 bound holds for it) and the late join took it. **Cause:**
+`lateJoinBurstAccumulation` never worked out which member it had found: it filed it as the group's first
+frame, the slicer cut the next stride as the second - past the burst's end on a join at the last
+member - and the head erasures were inserted at finalize only when fewer members than declared had been
+caught (here none: the stride past the end made two). So a late-joined member's decode, mask bit,
+channel SNR and EVM sat in another member's slot. The finalize-time head erasures also copied their
+readings from the waveform's last frame (`populateDecodeMetrics` reads it): another member's channel SNR
+and EVM. **Fix:** the descriptor places its group's first LTS exactly (`declared_group_first_lts_abs_`:
+its frame's end, behind the chirp when it announces a full anchor) and every member is one stride long:
+`streaming_decode_policy::lateJoinMemberIndex` gives the member (within a quarter stride, inside the
+declared group; else the old tail-anchored path). The join places that many head erasures at once, with
+no readings (`unheardMemberTemplate`), the group ends at the declared N, and a group complete at the join
+finalizes before any slice. **Verified:** the `TRUTH_FOCUS` replay of that burst ("accumulation at member 2 of 2 - 1 head erasure(s) in place", the group complete at 2, the reading in member 1's slot); CTest `StreamingDecodePolicy` (`lateJoinMemberIndex`); the fading certification passes (CHANGELOG 2026-12-11).
+
+### BUG-GROUP-CHANNEL-SNR-UNPROVEN (fixed 2026-12-11) — a burst group nothing proved could feed its channel SNRs to the session
+**Found by:** review, while chasing BUG-LATE-JOIN-MEMBER-INDEX (first suspected to be this; it was not:
+that group's descriptor had decoded). **Cause:** the binding added every delivered group's member
+readings to the session pool. A frame's own reading enters only on its CRC; a group armed on a marker
+alone (`UNPROVEN_MARKER`, possibly a false lock or another station), nothing decoded, had no proof, and
+the group EVM already refused such a group (`finalizeGroupEvmSnr`). A failed member's power ratio could
+also stand on `channel_evidence_ok` (process-valid, above the erasure RMS), which noise passes
+(BUG-OFDM-POWER-RATIO-UNPROVEN-SPAN). **Fix:** `modem_protocol_binding.hpp` - a group's channel SNRs
+enter the pool and the frontend hook only when a member decoded or the descriptor did
+(`frame_mask != 0 || geometry_proven`); `populateDecodeMetrics` admits a failed member's power ratio only
+on its LTS meter or a decode. **Verified:** no fading certification run delivered an unproven group
+(`SnrTruthOfdm` counts them: 0 on Good, Moderate, Poor); the gate is the EVM's provenance applied to the
+channel SNR (CHANGELOG 2026-12-11).
+
+### BUG-SIMCHANNEL-FADED-TAIL-HELD (fixed 2026-12-11) — the offline fading channel held each burst's last 18.7 ms until the next burst
+**Found by:** an audit of every `WattersonChannel` user after BUG-TRUTH-FADED-SPAN-LAG. **Cause:** the
+model's output lags its input by 896 samples (its analytic filter's centre tap); `SimulatedChannel` ran
+each transmitted burst through it alone and padded the receiver with digital zeros, so a burst's tail came
+out only at the start of the next transmission (a lone `measure_ack_fer` frame lost ~78 % of its last
+wideband OFDM symbol), the gaps between bursts had no noise on fading channels, and the fade did not move
+while nothing was transmitted. **Fix:** the channel runs on the air signal as the receiver pulls it,
+silence included (`SimulatedChannel::receiveForB`). **Verified:** `ChannelCoreModels`
+(`checkSimulatedChannelDeliversFadedTail`), the 19 CTests on `SimulatedChannel`; `measure_ack_fer` on ITU Good, held tail vs fixed: 16QAM R2/3 18 dB 36.8 -> 16.0 % FER,
+22 dB 11.1 -> 2.8 %, 8PSK R2/3 16 dB 25.0 -> 11.1 %, QPSK R3/4 12 dB 36.1 -> 27.1 % (the fading anchors it measured:
+BUG-FADING-THETA-TAIL-BIASED, open) (CHANGELOG
+2026-12-11).
+
+### BUG-TRUTH-FADED-SPAN-LAG (fixed 2026-12-11) — the SNR truth tests measured the faded signal 18.7 ms early
+**Found by:** a decoded 500 Hz member whose truth read 8 dB under its meter and EVM in the fading
+certification. **Cause:** `SnrTruth` / `SnrTruthOfdm` located spans on the clean signal and measured the
+faded one over them, which lags by `WattersonChannel::latencySamples()` (896): a span after silence counted
+silence. **Fix:** the faded signal is shifted back by the latency before any span is measured.
+**Verified:** the fading certification passes on Good, Moderate and Poor once aligned (CHANGELOG 2026-12-11).
+
 ### BUG-INFRAME-SNR-SELF-NOISE (fixed 2026-12-11) — on ITU Moderate/Poor the channel SNR read up to 20 dB low: in-frame readings count multipath as noise
 **Found by:** the fading certification of the channel SNR (CTests `SnrTruth` / `SnrTruthOfdm`,
 `TRUTH_CHANNEL=moderate|poor`, each frame judged against its own faded span's truth). **Cause:** a 16-FSK

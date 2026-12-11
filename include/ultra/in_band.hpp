@@ -70,6 +70,11 @@ double meanPowerRelativeSd(size_t outputs, double fs = kSampleRateHz);
 // The (1 + 1/snr) is why a power ratio is noisy at low SNR (x6 at -7 dB). NaN on a NaN input.
 float powerRatioSdDb(float snr_db, double ratio_rel_sd);
 
+// The standard normal's upper-tail quantile: P(Z > z) = p (0 < p < 1). A mean power over many
+// independent outputs is close to Gaussian, so a noise-law test on one (a gap against the learned
+// floor) puts its threshold z of its meanPowerRelativeSd above the mean for false-alarm probability p.
+double normalUpperQuantile(double p);
+
 // The filter's power response |H(f)|^2 at f (1 = passband centre). The in-band SNR's signal is what
 // the filter passes - it is not flat across the band (101 taps: -0.44 dB at 500 Hz, -1.49 dB at
 // 2500 Hz) - so an estimator converting a per-carrier Es/N0 to in-band SNR weighs the carriers'

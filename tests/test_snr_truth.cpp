@@ -34,6 +34,7 @@
 //               a ceiling F ~16.8 dB: published = -10 log10(10^(-x/10) + 10^(-F/10)) stays within
 //               1 dB of x only for x <= F - 5.87 = 10.9 dB (at 15.7 dB a frame read 13.4).
 
+#include "truth_judge.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "protocol/frame_v2.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
@@ -163,7 +164,15 @@ Air onAir(std::vector<float> burst, float noise_db, std::mt19937& rng) {
         cfg.noise_enabled = false;
         cfg.cfo_enabled = false;
         ota_channel_core::WattersonChannel w(cfg, rng());
-        a.faded = w.process(std::span<const float>(a.clean));
+        // The model's output lags its input by latencySamples() (18.7 ms): run the input's length
+        // plus that through it and drop the lead, so sample i of the faded signal is the clean
+        // signal's sample i through the channel, and every span located on the clean signal
+        // measures the faded power it carried (not 18.7 ms earlier, BUG-TRUTH-FADED-SPAN-LAG).
+        const size_t lag = w.latencySamples();
+        std::vector<float> in(a.clean);
+        in.resize(a.clean.size() + lag, 0.0f);
+        a.faded = w.process(std::span<const float>(in));
+        a.faded.erase(a.faded.begin(), a.faded.begin() + static_cast<std::ptrdiff_t>(std::min(lag, a.faded.size())));
         a.faded.resize(a.clean.size(), 0.0f);
         a.faded_sq = inBandSquares(a.faded);
         rx = &a.faded;
@@ -369,6 +378,30 @@ void runConnect(float noise_db, int frames, std::mt19937& rng) {
         const size_t t0 = locateTraining(a, g);
         const Span training{t0, t0 + g.training};
         const Span data{t0 + g.training + g.reference, activeSpan(a.clean).end - g.reference};
+        if (std::getenv("TRUTH_DIAG")) {
+            // The noise realization against its power (the noise's own law, not the receiver): the
+            // lead the receiver's floor learns and the training span the physical SNR reads.
+            const double n0 = std::pow(kReferenceRms * std::pow(10.0, noise_db / 20.0), 2.0);
+            const Span lead{in_band::kFillSamples, kLeadSamples - 200};
+            std::printf("  diag CONNECT noise %+.0f k %d: train [%zu,%zu) n/N0 %+.2f dB, lead n/N0 %+.2f dB\n",
+                        noise_db, k, training.begin, training.end, db(a.n(training) / n0), db(a.n(lead) / n0));
+            // The burst's silent stretches before its training (the receiver's inter-chirp gap among
+            // them): the noise realization there, and the faded signal leaking in (delay spread).
+            const float thr = 1e-4f * kRadioPeak;
+            size_t i = kLeadSamples;
+            while (i < training.begin) {
+                while (i < training.begin && std::fabs(a.clean[i]) > thr) ++i;
+                size_t j = i;
+                while (j < training.begin && std::fabs(a.clean[j]) <= thr) ++j;
+                if (j - i >= 2000) {
+                    const Span gap{i + 960, j};
+                    const double f = a.faded_sq.empty() ? 0.0 : spanMean(a.faded_sq, gap.begin, gap.end);
+                    std::printf("    gap [%zu,%zu) n/N0 %+.2f dB, heard/N0 %+.2f dB, faded leak/N0 %.1f dB\n",
+                                gap.begin, gap.end, db(a.n(gap) / n0), db(a.p(gap) / n0), db(f / n0));
+                }
+                i = j;
+            }
+        }
         ModemEngine rx;
         rx.setLogPrefix("RX");
         rx.setSynchronousMode(true);
@@ -826,14 +859,12 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
             std::printf("[----] %s - outside [%+.0f, %+.0f], not judged\n", buf, lo, hi);
             continue;
         }
-        // The bias bound plus the readings' own sampling error (2 standard errors): the larger of
-        // their observed scatter and their modelled one (a cell can hold one frame near a family's
-        // decode floor on a fading channel, where one power-ratio reading scatters 1-2 dB).
+        // The bias bound plus the readings' own sampling error (z standard errors, z family-wise over
+        // the run's cells, truth_judge.hpp): the larger of their observed scatter and their modelled
+        // one (a cell can hold one frame near a family's decode floor on a fading channel, where one
+        // power-ratio reading scatters 1-2 dB).
         const double model = nm > 0 ? std::sqrt(m2 / nm) : 0.0;
-        const double allow = tol + 2.0 * std::max(sd, model) / std::sqrt(n);
-        char lim[64];
-        std::snprintf(lim, sizeof(lim), " within %.1f + 2 s.e. = %.2f", tol, allow);
-        check(std::fabs(e) <= allow, std::string(buf) + lim);
+        truth_judge::add(buf, std::fabs(e), tol, std::max(sd, model) / std::sqrt(n));
     }
 }
 
@@ -852,8 +883,10 @@ int main() {
     // 16-FSK data-aided reading's certified floor.
     const float levels[] = {-30.0f, -20.0f, -10.0f, -4.0f, 2.0f, 8.0f, 12.0f, 16.0f};
 
+    if (std::getenv("TRUTH_DIAG")) setvbuf(stdout, nullptr, _IOLBF, 0);  // in order with the log
     std::printf("== CONNECT (v2, DBPSK control) ==\n");
     for (float noise : levels) runConnect(noise, 3 * truthRepeat(), rng);
+    if (std::getenv("TRUTH_DIAG")) return 0;  // the CONNECT section's diagnostics alone
     std::printf("== CONNECT 16-FSK (the M-FSK handshake frame, the CONNECT retry) ==\n");
     for (float noise : levels) runConnectMfsk(noise, 3 * truthRepeat(), rng);
     std::printf("== CONNECT 500 Hz (v2, DBPSK control, the narrowband handshake profile) ==\n");
@@ -906,9 +939,10 @@ int main() {
     for (const char* m : {"DBPSK", "DQPSK", "16FSK", "16FSK-F"}) {
         judge(std::string("MC-DPSK DATA ") + m, "channel", -60.0, 80.0, 1.0);
     }
+    truth_judge::bounds() = {g_bounds, g_bound_violations};
+    truth_judge::judgeAll(check);
     channelSpread();
     std::printf("channel bounds: %d, %d violated\n", g_bounds, g_bound_violations);
-    if (g_bound_violations > 0) ++failures;
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

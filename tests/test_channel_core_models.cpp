@@ -1,9 +1,11 @@
 #include "ultra/in_band.hpp"
 #include "ota_channel_core/models.hpp"
+#include "ota_channel_core/channel.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <complex>
 #include <iostream>
 #include <numeric>
@@ -237,6 +239,82 @@ void checkWattersonNoiseAndFading() {
               << " doppler_hz=" << flutter_cfg.doppler_spread_hz
               << "\n";
     assert(mean_square_gain > 0.80 && mean_square_gain < 1.20);
+}
+
+// The Watterson model's latency: a tone burst switched on at sample S comes out (fading on, one path)
+// with its envelope's half-power point at S + latencySamples(); without fading, at S.
+void checkWattersonLatency() {
+    constexpr size_t kOn = 20000, kLen = 60000;
+    std::vector<float> burst(kLen, 0.0f);
+    for (size_t i = kOn; i < kLen; ++i) {
+        burst[i] = static_cast<float>(std::sin(2.0 * static_cast<double>(kPi) * 1500.0 *
+                                               static_cast<double>(i) / static_cast<double>(kSampleRate)));
+    }
+    auto edgeOf = [](const std::vector<float>& y) {
+        // The first sample whose 48-sample (one 1 kHz-period) RMS reaches half the tail's power.
+        double tail = 0.0;
+        for (size_t i = y.size() - 4800; i < y.size(); ++i) tail += static_cast<double>(y[i]) * y[i];
+        tail /= 4800.0;
+        double acc = 0.0;
+        for (size_t i = 0; i < y.size(); ++i) {
+            acc += static_cast<double>(y[i]) * y[i];
+            if (i >= 48) acc -= static_cast<double>(y[i - 48]) * y[i - 48];
+            if (i >= 48 && acc / 48.0 >= 0.5 * tail) return i - 24;
+        }
+        return y.size();
+    };
+    for (bool fading : {true, false}) {
+        auto cfg = ultra::ota_channel_core::itu_r_f1487::good();
+        cfg.noise_enabled = false;
+        cfg.multipath_enabled = false;
+        cfg.cfo_enabled = false;
+        cfg.fading_enabled = fading;
+        cfg.doppler_spread_hz = 0.01f;  // a fade too slow to move the edge
+        WattersonChannel w(cfg, 0x2468u);
+        const size_t lag = w.latencySamples();
+        const auto y = w.process(burst);
+        const size_t edge = edgeOf(y);
+        std::cout << "watterson_latency fading=" << fading << " latencySamples=" << lag
+                  << " measured_edge_shift=" << static_cast<long>(edge) - static_cast<long>(kOn) << "\n";
+        assert(fading ? lag > 0 : lag == 0);
+        assert(std::labs(static_cast<long>(edge) - static_cast<long>(kOn + lag)) <= 30);
+    }
+}
+
+// SimulatedChannel on a fading channel delivers a burst whole: its last latencySamples() arrive after
+// the burst's length (in the receiver's next pulls, not held for the next transmission), and the
+// silence after it carries the channel's noise (BUG-SIMCHANNEL-FADED-TAIL-HELD).
+void checkSimulatedChannelDeliversFadedTail() {
+    constexpr size_t kBurst = 48000;
+    std::vector<float> burst(kBurst);
+    for (size_t i = 0; i < kBurst; ++i) {
+        burst[i] = 0.3f * static_cast<float>(std::sin(2.0 * static_cast<double>(kPi) * 1500.0 *
+                                                      static_cast<double>(i) / static_cast<double>(kSampleRate)));
+    }
+    ultra::ota_channel_core::SimulatedChannel ch;
+    ch.setSeed(77);
+    ch.configure(30.0f, ChannelType::GOOD);
+    ch.setTxBurstNormalizationEnabled(false);
+    ch.transmitFromA(burst);
+    // Pulled in receiver-sized blocks, as the GUI and tools pull.
+    std::vector<float> rx;
+    while (rx.size() < kBurst + 9600) {
+        const auto chunk = ch.receiveForB(480);
+        rx.insert(rx.end(), chunk.begin(), chunk.end());
+    }
+    auto rms = [&](size_t a, size_t b) {
+        double acc = 0.0;
+        for (size_t i = a; i < b; ++i) acc += static_cast<double>(rx[i]) * rx[i];
+        return std::sqrt(acc / static_cast<double>(b - a));
+    };
+    const double body = rms(kBurst - 2000, kBurst - 100);       // the burst, faded
+    const double tail = rms(kBurst + 100, kBurst + 800);        // its last 896 samples, delayed
+    const double silence = rms(kBurst + 4000, kBurst + 9000);   // the channel's noise alone
+    std::cout << "simulated_channel_tail body_rms=" << body << " tail_rms=" << tail
+              << " silence_rms=" << silence << "\n";
+    assert(tail > 0.5 * body && tail < 2.0 * body);
+    // Noise present between bursts (it was digital zero), and far under the unfaded tone (0.21 RMS).
+    assert(silence > 1e-3 && silence < 0.25 * 0.3 / std::sqrt(2.0));
 }
 
 void checkRealHfLoopScaling() {
@@ -655,6 +733,8 @@ int main() {
 
     checkAwgnStatisticsAndSpectrum();
     checkWattersonNoiseAndFading();
+    checkWattersonLatency();
+    checkSimulatedChannelDeliversFadedTail();
     checkRealHfLoopScaling();
     checkCfoInjectionPreservesBandEdgeTone();
 

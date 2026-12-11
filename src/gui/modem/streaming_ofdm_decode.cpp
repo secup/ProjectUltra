@@ -1371,6 +1371,12 @@ void StreamingDecoder::applyBurstDescriptor(const FrameDecodeAttempt& ctx,
                 std::max(0, waveform_->getPreambleSamples()));
         sync_controller_.declared_group_frames_ =
             static_cast<int>(bi.group_size);
+        sync_controller_.declared_group_first_lts_abs_ =
+            static_cast<uint64_t>(ctx.frame_sync_abs) + ctx.frame_len +
+            (bi.current_group_full_anchor
+                 ? static_cast<uint64_t>(std::max(0, waveform_->getPreambleSamples() -
+                                                         waveform_->getDataPreambleSamples()))
+                 : 0u);
         // Backstop-NACK window: HEADNULL
         // drops count PER descriptor-declared group.
         headnull_resync_drop_count_ = 0;

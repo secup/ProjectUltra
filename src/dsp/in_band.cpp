@@ -82,6 +82,20 @@ float powerRatioSdDb(float snr_db, double ratio_rel_sd) {
     return static_cast<float>(10.0 / std::log(10.0) * (1.0 + 1.0 / snr) * ratio_rel_sd);
 }
 
+double normalUpperQuantile(double p) {
+    if (!(p > 0.0 && p < 1.0)) return std::nan("");
+    double lo = -40.0, hi = 40.0;
+    for (int it = 0; it < 200; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        if (0.5 * std::erfc(mid / std::sqrt(2.0)) > p) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0.5 * (lo + hi);
+}
+
 double noisePowerFraction(double fs) { return noiseBandwidthHz(fs) / (fs / 2.0); }
 
 double broadbandToInBandDb(double fs) { return 10.0 * std::log10((fs / 2.0) / noiseBandwidthHz(fs)); }

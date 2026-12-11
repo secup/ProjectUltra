@@ -1543,11 +1543,16 @@ private:
     // .success is false by construction (the LDPC verdict does not exist yet), which starved
     // the coherence estimator to zero snapshots on the only path that carries file data.
     // Defaults false so unchanged call sites keep exactly today's behaviour.
+    // frame_decoded: the frame's CRC passed (the burst path's pre-decode verdict, whose template
+    // .success is false by construction): with the LTS meter, the only proof that the frame's span
+    // holds it, which an OFDM power-ratio channel SNR needs (BUG-OFDM-POWER-RATIO-UNPROVEN-SPAN).
     void populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
                                float residual_cfo_hz,
-                               bool channel_evidence_ok = false) const;
+                               bool channel_evidence_ok = false,
+                               bool frame_decoded = false) const;
     // populateDecodeMetrics' stages (streaming_sync_acquisition.cpp).
-    void populateOfdmDecodeMetrics(DecodeResult& result, bool channel_evidence_ok) const;
+    void populateOfdmDecodeMetrics(DecodeResult& result, bool channel_evidence_ok,
+                                   bool frame_decoded) const;
     void noteDopplerCoherenceSnapshot(DecodeResult& result, bool channel_evidence_ok) const;
     // The session fading index (INV-OFDM-FADING-INDEX-001, ofdm/fading_index.hpp) after the
     // waveform's last LTS joined it if it is evidence (a real LTS pair, or `decoded`); NaN while the
@@ -1597,7 +1602,8 @@ private:
     void timeOutBurstGroup(int burst_group_size);
     void abortBurstGroupOnHardFailure(int burst_group_size);
     void finalizeBurstGroupAtPhysicalTail(int burst_group_size);
-    void pushBurstMetricTemplate(float residual_cfo_hz, bool channel_evidence_ok = false);
+    void pushBurstMetricTemplate(float residual_cfo_hz, bool channel_evidence_ok = false,
+                                 bool frame_decoded = false);
     size_t copyBurstBlockFromRing(std::vector<float>& block);
     float measureBurstBlockRms(const std::vector<float>& block, int burst_group_size);
     void foldBurstBlockLevel(const std::vector<float>& block);
@@ -1606,6 +1612,7 @@ private:
                                                   float step_cfo_hz, float held_cfo_hz);
     void noteDeliveredGroupSpan(int exact_physical_group_size);
     void insertLateJoinHeadErasures(int burst_group_size);
+    DecodeResult unheardMemberTemplate();
     DecodeResult decodeBurstLogicalFrame(int i, const std::vector<float>& soft, bool predecode_ok);
     void logBurstLogicalFrameDiag(int i, const std::vector<float>& soft, const DecodeResult& result,
                                   int burst_group_size);

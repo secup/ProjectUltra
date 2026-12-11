@@ -138,6 +138,13 @@ inline void wireModemToProtocol(ModemEngine& modem,
                                    bool all_ok, float quality, uint16_t frame_mask,
                                    uint8_t group_size,
                                    bool geometry_proven) {
+            // The group's channel SNRs speak for this link only where a CRC proves the group: a
+            // member decoded (its session-seeded CRC places the group and names the link) or the
+            // descriptor did (geometry_proven) - the provenance the group EVM already requires
+            // (finalizeGroupEvmSnr). A group found by frame structure alone, nothing decoded, may be
+            // another station's, or frames the receiver located wrongly: a 500 Hz group on ITU Good
+            // read -7 dB on a 5 dB channel (SnrTruthOfdm, BUG-GROUP-CHANNEL-SNR-UNPROVEN).
+            const bool group_proven = frame_mask != 0 || geometry_proven;
             // BUG-ACK-STAIRCASE-FADE-BIN: burst-as-unit delivery bypasses
             // setRawDataCallback, so without this the frontend's SNR observation starves
             // during file transfers — the GUI's ACK-duration cache would hold the stale
@@ -172,7 +179,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 double group_lin = 0.0;
                 int group_n = 0;
                 for (const snr_scale::ChannelSnr& c : modem.getLastGroupChannelSnrFrames()) {
-                    if (!c.estimated()) continue;
+                    if (!group_proven || !c.estimated()) continue;
                     group_lin += std::pow(10.0, static_cast<double>(c.db) / 10.0);
                     ++group_n;
                 }
@@ -201,10 +208,9 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 protocol.noteBurstChannelMeasured();
             }
             // The members' channel SNRs (each its own LTS reading, INV-SNR-SCALE-001), before
-            // onBurstGroupReceived: this group's ACK reads the pool. A group's members are this
-            // link's by their session-seeded CRC.
+            // onBurstGroupReceived: this group's ACK reads the pool. Only a proven group's (above).
             for (const snr_scale::ChannelSnr& c : modem.getLastGroupChannelSnrFrames()) {
-                if (c.estimated()) protocol.addChannelSnr(c, ReadingLevel::Ofdm);
+                if (group_proven && c.estimated()) protocol.addChannelSnr(c, ReadingLevel::Ofdm);
             }
             // The group's per-frame EVM and carriers for the EVM rate selector.
             protocol.setBurstFrameEvms(modem.getLastGroupEvmSnrFrames(),

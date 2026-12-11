@@ -1,6 +1,6 @@
 # Known Bugs
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ## Purpose
 Track only currently relevant issues that can affect reliability, throughput, or release quality.
@@ -19,7 +19,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-FADING-THETA-TAIL-BIASED, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
@@ -37,6 +37,31 @@ BUG-MCDPSK-16FSK-READ-AS-OFDM-ANCHOR (P3, fixed the same day), BUG-OTASIM-TX-NOT
 BUG-HALF-OPEN-FALLBACK-DOUBLE-DELIVERY (P4), BUG-MCDPSK-SESSION-READS-HANDSHAKE-FRAME-LATE (P4, the receiver rebuild removes it),
 BUG-SESSION-REPORT-ZERO-ARQ (P4),
 BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
+
+### BUG-OFDM-NARROW-POWER-RATIO-LOW-OUTLIER (open, 2026-12-11) — P3: one 500 Hz member's LTS power ratio read 24 % low at the floor
+**Where:** the OFDM channel SNR's power ratio (`frameLtsSpanPower` over the receiver's floor,
+`populateOfdmDecodeMetrics`), a 500 Hz 16QAM R2/3 member at a true -0.75 dB channel on ITU Good.
+**Evidence:** `TRUTH_CHANNEL=good TRUTH_BURSTS=4 TRUTH_VERBOSE=1 TRUTH_FOCUS="N 16QAM R2/3|0"
+build/tests/test_snr_truth_ofdm`, seed 26, member 1 (a late join at member 2 of 2): the power ratio read
+-8.1 dB (R - 1 = 0.074 where the truth gives ~0.41, about 4 sigma of its stated sd 3.64 dB); its sync 33
+samples early (the other members -20..+15), its LTS meter's pair noise 20 % above the other bursts' at the
+same noise. Inside the truth tests' bound-miss rate (1 of 6 on that run) and in the low (safe) direction,
+on a frame that cannot decode there; not yet explained. **Next:** print the span's measured power and the
+floor against their truths for that frame (span placement vs floor bias).
+
+### BUG-FADING-THETA-TAIL-BIASED (open, 2026-12-11; BUG-SIMCHANNEL-FADED-TAIL-HELD) — P2: the latent controller's fading anchors were measured on a simulator that cut each frame's last 18.7 ms
+**Where:** `rung::OfdmRung::theta_wide_db` (`rung_catalog.hpp`, read by `latentThetaForRung`,
+`latent_rate_controller.hpp`), the ITU Good 50 %-FER points of `docs/LATENT_ANCHOR_MEASUREMENT_2026_11_08.md`
+(`tools/latent_anchor_sweep.py` -> `measure_ack_fer --channel good|moderate`), and the rung verdicts of
+`docs/FADING_ANCHOR_MEASUREMENT_2026_07_26.md` (8PSK R3/4's "38.9 % FER @24 dB, keep disabled").
+**Evidence:** `measure_ack_fer --config data4_full --channel good --n 24`, seeds 11-89 (144 frames a cell),
+the held-tail simulator vs the fixed one: 16QAM R2/3 18 dB 36.8 -> 16.0 % FER, 22 dB 11.1 -> 2.8 %; 8PSK
+R2/3 16 dB 25.0 -> 11.1 %; QPSK R3/4 12 dB 36.1 -> 27.1 %. The bias grows with the constellation (a
+part-zeroed last symbol gives a QAM's amplitude bits confidently wrong; QPSK has sign bits only), so it
+changes the rungs' SPACING, which the controller's one latent offset cannot absorb: the dense rungs'
+Good thetas sit too high. AWGN anchors and the EVM thresholds (GUI-gate frames, AWGN harness runs) are
+unaffected. **Next:** re-run the Good/Moderate half of the latent sweep on the fixed simulator, refit
+theta, re-check 8PSK R3/4 on fading, then a GUI A/B (Good/Moderate 12-24 dB, 3 seeds).
 
 ### BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED (open, 2026-12-10; found in the SNR-SANITY A/B) — P2: a DQPSK session at in-band 1-3 dB never crosses up to OFDM
 **Symptom:** GUI AWGN 2 dB seed 43 (cc7e8b9d): the receiver climbed 16-FSK-F -> DQPSK, and from then on

@@ -257,7 +257,9 @@ MonitorCell runMonitorCell(const WattersonChannel::Config& cfg, uint32_t symbol_
             // one cadence after the burst: where the first pass that holds the whole ACK sees it.
             const size_t u = static_cast<size_t>(lead_rng() % 4800);
             const size_t win = burst.size() + 4800 + spp;
-            const size_t end = prearm + lead + burst.size() + u;
+            // The burst leaves the fading model latencySamples() (18.7 ms) after it went in: a window
+            // placed on the input clipped its last symbols in ~19 % of trials.
+            const size_t end = prearm + lead + burst.size() + ch.latencySamples() + u;
             const auto dm = det.detectAndDecode(rx.data() + end - win, win, symbol_ms, 32, {});
             if (dm.decode.payload.has_value() && payloadsEqual(*dm.decode.payload, orig)) ++cell.mwin;
         }

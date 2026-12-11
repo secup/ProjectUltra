@@ -34,6 +34,7 @@
 // its data level against a constant envelope at the same peak, and its typical in-band level under a
 // DBPSK CONNECT's (the TxLevelModel definition) beside the rung catalog's tx_crest_below_handshake_db.
 
+#include "truth_judge.hpp"
 #include "gui/modem/modem_engine.hpp"
 #include "ofdm/effective_snr.hpp"
 #include "protocol/evm_rate_selector.hpp"
@@ -154,7 +155,15 @@ Air onAir(std::vector<float> burst, float noise_db, std::mt19937& rng) {
         cfg.noise_enabled = false;
         cfg.cfo_enabled = false;
         ota_channel_core::WattersonChannel w(cfg, rng());
-        a.faded = w.process(std::span<const float>(a.clean));
+        // The model's output lags its input by latencySamples() (18.7 ms): run the input's length
+        // plus that through it and drop the lead, so sample i of the faded signal is the clean
+        // signal's sample i through the channel, and every span located on the clean signal
+        // measures the faded power it carried (not 18.7 ms earlier, BUG-TRUTH-FADED-SPAN-LAG).
+        const size_t lag = w.latencySamples();
+        std::vector<float> in(a.clean);
+        in.resize(a.clean.size() + lag, 0.0f);
+        a.faded = w.process(std::span<const float>(in));
+        a.faded.erase(a.faded.begin(), a.faded.begin() + static_cast<std::ptrdiff_t>(std::min(lag, a.faded.size())));
         a.faded.resize(a.clean.size(), 0.0f);
         a.faded_sq = inBandSquares(a.faded);
         rx = &a.faded;
@@ -525,8 +534,10 @@ struct Heard {
     std::vector<float> evm;
     std::vector<FrameCarrierReadings> carriers;
     std::vector<DecodeResult> observed;  // frames the decode observer saw (the descriptor, if any)
-    std::vector<snr_scale::ChannelSnr> channel;  // the group's per-member channel SNRs
+    std::vector<snr_scale::ChannelSnr> channel;  // the group's per-member channel SNRs (proven groups)
+    bool group_proven = false;                   // a member's CRC or the descriptor proved the group
 };
+int g_unproven_groups = 0;  // groups whose channel SNRs the session would not consume
 
 // The demodulator log since the last call: the meter's 1-LTS fallback and its noise source.
 FILE* g_log = nullptr;
@@ -556,7 +567,7 @@ Heard receive(ModemEngine& rx, const std::vector<float>& heard) {
     Heard h;
     rx.setDecodeObserver([&](const DecodeResult& r) { h.observed.push_back(r); });
     rx.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>&, bool, float, uint16_t mask,
-                                 uint8_t, bool) {
+                                 uint8_t, bool geometry_proven) {
         if (h.group) return;  // the first group is this burst's
         h.group = true;
         h.frame_mask = mask;
@@ -564,7 +575,14 @@ Heard receive(ModemEngine& rx, const std::vector<float>& heard) {
         h.lts_db = rx.getLastOFDMBroadbandSNR();
         h.evm = rx.getLastGroupEvmSnrFrames();
         h.carriers = rx.getLastGroupFrameCarriers();
-        h.channel = rx.getLastGroupChannelSnrFrames();
+        // The channel SNRs the session consumes: a CRC-proven group's only (modem_protocol_binding,
+        // BUG-GROUP-CHANNEL-SNR-UNPROVEN); an unproven group's are counted, not judged.
+        h.group_proven = mask != 0 || geometry_proven;
+        if (h.group_proven) {
+            h.channel = rx.getLastGroupChannelSnrFrames();
+        } else {
+            ++g_unproven_groups;
+        }
     });
     constexpr size_t kChunk = 960;
     for (size_t i = 0; i < heard.size(); i += kChunk) {
@@ -800,6 +818,25 @@ void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng)
     const std::vector<Span>& lts_sp = bs.lts;
     const std::vector<Span>& data_sp = bs.data;
     const size_t m0 = has_desc ? 1 : 0;  // the first member's frame index
+    // TRUTH_FOCUS="<family>|<noise dB>" (with TRUTH_VERBOSE=1 for the decoder's log): only that
+    // family's bursts at that level are received. Every other burst still goes on the air, so the
+    // noise and the fade of the focused ones are the full run's. Prints the transmitter's true spans
+    // (samples into the received audio, the decoder's absolute positions).
+    if (const char* e = std::getenv("TRUTH_FOCUS")) {
+        const std::string want(e);
+        const size_t bar = want.find('|');
+        const bool focused = bar != std::string::npos && want.substr(0, bar) == fam &&
+                             std::fabs(std::atof(want.c_str() + bar + 1) - noise_db) < 0.01;
+        if (!focused) return;
+        std::printf("  focus %s noise %+.0f seed %u: frames", fam.c_str(), noise_db, seed);
+        for (size_t j = 0; j < lts_sp.size(); ++j) {
+            std::printf(" %s LTS %zu (channel %+.2f dB) data [%zu,%zu)",
+                        j < m0 ? "desc" : ("m" + std::to_string(j - m0)).c_str(), lts_sp[j].begin,
+                        dialTruthDb(a, lts_sp[j], g), data_sp[j].begin, data_sp[j].end);
+        }
+        std::printf("\n");
+        std::fflush(stdout);
+    }
     if (noise_db <= kFloorNoiseDb + 1.0) {
         // The transmitter's LTS pairs (INV-TX-LTS-REPEAT-001): each frame's two training symbols
         // leave the TX as one repeated waveform (a group-start marker's negated), so the LTS meter's
@@ -832,6 +869,11 @@ void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng)
     if (lc.fallback > 0) {
         std::printf("    %s noise %+.0f: the LTS meter took its 1-symbol fallback %d time(s) of %d\n",
                     fam.c_str(), noise_db, lc.fallback, lc.lts_estimates);
+    }
+    if (std::getenv("TRUTH_FOCUS")) {
+        std::printf("  focus group: %s mask 0x%x proven %d, %zu frames observed\n", h.group ? "delivered" : "none",
+                    h.frame_mask, h.group_proven ? 1 : 0, h.observed.size());
+        std::fflush(stdout);
     }
     if (!h.group) {
         std::printf("    %s noise %+.0f: no group delivered\n", fam.c_str(), noise_db);
@@ -918,12 +960,10 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
             std::printf("[----] %s - outside [%+.0f, %+.0f], not judged\n", buf, lo, hi);
             continue;
         }
-        // The bias bound plus the readings' own sampling error (2 standard errors): one LTS reading
-        // per burst from 51 (wideband) or 21 (500 Hz) carrier differences scatters 0.6-0.9 dB.
-        const double allow = tol + 2.0 * std::max(sd, floor_here) / std::sqrt(n);
-        char lim[48];
-        std::snprintf(lim, sizeof(lim), " within %.1f + 2 s.e. = %.2f", tol, allow);
-        check(std::fabs(e) <= allow, std::string(buf) + lim);
+        // The bias bound plus the readings' own sampling error (z standard errors, z family-wise over
+        // the run's cells, truth_judge.hpp): one LTS reading per burst from 51 (wideband) or 21
+        // (500 Hz) carrier differences scatters 0.6-0.9 dB.
+        truth_judge::add(buf, std::fabs(e), tol, std::max(sd, floor_here) / std::sqrt(n));
     }
 }
 
@@ -1206,9 +1246,12 @@ int main() {
         std::printf("[%s] %s LTS pair SDR: worst %.1f dB over %zu pairs (>= 50 dB)\n", ok ? "PASS" : "FAIL",
                     fam.c_str(), worst, v.size());
     }
+    truth_judge::bounds() = {g_bounds, g_bound_violations};
+    truth_judge::judgeAll(check);
+    std::printf("unproven groups (nothing decoded, no descriptor: channel SNRs not consumed): %d\n",
+                g_unproven_groups);
     channelSpread();
     std::printf("channel bounds: %d, %d violated\n", g_bounds, g_bound_violations);
-    if (g_bound_violations > 0) ++failures;
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

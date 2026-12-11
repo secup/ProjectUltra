@@ -27,8 +27,11 @@
 // reference. So the honest comparison removes those TWO and nothing else.
 //
 // MEASURED (this test's own output):
-//   * d = -64.00 samples exactly -- a 64-sample ADVANCE. The analytic front end is
-//     delay-compensated, so this is NOT the 1793-tap FIR's ~896-sample group delay.
+//   * d = -64.00 samples: the model's 896-sample latency (the 1793-tap analytic FIR's
+//     centre tap, WattersonChannel::latencySamples()) seen through the 200 Hz probe grid,
+//     on which a delay is known only modulo fs / 200 = 240 samples: 896 = 4 x 240 - 64.
+//     (Until 2026-12-11 this said the front end was delay-compensated and the -64 a real
+//     advance; it is not: the model's output lags its input by 896 samples.)
 //   * global scale = 1.0000 at +0.00 deg (no scale or constant-phase offset).
 //   * the phase difference is a PURE ramp: worst deviation 0.01 deg across the band.
 //   * residual NMSE after removing both: -81.3 dB.
@@ -205,13 +208,18 @@ int main() {
     check(worst_residual_deg < 2.0,
           "phase difference is a PURE linear ramp (a single delay describes it fully)");
 
-    // MEASURED: exactly -64.00 samples (a 64-sample ADVANCE), with the
-    // fitted constant phase landing on a full wrap (i.e. zero). The analytic front
-    // end is delay-compensated, so this is NOT the 1793-tap FIR's ~896-sample group
-    // delay. Pinned because a change here silently reinterprets every truth-vs-
-    // estimate comparison built on top of it.
-    check(std::abs(delay_samples + 64.0) < 1.0,
-          "analytic front end contributes exactly the known -64 sample advance");
+    // MEASURED: -64.00 samples, with the fitted constant phase landing on a full wrap
+    // (i.e. zero): the model's latency, latencySamples() = 896, modulo the probe grid's
+    // ambiguity fs / 200 Hz = 240 samples (896 = 4 x 240 - 64). Pinned because a change
+    // here silently reinterprets every truth-vs-estimate comparison built on top of it.
+    {
+        const double period = static_cast<double>(kFs) / 200.0;
+        const double lag = static_cast<double>(reference.latencySamples());
+        const double alias = lag - period * std::round(lag / period);
+        std::printf("  latencySamples %.0f -> %.2f modulo the %.0f-sample grid ambiguity\n", lag, alias, period);
+        check(lag == 896.0 && std::abs(delay_samples - alias) < 1.0,
+              "the measured delay is the model's 896-sample latency seen through the 200 Hz grid");
+    }
 
     // Step 2: derotate by the fitted ramp, then divide out the single best complex
     // scale (LS over all carriers) -- the global-scale half of the contract.

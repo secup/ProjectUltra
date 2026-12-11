@@ -339,6 +339,9 @@ public:
     // and how many frames it declared. Unlike have_burst_descriptor_ this describes ONE group.
     uint64_t declared_group_start_abs_ = 0;
     int declared_group_frames_ = 0;
+    // Its first member's LTS exactly: the descriptor frame's end, plus the chirp when the descriptor
+    // announces a full anchor (a late join's member index, streaming_decode_policy::lateJoinMemberIndex).
+    uint64_t declared_group_first_lts_abs_ = 0;
 
 private:
     // Warm-sync prediction state (the decoder reads them via syncRejectStreak()/consecutiveSyncMisses()/frameArrivalConfidence(),

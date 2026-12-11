@@ -62,7 +62,8 @@ float StreamingDecoder::chirpPhantomBoundHz() const {
 
 void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
                                              float residual_cfo_hz,
-                                             bool channel_evidence_ok) const {
+                                             bool channel_evidence_ok,
+                                             bool frame_decoded) const {
     stampRxSignal();  // decoder evidence of incoming signal (per-frame)
     // Per-frame physical channel SNR from the waveform (power ratio over one of the frame's spans
     // vs THIS frame's burst-time noise ref) — never a handshake-latched value.
@@ -120,7 +121,7 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     result.idle_in_band_snr_db = idle.snr_db;
 
     if (is_ofdm && waveform_) {
-        populateOfdmDecodeMetrics(result, channel_evidence_ok);
+        populateOfdmDecodeMetrics(result, channel_evidence_ok, frame_decoded);
     } else {
         populateMcDpskDecodeMetrics(result, residual_cfo_hz);
         if (waveform_) {
@@ -143,7 +144,8 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
 // An OFDM frame's metrics: the OFDM SNR estimates (the broadband one routed), EVM, carriers, LTS
 // fading/timing, pilot statistics and the Doppler-coherence verdict.
 void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
-                                                 bool channel_evidence_ok) const {
+                                                 bool channel_evidence_ok,
+                                                 bool frame_decoded) const {
     result.ofdm_internal_snr_db = waveform_->estimatedSNR();
     result.has_ofdm_broadband_snr_db = waveform_->hasLastOFDMBroadbandSNREstimate();
     result.ofdm_broadband_snr_db = waveform_->getLastOFDMBroadbandSNREstimate();
@@ -185,13 +187,18 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
     // span's power over the receiver's noise floor (snr_scale::preferInFrame: the power ratio where
     // the meter reads multipath self-noise). The floor's own sampling error is left out: it sums
     // the noise periodograms of every learned bin over many blocks, far below the span's.
-    // A power ratio speaks for a frame only over a span known to hold it (as an MC-DPSK physical's
+    // A power ratio speaks for a frame only over a span PROVEN to hold it (as an MC-DPSK physical's
     // presence test or CRC): the meter's reading (the LTS pair correlated over the carriers: its
-    // signal over twice its noise) or the frame's decode. A member the decoder did not find there
-    // reads the noise's power (-9..-12 dB on a failed 500 Hz member at a true 0..4 dB, SnrTruthOfdm).
+    // signal over twice its noise, which noise alone passes well under 1 % of the time) or the
+    // frame's CRC (result.success, or the burst path's pre-decode verdict, frame_decoded). A burst
+    // member that merely demodulated (channel_evidence_ok: process-valid and above the erasure RMS,
+    // which noise passes at any level) proves nothing: one placed off its frame reads the noise's
+    // power (-7..-12 dB on failed 500 Hz members at a true 0..5 dB, SnrTruthOfdm on ITU Good,
+    // BUG-OFDM-POWER-RATIO-UNPROVEN-SPAN).
+    (void)channel_evidence_ok;
     float lts_frame_db = NAN, lts_frame_sd_db = NAN;
     const bool meter = waveform_->frameLtsSnrDb(lts_frame_db, lts_frame_sd_db);
-    const bool frame_present = meter || result.success || channel_evidence_ok;
+    const bool frame_present = meter || result.success || frame_decoded;
     float power_span_db = NAN, power_sd_db = NAN;
     double lts_power = 0.0;
     size_t lts_outputs = 0;
@@ -1189,8 +1196,13 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
             // the waveform so its training-span decode computes the
             // physical channel SNR (per-frame — no stale latch).
             // The reference is the idle floor (the receiver's in-band noise, INV-NOISE-FLOOR-001)
-            // unless this gap reads significantly above it (z > 2 on the gap's own sampling error,
-            // in_band::meanPowerRelativeSd: the noise has risen since the floor learned it). A gap
+            // unless this gap reads significantly above it (the noise has risen since the floor
+            // learned it): above the floor by z of the gap's own sampling error
+            // (in_band::meanPowerRelativeSd), z at the receiver's noise-law false-alarm probability
+            // 1e-3 (the PING gap verdict's, ping_gap_spectral kFalseAlarmProbability; one-sided
+            // z = 3.09). At z = 2, until 2026-12-11, 2.3 % of frames on constant noise took a gap that
+            // chance had put >= 2 sigma high: their channel read low by its excess x (1 + 1/snr), an
+            // ITU Poor CONNECT at a true -3.7 dB span -13.8 (SnrTruth, BUG-NOISE-RISE-FALSE-SWITCH). A gap
             // under the floor is chance or S:N-tracking noise, which BREATHES around bursts (a
             // bench measured the gap at 0.021-0.035 against a steady floor of 0.044): the floor
             // bounds it from below. The MAX of the two, until 2026-12-10, read the noise ~0.1 dB
@@ -1206,7 +1218,8 @@ void StreamingDecoder::measureBurstNoiseReference(const SyncSearchAttempt& ctx) 
                 const IdleNoise floor = idleNoise();
                 if (floor.valid) {
                     idle_floor = floor.noise_rms;
-                    const bool risen = gap.mean > floor.in_band_power * (1.0 + 2.0 * gap_sd);
+                    static const double kRiseZ = in_band::normalUpperQuantile(1.0e-3);
+                    const bool risen = gap.mean > floor.in_band_power * (1.0 + kRiseZ * gap_sd);
                     used_ref = risen ? sync_noise_ref_rms_ : floor.noise_rms;
                 }
                 waveform_->setNoiseReferenceRMS(used_ref, gap_sd);

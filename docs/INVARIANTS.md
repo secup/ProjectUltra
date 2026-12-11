@@ -1975,6 +1975,15 @@ LTS published nothing - never a reading carried from an earlier frame).
     one PAPR offset (INV-SNR-PAPR-001) for these consumers, and the follow has no floors of its own.
   - No channel SNR (no frame measured one): MC-DPSK (a forced OFDM waveform: its floor rung, QPSK R1/4),
     never a reading of another scale.
+- A reading enters the pool only from a span proven to be this link's frame (2026-12-11): a frame by its
+  CRC; an OFDM group's members only when a member decoded or the descriptor did
+  (`modem_protocol_binding.hpp`, the group EVM's provenance). Within such a group a failed member's
+  power ratio stands only on its LTS meter's presence test or its decode (`populateDecodeMetrics`;
+  BUG-GROUP-CHANNEL-SNR-UNPROVEN). Each member's reading sits in its own slot: a late join takes its
+  member index from the descriptor's geometry and its missed head carries no readings
+  (BUG-LATE-JOIN-MEMBER-INDEX: member 1's -3.5 dB was filed as member 0 on a 5 dB channel). The MC-DPSK noise reference is the receiver's
+  floor unless the burst's gap reads above it beyond the noise law's 1e-3 false-alarm point (z = 3.09 of
+  the gap's sampling error; z = 2 picked a chance-high gap in 2.3 % of frames, BUG-NOISE-RISE-FALSE-SWITCH).
 
 ### INV-SNR-READING-001: a frame's SNR reading travels with the frame, tagged with its waveform
 

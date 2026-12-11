@@ -38,6 +38,25 @@ void test_structure_lock_member_wait_is_bounded_by_the_declared_group() {
           "no declared span known: keep the member wait");
 }
 
+// BUG-LATE-JOIN-MEMBER-INDEX: a late join's member index from the descriptor's geometry. The case
+// that found it: a 500 Hz 16QAM R2/3 group (2 members of 226240 samples) whose first member faded
+// out; the structure lock found the second at 438573 against the descriptor-placed first LTS 212271.
+void test_late_join_member_index_from_the_descriptor_geometry() {
+    constexpr uint64_t first = 212271;
+    constexpr size_t stride = 226240;
+    CHECK(lateJoinMemberIndex(438573, first, stride, 2) == 1,
+          "the lock one stride after the first LTS is the second member");
+    CHECK(lateJoinMemberIndex(first + 13, first, stride, 2) == 0, "at the first LTS: member 0");
+    CHECK(lateJoinMemberIndex(first + 3 * stride - 400, first, stride, 4) == 3,
+          "a few hundred samples of drift still names the member");
+    CHECK(lateJoinMemberIndex(first + stride + stride / 2, first, stride, 4) == -1,
+          "half a stride off every member: no member, the old tail-anchored finalize");
+    CHECK(lateJoinMemberIndex(first + 2 * stride, first, stride, 2) == -1,
+          "past the declared group (a stale descriptor's): no member");
+    CHECK(lateJoinMemberIndex(first - stride, first, stride, 2) == -1, "before the group: no member");
+    CHECK(lateJoinMemberIndex(438573, 0, stride, 2) == -1, "no descriptor geometry: unknown");
+}
+
 // The frame wait times out only while samples are missing (BUG-MCDPSK-CONNECT-AFTER-DQPSK-PICK:
 // a fixed CONNECT re-armed after a 7.1 s first-frame slice, its 175104 samples already in the ring).
 void test_frame_wait_times_out_only_on_missing_audio() {
@@ -174,6 +193,7 @@ void test_descriptor_current_anchor_controls_warm_handoff() {
 int main() {
     test_frame_wait_times_out_only_on_missing_audio();
     test_structure_lock_member_wait_is_bounded_by_the_declared_group();
+    test_late_join_member_index_from_the_descriptor_geometry();
     test_robust_ofdm_control_samples();
     test_decode_sample_requirement_selection();
     test_qam16_control_peek_is_subfixed();
