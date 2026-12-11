@@ -65,7 +65,22 @@ The only change on the air is the MODE_CHANGE's display byte.
 - `test_pacing_doppler_is_the_design_point_without_a_verdict`: fading 0-2.0 -> 0.1 Hz and Tc 4230 ms; a
   valid verdict paces on its Doppler.
 
-Full gate: clean build, ctest 219/219 passed (incl. the EngineTraceReplay recorded sessions). The Moderate frame cap is not deleted; it comes back only through
+Full gate: clean build, ctest 219/219 passed (incl. the EngineTraceReplay recorded sessions).
+
+**GUI A/B** (`gui_qso_scenario.sh`, 4 KB, 7.3 Hz; main cd63eb65 vs this change, seeds 1-3, both runs of a pair
+at once). Every run passed, and every pair took the same rung sequence. No MODE_CHANGE request frame was sent
+in any run (the rungs moved by descriptor), so the byte change did not show.
+
+| case | main bps (s1/s2/s3) | change bps |
+|---|---|---|
+| AWGN 10 | 1230/1230/1230 | 1240/1230/1230 |
+| Good 10 | 950/760/740 | 910/820/740 |
+| Moderate 15 | 1300/1030/1160 | 1310/1030/1160 |
+
+**Two sessions back to back** (`tnc_scenario.py --scenario reconnect --channel good --snr-db 10`, seeds 1-2):
+PASS on both builds, the same timings. Session 2's CONNECT_ACK fading: main 0.20 (the leaked session-1
+reading), this change 0.00 (as a fresh station's first session). The CONNECT itself was fed with no fading:
+BUG-IDLE-RECEIVER-CONNECT-NO-FADING (open, receiver side). The Moderate frame cap is not deleted; it comes back only through
 the wire, after a GUI A/B (design doc).
 
 ---

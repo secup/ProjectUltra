@@ -55,6 +55,26 @@ BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
 - Next: the rig session (2026-12-12) gives the same comparison on hardware; then a SnrTruthOfdm row
   at the gate's exact rung and dial.
 
+### BUG-IDLE-RECEIVER-CONNECT-NO-FADING (open, 2026-12-11) — P3: a CONNECT heard by the close-grace idle receiver reaches the protocol without its fading reading
+**Found by:** the TNC `reconnect` scenario (`tools/tnc_scenario.py --scenario reconnect --channel good --snr-db 10`,
+seeds 1-2, both e9484c17 and main cd63eb65). Session 2's CONNECT, 3 s after the first session's DISCONNECT, is
+decoded by the idle receiver (`[BRAVO/idle] MC-DPSK fixed CONNECT decode SUCCESS`, `temporal fading 0.129` in its
+own demodulator), then fed as `SNR feed: CONNECT ... 4.2 dB ... fading=nan`.
+**Cause:** the binding takes the fading from `ModemEngine::getFadingIndex()` / `hasFadingIndex()`, which read
+`streaming_decoder_` (the session decoder, reset by the disconnect, `StreamingDecoder: Mode=MC-DPSK
+(disconnected), reset`). `deliverIdleReceiverFrame` (modem_dual_listen.cpp) delivers the idle decoder's frame,
+but that decoder's reading never reaches the binding. The half-open path delivers through the same function.
+**Effect:** the responder's entry pick has no fading reading in the pool and falls back to `fading_index_`:
+- on main, the previous session's 0.38: CONNECT_ACK `peer_fading=0.20` (the shrunk entry value), the right
+  channel by luck;
+- since BUG-FADING-READING-LEAKS-ACROSS-SESSIONS was fixed, the 0.0 default, the same as a fresh station's
+  first session: classed AWGN, CONNECT_ACK `peer_fading=0.00`. Both runs picked QPSK R1/4 at 10 dB; the class
+  matters for the entry column / R2/3 cap from ~12 dB.
+
+**Fix (receiver side, Layer 5):** the frame's own reading travels with the frame (`DecodeResult` / `SnrReading`,
+as the SNR already does, INV-SNR-READING-001), not from the session decoder's atomics. Also, an entry pick with no
+fading reading should be "unmeasured", not AWGN, and so should the CONNECT_ACK's fading byte.
+
 ### BUG-FADING-CLASS-LATCHED-AT-CONNECT (open, 2026-12-11) — P2: in a session the protocol layer's channel class is the handshake's
 **Evidence** (gate run logs, debug level, truth-align 2026-12-08..10; docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md
 Addendum 3):
