@@ -688,12 +688,10 @@ struct ConnectionAdaptiveTestAccess {
     // LATENT-RATE/QSO-scope regression hooks. Keep the production entry point in the
     // loop so these tests pin the exact k/M plumbing rather than re-testing only the
     // standalone estimator.
-    static void updateRxAuthorityExact(Connection& c, bool all_ok, float quality,
-                                       bool full_crater, float delivered_fraction,
+    static void updateRxAuthorityExact(Connection& c, bool all_ok,
                                        uint8_t delivered_frames, uint8_t group_size,
                                        bool geometry_proven = true) {
-        c.updateRxAuthorityCommand(all_ok, quality, full_crater, delivered_fraction,
-                                   delivered_frames, group_size, geometry_proven);
+        c.updateRxAuthorityCommand(all_ok, delivered_frames, group_size, geometry_proven);
     }
 
     static int latentObservations(const Connection& c) {
@@ -889,14 +887,6 @@ struct ConnectionAdaptiveTestAccess {
 
     static int burstCleanGroupStreak(const Connection& c) {
         return c.burst_clean_group_streak_;
-    }
-
-    static void seedQsoScopedAdaptiveState(Connection& c) {
-        c.consecutive_escape_drops_ = 2;
-    }
-
-    static int consecutiveEscapeDrops(const Connection& c) {
-        return c.consecutive_escape_drops_;
     }
 
     static void executeEscapeDrop(Connection& c, const char* trigger) {
@@ -2281,8 +2271,6 @@ void test_silent_escape_never_unilaterally_descriptor_switches() {
               "a silent escape must put exactly one MODE_CHANGE request on the wire");
         CHECK(c.getStats().descriptor_mode_switches == 0,
               "a silent escape must never count a unilateral descriptor commit");
-        CHECK(ConnectionAdaptiveTestAccess::consecutiveEscapeDrops(c) == 1,
-              "the collapse-episode counter must still record the escape");
     };
 
     run(Modulation::QPSK);
@@ -2496,8 +2484,7 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
     old_rounded_reference.relax(0.35f);
 
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        c, /*all_ok=*/false, /*quality=*/0.75f, /*full_crater=*/false,
-        /*delivered_fraction=*/0.75f, /*delivered_frames=*/6, /*group_size=*/8);
+        c, /*all_ok=*/false, /*delivered_frames=*/6, /*group_size=*/8);
     const float production_mean =
         ConnectionAdaptiveTestAccess::latentPosteriorMean(c);
     CHECK(ConnectionAdaptiveTestAccess::latentObservations(c) == 1 &&
@@ -2527,7 +2514,7 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
         coherentRungIndexFor(Modulation::QPSK, CodeRate::R1_2), 5, 5);
     bootstrap_reference.relax(0.35f);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        capped, true, 1.0f, false, 1.0f, 5, 5);
+        capped, true, 5, 5);
     CHECK(std::fabs(ConnectionAdaptiveTestAccess::latentPosteriorMean(capped) -
                     bootstrap_reference.posteriorMean()) < 1e-4f,
           "capped first group must update the pre-cap automatic selector prior");
@@ -2535,7 +2522,6 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
           "the pre-cap bootstrap must be consumed exactly once");
 
     ConnectionAdaptiveTestAccess::setBurstCleanGroupStreak(c, 3);
-    ConnectionAdaptiveTestAccess::seedQsoScopedAdaptiveState(c);
     ConnectionAdaptiveTestAccess::setLatentBootstrapRung(c, automatic_rung);
     ConnectionAdaptiveTestAccess::enterDisconnected(c);
     CHECK(!ConnectionAdaptiveTestAccess::latentHasPrior(c) &&
@@ -2543,15 +2529,13 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
               ConnectionAdaptiveTestAccess::latentDecisions(c) == 0 &&
               !ConnectionAdaptiveTestAccess::latentVerdictClockValid(c) &&
               ConnectionAdaptiveTestAccess::burstCleanGroupStreak(c) == 0 &&
-              ConnectionAdaptiveTestAccess::latentBootstrapRung(c) == kRungIdxNone &&
-              ConnectionAdaptiveTestAccess::consecutiveEscapeDrops(c) == 0,
-          "disconnect must clear posterior, cadence, burst-size and escape-episode "
+              ConnectionAdaptiveTestAccess::latentBootstrapRung(c) == kRungIdxNone,
+          "disconnect must clear posterior, cadence and burst-size "
           "evidence (prior=" << ConnectionAdaptiveTestAccess::latentHasPrior(c)
               << " obs=" << ConnectionAdaptiveTestAccess::latentObservations(c)
               << " decisions=" << ConnectionAdaptiveTestAccess::latentDecisions(c)
               << " clock=" << ConnectionAdaptiveTestAccess::latentVerdictClockValid(c)
               << " burst_streak=" << ConnectionAdaptiveTestAccess::burstCleanGroupStreak(c)
-              << " escapes=" << ConnectionAdaptiveTestAccess::consecutiveEscapeDrops(c)
               << " bootstrap=" << static_cast<int>(
                      ConnectionAdaptiveTestAccess::latentBootstrapRung(c)) << ")");
 
@@ -2561,9 +2545,8 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
         c, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     c.noteBurstChannelMeasured();
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        c, false, 0.75f, false, 0.75f, 6, 8);
+        c, false, 6, 8);
     ConnectionAdaptiveTestAccess::setBurstCleanGroupStreak(c, 2);
-    ConnectionAdaptiveTestAccess::seedQsoScopedAdaptiveState(c);
     ConnectionAdaptiveTestAccess::setLatentBootstrapRung(c, automatic_rung);
     CHECK(ConnectionAdaptiveTestAccess::latentObservations(c) == 1,
           "second fixture must re-populate the estimator before connected entry");
@@ -2573,7 +2556,6 @@ void test_latent_rate_consumes_exact_group_geometry_and_resets_per_qso() {
               ConnectionAdaptiveTestAccess::latentDecisions(c) == 0 &&
               !ConnectionAdaptiveTestAccess::latentVerdictClockValid(c) &&
               ConnectionAdaptiveTestAccess::burstCleanGroupStreak(c) == 0 &&
-              ConnectionAdaptiveTestAccess::consecutiveEscapeDrops(c) == 0 &&
               ConnectionAdaptiveTestAccess::latentBootstrapRung(c) == automatic_rung,
           "connected entry must clear outcome state while preserving this QSO's pre-cap seed");
 }
@@ -2593,8 +2575,7 @@ void test_latent_unproven_verdict_keeps_the_last_command() {
         const uint8_t cmd = ConnectionAdaptiveTestAccess::rxAuthorityCommand(c);
         if (cmd != kRungIdxNone && cmd < r23) break;
         ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-            c, /*all_ok=*/false, /*quality=*/0.0f, /*full_crater=*/true,
-            /*delivered_fraction=*/0.0f, /*delivered_frames=*/0, /*group_size=*/4);
+            c, /*all_ok=*/false, /*delivered_frames=*/0, /*group_size=*/4);
     }
     const uint8_t down = ConnectionAdaptiveTestAccess::rxAuthorityCommand(c);
     CHECK(down != kRungIdxNone && down < r23,
@@ -2603,8 +2584,7 @@ void test_latent_unproven_verdict_keeps_the_last_command() {
     // The sender obeys; the descriptor announcing it is lost, so the physical rung this end
     // believes in stays QPSK R2/3.  The next verdict has no proven geometry.
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        c, /*all_ok=*/false, /*quality=*/0.0f, /*full_crater=*/false,
-        /*delivered_fraction=*/-1.0f, /*delivered_frames=*/0, /*group_size=*/0,
+        c, /*all_ok=*/false, /*delivered_frames=*/0, /*group_size=*/0,
         /*geometry_proven=*/false);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(c) == down,
           "an unproven verdict must keep the step-down (got idx "
@@ -2616,7 +2596,7 @@ void test_latent_unproven_verdict_keeps_the_last_command() {
         fresh, CodeRate::R2_3, 20.0f, 0.30f, Modulation::QPSK);
     fresh.noteBurstChannelMeasured();
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        fresh, false, 0.0f, false, -1.0f, 0, 0, /*geometry_proven=*/false);
+        fresh, false, 0, 0, /*geometry_proven=*/false);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(fresh) == r23,
           "an unproven first verdict holds the physical rung");
 }
@@ -2644,12 +2624,12 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     Connection pass;
     make_startup(pass);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pass, true, 1.0f, false, 1.0f, 4, 4);
+        pass, true, 4, 4);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(pass) == r12 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(pass),
           "one trusted clean R1/2 group must not launch the startup probe");
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pass, true, 1.0f, false, 1.0f, 5, 5);
+        pass, true, 5, 5);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(pass) == r23 &&
               ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(pass) &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeSpent(pass),
@@ -2658,14 +2638,14 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     // Command loss/adoption latency must not consume extra probes.  A clean intervening
     // R1/2 group re-carries the same absolute target until the descriptor announces R2/3.
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pass, true, 1.0f, false, 1.0f, 5, 5);
+        pass, true, 5, 5);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(pass) == r23 &&
               ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(pass),
           "clean pre-adoption R1/2 group should keep the one standing R2/3 command");
     ConnectionAdaptiveTestAccess::setCurrentCoherentMode(
         pass, Modulation::QPSK, CodeRate::R2_3);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pass, true, 1.0f, false, 1.0f, 5, 5);
+        pass, true, 5, 5);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(pass) == r23 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(pass) &&
               ConnectionAdaptiveTestAccess::latentStartupProbeSpent(pass),
@@ -2676,13 +2656,13 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     Connection lossy;
     make_startup(lossy);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        lossy, true, 1.0f, false, 1.0f, 5, 5);
+        lossy, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        lossy, true, 1.0f, false, 1.0f, 5, 5);
+        lossy, true, 5, 5);
     ConnectionAdaptiveTestAccess::setCurrentCoherentMode(
         lossy, Modulation::QPSK, CodeRate::R2_3);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        lossy, false, 0.8f, false, 0.8f, 4, 5);
+        lossy, false, 4, 5);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(lossy) == r12 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(lossy) &&
               ConnectionAdaptiveTestAccess::latentStartupProbeSpent(lossy),
@@ -2693,13 +2673,13 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     Connection unknown;
     make_startup(unknown);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        unknown, true, 1.0f, false, 1.0f, 5, 5);
+        unknown, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        unknown, true, 1.0f, false, 1.0f, 5, 5);
+        unknown, true, 5, 5);
     ConnectionAdaptiveTestAccess::setCurrentCoherentMode(
         unknown, Modulation::QPSK, CodeRate::R2_3);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        unknown, true, 1.0f, false, 1.0f, 0, 0);
+        unknown, true, 0, 0);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(unknown) == r12 &&
               ConnectionAdaptiveTestAccess::latentStartupProbeSpent(unknown),
           "unknown probe geometry must roll back even when fallback quality looks clean");
@@ -2709,13 +2689,13 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     Connection stale_fallback;
     make_startup(stale_fallback);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        stale_fallback, true, 1.0f, false, 1.0f, 5, 5, /*geometry_proven=*/true);
+        stale_fallback, true, 5, 5, /*geometry_proven=*/true);
     const int obs_before_stale =
         ConnectionAdaptiveTestAccess::latentObservations(stale_fallback);
     const float mean_before_stale =
         ConnectionAdaptiveTestAccess::latentPosteriorMean(stale_fallback);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        stale_fallback, true, 1.0f, false, 1.0f, 5, 5,
+        stale_fallback, true, 5, 5,
         /*geometry_proven=*/false);
     CHECK(ConnectionAdaptiveTestAccess::latentObservations(stale_fallback) ==
                   obs_before_stale &&
@@ -2731,11 +2711,11 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     Connection pending_loss;
     make_startup(pending_loss);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pending_loss, true, 1.0f, false, 1.0f, 5, 5);
+        pending_loss, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pending_loss, true, 1.0f, false, 1.0f, 5, 5);
+        pending_loss, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pending_loss, false, 0.8f, false, 0.8f, 4, 5);
+        pending_loss, false, 4, 5);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(pending_loss) == r12 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(pending_loss) &&
               ConnectionAdaptiveTestAccess::latentStartupProbeSpent(pending_loss),
@@ -2746,19 +2726,19 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     Connection pending_expiry;
     make_startup(pending_expiry);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pending_expiry, true, 1.0f, false, 1.0f, 5, 5);
+        pending_expiry, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pending_expiry, true, 1.0f, false, 1.0f, 5, 5);
+        pending_expiry, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pending_expiry, true, 1.0f, false, 1.0f, 5, 5);
+        pending_expiry, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pending_expiry, true, 1.0f, false, 1.0f, 5, 5);
+        pending_expiry, true, 5, 5);
     CHECK(ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(pending_expiry) &&
               ConnectionAdaptiveTestAccess::latentStartupProbePendingBaseGroups(
                   pending_expiry) == 2,
           "startup target may be re-carried across at most two clean base groups");
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        pending_expiry, true, 1.0f, false, 1.0f, 5, 5);
+        pending_expiry, true, 5, 5);
     CHECK(!ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(pending_expiry) &&
               ConnectionAdaptiveTestAccess::latentStartupProbeFailed(pending_expiry) &&
               ConnectionAdaptiveTestAccess::rxAuthorityCommand(pending_expiry) == r12,
@@ -2771,20 +2751,20 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
               ConnectionAdaptiveTestAccess::latentStartupProbeFailed(lossy),
           "lossy target must arm rollback hold and the failed-probe ceiling");
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        lossy, true, 1.0f, false, 1.0f, 5, 5);
+        lossy, true, 5, 5);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(lossy) == r12 &&
               ConnectionAdaptiveTestAccess::latentStartupProbeRollbackPending(lossy),
           "rollback must keep riding while the sender still reports the target rung");
     ConnectionAdaptiveTestAccess::setCurrentCoherentMode(
         lossy, Modulation::QPSK, CodeRate::R1_2);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        lossy, true, 1.0f, false, 1.0f, 5, 5);
+        lossy, true, 5, 5);
     CHECK(!ConnectionAdaptiveTestAccess::latentStartupProbeRollbackPending(lossy) &&
               ConnectionAdaptiveTestAccess::rxAuthorityCommand(lossy) == r12,
           "one trusted clean adopted base group settles rollback without an immediate climb");
     for (int i = 0; i < 6; ++i) {
         ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-            lossy, true, 1.0f, false, 1.0f, 5, 5);
+            lossy, true, 5, 5);
         CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(lossy) <= r12,
               "failed startup probe must never re-enter R2/3 in the same QSO");
     }
@@ -2795,7 +2775,7 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     ConnectionAdaptiveTestAccess::seedLatentPrior(natural_down, -4.0f, 0.25f);
     ConnectionAdaptiveTestAccess::setLatentStartupProbeCleanGroups(natural_down, 1);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        natural_down, true, 1.0f, false, 1.0f, 5, 5);
+        natural_down, true, 5, 5);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(natural_down) < r12 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(natural_down),
           "clean-pair exploration must not override the model's natural demotion");
@@ -2806,9 +2786,9 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     make_startup(forced);
     ConnectionAdaptiveTestAccess::setLatentStartupProbeAllowed(forced, false);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        forced, true, 1.0f, false, 1.0f, 5, 5);
+        forced, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        forced, true, 1.0f, false, 1.0f, 5, 5);
+        forced, true, 5, 5);
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(forced) != r23 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(forced) &&
               ConnectionAdaptiveTestAccess::latentStartupProbeSpent(forced),
@@ -2845,9 +2825,9 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     make_startup(env_forced);
     setenv("ULTRA_FORCE_DATA_RATE", "R1_2", 1);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        env_forced, true, 1.0f, false, 1.0f, 5, 5);
+        env_forced, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        env_forced, true, 1.0f, false, 1.0f, 5, 5);
+        env_forced, true, 5, 5);
     unsetenv("ULTRA_FORCE_DATA_RATE");
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(env_forced) != r23 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(env_forced) &&
@@ -2858,9 +2838,9 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
     make_startup(locked);
     setenv("ULTRA_LOCK_RATE", "1", 1);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        locked, true, 1.0f, false, 1.0f, 5, 5);
+        locked, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        locked, true, 1.0f, false, 1.0f, 5, 5);
+        locked, true, 5, 5);
     unsetenv("ULTRA_LOCK_RATE");
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(locked) != r23 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(locked) &&
@@ -2876,9 +2856,9 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
         cap_r12, coherentRungIndexFor(Modulation::QAM16, CodeRate::R2_3));
     setenv("ULTRA_MAX_OFDM_RATE", "R1_2", 1);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        cap_r12, true, 1.0f, false, 1.0f, 5, 5);
+        cap_r12, true, 5, 5);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        cap_r12, true, 1.0f, false, 1.0f, 5, 5);
+        cap_r12, true, 5, 5);
     unsetenv("ULTRA_MAX_OFDM_RATE");
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(cap_r12) <= r12 &&
               !ConnectionAdaptiveTestAccess::latentStartupProbeWaiting(cap_r12),
@@ -2890,7 +2870,7 @@ void test_latent_startup_probe_is_one_group_and_fails_closed() {
         cap_r23, coherentRungIndexFor(Modulation::QAM16, CodeRate::R2_3));
     setenv("ULTRA_MAX_OFDM_RATE", "R2_3", 1);
     ConnectionAdaptiveTestAccess::updateRxAuthorityExact(
-        cap_r23, true, 1.0f, false, 1.0f, 5, 5);
+        cap_r23, true, 5, 5);
     unsetenv("ULTRA_MAX_OFDM_RATE");
     CHECK(ConnectionAdaptiveTestAccess::rxAuthorityCommand(cap_r23) <= r23,
           "latent selector must honor absolute R2/3 ceiling on a strong prior");
