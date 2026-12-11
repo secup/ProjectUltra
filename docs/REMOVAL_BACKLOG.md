@@ -610,6 +610,19 @@ sizing, Tc derivation), which read the raw value.
   `training_visible`, the excision, the broadband guard and item 8. Prove with `PingGapSpectral`'s
   anchor half and the corpus.
 
+### R27. The TNC's `ofdm_config` option (`OFDMConfigPreset`) — `DECIDED 2026-12-10` (mac dev), `QUEUED`
+
+Parsed (`--ofdm-config`, config key `ofdm_config` / `ofdm-config`, `default|nvis`) and never read: no OFDM
+preset reaches the modem, every session runs the default geometry. Since 2026-12-10 `ultra_tnc` warns that
+`ofdm_config = nvis` has no effect (`tnc::config::inertOptionWarnings`).
+- **Scope:** `enum class OFDMConfigPreset` and `Config::ofdm_config` (`tools/ultra_tnc_config.hpp`), the
+  `--ofdm-config` flag and its usage line, the `using OFDMConfigPreset` in `tools/ultra_tnc.cpp`, the
+  `ofdm_config` branch of `inertOptionWarnings`, `test_applyConfigKey_ofdm_config` and the inert-warning
+  test's `Nvis` case, the `# ofdm_config` line of `tools/ultra_tnc.conf.example`.
+- **KEEP (one release):** the config-file parser still ACCEPTS the key (`applyConfigKey` rejects unknown
+  keys, so dropping it would fail an old config file on start) and the warning says "no effect". The
+  parser entry goes after the next release.
+
 ## Dead code — audit-confirmed (verify no test-tool dependency, then cut)
 
 Sourced from `MODEM_INFRASTRUCTURE_MAP.md §7` (file:line authoritative there):
