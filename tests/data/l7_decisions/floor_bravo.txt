@@ -1,0 +1,18 @@
+32982 negotiate MC-DPSK
+32982 mode 16FSK-F R1/4 cw=3 carriers=8 sps=1024
+62957 prior none
+62957 ack g=2 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1
+87187 prior none
+87187 ack g=5 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1
+111451 prior none
+111451 ack g=8 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1
+135689 prior none
+135689 ack g=11 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1
+159864 prior none
+159864 ack g=14 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1
+184104 prior none
+184104 ack g=17 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1
+208304 prior none
+208304 ack g=20 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1
+227299 prior none
+227299 ack g=22 ACK word=14 mcdpsk:16FSK-F probe=0 advisory=0 complete=1

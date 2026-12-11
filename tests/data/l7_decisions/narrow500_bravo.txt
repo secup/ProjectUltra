@@ -1,0 +1,14 @@
+14704 negotiate OFDM-NARROW
+14704 mode 8PSK R2/3 cw=8 carriers=0 sps=0
+31000 prior 8PSK R2/3 cw=8
+31000 ack g=1 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
+43580 prior 8PSK R2/3 cw=8
+43580 ack g=3 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
+56138 prior 8PSK R2/3 cw=8
+56138 ack g=5 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
+67436 prior 8PSK R2/3 cw=8
+67436 ack g=7 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
+78756 prior 64QAM R3/4 cw=16
+78756 ack g=9 ACK word=12 ofdm:64QAM R3/4 probe=0 advisory=3 complete=1
+88964 prior 8PSK R2/3 cw=8
+88964 ack g=10 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=3 complete=1
