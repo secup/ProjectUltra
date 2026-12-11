@@ -3,6 +3,50 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-OFDM-LTS-LEVEL-CP (fixed 2026-12-11) — the wideband OFDM channel SNR read ~0.3 dB high: the LTS level was taken over the CPs the meter never sees
+**Found by:** the channel SNR's statistical certification (CTest `SnrTruthOfdm` code, 8 bursts x 4
+members per level and family): every wideband family +0.2..+0.4 dB (32 frames per cell, s.e. ~0.1),
+500 Hz +0.0..+0.3. Split per stage: the meter's per-carrier estimate +0.06 dB; the per-carrier ->
+in-band conversion matched a DATA span's in-band power to +-0.02 dB but an LTS span's to +0.30.
+**Cause:** the LTS is one fixed sequence, so its envelope over a symbol is fixed too, and its CP (the
+body's last 96 samples) runs ~6 dB under the body's mean power: the CP-inclusive LTS span sits 0.30 dB
+under its bodies wideband (random data symbols show no difference). The meter measures the bodies (its
+FFT windows); the span level (`snr_scale::kOfdmLts`) and the test's truths were taken over the whole
+span. **Fix:** the LTS level and the meter's truths are defined on the symbol bodies
+(`bodiesMean`, test_snr_truth_ofdm.cpp) and the level table re-measured. Beside it, the meter's signal
+became the reference-response-weighted mean of the carriers' powers (`ltsMeterDataCarrierWeights`):
+the in-band power is sum_c P_c |H_ref(f_c)|^2, which the plain mean times the mean response equals only
+on a flat spectrum (no effect on AWGN, measured; it matters behind an SSB filter's tilt or a selective fade).
+
+### BUG-OFDM-LTS-METER-CLIP-FLOOR (fixed 2026-12-11) — on a peak-controlled TX the OFDM LTS meter floored at 34-47 dB wideband and 21-30 dB at 500 Hz
+**Symptom:** CTest `SnrTruthOfdm`, noise-free production renders: the LTS meter reads 34-47 dB
+(wideband rungs) and 21-30 dB (500 Hz QPSK R1/2, 16QAM R2/3) on a channel with no noise; at a true 30 dB
+the 500 Hz meter reads ~24. On a linear TX (`SnrTruthOfdmLinearTx`) it reads 194+ dB noise-free.
+**Cause:** the meter's noise is the difference of the frame's two LTS symbols. They are equal in
+baseband, but the mixer phase advances between them, so the passband samples differ and peak control
+clips them differently: the difference holds the clip's distortion. **Impact:** the meter is the channel
+SNR's OFDM source (one-scale design): it under-reads a strong 500 Hz channel (display, the follow's
+evidence above ~20 dB at 500 Hz). Decoding is unaffected. **Fix direction:** make the two LTS symbols
+leave the TX identical (an LTS pair the clip sees as one repeated waveform, or the clip skipping the
+known-PAPR LTS), then re-run SnrTruthOfdm noise-free.
+**Fix (2026-12-11):** the encoder reports each frame's LTS pair (`StreamingEncoder::takeOfdmLtsRepeats`);
+`peak_control::apply` copies the first symbol onto the second (times the sign and the mixer phase over
+the gap), band-limits, and copies again, so the pair leaves the transmitter exact
+(INV-TX-LTS-REPEAT-001; energy outside the carriers -50.6 -> -43.5 dB on a modelled QPSK R1/2 burst).
+**Verified:** CTest `SnrTruthOfdm` noise-free pair SDR 319-325 dB on every family (was 21-38 dB);
+`PeakControl` 316 dB declared against 21 dB undeclared, band < -40 dB.
+
+### BUG-PEAK-CONTROL-CHIRP-IN-REFERENCE (fixed 2026-12-10) — an anchored OFDM burst was clipped up to 2 dB less than the same rung without its chirp
+**Found by:** CTest `SnrTruthOfdm`'s span levels over four warm bursts: the first warm burst of a
+session read its LTS 0.64 dB (QPSK R1/4) to 1.96 dB (64QAM R3/4) further under the peak than every
+later one, with the same payload. **Cause:** `peak_control::apply` set its clip threshold from the RMS
+envelope of the whole key-down; a session's first groups (and RTO resends, switches) carry a 1.2 s
+constant-envelope chirp anchor ~4 dB above the OFDM symbols' RMS, which raised the threshold. So each
+rung went out at two levels and two clip floors, and anchored bursts got less of the designed PEP gain.
+**Fix:** the encoder records its OFDM chirp spans; the clip's reference leaves them and the lead-in out;
+the chirps are lifted to the burst's peak (INV-TX-CLIP-REFERENCE-001). **Verified:** each rung's LTS
+level within ~0.15 dB across anchored / chirpless bursts of 1-16 frames.
+
 ### BUG-OFDM-EVM-PAD-CELLS (FIXED 2026-12-10, SnrTruthOfdm) — P3: the OFDM EVM SNR counted the last symbol's empty pad cells as signal
 **Root cause:** a frame's coded bits rarely fill its last symbol; the modulator sends the rest of its
 cells empty (`modulator.cpp`, pad with 0). `accumulateDecisionDirectedEvm` decided each pad cell onto the

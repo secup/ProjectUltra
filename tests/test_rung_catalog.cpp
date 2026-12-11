@@ -115,12 +115,13 @@ float ofdmBelowHandshakeDb(Modulation mod, CodeRate rate) {
         float db;
     };
     static constexpr Row kRows[] = {
-        {Modulation::QAM64, CodeRate::R3_4, 0.93f},  {Modulation::QAM64, CodeRate::R2_3, 0.96f},
-        {Modulation::QAM32, CodeRate::R2_3, -0.01f}, {Modulation::QAM16, CodeRate::R3_4, -0.96f},
-        {Modulation::QAM16, CodeRate::R2_3, -1.03f}, {Modulation::QAM8, CodeRate::R3_4, -1.71f},
-        {Modulation::QAM8, CodeRate::R2_3, -1.73f},  {Modulation::QAM16, CodeRate::R1_2, -1.07f},
-        {Modulation::QPSK, CodeRate::R3_4, -2.31f},  {Modulation::QPSK, CodeRate::R2_3, -2.86f},
-        {Modulation::QPSK, CodeRate::R1_2, -2.83f},  {Modulation::QPSK, CodeRate::R1_4, -3.13f},
+        // Re-measured 2026-12-11 (CTest TxLevelModel) after INV-TX-CLIP-REFERENCE-001 / INV-TX-LTS-REPEAT-001.
+        {Modulation::QAM64, CodeRate::R3_4, -0.49f}, {Modulation::QAM64, CodeRate::R2_3, -0.50f},
+        {Modulation::QAM32, CodeRate::R2_3, -1.25f}, {Modulation::QAM16, CodeRate::R3_4, -1.97f},
+        {Modulation::QAM16, CodeRate::R2_3, -1.94f}, {Modulation::QAM8, CodeRate::R3_4, -2.54f},
+        {Modulation::QAM8, CodeRate::R2_3, -2.54f},  {Modulation::QAM16, CodeRate::R1_2, -1.95f},
+        {Modulation::QPSK, CodeRate::R3_4, -2.99f},  {Modulation::QPSK, CodeRate::R2_3, -3.37f},
+        {Modulation::QPSK, CodeRate::R1_2, -3.34f},  {Modulation::QPSK, CodeRate::R1_4, -3.76f},
     };
     for (const auto& r : kRows) {
         if (r.mod == mod && r.rate == rate) return r.db;

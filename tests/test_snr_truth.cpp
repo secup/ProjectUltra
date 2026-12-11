@@ -36,9 +36,12 @@
 #include "protocol/frame_v2.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 #include "psk/multi_carrier_dpsk_config.hpp"
+#include "ultra/dsp.hpp"
 #include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/peak_control.hpp"
+#include "ultra/snr_scale.hpp"
+#include "ota_channel_core/models.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
 
@@ -108,13 +111,25 @@ struct Span {
 
 // One transmission on the air: the clean signal (lead-in silence, the burst at the radio's peak, a
 // silent tail), the noise added to it, and their sum the receiver hears.
+// TRUTH_CHANNEL=good|moderate|poor: the burst crosses an ITU-R F.1487 Watterson channel (its own
+// noise and CFO off: the test adds its noise after it) before the noise. A span's truths then carry the
+// fade the span saw: its received power is the faded signal's.
+const char* truthChannel() {
+    const char* e = std::getenv("TRUTH_CHANNEL");
+    return (e != nullptr && *e != '\0') ? e : nullptr;
+}
+
 struct Air {
-    std::vector<float> clean, noise, heard;
-    std::vector<double> clean_sq, noise_sq, heard_sq;
+    std::vector<float> clean, faded, noise, heard;
+    std::vector<double> clean_sq, faded_sq, noise_sq, heard_sq;
+    // The span's received signal power (the faded signal's; the clean one's on a static channel).
+    double f(const Span& sp) const { return faded_sq.empty() ? s(sp) : spanMean(faded_sq, sp.begin, sp.end); }
+    // The fade the span saw, dB (0 on a static channel).
+    double fadeDb(const Span& sp) const { return faded_sq.empty() ? 0.0 : db(f(sp) / s(sp)); }
     double s(const Span& sp) const { return spanMean(clean_sq, sp.begin, sp.end); }
     double n(const Span& sp) const { return spanMean(noise_sq, sp.begin, sp.end); }
     double p(const Span& sp) const { return spanMean(heard_sq, sp.begin, sp.end); }
-    double trueSnrDb(const Span& sp) const { return db(s(sp) / n(sp)); }
+    double trueSnrDb(const Span& sp) const { return db(f(sp) / n(sp)); }
 };
 
 Air onAir(std::vector<float> burst, float noise_db, std::mt19937& rng) {
@@ -128,8 +143,21 @@ Air onAir(std::vector<float> burst, float noise_db, std::mt19937& rng) {
     std::normal_distribution<float> g(0.0f, static_cast<float>(rms / std::sqrt(frac)));
     a.noise.resize(a.clean.size());
     for (float& v : a.noise) v = g(rng);
+    const std::vector<float>* rx = &a.clean;
+    if (const char* ch = truthChannel()) {
+        namespace f1487 = ota_channel_core::itu_r_f1487;
+        const std::string name(ch);
+        auto cfg = name == "moderate" ? f1487::moderate() : name == "poor" ? f1487::poor() : f1487::good();
+        cfg.noise_enabled = false;
+        cfg.cfo_enabled = false;
+        ota_channel_core::WattersonChannel w(cfg, rng());
+        a.faded = w.process(std::span<const float>(a.clean));
+        a.faded.resize(a.clean.size(), 0.0f);
+        a.faded_sq = inBandSquares(a.faded);
+        rx = &a.faded;
+    }
     a.heard.resize(a.clean.size());
-    for (size_t i = 0; i < a.clean.size(); ++i) a.heard[i] = a.clean[i] + a.noise[i];
+    for (size_t i = 0; i < a.clean.size(); ++i) a.heard[i] = (*rx)[i] + a.noise[i];
     a.clean_sq = inBandSquares(a.clean);
     a.noise_sq = inBandSquares(a.noise);
     a.heard_sq = inBandSquares(a.heard);
@@ -280,6 +308,40 @@ double connectDataPowerDb() {
     return db(a.s(data));
 }
 
+// The channel SNR's truth over a span: the dial (INV-SNR-SCALE-001) - the transmitter's peak power
+// A^2/2 over the noise's own in-band power there, less snr_scale::kPepOverChannelDb - plus, on a
+// fading channel, the fade the span saw (the channel SNR is what the span received).
+double dialTruthDb(const Air& a, const Span& sp) {
+    return db(0.5 * static_cast<double>(kRadioPeak) * kRadioPeak / a.n(sp)) - snr_scale::kPepOverChannelDb +
+           a.fadeDb(sp);
+}
+
+// A frame's channel SNR against the dial. Every frame's estimate is scored, whatever its status: a
+// frame whose TRUE level lies inside its estimator's certified range is a "channel" row (judged), one
+// outside it a "channel(out)" row (printed). Classifying by the reading instead would keep, near an
+// edge, only the frames that read inside the range - a biased sample (snr_scale.hpp, ChannelSnr). A
+// bound (the reading outside the range) must hold within `bound_tol` dB of its edge: 1 dB plus two
+// of the frame's own standard deviations (a frame just inside the range reads outside it that often).
+int g_bounds = 0, g_bound_violations = 0;
+void scoreChannel(const std::string& fam, const std::string& which, double noise_db, const Air& a,
+                  const Span& sp, const snr_scale::ChannelSnr& c, double bound_tol = 1.0) {
+    const double truth = dialTruthDb(a, sp);
+    if (!c.estimated()) return;
+    const bool inside = truth >= c.lo_db && truth <= c.hi_db;
+    addRow(fam, inside ? "channel" : "channel(out)", which, noise_db, truth, c.db);
+    if (c.status == snr_scale::ChannelStatus::AtMost || c.status == snr_scale::ChannelStatus::AtLeast) {
+        ++g_bounds;
+        const double edge = c.boundDb();
+        const bool ok = c.status == snr_scale::ChannelStatus::AtMost ? truth <= edge + bound_tol
+                                                                     : truth >= edge - bound_tol;
+        if (!ok) {
+            ++g_bound_violations;
+            std::printf("    %s %s noise %+.0f: channel %s %.2f (read %.2f) but the dial is %.2f\n", fam.c_str(),
+                        which.c_str(), noise_db, snr_scale::channelStatusToString(c.status), edge, c.db, truth);
+        }
+    }
+}
+
 void runConnect(float noise_db, int frames, std::mt19937& rng) {
     for (int k = 0; k < frames; ++k) {
         ModemEngine tx;
@@ -308,6 +370,7 @@ void runConnect(float noise_db, int frames, std::mt19937& rng) {
             if (r.has_mcdpsk_data_aided_snr_db) {
                 addRow(fam, "data-aided", "data", noise_db, a.trueSnrDb(data), r.mcdpsk_data_aided_snr_db);
             }
+            scoreChannel(fam, "train", noise_db, a, training, r.channel_snr);
         }
     }
 }
@@ -362,6 +425,7 @@ void runMcDpskBurst(Modulation mod, float noise_db, int bursts, std::mt19937& rn
             if (i == 0 && r.has_mcdpsk_training_snr_db) {
                 addRow(fam, "training", which, noise_db, a.trueSnrDb(training), r.mcdpsk_training_snr_db);
             }
+            scoreChannel(fam, which, noise_db, a, payload[i], r.channel_snr);
         }
     }
 }
@@ -390,7 +454,188 @@ void mfskScale() {
                 "(kMfskOverDbpskReadingDb %.2f)\n", gap, kMfskOverDbpskReadingDb);
 }
 
+// ---- span levels: every MC-DPSK span's in-band power below the transmitter's peak power ----
+// level = 10 log10(P_inband(span) / (A_peak^2 / 2)), A_peak the radio's peak (kRadioPeak): the
+// in-band SNR a span reads is the peak-referenced channel SNR plus this (<= 0). Noise-free renders of
+// the production TX; the envelope column is the burst's analytic-signal peak over its sample peak
+// (what an SSB transmitter's ALC sees against what the TX normalizes).
+// The burst's analytic-signal (RF envelope) peak over its sample peak, inside its active span less
+// `edge` samples at each end (the Hilbert transform of a burst's start and end transients is not what
+// an SSB transmitter's ALC sees after its own filter); also where the envelope peaks.
+struct EnvelopePeak { double over_db = NAN; double at_frac = NAN; };
+// ssb: band-limit the analytic signal to 300-2700 Hz first (an SSB transmitter's filter before its
+// ALC); otherwise the whole positive band.
+EnvelopePeak envelopeOverSamplePeak(const std::vector<float>& x, const Span& act, size_t edge,
+                                    bool ssb = false) {
+    size_t nfft = 1;
+    while (nfft < x.size()) nfft <<= 1;
+    std::vector<Complex> a(nfft, Complex(0.0f, 0.0f)), A(nfft);
+    for (size_t i = 0; i < x.size(); ++i) a[i] = Complex(x[i], 0.0f);
+    FFT fft(nfft);
+    fft.forward(a.data(), A.data());
+    for (size_t k = 1; k < nfft / 2; ++k) A[k] *= 2.0f;  // analytic: positive frequencies doubled
+    for (size_t k = nfft / 2 + 1; k < nfft; ++k) A[k] = Complex(0.0f, 0.0f);
+    if (ssb) {
+        const double df = 48000.0 / static_cast<double>(nfft);
+        for (size_t k = 0; k <= nfft / 2; ++k) {
+            const double f = df * static_cast<double>(k);
+            if (f < 300.0 || f > 2700.0) A[k] = Complex(0.0f, 0.0f);
+        }
+    }
+    fft.inverse(A.data(), a.data());
+    double env = 0.0, smp = 0.0;
+    size_t at = act.begin;
+    for (size_t i = act.begin + edge; i + edge < act.end; ++i) {
+        const double e = std::abs(a[i]);
+        if (e > env) { env = e; at = i; }
+        smp = std::max(smp, static_cast<double>(std::fabs(x[i])));
+    }
+    EnvelopePeak r;
+    if (smp > 0.0) {
+        r.over_db = 20.0 * std::log10(env / smp);
+        r.at_frac = static_cast<double>(at - act.begin) / static_cast<double>(act.end - act.begin);
+    }
+    return r;
+}
+
+double levelBelowPeakDb(const Air& a, const Span& sp) {
+    return db(a.s(sp) / (0.5 * kRadioPeak * kRadioPeak));
+}
+
+// One kind of span, measured on several noise-free renders (different payloads).
+// Each span's measured level, judged against the one-scale table (ultra/snr_scale.hpp) it calibrates.
+struct LevelStat {
+    std::vector<double> v;
+    snr_scale::SpanId id;
+    double env_db = 0.0, ssb_env_db = 0.0;
+    int n_env = 0;
+};
+std::map<std::string, LevelStat> g_levels;
+void noteLevel(const std::string& kind, double db_below_peak, const snr_scale::SpanId& id) {
+    auto& st = g_levels[kind];
+    st.v.push_back(db_below_peak);
+    st.id = id;
+}
+
+void spanLevels() {
+    std::mt19937 rng(5);
+    for (int k = 0; k < 4; ++k) {
+        ModemEngine tx;
+        tx.setLocalCallsign(kLocal);
+        const Air a = onAir(tx.transmit(v2::ConnectFrame::makeConnect(kLocal, kPeer, 0xFF,
+                                        static_cast<uint8_t>(k)).serialize()), -200.0f, rng);
+        const McGeometry g = mcGeometry(tx.mcDpskConfig());
+        const size_t t0 = locateTraining(a, g);
+        const Span act = activeSpan(a.clean);
+        using SS = snr_scale::Span;
+        noteLevel("MC-DPSK chirp (CONNECT)", levelBelowPeakDb(a, {act.begin, act.begin + g.chirp}),
+                  {SS::McDpskChirp, Modulation::DBPSK, CodeRate::AUTO, true});
+        noteLevel("CONNECT training", levelBelowPeakDb(a, {t0, t0 + g.training}),
+                  {SS::McDpskTraining, Modulation::DBPSK, CodeRate::AUTO, true});
+        // The CONNECT's data span is not a physical-SNR span (a control frame's is its training): printed.
+        noteLevel("CONNECT data", levelBelowPeakDb(a, {t0 + g.training + g.reference, act.end - g.reference}),
+                  {SS::McDpskPayload, Modulation::DBPSK, CodeRate::AUTO, true});
+        // The same call's retry: the M-FSK CONNECT (ModemEngine::armHandshakeFrameEncoding), whose
+        // physical is read on its 16-FSK payload.
+        const Air r = onAir(tx.transmit(v2::ConnectFrame::makeConnect(kLocal, kPeer, 0xFF,
+                                        static_cast<uint8_t>(k)).serialize()), -200.0f, rng);
+        const size_t rt0 = locateTraining(r, g);
+        const Span ract = activeSpan(r.clean);
+        noteLevel("M-FSK CONNECT training", levelBelowPeakDb(r, {rt0, rt0 + g.training}),
+                  {SS::McDpskTraining, Modulation::MFSK16, CodeRate::AUTO, true});
+        noteLevel("M-FSK CONNECT payload", levelBelowPeakDb(r, {rt0 + g.training + g.reference, ract.end - g.reference}),
+                  {SS::McDpskPayload, Modulation::MFSK16, CodeRate::AUTO, true});
+        if (k == 0) {
+            std::printf("  M-FSK CONNECT: %zu samples active (the DBPSK CONNECT %zu), training at %zu\n",
+                        ract.end - ract.begin, act.end - act.begin, rt0 - ract.begin);
+        }
+    }
+    for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK, Modulation::MFSK16, Modulation::MFSK16_FAST}) {
+        for (int b = 0; b < 3; ++b) {
+            McPair p(mod);
+            std::vector<Bytes> sent;
+            const int nf = std::getenv("TRUTH_MC_FRAMES") ? std::atoi(std::getenv("TRUTH_MC_FRAMES")) : 3;
+            for (int i = 0; i < nf; ++i) {
+                auto f = v2::DataFrame::makeData(kLocal, kPeer, static_cast<uint16_t>(500 + 3 * b + i),
+                                                 Bytes(40, static_cast<uint8_t>(0x30 + i + 7 * b)));
+                f.flags |= (i < nf - 1) ? v2::Flags::MORE_FRAG : (v2::Flags::FINAL | v2::Flags::PHYSICAL_BURST_END);
+                sent.push_back(f.serialize());
+            }
+            const Air a = onAir(p.tx.transmitBurst(sent, static_cast<uint16_t>(5 + b)), -200.0f, rng);
+            const McGeometry g = mcGeometry(p.tx.mcDpskConfig());
+            MCDPSKWaveform wf(p.tx.mcDpskConfig());
+            wf.configure(mod, CodeRate::R1_4);
+            const size_t data_len = static_cast<size_t>(wf.getDataOnlySamplesForCompactFrame(kCodewords));
+            const size_t t0 = locateTraining(a, g);
+            const Span act = activeSpan(a.clean);
+            const std::string m = modulationToString(mod);
+            using SS = snr_scale::Span;
+            noteLevel("MC-DPSK chirp (DATA " + m + ")", levelBelowPeakDb(a, {act.begin, act.begin + g.chirp}),
+                      {SS::McDpskChirp, mod});
+            noteLevel("DATA " + m + " training", levelBelowPeakDb(a, {t0, t0 + g.training}),
+                      {SS::McDpskTraining, mod});
+            const size_t d0 = t0 + g.training + g.reference;
+            noteLevel("DATA " + m + " payload", levelBelowPeakDb(a, {d0, d0 + static_cast<size_t>(nf) * data_len}),
+                      {SS::McDpskPayload, mod});
+            // The RF envelope (analytic signal) peak over the audio sample peak, 10 ms of burst edges
+            // excluded, broadband and through a 300-2700 Hz SSB filter (BUG-TX-RF-ENVELOPE-NOT-AUDIO-PEAK).
+            auto& st = g_levels["DATA " + m + " payload"];
+            st.env_db += envelopeOverSamplePeak(a.clean, act, 480).over_db;
+            st.ssb_env_db += envelopeOverSamplePeak(a.clean, act, 480, true).over_db;
+            ++st.n_env;
+        }
+    }
+    std::printf("== span levels: in-band power below the transmitter's peak power A^2/2 (noise-free; %s) ==\n",
+                peak_control::enabled() ? "peak control on" : "peak control off");
+    for (const auto& [kind, st] : g_levels) {
+        double m = 0.0, m2 = 0.0;
+        for (double x : st.v) { m += x; m2 += x * x; }
+        m /= st.v.size();
+        const double sd = std::sqrt(std::max(0.0, m2 / st.v.size() - m * m));
+        const double table = snr_scale::levelDb(st.id);
+        std::printf("  %-32s %+7.2f dB (sd %.2f, %zu)", kind.c_str(), m, sd, st.v.size());
+        if (std::isfinite(table)) {
+            // The table holds the mean of what is measured here: within 3 sd of the run, or 0.15 dB.
+            const double allow = std::max(0.15, 3.0 * sd);
+            const bool ok = std::fabs(m - table) <= allow;
+            if (!ok) ++failures;
+            std::printf("  snr_scale %+.2f %s", table, ok ? "ok" : "FAIL");
+        } else {
+            std::printf("  (not a channel-SNR span)");
+        }
+        if (st.n_env) {
+            std::printf("  RF envelope over sample peak %+.2f dB, through SSB %+.2f dB", st.env_db / st.n_env,
+                        st.ssb_env_db / st.n_env);
+        }
+        std::printf("\n");
+    }
+}
+
 // ----------------------------------------------------------------------------------------------
+
+// Per noise level, each family's mean channel-SNR error (published - dial) and the spread across
+// families: what a waveform switch moves the channel SNR by on a static channel.
+void channelSpread() {
+    std::map<double, std::map<std::string, std::pair<double, int>>> by;
+    for (const Row& r : rows) {
+        if (r.estimate != "channel") continue;
+        auto& e = by[r.noise_db][r.family];
+        e.first += r.published_db - r.truth_db;
+        ++e.second;
+    }
+    std::printf("== channel SNR, mean error (published - dial) per family; spread across families ==\n");
+    for (const auto& [noise, fams] : by) {
+        double lo = 1e9, hi = -1e9;
+        std::printf("  noise %+5.0f:", noise);
+        for (const auto& [fam, e] : fams) {
+            const double m = e.first / e.second;
+            lo = std::min(lo, m);
+            hi = std::max(hi, m);
+            std::printf("  %s %+.2f (%d)", fam.c_str(), m, e.second);
+        }
+        std::printf("  | spread %.2f dB\n", fams.size() > 1 ? hi - lo : 0.0);
+    }
+}
 
 // Mean error (published - truth) of one estimate per noise level, judged where the mean truth lies
 // in [lo, hi].
@@ -425,8 +670,15 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
 
 int main() {
     setLogLevel(std::getenv("TRUTH_VERBOSE") ? LogLevel::INFO : LogLevel::WARN);
+    if (std::getenv("TRUTH_LEVELS_ONLY")) {  // the noise-free span levels alone (seconds)
+        mfskScale();
+        spanLevels();
+        return failures ? 1 : 0;
+    }
     std::mt19937 rng(20261211);
-    const float levels[] = {-30.0f, -20.0f, -10.0f, -4.0f, 2.0f, 8.0f, 12.0f};
+    // Noise re the modem reference; the dial (channel SNR) about +34 .. -12 dB, the bottom at the
+    // 16-FSK data-aided reading's certified floor.
+    const float levels[] = {-30.0f, -20.0f, -10.0f, -4.0f, 2.0f, 8.0f, 12.0f, 16.0f};
 
     std::printf("== CONNECT (v2, DBPSK control) ==\n");
     for (float noise : levels) runConnect(noise, 3, rng);
@@ -435,12 +687,21 @@ int main() {
         std::printf("== MC-DPSK DATA %s ==\n", modulationToString(mod));
         for (float noise : levels) runMcDpskBurst(mod, noise, 2, rng);
     }
-    mfskScale();
+    // On a fading channel (TRUTH_CHANNEL) only the channel SNR is judged: the span levels are the
+    // transmitter's (the static run measures them), and the phase-based readings carry the channel
+    // estimate's own error there, which is the decoder's to see, not a channel truth.
+    const bool fading = truthChannel() != nullptr;
+    if (!fading) {
+        mfskScale();
+        spanLevels();
+    }
 
     // The data-aided readings are the channel's only on a linear TX: on the production TX they carry
     // the clip, and are printed (an empty range) beside the truth.
     const bool linear_tx = !peak_control::enabled();
-    std::printf("== judged (%s TX) ==\n", linear_tx ? "linear" : "production, peak-controlled");
+    std::printf("== judged (%s TX%s%s) ==\n", linear_tx ? "linear" : "production, peak-controlled",
+                fading ? ", channel " : "", fading ? truthChannel() : "");
+    if (!fading) {
     judge("CONNECT DBPSK", "physical", -6.0, 40.0, 1.0);
     judge("CONNECT DBPSK", "training", -6.0, 16.0, 1.0);
     judge("CONNECT DBPSK", "data-aided", linear_tx ? -6.0 : 1.0, linear_tx ? 20.0 : 0.0, 1.0);
@@ -455,6 +716,16 @@ int main() {
         }
         judge(fam, "training", -6.0, 16.0, 1.0);
     }
+    }
+    // The one channel SNR (INV-SNR-SCALE-001): every frame type against the dial, wherever its
+    // estimator rates it measured, and every waveform the same channel at each noise level.
+    judge("CONNECT DBPSK", "channel", -60.0, 80.0, 1.0);
+    for (const char* m : {"DBPSK", "DQPSK", "16FSK", "16FSK-F"}) {
+        judge(std::string("MC-DPSK DATA ") + m, "channel", -60.0, 80.0, 1.0);
+    }
+    channelSpread();
+    std::printf("channel bounds: %d, %d violated\n", g_bounds, g_bound_violations);
+    if (g_bound_violations > 0) ++failures;
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

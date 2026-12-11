@@ -745,7 +745,7 @@ if(TARGET ultra_modem_engine_tools)
     # Every SNR the receiver publishes for a frame against the truth: the clean span's in-band
     # power over the added noise's, spans located on the production TX render.
     add_executable(test_snr_truth test_snr_truth.cpp)
-    target_link_libraries(test_snr_truth PRIVATE ultra_modem_engine_tools)
+    target_link_libraries(test_snr_truth PRIVATE ultra_modem_engine_tools ota_channel_core)
     add_test(NAME SnrTruth COMMAND test_snr_truth)
     set_tests_properties(SnrTruth PROPERTIES LABELS slow TIMEOUT 1200)
     # The same on a linear transmitter: the decoding (data-aided) SNRs judged against the channel.
@@ -755,7 +755,7 @@ if(TARGET ultra_modem_engine_tools)
     # The same for every OFDM SNR (the LTS meter, the EVM SNR, the per-carrier readings): wideband
     # rungs and 500 Hz, on the production TX and on a linear one.
     add_executable(test_snr_truth_ofdm test_snr_truth_ofdm.cpp)
-    target_link_libraries(test_snr_truth_ofdm PRIVATE ultra_modem_engine_tools)
+    target_link_libraries(test_snr_truth_ofdm PRIVATE ultra_modem_engine_tools ota_channel_core)
     add_test(NAME SnrTruthOfdm COMMAND test_snr_truth_ofdm)
     set_tests_properties(SnrTruthOfdm PROPERTIES LABELS slow TIMEOUT 1200)
     add_test(NAME SnrTruthOfdmLinearTx COMMAND test_snr_truth_ofdm)

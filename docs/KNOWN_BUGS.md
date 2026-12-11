@@ -75,6 +75,26 @@ hides. **Workaround in place:** the busy reference (`floor_`) keeps the old rank
 power (`raw_floor_`) is unbiased. **Fix:** re-derive the threshold table for the unbiased floor and
 check the false-busy rate on noise alone.
 
+### BUG-TX-RF-ENVELOPE-NOT-AUDIO-PEAK (open, 2026-12-10; SnrTruth span levels) — P2: the TX normalizes the AUDIO sample peak; an SSB transmitter limits the RF envelope, which 16-FSK overshoots by ~2.8 dB
+**Physics:** an upper-sideband transmitter sends audio x(t) as s(t) = x cos(w t) - H{x} sin(w t): its RF
+envelope is |x + j H{x}|, the analytic signal's magnitude, after the transmitter's SSB filter. The ALC
+and the PA limit THAT peak. Every TX path here (ModemEngine's peak normalization, the hardware TX model
+`sim::normalizeTxBurstForHardware`, the gate's `--tx-model hardware`) normalizes the audio sample peak.
+**Measured** (CTest `SnrTruth`, TRUTH_LEVELS_ONLY=1, the production render through a 300-2700 Hz SSB
+band-limit): the RF envelope peak over the audio sample peak is +2.84 dB on a 16-FSK DATA burst and
++0.65 dB on DBPSK / DQPSK. An ideal continuous-phase 16-FSK (500-2500 Hz, 1024-sample symbols, numpy)
+gives +2.47 dB (99.9th percentile +1.09): the overshoot sits at the abrupt FREQUENCY jumps between
+tones, not in a bug of the modulator. Unfiltered, the analytic envelope also spikes at the
+chirp->training and training->16-FSK junctions (+1.1 / +2.9 dB).
+**Impact:** on a rig whose ALC/PA acts on the RF peak, 16-FSK goes out ~2.2 dB lower relative to DPSK
+than the simulator and the span-level table assume (its "full PEP" claim, CLAUDE.md, is ~2.5 dB
+optimistic), and every waveform's level below the RF peak shifts by its own overshoot. The gate does
+not see it (it normalizes the audio peak).
+**Fix direction:** (1) model it: OTASim's hardware TX normalizes the SSB-filtered analytic envelope
+(fidelity); (2) remove it at the source: shape the 16-FSK frequency transitions (a raised-cosine
+frequency ramp over a few ms of the 21 ms symbol) so the RF envelope stays constant; (3) reference the
+one-scale span table to the RF envelope peak, measured on the render.
+
 ### BUG-PEAK-CONTROL-SDR-MODEL (open, 2026-12-10; SnrTruthOfdm, for L7's rate rebuild) — P3: the clip model D(h) under-states the clipped rungs' SDR by 2.3-7.2 dB on wideband
 **Symptom:** CTest `SnrTruthOfdm` renders each rung's warm burst noise-free on the production TX and
 reads the receiver's own EVM floor; with the pad cells taken out (BUG-OFDM-EVM-PAD-CELLS) what remains is
@@ -109,18 +129,6 @@ those rungs do not decode there and the selector reads the decoding rung's EVM.
 channel. The reading is right about the frame (badly demodulated after member 0 failed) but wrong as a
 channel SNR. **Fix direction:** the one-scale channel SNR (from the LTS meter, a power ratio) carries
 the channel; the EVM reading stays the frame's decoding SNR.
-
-### BUG-OFDM-LTS-METER-CLIP-FLOOR (open, 2026-12-10; SnrTruthOfdm) — P3: on a peak-controlled TX the OFDM LTS meter floors at 34-47 dB wideband and 21-30 dB at 500 Hz
-**Symptom:** CTest `SnrTruthOfdm`, noise-free production renders: the LTS meter reads 34-47 dB
-(wideband rungs) and 21-30 dB (500 Hz QPSK R1/2, 16QAM R2/3) on a channel with no noise; at a true 30 dB
-the 500 Hz meter reads ~24. On a linear TX (`SnrTruthOfdmLinearTx`) it reads 194+ dB noise-free.
-**Cause:** the meter's noise is the difference of the frame's two LTS symbols. They are equal in
-baseband, but the mixer phase advances between them, so the passband samples differ and peak control
-clips them differently: the difference holds the clip's distortion. **Impact:** the meter is the channel
-SNR's OFDM source (one-scale design): it under-reads a strong 500 Hz channel (display, the follow's
-evidence above ~20 dB at 500 Hz). Decoding is unaffected. **Fix direction:** make the two LTS symbols
-leave the TX identical (an LTS pair the clip sees as one repeated waveform, or the clip skipping the
-known-PAPR LTS), then re-run SnrTruthOfdm noise-free.
 
 ### BUG-DQPSK-DATA-READING-FLOOR (open, 2026-12-10; Q1c, for the receiver rebuild) — P3: a DQPSK DATA frame's SNR reading tops out at ~4.4 dB, and reads high near the bottom of its range
 **Symptom:** found by CTest `SnrReadingCalibration` (INV-SNR-READING-001). The data-aided reading of

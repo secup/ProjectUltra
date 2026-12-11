@@ -16,6 +16,7 @@
 // dual-listen decoder delivered (BUG-SNR-READING-OVERLAY).
 
 #include "ultra/peak_control.hpp"
+#include "ultra/snr_scale.hpp"
 #include "ultra/tx_level.hpp"
 #include "ultra/types.hpp"
 
@@ -61,6 +62,9 @@ struct SnrReading {
     // The frame's physical SNR, (P_rx - N) / N over its training or data span: its own scale, never
     // converted by channelSnrDb. NaN when the waveform measured none.
     float physical_db = std::numeric_limits<float>::quiet_NaN();
+    // The frame's channel SNR on the one scale (ultra/snr_scale.hpp, INV-SNR-SCALE-001): comparable
+    // across waveforms as it stands, no per-level offset.
+    snr_scale::ChannelSnr channel;
 
     bool valid() const { return std::isfinite(db) && source != SNRSource::NONE; }
 };

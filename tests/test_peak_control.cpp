@@ -111,7 +111,12 @@ int main() {
         frames.push_back(protocol::v2::makeFixedDataFrame("ALPHA", "BRAVO", uint16_t(f + 1), p,
                                                          CodeRate::R1_2, cw).serialize());
     }
-    std::vector<float> burst = tx.transmitBurst(frames, 0);  // knob off in the test: unclipped
+    // Knob off in the test: unclipped. The third burst: a session's first two carry the chirp anchor,
+    // which since 2026-12-10 goes out at the burst peak (INV-TX-CLIP-REFERENCE-001) and would set the
+    // crest measured here; the clip is referenced to the OFDM symbols alone.
+    tx.transmitBurst(frames, 0);
+    tx.transmitBurst(frames, 1);
+    std::vector<float> burst = tx.transmitBurst(frames, 2);
     check(!burst.empty(), "production burst built");
     size_t lead = 0;
     while (lead < burst.size() && burst[lead] == 0.0f) ++lead;
@@ -161,6 +166,74 @@ int main() {
         bool gap_silent = true;
         for (size_t i = 20000; i < 24000; ++i) gap_silent = gap_silent && x[i] == 0.0f;
         check(rr.applied && gap_silent, "an internal silent gap stays exact zeros");
+    }
+    // A training pair the receiver measures noise on by repetition (INV-TX-LTS-REPEAT-001): through
+    // the clip each copy catches the band limit's ringing from different neighbours, so without care
+    // the two differ; with the pair declared they leave the clip identical (a marker pair negated),
+    // and the band stays clean.
+    {
+        constexpr size_t kSym = 1120, kBody = 1024, kCp = kSym - kBody;
+        auto bandNoise = [](size_t n, uint32_t seed) {
+            std::vector<float> v(n, 0.0f);
+            std::mt19937 gg(seed);
+            std::uniform_real_distribution<float> ph(0.0f, 2.0f * float(M_PI));
+            for (int k = 7; k <= 60; ++k) {  // tones on the 46.875 Hz grid, 328-2813 Hz
+                const float f = 46.875f * float(k), p0 = ph(gg);
+                for (size_t i = 0; i < n; ++i) v[i] += 0.05f * std::cos(2.0f * float(M_PI) * f * float(i) / 48000.0f + p0);
+            }
+            return v;
+        };
+        for (float sign : {1.0f, -1.0f}) {
+            const auto before = bandNoise(20000, 11), block = bandNoise(kSym, 12), after = bandNoise(20000, 13);
+            std::vector<float> x(4000, 0.0f);
+            x.insert(x.end(), before.begin(), before.end());
+            const size_t src = x.size();
+            x.insert(x.end(), block.begin(), block.end());
+            for (float v : block) x.push_back(sign * v);
+            x.insert(x.end(), after.begin(), after.end());
+            x.insert(x.end(), 4000, 0.0f);
+            auto pairSdr = [&](const std::vector<float>& y) {
+                double e = 0, d = 0;
+                for (size_t i = kCp; i < kSym; ++i) {
+                    e += double(y[src + i]) * y[src + i];
+                    const double diff = double(y[src + i]) - sign * double(y[src + kSym + i]);
+                    d += diff * diff;
+                }
+                return 10.0 * std::log10(e / std::max(d, 1e-30));
+            };
+            auto plain = x;
+            pc::apply(plain, 1.0f, 48000.0f, 250.0f, 2750.0f);
+            auto rep = x;
+            const std::vector<pc::RepeatPair> pairs = {{src, src + kSym, kSym, sign, 1500.0f}};
+            const auto rr = pc::apply(rep, 1.0f, 48000.0f, 250.0f, 2750.0f, {}, pairs);
+            const double sdr_plain = pairSdr(plain), sdr_rep = pairSdr(rep);
+            std::printf("  LTS-like pair (%s): SDR %.1f dB through the clip, %.1f dB declared\n",
+                        sign > 0 ? "repeated" : "negated", sdr_plain, sdr_rep);
+            check(rr.applied && sdr_rep > 60.0, "a declared training pair leaves the clip an exact repeat");
+            check(sdr_plain < sdr_rep, "(the undeclared pair does not: the test sees the clip's difference)");
+            // The copy's ends meet their neighbours with a one-sample step about the clip's
+            // distortion in size: energy outside the band over the signal (Welch, Hann 4096, so the
+            // tones' own leakage stays put) stays under -40 dB of the in-band energy.
+            auto oobDb = [&](const std::vector<float>& y) {
+                constexpr size_t W = 4096;
+                double in = 0, out = 0;
+                for (size_t s0 = 4000; s0 + W <= y.size() - 4000; s0 += W / 2) {
+                    for (size_t k = 1; k < W / 2; k += 2) {
+                        std::complex<double> acc(0, 0);
+                        for (size_t i = 0; i < W; ++i) {
+                            const double w = 0.5 - 0.5 * std::cos(2.0 * M_PI * double(i) / double(W));
+                            acc += w * double(y[s0 + i]) * std::polar(1.0, -2.0 * M_PI * double(k * i) / double(W));
+                        }
+                        const double f = 48000.0 * double(k) / double(W);
+                        ((f >= 200.0 && f <= 2800.0) ? in : out) += std::norm(acc);
+                    }
+                }
+                return 10 * std::log10(out / in);
+            };
+            const double oob_plain = oobDb(plain), oob_rep = oobDb(rep);
+            std::printf("    out-of-band / in-band %.1f dB declared, %.1f dB plain\n", oob_rep, oob_plain);
+            check(oob_rep < -40.0, "the declared pair keeps the band (< -40 dB outside)");
+        }
     }
     std::printf("%s\n", g_fail ? "FAILED" : "ALL PASSED");
     return g_fail ? 1 : 0;

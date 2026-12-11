@@ -697,6 +697,12 @@ void StreamingDecoder::finalizeGroupEvmSnr(bool geometry_proven,
         std::numeric_limits<float>::quiet_NaN());
     last_group_frame_carriers_.assign(static_cast<size_t>(std::max(0, expected_physical_frames)),
                                       FrameCarrierReadings{});
+    last_group_channel_snr_frames_.assign(static_cast<size_t>(std::max(0, expected_physical_frames)),
+                                          snr_scale::ChannelSnr{});
+    for (size_t i = 0; i < burst_metric_templates_.size() && i < last_group_channel_snr_frames_.size();
+         ++i) {
+        last_group_channel_snr_frames_[i] = burst_metric_templates_[i].channel_snr;
+    }
     for (size_t i = 0; i < burst_metric_templates_.size() && i < last_group_temporal_cv_frames_.size();
          ++i) {
         const float ac = burst_metric_templates_[i].pilot_temporal_autocov;
@@ -843,6 +849,7 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         burst_soft_buffer_.push_back(makeActiveBurstErasure());
         burst_predecoded_.emplace_back();  // erasure: no pre-decode
         pushBurstMetricTemplate(0.0f);
+        burst_metric_templates_.back().channel_snr = {};  // never demodulated: no reading of its own
         appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
                                        0.0f, burst_cfo_,
                                        /*erasure=*/true, /*process_ok=*/false);
@@ -1502,6 +1509,7 @@ DecodeResult StreamingDecoder::decodeBurstLogicalFrame(int i, const std::vector<
         result.idle_in_band_snr_db = metrics.idle_in_band_snr_db;
         result.has_ofdm_broadband_snr_db = metrics.has_ofdm_broadband_snr_db;
         result.ofdm_broadband_snr_db = metrics.ofdm_broadband_snr_db;
+        result.channel_snr = metrics.channel_snr;
         result.has_evm_snr_db = metrics.has_evm_snr_db;
         result.evm_snr_db = metrics.evm_snr_db;
         result.evm_carrier_count = metrics.evm_carrier_count;

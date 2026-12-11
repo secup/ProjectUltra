@@ -13,6 +13,72 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: One channel SNR, slice 2 - every frame publishes its channel SNR; the OFDM TX clip fixed twice
+
+**What was broken.**
+- **BUG-PEAK-CONTROL-CHIRP-IN-REFERENCE**: peak control set its clip level from the RMS of the whole
+  key-down, chirp anchor and lead-in included. A burst carrying the 1.2 s anchor (a session's first
+  groups, an RTO resend, a switch) was clipped 0.6 dB (QPSK R1/4) to 2.0 dB (64QAM) less than the same
+  rung without it: each rung left the transmitter at two levels and two distortion floors.
+- **BUG-OFDM-LTS-METER-CLIP-FLOOR**: the LTS meter takes its noise from the difference of a frame's two
+  LTS symbols; through the clip and its brickwall band limit each symbol catches the ringing of
+  different neighbours, so on a noise-free channel the pair differed by 21-38 dB and the meter read a
+  first member 27.6 dB at a true 37 (a "measured" channel SNR 10 dB low).
+- **BUG-OFDM-LTS-LEVEL-CP**: the OFDM channel SNR read 0.2-0.4 dB high wideband. The LTS is one fixed
+  sequence, so its CP (the body's last samples) carries a fixed share of its power - ~6 dB under the
+  body wideband - and the CP-inclusive span sat 0.13-0.33 dB under the bodies the meter measures. The
+  span level and the truths were taken over the whole span.
+- There was no channel SNR: every consumer mapped a waveform's own reading to the dial with a per-level
+  offset (5.4 dB CONNECT, data clip gain, catalog crest gaps), each measured once.
+
+**What changed.**
+- `include/ultra/snr_scale.hpp` (new): each span's level under the TX peak (MEASURED on the production
+  render, CTests `SnrTruth` / `SnrTruthOfdm` re-measure and pin it), the certified range of each span
+  estimator, and `mcDpskChannel` / `ofdmChannel`: channel SNR = span SNR - level - 1.29 dB, with a status
+  (measured / at_most / at_least / not_measured). INV-SNR-SCALE-001.
+- Every decoded frame carries it: `DecodeResult::channel_snr`, `SnrReading::channel`, an OFDM group's
+  `getLastGroupChannelSnrFrames()`. MC-DPSK from the physical SNR of the frame's span
+  (`PhysicalSnr::span_db`; a 16-FSK frame's data-aided below the physical's range); OFDM from the frame's
+  OWN LTS reading (`frameLtsSnrDb`, reset per frame - the session meter is an EMA), cleared on an
+  energy-lost erasure. Nothing consumes it yet (slice 3).
+- Peak control: `apply(..., not_reference, repeats)`. The level reference leaves out the OFDM chirps
+  (`StreamingEncoder::takeOfdmChirpSpans`) and the lead-in, and the chirps go out at the burst peak
+  (`ModemEngine::liftChirpSpansToBurstPeak`, as MC-DPSK's always did): INV-TX-CLIP-REFERENCE-001. Each
+  frame's LTS pair (`takeOfdmLtsRepeats`) leaves the clip an exact repeat (copy, band-limit, copy):
+  INV-TX-LTS-REPEAT-001. Its cost: a one-sample step at the pair's ends about the clip's distortion in
+  size - energy outside the carriers -50.6 -> -43.5 dB (modelled QPSK R1/2 burst), inside the SSB
+  passband; no data FFT window changes.
+- The OFDM chirp length and LTS pair positions come from the configured symbol (no regenerated
+  preamble, which reset the modulator's mixer).
+- `ChannelSnr` carries the raw estimate on the dial (`db`) beside its certified range (`lo_db`,
+  `hi_db`) and its status: a consumer pools `db` over its frames and judges the POOL against the range
+  (a per-frame bound-only value biased every pool built near an edge). A 16-FSK frame reports the union
+  of its physical and data-aided ranges.
+- The OFDM LTS levels (`snr_scale::kOfdmLts`) are taken over the LTS bodies; the meter's signal is the
+  reference-response-weighted mean of the carriers' powers (`ltsMeterDataCarrierWeights`: the in-band
+  power is sum_c P_c |H_ref(f_c)|^2, equal to the plain mean times the mean response only on a flat
+  spectrum - an SSB filter's tilt or a selective fade is not).
+- The rung catalog's `tx_crest_below_handshake_db` re-measured on the fixed clip (-3.76 QPSK R1/4 ..
+  -0.49 64QAM R3/4; was -3.13 .. +0.96: the anchored bursts' lighter clip had set them; the PAPR
+  correction of the connect pick reads them, so the pick moves 0.5-1.5 dB lower on the dense rungs) and `tests/data/tx_golden_reference.txt` regenerated (168 OFDM
+  cases; MC-DPSK unchanged).
+
+**Test verification.** CTest `PeakControl` (a declared pair leaves the clip at 316 dB pair SDR, 21 dB
+undeclared; the band < -40 dB). `SnrTruth`: every MC-DPSK frame type's channel SNR within +/-0.1 dB of
+the dial in most cells (worst cell +0.47, n = 2), spread across the four modulations and the CONNECT
+<= 0.53 dB from -8 to +34 dB. `SnrTruthOfdm`: (results below, slice 2 continues).
+
+Statistical certification of the channel SNR on static AWGN (2026-12-11, `SnrTruthOfdm` with 8 bursts
+x 4 members per level and family, `SnrTruth` with 12 frames per level; every frame classified by its
+TRUE level, the raw estimate scored): pooled mean error per family, wideband QPSK R1/2 +0.02 dB (116
+frames), 8PSK R2/3 +0.03, 16QAM R2/3 -0.08, 32QAM R2/3 -0.09, 64QAM R3/4 -0.05 (was +0.2 to +0.4 before
+BUG-OFDM-LTS-LEVEL-CP); 500 Hz QPSK R1/2 +0.04, 16QAM R2/3 +0.22 (64 frames, sd 1.0); MC-DPSK CONNECT
+-0.13, DBPSK +0.04, DQPSK -0.07, 16-FSK -0.09, 16-FSK-F +0.07 over -8..+34 dB. Per frame the OFDM
+reading scatters 0.4-0.7 dB wideband and ~1 dB at 500 Hz (the LTS meter's sigma, 10 log10(e)/sqrt(K)).
+A waveform switch on a static channel moves the channel SNR by < 0.3 dB on average. All 17 SNR / TX
+CTests pass (`SnrTruth*`, `SnrReading*`, `TxGolden`, `TxLevelModel`, `RungCatalog`, `PeakControl`, the
+calibration tests). Fading truth runs and the GUI A/B follow.
+
 ## 2026-12-10: SNR truth, phase B - every OFDM SNR certified against the clean span; three estimator bugs fixed
 
 **What was broken.** CTest `SnrTruthOfdm` (new; `SnrTruthOfdmLinearTx` the same with

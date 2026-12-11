@@ -1833,6 +1833,37 @@ standard errors), so a fading trend never moves a slice. The model belongs to th
 reset at session end, not on the per-turnaround decoder reset. Correction is the only path: the
 measure-only arm `ULTRA_SCO_TRACK=0` was deleted 2026-11-28 (be47cff0).
 
+### INV-TX-LTS-REPEAT-001: an OFDM frame's LTS pair leaves the transmitter as an exact repeat (2026-12-11)
+
+**Rule:** the receiver's LTS meter (the OFDM channel SNR's source, INV-SNR-SCALE-001) takes its noise
+from the difference of a frame's two LTS symbols, so the transmitter must send them identical (a
+group-start marker pair: the first negated). Peak control's clip-and-band-limit does not: each symbol
+catches the brickwall's ringing from different neighbours (the clip's corrections spread with 1/n
+tails), and on a noise-free channel the pair differed by 21-38 dB - the meter's floor
+(BUG-OFDM-LTS-METER-CLIP-FLOOR: a first member read 27.6 dB at a true 37). The encoder reports each
+frame's pair (`StreamingEncoder::takeOfdmLtsRepeats`), and `peak_control::apply` makes the second
+symbol the first's copy (times the sign and the mixer's phase over the gap) after the clip, band-limits,
+and copies again: exact on air. The cost is a one-sample step at the pair's two ends about the clip's
+distortion in size - energy outside the carriers -50.6 -> -43.5 dB on a modelled QPSK R1/2 burst,
+inside the SSB passband; no data symbol's FFT window changes (the steps sit at a CP start and at the
+end of the LTS body). Any new clip, filter or window on the OFDM TX path keeps the pair exact (CTest
+`SnrTruthOfdm` judges the pair SDR >= 50 dB noise-free; `PeakControl` the mechanism and the band).
+
+### INV-TX-CLIP-REFERENCE-001: the clip's level reference is the waveform's own symbols (2026-12-10)
+
+**Rule:** peak control's headroom h is defined over the RMS envelope of the waveform's own symbols -
+the curves G(h) / D(h) were measured on them. A span the clip did not design for stays out of the
+reference: an OFDM burst's or frame's sync chirps (`StreamingEncoder::takeOfdmChirpSpans`) and the
+key-up lead-in with its settling fill (`peak_control::apply(..., not_reference)`). The chirps then go
+out at the burst's peak (`ModemEngine::liftChirpSpansToBurstPeak`), as MC-DPSK's always did.
+Until 2026-12-10 the whole burst was the reference: a burst carrying the 1.2 s anchor chirp (a session's
+first groups, an RTO resend, a switch) was clipped 0.6 dB (QPSK R1/4) to 2.0 dB (64QAM) less than the
+same rung without it, so each rung left the transmitter at two levels and two distortion floors
+(BUG-PEAK-CONTROL-CHIRP-IN-REFERENCE). Measured since: each rung's LTS level within ~0.15 dB across
+anchored and chirpless bursts of 1 to 16 frames (CTest `SnrTruthOfdm`, TRUTH_LEVELS_ONLY).
+MC-DPSK data bursts keep the whole burst as reference (always chirp + training; 1-3 frames move the
+payload level <= 0.13 dB, measured; its curve was measured on whole bursts).
+
 ### INV-SNR-PAPR-001: an SNR measured on one waveform is converted before judging another
 
 **Rule:** the connect SNR is measured on the peer's MC-DPSK CONNECT frames. A transmitter that
@@ -1881,6 +1912,37 @@ each range edge names the bug that sets it.
   BUG-OFDM-LTS-METER-GUARD-NOISE): pick the one whose definition matches, by a significance test.
 - Cells, symbols or bins that carry no signal by construction (pad cells, symbol-boundary splatter,
   the tones' known cross-talk) are excluded from both the signal and the noise sums.
+
+### INV-SNR-SCALE-001: one channel SNR, referenced to the transmitter's peak (2026-12-10)
+
+**Rule:** a frame's CHANNEL SNR is the same number whichever waveform carried it. A peak-limited
+transmitter sends every burst at one peak A; each span of it (a chirp, a training, a payload, an LTS)
+rides at its own in-band power under A^2/2. A power-ratio reading of a span (the MC-DPSK physical SNR,
+the OFDM LTS meter) therefore gives
+    channel SNR = span SNR - levelDb(span) - kPepOverChannelDb   (ultra/snr_scale.hpp)
+on the gate's dial scale (kPepOverChannelDb = 10 log10((0.5^2/2)/0.3048^2) = 1.29 dB, the hardware TX
+peak over the PING noise reference). The span levels are MEASURED on the production TX render (CTests
+`SnrTruth` / `SnrTruthOfdm` re-render them noise-free and fail on a drift beyond 0.15 dB), never fitted
+to readings. Each decoded frame carries it (`DecodeResult::channel_snr`, `SnrReading::channel`, an OFDM
+group's `getLastGroupChannelSnrFrames`): the estimate `db`, its estimator's certified range on the dial
+`[lo_db, hi_db]` and a status - `measured` inside it (INV-SNR-TRUTH-001), `at_most` / `at_least`
+outside it (a bound at the range's edge, `boundDb()`), or `not_measured` (an erasure, a frame whose
+LTS published nothing - never a reading carried from an earlier frame).
+- `db` is kept whatever the status (2026-12-11). One frame's reading scatters (0.6 dB per OFDM frame
+  wideband, 1 dB at 500 Hz), so near a range edge a frame's status depends on its own noise: keeping
+  only the `measured` frames there keeps the ones that read high (+1.9 dB on one 32QAM frame at a true
+  9.5 dB). A consumer pools `db` over every frame and judges the POOL against the range; the truth tests
+  judge every frame by its TRUE level, never by its status.
+- A DECODING SNR (MC-DPSK data-aided, OFDM EVM / per-carrier) stays on its waveform: it measures what
+  the demodulator sees, the clip's distortion included, and decides the rung within a waveform.
+  Waveform choice, the follow's crossings, displays and logs read the channel SNR.
+- A 16-FSK payload is constant-envelope (never clipped): its data-aided reading is its channel SNR on
+  that span too, and stands in below the physical's certified range (-12 dB span SNR).
+- An OFDM frame's channel SNR is taken at its burst's rung level: the whole burst is clipped at the
+  rung's headroom (INV-TX-CLIP-REFERENCE-001).
+- Changing a frame layout, a clip headroom, the chirp lift or the TX filter moves span levels: re-run
+  `TRUTH_LEVELS_ONLY=1 build/tests/test_snr_truth` and `..._ofdm` (both PC on and
+  ULTRA_PEAK_CONTROL=0) and update the table.
 
 ### INV-SNR-READING-001: a frame's SNR reading travels with the frame, tagged with its waveform
 

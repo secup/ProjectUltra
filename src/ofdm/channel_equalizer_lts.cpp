@@ -22,8 +22,9 @@ namespace ultra {
 
 using namespace demod_constants;
 
-// The LTS meter's in-band SNR from the frame's two LTS symbols: signal_power = the mean raw LS |h|^2
-// over the data carriers, noise_power = the single-symbol FFT-bin noise (2 x the averaged estimate's,
+// The LTS meter's in-band SNR from the frame's two LTS symbols: signal_power = the raw LS |h|^2 over
+// the data carriers, weighted by the reference filter's response at each (estimateLtsSignalAndNoise),
+// noise_power = the single-symbol FFT-bin noise (2 x the averaged estimate's,
 // from the repeated-LTS difference). Level-invariant: a ratio of two measured powers (INV-RX-LEVEL-001).
 void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float noise_power, float alpha) {
     if (!(signal_power > 0.0f) || !(noise_power > 0.0f)) {
@@ -53,6 +54,8 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float nois
     if (!std::isfinite(in_band_snr_db)) {
         return;
     }
+    lts_frame_reading_valid = true;
+    lts_frame_reading_db = in_band_snr_db;
     if (!last_snr_db_estimate_valid) {
         last_snr_db_estimate = in_band_snr_db;
         last_snr_db_estimate_valid = true;
@@ -60,6 +63,25 @@ void OFDMDemodulator::Impl::updateLastSNREstimate(float signal_power, float nois
         const float a = std::clamp(alpha, 0.0f, 1.0f);
         last_snr_db_estimate = a * in_band_snr_db + (1.0f - a) * last_snr_db_estimate;
     }
+}
+
+const std::vector<float>& OFDMDemodulator::Impl::ltsMeterDataCarrierWeights() const {
+    if (lts_meter_weights_key_fft_ != config.fft_size || lts_meter_weights_key_fc_ != config.center_freq ||
+        lts_meter_weights_key_idx_ != data_carrier_indices) {
+        const double fs = static_cast<double>(config.sample_rate);
+        const int n = static_cast<int>(config.fft_size);
+        lts_meter_weights_.clear();
+        lts_meter_weights_.reserve(data_carrier_indices.size());
+        for (const int idx : data_carrier_indices) {
+            const int k = idx <= n / 2 ? idx : idx - n;  // signed bin: fft_idx = (k + N) % N
+            const double hz = static_cast<double>(config.center_freq) + static_cast<double>(k) * fs / n;
+            lts_meter_weights_.push_back(static_cast<float>(in_band::powerResponse(hz, fs)));
+        }
+        lts_meter_weights_key_fft_ = config.fft_size;
+        lts_meter_weights_key_fc_ = config.center_freq;
+        lts_meter_weights_key_idx_ = data_carrier_indices;
+    }
+    return lts_meter_weights_;
 }
 
 double OFDMDemodulator::Impl::ltsMeterInBandGainDb() const {
@@ -480,13 +502,25 @@ void OFDMDemodulator::Impl::estimateLtsSignalAndNoise(const LtsTraining& lts) {
         float noise_sum = 0.0f;
         float signal_sum = 0.0f;
         int count = 0;
+        // The meter's signal: each carrier's power weighted by the reference filter's response at
+        // it. The in-band power is sum_c P_c |H_ref(f_c)|^2; the carriers' mean power times the
+        // filter's mean response equals it only when P_c does not vary across the band - true on
+        // AWGN (no measured difference, 2026-12-11), not behind an SSB filter's tilt or in a
+        // selective fade, where the edge carriers on the reference filter's skirts would count at
+        // the band's mean. The noise is white across the band: its unweighted mean stands.
+        const std::vector<float>& w = ltsMeterDataCarrierWeights();
+        double meter_signal_wsum = 0.0, meter_wsum = 0.0;
         for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
             Complex h0 = lts.h_per_symbol[0][i];
             Complex h1 = lts.h_per_symbol[1][i];
             if (std::abs(h0) > 1e-6f && std::abs(h1) > 1e-6f) {
                 Complex diff = h1 - h0;
                 noise_sum += std::norm(diff);  // |H1-H2|²
-                signal_sum += (std::norm(h0) + std::norm(h1)) / 2.0f;
+                const float p = (std::norm(h0) + std::norm(h1)) / 2.0f;
+                signal_sum += p;
+                const double wi = i < w.size() ? static_cast<double>(w[i]) : 1.0;
+                meter_signal_wsum += wi * static_cast<double>(p);
+                meter_wsum += wi;
                 count++;
             }
         }
@@ -537,7 +571,9 @@ void OFDMDemodulator::Impl::estimateLtsSignalAndNoise(const LtsTraining& lts) {
             // the max read the noise high by ~0.35 dB on white noise and capped the meter at ~33 dB
             // wideband and ~21 dB at 500 Hz (BUG-OFDM-LTS-METER-GUARD-NOISE; CTest SnrTruthOfdm).
             const float lts_diff_single_symbol_var = 2.0f * lts_noise_var;
-            updateLastSNREstimate(lts_signal_power, lts_diff_single_symbol_var, 1.0f);
+            const float meter_signal_power =
+                meter_wsum > 0.0 ? static_cast<float>(meter_signal_wsum / meter_wsum) : lts_signal_power;
+            updateLastSNREstimate(meter_signal_power, lts_diff_single_symbol_var, 1.0f);
 
             LOG_DEMOD(INFO, "LTS SNR estimate: internal=%.1f dB in_band=%.1f dB "
                       "(measured noise_var=%.6f, meter_noise=%.6f, signal=%.4f)",

@@ -19,7 +19,9 @@ enum class PhysicalSpan : uint8_t {
 };
 
 struct PhysicalSnr {
-    float db = 0.0f;
+    float db = 0.0f;       // the published value (a 16-FSK payload on the DPSK control scale)
+    float span_db = 0.0f;  // the span's own power ratio, (P_rx - N) / N: what the one-scale channel
+                           // SNR is derived from (ultra/snr_scale.hpp)
     bool measured = false;  // P_rx > N: db holds the value
     bool present = false;   // P_rx > 2 N: the 3 dB signal-presence test (for a span no CRC vouches for)
 };

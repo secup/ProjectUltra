@@ -312,9 +312,29 @@ void StreamingEncoder::applyPendingNarrowbandControl() {
 // ENCODING
 // ============================================================================
 
+// (The LTS length from the configured symbol, as markFirstLTSSymbolForBurstGroup takes it - not by
+// regenerating the data preamble, which resets the modulator's mixer.)
+size_t StreamingEncoder::ofdmChirpLength(const Samples& full_preamble) {
+    if (!waveform_ || !protocol::isOFDMMode(mode_) || !waveform_->supportsDataPreamble()) return 0;
+    const size_t lts = 2 * static_cast<size_t>(ofdm_config_.getSymbolDuration());
+    return full_preamble.size() > lts ? full_preamble.size() - lts : 0;
+}
+
+void StreamingEncoder::noteOfdmLtsPair(std::vector<peak_control::RepeatPair>& out, size_t preamble_end,
+                                       size_t preamble_len, bool group_start_marker) {
+    if (!waveform_ || !protocol::isOFDMMode(mode_) || !waveform_->supportsDataPreamble()) return;
+    const size_t sym = static_cast<size_t>(ofdm_config_.getSymbolDuration());
+    const size_t lts = 2 * sym;
+    if (sym == 0 || preamble_len < lts || preamble_end < lts) return;
+    out.push_back({preamble_end - lts, preamble_end - sym, sym, group_start_marker ? -1.0f : 1.0f,
+                   static_cast<float>(ofdm_config_.center_freq)});
+}
+
 std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool light_preamble) {
     applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
+    last_ofdm_chirp_spans_.clear();
+    last_ofdm_lts_repeats_.clear();
     if (!waveform_) {
         LOG_MODEM(ERROR, "[%s] No waveform!", log_prefix_.c_str());
         return {};
@@ -429,6 +449,11 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
     // no chirp; the receiver acquires it by its frame structure).
     Samples preamble = light_preamble ? connectedDataPreambleForFrame()
                                       : waveform_->generatePreamble();
+    if (!light_preamble) {
+        const size_t chirp = ofdmChirpLength(preamble);
+        if (chirp > 0) last_ofdm_chirp_spans_.push_back({0, chirp});
+    }
+    noteOfdmLtsPair(last_ofdm_lts_repeats_, preamble.size(), preamble.size(), false);
 
     // DIAGNOSTIC (ULTRA_GENIE_DATA_AIDED, default off): tell the genie capture where
     // this frame's data symbols land in the transmitted stream, so the receiver can
@@ -465,6 +490,8 @@ std::vector<float> StreamingEncoder::encodeFrame(const Bytes& frame_data, bool l
 std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
     applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
+    last_ofdm_chirp_spans_.clear();
+    last_ofdm_lts_repeats_.clear();
     if (force_full_preamble_once_) {
         force_full_preamble_once_ = false;
         LOG_MODEM(INFO, "[%s] Full preamble forced for OFDM timing anchor",
@@ -509,6 +536,7 @@ std::vector<float> StreamingEncoder::encodeFrameLight(const Bytes& frame_data) {
     }
 
     Samples preamble = connectedDataPreambleForFrame();
+    noteOfdmLtsPair(last_ofdm_lts_repeats_, preamble.size(), preamble.size(), false);
 
     // DIAGNOSTIC (ULTRA_GENIE_DATA_AIDED, default off) — see encodeFrame().
     if (ultra::genie::txCapture().enabled) {
@@ -583,6 +611,8 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
     BurstAnchorOptions anchor_options) {
     applyPendingNarrowbandControl();
     last_mcdpsk_chirp_span_ = 0;
+    last_ofdm_chirp_spans_.clear();
+    last_ofdm_lts_repeats_.clear();
     last_burst_wire_frames_.clear();
     if (frame_data_list.empty()) return {};
     if (!waveform_) {
@@ -719,6 +749,9 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
 
     // Phase 3: Modulate with preambles
     std::vector<float> result;
+    std::vector<peak_control::SampleRange> burst_chirp_spans;  // takeOfdmChirpSpans()
+    std::vector<peak_control::RepeatPair> burst_lts_repeats;   // takeOfdmLtsRepeats()
+    const size_t light_preamble_len = connectedDataPreambleForFrame().size();
 
     // current_group_full_anchor is the per-call wire truth for the
     // immediately-following DATA group. The separate
@@ -794,6 +827,15 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         if (skip_descriptor) {
             // nothing ahead of the group: its first frame's light LTS (group-start marker) leads
         } else if (!descriptor_samples.empty()) {
+            // The descriptor's chirp (encodeFrame's spans), at its place in the burst.
+            for (const auto& c : std::exchange(last_ofdm_chirp_spans_, {})) {
+                burst_chirp_spans.push_back({result.size() + c.begin, result.size() + c.end});
+            }
+            for (auto r : std::exchange(last_ofdm_lts_repeats_, {})) {
+                r.src += result.size();
+                r.dst += result.size();
+                burst_lts_repeats.push_back(r);
+            }
             result.insert(result.end(), descriptor_samples.begin(), descriptor_samples.end());
             LOG_MODEM(INFO,
                       "[%s] TX Burst descriptor: group=%d cw/frame=%d %s %s flags=0x%02x "
@@ -885,9 +927,17 @@ std::vector<float> StreamingEncoder::encodeBurstLight(
         // Modulate data
         Samples modulated = waveform_->modulate(encoded_frames[i]);
 
+        if (preamble.size() > light_preamble_len) {  // a full chirp+LTS preamble
+            const size_t chirp = ofdmChirpLength(preamble);
+            if (chirp > 0) burst_chirp_spans.push_back({result.size(), result.size() + chirp});
+        }
+        noteOfdmLtsPair(burst_lts_repeats, result.size() + preamble.size(), preamble.size(),
+                        frame_is_group_start[i]);
         result.insert(result.end(), preamble.begin(), preamble.end());
         result.insert(result.end(), modulated.begin(), modulated.end());
     }
+    last_ofdm_chirp_spans_ = std::move(burst_chirp_spans);
+    last_ofdm_lts_repeats_ = std::move(burst_lts_repeats);
 
     LOG_MODEM(INFO, "[%s] Encoded burst: %zu blocks -> %zu samples (groups=%zu)",
               log_prefix_.c_str(), frame_data_list.size(), result.size(), burst_groups);

@@ -76,6 +76,9 @@ public:
     // LLR scaling.
     bool hasLastOFDMBroadbandSNREstimate() const;
     float getLastOFDMBroadbandSNREstimate() const;
+    // The LTS meter's reading (in-band SNR of the LTS span) of the last processPresynced pass only;
+    // false when that pass published none.
+    bool frameLtsSnrDb(float& db) const;
 
     // Radio-agnostic decision-directed EVM SNR (dB): measured from the scatter of the
     // equalized data constellation around its own hard decisions — no reference power,

@@ -11,8 +11,9 @@
 // Estimates and their truths:
 //   E7 LTS meter  the in-band SNR the protocol reads at a group's delivery
 //                 (ModemEngine::getLastOFDMBroadbandSNR: the last member's LTS,
-//                 channel_equalizer_lts.cpp). Truth: the clean LTS span's in-band power (reference
-//                 FIR) over the noise's over the same span. Also printed: the data span's in-band
+//                 channel_equalizer_lts.cpp). Truth: the clean LTS's in-band power (reference
+//                 FIR) over the noise's, both over the LTS symbols' BODIES (the meter's FFT windows;
+//                 the fixed LTS sequence's CP carries less than its body's power, bodiesMean). Also printed: the data span's in-band
 //                 truth, and the LTS per-cell truth times the meter's own conversion Nc*df/B.
 //   E8 EVM        each member's decision-directed EVM SNR (getLastGroupEvmSnrFrames), a per-cell
 //                 reading; mapped to a true per-cell SNR by effective_snr::trueSnrAtReadingDb (the
@@ -46,6 +47,8 @@
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/ofdm.hpp"
 #include "ultra/peak_control.hpp"
+#include "ultra/snr_scale.hpp"
+#include "ota_channel_core/models.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 #include "ultra/tx_level.hpp"
 
@@ -73,7 +76,9 @@ constexpr float kReferenceRms = 0.3048f;  // the modem reference in-band RMS
 constexpr size_t kLeadSamples = 24000;
 constexpr size_t kTailSamples = 240000;
 constexpr size_t kFirDelay = (in_band::kTaps - 1) / 2;
-constexpr int kMembers = 2;  // data frames per burst (a 500 Hz burst is two frames)
+// Data frames per burst (a 500 Hz burst is two frames); TRUTH_MEMBERS for the level part's
+// burst-length check (a wideband burst carries up to 16).
+const int kMembers = std::getenv("TRUTH_MEMBERS") ? std::atoi(std::getenv("TRUTH_MEMBERS")) : 2;
 
 int failures = 0;
 void check(bool ok, const std::string& what) {
@@ -107,12 +112,24 @@ struct Span {
     bool valid() const { return end > begin; }
 };
 
+// TRUTH_CHANNEL=good|moderate|poor: the burst crosses an ITU-R F.1487 Watterson channel (its own
+// noise and CFO off: the test adds its noise after it) before the noise. A span's truths then carry the
+// fade the span saw: its received power is the faded signal's.
+const char* truthChannel() {
+    const char* e = std::getenv("TRUTH_CHANNEL");
+    return (e != nullptr && *e != '\0') ? e : nullptr;
+}
+
 struct Air {
-    std::vector<float> clean, noise, heard;
-    std::vector<double> clean_sq, noise_sq, heard_sq;
+    std::vector<float> clean, faded, noise, heard;
+    std::vector<double> clean_sq, faded_sq, noise_sq, heard_sq;
+    // The span's received signal power (the faded signal's; the clean one's on a static channel).
+    double f(const Span& sp) const { return faded_sq.empty() ? s(sp) : spanMean(faded_sq, sp.begin, sp.end); }
+    // The fade the span saw, dB (0 on a static channel).
+    double fadeDb(const Span& sp) const { return faded_sq.empty() ? 0.0 : db(f(sp) / s(sp)); }
     double s(const Span& sp) const { return spanMean(clean_sq, sp.begin, sp.end); }
     double n(const Span& sp) const { return spanMean(noise_sq, sp.begin, sp.end); }
-    double trueSnrDb(const Span& sp) const { return db(s(sp) / n(sp)); }
+    double trueSnrDb(const Span& sp) const { return db(f(sp) / n(sp)); }
 };
 
 Air onAir(std::vector<float> burst, float noise_db, std::mt19937& rng) {
@@ -126,8 +143,21 @@ Air onAir(std::vector<float> burst, float noise_db, std::mt19937& rng) {
     std::normal_distribution<float> g(0.0f, static_cast<float>(rms / std::sqrt(frac)));
     a.noise.resize(a.clean.size());
     for (float& v : a.noise) v = g(rng);
+    const std::vector<float>* rx = &a.clean;
+    if (const char* ch = truthChannel()) {
+        namespace f1487 = ota_channel_core::itu_r_f1487;
+        const std::string name(ch);
+        auto cfg = name == "moderate" ? f1487::moderate() : name == "poor" ? f1487::poor() : f1487::good();
+        cfg.noise_enabled = false;
+        cfg.cfo_enabled = false;
+        ota_channel_core::WattersonChannel w(cfg, rng());
+        a.faded = w.process(std::span<const float>(a.clean));
+        a.faded.resize(a.clean.size(), 0.0f);
+        a.faded_sq = inBandSquares(a.faded);
+        rx = &a.faded;
+    }
     a.heard.resize(a.clean.size());
-    for (size_t i = 0; i < a.clean.size(); ++i) a.heard[i] = a.clean[i] + a.noise[i];
+    for (size_t i = 0; i < a.clean.size(); ++i) a.heard[i] = (*rx)[i] + a.noise[i];
     a.clean_sq = inBandSquares(a.clean);
     a.noise_sq = inBandSquares(a.noise);
     a.heard_sq = inBandSquares(a.heard);
@@ -206,6 +236,32 @@ struct OfdmGeom {
     size_t desc_symbols = 0;    // the descriptor's (one QPSK R1/4 codeword)
 };
 
+// An LTS span's powers over its symbol BODIES (the FFT windows, CPs left out): what the LTS meter
+// measures. The LTS is one fixed sequence, so its envelope over a symbol is fixed too, and its CP (the
+// body's last samples) need not carry the body's mean power: wideband the CP runs ~6 dB under it and
+// the CP-inclusive span sits 0.30 dB under the bodies (data symbols, random, show no difference;
+// 2026-12-11). The span levels and the meter's truths are defined on the bodies.
+double bodiesMean(const std::vector<double>& sq, const Span& sp, const OfdmGeom& g) {
+    const size_t n = g.cfg.fft_size, cp = g.sym - n;
+    const size_t nsym = (sp.end - sp.begin) / g.sym;
+    double s = 0.0, cnt = 0.0;
+    for (size_t q = 0; q < nsym; ++q) {
+        const size_t b = sp.begin + q * g.sym + cp;
+        s += spanMean(sq, b, b + n) * static_cast<double>(n);
+        cnt += static_cast<double>(n);
+    }
+    return cnt > 0.0 ? s / cnt : spanMean(sq, sp.begin, sp.end);
+}
+double ltsS(const Air& a, const Span& sp, const OfdmGeom& g) { return bodiesMean(a.clean_sq, sp, g); }
+double ltsF(const Air& a, const Span& sp, const OfdmGeom& g) {
+    return a.faded_sq.empty() ? ltsS(a, sp, g) : bodiesMean(a.faded_sq, sp, g);
+}
+double ltsN(const Air& a, const Span& sp, const OfdmGeom& g) { return bodiesMean(a.noise_sq, sp, g); }
+double ltsTrueSnrDb(const Air& a, const Span& sp, const OfdmGeom& g) { return db(ltsF(a, sp, g) / ltsN(a, sp, g)); }
+double ltsFadeDb(const Air& a, const Span& sp, const OfdmGeom& g) {
+    return a.faded_sq.empty() ? 0.0 : db(ltsF(a, sp, g) / ltsS(a, sp, g));
+}
+
 OfdmGeom ofdmGeometry(const ModemConfig& cfg, Modulation mod, CodeRate rate, int cw) {
     OfdmGeom g;
     g.cfg = cfg;
@@ -282,6 +338,21 @@ std::vector<LtsHit> locateLtsAll(const Air& a, const OfdmGeom& g, const Span& ac
                 const double co = corr(o, w);
                 if (co > best.corr) best = {o, static_cast<LtsKind>(w), co};
             }
+            // Then climb to the peak: the correlation's main lobe is ~fs / B wide (96 samples at
+            // 500 Hz), so the first offset over 0.8 can sit more than 8 samples before it.
+            for (bool moved = true; moved;) {
+                moved = false;
+                for (const size_t o : {best.pos + 1, best.pos > 0 ? best.pos - 1 : best.pos}) {
+                    if (o > last || o == best.pos) continue;
+                    size_t w = 0;
+                    const double co = corr(o, w);
+                    if (co > best.corr) {
+                        best = {o, static_cast<LtsKind>(w), co};
+                        moved = true;
+                        break;
+                    }
+                }
+            }
             // Past a match, the next is at least one LTS later.
             if (out.empty() || best.pos >= out.back().pos + L) out.push_back(best);
             off = best.pos + L;
@@ -350,7 +421,7 @@ double cellsOverInBandDb(const Air& a, const Span& sp, const OfdmGeom& g) {
     for (double v : s) sum += v;
     const double n = static_cast<double>(g.cfg.fft_size);
     const double per_sample = 2.0 * sum / (n * n) / static_cast<double>(std::max<size_t>(1, nsym));
-    return db(per_sample / a.s(sp));
+    return db(per_sample / bodiesMean(a.clean_sq, sp, g));
 }
 
 // The MI-effective SNR (true, dB) of per-carrier true SNRs at constellation `mod`.
@@ -449,6 +520,7 @@ struct Heard {
     std::vector<float> evm;
     std::vector<FrameCarrierReadings> carriers;
     std::vector<DecodeResult> observed;  // frames the decode observer saw (the descriptor, if any)
+    std::vector<snr_scale::ChannelSnr> channel;  // the group's per-member channel SNRs
 };
 
 // The demodulator log since the last call: the meter's 1-LTS fallback and its noise source.
@@ -487,6 +559,7 @@ Heard receive(ModemEngine& rx, const std::vector<float>& heard) {
         h.lts_db = rx.getLastOFDMBroadbandSNR();
         h.evm = rx.getLastGroupEvmSnrFrames();
         h.carriers = rx.getLastGroupFrameCarriers();
+        h.channel = rx.getLastGroupChannelSnrFrames();
     });
     constexpr size_t kChunk = 960;
     for (size_t i = 0; i < heard.size(); i += kChunk) {
@@ -504,6 +577,7 @@ Heard receive(ModemEngine& rx, const std::vector<float>& heard) {
 constexpr float kFloorNoiseDb = -200.0f;
 std::map<std::string, std::vector<double>> g_floor;
 std::map<std::string, double> g_pad_floor;  // the zero pad cells' own floor, predicted
+std::map<std::string, std::vector<double>> g_lts_pair_sdr;  // the TX LTS pairs' SDR, noise-free
 double floorDb(const std::string& fam) {
     const auto it = g_floor.find(fam);
     if (it == g_floor.end() || it->second.empty()) return NAN;
@@ -640,6 +714,69 @@ BurstSpans burstSpans(const Air& a, const OfdmGeom& g, const std::string& fam, f
     return b;
 }
 
+// The channel SNR's truth over a span: the dial (INV-SNR-SCALE-001) - the transmitter's peak power
+// A^2/2 over the noise's own in-band power there, less snr_scale::kPepOverChannelDb - plus, on a
+// fading channel, the fade the span saw (the channel SNR is what the span received).
+double dialTruthDb(const Air& a, const Span& sp, const OfdmGeom& g) {
+    return db(0.5 * static_cast<double>(kRadioPeak) * kRadioPeak / ltsN(a, sp, g)) - snr_scale::kPepOverChannelDb +
+           ltsFadeDb(a, sp, g);
+}
+
+// One LTS meter reading's standard deviation: its noise power from K complex carrier differences
+// (2K real degrees of freedom: var ln = 1 / K), 10 log10(e) / sqrt(K) - 0.61 dB wideband (K = 51),
+// 0.95 dB at 500 Hz (K = 21), the measured per-frame sd.
+double meterSigmaDb(bool narrow) { return 10.0 * std::log10(std::exp(1.0)) / std::sqrt(narrow ? 21.0 : 51.0); }
+
+// A frame's channel SNR against the dial. Every frame's estimate is scored, whatever its status: a
+// frame whose TRUE level lies inside its estimator's certified range is a "channel" row (judged), one
+// outside it a "channel(out)" row (printed). Classifying by the reading instead would keep, near an
+// edge, only the frames that read inside the range - a biased sample (snr_scale.hpp, ChannelSnr). A
+// bound (the reading outside the range) must hold within `bound_tol` dB of its edge: 1 dB plus two
+// of the frame's own standard deviations (a frame just inside the range reads outside it that often).
+int g_bounds = 0, g_bound_violations = 0;
+void scoreChannel(const std::string& fam, const std::string& which, double noise_db, const Air& a,
+                  const Span& sp, const OfdmGeom& g, const snr_scale::ChannelSnr& c, double bound_tol = 1.0) {
+    const double truth = dialTruthDb(a, sp, g);
+    if (!c.estimated()) return;
+    const bool inside = truth >= c.lo_db && truth <= c.hi_db;
+    addRow(fam, inside ? "channel" : "channel(out)", which, noise_db, truth, c.db);
+    if (c.status == snr_scale::ChannelStatus::AtMost || c.status == snr_scale::ChannelStatus::AtLeast) {
+        ++g_bounds;
+        const double edge = c.boundDb();
+        const bool ok = c.status == snr_scale::ChannelStatus::AtMost ? truth <= edge + bound_tol
+                                                                     : truth >= edge - bound_tol;
+        if (!ok) {
+            ++g_bound_violations;
+            std::printf("    %s %s noise %+.0f: channel %s %.2f (read %.2f) but the dial is %.2f\n", fam.c_str(),
+                        which.c_str(), noise_db, snr_scale::channelStatusToString(c.status), edge, c.db, truth);
+        }
+    }
+}
+
+// Per noise level, each family's mean channel-SNR error (published - dial) and the spread across
+// families: what a rung or bandwidth switch moves the channel SNR by on a static channel.
+void channelSpread() {
+    std::map<double, std::map<std::string, std::pair<double, int>>> by;
+    for (const Row& r : rows) {
+        if (r.estimate != "channel") continue;
+        auto& e = by[r.noise_db][r.family];
+        e.first += r.published_db - r.truth_db;
+        ++e.second;
+    }
+    std::printf("== channel SNR, mean error (published - dial) per family; spread across families ==\n");
+    for (const auto& [noise, fams] : by) {
+        double lo = 1e9, hi = -1e9;
+        std::printf("  noise %+5.0f:", noise);
+        for (const auto& [fam, e] : fams) {
+            const double m = e.first / e.second;
+            lo = std::min(lo, m);
+            hi = std::max(hi, m);
+            std::printf("  %s %+.2f (%d)", fam.c_str(), m, e.second);
+        }
+        std::printf("  | spread %.2f dB\n", fams.size() > 1 ? hi - lo : 0.0);
+    }
+}
+
 void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng) {
     OfdmPair p(f);
     const std::string fam = f.name();
@@ -655,6 +792,33 @@ void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng)
     const std::vector<Span>& lts_sp = bs.lts;
     const std::vector<Span>& data_sp = bs.data;
     const size_t m0 = has_desc ? 1 : 0;  // the first member's frame index
+    if (noise_db <= kFloorNoiseDb + 1.0) {
+        // The transmitter's LTS pairs (INV-TX-LTS-REPEAT-001): each frame's two training symbols
+        // leave the TX as one repeated waveform (a group-start marker's negated), so the LTS meter's
+        // difference holds the channel's noise alone. Pair SDR = symbol power over the power of the
+        // symbols' difference, over each symbol's FFT window on the clean render - placed kEarly
+        // samples into the CP, as a receiver places it: the locator's correlation peak on a clipped
+        // LTS jitters by a sample, and a window late by d reads d samples of the next symbol, which
+        // no repeat can match (the receiver's own ISI guard).
+        constexpr size_t kEarly = 8;
+        const size_t n = g.cfg.fft_size;
+        const size_t cp = g.sym - n;
+        for (size_t j = 0; j < lts_sp.size(); ++j) {
+            const size_t b1 = lts_sp[j].begin + cp - kEarly, b2 = lts_sp[j].begin + g.sym + cp - kEarly;
+            double e = 0.0, d_same = 0.0, d_neg = 0.0;
+            for (size_t k = 0; k < n; ++k) {
+                const double x1 = a.clean[b1 + k], x2 = a.clean[b2 + k];
+                e += x1 * x1;
+                d_same += (x1 - x2) * (x1 - x2);
+                d_neg += (x1 + x2) * (x1 + x2);
+            }
+            const double sdr = db(e / std::max(1e-30, std::min(d_same, d_neg)));
+            g_lts_pair_sdr[fam].push_back(sdr);
+            std::printf("  %-20s lts pair %-5s SDR %+.1f dB (%s)\n", fam.c_str(),
+                        j < m0 ? "desc" : ("m" + std::to_string(j - m0)).c_str(), sdr,
+                        d_neg < d_same ? "negated" : "repeated");
+        }
+    }
     const Heard h = receive(p.rx, a.heard);
     const LogCounts lc = readLog();
     if (lc.fallback > 0) {
@@ -677,7 +841,7 @@ void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng)
                       "  (data in-band truth %+.2f; LTS per-cell %+.2f x Nc*df/B = %+.2f; guard-sourced %d/%d)",
                       a.trueSnrDb(data_sp[last]), lt.pooled_db, lt.pooled_db + meterCellToInBandDb(g),
                       lc.guard_source, lc.lts_estimates);
-        addRow(fam, "E7 lts", "last", noise_db, a.trueSnrDb(lts_sp[last]), h.lts_db, extra);
+        addRow(fam, "E7 lts", "last", noise_db, ltsTrueSnrDb(a, lts_sp[last], g), h.lts_db, extra);
         addRow(fam, "E7 vs data", "last", noise_db, a.trueSnrDb(data_sp[last]), h.lts_db);
     }
     // E8 / E9 per member.
@@ -690,12 +854,16 @@ void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng)
         const FrameCarrierReadings* cr =
             i < static_cast<int>(h.carriers.size()) ? &h.carriers[static_cast<size_t>(i)] : nullptr;
         scoreEvm(fam, "m" + std::to_string(i), noise_db, a, data_sp[j], g, f.mod, evm, cr);
+        if (noise_db > kFloorNoiseDb + 1.0 && i < static_cast<int>(h.channel.size())) {
+            scoreChannel(fam, "m" + std::to_string(i), noise_db, a, lts_sp[j], g, h.channel[static_cast<size_t>(i)],
+                         1.0 + 2.0 * meterSigmaDb(f.mode == WaveformMode::OFDM_NARROW));
+        }
     }
     // The descriptor, if the decode observer saw it with readings.
     for (const DecodeResult& r : h.observed) {
         if (!has_desc || !r.success) continue;
         if (r.has_ofdm_broadband_snr_db) {
-            addRow(fam, "E7 lts", "desc", noise_db, a.trueSnrDb(lts_sp[0]), r.ofdm_broadband_snr_db);
+            addRow(fam, "E7 lts", "desc", noise_db, ltsTrueSnrDb(a, lts_sp[0], g), r.ofdm_broadband_snr_db);
         }
         if (r.has_evm_snr_db) {
             const Modulation dm = r.snr_mod != Modulation::AUTO ? r.snr_mod : f.mod;
@@ -706,7 +874,10 @@ void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng)
 
 // ----------------------------------------------------------------------------------------------
 
-void judge(const std::string& family, const std::string& estimate, double lo, double hi, double tol) {
+// `sigma_floor`: the reading's known per-sample standard deviation, used when the sample's own is
+// smaller (one or two readings say nothing about their scatter).
+void judge(const std::string& family, const std::string& estimate, double lo, double hi, double tol,
+           double sigma_floor = 0.0) {
     std::map<double, std::vector<const Row*>> by_level;
     for (const Row& r : rows) {
         if (r.family == family && r.estimate == estimate) by_level[r.noise_db].push_back(&r);
@@ -735,7 +906,7 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
         }
         // The bias bound plus the readings' own sampling error (2 standard errors): one LTS reading
         // per burst from 51 (wideband) or 21 (500 Hz) carrier differences scatters 0.6-0.9 dB.
-        const double allow = tol + 2.0 * sd / std::sqrt(n);
+        const double allow = tol + 2.0 * std::max(sd, sigma_floor) / std::sqrt(n);
         char lim[48];
         std::snprintf(lim, sizeof(lim), " within %.1f + 2 s.e. = %.2f", tol, allow);
         check(std::fabs(e) <= allow, std::string(buf) + lim);
@@ -746,6 +917,15 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
 float typicalDb(std::vector<float> x) {
     sim::normalizeTxBurstForHardware(x, kRadioPeak);
     return 20.0f * std::log10(sim::measureTxBurstInBandRms(x).in_band_typical_rms);
+}
+
+// Every rung of the catalog on both geometries: the span-level table covers what a session can send.
+std::vector<Family> levelFamilies() {
+    std::vector<Family> out;
+    for (WaveformMode mode : {WaveformMode::OFDM_CHIRP, WaveformMode::OFDM_NARROW}) {
+        for (const auto& r : protocol::rung::kOfdm) out.push_back({mode, r.mod, r.rate});
+    }
+    return out;
 }
 
 void txLevels(const std::vector<Family>& fams) {
@@ -763,44 +943,89 @@ void txLevels(const std::vector<Family>& fams) {
                 peak_control::enabled() ? "on" : "off", kRadioPeak);
     std::printf("  CONNECT typical in-band %+.2f dB re 1; a constant envelope at the peak %+.2f dB\n",
                 handshake_db * 1.0, ce_db);
-    std::printf("  %-18s %9s %9s %9s %11s %11s %9s %9s %7s\n", "rung", "LTS-data", "data-CE", "LTS-CE",
-                "below CONN", "catalog", "conv LTS", "conv data", "frames");
+    std::printf("  %-18s %9s %9s %9s %11s %11s %9s %9s %9s %9s\n", "rung", "LTS-data", "data-CE", "LTS-CE",
+                "below CONN", "catalog", "conv LTS", "conv data", "LTS sd", "snr_scale");
+    const int kBursts = std::getenv("TRUTH_LEVEL_BURSTS") ? std::atoi(std::getenv("TRUTH_LEVEL_BURSTS")) : 4;
+    const bool same_payload = std::getenv("TRUTH_SAME_PAYLOAD") != nullptr;
+    const char* only = std::getenv("TRUTH_FAMILY");
     for (const Family& f : fams) {
+        if (only && f.name().find(only) == std::string::npos) continue;
         OfdmPair p(f);
         const OfdmGeom g = ofdmGeometry(p.tx.getConfig(), f.mod, f.rate, p.cw);
-        const auto sent = p.frames(77, f);
-        p.tx.transmitBurst(sent, 4);  // the warm (second) burst is what most of a session sends
-        const std::vector<float> burst = p.tx.transmitBurst(sent, 4);
-        const float typical = typicalDb(burst);
-        const Air a = onAir(burst, -200.0f, rng);
-        const BurstSpans bs = burstSpans(a, g, f.name() + " (TX level)", -200.0f);
-        if (!bs.ok) continue;
-        double lts_p = 0.0, data_p = 0.0, lts_conv = 0.0, data_conv = 0.0;
-        int nl = 0, nd = 0;
-        for (size_t j = bs.has_desc ? 1 : 0; j < bs.lts.size(); ++j) {
-            lts_p += a.s(bs.lts[j]);
-            lts_conv += cellsOverInBandDb(a, bs.lts[j], g);
-            ++nl;
-            data_p += a.s(bs.data[j]);
-            data_conv += cellsOverInBandDb(a, bs.data[j], g);
-            ++nd;
+        p.tx.transmitBurst(p.frames(77, f), 4);  // the warm burst is what most of a session sends
+        double lts_data = 0.0, data_ce = 0.0, below_conn = 0.0, lts_conv = 0.0, data_conv = 0.0;
+        std::vector<double> lts_ce;
+        for (int b = 0; b < kBursts; ++b) {
+            const std::vector<float> burst =
+                p.tx.transmitBurst(p.frames(same_payload ? 77u : 77u + 101u * static_cast<uint32_t>(b), f), 4);
+            const Air a = onAir(burst, -200.0f, rng);
+            const BurstSpans bs = burstSpans(a, g, f.name() + " (TX level)", -200.0f);
+            if (!bs.ok) continue;
+            double lp = 0.0, dp = 0.0, lc = 0.0, dc = 0.0;
+            int n = 0;
+            for (size_t j = bs.has_desc ? 1 : 0; j < bs.lts.size(); ++j, ++n) {
+                lp += ltsS(a, bs.lts[j], g);
+                dp += a.s(bs.data[j]);
+                lc += cellsOverInBandDb(a, bs.lts[j], g);
+                dc += cellsOverInBandDb(a, bs.data[j], g);
+            }
+            if (n == 0) continue;
+            lts_ce.push_back(db(lp / n) - ce_db);
+            if (std::getenv("TRUTH_LEVELS_ONLY")) {
+                // Where the burst's peak sample sits, and each member's LTS level.
+                size_t at = 0;
+                float pk = 0.0f;
+                for (size_t i = 0; i < a.clean.size(); ++i) {
+                    if (std::fabs(a.clean[i]) > pk) { pk = std::fabs(a.clean[i]); at = i; }
+                }
+                std::string where = "outside";
+                for (size_t j = 0; j < bs.lts.size(); ++j) {
+                    if (at >= bs.lts[j].begin && at < bs.lts[j].end) where = "LTS " + std::to_string(j);
+                    if (at >= bs.data[j].begin && at < bs.data[j].end) where = "data " + std::to_string(j);
+                }
+                if (at < bs.lts.front().begin) where = "before frame 0";
+                std::printf("    burst %d: desc %d, %zu frames, peak %.3f at %s; LTS levels", b, bs.has_desc ? 1 : 0,
+                            bs.lts.size(), pk, where.c_str());
+                for (size_t j = 0; j < bs.lts.size(); ++j) std::printf(" %+.2f", db(ltsS(a, bs.lts[j], g)) - ce_db);
+                std::printf("\n");
+            }
+            lts_data += db(lp / dp);
+            data_ce += db(dp / n) - ce_db;
+            below_conn += handshake_db - typicalDb(burst);
+            lts_conv += lc / n;
+            data_conv += dc / n;
         }
-        lts_p /= std::max(1, nl);
-        data_p /= std::max(1, nd);
-        lts_conv /= std::max(1, nl);
-        data_conv /= std::max(1, nd);
-        const size_t frames = bs.lts.size();
+        const double nb = static_cast<double>(lts_ce.size());
+        if (nb == 0) {
+            std::printf("  %-18s no burst located\n", f.name().c_str());
+            ++failures;
+            continue;
+        }
+        double m = 0.0, m2 = 0.0;
+        for (double x : lts_ce) { m += x; m2 += x * x; }
+        m /= nb;
+        const double sd = std::sqrt(std::max(0.0, m2 / nb - m * m));
         const float catalog = f.mode == WaveformMode::OFDM_CHIRP ? tx_level::ofdmBelowHandshakeDb(f.mod, f.rate)
                                                                  : NAN;
-        std::printf("  %-18s %+9.2f %+9.2f %+9.2f %+11.2f %+11.2f %+9.2f %+9.2f %7zu\n", f.name().c_str(),
-                    db(lts_p / data_p), db(data_p) - ce_db, db(lts_p) - ce_db, handshake_db - typical,
-                    catalog, lts_conv, data_conv, frames);
+        snr_scale::SpanId id{snr_scale::Span::OfdmLts, f.mod, f.rate};
+        id.narrow = f.mode == WaveformMode::OFDM_NARROW;
+        const double table = snr_scale::levelDb(id);
+        // The table holds the LTS span's level: on the production TX within 0.15 dB of every burst's
+        // mean here (or 3 burst sd); a linear TX's level is its burst's random crest (one burst
+        // scatters ~0.5 dB), judged within 1.5 dB.
+        const double allow = peak_control::enabled() ? std::max(0.15, 3.0 * sd) : 1.5;
+        const bool ok = std::isfinite(table) && std::fabs(m - table) <= allow;
+        if (!ok) ++failures;
+        std::printf("  %-18s %+9.2f %+9.2f %+9.2f %+11.2f %+11.2f %+9.2f %+9.2f %9.2f %+6.2f %s\n",
+                    f.name().c_str(), lts_data / nb, data_ce / nb, m, below_conn / nb, catalog, lts_conv / nb,
+                    data_conv / nb, sd, table, ok ? "ok" : "FAIL");
     }
     std::printf("  (LTS-data: LTS span over data span in-band power; data-CE / LTS-CE: in-band power under a\n"
                 "   constant envelope at the peak; below CONN: CONNECT typical minus this burst's typical\n"
                 "   in-band level, the catalog's tx_crest_below_handshake_db definition; conv: the occupied\n"
                 "   cells' power over the reference-FIR in-band power of the LTS / data span - how far the\n"
-                "   meter's per-cell x Nc*df/B conversion over-reads the in-band SNR)\n");
+                "   meter's per-cell x Nc*df/B conversion over-reads the in-band SNR; LTS sd: over the bursts;\n"
+                "   snr_scale: ultra/snr_scale.hpp's LTS level, judged within max(0.15, 3 sd))\n");
 }
 
 }  // namespace
@@ -829,6 +1054,10 @@ int main() {
         {WaveformMode::OFDM_NARROW, Modulation::QPSK, CodeRate::R1_2},
         {WaveformMode::OFDM_NARROW, Modulation::QAM16, CodeRate::R2_3},
     };
+    if (std::getenv("TRUTH_LEVELS_ONLY")) {  // the noise-free span levels alone
+        txLevels(levelFamilies());
+        return failures ? 1 : 0;
+    }
     // Noise re the modem reference: true in-band SNR about +35 .. -5 dB on a wideband burst.
     const float levels[] = {-36.0f, -28.0f, -20.0f, -12.0f, -6.0f, 0.0f, 4.0f};
     const char* only = std::getenv("TRUTH_FAMILY");  // a substring of the family name (smoke runs)
@@ -865,13 +1094,19 @@ int main() {
         }
         uint32_t seed = 1;
         for (int b = 0; b < 2; ++b) runBurst(f, kFloorNoiseDb, 1000 + seed++, rng);
+        // TRUTH_BURSTS: bursts per level (statistical certification runs; 2 in CTest).
+        const int bursts = std::getenv("TRUTH_BURSTS") ? std::max(1, std::atoi(std::getenv("TRUTH_BURSTS"))) : 2;
         for (float noise : levels) {
-            for (int b = 0; b < 2; ++b) runBurst(f, noise, seed++, rng);
+            for (int b = 0; b < bursts; ++b) runBurst(f, noise, seed++, rng);
         }
     }
     // The floors: the measured noise-free EVM, the pad cells' predicted share, and what remains (the
     // TX clip's data-cell SDR as the receiver sees it) beside the code's own model of it, D(h) at the
     // rung's chosen headroom (peak_control::chooseHeadroom, the curve tools/peak_control_measure took).
+    // On a fading channel (TRUTH_CHANNEL) only the channel SNR is judged (the floors and the span
+    // levels are the transmitter's, which the static run measures).
+    const bool fading = truthChannel() != nullptr;
+    if (!fading) {
     std::printf("== floors (noise-free EVM, true scale) ==\n");
     std::printf("  %-14s %9s %9s %11s %9s %7s\n", "family", "measured", "pad", "rest (SDR)", "model D", "h");
     for (const Family& f : fams) {
@@ -891,7 +1126,8 @@ int main() {
         std::printf("  %-14s %+9.2f %+9.2f %+11.2f %+9.2f %7.1f\n", f.name().c_str(), fl, pad, rest,
                     choice.sdr_db, choice.h_db);
     }
-    if (!std::getenv("TRUTH_NO_TX_LEVELS")) txLevels(fams);
+    if (!std::getenv("TRUTH_NO_TX_LEVELS")) txLevels(levelFamilies());
+    }
 
     // Each estimate against its own definition (an empty range prints the rows, judges none):
     //   E7  the LTS span's CHANNEL SNR (a power ratio) from +2 dB (BUG-OFDM-LTS-METER-LOW-CENSOR
@@ -906,19 +1142,42 @@ int main() {
     //   E9  the per-carrier and MI-effective readings: decoding SNRs too, against per-carrier channel
     //       truths, so judged on a linear TX only; dense rungs from +10 dB.
     const bool linear_tx = !peak_control::enabled();
-    std::printf("== judged (%s TX) ==\n", linear_tx ? "linear" : "production, peak-controlled");
+    std::printf("== judged (%s TX%s%s) ==\n", linear_tx ? "linear" : "production, peak-controlled",
+                fading ? ", channel " : "", fading ? truthChannel() : "");
     for (const Family& f : fams) {
         if (only && f.name().find(only) == std::string::npos) continue;
         const std::string fam = f.name();
         const bool dense = f.mod == Modulation::QAM16 || f.mod == Modulation::QAM32 || f.mod == Modulation::QAM64;
         const bool narrow = f.mode == WaveformMode::OFDM_NARROW;
+        if (!fading) {
         judge(fam, "E7 lts", 2.0, linear_tx ? 40.0 : (narrow ? 20.0 : 28.0), 1.0);
         judge(fam, "E7 vs data", 1.0, 0.0, 1.0);
         judge(fam, "E8 vs SNDR", dense ? 10.0 : -3.0, 40.0, 1.0);
         judge(fam, "E8 evm(true)", 1.0, 0.0, 1.0);
         judge(fam, "E9 carrier", linear_tx ? (dense ? 10.0 : -3.0) : 1.0, linear_tx ? 40.0 : 0.0, 1.0);
         judge(fam, "E9 effective", linear_tx ? (dense ? 10.0 : -3.0) : 1.0, linear_tx ? 40.0 : 0.0, 1.0);
+        }
+        // The one channel SNR (INV-SNR-SCALE-001) against the dial, wherever the meter rates it measured.
+        // Rows whose true level lies inside the meter's certified range (scoreChannel); one reading's
+        // scatter: the meter's (meterSigmaDb) and on a linear TX the burst's own level around the
+        // table's mean (~0.5 dB, its random crest).
+        const double s_meter = meterSigmaDb(narrow);
+        const double s_level = linear_tx ? 0.5 : 0.0;
+        judge(fam, "channel", -60.0, 80.0, 1.0, std::sqrt(s_meter * s_meter + s_level * s_level));
     }
+    // The LTS pairs leave the transmitter as repeats (INV-TX-LTS-REPEAT-001): the meter's noise-free
+    // floor is the pair SDR, which must sit well above the meter's certified range (+40 dB).
+    for (const auto& [fam, v] : g_lts_pair_sdr) {
+        if (v.empty()) continue;
+        const double worst = *std::min_element(v.begin(), v.end());
+        const bool ok = worst >= 50.0;
+        if (!ok) ++failures;
+        std::printf("[%s] %s LTS pair SDR: worst %.1f dB over %zu pairs (>= 50 dB)\n", ok ? "PASS" : "FAIL",
+                    fam.c_str(), worst, v.size());
+    }
+    channelSpread();
+    std::printf("channel bounds: %d, %d violated\n", g_bounds, g_bound_violations);
+    if (g_bound_violations > 0) ++failures;
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

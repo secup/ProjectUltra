@@ -20,6 +20,7 @@
 //   auto samples = encoder.encodeFrame(frame_data);
 //   audio_output(samples);
 
+#include "ultra/peak_control.hpp"
 #include "waveform/waveform_interface.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ultra/papr_reduction.hpp"
@@ -119,6 +120,19 @@ public:
     // the transmit chain to put the chirp at the burst's peak after its filter
     // (INV-MCDPSK-CHIRP-PEAK-001). Reading it clears it.
     size_t takeMcDpskChirpSpan() { return std::exchange(last_mcdpsk_chirp_span_, size_t{0}); }
+    // The spans of the last encoded OFDM frame or burst that hold a sync chirp (a full chirp+LTS
+    // preamble's chirp: a session's first groups, a resend's or a switch's anchor, a lone frame), in
+    // its returned samples. Peak control references its clip level to the OFDM symbols alone and the
+    // chirps go out at the burst's peak (INV-TX-CLIP-REFERENCE-001). Reading them clears them.
+    std::vector<peak_control::SampleRange> takeOfdmChirpSpans() {
+        return std::exchange(last_ofdm_chirp_spans_, {});
+    }
+    // The LTS pairs of the same output (each OFDM frame's two training symbols, a group-start
+    // marker's with sign -1): peak control leaves each pair an exact repeat, so the receiver's LTS
+    // meter reads the channel's noise and not the clip's (INV-TX-LTS-REPEAT-001). Reading clears.
+    std::vector<peak_control::RepeatPair> takeOfdmLtsRepeats() {
+        return std::exchange(last_ofdm_lts_repeats_, {});
+    }
     // The (modulation, code rate) the last encodeFrame call sent at: the data mode, or the control
     // profile for a control frame (ModemEngine keys a single frame's peak-control headroom on it).
     Modulation lastFrameModulation() const { return last_frame_mod_; }
@@ -326,6 +340,15 @@ private:
     bool handshake_fast_once_ = false;
     bool last_frame_handshake_fast_ = false;
     size_t last_mcdpsk_chirp_span_ = 0;
+    std::vector<peak_control::SampleRange> last_ofdm_chirp_spans_;  // takeOfdmChirpSpans()
+    std::vector<peak_control::RepeatPair> last_ofdm_lts_repeats_;   // takeOfdmLtsRepeats()
+    // The chirp part of an OFDM full preamble (everything ahead of its two-symbol LTS); 0 when the
+    // waveform has no separate data preamble.
+    size_t ofdmChirpLength(const Samples& full_preamble);
+    // Records the LTS pair that ends a preamble at `preamble_end` in the output (an OFDM waveform
+    // with a data preamble only; every OFDM preamble ends with its two LTS symbols).
+    void noteOfdmLtsPair(std::vector<peak_control::RepeatPair>& out, size_t preamble_end,
+                         size_t preamble_len, bool group_start_marker);
     std::vector<Bytes> last_burst_wire_frames_;  // lastBurstWireFrames()
     Modulation last_frame_mod_ = Modulation::AUTO;
     CodeRate last_frame_rate_ = CodeRate::R1_4;

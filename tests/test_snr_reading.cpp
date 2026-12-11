@@ -45,8 +45,8 @@ int main() {
     const float qpsk12 = tx_level::readingBelowChannelDb(ReadingLevel::Ofdm, Modulation::QPSK,
                                                          CodeRate::R1_2);
     std::printf("OFDM QPSK R1/2 reads %.2f dB under the channel\n", qpsk12);
-    check(!peak_control::enabled() || near(qpsk12, 5.4f - 2.83f, 0.01f),
-          "OFDM QPSK R1/2 reads 2.57 dB under the channel (its catalog crest gap -2.83 from the CONNECT)");
+    check(!peak_control::enabled() || near(qpsk12, 5.4f - 3.34f, 0.01f),
+          "OFDM QPSK R1/2 reads 2.06 dB under the channel (its catalog crest gap -3.34 from the CONNECT)");
     check(std::isnan(tx_level::readingBelowChannelDb(ReadingLevel::Ofdm, Modulation::DBPSK,
                                                      CodeRate::R1_2)),
           "an off-catalog OFDM rung has no offset");

@@ -67,6 +67,11 @@ struct OFDMDemodulator::Impl {
     // unlike estimated_snr_linear, this must not feed LLR scaling.
     bool last_snr_db_estimate_valid = false;
     float last_snr_db_estimate = 0.0f;
+    // The LTS meter's reading of THIS physical frame (processPresynced pass), not carried over from
+    // an earlier frame: the frame's channel SNR is derived from it (ultra/snr_scale.hpp). A pass
+    // whose LTS published nothing has none (BUG-OFDM-FAILED-MEMBER-READING's stale reading).
+    bool lts_frame_reading_valid = false;
+    float lts_frame_reading_db = 0.0f;
 
     // ── Radio-agnostic decision-directed EVM SNR ──
     // Measured from the scatter of the equalized DATA constellation around its own
@@ -349,6 +354,13 @@ struct OFDMDemodulator::Impl {
     void updateLastSNREstimate(float signal_power, float noise_power, float alpha);
     // The LTS meter's per-carrier -> in-band conversion for this geometry (cached on it).
     double ltsMeterInBandGainDb() const;
+    // Each data carrier's reference-filter power response |H_ref(f_c)|^2, in data_carrier_indices
+    // order: the meter's signal is the response-weighted mean of the carriers' powers.
+    const std::vector<float>& ltsMeterDataCarrierWeights() const;
+    mutable std::vector<float> lts_meter_weights_;
+    mutable uint32_t lts_meter_weights_key_fft_ = 0;
+    mutable uint32_t lts_meter_weights_key_fc_ = 0;
+    mutable std::vector<int> lts_meter_weights_key_idx_;
     mutable double lts_meter_gain_db_ = 0.0;
     mutable uint32_t lts_meter_gain_key_fft_ = 0;
     mutable uint32_t lts_meter_gain_key_nc_ = 0;

@@ -137,7 +137,8 @@ float thresholdOnFramesOfRungDb(float eta_b_db, const Choice& a, const Choice& b
     return static_cast<float>(-10.0 * std::log10(inv_e));
 }
 
-Result apply(std::vector<float>& x, float h_db, float fs, float lo_hz, float hi_hz) {
+Result apply(std::vector<float>& x, float h_db, float fs, float lo_hz, float hi_hz,
+             const std::vector<SampleRange>& not_reference, const std::vector<RepeatPair>& repeats) {
     Result r;
     r.h_db = h_db;
     if (x.empty() || !(h_db >= 0.0f)) return r;
@@ -162,6 +163,13 @@ Result apply(std::vector<float>& x, float h_db, float fs, float lo_hz, float hi_
         i = j;
     }
 
+    // The level reference: the active, non-silent samples outside `not_reference`.
+    std::vector<uint8_t> reference(x.size(), 1);
+    for (size_t i = 0; i < x.size(); ++i) reference[i] = silent[i] ? 0 : 1;
+    for (const auto& r : not_reference) {
+        for (size_t i = r.begin; i < std::min(r.end, x.size()); ++i) reference[i] = 0;
+    }
+
     const size_t L = nextPow2(2 * x.size());
     std::vector<Cx> z(L, Cx(0.0f, 0.0f));
     for (size_t i = 0; i < x.size(); ++i) z[i] = Cx(x[i], 0.0f);
@@ -175,7 +183,7 @@ Result apply(std::vector<float>& x, float h_db, float fs, float lo_hz, float hi_
         double sum = 0.0, pk = 0.0;
         size_t n = 0;
         for (size_t i = a; i < e; ++i) {
-            if (silent[i]) continue;
+            if (!reference[i]) continue;
             const double p = std::norm(v[i]);
             sum += p;
             pk = std::max(pk, p);
@@ -198,6 +206,33 @@ Result apply(std::vector<float>& x, float h_db, float fs, float lo_hz, float hi_
         fftInPlace(z, true);
         maskBand(z, fs, lo_hz, hi_hz);
         fftInPlace(z, false);
+    }
+    // The training pairs as exact repeats (RepeatPair): on the analytic signal, a passband shift of
+    // d samples of a repeated baseband block is the block times exp(j 2 pi f_c d / fs).
+    auto repeatPairs = [&] {
+        for (const auto& p : repeats) {
+            if (p.len == 0 || p.dst <= p.src || p.dst + p.len > x.size()) continue;
+            const double turns = static_cast<double>(p.carrier_hz) * static_cast<double>(p.dst - p.src) /
+                                 static_cast<double>(fs);
+            const double ph = 2.0 * M_PI * (turns - std::floor(turns));
+            const Cx rot = Cx(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph))) * p.sign;
+            for (size_t i = 0; i < p.len; ++i) z[p.dst + i] = z[p.src + i] * rot;
+        }
+    };
+    if (!repeats.empty()) {
+        // Repeat, band-limit, repeat. The copy meets its neighbours with a step the size of the old
+        // difference (the pair SDR, 21-28 dB on a QPSK R1/2 clip); band-limited, that step rings back
+        // through the whole copy (one repeat + band limit leaves the pair SDR within ~3 dB of the
+        // clip's own: the brickwall's tails decay as 1/n), so the last word is the copy: the pair is
+        // exact and the step stays on air - a one-sample transient per frame at the pair's two ends,
+        // about the clip's distortion in size. Modelled on a 4-frame QPSK burst at h = 1 dB (Welch,
+        // Hann): energy outside the carriers -50.6 -> -43.5 dB of the in-band energy, all of it inside
+        // the SSB passband next to the band edges, below any radio's own IMD; CTest PeakControl bounds it.
+        repeatPairs();
+        fftInPlace(z, true);
+        maskBand(z, fs, lo_hz, hi_hz);
+        fftInPlace(z, false);
+        repeatPairs();
     }
     const auto post = crest(z).second;
     r.post_crest_db = post > 0.0 ? static_cast<float>(10.0 * std::log10(post)) : 0.0f;

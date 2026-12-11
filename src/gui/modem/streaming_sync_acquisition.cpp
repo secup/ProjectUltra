@@ -1,5 +1,6 @@
 // StreamingDecoder module
 
+#include "ultra/snr_scale.hpp"
 #include "streaming_decoder.hpp"
 #include "sync/acquisition_mode.hpp"
 #include "streaming_decode_policy.hpp"
@@ -77,6 +78,11 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     // 0 dB of excess. Without that no MC-DPSK DATA frame below a physical 0 dB (DQPSK at in-band
     // ~1-3 dB) carried one, and the follow, which crosses up only on a physically bounded reading,
     // never crossed from DQPSK (BUG-PHYSICAL-SNR-PRESENCE-GATE-ON-DECODED).
+    // The physical span reading the frame's channel SNR is derived from (NaN: none), and its span.
+    float channel_span_db = std::numeric_limits<float>::quiet_NaN();
+    bool channel_on_training = false;
+    bool channel_control = false;
+    Modulation channel_mod = Modulation::AUTO;
     if (!is_ofdm && waveform_) {
         const Modulation mod = result.decoded_mcdpsk_mod != Modulation::AUTO
                                    ? result.decoded_mcdpsk_mod
@@ -96,7 +102,11 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
             notePhysicalSnrSample(mcDpskPhysicalSampleOf(result, phys));  // §5: distribution ring
             result.has_physical_snr_db = std::isfinite(phys);
             result.physical_snr_db = phys;
+            channel_span_db = chosen.span_db;
+            channel_on_training = dpsk_control && training.measured;
         }
+        channel_control = dpsk_control;
+        channel_mod = mod;
     }
     result.sync_correlation = sync_correlation_;
     result.sync_quality_db = result.snr_db;
@@ -108,6 +118,17 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
         populateOfdmDecodeMetrics(result, channel_evidence_ok);
     } else {
         populateMcDpskDecodeMetrics(result, residual_cfo_hz);
+        if (waveform_) {
+            // A decoded 16-FSK frame's data-aided reading is its payload's channel SNR too (never
+            // clipped), certified lower than the physical: on its own span's scale (it is published
+            // on the DPSK scale, kMfskOverDbpskReadingDb under it).
+            const float mfsk_data_aided =
+                (result.success && isMfskModulation(channel_mod) && result.has_mcdpsk_data_aided_snr_db)
+                    ? result.mcdpsk_data_aided_snr_db + kMfskOverDbpskReadingDb
+                    : std::numeric_limits<float>::quiet_NaN();
+            result.channel_snr = snr_scale::mcDpskChannel(channel_span_db, channel_on_training, channel_mod,
+                                                         channel_control, mfsk_data_aided);
+        }
     }
 }
 
@@ -147,8 +168,17 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
         result.snr_source = SNRSource::OFDM_BROADBAND;
         result.snr_mod = waveform_->getModulation();
         result.snr_rate = waveform_->getCodeRate();
+
         last_ofdm_broadband_snr_db_valid_.store(true);
         last_ofdm_broadband_snr_db_.store(result.ofdm_broadband_snr_db);
+    }
+    // The frame's channel SNR: its own LTS reading (none carried over from an earlier frame), at its
+    // burst's rung level (the whole burst is clipped at the rung's headroom).
+    float lts_frame_db = 0.0f;
+    if (waveform_->frameLtsSnrDb(lts_frame_db)) {
+        result.channel_snr = snr_scale::ofdmChannel(lts_frame_db, waveform_->getModulation(),
+                                                    waveform_->getCodeRate(),
+                                                    mode_ == protocol::WaveformMode::OFDM_NARROW);
     }
     // Frame-local EVM provenance is independent of whether the broadband
     // estimator happened to publish.  Always overwrite validity so a failed

@@ -3,6 +3,7 @@
 // ModemEngine - Main modem interface class
 // Handles TX/RX audio processing with OFDM and DPSK modulation
 
+#include "ultra/peak_control.hpp"
 #include "modem_types.hpp"
 #include "ultra/types.hpp"
 #include "ultra/log_prefix.hpp"
@@ -142,6 +143,8 @@ public:
     // group callback (NaN where unmeasured). Decode-thread / group-callback scope.
     std::vector<float> getLastGroupEvmSnrFrames() const;
     std::vector<FrameCarrierReadings> getLastGroupFrameCarriers() const;
+    // The group's frames' channel SNRs (INV-SNR-SCALE-001), the same scope.
+    std::vector<snr_scale::ChannelSnr> getLastGroupChannelSnrFrames() const;
     // The group's frames' within-frame pilot magnitude variation (-1 where unmeasured).
     std::vector<float> getLastGroupTemporalCvFrames() const;
     bool getDopplerCoherenceValid() const;
@@ -922,15 +925,32 @@ private:
     // passes a shorter lead-in (ACKs are tiny + low PA-thermal) — see transmitToneBurstAck.
     // lead_in_fill (optional): settling fill written over the END of the lead-in (key-up
     // airtime unchanged); see StreamingEncoder::settlingLeadInFill.
-    void applyPeakControl(std::vector<float>& samples) const;
+    // not_reference: samples outside the waveform's own symbols (an OFDM burst's chirps, the
+    // lead-in), left out of the clip's level reference (INV-TX-CLIP-REFERENCE-001).
+    // repeats: the OFDM LTS pairs left exact repeats by the clip (INV-TX-LTS-REPEAT-001).
+    void applyPeakControl(std::vector<float>& samples,
+                          const std::vector<peak_control::SampleRange>& not_reference = {},
+                          const std::vector<peak_control::RepeatPair>& repeats = {}) const;
     // The wideband coherent OFDM clip at the headroom of rung (mod, rate).
-    void applyOfdmPeakControl(std::vector<float>& samples, Modulation mod, CodeRate rate) const;
+    void applyOfdmPeakControl(std::vector<float>& samples, Modulation mod, CodeRate rate,
+                              const std::vector<peak_control::SampleRange>& not_reference = {},
+                              const std::vector<peak_control::RepeatPair>& repeats = {}) const;
     void applyControlPeakControl(std::vector<float>& samples) const;
     // INV-MCDPSK-CHIRP-PEAK-001: the final MC-DPSK burst's leading dual chirp (chirp_span samples
     // after the lead-in) at the peak of the rest of the burst, then the burst back at the transmit
     // peak. Runs after the TX filter and the clip, on the waveform the transmitter sees.
     void liftMcDpskChirpToBurstPeak(std::vector<float>& burst, size_t chirp_span,
                                     size_t lead_in_samples) const;
+    // The same for an OFDM burst's or frame's sync chirps (encoder spans, already offset by the
+    // lead-in): each at the peak of the rest of the burst, then the burst back at the transmit peak.
+    // A chirp is constant-envelope: at the peak it carries the most energy the transmitter allows.
+    void liftChirpSpansToBurstPeak(std::vector<float>& burst,
+                                   const std::vector<peak_control::SampleRange>& chirps) const;
+    // The OFDM chirp spans in the shaped audio and the clip's non-reference set (chirps + lead-in).
+    static std::vector<peak_control::SampleRange> offsetSpans(
+        const std::vector<peak_control::SampleRange>& spans, size_t offset);
+    static std::vector<peak_control::RepeatPair> offsetRepeats(
+        const std::vector<peak_control::RepeatPair>& pairs, size_t offset);
     // lead_in_samples_out: where the signal starts in the returned burst (the chirp lift's origin).
     std::vector<float> postProcessTx(const std::vector<float>& samples,
                                      int lead_in_ms = -1, int tail_ms = -1,

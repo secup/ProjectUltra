@@ -129,6 +129,11 @@ struct DecodeResult {
     // waveform measured one: per-reading physical evidence for the waveform-follow pick.
     bool has_physical_snr_db = false;
     float physical_snr_db = 0.0f;
+    // The frame's CHANNEL SNR on the one scale (INV-SNR-SCALE-001, ultra/snr_scale.hpp): the same
+    // number whichever waveform carried the frame - its physical span reading (MC-DPSK) or its LTS
+    // meter reading (OFDM) less that span's level under the transmitter's peak, on the dial's scale.
+    // A reading outside its estimator's certified range is a bound (status at_most / at_least).
+    snr_scale::ChannelSnr channel_snr;
     // #58 BUG-CONNECT-SNR-VARIANCE: both MC-DPSK in-band estimates, surfaced so
     // consumers/tests can compare spreads. training = ~170 ms preamble snapshot
     // (ONE fade state); data_aided = whole-frame differential estimate
@@ -193,6 +198,7 @@ inline SnrReading frameSnrReading(const DecodeResult& r) {
         out.mod = r.decoded_mcdpsk_mod;
     }
     if (r.has_physical_snr_db && std::isfinite(r.physical_snr_db)) out.physical_db = r.physical_snr_db;
+    out.channel = r.channel_snr;
     return out;
 }
 
@@ -898,6 +904,11 @@ public:
     }
     const std::vector<FrameCarrierReadings>& getLastGroupFrameCarriers() const {
         return last_group_frame_carriers_;  // decode-thread/group-callback scope
+    }
+    // The group's frames' channel SNRs (DecodeResult::channel_snr, INV-SNR-SCALE-001; not_measured
+    // where a frame measured none). Decode-thread / group-callback scope.
+    const std::vector<snr_scale::ChannelSnr>& getLastGroupChannelSnrFrames() const {
+        return last_group_channel_snr_frames_;
     }
     // The group's frames' within-frame channel motion (normalized lag-1 autocovariance of each
     // carrier's pilot |H|, OFDMDemodulator getLastPilotTemporalAutocov; -1 where unmeasured).
@@ -2264,6 +2275,7 @@ private:
     // The same frames' carriers (DecodeResult::frame_carriers; empty where unmeasured).
     std::vector<FrameCarrierReadings> last_group_frame_carriers_;
     std::vector<float> last_group_temporal_cv_frames_;
+    std::vector<snr_scale::ChannelSnr> last_group_channel_snr_frames_;
     std::vector<size_t> last_group_evm_carrier_counts_;
     void finalizeGroupEvmSnr(bool geometry_proven, int expected_physical_frames);
     // GEOMETRIC ACK GATE: absolute sample at which the burst currently

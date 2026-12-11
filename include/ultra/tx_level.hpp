@@ -19,7 +19,8 @@
 //
 // History: one constant, -2.9 dB, stood for every rung until 2026-12-10 (GUI-measured on QPSK
 // sessions); the GUI then learned an average over whatever rungs it had sent. The rungs span
-// -3.1 dB (QPSK R1/4) to +1.0 dB (64QAM R3/4).
+// -3.8 dB (QPSK R1/4) to -0.5 dB (64QAM R3/4) (2026-12-11; -3.1 to +1.0 before the clip reference
+// left out the chirp anchor).
 
 #include "protocol/rung_catalog.hpp"
 #include "ultra/peak_control.hpp"
@@ -44,8 +45,10 @@ inline float ofdmBelowHandshakeDb(Modulation mod, CodeRate rate) {
     // GUI-gate TX recordings with whitened control frames (2026-11-10). A diagnostic switch
     // (ULTRA_PEAK_CONTROL=0), not re-measured per rung.
     if (!peak_control::enabled()) return 1.0f;
-    // CTest TxLevelModel, 2026-12-10 (VE2ABC -> W1AW, three full frames per burst, second burst);
-    // held in the rung catalog.
+    // CTest TxLevelModel, 2026-12-11 (VE2ABC -> W1AW, three full frames per burst, second burst);
+    // held in the rung catalog. Re-measured after the clip stopped counting the chirp anchor in its
+    // reference (INV-TX-CLIP-REFERENCE-001: an anchored burst is clipped as hard as a chirpless one,
+    // 0.5-1.4 dB more than before) and the LTS pairs left it exact (INV-TX-LTS-REPEAT-001).
     if (const auto* r = protocol::rung::ofdm(protocol::rung::ofdmId(mod, rate))) {
         return r->tx_crest_below_handshake_db;
     }

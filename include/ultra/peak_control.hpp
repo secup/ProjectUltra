@@ -98,11 +98,44 @@ struct Result {
     float post_crest_db = 0.0f;
 };
 
+// A half-open range of samples [begin, end).
+struct SampleRange {
+    size_t begin = 0;
+    size_t end = 0;
+};
+
+// A training pair the receiver measures noise on by repetition - an OFDM frame's two LTS symbols,
+// whose difference is the LTS meter's noise. Without care the clip and its band limit leave the two
+// symbols different (each catches the band limit's ringing from different neighbours), and the
+// meter counts that difference as channel noise: it floored at 27-38 dB wideband and 21-30 dB at
+// 500 Hz on a noise-free channel (BUG-OFDM-LTS-METER-CLIP-FLOOR). After the clip, the samples
+// [dst, dst + len) are made sign x those of [src, src + len), advanced by the mixer's phase over
+// the gap (2 pi carrier_hz (dst - src) / fs; a whole number of turns on the production geometries):
+// the pair leaves the transmitter as one repeated waveform, the clip's distortion included, so the
+// LTS difference holds the channel's noise alone (INV-TX-LTS-REPEAT-001).
+struct RepeatPair {
+    size_t src = 0;
+    size_t dst = 0;  // > src
+    size_t len = 0;
+    float sign = 1.0f;        // -1: a group-start marker pair (first symbol negated)
+    float carrier_hz = 0.0f;  // the modulator's mixer frequency
+};
+
 // Clip-and-filter `samples` (real audio at fs) in place: envelope threshold h_db above the RMS
 // envelope of the active (non-silent) span, 5 passes with overshoot 1, 1.25, 1.5, 1.75, 2, each
 // followed by a band limit to [lo_hz, hi_hz]. The overall level is not renormalized (the TX
 // peak-normalizes afterwards).
-Result apply(std::vector<float>& samples, float h_db, float fs, float lo_hz, float hi_hz);
+// `not_reference`: samples left out of the RMS the threshold is set from (still clipped). h is
+// defined over the waveform's own symbols (the curves were measured on them), so a burst's sync chirp
+// and its settling lead-in are left out: with them in, a burst carrying the 1.2 s chirp anchor was
+// clipped up to 2 dB less than the same rung without it (INV-TX-CLIP-REFERENCE-001).
+// `repeats`: training pairs made exact repeats after the clip (RepeatPair): repeated, band-limited
+// once more, repeated again. Exact on air; the copy's two ends meet their neighbours with a
+// one-sample step about the clip's distortion in size (energy outside the carriers -50.6 -> -43.5 dB
+// on a modelled QPSK R1/2 burst), inside the SSB passband.
+Result apply(std::vector<float>& samples, float h_db, float fs, float lo_hz, float hi_hz,
+             const std::vector<SampleRange>& not_reference = {},
+             const std::vector<RepeatPair>& repeats = {});
 
 // ULTRA_PEAK_CONTROL (read once). It covers OFDM_NARROW data bursts and single frames too.
 bool enabled();

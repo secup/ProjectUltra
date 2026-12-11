@@ -1523,6 +1523,10 @@ float OFDMChirpWaveform::estimatedSNR() const {
     return last_snr_;
 }
 
+bool OFDMChirpWaveform::frameLtsSnrDb(float& db) const {
+    return demodulator_ && demodulator_->frameLtsSnrDb(db);
+}
+
 bool OFDMChirpWaveform::hasLastOFDMBroadbandSNREstimate() const {
     return demodulator_ && demodulator_->hasLastOFDMBroadbandSNREstimate();
 }

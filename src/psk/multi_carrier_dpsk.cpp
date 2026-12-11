@@ -1566,8 +1566,8 @@ void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
         // 16-FSK-F burst at a fade crest caps the selection ~6 dB high and commands OFDM at
         // ITU Good -2..-5 dB).
         const float scale_db = config_.isMfsk() ? kMfskOverDbpskReadingDb : 0.0f;
-        physical_payload_.db =
-            static_cast<float>(10.0 * std::log10((rx_power - p_n) / p_n)) - scale_db;
+        physical_payload_.span_db = static_cast<float>(10.0 * std::log10((rx_power - p_n) / p_n));
+        physical_payload_.db = physical_payload_.span_db - scale_db;
         physical_payload_.measured = true;
         physical_payload_.present = rx_power > 2.0 * p_n;
     }
@@ -1782,6 +1782,7 @@ void MultiCarrierDPSKDemodulator::updateTrainingSNREstimate(SampleSpan training)
         if (p_n > 0.0 && rx_power > p_n) {
             physical_training_.db = static_cast<float>(
                 10.0 * std::log10((rx_power - p_n) / p_n));
+            physical_training_.span_db = physical_training_.db;
             physical_training_.measured = true;
             physical_training_.present = rx_power > 2.0 * p_n;  // the presence test
         }

@@ -229,6 +229,8 @@ public:
     // accessor name is historical. Non-OFDM waveforms return false and keep
     // their chirp-derived SNR path.
     virtual bool hasLastOFDMBroadbandSNREstimate() const { return false; }
+    // OFDM: the LTS meter's reading of the frame just processed (none carried from an earlier frame).
+    virtual bool frameLtsSnrDb(float& /*db*/) const { return false; }
     virtual float getLastOFDMBroadbandSNREstimate() const { return 0.0f; }
 
     // Radio-agnostic decision-directed EVM SNR (dB) from the equalized data
