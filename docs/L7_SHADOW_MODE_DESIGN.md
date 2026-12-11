@@ -144,7 +144,11 @@ diffs by code, the first divergence in full, and the counterfactual estimate's s
 
 - **D1:** the types plus `ObservationExtractor` over the existing records, offline only. Test: the extractor
   emits one observation per golden `ack` line.
-- **D2:** `ProductionMirror` matches every golden. This proves §4 and lists the missing inputs.
+- **D2:** `ProductionMirror` matches every golden. This proves §4 and lists the missing inputs. Done 2026-12-10 as an extraction, not
+  a copy (win/l7-d2-authority): production's rung decision became `OfdmRateAuthority`
+  (`src/protocol/ofdm_rate_authority.{hpp,cpp}`) and the mirror (`tests/test_l7_mirror.cpp`) runs that same
+  class on the observations: 18 match, 0 diff, 14 not modelled (FINAL hold, up-crossings, MC-DPSK) over the
+  32 recorded ACKs. MISSING_INPUT: the latent seed rung (not recorded at connect).
 - **D3 (after the SNR rework):** the `FrameSnr` record, re-recorded fixtures, the mirror still matching.
 - **D4:** the first candidate (the parent design's evidence rule), with the reason-coded report.
 - **D5 (after the rework frees `connection.cpp`):** the online tap and its journal line, GUI gate runs with
