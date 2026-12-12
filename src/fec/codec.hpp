@@ -56,8 +56,9 @@ struct DecodeOutcome {
 // sends every systematic and parity bit (rate 1/3) and then one more copy of each.
 bool isValid(const CodeSpec& spec);
 
-// One code's tables and decoder workspace, built once per session configuration. encode and
-// decode allocate nothing, so they run on the receiver's real-time path.
+// One code's tables and workspaces, built once per session configuration. encode and decode
+// allocate nothing, so they run on the receiver's real-time path. Each has its own workspace: one
+// thread may encode while another decodes, but neither call is reentrant.
 class Codec {
    public:
     explicit Codec(const CodeSpec& spec);  // spec must be isValid
