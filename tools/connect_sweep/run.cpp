@@ -8,6 +8,7 @@
 
 #include "base/units.hpp"
 #include "connect_sweep/row.hpp"
+#include "dsp/resampler.hpp"
 #include "engine/station_core.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
@@ -152,6 +153,16 @@ RunResult resultOf(const End& a, const End& b, double a_ppm, double b_ppm) {
 }
 
 }  // namespace
+
+bool clockFits(double clock_ppm) {
+    for (const double sign : {-1.0, 1.0}) {
+        const double step = 1.0 + sign * clock_ppm / 2.0 * 1e-6;  // stationConfig's card
+        if (!(step > 0.0) || std::abs(step - 1.0) > dsp::kMaxStepOffset ||
+            std::abs(1.0 / step - 1.0) > dsp::kMaxStepOffset)
+            return false;
+    }
+    return true;
+}
 
 RunResult runConnect(const Cell& cell, std::uint64_t seed) {
     const std::array<sim::StationConfig, 2> configs{stationConfig(cell, -1.0),
