@@ -30,17 +30,25 @@ class CopyCombiner {
     std::optional<JoinedCopies> join(std::size_t shape, std::size_t epoch,
                                      const phy::SoftSymbols& symbols,
                                      std::span<const float> llrs) const;
-    // Keeps a refused reception of acceptance `epoch` (receptions join only within one), dropping
-    // that shape and epoch's oldest beyond kHeldCopies.
-    void hold(std::size_t shape, std::size_t epoch, phy::SoftSymbols symbols,
-              std::vector<float> llrs);
-    // Forgets the held receptions a decoded join used.
+    // Holds a reception refused as `shape` under acceptance `epoch` (receptions join only within
+    // one), provisionally: its frame may still decode as a longer shape, and a later copy may need
+    // it before then. Returns its id.
+    std::size_t hold(std::size_t shape, std::size_t epoch, phy::SoftSymbols symbols,
+                     std::vector<float> llrs);
+    // Every shape refused these receptions' frame: they stay, the oldest confirmed beyond
+    // kHeldCopies of their shape and epoch dropped. A misreading held provisionally never pushes
+    // a real copy out.
+    void confirm(std::span<const std::size_t> held_ids);
+    // Forgets held receptions: the ones a decoded join used, or a decoded frame's misreadings.
+    // Ids already gone are ignored.
     void forget(std::span<const std::size_t> held_ids);
+    // Receptions held, provisional or confirmed.
+    std::size_t size() const { return held_.size(); }
     // Forgets the receptions of epochs before `epoch`.
     void forgetEpochsBefore(std::size_t epoch);
-    // Refused receptions kept per shape. Each further copy adds less (two give up to 3 dB, four
-    // 6 dB) while every held one costs a match test per failure, and a call that is not through
-    // after four sends of its Connect is better retried by its operator.
+    // Confirmed receptions kept per shape and epoch. Each further copy adds less (two give up to 3
+    // dB, four 6 dB) while every held one costs a match test per failure, and a call that is not
+    // through after four sends of its Connect is better retried by its operator.
     static constexpr std::size_t kHeldCopies = 3;
     // Independent codewords reach this z with probability 1e-4 (the N(0, 1) tail). Frames that
     // share structure match far more often: two Connects of one pair that differ in their seq
@@ -56,6 +64,7 @@ class CopyCombiner {
         std::size_t epoch;
         phy::SoftSymbols symbols;
         std::vector<float> llrs;
+        bool confirmed = false;
     };
     std::vector<Held> held_;  // oldest first
     std::size_t next_id_ = 0;

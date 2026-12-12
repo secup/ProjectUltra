@@ -61,7 +61,8 @@ One object per received stream. Each `push`:
    1. a DPSK frame refused after removing a residual CFO is decoded once more at the chirp's own
       CFO;
    2. a refused frame is joined with the earlier refused receptions of the same shape it matches
-      (`rx::CopyCombiner`), and kept for the next ones when that fails too.
+      (`rx::CopyCombiner`), and held for the next ones at once when that fails too: provisionally,
+      until every shape has refused the frame.
 7. **Emit.** A candidate no shape decodes ends with `FrameFailed`, carrying the attempt whose
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false
    chirp costs one decode per shape and never a false frame.
@@ -135,12 +136,22 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
 - **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
   after four Connects is the operator's to retry); one extra decode per refused shape, only when
   something matches. The CRC judges every decode.
-- **Only refused frames are held.** A candidate's refused readings wait in it, and reach the
-  combiner only when every shape is refused. A frame that decodes as its longer shape was first
-  misread as each shorter one, and a chirp found inside a decoded frame is its payload: held, their
-  readings would push real copies out (3 per shape). Measured: a DBPSK control frame at -8 dB, sent
-  again after three long 16-FSK frames that decoded, joined its first copy in 5 of 12 seeds, 0 of 12
-  when the misreadings were held (Codex found it for the interior chirp).
+- **Only refused frames stay held.** A frame that decodes as its longer shape was first misread as
+  each shorter one, and a chirp found inside a decoded frame is its payload: kept, their readings
+  would push real copies out (3 per shape). Measured: a DBPSK control frame at -8 dB, sent again
+  after three long 16-FSK frames that decoded, joined its first copy in 5 of 12 seeds, 0 of 12 when
+  the misreadings were kept (Codex found it for the interior chirp).
+- **A refused reading is offered at once.** A short frame's copy can follow before the first copy's
+  longest shape has arrived: two DBPSK 160/648 copies 1 s apart, the second's join tried before
+  the first's 16-FSK 320/1296 shape ends. A reading waiting in its candidate until
+  every shape refused it was never seen by the copy (Codex found it: two copies at -8 dB joined
+  under a DBPSK-only receiver and failed under every shape). So each refused reading is held at once,
+  provisionally: it joins later copies but counts against no capacity, and its candidate withdraws
+  it when it decodes (or turns out to lie inside a decoded frame) and confirms it when every shape
+  refuses it; only confirmed readings push the oldest out. Waiting instead for the first copy to be
+  decided would delay a joined decode by up to the longest shape's span past decisionLag(), 5 s and
+  more beyond the answer envelope session gives a reply. A provisional misreading can dilute a
+  join while its frame is undecided; the CRC still judges.
 - A held reception of a refused frame, read as the wrong shape, also matches its own copy (the same
   audio misread the same way): that join costs a decode and fails its CRC.
 
@@ -191,6 +202,10 @@ a recording that stops early; a frame cut halfway by zeros reads the whole frame
 and a payload of zeros reads none (-inf, not 0 / 0); noise alone gives no event; memory bounded
 over 40 s; two 16-FSK frames at 10 dB whose first holds a false chirp give exactly their two events,
 and two frames sent back to back both decode;
+`tests/rx/test_receiver_joins.cpp`: DBPSK 160/648 copies 1 s apart (two at -8 dB, three at -9 dB
+where only the third joins) give the same events, joins included, under every shape as under DBPSK
+alone (both fail without the at-once hold); four frames that all decode, one with a false chirp
+inside it, leave nothing held (withdrawing neither on decode nor inside a decoded frame fails it);
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
 three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB, sent again after three long 16-FSK
 frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
@@ -208,4 +223,6 @@ already reported, it never decreases, and it passes every frame once the stream 
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,
-whose capacity is its own, and forgetEpochsBefore drops the earlier epochs.
+whose capacity is its own, and forgetEpochsBefore drops the earlier epochs; a provisional hold
+joins at once, pushes no confirmed copy out, joins no more once forgotten, and confirmed pushes the
+oldest out (confirm without the capacity rule fails it).

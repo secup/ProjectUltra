@@ -35,6 +35,8 @@ struct StationSettings {
     // arrived (C_max). Inline holds every RxEvent this long before control sees it, so a reply
     // timed too tightly for a real station's threads fails in the simulator too.
     SampleTime decode_bound = 0;
+    bool take_calls = true;  // answer a Connect addressed to this station
+    std::uint64_t seed = 0;  // the session's back-off draws: a simulated run replays exactly
 };
 
 enum class StationEventKind : std::uint8_t {
@@ -47,14 +49,22 @@ enum class StationEventKind : std::uint8_t {
 
 struct StationEvent {
     StationEventKind kind;
-    SampleTime at;  // on this station's clock
-    wire::Callsign peer;
+    SampleTime at;           // on this station's clock
+    wire::StationHash peer;  // the call's other station, by its hash
     // The frame behind the event, where there is one: decoded or failed, its modulation and its
     // measurements.
     rx::RxEventKind frame_kind;
     Modulation modulation;
     rx::FrameEvidence evidence;
 };
+
+// How late after its not_before this station's answer can start its chirp on the air, at worst,
+// for a card period of `period` samples: the chirp reaches the card input_latency late, the
+// receiver decides it a step and the analytic delay after its end, control sees it decode_bound
+// and up to a period later; Playout keys in the next period, the radio needs its PTT lead or the
+// VOX its lead-in, and the audio its output latency. A station must keep it within
+// session::kMaxAnswerLateness, the protocol's envelope: check it when settings are chosen.
+SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 
 class StationCore {
    public:
@@ -65,7 +75,9 @@ class StationCore {
 
     // The sound card's callback, every period: `heard` was recorded, `played` is to fill. Returns
     // the PTT line. Real-time safe in both threadings' audio work; Inline adds the receiver and
-    // control steps for the period.
+    // control steps for the period. Every period has the first one's size, `heard` and `played`
+    // alike (the announced deaf-after is derived from it). heard[i] was captured at card position
+    // now() + i, and left the air keying.input_latency earlier.
     bool period(std::span<const float> heard, std::span<float> played);
 
     // Threads only: starts and stops the receiver and control threads.

@@ -57,6 +57,7 @@ void CallControl::endExchange() {
     std::erase_if(jobs_, [](const Queued& q) { return q.kind != JobKind::Disconnect; });
     deadline_.reset();
     retry_at_.reset();
+    connect_end_.reset();
     last_peer_start_ = -1;
 }
 
@@ -177,18 +178,36 @@ void CallControl::queueAck() {
 }
 
 void CallControl::waitForCrossedAnswer(const Heard& heard) {
-    // The lower hash answers right after its own Connect, if it heard ours: wait for that answer
-    // from the end of the Connect just heard, with no retry before it, and none ever before the
-    // peer can hear again.
     notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
-    deadline_ =
-        heard.start + longFrameSamples(heard.modulation) + kReplyGuard + settings_.reply_slack;
     retry_at_.reset();
     // An untaken Connect never reached the air: it gives its attempt back.
     const std::size_t untaken = std::erase_if(jobs_, [this](const Queued& q) {
         return q.kind == JobKind::Connect && q.exchange == exchange_;
     });
     attempt_ -= static_cast<int>(untaken);
+    // The lower hash answers right after its own Connect if it heard ours. A Connect it started
+    // later than an answer could, it called instead of answering: it never heard ours. Ours
+    // goes again once it hears again, if the attempts allow; otherwise wait for its answer from
+    // the end of the Connect just heard, with no retry before it. A Connect of ours taken but not
+    // yet reported is on the air now, after the one heard began: the peer may be answering it.
+    // Ours on the air: its report sets the deadline, from its end - none may run out before.
+    if (connectOnAir()) {
+        deadline_.reset();
+        return;
+    }
+    const bool could_have_heard =
+        connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack;
+    deadline_ =
+        heard.start + longFrameSamples(heard.modulation) + kReplyGuard + settings_.reply_slack;
+    if (could_have_heard || attempt_ >= settings_.attempts) return;
+    deadline_.reset();
+    sendConnect(peer_free_at_);
+}
+
+bool CallControl::connectOnAir() const {
+    return std::any_of(taken_.begin(), taken_.end(), [this](const Taken& t) {
+        return t.kind == JobKind::Connect && t.exchange == exchange_;
+    });
 }
 
 void CallControl::onConnectAck(const Heard& heard) {
@@ -216,8 +235,10 @@ void CallControl::sent(const Sent& sent) {
     if (taken.exchange != exchange_) return;  // an ended exchange's: only the order is kept
     if (taken.kind == JobKind::Connect && state_ == CallState::Calling) {
         // The peer waits for the deaf-after the Connect announced, which may exceed the actual.
+        // A crossed wait already set keeps the later of the two.
         const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced_);
-        deadline_ = hears + kReplyGuard + settings_.reply_slack;
+        deadline_ = std::max(deadline_.value_or(0), hears + kReplyGuard + settings_.reply_slack);
+        connect_end_ = sent.frame_end;
     }
     if (taken.kind == JobKind::ConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;
