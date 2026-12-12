@@ -1,0 +1,155 @@
+// The CONNECT exchange between CallControls: the ordinary paths (call_harness.hpp).
+
+#include <cstdint>
+#include <optional>
+#include <variant>
+#include <vector>
+
+#include "call_harness.hpp"
+#include "check.hpp"
+#include "session/call_control.hpp"
+
+namespace ultra::session {
+
+using namespace harness;
+
+ULTRA_TEST(aCallIsAnswered) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    CHECK(b.control.acceptance() == Acceptance::FirstContact);
+    a.control.call(callsignOf("W1AW"));
+    CHECK(a.control.acceptance() == Acceptance::FromPeer);
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    CHECK(connect.decoded && connect.modulation == Modulation::Fsk16 && connect.end == 390400);
+    b.control.heard(heardOf(connect));
+    const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
+    CHECK(ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));
+    CHECK(ack.frame.seq == connect.frame.seq);
+    // The answer starts after the caller hears again, and its chirp is due by the deadline.
+    CHECK(ack.start >= connect.end + kDeafAfter);
+    a.control.advance(ack.start);
+    CHECK(a.control.state() == CallState::Calling && !a.control.takeJob());
+    a.control.heard(heardOf(ack));
+    CHECK(a.control.state() == CallState::Connected && b.control.state() == CallState::Connected);
+    CHECK((eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::Connected}));
+    CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));
+    CHECK(a.control.peer() == b.hash && b.control.peer() == a.hash);
+}
+
+ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir first = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(first));
+    const OnAir lost_ack = b.transmit(first.end, a.hash).value_or(OnAir{});
+    // A never hears it: past its deadline, the identical Connect.
+    const OnAir retry = nextFrame(a, lost_ack.end, b.hash).value_or(OnAir{});
+    CHECK(retry.decoded && retry.air == first.air);
+    b.control.heard(heardOf(retry));
+    const OnAir ack = b.transmit(retry.end, a.hash).value_or(OnAir{});
+    CHECK(ack.air == lost_ack.air);  // the same ConnectAck, so its copies combine too
+    CHECK(ack.start >= retry.end + kDeafAfter);
+    a.control.heard(heardOf(ack));
+    CHECK(a.control.state() == CallState::Connected);
+    CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));  // once
+}
+
+ULTRA_TEST(aCallFailsAfterItsAttempts) {
+    Station a = stationOf("VE2ABC", 1);
+    const wire::StationHash nobody = wire::hashCallsign(callsignOf("W1AW"));
+    a.control.call(callsignOf("W1AW"));
+    int connects = 0;
+    SampleTime now = 0;
+    while (const std::optional<OnAir> sent = nextFrame(a, now, nobody)) {
+        ++connects;
+        now = sent->end;
+    }
+    CHECK(connects == 6);
+    CHECK((eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::CallFailed}));
+    CHECK(a.control.state() == CallState::Idle && !a.control.takeJob());
+}
+
+ULTRA_TEST(onlyTheAnswerToThisCallConnects) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
+    ack.frame.seq = static_cast<std::uint16_t>(ack.frame.seq + 1);  // an earlier call's answer
+    a.control.heard(heardOf(ack));
+    CHECK(a.control.state() == CallState::Calling);
+    ack.frame.seq = connect.frame.seq;
+    ack.frame.from = wire::hashCallsign(callsignOf("K1ABC"));  // another station's
+    a.control.heard(heardOf(ack));
+    CHECK(a.control.state() == CallState::Calling);
+}
+
+ULTRA_TEST(aStationAnswersOnlyWhenTakingCallsAndCalled) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));  // not taking calls
+    CHECK(!b.control.takeJob() && b.control.state() == CallState::Idle);
+    CHECK(b.control.acceptance() == Acceptance::None);
+    Station c = stationOf("K1ABC", 3);
+    c.control.takeCalls(true);
+    c.control.heard(heardOf(connect));  // a call to W1AW
+    CHECK(!c.control.takeJob() && c.control.state() == CallState::Idle);
+}
+
+ULTRA_TEST(crossedCallsAreSettledByTheLowerHash) {
+    // A tie-break unit test: each hears the other's Connect.
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    a.control.call(callsignOf("W1AW"));
+    b.control.call(callsignOf("VE2ABC"));
+    const OnAir from_a = a.transmit(0, b.hash).value_or(OnAir{});
+    const OnAir from_b = b.transmit(from_a.end + 2 * kDeafAfter, a.hash).value_or(OnAir{});
+    a.control.heard(heardOf(from_b));
+    b.control.heard(heardOf(from_a));
+    Station& lower = a.hash.value < b.hash.value ? a : b;
+    Station& higher = a.hash.value < b.hash.value ? b : a;
+    CHECK(lower.control.state() == CallState::Answered);
+    CHECK(higher.control.state() == CallState::Calling);
+    const OnAir ack = lower.transmit(from_b.end, higher.hash).value_or(OnAir{});
+    higher.control.heard(heardOf(ack));
+    CHECK(lower.control.state() == CallState::Connected);
+    CHECK(higher.control.state() == CallState::Connected);
+}
+
+ULTRA_TEST(hangingUpEndsBothEndsOnceThePeerHears) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
+    a.control.heard(heardOf(ack));
+    a.control.hangUp();
+    const OnAir bye = a.transmit(ack.end, b.hash).value_or(OnAir{});
+    CHECK(bye.decoded && std::holds_alternative<wire::Disconnect>(bye.frame.body));
+    CHECK(bye.start >= ack.end + kDeafAfter);  // B hears again first
+    (void)eventsOf(b.control);
+    b.control.heard(heardOf(bye));
+    CHECK(a.control.state() == CallState::Idle && b.control.state() == CallState::Idle);
+    CHECK((eventsOf(b.control) == std::vector{CallEventKind::Disconnected}));
+}
+
+ULTRA_TEST(hangingUpWhileCallingKeysNothingMore) {
+    Station a = stationOf("VE2ABC", 1);
+    a.control.call(callsignOf("W1AW"));
+    CHECK(a.control.nextJobAt().value_or(-1) == 0);
+    a.control.hangUp();
+    CHECK(!a.control.nextJobAt() && !a.control.takeJob() && a.control.state() == CallState::Idle);
+    CHECK(
+        (eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::Disconnected}));
+}
+
+}  // namespace ultra::session
