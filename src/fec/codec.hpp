@@ -16,8 +16,12 @@
 
 namespace ultra::fec {
 
-// LDPC code rates: the information share of each 648-bit codeword.
-enum class LdpcRate : std::uint8_t { R1_4, R1_2, R2_3, R3_4, R5_6 };
+// LDPC code rates, the information share of each 648-bit codeword: the rates a control frame uses
+// (docs/design/fec.md lists which frame uses which).
+enum class LdpcRate : std::uint8_t { R1_4, R1_2 };
+
+// The most codewords one LDPC frame holds: the longest control frame at R1/4.
+inline constexpr std::size_t kMaxLdpcCodewords = 2;
 
 // A turbo code: one codeword per frame, its information block (CRC included, whatever the
 // caller puts there) rate-matched to exactly `air_bits`.
@@ -27,7 +31,9 @@ struct TurboCode {
 };
 
 // An LDPC frame: `codewords` codewords of 648 bits, interleaved across each other when more than
-// one, so a burst error spreads over all of them.
+// one, so a burst error spreads over all of them. Its information block is the whole bytes of the
+// codewords' information bits; the leftover bits (162 is not a multiple of 8) are zero, written by
+// the encoder and pinned as known by the decoder.
 struct LdpcCode {
     LdpcRate rate;
     std::size_t codewords;
@@ -59,7 +65,8 @@ struct DecodeOutcome {
 };
 
 // Validity of a spec, checked before a Codec is built: a turbo code needs info_bits and air_bits
-// as whole bytes and room for its tail bits; an LDPC frame needs 1..16 codewords.
+// as whole bytes and room for its tail bits; an LDPC frame needs 1..kMaxLdpcCodewords codewords.
+// infoBits is a whole number of bytes for both families.
 bool isValid(const CodeSpec& spec);
 std::size_t infoBits(const CodeSpec& spec);
 std::size_t airBits(const CodeSpec& spec);

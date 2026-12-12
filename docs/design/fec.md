@@ -53,15 +53,25 @@ bits and decodes soft air bits back. There are two code families behind one inte
     R1/3. A frame-wide channel permutation then spreads every part of the codeword over the frame.
     That permutation is the interleaver against fades and carrier nulls; no other bit interleaver
     exists for data frames.
-  - The decoder is max-log-MAP with extrinsic scale 0.75 and 16 iterations. Both numbers carry their
-    measurements in the code.
+  - The decoder is max-log-MAP with extrinsic scale 0.75 and 16 iterations. The scale corrects
+    max-log's overconfident extrinsic information (J. Vogt and A. Finger, "Improving the max-log-MAP
+    turbo decoder", Electronics Letters 36(23), 2000, which finds 0.7 near-optimal). The constant
+    lands with that citation and its measurement.
   - Why one long codeword: a frame of 8-16 short codewords fails if any one fails, and each short code
     sits about 2 dB from capacity. One codeword per frame gains about 1-1.5 dB.
 - **LDPC:** quasi-cyclic, lifting Z = 27, decoded by normalised min-sum with early stop on a zero
   syndrome.
-  - R1/2, R2/3 and R5/6 use the IEEE 802.11n base matrices.
-  - **R3/4** keeps its 802.11n base matrix (the standard's own design), with its two 4-cycles reported
-    in the tests.
+  - Only the rates a control frame uses exist. Each frame uses one rate:
+
+    | Frame | Content + CRC | Code |
+    | --- | --- | --- |
+    | Short control frame (every kind but the three below) | 16 + 4 B | 1 x R1/4 |
+    | Long control frame (Connect, ConnectAck, Ident), robust | 36 + 4 B | 2 x R1/4 |
+    | Long control frame on the fast handshake (16-FSK) | 36 + 4 B | 1 x R1/2 |
+
+    The longest frame sets `kMaxLdpcCodewords` = 2. A rate comes back only with a frame that needs
+    it.
+  - **R1/2** uses the IEEE 802.11n base matrix (girth 6).
   - **R1/4** has no standard matrix. v2's keeps the 802.11n structure (6 information columns of
     degree 6, the dual-diagonal parity part) with shifts searched for girth 8. Tests prove the girth
     and full rank (k = 162) on the expanded matrix.
@@ -77,7 +87,7 @@ bits and decodes soft air bits back. There are two code families behind one inte
     the girth-8 code produced none.
   - The normalisation factor is one measured constant per rate family, not a retry schedule. Retrying
     a decode at other factors is a recovery hypothesis, owned and measured by `rx`.
-- **Several LDPC codewords in one frame** (the CONNECT frame) are bit-interleaved across each other:
+- **Several LDPC codewords in one frame** (the robust long frame) are bit-interleaved across each other:
   bit b of codeword c goes to b * Ncw + (c + b) mod Ncw. A fade then hits every codeword a little
   instead of one codeword hard.
 
@@ -85,7 +95,8 @@ bits and decodes soft air bits back. There are two code families behind one inte
 
 - The LDPC data frame and the carrier interleaver that served it: one codeword per data frame makes
   them unnecessary.
-- The random-graph LDPC fallback for rates without a matrix.
+- The random-graph LDPC fallback for rates without a matrix, and the LDPC rates no frame uses
+  (R2/3, R3/4, R5/6).
 - The 81-lifting LDPC codes.
 - Multi-seed CRC checks, "air posterior" output and seed solving inside the codec. A seed is `wire`'s:
   the hard decisions suffice.
