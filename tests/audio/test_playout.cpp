@@ -178,11 +178,29 @@ ULTRA_TEST(keyDownsGoOneAtATimeInOrder) {
     CHECK(!playout.busy());
 }
 
+namespace {
+
+// The largest hears_again - frame_end of key-downs 1..960 samples long (in steps of 37).
+SampleTime worstDeafAfter(const KeyingTiming& timing) {
+    SampleTime worst = 0;
+    for (std::size_t samples = 1; samples <= 2 * kPeriod; samples += 37) {
+        Playout playout(timing, 2);
+        CHECK(playout.submit(ones(7000, samples)));
+        (void)play(playout, 80);
+        KeyDownReport report{};
+        CHECK(playout.takeReport(report));
+        worst = std::max(worst, report.hears_again - report.frame_end);
+    }
+    return worst;
+}
+
+}  // namespace
+
 ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
-    // Every report's hears_again - frame_end stays within the bound, over latencies, tails, frame
-    // lengths and start times; the worst case comes within a few samples of it.
+    // Over latencies and tails, every report stays within the bound, and the worst comes within
+    // the frame lengths' step of it.
     bool within = true;
-    SampleTime worst_gap = kPeriod;
+    SampleTime closest = kPeriod;
     for (const SampleTime output : {0, 480, 960, 4800}) {
         for (const SampleTime command : {0, 240, 4800}) {
             for (const SampleTime tail : {0, 100, 2400}) {
@@ -190,24 +208,14 @@ ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
                 timing.output_latency = output;
                 timing.command_latency = command;
                 timing.ptt_tail = tail;
-                const SampleTime bound = deafAfterBound(timing, kPeriod);
-                SampleTime worst = 0;
-                for (std::size_t samples = 1; samples <= 2 * kPeriod; samples += 37) {
-                    Playout playout(timing, 2);
-                    CHECK(playout.submit(ones(7000, samples)));
-                    (void)play(playout, 80);
-                    KeyDownReport report{};
-                    CHECK(playout.takeReport(report));
-                    const SampleTime deaf = report.hears_again - report.frame_end;
-                    within = within && deaf <= bound;
-                    worst = std::max(worst, deaf);
-                }
-                worst_gap = std::min(worst_gap, bound - worst);
+                const SampleTime gap = deafAfterBound(timing, kPeriod) - worstDeafAfter(timing);
+                within = within && gap >= 0;
+                closest = std::min(closest, gap);
             }
         }
     }
     CHECK(within);
-    CHECK(worst_gap < 37);
+    CHECK(closest < 37);
     KeyingTiming vox = kCat;
     vox.method = KeyingMethod::Vox;
     vox.vox_hang = 2400;
