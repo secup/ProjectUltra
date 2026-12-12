@@ -75,16 +75,18 @@ std::optional<Plan> planOf(const Options& options) {
             out = parsed.value_or(out);
         }
     };
-    double vox = 0.0;
+    std::uint64_t vox = 0;  // 0 or 1
     real("dial-hz", plan.cell.dial_hz);
     real("clock-ppm", plan.cell.clock_ppm);
-    real("vox", vox);
+    count("vox", vox);
     real("timeout-s", plan.cell.timeout_s);
     count("seeds", plan.seeds);
     count("seed", plan.first_seed);
     count("require", plan.required);
-    plan.cell.vox = vox != 0.0;
-    if (!ok || plan.seeds == 0 || plan.cell.timeout_s <= 0.0) return std::nullopt;
+    plan.cell.vox = vox == 1;
+    if (!ok || vox > 1 || plan.seeds == 0 || plan.cell.timeout_s <= 0.0 ||
+        !clockFits(plan.cell.clock_ppm))
+        return std::nullopt;
     return plan;
 }
 

@@ -39,6 +39,10 @@ struct RunResult {
     std::array<std::vector<TruthReading>, 2> readings;
 };
 
+// Whether both cards can run clock_ppm apart: each, off by half either way, resamples to the air
+// and back, so both steps must stay within the resampler's range (dsp::kMaxStepOffset).
+bool clockFits(double clock_ppm);
+
 RunResult runConnect(const Cell& cell, std::uint64_t seed);
 
 }  // namespace ultra::sweep

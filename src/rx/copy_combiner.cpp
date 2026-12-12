@@ -30,18 +30,28 @@ std::optional<JoinedCopies> CopyCombiner::join(std::size_t shape, std::size_t ep
     return joined;
 }
 
-void CopyCombiner::hold(std::size_t shape, std::size_t epoch, phy::SoftSymbols symbols,
-                        std::vector<float> llrs) {
-    const auto same = [shape, epoch](const Held& held) {
-        return held.shape == shape && held.epoch == epoch;
-    };
-    if (static_cast<std::size_t>(std::ranges::count_if(held_, same)) >= kHeldCopies)
-        held_.erase(std::ranges::find_if(held_, same));
-    held_.push_back({.id = next_id_++,
+std::size_t CopyCombiner::hold(std::size_t shape, std::size_t epoch, phy::SoftSymbols symbols,
+                               std::vector<float> llrs) {
+    held_.push_back({.id = next_id_,
                      .shape = shape,
                      .epoch = epoch,
                      .symbols = std::move(symbols),
-                     .llrs = std::move(llrs)});
+                     .llrs = std::move(llrs),
+                     .confirmed = false});
+    return next_id_++;
+}
+
+void CopyCombiner::confirm(std::span<const std::size_t> held_ids) {
+    for (const std::size_t id : held_ids) {
+        const auto it = std::ranges::find(held_, id, &Held::id);
+        if (it == held_.end()) continue;
+        it->confirmed = true;
+        const auto same = [shape = it->shape, epoch = it->epoch](const Held& held) {
+            return held.confirmed && held.shape == shape && held.epoch == epoch;
+        };
+        if (static_cast<std::size_t>(std::ranges::count_if(held_, same)) > kHeldCopies)
+            held_.erase(std::ranges::find_if(held_, same));
+    }
 }
 
 void CopyCombiner::forget(std::span<const std::size_t> held_ids) {

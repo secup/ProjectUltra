@@ -65,21 +65,17 @@ class RobustReceiver {
 
     // The analytic samples held: at most two of the longest chirp-and-frame spans.
     std::size_t bufferedSamples() const { return history_.size(); }
+    // Refused receptions held for later copies: every frame that decodes withdraws its own.
+    std::size_t heldReceptions() const { return combiner_.size(); }
 
    private:
-    // A shape's refused reading, held for joining only if the whole candidate is refused.
-    struct Refusal {
-        std::size_t shape;
-        phy::SoftSymbols symbols;
-        std::vector<float> llrs;
-    };
     struct Candidate {
         sync::ChirpDetection chirp;
         Acceptance accepts;
-        std::size_t epoch = 0;        // which acceptance: refused readings join only within one
-        std::size_t next_shape = 0;   // shapes before it were tried and refused
-        std::optional<RxEvent> best;  // the refused attempt the frame most resembles
-        std::vector<Refusal> refused;
+        std::size_t epoch = 0;          // which acceptance: refused readings join only within one
+        std::size_t next_shape = 0;     // shapes before it were tried and refused
+        std::optional<RxEvent> best;    // the refused attempt the frame most resembles
+        std::vector<std::size_t> held;  // its refused readings, held provisionally
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
     struct Occupied {

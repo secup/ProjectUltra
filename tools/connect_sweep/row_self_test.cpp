@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "connect_sweep/row.hpp"
+#include "connect_sweep/run.hpp"
 
 namespace ultra::sweep {
 
@@ -162,6 +163,8 @@ void parsing() {
     expect(parseNumbers("-12,-8.5") == std::vector<double>{-12.0, -8.5}, "an SNR list");
     expect(!parseNumber("1e") && !parseNumber("7.3Hz") && !parseNumber(""), "partial numbers");
     expect(!parseNumber("nan") && !parseNumber("inf"), "non-finite numbers");
+    expect(!parseNumber(" 7.3") && !parseNumber("1e999"), "a leading space, an overflow");
+    expect(parseNumber("7.3") == 7.3 && parseNumber("-12") == -12.0, "plain numbers");
     expect(!parseCount("1.5") && !parseCount("-1") && !parseCount("20x"), "invalid counts");
     expect(parseCount("9007199254740992") == 9007199254740992ULL &&
                parseCount("9007199254740993") == 9007199254740993ULL,
@@ -174,6 +177,9 @@ void parsing() {
     expect(!parseOptions(odd), "an option with no value");
     const std::vector<std::string> fine{"--snr-db", "-12", "--require", "1"};
     expect(parseOptions(fine).has_value(), "valid options");
+    expect(clockFits(0.0) && clockFits(100.0) && clockFits(-100.0), "a real card's offsets");
+    expect(clockFits(19800.0) && clockFits(-19800.0), "each card 0.99 % off, both steps inside");
+    expect(!clockFits(19900.0) && !clockFits(-19900.0), "the slow card's inverse step outside");
 }
 
 }  // namespace
