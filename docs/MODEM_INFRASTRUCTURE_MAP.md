@@ -1059,6 +1059,13 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
     `lastAnchoredBackstopMs` answer the delivered outcome's stamps; a decoder keeps its state for a mode
     request equal to what it runs mid-group (`descriptor_follow_through`); `~ModemEngine` ends deliveries
     before it stops the decode threads.
+5s. ~~Radio interface, serial PTT moved into `src/ptt` (ARCHITECTURE_PLAN Layer 1, slice 3)~~ — **DONE
+   2026-12-11** (a move: TX golden IDENTICAL, replay corpus IDENTICAL): `src/gui/serial_ptt.{hpp,cpp}`
+   (`SerialPttLine`, `SerialPttController`, the RTS/DTR line driver) now `src/ptt/serial_ptt.{hpp,cpp}`,
+   beside its only user `src/ptt/serial_ptt_driver.hpp`; `ULTRA_PTT_SOURCES` and the `test_ptt_driver` /
+   `test_hamlib_rig_driver` source lists follow. The classes keep namespace `ultra::gui` (the slice is a
+   move plus include/CMake updates); `ultra::ptt` is the follow-up (the driver and CTest PttDriver name
+   `gui::SerialPttLine`).
 
 **Consolidate (duplication, not dead):**
 4b. **Frame-airtime closed form — DONE 2026-07-28, 2→1.** `OFDMChirpWaveform::getMinSamplesForCWCount`

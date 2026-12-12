@@ -13,6 +13,30 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Radio interface, serial PTT moved into `src/ptt` (Layer 1 slice 3)
+
+**What was misplaced:** the RTS/DTR serial line driver (`SerialPttLine`, `SerialPttController`) lived in
+`src/gui/serial_ptt.{hpp,cpp}`. Its only user is `src/ptt/serial_ptt_driver.hpp` (the `SerialPttDriver`
+that the GUI and the TNC both build through `ptt_driver_factory`), which reached into `gui/` for it.
+
+**What changed:** `git mv` to `src/ptt/serial_ptt.{hpp,cpp}`. `serial_ptt_driver.hpp` includes
+`"serial_ptt.hpp"` (as it includes `"ptt_driver.hpp"`); `ULTRA_PTT_SOURCES` (`CMakeLists.txt`) and the
+`test_ptt_driver` / `test_hamlib_rig_driver` source lists name the new path. No code changed: the classes
+keep namespace `ultra::gui`. Moving them to `ultra::ptt` is a follow-up (it touches the driver and CTest
+PttDriver).
+
+**Verification:**
+- Fresh Release configure + build (`src/ptt/serial_ptt.cpp` compiled into `ultra_gui`, `ultra_tnc`,
+  `test_ptt_driver`, `test_hamlib_rig_driver`).
+- CTest TxGolden passes; `tools/tx_golden_compare.sh` against the reference build: TX IDENTICAL,
+  238 cases.
+- Replay corpus: `--compare` IDENTICAL, 32/32 SAME.
+- `ctest --test-dir build --output-on-failure -j3`: 253/253 pass, including PttDriver,
+  HamlibRigDriver, ProtocolHarness and the 10 EngineTraceFixture replays.
+- Docs: MAP §7 item 5s (no MAP row named the old path).
+
+---
+
 ## 2026-12-11: Radio interface, dead code (Layer 1 slice 2)
 
 **What was dead, and why it is provably unreachable** (no caller in src/, tools/ or tests/, names

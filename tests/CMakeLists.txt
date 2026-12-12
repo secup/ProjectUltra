@@ -231,7 +231,7 @@ add_test(NAME UltraTNCConfig COMMAND test_ultra_tnc_config)
 
 add_executable(test_ptt_driver
     test_ptt_driver.cpp
-    ../src/gui/serial_ptt.cpp
+    ../src/ptt/serial_ptt.cpp
     ../src/ptt/serial_ptt_driver.cpp
     ../src/ptt/cat_ptt_driver.cpp
     ../src/ptt/ptt_driver_factory.cpp
@@ -252,7 +252,7 @@ add_test(NAME PttDriver COMMAND test_ptt_driver)
 if(HAMLIB_FOUND)
     add_executable(test_hamlib_rig_driver
         test_hamlib_rig_driver.cpp
-        ../src/gui/serial_ptt.cpp
+        ../src/ptt/serial_ptt.cpp
         ../src/ptt/serial_ptt_driver.cpp
         ../src/ptt/cat_ptt_driver.cpp
         ../src/ptt/ptt_driver_factory.cpp

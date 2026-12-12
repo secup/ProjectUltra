@@ -583,7 +583,7 @@ set(ULTRA_AUDIO_ENGINE_SOURCE
 )
 
 set(ULTRA_PTT_SOURCES
-    src/gui/serial_ptt.cpp
+    src/ptt/serial_ptt.cpp
     src/ptt/serial_ptt_driver.cpp
     src/ptt/cat_ptt_driver.cpp
     src/ptt/ptt_driver_factory.cpp

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ptt_driver.hpp"
-#include "gui/serial_ptt.hpp"
+#include "serial_ptt.hpp"
 
 #include <memory>
 #include <mutex>
