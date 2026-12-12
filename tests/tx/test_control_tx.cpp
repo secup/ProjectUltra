@@ -1,0 +1,86 @@
+// Control frames on the air: their codes, their airtimes, and a round trip through the decoder.
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "check.hpp"
+#include "fec/codec.hpp"
+#include "fec/llr.hpp"
+#include "tx/control_tx.hpp"
+#include "tx/robust_frame.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/info_block.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::tx {
+
+namespace {
+
+wire::ControlFrame connectFrame() {
+    wire::Connect connect{};
+    connect.caller = wire::makeCallsign("VE2ABC").value_or(wire::Callsign{});
+    connect.waveform_mask = 0x07;
+    connect.deaf_after_ms = 450;
+    wire::ControlFrame frame{};
+    frame.seq = 7;
+    frame.from = wire::hashCallsign(connect.caller);
+    frame.to = wire::hashCallsign(wire::makeCallsign("W1AW").value_or(wire::Callsign{}));
+    frame.body = connect;
+    return frame;
+}
+
+}  // namespace
+
+ULTRA_TEST(controlCodesAreTheProbedShapes) {
+    const fec::CodeSpec fsk_long = controlCode(Modulation::Fsk16, wire::kLongContentBytes);
+    CHECK(fsk_long.info_bits == 320 && fsk_long.air_bits == 1296);
+    const fec::CodeSpec dbpsk_short = controlCode(Modulation::Dbpsk, wire::kShortContentBytes);
+    CHECK(dbpsk_short.info_bits == 160 && dbpsk_short.air_bits == 648);
+    const fec::CodeSpec dqpsk_short = controlCode(Modulation::Dqpsk, wire::kShortContentBytes);
+    CHECK(dqpsk_short.info_bits == 160 && dqpsk_short.air_bits == 656);
+}
+
+ULTRA_TEST(airtimesMatchTheSessionTable) {
+    // docs/design/session.md, checked there against frame_probe.
+    CHECK(robustFrameSamples(Modulation::Fsk16, 1296) == 390400);
+    CHECK(robustFrameSamples(Modulation::Dbpsk, 1296) == 225536);
+    CHECK(robustFrameSamples(Modulation::Fsk16, 648) == 224512);
+    CHECK(robustFrameSamples(Modulation::Dbpsk, 648) == 142592);
+    CHECK(robustFrameSamples(Modulation::Dqpsk, 656) == 101632);
+}
+
+ULTRA_TEST(airtimeIsTheRenderedLength) {
+    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk}) {
+        const TxFrame frame = controlTxFrame(connectFrame(), m);
+        const std::vector<float> audio = robustFrame(m, frame.air, frame.air_bits, 0.5);
+        CHECK(static_cast<SampleTime>(audio.size()) == robustFrameSamples(m, frame.air_bits));
+    }
+}
+
+ULTRA_TEST(aControlFrameDecodesToItsContent) {
+    // Noiseless air bits as strong LLRs: the decoder accepts the block with the pair key, and it
+    // opens to the frame that was packed.
+    const wire::ControlFrame frame = connectFrame();
+    const TxFrame tx = controlTxFrame(frame, Modulation::Fsk16);
+    std::vector<fec::Llr> llrs(tx.air_bits);
+    for (std::size_t i = 0; i < tx.air_bits; ++i)
+        llrs[i] = ((tx.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
+    const fec::CodeSpec spec = controlCode(Modulation::Fsk16, wire::kLongContentBytes);
+    fec::Codec codec(spec);
+    std::vector<std::uint8_t> block(spec.info_bits / 8);
+    const std::uint32_t key = wire::pairKey(frame.from, frame.to);
+    const fec::DecodeOutcome outcome =
+        codec.decode(llrs, fec::InfoCheck{&wire::infoBlockAccepts, &key}, block);
+    CHECK(outcome.stop == fec::DecodeStop::Accepted);
+    std::vector<std::uint8_t> content(wire::kLongContentBytes);
+    wire::openInfoBlock(block, content);
+    std::vector<std::uint8_t> expected(wire::kLongContentBytes);
+    wire::packControl(frame, expected);
+    CHECK(content == expected);
+    // The first-contact check accepts it too, for its addressee only.
+    CHECK(wire::firstContactAccepts(block, &frame.to));
+    CHECK(!wire::firstContactAccepts(block, &frame.from));
+}
+
+}  // namespace ultra::tx

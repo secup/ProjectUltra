@@ -1,0 +1,158 @@
+// The CONNECT exchange when work from different attempts or calls overlaps (Codex's review of the
+// first CallControl): stale reports, retries overtaken by their answer, the announced deaf-after,
+// duplicate and old receptions, and seeds (call_harness.hpp).
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "call_harness.hpp"
+#include "check.hpp"
+#include "session/call_control.hpp"
+
+namespace ultra::session {
+
+using namespace harness;
+
+ULTRA_TEST(aStaleReportChangesNothing) {
+    // B answers A, hangs up before the answer's report, then answers C: A's late report must not
+    // connect B to C.
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    Station c = stationOf("K1ABC", 3);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    c.control.call(callsignOf("W1AW"));
+    const OnAir from_a = a.transmit(0, b.hash).value_or(OnAir{});
+    const OnAir from_c = c.transmit(from_a.end, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(from_a));
+    const std::optional<tx::TxJob> answer_a = b.control.takeJob();  // taken, not yet reported
+    CHECK(answer_a.has_value());
+    b.control.hangUp();
+    b.control.heard(heardOf(from_c));
+    CHECK(b.control.state() == CallState::Answered && b.control.peer() == c.hash);
+    (void)eventsOf(b.control);
+    b.control.sent(Sent{from_c.end, from_c.end + kDeafAfter});  // A's answer's report
+    CHECK(b.control.state() == CallState::Answered);
+    CHECK(eventsOf(b.control).empty());
+    // C's own answer still connects, its report in order behind A's.
+    const OnAir to_c = b.transmit(from_c.end, c.hash).value_or(OnAir{});
+    CHECK(to_c.decoded && b.control.state() == CallState::Connected);
+}
+
+ULTRA_TEST(anAnswerDuringTheBackoffCancelsTheRetry) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
+    // A decides past its deadline before the answer's event reaches it, then hears it.
+    a.control.advance(ack.end + 4 * kReplySlack);
+    a.control.heard(heardOf(ack));
+    CHECK(a.control.state() == CallState::Connected);
+    for (SampleTime t = ack.end; t < ack.end + 200 * kReplySlack; t += kReplySlack)
+        a.control.advance(t);
+    CHECK(!a.control.takeJob());  // no retry, queued or due
+}
+
+ULTRA_TEST(theDeadlineWaitsForTheAnnouncedDeafAfter) {
+    // Actual deaf time 4801 samples is announced as 110 ms (5280): the answer comes 5280 + G after
+    // the Connect, and with no slack the caller must still be waiting.
+    CallSettings settings = settingsFor("VE2ABC", 1);
+    settings.deaf_after = 4801;
+    settings.reply_slack = 0;
+    Station a{CallControl(settings), wire::hashCallsign(settings.me), 4801};
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
+    CHECK(ack.start == connect.end + 5280 + kReplyGuard);
+    a.control.advance(ack.start);
+    CHECK(a.control.state() == CallState::Calling && !a.control.takeJob());
+    a.control.heard(heardOf(ack));
+    CHECK(a.control.state() == CallState::Connected);
+}
+
+ULTRA_TEST(oneReceptionIsAnsweredOnce) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    b.control.heard(heardOf(connect));  // the same chirp delivered twice
+    CHECK(b.control.takeJob().has_value());
+    CHECK(!b.control.takeJob());
+}
+
+ULTRA_TEST(anOlderConnectCannotReopenTheCall) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir newer = a.transmit(1000000, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(newer));
+    (void)b.transmit(newer.end, a.hash);
+    OnAir older = newer;  // a Connect of an earlier call, heard late
+    older.frame.seq = static_cast<std::uint16_t>(newer.frame.seq + 7);
+    older.start = newer.start - 500000;
+    b.control.heard(heardOf(older));
+    CHECK(b.control.state() == CallState::Connected && !b.control.takeJob());
+    OnAir renewed = older;  // the same, after the newest: the peer called anew
+    renewed.start = newer.end + 1000000;
+    b.control.heard(heardOf(renewed));
+    CHECK(b.control.state() == CallState::Answered && b.control.takeJob().has_value());
+}
+
+ULTRA_TEST(stationsGivenOneSeedDrawApart) {
+    Station a = stationOf("VE2ABC", 5);
+    Station b = stationOf("W1AW", 5);
+    a.control.call(callsignOf("K1ABC"));
+    b.control.call(callsignOf("K1ABC"));
+    const wire::StationHash k = wire::hashCallsign(callsignOf("K1ABC"));
+    CHECK(a.transmit(0, k).value_or(OnAir{}).frame.seq !=
+          b.transmit(0, k).value_or(OnAir{}).frame.seq);
+}
+
+ULTRA_TEST(aDisconnectOfAnotherExchangeIsIgnored) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
+    a.control.heard(heardOf(ack));
+    a.control.hangUp();
+    OnAir bye = a.transmit(ack.end, b.hash).value_or(OnAir{});
+    bye.frame.seq = static_cast<std::uint16_t>(bye.frame.seq + 1);
+    b.control.heard(heardOf(bye));
+    CHECK(b.control.state() == CallState::Connected);
+}
+
+ULTRA_TEST(aLostFinalAnswerLeavesOnlyTheAnswererConnected) {
+    // Every ConnectAck lost: B connects once and answers every retry, A fails after its attempts.
+    // (B's own timeout comes with the link, M3.)
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    SampleTime now = 0;
+    int answers = 0;
+    while (const std::optional<OnAir> connect = nextFrame(a, now, b.hash)) {
+        b.control.heard(heardOf(*connect));
+        const std::optional<OnAir> ack = b.transmit(connect->end, a.hash);
+        answers += ack.has_value() ? 1 : 0;
+        now = ack ? ack->end : connect->end;
+    }
+    CHECK(answers == 6);
+    CHECK((eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::CallFailed}));
+    CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));
+    CHECK(!a.control.takeJob());
+}
+
+}  // namespace ultra::session
