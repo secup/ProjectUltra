@@ -13,6 +13,17 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The GUI gate on Windows stops only its own stations (BUG-GATE-PARALLEL-STOP)
+
+**What broke:** `tools/gui_qso_scenario.sh` stopped Windows processes by executable path alone, so two
+gate runs in parallel from one build killed each other's stations: the first to finish ended the other
+mid-transfer (`REASON=process_exit_before_pass`; good 15 and moderate 20 seed 2, 2026-12-11).
+**What changed:** `stop_bin_processes` (Windows branch) also matches `OUT/` in the command line, so a run
+stops its own stations and server only (the start-of-run sweep likewise: a stale station of another run
+is left alone). The macOS/Linux `pkill` branch is unchanged.
+**Verification:** with two runs live, the filter for one OUT returned that run's two stations and its
+server (3 PIDs of 6); two runs in parallel from one build (good 15 dB seeds 1 and 2, b9b0c07f) ended at 60 s and 80 s, both PASS (before the fix the second to finish died with the first).
+
 ## 2026-12-11: MC-DPSK frames carry temporal fading evidence on one scale: z and its design-channel triple (INV-MCDPSK-TEMPORAL-Z-001)
 
 **What was broken:** the MC-DPSK temporal fading index is a CV whose fading reading grows with SNR and
