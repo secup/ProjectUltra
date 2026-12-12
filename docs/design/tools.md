@@ -69,13 +69,19 @@ where they do not, the simulator (or the reading) is what is wrong.
 
 The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
 and radio on `sim::Air`: A calls B, and a call counts **only when both ends are Connected**, each
-exactly once. A run ends when both are connected, when A gives up after its attempts, or at the
-timeout.
+exactly once, by the timeout. That one predicate (`passed`) makes the count, the connect times,
+the failed seeds and `--require`. A run ends when both are connected, when A gives up after its
+attempts, or at the timeout; the air never runs past the timeout.
 
 ```
 connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
               [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300] [--require N]
+connect_sweep --self-test
 ```
+
+The command line is read strictly: an unknown or repeated option, an empty SNR list, or a value
+that does not parse whole (a non-finite number, a seed or count that is not an unsigned integer)
+exits 2.
 
 - **The stations.** The SNR is each sender's PEP over the other's noise in 3 kHz, both ways. Each
   radio's dial is off by half of `--dial-hz` and each card's clock by half of `--clock-ppm`, in
@@ -83,14 +89,20 @@ connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-
   (30 ms attack, 500 ms hang). Each station is told its radio's keying in samples and its card's
   input latency (`VirtualCard::inputLatencySamples`); the card plays position k at air sample k. The
   decode bound is 100 ms until C_max is measured.
-- **The output.** One markdown row per SNR: connected seeds, connect time (the later end's
-  Connected, median and max), A's key-downs until connected, and the seeds that failed. Each
+- **The output.** One markdown row per SNR: passed seeds, connect time (the later end's
+  Connected, median and max, passed runs only), A's key-downs (until connected, or in all; every
+  run counts), and the seeds that failed. Each
   failure's details (connects per end, frames found and decoded per end, whether A gave up) go to
-  stderr, for the bug report. `--require N` exits 3 when a row connected fewer than N seeds.
-- **In CI.** Two cells, one seed each: -12 dB AWGN with PTT, and -8 dB Good with a 7.3 Hz dial
-  offset, 100 ppm and VOX.
+  stderr, for the bug report. `--require N` exits 3 when a row passed fewer than N seeds.
+- **In CI.** Two cells, one seed each (smoke checks, not the gate): -12 dB AWGN with PTT, and -8 dB
+  Good with a 7.3 Hz dial offset, 100 ppm and VOX. Also `--self-test` (the row logic and the
+  parsing), two command lines that must be refused, and the AWGN cell with its timeout set just
+  before its connection (16.7 s), which must not count.
 
-The gate, measured on v2 at the commit that added the tool (20 seeds per cell):
+The gate, measured at 137b971d (Release), seeds 1-20 per cell, each row one command:
+`connect_sweep --seeds 20 --seed 1 --require 20` with `--snr-db -12`; `--snr-db -12 --dial-hz 7.3
+--clock-ppm 100 --vox 1`; `--snr-db -8 --fading good`; `--snr-db -8 --fading good --dial-hz -50
+--clock-ppm -100 --vox 1`. The first measurement, at 7347f499, gave the same table.
 
 | SNR dB | channel | dial Hz | ppm | keying | connected | connect s (median / max) | attempts (mean / max) |
 | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: |
