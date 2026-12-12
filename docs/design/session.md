@@ -74,6 +74,12 @@ A ConnectAck carries its Connect's seq: A accepts only the answer to its current
 - **Back-off:** two stations that call at the same moment key together and hear nothing
   (half-duplex). Draw the retry's start among N slots of one exchange each: two colliders meet
   again with probability 1/N.
+- **Never into a missed answer's hang:** an answer the caller found but failed to decode (or never
+  found) may have just ended, and its sender is deaf for a deaf-after the caller never heard. The
+  retry keys no earlier than `D + L_long + 2550 ms + G`: the latest such an answer can end (it
+  started by `D`, a long frame at most) plus the wire's largest deaf-after. Air time, not decision
+  progress: `decidedThrough()` is the earliest pending start and jumps as chirps resolve. Only
+  slot 0 pays it; slot 1 already waits a whole exchange.
   - With listen-before-talk (M7), a station that hears a Connect addressed to it during its
     back-off answers it instead (the call-collision rule).
   - With no collision, the back-off is pure loss, so N stays small (2).
@@ -152,7 +158,7 @@ engine's control step feeds it and carries out what it asks.
 | Calling B | ConnectAck from B, my seq | Connected; a retry waiting for its slot is cancelled |
 | Calling B | `decidedThrough() > D`, no ACK | a retry timer in a back-off slot, or CallFailed after the last |
 | Calling B | the retry timer is due | the identical Connect, at the slot's start |
-| Calling B | Connect from B (both called) | the lower hash answers it (Answered), the higher keeps Calling |
+| Calling B | Connect from B (both called) | the lower hash answers it (Answered), the higher keeps Calling (see Crossed calls) |
 | Answered or Connected, A | A's Connect again, same seq, a later chirp | the identical ConnectAck after it (A missed it), unless one waits to be sent |
 | Answered or Connected, A | A's Connect, a new seq, after its last frame | a new call: answer it |
 | Answered A | its ConnectAck has left the air | Connected |
@@ -165,11 +171,20 @@ caller's deadline is `D = max(hears_again, frame_end + d_A) + G + slack`, with `
 deaf-after it announced, since the peer waits for that one. One reception delivered twice is
 answered once, and a Connect older than the exchange's latest frame from the peer reopens nothing.
 
-Crossed calls: the higher hash does not send again on hearing the lower's Connect. If the lower
-heard the higher's Connect, its ConnectAck is already due about `d + G` after its own Connect, and a
-second Connect from the higher at that moment would key on top of it. If it did not, the higher's
-deadline passes and its back-off retry is a Connect the lower, now Calling, answers. The cost is one
-exchange in the case where one Connect was lost.
+Crossed calls: on hearing the lower's Connect, the higher drops any Connect of its own still
+queued (an untaken one gives its attempt back) and cancels a pending retry. Then:
+- **The lower could have heard ours** - its Connect started no later than `G + L` after our latest
+  Connect ended (an answer would have come by then), or a Connect of ours is on the air now (taken,
+  not yet reported: it began after the lower's): the lower is answering. Wait for that answer with
+  no retry before it: from the heard Connect's end plus `G + slack`, or, while ours is on the air,
+  from our report (a deadline running out during our own key-down would fail or re-send the call
+  over the answer).
+- **It could not have** - it started later than an answer could: it called instead of answering, so
+  it missed ours. Ours goes again once the lower hears again, if the attempts allow; with none
+  left, wait as above, so the call still ends.
+
+A second Connect from the higher while the lower answers would key on top of the answer; the cost
+of waiting is one exchange when the lower's answer is lost.
 
 The answerer reports Connected once its ConnectAck is on the air: A may not have heard it, and A's
 retry (answered again) or A's first session frame settles that. A session that hears nothing from
