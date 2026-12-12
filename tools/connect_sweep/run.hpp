@@ -34,6 +34,10 @@ struct RunResult {
     bool call_failed = false;  // A gave up after its attempts
 };
 
+// Whether both cards can run clock_ppm apart: each, off by half either way, resamples to the air
+// and back, so both steps must stay within the resampler's range (dsp::kMaxStepOffset).
+bool clockFits(double clock_ppm);
+
 RunResult runConnect(const Cell& cell, std::uint64_t seed);
 
 }  // namespace ultra::sweep

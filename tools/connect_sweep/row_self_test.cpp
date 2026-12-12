@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "connect_sweep/row.hpp"
+#include "connect_sweep/run.hpp"
 
 namespace ultra::sweep {
 
@@ -95,6 +96,9 @@ void parsing() {
     expect(!parseOptions(odd), "an option with no value");
     const std::vector<std::string> fine{"--snr-db", "-12", "--require", "1"};
     expect(parseOptions(fine).has_value(), "valid options");
+    expect(clockFits(0.0) && clockFits(100.0) && clockFits(-100.0), "a real card's offsets");
+    expect(clockFits(19800.0) && clockFits(-19800.0), "each card 0.99 % off, both steps inside");
+    expect(!clockFits(19900.0) && !clockFits(-19900.0), "the slow card's inverse step outside");
 }
 
 }  // namespace
