@@ -91,6 +91,13 @@ and 9000. No descriptor was gained or lost.
   one refused rather than biased; one mid-frame slip refused) and §5b (`cfo_step::finest`).
 - DescriptorKnownBits at seed bases 1000, 5000 and 9000: all checks pass (one plain re-search
   rescue at 5000 and at 9000, counted and printed).
+- GUI gate, paired (base bb45cb9d in its own tree, test 0205ee93), 15 cases: a CFO step of +4 Hz at
+  40 s on 500 Hz AWGN 10 / Good 10 / Moderate 20 and wideband Good 15 (seeds 42, 43), +2 Hz on
+  wideband AWGN 3, -4 Hz on 500 Hz AWGN 10, -2 Hz on wideband AWGN 6, and no-step controls (500 Hz AWGN
+  10, wideband Good 10, Moderate 15, Poor 15): 15/15 PASS both arms; elapsed equal in 14 cases, 500 Hz
+  Good 10 s43 110 -> 87 s; the test arm proved its steps at the pilot slope in 8 cases (0 in the base).
+  Control certificates per run moved by one in 4 runs (the slip test refusing a faded slope), at equal
+  time.
 
 ## 2026-12-12: The OFDM LTS is one low-crest cell on every carrier, and peak control leaves it unclipped (BUG-OFDM-LTS-RUNG-HEADROOM, INV-OFDM-LTS-CREST-001, INV-TX-LTS-UNCLIPPED-001; WIRE BREAK for OFDM)
 
