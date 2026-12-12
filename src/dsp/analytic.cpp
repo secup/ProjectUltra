@@ -73,8 +73,9 @@ std::vector<Complex> analyticTaps(const AnalyticDesign& design, double sample_ra
     const std::size_t length_limit = 2 * length;
     std::vector<Complex> taps = windowedHilbertTaps(length, beta);
     while (worstImageRatio(taps, design, sample_rate_hz) > ratio_limit) {
+        assert(length < length_limit && "the design cannot keep its promise");
+        if (length >= length_limit) break;
         length += 2;
-        assert(length <= length_limit);
         taps = windowedHilbertTaps(length, beta);
     }
     return taps;

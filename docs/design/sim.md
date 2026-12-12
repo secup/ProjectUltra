@@ -30,8 +30,8 @@ Built in this order, each with its tests:
 5. `receiver`, `if_filter`: the noise floor, the IF filter, the RX gain and the card's full
    scale, zeros while keyed.
 6. `keying`: PTT and VOX, with the radio's T/R timing.
-7. The sound card's clock (`dsp::Resampler`).
-8. The channel server and the virtual sound device on the sample clock.
+7. `card`: the virtual sound card on its own clock (`dsp::Resampler` both ways).
+8. `air`: the channel server, every station and every pair on the master clock.
 
 ## The SNR scale
 
@@ -103,6 +103,29 @@ its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
 - Keying acts on the radio's audio in air time: after the sending card's clock, before the
   transmitter's ALC.
 
+## Sound card and channel server
+
+- A station's software sees its card as a real full-duplex one: `CardClient::period(heard,
+  played)` once per period (10 ms default) on the card's clock, returning the PTT line. Nothing
+  else crosses; the production engine reaches the sim through this one call (an adapter in
+  `tools`), so sim never depends on the engine or `audio`.
+- A card `clock_ppm` fast takes 1 + ppm * 1e-6 of its samples per air sample. Both directions
+  resample (`kCardResampler`: flat within 60 dB to 4 kHz), so a pair's clock offset is the
+  difference of the two cards, as on the air.
+- The card buffers its input: its first periods hear zeros. The buffer is one period, plus the
+  air's block with its clock's share, plus both resamplers' look-ahead, so a period never waits
+  for the air (asserted). Card latency is about two periods, as on a real card.
+- PTT switches at period boundaries, as a PTT issued from a callback does.
+- `Air` steps every station in blocks of the shortest card period: cards play, keying decides
+  what reaches the air and who is deaf, each transmitter makes its analytic signal once, each
+  receiver sums the paths into it (a path per listed pair, its gain from the pair's SNR over the
+  receiver's floor, its dial offset the difference of the two radios' dial errors), adds its noise
+  once, and its card hears the result.
+- Random streams are named per station index and per pair ("station 1", "path 0->1"), so adding
+  a station or a pair never changes another's channel.
+- Speed (release build, 2026-12-12): 60 s of air with two stations on ITU Moderate both ways in
+  1.4 s, 44x real time.
+
 ## Invariants
 
 - Same seed, same channel: the generator is portable, and each random stream is a named child
@@ -121,4 +144,6 @@ time constants; the IF filter's promise (and the shortest length keeping it), it
 and its stopbands through the receiver; the noise floor at the RX gain; the gain and the card's
 clip; zeros while keyed; the noise realisation independent of keying; PTT keying after the
 command latency and the relay, VOX's lost attack and its hang, a gap inside the hang kept as one
-transmission.
+transmission; through the channel server, a tone at its SNR and its dial offset, a keyed
+station hearing nothing, a fast card running more periods, a monitor hearing two senders on
+independent paths, and the same seed giving the same air.
