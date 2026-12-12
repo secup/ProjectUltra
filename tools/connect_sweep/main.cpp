@@ -7,8 +7,9 @@
 //                 [--require N]
 //   connect_sweep --self-test
 //
-// One markdown table row per SNR. --require N exits 3 when a row passed fewer than N seeds; a
-// malformed command line exits 2.
+// One markdown table row per SNR, with the truth of every frame heard (its SNR and CFO readings
+// against the air's). --require N exits 3 when a row passed fewer than N seeds or its truth is
+// outside its bounds; a malformed command line exits 2.
 
 #include <cstdint>
 #include <exception>
@@ -90,8 +91,10 @@ std::optional<Plan> planOf(const Options& options) {
 void printHeader() {
     std::cout
         << "| SNR dB | channel | dial Hz | ppm | keying | connected | connect s (median / max) "
-           "| attempts (mean / max) | failed seeds |\n"
-        << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |\n";
+           "| attempts (mean / max) | failed seeds | frames | SNR (worst sigmas; mean dB +- se) "
+           "| CFO err Hz (worst) | truth |\n"
+        << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- "
+           "|\n";
 }
 
 void printRow(double snr, const Plan& plan, const RowSummary& row) {
@@ -106,6 +109,11 @@ void printRow(double snr, const Plan& plan, const RowSummary& row) {
     line << row.attempts_mean << " / " << row.attempts_max << " | ";
     for (const std::uint64_t seed : row.failed_seeds)
         line << seed << " ";
+    const TruthSummary& truth = row.truth;
+    line << "| " << truth.frames << " | " << std::setprecision(2) << truth.snr_worst_sigmas << "; "
+         << truth.snr_mean_db << " +- " << truth.snr_mean_se_db << " | " << truth.cfo_worst_hz
+         << " | " << (truth.within ? "within" : "OUTSIDE")
+         << (truth.snr_judged ? "" : " (SNR not judged: < 20 frames)") << " ";
     std::cout << line.str() << "|\n" << std::flush;  // a long sweep shows each row as it ends
 }
 
@@ -125,7 +133,7 @@ RowSummary runRow(const Cell& cell, const Plan& plan) {
                   << run.a_found << "/" << run.a_decoded << ", B " << run.b_found << "/"
                   << run.b_decoded << ", A gave up " << run.call_failed << "\n";
     }
-    return summarize(runs, seeds, cell.timeout_s);
+    return summarize(runs, seeds, cell.timeout_s, truthBounds(cell.fading));
 }
 
 int sweep(const Plan& plan) {
@@ -136,8 +144,7 @@ int sweep(const Plan& plan) {
         cell.snr_db = snr;
         const RowSummary row = runRow(cell, plan);
         printRow(snr, plan, row);
-        short_of_required =
-            short_of_required || static_cast<std::uint64_t>(row.passed) < plan.required;
+        short_of_required = short_of_required || !meets(row, plan.required);
     }
     return short_of_required ? 3 : 0;
 }

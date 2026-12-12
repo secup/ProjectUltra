@@ -6,7 +6,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
+#include "connect_sweep/truth.hpp"
 #include "sim/path.hpp"
 
 namespace ultra::sweep {
@@ -31,7 +33,8 @@ struct RunResult {
     int a_decoded = 0;
     int b_found = 0;
     int b_decoded = 0;
-    bool call_failed = false;  // A gave up after its attempts
+    bool call_failed = false;            // A gave up after its attempts
+    std::vector<TruthReading> readings;  // every frame either end heard, against its path's truth
 };
 
 RunResult runConnect(const Cell& cell, std::uint64_t seed);

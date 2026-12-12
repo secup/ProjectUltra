@@ -1,5 +1,6 @@
 // connect_sweep --self-test: the row logic and the strict parsing, without running a station.
 
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <optional>
@@ -38,7 +39,7 @@ RowSummary twenty(Spoil spoil) {
     for (std::uint64_t s = 1; s <= 20; ++s)
         seeds.push_back(s);
     spoil(runs.back());
-    return summarize(runs, seeds, 300.0);
+    return summarize(runs, seeds, 300.0, truthBounds(std::nullopt));
 }
 
 bool oneFailedAt20(const RowSummary& row) {
@@ -74,6 +75,39 @@ void clocks() {
     expect(passed(run, 17.0) && !passed(run, 16.9999), "no offset: the boundary is inclusive");
 }
 
+// `count` readings, alternating `snr_db` and `snr_db_other`, every CFO error `cfo_hz`; the SNR
+// law's sigma that of -12 dB.
+std::vector<TruthReading> readings(int count, double snr_db, double snr_db_other, double cfo_hz) {
+    std::vector<TruthReading> out;
+    out.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i)
+        out.push_back({.snr_error_db = i % 2 == 0 ? snr_db : snr_db_other,
+                       .snr_sigma = 0.14,
+                       .cfo_error_hz = cfo_hz});
+    return out;
+}
+
+void truth() {
+    // AWGN: 4 sigmas of 0.14 are a ratio of 1.56 (+1.93 dB) or 0.44 (-3.57 dB).
+    const TruthBounds awgn = truthBounds(std::nullopt);
+    expect(judgeTruth(readings(6, 1.9, -3.5, 0.3), awgn).within, "AWGN at its bounds");
+    expect(!judgeTruth(readings(6, 2.0, 0.0, 0.0), awgn).within, "AWGN SNR 2 dB high");
+    expect(!judgeTruth(readings(6, -3.7, 0.0, 0.0), awgn).within, "AWGN SNR 3.7 dB low");
+    expect(!judgeTruth(readings(6, 0.0, 0.0, 0.31), awgn).within, "AWGN CFO 0.31 Hz off");
+    const TruthBounds good = truthBounds(sim::kItuGood);
+    // Good's CFO bound: 0.3 Hz noise + tau k / 2 = 0.5 ms * 4800 Hz/s / 2 = 1.2 Hz + 0.1 Hz.
+    expect(judgeTruth(readings(40, 0.0, 0.0, 1.55), good).within, "Good CFO inside 1.6 Hz");
+    expect(!judgeTruth(readings(40, 0.0, 0.0, 1.65), good).within, "Good CFO past 1.6 Hz");
+    // Fading: +3 / -3 dB frames average 1.25 in power, 0.25 above the truth with a standard error
+    // of 0.12 over 40: within 4. Every frame 2 dB high has no spread to excuse it.
+    expect(judgeTruth(readings(40, 3.0, -3.0, 0.0), good).within, "fading spread around the truth");
+    expect(!judgeTruth(readings(40, 2.0, 2.0, 0.0), good).within, "fading biased 2 dB");
+    const TruthSummary few = judgeTruth(readings(10, 2.0, 2.0, 0.0), good);
+    expect(!few.snr_judged && few.within, "fading SNR not judged on 10 frames");
+    expect(judgeTruth(readings(10, 2.0, 2.0, 0.0), awgn).snr_judged,
+           "AWGN SNR judged on any count");
+}
+
 void parsing() {
     expect(!parseNumbers(""), "an empty SNR list");
     expect(!parseNumbers("-12,"), "a trailing comma");
@@ -101,6 +135,7 @@ int selfTest() {
     failures = 0;
     rows();
     clocks();
+    truth();
     parsing();
     std::cout << (failures == 0 ? "self-test passed\n" : "self-test FAILED\n");
     return failures;

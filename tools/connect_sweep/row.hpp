@@ -29,11 +29,15 @@ struct RowSummary {
     double attempts_mean = 0.0;     // A's key-downs over every run, passed or not
     int attempts_max = 0;
     std::vector<std::uint64_t> failed_seeds;
+    TruthSummary truth;  // every run's heard frames against their paths' truth
 };
 
-// `seeds[i]` is the seed of `runs[i]`.
+// `seeds[i]` is the seed of `runs[i]`; `bounds` judge the truth of every frame heard.
 RowSummary summarize(std::span<const RunResult> runs, std::span<const std::uint64_t> seeds,
-                     double timeout_s);
+                     double timeout_s, const TruthBounds& bounds);
+
+// The row meets the gate: at least `required` seeds passed, and the truth within its bounds.
+bool meets(const RowSummary& row, std::uint64_t required);
 
 using Options = std::map<std::string, std::string>;
 

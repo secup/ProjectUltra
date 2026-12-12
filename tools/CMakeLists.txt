@@ -29,7 +29,7 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
-add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/row.cpp
+add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/row.cpp connect_sweep/truth.cpp
                              connect_sweep/row_self_test.cpp connect_sweep/run.cpp)
 target_include_directories(connect_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(connect_sweep PRIVATE ultra_engine ultra_sim)

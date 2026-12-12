@@ -21,8 +21,12 @@ bool passed(const RunResult& run, double timeout_s) {
 }
 
 RowSummary summarize(std::span<const RunResult> runs, std::span<const std::uint64_t> seeds,
-                     double timeout_s) {
+                     double timeout_s, const TruthBounds& bounds) {
     RowSummary row;
+    std::vector<TruthReading> readings;
+    for (const RunResult& run : runs)
+        readings.insert(readings.end(), run.readings.begin(), run.readings.end());
+    row.truth = judgeTruth(readings, bounds);
     row.runs = static_cast<int>(runs.size());
     int attempts = 0;
     for (std::size_t i = 0; i < runs.size(); ++i) {
@@ -38,6 +42,10 @@ RowSummary summarize(std::span<const RunResult> runs, std::span<const std::uint6
     std::sort(row.connect_s.begin(), row.connect_s.end());
     if (!runs.empty()) row.attempts_mean = attempts / static_cast<double>(runs.size());
     return row;
+}
+
+bool meets(const RowSummary& row, std::uint64_t required) {
+    return static_cast<std::uint64_t>(row.passed) >= required && row.truth.within;
 }
 
 std::optional<Options> parseOptions(std::span<const std::string> args) {
