@@ -90,6 +90,12 @@ class Playout {
 
     // Audio callback: a key-down is keyed or waiting.
     bool busy() const;
+    // Control thread: whether a key-down submitted now could key in the period starting at
+    // `period_start` - nothing holds the transmitter, and PTT has had its low period since the
+    // last release.
+    bool readyToKey(SampleTime period_start) const;
+
+    static constexpr std::size_t kDeafSpans = 8;
 
     static constexpr std::size_t kDeafSpans = 8;
 

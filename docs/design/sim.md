@@ -115,6 +115,11 @@ its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
 - The card buffers its input: its first periods hear zeros. The buffer is one period, plus the
   air's block with its clock's share, plus both resamplers' look-ahead, so a period never waits
   for the air (asserted). Card latency is about two periods, as on a real card.
+- The card buffers its output too: `output_latency_samples` (card clock, default 0) of silence
+  with the key up leave ahead of the client's first period, so what the client writes at position
+  p reaches the air at p + the latency, its PTT with it. Real cards and drivers hold 5-200 ms; a
+  station told the wrong figure answers late, which the protocol's answer envelope must absorb
+  (docs/design/session.md).
 - PTT switches at period boundaries, as a PTT issued from a callback does. On the air each sample
   carries the PTT of the period its audio came from: the resampler emits a period's last samples
   only during the next call (its look-ahead), and stamping them with the next period's line would
@@ -179,5 +184,6 @@ command latency and the relay, VOX's lost attack and its hang, a gap inside the 
 transmission; through the channel server, a tone at its SNR and its dial offset, a keyed
 station hearing nothing, a fast card running more periods, every PTT edge within a sample of
 its audio's crossing in the same direction at 0 and +-100 ppm (the check refuses silent,
-shifted and reversed audio), a monitor hearing two senders on
+shifted and reversed audio), the output buffer delaying the first edge by its latency
+(scaled by the clock, within a sample) with the audio still on its key, a monitor hearing two senders on
 independent paths, and the same seed giving the same air; the truth tests (Truth).

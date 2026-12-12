@@ -229,6 +229,31 @@ ULTRA_TEST(refusedReceptionsOfOneFrameJoin) {
     CHECK(joined >= 1);
 }
 
+// A frame that decodes leaves none of its other shapes' misreadings among the held receptions. A
+// DBPSK control frame at -8 dB, refused alone, is sent again after three long 16-FSK frames that
+// decode: each was first tried as short DBPSK and refused, and held, those three misreadings would
+// push the first copy out. The second copy decodes joined with the first.
+ULTRA_TEST(aDecodedFrameHoldsNoMisreadings) {
+    const std::array<RobustShape, 2> shapes{{{.modulation = Modulation::Dbpsk, .code = kShort},
+                                             {.modulation = Modulation::Fsk16, .code = kLong}}};
+    Transmission sent;
+    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 90);
+    for (std::uint64_t i = 0; i < 3; ++i)
+        test::appendFrame(sent, Modulation::Fsk16, kLong, 1.0, 91 + i);
+    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 90);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -8.0, .seed = 1});
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    receiver.finish(events);
+    CHECK(events.size() == 5);
+    if (events.size() != 5) return;
+    CHECK(events[0].kind == RxEventKind::FrameFailed);
+    for (std::size_t i = 1; i < 4; ++i)
+        CHECK(events[i].kind == RxEventKind::FrameDecoded && events[i].copies == 1);
+    CHECK(events[4].kind == RxEventKind::FrameDecoded && events[4].copies == 2);
+}
+
 ULTRA_TEST(eventsDoNotDependOnPushSizes) {
     const Transmission sent = everyModulation();
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 0.0});

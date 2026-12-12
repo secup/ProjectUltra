@@ -49,6 +49,12 @@ class RobustReceiver {
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
     // to start by then with no event is missing, not late. Never decreases.
     SampleTime decidedThrough() const;
+    // A frame accepted as a shape whose last symbol ends at stream sample e has had its event by
+    // the push that takes the stream to e + decisionLag(): the analytic filter's delay, one
+    // decision step, and the sample the frame's fractional start may need. A refused frame's
+    // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
+    // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
+    SampleTime decisionLag() const;
 
     // The next received audio. Appends an event for each frame whose last shape has arrived.
     void push(std::span<const float> audio, std::vector<RxEvent>& events);
@@ -61,11 +67,19 @@ class RobustReceiver {
     std::size_t bufferedSamples() const { return history_.size(); }
 
    private:
+    // A shape's refused reading, held for joining only if the whole candidate is refused.
+    struct Refusal {
+        std::size_t shape;
+        phy::SoftSymbols symbols;
+        std::vector<float> llrs;
+    };
     struct Candidate {
         sync::ChirpDetection chirp;
         Acceptance accepts;
+        std::size_t epoch = 0;        // which acceptance: refused readings join only within one
         std::size_t next_shape = 0;   // shapes before it were tried and refused
         std::optional<RxEvent> best;  // the refused attempt the frame most resembles
+        std::vector<Refusal> refused;
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
     struct Occupied {
@@ -75,18 +89,20 @@ class RobustReceiver {
     struct ScheduledAcceptance {
         SampleTime from;
         Acceptance accepts;
+        std::size_t epoch;  // counts setAcceptance calls
     };
 
     void takeChirps();
     bool insideDecodedFrame(SampleTime start) const;
-    const Acceptance& acceptanceAt(SampleTime start) const;
+    const ScheduledAcceptance& acceptanceAt(SampleTime start) const;
     SampleTime undetectedFrom() const;  // the earliest start of a chirp not yet reported
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
-    RxEvent attempt(const sync::ChirpDetection& chirp, std::size_t shape);
+    RxEvent attempt(Candidate& candidate, std::size_t shape);
     RxEvent decodeAt(const sync::ChirpDetection& chirp, std::size_t shape,
                      phy::ResidualCfo residual);
-    std::optional<RxEvent> join(std::size_t shape, const phy::SoftSymbols& symbols,
-                                std::span<const float> llrs, const RxEvent& refused);
+    std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
+                                const phy::SoftSymbols& symbols, std::span<const float> llrs,
+                                const RxEvent& refused);
     FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality);
     double frameFirst(const sync::ChirpDetection& chirp) const;  // in history_
     SampleTime historyEnd() const;
@@ -97,6 +113,7 @@ class RobustReceiver {
     std::vector<fec::Codec> codecs_;                // one per shape
     fec::InfoCheck check_;                          // the candidate being tried's acceptance
     std::vector<ScheduledAcceptance> acceptances_;  // ascending from, the first from the start
+    std::size_t next_epoch_ = 1;
     sync::ChirpDetector detector_;
     dsp::AnalyticFilter analytic_;
     phy::RobustDemodulator demodulator_;

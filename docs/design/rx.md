@@ -22,11 +22,20 @@ robust receiver; OFDM members (M4) join the same steps.
     judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when
     detected, and a pending one is re-targeted until its first shape is tried. Re-trying a tried
     one would join its held reception with itself, so set it before the frame can arrive: a
-    station sets its reply's acceptance when it sends.
+    station sets its reply's acceptance when it sends. Each call opens an epoch: refused
+    receptions join only within theirs (below).
   - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
     event, so a frame expected by then with no event is missing, not late. It is the earliest
     pending chirp, or the last decided step less the detection span (a chirp is reported within
     one dual chirp of its end). It never decreases.
+  - `decisionLag()`: a frame accepted as a shape whose last symbol ends at stream sample e has had
+    its event by the push that takes the stream to e + decisionLag(): the analytic filter's delay,
+    one 1024-sample decision step, and a sample for the frame's fractional start (about 1.7k
+    samples). Three different promises: an accepted frame's event by its end + decisionLag(); a
+    refused frame's `FrameFailed` only once its longest shape has been tried (a short DBPSK frame
+    waits for the long 16-FSK shape's span, 81,920 samples more); and whether a frame is missing,
+    which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
+    bound.
 
 ## The robust receiver
 
@@ -106,14 +115,34 @@ tones', per DPSK carrier step the 2 or 4 steps'), and a new refused reception ad
 of the same shape that matches it: the receptions' noise is independent, so their likelihoods
 multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's four bits share.
 
-- **Match:** z = sum(t_a t_b) / sqrt(sum(t_a^2 t_b^2)), t = tanh(LLR / 2). Different codewords give
-  z ~ N(0, 1); a match needs z > 3.72 (a 1e-4 tail). Two receptions each 3 dB under a rate-1/4
-  code's threshold give z near 6.6 over 1296 bits.
+- **Match:** z = sum(t_a t_b) / sqrt(sum(t_a^2 t_b^2)), t = tanh(LLR / 2). Independent codewords
+  give z ~ N(0, 1); a match needs z > 3.72 (a 1e-4 tail). Two receptions each 3 dB under a
+  rate-1/4 code's threshold give z near 6.6 over 1296 bits.
+- **Frames that share structure match too.** Two Connects of one pair that differ only in seq
+  agree on 896 of 1296 air bits (the fixed fields, whitened the same, and the systematic bits'
+  repeats); a different caller, 885. Their z is about 0.38 of a true copy's: over 200 trials per
+  mean |LLR|, a seq-differing Connect matched 23 at 0.45 (two-copy threshold), 169 at 1 and all at
+  4. A match only proposes a join and the CRC judges it, but a foreign copy in a join dilutes it:
+  two true copies at 0.45 decoded 4 of 60, and 0 of 60 with a seq-differing third.
+- **Held receptions join only within their acceptance.** Each `setAcceptance` opens an epoch, and
+  a frame takes the epoch of the acceptance in force at its chirp. Its refused readings join, and
+  count against the 3 per shape, only within that epoch: frames refused while the station expected
+  something else (an ended call) only dilute the next exchange's. A frame refused late, after the
+  acceptance changed, still holds under its own epoch (Codex found the call-time cut missed it).
+  An epoch no pending or future frame can belong to is forgotten. Open: a station that stays idle
+  keeps one acceptance, so a failed call's copies can meet the same caller's next call (a new
+  seq); the CRC still judges, and session's seq rule refuses a decode of the old one.
 - **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
   after four Connects is the operator's to retry); one extra decode per refused shape, only when
   something matches. The CRC judges every decode.
-- A held reception read as the wrong shape also matches its own copy (the same audio misread the
-  same way): that join costs a decode and fails its CRC.
+- **Only refused frames are held.** A candidate's refused readings wait in it, and reach the
+  combiner only when every shape is refused. A frame that decodes as its longer shape was first
+  misread as each shorter one, and a chirp found inside a decoded frame is its payload: held, their
+  readings would push real copies out (3 per shape). Measured: a DBPSK control frame at -8 dB, sent
+  again after three long 16-FSK frames that decoded, joined its first copy in 5 of 12 seeds, 0 of 12
+  when the misreadings were held (Codex found it for the interior chirp).
+- A held reception of a refused frame, read as the wrong shape, also matches its own copy (the same
+  audio misread the same way): that join costs a decode and fails its CRC.
 
 `frame_probe sim --copies C` (each frame sent C times in a row, `sim::Air`, peak control, 10
 frames, seed 5), frames decoded by any reception with 1 / 2 / 3 copies; on AWGN a second
@@ -163,13 +192,20 @@ and a payload of zeros reads none (-inf, not 0 / 0); noise alone gives no event;
 over 40 s; two 16-FSK frames at 10 dB whose first holds a false chirp give exactly their two events,
 and two frames sent back to back both decode;
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
-three times at -15 dB decodes only by joining receptions. One frame's channel SNR is checked within
+three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB, sent again after three long 16-FSK
+frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
 4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
 scale errors of several dB.
 `tests/rx/test_receiver_progress.cpp`: two frames, B's acceptance set at B's chirp start, before
 the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
+A frame's event has come by its last symbol's end plus decisionLag(), for both shapes at two
+offsets within a step (removing the step from the lag fails it). One 16-FSK frame sent three
+times at -15 dB decodes at its second copy joined with the first; with a new acceptance from the
+second copy's chirp, set before the stream, while the first copy is pending or at the second's
+chirp, it decodes at the third, joined with the second only.
 Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
 already reported, it never decreases, and it passes every frame once the stream goes on.
-`tests/rx/test_copy_combiner.cpp`: different frames give z with mean 0 and variance 1 and never
-match; receptions at the two-copy threshold always match; a join takes the matching held
-receptions of its shape only, and forget drops them.
+`tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
+and never match; receptions at the two-copy threshold always match; a join takes the matching held
+receptions of its shape only, and forget drops them; receptions join only within their epoch,
+whose capacity is its own, and forgetEpochsBefore drops the earlier epochs.

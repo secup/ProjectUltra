@@ -43,7 +43,9 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
     : geometry_(geometry),
       shapes_(shapes.begin(), shapes.end()),
       check_{.accepts = acceptsBlock, .context = nullptr},
-      acceptances_{{.from = std::numeric_limits<SampleTime>::min(), .accepts = std::move(accepts)}},
+      acceptances_{{.from = std::numeric_limits<SampleTime>::min(),
+                    .accepts = std::move(accepts),
+                    .epoch = 0}},
       detector_(geometry, kFalseSweepsPerHour),
       analytic_(kAnalytic, kSampleRateHz),
       keep_(0),
@@ -66,18 +68,29 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
 }
 
 void RobustReceiver::setAcceptance(Acceptance accepts, SampleTime from) {
+    // A new epoch: a reception refused under the earlier acceptance belongs to an exchange that
+    // ended, and joined with a frame of the next it adds only what their structure shares
+    // (docs/design/rx.md). Receptions join only within an epoch.
+    const std::size_t epoch = next_epoch_++;
     for (Candidate& candidate : candidates_) {
-        if (candidate.chirp.start >= from && candidate.next_shape == 0) candidate.accepts = accepts;
+        if (candidate.chirp.start >= from && candidate.next_shape == 0) {
+            candidate.accepts = accepts;
+            candidate.epoch = epoch;
+        }
     }
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
-    acceptances_.push_back({.from = from, .accepts = std::move(accepts)});
+    acceptances_.push_back({.from = from, .accepts = std::move(accepts), .epoch = epoch});
 }
 
-const Acceptance& RobustReceiver::acceptanceAt(SampleTime start) const {
+SampleTime RobustReceiver::decisionLag() const {
+    return static_cast<SampleTime>(analytic_.delaySamples()) + kStepSamples + 1;
+}
+
+const RobustReceiver::ScheduledAcceptance& RobustReceiver::acceptanceAt(SampleTime start) const {
     auto in_force = acceptances_.begin();
     for (auto it = acceptances_.begin(); it != acceptances_.end() && it->from <= start; ++it)
         in_force = it;
-    return in_force->accepts;
+    return *in_force;
 }
 
 // The detector reports a chirp within one dual chirp of its end, at the step it completes in; the
@@ -123,8 +136,13 @@ void RobustReceiver::finish(std::vector<RxEvent>& events) {
 
 void RobustReceiver::takeChirps() {
     for (const sync::ChirpDetection& chirp : found_) {
-        candidates_.push_back(
-            {.chirp = chirp, .accepts = acceptanceAt(chirp.start), .next_shape = 0, .best = {}});
+        const ScheduledAcceptance& in_force = acceptanceAt(chirp.start);
+        candidates_.push_back({.chirp = chirp,
+                               .accepts = in_force.accepts,
+                               .epoch = in_force.epoch,
+                               .next_shape = 0,
+                               .best = {},
+                               .refused = {}});
     }
     found_.clear();
     // Acceptances no future frame can start under: all but the last one in force by then.
@@ -155,7 +173,7 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
                           static_cast<double>(history_.size()))
             return false;
         check_.context = &candidate.accepts;
-        RxEvent event = attempt(candidate.chirp, candidate.next_shape);
+        RxEvent event = attempt(candidate, candidate.next_shape);
         ++candidate.next_shape;
         if (event.kind == RxEventKind::FrameDecoded) {
             occupied_.push_back({.start = candidate.chirp.start,
@@ -169,6 +187,12 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
             event.evidence.carrier_snr_db > candidate.best->evidence.carrier_snr_db)
             candidate.best = std::move(event);
     }
+    // Refused as every shape: its readings may join a later copy. A frame that decodes, or lies
+    // inside one that did, drops them: they are another shape's misreadings, and held they would
+    // push real copies out of the combiner.
+    for (Refusal& refusal : candidate.refused)
+        combiner_.hold(refusal.shape, candidate.epoch, std::move(refusal.symbols),
+                       std::move(refusal.llrs));
     if (candidate.best) events.push_back(std::move(*candidate.best));
     return true;
 }
@@ -179,8 +203,9 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
 //    At a low SNR the residual reading is noise anywhere in its unambiguous range, while on
 //    multipath it is the chirp's phantom; the CRC tells which.
 // 2. A refused frame is joined with the earlier refused receptions of the same shape it matches
-//    (a retried Connect), and kept for the next ones when that fails too.
-RxEvent RobustReceiver::attempt(const sync::ChirpDetection& chirp, std::size_t shape) {
+//    (a retried Connect), and kept for the next ones when every shape fails too.
+RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape) {
+    const sync::ChirpDetection& chirp = candidate.chirp;
     RxEvent event = decodeAt(chirp, shape, phy::ResidualCfo::Remove);
     if (event.kind == RxEventKind::FrameDecoded) return event;
     phy::SoftSymbols symbols = demodulator_.symbols();
@@ -189,14 +214,18 @@ RxEvent RobustReceiver::attempt(const sync::ChirpDetection& chirp, std::size_t s
         RxEvent kept = decodeAt(chirp, shape, phy::ResidualCfo::Keep);
         if (kept.kind == RxEventKind::FrameDecoded) return kept;
     }
-    if (std::optional<RxEvent> joined = join(shape, symbols, llrs, event)) return *joined;
-    combiner_.hold(shape, std::move(symbols), std::move(llrs));
+    if (std::optional<RxEvent> joined = join(candidate, shape, symbols, llrs, event))
+        return *joined;
+    candidate.refused.push_back(
+        {.shape = shape, .symbols = std::move(symbols), .llrs = std::move(llrs)});
     return event;
 }
 
-std::optional<RxEvent> RobustReceiver::join(std::size_t shape, const phy::SoftSymbols& symbols,
+std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::size_t shape,
+                                            const phy::SoftSymbols& symbols,
                                             std::span<const float> llrs, const RxEvent& refused) {
-    const std::optional<JoinedCopies> joined = combiner_.join(shape, symbols, llrs);
+    const std::optional<JoinedCopies> joined =
+        combiner_.join(shape, candidate.epoch, symbols, llrs);
     if (!joined) return std::nullopt;
     phy::softBits(joined->symbols, llrs_);
     std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
@@ -276,6 +305,11 @@ SampleTime RobustReceiver::historyEnd() const {
 
 // Drops what no frame can need any more, a step's worth of samples at least at a time.
 void RobustReceiver::trimHistory() {
+    // Held receptions of an epoch no pending or future frame can belong to join nothing more.
+    std::size_t live_epoch = acceptances_.front().epoch;
+    for (const Candidate& candidate : candidates_)
+        live_epoch = std::min(live_epoch, candidate.epoch);
+    combiner_.forgetEpochsBefore(live_epoch);
     const SampleTime decided = decidedThrough();
     std::erase_if(occupied_, [decided](const Occupied& span) { return span.end <= decided; });
     SampleTime oldest = historyEnd() - keep_;
