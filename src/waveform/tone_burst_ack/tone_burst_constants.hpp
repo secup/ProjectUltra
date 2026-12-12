@@ -48,6 +48,7 @@
 
 #include "phy/core/snr_scale.hpp"  // kAckSweepToDialDb
 #include "sync/cfo_acquisition.hpp"
+#include "wire/tone_ack.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -278,121 +279,13 @@ inline constexpr std::array<uint8_t, 4> kCostasPattern = {{0, 1, 3, 2}};
 inline constexpr uint32_t kCostasSymbols = kCostasPattern.size();
 
 // ============================================================================
-// Payload + FEC layout
+// FEC layout (the 44-bit payload's bit layout, its CRC span and its codes: wire/tone_ack.hpp)
 // ============================================================================
-//
-// Payload (packed into 44 bits — the full 4-block Hamming info capacity):
-//   bits  0..5   group_seq (6 bits, mod-64 sequence number)
-//   bits  6..21  frame_mask (16 bits, 1 = frame OK, 0 = frame FAIL) — 16 bits so a coherent
-//                high-throughput window (16 frames) is fully SACK-addressable (see
-//                connection_policy kToneBurstAckWindowCapFrames)
-//   bits 22..24  rate_hint (3 bits; on an ACK, the low 3 bits of the receiver's absolute
-//                rung word, see rung_cmd)
-//   bit  25      type (0 = ACK, 1 = NACK; receiver always emits a burst)
-//   bits 26..37  crc12 (CRC-12 over the 26 useful bits, the 2 drive-advisory bits and the
-//                2 rung_cmd bits = 30 message bits under the production span, with move_epoch
-//                and the CRC domain folded in; see kPayloadCrcMessageBitsCmd below)
-//   bits 38..39  drive_advisory (software-ALC TX-drive feedback:
-//                0 = hold, 1 = up (+0.5 dB), 2 = down (-2 dB), 3 = reserved, read as hold
-//                (on a 500 Hz ACK: steady-hold, kDriveAdvisorySteadyHold below).
-//                Receiver-derived from the per-burst RX level verdict — see
-//                BUG-QAM16-RIG-LEVEL-BUDGET / ULTRA_SOFTWARE_ALC.)
-//   bits 40..41  move_epoch (2 bits, BUG-ARQ-SEQ-COLLISION structural fix): the
-//                receiver's last-adopted ARQ move-epoch echoed back so a stale-era ACK
-//                can never retire re-gridded seqs.
-//                CRC-COVERED since 2026-12-06 (BUG-TONEACK-EPOCH-UNPROTECTED): appended as the
-//                CRC message's two highest bits, in a form under which an epoch-0 ACK keeps
-//                its old CRC (tone_burst_payload.cpp, payloadCrc). Before, Hamming alone
-//                protected it, and a 2-bit error in block 3 mis-corrected onto the sender's
-//                CURRENT era passed the CRC: a stale ACK then retired new-era seqs.
-//   bits 42..43  rung_cmd (2 bits). On an ACK, rate_hint | rung_cmd << 3 is the receiver
-//                authority's absolute 5-bit rung word; rung_cmd = 3 on a NACK is the
-//                WAITING-REBASE voice. CRC-COVERED inside the message span: a corrupted
-//                command fails ACTIVE (a wrong-rate burst) rather than SAFE (ignored),
-//                so the CRC message is 30 bits (kPayloadCrcMessageBitsCmd;
-//                rungCmdCrcSpanEnabled() is always true). The pack/verify entry points
-//                take the span as an explicit parameter so the codec stays stateless.
-//
-// WIRE FORMAT: no version field on the tone-burst payload — both stations MUST run the
-// same layout. A mixed-layout pair mis-parses every ACK -> CRC fail -> retx storm.
 //
 // FEC: (15,11) Hamming code applied per 11-bit block. 44 payload bits ->
 // four 11-bit groups, each encoded to 15 coded bits = 60 coded
 // bits = 30 symbols at 4-FSK. Hamming corrects 1 bit error per block
 // (d_min 3: a 2-bit error is mis-corrected, which the CRC catches).
-
-inline constexpr uint32_t kPayloadBits = 44;       // raw payload incl. CRC + move_epoch + rung_cmd
-inline constexpr uint32_t kPayloadUsefulBits = 26; // bits before CRC (6+16+3+1)
-inline constexpr uint32_t kPayloadGroupSeqBits = 6;
-inline constexpr uint32_t kPayloadFrameMaskBits = 16;  // 16-frame SACK window
-inline constexpr uint32_t kPayloadRateHintBits = 3;
-inline constexpr uint32_t kPayloadTypeBits = 1;
-inline constexpr uint32_t kPayloadCRCBits = 12;
-inline constexpr uint32_t kPayloadDriveAdvisoryBits = 2;
-inline constexpr uint32_t kPayloadMoveEpochBits = 2;
-inline constexpr uint32_t kPayloadRungCmdBits = 2;
-static_assert(kPayloadUsefulBits == kPayloadGroupSeqBits + kPayloadFrameMaskBits +
-              kPayloadRateHintBits + kPayloadTypeBits, "payload bit layout mismatch");
-static_assert(kPayloadBits == kPayloadUsefulBits + kPayloadCRCBits +
-              kPayloadDriveAdvisoryBits + kPayloadMoveEpochBits + kPayloadRungCmdBits,
-              "payload total mismatch");
-
-// Bit-field offsets in the packed 44-bit payload (carried in a uint64_t).
-inline constexpr uint32_t kBitOffsetGroupSeq = 0;
-inline constexpr uint32_t kBitOffsetFrameMask = 6;
-inline constexpr uint32_t kBitOffsetRateHint = 22;
-inline constexpr uint32_t kBitOffsetType = 25;
-inline constexpr uint32_t kBitOffsetCRC = 26;
-inline constexpr uint32_t kBitOffsetDriveAdvisory = 38;
-inline constexpr uint32_t kBitOffsetMoveEpoch = 40;
-inline constexpr uint32_t kBitOffsetRungCmd = 42;
-static_assert(kBitOffsetFrameMask == kBitOffsetGroupSeq + kPayloadGroupSeqBits &&
-              kBitOffsetRateHint == kBitOffsetFrameMask + kPayloadFrameMaskBits &&
-              kBitOffsetType == kBitOffsetRateHint + kPayloadRateHintBits &&
-              kBitOffsetCRC == kBitOffsetType + kPayloadTypeBits &&
-              kBitOffsetDriveAdvisory == kBitOffsetCRC + kPayloadCRCBits &&
-              kBitOffsetMoveEpoch == kBitOffsetDriveAdvisory + kPayloadDriveAdvisoryBits &&
-              kBitOffsetRungCmd == kBitOffsetMoveEpoch + kPayloadMoveEpochBits &&
-              kPayloadBits == kBitOffsetRungCmd + kPayloadRungCmdBits,
-              "payload bit offsets must tile the packed payload exactly");
-
-// CRC message = the 26 useful bits with the 2 drive-advisory bits appended above
-// them (LSB-first: message bit 26 = advisory bit 0, bit 27 = advisory bit 1). The
-// advisory sits ABOVE the CRC field on the wire, so it cannot occupy contiguous
-// message positions — pack/verify assemble this 28-bit message explicitly.
-// The move_epoch bits (40..41) are appended above whichever span, as its two highest message
-// bits, in the epoch-0-neutral form (tone_burst_payload.cpp, payloadCrc).
-// The rung_cmd bits (42..43) are appended as message bits 28..29 under the 30-bit span
-// (kPayloadCrcMessageBitsCmd, the production span) — a corrupted command fails ACTIVE,
-// so it must be CRC-checked.
-inline constexpr uint32_t kPayloadCrcMessageBits =
-    kPayloadUsefulBits + kPayloadDriveAdvisoryBits;  // 28 (span without rung_cmd)
-inline constexpr uint32_t kPayloadCrcMessageBitsCmd =
-    kPayloadCrcMessageBits + kPayloadRungCmdBits;    // 30 (production span)
-
-// Drive-advisory wire values (software-ALC).
-inline constexpr uint8_t kDriveAdvisoryHold = 0;
-inline constexpr uint8_t kDriveAdvisoryUp = 1;    // receiver chain-noise-limited: raise drive
-inline constexpr uint8_t kDriveAdvisoryDown = 2;  // receiver sees clip signature: drop drive
-inline constexpr uint8_t kDriveAdvisoryReserved = 3;  // treat as hold
-// The reserved value, on a 500 Hz ACK: HOLD, and the receiver's channel holds still
-// (EvmRateSelector::steadyChannel: the incumbent constellation's frames steady over three groups, the
-// last two clean). The sender may then omit its steady bursts' descriptor. Every receiver of the
-// advisory treats it as hold.
-inline constexpr uint8_t kDriveAdvisorySteadyHold = kDriveAdvisoryReserved;
-
-// Rung-command wire values. On an ACK the 2 bits are the HIGH part of the absolute
-// rung word (rate_hint | rung_cmd << 3, see the layout above); kRungCmdNone and
-// kRungCmdDownHard name no production command (tests only).
-inline constexpr uint8_t kRungCmdNone = 0;      // no command
-inline constexpr uint8_t kRungCmdDownHard = 2;  // crater: sender's escape target
-inline constexpr uint8_t kRungCmdReserved = 3;  // WAITING-REBASE voice on a NACK
-// (BUG-UNANCHORED-SILENCE-ESCAPE): the unanchored receiver's only
-// utterance during the move-epoch interregnum ack-silence — "alive, forward link
-// works, the era-base frame keeps dying: resend it". NOT an ack: the sender
-// consumes it whole in Connection::onToneBurstAck (no SACK parse, no rate-
-// controller feed; zero-progress collapse evidence reset + standalone base
-// resend via SelectiveRepeatARQ::expireBaseSlotTimerForRebase).
 
 // (15,11) Hamming: 11 info bits -> 15 coded bits per block.
 // ceil(44 / 11) = 4 blocks: the payload fills the 4-block info capacity EXACTLY

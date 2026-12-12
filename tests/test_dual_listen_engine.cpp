@@ -6,7 +6,7 @@
 // report must come before the frame, and the frame must reach a receiver already on its waveform.
 
 #include "gui/modem/modem_engine.hpp"
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ota_channel_core/models.hpp"

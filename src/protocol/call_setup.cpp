@@ -2,7 +2,7 @@
 
 #include "protocol/call_setup.hpp"
 
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "ultra/display_safe.hpp"
 #include "ultra/logging.hpp"
 

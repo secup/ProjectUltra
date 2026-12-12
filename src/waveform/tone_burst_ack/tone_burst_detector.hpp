@@ -134,7 +134,7 @@ public:
     // Measurement hook: tools/ack_noise_h0 sweeps it on noise; production keeps the default.
     void setNoiseRatioFloor(float floor) { noise_ratio_floor_ = floor > 0.0f ? floor : kCostasNoiseRatioFloor; }
     float noiseRatioFloor() const { return noise_ratio_floor_; }
-    // The CRC domain a payload must verify in (tone_burst_payload.hpp kDataAckCrcDomain: data ACKs;
+    // The CRC domain a payload must verify in (wire/tone_ack.hpp kDataAckCrcDomain: data ACKs;
     // a tone CONNECT_ACK verifies in its call's domain).
     void setCrcDomain(uint16_t domain) { crc_domain_ = static_cast<uint16_t>(domain & 0xFFF); }
     float frequencyHalfWidthHz() const { return freq_halfwidth_hz_; }

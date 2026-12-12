@@ -390,7 +390,7 @@ public:
     void setToneAckBand(ultra::waveform::tone_burst_ack::ToneAckBand band) {
         tone_ack_band_.store(band, std::memory_order_relaxed);
     }
-    // The CRC domain the tone monitor verifies in (tone_burst_payload.hpp: 0 = data ACKs; a call's
+    // The CRC domain the tone monitor verifies in (wire/tone_ack.hpp: 0 = data ACKs; a call's
     // domain while its initiator waits for a tone CONNECT_ACK, INV-HANDSHAKE-TONE-ACK-001). Any
     // thread; applied on the next feed, like the band.
     void setToneAckCrcDomain(uint16_t domain) {

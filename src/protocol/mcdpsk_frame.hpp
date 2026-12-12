@@ -8,7 +8,8 @@
 //
 // Format. The frame occupies `codewords` x 648 air bits (the session's frame size, fixed for the
 // session, so the receiver knows every frame's length before decoding it). One turbo codeword
-// (fec::turbo, the code wideband OFDM data frames already use) carries:
+// (fec::turbo, the code wideband OFDM data frames already use) carries (mcdpsk_frame::layout,
+// wire/compact_frame.hpp):
 //   byte 0      the v2 flags byte, verbatim (MORE_FRAG, FINAL, PHYSICAL_BURST_END, COMPRESSED,
 //               move-epoch bits: the protocol's semantics are unchanged)
 //   bytes 1-2   seq (big-endian)
@@ -21,6 +22,7 @@
 // The receiver rebuilds the v2 DATA frame (with the session's hashes), so the protocol layer
 // above the modem sees exactly what it saw before.
 #include "ultra/types.hpp"
+#include "wire/compact_frame.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -32,7 +34,7 @@ namespace protocol {
 namespace mcdpsk_frame {
 
 constexpr int kCodewordAirBits = 648;
-constexpr size_t kHeaderBytes = 4;
+// kHeaderBytes, the header layout and sessionCrcSeed: wire/compact_frame.hpp.
 
 inline int airBitsFor(int codewords) { return kCodewordAirBits * codewords; }
 
@@ -61,9 +63,6 @@ size_t payloadCapacity(int codewords, CodeRate rate);
 // below a session rate of ~1/2 (R1/4 and R1/3; at R1/2 and above its code rate would reach 1).
 // encode() refuses, and decode() fails, a rung that cannot - never a throw from the turbo codec.
 bool carries(int codewords, CodeRate rate, Modulation mod);
-
-// CRC seed for the direction src -> dst (24-bit callsign hashes); never 0.
-uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash);
 
 // The v2 DATA frame a receiver rebuilds from this frame's compact air form (decode()'s output, built
 // by rebuildFrame from encode()'s information block): flags, seq and payload as sent, with the

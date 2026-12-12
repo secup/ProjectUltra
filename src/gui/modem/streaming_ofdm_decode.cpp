@@ -836,7 +836,7 @@ bool StreamingDecoder::acceptControlFirstCodeword(FrameDecodeAttempt& ctx,
     auto [ok_r14, data_r14] = decodeControlFirstCodeword(ctx, control_soft_bits);
     size_t bpc_r14 = v2::getBytesPerCodeword(CodeRate::R1_4);
     if (ok_r14 && data_r14.size() >= 4
-        && data_r14[0] == 0x55 && data_r14[1] == 0x4C) {
+        && v2::startsWithMagic(data_r14)) {
         if (data_r14.size() > bpc_r14) data_r14.resize(bpc_r14);
         auto hdr = v2::parseHeader(data_r14);
         if (!(hdr.valid && hdr.total_cw == 1 && v2::isControlFrame(hdr.type))) {
@@ -951,7 +951,7 @@ std::pair<bool, Bytes> StreamingDecoder::decodeControlFirstCodeword(
     // second decode with its protocol-fixed bits pinned (~2 dB on a fading channel).
     // Connected OFDM only: descriptors exist nowhere else.
     const bool plain_control_frame =
-        ok_r14 && data_r14.size() >= 4 && data_r14[0] == 0x55 && data_r14[1] == 0x4C;
+        ok_r14 && data_r14.size() >= 4 && v2::startsWithMagic(data_r14);
     if (!plain_control_frame && connected_ && ctx.is_ofdm &&
         descriptor_known_bits_enabled_) {
         auto pinned = decodeBurstDescriptorWithKnownBits(control_soft_bits.data());
@@ -968,8 +968,7 @@ std::pair<bool, Bytes> StreamingDecoder::decodeControlFirstCodeword(
         }
     }
 
-    if (ok_r14 && !(data_r14.size() >= 4 && data_r14[0] == 0x55 &&
-                    data_r14[1] == 0x4C)) {
+    if (ok_r14 && !(data_r14.size() >= 4 && v2::startsWithMagic(data_r14))) {
         // A converged codeword that is not a frame (a wrong codeword at low SNR, or a
         // whitening mismatch): logged so a lost control frame can be told apart.
         LOG_MODEM(INFO, "[%s] Control-first codeword decoded but not a frame "
@@ -1976,7 +1975,7 @@ void StreamingDecoder::recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx) {
                 // At R1/4 only: nothing sends a one-codeword LDPC frame at the session rate.
                 auto [ok2, data2] = robustDecodeSingleCW(
                     short_bits.data(), LDPC_BLOCK, CodeRate::R1_4, log_prefix_.c_str());
-                if (ok2 && data2.size() >= 4 && data2[0] == 0x55 && data2[1] == 0x4C) {
+                if (ok2 && data2.size() >= 4 && v2::startsWithMagic(data2)) {
                     auto hdr2 = v2::parseHeader(data2);
                     if (hdr2.valid && hdr2.total_cw == 1) {
                         // 1-CW control frame — decode via decodeFrame (has R1/4 fast-path)
@@ -2724,7 +2723,8 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         } else {
             // Parse header to get frame type
             if (result.frame_data.size() >= 3) {
-                result.frame_type = static_cast<v2::FrameType>(result.frame_data[2]);
+                result.frame_type =
+                    static_cast<v2::FrameType>(result.frame_data[v2::layout::header::kType]);
             }
         }
 
@@ -2765,7 +2765,7 @@ bool StreamingDecoder::tryOfdmControlFastPath(const std::vector<float>& soft_bit
     size_t bpc_r14 = v2::getBytesPerCodeword(CodeRate::R1_4);
 
     if (ok_r14 && data_r14.size() >= 2
-        && data_r14[0] == 0x55 && data_r14[1] == 0x4C) {
+        && v2::startsWithMagic(data_r14)) {
         if (data_r14.size() > bpc_r14) data_r14.resize(bpc_r14);
         auto hdr_r14 = v2::parseHeader(data_r14);
         if (hdr_r14.valid && hdr_r14.total_cw == 1) {
@@ -2807,7 +2807,7 @@ bool StreamingDecoder::probeOfdmFirstCodeword(const std::vector<float>& soft_bit
         data0 = std::move(raw_probe.second);
     }
 
-    if (ok0 && data0.size() >= 2 && data0[0] == 0x55 && data0[1] == 0x4C) {
+    if (ok0 && data0.size() >= 2 && v2::startsWithMagic(data0)) {
         // CW0 decoded and has valid magic - check if it's a control frame
         if (data0.size() > bytes_per_cw) data0.resize(bytes_per_cw);
 
@@ -2959,9 +2959,8 @@ v2::CodewordStatus StreamingDecoder::chaseCombineTurboFrame(
                 hdr.total_cw == v2::sanitizeFixedFrameCodewords(cw_count) &&
                 !v2::isOFDMBurstPadHeader(hdr)) {
                 kh = KeyHeader{hdr.src_hash, hdr.dst_hash, hdr.seq,
-                               static_cast<uint16_t>(
-                                   (static_cast<uint16_t>(hsrc[15]) << 8) | hsrc[16]),
-                               hsrc[3]};
+                               v2::layout::getBe16(hsrc.data() + v2::layout::header::kHeaderCrc),
+                               hsrc[v2::layout::header::kFlags]};
             }
         }
     }
@@ -3061,7 +3060,7 @@ bool StreamingDecoder::salvageOneCodewordControlFrame(const std::vector<float>& 
     auto [rec_ok, rec_data] = robustDecodeSingleCW(
         soft_bits.data(), LDPC_BLOCK, sr, log_prefix_.c_str());
     if (rec_ok && rec_data.size() >= 2
-        && rec_data[0] == 0x55 && rec_data[1] == 0x4C) {
+        && v2::startsWithMagic(rec_data)) {
         if (rec_data.size() > bpc) rec_data.resize(bpc);
         auto hdr = v2::parseHeader(rec_data);
         if (hdr.valid && hdr.total_cw == 1) {

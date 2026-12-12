@@ -6,6 +6,7 @@
 
 #include "protocol/compression.hpp"
 #include "protocol/file_transfer.hpp"
+#include "wire/v2_frame.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -394,12 +395,11 @@ void MonitorTraffic::deliverInStep(Direction& d, Bytes payload, v2::FrameType ty
         d.reassembly_binary = false;
     }
     if (!d.reassembly_active && payload.size() >= protocol::kObjectResumeHeaderBytes &&
-        payload[0] == static_cast<uint8_t>(PayloadType::OBJECT_RESUME)) {
-        const uint8_t obj_type = payload[1];
-        const uint8_t object_id = payload[2];
-        const uint32_t off = (static_cast<uint32_t>(payload[3]) << 16) |
-                             (static_cast<uint32_t>(payload[4]) << 8) |
-                             static_cast<uint32_t>(payload[5]);
+        payload[protocol::file_payload::kType] == static_cast<uint8_t>(PayloadType::OBJECT_RESUME)) {
+        namespace resume = protocol::file_payload::resume;
+        const uint8_t obj_type = payload[resume::kObjectType];
+        const uint8_t object_id = payload[resume::kObjectId];
+        const uint32_t off = v2::layout::getBe24(payload.data() + resume::kOffset);
         const bool object_type = obj_type == static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT) ||
                                  obj_type == static_cast<uint8_t>(PayloadType::BINARY_OBJECT);
         Bytes rebuilt;
@@ -533,7 +533,7 @@ bool MonitorTraffic::fileFrame(Direction& d, const Bytes& p, bool more, bool tru
     if (p[0] == static_cast<uint8_t>(PayloadType::FILE_START)) return fileStart(d, p, trusted);
     // FILE_DATA: TYPE(1) OFFSET(4: transfer id << 24 | offset) DATA
     if (p.size() <= FileTransferController::FILE_DATA_OVERHEAD) return false;
-    const uint32_t offset_field = be32(p, 1);
+    const uint32_t offset_field = be32(p, protocol::file_payload::data::kOffsetField);
     const uint8_t id = protocol::fileTransferIdOf(offset_field);
     auto it = d.files.find(id);
     if (!trusted && (it == d.files.end() || !it->second.started)) return false;
@@ -583,13 +583,13 @@ bool MonitorTraffic::fileFrame(Direction& d, const Bytes& p, bool more, bool tru
 // FILE_START: TYPE(1) FLAGS(1) SIZE(4: transfer id << 24 | size) CRC32(4) NAME.
 bool MonitorTraffic::fileStart(Direction& d, const Bytes& p, bool trusted) {
     if (p.size() < FileTransferController::MIN_FILE_START_PAYLOAD) return false;
-    const uint32_t size_field = be32(p, 2);
+    const uint32_t size_field = be32(p, protocol::file_payload::start::kSizeField);
     const uint8_t id = protocol::fileTransferIdOf(size_field);
     std::string name(p.begin() + FileTransferController::FILE_START_FIXED_OVERHEAD, p.end());
     if (!trusted && (id == 0 || !plausibleFileName(name))) return false;
     const uint32_t size = id != 0 ? protocol::fileTransferValueOf(size_field) : size_field;
-    const uint32_t crc = be32(p, 6);
-    const bool compressed = (p[1] & protocol::FileFlags::COMPRESSED) != 0;
+    const uint32_t crc = be32(p, protocol::file_payload::start::kCrc32);
+    const bool compressed = (p[protocol::file_payload::start::kFlags] & protocol::FileFlags::COMPRESSED) != 0;
     FileRx& f = d.files[id];
     if (f.started && f.name == name && f.size == size && f.crc == crc && f.compressed == compressed) {
         return true;  // a resent FILE_START

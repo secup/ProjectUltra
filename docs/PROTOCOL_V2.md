@@ -207,7 +207,7 @@ Current practical notes:
 To a CONNECT carrying `CONNECT_TONE_ACK_OK` the responder answers with one tone burst instead of the
 CONNECT_ACK frame when the tone is the shorter on the air (it is 34 symbols at the staircase rung for
 the responder's reading: 0.4-3.4 s, against a 3.3 / 5.0 s frame wideband and 6.0 / 9.5 s at 500 Hz).
-Its 32 information bits (`protocol/connect_ack_tone.hpp`, LSB first):
+Its 32 information bits (`wire/connect_ack_tone.hpp`, LSB first):
 
 | Bits | Field |
 |---|---|

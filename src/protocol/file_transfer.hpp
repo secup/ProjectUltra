@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ultra/types.hpp"
+#include "wire/file_payload.hpp"
 #include <deque>
 #include <functional>
 #include <string>
@@ -11,83 +12,8 @@
 namespace ultra {
 namespace protocol {
 
-// Payload type discriminator (first byte of DATA frame payload)
-enum class PayloadType : uint8_t {
-    TEXT_MESSAGE = 0x00,  // Legacy bare text object (no identity) — RX-only
-    FILE_START   = 0x01,  // File metadata: flags, size, crc32, filename
-    FILE_DATA    = 0x02,  // File chunk: offset + data
-    // Reserved, never reuse: the single-frame file block (metadata + whole file in one variable-
-    // length OFDM frame) has no sender or receiver. Every file is FILE_START + FILE_DATA in burst
-    // groups; a payload led by 0x03 is no file payload.
-    FILE_BLOCK   = 0x03,
-    // Text message object carrying a logical identity: {0x04, object_id, text...}.
-    // The id makes a re-send IDEMPOTENT, which is what lets a mandatory geometry
-    // escape re-fragment an in-flight message instead of destroying it
-    // (BUG-MESSAGE-LOST-ON-FORCED-DEMOTE). The sender cannot know whether the peer
-    // already holds the object — the classic ARQ ambiguity — so the receiver, which
-    // CAN know, drops the duplicate.
-    //
-    // Deliberately NOT in the fixed-frame header: HEADER_SIZE feeds
-    // FIXED_FRAME_OVERHEAD, CONNECT sizing and the RX framer, so a header byte would
-    // ripple into control frames and capacity math. This prefix is parsed only by the
-    // message reassembly path.
-    TEXT_MESSAGE_OBJECT = 0x04,
-    // A binary block (a TNC data-port block) with the same identity: {0x05, object_id, bytes...},
-    // carried in plain DATA frames like a text object, so a geometry change (waveform follow,
-    // forced demote) mid-block re-grids it instead of dropping it silently
-    // (BUG-BINARY-LOST-ON-GEOMETRY-CHANGE). A receiver still accepts a bare block in
-    // DATA_START/DATA_CONT/DATA_END frames from an older sender (no duplicate suppression there).
-    BINARY_OBJECT = 0x05,
-    // The rest of a text/binary object after a geometry change (BUG-OBJECT-REGRID-RESTARTS):
-    // {0x06, object type, object_id, offset (24 bit BE), the object's wire bytes from
-    // that offset on}. The offset is into the object's wire bytes ({type, id, content}) and is a
-    // prefix the receiver already holds: the sender counts only fragments retired in order, and
-    // the receiver keeps its partial prefix across the move-epoch change. Re-sending the whole
-    // object from byte 0 at every crossing would never complete a long block on a link that
-    // crosses every 30-40 s (ITU Good 8 dB).
-    OBJECT_RESUME = 0x06,
-};
-
-// {type, object_id} — see PayloadType::TEXT_MESSAGE_OBJECT.
-constexpr size_t kMessageObjectPrefixBytes = 2;
-// {OBJECT_RESUME, type, object_id, offset[3]} — see PayloadType::OBJECT_RESUME.
-constexpr size_t kObjectResumeHeaderBytes = 6;
-constexpr uint32_t kObjectResumeMaxOffset = 0xFFFFFFu;
-// The largest message / binary object on the wire, its {type, object_id} prefix included: what
-// OBJECT_RESUME's 24-bit offset can address (a file stops at 16 MiB too). A sender refuses a larger
-// one; a receiver discards a reassembly that grows past it (a peer streaming MORE_FRAG) and goes on;
-// the monitor drops one (BUG-REASSEMBLY-UNBOUNDED, INV-OFFAIR-001).
-constexpr size_t kMaxObjectWireBytes = size_t{1} << 24;
-// Leads the bytes of an object that cannot be resumed (its prefix is gone): no payload type, so
-// the completed "object" is discarded as an unknown discriminator, and never re-enters the resume.
-constexpr uint8_t kUnresumableObjectMarker = 0xFF;
-
-// Transfer identity (BUG-FILE-CHUNK-CROSSES-TRANSFERS): the top byte of FILE_DATA's
-// 32-bit offset and of FILE_START's original-size field names the transfer; the low
-// 24 bits are the offset / size (a transfer is at most 16 MiB - 7 h at 5 kbps). 0 = an older sender
-// without identity. A late copy of a finished transfer's frame (an ARQ resend below the window, an
-// era change's salvage) would be staged as the NEXT file's first bytes and corrupt it. The
-// receiver drops frames of the transfers it already finished.
-constexpr uint32_t kFileTransferFieldMask = 0x00FFFFFFu;
-constexpr uint32_t kFileTransferMaxBytes = kFileTransferFieldMask;
-inline uint8_t fileTransferIdOf(uint32_t field) { return static_cast<uint8_t>(field >> 24); }
-inline uint32_t fileTransferValueOf(uint32_t field) { return field & kFileTransferFieldMask; }
-// The transfer a FILE_START / FILE_DATA payload belongs to (0: not a file frame, or an older sender's).
-inline uint8_t filePayloadTransferId(const std::vector<uint8_t>& payload) {
-    if (payload.size() >= 6 && payload[0] == static_cast<uint8_t>(PayloadType::FILE_START)) {
-        return payload[2];  // type, flags, id
-    }
-    if (payload.size() >= 5 && payload[0] == static_cast<uint8_t>(PayloadType::FILE_DATA)) {
-        return payload[1];  // type, id
-    }
-    return 0;
-}
-
-// File transfer flags (in FILE_START payload)
-namespace FileFlags {
-    constexpr uint8_t NONE       = 0x00;
-    constexpr uint8_t COMPRESSED = 0x01;  // File data is deflate-compressed
-}
+// The payload layouts (PayloadType, the object / resume / file field layouts, FileFlags):
+// wire/file_payload.hpp.
 
 // The CRC32 FILE_START carries for the ORIGINAL file (before any compression): IEEE 802.3, reflected
 // polynomial 0xEDB88320, initial value and final XOR 0xFFFFFFFF ("123456789" -> 0xCBF43926). One
@@ -152,6 +78,9 @@ public:
     // FILE_START has no explicit filename length; at least one filename byte is
     // required because the receiver rejects payloads shorter than 11 bytes.
     static constexpr size_t MIN_FILE_START_PAYLOAD = FILE_START_FIXED_OVERHEAD + 1;
+    static_assert(FILE_DATA_OVERHEAD == file_payload::data::kFixedBytes &&
+                      FILE_START_FIXED_OVERHEAD == file_payload::start::kFixedBytes,
+                  "the controller's overheads are the wire layouts' fixed bytes");
     // FILE_DATA staged ahead of its FILE_START (rx_prestart_chunks_), at most: past it the receiver
     // stops staging and the connection NACKs. Public: the monitor stages by the same bound.
     static constexpr size_t MAX_PRESTART_STAGE_BYTES = 256u * 1024u;

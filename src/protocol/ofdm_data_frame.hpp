@@ -11,7 +11,7 @@
 // whose descriptor and tail were lost could not be acknowledged even when its middle decoded.
 //
 // Format. Same air geometry, same turbo code, same information size as the v2 turbo frame
-// (cw x the rate's information bytes per 648-bit block):
+// (cw x the rate's information bytes per 648-bit block; ofdm_frame::layout, wire/compact_frame.hpp):
 //   byte 0      the v2 flags byte, verbatim (MORE_FRAG, FINAL, PHYSICAL_BURST_END, COMPRESSED,
 //               move-epoch bits: the protocol's semantics are unchanged)
 //   bytes 1-2   seq (big-endian)
@@ -33,6 +33,7 @@
 // (ModemEngine has the session's addresses) when the data frames are turbo.
 #include "frame_v2.hpp"
 #include "ultra/types.hpp"
+#include "wire/compact_frame.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -43,32 +44,8 @@ namespace ultra {
 namespace protocol {
 namespace ofdm_frame {
 
-constexpr size_t kHeaderBytes = v2::kOfdmCompactHeaderBytes;
-constexpr uint8_t kPositionUnknown = 0xF0;  // index 15 of a 1-frame turn: impossible
-
-struct Position {
-    int index = -1;  // 0-based index of this DATA frame in its physical turn
-    int count = 0;   // DATA frames in the turn; 0 = not known
-    bool known() const { return count > 0 && index >= 0 && index < count; }
-};
-
-uint8_t packPosition(const Position& pos);
-Position unpackPosition(uint8_t byte);
-
-// CRC seed for the direction src -> dst (24-bit callsign hashes); never 0, and distinct from the
-// MC-DPSK compact frame's seed for the same pair.
-uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash);
-// The OFDM seed of the direction whose MC-DPSK seed (mcdpsk_frame::sessionCrcSeed) is `mcdpsk_seed`,
-// and back: sessionCrcSeed is the MC-DPSK seed XOR this constant ("OFDM"). A monitor keeps every
-// direction in the OFDM seed space, so one session's OFDM and MC-DPSK frames confirm each other
-// (BUG-MONITOR-MCDPSK-NO-JOIN). The 0 -> 1 remap both seeds share makes the inverse ambiguous for
-// one seed in 2^32.
-inline constexpr uint32_t kOfdmSeedTweak = 0x4F46444Du;
-inline uint32_t ofdmSeedOfMcDpskSeed(uint32_t mcdpsk_seed) {
-    const uint32_t seed = mcdpsk_seed ^ kOfdmSeedTweak;
-    return seed != 0 ? seed : 1u;
-}
-inline uint32_t mcDpskSeedOfOfdmSeed(uint32_t ofdm_seed) { return ofdm_seed ^ kOfdmSeedTweak; }
+// The header's layout, Position, Header, the position byte and the session CRC seeds:
+// wire/compact_frame.hpp.
 
 // Information bytes of the turbo codeword (the CRC-32C excluded): identical to the v2 turbo frame.
 size_t infoBytesFor(CodeRate rate, int cw_count);
@@ -80,14 +57,6 @@ bool fits(ByteSpan v2_data_frame, CodeRate rate, int cw_count);
 // air order). nullopt when the bytes are not a v2 DATA frame or the payload does not fit.
 std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count,
                             const Position& position);
-
-struct Header {
-    uint8_t flags = 0;
-    uint16_t seq = 0;
-    Position position;
-    uint16_t length = 0;
-    uint16_t header_crc = 0;
-};
 
 // The compact header of `info` (decoded or hard-decision information bytes) when its header CRC
 // passes for the direction src -> dst and the length fits; nullopt otherwise.

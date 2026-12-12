@@ -16,7 +16,7 @@
 //     Zone.Identifier stream with ZoneId=3 on Windows (Mark-of-the-Web) - writeOffAirFile;
 //   - nothing in this program opens a received file: the operator does, warned of executable and
 //     script types (isExecutableFileType);
-//   - sizes are bounded by the protocol's own limit, kFileTransferMaxBytes (file_transfer.hpp: the
+//   - sizes are bounded by the protocol's own limit, kFileTransferMaxBytes (wire/file_payload.hpp: the
 //     24-bit size / offset field, 16 MiB - 1, the most a sender sends: ~7 h of air at 5 kbps): a
 //     file inflates to its declared size at most, bytes past it are dropped, and a receive holds
 //     about twice its size at most (assembled + ahead of a gap).

@@ -227,10 +227,10 @@ size_t structuralPrefixBytes(const uint8_t* p, size_t n, size_t* filename_from) 
         case PayloadType::FILE_START:
             // TYPE FLAGS SIZE(4) CRC32(4) FILENAME: the CRC32 is zeroed (redactDataFrame), the
             // filename masked, its length kept.
-            *filename_from = std::min<size_t>(n, 10);
+            *filename_from = std::min<size_t>(n, file_payload::start::kFilename);
             return n;
         case PayloadType::FILE_DATA:
-            return std::min<size_t>(n, 5);  // TYPE, transfer id + 24-bit offset
+            return std::min<size_t>(n, file_payload::data::kData);  // TYPE, transfer id + 24-bit offset
         case PayloadType::TEXT_MESSAGE_OBJECT:
         case PayloadType::BINARY_OBJECT:
             return std::min<size_t>(n, kMessageObjectPrefixBytes);
@@ -256,8 +256,9 @@ Bytes redactDataFrame(const Bytes& frame) {
     const size_t keep = structuralPrefixBytes(payload, payload_len, &filename_from);
     for (size_t i = filename_from; i < keep; ++i) payload[i] = 'f';
     // FILE_START's CRC32 is a hash of the content: zeroed too (a replay's stand-in file has another).
-    if (payload_len >= 10 && static_cast<PayloadType>(payload[0]) == PayloadType::FILE_START) {
-        std::fill(payload + 6, payload + 10, uint8_t{0});
+    if (payload_len >= file_payload::start::kFilename &&
+        static_cast<PayloadType>(payload[file_payload::kType]) == PayloadType::FILE_START) {
+        std::fill(payload + file_payload::start::kCrc32, payload + file_payload::start::kFilename, uint8_t{0});
     }
     std::fill(payload + keep, payload + payload_len, uint8_t{0});
     const size_t frame_end = kHeader + payload_len + v2::DataFrame::CRC_SIZE;

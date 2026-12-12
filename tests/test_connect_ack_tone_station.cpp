@@ -16,7 +16,7 @@
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/station_core.hpp"
 #include "gui/modem/tone_ack_staircase.hpp"
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/protocol_engine.hpp"
 

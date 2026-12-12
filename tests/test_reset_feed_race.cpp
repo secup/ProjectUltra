@@ -10,7 +10,7 @@
 // deterministic report; a plain build may crash. It checks that feeding still decodes afterwards.
 
 #include "gui/modem/modem_engine.hpp"
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "protocol/frame_v2.hpp"
 
 #include <atomic>

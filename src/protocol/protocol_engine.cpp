@@ -863,10 +863,7 @@ std::string ProtocolEngine::lastAdaptiveAction() const {
 void ProtocolEngine::processRxBuffer(bool input_physical_turn_complete) {
     // Look for v2 frame magic (2 bytes: 0x554C = "UL")
     while (!rx_buffer_.empty()) {
-        constexpr uint8_t magic_bytes[2] = {
-            static_cast<uint8_t>((v2::MAGIC_V2 >> 8) & 0xFF),  // 'U' = 0x55
-            static_cast<uint8_t>(v2::MAGIC_V2 & 0xFF)          // 'L' = 0x4C
-        };
+        constexpr uint8_t magic_bytes[2] = {v2::kMagicByte0, v2::kMagicByte1};  // 'U' 'L'
 
         auto it = std::search(rx_buffer_.begin(), rx_buffer_.end(),
                               std::begin(magic_bytes), std::end(magic_bytes));
@@ -903,18 +900,16 @@ void ProtocolEngine::processRxBuffer(bool input_physical_turn_complete) {
             frame_size = v2::ControlFrame::SIZE;
             frame_is_control = true;
         } else if (v2::isConnectFrame(header.type)) {
-            // Connect frames: header + 25B payload + 2B CRC = 44 bytes
+            // Connect frames: header 17B + payload 15B + CRC 2B = 34 bytes
             frame_size = v2::DataFrame::HEADER_SIZE + v2::ConnectFrame::PAYLOAD_SIZE + v2::DataFrame::CRC_SIZE;
             frame_is_connect = true;
         } else {
-            // Data frame - need to read payload length from header
-            // Header layout: [0-1] magic, [2] type, [3] flags, [4-5] seq,
-            //                [6-8] src_hash, [9-11] dst_hash, [12] total_cw,
-            //                [13-14] payload_len, [15-16] header_crc
+            // Data frame - need to read payload length from header (v2::layout::header)
             if (rx_buffer_.size() < v2::DataFrame::HEADER_SIZE) {
                 return;  // Need more data
             }
-            uint16_t payload_len = (static_cast<uint16_t>(rx_buffer_[13]) << 8) | rx_buffer_[14];
+            uint16_t payload_len =
+                v2::layout::getBe16(rx_buffer_.data() + v2::layout::header::kPayloadLen);
             frame_size = v2::DataFrame::HEADER_SIZE + payload_len + v2::DataFrame::CRC_SIZE;
         }
 

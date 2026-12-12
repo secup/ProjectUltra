@@ -454,6 +454,11 @@ add_library(ultra_core STATIC
     src/dsp/resampler.cpp
     src/psk/multi_carrier_dpsk.cpp
     src/audio/spectral_carrier_sense.cpp
+    # Wire formats: every byte and bit layout on the air (ARCHITECTURE_PLAN Layer 4)
+    src/wire/callsign.cpp
+    src/wire/v2_frame.cpp
+    src/wire/compact_frame.cpp
+    src/wire/tone_ack.cpp
     # Protocol layer (callsign addressing, connection management)
     src/protocol/frame_v2.cpp
     src/protocol/mcdpsk_frame.cpp

@@ -9,7 +9,7 @@
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/monitor_seed_book.hpp"
 #include "gui/modem/monitor_utc.hpp"
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/mcdpsk_frame.hpp"

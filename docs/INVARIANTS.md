@@ -537,10 +537,10 @@ cancel waited in the queue for the cancel's guard; the peer's confirming FILE_CA
 started - in flight, and the receiver's 5 s drain dropped (and re-asserted the cancel against) its first frames
 (BUG-FILE-CANCEL-NAMES-NO-TRANSFER).
 
-**Where:** `ControlFrame::makeFileCancel` / `fileCancelTransferId` (`src/protocol/frame_v2.*`);
+**Where:** `ControlFrame::makeFileCancel` / `fileCancelTransferId` (`src/wire/v2_frame.*`);
 `Connection::handleFileCancel` (`connection_handlers.cpp`), `cancelFileTransfer` / `transmitFileCancelControl`
 (`connection_data.cpp`), the drain in `Connection::onFrameReceived` (`connection_arq.cpp`);
-`filePayloadTransferId`, `FileTransferController::activeTransferId` (`file_transfer.hpp`). Tests: `Protocol` ("Next
+`filePayloadTransferId` (`wire/file_payload.hpp`), `FileTransferController::activeTransferId` (`file_transfer.hpp`). Tests: `Protocol` ("Next
 file right after our cancel survives the peer's confirmation"), `ConnectionAdaptive`
 (`test_file_cancel_acts_only_on_the_transfer_it_names`, the peer-cancel arm of
 `test_queued_file_dropped_reports_failure`), `FrameV2`.
@@ -1053,7 +1053,7 @@ data into the close and never heard the session end). **Test:** `ConnectionPolic
 ### INV-TONE-ACK-007: every tone-ACK field is under its CRC; the move epoch is the connection's (2026-12-06)
 
 **Rule:** the tone-ACK payload CRC covers every field, the move-epoch echo (bits 40-41) included, in the
-form under which an epoch-0 ACK keeps its pre-coverage CRC (`tone_burst_payload.cpp`, `payloadCrc`).
+form under which an epoch-0 ACK keeps its pre-coverage CRC (`wire/tone_ack.cpp`, `payloadCrc`).
 The ARQ move epoch is reset to 0 only at session boundaries (`SelectiveRepeatARQ::reset`: enterConnected,
 enterDisconnected, `Connection::reset`); a transfer that ends inside the connection (a file cancel)
 restarts the window with `resetForNewTransfer`, which bumps the TX era when its seqs were used and keeps
@@ -1165,10 +1165,10 @@ that pays it. `hashCallsign` covers the full text (unchanged for every callsign 
 (`CALLSIGN_LEN`): 8P/VE2ABC identified as 8P/VE2AB (another station), VA2MVR-15 as VA2MVR-1, and the TNC
 accepted 15 characters it then altered. Prefix calls (VP2V/VE2ABC, 11) are where the long calls come from.
 
-**Where:** `src/protocol/frame_v2.hpp:126` (limits), `:136` (`CallsignParse`), `:160`
-(`callsignNeedsTeardownIdentLead`); `frame_v2.cpp:639-683` (call64 / call48 / marker), `:628`
-(`stampStationId`), `:703` (`makeIdent`), `:450` (`isDisconnectAck`), `:456` (`stationIdOf`), `:1330`
-(`ConnectFrame::setSrcCallsign`), `:1975` (`parseCallsign`); `connection_handlers.cpp:227`
+**Where:** `src/wire/callsign.hpp:23` (limits), `:33` (`CallsignParse`), `:57`
+(`callsignNeedsTeardownIdentLead`); `wire/callsign.cpp:105-152` (call64 / call48 / marker), `:156`
+(`parseCallsign`); `wire/v2_frame.cpp:352` (`stampStationId`), `:380` (`makeIdent`), `:209`
+(`isDisconnectAck`), `:215` (`stationIdOf`), `:867` (`ConnectFrame::setSrcCallsign`); `connection_handlers.cpp:227`
 (`renderTeardownIdentLeadIfNeeded`, called from `Connection::transmitFrame`, `connection.cpp:1086`);
 `connection_session.cpp:811-830` (the close key-downs); `station_core.cpp:99` (the lead ahead of a close
 frame). Tests: `FrameV2` (`test_callsign_codec`: parse rules, bounds, every frame at 8-11 characters with and
@@ -1221,7 +1221,7 @@ hash, responder hash)`, never the data ACKs' 0) on the band it called on (`Conne
 at the widest-span candidate floor (`tone_ack_armed_span_` = SIZE_MAX: the word's own predicate - field
 validity, ~1.2 bits - is as weak as a full window's). Entering CONNECTED or DISCONNECTED (or a cancelled
 call) ends the wait: domain 0, the session's band. (2) A responder answering such a CONNECT puts its pick
-in the 32-bit word (`protocol/connect_ack_tone.hpp`: waveform, modulation, rate, codewords, rung, forced,
+in the 32-bit word (`wire/connect_ack_tone.hpp`: waveform, modulation, rate, codewords, rung, forced,
 PHY mask, its reading in 2 dB, fading in 0.2, its transmit release rounded UP to 40 ms) and keys it as a
 tone burst on the band of the CONNECT it heard (`narrowband_override_`), when every protocol field
 round-trips the word and the tone (staircase rung for its reading, 34 symbols) is shorter on the air than
@@ -2106,7 +2106,7 @@ on one receiver: every DQPSK reading reaches the protocol).
 ### INV-OFDM-FRAME-001: a session's OFDM DATA frame says where it sits in its physical turn
 
 **Rule:** a sender inside a session (ModemEngine has the session's addresses)
-sends OFDM DATA frames in the compact layout (`protocol/ofdm_data_frame.hpp`: FLAGS SEQ POS LEN HCRC +
+sends OFDM DATA frames in the compact layout (`wire/compact_frame.hpp` `ofdm_frame::layout`: FLAGS SEQ POS LEN HCRC +
 payload, CRC-32C seeded from the direction's callsign hashes), each with its true physical position
 (index among the turn's DATA frames, and their count) set by `encodeBurstLight` per frame and 0/1 for a
 frame sent on its own. Every capacity that sizes a session's OFDM DATA (`Connection` chunker and rung

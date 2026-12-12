@@ -553,7 +553,7 @@ void SelectiveRepeatARQ::onFrameReceived(const Bytes& frame_data) {
 
     // Drop gates below log at WARN: on a healthy link they fire ~never, and when
     // they DO fire they eat an LDPC-clean frame — which must leave log evidence.
-    uint16_t magic = (static_cast<uint16_t>(frame_data[0]) << 8) | frame_data[1];
+    const uint16_t magic = v2::layout::getBe16(frame_data.data() + v2::layout::header::kMagic);
     if (magic != v2::MAGIC_V2) {
         LOG_MODEM(WARN, "SR-ARQ: DROP frame with wrong magic 0x%04X (len=%zu)", magic,
                   frame_data.size());

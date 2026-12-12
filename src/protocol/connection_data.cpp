@@ -3,7 +3,7 @@
 // Split from connection.cpp (code move only).
 
 #include <chrono>
-#include "connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include <atomic>
 #include "connection.hpp"
 #include "link_control_plan.hpp"
@@ -1375,8 +1375,7 @@ bool Connection::isToneBurstAckCandidatePlausible(
     // onToneBurstAck (still a backstop there), the monitor would already have disarmed on it
     // (BUG-STARTUP-PROBE-COPY-DISARMS-MONITOR).
     if (tx_latent_startup_probe_active_ && tx_latent_startup_probe_airborne_) {
-        const uint8_t authority_word = static_cast<uint8_t>((payload.rate_hint & 0x7) |
-                                                            ((payload.rung_cmd & 0x3) << 3));
+        const uint8_t authority_word = ultra::waveform::tone_burst_ack::rungWordOf(payload);
         if ((authority_word & kRungAuthorityStartupProbeFlag) != 0) {
             return false;
         }
@@ -1553,9 +1552,7 @@ bool Connection::onToneBurstAck(
     // (target success/rollback ACKs are deliberately unflagged). Consume it whole.
     if (tx_latent_startup_probe_active_ &&
         tx_latent_startup_probe_airborne_) {
-        const uint8_t authority_word = static_cast<uint8_t>(
-            (detection.payload.rate_hint & 0x7) |
-            ((detection.payload.rung_cmd & 0x3) << 3));
+        const uint8_t authority_word = ultra::waveform::tone_burst_ack::rungWordOf(detection.payload);
         if ((authority_word & kRungAuthorityStartupProbeFlag) != 0) {
             LOG_MODEM(INFO,
                       "Connection: duplicate LATENT startup launch ACK consumed while "
@@ -1606,19 +1603,15 @@ bool Connection::onToneBurstAck(
         // machinery) stay live — no command crosses a blackout.
         if (negotiated_mode_ == WaveformMode::MC_DPSK) {
             // MC-DPSK rate change: the five bits are the receiver's constellation command.
-            maybeObeyMcDpskRungCommand(
-                static_cast<uint8_t>((detection.payload.rate_hint & 0x7) |
-                                     ((detection.payload.rung_cmd & 0x3) << 3)),
-                detection.payload.group_seq);
+            maybeObeyMcDpskRungCommand(ultra::waveform::tone_burst_ack::rungWordOf(detection.payload),
+                                       detection.payload.group_seq);
             if (negotiated_mode_ == WaveformMode::OFDM_CHIRP && probation_.active()) {
                 // This ACK launched an up-crossing: its repeats must not open a second group.
                 probation_.markLaunchAck(detection.payload.group_seq,
                                          detection.payload.frame_mask);
             }
         } else {
-            const uint8_t cmd_word = static_cast<uint8_t>(
-                (detection.payload.rate_hint & 0x7) |
-                ((detection.payload.rung_cmd & 0x3) << 3));
+            const uint8_t cmd_word = ultra::waveform::tone_burst_ack::rungWordOf(detection.payload);
             if (negotiated_mode_ == WaveformMode::OFDM_CHIRP && probation_.active() &&
                 arq_.lastAckProgressFrames() > 0) {
                 endCrossingProbe();  // OFDM data got through after an up-crossing

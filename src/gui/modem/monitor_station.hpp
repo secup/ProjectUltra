@@ -423,7 +423,7 @@ uint64_t monitorFrameFnv(const Bytes& bytes);
 // the TNC's line formatter (ultra_core) uses it without the modem engine.
 inline bool monitorFrameSeqMeaningful(protocol::v2::FrameType type, uint16_t seq) {
     // A frame's sequence number carries information only where its builder takes it from the
-    // protocol's state (src/protocol/frame_v2.cpp and their callers):
+    // protocol's state (src/wire/v2_frame.cpp and their callers):
     //   DATA (makeData)          the sender's per-direction ARQ frame number;
     //   ACK, NACK (makeAck/Nack) the selective-repeat base (SACK), the frame NACKed, or the
     //                            MODE_CHANGE number an ACK answers;

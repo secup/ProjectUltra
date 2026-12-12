@@ -55,7 +55,7 @@ Bytes makeOFDMBurstPadPayload(CodeRate rate, int cw_count, size_t pad_index) {
         x ^= x << 5;
         payload[i] = static_cast<uint8_t>(x & 0xFF);
     }
-    payload[0] = 0x7F;  // reserved dummy discriminator if a hash collision ever delivers it
+    payload[file_payload::kType] = kBurstPadPayloadMarker;  // if a hash collision ever delivers it
     return payload;
 }
 
@@ -376,8 +376,7 @@ bool Connection::rxFrameMeasuresOurLink(const Bytes& data) const {
     }
     // The receive path delivers only CRC-valid frames: one without the v2 magic is a compact session
     // frame, whose CRC the session pair's callsign hashes seed.
-    const uint16_t magic = static_cast<uint16_t>((data[0] << 8) | data[1]);
-    if (magic != v2::MAGIC_V2) {
+    if (!v2::startsWithMagic(data)) {
         return true;
     }
     const auto header = v2::parseHeader(data);
@@ -393,8 +392,7 @@ void Connection::onFrameReceived(const Bytes& frame_data,
     }
 
     // Check v2 magic
-    uint16_t magic = (static_cast<uint16_t>(frame_data[0]) << 8) | frame_data[1];
-    if (magic != v2::MAGIC_V2) {
+    if (!v2::startsWithMagic(frame_data)) {
         LOG_MODEM(TRACE, "Connection: Ignoring frame with wrong magic");
         return;
     }

@@ -49,18 +49,6 @@ bool carries(int codewords, CodeRate rate, Modulation mod) {
     return info > 0 && fec::turbo::fits(info, airBitsFor(codewords, mod));
 }
 
-uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash) {
-    // SplitMix64 finalizer over the ordered pair: the two directions get unrelated seeds.
-    uint64_t x = ((static_cast<uint64_t>(src_hash & 0xFFFFFFu)) << 24) |
-                 static_cast<uint64_t>(dst_hash & 0xFFFFFFu);
-    x += 0x9E3779B97F4A7C15ull;
-    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
-    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
-    x ^= x >> 31;
-    const uint32_t seed = static_cast<uint32_t>(x ^ (x >> 32));
-    return seed != 0 ? seed : 1u;
-}
-
 std::optional<Bytes> encode(ByteSpan v2_data_frame, int codewords, CodeRate rate) {
     return encode(v2_data_frame, codewords, rate, Modulation::DBPSK);
 }
@@ -79,10 +67,8 @@ std::optional<Bytes> infoBlockOf(const v2::DataFrame& frame, int codewords, Code
         return std::nullopt;
     }
     Bytes block(info, 0);
-    block[0] = frame.flags;
-    block[1] = static_cast<uint8_t>(frame.seq >> 8);
-    block[2] = static_cast<uint8_t>(frame.seq & 0xFF);
-    block[3] = static_cast<uint8_t>(frame.payload.size());
+    // payload.size() <= payloadCapacity (<= 255): the length byte holds it.
+    writeHeader(block.data(), frame.flags, frame.seq, static_cast<uint8_t>(frame.payload.size()));
     std::copy(frame.payload.begin(), frame.payload.end(), block.begin() + kHeaderBytes);
     return block;
 }
@@ -150,14 +136,14 @@ std::optional<Bytes> rebuildFrame(const Bytes& info, int codewords, CodeRate rat
     if (info_bytes == 0 || info.size() < info_bytes || info.size() < kHeaderBytes) {
         return std::nullopt;
     }
-    const size_t length = info[3];
+    const size_t length = info[layout::kLength];
     if (length > info_bytes - kHeaderBytes) {
         return std::nullopt;
     }
     v2::DataFrame frame;
     frame.type = v2::FrameType::DATA;
-    frame.flags = info[0];
-    frame.seq = static_cast<uint16_t>((info[1] << 8) | info[2]);
+    frame.flags = info[layout::kFlags];
+    frame.seq = headerSeq(info.data());
     frame.src_hash = src_hash & 0xFFFFFFu;
     frame.dst_hash = dst_hash & 0xFFFFFFu;
     frame.total_cw = static_cast<uint8_t>(codewords);
@@ -170,8 +156,8 @@ std::optional<Bytes> rebuildFrame(const Bytes& info, int codewords, CodeRate rat
 bool candidateFrameShape(const Bytes& info, int codewords, CodeRate rate) {
     const size_t info_bytes = infoBytesFor(codewords, rate);
     if (info_bytes == 0 || info.size() != info_bytes) return false;
-    if ((info[0] & v2::Flags::VERSION_V2) == 0) return false;
-    const size_t length = info[3];
+    if ((info[layout::kFlags] & v2::Flags::VERSION_V2) == 0) return false;
+    const size_t length = info[layout::kLength];
     if (length > payloadCapacity(codewords, rate)) return false;
     return std::all_of(info.begin() + static_cast<std::ptrdiff_t>(kHeaderBytes + length), info.end(),
                        [](uint8_t b) { return b == 0; });

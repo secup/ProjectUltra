@@ -13,7 +13,7 @@
 //  4. MonitorStation end to end on one CONNECT: the idle receiver that decoded it becomes the
 //     responder's receiver, the initiator's is created, a new idle receiver takes its place.
 //  5. The sequence number a monitor shows: only for the frame types whose builder sets it from
-//     ARQ state (frame_v2.cpp; monitorFrameSeqMeaningful).
+//     ARQ state (wire/v2_frame.cpp; monitorFrameSeqMeaningful).
 //  6. Joining mid-QSO (INV-MONITOR-SEED-001): two compact DATA frames of a session never heard
 //     connecting - held, then confirmed by the second frame's seed (another seq) and shown under
 //     placeholder addresses; a control frame naming the pair identifies them and joins the
@@ -40,7 +40,7 @@
 #include "gui/modem/monitor_station.hpp"
 #include "gui/modem/monitor_utc.hpp"
 #include "gui/modem/station_action.hpp"
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "protocol/connection.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
@@ -647,7 +647,7 @@ void testMonitorStationConnect() {
 
 // ---------------------------------------------------------------------------------------------
 // The sequence number a monitor shows (MonitorStation's summary, the GUI window, the TNC FRAME
-// line): only where the frame's builder sets it from ARQ state (frame_v2.cpp). DATA: the
+// line): only where the frame's builder sets it from ARQ state (wire/v2_frame.cpp). DATA: the
 // per-direction ARQ frame number (any value, 65535 included: the 16-bit sequence wraps). ACK /
 // NACK: the acknowledged frame; MODE_CHANGE, BURST_HEADER: their own counters; DISCONNECT_SEQ on
 // an ACK is the close's sentinel. Every other builder writes a constant (TURNOVER, TURN_REQUEST,
@@ -683,7 +683,7 @@ void testSeqShownOnlyWhereMeaningful() {
     check(right == static_cast<int>(std::size(cases)),
           "seq shown for DATA, ACK/NACK (not the close's sentinel), MODE_CHANGE, BURST_HEADER; "
           "never for TURNOVER / TURN_REQUEST / FILE_CANCEL / the handshake / DISCONNECT");
-    // The builders the rule rests on (frame_v2.cpp): a constant seq where none is shown.
+    // The builders the rule rests on (wire/v2_frame.cpp): a constant seq where none is shown.
     check(v2::ControlFrame::makeTurnRequest(kAlpha, kBravo).seq == 0 &&
               v2::ControlFrame::makeTurnover(kAlpha, kBravo).seq == 0 &&
               v2::ControlFrame::makeFileCancel(kAlpha, kBravo).seq == 0 &&

@@ -37,7 +37,7 @@ std::vector<std::string> extractDecisions(const std::vector<Record>& records) {
             case Kind::OutToneAck: {
                 const auto p = decodeTonePayload(r);
                 const bool complete = r.boolean();
-                const uint8_t word = static_cast<uint8_t>((p.rate_hint & 0x7) | ((p.rung_cmd & 0x3) << 3));
+                const uint8_t word = waveform::tone_burst_ack::rungWordOf(p);
                 std::snprintf(line, sizeof line,
                               "%llu ack g=%u %s word=%u %s probe=%d advisory=%u complete=%d", t,
                               p.group_seq,

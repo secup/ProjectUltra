@@ -21,7 +21,7 @@
 // refuses to run with one unless --allow-env.
 
 #include "gui/modem/modem_engine.hpp"
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/mcdpsk_frame.hpp"

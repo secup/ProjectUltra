@@ -9,7 +9,7 @@
 #include "env_compat.hpp"
 #include "protocol/protocol_engine.hpp"
 #include "protocol/frame_v2.hpp"
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "protocol/file_transfer.hpp"
 #include "ultra/types.hpp"
 #include "protocol/compression.hpp"

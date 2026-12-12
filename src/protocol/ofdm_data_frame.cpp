@@ -2,7 +2,6 @@
 #include "ofdm_data_frame.hpp"
 
 #include "fec/turbo_codec.hpp"
-#include "mcdpsk_frame.hpp"
 #include "ultra/timing_profiler.hpp"
 
 #include <algorithm>
@@ -13,30 +12,7 @@ namespace ofdm_frame {
 
 namespace {
 constexpr int kAirBlockBits = static_cast<int>(v2::LDPC_CODEWORD_BITS);  // 648 air bits per codeword
-
-uint16_t headerCrc(const uint8_t* header6, uint32_t seed) {
-    return static_cast<uint16_t>(v2::ControlFrame::calculateCRC(header6, 6) ^ (seed & 0xFFFFu));
-}
 }  // namespace
-
-uint8_t packPosition(const Position& pos) {
-    if (!pos.known() || pos.count > 16) return kPositionUnknown;
-    return static_cast<uint8_t>((pos.index << 4) | (pos.count - 1));
-}
-
-Position unpackPosition(uint8_t byte) {
-    Position p;
-    p.index = byte >> 4;
-    p.count = (byte & 0x0F) + 1;
-    if (!p.known()) return Position{};
-    return p;
-}
-
-uint32_t sessionCrcSeed(uint32_t src_hash, uint32_t dst_hash) {
-    // The MC-DPSK seed for the pair, mixed with a fixed OFDM constant: the two waveforms' frames
-    // never verify as each other's (they also differ in length).
-    return ofdmSeedOfMcDpskSeed(mcdpsk_frame::sessionCrcSeed(src_hash, dst_hash));
-}
 
 size_t infoBytesFor(CodeRate rate, int cw_count) {
     return v2::ofdmFixedFrameInfoBytes(rate, cw_count);
@@ -64,15 +40,9 @@ std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count,
     }
     const uint32_t seed = sessionCrcSeed(frame->src_hash, frame->dst_hash);
     Bytes block(kHeaderBytes);
-    block[0] = frame->flags;
-    block[1] = static_cast<uint8_t>(frame->seq >> 8);
-    block[2] = static_cast<uint8_t>(frame->seq & 0xFF);
-    block[3] = packPosition(position);
-    block[4] = static_cast<uint8_t>(frame->payload.size() >> 8);
-    block[5] = static_cast<uint8_t>(frame->payload.size() & 0xFF);
-    const uint16_t hcrc = headerCrc(block.data(), seed);
-    block[6] = static_cast<uint8_t>(hcrc >> 8);
-    block[7] = static_cast<uint8_t>(hcrc & 0xFF);
+    // payload.size() <= info - kHeaderBytes (< 16 x 81 bytes): the 16-bit length holds it.
+    writeHeader(block.data(), frame->flags, frame->seq, packPosition(position),
+                static_cast<uint16_t>(frame->payload.size()), seed);
     block.insert(block.end(), frame->payload.begin(), frame->payload.end());
     return fec::turbo::encode(v2::padFixedFrameInfo(block, info),
                               cw_count * kAirBlockBits, seed);
@@ -80,19 +50,7 @@ std::optional<Bytes> encode(ByteSpan v2_data_frame, CodeRate rate, int cw_count,
 
 std::optional<Header> parseHeader(const Bytes& info, CodeRate rate, int cw_count,
                                   uint32_t src_hash, uint32_t dst_hash) {
-    if (info.size() < kHeaderBytes) return std::nullopt;
-    const uint32_t seed = sessionCrcSeed(src_hash, dst_hash);
-    const uint16_t got = static_cast<uint16_t>((info[6] << 8) | info[7]);
-    if (headerCrc(info.data(), seed) != got) return std::nullopt;
-    Header h;
-    h.flags = info[0];
-    h.seq = static_cast<uint16_t>((info[1] << 8) | info[2]);
-    h.position = unpackPosition(info[3]);
-    h.length = static_cast<uint16_t>((info[4] << 8) | info[5]);
-    h.header_crc = got;
-    const size_t capacity = infoBytesFor(rate, v2::sanitizeFixedFrameCodewords(cw_count));
-    if (capacity <= kHeaderBytes || h.length > capacity - kHeaderBytes) return std::nullopt;
-    return h;
+    return parseHeaderWithSeed(info, rate, cw_count, sessionCrcSeed(src_hash, dst_hash));
 }
 
 DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count,
@@ -145,17 +103,10 @@ DecodeResult decode(std::span<const float> air_llrs, CodeRate rate, int cw_count
 
 std::optional<Header> parseHeaderWithSeed(const Bytes& info, CodeRate rate, int cw_count,
                                           uint32_t seed) {
-    if (info.size() < kHeaderBytes) return std::nullopt;
-    const uint16_t got = static_cast<uint16_t>((info[6] << 8) | info[7]);
-    if (headerCrc(info.data(), seed) != got) return std::nullopt;
-    Header h;
-    h.flags = info[0];
-    h.seq = static_cast<uint16_t>((info[1] << 8) | info[2]);
-    h.position = unpackPosition(info[3]);
-    h.length = static_cast<uint16_t>((info[4] << 8) | info[5]);
-    h.header_crc = got;
+    auto h = readHeader(info, seed);
+    if (!h) return std::nullopt;
     const size_t capacity = infoBytesFor(rate, v2::sanitizeFixedFrameCodewords(cw_count));
-    if (capacity <= kHeaderBytes || h.length > capacity - kHeaderBytes) return std::nullopt;
+    if (capacity <= kHeaderBytes || h->length > capacity - kHeaderBytes) return std::nullopt;
     return h;
 }
 

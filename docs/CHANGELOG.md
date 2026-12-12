@@ -13,6 +13,57 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Every on-air layout in `src/wire/` (Layer 4 slice 5)
+
+**What was spread:** the byte and bit layouts on the air lived in ten files, mostly as literal
+indices: the v2 header (`payload[12]`, `data[0] == 0x55 && data[1] == 0x4C` in twelve places),
+the control payloads read by offset (MODE_CHANGE, BURST_HEADER, SACK, FILE_CANCEL), the CONNECT
+payload, the compact OFDM / MC-DPSK DATA headers (written and read twice each), the tone-ACK payload
+(inside `waveform/tone_burst_ack/`), the 32-bit CONNECT_ACK word and its carriage, the rung word
+`rate_hint | rung_cmd << 3` (written inline at 10 call sites), the DATA payload types and file /
+object fields. Nothing checked that a field's offset and the next one's agree.
+
+**What changed (moves and static_asserts only):**
+- `src/wire/v2_frame.{hpp,cpp}`: the v2 enums and byte codecs, `ControlFrame` / `DataFrame` /
+  `ConnectFrame` / `PHYMaskHeader` / `NackPayload`, `parseHeader`, `connectWireImage`, the station-ID
+  helpers; `v2::layout` names every offset (header, control, mode_change, burst_header, sack,
+  file_cancel, connect, phy_mask) with static_asserts that the fields tile their frames and that
+  the struct sizes are the layouts'; `putBe*/getBe*`, `startsWithMagic`. The serializers write by
+  named offset.
+- `src/wire/callsign.{hpp,cpp}`: the callsign codec (call64 / call48 / marker) and `hashCallsign`.
+- `src/wire/compact_frame.{hpp,cpp}`: the compact MC-DPSK (4 B) and OFDM (8 B) headers, one writer
+  and one reader each, and the session CRC seeds. `ofdm_frame::parseHeader` (a copy of
+  `parseHeaderWithSeed`) now calls it.
+- `src/wire/tone_ack.{hpp,cpp}`: the 44-bit tone-ACK payload, its CRC-12 and `rungWordOf` /
+  `setRungWord`; `tone_burst_payload.*` keeps the Hamming code and dibits.
+- `src/wire/connect_ack_tone.hpp` (moved from `src/protocol/`): the CONNECT_ACK word's fields named
+  (`connect_ack_word`), its carriage in the tone payload derived from the payload's field widths.
+- `src/wire/file_payload.hpp`: `PayloadType`, FILE_START / FILE_DATA / object / OBJECT_RESUME
+  offsets, `FileFlags`, the burst pad marker 0x7F; `FileTransferController`'s overheads asserted
+  against them.
+- The decoders, ARQ, protocol engine, connection, file transfer, monitor and engine-trace readers
+  go through the named offsets. `FrameFlags` (unused) is kept: REMOVAL_BACKLOG 2026-12-04 KEEP.
+- Stale comments: `isConnectFrame` "~41 bytes = 3 codewords" (34 bytes), `protocol_engine.cpp`
+  "header + 25B payload ... = 44 bytes" (34), the ConnectFrame diagram, references to moved files.
+
+**Verification:**
+- Fresh Release configure + `--clean-first` build.
+- Round trip (scratch program; the base b9b0c07f sources compiled as namespace `ultra_old` against the
+  new `libultra_core.a`): every moved serializer / parser pair, old vs new, over random and mutated
+  frames, every byte of the byte codecs, a dense float grid (specials, NaN, inf, every 1/1024 over
+  +-100, 2M random bit patterns) for the SNR / fading / CONNECT_ACK quantizers, turbo encode and
+  decode of compact frames: 11,803,018 cases, 0 mismatches (946 turbo decodes); a negative control that
+  perturbs four serializers' input finds 140,000 mismatches.
+- CTest TxGolden passes; `tools/tx_golden_compare.sh` against the reference build: TX IDENTICAL, 238 cases.
+- Replay corpus (32 bundles): `--compare` IDENTICAL, 32/32 SAME.
+- `ctest --test-dir build --output-on-failure -j3`: 253/253 pass.
+- MAP: §3 framing rows, callsign codec, tone CONNECT_ACK, payload discriminator rows, §7 5y, §8 note;
+  INVARIANTS / PROTOCOL_V2 paths.
+
+---
+
+---
+
 ## 2026-12-11: PHY waveforms, `SnrScale` (Layer 3 slice 4)
 
 **What moved** (behaviour-neutral; every formula verbatim): the receiver's SNR scale is one component,
@@ -478,7 +529,6 @@ of 3 (flat z -0.28 / 0.45, swinging 10.3 / 11.0; design mean 8.1-8.6, sd 1.1-2.3
 
 
 ---
-
 
 ## 2026-12-11: MC-DPSK frames carry temporal fading evidence on one scale: z and its design-channel triple (INV-MCDPSK-TEMPORAL-Z-001)
 

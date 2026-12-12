@@ -197,7 +197,7 @@ std::vector<LinkObservation> extractObservations(const std::vector<Record>& reco
             case Kind::OutToneAck: {
                 const auto p = decodeTonePayload(r);
                 cur.ack_complete = r.boolean();
-                cur.ack_word = static_cast<uint8_t>((p.rate_hint & 0x7) | ((p.rung_cmd & 0x3) << 3));
+                cur.ack_word = waveform::tone_burst_ack::rungWordOf(p);
                 cur.ack_nack = p.type == waveform::tone_burst_ack::AckType::Nack;
                 cur.ack_advisory = p.drive_advisory;
                 cur.ack_group = p.group_seq;

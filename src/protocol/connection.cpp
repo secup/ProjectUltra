@@ -18,7 +18,7 @@ namespace protocol {
 namespace {
 bool isNormalArqAckFrame(const Bytes& frame_data) {
     if (frame_data.size() < v2::ControlFrame::SIZE ||
-        static_cast<v2::FrameType>(frame_data[2]) != v2::FrameType::ACK) {
+        static_cast<v2::FrameType>(frame_data[v2::layout::header::kType]) != v2::FrameType::ACK) {
         return false;
     }
 
@@ -40,7 +40,7 @@ bool expectsFullOFDMAnchorAfterTx(const Bytes& frame_data) {
         return false;
     }
 
-    const auto type = static_cast<v2::FrameType>(frame_data[2]);
+    const auto type = static_cast<v2::FrameType>(frame_data[v2::layout::header::kType]);
     return type == v2::FrameType::TURNOVER ||
            type == v2::FrameType::TURN_REQUEST ||
            type == v2::FrameType::FILE_CANCEL;
@@ -233,25 +233,22 @@ Connection::Connection(const ConnectionConfig& config)
                 rx_authority_cmd_ == kRungIdxQpskR23) {
                 wire_authority_cmd |= kRungAuthorityStartupProbeFlag;
             }
-            tba.rate_hint = static_cast<uint8_t>(wire_authority_cmd & 0x7);
-            tba.rung_cmd = static_cast<uint8_t>((wire_authority_cmd >> 3) & 0x3);
+            ultra::waveform::tone_burst_ack::setRungWord(tba, wire_authority_cmd);
             // MC-DPSK rate change: in an MC-DPSK session the same five bits carry this
             // receiver's constellation command (connection_policy::McDpskRateController).
             if (negotiated_mode_ == WaveformMode::MC_DPSK) {
                 const uint8_t word = mcDpskRungCommandForAck(bitmap & kFrameMaskWire);
-                tba.rate_hint = static_cast<uint8_t>(word & 0x7);
-                tba.rung_cmd = static_cast<uint8_t>((word >> 3) & 0x3);
+                ultra::waveform::tone_burst_ack::setRungWord(tba, word);
             }
             // Waveform follow: a down-crossing this receiver decided in an OFDM session rides
             // this ACK in place of the authority's rung (it does not apply to a waveform
             // being left). The MC-DPSK path above already returns its up-crossing word.
             if (rx_command_.pending() && negotiated_mode_ == WaveformMode::OFDM_CHIRP) {
-                tba.rate_hint = static_cast<uint8_t>(rx_command_.word() & 0x7);
-                tba.rung_cmd = static_cast<uint8_t>((rx_command_.word() >> 3) & 0x3);
+                ultra::waveform::tone_burst_ack::setRungWord(tba, rx_command_.word());
             }
             // The rung this ACK commands is the receiver's prior for a burst whose descriptor it
             // loses (INV-DESC-RUNG-PRIOR-001).
-            publishRxRungPrior(static_cast<uint8_t>(tba.rate_hint | (tba.rung_cmd << 3)));
+            publishRxRungPrior(ultra::waveform::tone_burst_ack::rungWordOf(tba));
             // Software-ALC (BUG-QAM16-RIG-LEVEL-BUDGET): stamp the drive advisory
             // from the per-burst RX level verdict fed via setRxLevelVerdict just
             // before this group's delivery. Down IMMEDIATELY on a clip signature

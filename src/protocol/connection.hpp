@@ -177,7 +177,7 @@ public:
     // burst, or the tone ACK), returning the rendered airtime in ms (0: nothing will be sent).
     // An empty frame withdraws a rendered, unsent one.
     using StationIdLeadCallback = std::function<uint32_t(const Bytes& ident)>;
-    // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001, protocol/connect_ack_tone.hpp).
+    // The tone CONNECT_ACK (INV-HANDSHAKE-TONE-ACK-001, wire/connect_ack_tone.hpp).
     // Responder: key `payload` (CRC in `crc_domain`) on the call's band if it is shorter on the air
     // than the CONNECT_ACK frame it replaces (robust / FAST airtimes; the frontend knows which form
     // the reply mirrors). True when the tone was queued; false sends the frame.

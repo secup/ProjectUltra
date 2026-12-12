@@ -2,6 +2,7 @@
 #include <atomic>
 #include "compression.hpp"
 #include "off_air_file.hpp"
+#include "wire/v2_frame.hpp"
 #include "ultra/logging.hpp"
 #include <filesystem>
 #include <fstream>
@@ -424,10 +425,7 @@ bool FileTransferController::processFileStart(const Bytes& payload, bool in_orde
     // in-progress receive. Only the FIRST FILE_START sets up the buffers / drains the
     // pre-start staging. (CRC is validated at completion, so a stale duplicate here is
     // safely ignored.)
-    const uint32_t size_field = (static_cast<uint32_t>(payload[2]) << 24) |
-                                (static_cast<uint32_t>(payload[3]) << 16) |
-                                (static_cast<uint32_t>(payload[4]) << 8) |
-                                static_cast<uint32_t>(payload[5]);
+    const uint32_t size_field = v2::layout::getBe32(payload.data() + file_payload::start::kSizeField);
     const uint8_t id = fileTransferIdOf(size_field);
     // Only a FILE_START in the ARQ's in-order delivery opens or switches a receive
     // (INV-FILE-START-ORDER-001). A below-window salvage repeats the active transfer's START on a
@@ -471,15 +469,12 @@ bool FileTransferController::processFileStart(const Bytes& payload, bool in_orde
         return true;
     }
 
-    rx_flags_ = payload[1];
+    rx_flags_ = payload[file_payload::start::kFlags];
     rx_transfer_id_ = id;
     rx_expected_size_ = declared_size;
 
     // Parse CRC32 (big-endian)
-    rx_expected_crc_ = (static_cast<uint32_t>(payload[6]) << 24) |
-                       (static_cast<uint32_t>(payload[7]) << 16) |
-                       (static_cast<uint32_t>(payload[8]) << 8) |
-                       static_cast<uint32_t>(payload[9]);
+    rx_expected_crc_ = v2::layout::getBe32(payload.data() + file_payload::start::kCrc32);
 
     // The name is the sender's (untrusted): saved under the shared sanitizer's, in a file created
     // at finalize, exclusively (off_air_file.hpp).
@@ -575,14 +570,11 @@ bool FileTransferController::processFileData(const Bytes& payload, bool more_dat
     // The offset is self-describing per frame — independent of the BURST_HEADER's group
     // size / cw / mod / rate / Z — which is what makes both the out-of-order buffer and
     // the pre-FILE_START staging below adaptive to descriptor changes.
-    const uint32_t offset_field = (static_cast<uint32_t>(payload[1]) << 24) |
-                                  (static_cast<uint32_t>(payload[2]) << 16) |
-                                  (static_cast<uint32_t>(payload[3]) << 8) |
-                                  static_cast<uint32_t>(payload[4]);
+    const uint32_t offset_field = v2::layout::getBe32(payload.data() + file_payload::data::kOffsetField);
     const uint8_t id = fileTransferIdOf(offset_field);
     uint32_t offset = id != 0 ? fileTransferValueOf(offset_field) : offset_field;
-    const uint8_t* data = payload.data() + 5;
-    size_t data_len = payload.size() - 5;
+    const uint8_t* data = payload.data() + file_payload::data::kData;
+    size_t data_len = payload.size() - file_payload::data::kData;
 
     // A late copy of a finished transfer's chunk (an ARQ resend arriving below the window, an era
     // change's salvage): its bytes belong to no transfer now. Consumed (ACKable), never staged.

@@ -379,7 +379,7 @@ bool StreamingDecoder::peekMcDpskFirstCodeword(FrameDecodeAttempt& ctx) {
         frame_decoder_.codec_->setRate(ctx.rate);
         auto [peek_ok, peek_data] = frame_decoder_.codec_->decode(cw0);
 
-        if (peek_ok && peek_data.size() >= 4 && peek_data[0] == 0x55 && peek_data[1] == 0x4C) {
+        if (peek_ok && peek_data.size() >= 4 && v2::startsWithMagic(peek_data)) {
             // A decoded CW0 with valid magic IS substantive peer-TX
             // evidence (LDPC-decoded header — not a false-lock reject).
             // Without this stamp the MC-DPSK path is invisible to the
@@ -556,7 +556,7 @@ bool StreamingDecoder::mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bit
     frame_decoder_.codec_->setRate(rate);
     auto [ok, data] = frame_decoder_.codec_->decode(cw0);
     return ok && data.size() >= 2 &&
-           ((data[0] == 0x55 && data[1] == 0x4C) ||
+           ((v2::startsWithMagic(data)) ||
             (data[0] == v2::kWhitenedMagic0 && data[1] == v2::kWhitenedMagic1));
 }
 
@@ -866,9 +866,10 @@ std::optional<std::pair<Modulation, int>> StreamingDecoder::reportMcDpskSeedCand
     MonitorSeedBook::Candidate out;
     out.mcdpsk = true;
     out.seed = protocol::ofdm_frame::ofdmSeedOfMcDpskSeed(c.mcdpsk_seed);
-    out.header.flags = c.info.size() > 0 ? c.info[0] : 0;
-    out.header.seq = c.info.size() > 2 ? static_cast<uint16_t>((c.info[1] << 8) | c.info[2]) : 0;
-    out.header.length = c.info.size() > 3 ? c.info[3] : 0;
+    namespace mcl = protocol::mcdpsk_frame::layout;
+    out.header.flags = c.info.size() > mcl::kFlags ? c.info[mcl::kFlags] : 0;
+    out.header.seq = c.info.size() > mcl::kSeq + 1 ? protocol::mcdpsk_frame::headerSeq(c.info.data()) : 0;
+    out.header.length = c.info.size() > mcl::kLength ? c.info[mcl::kLength] : 0;
     out.info = std::move(c.info);
     out.rate = code_rate_;
     out.cw_count = c.codewords;
@@ -1788,7 +1789,7 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrameImpl(const std::vector<float>& s
     std::vector<float> cw0_bits(soft_bits.begin(), soft_bits.begin() + LDPC_BLOCK);
     auto [ok0, data0] = frame_decoder_.codec_->decode(cw0_bits);
 
-    if (!ok0 || data0.size() < 2 || data0[0] != 0x55 || data0[1] != 0x4C) {
+    if (!ok0 || data0.size() < 2 || !v2::startsWithMagic(data0)) {
         auto fixed = decodeFixedConnectFrame(soft_bits, snr, cfo, demod);
         if (fixed.success) {
             return fixed;

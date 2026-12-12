@@ -4,7 +4,7 @@
 // INV-TX-RELEASE-001's scope, the parked-call windows, the half-open replay rule).
 
 #include "protocol/call_setup.hpp"
-#include "protocol/connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 
 #include <cstdio>
 #include <string>

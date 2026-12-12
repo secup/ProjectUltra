@@ -4,7 +4,7 @@
 // The responder's answer to a CONNECT is the connect pick and nothing else the initiator needs:
 // the data waveform, modulation, code rate, codeword count and ladder rung, whether the profile is
 // operator-forced, the PHY mask, and the responder's reading, fading index and transmit release.
-// They fit the tone-burst ACK's 32 information bits (tone_burst_payload.hpp), so the answer goes as
+// They fit the tone-burst ACK's 32 information bits (wire/tone_ack.hpp), so the answer goes as
 // one tone burst - 0.4-0.85 s on the staircase instead of a 3.3-9.5 s MC-DPSK ConnectFrame - and
 // the initiator hears it with the tone ACK detector it already runs for data ACKs.
 //
@@ -31,8 +31,8 @@
 // The two readings are display-only at the initiator (notifyDataModeChanged); the release is
 // rounded up so the initiator never keys inside the responder's VOX hang.
 
-#include "protocol/frame_v2.hpp"
-#include "waveform/tone_burst_ack/tone_burst_payload.hpp"
+#include "wire/tone_ack.hpp"
+#include "wire/v2_frame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +55,31 @@ struct ConnectAckTone {
     float fading_index = -1.0f;  // < 0: unknown
     uint32_t tx_release_ms = 0;
 };
+
+// The word's bit fields (offset, width), LSB first.
+namespace connect_ack_word {
+inline constexpr uint32_t kWaveformShift = 0, kWaveformBits = 2;
+inline constexpr uint32_t kModulationShift = 2, kModulationBits = 4;
+inline constexpr uint32_t kCodeRateShift = 6, kCodeRateBits = 3;
+inline constexpr uint32_t kCodewordsShift = 9, kCodewordsBits = 4;
+inline constexpr uint32_t kRungShift = 13, kRungBits = 3;
+inline constexpr uint32_t kForcedShift = 16;
+inline constexpr uint32_t kPhyMaskShift = 17;
+inline constexpr uint32_t kSnrShift = 18, kSnrBits = 5;
+inline constexpr uint32_t kFadingShift = 23, kFadingBits = 3;
+inline constexpr uint32_t kReleaseShift = 26, kReleaseBits = 6;
+inline constexpr uint32_t kWordBits = 32;
+inline constexpr uint32_t mask(uint32_t bits) { return (1u << bits) - 1u; }
+static_assert(kModulationShift == kWaveformShift + kWaveformBits &&
+                  kCodeRateShift == kModulationShift + kModulationBits &&
+                  kCodewordsShift == kCodeRateShift + kCodeRateBits &&
+                  kRungShift == kCodewordsShift + kCodewordsBits &&
+                  kForcedShift == kRungShift + kRungBits && kPhyMaskShift == kForcedShift + 1 &&
+                  kSnrShift == kPhyMaskShift + 1 && kFadingShift == kSnrShift + kSnrBits &&
+                  kReleaseShift == kFadingShift + kFadingBits &&
+                  kWordBits == kReleaseShift + kReleaseBits,
+              "the CONNECT_ACK word's fields tile its 32 bits");
+}  // namespace connect_ack_word
 
 inline constexpr float kConnectAckToneSnrFloorDb = -20.0f;
 inline constexpr float kConnectAckToneSnrStepDb = 2.0f;
@@ -79,36 +104,44 @@ inline uint32_t packConnectAckWord(const ConnectAckTone& a) {
     }
     const uint32_t release = std::min<uint32_t>(
         63, (a.tx_release_ms + kConnectAckToneReleaseStepMs - 1) / kConnectAckToneReleaseStepMs);
-    return wf | (mod << 2) | (rate << 6) | (cw << 9) | (rung << 13) |
-           (static_cast<uint32_t>(a.forced_profile) << 16) |
-           (static_cast<uint32_t>(a.phy_mask_v1) << 17) | (snr << 18) | (fading << 23) |
-           (release << 26);
+    namespace cw_ = connect_ack_word;
+    return (wf << cw_::kWaveformShift) | (mod << cw_::kModulationShift) |
+           (rate << cw_::kCodeRateShift) | (cw << cw_::kCodewordsShift) |
+           (rung << cw_::kRungShift) |
+           (static_cast<uint32_t>(a.forced_profile) << cw_::kForcedShift) |
+           (static_cast<uint32_t>(a.phy_mask_v1) << cw_::kPhyMaskShift) |
+           (snr << cw_::kSnrShift) | (fading << cw_::kFadingShift) |
+           (release << cw_::kReleaseShift);
 }
 
 // nullopt for a word no responder sends: an unused waveform, modulation, rate or rung code.
 inline std::optional<ConnectAckTone> unpackConnectAckWord(uint32_t w) {
+    namespace cw_ = connect_ack_word;
+    const auto field = [w](uint32_t shift, uint32_t bits) { return (w >> shift) & cw_::mask(bits); };
     ConnectAckTone a;
-    const uint32_t wf = w & 0x3;
+    const uint32_t wf = field(cw_::kWaveformShift, cw_::kWaveformBits);
     if (wf == 3) return std::nullopt;
     a.waveform = wf == 0 ? WaveformMode::MC_DPSK
                : wf == 1 ? WaveformMode::OFDM_CHIRP
                          : WaveformMode::OFDM_NARROW;
-    const uint32_t mod = (w >> 2) & 0xF;
+    const uint32_t mod = field(cw_::kModulationShift, cw_::kModulationBits);
     if (mod > static_cast<uint32_t>(Modulation::MFSK16_FAST) || mod == 9) return std::nullopt;
     a.modulation = static_cast<Modulation>(mod);
-    const uint32_t rate = (w >> 6) & 0x7;
+    const uint32_t rate = field(cw_::kCodeRateShift, cw_::kCodeRateBits);
     if (rate > static_cast<uint32_t>(CodeRate::R7_8)) return std::nullopt;
     a.code_rate = static_cast<CodeRate>(rate);
-    a.cw_count = static_cast<int>((w >> 9) & 0xF) + 1;
-    const uint32_t rung = (w >> 13) & 0x7;
+    a.cw_count = static_cast<int>(field(cw_::kCodewordsShift, cw_::kCodewordsBits)) + 1;
+    const uint32_t rung = field(cw_::kRungShift, cw_::kRungBits);
     if (rung > static_cast<uint32_t>(LadderRungId::OFDM_NARROW)) return std::nullopt;
     a.rung = static_cast<LadderRungId>(rung);
-    a.forced_profile = ((w >> 16) & 1u) != 0;
-    a.phy_mask_v1 = ((w >> 17) & 1u) != 0;
-    a.snr_db = kConnectAckToneSnrFloorDb + kConnectAckToneSnrStepDb * static_cast<float>((w >> 18) & 0x1F);
-    const uint32_t fading = (w >> 23) & 0x7;
+    a.forced_profile = field(cw_::kForcedShift, 1) != 0;
+    a.phy_mask_v1 = field(cw_::kPhyMaskShift, 1) != 0;
+    a.snr_db = kConnectAckToneSnrFloorDb +
+               kConnectAckToneSnrStepDb * static_cast<float>(field(cw_::kSnrShift, cw_::kSnrBits));
+    const uint32_t fading = field(cw_::kFadingShift, cw_::kFadingBits);
     a.fading_index = fading == 0 ? -1.0f : kConnectAckToneFadingStep * static_cast<float>(fading - 1);
-    a.tx_release_ms = kConnectAckToneReleaseStepMs * ((w >> 26) & 0x3F);
+    a.tx_release_ms =
+        kConnectAckToneReleaseStepMs * field(cw_::kReleaseShift, cw_::kReleaseBits);
     return a;
 }
 
@@ -148,28 +181,54 @@ inline uint16_t connectAckCrcDomain(uint32_t initiator_hash, uint32_t responder_
 }
 
 // The word in the tone payload's 32 information bits (every field CRC-covered under the production
-// span), and back.
+// span), and back: the word's bits in the order of the payload fields that carry them - group_seq,
+// frame_mask, rate_hint, type, drive_advisory, move_epoch, rung_cmd (wire/tone_ack.hpp).
+namespace connect_ack_carrier {
+namespace tba = waveform::tone_burst_ack;
+inline constexpr uint32_t kGroupSeqShift = 0;
+inline constexpr uint32_t kFrameMaskShift = kGroupSeqShift + tba::kPayloadGroupSeqBits;     // 6
+inline constexpr uint32_t kRateHintShift = kFrameMaskShift + tba::kPayloadFrameMaskBits;    // 22
+inline constexpr uint32_t kTypeShift = kRateHintShift + tba::kPayloadRateHintBits;          // 25
+inline constexpr uint32_t kAdvisoryShift = kTypeShift + tba::kPayloadTypeBits;              // 26
+inline constexpr uint32_t kEpochShift = kAdvisoryShift + tba::kPayloadDriveAdvisoryBits;    // 28
+inline constexpr uint32_t kRungCmdShift = kEpochShift + tba::kPayloadMoveEpochBits;         // 30
+static_assert(kFrameMaskShift == 6 && kRateHintShift == 22 && kTypeShift == 25 &&
+                  kAdvisoryShift == 26 && kEpochShift == 28 && kRungCmdShift == 30,
+              "the CONNECT_ACK word's carrier offsets are the wire's");
+static_assert(kRungCmdShift + tba::kPayloadRungCmdBits == connect_ack_word::kWordBits,
+              "the payload fields other than the CRC carry exactly the 32-bit word");
+static_assert(tba::kPayloadBits - tba::kPayloadCRCBits == connect_ack_word::kWordBits,
+              "the word is every payload bit the CRC does not take");
+}  // namespace connect_ack_carrier
+
 inline waveform::tone_burst_ack::ToneBurstAckPayload connectAckTonePayload(uint32_t w) {
     namespace tba = waveform::tone_burst_ack;
+    namespace cc = connect_ack_carrier;
+    using connect_ack_word::mask;
     tba::ToneBurstAckPayload p;
-    p.group_seq = static_cast<uint8_t>(w & 0x3F);
-    p.frame_mask = static_cast<uint16_t>((w >> 6) & 0xFFFF);
-    p.rate_hint = static_cast<uint8_t>((w >> 22) & 0x7);
-    p.type = static_cast<tba::AckType>((w >> 25) & 0x1);
-    p.drive_advisory = static_cast<uint8_t>((w >> 26) & 0x3);
-    p.move_epoch = static_cast<uint8_t>((w >> 28) & 0x3);
-    p.rung_cmd = static_cast<uint8_t>((w >> 30) & 0x3);
+    p.group_seq = static_cast<uint8_t>((w >> cc::kGroupSeqShift) & mask(tba::kPayloadGroupSeqBits));
+    p.frame_mask = static_cast<uint16_t>((w >> cc::kFrameMaskShift) & mask(tba::kPayloadFrameMaskBits));
+    p.rate_hint = static_cast<uint8_t>((w >> cc::kRateHintShift) & mask(tba::kPayloadRateHintBits));
+    p.type = static_cast<tba::AckType>((w >> cc::kTypeShift) & mask(tba::kPayloadTypeBits));
+    p.drive_advisory =
+        static_cast<uint8_t>((w >> cc::kAdvisoryShift) & mask(tba::kPayloadDriveAdvisoryBits));
+    p.move_epoch = static_cast<uint8_t>((w >> cc::kEpochShift) & mask(tba::kPayloadMoveEpochBits));
+    p.rung_cmd = static_cast<uint8_t>((w >> cc::kRungCmdShift) & mask(tba::kPayloadRungCmdBits));
     return p;
 }
 
 inline uint32_t connectAckWordOf(const waveform::tone_burst_ack::ToneBurstAckPayload& p) {
-    return (static_cast<uint32_t>(p.group_seq) & 0x3F) |
-           ((static_cast<uint32_t>(p.frame_mask) & 0xFFFF) << 6) |
-           ((static_cast<uint32_t>(p.rate_hint) & 0x7) << 22) |
-           ((static_cast<uint32_t>(p.type) & 0x1) << 25) |
-           ((static_cast<uint32_t>(p.drive_advisory) & 0x3) << 26) |
-           ((static_cast<uint32_t>(p.move_epoch) & 0x3) << 28) |
-           ((static_cast<uint32_t>(p.rung_cmd) & 0x3) << 30);
+    namespace tba = waveform::tone_burst_ack;
+    namespace cc = connect_ack_carrier;
+    using connect_ack_word::mask;
+    return ((static_cast<uint32_t>(p.group_seq) & mask(tba::kPayloadGroupSeqBits)) << cc::kGroupSeqShift) |
+           ((static_cast<uint32_t>(p.frame_mask) & mask(tba::kPayloadFrameMaskBits)) << cc::kFrameMaskShift) |
+           ((static_cast<uint32_t>(p.rate_hint) & mask(tba::kPayloadRateHintBits)) << cc::kRateHintShift) |
+           ((static_cast<uint32_t>(p.type) & mask(tba::kPayloadTypeBits)) << cc::kTypeShift) |
+           ((static_cast<uint32_t>(p.drive_advisory) & mask(tba::kPayloadDriveAdvisoryBits))
+            << cc::kAdvisoryShift) |
+           ((static_cast<uint32_t>(p.move_epoch) & mask(tba::kPayloadMoveEpochBits)) << cc::kEpochShift) |
+           ((static_cast<uint32_t>(p.rung_cmd) & mask(tba::kPayloadRungCmdBits)) << cc::kRungCmdShift);
 }
 
 }  // namespace v2

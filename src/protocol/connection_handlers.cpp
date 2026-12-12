@@ -2,7 +2,7 @@
 // Split from connection.cpp for maintainability
 
 #include "connection.hpp"
-#include "connect_ack_tone.hpp"
+#include "wire/connect_ack_tone.hpp"
 #include "connection_policy.hpp"
 #include "waveform_selection.hpp"  // Shared waveform/rate selection algorithm
 #include "ultra/logging.hpp"
@@ -1164,12 +1164,10 @@ void Connection::handleDataPayload(const Bytes& payload, bool more_data,
     // The first frame of a resumed object: rebuild its wire bytes from the kept prefix and go on
     // as if the object had never been interrupted.
     if (!rx_reassembly_active_ && payload.size() >= kObjectResumeHeaderBytes &&
-        payload[0] == static_cast<uint8_t>(PayloadType::OBJECT_RESUME)) {
-        const uint8_t type = payload[1];
-        const uint8_t object_id = payload[2];
-        const uint32_t off = (static_cast<uint32_t>(payload[3]) << 16) |
-                             (static_cast<uint32_t>(payload[4]) << 8) |
-                             static_cast<uint32_t>(payload[5]);
+        payload[file_payload::kType] == static_cast<uint8_t>(PayloadType::OBJECT_RESUME)) {
+        const uint8_t type = payload[file_payload::resume::kObjectType];
+        const uint8_t object_id = payload[file_payload::resume::kObjectId];
+        const uint32_t off = v2::layout::getBe24(payload.data() + file_payload::resume::kOffset);
         const bool object_type =
             type == static_cast<uint8_t>(PayloadType::TEXT_MESSAGE_OBJECT) ||
             type == static_cast<uint8_t>(PayloadType::BINARY_OBJECT);

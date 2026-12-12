@@ -150,7 +150,8 @@ inline bool isNonDataFrame(bool success, const uint8_t* frame_data, size_t frame
         return false;
     }
 
-    const auto type = static_cast<protocol::v2::FrameType>(frame_data[2]);
+    const auto type =
+        static_cast<protocol::v2::FrameType>(frame_data[protocol::v2::layout::header::kType]);
     return protocol::v2::isControlFrame(type) || protocol::v2::isConnectFrame(type);
 }
 
@@ -205,7 +206,8 @@ inline bool hasPhysicalBurstEndMarker(bool decode_success,
     const auto header = protocol::v2::parseHeader(frame_data);
     return header.valid && !header.is_control &&
            protocol::v2::isDataFrame(header.type) &&
-           (frame_data[3] & protocol::v2::Flags::PHYSICAL_BURST_END) != 0;
+           (frame_data[protocol::v2::layout::header::kFlags] &
+            protocol::v2::Flags::PHYSICAL_BURST_END) != 0;
 }
 
 // MC-DPSK DATA turns carry PHYSICAL_BURST_END on their last frame (every turn, singletons
@@ -221,7 +223,8 @@ inline bool hasMcDpskTurnEndMarker(bool decode_success,
     const auto header = protocol::v2::parseHeader(frame_data);
     return header.valid && !header.is_control &&
            protocol::v2::isDataFrame(header.type) &&
-           (frame_data[3] & protocol::v2::Flags::PHYSICAL_BURST_END) != 0;
+           (frame_data[protocol::v2::layout::header::kFlags] &
+            protocol::v2::Flags::PHYSICAL_BURST_END) != 0;
 }
 
 inline bool shouldClearProvisionalBurstAirGate(bool decode_success,
