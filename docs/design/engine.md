@@ -36,9 +36,13 @@ samples delivered (SPEC, standard 8).
   4. the playout fills `played`.
   A run is a pure function of the audio in and the settings: exact per seed, and as fast as the
   machine runs.
-- **Threads** (a real card). `period()` only copies `heard` into the receiver's ring and runs the
-  playout; the receiver and control threads run the same steps (SPEC, Threads and clock).
-  Between them, every hand-off is an `audio::SpscQueue`:
+- **Threads** (a real card). `period()` only masks `heard` (deafness), copies it into the
+  receiver's 10 s ring and runs the playout; `start()` runs the receiver and control threads,
+  which run the same steps as Inline (SPEC, Threads and clock). A thread with nothing to do waits
+  on an atomic counter the producer bumps: no lock, no clock. Samples the ring has no room for are
+  counted (`droppedSamples()`): a receiver that fell 10 s behind is a fault to show. Tools and
+  tests that drive a card faster than real time wait on `caughtUp()` after each period.
+  Between the threads, every hand-off is an `audio::SpscQueue`:
 
 | From -> to | Queue of | Producer | Consumer |
 | --- | --- | --- | --- |
@@ -48,6 +52,13 @@ samples delivered (SPEC, standard 8).
 | audio -> control | `audio::KeyDownReport` | callback | control |
 | frontend -> control | commands | frontend | control |
 | control -> frontend | `StationEvent` | control | frontend |
+| control -> receiver | the acceptance, from its next push | control | receiver |
+
+**Where a job leaves session.** Inline hands Playout a job in the period it keys, so a hang-up up
+to the key edge revokes it. Threads runs control beside the callback, so it hands Playout a job
+up to two periods before it keys: a hang-up in those last two periods (20 ms at the default
+10 ms callback) no longer reaches it. Either way a job waits in session while Playout cannot key
+it (`Playout::readyToKey`: the transmitter busy, or PTT's low period after a release).
 
 **The threadings differ only in latency, and Inline models it.** Threaded, control sees a frame's
 event when the receiver has decoded it: within the design bound `C_max` of the frame's last

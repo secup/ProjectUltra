@@ -97,8 +97,8 @@ void StationCore::Impl::startSession(SampleTime period) {
 }
 
 void StationCore::Impl::emit(const StationEvent& event) {
-    StationEvent copy = event;
-    (void)events_out.tryPush(std::move(copy));  // a frontend that never polls loses the newest
+    // A frontend that never polls loses the newest.
+    (void)events_out.pushSome(std::span<const StationEvent>(&event, 1));
 }
 
 void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
@@ -187,7 +187,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
     const auto lead_in =
         vox ? static_cast<std::size_t>(settings.keying.vox_attack + kVoxLeadInMargin) : 0U;
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
-    while (playout.readyToKey(end - period_size)) {
+    while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
         if (!due || !keysNow(*due, take_until)) return;
         std::optional<tx::TxJob> job = calls->takeJob();

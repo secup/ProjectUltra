@@ -3,6 +3,8 @@
 // hand-off is an audio::SpscQueue, and a thread with nothing to do waits on an atomic counter -
 // no lock, no clock.
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cstddef>
@@ -21,6 +23,7 @@ namespace ultra::engine {
 namespace {
 
 constexpr std::size_t kReceiverChunk = 4800;  // the most the receiver takes per push: 100 ms
+constexpr std::size_t kMaskBlock = 256;       // the callback masks and queues this many at once
 
 // Wakes every thread waiting on `counter`.
 void bump(std::atomic<std::uint64_t>& counter) {
@@ -39,10 +42,16 @@ bool StationCore::Impl::periodThreads(std::span<const float> heard, std::span<fl
     SampleTime expected = 0;
     (void)first_period.compare_exchange_strong(expected, static_cast<SampleTime>(heard.size()));
     const SampleTime start = card_now.load(std::memory_order_relaxed);
-    for (std::size_t i = 0; i < heard.size(); ++i) {
-        // A half-duplex radio hears nothing from its key until it hears again (air time).
-        float sample = playout.deaf(airOf(start + static_cast<SampleTime>(i))) ? 0.0F : heard[i];
-        if (!heard_ring.tryPush(std::move(sample))) dropped.fetch_add(1, std::memory_order_relaxed);
+    // A half-duplex radio hears nothing from its key until it hears again (air time).
+    std::array<float, kMaskBlock> block{};
+    for (std::size_t from = 0; from < heard.size(); from += kMaskBlock) {
+        const std::size_t n = std::min(kMaskBlock, heard.size() - from);
+        for (std::size_t i = 0; i < n; ++i) {
+            const SampleTime at = start + static_cast<SampleTime>(from + i);
+            block[i] = playout.deaf(airOf(at)) ? 0.0F : heard[from + i];
+        }
+        const std::size_t pushed = heard_ring.pushSome(std::span<const float>(block.data(), n));
+        dropped.fetch_add(n - pushed, std::memory_order_relaxed);
     }
     heard_written.fetch_add(heard.size(), std::memory_order_release);
     heard_written.notify_all();
@@ -57,9 +66,11 @@ void StationCore::Impl::receiverLoop(const std::stop_token& stop) {
     std::vector<rx::RxEvent> found;
     SampleTime consumed = 0;  // the stream position of the next sample
     std::uint64_t seen = 0;
+    // The receiver alone pushes, so room only grows while it waits; control drains every step.
     const auto hand = [this, &stop](RxItem&& item) {
-        while (!rx_out.tryPush(std::move(item)) && !stop.stop_requested())
-            std::this_thread::yield();  // control drains it every step
+        while (rx_out.size() == rx_out.capacity() && !stop.stop_requested())
+            std::this_thread::yield();
+        (void)rx_out.tryPush(std::move(item));
     };
     while (!stop.stop_requested()) {
         heard_written.wait(seen, std::memory_order_acquire);
