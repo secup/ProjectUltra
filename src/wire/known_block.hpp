@@ -19,8 +19,8 @@ struct KnownBits {
 };
 
 // The block sealed from `content` under `key`, known where `content_mask` is set: the whitened
-// content there, and the CRC too when every content bit is known (content_mask.size() ==
-// content.size()).
+// content there. The CRC is never known: a decoder that pins it checks nothing, and its template
+// would win on any waveform; a fully known content still leaves the CRC as the decode's evidence.
 KnownBits knownBlock(std::span<const std::uint8_t> content,
                      std::span<const std::uint8_t> content_mask, std::uint32_t key);
 

@@ -24,12 +24,9 @@ KnownBits knownBlock(std::span<const std::uint8_t> content,
     known.mask.assign(content.size() + kCrcBytes, 0);
     // Whitening XORs a fixed stream: each content bit lands whitened in its own place.
     sealInfoBlock(content, key, known.values);
+    // The CRC is never pinned: it is the decode's own check. With every bit pinned, a decoder
+    // could only return the template, and would accept it on any waveform with any evidence.
     std::copy(content_mask.begin(), content_mask.end(), known.mask.begin());
-    const bool all = std::all_of(content_mask.begin(), content_mask.end(),
-                                 [](std::uint8_t m) { return m == 0xFF; });
-    if (all)
-        std::fill(known.mask.begin() + static_cast<std::ptrdiff_t>(content.size()),
-                  known.mask.end(), std::uint8_t{0xFF});
     for (std::size_t i = 0; i < known.values.size(); ++i)
         known.values[i] &= known.mask[i];
     return known;

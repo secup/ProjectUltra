@@ -116,14 +116,16 @@ learns the stations from the Connect, or recovers the key with `keyOfBlock`.
 that pins those bits gains margin. `KnownBits` is laid out as the sealed block fec decodes - the
 whitened content, then the CRC, bit i at `(byte[i / 8] >> (7 - i % 8)) & 1` - with `mask` 1 where
 known and `values` 0 where not. Whitening XORs a fixed stream, so each known content bit stays a
-known block bit; the CRC is known only when every content bit is.
+known block bit. **The CRC is never known**, even when every content bit is: it is the decode's own
+check, and a decoder pinning a whole block could only return the template, accepted on any
+waveform with any evidence.
 - **The answer to a call** (`knownConnectAck`): its kind, seq, both stations, the answerer's
   callsign and the zero padding, 31 of the 36 content bytes, **248 bits**. The five fields (rung,
   codewords, SNR, verdict, deaf-after) and so the CRC are not. Tests seal 2000 answers with random
   fields and check every known bit, and check that another seq, answerer or destination breaks
   them.
-- **A Connect retry** repeats the first: every bit, the CRC included (`knownBlock` with a full
-  mask).
+- **A Connect retry** repeats the first: every content bit (`knownBlock` with a full mask), the
+  CRC left to the decode.
 
 **Data frame** (one turbo codeword):
 

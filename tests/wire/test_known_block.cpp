@@ -1,5 +1,6 @@
 // The known bits of a block hold for every block sealed from a content that agrees with them.
 
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -91,8 +92,9 @@ ULTRA_TEST(anotherCallsAnswerBreaksThem) {
     CHECK(!agrees(sealedFrame(other_from), known));
 }
 
-ULTRA_TEST(aWhollyKnownContentKnowsItsCrc) {
-    // A Connect retry repeats the first: every bit, the CRC included, is the sealed block's.
+ULTRA_TEST(theCrcIsNeverPinned) {
+    // A Connect retry repeats the first: every content bit is known, and the CRC is still left
+    // to the decode - pinned, it would check nothing.
     ControlFrame connect{};
     connect.seq = 77;
     connect.from = hashCallsign(callsignOf("VE2ABC"));
@@ -102,14 +104,10 @@ ULTRA_TEST(aWhollyKnownContentKnowsItsCrc) {
     packControl(connect, content);
     const std::vector<std::uint8_t> all(content.size(), 0xFF);
     const KnownBits known = knownBlock(content, all, pairKey(connect.from, connect.to));
-    CHECK(knownCount(known) == static_cast<int>(8 * (kLongContentBytes + kCrcBytes)));
-    CHECK(known.values == sealedFrame(connect));
-    // One unknown content bit, and the CRC is unknown too.
-    std::vector<std::uint8_t> one = all;
-    one[20] = 0x7F;
-    const KnownBits partial = knownBlock(content, one, pairKey(connect.from, connect.to));
-    CHECK(knownCount(partial) == static_cast<int>(8 * kLongContentBytes - 1));
-    CHECK(agrees(sealedFrame(connect), partial));
+    CHECK(knownCount(known) == static_cast<int>(8 * kLongContentBytes));
+    CHECK(agrees(sealedFrame(connect), known));
+    CHECK(std::all_of(known.mask.end() - static_cast<std::ptrdiff_t>(kCrcBytes), known.mask.end(),
+                      [](std::uint8_t m) { return m == 0; }));
 }
 
 }  // namespace ultra::wire
