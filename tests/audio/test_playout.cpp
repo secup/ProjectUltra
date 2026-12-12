@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -175,6 +176,42 @@ ULTRA_TEST(keyDownsGoOneAtATimeInOrder) {
     CHECK(first.frame_start == 720 && first.frame_end == 1320);
     CHECK(second.frame_start > first.released);
     CHECK(!playout.busy());
+}
+
+ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
+    // Every report's hears_again - frame_end stays within the bound, over latencies, tails, frame
+    // lengths and start times; the worst case comes within a few samples of it.
+    bool within = true;
+    SampleTime worst_gap = kPeriod;
+    for (const SampleTime output : {0, 480, 960, 4800}) {
+        for (const SampleTime command : {0, 240, 4800}) {
+            for (const SampleTime tail : {0, 100, 2400}) {
+                KeyingTiming timing = kCat;
+                timing.output_latency = output;
+                timing.command_latency = command;
+                timing.ptt_tail = tail;
+                const SampleTime bound = deafAfterBound(timing, kPeriod);
+                SampleTime worst = 0;
+                for (std::size_t samples = 1; samples <= 2 * kPeriod; samples += 37) {
+                    Playout playout(timing, 2);
+                    CHECK(playout.submit(ones(7000, samples)));
+                    (void)play(playout, 80);
+                    KeyDownReport report{};
+                    CHECK(playout.takeReport(report));
+                    const SampleTime deaf = report.hears_again - report.frame_end;
+                    within = within && deaf <= bound;
+                    worst = std::max(worst, deaf);
+                }
+                worst_gap = std::min(worst_gap, bound - worst);
+            }
+        }
+    }
+    CHECK(within);
+    CHECK(worst_gap < 37);
+    KeyingTiming vox = kCat;
+    vox.method = KeyingMethod::Vox;
+    vox.vox_hang = 2400;
+    CHECK(deafAfterBound(vox, kPeriod) == 2400 + kCat.rx_recovery);
 }
 
 }  // namespace ultra::audio
