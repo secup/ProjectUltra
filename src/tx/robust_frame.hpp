@@ -20,4 +20,12 @@ namespace ultra::tx {
 std::vector<float> robustFrame(Modulation modulation, std::span<const std::uint8_t> air,
                                std::size_t air_bits, double peak);
 
+// A burst's audio: one dual chirp, then every member's frame back to back, each `air_bits` long
+// (a whole number of symbols, DPSK's with its own reference symbol), so member k starts exactly k
+// frames after the chirp. The members are peak-controlled as one payload: one lead-in on the
+// chirp's closing gap and one tail, never a gap between members. One member is robustFrame.
+std::vector<float> robustBurst(Modulation modulation,
+                               std::span<const std::vector<std::uint8_t>> members,
+                               std::size_t air_bits, double peak);
+
 }  // namespace ultra::tx

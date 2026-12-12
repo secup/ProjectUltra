@@ -11,6 +11,11 @@ that, and `tx` makes it audio.
 - **`tx/robust_frame.hpp`:**
   - `robustFrame(modulation, air, air_bits, peak)`: the dual chirp, then the air bits on 16-FSK or
     DPSK.
+  - `robustBurst(modulation, members, air_bits, peak)`: one dual chirp, then every member's air
+    bits back to back, each with its own DPSK reference, peak-controlled as one payload (one
+    lead-in on the chirp's closing gap, one tail), so member k starts exactly k frames after the
+    chirp. robustFrame is a burst of one. rx places members the same way (docs/design/rx.md,
+    Bursts).
   - A frame's size in whole symbols is phy's (`phy::robustAirBits`, `phy::robustSymbols`), shared
     with rx.
 - **`tx/tx_job.hpp`:** `TxFrame`, `TxJob` (one key-down: its frames and `not_before`), and
