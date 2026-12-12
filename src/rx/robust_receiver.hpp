@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -23,6 +24,10 @@
 
 namespace ultra::rx {
 
+// What a decoded information block must pass to be the frame (wire's check of its CRC and key). A
+// value: each frame keeps the one it was judged by, whatever is set later.
+using Acceptance = std::function<bool(std::span<const std::uint8_t> info)>;
+
 // A frame the receiver may meet after a chirp: its modulation and code.
 struct RobustShape {
     Modulation modulation;
@@ -31,10 +36,19 @@ struct RobustShape {
 
 class RobustReceiver {
    public:
-    // shapes: every frame a chirp may carry (codes isValid, air bits whole symbols). check: what a
-    // decoded information block must pass, for every shape.
+    // shapes: every frame a chirp may carry (codes isValid, air bits whole symbols). accepts: the
+    // acceptance of every frame until setAcceptance says otherwise.
     RobustReceiver(const sync::ChirpGeometry& geometry, std::span<const RobustShape> shapes,
-                   fec::InfoCheck check);
+                   Acceptance accepts);
+
+    // Frames whose chirp starts at or after stream sample `from` are judged by `accepts`. A frame
+    // whose first shape was already tried keeps the acceptance it was tried with: set it before
+    // the frame can arrive (a station sets its reply's when it sends).
+    void setAcceptance(Acceptance accepts, SampleTime from);
+
+    // Every frame whose chirp starts before this stream sample has had its event: a frame expected
+    // to start by then with no event is missing, not late. Never decreases.
+    SampleTime decidedThrough() const;
 
     // The next received audio. Appends an event for each frame whose last shape has arrived.
     void push(std::span<const float> audio, std::vector<RxEvent>& events);
@@ -49,11 +63,18 @@ class RobustReceiver {
    private:
     struct Candidate {
         sync::ChirpDetection chirp;
+        Acceptance accepts;
         std::size_t next_shape = 0;   // shapes before it were tried and refused
         std::optional<RxEvent> best;  // the refused attempt the frame most resembles
     };
+    struct ScheduledAcceptance {
+        SampleTime from;
+        Acceptance accepts;
+    };
 
     void takeChirps();
+    const Acceptance& acceptanceAt(SampleTime start) const;
+    SampleTime undetectedFrom() const;  // the earliest start of a chirp not yet reported
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     RxEvent attempt(const sync::ChirpDetection& chirp, std::size_t shape);
     RxEvent decodeAt(const sync::ChirpDetection& chirp, std::size_t shape,
@@ -66,14 +87,16 @@ class RobustReceiver {
     void trimHistory();
 
     sync::ChirpGeometry geometry_;
-    std::vector<RobustShape> shapes_;  // shortest on the air first
-    std::vector<fec::Codec> codecs_;   // one per shape
-    fec::InfoCheck check_;
+    std::vector<RobustShape> shapes_;               // shortest on the air first
+    std::vector<fec::Codec> codecs_;                // one per shape
+    fec::InfoCheck check_;                          // the candidate being tried's acceptance
+    std::vector<ScheduledAcceptance> acceptances_;  // ascending from, the first from the start
     sync::ChirpDetector detector_;
     dsp::AnalyticFilter analytic_;
     phy::RobustDemodulator demodulator_;
     CopyCombiner combiner_;
     SampleTime keep_;                    // the history a new chirp may need
+    SampleTime detection_span_;          // a chirp's start to its report, at most
     std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_
     SampleTime history_start_ = 0;
     std::vector<Candidate> candidates_;

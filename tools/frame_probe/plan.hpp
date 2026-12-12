@@ -41,7 +41,7 @@ inline constexpr double kLeadS = 2.0;
 ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double gap_s,
                       std::size_t copies);
 
-// The receiver's InfoCheck: the block is one of the plan's (context: the plan).
-bool plannedBlock(std::span<const std::uint8_t> info, const void* plan);
+// The receiver's acceptance: the block is one of the plan's.
+bool plannedBlock(std::span<const std::uint8_t> info, const std::vector<PlannedFrame>& plan);
 
 }  // namespace ultra::probe

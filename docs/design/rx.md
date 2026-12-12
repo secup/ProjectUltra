@@ -11,12 +11,22 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength}`, one per
-    demodulated frame, decoded or not;
+    demodulated frame, decoded or not; `carrier_snr_db` is -inf when no payload symbol was heard;
   - `RxEvent {kind, modulation, code, info, evidence, outcome}`, kind `FrameDecoded` or
     `FrameFailed`.
 - `rx/robust_receiver.hpp`: `RobustShape {modulation, code}`, a frame the receiver may meet after
-  a chirp; `RobustReceiver(geometry, shapes, check)`; `push(audio, events)`; `finish(events)` when
-  a recording ends; `bufferedSamples()`.
+  a chirp; `Acceptance`, what a decoded block must pass (a value: wire's key check, or the
+  first-contact check, captured with its key); `RobustReceiver(geometry, shapes, accepts)`;
+  `push(audio, events)`; `finish(events)` when a recording ends; `bufferedSamples()`;
+  - `setAcceptance(accepts, from)`: frames whose chirp starts at or after stream sample `from` are
+    judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when
+    detected, and a pending one is re-targeted until its first shape is tried. Re-trying a tried
+    one would join its held reception with itself, so set it before the frame can arrive: a
+    station sets its reply's acceptance when it sends.
+  - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
+    event, so a frame expected by then with no event is missing, not late. It is the earliest
+    pending chirp, or the last decided step less the detection span (a chirp is reported within
+    one dual chirp of its end). It never decreases.
 
 ## The robust receiver
 
@@ -135,12 +145,22 @@ The receiver processes 13.7 s of audio in 0.06 s: about 230 times faster than re
 
 ## Tests
 
-`tests/rx/test_robust_receiver.cpp`, over the simulated air (`tests/rx/air.hpp`):
-every modulation decodes with its timing, CFO and SNR; the channel SNR at -10, 0, 20 and 40 dB
-on every frame, decoded or not, and at 30 dB behind frames clipped hard; the same events for pushes of 1, 777 and all samples; -40 and +10 dB
-receive gain; a recording that stops early; noise alone gives no event; memory bounded over 40 s;
+`tests/rx/test_robust_receiver.cpp`, over the simulated air (`tests/rx/air.hpp`), the frames
+built by tx as they are shipped (`tx::robustFrame`, peak control included):
+every modulation decodes with its timing, CFO and SNR, and so do both long Connect shapes; the
+channel SNR at -10, 0, 20 and 40 dB on every frame, decoded or not, and at 30 dB behind frames
+clipped hard; the same events for pushes of 1, 777 and all samples; -40 and +10 dB receive gain;
+a recording that stops early; a frame cut halfway by zeros reads the whole frame's carrier ratio,
+and a payload of zeros reads none (-inf, not 0 / 0); noise alone gives no event; memory bounded
+over 40 s;
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
-three times at -15 dB decodes only by joining receptions.
+three times at -15 dB decodes only by joining receptions. One frame's channel SNR is checked within
+4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
+scale errors of several dB.
+`tests/rx/test_receiver_progress.cpp`: two frames, B's acceptance set at B's chirp start, before
+the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
+Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
+already reported, it never decreases, and it passes every frame once the stream goes on.
 `tests/rx/test_copy_combiner.cpp`: different frames give z with mean 0 and variance 1 and never
 match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them.
