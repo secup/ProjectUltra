@@ -27,3 +27,15 @@ add_test(NAME frame_probe_read_f32 COMMAND frame_probe read --repeats 1 --requir
                                            --in ${CMAKE_CURRENT_BINARY_DIR}/frame_probe_capture.f32)
 set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_capture_f32)
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
+
+# The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
+add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/run.cpp)
+target_include_directories(connect_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(connect_sweep PRIVATE ultra_engine ultra_sim)
+ultra_apply_standards(connect_sweep)
+# Its corners in CI, one seed each: the gate's AWGN floor, and Good with a dial offset, a clock
+# offset and VOX radios. A run that does not connect at both ends fails.
+add_test(NAME connect_sweep_awgn COMMAND connect_sweep --snr-db -12 --seeds 1 --require 1)
+add_test(NAME connect_sweep_good_vox
+         COMMAND connect_sweep --snr-db -8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 1
+                 --seeds 1 --require 1)

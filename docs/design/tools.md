@@ -64,3 +64,41 @@ on our scale (PEP over the noise in 3 kHz) is `D + 20 log10(V / 1000) - 1.29` dB
 waveform; `read` prints its readings against that. Then `frame_probe sim --snr-db` at the same
 SNR gives the simulator's prediction: the decoded counts, the SNR and the CFO should agree, and
 where they do not, the simulator (or the reading) is what is wrong.
+
+## connect_sweep
+
+The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
+and radio on `sim::Air`: A calls B, and a call counts **only when both ends are Connected**, each
+exactly once. A run ends when both are connected, when A gives up after its attempts, or at the
+timeout.
+
+```
+connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
+              [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300] [--require N]
+```
+
+- **The stations.** The SNR is each sender's PEP over the other's noise in 3 kHz, both ways. Each
+  radio's dial is off by half of `--dial-hz` and each card's clock by half of `--clock-ppm`, in
+  opposite directions. Keying is PTT by CAT (50 ms command, 15 ms T/R, 20 ms recovery) or VOX
+  (30 ms attack, 500 ms hang). Each station is told its radio's keying in samples and its card's
+  input latency (`VirtualCard::inputLatencySamples`); the card plays position k at air sample k. The
+  decode bound is 100 ms until C_max is measured.
+- **The output.** One markdown row per SNR: connected seeds, connect time (the later end's
+  Connected, median and max), A's key-downs until connected, and the seeds that failed. Each
+  failure's details (connects per end, frames found and decoded per end, whether A gave up) go to
+  stderr, for the bug report. `--require N` exits 3 when a row connected fewer than N seeds.
+- **In CI.** Two cells, one seed each: -12 dB AWGN with PTT, and -8 dB Good with a 7.3 Hz dial
+  offset, 100 ppm and VOX.
+
+The gate, measured on v2 at the commit that added the tool (20 seeds per cell):
+
+| SNR dB | channel | dial Hz | ppm | keying | connected | connect s (median / max) | attempts (mean / max) |
+| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: |
+| -12 | AWGN | 0 | 0 | PTT | 20/20 | 16.7 / 16.7 | 1.0 / 1 |
+| -12 | AWGN | 7.3 | 100 | VOX 500 ms | 20/20 | 17.0 / 65.7 | 1.1 / 3 |
+| -8 | Good | 0 | 0 | PTT | 20/20 | 16.7 / 63.8 | 1.2 / 3 |
+| -8 | Good | -50 | -100 | VOX 500 ms | 20/20 | 17.0 / 61.3 | 1.4 / 3 |
+
+Around the gate (5 seeds per cell, all connected): AWGN -14 dB needs 4.2 attempts on average
+(median 94 s); AWGN -10 to +10 and Good -10 to +10 connect at the first attempt or the second;
+Moderate and Poor at 0 and 10 dB at the first.
