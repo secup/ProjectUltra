@@ -516,7 +516,33 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   5. `RxEventSink`: 5a one event stream, each event carrying its evidence, and the failed-frame report
      (done 2026-12-11, INV-RX-EVENT-001); 5b the stream delivered on one thread, the receiver's
      dispatcher (done 2026-12-11, INV-RX-THREAD-001).
-  6. `HypothesisRunner`.
+  6. One per-frame pipeline (was "`HypothesisRunner`"). A read-only inventory (2026-12-12) found the
+     receiver's decode paths - lone frame, control-first peek, group head, late join, burst member,
+     MC-DPSK first/continuation, half-open CONNECT, rung trial / monitor ladder, CW0 escalation - ruling
+     each per-frame concern differently. Each concern below becomes one function every path calls; a
+     behaviour change is proven on its own (GUI A/B), the moves are neutral (replay):
+     - **CFO feedback** (done 2026-12-12, INV-CFO-FRAME-001, B5): one reading (`frame_cfo::read`), one
+       store, a failed frame moves nothing, a decoded frame certifies by one criterion. Before: control
+       first peek read the slope and certified, data frames stored a 2 Hz-clamped demodulation CFO, a
+       lone data frame never certified, a 1-codeword control salvage kept the failed demodulation's
+       walk, a failed member's reading was the next member's CFO, a frame read twice moved 2 + 2 Hz.
+     - **CFO-step hypothesis:** the group head and a late join never get it (decoded at group end only);
+       `slope_alone` on the lone path only; a waveform reset before the re-demodulation on the lone path
+       only.
+     - **Metrics, once per demodulation, before any recovery re-demodulates:** the descriptor reads no
+       metrics; the head and late-join templates never feed Doppler; the fading latch's timing gate
+       runs on lone frames only (members latch every frame); a failed lone frame reports the LAST
+       demodulation's metrics (a 1-codeword salvage, a step re-demodulation); a Frame event's
+       `fading_index` is the decoder's latch, stale on control-first and MC-DPSK frames.
+     - **Delivery, one function:** `deliverControlFirstFrame` skips `stampRxSubstantive` (the ack-repeat
+       cancel gate) that `deliverDecodedFrame` runs; `result.cfo_hz` means four things (post-feedback,
+       step, certified, chirp) and becomes the peer's CFO.
+     - **Once per frame:** a rung-trial group head is decoded twice (placeholder stored, decoded again
+       at finalize); a rung trial holding feedback skips it when the frame decodes as control.
+     - **Evidence to the protocol** (with Windows, `modem_protocol_binding.hpp`): one `FrameEvidence`
+       per demodulated frame carried by Frame, FrameFailed and each Group member (today 5 parallel
+       vectors), one binding feed; today the EVM selector sees only group members and the Doppler
+       coherence only lone frames.
   7. Split `DecodeResult`.
 - **Seams:**
   - a `FrameReceiver` registry;
