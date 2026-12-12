@@ -11,6 +11,10 @@
 
 namespace ultra::sweep {
 
+double airSeconds(SampleTime at, double clock_ppm) {
+    return static_cast<double>(at) / (48000.0 * (1.0 + clock_ppm * 1e-6));
+}
+
 bool passed(const RunResult& run, double timeout_s) {
     return run.connected && run.a_connects == 1 && run.b_connects == 1 &&
            run.connect_s <= timeout_s;

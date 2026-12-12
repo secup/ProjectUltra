@@ -62,6 +62,18 @@ void rows() {
            "attempts count every run");
 }
 
+void clocks() {
+    // A's card at -50 ppm reports its Connected at its position 816,000: 17.000850 s on the air,
+    // late for a 17 s timeout; at +50 ppm, 16.999150 s, on time; at 0 ppm exactly 17 s, on time.
+    RunResult run = good();
+    run.connect_s = airSeconds(816000, -50.0);
+    expect(!passed(run, 17.0) && passed(run, 17.001), "a slow card's event, converted");
+    run.connect_s = airSeconds(816000, 50.0);
+    expect(passed(run, 17.0) && !passed(run, 16.999), "a fast card's event, converted");
+    run.connect_s = airSeconds(816000, 0.0);
+    expect(passed(run, 17.0) && !passed(run, 16.9999), "no offset: the boundary is inclusive");
+}
+
 void parsing() {
     expect(!parseNumbers(""), "an empty SNR list");
     expect(!parseNumbers("-12,"), "a trailing comma");
@@ -88,6 +100,7 @@ void parsing() {
 int selfTest() {
     failures = 0;
     rows();
+    clocks();
     parsing();
     std::cout << (failures == 0 ? "self-test passed\n" : "self-test FAILED\n");
     return failures;

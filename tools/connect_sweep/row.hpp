@@ -10,9 +10,14 @@
 #include <string>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "connect_sweep/run.hpp"
 
 namespace ultra::sweep {
+
+// When a station's card position `at` was on the air, in seconds from the start: a card whose
+// clock runs `clock_ppm` fast plays position k at air sample k / (1 + clock_ppm * 1e-6).
+double airSeconds(SampleTime at, double clock_ppm);
 
 // The only success: both ends Connected at the end, each exactly once, by the timeout.
 bool passed(const RunResult& run, double timeout_s);

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "base/units.hpp"
+#include "connect_sweep/row.hpp"
 #include "engine/station_core.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
@@ -134,11 +135,12 @@ struct End {
     }
 };
 
-RunResult resultOf(const End& a, const End& b) {
+// Each end's events are on its own card's clock: `a_ppm` and `b_ppm`.
+RunResult resultOf(const End& a, const End& b, double a_ppm, double b_ppm) {
     RunResult result;
     result.connected = a.connected && b.connected;
     result.connect_s =
-        static_cast<double>(std::max(a.connected_at, b.connected_at)) / kSampleRateHz;
+        std::max(airSeconds(a.connected_at, a_ppm), airSeconds(b.connected_at, b_ppm));
     result.attempts = a.connects > 0 ? a.sent_before_connect : a.sent;
     result.a_connects = a.connects;
     result.b_connects = b.connects;
@@ -171,7 +173,7 @@ RunResult runConnect(const Cell& cell, std::uint64_t seed) {
         end_a.take(a.core);
         end_b.take(b.core);
     }
-    return resultOf(end_a, end_b);
+    return resultOf(end_a, end_b, configs[0].card.clock_ppm, configs[1].card.clock_ppm);
 }
 
 }  // namespace ultra::sweep
