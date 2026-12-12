@@ -142,6 +142,38 @@ ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
     }
 }
 
+// A refused frame's FrameFailed comes only once its longest shape has been tried: a short DBPSK
+// frame (82 symbols) that the engine's four shapes all refuse has no event while the stream lacks
+// the long 16-FSK shape's span (324 symbols: (324 - 82) x 1024 = 247,808 samples, 5.2 s, after
+// its own end), and has it by that span's end plus decisionLag().
+ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
+    constexpr std::array<RobustShape, 4> kEngineShapes{
+        {{.modulation = Modulation::Fsk16, .code = {.info_bits = 160, .air_bits = 648}},
+         {.modulation = Modulation::Fsk16, .code = {.info_bits = 320, .air_bits = 1296}},
+         {.modulation = Modulation::Dbpsk, .code = {.info_bits = 160, .air_bits = 648}},
+         {.modulation = Modulation::Dbpsk, .code = {.info_bits = 320, .air_bits = 1296}}}};
+    Transmission sent;
+    test::appendFrame(sent, Modulation::Dbpsk, {.info_bits = 160, .air_bits = 648}, 1.0, 71);
+    sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(8.0 * kSampleRateHz), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    const std::size_t longest_end =
+        sent.frame_starts[0] + heard.delay +
+        2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
+        phy::robustSymbols(Modulation::Fsk16, 1296) * phy::kRobustSymbolSamples;
+    const Acceptance refuses = [](std::span<const std::uint8_t>) { return false; };
+    for (const bool complete : {false, true}) {
+        RobustReceiver receiver(sync::kWideChirp, kEngineShapes, refuses);
+        const auto by = complete ? static_cast<std::size_t>(static_cast<SampleTime>(longest_end) +
+                                                            receiver.decisionLag())
+                                 : longest_end - 1;
+        std::vector<RxEvent> events;
+        receiver.push(std::span(heard.audio).first(by), events);
+        CHECK(events.size() == (complete ? 1U : 0U));
+        for (const RxEvent& event : events)
+            CHECK(event.kind == RxEventKind::FrameFailed);
+    }
+}
+
 // A reception refused under one acceptance is never joined with a frame judged by the next. One
 // 16-FSK frame sent three times at -15 dB decodes at its second copy, joined with the first. With a
 // new acceptance from the second copy's chirp, the first belongs to the old one: the second is

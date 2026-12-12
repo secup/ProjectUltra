@@ -21,6 +21,19 @@ struct SweepPeak {
 // A path counts down to a tenth of the strongest's power: above the -13 dB sidelobes of a linear
 // sweep's compressed pulse, so a sidelobe is never taken for an earlier path.
 inline constexpr double kPathLevel = 0.1;
+// The compressed pulse's highest sidelobe, as a power ratio to its peak: -13.3 dB for a linear
+// sweep of flat envelope (sin(x) / x), lower with the ramps (tests/sync, both geometries).
+inline constexpr double kSidelobeLevel = 0.05;
+// The chance a sidelobe plus the noise passes for an earlier path, per local maximum. The noise is
+// complex Gaussian of unit power on the statistic's scale (S * TB, mean 1 in noise alone), so it
+// adds more than z to the sidelobe's amplitude with probability exp(-z^2).
+inline constexpr double kFalsePathProbability = 1e-4;
+
+// The power an earlier path needs, for a strongest path of `strongest`: a tenth of it, and more
+// than its own sidelobe plus the noise could reach, (sqrt(kSidelobeLevel strongest) + z)^2. At high
+// SNR the tenth binds; below about 5 dB the noise term does (docs/design/sync.md, Multipath). The
+// strongest itself always qualifies.
+double pathLevel(double strongest);
 
 class SweepTracker {
    public:
