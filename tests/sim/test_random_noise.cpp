@@ -87,4 +87,13 @@ ULTRA_TEST(whiteNoiseHoldsItsShareOfTheBand) {
     CHECK_NEAR(band_power / expected, 1.0, 4.0 * relative_error);
 }
 
+ULTRA_TEST(pathGainPutsTheTransmitterAtItsSnr) {
+    // A floor set once: each path's gain puts its transmitter at its own SNR over that floor.
+    constexpr double kSigma = 0.01;
+    for (const double snr_db : {-12.0, 3.0, 40.0}) {
+        const double gain = pathGainForSnr(snr_db, 0.47, kSigma);
+        CHECK_NEAR(noiseSigmaForSnr(snr_db, gain * 0.47), kSigma, 1e-15);
+    }
+}
+
 }  // namespace ultra::sim

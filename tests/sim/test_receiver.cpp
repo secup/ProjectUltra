@@ -1,0 +1,108 @@
+#include <cmath>
+#include <complex>
+#include <numbers>
+#include <vector>
+
+#include "base/units.hpp"
+#include "check.hpp"
+#include "sim/if_filter.hpp"
+#include "sim/receiver.hpp"
+
+namespace ultra::sim {
+
+namespace {
+
+constexpr IfFilterConfig kNarrow{.low_hz = 1250.0, .high_hz = 1750.0, .transition_hz = 100.0};
+// The filter's promise (60 dB), plus float rounding.
+constexpr double kPromise = 1e-3 + 1e-5;
+
+// A tone of unit amplitude through a receiver: its amplitude at the output, projected over one
+// second after the filter has filled.
+double toneGain(const ReceiverConfig& config, double frequency_hz) {
+    Receiver receiver(config, Random(5));
+    const auto settle = receiver.latencySamples() * 2;
+    const auto measured = static_cast<std::size_t>(kSampleRateHz);
+    std::complex<double> sum = 0.0;
+    for (std::size_t n = 0; n < settle + measured; ++n) {
+        const double phase =
+            2.0 * std::numbers::pi * frequency_hz * static_cast<double>(n) / kSampleRateHz;
+        const float out = receiver.step(static_cast<float>(std::cos(phase)), false);
+        if (n >= settle) sum += static_cast<double>(out) * std::polar(1.0, -phase);
+    }
+    return 2.0 * std::abs(sum) / static_cast<double>(measured);
+}
+
+}  // namespace
+
+ULTRA_TEST(ifFilterKeepsItsPromise) {
+    const std::vector<dsp::Complex> taps = ifFilterTaps(kNarrow, kSampleRateHz);
+    const double limit = std::pow(10.0, -kIfStopbandDb / 20.0);
+    CHECK(taps.size() % 2 == 1);
+    CHECK(ifFilterWorstError(taps, kNarrow, kSampleRateHz) <= limit);
+    // Two taps fewer miss it: the length is the shortest that keeps the promise.
+    const std::vector<dsp::Complex> shorter(taps.begin() + 1, taps.end() - 1);
+    CHECK(ifFilterWorstError(shorter, kNarrow, kSampleRateHz) > limit);
+}
+
+ULTRA_TEST(ifFilterPassesItsBandAndStopsTheRest) {
+    const ReceiverConfig config{.if_filter = kNarrow};
+    CHECK_NEAR(toneGain(config, 1500.0), 1.0, kPromise);
+    CHECK_NEAR(toneGain(config, 1301.0), 1.0, kPromise);
+    // The -6 dB edges, as a radio states its filter.
+    CHECK_NEAR(toneGain(config, 1250.0), 0.5, kPromise);
+    CHECK_NEAR(toneGain(config, 1750.0), 0.5, kPromise);
+    CHECK(toneGain(config, 1199.0) <= kPromise);
+    CHECK(toneGain(config, 2500.0) <= kPromise);
+}
+
+ULTRA_TEST(noiseFloorAtTheRxGain) {
+    // Variance (sigma g)^2: n samples measure it to a relative standard error sqrt(2 / n).
+    constexpr double kSigma = 0.02;
+    constexpr std::size_t kSamples = 200000;
+    Receiver receiver({.noise_sigma = kSigma, .rx_gain_db = -6.0}, Random(9));
+    double power = 0.0;
+    for (std::size_t n = 0; n < kSamples; ++n) {
+        const double out = receiver.step(0.0f, false);
+        power += out * out;
+    }
+    const double expected = std::pow(kSigma * amplitudeRatioFromDb(-6.0), 2.0);
+    CHECK_NEAR(power / kSamples / expected, 1.0, 4.0 * std::sqrt(2.0 / kSamples));
+}
+
+ULTRA_TEST(rxGainScalesAndTheCardClips) {
+    Receiver quiet({.rx_gain_db = -40.0}, Random(1));
+    CHECK_NEAR(quiet.step(0.5f, false), 0.005, 1e-7);
+    Receiver loud({.rx_gain_db = 20.0}, Random(1));
+    CHECK(loud.step(0.3f, false) == 1.0f);
+    CHECK(loud.step(-0.5f, false) == -1.0f);
+    CHECK_NEAR(loud.step(0.05f, false), 0.5, 1e-6);
+}
+
+ULTRA_TEST(keyedReceiverHearsZeros) {
+    for (const bool filtered : {false, true}) {
+        ReceiverConfig config{.noise_sigma = 0.1};
+        if (filtered) config.if_filter = kNarrow;
+        Receiver receiver(config, Random(3));
+        bool heard = false;
+        for (int n = 0; n < 5000; ++n)
+            heard = heard || receiver.step(0.2f, false) != 0.0f;
+        CHECK(heard);
+        for (int n = 0; n < 5000; ++n)
+            CHECK(receiver.step(0.2f, true) == 0.0f);
+    }
+}
+
+ULTRA_TEST(noiseIgnoresKeying) {
+    // The noise realisation depends on the sample index alone: keying for a while does not shift
+    // the noise that follows.
+    Receiver plain({.noise_sigma = 0.1}, Random(4));
+    Receiver keyed({.noise_sigma = 0.1}, Random(4));
+    for (int n = 0; n < 1000; ++n) {
+        plain.step(0.0f, false);
+        keyed.step(0.0f, n % 3 == 0);
+    }
+    for (int n = 0; n < 100; ++n)
+        CHECK(plain.step(0.0f, false) == keyed.step(0.0f, false));
+}
+
+}  // namespace ultra::sim

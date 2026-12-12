@@ -16,4 +16,9 @@ double noiseSigmaForSnr(double snr_db, double pep_amplitude) {
     return std::sqrt(noise_in_band * (kSampleRateHz / 2.0) / kSnrNoiseBandwidthHz);
 }
 
+double pathGainForSnr(double snr_db, double pep_amplitude, double noise_sigma) {
+    // The floor's sigma is linear in the transmitter's amplitude, so the gain is their ratio.
+    return noise_sigma / noiseSigmaForSnr(snr_db, pep_amplitude);
+}
+
 }  // namespace ultra::sim
