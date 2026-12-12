@@ -59,3 +59,10 @@ connect_sweep_exits(connect_sweep_rejects_vox_negative 2 --snr-db -12 --seeds 1 
 connect_sweep_exits(connect_sweep_rejects_clock 2 --snr-db -12 --seeds 1 --clock-ppm 19900)
 connect_sweep_exits(connect_sweep_rejects_clock_negative 2 --snr-db -12 --seeds 1 --clock-ppm -19900)
 connect_sweep_exits(connect_sweep_timeout_counts 3 --snr-db -12 --seeds 1 --timeout-s 16.5 --require 1)
+
+# station_live: one station on a real sound card. CI has no card: it checks the command line.
+add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
+target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(station_live PRIVATE ultra_audio ultra_engine)
+ultra_apply_standards(station_live)
+add_test(NAME station_live_self_test COMMAND station_live --self-test)

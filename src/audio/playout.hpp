@@ -82,6 +82,9 @@ class Playout {
     // Audio callback: the period that starts at card position `now`. Fills `played` (zeros
     // outside a key-down) and returns the PTT line for the period.
     bool period(SampleTime now, std::span<float> played);
+    // Any thread: the PTT line the last period() returned. A release is not done until a period
+    // has returned it low: the period that releases still returns it high.
+    bool lineUp() const { return line_up_.load(std::memory_order_acquire); }
 
     // Audio callback: the station's receiver is deaf at air time `t` (keyed, or not yet
     // recovered). Capture reaches the engine late, so `t` may lie in an earlier key-down's span:
@@ -95,6 +98,9 @@ class Playout {
     // `period_start` - nothing holds the transmitter, and PTT has had its low period since the
     // last release.
     bool readyToKey(SampleTime period_start) const;
+    // Any thread: the air time the radio last released (KeyDownReport::released); -1 before any.
+    // Set before busy() turns false.
+    SampleTime lastReleased() const { return last_released_.load(std::memory_order_acquire); }
 
     static constexpr std::size_t kDeafSpans = 8;
 
@@ -109,6 +115,7 @@ class Playout {
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
     void finish(SampleTime released);
+    bool line(SampleTime now, std::span<float> played);  // period()'s work
     void goDeaf(SampleTime from);
 
     KeyingTiming timing_;
@@ -125,6 +132,8 @@ class Playout {
     std::size_t played_ = 0;                   // samples of current_ played
     SampleTime ptt_until_ = 0;                 // card position PTT may fall at
     std::atomic<SampleTime> released_at_{-1};  // card position PTT last fell at
+    std::atomic<SampleTime> last_released_{-1};
+    std::atomic<bool> line_up_{false};
     std::array<DeafSpan, kDeafSpans> deaf_{};  // a ring; deaf_last_ is the newest
     std::size_t deaf_last_ = 0;
 };

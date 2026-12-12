@@ -48,8 +48,12 @@ struct AcceptanceRequest {
     SampleTime from = 0;  // the stream sample from which it holds
 };
 
-// An operator command, in order: a callsign to call, or none to hang up.
-using Command = std::optional<wire::Callsign>;
+// An operator command, carried out in the order given.
+struct Command {
+    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls };
+    Kind kind = Kind::HangUp;
+    wire::Callsign to{};  // Call's
+};
 
 struct StationCore::Impl {
     explicit Impl(const StationSettings& s);
@@ -62,6 +66,7 @@ struct StationCore::Impl {
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     void emit(const StationEvent& event);
+    bool command(const Command& given);  // frontend: queues it and wakes control
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
 
     // Inline: the whole period.
@@ -113,6 +118,7 @@ struct StationCore::Impl {
     std::atomic<SampleTime> control_card{0};      // the card position of control's last step
     std::atomic<std::uint64_t> commands_sent{0};  // commands queued by the frontend
     std::atomic<std::uint64_t> commands_done{0};  // commands control has carried out
+    std::atomic<bool> jobs_left{false};           // session held a job after control's last step
     // std::thread and a flag, not jthread: Apple's libc++ has no jthread.
     std::atomic<bool> stopping{false};
     std::thread receiver_thread;

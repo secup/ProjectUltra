@@ -95,6 +95,7 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
 
 void Playout::finish(SampleTime released) {
     report_.released = released;
+    last_released_.store(released, std::memory_order_release);
     report_.hears_again = released + timing_.rx_recovery;
     report_.spent = std::move(current_.audio);
     deaf_[deaf_last_].until = report_.hears_again;
@@ -113,6 +114,12 @@ SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period) {
 }
 
 bool Playout::period(SampleTime now, std::span<float> played) {
+    const bool up = line(now, played);
+    line_up_.store(up, std::memory_order_release);
+    return up;
+}
+
+bool Playout::line(SampleTime now, std::span<float> played) {
     std::fill(played.begin(), played.end(), 0.0F);
     if (reporting_ && reports_.tryPush(std::move(report_))) reporting_ = false;
     const auto end = now + static_cast<SampleTime>(played.size());

@@ -86,6 +86,7 @@ struct End {
     bool up = false;
     int connects = 0;
     bool failed = false;
+    SampleTime last_sent = -1;  // the last FrameSent's end
 
     void take(StationCore& core) {
         std::array<StationEvent, 16> events{};
@@ -95,6 +96,7 @@ struct End {
                 up = event.kind == StationEventKind::Connected ||
                      (up && event.kind != StationEventKind::Disconnected);
                 failed = failed || event.kind == StationEventKind::CallFailed;
+                if (event.kind == StationEventKind::FrameSent) last_sent = event.at;
             }
         }
     }
@@ -122,6 +124,18 @@ ULTRA_TEST(twoThreadedStationsConnect) {
     CHECK(end_a.up && end_b.up && end_a.connects == 1 && end_b.connects == 1);
     CHECK(!end_a.failed && !end_b.failed);
     CHECK(a.core.droppedSamples() == 0 && b.core.droppedSamples() == 0);
+    // The hang-up: settled only once its Disconnect has played out and the radio released.
+    const SampleTime before = end_a.last_sent;
+    CHECK(a.core.hangUp());
+    CHECK(!a.core.settled());
+    bool settled = false;
+    while (air.now() < SampleTime{60} * 48000 && !settled && !a.stuck) {
+        air.run(480);
+        end_a.take(a.core);
+        settled = a.core.settled();
+    }
+    CHECK(settled && end_a.last_sent > before);
+    CHECK(a.core.now() >= end_a.last_sent + 2400);  // the release: command latency after it
     a.core.stop();
     a.core.stop();  // twice is harmless; b stops in its destructor
 }
@@ -129,6 +143,36 @@ ULTRA_TEST(twoThreadedStationsConnect) {
 }  // namespace ultra::engine
 
 namespace ultra::engine {
+
+ULTRA_TEST(aStationToldToRefuseCallsStaysSilentUntilToldToTakeThem) {
+    const std::array<sim::StationConfig, 2> configs{radio(), radio()};
+    Card a(threaded("VE2ABC", configs[0], 1));
+    Card b(threaded("W1AW", configs[1], 2));
+    const std::array<sim::PairConfig, 2> pairs{
+        {{.from = 0, .to = 1, .snr_db = 10.0}, {.from = 1, .to = 0, .snr_db = 10.0}}};
+    const std::array<sim::CardClient*, 2> clients{&a, &b};
+    sim::Air air(configs, pairs, clients, 3);
+    CHECK(b.core.takeCalls(false));
+    CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
+    End end_a;
+    End end_b;
+    bool b_keyed = false;
+    while (air.now() < SampleTime{25} * 48000) {
+        air.run(4800);
+        end_a.take(a.core);
+        end_b.take(b.core);
+        b_keyed = b_keyed || b.core.transmitting();
+    }
+    CHECK(!b_keyed && end_b.connects == 0 && !end_a.up);
+    CHECK(b.core.takeCalls(true));  // A's next retry is answered
+    while (air.now() < SampleTime{150} * 48000 && !(end_a.up && end_b.up) && !end_a.failed) {
+        air.run(4800);
+        end_a.take(a.core);
+        end_b.take(b.core);
+    }
+    CHECK(end_a.up && end_b.up);
+    CHECK(!a.stuck && !b.stuck);
+}
 
 ULTRA_TEST(aThreadedStationRestartsAndCatchesUp) {
     const sim::StationConfig config = radio();

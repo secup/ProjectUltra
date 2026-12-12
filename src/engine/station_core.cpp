@@ -133,8 +133,18 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     }
     Command command;
     while (commands.tryPop(command)) {
-        if (command) calls->call(*command);
-        if (!command) calls->hangUp();
+        switch (command.kind) {
+            case Command::Kind::Call:
+                calls->call(command.to);
+                break;
+            case Command::Kind::HangUp:
+                calls->hangUp();
+                break;
+            case Command::Kind::TakeCalls:
+            case Command::Kind::RefuseCalls:
+                calls->takeCalls(command.kind == Command::Kind::TakeCalls);
+                break;
+        }
     }
     for (const RxItem& item : batch) {
         if (item.event) deliver(*item.event, item.at);
@@ -220,12 +230,15 @@ bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<flo
     const SampleTime start = card_now.load(std::memory_order_relaxed);
     const SampleTime end = start + static_cast<SampleTime>(heard.size());
     receiveInline(start, heard);
+    const std::uint64_t sent_commands = commands_sent.load(std::memory_order_acquire);
     items.clear();
     while (!held.empty() && held.front().at <= end) {
         items.push_back(std::move(held.front()));
         held.pop_front();
     }
     controlStep(items, end, end);
+    jobs_left.store(calls->nextJobAt().has_value(), std::memory_order_release);
+    commands_done.store(sent_commands, std::memory_order_release);
     const bool ptt = playout.period(start, played);
     card_now.store(end, std::memory_order_release);
     return ptt;
@@ -247,18 +260,46 @@ bool StationCore::period(std::span<const float> heard, std::span<float> played) 
     return s.periodInline(heard, played);
 }
 
-bool StationCore::call(const wire::Callsign& to) {
-    const bool queued = impl_->commands.tryPush(Command{to});
-    if (queued) impl_->commands_sent.fetch_add(1, std::memory_order_release);
-    impl_->wakeControl();
+bool StationCore::Impl::command(const Command& given) {
+    const bool queued = commands.pushSome(std::span<const Command>(&given, 1)) == 1;
+    if (queued) commands_sent.fetch_add(1, std::memory_order_release);
+    wakeControl();
     return queued;
 }
 
+bool StationCore::call(const wire::Callsign& to) {
+    return impl_->command(Command{Command::Kind::Call, to});
+}
+
 bool StationCore::hangUp() {
-    const bool queued = impl_->commands.tryPush(Command{std::nullopt});
-    if (queued) impl_->commands_sent.fetch_add(1, std::memory_order_release);
-    impl_->wakeControl();
-    return queued;
+    return impl_->command(Command{Command::Kind::HangUp, {}});
+}
+
+bool StationCore::takeCalls(bool on) {
+    return impl_->command(Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}});
+}
+
+bool StationCore::transmitting() const {
+    return impl_->playout.busy();
+}
+
+bool StationCore::settled() const {
+    const Impl& s = *impl_;
+    // In this order: a job leaves session for Playout before control publishes jobs_left.
+    if (s.commands_done.load(std::memory_order_acquire) !=
+        s.commands_sent.load(std::memory_order_acquire))
+        return false;
+    if (s.jobs_left.load(std::memory_order_acquire) || s.playout.busy() || s.playout.lineUp())
+        return false;
+    // A sample handed to the card at position p is on the air by p + output latency; the card
+    // reaching the release that much later has played every sample before it.
+    const SampleTime released = s.playout.lastReleased();
+    return released < 0 || s.card_now.load(std::memory_order_acquire) >=
+                               released + s.settings.keying.output_latency;
+}
+
+bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period) {
+    return answerLateness(settings, period) <= session::kMaxAnswerLateness;
 }
 
 std::size_t StationCore::poll(std::span<StationEvent> events) {
