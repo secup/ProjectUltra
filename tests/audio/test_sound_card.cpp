@@ -1,0 +1,64 @@
+// The choice of device by name, without a sound card: a station must never open a device the
+// operator did not mean (on a VOX radio, playing to it transmits).
+
+#include <algorithm>
+#include <array>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "audio/sound_card.hpp"
+#include "check.hpp"
+
+namespace ultra::audio {
+
+ULTRA_TEST(aDeviceNameMustMeanOneDevice) {
+    const std::vector<std::string> names{"Speakers (USB Audio CODEC)", "Speakers (Realtek)",
+                                         "USB Audio CODEC"};
+    std::string error;
+    CHECK(pickCardDevice(names, "USB Audio CODEC", error) == 2U);  // exact beats partial
+    CHECK(pickCardDevice(names, "Realtek", error) == 1U);
+    CHECK(!pickCardDevice(names, "Speakers", error));  // two match: refused
+    CHECK(error.find("Speakers (USB Audio CODEC)") != std::string::npos &&
+          error.find("Speakers (Realtek)") != std::string::npos);
+    error.clear();
+    CHECK(!pickCardDevice(names, "Headset", error) && !error.empty());
+    // Two devices of one name: refused whichever is listed first, never the first taken.
+    const std::vector<std::string> twins{"USB Audio CODEC", "Speakers (USB Audio CODEC)",
+                                         "USB Audio CODEC"};
+    error.clear();
+    CHECK(!pickCardDevice(twins, "USB Audio CODEC", error) && !error.empty());
+}
+
+namespace {
+
+// Counts what the station is given; keys and plays a tone.
+class Station : public CardCallback {
+   public:
+    bool period(std::span<const float> heard, std::span<float> played) override {
+        samples += heard.size();
+        std::fill(played.begin(), played.end(), 0.5F);
+        return true;
+    }
+    std::size_t samples = 0;
+};
+
+}  // namespace
+
+ULTRA_TEST(aShortPeriodEndsReceptionInsteadOfBridgingTheGap) {
+    Station station;
+    CardPeriods periods(station, 480);
+    std::array<float, 480> heard{};
+    std::array<float, 480> played{};
+    CHECK(periods.run(heard, played) && station.samples == 480 && periods.badPeriods() == 0);
+    played.fill(1.0F);
+    CHECK(!periods.run(std::span(heard).first(240), std::span(played).first(240)));
+    CHECK(played[0] == 0.0F);
+    // A good period after it: the station never hears again, and nothing is keyed or played.
+    played.fill(1.0F);
+    CHECK(!periods.run(heard, played));
+    CHECK(station.samples == 480 && periods.badPeriods() == 2);
+    CHECK(std::all_of(played.begin(), played.end(), [](float x) { return x == 0.0F; }));
+}
+
+}  // namespace ultra::audio

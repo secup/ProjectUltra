@@ -36,9 +36,21 @@ samples delivered (SPEC, standard 8).
   4. the playout fills `played`.
   A run is a pure function of the audio in and the settings: exact per seed, and as fast as the
   machine runs.
-- **Threads** (a real card). `period()` only copies `heard` into the receiver's ring and runs the
-  playout; the receiver and control threads run the same steps (SPEC, Threads and clock).
-  Between them, every hand-off is an `audio::SpscQueue`:
+- **Threads** (a real card). `period()` only masks `heard` (deafness), copies it into the
+  receiver's 10 s ring and runs the playout; `start()` runs the receiver and control threads,
+  which run the same steps as Inline (SPEC, Threads and clock). A thread with nothing to do waits
+  on an atomic counter the producer bumps: no lock, no clock.
+  - **A receiver 10 s behind is a fault, never a gap.** From the first sample the ring has no room
+    for, the callback queues nothing more: every later sample is dropped and counted
+    (`droppedSamples()`, for the frontend to show), and the receiver never decodes across a hole.
+  - **An acceptance change** goes to the receiver with the stream sample it holds from (the card
+    position of the control step), and counts as made only once queued.
+  - **`caughtUp()`**, for tools and tests that drive a card faster than real time: control has
+    finished a step that saw the card's latest position, every command queued and every result
+    of every sample queued. Control publishes those positions after the step, not when it pops.
+  - Playout's `busy()` and `readyToKey()` read the callback's state through atomics ordered so
+    that control never sees a key-down in neither the queue nor the transmitter.
+  Between the threads, every hand-off is an `audio::SpscQueue`:
 
 | From -> to | Queue of | Producer | Consumer |
 | --- | --- | --- | --- |
@@ -48,6 +60,13 @@ samples delivered (SPEC, standard 8).
 | audio -> control | `audio::KeyDownReport` | callback | control |
 | frontend -> control | commands | frontend | control |
 | control -> frontend | `StationEvent` | control | frontend |
+| control -> receiver | the acceptance, from its next push | control | receiver |
+
+**Where a job leaves session.** Inline hands Playout a job in the period it keys, so a hang-up up
+to the key edge revokes it. Threads runs control beside the callback, so it hands Playout a job
+up to two periods before it keys: a hang-up in those last two periods (20 ms at the default
+10 ms callback) no longer reaches it. Either way a job waits in session while Playout cannot key
+it (`Playout::readyToKey`: the transmitter busy, or PTT's low period after a release).
 
 **The threadings differ only in latency, and Inline models it.** Threaded, control sees a frame's
 event when the receiver has decoded it: within the design bound `C_max` of the frame's last
