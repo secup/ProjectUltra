@@ -338,7 +338,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - Dead code:
     - `setRxMuted` does nothing;
     - the PAPR-reduction setting never clips;
-    - F1-F7 keys can key the transmitter in the release GUI.
+    - F1-F7 keys could key the transmitter in the release GUI (fixed 2026-12-11, BUG-GUI-FKEYS-KEY-TX:
+      -sim only, idle, unkeyed).
 - **Missing:**
   - a PTT/T-R timing model and latency calibration;
   - a sample-timeline contract (overflow and capture stop drop audio silently);
