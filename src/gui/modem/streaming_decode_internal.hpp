@@ -76,6 +76,9 @@ struct StreamingDecoder::FrameDecodeAttempt {
     CodeRate rate = CodeRate::R1_4;
     DecodeResult result;
     bool result_ready = false;  // the rung-trial stage already decoded the frame
+    // Hypothesis families (bit = Hypothesis) that kept this frame's attempt without a CRC
+    // (kAcceptsWithoutCrc): credited `decoded` when the frame then passes its CRC.
+    uint32_t credit_on_crc = 0;
     bool is_non_data_frame = false;
     // Monitor only (setMonitorRungLadder): the rung in use's frame span when the slice was
     // lengthened to hold the longest frame of the session's ladder; 0 otherwise.

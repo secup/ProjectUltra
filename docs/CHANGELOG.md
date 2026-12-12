@@ -13,6 +13,63 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: The receiver counts what each hypothesis costs and buys (INV-RX-HYPOTHESIS-001; ARCHITECTURE_PLAN Layer 5 slice 6a)
+
+**What was missing.** A frame that fails its first reading is tried again under other hypotheses: another
+CFO (five near-copies of "re-demodulate at the step, adopt on CRC"), another rung or codeword count,
+another timing, another reading of the same audio, a combination with earlier copies. An inventory of
+the receiver (decodeCurrentFrame, the burst path, the MC-DPSK first frame and continuation, the
+handshake, the half-open fallback) found 26 families. A connected OFDM lone frame could cost ~9
+demodulations and ~40 turbo decodes, with no CPU budget anywhere and no measure of what any family buys.
+One example: the nearby-sync retry (`recoverFrameAtNearbySync`, two re-demodulations at +-8 samples)
+logged ~500 attempts and no recovery over ~2000 scratch GUI logs of 2026-12.
+
+**What changed.** Measurement only; no decision reads it.
+- `src/gui/modem/hypothesis_ledger.hpp`: `HypothesisLedger` (per family: attempts, accepted, decoded,
+  decode-thread microseconds, worst attempt) and `HypothesisAttempt`, a scope opened after a family's gate
+  and closed with its verdict.
+- All 26 sites are instrumented: 13 in `streaming_ofdm_decode.cpp`, 2 in
+  `streaming_burst_interleave.cpp`, 10 in `streaming_mcdpsk_decode.cpp`, 1 in `streaming_decoder.cpp`.
+  The MC-DPSK other-rung header search accepts on a codeword, so it is credited `decoded` through the
+  frame's `credit_on_crc` only when the frame then passes its CRC.
+- `ModemEngine::hypothesisTotals()` sums both decoders. `logHypothesisLedger()` writes `[HYP]` lines at
+  every session end.
+- `ultra_replay` reports the ledger (JSON `hypotheses`, and a table in the text report).
+  `tools/replay_corpus.sh` sums it over the corpus into `hypotheses.txt`, outside the fingerprint.
+
+**First measurement: replay corpus, 30 bundles, Apple M-series, -j 2.**
+
+| family | attempts | decoded | decode-thread time | worst attempt |
+|---|---|---|---|---|
+| MC-DPSK other-rung header search | 78 | 0 | 7.4 s | 264 ms |
+| compact other rung | 61 | 0 | 3.9 s | 109 ms |
+| untracked re-decode | 25 | 0 | 0.8 s | 34 ms |
+| half-open CONNECT | 9 | 0 | 0.46 s | |
+| combiner (frames offered) | 50 | 0 | | |
+| R1/4 control salvage | 51 | 0 | | |
+| compact other codeword counts | 196 | 0 | | |
+| control peek | 121 | 59 | | |
+| handshake 16-FSK reading | 83 | 4 | | |
+| pinned descriptor | 60 | 2 | | |
+| lone lower rate | 9 | 1 | | |
+| group-end decode | 58 | 54 | | |
+
+The MC-DPSK searches ran on the corpus's low-SNR and dip bundles (`mc_awgn-5`, `mc_good-3_cfo7`,
+`wb_dip0`, `wb_good5_s44_misses`): 16-20 attempts and 1.4-1.8 s each. The nearby-sync retry, HARQ chase
+and header codeword-count retry never ran there. The corpus is small and was recorded on older code, so
+nothing is deleted on it: the GUI sessions' `[HYP]` lines are the next measurement.
+
+**Proof.**
+- Replay corpus against batch 4: IDENTICAL (every bundle decodes the same frame sequence and tone-ACK
+  detections).
+- CTest `StreamingConfig`:
+  - the new `test_hypothesis_ledger_bookkeeping` passes;
+  - the certified-descriptor and lone-frame CFO-step tests now also require the ledger's OFDM CFO-step
+    rows to equal the decoder's own re-decode and adopted-step counters, in both passed and failed
+    cases.
+
+---
+
 ## 2026-12-12: MC-DPSK symbols heard as digital silence are erasures (INV-RX-SILENCE-001, BUG-MCDPSK-SILENCE-CONFIDENT-LLR)
 
 **What broke.** Since 2026-12-10 a keyed receiver is fed zeros (INV-RX-KEYED-001), so a frame whose end

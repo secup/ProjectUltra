@@ -49,6 +49,7 @@
 #include "sync/cfo_tracker.hpp"       // CFOTracker — the tracked-CFO state (refactor §7 C-CFO)
 #include "sync/sco_tracker.hpp"       // ScoTracker — session clock-drift model for member slicing
 #include "frame_decoder.hpp"          // FrameDecoder — soft-bits→frame FEC decode (refactor §7 C-FDec)
+#include "hypothesis_ledger.hpp"      // per-hypothesis attempts / wins / time (INV-RX-HYPOTHESIS-001)
 #include "streaming_frame_policy.hpp"  // commandedGeometryEnabled / cadence constant
 #include "protocol/waveform_selection.hpp"  // kRungIdx* canonical rung indices
 #include "protocol/connection_policy_channel.hpp"      // the fading index's decorrelation time
@@ -843,6 +844,9 @@ public:
         std::lock_guard<std::mutex> lock(monitor_mutex_);
         return monitor_ladder_stats_;
     }
+    // What each of this decoder's hypothesis families tried, kept and cost (INV-RX-HYPOTHESIS-001).
+    // Any thread.
+    HypothesisTotals hypothesisTotals() const { return hypotheses_.totals(); }
 
     // MC-DPSK rate change: a connected MC-DPSK data frame this decoder could not decode, with the
     // constellation its burst was at (static_cast<int>(Modulation)), or -1 when the burst's first
@@ -1445,10 +1449,12 @@ private:
     // the result is true. Otherwise the configured demodulation is restored (soft_bits with it).
     // With no header at the held CFO and a CFO-step hypothesis (mcDpskCfoStepHypothesisHz), every
     // rung is tried once more at the hypothesis; a header there sets *step_cfo_used (the step is
-    // adopted only when the frame then decodes, decodeCurrentFrame).
+    // adopted only when the frame then decodes, decodeCurrentFrame). A header found at another rung
+    // or the step sets the McOtherRung bit of *credit_on_crc (the ledger credits it on the CRC).
     bool decodeMcDpskFrameAtOtherRung(const std::vector<float>& frame_buffer, float decode_cfo,
                                       std::vector<float>& soft_bits,
-                                      float* step_cfo_used = nullptr);
+                                      float* step_cfo_used = nullptr,
+                                      uint32_t* credit_on_crc = nullptr);
     // INV-CFO-007, BUG-MCDPSK-CFO-STEP-INSIDE-PHANTOM-BOUND: the burst's own dual-chirp reading when
     // the tracker did not take it (the connected 1 Hz clamp, or a step held for its second reading)
     // and the frame runs at another CFO: the one hypothesis a frame that FAILED here is demodulated
@@ -2113,6 +2119,7 @@ private:
     // The monitor's rung ladder (setMonitorRungLadder).
     std::atomic<bool> monitor_rung_ladder_{false};
     MonitorLadderStats monitor_ladder_stats_;  // under monitor_mutex_
+    HypothesisLedger hypotheses_;  // written on the decode thread (INV-RX-HYPOTHESIS-001)
     bool monitor_candidate_this_frame_ = false;  // decode thread: a seed candidate was reported
     std::vector<int> structure_ladder_grids_;     // decode thread: the grids the waveform was given
     const IWaveform* structure_ladder_waveform_ = nullptr;  // ... and the waveform given them

@@ -3231,6 +3231,35 @@ read a decoder's "last" accessor during a delivery. Never stop the dispatcher fr
 (`stopRxDispatchThread` refuses its own thread). CTest `RxEventStream` (`asyncDeliveryOnOneThread`: every
 event and view on one thread, not the feeder, in decode order), `ResetFeedRace*` under TSan.
 
+### INV-RX-HYPOTHESIS-001: every receiver hypothesis is counted in the ledger (2026-12-12)
+**Rule:** a decode attempt the receiver makes beyond a frame's first reading - another CFO, rung, codeword
+count, timing, reading of the same audio, or a combination with earlier copies - is a hypothesis, and it
+runs inside a `HypothesisAttempt` of its family (`src/gui/modem/hypothesis_ledger.hpp`, 26 families). The
+scope opens after the family's gate passed and before its first demodulation or decode, and closes with
+the verdict:
+- `decoded` only on the produced frame's CRC (or a decode's own CRC-valid header for a control codeword);
+- `accept()` for a family whose acceptance is not a CRC (`kAcceptsWithoutCrc`: the marker timing re-slice,
+  the nearby-sync's first codeword, the MC-DPSK header at another rung), credited `decoded` through the
+  frame's `credit_on_crc` when the frame then passes its CRC (the marker frame is judged with its group and
+  not credited);
+- `cancel()` when the attempt turned out to spend nothing.
+An attempt that runs inside another's (the pinned descriptor inside the control peek, every hypothesis
+inside a `decodeFrame` call) is in both rows. The ledger decides nothing: it is written on the decode
+thread (relaxed atomics), summed over both decoders by `ModemEngine::hypothesisTotals`, logged as `[HYP]`
+lines at every session end, and reported by `ultra_replay` (`hypotheses` in the JSON, a table in the text)
+and summed over the corpus by `tools/replay_corpus.sh` (`hypotheses.txt`, not fingerprinted).
+
+**Why:** a frame that failed its first reading could be tried up to ~9 more demodulations and ~40 turbo
+decodes, under 26 families added one bug at a time, with no CPU budget and no measure of what each buys.
+The first measurement (replay corpus, 30 bundles): three MC-DPSK rung searches spent ~12 s of decode-thread
+time and saved no frame; the nearby-sync retry recovered nothing in ~2000 scratch GUI logs, though it ran
+~500 times. A budget across hypotheses (ARCHITECTURE_PLAN Layer 5 slice 6b) is set from this ledger, and a
+family that never pays is deleted on its evidence.
+
+**Test:** CTest `StreamingConfig`: `test_hypothesis_ledger_bookkeeping` (attempt, accept, decoded, cancel,
+CRC credit, unique names); the CFO-step tests require the ledger's OFDM CFO-step rows to equal the decoder's
+own re-decode and adopted-step counters, failed and passed.
+
 ### INV-MFSK-TONE-TEMPORAL-001: the 16-FSK temporal fading term is each tone's variation about its own mean (2026-12-11)
 **Rule:** `updateMfskFadingIndices` (`src/psk/multi_carrier_dpsk.cpp`) measures the temporal term on the decided
 tone's power E about EACH TONE'S OWN MEAN, pooled over the tones (confident symbols, posterior >= 0.9):

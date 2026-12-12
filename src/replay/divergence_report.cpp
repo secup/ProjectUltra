@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cmath>
+#include <cstdio>
 #include <iomanip>
 #include <iterator>
 #include <map>
@@ -361,6 +362,7 @@ DivergenceReport compareTimelines(const ParsedTimeline& live,
     report.summary.replay_frames = replay.frames.size();
     report.replay_frames = replay.frames;
     report.tone_ack_detections = replay.tone_acks;
+    report.hypotheses = replay.hypotheses;
 
     size_t unkeyed_live = 0;
     size_t unkeyed_replay = 0;
@@ -476,6 +478,23 @@ std::string renderTextReport(const DivergenceReport& report) {
             << ", replay " << s.unkeyed_replay
             << " (not sequence-correlated)\n";
     }
+    bool any_h = false;
+    for (const auto& t : report.hypotheses) any_h = any_h || t.attempts > 0;
+    if (any_h) {
+        out << "\nReceiver hypotheses (attempts / accepted / decoded, ms total / worst):\n";
+        for (size_t i = 0; i < ultra::gui::kHypothesisCount; ++i) {
+            const auto& t = report.hypotheses[i];
+            if (t.attempts == 0) continue;
+            char line[160];
+            std::snprintf(line, sizeof(line), "  %-24s %6llu %6llu %6llu  %9.1f %7.1f\n",
+                          ultra::gui::hypothesisName(static_cast<ultra::gui::Hypothesis>(i)),
+                          static_cast<unsigned long long>(t.attempts),
+                          static_cast<unsigned long long>(t.accepted),
+                          static_cast<unsigned long long>(t.decoded), t.micros / 1000.0,
+                          t.max_micros / 1000.0);
+            out << line;
+        }
+    }
 
     out << "\nMode timeline divergence:\n";
     out << "  Live:   " << timelineString(report.live_mode_events) << "\n";
@@ -570,6 +589,19 @@ std::string renderJsonReport(const DivergenceReport& report) {
         out << "\n";
     }
     out << "  ],\n";
+    out << "  \"hypotheses\": {";
+    bool first_h = true;
+    for (size_t i = 0; i < ultra::gui::kHypothesisCount; ++i) {
+        const auto& t = report.hypotheses[i];
+        if (t.attempts == 0 && t.decoded == 0) continue;
+        if (!first_h) out << ",";
+        first_h = false;
+        out << "\"" << ultra::gui::hypothesisName(static_cast<ultra::gui::Hypothesis>(i))
+            << "\":{\"attempts\":" << t.attempts << ",\"accepted\":" << t.accepted
+            << ",\"decoded\":" << t.decoded << ",\"micros\":" << t.micros
+            << ",\"max_micros\":" << t.max_micros << "}";
+    }
+    out << "},\n";
     out << "  \"warnings\": [";
     for (size_t i = 0; i < report.warnings.size(); ++i) {
         if (i) out << ",";

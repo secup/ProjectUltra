@@ -231,7 +231,8 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
         // No CFO-step hypothesis here: a compact DATA frame has no header and may still decode at
         // the held CFO at a later stage - a frame that decodes never pays for a hypothesis. The
         // final stage (below) asks it after the compact decode failed too.
-        if (decodeMcDpskFrameAtOtherRung(ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits)) {
+        if (decodeMcDpskFrameAtOtherRung(ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits, nullptr,
+                                         &ctx.credit_on_crc)) {
             LOG_MODEM(INFO, "[%s] MC-DPSK control frame decoded from its own span (%zu samples)",
                       log_prefix_.c_str(), ctx.frame_len);
         } else {
@@ -300,7 +301,7 @@ bool StreamingDecoder::decodeMcDpskFirstFrameStages(FrameDecodeAttempt& ctx) {
         // A one-codeword frame (a control frame) keyed at another rung decodes at once: try the other
         // rungs before waiting a 16-FSK frame's span (~7 s of audio) for a lost 16-FSK data frame.
         const bool other_rung_frame = decodeMcDpskFrameAtOtherRung(
-            ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits, &ctx.mc_step_cfo_hz);
+            ctx.frame_buffer, ctx.decode_cfo, ctx.soft_bits, &ctx.mc_step_cfo_hz, &ctx.credit_on_crc);
         // The frame failed at every DPSK rung in a DPSK-sized window. If the session can drop to
         // 16-FSK below the configured rung and the data section carries energy, wait for a 16-FSK
         // frame's span and try again (the compact first-frame decode iterates every rung).
@@ -529,7 +530,9 @@ DecodeResult StreamingDecoder::decodeMcDpskFrameWithUntrackedFallback(
         if (auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get())) {
             const auto untracked = mc->takeUntrackedSoftBits();
             if (untracked.size() == soft_bits.size()) {
+                HypothesisAttempt attempt(hypotheses_, Hypothesis::McUntracked);
                 DecodeResult plain = decodeMCDPSKFrame(untracked, rate, bytes_per_cw, snr, cfo);
+                attempt.decodedIf(plain.success);
                 if (plain.success) {
                     LOG_MODEM(INFO, "[%s] MC-DPSK: tracked frame failed, untracked decode OK "
                                     "(residual tracker overruled by LDPC)",
@@ -568,10 +571,17 @@ bool StreamingDecoder::mcDpskCw0IsFrameHeader(const std::vector<float>& soft_bit
 bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& frame_buffer,
                                                     float decode_cfo,
                                                     std::vector<float>& soft_bits,
-                                                    float* step_cfo_used) {
+                                                    float* step_cfo_used,
+                                                    uint32_t* credit_on_crc) {
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
     if (!mc || frame_buffer.empty()) return false;
     if (mcDpskCw0IsFrameHeader(soft_bits, code_rate_)) return true;
+    // Accepted on a header (one LDPC codeword), not the frame's CRC: credited when the frame decodes.
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::McOtherRung);
+    auto kept = [&]() {
+        attempt.accept();
+        if (credit_on_crc) *credit_on_crc |= 1u << static_cast<unsigned>(Hypothesis::McOtherRung);
+    };
     const Modulation configured = mc->getModulation();
     const SampleSpan frame(frame_buffer.data(), frame_buffer.size());
     for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
@@ -590,6 +600,7 @@ bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& fr
                       log_prefix_.c_str(), modulationToString(alt),
                       modulationToString(configured));
             soft_bits = std::move(alt_bits);
+            kept();
             return true;
         }
     }
@@ -622,6 +633,7 @@ bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& fr
                           log_prefix_.c_str(), modulationToString(alt), step_cfo, decode_cfo);
                 soft_bits = std::move(step_bits);
                 *step_cfo_used = step_cfo;
+                kept();
                 return true;
             }
         }
@@ -771,6 +783,7 @@ bool StreamingDecoder::retryMcDpskContinuationAtCfoStep(
     auto* mc = dynamic_cast<MCDPSKWaveform*>(waveform_.get());
     const float step_cfo = mc_burst_step_cfo_hz_;
     if (!mc || !std::isfinite(step_cfo)) return false;
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::McContinuationStep);
     ++cfo_step_redecodes_;
     const auto after_first_attempt = mc->continuationState();
     mc->restoreContinuation(before, step_cfo);
@@ -778,6 +791,7 @@ bool StreamingDecoder::retryMcDpskContinuationAtCfoStep(
         const auto soft = mc->getSoftBits();
         auto step_decoded = decodeMcDpskCompactFrame(soft, codewords, mc->getModulation(), nullptr);
         if (step_decoded.ok) {
+            attempt.decoded();
             adoptCrcProvenCfoStep(step_cfo, mc_burst_cfo_, "MC-DPSK burst frame", "chirp");
             mc_burst_cfo_ = step_cfo;
             mc_burst_step_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
@@ -1021,7 +1035,9 @@ std::optional<Bytes> StreamingDecoder::recoverMcDpskDataFrame(const std::vector<
     if (!mc || !connected_ || mc_handshake_profile_frame_) return std::nullopt;
     const auto g = mcDpskCombinerGeometry();
     if (g.src_hash == 0 || g.dst_hash == 0) return std::nullopt;
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::McDataCombine);  // a failed frame offered
     const auto out = mc_data_combiner_.onFailed(g, soft, mc->lastDataMfskObservation(), stream_pos);
+    attempt.decodedIf(out.ok);
     if (!out.ok) {
         if (out.stored) {
             LOG_MODEM(INFO, "[%s] MC-DPSK DATA frame held for combining (%s, best match z=%.1f, %zu held)",
@@ -1108,9 +1124,13 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     // GUI ITU Good 5 dB seed 49 heard 13 resends, 22 s each, every one a chirp at 20 dB, no decode).
     const auto codeword_hypotheses = mcDpskCompactCodewordHypotheses();
     auto attempt = [&](const std::vector<float>& bits, int& decoded_cw) {
-        for (const int cw : codeword_hypotheses) {
+        for (size_t k = 0; k < codeword_hypotheses.size(); ++k) {
+            const int cw = codeword_hypotheses[k];
+            std::optional<HypothesisAttempt> alt_cw;  // the ledger: a geometry not the session's
+            if (cw != configured_cw) alt_cw.emplace(hypotheses_, Hypothesis::McCompactAltCodewords);
             auto d = decodeMcDpskCompactFrame(bits, cw, mc->getModulation(), &seed_candidates);
             if (d.ok) {
+                if (alt_cw) alt_cw->decoded();
                 decoded_cw = cw;
                 return d;
             }
@@ -1134,6 +1154,8 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     }
     const Modulation configured = mc->getModulation();
     const SampleSpan frame(frame_buffer.data(), frame_buffer.size());
+    std::optional<HypothesisAttempt> other_rung;
+    other_rung.emplace(hypotheses_, Hypothesis::McCompactOtherRung);
     for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
         if (alt == configured) {
             continue;
@@ -1146,6 +1168,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
         std::vector<float> alt_bits = mc->getSoftBits();
         decoded = attempt(alt_bits, decoded_cw);
         if (decoded.ok) {
+            other_rung->decoded();
             LOG_MODEM(INFO, "[%s] MC-DPSK compact first frame decodes at %s (configured %s): "
                       "the sender changed constellation",
                       log_prefix_.c_str(), modulationToString(alt), modulationToString(configured));
@@ -1164,6 +1187,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     // rung's whole frame (before that the held attempt at the expected rung proved nothing, and a
     // frame that will decode there must never pay); each rung is then demodulated at the hypothesis
     // once per frame, whatever the slice stage (a rung whose frame does not fit yet waits).
+    other_rung.reset();
     const bool configured_frame_seen =
         frame_buffer.size() >=
         static_cast<size_t>(std::max(0, mc->getCompactFrameSamplesAt(configured, configured_cw)));
@@ -1175,6 +1199,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
             mc_step_tried_rungs_ = 0;
         }
         bool counted = false;
+        std::optional<HypothesisAttempt> step_attempt;
         const auto& rungs = protocol::connection_policy::kMcDpskRungModulations;
         for (size_t ri = 0; ri < std::size(rungs); ++ri) {
             const Modulation alt = rungs[ri];
@@ -1188,6 +1213,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
             if (!counted) {
                 ++cfo_step_redecodes_;
                 counted = true;
+                step_attempt.emplace(hypotheses_, Hypothesis::McCompactCfoStep);
             }
             mc->configure(alt, code_rate_);
             mc->setFrequencyOffset(step_cfo);
@@ -1197,6 +1223,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
             std::vector<float> step_bits = mc->getSoftBits();
             decoded = attempt(step_bits, decoded_cw);
             if (decoded.ok) {
+                step_attempt->decoded();
                 adoptCrcProvenCfoStep(step_cfo, decode_cfo, "MC-DPSK compact first frame",
                                       "chirp");
                 soft_bits = std::move(step_bits);
@@ -1901,10 +1928,19 @@ DecodeResult StreamingDecoder::decodeHandshakeMfskFrame(const DecodeResult& fixe
     if (mfsk_bits.size() < mfsk_frame_bits) {
         return fixed;
     }
+    std::optional<HypothesisAttempt> mfsk_attempt;
+    mfsk_attempt.emplace(hypotheses_, Hypothesis::McHandshakeMfsk);
     auto mstatus = v2::decodeFixedFrame(mfsk_bits, v2::kHandshakeMfskRate,
                                         v2::kHandshakeMfskCodewords);
+    mfsk_attempt->decodedIf(mstatus.allSuccess());
+    mfsk_attempt.reset();
     if (!mstatus.allSuccess()) {
         const double sig_z = handshake_mfsk::signatureZ(mc->lastMfskObservation());
+        // The ledger: the held copies' combination, its leave-one-out decodes included.
+        std::optional<HypothesisAttempt> joint;
+        if (sig_z >= handshake_mfsk::kSignatureStoreZ) {
+            joint.emplace(hypotheses_, Hypothesis::McHandshakeJoint);
+        }
         const std::vector<float> combined =
             sig_z >= handshake_mfsk::kSignatureStoreZ
                 ? combineHandshakeMfskCopies(mfsk_bits, mc->lastMfskObservation())
@@ -1918,6 +1954,7 @@ DecodeResult StreamingDecoder::decodeHandshakeMfskFrame(const DecodeResult& fixe
             mstatus = v2::decodeFixedFrame(combined, v2::kHandshakeMfskRate,
                                            v2::kHandshakeMfskCodewords);
         }
+        if (joint) joint->decodedIf(mstatus.allSuccess());
     }
     if (!mstatus.allSuccess()) {
         LOG_MODEM(INFO, "[%s] M-FSK handshake decode failed too", log_prefix_.c_str());

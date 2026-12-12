@@ -264,3 +264,26 @@ export OUT CORPUS REPLAY
 echo "replaying $(printf '%s\n' "$BUNDLES" | wc -l | tr -d ' ') bundles from $CORPUS with $REPLAY (-j $JOBS) -> $OUT"
 printf '%s\n' "$BUNDLES" | xargs -P "$JOBS" -I{} bash -c 'replay_one "$@"' _ {}
 echo "fingerprints: $OUT"
+# The receivers' hypothesis ledgers summed over the corpus (INV-RX-HYPOTHESIS-001): what each family
+# tried, kept and decoded, and the decode-thread time it cost. Not part of the fingerprint.
+python3 -I - "$OUT" >"$OUT/hypotheses.txt" <<'PY'
+import json, pathlib, sys
+tot = {}
+for p in sorted(pathlib.Path(sys.argv[1]).rglob("*.json")):
+    try:
+        h = json.loads(p.read_text()).get("hypotheses", {})
+    except Exception:
+        continue
+    for name, t in h.items():
+        a = tot.setdefault(name, {"attempts": 0, "accepted": 0, "decoded": 0, "micros": 0, "max_micros": 0, "bundles": 0})
+        for k in ("attempts", "accepted", "decoded", "micros"):
+            a[k] += int(t.get(k, 0))
+        a["max_micros"] = max(a["max_micros"], int(t.get("max_micros", 0)))
+        a["bundles"] += 1
+print("%-24s %8s %8s %8s %10s %8s %8s" % ("hypothesis", "attempts", "accepted", "decoded", "ms_total", "ms_worst", "bundles"))
+for name, a in sorted(tot.items(), key=lambda kv: -kv[1]["micros"]):
+    print("%-24s %8d %8d %8d %10.1f %8.1f %8d" % (name, a["attempts"], a["accepted"], a["decoded"],
+          a["micros"] / 1000.0, a["max_micros"] / 1000.0, a["bundles"]))
+PY
+echo "hypotheses: $OUT/hypotheses.txt"
+cat "$OUT/hypotheses.txt"

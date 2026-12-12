@@ -886,6 +886,7 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
         return false;
     }
 
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::HalfOpenConnect);
     auto mc_waveform = std::make_unique<MCDPSKWaveform>(candidate.config);
     mc_waveform->configure(Modulation::DBPSK, CodeRate::R1_4);
     mc_waveform->setFrequencyOffset(candidate.cfo_hz);
@@ -916,6 +917,7 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
     // responder half-open until its 240 s release. Connection checks the addresses and the sender.
     const bool initiator_frame =
         hdr.valid && (hdr.type == v2::FrameType::CONNECT || hdr.type == v2::FrameType::DISCONNECT);
+    attempt.decodedIf(result.success && initiator_frame);
     if (!result.success || !initiator_frame) {
         LOG_MODEM(INFO,
                   "[%s] Half-open CONNECT fallback body rejected "

@@ -1132,6 +1132,7 @@ std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vecto
     if (!pre.valid || pre.result.success) {
         return std::nullopt;  // a decoded member never asks
     }
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::BurstMemberCfoStep);
     ++cfo_step_redecodes_;
     waveform_->setFrequencyOffset(step_cfo_hz);
     ultra::genie::eqTrace().site = "burst-frame-cfo-step";
@@ -1159,6 +1160,7 @@ std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vecto
                   step_cfo_hz - held_cfo_hz);
         return std::nullopt;
     }
+    attempt.decoded();
     adoptCrcProvenCfoStep(step_cfo_hz, held_cfo_hz, "burst member");
     captureConstellationSnapshot();
     // The member's own CFO feedback at the proven CFO, as for any demodulated member.
@@ -1555,6 +1557,7 @@ DecodeResult StreamingDecoder::decodeBurstLogicalFrame(int i, const std::vector<
     if (predecode_ok && burst_predecoded_[static_cast<size_t>(i)].valid) {
         result = std::move(burst_predecoded_[static_cast<size_t>(i)].result);
     } else {
+        HypothesisAttempt attempt(hypotheses_, Hypothesis::BurstRedecode);
         const int saved_pending_total_cw = pending_total_cw_;
         pending_total_cw_ = fixed_frame_codewords_;
         // Expose the logical position to the decode (same save/set/restore
@@ -1563,6 +1566,7 @@ DecodeResult StreamingDecoder::decodeBurstLogicalFrame(int i, const std::vector<
         result = decodeFrame(soft, burst_snr_, burst_cfo_);
         burst_logical_index_ = -1;
         pending_total_cw_ = saved_pending_total_cw;
+        attempt.decodedIf(result.success);
     }
     if (i < static_cast<int>(burst_metric_templates_.size())) {
         const auto& metrics = burst_metric_templates_[static_cast<size_t>(i)];

@@ -14,6 +14,9 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace ultra;
@@ -322,7 +325,23 @@ struct CfoStepOutcome {
     uint32_t adopted = 0;
     float tracked_hz = 0.0f;
     float reference_hz = 0.0f;
+    // The hypothesis ledger's OFDM CFO-step rows (INV-RX-HYPOTHESIS-001): their attempts are the
+    // re-decodes, their CRC passes the adopted steps.
+    uint64_t ledger_attempts = 0;
+    uint64_t ledger_decoded = 0;
 };
+
+// The OFDM CFO-step families of a decoder's hypothesis ledger summed: {attempts, decoded}.
+std::pair<uint64_t, uint64_t> ofdmCfoStepLedger(const StreamingDecoder& decoder) {
+    const auto t = decoder.hypothesisTotals();
+    std::pair<uint64_t, uint64_t> sum{0, 0};
+    for (const Hypothesis h : {Hypothesis::ControlCfoStep, Hypothesis::FrameCfoStep,
+                               Hypothesis::BurstMemberCfoStep}) {
+        sum.first += t[static_cast<size_t>(h)].attempts;
+        sum.second += t[static_cast<size_t>(h)].decoded;
+    }
+    return sum;
+}
 
 CfoStepOutcome runCertifiedCfoStepDescriptor(float channel_cfo_hz, float certified_cfo_hz,
                                              bool kill_payload, uint64_t seed) {
@@ -383,7 +402,49 @@ CfoStepOutcome runCertifiedCfoStepDescriptor(float channel_cfo_hz, float certifi
     out.adopted = decoder.cfoStepsAdoptedForTesting();
     out.tracked_hz = decoder.getLastCFO();
     out.reference_hz = decoder.sessionReferenceCFOForTesting();
+    std::tie(out.ledger_attempts, out.ledger_decoded) = ofdmCfoStepLedger(decoder);
     return out;
+}
+
+// The ledger's own bookkeeping (INV-RX-HYPOTHESIS-001): an attempt is recorded when its scope ends,
+// with its time; decoded implies accepted; a cancelled attempt leaves nothing; a family that accepts
+// without a CRC is credited its decode separately.
+void test_hypothesis_ledger_bookkeeping() {
+    HypothesisLedger ledger;
+    {
+        HypothesisAttempt a(ledger, Hypothesis::NearbySync);
+        a.accept();
+    }
+    {
+        HypothesisAttempt a(ledger, Hypothesis::NearbySync);
+        a.decodedIf(true);
+    }
+    { HypothesisAttempt a(ledger, Hypothesis::NearbySync); }
+    {
+        HypothesisAttempt a(ledger, Hypothesis::FrameCfoStep);
+        a.cancel();
+    }
+    ledger.creditDecoded(Hypothesis::McOtherRung);
+    const auto t = ledger.totals();
+    const auto& ns = t[static_cast<size_t>(Hypothesis::NearbySync)];
+    CHECK(ns.attempts == 3 && ns.accepted == 2 && ns.decoded == 1 && ns.max_micros <= ns.micros,
+          "ledger: three attempts, two kept, one decoded, the worst time inside the total");
+    CHECK(t[static_cast<size_t>(Hypothesis::FrameCfoStep)].attempts == 0,
+          "ledger: a cancelled attempt is not recorded");
+    CHECK(t[static_cast<size_t>(Hypothesis::McOtherRung)].decoded == 1 &&
+              t[static_cast<size_t>(Hypothesis::McOtherRung)].attempts == 0,
+          "ledger: a CRC credit adds a decode without an attempt");
+    bool names_unique = true;
+    for (size_t i = 0; i < kHypothesisCount; ++i) {
+        for (size_t j = i + 1; j < kHypothesisCount; ++j) {
+            if (std::string(hypothesisName(static_cast<Hypothesis>(i))) ==
+                hypothesisName(static_cast<Hypothesis>(j))) {
+                names_unique = false;
+            }
+        }
+        if (std::string(hypothesisName(static_cast<Hypothesis>(i))) == "?") names_unique = false;
+    }
+    CHECK(names_unique, "ledger: every family has its own name (the replay report's keys)");
 }
 
 void test_certified_cfo_step_adopted_only_on_crc_pass() {
@@ -399,6 +460,8 @@ void test_certified_cfo_step_adopted_only_on_crc_pass() {
         const auto step = runCertifiedCfoStepDescriptor(11.3f, 7.3f, false, seed);
         CHECK(step.decoded && step.redecodes == 1 && step.adopted == 1,
               "certified 7.3 Hz, link 11.3 Hz: one re-decode at the LTS reading, CRC pass, step adopted");
+        CHECK(step.ledger_attempts == 1 && step.ledger_decoded == 1,
+              "the hypothesis ledger counts that re-decode and its CRC pass");
         CHECK(std::abs(step.tracked_hz - 11.3f) < 0.3f && std::abs(step.reference_hz - 11.3f) < 0.3f,
               "the proven step is the tracked CFO and the session reference");
 
@@ -409,6 +472,8 @@ void test_certified_cfo_step_adopted_only_on_crc_pass() {
         CHECK(!dead.decoded && dead.redecodes >= 1 && dead.adopted == 0 &&
                   std::abs(dead.tracked_hz - 7.3f) < 0.05f,
               "a step hypothesis whose re-decode fails its CRC never moves the certified CFO");
+        CHECK(dead.ledger_attempts == dead.redecodes && dead.ledger_decoded == 0,
+              "the ledger counts every failed step re-decode, and no win");
 
         // A failed frame whose reading the certified prior explains (0.7 Hz: inside the channel's
         // own Doppler allowance) never asks.
@@ -430,6 +495,8 @@ struct HeldCfoFrames {
     uint32_t redecodes = 0;
     uint32_t adopted = 0;
     int tracked_near_link = 0;
+    uint64_t ledger_attempts = 0;  // the ledger's OFDM CFO-step rows (ofdmCfoStepLedger)
+    uint64_t ledger_decoded = 0;
 };
 
 HeldCfoFrames runHeldCfoDataFrames(float link_cfo_hz, float held_cfo_hz, bool certified,
@@ -487,6 +554,9 @@ HeldCfoFrames runHeldCfoDataFrames(float link_cfo_hz, float held_cfo_hz, bool ce
         out.decoded += got ? 1 : 0;
         out.redecodes += decoder.cfoStepRedecodesForTesting();
         out.adopted += decoder.cfoStepsAdoptedForTesting();
+        const auto ledger = ofdmCfoStepLedger(decoder);
+        out.ledger_attempts += ledger.first;
+        out.ledger_decoded += ledger.second;
         if (std::abs(decoder.getLastCFO() - link_cfo_hz) < 0.5f) ++out.tracked_near_link;
     }
     return out;
@@ -513,6 +583,10 @@ void test_failed_frame_retried_at_its_pilot_cfo_reading() {
     CHECK(uncert.decoded >= 5 && uncert.adopted >= 3 &&
               uncert.tracked_near_link >= static_cast<int>(uncert.adopted),
           "an uncertified 5.3 Hz the LTS pair cannot correct: the same");
+    CHECK(cert.ledger_attempts == cert.redecodes && cert.ledger_decoded == cert.adopted &&
+              uncert.ledger_attempts == uncert.redecodes && uncert.ledger_decoded == uncert.adopted,
+          "the hypothesis ledger's CFO-step rows: every re-decode an attempt, every adopted step a "
+          "decoded frame (INV-RX-HYPOTHESIS-001)");
 }
 
 // BUG-FAILED-FRAME-CFO-LATCH: a lone OFDM frame that fails its CRC leaves the CFO tracker as it
@@ -1576,6 +1650,7 @@ int main() {
     test_control_only_transition_retires_stale_data_wait_for_disconnect_ack();
     test_evm_is_finalized_and_consumed_on_its_own_frame();
     test_group_evm_requires_complete_coverage_and_includes_tail();
+    test_hypothesis_ledger_bookkeeping();
     test_certified_cfo_step_adopted_only_on_crc_pass();
     test_failed_frame_retried_at_its_pilot_cfo_reading();
     test_failed_frame_leaves_cfo_tracker_as_found();

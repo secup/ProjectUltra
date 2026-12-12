@@ -137,6 +137,11 @@ public:
     // ========================================================================
     LoopbackStats getStats() const;
     DecoderStats getDecoderStats() const;
+    // Both receive decoders' hypothesis ledgers summed (INV-RX-HYPOTHESIS-001). Any thread.
+    HypothesisTotals hypothesisTotals() const;
+    // The summed ledger to the log, one "[HYP]" line per family that ran (cumulative since start);
+    // at every session end.
+    void logHypothesisLedger(const char* why) const;
     bool isSynced() const;
     // The PRIMARY decoder's fading index (displays). A delivered frame carries its own decoder's
     // (SnrReading::fading_index), a delivered group its deliverer's (getGroupFadingIndex).

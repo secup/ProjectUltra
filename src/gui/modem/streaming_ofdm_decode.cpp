@@ -399,6 +399,11 @@ void StreamingDecoder::decodeCurrentFrame() {
     recoverFrameAtNearbySync(ctx);
     recoverFrameAtCfoStep(ctx);
     undoFailedFrameCfoWalk(ctx);
+    if (ctx.result.success) {
+        for (size_t h = 0; h < kHypothesisCount; ++h) {
+            if (ctx.credit_on_crc & (1u << h)) hypotheses_.creditDecoded(static_cast<Hypothesis>(h));
+        }
+    }
 
     recordDecodeTimeAndMetrics(ctx);
     ctx.is_non_data_frame = frame_policy::isNonDataFrame(
@@ -714,6 +719,8 @@ bool StreamingDecoder::runControlFirstOfdmPeek(FrameDecodeAttempt& ctx) {
         getOFDMControlFrameSamplesForCurrentMode());
     if (first_pass_ofdm_peek) {
         constexpr size_t CONTROL_LDPC_BLOCK = v2::LDPC_CODEWORD_BITS;
+        std::optional<HypothesisAttempt> peek_attempt;
+        peek_attempt.emplace(hypotheses_, Hypothesis::ControlFirstPeek);
         Modulation saved_mod = current_modulation_;
         CodeRate saved_rate = code_rate_;
         const auto control_profile =
@@ -761,8 +768,10 @@ bool StreamingDecoder::runControlFirstOfdmPeek(FrameDecodeAttempt& ctx) {
             auto control_soft_bits = waveform_->getSoftBits();
             if (control_soft_bits.size() >= CONTROL_LDPC_BLOCK) {
                 if (acceptControlFirstCodeword(ctx, control_soft_bits, profile)) {
+                    peek_attempt->decoded();
                     return true;
                 }
+                peek_attempt.reset();  // the step retry is its own attempt
                 if (retryControlFirstAtCfoStep(ctx, profile, step_cfo)) {
                     return true;
                 }
@@ -881,6 +890,7 @@ bool StreamingDecoder::retryControlFirstAtCfoStep(FrameDecodeAttempt& ctx,
     if (!std::isfinite(step_cfo_hz)) {
         return false;
     }
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::ControlCfoStep);
     ++cfo_step_redecodes_;
     const float held_cfo = ctx.decode_cfo;
     waveform_->setFrequencyOffset(step_cfo_hz);
@@ -894,6 +904,7 @@ bool StreamingDecoder::retryControlFirstAtCfoStep(FrameDecodeAttempt& ctx,
     if (bits.size() >= CONTROL_LDPC_BLOCK) {
         ctx.decode_cfo = step_cfo_hz;
         if (acceptControlFirstCodeword(ctx, bits, profile, step_cfo_hz)) {
+            attempt.decoded();
             return true;
         }
         ctx.decode_cfo = held_cfo;
@@ -954,7 +965,9 @@ std::pair<bool, Bytes> StreamingDecoder::decodeControlFirstCodeword(
         ok_r14 && data_r14.size() >= 4 && v2::startsWithMagic(data_r14);
     if (!plain_control_frame && connected_ && ctx.is_ofdm &&
         descriptor_known_bits_enabled_) {
+        HypothesisAttempt attempt(hypotheses_, Hypothesis::DescriptorKnownBits);
         auto pinned = decodeBurstDescriptorWithKnownBits(control_soft_bits.data());
+        attempt.decodedIf(pinned.first);
         if (pinned.first) {
             const bool plain_decoded = ok_r14;
             ok_r14 = true;
@@ -1571,6 +1584,9 @@ void StreamingDecoder::retryBurstMarkerFrameTiming(FrameDecodeAttempt& ctx) {
     constexpr float kBurstFrameRetryMax = 320.0f;
     if (std::abs(burst_timing_offset) >= kBurstFrameRetryThreshold &&
         std::abs(burst_timing_offset) <= kBurstFrameRetryMax) {
+        // Accepted when the re-slice demodulates; its frame heads a burst group and is judged by
+        // the group's decode, so the ledger credits no CRC to it.
+        HypothesisAttempt attempt(hypotheses_, Hypothesis::MarkerTiming);
         const int sample_correction = static_cast<int>(std::lround(burst_timing_offset));
         const size_t corrected_sync_pos = sync_controller_.ring_.wrapRingIndexLocked(
             sync_position_ + sync_controller_.ring_.buffer_capacity_samples_ + sample_correction);
@@ -1615,6 +1631,7 @@ void StreamingDecoder::retryBurstMarkerFrameTiming(FrameDecodeAttempt& ctx) {
                 SampleSpan(ctx.frame_buffer.data(), ctx.frame_buffer.size()),
                 ctx.expected_codewords);
             if (retry_ok) {
+                attempt.accept();
                 sync_position_ = corrected_sync_pos;
                 ctx.frame_sync_abs = corrected_sync_abs;
                 LOG_MODEM(WARN, "[%s] Burst marker frame timing retry: %.1f samples, sync_pos=%zu",
@@ -1624,6 +1641,7 @@ void StreamingDecoder::retryBurstMarkerFrameTiming(FrameDecodeAttempt& ctx) {
                           log_prefix_.c_str(), burst_timing_offset);
             }
         } else {
+            attempt.cancel();  // nothing demodulated
             LOG_MODEM(INFO, "[%s] Burst marker frame timing retry deferred: %.1f samples, need %zu",
                       log_prefix_.c_str(), burst_timing_offset, ctx.frame_len);
         }
@@ -1964,6 +1982,7 @@ void StreamingDecoder::recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx) {
     if (!ctx.result.success && ctx.is_ofdm && connected_) {
         size_t one_cw_s = static_cast<size_t>(waveform_->getMinSamplesForControlFrame());
         if (one_cw_s <= ctx.frame_buffer.size()) {
+            HypothesisAttempt attempt(hypotheses_, Hypothesis::SmallControlFrame);
             waveform_->setFrequencyOffset(ctx.decode_cfo);
             ultra::genie::eqTrace().site = "smallframe-1cw";
             if (processWaveformForCodewords(SampleSpan(ctx.frame_buffer.data(), one_cw_s), 1)) {
@@ -1981,6 +2000,7 @@ void StreamingDecoder::recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx) {
                         // 1-CW control frame — decode via decodeFrame (has R1/4 fast-path)
                         ctx.result = decodeFrame(short_bits, sync_snr_, sync_cfo_);
                         ctx.frame_len = one_cw_s;
+                        attempt.decodedIf(ctx.result.success);
                     }
                 }
             }
@@ -2039,6 +2059,8 @@ void StreamingDecoder::recoverFrameAtNearbySync(FrameDecodeAttempt& ctx) {
             return oldest_abs + offset;
         };
 
+        std::optional<HypothesisAttempt> attempt;
+        if (allow_sync_recovery) attempt.emplace(hypotheses_, Hypothesis::NearbySync);
         if (allow_sync_recovery) {
             for (size_t retry_idx = 0; retry_idx < retry_delta_count; ++retry_idx) {
                 const int delta = retry_deltas[retry_idx];
@@ -2099,6 +2121,11 @@ void StreamingDecoder::recoverFrameAtNearbySync(FrameDecodeAttempt& ctx) {
 
                 LOG_MODEM(INFO, "[%s] Multi-candidate sync recovery: delta=%+d samples succeeded",
                           log_prefix_.c_str(), delta);
+                if (retry_result.success) {
+                    attempt->decoded();
+                } else {
+                    attempt->accept();  // a first codeword without the frame's CRC
+                }
 
                 // Keep CFO tracking consistent with the accepted retry candidate.
                 const float residual_cfo = waveform_->estimatedCFO();
@@ -2135,6 +2162,7 @@ void StreamingDecoder::recoverFrameAtCfoStep(FrameDecodeAttempt& ctx) {
         ctx.frame_buffer.empty()) {
         return;
     }
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::FrameCfoStep);
     ++cfo_step_redecodes_;
     const char* reading_kind = ctx.cfo_step_from_cpe ? "pilot phase slope" : "LTS";
     // As the sync recovery does: a fresh pass from this frame's own origin (a recovery above may
@@ -2167,6 +2195,7 @@ void StreamingDecoder::recoverFrameAtCfoStep(FrameDecodeAttempt& ctx) {
                   ctx.cfo_step_hz - ctx.decode_cfo);
         return;
     }
+    attempt.decoded();
     adoptCrcProvenCfoStep(ctx.cfo_step_hz, ctx.decode_cfo, "frame", reading_kind);
     // The frame's own feedback at the proven CFO (the feedback invariant).
     feedBackOfdmPilotCfo();
@@ -2674,8 +2703,10 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         if (soft_bits.size() >= header_frame_bits) {
             LOG_MODEM(INFO, "[%s] Fixed-frame header says %d CWs; retrying decode (was %d)",
                       log_prefix_.c_str(), header_cw_count, decode_cw_count);
+            HypothesisAttempt attempt(hypotheses_, Hypothesis::HeaderCodewordCount);
             decode_cw_count = header_cw_count;
             cw_status = decodeOfdmTurboFrame(soft_bits, rate, decode_cw_count);
+            attempt.decodedIf(cw_status.allSuccess());
         }
     }
     retryLoneDataFrameAtLowerRates(soft_bits, rate, decode_cw_count, cw_status);
@@ -2740,8 +2771,11 @@ DecodeResult StreamingDecoder::decodeFrame(const std::vector<float>& soft_bits, 
         // Catches control frames that were escalated to fixed-frame decode by a failed peek.
         // Every OFDM control frame is one R1/4 codeword; nothing sends a one-codeword LDPC
         // frame at the session rate.
-        if (salvageOneCodewordControlFrame(soft_bits, CodeRate::R1_4, result))
+        HypothesisAttempt attempt(hypotheses_, Hypothesis::ControlSalvage);
+        if (salvageOneCodewordControlFrame(soft_bits, CodeRate::R1_4, result)) {
+            attempt.decoded();
             return result;
+        }
     }
 
     return result;
@@ -2997,6 +3031,7 @@ v2::CodewordStatus StreamingDecoder::chaseCombineTurboFrame(
     std::vector<float> combined;
     const int attempts = harq_buffer_->combine(key, fresh, combined);
     if (attempts > 1) {
+        HypothesisAttempt attempt(hypotheses_, Hypothesis::HarqChase);
         protocol::ofdm_frame::DecodeResult detail2;
         auto st2 = protocol::ofdm_frame::decodeStatus(
             combined, rate, cw_count, session_peer, session_local,
@@ -3006,6 +3041,7 @@ v2::CodewordStatus StreamingDecoder::chaseCombineTurboFrame(
             if (h2.valid && h2.seq == kh->seq && h2.src_hash == kh->src &&
                 h2.dst_hash == kh->dst) {
                 harq_buffer_->drop(key);
+                attempt.decoded();
                 std::fill(st2.harq_attempts.begin(), st2.harq_attempts.end(), attempts);
                 if (detail2.compact && detail2.position.known()) {
                     last_turbo_position_index_ = detail2.position.index;
@@ -3033,6 +3069,7 @@ void StreamingDecoder::retryLoneDataFrameAtLowerRates(const std::vector<float>& 
     if (!cw_status.allSuccess() && connected_ &&
         burst_logical_index_ < 0 && mode_ == protocol::WaveformMode::OFDM_CHIRP &&
         waveform_ && waveform_->getLastLTSPairChi() >= kFrameEvidenceChi) {
+        HypothesisAttempt attempt(hypotheses_, Hypothesis::LoneLowerRate);
         const CodeRate session_rate = rate;
         for (CodeRate lone_rate :
              ofdm_link_adaptation::sameGridLowerRates(current_modulation_, session_rate)) {
@@ -3043,6 +3080,7 @@ void StreamingDecoder::retryLoneDataFrameAtLowerRates(const std::vector<float>& 
                           log_prefix_.c_str(), codeRateToString(lone_rate),
                           codeRateToString(session_rate));
                 cw_status = std::move(lone_status);
+                attempt.decoded();
                 break;
             }
         }
@@ -3332,6 +3370,14 @@ void StreamingDecoder::adoptCommandedRung() {
 
 bool StreamingDecoder::resolveRungTrial(FrameDecodeAttempt& ctx) {
     if (!rung_trial_.active) return true;
+    // The ledger: the commanded attempt replaced the frame's first demodulation (no extra time); a
+    // fallback taken before the decode (unusable LLRs) was the frame's own path too.
+    if (rung_trial_.fell_back) {
+        hypotheses_.record(Hypothesis::RungTrialCommanded, false, false, 0);
+        hypotheses_.record(Hypothesis::RungTrialFallback, false, ctx.result.success, 0);
+    } else {
+        hypotheses_.record(Hypothesis::RungTrialCommanded, false, ctx.result.success, 0);
+    }
     if (!rung_trial_.fell_back) {
         const bool decoded_data = ctx.result.success && v2::isDataFrame(ctx.result.frame_type);
         if (decoded_data) {
@@ -3358,11 +3404,13 @@ bool StreamingDecoder::resolveRungTrial(FrameDecodeAttempt& ctx) {
             endRungTrial();  // a control frame: nothing about the data rung
             return true;
         }
+        HypothesisAttempt attempt(hypotheses_, Hypothesis::RungTrialFallback);
         if (!fallBackFromRungTrial(ctx, "its CRC failed")) {
             return false;
         }
         feedBackOfdmPilotCfo();
         ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
+        attempt.decodedIf(ctx.result.success);
     }
     if (ctx.result.success && v2::isDataFrame(ctx.result.frame_type)) {
         settleRungPrior("a frame decoded at the rung in use", rung_trial_.in_use.mod,
@@ -3464,6 +3512,7 @@ bool StreamingDecoder::recoverLoneFrameAtMonitorRungs(FrameDecodeAttempt& ctx) {
     const int in_decode_cw = v2::sanitizeFixedFrameCodewords(in_pending > 0 ? in_pending : in_cw);
     const int carriers = waveform_->getCarrierCount();
     const int samples_per_symbol = waveform_->getSamplesPerSymbol();
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::MonitorRungLadder);
     MonitorLadderStats spent;
     spent.frames = 1;
     bool recovered = false;
@@ -3553,6 +3602,7 @@ bool StreamingDecoder::recoverLoneFrameAtMonitorRungs(FrameDecodeAttempt& ctx) {
         }
     }
     spent.recovered = recovered ? 1 : 0;
+    attempt.decodedIf(recovered);
     {
         std::lock_guard<std::mutex> lock(monitor_mutex_);
         monitor_ladder_stats_.frames += spent.frames;

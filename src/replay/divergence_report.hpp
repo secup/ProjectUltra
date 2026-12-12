@@ -1,6 +1,7 @@
 #pragma once
 
 #include "replay/event_timeline.hpp"
+#include "gui/modem/hypothesis_ledger.hpp"
 
 #include <cstdint>
 #include <string>
@@ -36,6 +37,8 @@ struct ReplayTimeline {
     // entry of `frames`).
     std::vector<ToneAckObservation> tone_acks;
     std::vector<std::string> warnings;
+    // The receiver's hypothesis ledger at the end of the replay (INV-RX-HYPOTHESIS-001).
+    ultra::gui::HypothesisTotals hypotheses{};
 };
 
 enum class MatchKind {
@@ -82,6 +85,9 @@ struct DivergenceReport {
     // fingerprinted after the frames.
     std::vector<ToneAckObservation> tone_ack_detections;
     std::vector<std::string> warnings;
+    // The replay receiver's hypothesis ledger: the JSON report's "hypotheses" object (timings vary
+    // run to run, so the corpus fingerprint leaves it out).
+    ultra::gui::HypothesisTotals hypotheses{};
 };
 
 DivergenceReport compareTimelines(const ParsedTimeline& live,

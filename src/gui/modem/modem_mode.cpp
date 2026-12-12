@@ -241,6 +241,7 @@ void ModemEngine::setConnected(bool connected) {
 
     if (connected_ == connected) return;
 
+    if (!connected) logHypothesisLedger("session end");
     connected_ = connected;
     updateDualListen();  // off before a disconnect reconfigures the primary
 

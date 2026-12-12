@@ -292,6 +292,7 @@ ReplayTimeline runReplay(const Bundle& bundle,
             std::to_string(live.actions.size() - next_action) +
             " station actions occurred after available audio and were not applied");
     }
+    replay.hypotheses = modem.hypothesisTotals();
     return replay;
 }
 

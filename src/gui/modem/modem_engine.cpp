@@ -1256,6 +1256,30 @@ DecoderStats ModemEngine::getDecoderStats() const {
     return DecoderStats{};
 }
 
+void ModemEngine::logHypothesisLedger(const char* why) const {
+    const HypothesisTotals t = hypothesisTotals();
+    for (size_t i = 0; i < kHypothesisCount; ++i) {
+        if (t[i].attempts == 0 && t[i].decoded == 0) continue;
+        LOG_MODEM(INFO, "[%s] [HYP] %s: %s attempts=%llu accepted=%llu decoded=%llu ms=%.1f worst_ms=%.1f",
+                  log_prefix_.c_str(), why, hypothesisName(static_cast<Hypothesis>(i)),
+                  static_cast<unsigned long long>(t[i].attempts),
+                  static_cast<unsigned long long>(t[i].accepted),
+                  static_cast<unsigned long long>(t[i].decoded), t[i].micros / 1000.0,
+                  t[i].max_micros / 1000.0);
+    }
+}
+
+HypothesisTotals ModemEngine::hypothesisTotals() const {
+    HypothesisTotals sum{};
+    for (int slot = 0; slot < 2; ++slot) {
+        if (const StreamingDecoder* d = streaming_decoder_.slot(slot)) {
+            const HypothesisTotals t = d->hypothesisTotals();
+            for (size_t i = 0; i < kHypothesisCount; ++i) sum[i] += t[i];
+        }
+    }
+    return sum;
+}
+
 bool ModemEngine::isSynced() const {
     if (streaming_decoder_) {
         return streaming_decoder_->isSynced();
