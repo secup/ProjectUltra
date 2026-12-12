@@ -1067,12 +1067,13 @@ frame_cfo::Reading StreamingDecoder::takeFrameCfo(bool decoded) {
 // kept the value its pre-verdict feedback stored (the demodulation CFO alone, clamped to 2 Hz) and
 // never certified it; a control frame recovered at one codeword kept the failed full-length
 // demodulation's walk.
-void StreamingDecoder::settleDecodedFrameCfo(const FrameDecodeAttempt& ctx) {
+void StreamingDecoder::settleDecodedFrameCfo(FrameDecodeAttempt& ctx) {
     if (!connected_ || !ctx.is_ofdm || !ctx.result_ready || !ctx.result.success) return;
     if (!waveform_ || !protocol::isOFDMMode(mode_)) return;
     const float before = cfo_tracker_.tracked();
     const frame_cfo::Reading reading = takeFrameCfo(/*decoded=*/true);
     sync_cfo_ = cfo_tracker_.tracked();
+    ctx.result.cfo_hz = sync_cfo_;  // DecodeResult::cfo_hz: the link's CFO after this frame
     if (std::abs(sync_cfo_ - before) > 0.1f) {
         LOG_MODEM(INFO, "[%s] Decoded frame's CFO: %.2f -> %.2f Hz (%s%s)", log_prefix_.c_str(),
                   before, sync_cfo_, reading.slope_applied ? "pilot slope applied" : "demodulation CFO",
@@ -1407,13 +1408,7 @@ void StreamingDecoder::deliverControlFirstFrame(FrameDecodeAttempt& ctx, const v
     // DATA-burst gate to its synchronous protocol callback.
     clearProvisionalBurstAirGate();
     control_result.physical_turn_complete = true;
-    {
-        std::lock_guard<std::mutex> qlock(queue_mutex_);
-        frame_queue_.push(control_result);
-    }
-    if (frame_callback_) {
-        frame_callback_(control_result);
-    }
+    publishFrame(control_result);
     if (resetDuringDecode(ctx)) {
         return;
     }
@@ -2197,6 +2192,16 @@ void StreamingDecoder::noteDecodedFrameFadingIndex(const FrameDecodeAttempt& ctx
 // Delivers a frame with decoded codewords (queue, frame callback), first settling the physical
 // turn's end for the half-duplex air gate; logs a failed decode. True when the delivery reset the
 // decoder (the caller stops).
+void StreamingDecoder::publishFrame(const DecodeResult& result) {
+    // Decoded codewords cannot come from noise (a candidate on noise never survives the FEC).
+    if (result.success || result.codewords_ok > 0) stampRxSubstantive();
+    {
+        std::lock_guard<std::mutex> qlock(queue_mutex_);
+        frame_queue_.push(result);
+    }
+    if (result.success && frame_callback_) frame_callback_(result);
+}
+
 bool StreamingDecoder::deliverDecodedFrame(FrameDecodeAttempt& ctx) {
     DecodeResult& result = ctx.result;
     // A present OFDM frame that failed (setFrameFailedCallback; an MC-DPSK one is reported where
@@ -2206,9 +2211,6 @@ bool StreamingDecoder::deliverDecodedFrame(FrameDecodeAttempt& ctx) {
         frame_failed_callback_(result);
     }
     if (result.success || result.codewords_ok > 0) {
-        // Decoded codewords are SUBSTANTIVE peer-TX evidence (noise
-        // candidates never survive LDPC) — feeds the ack-repeat cancel gate.
-        stampRxSubstantive();
         const bool physical_burst_end =
             frame_policy::hasPhysicalBurstEndMarker(
                 result.success, connected_, ctx.is_ofdm, burst_transport_rx_,
@@ -2262,16 +2264,10 @@ bool StreamingDecoder::deliverDecodedFrame(FrameDecodeAttempt& ctx) {
                           static_cast<unsigned long long>(following));
             }
         }
-        {
-            std::lock_guard<std::mutex> qlock(queue_mutex_);
-            frame_queue_.push(result);
-        }
         if (mode_ == protocol::WaveformMode::MC_DPSK) {
             captureConstellationSnapshot();  // the GUI's view (OFDM paths capture their own)
         }
-        if (result.success && frame_callback_) {
-            frame_callback_(result);
-        }
+        publishFrame(result);
         if (resetDuringDecode(ctx)) {
             return true;
         }

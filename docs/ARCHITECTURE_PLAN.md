@@ -117,7 +117,7 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
   - an escape from 32QAM or 64QAM R2/3 asks for R1/2, which is not a ladder rung.
 
 **B. Receiver side (Mac)**
-- **B1** On a real radio the GUI clears the decoders at every transmit, which wipes the MC-DPSK CFO lock at each turnaround (`modem_engine.cpp:1395-1430`). No gate runs this path.
+- **B1** On a real radio the GUI clears the decoders at every transmit, which wipes the MC-DPSK CFO lock at each turnaround (`modem_engine.cpp:1395-1430`). No gate runs this path. **Fixed 2026-12-10 (e27fe328, INV-RX-KEYED-001, BUG-GUI-RADIO-TX-CAPTURE-GAP):** a keyed station's receiver is fed zeros at its sample clock and no decoder is reset for a transmission; `gui_qso_scenario.sh --radio-path` runs that path (A/B: the radio path now equals the sim path; before it AWGN 20 -46 %, 500 Hz -28 %).
 - **B2** Possible hang after long uptime. A float phase-wrap loop (`ofdm_chirp_waveform.cpp:1372`) never ends once the phase passes 2^27 rad: about 59 h at a 100 Hz offset without a reset, or about 34 days at 7.3 Hz. The first test is whether any path (a monitor station, for example) runs that long without a reset. **Fixed (15bf4d73):** `OFDMChirpWaveform::cfoPhaseAtSample` takes the cycle count's fraction in double and wraps it with `std::remainder`; no loop.
 - **B3** The 500 Hz chirp lead uses the wideband value (1,000 samples instead of 2,400), so the up-chirp peak is lost above about +21 Hz. **Fixed 2026-12-12 (INV-CHIRP-003, BUG-NARROW-CHIRP-LEAD-WIDEBAND):** the lead is the chirp's own, κ × its acquisition range.
 - **B4** The descriptor is unaddressed (CRC-16, no session hash), so another QSO's descriptor can reconfigure our receiver.

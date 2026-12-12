@@ -960,24 +960,16 @@ bool StreamingDecoder::tryDecodePendingHandshakeMCDPSKConnect() {
         return false;
     }
     stampRxSignal();
-    stampRxSubstantive();
     {
         std::lock_guard<std::mutex> slock(stats_mutex_);
         stats_.frames_decoded++;
     }
-    {
-        std::lock_guard<std::mutex> qlock(queue_mutex_);
-        frame_queue_.push(result);
-    }
-
     LOG_MODEM(WARN,
               "[%s] Half-open %s recovered through MC-DPSK fallback; delivering it%s",
               log_prefix_.c_str(), v2::frameTypeToString(hdr.type),
               hdr.type == v2::FrameType::CONNECT ? " for collision-safe cached ACK replay"
                                                  : " (the initiator cancelled its call)");
-    if (frame_callback_) {
-        frame_callback_(result);
-    }
+    publishFrame(result);
     return true;
 }
 

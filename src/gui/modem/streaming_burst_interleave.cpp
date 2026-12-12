@@ -1421,11 +1421,7 @@ void StreamingDecoder::finalizeBurstGroup(int exact_physical_group_size) {
                 burst_group_frames.push_back(result.frame_data);
             }
         } else if (result.success || result.codewords_ok > 0) {
-            {
-                std::lock_guard<std::mutex> qlock(queue_mutex_);
-                frame_queue_.push(result);
-            }
-            if (result.success && frame_callback_) frame_callback_(result);
+            publishFrame(result);
         }
 
         LOG_MODEM(INFO, "[%s] Burst logical frame %d/%d: %s (%d/%d CWs)",

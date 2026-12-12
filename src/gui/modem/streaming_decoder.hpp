@@ -114,7 +114,12 @@ struct DecodeResult {
     bool frame_evidence = false;
     float snr_db = 0.0f;            // Consumer-facing routed value; see snr_source.
     SNRSource snr_source = SNRSource::NONE;
-    float cfo_hz = 0.0f;            // Measured CFO
+    // A decoded frame: the link's CFO as this receiver holds it after the frame (an OFDM frame's
+    // after its own reading, INV-CFO-FRAME-001: the control-first, lone and member paths alike; an
+    // MC-DPSK frame's the chirp / step value it was demodulated at). The engine keeps a peer frame's
+    // as the peer's CFO (the dual-listen listener's seed). Until 2026-12-12 a lone OFDM frame
+    // reported the value it was demodulated at, before its own reading moved the tracker.
+    float cfo_hz = 0.0f;
     int codewords_ok = 0;           // Number of successful LDPC decodes
     int codewords_failed = 0;       // Number of failed LDPC decodes
     bool decoded_mcdpsk = false;    // Demodulated as MC-DPSK (by either dual-listen decoder)
@@ -1227,7 +1232,7 @@ private:
     // INV-CFO-FRAME-001: the frame just demodulated feeds the tracker its frame_cfo::read reading;
     // `decoded` (CRC pass) certifies a reading that certifies.
     frame_cfo::Reading takeFrameCfo(bool decoded);
-    void settleDecodedFrameCfo(const FrameDecodeAttempt& ctx);
+    void settleDecodedFrameCfo(FrameDecodeAttempt& ctx);
     void consumeBurstDescriptor(FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
                                 const Bytes& data_r14, const ControlPeekProfile& profile);
     void applyBurstDescriptor(const FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
@@ -1269,6 +1274,15 @@ private:
     void recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx);
     void noteDecodedFrameFadingIndex(const FrameDecodeAttempt& ctx);
     bool deliverDecodedFrame(FrameDecodeAttempt& ctx);
+    // Every frame the decoder hands out leaves through here (2026-12-12, ARCHITECTURE_PLAN Layer 5
+    // slice 6): a decoded frame - lone OFDM, control-first, MC-DPSK first or continuation, the
+    // half-open fallback, a burst member outside burst transport - or a lone OFDM frame with
+    // decoded codewords. Decoded codewords are substantive peer-TX evidence (stampRxSubstantive: the
+    // deferred tone ACK's new-inbound gate, INV-TONE-ACK-005); the queue keeps the result; the frame
+    // callback delivers a decoded one. Until then each path did these itself, and the control-first
+    // path never stamped. The caller does its path's own steps (air gate, stats, constellation
+    // snapshot) first.
+    void publishFrame(const DecodeResult& result);
     size_t samplesConsumedByFrame(const FrameDecodeAttempt& ctx);
     void updateFrameArrivalAfterDecode(const FrameDecodeAttempt& ctx, size_t next_search_abs);
     void advancePastDecodedFrame(const FrameDecodeAttempt& ctx);

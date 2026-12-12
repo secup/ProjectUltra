@@ -139,7 +139,9 @@ when the reading certifies (`cpe_cfo::certifies`: the slope at least as fine as 
 - a burst member: after its pre-decode; a failed pre-decode moves nothing;
 - a group head, a late join, a member without a pre-decode: before the verdict; the group's outcome
   certifies or rolls back (`applyBurstDecodeOutcome`).
-MC-DPSK has no pilot loop (the chirp CFO is trusted, INV-MCDPSK).
+MC-DPSK has no pilot loop (the chirp CFO is trusted, INV-MCDPSK). A decoded frame's
+`DecodeResult::cfo_hz` is the tracked value after its reading, on every path (the lone path reported
+the value it was demodulated at until 2026-12-12); the engine keeps a peer frame's as the peer's CFO.
 
 **Why:** until 2026-12-12 the same quantity had four rules. A first-peek control frame read its slope,
 stored unclamped and certified; every data frame stored the demodulation CFO alone, clamped to 2 Hz
@@ -1151,8 +1153,9 @@ or no completed-turn provenance with recent decoder evidence) is decided on ever
 TNC tick by `connection_policy::decideDeferredToneAck`: three consecutive quiet polls send; at the
 deadline (2.5 s, or the remaining declared airtime + 0.5 s) declared airtime or NEW decoder evidence
 drops it and carrier-sense-only busy sends it (F127, F129, F176). For an ACK produced by a decode, new
-decoder evidence is a substantive stamp (accepted sync, consumed descriptor, decoded codewords)
-newer than the one present when the ACK was deferred (`deferredToneAckSeesNewInbound`) — never the
+decoder evidence is a substantive stamp (accepted sync, consumed descriptor, decoded codewords -
+every frame the decoder hands out stamps it in `StreamingDecoder::publishFrame`, 2026-12-12; until
+then a control frame decoded on its first peek never did) newer than the one present when the ACK was deferred (`deferredToneAckSeesNewInbound`) — never the
 age of any evidence: the decode that produced the ACK is itself evidence, so an age window held
 every such ACK through its deadline (BUG-ASYNC-ACK-ALWAYS-DROPPED). Never count the broad stamp;
 noise false-lock attempts set it (F147). The anchored-burst backstop's re-confirm (recognized by

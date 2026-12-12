@@ -13,6 +13,25 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: Every frame the decoder hands out leaves through one function; a decoded frame's CFO has one meaning (ARCHITECTURE_PLAN Layer 5 slice 6)
+
+**What was broken.** Six decoder sites handed a frame out (lone OFDM, control-first, MC-DPSK first and
+continuation, the half-open CONNECT fallback, a burst member outside burst transport), each stamping the
+substantive-evidence clock, queueing and calling back itself. The control-first path (a 1-codeword control
+frame decoded on its first peek) never stamped: the deferred tone ACK's new-inbound gate
+(INV-TONE-ACK-005) did not count a peer control frame heard after the ACK was deferred. And a decoded
+frame's `DecodeResult::cfo_hz` meant the tracked CFO after the frame on the control-first and member
+paths but the CFO it was demodulated at on the lone path; the engine keeps it as the peer's CFO (the
+dual-listen listener's seed).
+
+**What changed.** `StreamingDecoder::publishFrame` (`streaming_ofdm_decode.cpp`): stamp when the frame has
+decoded codewords, queue, call back a decoded frame - every site calls it after its own path steps (air
+gate, stats, constellation snapshot). `settleDecodedFrameCfo` writes the settled value into the lone
+frame's `cfo_hz`.
+
+**Verification.** `ctest -LE slow` 237/237; replay corpus identical (the stamp and the CFO field change no
+decode); GUI A/B below.
+
 ## 2026-12-12: Every demodulated frame carries one evidence record (INV-RX-EVENT-001; ARCHITECTURE_PLAN Layer 5 slice 6, behaviour-neutral)
 
 **What was broken.** The receiver's events carried a frame's evidence three ways: a decoded lone frame

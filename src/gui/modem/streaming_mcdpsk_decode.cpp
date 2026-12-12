@@ -1383,7 +1383,6 @@ void StreamingDecoder::deliverMcDpskCompactFirstFrame(DecodeResult result, size_
         std::lock_guard<std::mutex> slock(stats_mutex_);
         stats_.frames_decoded++;
     }
-    stampRxSubstantive();
     result.physical_turn_complete = frame_policy::hasMcDpskTurnEndMarker(
         true, connected_, /*is_mc_dpsk=*/true, result.frame_data);
     if (result.physical_turn_complete) {
@@ -1402,14 +1401,8 @@ void StreamingDecoder::deliverMcDpskCompactFirstFrame(DecodeResult result, size_
         mc != nullptr && !result.physical_turn_complete && decodedFrameHasMoreFrag(result),
         frame_sync_abs + consumed,
         mc ? static_cast<size_t>(mc->getDataOnlySamplesForCompactFrame(codewords)) : 0, window - 1);
-    {
-        std::lock_guard<std::mutex> qlock(queue_mutex_);
-        frame_queue_.push(result);
-    }
     captureConstellationSnapshot();  // the GUI's view of this MC-DPSK frame
-    if (frame_callback_) {
-        frame_callback_(result);
-    }
+    publishFrame(result);
     if (reset_generation_.load(std::memory_order_acquire) != gen_at_start || !mc) {
         return;
     }
@@ -1649,22 +1642,15 @@ void StreamingDecoder::continueMCDPSKCompactBurst() {
             std::lock_guard<std::mutex> slock(stats_mutex_);
             stats_.frames_decoded++;
         }
-        stampRxSubstantive();
         const bool burst_continues = !result.physical_turn_complete &&
                                      decodedFrameHasMoreFrag(result) &&
                                      mc_burst_frames_decoded_ < std::max(1, mc_burst_compact_window_);
         publishMcDpskCompactAirEnd(burst_continues, frame_abs + frame_samples, frame_samples,
                                    std::max(1, mc_burst_compact_window_) - mc_burst_frames_decoded_);
-        {
-            std::lock_guard<std::mutex> qlock(queue_mutex_);
-            frame_queue_.push(result);
-        }
         captureConstellationSnapshot();  // the GUI's view of this MC-DPSK frame
         ++mc_burst_frames_delivered_;
         if (result.physical_turn_complete) mc_burst_turn_end_delivered_ = true;
-        if (frame_callback_) {
-            frame_callback_(result);
-        }
+        publishFrame(result);
         mc_burst_compact_fail_pos_ = SIZE_MAX;
         mc_burst_next_slot_proven_ = true;  // it continues only if its flags say a frame follows
         LOG_MODEM(INFO, "[%s] MC-DPSK compact burst frame %d decoded%s",
