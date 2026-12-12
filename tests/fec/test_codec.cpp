@@ -130,16 +130,23 @@ ULTRA_TEST(aRefusingCheckStillReturnsTheDecisions) {
     CHECK(out.half_agreement > 0.99F);
 }
 
-ULTRA_TEST(aKnownPrefixComesBackAsGiven) {
-    // Even against soft bits that contradict it: the prefix is certain, the rest is decoded.
+ULTRA_TEST(knownBitsComeBackAsGiven) {
+    // Even against soft bits that contradict them: known bits are certain, wherever they lie.
     Codec codec({160, 648});
     const std::vector<std::uint8_t> block(20, 0x00);
-    const std::vector<std::uint8_t> prefix = {0xA5, 0xC3, 0x0F};
+    std::vector<std::uint8_t> values(20, 0x00);
+    std::vector<std::uint8_t> mask(20, 0x00);
+    values[0] = 0xA5;  // byte 0 known as A5
+    mask[0] = 0xFF;
+    values[9] = 0x81;  // bits 0 and 7 of byte 9 known as 1, the rest of it free
+    mask[9] = 0x81;
+    values[19] = 0x0F;  // byte 19's low nibble known as 1111
+    mask[19] = 0x0F;
     std::vector<std::uint8_t> info(20);
-    codec.decode(clean(encoded(codec, block)), {neverAccepts, nullptr}, info, {prefix, 20});
+    codec.decode(clean(encoded(codec, block)), {neverAccepts, nullptr}, info, {values, mask});
     CHECK(info[0] == 0xA5);
-    CHECK(info[1] == 0xC3);
-    CHECK((info[2] & 0xF0) == 0x00);  // bits 16-19 known as 0; the rest decoded as sent (0)
+    CHECK(info[9] == 0x81);
+    CHECK(info[19] == 0x0F);
 }
 
 }  // namespace ultra::fec
