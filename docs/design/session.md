@@ -44,15 +44,17 @@ A calls B. All times are in the sample count of the station that acts.
    lead-in), and starts the frame later only when the decision itself comes late. B's deaf-after
    rides in the ConnectAck.
 4. **A waits.** The ConnectAck's chirp starts by `D = max(hears_again, e_A + d_A) + G + L` on A's
-   clock, where `L` = `session::kMaxAnswerLateness` (1 s) is the protocol's answer envelope: every
+   clock, where `L` = `session::kMaxAnswerLateness` (1.5 s, a wire-level constant in SPEC) is the protocol's answer
+   envelope: every
    station starts its answer's chirp on the air no later than `L` after the answer's earliest
    start. A decides the answer missing when `rx`'s `decidedThrough()` (converted to air time)
    passes `D` with no event for it, and its retry then waits for a back-off slot. An ACK whose
    chirp starts at or before `D` wins over the timeout, however late its decode:
    - A caller cannot know its peer's timing, so the bound is a protocol constant and each station
      keeps its own lateness within it: its capture latency, the receiver's decision lag, its
-     decode bound `C_max`, a control period and an output period, its key-up (T/R 5-30 ms or the
-     VOX attack) and its output latency. The engine asserts this at the session's start.
+     decode bound `C_max`, a control period and an output period, its key-up (the PTT command and
+     T/R, or the VOX lead-in before the chirp) and its output latency (`engine::answerLateness`).
+     The slowest supported station - 500 ms CAT, 200 ms card buffers each way - needs about 1.2 s.
    - `C_max` is the decode compute on the slowest supported host. It still has to be measured on
      a Pi 5. On an Apple M-series machine the receiver runs about 230 times faster than real time,
      so an 8 s frame decodes in about 35 ms.
