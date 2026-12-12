@@ -36,8 +36,9 @@ outside `wire` reads or writes frame bytes.
 Multi-byte fields are big-endian. A frame's content is whitened (a SplitMix64 byte stream with a
 fixed seed, the same for every frame), then followed by `CRC-32C(whitened content) XOR key`.
 
-**Control frames.** A short frame is 16 bytes: with its CRC, 160 of LDPC R1/4's 162 information bits.
-Connect, ConnectAck and Ident are long frames of 36 bytes, which go as 2 x R1/4 or 1 x R1/2.
+**Control frames.** A short frame is 16 bytes: with its CRC, a 160-bit turbo block in 648 air bits.
+Connect, ConnectAck and Ident are long frames of 36 bytes: a 320-bit block in 1296 air bits on the
+robust connect, or 648 on the fast one.
 
 | Bytes | Field |
 | --- | --- |
@@ -77,8 +78,8 @@ learns the stations from the Connect, or recovers the key with `keyOfBlock`.
 | 3 | index (high nibble), count - 1 (low nibble) |
 | 4.. | payload |
 
-A partial frame's payload ends with 0x80 and zeros. Three R1/4 codewords' worth (60 information
-bytes) carry 52 payload bytes.
+A partial frame's payload ends with 0x80 and zeros. A frame of 60 information bytes carries 52
+payload bytes.
 
 **Tone ACK word** (44 bits, LSB-first):
 

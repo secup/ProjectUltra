@@ -8,17 +8,18 @@
 
 namespace ultra::wire {
 
-// LDPC N = 648: R1/4 holds 162 information bits, R1/2 324. A short frame and its CRC fit one R1/4
-// codeword; a long frame and its CRC fit two R1/4 codewords or one R1/2.
-static_assert((kShortContentBytes + kCrcBytes) * 8 <= 162);
-static_assert((kLongContentBytes + kCrcBytes) * 8 <= 324);
+// A short frame and its CRC are the 160-bit turbo block of a 648-bit control frame, a long frame
+// and its CRC the 320-bit block (docs/design/fec.md measures both).
+static_assert((kShortContentBytes + kCrcBytes) * 8 == 160);
+static_assert((kLongContentBytes + kCrcBytes) * 8 == 320);
 
 // The short frame's fixed part (kind, seq, two stations) leaves 7 bytes of fields, the long
 // frame's (the same plus the callsign) 17.
 static_assert(kShortContentBytes - 9 == 7);
 static_assert(kLongContentBytes - 9 - kMaxCallsignChars == 17);
 
-// Three R1/4 codewords' worth of a robust data frame: 60 information bytes, 52 of payload.
+// A robust data frame of 60 information bytes (three 648-bit codewords' worth at R1/4) carries 52
+// payload bytes.
 static_assert(contentBytes(60) == 56);
 static_assert(dataCapacityBytes(contentBytes(60)) == 52);
 
