@@ -57,6 +57,31 @@ set by the protocol (when the peer hears again, from its announced deaf-after), 
 a thread ran; `not_before` carries it. The real-time gate checks that real decodes stay inside
 `C_max` (SPEC, Real-time gate).
 
+## What is built (M2)
+
+`StationCore` runs Inline; `Threading::Threads` comes with the real-card engine (asserted until
+then). One `period()`:
+- the heard samples go to `rx::RobustReceiver`, zeroed where `Playout::deaf`;
+- its events wait `decode_bound` with the `decidedThrough()` they were emitted at, then reach
+  `session::CallControl`: a decoded block is opened and parsed with `wire` (`Heard`), a failed one
+  is only a `FrameHeard` station event;
+- each `KeyDownReport` becomes a `Sent`, commands become `call()`/`hangUp()`, and the held
+  `decidedThrough()` values become `advance()`;
+- a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the period's
+  end: `wire::firstContactAccepts` with the station's hash, `wire::infoBlockAccepts` with
+  `pairKey(peer, me)`, or nothing;
+- the jobs are rendered (`tx::renderJob`, a VOX lead-in of `vox_attack` + 10 ms) and submitted.
+
+The receiver is built with every control shape a call can carry: 16-FSK and DBPSK, 320/1296 and
+160/648; the acceptance decides what counts. `CallSettings::deaf_after` is
+`audio::deafAfterBound(keying, period)` for the first period's size, and `reply_slack` the decode
+bound, this station's key-up, one receiver step, a bound on the analytic filter's delay (2048
+samples, until rx publishes its own) and one period. `StationSettings` adds `take_calls` and the
+run's `seed`.
+
+A test runs two stations on one audio wire: A calls, each decodes the other's one frame, and both
+end Connected after the two frames; a station not taking calls never answers.
+
 ## The control step
 
 One event loop: `session`, then `link` and `rate`. It takes:
