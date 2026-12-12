@@ -3370,14 +3370,19 @@ running. Prove with `ULTRA_RESET_FEED_MODE=callbacks build/tests/test_reset_feed
 (`src/gui/modem/rx_event.hpp`) through `ModemEngine::emitRxEvent`: the sink (`setRxEventSink`) first, then
 the event's per-kind view (`setRawDataCallback`, `setBurstGroupCallback`, ... - kept for the tools and
 tests that read one kind). The protocol binding (`wireModemToProtocol`) installs only the sink. An event
-carries the evidence its consumer reads, captured where it is emitted:
-- `Frame`: the bytes, the frame's own `SnrReading` (INV-SNR-READING-001, with its fading evidence), the
-  waveform it decoded on, and the session decoder's Doppler verdict at delivery;
-- `Group`: the group and its delivering decoder's per-member evidence (channel SNRs, EVMs, carriers,
-  temporal CVs, fading evidence), the level verdict, the broadband reading - read with the same accessors
+carries the evidence its consumer reads, captured where it is emitted. Every demodulated frame's evidence
+is ONE record, `rx_event::FrameEvidence` (2026-12-12): its decoder (primary / listener), capture time,
+CRC verdict, fading evidence, channel SNR, MC-DPSK rung, EVM, carriers, pilot temporal autocovariance,
+codewords, presence proof, sync correlation and (a decoded lone frame) its decoder's Doppler verdict -
+filled from the frame's `DecodeResult` by `ModemEngine::frameEvidenceOf`, a burst member's from the
+group's per-member readings:
+- `Frame`: the bytes, the frame's `SnrReading` (INV-SNR-READING-001, the front end's scalar) and its
+  `FrameEvidence`;
+- `Group`: the group, one `FrameEvidence` per physical member (`members`, decoded = its `frame_mask` bit,
+  the group's capture time), the level verdict, the broadband reading - read with the same accessors
   inside the group's scope (`t_group_decoder_`), so a consumer never reads `getLastGroup*()`;
-- `FrameFailed`: a PRESENT frame that failed, on the session decoder (never the dual-listen listener), with
-  its own evidence. "Present" is the decoder's own proof (`StreamingDecoder::setFrameFailedCallback`): an
+- `FrameFailed`: a PRESENT frame that failed, on the session decoder (never the dual-listen listener), its
+  `FrameEvidence`. "Present" is the decoder's own proof (`StreamingDecoder::setFrameFailedCallback`): an
   OFDM lone frame with decoded codewords or an LTS pair above its noise law (`frame_evidence`); an MC-DPSK
   frame the rate controller counts lost (`noteMcDpskFrameLost`), at its rung, or `AUTO` with no evidence
   when it failed at every constellation. Burst members ride `Group` (every member's evidence, `frame_mask`
@@ -3385,8 +3390,8 @@ carries the evidence its consumer reads, captured where it is emitted:
   the channel let through; INV-FADING-VERDICT-001);
 - the rest (waveform observed, data sync, anchored-no-group, outcome unknown, the MC-DPSK rate evidence,
   descriptor mode change, window anchor) carry their callbacks' arguments.
-`Frame`, `FrameFailed` and `Group` also carry `rx_ms`, the station clock (`StationClock::ms`, the fed
-audio) when the decode thread captured the outcome: a delivery that waits behind others keeps its time.
+Each `FrameEvidence` and `Group` carries `rx_ms`, the station clock (`StationClock::ms`, the fed audio)
+when the decode thread captured the outcome: a delivery that waits behind others keeps its time.
 Events are delivered in the order the per-kind callbacks fired before (a frame: its waveform, then its bytes;
 a listener's frame: `WaveformObserved`, then the frame), on the receiver's dispatcher (INV-RX-THREAD-001).
 
@@ -3397,7 +3402,11 @@ and the group path, each reading the engine differently; ARCHITECTURE_PLAN Layer
 its evidence can be queued: slice 5b drains the stream on one protocol thread. Queries stay synchronous
 (the tone-ACK acceptance predicate, the in-flight span, the close-grace gate, the rx-activity query).
 The failed-frame report exists because the frame callback only ever saw decoded frames: the engine's failure
-branch (the `decode.fail` journal line) never ran.
+branch (the `decode.fail` journal line) never ran. One `FrameEvidence` for all three (2026-12-12): until then
+a lone frame, a failed one and a group member each carried their own fields (a group five parallel vectors)
+and the binding fed each kind by its own code, which is how the EVM selector came to see only group members
+and the Doppler coherence only lone frames (ARCHITECTURE_PLAN Layer 5 slice 6); one record lets the
+binding feed every frame through one function.
 
 **Check:** a new decode outcome is a new `RxEvent` alternative emitted through `emitRxEvent`, with the
 evidence its consumer needs inside it; a consumer never reads an engine accessor that is valid only during

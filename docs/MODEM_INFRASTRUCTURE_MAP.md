@@ -41,9 +41,10 @@ engine decoder's `std::function` callbacks are installed once, before its thread
 (`isPrimary`) and the protocol's target (a `CallbackSlot`, `callback_slot.hpp`) when called. The receiver's
 output (INV-RX-EVENT-001, 2026-12-11) is one event stream, `rx_event::RxEvent` (`rx_event.hpp`) through
 `ModemEngine::emitRxEvent` (`modem_rx_decode.cpp`): the sink the protocol binding installs
-(`setRxEventSink`), then the per-kind views; each event carries its evidence (a frame its reading, a group
-its members', a present failed frame its own, `FrameFailed`; a frame, a failed frame and a group their
-capture time `rx_ms` on the station clock). The decode threads capture outcomes and one
+(`setRxEventSink`), then the per-kind views; each event carries its evidence, one `rx_event::FrameEvidence`
+per demodulated frame (2026-12-12; `ModemEngine::frameEvidenceOf`): a decoded frame's, a present failed
+frame's (`FrameFailed`), each group member's (`Group::members`), with the capture time `rx_ms` on the
+station clock. The decode threads capture outcomes and one
 dispatcher thread per engine delivers them in decode order (INV-RX-THREAD-001, `captureRx` / `postRx` /
 `dispatchRx` in `modem_dual_listen.cpp`, `rxDispatchLoop` in `modem_rx.cpp`; inline in synchronous mode); the
 receiver is ended by `ModemEngine::stopReceiving` (`modem_engine.cpp`), which `~StationCore` calls before the

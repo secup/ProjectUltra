@@ -147,9 +147,10 @@ void loneFramesAndAFailedOne() {
     }
     std::printf("  order %s, %zu Frame, %zu FrameFailed\n", order.c_str(), sink_frames.size(), sink_failed.size());
     for (const auto& f : sink_failed) {
+        const rx_event::FrameEvidence& ev = f.evidence;
         std::printf("  failed: cw %d ok / %d failed, evidence=%d measured=%d freq=%.3f channel=%.1f dB\n",
-                    f.codewords_ok, f.codewords_failed, f.frame_evidence ? 1 : 0, f.fading.measured ? 1 : 0,
-                    f.fading.frequency, f.channel.db);
+                    ev.codewords_ok, ev.codewords_failed, ev.frame_evidence ? 1 : 0, ev.fading.measured ? 1 : 0,
+                    ev.fading.frequency, ev.channel.db);
     }
     std::string expected;
     for (int i = 0; i < kClean; ++i) expected += "SV";
@@ -157,12 +158,14 @@ void loneFramesAndAFailedOne() {
     bool same = sink_frames.size() == view_frames.size() && sink_frames.size() == sent.size();
     for (size_t i = 0; same && i < sink_frames.size(); ++i) {
         same = sink_frames[i].data == view_frames[i] && sink_frames[i].data == sent[i] &&
-               sink_frames[i].reading.frame_fading.measured;
+               sink_frames[i].reading.frame_fading.measured && sink_frames[i].evidence.fading.measured &&
+               sink_frames[i].evidence.decoded &&
+               sink_frames[i].evidence.decoder == rx_event::FrameEvidence::Decoder::Primary;
     }
     check(same, "the sink's frames are the delivered bytes, with their own reading and evidence");
-    check(sink_failed.size() == 1 && !sink_failed[0].decoded_mcdpsk &&
-              (sink_failed[0].codewords_ok > 0 || sink_failed[0].frame_evidence) &&
-              sink_failed[0].fading.measured && std::isfinite(sink_failed[0].fading.frequency),
+    check(sink_failed.size() == 1 && !sink_failed[0].evidence.mcdpsk && !sink_failed[0].evidence.decoded &&
+              (sink_failed[0].evidence.codewords_ok > 0 || sink_failed[0].evidence.frame_evidence) &&
+              sink_failed[0].evidence.fading.measured && std::isfinite(sink_failed[0].evidence.fading.frequency),
           "a present OFDM frame that failed its CRC reaches the sink as FrameFailed with its own evidence");
 }
 
@@ -219,29 +222,33 @@ void groupCarriesWhatTheAccessorsRead() {
             g.group_size != size || g.geometry_proven != proven) {
             fail("group fields");
         }
+        const auto& m = g.members;
         const auto channel = rx.getLastGroupChannelSnrFrames();
-        if (channel.size() != g.channel.size()) fail("channel count");
-        for (size_t i = 0; i < channel.size() && i < g.channel.size(); ++i) {
-            const bool both_nan = std::isnan(channel[i].db) && std::isnan(g.channel[i].db);
-            if (!both_nan && channel[i].db != g.channel[i].db) fail("channel db");
-            if (channel[i].status != g.channel[i].status) fail("channel status");
+        if (channel.size() != m.size()) fail("channel count");
+        for (size_t i = 0; i < channel.size() && i < m.size(); ++i) {
+            const bool both_nan = std::isnan(channel[i].db) && std::isnan(m[i].channel.db);
+            if (!both_nan && channel[i].db != m[i].channel.db) fail("channel db");
+            if (channel[i].status != m[i].channel.status) fail("channel status");
         }
         const auto evm = rx.getLastGroupEvmSnrFrames();
-        if (evm.size() != g.evm_snr.size()) fail("evm count");
-        for (size_t i = 0; i < evm.size() && i < g.evm_snr.size(); ++i) {
-            if (!(std::isnan(evm[i]) && std::isnan(g.evm_snr[i])) && evm[i] != g.evm_snr[i]) fail("evm");
+        if (evm.size() != m.size()) fail("evm count");
+        for (size_t i = 0; i < evm.size() && i < m.size(); ++i) {
+            if (!(std::isnan(evm[i]) && std::isnan(m[i].evm_snr_db)) && evm[i] != m[i].evm_snr_db) fail("evm");
         }
-        if (rx.getLastGroupFrameCarriers().size() != g.carriers.size()) fail("carriers");
+        if (rx.getLastGroupFrameCarriers().size() != m.size()) fail("carriers");
         const auto tcv = rx.getLastGroupTemporalCvFrames();
-        if (tcv.size() != g.temporal_cv.size()) fail("temporal cv count");
+        if (tcv.size() != m.size()) fail("temporal cv count");
         const auto fading = rx.getLastGroupFadingEvidenceFrames();
-        if (fading.size() != g.fading.size()) fail("fading count");
-        for (size_t i = 0; i < fading.size() && i < g.fading.size(); ++i) {
-            if (fading[i].measured != g.fading[i].measured) fail("fading measured");
-            if (!(std::isnan(fading[i].frequency) && std::isnan(g.fading[i].frequency)) &&
-                fading[i].frequency != g.fading[i].frequency) {
+        if (fading.size() != m.size()) fail("fading count");
+        for (size_t i = 0; i < fading.size() && i < m.size(); ++i) {
+            if (fading[i].measured != m[i].fading.measured) fail("fading measured");
+            if (!(std::isnan(fading[i].frequency) && std::isnan(m[i].fading.frequency)) &&
+                fading[i].frequency != m[i].fading.frequency) {
                 fail("fading frequency");
             }
+            if (m[i].decoded != (i < 16 && ((mask >> i) & 1u) != 0)) fail("member decoded bit");
+            if (m[i].rx_ms != g.rx_ms) fail("member time");
+            if (m[i].decoder != rx_event::FrameEvidence::Decoder::Primary) fail("member decoder");
         }
         if (rx.getRxLevelVerdict() != g.level_verdict || rx.getRxLevelVerdictSeq() != g.level_verdict_seq) {
             fail("level verdict");
@@ -253,9 +260,9 @@ void groupCarriesWhatTheAccessorsRead() {
     });
     feed(rx, onAir(burst, rng));
     std::printf("  %zu Group event(s), %d view call(s), %zu member(s)%s%s\n", events.size(), views,
-                events.empty() ? size_t{0} : events.back().fading.size(), mismatch.empty() ? "" : ", first mismatch: ",
+                events.empty() ? size_t{0} : events.back().members.size(), mismatch.empty() ? "" : ", first mismatch: ",
                 mismatch.c_str());
-    check(events.size() == 1 && views == 1 && events[0].all_ok && events[0].fading.size() == kMembers,
+    check(events.size() == 1 && views == 1 && events[0].all_ok && events[0].members.size() == kMembers,
           "the burst reached the sink as one Group event with an evidence slot per member");
     check(matches, "the Group event carries exactly what the last-group accessors read in the group's scope");
 }
@@ -293,19 +300,20 @@ void mcDpskLostFrame() {
     feed(rx, onAir(burst, rng, 0.6));
     std::printf("  MC-DPSK: %d Frame, %d McDpskFrameLost, %zu FrameFailed\n", frames, lost, failed.size());
     for (const auto& f : failed) {
-        std::printf("  failed: mcdpsk=%d mod=%s measured=%d temporal=%.3f z=%.2f\n", f.decoded_mcdpsk ? 1 : 0,
-                    modulationToString(f.mcdpsk_mod), f.fading.measured ? 1 : 0, f.fading.temporal,
-                    f.fading.temporal_z);
+        std::printf("  failed: mcdpsk=%d mod=%s measured=%d temporal=%.3f z=%.2f\n", f.evidence.mcdpsk ? 1 : 0,
+                    modulationToString(f.evidence.mcdpsk_mod), f.evidence.fading.measured ? 1 : 0,
+                    f.evidence.fading.temporal, f.evidence.fading.temporal_z);
     }
     check(frames == 1 && lost >= 1 && static_cast<int>(failed.size()) == lost,
           "each MC-DPSK frame the rate controller counts lost reaches the sink as FrameFailed");
     bool rung_and_evidence = !failed.empty();
     for (const auto& f : failed) {
-        rung_and_evidence = rung_and_evidence && f.decoded_mcdpsk &&
-                            (f.mcdpsk_mod == Modulation::AUTO
-                                 ? !f.fading.measured
-                                 : (f.mcdpsk_mod == Modulation::DBPSK && f.fading.measured &&
-                                    std::isfinite(f.fading.temporal_z)));
+        const rx_event::FrameEvidence& ev = f.evidence;
+        rung_and_evidence = rung_and_evidence && ev.mcdpsk && !ev.decoded &&
+                            (ev.mcdpsk_mod == Modulation::AUTO
+                                 ? !ev.fading.measured
+                                 : (ev.mcdpsk_mod == Modulation::DBPSK && ev.fading.measured &&
+                                    std::isfinite(ev.fading.temporal_z)));
     }
     check(rung_and_evidence,
           "a lost MC-DPSK frame carries its rung and its demodulation's evidence (none when its rung is unknown)");

@@ -124,11 +124,26 @@ void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
                 group.snr_db = stats.snr_db;
                 group.snr_source = stats.snr_source;
             }
-            group.channel = getLastGroupChannelSnrFrames();
-            group.evm_snr = getLastGroupEvmSnrFrames();
-            group.carriers = getLastGroupFrameCarriers();
-            group.temporal_cv = getLastGroupTemporalCvFrames();
-            group.fading = getLastGroupFadingEvidenceFrames();
+            // Each member's evidence (the decoder's per-member readings, finalizeGroupEvmSnr: one
+            // slot per physical member, all five the same length).
+            const std::vector<snr_scale::ChannelSnr> channel = getLastGroupChannelSnrFrames();
+            const std::vector<float> evm = getLastGroupEvmSnrFrames();
+            const std::vector<FrameCarrierReadings> carriers = getLastGroupFrameCarriers();
+            const std::vector<float> temporal_cv = getLastGroupTemporalCvFrames();
+            const std::vector<FadingEvidence> fading = getLastGroupFadingEvidenceFrames();
+            group.members.resize(fading.size());
+            for (size_t i = 0; i < group.members.size(); ++i) {
+                rx_event::FrameEvidence& m = group.members[i];
+                m.decoder = item.source_primary ? rx_event::FrameEvidence::Decoder::Primary
+                                                : rx_event::FrameEvidence::Decoder::Listener;
+                m.rx_ms = item.emit_ms;
+                m.decoded = i < 16 && ((frame_mask >> i) & 1u) != 0;
+                m.fading = fading[i];
+                if (i < channel.size()) m.channel = channel[i];
+                if (i < evm.size()) m.evm_snr_db = evm[i];
+                if (i < carriers.size()) m.carriers = carriers[i];
+                if (i < temporal_cv.size()) m.temporal_cv = temporal_cv[i];
+            }
             group.level_verdict = decoder->getRxLevelVerdict();
             group.level_verdict_seq = decoder->getRxLevelVerdictSeq();
             item.event = std::move(group);
@@ -469,6 +484,7 @@ ModemEngine::PendingRx ModemEngine::captureRx(PendingRx::Kind kind, StreamingDec
     item.kind = kind;
     item.source = source;
     item.emit_ms = clock_.ms();
+    item.source_primary = streaming_decoder_.isPrimary(source);
     if (source != nullptr) {
         item.source_resets = source->explicitResets();
         item.detected_bandwidth = source->getDetectedBandwidth();
@@ -538,15 +554,10 @@ void ModemEngine::dispatchRx(PendingRx& item) {
                           snrSourceToString(result.snr_source), result.decoded_mcdpsk ? 1 : 0);
             ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "decode.fail", fields);
             rx_event::FrameFailed failed;
-            failed.rx_ms = item.emit_ms;
-            failed.fading = result.frame_fading;
-            failed.channel = result.channel_snr;
-            failed.decoded_mcdpsk = result.decoded_mcdpsk;
-            failed.mcdpsk_mod = result.decoded_mcdpsk_mod;
-            failed.codewords_ok = result.codewords_ok;
-            failed.codewords_failed = result.codewords_failed;
-            failed.frame_evidence = result.frame_evidence;
-            failed.sync_correlation = result.sync_correlation;
+            failed.evidence = frameEvidenceOf(result);
+            failed.evidence.decoded = false;
+            failed.evidence.rx_ms = item.emit_ms;
+            failed.evidence.decoder = rx_event::FrameEvidence::Decoder::Primary;  // checked above
             emitRxEvent(failed);
             break;
         }

@@ -181,6 +181,9 @@ public:
     bool rxSignalActive(int64_t within_ms = 1600) const;
     int64_t lastRxSignalMs() const;
     int64_t lastRxSubstantiveMs() const;  // accepted-decode evidence only
+    // A lone frame's evidence from its DecodeResult (rx_event::FrameEvidence; the caller sets the
+    // decoder, the capture time and the Doppler verdict).
+    static rx_event::FrameEvidence frameEvidenceOf(const DecodeResult& result);
     int64_t lastAnchoredBackstopMs() const;  // INV-TONE-ACK-005 provenance
     // The channel SNR (INV-SNR-SCALE-001) of the last frame this station delivered - addressed to
     // it or broadcast, any sender - and when (station clock ms; -1: none yet). The idle meter
@@ -855,6 +858,7 @@ private:
         enum class Kind { Frame, FrameFailed, Group, Event, IdleFrame };
         Kind kind = Kind::Event;
         StreamingDecoder* source = nullptr;
+        bool source_primary = false;  // the source was the primary decoder at capture
         // The source's explicit resets (StreamingDecoder::explicitResets) at capture: an outcome of
         // audio the receiver has since been told to discard (a reset during an earlier outcome's
         // delivery) is not delivered, as it never was when delivery ran inside the decode pass.

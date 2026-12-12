@@ -61,7 +61,7 @@ inline void wireModemToProtocol(ModemEngine& modem,
     auto on_frame = [&modem, &protocol, hooks](const rx_event::Frame& frame) {
             // A control reply goes out on the waveform its request arrived on
             // (BUG-REPLY-ON-WRONG-WAVEFORM): before the frame (the reply is built inside onRxData).
-            protocol.noteRxFrameMcDpsk(frame.decoded_mcdpsk, frame.mcdpsk_mod);
+            protocol.noteRxFrameMcDpsk(frame.evidence.mcdpsk, frame.evidence.mcdpsk_mod);
             const Bytes& data = frame.data;
             const bool physical_turn_complete = frame.physical_turn_complete;
             const SnrReading& reading = frame.reading;
@@ -89,16 +89,16 @@ inline void wireModemToProtocol(ModemEngine& modem,
             }
             // The frame's channel SNR (one scale, INV-SNR-SCALE-001): every frame of this link,
             // whatever carried it, before onRxData (the reply to it reads the pool).
-            if (our_link && reading.channel.estimated()) {
-                protocol.addChannelSnr(reading.channel, reading.level);
+            if (our_link && frame.evidence.channel.estimated()) {
+                protocol.addChannelSnr(frame.evidence.channel, reading.level);
             }
             // The frame's own fading evidence into the session's channel class (INV-FADING-VERDICT-001),
             // at its capture time on the station clock. Every present frame of the link reports, decoded
             // (here) or not (FrameFailed, Group members), so no frame is a survivor the class must
             // discount: each is vouched above its knee (fading_cfar::Evidence::above_knee).
             if (our_link) {
-                protocol.noteFrameFadingEvidence(reading.frame_fading, rxEventMs(frame.rx_ms),
-                                                 /*decoded=*/true, /*above_knee=*/true);
+                protocol.noteFrameFadingEvidence(frame.evidence.fading, rxEventMs(frame.evidence.rx_ms),
+                                                 frame.evidence.decoded, frame.evidence.above_knee);
             }
             {
                 // Whose path each SNR reading measured (the transmitter, by the frame's src_hash;
@@ -118,23 +118,24 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 // classification once enough OFDM data has pooled (see design doc). The
                 // approximate dopplerHz readout rides the same feed (retx trough-pacing
                 // deferral only — docs/RETX_PACING_DESIGN_2026_07_03.md).
-                protocol.setChannelCoherence(frame.doppler_score, frame.doppler_hz,
-                                             frame.doppler_valid);
+                protocol.setChannelCoherence(frame.evidence.doppler_score, frame.evidence.doppler_hz,
+                                             frame.evidence.doppler_valid);
             }
             // MC-DPSK rate change: the receiver's controller needs the constellation of the
             // frame BEFORE onRxData, which may emit the end-of-turn ACK carrying its command.
             // The rung is the frame's own (its decoder's latch when it decoded; the dispatcher
             // delivers it after later frames may have moved the latch, INV-RX-THREAD-001).
             if (modem.getWaveformMode() == protocol::WaveformMode::MC_DPSK) {
-                protocol.noteRxMcDpskModulation(frame.decoded_mcdpsk ? frame.mcdpsk_mod
-                                                                     : modem.lastMcDpskRxModulation());
+                protocol.noteRxMcDpskModulation(frame.evidence.mcdpsk ? frame.evidence.mcdpsk_mod
+                                                                      : modem.lastMcDpskRxModulation());
             }
             // A CONNECT to this station opens the call on its chirp's bandwidth (the modem took it
             // from the decoder that heard it, before this delivery): the CONNECT_ACK and the
             // negotiation follow it (BUG-STICKY-NARROWBAND-DETECTION; the PING's chirp did this
             // until 2026-12-10).
             protocol.noteInboundCallBandwidth(data, modem.narrowbandCall());
-            const float channel_db = (our_link && reading.channel.estimated()) ? reading.channel.db : NAN;
+            const float channel_db =
+                (our_link && frame.evidence.channel.estimated()) ? frame.evidence.channel.db : NAN;
             if (hooks.before_rx_data) {
                 hooks.before_rx_data(data, snr_db, measured_fading, snr_source, use_quality, channel_db);
             }
@@ -186,7 +187,8 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 // faded group low), the members that measured one (each its own LTS reading).
                 double group_lin = 0.0;
                 int group_n = 0;
-                for (const snr_scale::ChannelSnr& c : group.channel) {
+                for (const rx_event::FrameEvidence& m : group.members) {
+                    const snr_scale::ChannelSnr& c = m.channel;
                     if (!group_proven || !c.estimated()) continue;
                     group_lin += std::pow(10.0, static_cast<double>(c.db) / 10.0);
                     ++group_n;
@@ -216,23 +218,29 @@ inline void wireModemToProtocol(ModemEngine& modem,
             }
             // The members' channel SNRs (each its own LTS reading, INV-SNR-SCALE-001), before
             // onBurstGroupReceived: this group's ACK reads the pool. Only a proven group's (above).
-            for (const snr_scale::ChannelSnr& c : group.channel) {
-                if (group_proven && c.estimated()) protocol.addChannelSnr(c, ReadingLevel::Ofdm);
+            for (const rx_event::FrameEvidence& m : group.members) {
+                if (group_proven && m.channel.estimated()) protocol.addChannelSnr(m.channel, ReadingLevel::Ofdm);
             }
             // Every member's fading evidence, decoded or not (bit i of frame_mask: member i, each
             // physical frame one logical frame), into the session's channel class - a proven group's
             // only, as its channel SNRs (above). The members share the group's capture time: their
             // span reads short, never long (FadingVerdictPool).
             if (group_proven) {
-                for (size_t i = 0; i < group.fading.size(); ++i) {
-                    const bool decoded = i < 16 && ((frame_mask >> i) & 1u) != 0;
-                    protocol.noteFrameFadingEvidence(group.fading[i], rxEventMs(group.rx_ms), decoded,
-                                                     /*above_knee=*/true);
+                for (const rx_event::FrameEvidence& m : group.members) {
+                    protocol.noteFrameFadingEvidence(m.fading, rxEventMs(m.rx_ms), m.decoded, m.above_knee);
                 }
             }
             // The group's per-frame EVM and carriers for the EVM rate selector.
-            protocol.setBurstFrameEvms(group.evm_snr, group.carriers);
-            protocol.setBurstFrameTemporalCvs(group.temporal_cv);
+            std::vector<float> member_evms;
+            std::vector<FrameCarrierReadings> member_carriers;
+            std::vector<float> member_temporal_cvs;
+            for (const rx_event::FrameEvidence& m : group.members) {
+                member_evms.push_back(m.evm_snr_db);
+                member_carriers.push_back(m.carriers);
+                member_temporal_cvs.push_back(m.temporal_cv);
+            }
+            protocol.setBurstFrameEvms(member_evms, member_carriers);
+            protocol.setBurstFrameTemporalCvs(member_temporal_cvs);
             protocol.onBurstGroupReceived(group_seq, frames, all_ok, quality, frame_mask,
                                           group_size, geometry_proven);
         };
@@ -285,9 +293,9 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // decoder demodulates at the session's rung. A lone OFDM frame that failed is not: the
             // session CRC (seeded from this pair's callsigns) fails another QSO's frames too, and
             // its LTS evidence would be that path's. This link's OFDM failures ride proven groups.
-            if (e->decoded_mcdpsk && e->fading.measured) {
-                protocol.noteFrameFadingEvidence(e->fading, rxEventMs(e->rx_ms), /*decoded=*/false,
-                                                 /*above_knee=*/true);
+            const rx_event::FrameEvidence& ev = e->evidence;
+            if (ev.mcdpsk && ev.fading.measured) {
+                protocol.noteFrameFadingEvidence(ev.fading, rxEventMs(ev.rx_ms), ev.decoded, ev.above_knee);
             }
         }
     });
