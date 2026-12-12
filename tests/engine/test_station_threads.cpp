@@ -59,30 +59,46 @@ StationSettings threaded(const char* callsign, const sim::StationConfig& config,
     return settings;
 }
 
+// Whether the station catches up within a bound of yields: a stuck worker fails, not hangs.
+bool waitCaughtUp(const StationCore& core) {
+    for (long spins = 0; spins < 200'000'000L; ++spins) {
+        if (core.caughtUp()) return true;
+        std::this_thread::yield();
+    }
+    return false;
+}
+
 // The card's callback: the period, then a wait until the station's threads have taken it all.
 class Card : public sim::CardClient {
    public:
     explicit Card(const StationSettings& settings) : core(settings) { core.start(); }
     bool period(std::span<const float> heard, std::span<float> played) override {
         const bool ptt = core.period(heard, played);
-        while (!core.caughtUp())
-            std::this_thread::yield();
+        stuck = stuck || !waitCaughtUp(core);
         return ptt;
     }
     StationCore core;
+    bool stuck = false;
 };
 
-int connectsOf(StationCore& core, bool& connected) {
-    std::array<StationEvent, 16> events{};
+// One end's call as its events tell it: up now, how often it came up, and whether it failed.
+struct End {
+    bool up = false;
     int connects = 0;
-    while (const std::size_t n = core.poll(events)) {
-        for (const StationEvent& event : std::span(events).first(n)) {
-            connects += event.kind == StationEventKind::Connected ? 1 : 0;
-            connected = connected || event.kind == StationEventKind::Connected;
+    bool failed = false;
+
+    void take(StationCore& core) {
+        std::array<StationEvent, 16> events{};
+        while (const std::size_t n = core.poll(events)) {
+            for (const StationEvent& event : std::span(events).first(n)) {
+                connects += event.kind == StationEventKind::Connected ? 1 : 0;
+                up = event.kind == StationEventKind::Connected ||
+                     (up && event.kind != StationEventKind::Disconnected);
+                failed = failed || event.kind == StationEventKind::CallFailed;
+            }
         }
     }
-    return connects;
-}
+};
 
 }  // namespace
 
@@ -95,17 +111,55 @@ ULTRA_TEST(twoThreadedStationsConnect) {
     const std::array<sim::CardClient*, 2> clients{&a, &b};
     sim::Air air(configs, pairs, clients, 3);
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
-    bool a_connected = false;
-    bool b_connected = false;
-    int connects = 0;
-    while (air.now() < SampleTime{30} * 48000 && !(a_connected && b_connected)) {
+    End end_a;
+    End end_b;
+    while (air.now() < SampleTime{30} * 48000 && !(end_a.up && end_b.up) && !a.stuck && !b.stuck) {
         air.run(4800);
-        connects += connectsOf(a.core, a_connected) + connectsOf(b.core, b_connected);
+        end_a.take(a.core);
+        end_b.take(b.core);
     }
-    CHECK(a_connected && b_connected && connects == 2);
+    CHECK(!a.stuck && !b.stuck);
+    CHECK(end_a.up && end_b.up && end_a.connects == 1 && end_b.connects == 1);
+    CHECK(!end_a.failed && !end_b.failed);
     CHECK(a.core.droppedSamples() == 0 && b.core.droppedSamples() == 0);
     a.core.stop();
     a.core.stop();  // twice is harmless; b stops in its destructor
+}
+
+}  // namespace ultra::engine
+
+namespace ultra::engine {
+
+ULTRA_TEST(aThreadedStationRestartsAndCatchesUp) {
+    const sim::StationConfig config = radio();
+    StationCore core(threaded("VE2ABC", config, 1));
+    std::array<float, 480> heard{};
+    std::array<float, 480> played{};
+    core.start();
+    (void)core.period(heard, played);
+    CHECK(waitCaughtUp(core));
+    core.stop();
+    core.start();  // stop() woke the workers; that leaves nothing behind to wait for
+    (void)core.period(heard, played);
+    CHECK(waitCaughtUp(core));
+    CHECK(core.droppedSamples() == 0);
+}
+
+ULTRA_TEST(aReceiverTenSecondsBehindIsAFaultNotAGap) {
+    // The workers have not started: the 10 s ring fills, then every later sample is dropped and
+    // counted - none goes in after a gap. Once running, the station still catches up.
+    const sim::StationConfig config = radio();
+    StationCore core(threaded("VE2ABC", config, 1));
+    std::array<float, 480> heard{};
+    std::array<float, 480> played{};
+    for (int p = 0; p < 1002; ++p)
+        (void)core.period(heard, played);
+    CHECK(core.droppedSamples() == 2U * 480U);
+    core.start();
+    CHECK(waitCaughtUp(core));
+    (void)core.period(heard, played);  // still dropped: the fault stands
+    CHECK(core.droppedSamples() == 3U * 480U);
+    CHECK(waitCaughtUp(core));
 }
 
 }  // namespace ultra::engine

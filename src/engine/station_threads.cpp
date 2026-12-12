@@ -41,20 +41,24 @@ void StationCore::Impl::wakeControl() {
 bool StationCore::Impl::periodThreads(std::span<const float> heard, std::span<float> played) {
     SampleTime expected = 0;
     (void)first_period.compare_exchange_strong(expected, static_cast<SampleTime>(heard.size()));
+    assert(static_cast<SampleTime>(heard.size()) == first_period.load(std::memory_order_relaxed));
     const SampleTime start = card_now.load(std::memory_order_relaxed);
     // A half-duplex radio hears nothing from its key until it hears again (air time).
     std::array<float, kMaskBlock> block{};
-    for (std::size_t from = 0; from < heard.size(); from += kMaskBlock) {
+    std::size_t queued = 0;
+    for (std::size_t from = 0; from < heard.size() && !overflowed; from += kMaskBlock) {
         const std::size_t n = std::min(kMaskBlock, heard.size() - from);
         for (std::size_t i = 0; i < n; ++i) {
             const SampleTime at = start + static_cast<SampleTime>(from + i);
             block[i] = playout.deaf(airOf(at)) ? 0.0F : heard[from + i];
         }
         const std::size_t pushed = heard_ring.pushSome(std::span<const float>(block.data(), n));
-        dropped.fetch_add(n - pushed, std::memory_order_relaxed);
+        queued += pushed;
+        overflowed = pushed < n;
     }
-    heard_written.fetch_add(heard.size(), std::memory_order_release);
-    heard_written.notify_all();
+    dropped.fetch_add(heard.size() - queued, std::memory_order_relaxed);
+    heard_written.fetch_add(static_cast<SampleTime>(queued), std::memory_order_release);
+    bump(rx_wake);
     const bool ptt = playout.period(start, played);
     card_now.store(start + static_cast<SampleTime>(heard.size()), std::memory_order_release);
     wakeControl();
@@ -64,7 +68,6 @@ bool StationCore::Impl::periodThreads(std::span<const float> heard, std::span<fl
 void StationCore::Impl::receiverLoop(const std::stop_token& stop) {
     std::vector<float> chunk(kReceiverChunk);
     std::vector<rx::RxEvent> found;
-    SampleTime consumed = 0;  // the stream position of the next sample
     std::uint64_t seen = 0;
     // The receiver alone pushes, so room only grows while it waits; control drains every step.
     const auto hand = [this, &stop](RxItem&& item) {
@@ -73,19 +76,18 @@ void StationCore::Impl::receiverLoop(const std::stop_token& stop) {
         (void)rx_out.tryPush(std::move(item));
     };
     while (!stop.stop_requested()) {
-        heard_written.wait(seen, std::memory_order_acquire);
-        seen = heard_written.load(std::memory_order_acquire);
+        rx_wake.wait(seen, std::memory_order_acquire);
+        seen = rx_wake.load(std::memory_order_acquire);
         while (const std::size_t n = heard_ring.popSome(chunk)) {
             AcceptanceRequest request;
             while (acceptance_out.tryPop(request))
-                receiver.setAcceptance(acceptanceFor(request.kind, me, request.peer), consumed);
+                receiver.setAcceptance(acceptanceFor(request.kind, me, request.peer), request.from);
             found.clear();
             receiver.push(std::span(chunk).first(n), found);
-            consumed += static_cast<SampleTime>(n);
+            rx_consumed += static_cast<SampleTime>(n);
             for (rx::RxEvent& event : found)
-                hand(RxItem{std::move(event), 0, 0});
-            hand(RxItem{std::nullopt, airOf(receiver.decidedThrough()), 0});
-            heard_consumed.fetch_add(n, std::memory_order_release);
+                hand(RxItem{std::move(event), 0, 0, rx_consumed});
+            hand(RxItem{std::nullopt, airOf(receiver.decidedThrough()), 0, rx_consumed});
             wakeControl();
         }
     }
@@ -101,13 +103,20 @@ void StationCore::Impl::controlThreaded() {
         startSession(period);
     }
     const SampleTime card = card_now.load(std::memory_order_acquire);
+    const std::uint64_t sent_commands = commands_sent.load(std::memory_order_acquire);
     items.clear();
+    SampleTime through = control_through.load(std::memory_order_relaxed);
     RxItem item;
     while (rx_out.tryPop(item)) {
         item.at = card;
+        through = std::max(through, item.consumed);
         items.push_back(std::move(item));
     }
     controlStep(items, card, card + 2 * period_size);
+    // Published once the step is done: what caughtUp() compares.
+    control_through.store(through, std::memory_order_release);
+    commands_done.store(sent_commands, std::memory_order_release);
+    control_card.store(card, std::memory_order_release);
 }
 
 void StationCore::Impl::controlLoop(const std::stop_token& stop) {
@@ -116,15 +125,18 @@ void StationCore::Impl::controlLoop(const std::stop_token& stop) {
         wake.wait(seen, std::memory_order_acquire);
         seen = wake.load(std::memory_order_acquire);
         controlThreaded();
-        wake_done.store(seen, std::memory_order_release);
     }
 }
 
+// Every sample queued so far has been through the receiver and its results through a finished
+// control step, which also saw the card's latest position and every command queued.
 bool StationCore::Impl::caughtUp() const {
-    const std::uint64_t wanted = wake.load(std::memory_order_acquire);
-    return heard_consumed.load(std::memory_order_acquire) ==
+    return control_card.load(std::memory_order_acquire) ==
+               card_now.load(std::memory_order_acquire) &&
+           control_through.load(std::memory_order_acquire) ==
                heard_written.load(std::memory_order_acquire) &&
-           rx_out.size() == 0 && wake_done.load(std::memory_order_acquire) == wanted;
+           commands_done.load(std::memory_order_acquire) ==
+               commands_sent.load(std::memory_order_acquire);
 }
 
 void StationCore::start() {
@@ -139,7 +151,7 @@ void StationCore::stop() {
     if (!s.control_thread.joinable()) return;
     s.receiver_thread.request_stop();
     s.control_thread.request_stop();
-    bump(s.heard_written);
+    bump(s.rx_wake);
     bump(s.wake);
     s.receiver_thread.join();
     s.control_thread.join();

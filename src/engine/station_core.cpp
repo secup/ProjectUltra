@@ -158,15 +158,13 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
     const session::Acceptance kind = calls->acceptance();
     const wire::StationHash peer = calls->peer();
     if (kind == acceptance && peer == acceptance_peer) return;
-    acceptance = kind;
-    acceptance_peer = peer;
     if (settings.threading == Threading::Inline) {
         receiver.setAcceptance(acceptanceFor(kind, me, peer), from);
-        return;
+    } else if (!acceptance_out.tryPush(AcceptanceRequest{kind, peer, from})) {
+        return;  // the receiver is behind: the next step tries again
     }
-    const bool queued = acceptance_out.tryPush(AcceptanceRequest{kind, peer});
-    assert(queued);  // one per call state change; the receiver drains it every push
-    (void)queued;
+    acceptance = kind;
+    acceptance_peer = peer;
 }
 
 // Whether Playout, which keys in the last period that still lets the frames start on time, keys a
@@ -244,20 +242,21 @@ bool StationCore::period(std::span<const float> heard, std::span<float> played) 
     Impl& s = *impl_;
     // The announced deaf-after holds for one period size only.
     assert(played.size() == heard.size());
-    assert(s.period_size == 0 || static_cast<SampleTime>(heard.size()) == s.period_size ||
-           s.settings.threading == Threading::Threads);
     if (s.settings.threading == Threading::Threads) return s.periodThreads(heard, played);
+    assert(s.period_size == 0 || static_cast<SampleTime>(heard.size()) == s.period_size);
     return s.periodInline(heard, played);
 }
 
 bool StationCore::call(const wire::Callsign& to) {
     const bool queued = impl_->commands.tryPush(Command{to});
+    if (queued) impl_->commands_sent.fetch_add(1, std::memory_order_release);
     impl_->wakeControl();
     return queued;
 }
 
 bool StationCore::hangUp() {
     const bool queued = impl_->commands.tryPush(Command{std::nullopt});
+    if (queued) impl_->commands_sent.fetch_add(1, std::memory_order_release);
     impl_->wakeControl();
     return queued;
 }

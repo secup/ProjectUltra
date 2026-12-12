@@ -31,17 +31,20 @@ inline constexpr SampleTime kVoxLeadInMargin = 480;  // 10 ms beyond the attack
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
-// time). `at` is when control may see it: Inline, the decode bound after the period.
+// time) and the stream it has consumed. `at` is when control may see it: Inline, the decode bound
+// after the period.
 struct RxItem {
     std::optional<rx::RxEvent> event;
     SampleTime decided_through = 0;
     SampleTime at = 0;
+    SampleTime consumed = 0;
 };
 
 // What session accepts now, for the receiver thread to apply at its next push.
 struct AcceptanceRequest {
     session::Acceptance kind = session::Acceptance::None;
     wire::StationHash peer = wire::kNoStation;
+    SampleTime from = 0;  // the stream sample from which it holds
 };
 
 // An operator command, in order: a callsign to call, or none to hang up.
@@ -95,13 +98,20 @@ struct StationCore::Impl {
     // Threads.
     audio::SpscQueue<float> heard_ring{480000};              // callback -> receiver: 10 s
     audio::SpscQueue<RxItem> rx_out{1024};                   // receiver -> control
-    audio::SpscQueue<AcceptanceRequest> acceptance_out{16};  // control -> receiver
+    audio::SpscQueue<AcceptanceRequest> acceptance_out{64};  // control -> receiver
     std::atomic<SampleTime> first_period{0};                 // set by the first callback
-    std::atomic<std::uint64_t> heard_written{0};             // samples into heard_ring
-    std::atomic<std::uint64_t> heard_consumed{0};            // samples through the receiver
-    std::atomic<std::uint64_t> dropped{0};                   // samples heard_ring had no room for
-    std::atomic<std::uint64_t> wake{0};                      // control's work counter
-    std::atomic<std::uint64_t> wake_done{0};                 // the count control has handled
+    std::atomic<SampleTime> heard_written{0};                // samples into heard_ring
+    // After a sample heard_ring had no room for, nothing more goes in: the receiver never sees a
+    // gap inside its stream. A fault the frontend shows (droppedSamples).
+    bool overflowed = false;                      // the callback's
+    std::atomic<std::uint64_t> dropped{0};        // samples heard_ring had no room for
+    SampleTime rx_consumed = 0;  // the receiver thread's: the stream position of its next sample
+    std::atomic<std::uint64_t> rx_wake{0};        // the receiver's work counter
+    std::atomic<std::uint64_t> wake{0};           // control's work counter
+    std::atomic<SampleTime> control_through{0};   // stream control has taken all results of
+    std::atomic<SampleTime> control_card{0};      // the card position of control's last step
+    std::atomic<std::uint64_t> commands_sent{0};  // commands queued by the frontend
+    std::atomic<std::uint64_t> commands_done{0};  // commands control has carried out
     std::jthread receiver_thread;
     std::jthread control_thread;
 };
