@@ -690,6 +690,21 @@ of 3 (flat z -0.28 / 0.45, swinging 10.3 / 11.0; design mean 8.1-8.6, sd 1.1-2.3
 
 ---
 
+## 2026-12-11: The OFDM fading reading counts its static profile's own noise (BUG-OFDM-Z-PROFILE-VARIANCE)
+
+**What broke:** an OFDM frame's temporal z (the profiled fading reading over its standard error, the
+evidence the channel class pools) was over-dispersed early in every session: on AWGN the GUI read sd
+1.61 and 8 of 100 frames above 3, so a short session's windows read FADING on a clean channel.
+**Root cause:** the reading divides each carrier by the session's static profile, a mean over K frames,
+and its variance ignored the profile's estimation noise (~1/K).
+**What changed:** `src/ofdm/fading_index.hpp`: `SessionIndex` accumulates each folded frame's per-carrier
+Var(q) beside the profile; `reading()` passes each carrier's relative profile variance to
+`frameReading`, whose per-carrier variance adds (m S_k)^2 Var(S_k) / S_k^2. The single-frame index (no
+profile) is unchanged bit for bit.
+**Verification:** CTest FadingIndex A7 (new; failed on the old code: sd up to 2.59, 41 of 600 above 3);
+ctest 253/253 (clean build, on main b9b0c07f). GUI A/B against main + the gate fix (AWGN 10/15, Good 5/10/15, Moderate 20 dB, seeds 1-3, 8 KB, 7.3 Hz; 36 runs, all PASS): time per case summed over seeds, base / fix: AWGN 10 179 / 176 s, AWGN 15 154 / 154, Good 5 394 / 373, Good 10 263 / 265, Good 15 209 / 201, Moderate 20 163 / 163 (no throughput regression). AWGN OFDM z: mean 0.48 sd 1.64, 8 of 105 above 3 -> mean -0.01 sd 1.24, 1 of 104; the session class's window looks reading FADING on AWGN 26 of 105 -> 0 of 104; Good / Moderate still FADING on every window from the first frame (Good 5 seed 1: 61 of 64 looks, was 69 of 69). Replay corpus: run on mac (the recordings live there).
+
+---
 
 ## 2026-12-11: MC-DPSK frames carry temporal fading evidence on one scale: z and its design-channel triple (INV-MCDPSK-TEMPORAL-Z-001)
 

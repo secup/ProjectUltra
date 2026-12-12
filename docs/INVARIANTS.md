@@ -2914,7 +2914,10 @@ c = C1 / m^2, C1 = mean over adjacent pairs of (R_k - Rbar)(R_{k+1} - Rbar) plus
 mean-subtraction bias (sum of the pair's noise variances / n - sum of all / n^2), m = mean of
 w_k (P_k - s2), with P_k = |X_k|^2, R_k = w_k P_k and s2 the variance of X_k measured from the LTS pair
 difference with its common phase removed; its noise variance is sum over pairs of v_k v_{k+1} / pairs^2
-/ m^4, v_k = w_k^2 (2 P_k s2 - s2^2). The weights w_k = 1 / S_k divide out the session's STATIC carrier
+/ m^4, v_k = w_k^2 (2 P_k s2 - s2^2 + (m S_k)^2 Var(S_k) / S_k^2) - the last term the static profile's
+own estimation noise (Var(S_k) = sum over its K frames of Var(q) / K^2, Var(q) = (2 P s2 - s2^2) / m^2;
+first order in S's relative error), without which a frame read against a 1-3 frame profile reported
+its z = c / sqrt(var) with sd 1.6-2.6 on a flat channel (BUG-OFDM-Z-PROFILE-VARIANCE, 2026-12-11). The weights w_k = 1 / S_k divide out the session's STATIC carrier
 power profile S_k: the mean of the frame-normalized, noise-debiased powers of the EVIDENCE frames at least
 one ITU Good design coherence time (`coherenceTimeMsForDoppler(kGoodHFDesignDopplerHz)`, 4.23 s) older
 than the frame measured; w_k = 1 while no such frame exists; a carrier whose static response puts it
