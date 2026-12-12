@@ -1,17 +1,16 @@
 name: ci
 
 on:
-  # A PR's branch is built by its pull_request run alone (on the PR merged into v2): building
-  # its pushes too ran every job twice.
+  # Once per merge, on v2 itself: a check after the pre-merge gate (SPEC, Pull requests), which
+  # the owners run locally on the integration branch. A release, or anyone, can run it by hand.
   push:
-    branches: [v2]
-  pull_request:
     branches: [v2]
   workflow_dispatch:
 
+# Runs on v2 queue rather than cancel: each merge's check must finish (SPEC, Pull requests).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:
