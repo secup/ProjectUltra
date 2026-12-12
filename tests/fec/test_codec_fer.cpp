@@ -3,6 +3,8 @@
 // count, so a seed's luck cannot fail it while a lost decibel does.
 
 #include <algorithm>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -20,7 +22,6 @@ struct Trial {
     double ebn0_db;
     int frames;
     std::uint64_t seed;
-    KnownBits known = {};
 };
 
 // Frames the decoder failed to return exactly, out of trial.frames.
@@ -34,17 +35,49 @@ int failures(const Trial& trial) {
     for (int f = 0; f < trial.frames; ++f) {
         for (auto& b : block)
             b = source.byte();
-        for (std::size_t i = 0; i < trial.known.mask.size(); ++i) {
-            const std::uint8_t mask = trial.known.mask[i];
-            block[i] =
-                static_cast<std::uint8_t>((block[i] & ~mask) | (trial.known.values[i] & mask));
-        }
         codec.encode(block, air);
         const auto llrs = test::bpskAwgn(air, trial.spec, trial.ebn0_db, source);
-        codec.decode(llrs, test::checkFor(block), info, trial.known);
+        codec.decode(llrs, test::checkFor(block), info);
         failed += info == block ? 0 : 1;
     }
     return failed;
+}
+
+struct PairedFailures {
+    int without = 0;  // decoded free
+    int with = 0;     // decoded with the known bits
+};
+
+// Frames whose known bits are `known`'s (the rest random) decoded twice on the same noisy LLRs:
+// free, and with the known bits. Paired, the two counts differ by the side information alone.
+PairedFailures pairedFailures(const Trial& trial, KnownBits known) {
+    Codec codec(trial.spec);
+    test::Gaussian source(trial.seed);
+    std::vector<std::uint8_t> block(trial.spec.info_bits / 8);
+    std::vector<std::uint8_t> air(trial.spec.air_bits / 8);
+    std::vector<std::uint8_t> info(block.size());
+    PairedFailures failed;
+    for (int f = 0; f < trial.frames; ++f) {
+        for (std::size_t i = 0; i < block.size(); ++i) {
+            const auto random = source.byte();
+            block[i] = static_cast<std::uint8_t>((random & ~known.mask[i]) |
+                                                 (known.values[i] & known.mask[i]));
+        }
+        codec.encode(block, air);
+        const auto llrs = test::bpskAwgn(air, trial.spec, trial.ebn0_db, source);
+        codec.decode(llrs, test::checkFor(block), info);
+        failed.without += info == block ? 0 : 1;
+        codec.decode(llrs, test::checkFor(block), info, known);
+        failed.with += info == block ? 0 : 1;
+    }
+    return failed;
+}
+
+std::size_t knownCount(std::span<const std::uint8_t> mask) {
+    std::size_t count = 0;
+    for (const std::uint8_t byte : mask)
+        count += static_cast<std::size_t>(std::popcount(byte));
+    return count;
 }
 
 }  // namespace
@@ -67,26 +100,29 @@ ULTRA_TEST(controlFramesMatchTheirMeasurement) {
 }
 
 ULTRA_TEST(knownBitsLowerTheErrorRate) {
-    // The same frames decoded with and without what the receiver knows. The descriptor's 72-bit
-    // prefix of a 160-bit block, and a ConnectAck's scattered 280 of 320 (every byte known but five
-    // spread through it and the CRC's four).
-    const std::vector<std::uint8_t> values = {
-        0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
-        0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01, 0x02, 0x03, 0x04, 0x05,
-        0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x20};
+    // Each frame decoded on the same noisy LLRs free and with what the receiver knows: the
+    // descriptor's 72-bit prefix of a 160-bit block, and a ConnectAck awaited by its caller, every
+    // byte known but its five field bytes and the CRC's four (248 of 320; the unknown bits random,
+    // since fec's check here is the block itself). Measured, 400 frames: the ConnectAck 30 vs 399
+    // failures at -1.0 dB, about 2 dB at 10 % FER (2.6 dB at 50 %); the prefix 26 vs 159 at 0.5 dB,
+    // about 0.8 dB.
+    std::vector<std::uint8_t> values(40);
+    for (std::size_t i = 0; i < values.size(); ++i)
+        values[i] = static_cast<std::uint8_t>(0x9D * i + 7);
     std::vector<std::uint8_t> prefix(20, 0x00);
     std::fill(prefix.begin(), prefix.begin() + 9, std::uint8_t{0xFF});
-    const std::span<const std::uint8_t> short_values = std::span(values).first(20);
-    const int without = failures({{160, 648}, 0.5, 300, 8, {}});
-    const int with = failures({{160, 648}, 0.5, 300, 8, {short_values, prefix}});
-    CHECK(with < without / 2);
+    CHECK(knownCount(prefix) == 72);
+    const PairedFailures short_frames =
+        pairedFailures({{160, 648}, 0.5, 300, 8}, {std::span(values).first(20), prefix});
+    CHECK(short_frames.without >= 80 && short_frames.with <= 45);
 
-    std::vector<std::uint8_t> scattered(40, 0xFF);
+    std::vector<std::uint8_t> connect_ack(40, 0xFF);
     for (const std::size_t unknown : {19U, 20U, 21U, 22U, 23U, 36U, 37U, 38U, 39U})
-        scattered[unknown] = 0x00;
-    const int long_without = failures({{320, 1296}, -1.0, 200, 9, {}});
-    const int long_with = failures({{320, 1296}, -1.0, 200, 9, {values, scattered}});
-    CHECK(long_with < long_without / 2);
+        connect_ack[unknown] = 0x00;
+    CHECK(knownCount(connect_ack) == 248);
+    const PairedFailures long_frames =
+        pairedFailures({{320, 1296}, -1.0, 200, 9}, {values, connect_ack});
+    CHECK(long_frames.without >= 180 && long_frames.with <= 40);
 }
 
 }  // namespace ultra::fec
