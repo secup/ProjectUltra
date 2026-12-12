@@ -79,7 +79,10 @@ void CallControl::call(const wire::Callsign& peer) {
 
 void CallControl::hangUp() {
     if (state_ == CallState::Idle) return;
-    const bool connected = state_ == CallState::Connected;
+    // An answer already on the air will connect the caller: it gets a Disconnect, as a call that
+    // is up does. An answer not yet taken dies with the exchange, unsent.
+    const bool answer_on_air = state_ == CallState::Answered && onAir(JobKind::ConnectAck);
+    const bool connected = state_ == CallState::Connected || answer_on_air;
     endExchange();
     if (connected) queue(JobKind::Disconnect, wire::Disconnect{}, peer_free_at_);
     emit(CallEventKind::Disconnected);
@@ -191,7 +194,7 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     // the end of the Connect just heard, with no retry before it. A Connect of ours taken but not
     // yet reported is on the air now, after the one heard began: the peer may be answering it.
     // Ours on the air: its report sets the deadline, from its end - none may run out before.
-    if (connectOnAir()) {
+    if (onAir(JobKind::Connect)) {
         deadline_.reset();
         return;
     }
@@ -204,9 +207,9 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     sendConnect(peer_free_at_);
 }
 
-bool CallControl::connectOnAir() const {
-    return std::any_of(taken_.begin(), taken_.end(), [this](const Taken& t) {
-        return t.kind == JobKind::Connect && t.exchange == exchange_;
+bool CallControl::onAir(JobKind kind) const {
+    return std::any_of(taken_.begin(), taken_.end(), [this, kind](const Taken& t) {
+        return t.kind == kind && t.exchange == exchange_;
     });
 }
 
@@ -257,6 +260,7 @@ void CallControl::advance(SampleTime decided_through) {
 }
 
 void CallControl::timeOut(SampleTime decided_through) {
+    const SampleTime deadline = *deadline_;
     deadline_.reset();
     if (attempt_ >= settings_.attempts) {
         endExchange();
@@ -264,9 +268,16 @@ void CallControl::timeOut(SampleTime decided_through) {
         emit(CallEventKind::CallFailed);
         return;
     }
-    // The retry waits, cancellable, in one of kBackoffSlots exchange-long slots.
+    // The retry waits, cancellable, in one of kBackoffSlots exchange-long slots counted from the
+    // first moment it may key: never before an answer we missed could have ended and its sender
+    // heard again. That answer started by the deadline and lasts a long frame at most; its
+    // sender's deaf-after is unknown here (unheard), so the wire's bound stands in for it. Air
+    // time, not decision progress, which jumps as the receiver's pending chirps resolve. The
+    // slots stay a whole exchange apart, so two callers on different slots never overlap.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
-    retry_at_ = decided_through + slot * exchangeSamples();
+    const SampleTime answerer_hears =
+        deadline + longFrameSamples(modulation_) + kMaxDeafAfterMs * kSamplesPerMs + kReplyGuard;
+    retry_at_ = std::max(decided_through, answerer_hears) + slot * exchangeSamples();
 }
 
 SampleTime CallControl::exchangeSamples() const {
