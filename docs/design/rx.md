@@ -128,8 +128,14 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
 - **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
   after four Connects is the operator's to retry); one extra decode per refused shape, only when
   something matches. The CRC judges every decode.
-- A held reception read as the wrong shape also matches its own copy (the same audio misread the
-  same way): that join costs a decode and fails its CRC.
+- **Only refused frames are held.** A candidate's refused readings wait in it, and reach the
+  combiner only when every shape is refused. A frame that decodes as its longer shape was first
+  misread as each shorter one, and a chirp found inside a decoded frame is its payload: held, their
+  readings would push real copies out (3 per shape). Measured: a DBPSK control frame at -8 dB, sent
+  again after three long 16-FSK frames that decoded, joined its first copy in 5 of 12 seeds, 0 of 12
+  when the misreadings were held (Codex found it for the interior chirp).
+- A held reception of a refused frame, read as the wrong shape, also matches its own copy (the same
+  audio misread the same way): that join costs a decode and fails its CRC.
 
 `frame_probe sim --copies C` (each frame sent C times in a row, `sim::Air`, peak control, 10
 frames, seed 5), frames decoded by any reception with 1 / 2 / 3 copies; on AWGN a second
@@ -179,7 +185,8 @@ and a payload of zeros reads none (-inf, not 0 / 0); noise alone gives no event;
 over 40 s; two 16-FSK frames at 10 dB whose first holds a false chirp give exactly their two events,
 and two frames sent back to back both decode;
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
-three times at -15 dB decodes only by joining receptions. One frame's channel SNR is checked within
+three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB, sent again after three long 16-FSK
+frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
 4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
 scale errors of several dB.
 `tests/rx/test_receiver_progress.cpp`: two frames, B's acceptance set at B's chirp start, before
