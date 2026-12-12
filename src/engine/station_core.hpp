@@ -9,6 +9,7 @@
 #include <span>
 
 #include "audio/playout.hpp"
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/station.hpp"
@@ -30,6 +31,10 @@ struct StationSettings {
     double peak = 0.5;  // the transmit analytic envelope's largest value, in full scale
     audio::KeyingTiming keying;
     Threading threading = Threading::Inline;
+    // The longest the receiver may take to emit a frame's event after the frame's last sample
+    // arrived (C_max). Inline holds every RxEvent this long before control sees it, so a reply
+    // timed too tightly for a real station's threads fails in the simulator too.
+    SampleTime decode_bound = 0;
 };
 
 enum class StationEventKind : std::uint8_t {
@@ -44,7 +49,11 @@ struct StationEvent {
     StationEventKind kind;
     SampleTime at;  // on this station's clock
     wire::Callsign peer;
-    rx::FrameEvidence evidence;  // the frame behind the event, where there is one
+    // The frame behind the event, where there is one: decoded or failed, its modulation and its
+    // measurements.
+    rx::RxEventKind frame_kind;
+    Modulation modulation;
+    rx::FrameEvidence evidence;
 };
 
 class StationCore {

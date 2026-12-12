@@ -1,11 +1,16 @@
 #pragma once
 
 // The transmit side of the audio callback: plays one key-down at a time into the card's periods,
-// asserts PTT around it, and reports when it actually went out (docs/design/audio.md).
+// keys the radio around it, and reports when it was on the air and when the station can hear
+// again (docs/design/audio.md).
 //
-// Threads: the control thread calls submit() and takeReport(); the audio callback calls period().
-// They meet only in lock-free queues, and the audio callback never allocates or frees: a spent
-// key-down's buffer travels back in its report, to be freed on the control thread.
+// Times. The callback sees card positions; a sample written at position p reaches the radio at
+// p + output_latency. Every time this class reports is that air time, on the station's clock:
+// what the peer hears and what the session announces.
+//
+// Threads: the control thread calls submit() and takeReport(); the audio callback calls period()
+// and deaf(). They meet only in lock-free queues, and the callback never allocates or frees: a
+// spent key-down's buffer travels back in its report, to be freed on the control thread.
 
 #include <cstddef>
 #include <cstdint>
@@ -22,24 +27,33 @@ enum class KeyingMethod : std::uint8_t {
     Vox,  // the radio keys on the audio itself; the modem never asserts PTT
 };
 
+// The radio and card as the operator configured them (the same quantities sim::KeyingConfig
+// models), in samples.
 struct KeyingTiming {
     KeyingMethod method = KeyingMethod::Ptt;
-    // PTT: asserted this long before the first audio sample (command latency + the radio's T/R
-    // and PA delay), and held this long after the last.
-    SampleTime ptt_lead = 0;
-    SampleTime ptt_tail = 0;
+    SampleTime output_latency = 0;   // card position -> the radio's audio input
+    SampleTime command_latency = 0;  // PTT: the PTT line or CAT command -> the radio
+    SampleTime tx_delay = 0;         // PTT: keyed -> audio reaches the air (T/R relay, PA)
+    SampleTime ptt_tail = 0;         // PTT: held after the last audio sample
+    SampleTime vox_attack = 0;       // VOX: audio the radio swallows before it keys
+    SampleTime vox_hang = 0;         // VOX: keyed after the last non-zero sample
+    SampleTime rx_recovery = 0;      // released -> the receiver hears again
 };
 
 struct KeyDown {
-    SampleTime not_before = 0;  // the first sample its audio may start at (ptt_lead before it)
+    // The first sample of its frames on the air may not come before this.
+    SampleTime not_before = 0;
+    // VOX: the samples of `audio` before the frames, which key the radio (tx::voxLeadIn).
+    std::size_t lead_in = 0;
     std::vector<float> audio;
 };
 
-// What happened to one key-down, in the station's sample clock.
+// What happened to one key-down, in air time on the station's clock.
 struct KeyDownReport {
-    SampleTime first_audio;    // its first sample went out here
-    SampleTime last_audio;     // and its last here
-    SampleTime released;       // PTT released (Vox: last_audio)
+    SampleTime frame_start;    // the frames' first sample on the air
+    SampleTime frame_end;      // one past their last
+    SampleTime released;       // the transmitter is off the air
+    SampleTime hears_again;    // the receiver hears again: released + rx_recovery
     std::vector<float> spent;  // the key-down's buffer, to free off the callback
 };
 
@@ -52,15 +66,20 @@ class Playout {
     bool submit(KeyDown&& key_down);
     bool takeReport(KeyDownReport& report);
 
-    // Audio callback: the period that starts at sample `now`. Fills `played` (zeros outside a
-    // key-down) and returns the PTT line for the period.
+    // Audio callback: the period that starts at card position `now`. Fills `played` (zeros
+    // outside a key-down) and returns the PTT line for the period.
     bool period(SampleTime now, std::span<float> played);
+
+    // Audio callback: the station's receiver is deaf at air time `t` (keyed, or not yet
+    // recovered).
+    bool deaf(SampleTime t) const;
 
     // Audio callback: a key-down is keyed or waiting.
     bool busy() const;
 
    private:
-    void startNext(SampleTime now);
+    bool ptt() const { return timing_.method == KeyingMethod::Ptt; }
+    void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
     void finish(SampleTime released);
 
@@ -69,12 +88,14 @@ class Playout {
     SpscQueue<KeyDownReport> reports_;
     KeyDown current_;
     KeyDownReport report_{};
-    bool active_ = false;     // current_ holds a key-down
-    bool keyed_ = false;      // its PTT is up (Vox: its time has come)
-    bool reporting_ = false;  // report_ waits for room in reports_
-    SampleTime audio_start_ = 0;
-    std::size_t played_ = 0;  // samples of current_ played
-    SampleTime ptt_until_ = 0;
+    bool active_ = false;         // current_ holds a key-down
+    bool keyed_ = false;          // its PTT is up (Vox: its time has come)
+    bool reporting_ = false;      // report_ waits for room in reports_
+    SampleTime audio_start_ = 0;  // card position of current_.audio[0]
+    std::size_t played_ = 0;      // samples of current_ played
+    SampleTime ptt_until_ = 0;    // card position PTT may fall at
+    SampleTime deaf_from_ = 0;    // air time the receiver went deaf
+    SampleTime deaf_until_ = 0;   // air time it hears again (when not keyed)
 };
 
 }  // namespace ultra::audio

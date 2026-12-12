@@ -52,8 +52,9 @@ robust connect, or 648 on the fast one.
 
 Kind fields, in order, one byte each unless noted:
 
-- **Connect:** waveform mask, forced rung, forced codewords, TX release (10 ms).
-- **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, TX release.
+- **Connect:** waveform mask, forced rung, forced codewords, deaf-after (how long after its frames end on the
+  air the sender hears again; 10 ms steps, rounded up).
+- **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, deaf-after.
 - **Ident:** none.
 - **ConnectNak:** reason.
 - **ModeChange:** rung, codewords, SNR, reason.

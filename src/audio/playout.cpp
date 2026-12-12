@@ -10,7 +10,7 @@ Playout::Playout(const KeyingTiming& timing, std::size_t queued)
     : timing_(timing), pending_(queued), reports_(queued) {}
 
 bool Playout::submit(KeyDown&& key_down) {
-    assert(!key_down.audio.empty());
+    assert(key_down.lead_in < key_down.audio.size());
     return pending_.tryPush(std::move(key_down));
 }
 
@@ -22,28 +22,43 @@ bool Playout::busy() const {
     return active_ || pending_.size() > 0;
 }
 
-void Playout::startNext(SampleTime now) {
+bool Playout::deaf(SampleTime t) const {
+    return t >= deaf_from_ && (keyed_ || t < deaf_until_);
+}
+
+void Playout::startNext(SampleTime now, SampleTime end) {
     if (!active_ && !reporting_ && pending_.tryPop(current_)) {
         active_ = true;
         keyed_ = false;
         played_ = 0;
     }
     if (!active_ || keyed_) return;
-    const bool ptt = timing_.method == KeyingMethod::Ptt;
-    // PTT rises only at a period's start, and the audio follows it by the lead.
-    if (ptt && now < current_.not_before - timing_.ptt_lead) return;
+    // Card position of the first frame sample if nothing else held it back.
+    const auto lead_in = static_cast<SampleTime>(current_.lead_in);
+    const SampleTime wanted = current_.not_before - timing_.output_latency - lead_in;
+    // The audio may follow the key by `lead`: under PTT, the command and the relay must reach the
+    // radio first (both start at a period's start; the audio is late by the card's output
+    // latency already). The radio keys in the last period that still lets the frames start on
+    // time, or at once when none does.
+    const SampleTime lead =
+        ptt() ? std::max<SampleTime>(
+                    0, timing_.command_latency + timing_.tx_delay - timing_.output_latency)
+              : 0;
+    if (end + lead <= wanted) return;
+    audio_start_ = std::max(wanted, now + lead);
+    deaf_from_ = ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency;
     keyed_ = true;
-    audio_start_ = std::max(current_.not_before, ptt ? now + timing_.ptt_lead : now);
 }
 
 void Playout::playInto(SampleTime now, std::span<float> played) {
+    const auto lead_in = static_cast<SampleTime>(current_.lead_in);
     for (std::size_t i = 0; i < played.size() && played_ < current_.audio.size(); ++i) {
         const SampleTime t = now + static_cast<SampleTime>(i);
         if (t < audio_start_) continue;
-        if (played_ == 0) report_.first_audio = t;
         played[i] = current_.audio[played_++];
         if (played_ == current_.audio.size()) {
-            report_.last_audio = t;
+            report_.frame_start = audio_start_ + lead_in + timing_.output_latency;
+            report_.frame_end = t + 1 + timing_.output_latency;
             ptt_until_ = t + 1 + timing_.ptt_tail;
         }
     }
@@ -51,7 +66,9 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
 
 void Playout::finish(SampleTime released) {
     report_.released = released;
+    report_.hears_again = released + timing_.rx_recovery;
     report_.spent = std::move(current_.audio);
+    deaf_until_ = report_.hears_again;
     active_ = false;
     keyed_ = false;
     reporting_ = true;
@@ -60,18 +77,18 @@ void Playout::finish(SampleTime released) {
 bool Playout::period(SampleTime now, std::span<float> played) {
     std::fill(played.begin(), played.end(), 0.0F);
     if (reporting_ && reports_.tryPush(std::move(report_))) reporting_ = false;
-    startNext(now);
+    const auto end = now + static_cast<SampleTime>(played.size());
+    startNext(now, end);
     if (!keyed_) return false;
     playInto(now, played);
-    const auto end = now + static_cast<SampleTime>(played.size());
-    const bool ptt = timing_.method == KeyingMethod::Ptt;
-    if (played_ < current_.audio.size()) return ptt;
-    if (!ptt) {
-        finish(report_.last_audio + 1);
+    if (played_ < current_.audio.size()) return ptt();
+    if (!ptt()) {
+        finish(report_.frame_end + timing_.vox_hang);
         return false;
     }
-    // PTT falls at the first period start at or after the tail's end.
-    if (end >= ptt_until_) finish(end);
+    // PTT falls at the first period start at or after the tail's end; the radio follows when
+    // the command reaches it.
+    if (end >= ptt_until_) finish(end + timing_.command_latency);
     return true;
 }
 

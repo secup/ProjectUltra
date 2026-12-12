@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -21,8 +23,23 @@ ULTRA_TEST(aJobIsItsFramesBackToBack) {
     const std::vector<float> second =
         robustFrame(Modulation::Dqpsk, job.frames[1].air, dpsk_bits, 0.5);
     expected.insert(expected.end(), second.begin(), second.end());
-    CHECK(renderJob(job, 0.5) == expected);
-    CHECK(renderJob(TxJob{}, 0.5).empty());
+    CHECK(renderJob(job, 0.5, 0) == expected);
+    CHECK(renderJob(TxJob{}, 0.5, 0).empty());
+    // A VOX lead-in goes ahead of the frames.
+    const std::vector<float> with_lead_in = renderJob(job, 0.5, 960);
+    CHECK(with_lead_in.size() == expected.size() + 960);
+    CHECK(std::equal(expected.begin(), expected.end(), with_lead_in.begin() + 960));
+}
+
+ULTRA_TEST(theVoxLeadInIsARampedToneAtThePeak) {
+    const std::vector<float> tone = voxLeadIn(1200, 0.5);
+    CHECK(tone.size() == 1200);
+    CHECK(tone.front() == 0.0F);
+    CHECK(std::fabs(tone.back()) < 1e-3F);
+    float largest = 0.0F;
+    for (const float s : tone)
+        largest = std::max(largest, std::fabs(s));
+    CHECK_NEAR(largest, 0.5, 1e-3);
 }
 
 }  // namespace ultra::tx

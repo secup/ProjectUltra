@@ -83,7 +83,7 @@ class SpscQueue {
         return index + 1 == slots_.size() ? 0 : index + 1;
     }
 
-    std::vector<T> slots_;  // one slot always empty: head == tail means empty
+    std::vector<T> slots_;              // one slot always empty: head == tail means empty
     std::atomic<std::size_t> head_{0};  // next to pop: the consumer's
     std::atomic<std::size_t> tail_{0};  // next to fill: the producer's
 };

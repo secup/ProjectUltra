@@ -15,7 +15,9 @@ the radio. It makes no DSP or protocol decision.
 - **`audio/playout.hpp`:** `Playout`, the transmit side of the callback.
   - `submit(KeyDown)` and `takeReport(KeyDownReport&)`: control thread;
   - `period(now, played) -> ptt`: callback.
-  - `KeyingTiming`: PTT or VOX, PTT lead and tail.
+  - `deaf(t)`: whether the receiver is deaf at air time `t`, for the engine to mute it;
+  - `KeyingTiming`: the radio and card as configured, in samples: output latency, PTT command
+    latency, T/R delay and tail, VOX attack and hang, receiver recovery.
 - **`audio/wav_file.hpp`:** WAV in and out, for recordings and the rig probe.
 
 The device backend (one portable audio library, SPEC 17) and CAT/RTS/DTR PTT follow in M8; the
@@ -23,18 +25,22 @@ simulator stands in for both until then.
 
 ## Playout
 
-- **A key-down starts at `not_before` or at the first period after it arrives, whichever is
-  later.**
-  - Under PTT, the line rises `ptt_lead` before its first sample. The lead covers the command's
-    latency and the radio's T/R relay and PA delay; audio inside it would be lost.
-  - PTT falls `ptt_tail` after the last sample.
-- **Under VOX the modem never asserts PTT.** The audio keys the radio, and the radio's VOX attack
-  eats the first part of it. How a VOX station spends that attack is decided with the session's
-  timing (docs/design/session.md); it is the reason a station must know its VOX delay.
-- **The report gives the first and last audio sample and the release, on the station's clock.**
-  The session times the peer's reply from the release, not from when it asked.
-- **One key-down at a time, in submission order.** A key-down can't overlap another or the
-  receiver: the station is half-duplex.
+- **Air time.** A sample written at card position p reaches the radio at p + output latency.
+  Every time Playout reports is an air time on the station's clock, and `not_before` is one too.
+- **PTT.** The command reaches the radio `command_latency` after it is asserted, and the relay and
+  PA take `tx_delay` more before audio reaches the air. PTT rises at a period's start: the last
+  one that still lets the frames start at `not_before`, or at once when none does. It falls at
+  the first period start at least `ptt_tail` after the last sample; the radio follows
+  `command_latency` later.
+- **VOX.** The modem never asserts PTT. A VOX key-down begins with a lead-in (`tx::voxLeadIn`: a
+  1500 Hz tone at the frame's peak, 5 ms ramps, `vox_attack` + 10 ms long) that keys the radio
+  and whose start the radio swallows; Playout places it so the frames themselves start at
+  `not_before`. The radio stays keyed `vox_hang` after the last sample.
+- **The report** gives the frames' first and last sample on the air, when the transmitter left the
+  air, and when the receiver hears again (`rx_recovery` later). The session announces the
+  difference as its deaf-after and times replies from the peer's; it has no VOX or PTT case.
+- **Deafness** runs from the radio keying until it hears again.
+- **One key-down at a time, in submission order.** A station is half-duplex.
 
 ## Invariants
 
