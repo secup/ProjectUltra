@@ -98,6 +98,20 @@ Moderate verdict would mispredict a lost descriptor's count.
   traced and replayed; logged only. Next: the binding's feed, then the consumers one per slice (entry
   pick, follow ladder, tone-ACK staircase, pacing/coherence, window/file-block sizing, the wire byte as a
   class: the data sender has no frame evidence of its own, BUG-SENDER-FADING-NEVER-MEASURED).
+  OFDM z's power, measured (GUI, 2026-12-11, 8 KB, 7.3 Hz): FADING on every window look from the first
+  OFDM frame on Good 8/15 and Moderate 20 (z median 5-92). But its null is off on short sessions
+  (BUG-OFDM-Z-PROFILE-VARIANCE): no consumer acts on an OFDM-only contradiction of a carried AWGN
+  until that lands.
+
+### BUG-OFDM-Z-PROFILE-VARIANCE (open, 2026-12-11) — P2: an OFDM frame's temporal z is over-dispersed on a short session
+**Symptom.** GUI AWGN 10/15 dB, 6 runs, 100 OFDM frames: z mean 0.49, sd 1.61, 8 frames above 3 (the
+null's N(0, 1) expects ~0.13); AWGN 10 dB seed 6 read FADING on 13 of 20 window looks.
+**Mechanism.** `fading_index::frameReading` weights carrier k by 1/S_k, S_k the static profile's mean over
+K decorrelated frames; its variance counts the frame's own noise only, not the profile's (~1/K). Offline
+(production ModemEngine, 12 sessions of burst members at 12 dB, CFO 7.3 Hz): sd 1.65 with 0-3 frames in
+the profile, 1.14 at 12-15. **Fix:** on `win/ofdm-z-profile-var` (the profile's variance in the
+reading's; CTest FadingIndex A7). A smaller second effect, a positive mean with CFO at high SNR (25 dB,
+7.3 Hz, clipped: mean 0.79), fits inter-carrier leakage common to both LTS copies; measured after the fix.
 
 ### BUG-FADING-INDEX-IF-FILTER (open, 2026-12-11) — P2: a clean channel behind a real IF filter reads as fading
 **Mechanism.** The MC-DPSK CONNECT fading index adds the frequency CV of the per-carrier (per-tone)
