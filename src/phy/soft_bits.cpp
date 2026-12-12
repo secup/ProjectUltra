@@ -54,4 +54,27 @@ void marginalise(std::span<const double> metric, std::span<const std::size_t> la
     }
 }
 
+void SoftSymbols::reset(std::span<const std::size_t> group_labels, std::size_t bits,
+                        std::size_t groups) {
+    labels = group_labels;
+    bits_per_group = bits;
+    metric.assign(groups * group_labels.size(), 0.0);
+}
+
+void SoftSymbols::add(const SoftSymbols& other) {
+    assert(other.labels.size() == labels.size() && other.metric.size() == metric.size());
+    for (std::size_t i = 0; i < metric.size(); ++i)
+        metric[i] += other.metric[i];
+}
+
+void softBits(const SoftSymbols& symbols, std::span<float> llrs) {
+    const std::size_t hypotheses = symbols.labels.size();
+    const std::size_t groups = hypotheses > 0 ? symbols.metric.size() / hypotheses : 0;
+    assert(llrs.size() == groups * symbols.bits_per_group);
+    for (std::size_t g = 0; g < groups; ++g) {
+        marginalise(std::span(symbols.metric).subspan(g * hypotheses, hypotheses), symbols.labels,
+                    llrs.subspan(g * symbols.bits_per_group, symbols.bits_per_group));
+    }
+}
+
 }  // namespace ultra::phy

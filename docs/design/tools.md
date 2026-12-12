@@ -27,6 +27,9 @@ the same plan, so the reader knows every frame that was sent.
   radio, its ALC and PA, the path with `--fading`, `--dial-hz` and `--clock-ppm`, the receiving
   radio and card) and reads the recording: the prediction a real path is compared with. `--out`
   keeps the recording (a WAV, or a raw `.f32` by its extension).
+- `--copies C` sends every frame C times in a row, unchanged, as a retried frame is (both ends
+  must agree, like `--repeats`). The report counts each planned frame once, by any reception, and
+  how many first decoded by joining receptions (docs/design/rx.md).
 - `--require-all 1` makes `read` and `sim` exit 3 when a planned frame did not decode (CTests
   `frame_probe_sim`, `frame_probe_read` and their `_f32` pair: 10 dB, through a WAV file and a
   raw `.f32`).

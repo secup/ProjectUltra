@@ -40,7 +40,11 @@ class RobustDemodulator {
     FrameQuality demodulate(const RobustRead& read, std::span<const dsp::Complex> analytic,
                             std::span<float> llrs);
 
+    // The last frame's hypothesis metrics, what its soft bits came from.
+    const SoftSymbols& symbols() const { return *symbols_; }
+
    private:
+    const SoftSymbols* symbols_ = nullptr;
     Fsk16Demodulator fsk16_;
     DpskDemodulator dbpsk_{Modulation::Dbpsk};
     DpskDemodulator dqpsk_{Modulation::Dqpsk};

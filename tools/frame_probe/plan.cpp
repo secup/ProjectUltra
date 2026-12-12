@@ -57,7 +57,8 @@ std::vector<PlannedFrame> probePlan(std::size_t repeats) {
     return plan;
 }
 
-ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double gap_s) {
+ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double gap_s,
+                      std::size_t copies) {
     ProbeAudio audio;
     audio.samples.resize(static_cast<std::size_t>(kLeadS * kSampleRateHz));
     std::vector<fec::Codec> codecs;
@@ -68,13 +69,15 @@ ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double
         const rx::RobustShape& shape = kShapes[frame.shape].shape;
         std::vector<std::uint8_t> air(shape.code.air_bits / 8);
         codecs[frame.shape].encode(frame.info, air);
-        if (!audio.frame_starts.empty())
-            audio.samples.resize(audio.samples.size() +
-                                 static_cast<std::size_t>(gap_s * kSampleRateHz));
-        audio.frame_starts.push_back(audio.samples.size());
         const std::vector<float> samples =
             tx::robustFrame(shape.modulation, air, shape.code.air_bits, peak);
-        audio.samples.insert(audio.samples.end(), samples.begin(), samples.end());
+        for (std::size_t copy = 0; copy < copies; ++copy) {
+            if (!audio.frame_starts.empty())
+                audio.samples.resize(audio.samples.size() +
+                                     static_cast<std::size_t>(gap_s * kSampleRateHz));
+            audio.frame_starts.push_back(audio.samples.size());
+            audio.samples.insert(audio.samples.end(), samples.begin(), samples.end());
+        }
     }
     audio.samples.resize(audio.samples.size() + static_cast<std::size_t>(kLeadS * kSampleRateHz));
     return audio;

@@ -35,9 +35,11 @@ struct ProbeAudio {
 };
 
 // The plan on the air at `peak`: kLeadS of silence (a player starting, a radio keying), then each
-// frame after `gap_s` of silence, and kLeadS after the last.
+// frame `copies` times in a row (identical, as a retried frame is), each after `gap_s` of
+// silence, and kLeadS after the last.
 inline constexpr double kLeadS = 2.0;
-ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double gap_s);
+ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double gap_s,
+                      std::size_t copies);
 
 // The receiver's InfoCheck: the block is one of the plan's (context: the plan).
 bool plannedBlock(std::span<const std::uint8_t> info, const void* plan);

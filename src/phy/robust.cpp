@@ -26,9 +26,12 @@ FrameQuality RobustDemodulator::demodulate(const RobustRead& read,
     const SymbolGrid grid{.first = read.first,
                           .stride = static_cast<double>(kRobustSymbolSamples),
                           .count = robustSymbols(read.modulation, llrs.size())};
-    if (read.modulation == Modulation::Fsk16)
+    if (read.modulation == Modulation::Fsk16) {
+        symbols_ = &fsk16_.symbols();
         return fsk16_.demodulate(analytic, grid, read.cfo_hz, llrs);
+    }
     DpskDemodulator& dpsk = read.modulation == Modulation::Dbpsk ? dbpsk_ : dqpsk_;
+    symbols_ = &dpsk.symbols();
     return dpsk.demodulate(analytic, grid, read.cfo_hz, llrs, read.residual);
 }
 

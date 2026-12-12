@@ -99,6 +99,10 @@ FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
                                          std::span<float> llrs, ResidualCfo residual) {
     assert(grid.count >= 1 && llrs.size() == dpskBitsPerSymbol(modulation_) * (grid.count - 1));
     std::ranges::fill(llrs, 0.0f);
+    const std::span<const double> steps = stepsOf(modulation_);
+    const auto per_carrier = static_cast<std::size_t>(bitsPerSymbol(modulation_));
+    symbols_.reset(std::span(kStepLabels).first(steps.size()), per_carrier,
+                   (grid.count - 1) * kDpskCarriers);
     measure(analytic, grid, cfo_hz);
     const double residual_hz = residual == ResidualCfo::Remove ? residualCfoHz(grid) : 0.0;
     if (residual_hz != 0.0) measure(analytic, grid, cfo_hz + residual_hz);
@@ -126,22 +130,19 @@ FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
     double signal = 0.0;
     for (const RicianLaw& law : laws)
         signal += (law.a2 + law.v - noise_) / kDpskCarriers;
-    const std::span<const double> steps = stepsOf(modulation_);
-    const auto per_carrier = static_cast<std::size_t>(bitsPerSymbol(modulation_));
     for (std::size_t k = 1; k < grid.count; ++k) {
         for (std::size_t c = 0; c < kDpskCarriers; ++c) {
             const std::complex<double> previous = bins_[(k - 1) * kDpskCarriers + c];
             const std::complex<double> now = bins_[k * kDpskCarriers + c];
             if (previous == 0.0 || now == 0.0) continue;
-            const std::size_t first = ((k - 1) * kDpskCarriers + c) * per_carrier;
-            std::array<double, kDqpskSteps.size()> metric{};
-            for (std::size_t h = 0; h < steps.size(); ++h)
-                metric[h] = stepMetric(previous, now, steps[h], laws[c], noise_);
-            marginalise(std::span(metric).first(steps.size()),
-                        std::span(kStepLabels).first(steps.size()),
-                        llrs.subspan(first, per_carrier));
+            const std::size_t group = (k - 1) * kDpskCarriers + c;
+            for (std::size_t h = 0; h < steps.size(); ++h) {
+                symbols_.metric[group * steps.size() + h] =
+                    stepMetric(previous, now, steps[h], laws[c], noise_);
+            }
         }
     }
+    softBits(symbols_, llrs);
     return {.noise_per_bin = noise_, .signal_per_bin = signal, .residual_cfo_hz = residual_hz};
 }
 
