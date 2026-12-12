@@ -289,7 +289,8 @@ bool StationCore::settled() const {
     if (s.commands_done.load(std::memory_order_acquire) !=
         s.commands_sent.load(std::memory_order_acquire))
         return false;
-    if (s.jobs_left.load(std::memory_order_acquire) || s.playout.busy()) return false;
+    if (s.jobs_left.load(std::memory_order_acquire) || s.playout.busy() || s.playout.lineUp())
+        return false;
     // A sample handed to the card at position p is on the air by p + output latency; the card
     // reaching the release that much later has played every sample before it.
     const SampleTime released = s.playout.lastReleased();
