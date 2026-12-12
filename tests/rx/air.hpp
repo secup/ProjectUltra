@@ -15,6 +15,7 @@
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
 #include "fec/codec.hpp"
+#include "rx/robust_receiver.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
@@ -92,12 +93,13 @@ inline Heard overTheAir(std::vector<float> audio, const Air& air) {
     return heard;
 }
 
-// The InfoCheck of a test: the block is one of the transmission's.
-inline bool sentBlock(std::span<const std::uint8_t> info, const void* context) {
-    const auto& infos = *static_cast<const std::vector<std::vector<std::uint8_t>>*>(context);
-    return std::any_of(infos.begin(), infos.end(), [&](const std::vector<std::uint8_t>& sent) {
-        return std::equal(info.begin(), info.end(), sent.begin(), sent.end());
-    });
+// The acceptance of a test: the block is one of `infos` (which must outlive the receiver).
+inline rx::Acceptance sentBlocks(const std::vector<std::vector<std::uint8_t>>& infos) {
+    return [&infos](std::span<const std::uint8_t> info) {
+        return std::any_of(infos.begin(), infos.end(), [&](const std::vector<std::uint8_t>& sent) {
+            return std::equal(info.begin(), info.end(), sent.begin(), sent.end());
+        });
+    };
 }
 
 }  // namespace ultra::rx::test

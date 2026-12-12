@@ -81,8 +81,9 @@ std::vector<rx::RxEvent> receive(const std::vector<float>& audio,
     std::vector<rx::RobustShape> shapes;
     for (const ProbeShape& shape : probeShapes())
         shapes.push_back(shape.shape);
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes,
-                                {.accepts = plannedBlock, .context = &plan});
+    rx::RobustReceiver receiver(
+        sync::kWideChirp, shapes,
+        [&plan](std::span<const std::uint8_t> info) { return plannedBlock(info, plan); });
     std::vector<rx::RxEvent> events;
     receiver.push(audio, events);
     receiver.finish(events);
