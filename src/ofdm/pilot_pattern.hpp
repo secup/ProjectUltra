@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <random>
@@ -87,8 +88,9 @@ inline size_t logicalForFftIndex(const ModemConfig& config, int fft_idx) {
 //     never occupied and never carries a channel estimate);
 //   * fft_idx = (k + fft_size) % fft_size, so negative k wrap to the FFT's upper
 //     half -- bin NUMBER is not monotonic in frequency, but LOGICAL index is;
-//   * TX mixes UP by center_freq (modulator.cpp:343, NCO e^{+j2*pi*f/fs}) and RX
-//     mixes down by its exact conjugate (channel_equalizer_baseband.cpp:124-125),
+//   * TX mixes UP by center_freq (OFDMModulator::Impl::complexToReal, NCO
+//     e^{+j2*pi*f/fs}) and RX mixes down by its exact conjugate
+//     (OFDMDemodulator::Impl::toBaseband, channel_equalizer_baseband.cpp),
 //     so bin k is baseband +k*fs/N on both ends;
 //   * therefore f_passband = center_freq + k * sample_rate / fft_size.
 //
@@ -132,6 +134,22 @@ inline bool isPilotLogical(const ModemConfig& config,
         }
     }
     return false;
+}
+
+// The LTS training sequence: a Zadoff-Chu sequence (root u = 1, coprime with every length) of
+// num_carriers elements, for its autocorrelation. The modulator places element i % N on data carrier
+// i of each LTS symbol (OFDMModulator::generateTrainingSymbols) and the demodulator estimates the
+// channel against the same sequence (OFDMDemodulator::Impl::estimateChannelFromLTS).
+inline std::vector<Complex> ltsSequence(size_t num_carriers) {
+    size_t N = num_carriers;
+    size_t u = 1;  // Root index (coprime with N)
+
+    std::vector<Complex> sync_sequence(N);
+    for (size_t n = 0; n < N; ++n) {
+        float phase = -M_PI * u * n * (n + 1) / N;
+        sync_sequence[n] = Complex(std::cos(phase), std::sin(phase));
+    }
+    return sync_sequence;
 }
 
 inline Complex pilotSymbolForLogical(size_t logical) {

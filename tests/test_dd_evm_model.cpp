@@ -29,7 +29,7 @@ int tests_failed = 0;
         if (!(cond)) { ++tests_failed; std::cout << "FAIL: " << msg << "\n"; } \
     } while (0)
 
-// The transmitter's constellations (src/ofdm/modulator.cpp), written out independently.
+// The transmitter's constellations (src/ofdm/constellation_map.hpp), written out independently.
 std::vector<Cx> points(Modulation mod) {
     std::vector<Cx> p;
     auto rect = [&p](const std::vector<double>& li, const std::vector<double>& lq, double scale) {

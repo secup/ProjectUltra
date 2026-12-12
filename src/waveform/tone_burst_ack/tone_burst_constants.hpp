@@ -88,10 +88,10 @@ inline constexpr std::array<float, 4> kToneFreqHz = {{
 // plan has none.
 inline constexpr uint32_t kDiversityOffsetHz = 1325;
 inline constexpr std::array<float, 4> kToneFreqHzDiversity = {{
-    2400.0f - kDiversityOffsetHz,  // 1075 Hz
-    2475.0f - kDiversityOffsetHz,  // 1150 Hz
-    2550.0f - kDiversityOffsetHz,  // 1225 Hz
-    2625.0f - kDiversityOffsetHz,  // 1300 Hz
+    kToneFreqHz[0] - kDiversityOffsetHz,  // 1075 Hz
+    kToneFreqHz[1] - kDiversityOffsetHz,  // 1150 Hz
+    kToneFreqHz[2] - kDiversityOffsetHz,  // 1225 Hz
+    kToneFreqHz[3] - kDiversityOffsetHz,  // 1300 Hz
 }};
 
 // BAND PLAN. A narrowband session (OFDM_NARROW, the 500 Hz channel 1250-1750 Hz)

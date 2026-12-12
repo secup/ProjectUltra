@@ -4,6 +4,7 @@
 // Computes LLRs (log-likelihood ratios) for various modulation schemes
 
 #include "ultra/types.hpp"
+#include "constellation_map.hpp"
 #include "demodulator_constants.hpp"
 #include <cmath>
 #include <cstdlib>
@@ -15,6 +16,12 @@ namespace ultra {
 namespace soft_demap {
 
 using namespace demod_constants;
+
+// The QAM decision thresholds: the midpoints between adjacent levels of the transmitter's
+// constellations (constellation_map.hpp), in units of their scale.
+constexpr float QAM16_THRESHOLD = 2.0f * ofdm_constellation::QAM16_SCALE;  // 2/sqrt(10)
+constexpr float QAM64_D2 = 2.0f * ofdm_constellation::QAM64_SCALE;  // 2/sqrt(42)
+constexpr float QAM64_D4 = 4.0f * ofdm_constellation::QAM64_SCALE;  // 4/sqrt(42)
 
 // =============================================================================
 // LLR CLIPPING
@@ -42,21 +49,21 @@ inline float demapBPSK(Complex sym, float noise_var) {
 
 // QPSK: I and Q are independent BPSK channels
 inline std::vector<float> demapQPSK(Complex sym, float noise_var) {
-    float scale = -2.0f * QPSK_SCALE / noise_var;
+    float scale = -2.0f * ofdm_constellation::QPSK_SCALE / noise_var;
     return {clipLLR(sym.real() * scale), clipLLR(sym.imag() * scale)};
 }
 
 // Coherent 8PSK max-log metrics for the soft demapper (demap8PSK). Keep this
 // calculation in one place: any other consumer of the 8PSK posterior metric must
-// call it rather than carry a private copy that can silently drift apart.
+// call it rather than carry a private copy that can silently drift apart. The points
+// and their labels are the transmitter's (ofdm_constellation::psk8PointAtPhase,
+// PSK8_LABEL_AT_PHASE).
 inline std::array<float, 3> psk8MaxLogDistanceDeltas(Complex sym) {
-    static constexpr int gray_bits[8] = {0, 1, 3, 2, 6, 7, 5, 4};
-    static const float pi = 3.14159265358979f;
+    const auto& gray_bits = ofdm_constellation::PSK8_LABEL_AT_PHASE;
 
     float dist_sq[8];
     for (int i = 0; i < 8; ++i) {
-        const float angle = i * (pi / 4.0f) + pi / 8.0f;
-        const Complex ref(std::cos(angle), std::sin(angle));
+        const Complex ref = ofdm_constellation::psk8PointAtPhase(i);
         const Complex diff = sym - ref;
         dist_sq[i] = std::norm(diff);
     }
@@ -112,7 +119,8 @@ inline std::vector<float> demap8PSK(Complex sym, float noise_var) {
 }
 
 // 16-QAM soft demapping with correct LLR signs
-// Gray code: levels[] = {-3, -1, 3, 1} for bits 00,01,10,11
+// Gray code: the transmitter's levels {-3, -1, 3, 1} for bits 00,01,10,11
+// (ofdm_constellation::QAM16_AXIS_LEVELS)
 inline std::vector<float> demapQAM16(Complex sym, float noise_var) {
     std::vector<float> llrs(4);
     float I = sym.real();
@@ -133,13 +141,12 @@ inline std::vector<float> demapQAM16(Complex sym, float noise_var) {
 // 32-QAM BRUTE-FORCE soft demapping (max-log-MAP)
 // 8×4 grid: 8 Q levels × 4 I levels = 32 points
 inline std::vector<float> demapQAM32(Complex sym, float noise_var) {
-    // I levels (2 bits): Gray code 00→-3, 01→-1, 11→+1, 10→+3
-    static const float I_LEVELS[4] = {-3, -1, 1, 3};
-    static const int I_GRAY[4] = {0, 1, 3, 2};
-
-    // Q levels (3 bits): Gray code
-    static const float Q_LEVELS[8] = {-7, -5, -3, -1, 1, 3, 5, 7};
-    static const int Q_GRAY[8] = {0, 1, 3, 2, 6, 7, 5, 4};
+    // The transmitter's levels and Gray labels (ofdm_constellation::qam32_point)
+    using ofdm_constellation::QAM32_I_LEVELS;
+    using ofdm_constellation::QAM32_I_GRAY;
+    using ofdm_constellation::QAM32_Q_LEVELS;
+    using ofdm_constellation::QAM32_Q_GRAY;
+    using ofdm_constellation::QAM32_SCALE;
 
     // Build constellation with bit mappings (static initialization)
     struct Point {
@@ -155,9 +162,9 @@ inline std::vector<float> demapQAM32(Complex sym, float noise_var) {
         for (int qi = 0; qi < 8; ++qi) {
             for (int ii = 0; ii < 4; ++ii) {
                 int idx = qi * 4 + ii;
-                built.p[idx].pos = Complex(I_LEVELS[ii] * QAM32_SCALE,
-                                           Q_LEVELS[qi] * QAM32_SCALE);
-                built.p[idx].bits = (Q_GRAY[qi] << 2) | I_GRAY[ii];
+                built.p[idx].pos = Complex(QAM32_I_LEVELS[ii] * QAM32_SCALE,
+                                           QAM32_Q_LEVELS[qi] * QAM32_SCALE);
+                built.p[idx].bits = (QAM32_Q_GRAY[qi] << 2) | QAM32_I_GRAY[ii];
             }
         }
         return built;

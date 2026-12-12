@@ -26,6 +26,7 @@
 
 #include "ultra/fec.hpp"
 #include "ultra/types.hpp"
+#include "ofdm/constellation_map.hpp"
 #include "ofdm/soft_demap.hpp"
 
 #include <cmath>
@@ -38,12 +39,8 @@ using ultra::CodeRate;
 
 namespace {
 
-// Mirror of modulator.cpp:33 qam16_point (static there, so duplicated here).
-constexpr float QS = 0.3162277660168379f;  // 1/sqrt(10)
-Complex qam16_map(int word) {
-    static const float lv[] = {-3, -1, 3, 1};  // Gray
-    return Complex(lv[(word >> 2) & 3] * QS, lv[word & 3] * QS);
-}
+// The transmitter's 16QAM map (ofdm_constellation::qam16_point, the one definition).
+using ultra::ofdm_constellation::qam16_point;
 
 constexpr int N_DATA = 47;  // production OFDM data carriers (59 total - 12 pilots)
 
@@ -89,7 +86,8 @@ bool trial(CodeRate rate, int null_w, float null_db, float bg_snr_db,
     const int nsym = Nbits / 4;                // 162 QAM16 symbols
     const int null_c0 = (N_DATA - null_w) / 2; // center the null in the band
 
-    // AWGN sized to the background SNR vs the 16QAM symbol power E|s|^2 = QS^2*5 = 0.5.
+    // AWGN sized against a symbol power of 0.5. The 16QAM map's E|s|^2 is QAM16_SCALE^2 * 10 = 1.0,
+    // so the true background SNR is 3 dB above bg_snr_db.
     const float sig_pow = 0.5f;
     const float noise_var = sig_pow / std::pow(10.0f, bg_snr_db / 10.0f);
     const float nstd = std::sqrt(noise_var / 2.0f);
@@ -99,7 +97,7 @@ bool trial(CodeRate rate, int null_w, float null_db, float bg_snr_db,
     for (int s = 0; s < nsym; ++s) {
         const int word = (cb[4 * s] << 3) | (cb[4 * s + 1] << 2) |
                          (cb[4 * s + 2] << 1) | cb[4 * s + 3];
-        const Complex tx = qam16_map(word);
+        const Complex tx = qam16_point(word);
         const int c = s % N_DATA;
         const bool nulled = (null_w > 0 && c >= null_c0 && c < null_c0 + null_w);
         const float h = nulled ? std::pow(10.0f, -null_db / 20.0f) : 1.0f;

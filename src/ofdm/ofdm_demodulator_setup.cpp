@@ -61,14 +61,7 @@ void OFDMDemodulator::Impl::activateCarrierPattern(size_t symbol_index) {
 
 void OFDMDemodulator::Impl::generateSequences() {
     // Zadoff-Chu LTS sequence (the modulator's generateTrainingSymbols places the same one)
-    size_t N = config.num_carriers;
-    size_t u = 1;
-
-    sync_sequence.resize(N);
-    for (size_t n = 0; n < N; ++n) {
-        float phase = -M_PI * u * n * (n + 1) / N;
-        sync_sequence[n] = Complex(std::cos(phase), std::sin(phase));
-    }
+    sync_sequence = ofdm_pilots::ltsSequence(config.num_carriers);
 
     LOG_DEMOD(DEBUG, "Demod pilot config: %zu pilots, %zu data carriers",
               pilot_carrier_indices.size(), data_carrier_indices.size());

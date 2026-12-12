@@ -1477,7 +1477,7 @@ period. Do not paper over this with a larger latency buffer.
 
 **UPDATE 2026-12-06 (triage):** the mechanism is real but the proposed fix was measured. The equalizer
 is MMSE (`channel_equalizer_equalize.cpp:195-200`) and the 16 / 32 / 64QAM demappers slice against fixed
-grids (`soft_demap.hpp:124-128`, `:134-187`, `:202-208`); 8PSK is decision-immune. The 1/beta unbias was
+grids (`soft_demap.hpp:132-136`, `:143-198`, `:209-215`); 8PSK is decision-immune. The 1/beta unbias was
 built as `ULTRA_ZF_LLR_UNBIAS` (acd151c8, CHANGELOG 2026-07-06), measured marginal on LDPC frames (Good
 20 16QAM R2/3 decode fails 88/103/86 -> 82/102/84) and deleted (be47cff0). Stale: "all 16QAM rungs ship
 DISABLED" (16QAM-64QAM are enabled, `waveform_selection.hpp:262-266`). The CARRIER_ADAPTIVE_K

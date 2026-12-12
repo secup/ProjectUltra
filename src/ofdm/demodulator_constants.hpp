@@ -53,16 +53,6 @@ constexpr float RX_ERASURE_GAMMA_FLOOR_LINEAR = 0.25f;  // -6.02 dB
 constexpr float CARRIER_ADAPTIVE_K = 10.0f;
 
 // =============================================================================
-// SOFT DEMAPPING
-// =============================================================================
-// QAM normalization factors
-constexpr float QPSK_SCALE = 0.7071067811865476f;  // 1/sqrt(2)
-constexpr float QAM16_THRESHOLD = 0.6324555320336759f;  // 2/sqrt(10)
-constexpr float QAM32_SCALE = 0.1961161351381840f;  // 1/sqrt(26)
-constexpr float QAM64_D2 = 0.3086067f;  // 2/sqrt(42)
-constexpr float QAM64_D4 = 0.6172134f;  // 4/sqrt(42)
-
-// =============================================================================
 // CHANNEL ESTIMATION ERROR MARGINS
 // =============================================================================
 // For higher-order modulations, add channel estimation error margin

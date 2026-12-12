@@ -84,15 +84,7 @@ struct OFDMModulator::Impl {
 
     void generateSequences() {
         // Zadoff-Chu sequence for the LTS training symbols (generateTrainingSymbols)
-        // Excellent autocorrelation properties
-        size_t N = config.num_carriers;
-        size_t u = 1;  // Root index (coprime with N)
-
-        sync_sequence.resize(N);
-        for (size_t n = 0; n < N; ++n) {
-            float phase = -M_PI * u * n * (n + 1) / N;
-            sync_sequence[n] = Complex(std::cos(phase), std::sin(phase));
-        }
+        sync_sequence = ofdm_pilots::ltsSequence(config.num_carriers);
 
         // DEBUG: Log pilot configuration for comparison with RX
         LOG_DEBUG("MOD", "Mod pilot config: %zu pilots, %zu data carriers",
