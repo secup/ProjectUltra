@@ -72,16 +72,20 @@ bool shortFrameSurvives(double snr_db, sim::Random& random) {
     codec.encode(block, air);
     std::vector<float> audio = robustFrame(Modulation::Dbpsk, air, spec.air_bits, kPeak);
     audio.resize(audio.size() + 8192, 0.0F);
-    sim::Transmitter transmitter(sim::TransmitterConfig{.pep_amplitude = kPeak});
+    sim::TransmitterConfig transmitter_config;
+    transmitter_config.pep_amplitude = kPeak;
+    sim::Transmitter transmitter(transmitter_config);
     std::vector<std::complex<double>> sent(audio.size());
     transmitter.process(audio, sent);
     // The path brings the sender down to the receiver's noise floor; the floor itself sits far
     // under the sound card's full scale, as on a radio.
     constexpr double kNoiseSigma = 0.01;
-    sim::Path path(
-        {.gain = sim::pathGainForSnr(snr_db, transmitter.outputPepAmplitude(), kNoiseSigma)},
-        random);
-    sim::Receiver receiver({.noise_sigma = kNoiseSigma}, random);
+    sim::PathConfig path_config;
+    path_config.gain = sim::pathGainForSnr(snr_db, transmitter.outputPepAmplitude(), kNoiseSigma);
+    sim::Path path(path_config, random);
+    sim::ReceiverConfig receiver_config;
+    receiver_config.noise_sigma = kNoiseSigma;
+    sim::Receiver receiver(receiver_config, random);
     std::vector<float> heard(audio.size());
     for (std::size_t n = 0; n < audio.size(); ++n)
         heard[n] = receiver.step(path.step(sent[n]), false);
