@@ -3,8 +3,12 @@
 // Where a frame's symbols sit in the received analytic signal, and what a demodulator reports
 // about the frame.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+
+#include "dsp/fft.hpp"
 
 namespace ultra::phy {
 
@@ -19,6 +23,14 @@ struct SymbolGrid {
     double stride = 1024.0;
     std::size_t count = 0;
 };
+
+// A symbol is heard unless every sample of it is exactly zero. Digital silence (a receiver fed
+// zeros while its own station is keyed, a recording's padding) is no evidence of anything: an
+// unheard symbol gives no soft bits and enters none of the frame's statistics, so a frame cut by
+// silence reads as its heard part alone. The one absolute test a receiver makes.
+inline bool heardSymbol(std::span<const dsp::Complex> samples) {
+    return std::ranges::any_of(samples, [](dsp::Complex x) { return x != dsp::Complex{}; });
+}
 
 // Whether a demodulator removes the residual CFO the frame's own symbols show beyond the CFO it is
 // given (DPSK), or keeps to the given CFO.
