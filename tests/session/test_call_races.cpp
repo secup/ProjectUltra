@@ -17,7 +17,7 @@ using namespace harness;
 
 ULTRA_TEST(aStaleReportChangesNothing) {
     // B answers A, hangs up before the answer's report, then answers C: A's late report must not
-    // connect B to C.
+    // connect B to C. The answer to A was on the air, so A gets its Disconnect first.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     Station c = stationOf("K1ABC", 3);
@@ -36,9 +36,45 @@ ULTRA_TEST(aStaleReportChangesNothing) {
     b.control.sent(Sent{from_c.end, from_c.end + kDeafAfter});  // A's answer's report
     CHECK(b.control.state() == CallState::Answered);
     CHECK(eventsOf(b.control).empty());
+    const OnAir bye = b.transmit(from_c.end, a.hash).value_or(OnAir{});
+    CHECK(bye.decoded && std::holds_alternative<wire::Disconnect>(bye.frame.body));
+    CHECK(bye.frame.to == a.hash && b.control.state() == CallState::Answered);
     // C's own answer still connects, its report in order behind A's.
-    const OnAir to_c = b.transmit(from_c.end, c.hash).value_or(OnAir{});
+    const OnAir to_c = b.transmit(bye.end, c.hash).value_or(OnAir{});
     CHECK(to_c.decoded && b.control.state() == CallState::Connected);
+}
+
+ULTRA_TEST(aHangUpWithTheAnswerOnTheAirStillEndsTheCall) {
+    // The caller will hear the answer already on the air and connect: the answerer's hang-up
+    // follows it with a Disconnect, and the caller ends the call. An answer not yet taken dies
+    // unsent, and nothing follows it.
+    for (const bool on_air : {true, false}) {
+        Station a = stationOf("VE2ABC", 1);
+        Station b = stationOf("W1AW", 2);
+        b.control.takeCalls(true);
+        a.control.call(callsignOf("W1AW"));
+        const OnAir from_a = a.transmit(0, b.hash).value_or(OnAir{});
+        b.control.heard(heardOf(from_a));
+        std::optional<OnAir> answer;
+        SampleTime start = from_a.end + kDeafAfter + kReplyGuard;
+        if (on_air) {  // keyed: taken, then the report after the hang-up
+            const std::optional<tx::TxJob> job = b.control.takeJob();
+            CHECK(job.has_value());
+            if (!job) continue;
+            answer = airOf(*job, start, wire::pairKey(b.hash, a.hash));
+            start = answer->end + kDeafAfter;
+        }
+        b.control.hangUp();
+        if (answer) b.control.sent(Sent{answer->end, answer->end + kDeafAfter});
+        const std::optional<OnAir> next = b.transmit(start, a.hash);
+        CHECK(next.has_value() == on_air);
+        if (!answer || !next) continue;
+        a.control.heard(heardOf(*answer));
+        CHECK(a.control.state() == CallState::Connected);
+        CHECK(std::holds_alternative<wire::Disconnect>(next->frame.body));
+        a.control.heard(heardOf(*next));
+        CHECK(a.control.state() == CallState::Idle);
+    }
 }
 
 ULTRA_TEST(anAnswerDuringTheBackoffCancelsTheRetry) {
