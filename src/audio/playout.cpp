@@ -79,6 +79,15 @@ void Playout::finish(SampleTime released) {
     reporting_ = true;
 }
 
+SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period) {
+    if (timing.method == KeyingMethod::Vox) return timing.vox_hang + timing.rx_recovery;
+    // PTT falls at the first period end at or after both the frame's last period and the tail's
+    // end less the command latency; the radio releases command_latency later.
+    const SampleTime wait =
+        std::max(timing.ptt_tail, timing.command_latency - timing.output_latency);
+    return std::max<SampleTime>(wait, 0) + period - 1 + timing.rx_recovery;
+}
+
 bool Playout::period(SampleTime now, std::span<float> played) {
     std::fill(played.begin(), played.end(), 0.0F);
     if (reporting_ && reports_.tryPush(std::move(report_))) reporting_ = false;

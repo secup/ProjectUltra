@@ -57,6 +57,13 @@ struct KeyDownReport {
     std::vector<float> spent;  // the key-down's buffer, to free off the callback
 };
 
+// The longest a key-down's report can put between its frames' end on the air and the receiver
+// hearing again (hears_again - frame_end), for callbacks of `period` samples: what a station
+// announces as its deaf-after before it knows the report. PTT: the tail, or the release command's
+// lead over the output latency, plus up to a period of waiting for a period start; VOX: the hang.
+// The receiver's recovery in both.
+SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period);
+
 class Playout {
    public:
     // Up to `queued` key-downs waiting, and as many reports.

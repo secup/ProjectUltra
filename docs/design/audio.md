@@ -40,6 +40,10 @@ simulator stands in for both until then.
 - **The report** gives the frames' first and last sample on the air, when the transmitter left the
   air, and when the receiver hears again (`rx_recovery` later). The session announces the
   difference as its deaf-after and times replies from the peer's; it has no VOX or PTT case.
+- **The announced deaf-after** is `deafAfterBound(timing, period)`: the largest
+  hears_again - frame_end any report can give (PTT: `max(ptt_tail, command_latency - output_latency)
+  + period - 1`; VOX: `vox_hang`; plus `rx_recovery`). A station announces it before its first
+  report; a test sweeps latencies, tails and frame lengths against it.
 - **Deafness** runs from the radio keying until it hears again.
 - **One key-down at a time, in submission order.** A station is half-duplex.
 
