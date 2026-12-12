@@ -95,8 +95,7 @@ AckEvent AckReceiver::decide(const AckWindow& window) {
                    .sync = 0.0,
                    .carrier_snr_db = -std::numeric_limits<double>::infinity(),
                    .outcome = {fec::DecodeStop::NoEnergy, 0, 0.5F}};
-    event.sync = searchSync(from, to, event.start);
-    if (event.sync <= 0.0) return event;  // digital silence: nothing heard
+    if (!searchSync(from, to, event)) return event;  // digital silence: nothing heard
     event.start = refine(event.start);
     const phy::SymbolGrid grid{
         .first = static_cast<double>(
@@ -113,10 +112,14 @@ AckEvent AckReceiver::decide(const AckWindow& window) {
     return event;
 }
 
-// The sync statistic at every search step from `from` to `to`: the Costas tones' energy over the
-// noise per bin, the median of the noise bins read over the window (over ln 2: the median of an
-// exponential law). Returns the best, its start in `best`; 0 when the window holds no energy.
-double AckReceiver::searchSync(SampleTime from, SampleTime to, SampleTime& best) {
+// The best start from `from` to `to` by the Costas tones' energy, into `event.start`, and its sync
+// statistic: that energy over the noise per bin, the median of the noise bins read over the window
+// (over ln 2: the median of an exponential law). The start does not depend on the noise (one
+// scale for the window), so a noise estimate that is unavailable never hides an ACK. Positions in
+// digital silence (every bin exactly zero: a muted input, the peer keyed late) are no noise
+// samples and leave the median; with none but those the window is empty: false. A window whose
+// only sound is noiseless has an infinite statistic.
+bool AckReceiver::searchSync(SampleTime from, SampleTime to, AckEvent& event) {
     constexpr auto kPerSymbol = static_cast<std::size_t>(kSymbol / kSearchStep);
     const auto steps = static_cast<std::size_t>((to - from) / kSearchStep) + 1;
     const std::size_t positions = steps + (phy::kAckSyncSymbols - 1) * kPerSymbol;
@@ -125,10 +128,7 @@ double AckReceiver::searchSync(SampleTime from, SampleTime to, SampleTime& best)
     for (std::size_t j = 0; j < positions; ++j)
         readSymbol(from + static_cast<SampleTime>(j) * kSearchStep,
                    std::span(energies).subspan(j * kTones, kTones), true);
-    const auto middle = gaps_.begin() + static_cast<std::ptrdiff_t>(gaps_.size() / 2);
-    std::nth_element(gaps_.begin(), middle, gaps_.end());
-    const double noise = *middle / std::numbers::ln2;
-    if (noise <= 0.0) return 0.0;
+    if (gaps_.empty()) return false;
     const std::array<int, phy::kAckSyncSymbols> tones = phy::ackSyncTones();
     double best_sum = -1.0;
     for (std::size_t j = 0; j < steps; ++j) {
@@ -137,10 +137,14 @@ double AckReceiver::searchSync(SampleTime from, SampleTime to, SampleTime& best)
             sum += energies[(j + k * kPerSymbol) * kTones + static_cast<std::size_t>(tones[k])];
         if (sum > best_sum) {
             best_sum = sum;
-            best = from + static_cast<SampleTime>(j) * kSearchStep;
+            event.start = from + static_cast<SampleTime>(j) * kSearchStep;
         }
     }
-    return best_sum / noise;
+    const auto middle = gaps_.begin() + static_cast<std::ptrdiff_t>(gaps_.size() / 2);
+    std::nth_element(gaps_.begin(), middle, gaps_.end());
+    const double noise = *middle / std::numbers::ln2;
+    event.sync = noise > 0.0 ? best_sum / noise : std::numeric_limits<double>::infinity();
+    return true;
 }
 
 // The timing that holds the most of the word's energy: each sync symbol's own tone, each data
@@ -167,13 +171,18 @@ SampleTime AckReceiver::refine(SampleTime start) {
 }
 
 // One symbol from stream sample `at`, mixed by the window's -CFO: its tones' energies, and (for the
-// search's noise) the bins between neighbouring tones into gaps_.
+// search's noise) the bins between neighbouring tones into gaps_, unless the symbol is digital
+// silence (the only absolute test: every sample exactly zero).
 void AckReceiver::readSymbol(SampleTime at, std::span<double> energies, bool keep_gaps) {
     const std::size_t first = indexOf(at);
     assert(first + work_.size() <= history_.size());
-    for (std::size_t n = 0; n < work_.size(); ++n)
+    bool silent = true;
+    for (std::size_t n = 0; n < work_.size(); ++n) {
+        silent = silent && history_[first + n] == dsp::Complex(0.0F, 0.0F);
         work_[n] = history_[first + n] * mixer_[n];
+    }
     fft_.forward(work_);
+    keep_gaps = keep_gaps && !silent;
     for (std::size_t tone = 0; tone < kTones; ++tone) {
         const std::size_t bin = toneBin(tone);
         energies[tone] = std::norm(std::complex<double>(work_[bin]));
@@ -190,11 +199,12 @@ std::size_t AckReceiver::indexOf(SampleTime stream_sample) const {
     return static_cast<std::size_t>(index);
 }
 
-// Keeps what a pending window may read (from its earliest refined start) or, idle, kIdleHistory;
-// drops a second or more at a time.
+// Keeps what a pending window may read (from its earliest refined start) or, idle, what a window
+// opened kIdleHistory back may: the refinement reads kRefineSpan before its first search step.
+// Drops a second or more at a time.
 void AckReceiver::trimHistory() {
     const auto delay = static_cast<SampleTime>(analytic_.delaySamples());
-    SampleTime keep_from = stream_end_ - kIdleHistory;
+    SampleTime keep_from = stream_end_ - kIdleHistory - kRefineSpan;
     if (window_) keep_from = std::min(keep_from, window_->from - kRefineSpan);
     const SampleTime drop = keep_from + delay - history_start_;
     if (drop < static_cast<SampleTime>(kSampleRateHz)) return;

@@ -64,3 +64,32 @@ on our scale (PEP over the noise in 3 kHz) is `D + 20 log10(V / 1000) - 1.29` dB
 waveform; `read` prints its readings against that. Then `frame_probe sim --snr-db` at the same
 SNR gives the simulator's prediction: the decoded counts, the SNR and the CFO should agree, and
 where they do not, the simulator (or the reading) is what is wrong.
+
+## ack_probe
+
+The tone ACK measured through the modem's own receiver (`tools/ack_probe`): phy's tones, sim's
+transmitter (peak-limited), path and receiver, and `rx::AckReceiver` under a window link would
+give. Trial t runs on seed + t, whatever `--jobs` (threads), so a cell is reproducible from its
+command line.
+
+```
+ack_probe fer --snr-db -13[,-12,...] [--fading awgn|good|moderate|poor] [--dial-hz 37]
+              [--cfo-error-hz 0] [--window-s 1.5] [--trials 400] [--seed 1] [--jobs 1]
+              [--require-all 0|1]
+ack_probe noise [--trials 20000] [same channel options] [--seed 1] [--jobs 1]
+```
+
+- **`fer`**: per SNR, ACKs at uniform starts over the window (after half a second of the channel's
+  noise), decoded under the genie acceptance (the sent block): one markdown row with the FER and
+  its 95 % Wilson interval, and the decoded ACKs' worst start error. The window is told the dial
+  plus `--cfo-error-hz` (link's tracking error). `--require-all 1` exits 3 when any trial failed.
+- **`noise`**: the channel's noise alone over the window. The acceptance refuses every block, so
+  the decoder offers each iteration's decisions, as it would against a check that never matches;
+  each is checked against a b-bit CRC-24 check (0x864CFB, initial register 0xB704CE, over the
+  first 4 bytes against the last 3: wire's ACK seal with key 0), b = 6, 8, 10, 24. The rate a
+  window passes, times 2^b, is the decoder's effective number of independent candidates, and
+  bounds the false ACK per turn of the full 24 bits. Also the candidates per window (mean,
+  distinct, most) and the window's best sync statistic on noise (median, p99, p99.9, max).
+- A malformed command line exits 2.
+- **In CI**: four ACKs at 0 dB on Good all decode over two jobs; the noise mode over four windows;
+  a misspelled option and noise given an SNR, refused.

@@ -47,12 +47,13 @@ Sent ackAt(std::size_t offset, std::uint64_t seed) {
     return sent;
 }
 
-std::vector<AckEvent> receive(const Sent& sent, const Heard& heard, std::size_t chunk = 0) {
+std::vector<AckEvent> receive(const Sent& sent, const Heard& heard, std::size_t chunk = 0,
+                              double cfo_hz = Air{}.dial_offset_hz) {
     AckReceiver receiver(kAckCode);
     const SampleTime open = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
     receiver.expect({.from = open,
                      .to = open + static_cast<SampleTime>(kWindow),
-                     .cfo_hz = Air{}.dial_offset_hz,
+                     .cfo_hz = cfo_hz,
                      .accepts = test::sentBlocks(sent.infos)});
     std::vector<AckEvent> events;
     const std::span<const float> audio(heard.audio);
@@ -128,6 +129,54 @@ ULTRA_TEST(noiseOrSilenceDecodesNothing) {
     const Heard silence{.audio = std::vector<float>(heard.audio.size(), 0.0F), .delay = 0};
     const std::vector<AckEvent> none = receive(sent, silence);
     CHECK(none.size() == 1 && !none[0].decoded && none[0].sync == 0.0);
+}
+
+// From Codex's review: an ACK at the window's last start after digital silence (a muted input,
+// the peer keyed late: most of the window's positions exactly zero) decodes, however clean. The
+// noise median of a mostly silent window was 0 and the search reported it as silence. The same
+// window with zeros in place of the ACK is empty.
+ULTRA_TEST(aLateAckAfterDigitalSilenceDecodes) {
+    const Sent sent = ackAt(kWindow, 41);
+    const Heard raw{.audio = sent.audio, .delay = 0};
+    const Heard zeros{.audio = std::vector<float>(sent.audio.size(), 0.0F), .delay = 0};
+    for (const std::size_t chunk : {std::size_t{0}, std::size_t{480}}) {
+        const std::vector<AckEvent> events = receive(sent, raw, chunk, 0.0);
+        CHECK(events.size() == 1 && events[0].decoded && events[0].info == sent.infos[0]);
+        if (events.size() == 1) CHECK(std::abs(events[0].start - SampleTime{120'000}) <= 16);
+        const std::vector<AckEvent> none = receive(sent, zeros, chunk, 0.0);
+        CHECK(none.size() == 1 && !none[0].decoded && none[0].sync == 0.0);
+    }
+}
+
+// From Codex's review: a window opened kIdleHistory back is searched whole, the same as when it
+// was set before the stream began: wide (from the ACK's start 1.5 s on) and narrow (`to` at
+// `from`, which must not move).
+ULTRA_TEST(aWindowOpenedAtTheLookbackIsSearchedWhole) {
+    const Sent sent = ackAt(0, 51);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -6.0, .seed = 51});
+    const SampleTime from = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
+    const auto idle = static_cast<std::size_t>(from + AckReceiver::kIdleHistory);
+    for (const SampleTime width : {static_cast<SampleTime>(kWindow), SampleTime{0}}) {
+        const AckWindow window{.from = from,
+                               .to = from + width,
+                               .cfo_hz = Air{}.dial_offset_hz,
+                               .accepts = test::sentBlocks(sent.infos)};
+        std::vector<AckEvent> early;
+        std::vector<AckEvent> late;
+        AckReceiver set_early(kAckCode);
+        AckReceiver set_late(kAckCode);
+        set_early.expect(window);
+        set_early.push(std::span(heard.audio).first(idle), early);
+        set_late.push(std::span(heard.audio).first(idle), late);
+        set_late.expect(window);
+        set_early.push(std::span(heard.audio).subspan(idle), early);
+        set_late.push(std::span(heard.audio).subspan(idle), late);
+        CHECK(early.size() == 1 && late.size() == 1);
+        if (early.size() != 1 || late.size() != 1) continue;
+        CHECK(early[0].decoded && early[0].info == sent.infos[0]);
+        CHECK(late[0].sync == early[0].sync && late[0].start == early[0].start);
+        CHECK(late[0].decoded == early[0].decoded && late[0].info == early[0].info);
+    }
 }
 
 // The event is the same whatever the push sizes, and comes in the push that reaches the latest

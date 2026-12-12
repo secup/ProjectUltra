@@ -170,25 +170,35 @@ the full PEP.
   meets its own tones on at most one symbol, so neither a mistimed search nor the ACK's own data
   can pass for it. The data symbols are `fsk16Modulate`'s; `fsk16AppendTone` writes one tone, so
   the sync and the data share one modulator.
-- **Sizes, measured.** The study ran the real chain: these tones, the sim path (a 3 Hz dial),
-  `Fsk16Demodulator`, fec, and rx's search (below). Each cell is 400 ACKs, each at a random place
-  in a 1.5 s window, with a CFO error of 0.15 Hz sd on AWGN and 0.8 Hz on ITU Good. FER:
+- **Measured** with `tools/ack_probe` (docs/design/tools.md): phy's tones through sim's
+  peak-limited transmitter, path and receiver into `rx::AckReceiver`, each ACK at a uniform start
+  in its 1.5 s window, a 3 Hz dial, the window told the CFO 0.15 Hz off on AWGN and 0.8 Hz on ITU
+  Good; 400 ACKs per cell, seeds 1-400, Release, the revision this section was committed with
+  (#109). FER (95 % Wilson interval):
 
-| sync + info/air bits (length) | AWGN -13 | -12 | -11 | -10 | Good -8 | -6 | -4 | -2 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 + 56/240 (1.54 s) | 28 % | 2.2 % | 0 | 0 | 13 % | 5.8 % | 2.2 % | 0.8 % |
-| 12 + 56/192 (1.28 s) | 46 % | 9.5 % | 0.8 % | 0 | 17 % | 8.2 % | 4.8 % | 2.8 % |
-| 8 + 48/176 (1.11 s) | 48 % | 10.5 % | 1.0 % | 0.2 % | 19 % | 7.5 % | 4.2 % | 3.5 % |
+| SNR dB (AWGN) | -14 | -13 | -12 | -11 | -10 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FER | 84 % (80-88) | 37 % (32-42) | 5.0 % (3.3-7.6) | 0 (0-1.0) | 0 (0-1.0) |
 
-  With the timing known (the genie), four Hamming (15,11) copies of 60 bits lose 15 % at -12 dB
-  AWGN, where turbo 48/240 loses 0.7 %. On Good -6 dB they lose 26 % to turbo's 5 %, and Hamming
-  keeps a floor where turbo has none (2.7 % at +2 dB, against 0). Turbo is about 2 dB better on
-  AWGN. On Good the remainder is fading outage: a Doppler of 0.1 Hz holds the whole ACK inside one
-  fade, sync and data alike, and only ARQ covers that.
+| SNR dB (Good) | -10 | -8 | -6 | -4 | -2 | +2 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FER | 30 % (25-34) | 15 % (12-19) | 7.0 % (4.9-9.9) | 2.8 % (1.5-4.9) | 1.0 % (0.4-2.5) | 0.5 % (0.1-1.8) |
+
+  `ack_probe fer --snr-db -14,-13,-12,-11,-10 --dial-hz 3 --cfo-error-hz 0.15 --trials 400
+  --seed 1 --jobs 8`, and `--snr-db -10,-8,-6,-4,-2,2 --fading good --cfo-error-hz 0.8`. The
+  waterfall is steep: seeds 1001-1400 read 3.0 % (1.7-5.2) at -12 dB, and the CFO error does not
+  matter (none: 4.8 % at -12). On Good the remainder is fading outage: a Doppler of 0.1 Hz holds
+  the whole ACK inside one fade, sync and data alike, and only ARQ covers that.
+- **Why this size.** A scratch design study (not kept) compared shorter words: 12 + 56/192
+  (1.28 s) and 8 + 48/176 (1.11 s) lost about 10 % at -12 dB AWGN where 56/240 lost 2 %, and
+  four Hamming (15,11) copies of 60 bits, with the timing given, lost 15 % at -12 dB AWGN and kept
+  a floor on Good (2.7 % at +2 dB) where turbo has none.
 - **False ACKs: the CRC alone guards.** The search always decodes its best timing (rx), so every
-  turn decodes something. A strong 16-FSK station on the frequency drives the sync statistic to
-  600-1800 (noise: under 37), so no threshold could reject it either. On noise, fec's decoder
-  passes a b-bit check at 6.3, 6.8 and 7.1 times 2^-b for b = 6, 8, 10 (20,000 decodes each),
-  rising towards its iteration count; bounded by its 16 iterations, a 24-bit CRC gives
-  16 x 2^-24 = 9.5e-7 false ACKs per turn. A CRC-16 would give 2.4e-4, against link's target of
-  1e-5.
+  turn decodes something, and a strong 16-FSK station on the frequency passes any threshold
+  (its sync statistic 600-1800, noise's under 37). On noise, `ack_probe noise --trials 20000
+  --seed 1 --jobs 8`: the decoder offers 9.7 blocks per window (7.8 distinct, at most 16, its
+  iteration limit), and a b-bit CRC-24 check passes a window at 6.9, 7.1 and 8.2 times 2^-b for
+  b = 6, 8, 10 (2162, 552 and 160 windows of 20,000): each distinct candidate passes about
+  2^-b, as a check on a random word does. So the full 24 bits give about 7.8 x 2^-24 = 4.7e-7
+  false ACKs per turn, under the iteration bound 16 x 2^-24 = 9.5e-7 (none in the 20,000). A
+  CRC-16 would give about 1.2e-4, against link's target of 1e-5.

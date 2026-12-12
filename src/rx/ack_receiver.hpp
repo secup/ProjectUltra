@@ -46,7 +46,8 @@ class AckReceiver {
     static constexpr SampleTime kIdleHistory = 96'000;
 
     // The next ACK's window; it replaces one not yet decided. Set it before the stream passes
-    // `from` by more than kIdleHistory.
+    // `from` by more than kIdleHistory: the window is then searched whole, the same whenever it was
+    // set.
     void expect(AckWindow window);
 
     // The next audio, as the sound card delivered it. The window's event comes in the push that
@@ -57,7 +58,7 @@ class AckReceiver {
 
    private:
     AckEvent decide(const AckWindow& window);
-    double searchSync(SampleTime from, SampleTime to, SampleTime& best);
+    bool searchSync(SampleTime from, SampleTime to, AckEvent& event);
     SampleTime refine(SampleTime start);
     // The 16 tones' energies; the search also keeps the noise bins between them in gaps_.
     void readSymbol(SampleTime at, std::span<double> energies, bool keep_gaps);
