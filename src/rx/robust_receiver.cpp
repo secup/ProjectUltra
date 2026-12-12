@@ -71,6 +71,13 @@ void RobustReceiver::setAcceptance(Acceptance accepts, SampleTime from) {
     }
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
     acceptances_.push_back({.from = from, .accepts = std::move(accepts)});
+    // A reception refused under the earlier acceptance belongs to the exchange that ended: joined
+    // with a frame of the next, it adds only what their structure shares (docs/design/rx.md).
+    combiner_.forgetBefore(from);
+}
+
+SampleTime RobustReceiver::decisionLag() const {
+    return static_cast<SampleTime>(analytic_.delaySamples()) + kStepSamples + 1;
 }
 
 const Acceptance& RobustReceiver::acceptanceAt(SampleTime start) const {
@@ -190,7 +197,7 @@ RxEvent RobustReceiver::attempt(const sync::ChirpDetection& chirp, std::size_t s
         if (kept.kind == RxEventKind::FrameDecoded) return kept;
     }
     if (std::optional<RxEvent> joined = join(shape, symbols, llrs, event)) return *joined;
-    combiner_.hold(shape, std::move(symbols), std::move(llrs));
+    combiner_.hold(shape, chirp.start, std::move(symbols), std::move(llrs));
     return event;
 }
 

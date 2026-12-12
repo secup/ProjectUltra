@@ -99,12 +99,12 @@ ULTRA_TEST(joinAddsTheMatchingHeldReceptions) {
     CopyCombiner combiner;
     for (int copy = 0; copy < 5; ++copy) {
         const std::vector<float> llrs = reception(bits, 0.5, random);
-        combiner.hold(0, symbolsOf(llrs), llrs);
+        combiner.hold(0, copy, symbolsOf(llrs), llrs);
     }
     const std::vector<float> other = reception(randomBits(12), 0.5, random);
-    combiner.hold(0, symbolsOf(other), other);  // a different frame, now among the newest three
+    combiner.hold(0, 5, symbolsOf(other), other);  // a different frame, now among the newest three
     const std::vector<float> elsewhere = reception(bits, 0.5, random);
-    combiner.hold(1, symbolsOf(elsewhere), elsewhere);  // the same frame read as another shape
+    combiner.hold(1, 6, symbolsOf(elsewhere), elsewhere);  // the same frame read as another shape
 
     const std::vector<float> fresh = reception(bits, 0.5, random);
     const phy::SoftSymbols symbols = symbolsOf(fresh);
@@ -120,6 +120,30 @@ ULTRA_TEST(joinAddsTheMatchingHeldReceptions) {
     combiner.forget(joined->held_ids);
     CHECK(!combiner.join(0, symbols, fresh).has_value());
     CHECK(combiner.join(1, symbols, fresh).has_value());
+}
+
+// forgetBefore drops the receptions whose chirp started earlier, of every shape, and keeps the
+// rest.
+ULTRA_TEST(forgetBeforeDropsEarlierReceptions) {
+    sim::Random random(13);
+    const std::vector<std::uint8_t> bits = randomBits(15);
+    CopyCombiner combiner;
+    for (const SampleTime start : {100, 200}) {
+        for (const std::size_t shape : {std::size_t{0}, std::size_t{1}}) {
+            const std::vector<float> llrs = reception(bits, 0.5, random);
+            combiner.hold(shape, start, symbolsOf(llrs), llrs);
+        }
+    }
+    const std::vector<float> fresh = reception(bits, 0.5, random);
+    const phy::SoftSymbols symbols = symbolsOf(fresh);
+    combiner.forgetBefore(200);
+    for (const std::size_t shape : {std::size_t{0}, std::size_t{1}}) {
+        const std::optional<JoinedCopies> joined = combiner.join(shape, symbols, fresh);
+        CHECK(joined.has_value() && joined->held_ids.size() == 1);
+    }
+    combiner.forgetBefore(201);
+    CHECK(!combiner.join(0, symbols, fresh).has_value());
+    CHECK(!combiner.join(1, symbols, fresh).has_value());
 }
 
 }  // namespace ultra::rx
