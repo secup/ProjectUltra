@@ -390,7 +390,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
 - **First slices:**
   1. Dead code and comments (done: 8db21e69).
   2. Split `signal_policy.hpp` (done: b1c60206).
-  3. Move the metrics out.
+  3. Move the metrics out (done: 15153d3d).
   4. Reuse the ChirpSync buffers.
   5. One phantom-bound function.
   6. A `StepHypothesis` helper.
