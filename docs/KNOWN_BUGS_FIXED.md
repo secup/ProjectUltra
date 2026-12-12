@@ -17,7 +17,8 @@ finer reading that agrees with the other; `cpe_cfo::fromTrajectory` refuses a sl
 have slipped (`kMaxExpectedSlips`). INV-CFO-007, CHANGELOG 2026-12-12.
 **Evidence:** measure_ack_fer 576 runs: adopted-step error 0.203 -> 0.073 Hz mean, > 0.5 Hz off
 359 -> 59; decoded 2515 -> 2519 data frames, descriptors and burst frames equal. 40-seed sweep: 5 -> 0
-off-link adoptions. GUI A/B with CFO steps: see the CHANGELOG entry.
+off-link adoptions. GUI gate, 15 paired cases with +-2/4 Hz steps and no-step controls: 15/15 PASS,
+equal time (one 500 Hz Good case 110 -> 87 s).
 
 ### BUG-OFDM-LTS-RUNG-HEADROOM (fixed 2026-12-12; found by win dev through the fading index) — every rung clipped the OFDM LTS differently
 **Cause:** the LTS (a Zadoff-Chu sequence with the BPSK pilots on the pilot carriers) had a 7.7 dB crest
