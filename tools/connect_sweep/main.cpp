@@ -4,11 +4,13 @@
 //
 //   connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
 //                 [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300]
-//                 [--require N]
+//                 [--require N] [--require-judged 0|1]
 //   connect_sweep --self-test
 //
-// One markdown table row per SNR. --require N exits 3 when a row passed fewer than N seeds; a
-// malformed command line exits 2.
+// One markdown table row per SNR, with the truth of every frame heard (its SNR and CFO readings
+// against the air's). A row short of its gate exits 3: fewer than --require N seeds passed, its
+// truth short, invalid or outside its bounds, or (--require-judged 1, the sign-off) its SNR
+// unjudged. A malformed command line exits 2.
 
 #include <cstdint>
 #include <exception>
@@ -41,7 +43,7 @@ struct Plan {
     std::string fading_name = "awgn";
     std::uint64_t seeds = 5;
     std::uint64_t first_seed = 1;
-    std::uint64_t required = 0;
+    Gate gate;
 };
 
 std::optional<Plan> planOf(const Options& options) {
@@ -74,16 +76,19 @@ std::optional<Plan> planOf(const Options& options) {
             out = parsed.value_or(out);
         }
     };
-    std::uint64_t vox = 0;  // 0 or 1
+    std::uint64_t vox = 0;     // 0 or 1
+    std::uint64_t judged = 0;  // 0 or 1
     real("dial-hz", plan.cell.dial_hz);
     real("clock-ppm", plan.cell.clock_ppm);
     count("vox", vox);
     real("timeout-s", plan.cell.timeout_s);
     count("seeds", plan.seeds);
     count("seed", plan.first_seed);
-    count("require", plan.required);
+    count("require", plan.gate.required);
+    count("require-judged", judged);
     plan.cell.vox = vox == 1;
-    if (!ok || vox > 1 || plan.seeds == 0 || plan.cell.timeout_s <= 0.0 ||
+    plan.gate.snr_judged = judged == 1;
+    if (!ok || vox > 1 || judged > 1 || plan.seeds == 0 || plan.cell.timeout_s <= 0.0 ||
         !clockFits(plan.cell.clock_ppm))
         return std::nullopt;
     return plan;
@@ -92,8 +97,25 @@ std::optional<Plan> planOf(const Options& options) {
 void printHeader() {
     std::cout
         << "| SNR dB | channel | dial Hz | ppm | keying | connected | connect s (median / max) "
-           "| attempts (mean / max) | failed seeds |\n"
-        << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |\n";
+           "| attempts (mean / max) | failed seeds | frames | SNR (worst sigmas; mean dB +- se) "
+           "| CFO err Hz (worst) | truth |\n"
+        << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- "
+           "|\n";
+}
+
+// The row's truth cells; the verdict names what kept it from the gate.
+void printTruth(const RowSummary& row, std::ostringstream& line) {
+    const TruthSummary& truth = row.truth;
+    line << "| " << truth.frames << " | " << std::setprecision(2) << truth.snr_worst_sigmas << "; "
+         << truth.snr_mean_db << " +- " << truth.snr_mean_se_db << " | " << truth.cfo_worst_hz
+         << " | " << (truth.within ? "within" : "OUTSIDE");
+    if (!truth.snr_judged) line << " (SNR not judged)";
+    if (truth.invalid > 0) line << " (" << truth.invalid << " invalid readings)";
+    if (!row.uncovered_seeds.empty()) line << " (uncovered seeds:";
+    for (const std::uint64_t seed : row.uncovered_seeds)
+        line << " " << seed;
+    if (!row.uncovered_seeds.empty()) line << ")";
+    line << " ";
 }
 
 void printRow(double snr, const Plan& plan, const RowSummary& row) {
@@ -108,6 +130,7 @@ void printRow(double snr, const Plan& plan, const RowSummary& row) {
     line << row.attempts_mean << " / " << row.attempts_max << " | ";
     for (const std::uint64_t seed : row.failed_seeds)
         line << seed << " ";
+    printTruth(row, line);
     std::cout << line.str() << "|\n" << std::flush;  // a long sweep shows each row as it ends
 }
 
@@ -127,7 +150,7 @@ RowSummary runRow(const Cell& cell, const Plan& plan) {
                   << run.a_found << "/" << run.a_decoded << ", B " << run.b_found << "/"
                   << run.b_decoded << ", A gave up " << run.call_failed << "\n";
     }
-    return summarize(runs, seeds, cell.timeout_s);
+    return summarize(runs, seeds, cell.timeout_s, truthBounds(cell.fading));
 }
 
 int sweep(const Plan& plan) {
@@ -138,8 +161,7 @@ int sweep(const Plan& plan) {
         cell.snr_db = snr;
         const RowSummary row = runRow(cell, plan);
         printRow(snr, plan, row);
-        short_of_required =
-            short_of_required || static_cast<std::uint64_t>(row.passed) < plan.required;
+        short_of_required = short_of_required || !meets(row, plan.gate);
     }
     return short_of_required ? 3 : 0;
 }

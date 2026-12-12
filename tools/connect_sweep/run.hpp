@@ -4,9 +4,12 @@
 // B, each a StationCore behind its own virtual sound card and radio, and the run ends when both
 // are connected, when A gives up, or at the timeout.
 
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
+#include "connect_sweep/truth.hpp"
 #include "sim/path.hpp"
 
 namespace ultra::sweep {
@@ -32,6 +35,8 @@ struct RunResult {
     int b_found = 0;
     int b_decoded = 0;
     bool call_failed = false;  // A gave up after its attempts
+    // Every frame each end heard, against its path's truth: [0] A's, [1] B's. One per frame found.
+    std::array<std::vector<TruthReading>, 2> readings;
 };
 
 // Whether both cards can run clock_ppm apart: each, off by half either way, resamples to the air
