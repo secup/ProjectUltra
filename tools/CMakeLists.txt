@@ -40,7 +40,9 @@ add_test(NAME connect_sweep_good_vox
          COMMAND connect_sweep --snr-db -8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 1
                  --seeds 1 --require 1)
 
-# station_live: one station on a real sound card (no test: CI has no card).
-add_executable(station_live station_live/main.cpp)
+# station_live: one station on a real sound card. CI has no card: it checks the command line.
+add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
+target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(station_live PRIVATE ultra_audio ultra_engine)
 ultra_apply_standards(station_live)
+add_test(NAME station_live_self_test COMMAND station_live --self-test)

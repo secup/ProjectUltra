@@ -47,8 +47,12 @@ struct AcceptanceRequest {
     SampleTime from = 0;  // the stream sample from which it holds
 };
 
-// An operator command, in order: a callsign to call, or none to hang up.
-using Command = std::optional<wire::Callsign>;
+// An operator command, carried out in the order given.
+struct Command {
+    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls };
+    Kind kind = Kind::HangUp;
+    wire::Callsign to{};  // Call's
+};
 
 struct StationCore::Impl {
     explicit Impl(const StationSettings& s);
@@ -61,6 +65,7 @@ struct StationCore::Impl {
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     void emit(const StationEvent& event);
+    bool command(const Command& given);  // frontend: queues it and wakes control
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
 
     // Inline: the whole period.
@@ -103,8 +108,8 @@ struct StationCore::Impl {
     std::atomic<SampleTime> heard_written{0};                // samples into heard_ring
     // After a sample heard_ring had no room for, nothing more goes in: the receiver never sees a
     // gap inside its stream. A fault the frontend shows (droppedSamples).
-    bool overflowed = false;                      // the callback's
-    std::atomic<std::uint64_t> dropped{0};        // samples heard_ring had no room for
+    bool overflowed = false;                // the callback's
+    std::atomic<std::uint64_t> dropped{0};  // samples heard_ring had no room for
     SampleTime rx_consumed = 0;  // the receiver thread's: the stream position of its next sample
     std::atomic<std::uint64_t> rx_wake{0};        // the receiver's work counter
     std::atomic<std::uint64_t> wake{0};           // control's work counter

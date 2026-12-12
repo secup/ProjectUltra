@@ -39,19 +39,6 @@ bool listOn(ma_context& context, Listed& listed, std::string& error) {
     return true;
 }
 
-// The device named `wanted` exactly, else the first whose name contains it; none for "".
-const ma_device_info* find(const std::vector<ma_device_info>& infos, const std::string& wanted) {
-    if (wanted.empty()) return nullptr;
-    const auto exact = std::find_if(infos.begin(), infos.end(), [&wanted](const auto& info) {
-        return wanted == static_cast<const char*>(info.name);
-    });
-    if (exact != infos.end()) return &*exact;
-    const auto part = std::find_if(infos.begin(), infos.end(), [&wanted](const auto& info) {
-        return std::string(static_cast<const char*>(info.name)).find(wanted) != std::string::npos;
-    });
-    return part != infos.end() ? &*part : nullptr;
-}
-
 std::vector<std::string> namesOf(const std::vector<ma_device_info>& infos) {
     std::vector<std::string> names;
     names.reserve(infos.size());
@@ -104,6 +91,21 @@ void onPeriod(ma_device* device, void* out, const void* in, ma_uint32 frames) {
 
 }  // namespace
 
+std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
+                                          const std::string& wanted, std::string& error) {
+    const auto exact = std::find(names.begin(), names.end(), wanted);
+    if (exact != names.end()) return static_cast<std::size_t>(exact - names.begin());
+    std::vector<std::size_t> matches;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (names[i].find(wanted) != std::string::npos) matches.push_back(i);
+    if (matches.size() == 1) return matches.front();
+    error = matches.empty() ? "no sound device matches \"" + wanted + "\" (list them with --list)"
+                            : "\"" + wanted + "\" matches several sound devices:";
+    for (const std::size_t i : matches)
+        error += "\n  " + names[i];
+    return std::nullopt;
+}
+
 std::optional<CardDevices> listCardDevices(std::string& error) {
     ma_context context{};
     if (ma_context_init(nullptr, 0, nullptr, &context) != MA_SUCCESS) {
@@ -127,12 +129,17 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     impl->context_open = true;
     Listed listed;
     if (!listOn(impl->context, listed, error)) return nullptr;
-    const ma_device_info* capture = find(listed.capture, config.capture);
-    const ma_device_info* playback = find(listed.playback, config.playback);
-    if ((!config.capture.empty() && capture == nullptr) ||
-        (!config.playback.empty() && playback == nullptr)) {
-        error = "no such sound device (list them with --list)";
-        return nullptr;
+    const ma_device_info* capture = nullptr;
+    const ma_device_info* playback = nullptr;
+    if (!config.capture.empty()) {
+        const auto at = pickCardDevice(namesOf(listed.capture), config.capture, error);
+        if (!at) return nullptr;
+        capture = &listed.capture[*at];
+    }
+    if (!config.playback.empty()) {
+        const auto at = pickCardDevice(namesOf(listed.playback), config.playback, error);
+        if (!at) return nullptr;
+        playback = &listed.playback[*at];
     }
     ma_device_config device = ma_device_config_init(ma_device_type_duplex);
     device.capture.pDeviceID = capture != nullptr ? &capture->id : nullptr;

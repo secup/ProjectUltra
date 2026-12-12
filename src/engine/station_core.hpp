@@ -67,6 +67,10 @@ struct StationEvent {
 // session::kMaxAnswerLateness, the protocol's envelope: check it when settings are chosen.
 SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 
+// Whether a station with these settings and card period answers within the protocol's envelope:
+// a frontend checks it before it builds the station.
+bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
+
 class StationCore {
    public:
     explicit StationCore(const StationSettings& settings);
@@ -89,6 +93,11 @@ class StationCore {
     // command queue is full.
     bool call(const wire::Callsign& to);
     bool hangUp();
+    // Whether an incoming call is answered (StationSettings::take_calls, until changed).
+    bool takeCalls(bool on);
+
+    // Any thread: a key-down is on the air or waiting in the playout.
+    bool transmitting() const;
 
     // Frontend, one thread: moves the events since the last poll into `events`; returns how many.
     std::size_t poll(std::span<StationEvent> events);

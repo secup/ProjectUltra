@@ -133,8 +133,18 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     }
     Command command;
     while (commands.tryPop(command)) {
-        if (command) calls->call(*command);
-        if (!command) calls->hangUp();
+        switch (command.kind) {
+            case Command::Kind::Call:
+                calls->call(command.to);
+                break;
+            case Command::Kind::HangUp:
+                calls->hangUp();
+                break;
+            case Command::Kind::TakeCalls:
+            case Command::Kind::RefuseCalls:
+                calls->takeCalls(command.kind == Command::Kind::TakeCalls);
+                break;
+        }
     }
     for (const RxItem& item : batch) {
         if (item.event) deliver(*item.event, item.at);
@@ -247,18 +257,31 @@ bool StationCore::period(std::span<const float> heard, std::span<float> played) 
     return s.periodInline(heard, played);
 }
 
-bool StationCore::call(const wire::Callsign& to) {
-    const bool queued = impl_->commands.tryPush(Command{to});
-    if (queued) impl_->commands_sent.fetch_add(1, std::memory_order_release);
-    impl_->wakeControl();
+bool StationCore::Impl::command(const Command& given) {
+    const bool queued = commands.pushSome(std::span<const Command>(&given, 1)) == 1;
+    if (queued) commands_sent.fetch_add(1, std::memory_order_release);
+    wakeControl();
     return queued;
 }
 
+bool StationCore::call(const wire::Callsign& to) {
+    return impl_->command(Command{Command::Kind::Call, to});
+}
+
 bool StationCore::hangUp() {
-    const bool queued = impl_->commands.tryPush(Command{std::nullopt});
-    if (queued) impl_->commands_sent.fetch_add(1, std::memory_order_release);
-    impl_->wakeControl();
-    return queued;
+    return impl_->command(Command{Command::Kind::HangUp, {}});
+}
+
+bool StationCore::takeCalls(bool on) {
+    return impl_->command(Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}});
+}
+
+bool StationCore::transmitting() const {
+    return impl_->playout.busy();
+}
+
+bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period) {
+    return answerLateness(settings, period) <= session::kMaxAnswerLateness;
 }
 
 std::size_t StationCore::poll(std::span<StationEvent> events) {

@@ -30,12 +30,18 @@ struct CardDevices {
     std::vector<std::string> playback;
 };
 
+// Which of `names` the operator meant by `wanted` (not empty): the exact name, else the one name
+// holding it; none, and `error` naming the candidates, when no name or several do.
+std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
+                                          const std::string& wanted, std::string& error);
+
 // The devices the system offers; none, and `error`, when it cannot list them.
 std::optional<CardDevices> listCardDevices(std::string& error);
 
 struct SoundCardConfig {
-    std::string capture;   // a name, or part of one; empty: the system default
-    std::string playback;  // likewise
+    // A device's name, or a part of it no other device's name holds; empty: the system default.
+    std::string capture;
+    std::string playback;
     std::size_t period_samples = 480;
     std::uint32_t periods = 3;  // the card's buffering, each way
 };
