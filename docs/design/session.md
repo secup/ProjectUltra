@@ -117,6 +117,35 @@ state:
 
 The DBPSK fast connect (320/648) is in no list: nothing sends it without a PING's reading.
 
+## The state machine
+
+`session::CallControl` is a pure step machine: no audio, no threads, no clock of its own. The
+engine's control step feeds it and carries out what it asks.
+
+- **In:** `call(peer)`, `hangUp()`, `takeCalls(bool)` from the operator; each decoded `RxEvent`
+  (control opens and parses its block with `wire`); each `audio::KeyDownReport`; and
+  `advance(decided_through)`, `rx`'s `decidedThrough()`, which is the only clock it reads.
+- **Out:** `tx::TxJob`s to submit (with `not_before`); the acceptance and shapes `rx` should use
+  from a given sample on; `StationEvent`s for the operator.
+- **Deterministic:** the back-off slot comes from a `SplitMix64` seeded by the station, so a
+  simulated run replays exactly.
+
+| State | On | Then |
+| --- | --- | --- |
+| Idle | `call(B)` | send Connect (new seq), Calling |
+| Idle, taking calls | Connect to me from A | send ConnectAck (A's seq) at `e + d_A + G`, Answered |
+| Calling B | ConnectAck from B, my seq | Connected |
+| Calling B | `decidedThrough() > D`, no ACK | the identical Connect in a back-off slot, or CallFailed after the last |
+| Calling B | Connect from B (both called) | the lower hash answers it (Answered), the higher keeps Calling |
+| Answered A | A's Connect again, same seq | the identical ConnectAck (A missed it) |
+| Answered A | A's Connect, a new seq | a new call: answer it |
+| Answered A | its ConnectAck has left the air | Connected |
+| any | `hangUp()` | Disconnect, Idle (M3: acknowledged) |
+
+The answerer reports Connected once its ConnectAck is on the air: A may not have heard it, and A's
+retry (answered again) or A's first session frame settles that. A session that hears nothing from
+its peer within the link timeout ends (M3).
+
 ## Open
 
 - `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
