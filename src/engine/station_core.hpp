@@ -95,6 +95,15 @@ class StationCore {
     // Samples the card has delivered: the station's clock.
     SampleTime now() const;
 
+    // Threads: every sample delivered so far has been through the receiver, and every result and
+    // command through control. For tools and tests that drive the card faster than real time.
+    // Inline: always true.
+    bool caughtUp() const;
+
+    // Threads: heard samples the receiver's 10 s ring had no room for (the receiver fell behind);
+    // any is a fault the frontend should show.
+    std::uint64_t droppedSamples() const;
+
    private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
