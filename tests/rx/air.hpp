@@ -63,6 +63,26 @@ inline void appendBlock(Transmission& transmission, Modulation modulation, fec::
     transmission.audio.insert(transmission.audio.end(), frame.begin(), frame.end());
 }
 
+// A burst after gap_s seconds, as tx sends it (tx::robustBurst): one dual chirp, then every
+// block's frame back to back. Every member's start is the burst's chirp.
+inline void appendBurst(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
+                        double gap_s, std::vector<std::vector<std::uint8_t>> infos) {
+    const fec::Codec codec(code);
+    transmission.audio.resize(transmission.audio.size() +
+                              static_cast<std::size_t>(gap_s * kSampleRateHz));
+    const std::size_t start = transmission.audio.size();
+    std::vector<std::vector<std::uint8_t>> airs;
+    for (std::vector<std::uint8_t>& info : infos) {
+        airs.emplace_back(code.air_bits / 8);
+        codec.encode(info, airs.back());
+        transmission.frame_starts.push_back(start);
+        transmission.shapes.push_back({.modulation = modulation, .code = code});
+        transmission.infos.push_back(std::move(info));
+    }
+    const std::vector<float> burst = tx::robustBurst(modulation, airs, code.air_bits, kPeak);
+    transmission.audio.insert(transmission.audio.end(), burst.begin(), burst.end());
+}
+
 inline void appendFrame(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
                         double gap_s, std::uint64_t seed) {
     appendBlock(transmission, modulation, code, gap_s, randomInfo(code.info_bits / 8, seed));

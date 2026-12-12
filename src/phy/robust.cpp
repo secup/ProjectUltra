@@ -24,7 +24,7 @@ FrameQuality RobustDemodulator::demodulate(const RobustRead& read,
                                            std::span<const dsp::Complex> analytic,
                                            std::span<float> llrs) {
     const SymbolGrid grid{.first = read.first,
-                          .stride = static_cast<double>(kRobustSymbolSamples),
+                          .stride = read.stride,
                           .count = robustSymbols(read.modulation, llrs.size())};
     if (read.modulation == Modulation::Fsk16) {
         symbols_ = &fsk16_.symbols();

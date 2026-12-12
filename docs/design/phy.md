@@ -38,7 +38,8 @@ Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of 
 ### Demodulators
 
 Input: the frame's analytic signal (`dsp::AnalyticFilter`), the symbol grid (first sample and
-stride: the stride carries the sound-card drift from `ClockTracker`) and the CFO. Each symbol is
+stride: the stride carries the sound-card drift, `RobustRead::stride`, 1024 at the session's clock
+ratio) and the CFO. Each symbol is
 mixed by -CFO and read by one FFT.
 
 - **Noise.** sigma^2 per bin is the mean energy of the noise bins (between tones or carriers, in
