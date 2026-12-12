@@ -29,10 +29,15 @@ robust receiver; OFDM members (M4) join the same steps.
     decodes it (whitened content, then the CRC; MSB-first; mask 1 = known), built by
     `wire::knownBlock`. A shape of a known block's size is decoded with those bits pinned first,
     then free, so another frame of that size (a crossed Connect where a ConnectAck is awaited)
-    still decodes; a joined decode is tried the same way. A caller awaiting its ConnectAck knows
-    248 of 320 bits: 20 16-FSK frames at -13 dB decode 20 with them, 2 free; at -14 dB 12 and 0
-    (about 1.5 dB at half the frames; fec alone gains 2.6 dB, docs/design/fec.md: the chirp's
-    detection runs out near -15 dB). `rx` stays plain bytes: neither session nor engine sees fec.
+    still decodes; a joined decode is tried the same way. Pinned bits are certain, so the
+    acceptance tests only the free ones and its check (wire's CRC) must lie among them; a block
+    known in full would pass any frame of its size (the long DBPSK attempt took a long 16-FSK
+    frame's template at -12 dB, and a stale template's bytes won over the frame sent), so
+    `setExpectation` drops it. A caller awaiting its ConnectAck knows 248 of 320 bits. Half of 20
+    such 16-FSK frames decode at -12.7 dB free and -14.1 dB with them: 1.4 dB, 1.2 to 1.5 over
+    seeds 1-6 (interpolated between the 0.5 dB points bracketing 10 of 20, every decode matched to
+    its frame; no join). fec alone gains 2.6 dB (docs/design/fec.md): the chirp's detection runs
+    out near -15 dB. `rx` stays plain bytes: neither session nor engine sees fec.
   - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
     event, so a frame expected by then with no event is missing, not late. It is the earliest
     pending chirp, or the last decided step less the detection span (a chirp is reported within
@@ -223,7 +228,12 @@ scale errors of several dB.
 `tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
 decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
 fails); two frames of the known size whose known bits are neither's both decode (without the free
-decode after the pinned one it fails).
+decode after the pinned one it fails); a long 16-FSK frame expected with a template known in full,
+equal or one byte off, decodes nothing by the long DBPSK frame's decision and then once, as
+itself, at -12 and 10 dB (keeping the full template fails it). Each decode counts for one frame
+only, at its chirp, as its shape, with its bytes (`test::score`; `tests/rx/test_air_score.cpp`
+checks it refuses a repeat, a misplaced or swapped frame, another modulation, and counts joins
+apart).
 `tests/rx/test_receiver_progress.cpp`: two frames, B's acceptance set at B's chirp start, before
 the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
 A frame's event has come by its last symbol's end plus decisionLag(), for both shapes at two

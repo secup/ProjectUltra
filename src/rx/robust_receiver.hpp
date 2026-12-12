@@ -31,7 +31,10 @@ using Acceptance = std::function<bool(std::span<const std::uint8_t> info)>;
 
 // Bits a station knows of an expected frame before decoding it, for one block size: the block as
 // fec decodes it (whitened content, then the CRC), MSB-first; a mask bit of 1 marks a known bit.
-// A caller awaiting its ConnectAck knows 248 of its 320 bits.
+// A caller awaiting its ConnectAck knows 248 of its 320 bits. Pinned bits are certain, so the
+// acceptance tests only the free ones: its check (wire's CRC) must lie among them. A block known
+// in full leaves it nothing to refuse, and would pass any frame of its size, of either modulation
+// or a stale one: the receiver drops it, and decodes such a frame free.
 struct KnownBlock {
     std::size_t info_bits = 0;
     std::vector<std::uint8_t> values;  // info_bits / 8 bytes
