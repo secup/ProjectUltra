@@ -54,8 +54,11 @@ from the profile (m S_k = m / w_k; the observed P_k, which carries the noise, ov
 First order in S's relative error; the second order over-corrected (the plug-in divides by the observed
 S_k, which the below-noise exclusion biases high). **Proof.** CTest FadingIndex A7 (flat channel, K =
 1/2/3/8 profile frames, 0/5/10/20 dB per carrier, with and without a static response, 600 draws each):
-sd 0.67-1.16 and at most 6 of 600 above 3 (was up to 2.59 and 41 of 600); the full null at >= 10 dB per
-carrier; conservative (sd 0.7-0.95) at <= 5 dB with a short profile. GUI A/B against main + the gate fix (AWGN 10/15, Good 5/10/15, Moderate 20 dB, seeds 1-3, 8 KB, 7.3 Hz; 36 runs, all PASS): time per case summed over seeds, base / fix: AWGN 10 179 / 176 s, AWGN 15 154 / 154, Good 5 394 / 373, Good 10 263 / 265, Good 15 209 / 201, Moderate 20 163 / 163 (no throughput regression). AWGN OFDM z: mean 0.48 sd 1.64, 8 of 105 above 3 -> mean -0.01 sd 1.24, 1 of 104; the session class's window looks reading FADING on AWGN 26 of 105 -> 0 of 104; Good / Moderate still FADING on every window from the first frame (Good 5 seed 1: 61 of 64 looks, was 69 of 69).
+sd < 1.45 and at most 3 % above 3 in every cell over 12 seeds (was up to 2.59 and 41 of 600; 19 of 32
+cells fail without the term); the full null (sd 0.91-1.10) at >= 10 dB per carrier with >= 3 profile
+frames and at 20 dB; conservative (sd 0.63-0.83) at <= 5 dB with a short profile; a residual excess with
+a 1-2 frame profile at 10 dB (sd up to 1.31, 13 of 600 above 3), not the ratio's second-order term (it
+overcorrects). Platform-independent draws (Box-Muller on mt19937). GUI A/B against main + the gate fix (AWGN 10/15, Good 5/10/15, Moderate 20 dB, seeds 1-3, 8 KB, 7.3 Hz; 36 runs, all PASS): time per case summed over seeds, base / fix: AWGN 10 179 / 176 s, AWGN 15 154 / 154, Good 5 394 / 373, Good 10 263 / 265, Good 15 209 / 201, Moderate 20 163 / 163 (no throughput regression). AWGN OFDM z: mean 0.48 sd 1.64, 8 of 105 above 3 -> mean -0.01 sd 1.24, 1 of 104; the session class's window looks reading FADING on AWGN 26 of 105 -> 0 of 104; Good / Moderate still FADING on every window from the first frame (Good 5 seed 1: 61 of 64 looks, was 69 of 69).
 **Unchanged:** the single-frame index `frameIndex(powers)` (no profile): the demodulator's own index
 (Wiener prior side), `OFDMDemodulator::getFadingIndex`, the frequency term. **Changed:** the profiled
 reading (each frame's FadingEvidence index / temporal / z) and the published session index: its pool
