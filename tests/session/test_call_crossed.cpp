@@ -273,4 +273,29 @@ ULTRA_TEST(aRetryNeverKeysInsideTheHangOfAnAnswerItFailedToDecode) {
     }
 }
 
+ULTRA_TEST(retrySlotsStayAWholeExchangeApart) {
+    // Two callers that timed out together, on different slots, must not overlap: the later
+    // retry's chirp starts after the earlier one's Connect, its sender's recovery and the guard.
+    // Each seed's unanswered caller times out at the same moment; its retry starts at one of the
+    // slots' times, and the two slots' times must be that far apart.
+    std::vector<SampleTime> starts;
+    SampleTime connect_samples = 0;
+    for (std::uint64_t seed = 1; seed <= 16; ++seed) {
+        Station caller = stationOf("VE2ABC", seed);
+        caller.control.call(callsignOf("W1AW"));
+        const OnAir first =
+            caller.transmit(0, wire::hashCallsign(callsignOf("W1AW"))).value_or(OnAir{});
+        connect_samples = first.end - first.start;
+        const std::optional<OnAir> retry =
+            nextFrame(caller, first.end, wire::hashCallsign(callsignOf("W1AW")));
+        CHECK(retry.has_value());
+        if (retry) starts.push_back(retry->start);
+    }
+    std::sort(starts.begin(), starts.end());
+    starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+    CHECK(starts.size() == 2);  // both slots drawn
+    if (starts.size() != 2) return;
+    CHECK(starts[1] - starts[0] >= connect_samples + kDeafAfter + kReplyGuard);
+}
+
 }  // namespace ultra::session

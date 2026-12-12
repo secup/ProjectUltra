@@ -268,15 +268,16 @@ void CallControl::timeOut(SampleTime decided_through) {
         emit(CallEventKind::CallFailed);
         return;
     }
-    // The retry waits, cancellable, in one of kBackoffSlots exchange-long slots - and never keys
-    // before an answer we missed could have ended and its sender heard again. That answer started
-    // by the deadline and lasts a long frame at most; its sender's deaf-after is unknown here
-    // (unheard), so the wire's bound stands in for it. Air time, not decision progress: progress
-    // jumps as the receiver's pending chirps resolve.
+    // The retry waits, cancellable, in one of kBackoffSlots exchange-long slots counted from the
+    // first moment it may key: never before an answer we missed could have ended and its sender
+    // heard again. That answer started by the deadline and lasts a long frame at most; its
+    // sender's deaf-after is unknown here (unheard), so the wire's bound stands in for it. Air
+    // time, not decision progress, which jumps as the receiver's pending chirps resolve. The
+    // slots stay a whole exchange apart, so two callers on different slots never overlap.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
     const SampleTime answerer_hears =
         deadline + longFrameSamples(modulation_) + kMaxDeafAfterMs * kSamplesPerMs + kReplyGuard;
-    retry_at_ = std::max(decided_through + slot * exchangeSamples(), answerer_hears);
+    retry_at_ = std::max(decided_through, answerer_hears) + slot * exchangeSamples();
 }
 
 SampleTime CallControl::exchangeSamples() const {
