@@ -167,7 +167,7 @@ RunResult runConnect(const Cell& cell, std::uint64_t seed) {
     End end_b;
     const SampleTime limit = samplesOf(cell.timeout_s);
     while (air.now() < limit && !(end_a.connected && end_b.connected) && !end_a.failed) {
-        air.run(kChunk);
+        air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
         end_a.take(a.core);
         end_b.take(b.core);
     }

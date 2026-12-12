@@ -29,7 +29,8 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
-add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/run.cpp)
+add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/row.cpp
+                             connect_sweep/row_self_test.cpp connect_sweep/run.cpp)
 target_include_directories(connect_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(connect_sweep PRIVATE ultra_engine ultra_sim)
 ultra_apply_standards(connect_sweep)
@@ -39,3 +40,14 @@ add_test(NAME connect_sweep_awgn COMMAND connect_sweep --snr-db -12 --seeds 1 --
 add_test(NAME connect_sweep_good_vox
          COMMAND connect_sweep --snr-db -8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 1
                  --seeds 1 --require 1)
+# The row logic and the parsing; two command lines that must be refused (an empty SNR list with a
+# requirement, a misspelled option); and the AWGN cell with its timeout just before the
+# connection (16.7 s), which must not count.
+add_test(NAME connect_sweep_self_test COMMAND connect_sweep --self-test)
+add_test(NAME connect_sweep_rejects_empty_snr COMMAND connect_sweep --snr-db "" --require 1)
+add_test(NAME connect_sweep_rejects_unknown_option
+         COMMAND connect_sweep --snr-db -12 --seeds 1 --requre 1)
+add_test(NAME connect_sweep_timeout_counts
+         COMMAND connect_sweep --snr-db -12 --seeds 1 --timeout-s 16.5 --require 1)
+set_tests_properties(connect_sweep_rejects_empty_snr connect_sweep_rejects_unknown_option
+                     connect_sweep_timeout_counts PROPERTIES WILL_FAIL TRUE)
