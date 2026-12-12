@@ -28,18 +28,26 @@ std::optional<JoinedCopies> CopyCombiner::join(std::size_t shape, const phy::Sof
     return joined;
 }
 
-void CopyCombiner::hold(std::size_t shape, phy::SoftSymbols symbols, std::vector<float> llrs) {
+void CopyCombiner::hold(std::size_t shape, SampleTime start, phy::SoftSymbols symbols,
+                        std::vector<float> llrs) {
     const auto same_shape = [shape](const Held& held) { return held.shape == shape; };
     if (static_cast<std::size_t>(std::ranges::count_if(held_, same_shape)) >= kHeldCopies)
         held_.erase(std::ranges::find_if(held_, same_shape));
-    held_.push_back(
-        {.id = next_id_++, .shape = shape, .symbols = std::move(symbols), .llrs = std::move(llrs)});
+    held_.push_back({.id = next_id_++,
+                     .shape = shape,
+                     .start = start,
+                     .symbols = std::move(symbols),
+                     .llrs = std::move(llrs)});
 }
 
 void CopyCombiner::forget(std::span<const std::size_t> held_ids) {
     std::erase_if(held_, [held_ids](const Held& held) {
         return std::ranges::find(held_ids, held.id) != held_ids.end();
     });
+}
+
+void CopyCombiner::forgetBefore(SampleTime from) {
+    std::erase_if(held_, [from](const Held& held) { return held.start < from; });
 }
 
 }  // namespace ultra::rx
