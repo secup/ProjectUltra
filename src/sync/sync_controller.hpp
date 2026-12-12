@@ -57,7 +57,7 @@ struct SearchWindowResult {
     size_t warm_narrow_end_abs = 0;
     size_t warm_narrow_candidate_span_samples = 0;
     // Samples at the START of search_buffer that lie before the post-frame search floor
-    // (the kChirpCfoPeakLeadSamples lead of a chirp search). LTS-type detectors must skip them.
+    // (the chirp CFO peak lead of a chirp search, INV-CHIRP-003). LTS-type detectors must skip them.
     size_t pre_floor_lead_samples = 0;
 };
 
@@ -153,7 +153,7 @@ public:
     SearchWindowResult acquireSearchWindow(
         bool use_light_search, bool connected_data_preamble, bool disconnected_mc_dpsk,
         size_t min_search, size_t data_symbol_samples,
-        size_t correlation_step);
+        size_t correlation_step, size_t chirp_cfo_peak_lead_samples);
 
     // The connected-data light-LTS DETECTION + acceptance (the `if (use_light_search)` branch of
     // searchForSync), on a due warm cadence window only: acquireSearchWindow arms the group-start
@@ -174,10 +174,10 @@ public:
     // passes, the extracted window starts kSearchBacktrackSamples BEFORE the cursor.
     static constexpr size_t kSearchBacktrackSamples = 9600;
     static constexpr size_t kRmsProbeSamples = 1000;
-    // How far BEFORE the search floor a connected chirp/structure search may start: the dual
-    // chirp's up-peak precedes the chirp start by kappa * CFO samples (kappa = fs / chirp_rate
-    // = 48000 / 4800 = 10 samples per Hz) and ChirpSync accepts |CFO| <= 100 Hz -> 1000 samples.
-    static constexpr size_t kChirpCfoPeakLeadSamples = 10 * 100;
+    // How far BEFORE the search floor a connected chirp search may start is the caller's chirp's
+    // sync::chirpCfoPeakLeadSamples (INV-CHIRP-003): the dual chirp's up-peak precedes the chirp
+    // start by kappa * CFO samples. This is the wideband chirp's (kappa 10 x 100 Hz = 1000).
+    static constexpr size_t kWidebandChirpCfoPeakLeadSamples = 1000;
 
     // Window for the connected group-start STRUCTURE search (the only connected group-start search). The
     // first pass whose RMS probe sees a frame has the cursor in (x - probe, x - probe + step]

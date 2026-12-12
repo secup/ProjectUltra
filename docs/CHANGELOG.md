@@ -13,6 +13,34 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: A 500 Hz chirp search looks back as far as its own chirp needs (BUG-NARROW-CHIRP-LEAD-WIDEBAND, INV-CHIRP-003; ARCHITECTURE_PLAN B3)
+
+**What broke.** A connected chirp search may start before the post-frame search floor, because with a
+positive CFO the up-chirp's correlation peak comes κ·CFO samples before the chirp. The lead was a constant,
+`kChirpCfoPeakLeadSamples` = 1000 = the wideband chirp's κ (10 samples/Hz) × 100 Hz, in every geometry.
+The 500 Hz OFDM chirp sweeps 500 Hz in 500 ms (κ = 48): its up peak precedes the chirp by 1000 samples
+already at +21 Hz, and its acquisition range is ±50 Hz (2400 samples). A full-anchored 500 Hz group
+right at the floor (a resend, a switch, the group after an unclean one) lost its up peak above +21 Hz.
+Found by reading (ARCHITECTURE_PLAN B3).
+
+**Changed.** `sync::chirpCfoPeakLeadSamples(f_start, f_end, duration, fs)` (`sync/cfo_acquisition.hpp`):
+κ × the chirp's acquisition range, rounded up. `StreamingDecoder::chirpCfoPeakLeadSamples` computes it for
+the waveform it syncs on and passes it to `SyncController::acquireSearchWindow` (new parameter);
+`kChirpCfoPeakLeadSamples` became `kWidebandChirpCfoPeakLeadSamples` (the tests' wideband value, pinned
+equal to the formula). Wideband unchanged (1000).
+
+**Proof.** CTest `SyncControllerPhase` (`test_chirp_search_lead_follows_the_chirp`, new): leads 1000 /
+2400 / 4800 for the wideband, 500 Hz OFDM and 500 Hz MC-DPSK chirps, the 500 Hz preset carries that
+chirp, and a chirp search at the floor starts the given lead before it. Replay corpus IDENTICAL (every
+bundle the same frames and tone-ACK detections). GUI A/B, 500 Hz behind a 1250-1750 Hz IF filter, 2 KB:
++40 Hz AWGN 10 dB x 3 seeds and Good 15 x 2, +25 Hz AWGN 10 x 2, 7.3 Hz control: 8/8 PASS both arms, the
+same times (72-75 s). The old lead lost no chirp in these runs: a T/R turnaround (>= 150 ms, 7200 samples)
+normally separates the search floor from the next chirp, and the lead binds only when the floor lands
+within the chirp's κ·CFO of its start (after a load-shed or a trimmed buffer). A latent geometry error,
+fixed by construction.
+
+---
+
 ## 2026-12-12: The TX bandpass can change while a frame is keyed (INV-TX-FILTER-001; ARCHITECTURE_PLAN B6, Layer 1 slice 5)
 
 **What broke.** `ModemEngine::setFilterConfig` (the settings window's callback, on the GUI thread) wrote the filter

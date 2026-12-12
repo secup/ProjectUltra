@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 // The modem's carrier-offset acquisition range: every stage that searches for, or accepts, a dial
 // offset it holds no estimate of (the dual chirp's sanity bound, a frame's chirp signature
 // (streaming_frame_policy::chirpSignatureReal), the tone ACK's no-prior search, the MC-DPSK
@@ -30,6 +31,23 @@ inline constexpr float cfoAcquisitionRangeHzForChirp(float f_start_hz, float f_e
     const float sweep = f_end_hz > f_start_hz ? f_end_hz - f_start_hz : f_start_hz - f_end_hz;
     return sweep <= kNarrowbandChannelHz ? kNarrowbandCfoAcquisitionRangeHz
                                          : kCfoAcquisitionRangeHz;
+}
+
+// INV-CHIRP-003: how many samples a chirp's up-sweep correlation peak can precede the chirp's
+// first sample - kappa x the chirp's acquisition range, kappa = fs x duration / sweep samples of peak
+// shift per Hz of offset (the dual-chirp CFO estimate is the two peaks' separation over 2 kappa). A
+// connected chirp search starts this far before its floor, or a chirp right at the floor loses its up
+// peak at a large positive offset. Wideband (300-2700 Hz in 500 ms): 10 x 100 Hz = 1000 samples; the
+// 500 Hz OFDM chirp (1250-1750 Hz in 500 ms): 48 x 50 Hz = 2400; the 500 Hz MC-DPSK chirp (1 s): 4800.
+inline constexpr size_t chirpCfoPeakLeadSamples(float f_start_hz, float f_end_hz, float duration_ms,
+                                                double sample_rate_hz) {
+    const double sweep = f_end_hz > f_start_hz ? double(f_end_hz) - double(f_start_hz)
+                                               : double(f_start_hz) - double(f_end_hz);
+    if (!(sweep > 0.0) || !(duration_ms > 0.0f) || !(sample_rate_hz > 0.0)) return 0;
+    const double kappa = sample_rate_hz * (double(duration_ms) / 1000.0) / sweep;
+    const double lead = kappa * double(cfoAcquisitionRangeHzForChirp(f_start_hz, f_end_hz));
+    const auto whole = static_cast<size_t>(lead);
+    return static_cast<double>(whole) < lead ? whole + 1 : whole;
 }
 
 }  // namespace sync

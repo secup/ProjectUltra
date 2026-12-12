@@ -10,6 +10,9 @@
 // after each step. Stays as a permanent regression guard on the derivation.
 
 #include "sync/sync_controller.hpp"
+#include "sync/cfo_acquisition.hpp"
+#include "ultra/band_plan.hpp"
+#include "ultra/types.hpp"
 
 #include <iostream>
 #include "env_compat.hpp"
@@ -215,10 +218,11 @@ void test_load_shed_holds_at_a_late_descriptors_group() {
                                                 /*connected_data_preamble=*/true,
                                                 /*disconnected_mc_dpsk=*/false,
                                                 /*min_search=*/120000, /*data_symbol_samples=*/2240,
-                                                /*correlation_step=*/4800);
+                                                /*correlation_step=*/4800,
+                                                SyncController::kWidebandChirpCfoPeakLeadSamples);
         CHECK(win.ready, "the search window is ready");
         if (protect) {
-            // The chirp search reads a short lead before its cursor (kChirpCfoPeakLeadSamples).
+            // The chirp search reads a short lead before its cursor (its chirp's CFO peak lead, INV-CHIRP-003).
             CHECK(win.search_start_abs <= group_start_abs &&
                       win.search_start_abs + kFs / 2 >= group_start_abs,
                   "protected: the search starts at the late descriptor's group (got " +
@@ -228,6 +232,57 @@ void test_load_shed_holds_at_a_late_descriptors_group() {
                   "unprotected: the load-shed skips ahead toward live (got " +
                       std::to_string(win.search_start_abs) + ")");
         }
+    }
+}
+
+// INV-CHIRP-003 (ARCHITECTURE_PLAN B3): a connected chirp search starts its chirp's CFO peak
+// lead before the search floor - kappa x the acquisition range. The 500 Hz OFDM chirp (kappa 48)
+// needs 2400 samples at its +50 Hz edge; the wideband constant (1000) lost its up peak above +21 Hz.
+void test_chirp_search_lead_follows_the_chirp() {
+    using ultra::sync::chirpCfoPeakLeadSamples;
+    namespace bp = ultra::band_plan;
+    const size_t wide = chirpCfoPeakLeadSamples(bp::kWideChirp.low_hz, bp::kWideChirp.high_hz,
+                                                bp::kWideChirpDurationMs, 48000.0);
+    const size_t narrow_ofdm = chirpCfoPeakLeadSamples(bp::kNarrowChirp.low_hz,
+                                                       bp::kNarrowChirp.high_hz, 500.0f, 48000.0);
+    const size_t narrow_mc = chirpCfoPeakLeadSamples(bp::kNarrowChirp.low_hz,
+                                                     bp::kNarrowChirp.high_hz, 1000.0f, 48000.0);
+    CHECK(wide == 1000 && wide == SyncController::kWidebandChirpCfoPeakLeadSamples,
+          "wideband chirp lead: kappa 10 x 100 Hz = 1000 (got " + std::to_string(wide) + ")");
+    CHECK(narrow_ofdm == 2400,
+          "500 Hz OFDM chirp lead: kappa 48 x 50 Hz = 2400 (got " + std::to_string(narrow_ofdm) + ")");
+    CHECK(narrow_mc == 4800,
+          "500 Hz MC-DPSK chirp lead: kappa 96 x 50 Hz = 4800 (got " + std::to_string(narrow_mc) + ")");
+    CHECK(ultra::presets::narrowbandOFDM().chirp_duration_ms == 500.0f &&
+              ultra::presets::narrowbandOFDM().chirp_f_start == bp::kNarrowChirp.low_hz &&
+              ultra::presets::narrowbandOFDM().chirp_f_end == bp::kNarrowChirp.high_hz,
+          "the 500 Hz OFDM geometry's chirp is the one sized above");
+
+    // The search window: a connected chirp search right at the floor reads the lead it is given.
+    constexpr size_t kFs = 48000;
+    for (const size_t lead : {wide, narrow_ofdm}) {
+        SyncController sc;
+        sc.reset();
+        sc.resetFrameArrivalTracking();
+        const std::vector<float> audio(6 * kFs, 0.1f);
+        const size_t floor_abs = 3 * kFs;
+        {
+            std::lock_guard<std::mutex> lock(sc.ring_.buffer_mutex_);
+            sc.ring_.writeSamplesToRingLocked(audio.data(), audio.size());
+            sc.ring_.total_fed_ = audio.size();
+            sc.ring_.correlation_pos_ = sc.ring_.absoluteToRingLocked(floor_abs);
+            sc.ring_.setSearchFloorLocked(floor_abs);
+        }
+        const auto win = sc.acquireSearchWindow(/*use_light_search=*/false,
+                                                /*connected_data_preamble=*/true,
+                                                /*disconnected_mc_dpsk=*/false,
+                                                /*min_search=*/120000, /*data_symbol_samples=*/2240,
+                                                /*correlation_step=*/4800, lead);
+        CHECK(win.ready && win.search_start_abs + lead == floor_abs &&
+                  win.pre_floor_lead_samples == lead,
+              "a chirp search at the floor starts " + std::to_string(lead) +
+                  " samples before it (start " + std::to_string(win.search_start_abs) +
+                  ", lead " + std::to_string(win.pre_floor_lead_samples) + ")");
     }
 }
 
@@ -260,7 +315,7 @@ void test_light_search_only_on_a_due_cadence_window() {
     auto lightPass = [&](SyncController& sc) {
         return sc.acquireSearchWindow(/*use_light_search=*/true, /*connected_data_preamble=*/true,
                                       /*disconnected_mc_dpsk=*/false, /*min_search=*/9600,
-                                      kSymbol, kStep);
+                                      kSymbol, kStep, SyncController::kWidebandChirpCfoPeakLeadSamples);
     };
     {
         SyncController sc;
@@ -280,7 +335,8 @@ void test_light_search_only_on_a_due_cadence_window() {
         const auto win = lightPass(sc);
         CHECK(!win.ready, "missed prediction: no light window");
         CHECK(sc.expect_full_ofdm_anchor_, "missed prediction: the group-start search is armed");
-        const auto next = sc.acquireSearchWindow(false, true, false, 21800, 0, kStep);
+        const auto next = sc.acquireSearchWindow(false, true, false, 21800, 0, kStep,
+                                                 SyncController::kWidebandChirpCfoPeakLeadSamples);
         CHECK(next.ready && !next.used_warm_timed_window,
               "the next pass gets a group-start window at the cursor");
     }
@@ -336,7 +392,8 @@ void test_cursor_at_the_ring_origin_searches_its_backlog() {
                                             /*connected_data_preamble=*/false,
                                             /*disconnected_mc_dpsk=*/true,
                                             /*min_search=*/120000, /*data_symbol_samples=*/0,
-                                            /*correlation_step=*/4800);
+                                            /*correlation_step=*/4800,
+                                                SyncController::kWidebandChirpCfoPeakLeadSamples);
     CHECK(win.ready, "a cursor at the ring origin with 2.6 s unsearched gets a search window");
     CHECK(win.search_start_abs <= capacity &&
               win.search_start_abs + SyncController::kSearchBacktrackSamples >= capacity,
@@ -353,6 +410,7 @@ int main() {
     test_failed_group_forces_full_anchor_without_cooling_sync();
     test_position_gate_absolute_past_the_ring();
     test_load_shed_holds_at_a_late_descriptors_group();
+    test_chirp_search_lead_follows_the_chirp();
     test_light_search_only_on_a_due_cadence_window();
     test_warm_window_subfloor_score_takes_the_predicted_position();
 

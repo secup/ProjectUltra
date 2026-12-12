@@ -51,6 +51,21 @@ float StreamingDecoder::cfoAcquisitionRangeHz() const {
     return sync::kCfoAcquisitionRangeHz;
 }
 
+size_t StreamingDecoder::chirpCfoPeakLeadSamples() const {
+    constexpr double kFs = 48000.0;
+    if (const auto* ofdm = dynamic_cast<const OFDMChirpWaveform*>(waveform_.get())) {
+        const auto& c = ofdm->getConfig();
+        return sync::chirpCfoPeakLeadSamples(c.chirp_f_start, c.chirp_f_end, c.chirp_duration_ms,
+                                             c.sample_rate > 0 ? double(c.sample_rate) : kFs);
+    }
+    if (const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get())) {
+        const auto& c = mc->getConfig();
+        return sync::chirpCfoPeakLeadSamples(c.chirp_f_start, c.chirp_f_end, c.chirp_duration_ms,
+                                             c.sample_rate > 0 ? double(c.sample_rate) : kFs);
+    }
+    return sync::SyncController::kWidebandChirpCfoPeakLeadSamples;
+}
+
 float StreamingDecoder::chirpPhantomBoundHz() const {
     if (const auto* ofdm = dynamic_cast<const OFDMChirpWaveform*>(waveform_.get())) {
         const auto& c = ofdm->getConfig();
@@ -456,7 +471,7 @@ bool StreamingDecoder::acquireSyncSearchWindow(SyncSearchAttempt& ctx) {
         auto win = sync_controller_.acquireSearchWindow(
             ctx.use_light_search, ctx.connected_data_preamble, ctx.disconnected_mc_dpsk,
             ctx.min_search, ctx.data_symbol_samples,
-            CORRELATION_STEP);
+            CORRELATION_STEP, chirpCfoPeakLeadSamples());
         if (!win.ready) return false;
         ctx.search_buffer = std::move(win.search_buffer);
         ctx.search_start_abs = win.search_start_abs;

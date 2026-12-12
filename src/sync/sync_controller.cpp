@@ -265,7 +265,7 @@ frame_arrival_policy::WarmSearchWindowPlan SyncController::planWarmSearch(
 SearchWindowResult SyncController::acquireSearchWindow(
     bool use_light_search, bool connected_data_preamble, bool disconnected_mc_dpsk,
     size_t min_search, size_t data_symbol_samples,
-    size_t correlation_step) {
+    size_t correlation_step, size_t chirp_cfo_peak_lead_samples) {
     SearchWindowResult result;
     std::vector<float> search_buffer;
     size_t search_start = 0;
@@ -540,15 +540,18 @@ SearchWindowResult SyncController::acquireSearchWindow(
             }
 
             size_t search_start_abs = ring_.ringPosToAbsoluteLocked(search_start);
-            // CHIRP searches may start up to kChirpCfoPeakLeadSamples BEFORE the floor: with a
-            // positive CFO the up-chirp's correlation peak precedes the chirp's first sample by
-            // kappa * CFO samples, so without the lead a chirp that starts exactly at the floor (a
-            // FULL-anchored resend group right after its descriptor) loses its peak — never found at
-            // +7.3 Hz (corr 0.08), group lost, resend repeated. The floor guards against false LTS locks in decoded audio;
-            // a chirp correlator cannot lock on OFDM symbols, so the lead is safe for it.
+            // CHIRP searches may start up to the chirp's CFO peak lead BEFORE the floor
+            // (INV-CHIRP-003, sync::chirpCfoPeakLeadSamples): with a positive CFO the up-chirp's
+            // correlation peak precedes the chirp's first sample by kappa * CFO samples, so without
+            // the lead a chirp that starts exactly at the floor (a FULL-anchored resend group right
+            // after its descriptor) loses its peak — never found at +7.3 Hz (corr 0.08), group lost,
+            // resend repeated. The lead is the caller's chirp's: 1000 samples wideband, 2400 for the
+            // 500 Hz chirp (kappa 48), whose up peak a 1000-sample lead lost above +21 Hz. The floor
+            // guards against false LTS locks in decoded audio; a chirp correlator cannot lock on OFDM
+            // symbols, so the lead is safe for it.
             const size_t floor_abs = (!use_light_search && connected_data_preamble &&
-                                      ring_.search_floor_abs_ > oldest_abs + kChirpCfoPeakLeadSamples)
-                                         ? ring_.search_floor_abs_ - kChirpCfoPeakLeadSamples
+                                      ring_.search_floor_abs_ > oldest_abs + chirp_cfo_peak_lead_samples)
+                                         ? ring_.search_floor_abs_ - chirp_cfo_peak_lead_samples
                                          : ring_.search_floor_abs_;
             if (search_start_abs < floor_abs) {
                 if (ring_.total_fed_ - floor_abs < min_search) {

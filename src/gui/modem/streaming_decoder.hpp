@@ -1314,6 +1314,9 @@ private:
     // The carrier-offset acquisition range of the chirp the current waveform syncs on
     // (sync/cfo_acquisition.hpp: +-100 Hz wideband, +-50 Hz narrowband).
     float cfoAcquisitionRangeHz() const;
+    // How far before its floor a connected chirp search starts: the chirp the current waveform syncs
+    // on, at its acquisition range (sync::chirpCfoPeakLeadSamples, INV-CHIRP-003).
+    size_t chirpCfoPeakLeadSamples() const;
     // Reverse-link tone-ACK carrier offset (INV-CFO-007, sender side). An ACK carries no chirp, so
     // after the link's frequency moved a sender's tracker keeps the old value until the peer sends
     // a chirp frame, and the ACK search (+-4.8 Hz around it, or one hypothesis once certified)

@@ -194,13 +194,21 @@ is a measurement).
 
 ### INV-CHIRP-003: A chirp search must start kappa x CFO_max before the expected chirp
 
-**Rule:** a connected chirp search window may begin `SyncController::kChirpCfoPeakLeadSamples`
-(κ·100 Hz = 1000 samples) before the post-frame search floor; LTS-type detectors on the same
-buffer skip that lead (`SearchWindowResult::pre_floor_lead_samples`).
+**Rule:** a connected chirp search window may begin its chirp's CFO peak lead before the post-frame
+search floor: `sync::chirpCfoPeakLeadSamples` = κ × the chirp's acquisition range, κ = fs × duration /
+sweep (wideband 10 × 100 Hz = 1000 samples, the 500 Hz OFDM chirp 48 × 50 Hz = 2400, the 500 Hz
+MC-DPSK chirp 96 × 50 Hz = 4800), from the waveform the decoder syncs on
+(`StreamingDecoder::chirpCfoPeakLeadSamples`, passed to `SyncController::acquireSearchWindow`).
+LTS-type detectors on the same buffer skip that lead (`SearchWindowResult::pre_floor_lead_samples`).
 
 **Why:** the up-chirp's correlation peak precedes the chirp start by κ·CFO for a positive CFO. A
 chirp starting exactly at the floor (every FULL-anchored resend group, right after its
-descriptor) was never found at +7.3 Hz: mistimed fallback, group lost, resend repeated.
+descriptor) was never found at +7.3 Hz: mistimed fallback, group lost, resend repeated. Until
+2026-12-12 the lead was the wideband chirp's 1000 samples in every geometry, so the 500 Hz chirp
+(κ = 48) lost its up peak above +21 Hz of a ±50 Hz range (ARCHITECTURE_PLAN B3).
+
+**Test:** CTest `SyncControllerPhase` (`test_chirp_search_lead_follows_the_chirp`: the three leads, the
+500 Hz OFDM preset's chirp, and a search at the floor starting the given lead before it).
 
 ---
 
