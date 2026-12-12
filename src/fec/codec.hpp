@@ -1,45 +1,24 @@
 #pragma once
 
-// The one forward-error-correction interface: a Codec turns an information block into the air
-// bits of one frame and decodes soft air bits back. Two code families sit behind it - a turbo
-// code rate-matched to any frame length, and the N = 648 LDPC code - and callers never branch on
-// which. The codec knows no frame types, no CRC and no whitening: the caller passes an
-// InfoCheck, which says whether a candidate information block is the one that was sent.
+// The forward-error-correction code of every frame: one turbo codeword per frame, its information
+// block rate-matched to exactly the frame's air bits. The codec knows no frame types, no CRC and no
+// whitening: the caller passes an InfoCheck, which says whether a candidate information block is
+// the one that was sent, and may pass the bits of the block it already knows.
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <variant>
 
 #include "fec/llr.hpp"
 
 namespace ultra::fec {
 
-// LDPC code rates, the information share of each 648-bit codeword: the rates a control frame uses
-// (docs/design/fec.md lists which frame uses which).
-enum class LdpcRate : std::uint8_t { R1_4, R1_2 };
-
-// The most codewords one LDPC frame holds: the longest control frame at R1/4.
-inline constexpr std::size_t kMaxLdpcCodewords = 2;
-
-// A turbo code: one codeword per frame, its information block (CRC included, whatever the
-// caller puts there) rate-matched to exactly `air_bits`.
-struct TurboCode {
+// A code: `info_bits` (CRC included, whatever the caller puts there) carried in `air_bits`.
+struct CodeSpec {
     std::size_t info_bits;
     std::size_t air_bits;
 };
-
-// An LDPC frame: `codewords` codewords of 648 bits, interleaved across each other when more than
-// one, so a burst error spreads over all of them. Its information block is the whole bytes of the
-// codewords' information bits; the leftover bits (162 is not a multiple of 8) are zero, written by
-// the encoder and pinned as known by the decoder.
-struct LdpcCode {
-    LdpcRate rate;
-    std::size_t codewords;
-};
-
-using CodeSpec = std::variant<TurboCode, LdpcCode>;
 
 // Whether a candidate information block (MSB-first bytes) is the one that was sent. The decoder
 // asks it on each iteration's hard decisions and stops at the first yes. `context` is the
@@ -47,6 +26,14 @@ using CodeSpec = std::variant<TurboCode, LdpcCode>;
 struct InfoCheck {
     bool (*accepts)(std::span<const std::uint8_t> info, const void* context);
     const void* context;
+};
+
+// Information bits the receiver knows before decoding: the first `bits` bits of the block
+// (MSB-first) equal those of `bytes`. The decoder holds them as certain a-priori evidence, wherever
+// rate matching places, repeats or omits them on the air.
+struct KnownPrefix {
+    std::span<const std::uint8_t> bytes;
+    std::size_t bits;
 };
 
 enum class DecodeStop : std::uint8_t {
@@ -59,17 +46,15 @@ enum class DecodeStop : std::uint8_t {
 struct DecodeOutcome {
     DecodeStop stop;
     int iterations;
-    // Agreement of the two halves of the decoder on the information bits, 0.5..1: evidence that
-    // the soft bits hold a real codeword even when the check refuses them.
+    // Sign agreement of the two constituent decoders' extrinsic information on the information
+    // bits, 0.5..1: evidence that the soft bits hold a real codeword even when the check refuses.
     float half_agreement;
 };
 
-// Validity of a spec, checked before a Codec is built: a turbo code needs info_bits and air_bits
-// as whole bytes and room for its tail bits; an LDPC frame needs 1..kMaxLdpcCodewords codewords.
-// infoBits is a whole number of bytes for both families.
+// A spec a Codec can be built from: info_bits and air_bits whole bytes, and info_bits + 12 <=
+// air_bits <= 6 info_bits + 12. The lower end sends no parity beyond the 12 tail bits; the upper
+// sends every systematic and parity bit (rate 1/3) and then one more copy of each.
 bool isValid(const CodeSpec& spec);
-std::size_t infoBits(const CodeSpec& spec);
-std::size_t airBits(const CodeSpec& spec);
 
 // One code's tables and decoder workspace, built once per session configuration. encode and
 // decode allocate nothing, so they run on the receiver's real-time path.
@@ -84,14 +69,14 @@ class Codec {
 
     const CodeSpec& spec() const;
 
-    // info: infoBits / 8 bytes, MSB-first. air: airBits / 8 bytes, MSB-first, in air order.
+    // info: info_bits / 8 bytes, MSB-first. air: air_bits / 8 bytes, MSB-first, in air order.
     void encode(std::span<const std::uint8_t> info, std::span<std::uint8_t> air) const;
 
-    // air_llrs: airBits soft bits in air order (positive = bit 0, any uniform scale). info
+    // air_llrs: air_bits soft bits in air order (positive = bit 0, any uniform scale). info
     // receives the final hard decisions whatever the outcome, so a caller may inspect a refused
-    // block.
+    // block; a known prefix comes back as given.
     DecodeOutcome decode(std::span<const Llr> air_llrs, InfoCheck check,
-                         std::span<std::uint8_t> info);
+                         std::span<std::uint8_t> info, KnownPrefix known = {});
 
    private:
     struct State;

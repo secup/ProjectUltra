@@ -1,9 +1,9 @@
 #pragma once
 
 // Every control frame, as typed fields: nothing outside wire reads or writes a frame's bytes. A
-// control frame's content is 16 bytes (one LDPC R1/4 codeword with its CRC) or, for the three
-// kinds that carry a callsign, 36 bytes (two R1/4 codewords or one R1/2). Byte layouts are in
-// docs/design/wire.md.
+// control frame's content is 16 bytes (with its CRC, a 160-bit turbo block in 648 air bits) or,
+// for the three kinds that carry a callsign, 36 bytes (a 320-bit block in 648 or 1296 air bits).
+// Byte layouts are in docs/design/wire.md.
 
 #include <cstddef>
 #include <cstdint>
