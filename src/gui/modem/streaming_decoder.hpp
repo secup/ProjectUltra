@@ -1587,7 +1587,7 @@ private:
                                float residual_cfo_hz,
                                bool channel_evidence_ok = false,
                                bool frame_decoded = false) const;
-    // populateDecodeMetrics' stages (streaming_sync_acquisition.cpp).
+    // populateDecodeMetrics' stages (streaming_decode_metrics.cpp).
     void populateOfdmDecodeMetrics(DecodeResult& result, bool channel_evidence_ok,
                                    bool frame_decoded) const;
     void noteDopplerCoherenceSnapshot(DecodeResult& result, bool channel_evidence_ok) const;

@@ -13,6 +13,42 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Sync and acquisition, the decode metrics leave the sync file (Layer 2 slice 3)
+
+**What moved:** a frame's metrics - `StreamingDecoder::populateDecodeMetrics` and its stages
+`populateOfdmDecodeMetrics`, `populateMcDpskDecodeMetrics`, `sessionFadingIndex`,
+`noteDopplerCoherenceSnapshot` and `excludeImplausibleUsableSnr` (the SNR readings, the channel SNR, the
+fading evidence of INV-FADING-EVIDENCE-001 with `frame_fading` / `getTemporalFadingZ`, the Doppler-coherence
+verdict, SNR-SANITY) - lived in `streaming_sync_acquisition.cpp`, the sync file, though they read the
+frame's demodulation, not the sync. They now have their own translation unit,
+`src/gui/modem/streaming_decode_metrics.cpp` (in `ULTRA_STREAMING_DECODER_SOURCES`). The 453 lines moved
+verbatim (the same text, the same order); the sync file lost them and the `ofdm/lts_cfo_update.hpp`
+include only they used (1712 -> 1257 lines; the new file 474). Two stale comments in the moved code now say
+what it does: the presence test's noise-only span example was "a PING training span" and the MC-DPSK
+training SNR's handshake list named PING (PING/PONG were removed 2026-12-10). The header's stage comment
+and `test_ofdm_snr_calibration.cpp` name the new file.
+
+Why: Layer 2's card lists "decode metrics live in the sync file"; the move leaves the sync file with the
+search, the detectors and the sync commit, and makes the metrics a seam of their own (Layer 3's SnrScale
+work edits their call sites; a verbatim move keeps that merge a re-application).
+
+Docs: MAP §7 item 5u; MAP rows that name the moved functions now name the new file, and the sync file's
+file:line references (several were stale before this slice, e.g. `checkIfReadyToDecode` :1582 at a closing
+brace) point at the code again; KNOWN_BUGS, DECISION_CONSTANTS_REGISTER and COVERAGE_MAP likewise.
+
+**Verified:** fresh Release configure + build; CTest TxGolden passes and `tools/tx_golden_compare.sh`
+against the reference build (0ca09353): TX IDENTICAL (238 cases); replay corpus (`tools/replay_corpus.sh -j 2`,
+reference fingerprints vs this build): IDENTICAL, 32/32 bundles. The moved code's own outputs, compared
+directly between the two replays: every replay frame's record (476 frames x 18 fields: `snr_db`,
+`fading_index`, `sync_corr`, `cfo_hz`, ...) 0 differences, and the 151 log lines it prints (MC-DPSK SNR,
+Doppler coherence, SNR-SANITY) 0 differences. `ctest -j3`: 252/253; the one failure, `TncScenarioListen`
+(real time, its `simultaneous` call scenario), passed when run alone (256 s). In the failed run BRAVO's tone
+monitor accepted a CONNECT_ACK ALPHA never sent (normalized peak 0.048, min confidence 0.000, a word reading
+OFDM-NARROW DBPSK R1/4, SNR -20 dB) on the tail of ALPHA's colliding 16-FSK CONNECT retry: BRAVO went
+CONNECTED, ALPHA timed out after 6 attempts. Nothing this slice touches; reported, not fixed here.
+
+---
+
 ## 2026-12-11: the receiver's outcomes are delivered on one thread, in decode order (Layer 5 slice 5b, INV-RX-THREAD-001)
 
 **What was wrong:** each decode thread ran the protocol inside its own decode pass. The primary's and the
@@ -100,6 +136,7 @@ same bytes and readings; a frame with its payload under noise 20 dB over the pea
 scope; an MC-DPSK burst's buried second frame reaches it as `FrameFailed` at DBPSK with its z.
 `ResetFeedRaceCallbacks` re-installs the sink with the views while both decoders run. TX golden IDENTICAL,
 full ctest, replay corpus IDENTICAL (frames).
+
 
 ---
 

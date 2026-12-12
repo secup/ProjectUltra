@@ -566,6 +566,7 @@ set(ULTRA_STREAMING_DECODER_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/sync/sync_controller.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/streaming_decoder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/streaming_sync_acquisition.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/streaming_decode_metrics.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/streaming_ofdm_decode.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/streaming_mcdpsk_decode.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/modem/mcdpsk_data_combiner.cpp

@@ -6,7 +6,7 @@
 // last_snr_db_estimate, surfaced through
 // StreamingDecoder::getLastOFDMBroadbandSNREstimate() and routed as the
 // consumer-facing snr_db on connected-OFDM decodes
-// (streaming_sync_acquisition.cpp populateDecodeMetrics). This is a PHYSICAL
+// (streaming_decode_metrics.cpp populateDecodeMetrics). This is a PHYSICAL
 // SNR source (with IDLE_IN_BAND, the only ones that feed rate selection), so
 // its calibration against truth is load-bearing for the auto rate ladder.
 //

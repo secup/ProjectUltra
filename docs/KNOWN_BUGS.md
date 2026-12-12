@@ -516,7 +516,7 @@ filter still does best at 500 Hz.
 The control-first peek's fall-through (`runControlFirstOfdmPeek`) sends a sync-accepted DATA frame to
 `handleUnarmedBurstGroupMember` (a HEADNULL drop, no decode) whenever a descriptor is active
 (`sync_controller_.have_burst_descriptor_`, `streaming_ofdm_decode.cpp:1205-1207`). The readiness path already knows a lock past the declared group's air span is
-"the next turn" (`structureLockInDeclaredGroup`, `streaming_sync_acquisition.cpp:1636`,
+"the next turn" (`structureLockInDeclaredGroup`, `streaming_sync_acquisition.cpp:1218`,
 BUG-STRUCTURE-LOCK-STALE-GROUP-WAIT) but only skips the member wait; the routing does not test the span. A group whose
 members all went unsynced never finalizes (its drops count toward it only when members are found), so the peer's next
 lone frame - a message, a turn's first frame - is eaten. Seen on the monitor (BUG-MONITOR-FOREIGN-DESCRIPTOR: the
@@ -777,7 +777,7 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   decodes of OFDM frames often read the LTS at the noise floor. Next: hint only after the MC-DPSK
   decode failed, and a CTest that exercises the replay (the floor-consumed check dropped it in a test).
   **UPDATE 2026-12-06 (triage):** unchanged: the hint fires on every connected MC-DPSK chirp lock
-  (`streaming_sync_acquisition.cpp:1179-1183` -> `modem_dual_listen.cpp:203-215` ->
+  (`streaming_sync_acquisition.cpp:724-728` -> `modem_dual_listen.cpp:203-215` ->
   `StreamingDecoder::noteExternalChirpAnchor`, `streaming_decoder.cpp:1663-1669`). A CTest now drives a
   late hint after a delivered group (`BurstStaleGeometry`,
   `tests/test_burst_stale_geometry.cpp:820-845`). Next unchanged: hint only after the MC-DPSK decode
@@ -965,7 +965,7 @@ fastest physical fade (ITU Poor's Doppler) - and needs a paired multi-seed measu
 
 **UPDATE 2026-12-06 (triage):** items (2) and (3) unchanged: the data-aided reading is still the mean of
 per-block ratios (`multi_carrier_dpsk.cpp:1367-1430`) and the physical reading's noise the inter-chirp
-gap (`streaming_sync_acquisition.cpp:986-1046`). The noise-bin SNR is computed
+gap (`streaming_sync_acquisition.cpp:770-827`, `measureBurstNoiseReference`). The noise-bin SNR is computed
 (`multi_carrier_dpsk.cpp:1827`, `getNoiseBinSNRdB`) but only logged. Next: route the noise-bin reading
 and re-tune the entry cap, fading basis and codeword thresholds in the same change as
 BUG-PHYSICAL-SNR-RING-MIXED-SCALES.
@@ -993,7 +993,7 @@ pick's fading basis (which exists to lift the fade-effective reading) goes with 
 ### BUG-PHYSICAL-SNR-RING-MIXED-SCALES (open, 2026-12-01) — P3: the physical-SNR ring mixes chirp- and data-span-referenced samples, ~5 dB under the dial under a peak-limited TX
 
 **UPDATE 2026-12-06 (triage):** unchanged: the ring takes chirp samples with the lift taken back off
-(`streaming_sync_acquisition.cpp:1063-1150`) and data-span / OFDM samples (`:72`, `:120`). Do it with
+(`streaming_sync_acquisition.cpp:840-921`, `noteChirpSpanPowerSample`) and data-span / OFDM samples (`streaming_decode_metrics.cpp:63`, `:156`). Do it with
 BUG-SNR-BLIND-TO-CRASHES (one peak-referenced convention, then re-measure).
 
 The decoder's physical-SNR ring (the entry cap's "dial convention", the SNR sanity test) holds chirp
@@ -1301,7 +1301,7 @@ reference fixes both consumers; no second threshold.
 
 **UPDATE 2026-12-06 (triage):** AWGN-class rule in code (`connection_policy_connect_snr.hpp:499-502`).
 Still open: the physical reading's noise reference is the 50-2950 Hz power
-(`streaming_sync_acquisition.cpp:1005-1017`, signal `multi_carrier_dpsk.cpp:1239-1244`), so it
+(`streaming_sync_acquisition.cpp:783-785`, signal `multi_carrier_dpsk.cpp:1239-1244`), so it
 over-reads behind a 500 Hz IF filter; the ladder (`kNarrowCoherentLadder`,
 `waveform_selection.hpp:222-228`) is still the cw4 8 / 12 / 15 / 17 dB column. An over-read pick matters
 more since the 500 Hz adaptation is climb-only (it demotes only off a dead rung,
