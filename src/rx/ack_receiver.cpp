@@ -124,7 +124,7 @@ double AckReceiver::searchSync(SampleTime from, SampleTime to, SampleTime& best)
     gaps_.clear();
     for (std::size_t j = 0; j < positions; ++j)
         readSymbol(from + static_cast<SampleTime>(j) * kSearchStep,
-                   std::span(energies).subspan(j * kTones, kTones));
+                   std::span(energies).subspan(j * kTones, kTones), true);
     const auto middle = gaps_.begin() + static_cast<std::ptrdiff_t>(gaps_.size() / 2);
     std::nth_element(gaps_.begin(), middle, gaps_.end());
     const double noise = *middle / std::numbers::ln2;
@@ -154,7 +154,7 @@ SampleTime AckReceiver::refine(SampleTime start) {
     for (SampleTime d = -kRefineSpan; d <= kRefineSpan; d += kRefineStep) {
         double energy = 0.0;
         for (std::size_t k = 0; k < symbols; ++k) {
-            readSymbol(start + d + static_cast<SampleTime>(k) * kSymbol, energies_);
+            readSymbol(start + d + static_cast<SampleTime>(k) * kSymbol, energies_, false);
             energy += k < tones.size() ? energies_[static_cast<std::size_t>(tones[k])]
                                        : *std::max_element(energies_.begin(), energies_.end());
         }
@@ -166,9 +166,9 @@ SampleTime AckReceiver::refine(SampleTime start) {
     return best;
 }
 
-// One symbol from stream sample `at`, mixed by the window's -CFO: its tones' energies, and the
-// noise bins between neighbouring tones into gaps_.
-void AckReceiver::readSymbol(SampleTime at, std::span<double> energies) {
+// One symbol from stream sample `at`, mixed by the window's -CFO: its tones' energies, and (for the
+// search's noise) the bins between neighbouring tones into gaps_.
+void AckReceiver::readSymbol(SampleTime at, std::span<double> energies, bool keep_gaps) {
     const std::size_t first = indexOf(at);
     assert(first + work_.size() <= history_.size());
     for (std::size_t n = 0; n < work_.size(); ++n)
@@ -177,7 +177,8 @@ void AckReceiver::readSymbol(SampleTime at, std::span<double> energies) {
     for (std::size_t tone = 0; tone < kTones; ++tone) {
         const std::size_t bin = toneBin(tone);
         energies[tone] = std::norm(std::complex<double>(work_[bin]));
-        for (std::size_t gap = 1; tone + 1 < kTones && gap < toneBin(1) - toneBin(0); ++gap)
+        for (std::size_t gap = 1; keep_gaps && tone + 1 < kTones && gap < toneBin(1) - toneBin(0);
+             ++gap)
             gaps_.push_back(std::norm(std::complex<double>(work_[bin + gap])));
     }
 }

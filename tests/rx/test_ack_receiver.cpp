@@ -94,6 +94,29 @@ ULTRA_TEST(anAckDecodesAtMinus11Db) {
     CHECK(decoded == 20);
 }
 
+// With no threshold the acceptance is the only guard: a strong ACK whose block the window's
+// acceptance refuses (sealed under another pair's key, or a stale one) is not decoded.
+ULTRA_TEST(anAckTheAcceptanceRefusesIsNotDecoded) {
+    const Sent sent = ackAt(kWindow / 2, 31);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 20.0, .seed = 31});
+    const std::vector<std::vector<std::uint8_t>> other{
+        test::randomInfo(kAckCode.info_bits / 8, 32)};
+    AckReceiver receiver(kAckCode);
+    const SampleTime open = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
+    receiver.expect({.from = open,
+                     .to = open + static_cast<SampleTime>(kWindow),
+                     .cfo_hz = Air{}.dial_offset_hz,
+                     .accepts = test::sentBlocks(other)});
+    std::vector<AckEvent> events;
+    receiver.push(heard.audio, events);
+    CHECK(events.size() == 1);
+    if (events.size() != 1) return;
+    CHECK(!events[0].decoded && events[0].info.empty());
+    const auto truth = static_cast<double>(sent.start + heard.delay);
+    CHECK(std::abs(static_cast<double>(events[0].start) - truth) <= 16.0);  // found, refused
+    CHECK(receive(sent, heard).at(0).decoded);  // the same ACK under its own acceptance
+}
+
 // A window holding noise alone, or digital silence (a receiver fed zeros), decodes nothing; the
 // silence gives no sync at all.
 ULTRA_TEST(noiseOrSilenceDecodesNothing) {

@@ -59,8 +59,9 @@ class AckReceiver {
     AckEvent decide(const AckWindow& window);
     double searchSync(SampleTime from, SampleTime to, SampleTime& best);
     SampleTime refine(SampleTime start);
-    void readSymbol(SampleTime at, std::span<double> energies);  // the 16 tones' energies
-    std::size_t indexOf(SampleTime stream_sample) const;         // in history_
+    // The 16 tones' energies; the search also keeps the noise bins between them in gaps_.
+    void readSymbol(SampleTime at, std::span<double> energies, bool keep_gaps);
+    std::size_t indexOf(SampleTime stream_sample) const;  // in history_
     void trimHistory();
 
     fec::CodeSpec code_;

@@ -251,7 +251,8 @@ Over random push sizes at -6 and 10 dB, no event comes for a chirp before a deci
 already reported, it never decreases, and it passes every frame once the stream goes on.
 `tests/rx/test_ack_receiver.cpp`: an ACK at six places across its 1.5 s window decodes, timed
 within 16 samples; 20 ACKs at random places at -11 dB (AWGN, a 37 Hz dial) all decode; a window
-of noise decodes nothing, and one of digital silence gives no sync; the event is the same for
+of noise decodes nothing, and one of digital silence gives no sync; a strong ACK the acceptance
+refuses (another pair's) is found and not decoded; the event is the same for
 pushes of 1, 480 and 4801 samples, and comes in the push that reaches the latest ACK's end plus
 decisionLag(), not one sample before.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
