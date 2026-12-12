@@ -11,7 +11,7 @@
 
 namespace ultra::fec {
 
-inline constexpr int kStates = 8;
+inline constexpr std::size_t kStates = 8;
 inline constexpr std::size_t kTerminationSteps = 3;
 
 struct Trellis {
@@ -22,12 +22,12 @@ struct Trellis {
 
 constexpr Trellis makeTrellis() {
     Trellis t{};
-    for (int s = 0; s < kStates; ++s) {
-        const int s1 = (s >> 2) & 1;
-        const int s2 = (s >> 1) & 1;
-        const int s3 = s & 1;
-        for (int u = 0; u < 2; ++u) {
-            const int feedback = u ^ s2 ^ s3;
+    for (std::size_t s = 0; s < kStates; ++s) {
+        const std::size_t s1 = (s >> 2) & 1;
+        const std::size_t s2 = (s >> 1) & 1;
+        const std::size_t s3 = s & 1;
+        for (std::size_t u = 0; u < 2; ++u) {
+            const std::size_t feedback = u ^ s2 ^ s3;
             t.parity[s][u] = static_cast<std::uint8_t>(feedback ^ s1 ^ s3);
             t.next[s][u] = static_cast<std::uint8_t>((feedback << 2) | (s1 << 1) | s2);
         }

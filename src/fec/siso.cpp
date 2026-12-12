@@ -31,14 +31,14 @@ Step stepAt(const SisoInput& in, std::size_t t) {
 
 // Whether input u may leave state s at this step: a terminating step takes only the input that
 // zeroes the feedback, a known bit only its value.
-bool allowed(const SisoInput& in, const Step& step, int s, int u) {
+bool allowed(const SisoInput& in, const Step& step, std::size_t s, std::size_t u) {
     if (step.t >= step.info_steps) return u == kTrellis.tail_input[s];
     const BitConstraint c = in.constraint[step.t];
-    return c == BitConstraint::Free || static_cast<int>(c) == u;
+    return c == BitConstraint::Free || static_cast<std::size_t>(c) == u;
 }
 
 // The branch metric: half the LLR of each coded bit, signed by the bit the branch emits.
-float branch(const Step& step, int s, int u) {
+float branch(const Step& step, std::size_t s, std::size_t u) {
     const float x = u != 0 ? -step.half_systematic : step.half_systematic;
     return x + (kTrellis.parity[s][u] != 0 ? -step.half_parity : step.half_parity);
 }
@@ -59,9 +59,9 @@ void forward(const SisoInput& in, std::span<float> alpha) {
         const Step step = stepAt(in, t);
         Metrics next;
         next.fill(kUnreachable);
-        for (int s = 0; s < kStates; ++s) {
-            const float a = alpha[t * kStates + static_cast<std::size_t>(s)];
-            for (int u = 0; u < 2 && a > kReachable; ++u) {
+        for (std::size_t s = 0; s < kStates; ++s) {
+            const float a = alpha[t * kStates + s];
+            for (std::size_t u = 0; u < 2 && a > kReachable; ++u) {
                 if (!allowed(in, step, s, u)) continue;
                 float& n = next[kTrellis.next[s][u]];
                 n = std::max(n, a + branch(step, s, u));
@@ -86,10 +86,10 @@ float posterior(float best_zero, float best_one) {
 Metrics backwardStep(const SisoInput& in, const Step& step, std::span<const float> alpha,
                      const Metrics& next_beta, std::array<float, 2>& best) {
     Metrics beta;
-    for (int s = 0; s < kStates; ++s) {
+    for (std::size_t s = 0; s < kStates; ++s) {
         beta[s] = kUnreachable;
-        const float a = alpha[step.t * kStates + static_cast<std::size_t>(s)];
-        for (int u = 0; u < 2; ++u) {
+        const float a = alpha[step.t * kStates + s];
+        for (std::size_t u = 0; u < 2; ++u) {
             const float b = next_beta[kTrellis.next[s][u]];
             if (!allowed(in, step, s, u) || b <= kReachable) continue;
             const float g = branch(step, s, u);

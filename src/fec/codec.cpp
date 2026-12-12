@@ -42,14 +42,14 @@ void setBit(std::span<std::uint8_t> bytes, std::size_t i, int bit) {
 // steps' systematic and parity bits into `tail` at tail[2i], tail[2i + 1].
 void encodeConstituent(std::span<const std::uint8_t> bits, std::span<const std::uint32_t> order,
                        std::span<std::uint8_t> parity, std::span<std::uint8_t> tail) {
-    int s = 0;
+    std::size_t s = 0;
     for (std::size_t i = 0; i < bits.size(); ++i) {
-        const int u = bits[order.empty() ? i : order[i]];
+        const std::size_t u = bits[order.empty() ? i : order[i]];
         parity[i] = kTrellis.parity[s][u];
         s = kTrellis.next[s][u];
     }
     for (std::size_t i = 0; i < kTerminationSteps; ++i) {
-        const int u = kTrellis.tail_input[s];
+        const std::size_t u = kTrellis.tail_input[s];
         tail[2 * i] = static_cast<std::uint8_t>(u);
         tail[2 * i + 1] = kTrellis.parity[s][u];
         s = kTrellis.next[s][u];
