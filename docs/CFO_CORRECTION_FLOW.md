@@ -486,6 +486,13 @@ for (each sample i) {
 }
 ```
 
+**The mirror image (2026-12-12, BUG-OFDM-RX-MIRROR-IMAGE, INV-OFDM-MIRROR-001):** the input is REAL, so
+the mixed-down signal also holds its negative-frequency half, 2 x (center + CFO) below the band. At 0 Hz
+CFO it sits on bins orthogonal to the carriers; at any other CFO it is off the grid and leaks into every
+carrier (lowest wideband carrier 21 dB on a 50 dB channel at 7 Hz). `toBaseband` records the phasor it
+applies to each sample; `extractSymbol` -> `cancelMirrorImage` removes the image from the carrier bins
+exactly (a linear solve, G and G K per CFO value).
+
 **Key:** `freq_correction_phase` is continuous across symbols within a frame. It accumulates and wraps to [-π, π]. Between frames, it's reset by `setFrequencyOffsetWithPhase()` (`OFDMDemodulator`, `src/ofdm/ofdm_stream_processor.cpp`).
 
 ---

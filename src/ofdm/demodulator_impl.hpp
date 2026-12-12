@@ -349,6 +349,18 @@ struct OFDMDemodulator::Impl {
     // ==========================================================================
     const std::vector<Complex>& toBaseband(SampleSpan samples);
     const std::vector<Complex>& extractSymbol(const std::vector<Complex>& baseband, size_t offset);
+    // Removes the real input's mirror image from a symbol FFT (channel_equalizer_baseband.cpp,
+    // BUG-OFDM-RX-MIRROR-IMAGE): its leak into the carriers is a known function of their values.
+    void cancelMirrorImage(std::vector<Complex>& freq, Complex phasor_at_start);
+    // toBaseband's mix-down: the phasor applied to each sample of baseband_scratch, and its frequency.
+    std::vector<Complex> baseband_phasor_;
+    double baseband_mix_hz_ = 0.0;
+    // cancelMirrorImage's state: the carriers' signed bins, and for the mix-down nu it was computed
+    // at, G = (I - Km conj(Km))^-1 and G Km (row-major, nc x nc), plus scratch.
+    std::vector<int> mirror_bins_;
+    double mirror_nu_ = 0.0;
+    bool mirror_active_ = false;
+    std::vector<Complex> mirror_g_, mirror_gk_, mirror_b_;
     void updateChannelEstimate(const std::vector<Complex>& freq_domain);
     void estimateChannelFromLTS(const float* training_samples, size_t num_symbols);
     void updateLastSNREstimate(float signal_power, float noise_power, size_t carriers);

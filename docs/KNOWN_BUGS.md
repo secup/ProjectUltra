@@ -67,6 +67,10 @@ BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
   shows above ~20 dB; the gate's TX path (`--tx-model hardware`) vs the test's.
 - Next: the rig session (2026-12-12) gives the same comparison on hardware; then a SnrTruthOfdm row
   at the gate's exact rung and dial.
+- 2026-12-12: a CFO term found - the receiver leaked its real input's mirror image into every carrier at
+  any nonzero CFO (BUG-OFDM-RX-MIRROR-IMAGE, fixed): the LTS pair difference holds it (the image's
+  phase p_s^2 moves between the two symbols), so it read as noise from ~20 dB up, more at 7.3 Hz
+  (-0.58) than at 0 Hz (-0.38). Re-measure with the fix before chasing the other suspects.
 
 ### BUG-FADING-CLASS-LATCHED-AT-CONNECT (open, 2026-12-11) — P2: in a session the protocol layer's channel class is the handshake's
 **Evidence** (gate run logs, debug level, truth-align 2026-12-08..10; docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md

@@ -994,6 +994,19 @@ target_include_directories(test_evm_snr_calibration PRIVATE
 target_link_libraries(test_evm_snr_calibration PRIVATE ultra_core ota_channel_core)
 add_test(NAME EVMSnrCalibration COMMAND test_evm_snr_calibration)
 
+# BUG-OFDM-RX-MIRROR-IMAGE: the receiver's per-carrier SNR stays flat in the CFO (the real input's
+# mirror image is cancelled in the symbol FFT).
+add_executable(test_ofdm_mirror_image
+    test_ofdm_mirror_image.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_ofdm_mirror_image PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_link_libraries(test_ofdm_mirror_image PRIVATE ultra_core ota_channel_core)
+add_test(NAME OFDMMirrorImage COMMAND test_ofdm_mirror_image)
+
 # INV-DESC-KNOWN-001: the descriptor's protocol-fixed bits and the receiver's pinned decode.
 add_executable(test_descriptor_known_bits
     test_descriptor_known_bits.cpp

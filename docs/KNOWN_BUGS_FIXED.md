@@ -3,6 +3,27 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-OFDM-RX-MIRROR-IMAGE (fixed 2026-12-12) — at any CFO the OFDM receiver leaked its input's mirror image into every carrier
+**Symptom:** wideband frame EVM on a 50 dB AWGN channel 45 dB at 0 Hz, 27 at 7 Hz (the gate's dial is
+7.3 Hz), 25 at 12 Hz; per-carrier readings sloped from the lowest carrier (21 dB at 7 Hz, 18 at 12) to
+the top (33 / 31); periodic in the CFO (worst at 11.7 + 23.44 n Hz, clean at 23.44 n). 500 Hz:
+52.9 -> 41.5 / 40.0 / 39.1 dB at 3 / 4 / 5 Hz. Measured with the real StreamingEncoder/Decoder, the
+transmitter synthesized at 1500 + D Hz (no channel-model shift) and the receiver holding the CFO
+(its applied CFO exact, the LTS residual <= 0.06 Hz: not a CFO-estimate error).
+**Root cause:** `toBaseband` mixes the REAL input down by center + CFO and `extractSymbol` FFTs it with
+nothing removing the negative-frequency half: `b = (v + conj(v) p^2) / 2`. The image sits
+2 x (center + CFO) below the band; at 0 Hz on bins orthogonal to the carriers, at any other CFO off
+the grid by 2 CFO / bin spacing, its Dirichlet tails leaking 1/d into every carrier (6 bins to the
+lowest wideband carrier, 108 at 500 Hz). A pure-Python model of that mix predicted 19 / 29 / 32 dB at
+7.3 Hz. Every real QSO has a dial offset: the dense rungs ran on a receiver capped near 27 dB.
+**Fix:** `extractSymbol` -> `cancelMirrorImage`: the image in carrier bin m is
+`p_s^2 Sum_q conj(V[q]/2) K(-q - m - nu)`, a known function of the carriers' own values, so
+`C = G B - p_s^2 (G K) conj(B)`, `G = (I - K conj(K))^-1`, per CFO value; exact to rounding (an
+iteration gains only ~9 dB a pass, measured: the leaks add coherently). INV-OFDM-MIRROR-001.
+**Verified:** CTest `OFDMMirrorImage`: wideband 7 / 12 Hz 45.2 / 44.9 dB EVM (45.2 at 0 Hz), lowest
+carriers 45.8 / 45.4; 500 Hz 3 / 5 Hz 52.9 / 52.0 (52.9). The paired GUI A/B and the replay corpus:
+see the CHANGELOG entry.
+
 ### BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT (fixed 2026-12-11) — a call collision accepted a tone CONNECT_ACK nobody sent
 **Symptom:** TNC `simultaneous` (both stations call each other; AWGN 10 dB, seed 42): BRAVO's monitor
 accepted a tone CONNECT_ACK (`normalized_peak 0.048 min_conf 0.000 hamming_corrected 2 cfo -25 Hz`,

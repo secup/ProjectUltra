@@ -13,6 +13,45 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: The OFDM receiver cancels its real input's mirror image (BUG-OFDM-RX-MIRROR-IMAGE)
+
+**What broke.** The OFDM demodulator mixes the REAL receive audio down by center + CFO
+(`toBaseband`) and FFTs each symbol (`extractSymbol`) with nothing removing the input's
+negative-frequency half: the mixed signal is `b = (v + conj(v) p^2) / 2`, v the wanted baseband, p the
+applied phasor. That image sits 2 x (center + CFO) below the band. At 0 Hz it lands on bins orthogonal
+to the carriers (3000 Hz = 64 wideband bins); at any other CFO it is off the grid by 2 CFO / bin
+spacing and its Dirichlet tails leak into every carrier, 1/d of the distance (6 bins for the lowest
+wideband carrier). Measured with the real StreamingEncoder/Decoder (transmitter synthesized at
+1500 + D Hz, no channel-model shift; receiver holding the CFO; AWGN 50 dB, QPSK): wideband frame EVM
+45.2 dB at 0 Hz, 27.1 at 7 Hz, 25.4 at 12 Hz, the lowest carrier 21 / 18 dB, the top 33 / 31;
+500 Hz 52.9 -> 41.5 / 40.0 / 39.1 at 3 / 4 / 5 Hz. The receiver's applied CFO was exact and the LTS
+residual <= 0.06 Hz: not a CFO estimate. Every real QSO has a dial offset and the GUI gate runs at
+7.3 Hz: the dense rungs ran on a receiver capped near 27 dB, its lowest carriers near 21.
+
+**What changed.** `src/ofdm/channel_equalizer_baseband.cpp`: `toBaseband` records the phasor it applies
+to each sample and the mix-down frequency; `extractSymbol` calls the new `cancelMirrorImage`, which
+replaces the carrier bins B by `C = G B - p_s^2 (G K) conj(B)`: K[m][q] = K(-q - m - nu) the DFT of a
+fractional shift, nu = 2 (center + CFO) N / fs, p_s the phasor at the window's first sample,
+G = (I - K conj(K))^-1 - the exact solution of C = B - p_s^2 K conj(C). G and G K are computed once per
+CFO value (Gauss-Jordan, double); a symbol costs two nc x nc products (59 wideband, 21 at 500 Hz). A
+whole-bin mix-down (0 Hz CFO) leaves the FFT untouched, bit for bit. Members in `demodulator_impl.hpp`.
+The first form iterated C = B - p_s^2 K conj(C) twice: it gained only ~9 dB a pass (27 -> 42 dB EVM at
+7 Hz) because the 59 carriers' leaks add coherently; a pure-Python model confirmed the formula and the
+exact solve (-260 dB residual).
+
+**Why it is the fix.** The image is a known linear function of the carriers' own values and the
+receiver's own phasor; nothing is estimated beyond the carriers themselves, so it holds for every
+geometry, modulation and CFO (INV-OFDM-MIRROR-001). Only the carrier bins are summed: the other bins
+hold noise, whose image is ~20 dB below the noise.
+
+**Verified.** New CTest `OFDMMirrorImage` (`tests/test_ofdm_mirror_image.cpp`): every carrier within
+3 dB of the same frames at 0 Hz - wideband 7 / 12 Hz EVM 45.2 / 44.9 dB (45.2), lowest carriers
+45.8 / 45.4 (45.8); 500 Hz 3 / 5 Hz 52.9 / 52.0 (52.9). The numbers above for the old receiver
+came from `tools/fading_index_sweep` (same encoder, channel and decoder, per-carrier readings printed). A channel-applied shift (`SimulatedChannel::applyTxCFO`) still reads 42.5-42.7 dB at
+500 Hz 1-7.3 Hz (was 38.9-42.2): that floor is the channel model's own, absent when the transmitter is
+synthesized off-frequency (52). Proof (TX golden, full CTest, replay corpus, paired GUI A/B against
+batch 4): recorded when it completes.
+
 ## 2026-12-11: A tone symbol of digital silence is an erasure; the CONNECT_ACK word's fields must agree (BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT)
 
 **What broke.** In a call collision (TNC `simultaneous`, AWGN 10 dB, seed 42) BRAVO's monitor accepted a

@@ -752,6 +752,28 @@ for (size_t i = 0; i < signal.size(); i++) {
 signal[i] *= std::cos(2.0f * M_PI * cfo_hz * i / sample_rate);  // WRONG!
 ```
 
+### INV-OFDM-MIRROR-001: every OFDM symbol FFT of the real input is cleared of the input's mirror image (2026-12-12)
+
+**Rule:** the OFDM demodulator mixes the REAL receive audio down by center + CFO; the mixed signal
+`b = (v + conj(v) p^2) / 2` (v the wanted baseband, p the applied phasor) holds the input's
+negative-frequency half 2 x (center + CFO) below the band. Every symbol FFT the demodulator takes
+(`extractSymbol`: LTS, Wiener pre-pass, data) removes it from the carrier bins
+(`cancelMirrorImage`, `channel_equalizer_baseband.cpp`): `C = G B - p_s^2 (G K) conj(B)`,
+`K[m][q] = K(-q - m - nu)` the fractional-shift DFT kernel, `nu = 2 (center + CFO) N / fs`,
+`G = (I - K conj(K))^-1`, exact to rounding; a no-op (bit-exact) when `nu` is a whole bin (0 Hz CFO).
+Any new FFT of the mixed-down real input cancels the image the same way or takes an analytic signal
+first.
+
+**Why:** at 0 Hz the image lands on bins orthogonal to the carriers (3000 Hz = 64 wideband bins, 128 at
+500 Hz) and hides; at any other CFO it is off the grid by 2 CFO / bin spacing and its Dirichlet tails
+leak into every carrier, 1/d of the distance (6 bins for the lowest wideband carrier). Before the fix a
+50 dB channel with the transmitter 7 Hz off read 21 dB on the lowest wideband carrier and 27 dB frame
+EVM (45 at 0 Hz); every real QSO has a dial offset and the GUI gate runs at 7.3 Hz
+(BUG-OFDM-RX-MIRROR-IMAGE). Iterating `C = B - p_s^2 K conj(C)` gains only ~9 dB a pass: the 59
+carriers' leaks add coherently.
+
+**Test:** CTest `OFDMMirrorImage` (wideband 7 / 12 Hz, 500 Hz 3 / 5 Hz: every carrier within 3 dB of 0 Hz).
+
 ---
 
 ## Chirp Detection Invariants
