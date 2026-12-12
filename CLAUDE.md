@@ -264,7 +264,7 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   (`StreamingEncoder::encodeChirpPreamble()`, `encodePing()` until 2026-12-10) in-band RMS
   `0.3048` — a NOISE-REFERENCING CONVENTION defined over the 50-2950 Hz band, **not** a filter
   in the RX signal path: the RX path has no band filter (the never-applied `rx_filter_` was
-  deleted 2026-12-06); only `tx_filter_` is applied (`modem_engine.cpp:962`). OTASim dial offset: `gui_qso_scenario.sh
+  deleted 2026-12-06); only the TX bandpass is applied, when the operator enables it (`ModemEngine::postProcessTx`, INV-TX-FILTER-001). OTASim dial offset: `gui_qso_scenario.sh
   --cfo-hz D` (ALPHA hears −D, BRAVO +D: each radio's own dial, ALPHA +D/2, BRAVO −D/2, since 2026-12-07) via the streaming `FrequencyShiftChannelModel`
   (4097-tap Hilbert pair, chunk-invariant); `WattersonChannel::applyCFO` is block-wise (FFT per
   call) and is NOT used by OTASim. The GUI gate ran with 0 Hz CFO on every link until 2026-11-08.

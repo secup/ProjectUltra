@@ -127,7 +127,8 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
     INV-DECODER-CALLBACKS-001):** each decoder's callbacks are installed once, before its thread runs; the
     engine's targets are read at call time (`CallbackSlot`);
   - nested ring mutexes (a latent deadlock);
-  - the TX filter is rebuilt without the TX lock while a transmission renders.
+  - the TX filter is rebuilt without the TX lock while a transmission renders. **Fixed 2026-12-12
+    (INV-TX-FILTER-001):** a transmission filters with its own copy of the published design.
 - **B7** Frames found by the listener or idle decoder reach the protocol carrying the primary decoder's SNR and fading. **SNR fixed 2026-12-10** (INV-SNR-READING-001), **fading fixed 2026-12-11** (`SnrReading::fading_index`, the source decoder's; BUG-IDLE-RECEIVER-CONNECT-NO-FADING). Left: the binding's Doppler coherence verdict (`setChannelCoherence`) still reads the primary decoder - OFDM-only, and a listener's frame that moves the session flips the pair first; a listener's OFDM control frame that does not would carry the primary's verdict.
 - **B8** D8PSK can be selected in settings but is broken end to end.
 - **B9** The light-sync thresholds are keyed on QPSK/BPSK, so 8PSK through 64QAM get the non-coherent thresholds. **Fixed 2026-12-11 (4f8d74b0, BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION):** the rule reads only the grid and the window; GUI A/B neutral.
@@ -356,7 +357,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   2. Dead code (done: 2c57b917).
   3. Move serial PTT into `src/ptt` (done: 3a859b0b).
   4. Rename the normalizer out of `sim` (done: 05f81ec9).
-  5. Take the TX lock in `rebuildFilters`.
+  5. Take the TX lock in `rebuildFilters` (done 2026-12-12: the filter is a published design each
+     transmission copies, INV-TX-FILTER-001).
   6. One in-band FIR factory.
   7. `TxConditioner`.
 - **Seams:**

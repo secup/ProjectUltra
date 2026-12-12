@@ -13,6 +13,27 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: The TX bandpass can change while a frame is keyed (INV-TX-FILTER-001; ARCHITECTURE_PLAN B6, Layer 1 slice 5)
+
+**What broke.** `ModemEngine::setFilterConfig` (the settings window's callback, on the GUI thread) wrote the filter
+config and replaced `tx_filter_` (a `unique_ptr`) with no lock, while `postProcessTx` - under the TX lock, on
+whichever thread keys a frame - could be running `tx_filter_->process()`: a filter freed under a transmission,
+and a torn config read. Only with the TX filter enabled (off by default) and the setting changed during a
+transmission; found by reading (ARCHITECTURE_PLAN B6), not seen in the field.
+
+**Changed** (`modem_engine.{hpp,cpp}`): `designTxFilter` (was `rebuildFilters`) designs the filter from a config;
+the setter publishes it as a `shared_ptr<const FIRFilter>` (null when off) under `tx_filter_mutex_`;
+`postProcessTx` takes the pointer under that lock, copies the filter, resets it and filters. The setter does not
+take the TX lock (an encode holds it for the whole frame, and the GUI loop that feeds the receiver would wait on
+it). `filter_config_` is gone (nothing else read it). The filter now starts each key-down from silence: the
+50 ms tail of zeros already flushed it for any filter under 2400 taps, so the audio is unchanged.
+
+**Proof.** CTest `TxFilterRace` (new): on and off differ at one length; a frame is the same whatever was keyed
+before it; 200 frames keyed while the setting changes every 200 us are whole and finite. `TxGolden`,
+`EncoderRebuildRace`, `ResetFeedRace*`, `CliLoopback` pass.
+
+---
+
 ## 2026-12-12: A failed OFDM DATA frame combines with its resend (BUG-OFDM-HARQ-NEVER-COMBINES, INV-OFDM-HARQ-001)
 
 **What broke.** No compact OFDM DATA frame was ever chase-combined, from the compact layout (2026-11-12) to

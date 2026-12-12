@@ -1304,6 +1304,25 @@ target_link_libraries(test_encoder_rebuild_race PRIVATE ultra_core ota_channel_c
 add_test(NAME EncoderRebuildRace COMMAND test_encoder_rebuild_race)
 set_tests_properties(EncoderRebuildRace PROPERTIES TIMEOUT 300)
 
+add_executable(test_tx_filter_race
+    test_tx_filter_race.cpp
+    ../src/gui/modem/modem_engine.cpp
+    ../src/gui/modem/modem_rx.cpp
+    ../src/gui/modem/modem_rx_decode.cpp
+    ../src/gui/modem/modem_mode.cpp
+    ../src/gui/modem/modem_dual_listen.cpp
+    ../src/gui/modem/modem_carrier_sense.cpp
+    ${ULTRA_STREAMING_DECODER_SOURCES}
+    ../src/gui/modem/streaming_encoder.cpp
+)
+target_include_directories(test_tx_filter_race PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_tx_filter_race PRIVATE ultra_core ota_channel_core)
+add_test(NAME TxFilterRace COMMAND test_tx_filter_race)
+set_tests_properties(TxFilterRace PROPERTIES TIMEOUT 300)
+
 add_executable(test_reset_feed_race
     test_reset_feed_race.cpp
     ${ULTRA_MODEM_ENGINE_SOURCES}

@@ -51,8 +51,7 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     streaming_encoder_->setMCDPSKConfig(mc_dpsk_config_);
     streaming_encoder_->setDataMode(mcDpskModulationForConfig(mc_dpsk_config_), CodeRate::R1_4);
 
-    // Initialize audio filters
-    rebuildFilters();
+    // The TX bandpass, off until the operator's settings enable it (setFilterConfig)
 
     // ========================================================================
     // Initialize StreamingDecoder (primary RX path)
@@ -128,9 +127,13 @@ void ModemEngine::setSoftCombineBuffer(fec::SoftCombineBuffer* buffer) {
 // CONFIGURATION
 // ============================================================================
 
+// INV-TX-FILTER-001: the operator's thread designs the filter and publishes it; a transmission
+// takes the published design once and filters with its own copy, so a settings change mid-keying
+// neither frees the filter under the transmitting thread nor waits for its encode.
 void ModemEngine::setFilterConfig(const FilterConfig& config) {
-    filter_config_ = config;
-    rebuildFilters();
+    auto filter = designTxFilter(config, static_cast<float>(config_.sample_rate));
+    std::lock_guard<std::mutex> lock(tx_filter_mutex_);
+    tx_filter_ = config.enabled ? std::move(filter) : nullptr;
 }
 
 void ModemEngine::setPaprReductionEnabled(bool enabled) {
@@ -154,28 +157,21 @@ void ModemEngine::setMCDPSKConfig(const MultiCarrierDPSKConfig& config) {
               mc_dpsk_config_.bits_per_symbol, mc_dpsk_config_.getRawBitRate());
 }
 
-void ModemEngine::rebuildFilters() {
+std::shared_ptr<const FIRFilter> ModemEngine::designTxFilter(const FilterConfig& config,
+                                                             float sample_rate) {
     // The TX bandpass. The receive path has no band filter: the 50-2950 Hz in-band SNR is a
     // noise-referencing convention (ultra/in_band.hpp), not a stage.
-    float sample_rate = static_cast<float>(config_.sample_rate);
-    float low = filter_config_.lowFreq();
-    float high = filter_config_.highFreq();
-    int taps = filter_config_.taps;
-
-    // Ensure valid frequency range
-    low = std::max(50.0f, low);
-    high = std::min(sample_rate / 2.0f - 50.0f, high);
-
-    if (low < high) {
-        auto filter = FIRFilter::bandpass(taps, low, high, sample_rate);
-        tx_filter_ = std::make_unique<FIRFilter>(filter);
-        LOG_MODEM(INFO, "TX audio filter configured: %.0f-%.0f Hz, %d taps",
-                  low, high, taps);
-    } else {
-        LOG_MODEM(WARN, "Invalid filter range: %.0f-%.0f Hz, TX filter disabled",
-                  low, high);
-        tx_filter_.reset();
+    const float low = std::max(50.0f, config.lowFreq());
+    const float high = std::min(sample_rate / 2.0f - 50.0f, config.highFreq());
+    if (low < high && config.taps > 0) {
+        LOG_MODEM(INFO, "TX audio filter configured: %.0f-%.0f Hz, %d taps%s", low, high,
+                  config.taps, config.enabled ? "" : " (off)");
+        return std::make_shared<const FIRFilter>(
+            FIRFilter::bandpass(static_cast<size_t>(config.taps), low, high, sample_rate));
     }
+    LOG_MODEM(WARN, "Invalid filter range: %.0f-%.0f Hz, %d taps: TX filter disabled", low, high,
+              config.taps);
+    return nullptr;
 }
 
 // ============================================================================
@@ -1117,10 +1113,18 @@ std::vector<float> ModemEngine::postProcessTx(const std::vector<float>& samples,
     output.insert(output.end(), samples.begin(), samples.end());
     output.resize(output.size() + TAIL_SAMPLES, 0.0f);
 
-    // Apply TX bandpass filter
-    if (filter_config_.enabled && tx_filter_) {
+    // Apply the TX bandpass (INV-TX-FILTER-001): the published design, from silence - a
+    // transmission's own copy, so no state crosses from the last one and no other thread shares it.
+    std::shared_ptr<const FIRFilter> design;
+    {
+        std::lock_guard<std::mutex> lock(tx_filter_mutex_);
+        design = tx_filter_;
+    }
+    if (design) {
+        FIRFilter filter = *design;
+        filter.reset();
         SampleSpan span(output.data(), output.size());
-        output = tx_filter_->process(span);
+        output = filter.process(span);
     }
 
     // Scale for audio output

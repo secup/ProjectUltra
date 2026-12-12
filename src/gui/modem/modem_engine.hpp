@@ -991,9 +991,11 @@ private:
     CallbackSlot<DataSyncAcceptedCallback> data_sync_accepted_callback_;
     CallbackSlot<StatusCallback> status_callback_;
 
-    // TX audio filter (the receive path has no band filter)
-    FilterConfig filter_config_;
-    std::unique_ptr<FIRFilter> tx_filter_;
+    // TX audio filter (the receive path has no band filter), INV-TX-FILTER-001: the enabled design,
+    // published by setFilterConfig and copied by each transmission under tx_filter_mutex_ (a short
+    // lock, never held across an encode); null when off.
+    std::mutex tx_filter_mutex_;
+    std::shared_ptr<const FIRFilter> tx_filter_;
 
     // Half-duplex turnaround
     // Written by the decode threads (primary and listener) as they deliver frames, read on the TX path
@@ -1049,7 +1051,8 @@ private:
     std::atomic<bool> peer_handshake_fast_{false};
 
     // Helper methods
-    void rebuildFilters();
+    static std::shared_ptr<const FIRFilter> designTxFilter(const FilterConfig& config,
+                                                           float sample_rate);
 
     // Post-process TX samples (lead-in, filter, scale, stats). lead_in_ms/tail_ms < 0 → use the
     // configurable defaults (ULTRA_TX_LEADIN_MS / ULTRA_TX_TAIL_MS, default 150/50). The ACK path

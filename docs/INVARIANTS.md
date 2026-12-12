@@ -1946,6 +1946,23 @@ standard errors), so a fading trend never moves a slice. The model belongs to th
 reset at session end, not on the per-turnaround decoder reset. Correction is the only path: the
 measure-only arm `ULTRA_SCO_TRACK=0` was deleted 2026-11-28 (be47cff0).
 
+### INV-TX-FILTER-001: a transmission filters with its own copy of the published TX bandpass (2026-12-12)
+**Rule:** the operator's TX bandpass (`FilterConfig`, off by default) is designed by `ModemEngine::setFilterConfig`
+on the caller's thread and published as an immutable `std::shared_ptr<const FIRFilter>` (null when off) under
+`tx_filter_mutex_`. `postProcessTx` takes the published pointer under that lock, copies the filter, resets it and
+filters the whole key-down from silence. The lock is never held across an encode, and no filter object is shared
+between threads.
+
+**Why:** the settings window's callback replaced the filter (`unique_ptr` reset) and wrote its config with no lock
+while another thread could be running `process()` on it: a freed filter under a transmission (ARCHITECTURE_PLAN
+B6). The setter could not take the TX lock instead: every encode holds it for the whole frame, so the GUI render
+loop - which feeds the receiver - would wait on it at every settings change. A per-transmission copy also keeps one
+transmission's filter state out of the next (a key-down starts from silence on the air too).
+
+**Test:** CTest `TxFilterRace`: the filter is in the path (on and off differ at one length); a frame comes out the
+same whatever was keyed before it; 200 frames keyed while another thread changes the setting every 200 us all come
+out whole and finite (run under -fsanitize=thread/address for a deterministic report of the old race).
+
 ### INV-TX-LTS-REPEAT-001: an OFDM frame's LTS pair leaves the transmitter as an exact repeat (2026-12-11)
 
 **Rule:** the receiver's LTS meter (the OFDM channel SNR's source, INV-SNR-SCALE-001) takes its noise
