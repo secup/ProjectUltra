@@ -110,10 +110,11 @@ state:
 | State | Shapes | InfoCheck |
 | --- | --- | --- |
 | Idle, taking calls | Connect: 16-FSK and DBPSK 320/1296 | `wire::firstContactAccepts` (context: my hash) |
+| Connected | the peer's control frames, 320/1296 and 160/648 (Disconnect) | `pairKey(peer, me)` |
 | Idle, not taking calls | none (rx only listens) | — |
 | Calling B | ConnectAck and Connect (a collision) from B, both modulations, 320/1296 | `pairKey(B, me)` |
 | Answered A (ConnectAck sent) | A's Connect again (its retry: answer again), then A's first session frame | `pairKey(A, me)` |
-| Monitor | every shape | any key (`keyOfBlock`) |
+| Monitor | every shape | `keyOfBlock(block) == pairKey(from, to)` for the `from` and `to` it carries |
 
 The DBPSK fast connect (320/648) is in no list: nothing sends it without a PING's reading.
 
@@ -142,6 +143,12 @@ engine's control step feeds it and carries out what it asks.
 | Calling B | ConnectAck from B, my seq | Connected |
 | Calling B | `decidedThrough() > D`, no ACK | the identical Connect in a back-off slot, or CallFailed after the last |
 | Calling B | Connect from B (both called) | the lower hash answers it (Answered), the higher keeps Calling |
+
+Crossed calls: the higher hash does not send again on hearing the lower's Connect. If the lower
+heard the higher's Connect, its ConnectAck is already due about `d + G` after its own Connect, and a
+second Connect from the higher at that moment would key on top of it. If it did not, the higher's
+deadline passes and its back-off retry is a Connect the lower, now Calling, answers. The cost is one
+exchange in the case where one Connect was lost.
 | Answered or Connected, A | A's Connect again, same seq | the identical ConnectAck after it (A missed it) |
 | Answered or Connected, A | A's Connect, a new seq | a new call: answer it |
 | Answered A | its ConnectAck has left the air | Connected |
