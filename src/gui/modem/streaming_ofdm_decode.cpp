@@ -372,9 +372,11 @@ void StreamingDecoder::decodeCurrentFrame() {
         return;
     }
 
-    if (ctx.is_ofdm && !ctx.result_ready && !rungTrialHoldsCfoFeedback()) {
+    if (ctx.is_ofdm && !ctx.result_ready) {
+        // The tracker as the frame found it, whichever demodulation's pilots then feed it (a rung
+        // trial's fallback feeds after this point): undoFailedFrameCfoWalk needs it on every path.
         noteFrameCfoWalkStart(ctx);
-        feedBackOfdmPilotCfo();
+        if (!rungTrialHoldsCfoFeedback()) feedBackOfdmPilotCfo();
     }
 
     ctx.rate = connected_ ? code_rate_ : CodeRate::R1_4;
@@ -2077,6 +2079,14 @@ float StreamingDecoder::frameCfoStepHypothesisHz() const {
 // the resends failed at the 5.30 Hz it left (TNC AWGN 3 dB, 66 s silent).
 // BUG-FAILED-FRAME-CFO-LATCH: the tracker as this frame found it, taken once per frame (an
 // escalated frame feeds its pilots back at its CW0 peek and again at its full decode).
+// One frame, one pilot reading in the tracker (BUG-RUNG-TRIAL-CFO-WALK-KEPT): a later demodulation
+// of the same frame (a rung trial's fallback to the rung in use, the monitor ladder's rung) replaces
+// the reading an earlier one fed instead of adding a second correction from the same symbols.
+void StreamingDecoder::refeedFramePilotCfo(const FrameDecodeAttempt& ctx) {
+    if (cfo_walk_frame_abs_ == ctx.frame_sync_abs) cfo_tracker_.restoreWalk(cfo_before_frame_walk_);
+    feedBackOfdmPilotCfo();
+}
+
 void StreamingDecoder::noteFrameCfoWalkStart(const FrameDecodeAttempt& ctx) {
     if (cfo_walk_frame_abs_ == ctx.frame_sync_abs) return;
     cfo_before_frame_walk_ = cfo_tracker_.state();
@@ -3243,7 +3253,7 @@ bool StreamingDecoder::resolveRungTrial(FrameDecodeAttempt& ctx) {
         if (!fallBackFromRungTrial(ctx, "its CRC failed")) {
             return false;
         }
-        feedBackOfdmPilotCfo();
+        refeedFramePilotCfo(ctx);  // the rung in use's pilots replace the commanded grid's
         ctx.result = decodeFrame(ctx.soft_bits, sync_snr_, sync_cfo_);
         attempt.decodedIf(ctx.result.success);
     }
@@ -3405,7 +3415,7 @@ bool StreamingDecoder::recoverLoneFrameAtMonitorRungs(FrameDecodeAttempt& ctx) {
                 if (!in_use_demod) {
                     ctx.frame_buffer = std::move(slice);
                     ctx.frame_len = ctx.frame_buffer.size();
-                    feedBackOfdmPilotCfo();  // this demodulation's pilots are the frame's
+                    refeedFramePilotCfo(ctx);  // this demodulation's pilots are the frame's
                 }
                 pending_total_cw_ = in_pending;
                 recovered = true;

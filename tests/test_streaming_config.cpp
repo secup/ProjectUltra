@@ -14,6 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -597,7 +598,9 @@ void test_failed_frame_retried_at_its_pilot_cfo_reading() {
 // walk stayed and became the next frame's prior (TNC AWGN 3 dB: one 3.5-sigma LTS pair walked a
 // correct 7.30 Hz to 5.30 Hz and seven resends failed there).
 float trackedAfterLoneFrame(const std::vector<float>& tx, float link_cfo_hz, float held_cfo_hz,
-                            const Bytes& expected, bool& decoded) {
+                            const Bytes& expected, bool& decoded,
+                            std::optional<StreamingDecoder::RungProfile> commanded = std::nullopt,
+                            uint32_t* rung_fallbacks = nullptr) {
     constexpr Modulation kMod = Modulation::QPSK;
     constexpr CodeRate kRate = CodeRate::R1_4;
     auto cfg = makeOFDMConfig(kMod, kRate);
@@ -607,6 +610,7 @@ float trackedAfterLoneFrame(const std::vector<float>& tx, float link_cfo_hz, flo
     decoder.setFixedFrameCodewords(4);
     decoder.applyPendingConfigForTesting();
     decoder.setKnownCFO(held_cfo_hz);
+    decoder.setCommandedRungPrior(commanded);
     decoder.expectFullOFDMAnchorOnce();
     ota_channel_core::SimulatedChannel channel;
     channel.setSeed(31);
@@ -629,6 +633,7 @@ float trackedAfterLoneFrame(const std::vector<float>& tx, float link_cfo_hz, flo
             if (r.success && r.frame_data == expected) decoded = true;
         }
     }
+    if (rung_fallbacks) *rung_fallbacks = decoder.rungFallbacksForTesting();
     return decoder.getLastCFO();
 }
 
@@ -673,6 +678,33 @@ void test_failed_frame_leaves_cfo_tracker_as_found() {
     CHECK(!spliced_ok, "the spliced frame fails its CRC");
     CHECK(std::abs(after_fail - kHeld) < 0.01f,
           "a failed frame leaves the tracker at the value it found");
+
+    // BUG-RUNG-TRIAL-CFO-WALK-KEPT: the same frames while the receiver's last ACK commanded a rung
+    // on another pilot grid (QPSK R1/2 cw8, sp8; the frames are QPSK R1/4 cw4, sp5) and the sender
+    // did not obey. Each frame is demodulated at the commanded rung first (its pilots do not feed
+    // the tracker), fails there, and falls back to the rung in use, whose pilots then feed it. The
+    // walk start was noted only when no trial held the feedback, so a frame that failed at both
+    // rungs kept its fallback's walk.
+    const StreamingDecoder::RungProfile commanded{Modulation::QPSK, CodeRate::R1_2, 8};
+    bool trial_intact_ok = false;
+    bool trial_spliced_ok = false;
+    uint32_t fallbacks_intact = 0;
+    uint32_t fallbacks_spliced = 0;
+    const float trial_pass =
+        trackedAfterLoneFrame(tx_a, kLink, kHeld, a, trial_intact_ok, commanded, &fallbacks_intact);
+    const float trial_fail = trackedAfterLoneFrame(spliced, kLink, kHeld, a, trial_spliced_ok,
+                                                   commanded, &fallbacks_spliced);
+    std::cout << "  rung trial (commanded QPSK R1/2 cw8, not obeyed): intact frame "
+              << (trial_intact_ok ? "decoded" : "FAILED") << ", tracker " << trial_pass
+              << " Hz; spliced frame " << (trial_spliced_ok ? "decoded" : "failed") << ", tracker "
+              << trial_fail << " Hz (fallbacks " << fallbacks_intact << ", " << fallbacks_spliced
+              << ")\n";
+    CHECK(fallbacks_intact == 1 && fallbacks_spliced == 1,
+          "each frame fails at the commanded rung and falls back to the rung in use");
+    CHECK(trial_intact_ok && trial_pass < kHeld - 1.0f,
+          "the fallback's CRC pass keeps its pilot walk toward the link's CFO, as without a trial");
+    CHECK(!trial_spliced_ok && std::abs(trial_fail - kHeld) < 0.01f,
+          "a frame that failed at both rungs leaves the tracker at the value it found");
 }
 
 void test_per_request_full_anchor_matches_descriptor_and_phy() {

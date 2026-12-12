@@ -1246,6 +1246,7 @@ private:
     float frameCpeCfoHypothesisHz() const;
     // BUG-FAILED-FRAME-CFO-LATCH: the tracker as a lone OFDM frame found it (taken at its first pilot
     // feedback), put back when the frame fails its CRC.
+    void refeedFramePilotCfo(const FrameDecodeAttempt& ctx);
     void noteFrameCfoWalkStart(const FrameDecodeAttempt& ctx);
     void undoFailedFrameCfoWalk(const FrameDecodeAttempt& ctx);
     void adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz, const char* frame_kind,

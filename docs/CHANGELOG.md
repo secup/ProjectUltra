@@ -13,6 +13,31 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: A frame that fails at both rungs of a rung trial leaves the CFO as it found it (BUG-RUNG-TRIAL-CFO-WALK-KEPT)
+
+**What broke.** A lone OFDM frame arriving while a commanded rung switch is in doubt is demodulated at the
+commanded rung first, then at the rung in use (INV-DESC-RUNG-PRIOR-001). On another pilot grid, the
+commanded attempt holds the pilot CFO feedback, and `decodeCurrentFrame` took the frame's walk snapshot only
+when it fed the pilots itself. The fallback then fed the in-use pilots with no snapshot, so a frame that
+failed at both rungs kept its walk (BUG-FAILED-FRAME-CFO-LATCH, by another path). A same-grid fallback fed
+the frame's pilots twice. Found by the Layer 5 hypothesis inventory (suspect S1).
+
+**Changed** (`streaming_ofdm_decode.cpp`):
+- the walk snapshot is taken for every OFDM frame;
+- `refeedFramePilotCfo` restores the snapshot before a later demodulation of the same frame feeds its
+  pilots: one frame, one reading. It is used by the rung trial's fallback and the monitor ladder's rung.
+
+**Proof.** CTest `StreamingConfig`, `test_failed_frame_leaves_cfo_tracker_as_found` with a commanded QPSK R1/2
+cw8 the sender ignored:
+- before the fix, the spliced frame failed at both rungs and left the tracker at **7.7 Hz** (FAIL);
+- after it, **9.7 Hz**, as found;
+- the intact frame still decodes at the fallback and keeps its walk (7.7 Hz).
+
+`DescriptorlessRungPrior` passes. The replay corpus and the GUI A/B are recorded with the Layer 5 slice 6b
+landing.
+
+---
+
 ## 2026-12-12: The nearby-sync retry is deleted (REMOVAL_BACKLOG R30; ARCHITECTURE_PLAN Layer 5 slice 6b)
 
 **What was there.** A connected OFDM frame that failed its CRC was demodulated twice more, at its lock +-8

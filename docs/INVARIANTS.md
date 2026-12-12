@@ -266,7 +266,12 @@ corrected its clock, an operator's clarifier, another transmitter). `CFOTracker`
   flag return to the state before the frame's first feedback (`StreamingDecoder::noteFrameCfoWalkStart`
   / `undoFailedFrameCfoWalk`, `CFOTracker::restoreWalk`; certificate, session reference and chirp pool
   untouched - the feedback does not set them). The snapshot is keyed on the frame's sync position, so a
-  CW0 peek and its escalated decode are one frame. A frame that decodes keeps its walk. The lone-frame
+  CW0 peek and its escalated decode are one frame. A frame that decodes keeps its walk. The snapshot is
+  taken for every OFDM frame, whichever demodulation then feeds the tracker, and a frame feeds ONE pilot
+  reading: a later demodulation of it (a rung trial's fallback to the rung in use, the monitor ladder's
+  rung) replaces the earlier one's (`refeedFramePilotCfo`; until 2026-12-12 a rung trial skipped the
+  snapshot, so a frame that failed at both rungs kept its fallback's walk, and a same-grid fallback fed
+  the same frame twice: BUG-RUNG-TRIAL-CFO-WALK-KEPT). The lone-frame
   analogue of a 0/N burst group's rollback (`CFOTracker::applyBurstDecodeOutcome`). Why: a failed frame
   proves nothing about the CFO, and at low SNR the LTS correction that moved it is mostly noise - in the
   TNC logs (true CFO known) 9 of 9 corrections that passed the significance test on AWGN 3 / Good 5 /

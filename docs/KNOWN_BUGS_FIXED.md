@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-RUNG-TRIAL-CFO-WALK-KEPT (fixed 2026-12-12; found by the Layer 5 hypothesis inventory) — a frame that failed at both rungs of a rung trial kept its CFO walk
+**Symptom:** CTest `StreamingConfig` (new case): the receiver holds 9.7 Hz (uncertified) on a 7.3 Hz link,
+and its last ACK commanded QPSK R1/2 cw8 (pilot grid sp8) that the sender did not obey. A lone QPSK R1/4
+cw4 frame (sp5) whose second data half is another frame's fails at the commanded rung and at the rung in
+use; the tracker ended at 7.7 Hz. Without the commanded rung the same frame leaves 9.7 Hz.
+**Cause:** `decodeCurrentFrame` noted the frame's walk start only when it fed the pilots itself, and a rung
+trial on another pilot grid holds that feedback (`rungTrialHoldsCfoFeedback`). The fallback to the rung in
+use then fed its pilots (`fallBackFromRungTrial`) with no snapshot, and `undoFailedFrameCfoWalk` found none
+for the frame. A same-grid fallback fed the same frame's pilots a second time, on top of the first.
+Reachable whenever a receiver's commanded switch is in doubt (a lost descriptor, or an ACK the sender
+missed) and a frame fails: the failed frame's walk became the next frame's prior, which is what
+BUG-FAILED-FRAME-CFO-LATCH fixed on the plain path.
+**Fix:** the snapshot is taken for every OFDM frame, and a later demodulation of the same frame replaces
+the earlier pilot reading instead of adding to it (`refeedFramePilotCfo`: the rung trial's fallback and
+the monitor ladder's rung). CHANGELOG 2026-12-12.
+
 ### BUG-MCDPSK-SILENCE-CONFIDENT-LLR (fixed 2026-12-12) — MC-DPSK read its own key-down's silence as confident bits
 **Symptom:** a DBPSK/DQPSK/16-FSK frame whose end fell under the station's own key-down (a keyed receiver is
 fed zeros since 2026-12-10) failed: 15 % silent tail 0/40 decodes on DBPSK and DQPSK, 25/40 on 16-FSK at
