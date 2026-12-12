@@ -39,6 +39,13 @@ frames, one 4-sigma frame in a full window keeps AWGN, a fading window contradic
 not the first frame, no carry after FADING, below-knee frames never prove AWGN, out-of-order times,
 capacity, clear, the FrameFading trace record round-trips). ctest 254/254 (on main b9b0c07f).
 
+**Restriction (2026-12-11).** OFDM z detects fading at once (GUI: FADING on every window look from the
+first OFDM frame on Good 8/15 and Moderate 20), but its null is over-dispersed on short sessions
+(BUG-OFDM-Z-PROFILE-VARIANCE: AWGN 10-15 dB, 100 frames, sd 1.61, 8 above 3). Until that is fixed no
+consumer acts on an OFDM-only FADING contradiction of a carried AWGN (INV-FADING-VERDICT-001).
+
+---
+
 ---
 
 ## 2026-12-11: One scrambler: five sequences, none merged (Layer 4 slice 6)
