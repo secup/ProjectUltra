@@ -21,7 +21,8 @@ VirtualCard::VirtualCard(const CardConfig& config, CardClient& client)
       to_air_(kCardResampler, kSampleRateHz, cardSamplesPerAirSample(config.clock_ppm)),
       from_air_(kCardResampler, kSampleRateHz, 1.0 / cardSamplesPerAirSample(config.clock_ppm)),
       period_in_(config.period_samples),
-      period_out_(config.period_samples) {
+      period_out_(config.period_samples),
+      input_latency_(0) {
     assert(config.period_samples > 0);
     // Input buffering: the air hands over at most one period per block, and to play that block the
     // card may run one period more than the block holds, plus its clock's share and both
@@ -31,6 +32,7 @@ VirtualCard::VirtualCard(const CardConfig& config, CardClient& client)
                          static_cast<std::size_t>(std::ceil(period * (1.0 + dsp::kMaxStepOffset))) +
                          2 * (to_air_.halfWidth() + from_air_.halfWidth()) + 2;
     heard_.assign(prefill, 0.0f);
+    input_latency_ = prefill;
 }
 
 void VirtualCard::runPeriod() {

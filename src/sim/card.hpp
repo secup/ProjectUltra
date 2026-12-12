@@ -53,6 +53,12 @@ class VirtualCard {
 
     std::size_t periodsRun() const { return periods_; }
 
+    // The input buffer's depth: heard sample j is the air's sample j - inputLatencySamples() on
+    // the card's clock.
+    std::size_t inputLatencySamples() const { return input_latency_; }
+
+    double clockPpm() const { return config_.clock_ppm; }
+
    private:
     void runPeriod();
 
@@ -65,6 +71,7 @@ class VirtualCard {
     std::vector<float> period_in_;
     std::vector<float> period_out_;
     std::vector<float> resampled_;
+    std::size_t input_latency_;
     std::size_t periods_ = 0;
 };
 

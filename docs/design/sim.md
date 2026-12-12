@@ -126,12 +126,41 @@ its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
 - Speed (release build, 2026-12-12): 60 s of air with two stations on ITU Moderate both ways in
   1.4 s, 44x real time.
 
+## Truth
+
+`Air::truth(from, to)` gives what the air did to one pair, the truth every estimator is tested
+against (SPEC, Truth tests):
+
+- `snr_db`: the sender's output PEP over the receiver's noise in 3 kHz.
+- `dial_offset_hz`: the sender's dial error minus the receiver's.
+- Timing and drift: the sample the sender's software plays at card position k is heard by the
+  receiver's software at `clock_ratio * k + offset_samples`, where clock_ratio =
+  (1 + e_r) / (1 + e_s) and offset_samples = (transmitter delay + IF filter delay) (1 + e_r) + the
+  receiving card's input buffer.
+- `fading`: the pair's profile; `Air::path(from, to)->frequencyResponse(f)` its current response.
+
+The truth tests measure each from the receiving software's audio: a pulse's position on cards
+30 ppm fast and 50 ppm slow, 1 s and 4 s in (within 0.02 samples; at 80 dB the noise's
+Cramer-Rao timing error is ~5e-4 samples and the resamplers' phase error 0.005), and a full-PEP
+tone's SNR and dial offset at 0 and 20 dB (within 0.25 dB, four standard errors of the noise
+periodograms).
+
+## M1 gate (ITU-R F.1487)
+
+- Doppler spectrum: each tap's autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) at one and two
+  correlation times, within standard-error bounds (`test_fading.cpp`).
+- Levels: unit tap power, a Rayleigh envelope, and a two-path channel's mean power gain^2 over 400
+  seeds (`test_fading.cpp`, `test_path.cpp`).
+- Path delays: a static two-path channel's measured tone response equals g1 + g2 e^(-j w D) at
+  300, 1500 and 2700 Hz (`test_path.cpp`).
+- End to end: the truth tests above, through cards, keying, transmitter, paths and receiver.
+
 ## Invariants
 
 - Same seed, same channel: the generator is portable, and each random stream is a named child
   of the run's seed, so adding a stream never shifts another.
 - Streaming and chunk-invariant: any split of the sample stream gives the same output.
-- `Path::frequencyResponse(f)` is the path's current true response, for estimator truth tests.
+- `Air::truth` and `Path::frequencyResponse(f)` are what the audio carries, measured (Truth).
 
 ## Tests
 
@@ -146,4 +175,4 @@ clip; zeros while keyed; the noise realisation independent of keying; PTT keying
 command latency and the relay, VOX's lost attack and its hang, a gap inside the hang kept as one
 transmission; through the channel server, a tone at its SNR and its dial offset, a keyed
 station hearing nothing, a fast card running more periods, a monitor hearing two senders on
-independent paths, and the same seed giving the same air.
+independent paths, and the same seed giving the same air; the truth tests (Truth).

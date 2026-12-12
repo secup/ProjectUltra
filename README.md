@@ -30,8 +30,10 @@ TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy.
 ## Milestone
 
 - **M0 Foundations**: done (layout, CMake, CI on three platforms, the standards linter).
-- **M1 Measurement first**: in progress (`dsp`, then `sim`: channel models, channel server,
-  virtual sound device, TX/PA model, truth harness).
+- **M1 Measurement first**: done (`dsp`; `sim`: channel models, channel server, virtual sound
+  device, TX/PA model, truth harness; the F.1487 gate in `docs/design/sim.md`).
+- **M2 Robust connect**: next (chirp sync and CFO, 16-FSK and DPSK, turbo control frames, `wire`,
+  CONNECT between two engines).
 
 ## Owners
 
