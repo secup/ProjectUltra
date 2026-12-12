@@ -26,13 +26,20 @@ struct CallSettings {
     // How long after its frames end on the air this station hears again (audio's deafAfterBound):
     // announced, rounded up to 10 ms, in its Connect and ConnectAck. At most 2550 ms.
     SampleTime deaf_after = 0;
-    // From a reply's earliest start to its chirp being decided at worst: the peer's decode bound
-    // C_max and key-up K_max, one receiver step and the analytic filter's delay.
+    // How late after its not_before a reply's chirp may start: the engine gives
+    // kMaxAnswerLateness, the protocol's envelope (tests may give less).
     SampleTime reply_slack = 0;
 };
 
 // The guard G on a reply's start: the receiver's error on a frame's end, and the clock offset.
 inline constexpr SampleTime kReplyGuard = 480;
+
+// The protocol's answer envelope: every station starts a reply's chirp on the air no later than
+// this after the reply's not_before, so every caller waits this long past it. A station's own
+// lateness - capture latency, the receiver's decision lag, its decode bound, its control and
+// output periods, key-up and output latency - is its own to keep within it; the caller cannot
+// know the peer's. One second against a 17 s exchange.
+inline constexpr SampleTime kMaxAnswerLateness = 48000;
 
 // A control frame the station decoded, parsed: its chirp's start on this station's clock.
 struct Heard {
