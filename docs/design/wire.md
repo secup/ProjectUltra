@@ -80,6 +80,25 @@ Kind fields, in order, one byte each unless noted:
 Unused bytes are zero, and a parse rejects any that aren't. Data acknowledgements are the tone
 ACK's; a control frame that needs acknowledging gets its kind with the `link` flow that needs it.
 
+A parse also rejects:
+- a sender of 0 or 0xFFFFFF, and a destination of 0 (0xFFFFFF, every station, is a destination);
+- a long frame whose callsign does not hash to its sender: the callsign is always the sender's;
+- a short kind in a long frame and the reverse.
+
+A SNR beyond the -20..43.75 dB scale is sent as its end. Deaf-after is held in ms, 0..2550, and
+rounded up to 10 ms when packed.
+
+**A ConnectAck carries its Connect's seq.** A caller accepts only the answer to its current call,
+so a late answer to an earlier call cannot open a session. A retry repeats its call's frame
+exactly, seq included, so a receiver can combine the copies; a new call takes a new seq.
+
+**First contact.** A station that is in no session knows no peer, so it cannot seed the check with a
+pair key. `firstContactAccepts` (an InfoCheck whose context is the station's own hash) takes the
+sender from the candidate's bytes 3-5 and checks the CRC with `pairKey(sender, me)`. That is not
+circular: the key covers both hashes, so a block sealed for any other pair or direction fails like
+noise, and the check further requires a Connect whose `to` is this station and whose callsign
+hashes to its sender. Its false accept stays 2^-32 per check.
+
 **The descriptor** is an ordinary short frame, seeded with the session's pair key like every other.
 Its receiver already knows bytes 0-8 (kind, both stations; seq is 0), and those 72 bits are
 pinned in a weak decode. A frame of another session cannot pass as this session's burst. A monitor

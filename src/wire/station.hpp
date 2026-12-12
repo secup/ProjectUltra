@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace ultra::wire {
@@ -34,6 +35,14 @@ struct Callsign {
 // The callsign of a text ("ve2abc", "K1ABC-10"), case-folded; empty when the text is not a valid
 // callsign. "-0" is refused: SSID 0 is written without a suffix.
 std::optional<Callsign> makeCallsign(std::string_view text);
+
+// A callsign's kCallsignBytes on the air: 6 bits per character, MSB first (0 padding, 1-26 A-Z,
+// 27-36 0-9, 37 '/'), then the SSID's 4 bits, then zeros.
+void packCallsign(const Callsign& callsign, std::span<std::uint8_t, kCallsignBytes> out);
+
+// The callsign of its bytes; empty when a character code is out of range, a character follows the
+// padding, the base is shorter than kMinCallsignChars, or a trailing bit is set.
+std::optional<Callsign> unpackCallsign(std::span<const std::uint8_t, kCallsignBytes> in);
 
 // A station's 24-bit address. Two values are reserved: 0 (none) and 0xFFFFFF (every station).
 struct StationHash {

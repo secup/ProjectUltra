@@ -1,0 +1,317 @@
+#include "wire/control_frame.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <type_traits>
+#include <variant>
+
+#include "base/rung.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::wire {
+
+namespace {
+
+constexpr std::size_t kFieldsAt = 9;
+constexpr std::size_t kLongFieldsAt = kFieldsAt + kCallsignBytes;
+constexpr std::uint8_t kMaxWaveformMask = 0x07;  // one bit per Waveform
+constexpr std::uint8_t kMaxDescriptorFrames = 16;
+constexpr std::uint16_t kWindowBaseMask = 0x1FFF;
+constexpr unsigned kEpochShift = 13;
+constexpr std::uint8_t kMaxEpoch = 3;
+constexpr std::uint16_t kMaxDeafMs = 2550;
+
+class Writer {
+   public:
+    explicit Writer(std::span<std::uint8_t> out) : out_(out) {}
+    void byte(std::uint8_t value) { out_[at_++] = value; }
+    void u16(std::uint16_t value) {
+        byte(static_cast<std::uint8_t>(value >> 8));
+        byte(static_cast<std::uint8_t>(value));
+    }
+    void station(StationHash hash) {
+        byte(static_cast<std::uint8_t>(hash.value >> 16));
+        u16(static_cast<std::uint16_t>(hash.value));
+    }
+    void callsign(const Callsign& callsign) {
+        assert(at_ == kFieldsAt);
+        packCallsign(callsign, out_.subspan<kFieldsAt, kCallsignBytes>());
+        at_ = kLongFieldsAt;
+    }
+
+   private:
+    std::span<std::uint8_t> out_;
+    std::size_t at_ = 0;
+};
+
+class Reader {
+   public:
+    explicit Reader(std::span<const std::uint8_t> in) : in_(in) {}
+    std::uint8_t byte() { return in_[at_++]; }
+    std::uint16_t u16() {
+        const auto high = static_cast<std::uint16_t>(byte() << 8);
+        return static_cast<std::uint16_t>(high | byte());
+    }
+    StationHash station() {
+        const std::uint32_t high = std::uint32_t{byte()} << 16;
+        return {high | u16()};
+    }
+    std::optional<Callsign> callsign() {
+        at_ = kLongFieldsAt;
+        return unpackCallsign(in_.subspan<kFieldsAt, kCallsignBytes>());
+    }
+    // Whether every byte after the fields read is zero.
+    bool restIsZero() const {
+        return std::all_of(in_.begin() + static_cast<std::ptrdiff_t>(at_), in_.end(),
+                           [](std::uint8_t b) { return b == 0; });
+    }
+
+   private:
+    std::span<const std::uint8_t> in_;
+    std::size_t at_ = 0;
+};
+
+std::uint8_t snrByte(float db) {
+    assert(!std::isnan(db));
+    const float clamped = std::clamp(db, kMinFrameSnrDb, kMaxFrameSnrDb);
+    return static_cast<std::uint8_t>(std::lround((clamped - kMinFrameSnrDb) * 4.0F));
+}
+
+float snrDb(std::uint8_t value) {
+    return static_cast<float>(value) / 4.0F + kMinFrameSnrDb;
+}
+
+std::uint8_t deafByte(std::uint16_t ms) {
+    assert(ms <= kMaxDeafMs);
+    return static_cast<std::uint8_t>((ms + 9) / 10);
+}
+
+std::uint16_t deafMs(std::uint8_t value) {
+    return static_cast<std::uint16_t>(value * 10);
+}
+
+std::uint8_t rungByte(RungCode rung) {
+    assert(rung.value <= kMaxRungCode);
+    return rung.value;
+}
+
+void packFields(const Connect& f, Writer& w) {
+    assert(f.waveform_mask <= kMaxWaveformMask);
+    w.callsign(f.caller);
+    w.byte(f.waveform_mask);
+    w.byte(rungByte(f.forced_rung));
+    w.byte(f.forced_codewords);
+    w.byte(deafByte(f.deaf_after_ms));
+}
+
+void packFields(const ConnectAck& f, Writer& w) {
+    w.callsign(f.answerer);
+    w.byte(rungByte(f.rung));
+    w.byte(f.codewords);
+    w.byte(snrByte(f.selection_snr_db));
+    w.byte(static_cast<std::uint8_t>(f.channel));
+    w.byte(deafByte(f.deaf_after_ms));
+}
+
+void packFields(const Ident& f, Writer& w) {
+    w.callsign(f.station);
+}
+
+void packFields(const ConnectNak& f, Writer& w) {
+    w.byte(static_cast<std::uint8_t>(f.reason));
+}
+
+void packFields(const ModeChange& f, Writer& w) {
+    w.byte(rungByte(f.rung));
+    w.byte(f.codewords);
+    w.byte(snrByte(f.snr_db));
+    w.byte(static_cast<std::uint8_t>(f.reason));
+}
+
+void packFields(const Descriptor& f, Writer& w) {
+    assert(f.frames >= 1 && f.frames <= kMaxDescriptorFrames);
+    assert(f.window_base <= kWindowBaseMask && f.move_epoch <= kMaxEpoch);
+    w.byte(f.frames);
+    w.byte(f.codewords);
+    w.byte(rungByte(f.rung));
+    w.byte(f.full_anchor ? 1 : 0);
+    w.u16(static_cast<std::uint16_t>(f.window_base | (f.move_epoch << kEpochShift)));
+}
+
+// Disconnect, TurnOver, TurnRequest, FileCancel: no fields.
+template <typename Empty>
+void packFields(const Empty& /*fields*/, Writer& /*w*/) {
+    static_assert(std::is_empty_v<Empty>);
+}
+
+std::optional<RungCode> readRung(Reader& r) {
+    const std::uint8_t value = r.byte();
+    if (value > kMaxRungCode) return std::nullopt;
+    return RungCode{value};
+}
+
+template <typename Enum>
+std::optional<Enum> readEnum(Reader& r, Enum last) {
+    const std::uint8_t value = r.byte();
+    if (value > static_cast<std::uint8_t>(last)) return std::nullopt;
+    return static_cast<Enum>(value);
+}
+
+std::optional<FrameBody> parseConnect(Reader& r) {
+    const std::optional<Callsign> caller = r.callsign();
+    Connect f{};
+    f.waveform_mask = r.byte();
+    const std::optional<RungCode> rung = readRung(r);
+    f.forced_codewords = r.byte();
+    f.deaf_after_ms = deafMs(r.byte());
+    if (!caller || !rung || f.waveform_mask > kMaxWaveformMask || f.deaf_after_ms > kMaxDeafMs)
+        return std::nullopt;
+    f.caller = *caller;
+    f.forced_rung = *rung;
+    return f;
+}
+
+std::optional<FrameBody> parseConnectAck(Reader& r) {
+    const std::optional<Callsign> answerer = r.callsign();
+    ConnectAck f{};
+    const std::optional<RungCode> rung = readRung(r);
+    f.codewords = r.byte();
+    f.selection_snr_db = snrDb(r.byte());
+    const std::optional<ChannelVerdict> channel = readEnum(r, ChannelVerdict::FastFading);
+    f.deaf_after_ms = deafMs(r.byte());
+    if (!answerer || !rung || !channel || f.deaf_after_ms > kMaxDeafMs) return std::nullopt;
+    f.answerer = *answerer;
+    f.rung = *rung;
+    f.channel = *channel;
+    return f;
+}
+
+std::optional<FrameBody> parseIdent(Reader& r) {
+    const std::optional<Callsign> station = r.callsign();
+    if (!station) return std::nullopt;
+    return Ident{*station};
+}
+
+std::optional<FrameBody> parseConnectNak(Reader& r) {
+    const std::optional<RefusalReason> reason = readEnum(r, RefusalReason::NotListening);
+    if (!reason) return std::nullopt;
+    return ConnectNak{*reason};
+}
+
+std::optional<FrameBody> parseModeChange(Reader& r) {
+    ModeChange f{};
+    const std::optional<RungCode> rung = readRung(r);
+    f.codewords = r.byte();
+    f.snr_db = snrDb(r.byte());
+    const std::optional<ModeChangeReason> reason = readEnum(r, ModeChangeReason::Operator);
+    if (!rung || !reason) return std::nullopt;
+    f.rung = *rung;
+    f.reason = *reason;
+    return f;
+}
+
+std::optional<FrameBody> parseDescriptor(Reader& r) {
+    Descriptor f{};
+    f.frames = r.byte();
+    f.codewords = r.byte();
+    const std::optional<RungCode> rung = readRung(r);
+    const std::uint8_t flags = r.byte();
+    const std::uint16_t window = r.u16();
+    if (!rung || f.frames < 1 || f.frames > kMaxDescriptorFrames || flags > 1 ||
+        (window >> 15) != 0)
+        return std::nullopt;
+    f.rung = *rung;
+    f.full_anchor = flags == 1;
+    f.window_base = window & kWindowBaseMask;
+    f.move_epoch = static_cast<std::uint8_t>(window >> kEpochShift);
+    return f;
+}
+
+std::optional<FrameBody> parseFields(std::size_t kind, Reader& r) {
+    switch (kind) {
+        case 0:
+            return parseConnect(r);
+        case 1:
+            return parseConnectAck(r);
+        case 2:
+            return parseIdent(r);
+        case 3:
+            return parseConnectNak(r);
+        case 4:
+            return parseModeChange(r);
+        case 5:
+            return FrameBody{Disconnect{}};
+        case 6:
+            return FrameBody{TurnOver{}};
+        case 7:
+            return FrameBody{TurnRequest{}};
+        case 8:
+            return FrameBody{FileCancel{}};
+        case 9:
+            return parseDescriptor(r);
+        default:
+            return std::nullopt;
+    }
+}
+
+// The callsign a long frame carries: its sender's.
+const Callsign* senderCallsign(const FrameBody& body) {
+    if (const auto* f = std::get_if<Connect>(&body)) return &f->caller;
+    if (const auto* f = std::get_if<ConnectAck>(&body)) return &f->answerer;
+    if (const auto* f = std::get_if<Ident>(&body)) return &f->station;
+    return nullptr;
+}
+
+static_assert(std::variant_size_v<FrameBody> == 10, "parseFields reads every kind");
+
+// Connect, ConnectAck and Ident, the long kinds, are the first three.
+constexpr std::uint8_t kLastLongKind = 2;
+static_assert(std::is_same_v<std::variant_alternative_t<kLastLongKind, FrameBody>, Ident>);
+
+}  // namespace
+
+std::size_t controlContentBytes(const FrameBody& body) {
+    const bool long_frame = std::holds_alternative<Connect>(body) ||
+                            std::holds_alternative<ConnectAck>(body) ||
+                            std::holds_alternative<Ident>(body);
+    return long_frame ? kLongContentBytes : kShortContentBytes;
+}
+
+void packControl(const ControlFrame& frame, std::span<std::uint8_t> out) {
+    assert(out.size() == controlContentBytes(frame.body));
+    std::fill(out.begin(), out.end(), std::uint8_t{0});
+    Writer w(out);
+    w.byte(static_cast<std::uint8_t>(frame.body.index()));
+    w.u16(frame.seq);
+    w.station(frame.from);
+    w.station(frame.to);
+    std::visit([&w](const auto& fields) { packFields(fields, w); }, frame.body);
+}
+
+std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in) {
+    if (in.size() != kShortContentBytes && in.size() != kLongContentBytes) return std::nullopt;
+    Reader r(in);
+    const std::uint8_t kind = r.byte();
+    ControlFrame frame{};
+    frame.seq = r.u16();
+    frame.from = r.station();
+    frame.to = r.station();
+    // The size must be the kind's before its fields are read: a long kind reads 36 bytes.
+    const bool long_kind = kind <= kLastLongKind;
+    if (in.size() != (long_kind ? kLongContentBytes : kShortContentBytes)) return std::nullopt;
+    std::optional<FrameBody> body = parseFields(kind, r);
+    if (!body || !r.restIsZero()) return std::nullopt;
+    if (frame.from == kNoStation || frame.from == kEveryStation || frame.to == kNoStation)
+        return std::nullopt;
+    const Callsign* callsign = senderCallsign(*body);
+    if (callsign != nullptr && hashCallsign(*callsign) != frame.from) return std::nullopt;
+    frame.body = *body;
+    return frame;
+}
+
+}  // namespace ultra::wire
