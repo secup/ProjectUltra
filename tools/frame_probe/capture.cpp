@@ -50,7 +50,8 @@ bool writeRawFloat(const std::filesystem::path& path, const audio::WavAudio& aud
             bytes[b] = static_cast<char>((word >> (8 * b)) & 0xFFU);
         file.write(bytes.data(), bytes.size());
     }
-    return static_cast<bool>(file);
+    file.close();  // the last buffered bytes reach the file here, and may fail
+    return !file.fail();
 }
 
 }  // namespace

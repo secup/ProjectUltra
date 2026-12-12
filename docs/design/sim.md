@@ -178,5 +178,6 @@ clip; zeros while keyed; the noise realisation independent of keying; PTT keying
 command latency and the relay, VOX's lost attack and its hang, a gap inside the hang kept as one
 transmission; through the channel server, a tone at its SNR and its dial offset, a keyed
 station hearing nothing, a fast card running more periods, every PTT edge within a sample of
-its audio at 0 and +-100 ppm, a monitor hearing two senders on
+its audio's crossing in the same direction at 0 and +-100 ppm (the check refuses silent,
+shifted and reversed audio), a monitor hearing two senders on
 independent paths, and the same seed giving the same air; the truth tests (Truth).
