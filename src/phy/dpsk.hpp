@@ -1,9 +1,10 @@
 #pragma once
 
 // Eight-carrier differential PSK, DBPSK or DQPSK: the robust waveform above 16-FSK and the
-// Connect's modulation. 1024-sample symbols, carriers on every sixth FFT bin
-// (docs/design/phy.md).
+// Connect's modulation. 1024-sample symbols, carriers on every sixth FFT bin; a frame's first
+// symbol is the phase reference (docs/design/phy.md).
 
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -15,39 +16,42 @@
 
 namespace ultra::phy {
 
-inline constexpr int kDpskCarriers = 8;
-inline constexpr int kDpskFirstBin = 11;
-inline constexpr int kDpskSpacingBins = 6;
+inline constexpr std::size_t kDpskCarriers = 8;
+inline constexpr std::size_t kDpskFirstBin = 11;
+inline constexpr std::size_t kDpskSpacingBins = 6;
 
-// Carrier c's frequency: bin 11 + 6c of the symbol's FFT.
-double dpskCarrierHz(int carrier);
+// Carrier c sits on bin 11 + 6c of the symbol's FFT: 515.625 + 281.25 c Hz.
+double dpskCarrierHz(std::size_t carrier);
 
-class DpskModulator {
-   public:
-    // modulation: Dbpsk or Dqpsk. amplitude: each carrier's.
-    DpskModulator(Modulation modulation, double amplitude);
+// Coded bits one data symbol carries: every carrier's.
+std::size_t dpskBitsPerSymbol(Modulation modulation);
 
-    // Appends the reference symbol, then one symbol per carriers * bitsPerSymbol coded bits.
-    void modulate(std::span<const std::uint8_t> bits, std::vector<float>& audio);
-
-   private:
-    Modulation modulation_;
-    double amplitude_;
-};
+// Appends the reference symbol, then one symbol per dpskBitsPerSymbol coded bits (one bit per
+// element; each carrier's bits MSB first, carriers in frequency order). modulation: Dbpsk or
+// Dqpsk; amplitude: each carrier's.
+void dpskModulate(Modulation modulation, std::span<const std::uint8_t> bits, double amplitude,
+                  std::vector<float>& audio);
 
 class DpskDemodulator {
    public:
     explicit DpskDemodulator(Modulation modulation);
 
-    // Soft bits for the data symbols on `grid` (its first symbol is the reference), mixed by
-    // -cfo_hz and then by the residual CFO the frame itself shows.
+    // Soft bits (positive: 0) for the data symbols on `grid`, whose first symbol is the
+    // reference: llrs.size() must be dpskBitsPerSymbol * (grid.count - 1). The frame is read
+    // after mixing by -cfo_hz, then by the residual CFO its own symbols show.
     FrameQuality demodulate(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
                             double cfo_hz, std::span<float> llrs);
 
    private:
+    // Every carrier's bin in every symbol, and the frame's noise per bin.
+    void measure(std::span<const dsp::Complex> analytic, const SymbolGrid& grid, double cfo_hz);
+    double residualCfoHz(const SymbolGrid& grid) const;
+
     Modulation modulation_;
     dsp::Fft fft_;
     std::vector<dsp::Complex> work_;
+    std::vector<std::complex<double>> bins_;  // kDpskCarriers per symbol; 0 where unmeasured
+    double noise_ = 0.0;
 };
 
 }  // namespace ultra::phy

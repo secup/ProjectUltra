@@ -7,6 +7,10 @@
 
 namespace ultra::phy {
 
+// The robust waveforms' symbol (16-FSK and DPSK): 46.875 baud, so their tones and carriers sit on
+// the bins of one 1024-point FFT.
+inline constexpr std::size_t kRobustSymbolSamples = 1024;
+
 // Symbol k starts at first + k * stride samples into the analytic span: the stride carries the
 // sound-card drift (sync's ClockTracker), the first sample the chirp's timing.
 struct SymbolGrid {
