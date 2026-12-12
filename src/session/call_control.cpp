@@ -190,9 +190,13 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     // goes again once it hears again, if the attempts allow; otherwise wait for its answer from
     // the end of the Connect just heard, with no retry before it. A Connect of ours taken but not
     // yet reported is on the air now, after the one heard began: the peer may be answering it.
+    // Ours on the air: its report sets the deadline, from its end - none may run out before.
+    if (connectOnAir()) {
+        deadline_.reset();
+        return;
+    }
     const bool could_have_heard =
-        connectOnAir() ||
-        (connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack);
+        connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack;
     deadline_ =
         heard.start + longFrameSamples(heard.modulation) + kReplyGuard + settings_.reply_slack;
     if (could_have_heard || attempt_ >= settings_.attempts) return;

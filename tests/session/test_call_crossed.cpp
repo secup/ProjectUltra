@@ -1,6 +1,7 @@
 // Calls that cross on the air: both stations call each other, and the higher hash waits for the
 // lower's answer (Mac's review of CallControl; call_harness.hpp).
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -158,39 +159,68 @@ ULTRA_TEST(aConnectStartedPastTheEnvelopeMissedOurs) {
     CHECK(higher.control.state() == CallState::Connected);
 }
 
-ULTRA_TEST(aConnectOnTheAirIsNotSentAgainWhenTheCrossedOneIsHeard) {
-    // The higher's Connect is on the air (taken, its report not yet in) when the lower's Connect,
-    // which began before it, is decoded late. The lower hears ours and answers: no second Connect
-    // of ours may be queued over that answer - first call or a retry.
-    for (const bool retry : {false, true}) {
-        Station higher = stationOf("W1AW", 3);
-        Station lower = stationOf("VE2ABC", 4);
-        higher.control.call(callsignOf("VE2ABC"));
-        SampleTime t = 0;
-        if (retry) {  // a first Connect nobody heard, then the retry is due
-            const OnAir lost = higher.transmit(0, lower.hash).value_or(OnAir{});
-            for (t = lost.end; !higher.control.nextJobAt(); t += kReplySlack / 4)
-                higher.control.advance(t);
-        }
-        lower.control.call(callsignOf("W1AW"));
-        const OnAir from_lower = lower.transmit(t, higher.hash).value_or(OnAir{});
-        const std::optional<tx::TxJob> ours = higher.control.takeJob();  // keyed, not reported
-        CHECK(ours.has_value());
-        if (!ours) continue;
-        const OnAir on_air =
-            airOf(*ours, from_lower.end + 7200, wire::pairKey(higher.hash, lower.hash));
-        higher.control.heard(heardOf(from_lower));
-        CHECK(!higher.control.nextJobAt());
-        higher.control.sent(Sent{on_air.end, on_air.end + kDeafAfter});
-        CHECK(!higher.control.nextJobAt());
-        lower.control.heard(heardOf(on_air));
-        CHECK(lower.control.state() == CallState::Answered);
-        const OnAir ack = lower.transmit(on_air.end + kDeafAfter, higher.hash).value_or(OnAir{});
-        higher.control.advance(ack.start);
-        CHECK(!higher.control.nextJobAt());
-        higher.control.heard(heardOf(ack));
-        CHECK(higher.control.state() == CallState::Connected);
+namespace {
+
+// A first Connect nobody heard, then decisions until its retry is due (bounded). The time reached.
+SampleTime untilRetryDue(Station& caller, wire::StationHash to) {
+    const OnAir lost = caller.transmit(0, to).value_or(OnAir{});
+    SampleTime t = lost.end;
+    while (!caller.control.nextJobAt() && t < lost.end + 400 * kReplySlack) {
+        caller.control.advance(t);
+        t += kReplySlack / 4;
     }
+    return t;
+}
+
+// The higher's Connect keyed (taken, unreported) when the lower's earlier one is decoded; the
+// receiver's decisions run on through it. Then the report, and the lower's answer if `answered`.
+void crossedWhileOursIsOnTheAir(bool retry, int attempts, bool answered) {
+    CallSettings settings = settingsFor("W1AW", 3);
+    settings.attempts = retry ? attempts + 1 : attempts;
+    Station higher{CallControl(settings), wire::hashCallsign(settings.me)};
+    Station lower = stationOf("VE2ABC", 4);
+    higher.control.call(callsignOf("VE2ABC"));
+    const SampleTime t = retry ? untilRetryDue(higher, lower.hash) : 0;
+    lower.control.call(callsignOf("W1AW"));
+    const OnAir from_lower = lower.transmit(t, higher.hash).value_or(OnAir{});
+    const std::optional<tx::TxJob> ours = higher.control.takeJob();
+    CHECK(ours.has_value());
+    if (!ours) return;
+    const OnAir on_air =
+        airOf(*ours, from_lower.end + 7200, wire::pairKey(higher.hash, lower.hash));
+    higher.control.heard(heardOf(from_lower));
+    for (SampleTime d = from_lower.end; d <= on_air.end; d += kReplySlack / 4) {
+        higher.control.advance(d);
+        CHECK(higher.control.state() == CallState::Calling && !higher.control.nextJobAt());
+    }
+    higher.control.sent(Sent{on_air.end, on_air.end + kDeafAfter});
+    CHECK(!higher.control.nextJobAt());
+    lower.control.heard(heardOf(on_air));
+    CHECK(lower.control.state() == CallState::Answered);
+    const OnAir ack = lower.transmit(on_air.end + kDeafAfter, higher.hash).value_or(OnAir{});
+    if (!answered) {  // no time-out before our own reply window has passed
+        higher.control.advance(on_air.end + kDeafAfter + kReplyGuard + kReplySlack);
+        CHECK(higher.control.state() == CallState::Calling);
+        return;
+    }
+    higher.control.advance(ack.start);
+    CHECK(!higher.control.nextJobAt());
+    higher.control.heard(heardOf(ack));
+    const std::vector<CallEventKind> events = eventsOf(higher.control);
+    CHECK(std::count(events.begin(), events.end(), CallEventKind::Connected) == 1);
+    CHECK(std::count(events.begin(), events.end(), CallEventKind::CallFailed) == 0);
+}
+
+}  // namespace
+
+ULTRA_TEST(aConnectOnTheAirIsNotSentAgainWhenTheCrossedOneIsHeard) {
+    // The lower hears ours and answers: while ours is on the air the call neither times out nor
+    // queues another Connect - first call or a retry, on the last attempt or not - and the answer
+    // connects it once. Unanswered, it times out only after ours.
+    for (const bool retry : {false, true})
+        for (const int attempts : {1, 2, 6})
+            for (const bool answered : {true, false})
+                crossedWhileOursIsOnTheAir(retry, attempts, answered);
 }
 
 ULTRA_TEST(theMissedCallShortcutKeepsTheAttemptLimit) {
