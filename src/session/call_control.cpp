@@ -229,6 +229,11 @@ SampleTime CallControl::exchangeSamples() const {
            settings_.reply_slack;
 }
 
+std::optional<SampleTime> CallControl::nextJobAt() const {
+    if (jobs_.empty()) return std::nullopt;
+    return jobs_.front().job.not_before;
+}
+
 std::optional<tx::TxJob> CallControl::takeJob() {
     if (jobs_.empty()) return std::nullopt;
     Queued queued = std::move(jobs_.front());
