@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
-#include <utility>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -20,10 +19,12 @@ namespace ultra::session {
 
 struct CallSettings {
     wire::Callsign me;
-    std::uint64_t seed = 0;  // the back-off's draws: a simulated run replays exactly
-    int attempts = 6;        // Connects per call, the first included
-    // How long after its frames end on the air this station hears again (audio::Playout's bound):
-    // announced in its Connect and ConnectAck.
+    // The run's seed; each station's back-off and seq stream mixes in its own hash, so stations
+    // given one seed still draw apart, and a simulated run replays exactly.
+    std::uint64_t seed = 0;
+    int attempts = 6;  // Connects per call, the first included: at least 1
+    // How long after its frames end on the air this station hears again (audio's deafAfterBound):
+    // announced, rounded up to 10 ms, in its Connect and ConnectAck. At most 2550 ms.
     SampleTime deaf_after = 0;
     // From a reply's earliest start to its chirp being decided at worst: the peer's decode bound
     // C_max and key-up K_max, one receiver step and the analytic filter's delay.
@@ -61,6 +62,8 @@ struct CallEvent {
 // me)). Robust long control frames, 16-FSK and DBPSK, in every case.
 enum class Acceptance : std::uint8_t { None, FirstContact, FromPeer };
 
+// Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
+// of a job from an earlier exchange (a call or an answer since ended) only keeps that order.
 class CallControl {
    public:
     explicit CallControl(const CallSettings& settings);
@@ -68,6 +71,8 @@ class CallControl {
     void takeCalls(bool on);
     // Calls `peer` (Idle only), on 16-FSK.
     void call(const wire::Callsign& peer);
+    // Ends the call: a Disconnect once the peer hears again if it was connected; work not yet
+    // taken is dropped.
     void hangUp();
 
     void heard(const Heard& heard);
@@ -83,28 +88,47 @@ class CallControl {
 
    private:
     enum class JobKind : std::uint8_t { Connect, ConnectAck, Disconnect };
+    struct Queued {
+        JobKind kind;
+        std::uint32_t exchange;
+        tx::TxJob job;
+    };
+    struct Taken {
+        JobKind kind;
+        std::uint32_t exchange;
+    };
 
-    void startCall(wire::StationHash peer, const wire::Callsign& callsign);
+    void endExchange();
     void sendConnect(SampleTime not_before);
-    void queueAck(const Heard& heard);
     void onConnect(const Heard& heard);
+    void answerAgain(const Heard& heard);
+    void queueAck();
     void onConnectAck(const Heard& heard);
+    void onDisconnect(const Heard& heard);
+    void notePeer(const Heard& heard, std::uint16_t deaf_after_ms);
+    void timeOut(SampleTime decided_through);
     void emit(CallEventKind kind);
     void queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before);
+    bool ackWaiting() const;
     SampleTime exchangeSamples() const;
 
     CallSettings settings_;
     wire::StationHash me_;
+    SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)
     std::uint64_t rng_;
     bool taking_calls_ = false;
     CallState state_ = CallState::Idle;
+    std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;
     std::uint16_t seq_ = 0;
     Modulation modulation_ = Modulation::Fsk16;
     int attempt_ = 0;
     std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
-    std::deque<std::pair<JobKind, tx::TxJob>> jobs_;  // to take
-    std::deque<JobKind> in_flight_;                   // taken, awaiting their report
+    std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
+    SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
+    SampleTime peer_free_at_ = 0;         // the peer hears again (its last frame + deaf-after)
+    std::deque<Queued> jobs_;             // to take
+    std::deque<Taken> taken_;             // taken, awaiting their report
     std::deque<CallEvent> events_;
 };
 
