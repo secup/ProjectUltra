@@ -16,6 +16,7 @@
 #include "dsp/analytic.hpp"
 #include "fec/codec.hpp"
 #include "phy/robust.hpp"
+#include "rx/copy_combiner.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
@@ -55,6 +56,10 @@ class RobustReceiver {
     void takeChirps();
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     RxEvent attempt(const sync::ChirpDetection& chirp, std::size_t shape);
+    RxEvent decodeAt(const sync::ChirpDetection& chirp, std::size_t shape,
+                     phy::ResidualCfo residual);
+    std::optional<RxEvent> join(std::size_t shape, const phy::SoftSymbols& symbols,
+                                std::span<const float> llrs, const RxEvent& refused);
     FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality);
     double frameFirst(const sync::ChirpDetection& chirp) const;  // in history_
     SampleTime historyEnd() const;
@@ -67,6 +72,7 @@ class RobustReceiver {
     sync::ChirpDetector detector_;
     dsp::AnalyticFilter analytic_;
     phy::RobustDemodulator demodulator_;
+    CopyCombiner combiner_;
     SampleTime keep_;                    // the history a new chirp may need
     std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_
     SampleTime history_start_ = 0;

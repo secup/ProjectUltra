@@ -16,7 +16,10 @@ static_assert((kLongContentBytes + kCrcBytes) * 8 == 320);
 // The short frame's fixed part (kind, seq, two stations) leaves 7 bytes of fields, the long
 // frame's (the same plus the callsign) 17.
 static_assert(kShortContentBytes - 9 == 7);
-static_assert(kLongContentBytes - 9 - kMaxCallsignChars == 17);
+static_assert(kLongContentBytes - 9 - kCallsignBytes == 17);
+
+// A callsign packs into its bytes: 6 bits per character, 4 for the SSID.
+static_assert(kMaxCallsignChars * 6 + 4 <= kCallsignBytes * 8);
 
 // A robust data frame of 60 information bytes (three 648-bit codewords' worth at R1/4) carries 52
 // payload bytes.

@@ -1,0 +1,103 @@
+#include "audio/playout.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <utility>
+
+namespace ultra::audio {
+
+Playout::Playout(const KeyingTiming& timing, std::size_t queued)
+    : timing_(timing), pending_(queued), reports_(queued) {}
+
+bool Playout::submit(KeyDown&& key_down) {
+    assert(key_down.lead_in < key_down.audio.size());
+    return pending_.tryPush(std::move(key_down));
+}
+
+bool Playout::takeReport(KeyDownReport& report) {
+    return reports_.tryPop(report);
+}
+
+bool Playout::busy() const {
+    return active_ || pending_.size() > 0;
+}
+
+bool Playout::deaf(SampleTime t) const {
+    return t >= deaf_from_ && (keyed_ || t < deaf_until_);
+}
+
+void Playout::startNext(SampleTime now, SampleTime end) {
+    if (!active_ && !reporting_ && pending_.tryPop(current_)) {
+        active_ = true;
+        keyed_ = false;
+        played_ = 0;
+    }
+    // After a release PTT stays down for at least the period that starts at it: every reported
+    // release is a falling edge the radio sees.
+    if (!active_ || keyed_ || now <= released_at_) return;
+    // Card position of the first frame sample if nothing else held it back.
+    const auto lead_in = static_cast<SampleTime>(current_.lead_in);
+    const SampleTime wanted = current_.not_before - timing_.output_latency - lead_in;
+    // The audio may follow the key by `lead`: under PTT, the command and the relay must reach the
+    // radio first (both start at a period's start; the audio is late by the card's output
+    // latency already). The radio keys in the last period that still lets the frames start on
+    // time, or at once when none does.
+    const SampleTime lead =
+        ptt() ? std::max<SampleTime>(
+                    0, timing_.command_latency + timing_.tx_delay - timing_.output_latency)
+              : 0;
+    if (end + lead <= wanted) return;
+    audio_start_ = std::max(wanted, now + lead);
+    deaf_from_ = ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency;
+    keyed_ = true;
+}
+
+void Playout::playInto(SampleTime now, std::span<float> played) {
+    const auto lead_in = static_cast<SampleTime>(current_.lead_in);
+    for (std::size_t i = 0; i < played.size() && played_ < current_.audio.size(); ++i) {
+        const SampleTime t = now + static_cast<SampleTime>(i);
+        if (t < audio_start_) continue;
+        played[i] = current_.audio[played_++];
+        if (played_ == current_.audio.size()) {
+            report_.frame_start = audio_start_ + lead_in + timing_.output_latency;
+            report_.frame_end = t + 1 + timing_.output_latency;
+            // The radio must stay keyed until the tail has passed its input: the audio gets
+            // there output_latency late, and the release command takes command_latency.
+            ptt_until_ =
+                t + 1 + timing_.output_latency + timing_.ptt_tail - timing_.command_latency;
+        }
+    }
+}
+
+void Playout::finish(SampleTime released) {
+    report_.released = released;
+    report_.hears_again = released + timing_.rx_recovery;
+    report_.spent = std::move(current_.audio);
+    deaf_until_ = report_.hears_again;
+    active_ = false;
+    keyed_ = false;
+    reporting_ = true;
+}
+
+bool Playout::period(SampleTime now, std::span<float> played) {
+    std::fill(played.begin(), played.end(), 0.0F);
+    if (reporting_ && reports_.tryPush(std::move(report_))) reporting_ = false;
+    const auto end = now + static_cast<SampleTime>(played.size());
+    startNext(now, end);
+    if (!keyed_) return false;
+    playInto(now, played);
+    if (played_ < current_.audio.size()) return ptt();
+    if (!ptt()) {
+        finish(report_.frame_end + timing_.vox_hang);
+        return false;
+    }
+    // PTT falls at the first period start at or after the tail's end; the radio follows when
+    // the command reaches it.
+    if (end >= ptt_until_) {
+        released_at_ = end;
+        finish(end + timing_.command_latency);
+    }
+    return true;
+}
+
+}  // namespace ultra::audio

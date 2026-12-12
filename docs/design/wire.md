@@ -33,8 +33,23 @@ outside `wire` reads or writes frame bytes.
 
 ## Layouts
 
-Multi-byte fields are big-endian. A frame's content is whitened (a SplitMix64 byte stream with a
-fixed seed, the same for every frame), then followed by `CRC-32C(whitened content) XOR key`.
+Multi-byte fields are big-endian. A frame's content is whitened, then followed by
+`CRC-32C(whitened content) XOR key`, big-endian.
+
+- **Whitening:** XOR with a byte stream: successive `splitmix64Next` outputs from the seed
+  0x57484954454E3031 ("WHITEN01"), each giving 8 bytes, least significant first.
+- **CRC-32C:** Castagnoli, reflected (polynomial 0x82F63B78), initial and final value
+  0xFFFFFFFF; "123456789" gives 0xE3069283.
+- **Callsign:** a base of 3-11 characters of A-Z, 0-9 and '/', and an SSID 0-15 ("K1ABC-10";
+  0 is written without a suffix). On the air, 10 bytes: 6 bits per character (0 padding, 1-26
+  A-Z, 27-36 0-9, 37 '/'), then the SSID's 4 bits, then zeros.
+- **Station hash:** FNV-1a (64-bit) over the base's 11 characters, NUL padding included, then the
+  SSID byte, then one `splitmix64Next` with that as its state; the top 24 bits. 0 becomes 1 and 0xFFFFFF
+  becomes 0xFFFFFE, so neither reserved value occurs.
+- **Pair key:** the low 32 bits of `splitmix64Next` with the state
+  `version << 48 | from << 24 | to`.
+
+The tests pin these against an independent implementation.
 
 **Control frames.** A short frame is 16 bytes: with its CRC, a 160-bit turbo block in 648 air bits.
 Connect, ConnectAck and Ident are long frames of 36 bytes: a 320-bit block in 1296 air bits on the
@@ -47,13 +62,14 @@ robust connect, or 648 on the fast one.
 | 3-5 | from |
 | 6-8 | to |
 | 9-15 | short frame: the kind's fields |
-| 9-18 | long frame: the callsign, upper case, NUL-padded |
+| 9-18 | long frame: the callsign, packed (6 bits per character, then the SSID) |
 | 19-35 | long frame: the kind's fields |
 
 Kind fields, in order, one byte each unless noted:
 
-- **Connect:** waveform mask, forced rung, forced codewords, TX release (10 ms).
-- **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, TX release.
+- **Connect:** waveform mask, forced rung, forced codewords, deaf-after (how long after its frames end on the
+  air the sender hears again; 10 ms steps, rounded up).
+- **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, deaf-after.
 - **Ident:** none.
 - **ConnectNak:** reason.
 - **ModeChange:** rung, codewords, SNR, reason.
@@ -100,7 +116,7 @@ as four (15, 11) Hamming blocks, 11 bits each.
 
 - **Every CRC is seeded with the pair key:** control and data frames, the descriptor and the tone ACK.
   `pairKey(from, to)` mixes both hashes, the direction and `kWireVersion` through the SplitMix64
-  finaliser. A frame of another session, direction or version fails like noise: 2^-32 for frames,
+  finaliser. A frame of another session, direction or version fails like noise: 2^-32 per check for frames,
   2^-12 for the ACK. There are no magic bytes.
 - **The version rides every frame in its CRC seed.** A frame of another version fails like noise, so
   no frame spends a field on it.
@@ -114,7 +130,8 @@ as four (15, 11) Hamming blocks, 11 bits each.
 
 - **CRC-32C** (Castagnoli) has Hamming distance 6 up to 5,243 bits, so it detects every pattern of
   up to 5 errors in any control frame and in data blocks up to that size; beyond it, distance 4 to
-  2^31 bits. Its false accept on noise is 2^-32.
+  2^31 bits. Its false accept on noise is 2^-32 per check. Every turbo iteration of every shape and
+  every recovery decode is a check: about 1e-7 per foreign chirp at worst.
 - **The tone ACK's soft decode:** maximum likelihood over each (15, 11) block's 2048 codewords
   (minimum distance 3) picks the codeword with the largest LLR correlation. It gains about 2 dB over
   hard-decision single-error correction at the link's floor. The CRC-12 then rejects 1 - 2^-12 of

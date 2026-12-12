@@ -4,6 +4,7 @@
 // about the frame.
 
 #include <cstddef>
+#include <cstdint>
 
 namespace ultra::phy {
 
@@ -18,6 +19,10 @@ struct SymbolGrid {
     double stride = 1024.0;
     std::size_t count = 0;
 };
+
+// Whether a demodulator removes the residual CFO the frame's own symbols show beyond the CFO it is
+// given (DPSK), or keeps to the given CFO.
+enum class ResidualCfo : std::uint8_t { Remove, Keep };
 
 // A frame's own measurement, before decoding.
 struct FrameQuality {

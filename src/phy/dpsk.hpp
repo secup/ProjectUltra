@@ -12,6 +12,7 @@
 
 #include "base/rung.hpp"
 #include "dsp/fft.hpp"
+#include "phy/soft_bits.hpp"
 #include "phy/symbol_grid.hpp"
 
 namespace ultra::phy {
@@ -38,9 +39,13 @@ class DpskDemodulator {
 
     // Soft bits (positive: 0) for the data symbols on `grid`, whose first symbol is the
     // reference: llrs.size() must be dpskBitsPerSymbol * (grid.count - 1). The frame is read
-    // after mixing by -cfo_hz, then by the residual CFO its own symbols show.
+    // after mixing by -cfo_hz, then (Remove) by the residual CFO its own symbols show.
     FrameQuality demodulate(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
-                            double cfo_hz, std::span<float> llrs);
+                            double cfo_hz, std::span<float> llrs,
+                            ResidualCfo residual = ResidualCfo::Remove);
+
+    // The last frame's step metrics, one group per carrier step: what its soft bits came from.
+    const SoftSymbols& symbols() const { return symbols_; }
 
    private:
     // Every carrier's bin in every symbol, and the frame's noise per bin.
@@ -52,6 +57,7 @@ class DpskDemodulator {
     std::vector<dsp::Complex> work_;
     std::vector<std::complex<double>> bins_;  // kDpskCarriers per symbol; 0 where unmeasured
     double noise_ = 0.0;
+    SoftSymbols symbols_;
 };
 
 }  // namespace ultra::phy

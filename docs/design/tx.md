@@ -13,6 +13,8 @@ that, and `tx` makes it audio.
     DPSK.
   - A frame's size in whole symbols is phy's (`phy::robustAirBits`, `phy::robustSymbols`), shared
     with rx.
+- **`tx/tx_job.hpp`:** `TxFrame`, `TxJob` (one key-down: its frames and `not_before`), and
+  `renderJob(job, peak)`, the frames' robust audio back to back (docs/design/engine.md).
 - **`tx/peak_control.hpp`:** `controlPeak(audio, control, peak)` and `envelopePaprDb`.
 
 The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.

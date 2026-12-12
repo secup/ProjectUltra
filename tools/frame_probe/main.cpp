@@ -1,13 +1,15 @@
 // frame_probe: known robust frames over a real or simulated analog path (docs/design/tools.md).
 //
-//   frame_probe make --out probe.wav [--repeats 5] [--peak 0.5] [--gap-s 1]
-//   frame_probe read --in capture.wav [--channel 0] [--repeats 5] [--snr-db D] [--dial-hz H]
+//   frame_probe make --out probe.wav [--repeats 5] [--copies 1] [--peak 0.5] [--gap-s 1]
+//   frame_probe read --in capture.wav|.f32 [--channel 0] [--repeats 5] [--snr-db D] [--dial-hz H]
 //                    [--ionos-dial-db D --ionos-input-mvpp V]
 //   frame_probe sim  --snr-db S [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-//                    [--clock-ppm 0] [--seed 1] [--repeats 5] [--out capture.wav]
+//                    [--clock-ppm 0] [--seed 1] [--repeats 5] [--out capture.wav|.f32]
 //
 // make writes the transmission for a player; read decodes a recording of it; sim sends it through
-// the simulated air and reads that, the prediction to compare a real path with. read and sim with
+// the simulated air and reads that, the prediction to compare a real path with. A capture is a WAV
+// or a raw .f32 (48 kHz mono float32, the Windows capture probe's). --repeats and --copies (each
+// frame sent that many times in a row, as a retry is) must match on both ends. read and sim with
 // --require-all 1 exit 3 when a planned frame did not decode.
 
 #include <cstdint>
@@ -21,6 +23,7 @@
 
 #include "audio/wav_file.hpp"
 #include "base/units.hpp"
+#include "frame_probe/capture.hpp"
 #include "frame_probe/plan.hpp"
 #include "frame_probe/report.hpp"
 #include "frame_probe/simulate.hpp"
@@ -89,7 +92,8 @@ std::vector<rx::RxEvent> receive(const std::vector<float>& audio,
 int make(const Options& options) {
     if (!options.contains("out")) return 2;
     const ProbeAudio audio =
-        probeAudio(planOf(options), number(options, "peak", 0.5), number(options, "gap-s", 1.0));
+        probeAudio(planOf(options), number(options, "peak", 0.5), number(options, "gap-s", 1.0),
+                   static_cast<std::size_t>(number(options, "copies", 1)));
     if (!audio::writeWav(options.at("out"),
                          {.sample_rate_hz = kSampleRateHz, .samples = audio.samples})) {
         std::cerr << "cannot write " << options.at("out") << "\n";
@@ -104,7 +108,7 @@ int make(const Options& options) {
 int read(const Options& options) {
     if (!options.contains("in")) return 2;
     std::string error;
-    const std::optional<audio::WavAudio> wav = audio::readWav(
+    const std::optional<audio::WavAudio> wav = readCapture(
         options.at("in"), static_cast<std::size_t>(number(options, "channel", 0)), error);
     if (!wav || wav->sample_rate_hz != kSampleRateHz) {
         std::cerr << options.at("in") << ": " << (wav ? "not 48 kHz" : error) << "\n";
@@ -135,11 +139,13 @@ int simulate(const Options& options) {
         .clock_ppm = number(options, "clock-ppm", 0.0),
         .seed = static_cast<std::uint64_t>(number(options, "seed", 1)),
         .peak = 0.5};
-    const SimCapture capture =
-        simulateCapture(probeAudio(plan, channel.peak, 1.0).samples, channel);
+    const SimCapture capture = simulateCapture(
+        probeAudio(plan, channel.peak, 1.0, static_cast<std::size_t>(number(options, "copies", 1)))
+            .samples,
+        channel);
     if (options.contains("out"))
-        audio::writeWav(options.at("out"),
-                        {.sample_rate_hz = kSampleRateHz, .samples = capture.recorded});
+        writeCapture(options.at("out"),
+                     {.sample_rate_hz = kSampleRateHz, .samples = capture.recorded});
     return verdict(options, printReport(std::cout, plan, receive(capture.recorded, plan),
                                         {.snr_db = capture.truth.snr_db,
                                          .dial_offset_hz = capture.truth.dial_offset_hz}));

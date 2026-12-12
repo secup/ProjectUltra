@@ -108,11 +108,53 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
     return true;
 }
 
+// The frame as one shape, then the recovery hypotheses in order (docs/design/rx.md, their
+// measured win rates):
+// 1. A DPSK frame refused after removing a residual CFO is read once more at the chirp's own CFO.
+//    At a low SNR the residual reading is noise anywhere in its unambiguous range, while on
+//    multipath it is the chirp's phantom; the CRC tells which.
+// 2. A refused frame is joined with the earlier refused receptions of the same shape it matches
+//    (a retried Connect), and kept for the next ones when that fails too.
 RxEvent RobustReceiver::attempt(const sync::ChirpDetection& chirp, std::size_t shape) {
+    RxEvent event = decodeAt(chirp, shape, phy::ResidualCfo::Remove);
+    if (event.kind == RxEventKind::FrameDecoded) return event;
+    phy::SoftSymbols symbols = demodulator_.symbols();
+    std::vector<float> llrs = llrs_;
+    if (event.evidence.cfo_hz != chirp.cfo_hz) {
+        RxEvent kept = decodeAt(chirp, shape, phy::ResidualCfo::Keep);
+        if (kept.kind == RxEventKind::FrameDecoded) return kept;
+    }
+    if (std::optional<RxEvent> joined = join(shape, symbols, llrs, event)) return *joined;
+    combiner_.hold(shape, std::move(symbols), std::move(llrs));
+    return event;
+}
+
+std::optional<RxEvent> RobustReceiver::join(std::size_t shape, const phy::SoftSymbols& symbols,
+                                            std::span<const float> llrs, const RxEvent& refused) {
+    const std::optional<JoinedCopies> joined = combiner_.join(shape, symbols, llrs);
+    if (!joined) return std::nullopt;
+    phy::softBits(joined->symbols, llrs_);
+    std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
+    const fec::DecodeOutcome outcome = codecs_[shape].decode(llrs_, check_, info);
+    if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
+    combiner_.forget(joined->held_ids);
+    RxEvent event = refused;
+    event.kind = RxEventKind::FrameDecoded;
+    event.info = std::move(info);
+    event.outcome = outcome;
+    event.copies = 1 + joined->held_ids.size();
+    return event;
+}
+
+RxEvent RobustReceiver::decodeAt(const sync::ChirpDetection& chirp, std::size_t shape,
+                                 phy::ResidualCfo residual) {
     const RobustShape& expected = shapes_[shape];
     llrs_.assign(expected.code.air_bits, 0.0F);
-    const phy::FrameQuality quality = demodulator_.demodulate(
-        expected.modulation, history_, frameFirst(chirp), chirp.cfo_hz, llrs_);
+    const phy::FrameQuality quality = demodulator_.demodulate({.modulation = expected.modulation,
+                                                               .first = frameFirst(chirp),
+                                                               .cfo_hz = chirp.cfo_hz,
+                                                               .residual = residual},
+                                                              history_, llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);
     const fec::DecodeOutcome outcome = codecs_[shape].decode(llrs_, check_, info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;

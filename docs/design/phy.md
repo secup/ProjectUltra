@@ -43,7 +43,7 @@ mixed by -CFO and read by one FFT.
 
 - **Noise.** sigma^2 per bin is the mean energy of the noise bins (between tones or carriers, in
   the waveform's band): orthogonal, so no signal leaks into them.
-- **One Rician law per frame, one power per bin** (`phy/rician.hpp`). A signal-bearing bin is
+- **One Rician law per frame, one power per bin** (`phy/soft_bits.hpp`). A signal-bearing bin is
   Y = h + n with h a Rician path, a line of power a2 and scatter: |Y|^2 has mean a2 + v and
   variance 2 a2 v + v^2, v = scatter + sigma^2. AWGN is scatter 0; Rayleigh fading is a2 = 0. Each
   bin keeps its own power P = mean - sigma^2 (two paths fade each frequency differently) and all
@@ -66,6 +66,11 @@ mixed by -CFO and read by one FFT.
   scatter. On AWGN this is the exact noncoherent DBPSK metric; on Rayleigh it is Re(z), the
   classic differential detector; for DQPSK it handles the four non-orthogonal steps exactly. Bit
   LLRs marginalise the steps. Per carrier, so a carrier in a fade weighs less.
+- **Soft symbols** (`phy::SoftSymbols`). Each demodulator keeps its last frame's hypothesis
+  metrics before they are marginalised (`symbols()`): per 16-FSK symbol the 16 tones', per DPSK
+  carrier step the 2 or 4 steps'; `softBits` turns them into the bit LLRs. Two receptions of one
+  frame, each with its own noise, combine by adding them: their likelihoods multiply (rx's joined
+  receptions, docs/design/rx.md).
 - **Residual CFO (DPSK).** The chirp's phantom leaves up to 5.8 Hz (ITU Poor), which turns a
   symbol by 0.78 rad: DBPSK would lose 3 dB and DQPSK fail. Every step is a multiple of 2 pi / M
   from the first, so z^M (z = y_now conj(y_prev)) turns by M times the residual rotation whatever
@@ -113,7 +118,7 @@ from the frame: the chirp before it leaves at the sender's PEP with a constant e
 reads the chirp's power (`sync::chirpPower`) over this noise, whatever modulation follows
 (docs/design/rx.md).
 
-### Open: when to remove the residual CFO
+### When to remove the residual CFO
 
 DPSK removes its z^M reading always. Bit errors at a per-carrier Es/N0, 200 frames of 81
 symbols, the chirp's CFO given exactly or 2-4 Hz off; "gated" uses the reading only when it
@@ -128,11 +133,11 @@ stands out of the eight carriers' own readings by a Student t at 3 sigma:
 | DBPSK | 0 dB | 2 Hz | 0.1870 | 0.1963 |
 
 Gating helps when the chirp is exact (AWGN) and costs when the chirp carries the multipath
-phantom (up to 2.4 Hz on Moderate, 4.8 Hz on Poor), so neither is right alone. The candidate is a
-recovery hypothesis in rx: a frame that fails at the corrected CFO is decoded once more at the
-chirp's, kept only if its measured win rate at the coded floor pays its CPU. Until that
-measurement, DPSK keeps "always": it costs at most 0.015 in bit errors, and the evidence's CFO
-reading at a low SNR is noise anywhere in the unambiguous range (a settle rule must weigh it).
+phantom (up to 2.4 Hz on Moderate, 4.8 Hz on Poor), so neither is right alone. The decision is
+the CRC's: `demodulate(..., ResidualCfo::Keep)` reads a frame at the given CFO, and rx retries a
+refused DPSK frame that way (docs/design/rx.md, Recovery: about 1 dB on DQPSK's AWGN floor,
+nothing lost on fading). The evidence's CFO reading at a low SNR is still noise anywhere in the
+unambiguous range: a settle rule must weigh it.
 
 ### Tests (M2)
 

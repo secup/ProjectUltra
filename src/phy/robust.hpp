@@ -24,15 +24,27 @@ std::size_t robustAirBits(Modulation modulation, std::size_t min_air_bits);
 // The symbols a frame of `air_bits` puts on the air: its data, and DPSK's reference before it.
 std::size_t robustSymbols(Modulation modulation, std::size_t air_bits);
 
+// A robust frame to read: its modulation, its first symbol in the analytic span, the CFO to mix
+// it down by, and whether DPSK also removes the residual its own symbols show (16-FSK has none).
+struct RobustRead {
+    Modulation modulation;
+    double first;
+    double cfo_hz;
+    ResidualCfo residual = ResidualCfo::Remove;
+};
+
 // One demodulator per robust modulation, built once and reused frame after frame.
 class RobustDemodulator {
    public:
-    // The frame's soft bits (llrs.size() = its air bits) at the grid whose first symbol is
-    // `first`; the grid's count is the frame's robustSymbols.
-    FrameQuality demodulate(Modulation modulation, std::span<const dsp::Complex> analytic,
-                            double first, double cfo_hz, std::span<float> llrs);
+    // The frame's soft bits; llrs.size() is its air bits, so the grid holds its robustSymbols.
+    FrameQuality demodulate(const RobustRead& read, std::span<const dsp::Complex> analytic,
+                            std::span<float> llrs);
+
+    // The last frame's hypothesis metrics, what its soft bits came from.
+    const SoftSymbols& symbols() const { return *symbols_; }
 
    private:
+    const SoftSymbols* symbols_ = nullptr;
     Fsk16Demodulator fsk16_;
     DpskDemodulator dbpsk_{Modulation::Dbpsk};
     DpskDemodulator dqpsk_{Modulation::Dqpsk};

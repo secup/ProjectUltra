@@ -1,22 +1,23 @@
 #include <cmath>
+#include <cstdint>
 #include <numbers>
-#include <random>
 #include <vector>
 
 #include "check.hpp"
 #include "dsp/fft.hpp"
 #include "dsp/fir.hpp"
+#include "uniform.hpp"
 
 namespace ultra::dsp {
 
 namespace {
 
-std::vector<Complex> randomSignal(std::size_t length, unsigned seed) {
-    std::mt19937 rng(seed);
-    std::uniform_real_distribution<float> uniform(-1.0f, 1.0f);
+std::vector<Complex> randomSignal(std::size_t length, std::uint64_t seed) {
     std::vector<Complex> signal(length);
-    for (Complex& sample : signal)
-        sample = Complex(uniform(rng), uniform(rng));
+    for (Complex& sample : signal) {
+        const float re = test::uniformSample(seed);
+        sample = Complex(re, test::uniformSample(seed));
+    }
     return signal;
 }
 

@@ -3,6 +3,7 @@
 // What the receiver says about every frame it demodulates: the receiver's only output
 // (docs/design/rx.md).
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -31,8 +32,9 @@ struct RxEvent {
     Modulation modulation;  // decoded: the frame's; failed: the last one tried
     fec::CodeSpec code;
     std::vector<std::uint8_t> info;  // decoded: the information block; failed: empty
-    FrameEvidence evidence;
+    FrameEvidence evidence;          // the newest reception's
     fec::DecodeOutcome outcome;
+    std::size_t copies = 1;  // decoded: the receptions joined to decode it (1: this one alone)
 };
 
 }  // namespace ultra::rx

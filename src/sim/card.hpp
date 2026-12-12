@@ -8,7 +8,7 @@
 //
 // The card buffers its input like a real one: the first periods hear zeros while the air fills
 // the buffer, about two periods of latency in all. PTT switches at period boundaries, as a PTT
-// issued from a callback does.
+// issued from a callback does, and stays with the audio of its period through the resampler.
 
 #include <cstddef>
 #include <deque>
@@ -73,6 +73,11 @@ class VirtualCard {
     std::vector<float> resampled_;
     std::size_t input_latency_;
     std::size_t periods_ = 0;
+    // The PTT of each period whose audio the resampler has not finished, the first being period
+    // first_open_period_; and the air samples it has played.
+    std::deque<bool> open_ptt_;
+    std::size_t first_open_period_ = 0;
+    std::size_t air_played_ = 0;
 };
 
 // The resampler both directions of every card use: flat to 60 dB up to 4 kHz, above every band a

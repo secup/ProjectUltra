@@ -1,0 +1,125 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "base/splitmix64.hpp"
+#include "check.hpp"
+#include "rx/copy_combiner.hpp"
+#include "sim/random.hpp"
+
+namespace ultra::rx {
+
+namespace {
+
+constexpr std::size_t kBits = 1296;
+
+std::vector<std::uint8_t> randomBits(std::uint64_t seed) {
+    std::vector<std::uint8_t> bits(kBits);
+    for (std::uint8_t& bit : bits)
+        bit = static_cast<std::uint8_t>(splitmix64Next(seed) >> 63U);
+    return bits;
+}
+
+// One reception of `bits` on a BPSK/AWGN channel at mean |LLR| `strength`: LLR = 2y/s2 with
+// y = +-1 + noise, so its mean is strength and its variance 2 strength (a consistent LLR).
+std::vector<float> reception(const std::vector<std::uint8_t>& bits, double strength,
+                             sim::Random& random) {
+    std::vector<float> llrs(bits.size());
+    for (std::size_t i = 0; i < bits.size(); ++i) {
+        const double sign = bits[i] == 0 ? 1.0 : -1.0;
+        llrs[i] =
+            static_cast<float>(sign * strength + std::sqrt(2.0 * strength) * random.gaussian());
+    }
+    return llrs;
+}
+
+phy::SoftSymbols symbolsOf(std::span<const float> llrs) {
+    static constexpr std::array<std::size_t, 2> kLabels{0, 1};
+    phy::SoftSymbols symbols;
+    symbols.reset(kLabels, 1, llrs.size());
+    for (std::size_t i = 0; i < llrs.size(); ++i)
+        symbols.metric[2 * i] = llrs[i];  // hypothesis 0 against 1: the LLR itself
+    return symbols;
+}
+
+}  // namespace
+
+// Receptions of different codewords: z is N(0, 1), so a match above kMatchZ is the 1e-4 tail.
+// 400 pairs at a weak 0.3 mean |LLR| and a strong 4: mean within 4 standard errors (0.2),
+// variance within [0.75, 1.3], and no pair above kMatchZ.
+ULTRA_TEST(differentFramesGiveAStandardNormalZ) {
+    sim::Random random(3);
+    for (const double strength : {0.3, 4.0}) {
+        double sum = 0.0;
+        double squares = 0.0;
+        std::size_t above = 0;
+        const int pairs = 400;
+        for (int p = 0; p < pairs; ++p) {
+            const auto a =
+                reception(randomBits(2 * static_cast<std::uint64_t>(p)), strength, random);
+            const auto b =
+                reception(randomBits(2 * static_cast<std::uint64_t>(p) + 1), strength, random);
+            const double z = copyMatchZ(a, b);
+            sum += z;
+            squares += z * z;
+            above += z > CopyCombiner::kMatchZ ? 1 : 0;
+        }
+        const double mean = sum / pairs;
+        const double variance = squares / pairs - mean * mean;
+        CHECK_NEAR(mean, 0.0, 0.2);
+        CHECK(variance > 0.75 && variance < 1.3);
+        CHECK(above == 0);
+    }
+}
+
+// Two receptions of one codeword, each 3 dB under a rate-1/4 turbo code's threshold (about
+// -0.5 dB Eb/N0, so -9.5 dB per coded bit: mean |LLR| 4 Es/N0 = 0.45), so that only both together
+// decode: z is about sqrt(n) E[t]^2 / E[t^2] = 6.6 over 1296 bits, above kMatchZ in every trial.
+ULTRA_TEST(receptionsOfOneFrameMatch) {
+    sim::Random random(5);
+    const std::vector<std::uint8_t> bits = randomBits(9);
+    double lowest = 1e9;
+    for (int trial = 0; trial < 200; ++trial) {
+        lowest = std::min(lowest,
+                          copyMatchZ(reception(bits, 0.45, random), reception(bits, 0.45, random)));
+    }
+    CHECK(lowest > CopyCombiner::kMatchZ);
+}
+
+// A join adds every matching held reception of the same shape, newest kHeldCopies only; others
+// and other shapes stay out; forget drops what a decoded join used.
+ULTRA_TEST(joinAddsTheMatchingHeldReceptions) {
+    sim::Random random(7);
+    const std::vector<std::uint8_t> bits = randomBits(11);
+    CopyCombiner combiner;
+    for (int copy = 0; copy < 5; ++copy) {
+        const std::vector<float> llrs = reception(bits, 0.5, random);
+        combiner.hold(0, symbolsOf(llrs), llrs);
+    }
+    const std::vector<float> other = reception(randomBits(12), 0.5, random);
+    combiner.hold(0, symbolsOf(other), other);  // a different frame, now among the newest three
+    const std::vector<float> elsewhere = reception(bits, 0.5, random);
+    combiner.hold(1, symbolsOf(elsewhere), elsewhere);  // the same frame read as another shape
+
+    const std::vector<float> fresh = reception(bits, 0.5, random);
+    const phy::SoftSymbols symbols = symbolsOf(fresh);
+    const std::optional<JoinedCopies> joined = combiner.join(0, symbols, fresh);
+    CHECK(joined.has_value());
+    if (!joined) return;
+    CHECK(joined->held_ids.size() == 2);  // the two of the newest three that are this frame
+    double added = 0.0;
+    for (std::size_t i = 0; i < kBits; ++i)
+        added += joined->symbols.metric[2 * i] - symbols.metric[2 * i];
+    CHECK(added != 0.0);
+
+    combiner.forget(joined->held_ids);
+    CHECK(!combiner.join(0, symbols, fresh).has_value());
+    CHECK(combiner.join(1, symbols, fresh).has_value());
+}
+
+}  // namespace ultra::rx

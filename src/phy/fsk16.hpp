@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "dsp/fft.hpp"
+#include "phy/soft_bits.hpp"
 #include "phy/symbol_grid.hpp"
 
 namespace ultra::phy {
@@ -34,6 +35,9 @@ class Fsk16Demodulator {
     FrameQuality demodulate(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
                             double cfo_hz, std::span<float> llrs);
 
+    // The last frame's tone metrics, one group of 16 per symbol: what its soft bits came from.
+    const SoftSymbols& symbols() const { return symbols_; }
+
    private:
     // Every tone's energy and the frame's noise per bin, from the FFT of each symbol.
     double measure(std::span<const dsp::Complex> analytic, const SymbolGrid& grid, double cfo_hz);
@@ -41,6 +45,7 @@ class Fsk16Demodulator {
     dsp::Fft fft_;
     std::vector<dsp::Complex> work_;
     std::vector<double> energies_;  // kFsk16Tones per symbol
+    SoftSymbols symbols_;
 };
 
 }  // namespace ultra::phy

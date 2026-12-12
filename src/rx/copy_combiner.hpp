@@ -1,0 +1,56 @@
+#pragma once
+
+// Recovery: receptions of one frame that each failed, joined (docs/design/rx.md). A frame sent
+// again unchanged (a retried Connect) is the same codeword, so adding the receptions' hypothesis
+// metrics gives what one reception at their combined SNR would.
+
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "phy/soft_bits.hpp"
+
+namespace ultra::rx {
+
+// How strongly two receptions' soft bits agree: sum(t_a t_b) / sqrt(sum(t_a^2 t_b^2)) with
+// t = tanh(llr / 2). Receptions of different codewords (independent bits) give z ~ N(0, 1);
+// receptions of one codeword give z growing with the length and both SNRs. 0 without evidence.
+double copyMatchZ(std::span<const float> a, std::span<const float> b);
+
+struct JoinedCopies {
+    phy::SoftSymbols symbols;           // the new reception plus every matching held one
+    std::vector<std::size_t> held_ids;  // the held receptions it used
+};
+
+class CopyCombiner {
+   public:
+    // The new reception joined with every held reception of the same shape that matches it;
+    // nullopt when none does.
+    std::optional<JoinedCopies> join(std::size_t shape, const phy::SoftSymbols& symbols,
+                                     std::span<const float> llrs) const;
+    // Keeps a refused reception, dropping the shape's oldest beyond kHeldCopies.
+    void hold(std::size_t shape, phy::SoftSymbols symbols, std::vector<float> llrs);
+    // Forgets the held receptions a decoded join used.
+    void forget(std::span<const std::size_t> held_ids);
+
+    // Refused receptions kept per shape. Each further copy adds less (two give up to 3 dB, four
+    // 6 dB) while every held one costs a match test per failure, and a call that is not through
+    // after four sends of its Connect is better retried by its operator.
+    static constexpr std::size_t kHeldCopies = 3;
+    // Different frames reach this z with probability 1e-4 (the N(0, 1) tail): a false match
+    // wastes one decode, and the CRC still judges what is decoded.
+    static constexpr double kMatchZ = 3.72;
+
+   private:
+    struct Held {
+        std::size_t id;
+        std::size_t shape;
+        phy::SoftSymbols symbols;
+        std::vector<float> llrs;
+    };
+    std::vector<Held> held_;  // oldest first
+    std::size_t next_id_ = 0;
+};
+
+}  // namespace ultra::rx

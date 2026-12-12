@@ -27,17 +27,15 @@ constexpr std::array<std::size_t, kFsk16Tones> kToneValue = [] {
     return values;
 }();
 
-// The four bit LLRs of one symbol from its tone energies: each tone's log-likelihood ratio against
-// noise alone, e (1/noise - 1/v) + ln I0(2 sqrt(a2 e) / v), marginalised over the tones.
-void symbolLlrs(std::span<const double> energies, const RicianLaw& law, double noise,
-                std::span<float> llrs) {
-    std::array<double, kFsk16Tones> metric{};
+// One symbol's tone metrics from its tone energies: each tone's log-likelihood ratio against
+// noise alone, e (1/noise - 1/v) + ln I0(2 sqrt(a2 e) / v).
+void symbolMetrics(std::span<const double> energies, const RicianLaw& law, double noise,
+                   std::span<double> metric) {
     for (std::size_t tone = 0; tone < metric.size(); ++tone) {
         const double e = energies[tone];
         metric[tone] =
             e * (1.0 / noise - 1.0 / law.v) + logBesselI0(2.0 * std::sqrt(law.a2 * e) / law.v);
     }
-    marginalise(metric, kToneValue, llrs);
 }
 
 }  // namespace
@@ -71,6 +69,7 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
                                           std::span<float> llrs) {
     assert(llrs.size() == kFsk16BitsPerSymbol * grid.count);
     std::ranges::fill(llrs, 0.0f);
+    symbols_.reset(kToneValue, kFsk16BitsPerSymbol, grid.count);
     double noise = measure(analytic, grid, cfo_hz);
     // The symbol's total holds its signal bin and 15 bins of noise alone.
     double sum = 0.0;
@@ -96,9 +95,10 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
     RicianLaw law{};
     ricianLaws(std::span(&signal_bin, 1), noise, std::span(&law, 1));
     for (std::size_t k = 0; k < grid.count; ++k) {
-        symbolLlrs(std::span(energies_).subspan(k * kFsk16Tones, kFsk16Tones), law, noise,
-                   llrs.subspan(k * kFsk16BitsPerSymbol, kFsk16BitsPerSymbol));
+        symbolMetrics(std::span(energies_).subspan(k * kFsk16Tones, kFsk16Tones), law, noise,
+                      std::span(symbols_.metric).subspan(k * kFsk16Tones, kFsk16Tones));
     }
+    softBits(symbols_, llrs);
     return {
         .noise_per_bin = noise, .signal_per_bin = law.a2 + law.v - noise, .residual_cfo_hz = 0.0};
 }

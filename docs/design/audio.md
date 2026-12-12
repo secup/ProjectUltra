@@ -1,0 +1,49 @@
+# audio
+
+## Purpose
+
+The sound card, PTT and the modem's only clock (SPEC, Modules). `audio` moves samples and keys
+the radio. It makes no DSP or protocol decision.
+
+## Interface
+
+- **`audio/spsc_queue.hpp`:** `SpscQueue<T>`, the lock-free single-producer, single-consumer
+  queue every thread hand-off uses (`docs/design/engine.md`).
+  - `tryPush` / `tryPop` move one element;
+  - `pushSome` / `popSome` copy a block;
+  - every slot is allocated at construction.
+- **`audio/playout.hpp`:** `Playout`, the transmit side of the callback.
+  - `submit(KeyDown)` and `takeReport(KeyDownReport&)`: control thread;
+  - `period(now, played) -> ptt`: callback.
+  - `deaf(t)`: whether the receiver is deaf at air time `t`, for the engine to mute it;
+  - `KeyingTiming`: the radio and card as configured, in samples: output latency, PTT command
+    latency, T/R delay and tail, VOX attack and hang, receiver recovery.
+- **`audio/wav_file.hpp`:** WAV in and out, for recordings and the rig probe.
+
+The device backend (one portable audio library, SPEC 17) and CAT/RTS/DTR PTT follow in M8; the
+simulator stands in for both until then.
+
+## Playout
+
+- **Air time.** A sample written at card position p reaches the radio at p + output latency.
+  Every time Playout reports is an air time on the station's clock, and `not_before` is one too.
+- **PTT.** The command reaches the radio `command_latency` after it is asserted, and the relay and
+  PA take `tx_delay` more before audio reaches the air. PTT rises at a period's start: the last
+  one that still lets the frames start at `not_before`, or at once when none does. It falls at
+  the first period start that lets the radio, `command_latency` later, release no earlier than
+  `ptt_tail` after the last sample reached its input (output latency included). After a release
+  PTT stays down for at least one period, so every reported release is an edge the radio sees.
+- **VOX.** The modem never asserts PTT. A VOX key-down begins with a lead-in (`tx::voxLeadIn`: a
+  1500 Hz tone at the frame's peak, 5 ms ramps, `vox_attack` + 10 ms long) that keys the radio
+  and whose start the radio swallows; Playout places it so the frames themselves start at
+  `not_before`. The radio stays keyed `vox_hang` after the last sample.
+- **The report** gives the frames' first and last sample on the air, when the transmitter left the
+  air, and when the receiver hears again (`rx_recovery` later). The session announces the
+  difference as its deaf-after and times replies from the peer's; it has no VOX or PTT case.
+- **Deafness** runs from the radio keying until it hears again.
+- **One key-down at a time, in submission order.** A station is half-duplex.
+
+## Invariants
+
+- **`period()` never allocates, frees, blocks or logs.** A spent buffer returns in its report.
+- **The idle output is exact digital silence.** VOX keys on the first non-zero sample.

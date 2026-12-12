@@ -1,0 +1,180 @@
+#include <cstddef>
+#include <vector>
+
+#include "audio/playout.hpp"
+#include "base/sample_time.hpp"
+#include "check.hpp"
+
+namespace ultra::audio {
+
+namespace {
+
+constexpr std::size_t kPeriod = 480;
+
+struct Run {
+    std::vector<float> air;  // every sample played, by card position
+    std::vector<bool> ptt;   // the PTT line, per sample
+};
+
+// Runs `periods` card periods from position 0.
+Run play(Playout& playout, std::size_t periods) {
+    Run run;
+    std::vector<float> played(kPeriod);
+    for (std::size_t p = 0; p < periods; ++p) {
+        const bool ptt = playout.period(static_cast<SampleTime>(p * kPeriod), played);
+        run.air.insert(run.air.end(), played.begin(), played.end());
+        run.ptt.insert(run.ptt.end(), kPeriod, ptt);
+    }
+    return run;
+}
+
+KeyDown ones(SampleTime not_before, std::size_t samples, std::size_t lead_in = 0) {
+    return {
+        .not_before = not_before, .lead_in = lead_in, .audio = std::vector<float>(samples, 1.0F)};
+}
+
+std::size_t firstNonZero(const std::vector<float>& air) {
+    std::size_t n = 0;
+    while (n < air.size() && air[n] == 0.0F)
+        ++n;
+    return n;
+}
+
+// PTT by CAT: 240 samples to reach the radio, 480 more for its relay and PA; 960 to recover.
+constexpr KeyingTiming kCat{.method = KeyingMethod::Ptt,
+                            .output_latency = 0,
+                            .command_latency = 240,
+                            .tx_delay = 480,
+                            .ptt_tail = 100,
+                            .vox_attack = 0,
+                            .vox_hang = 0,
+                            .rx_recovery = 960};
+
+}  // namespace
+
+ULTRA_TEST(anIdlePlayoutIsSilentUnkeyedAndHears) {
+    Playout playout(kCat, 2);
+    const Run run = play(playout, 3);
+    CHECK(firstNonZero(run.air) == run.air.size());
+    for (const bool ptt : run.ptt)
+        CHECK(!ptt);
+    CHECK(!playout.busy());
+    CHECK(!playout.deaf(0) && !playout.deaf(1000));
+}
+
+ULTRA_TEST(pttKeysEarlyEnoughForTheFramesToStartOnTime) {
+    // The frames may start at 1000 and need 720 of lead: waiting for the period at 480 would
+    // start them at 1200, so PTT rises at 0 and the audio starts exactly at 1000.
+    Playout playout(kCat, 2);
+    CHECK(playout.submit(ones(1000, 2000)));
+    const Run run = play(playout, 12);
+    CHECK(run.ptt[0]);
+    CHECK(firstNonZero(run.air) == 1000);
+    // The last sample at 2999; PTT holds to 3100 and falls at the next period start, 3360; the
+    // radio drops 240 later and hears again 960 after that.
+    CHECK(run.air[2999] == 1.0F && run.air[3000] == 0.0F);
+    CHECK(run.ptt[3359] && !run.ptt[3360]);
+    KeyDownReport report;
+    CHECK(playout.takeReport(report));
+    CHECK(report.frame_start == 1000);
+    CHECK(report.frame_end == 3000);
+    CHECK(report.released == 3600);
+    CHECK(report.hears_again == 4560);
+    CHECK(report.spent.size() == 2000);  // the buffer comes back to be freed
+    // Deaf from when the command reached the radio until it hears again.
+    CHECK(!playout.deaf(239) && playout.deaf(240));
+    CHECK(playout.deaf(4559) && !playout.deaf(4560));
+}
+
+ULTRA_TEST(reportedTimesAreAirTimes) {
+    // A card that delivers its output 960 samples late: the audio leaves the callback 960
+    // earlier, the reported times are when it reaches the radio, and PTT needs no wait.
+    KeyingTiming timing = kCat;
+    timing.output_latency = 960;
+    Playout playout(timing, 2);
+    CHECK(playout.submit(ones(2000, 500)));
+    const Run run = play(playout, 8);
+    CHECK(firstNonZero(run.air) == 1040);  // 2000 - 960
+    KeyDownReport report;
+    CHECK(playout.takeReport(report));
+    CHECK(report.frame_start == 2000);
+    CHECK(report.frame_end == 2500);
+}
+
+ULTRA_TEST(pttCoversTheFrameAtTheRadioInput) {
+    // From Codex's review. The last sample leaves the callback at 1539 and reaches the radio at
+    // 2499; its 100-sample tail ends at 2600. The release command takes 240, so PTT may fall from
+    // 2360: at the period start 2400, and the radio drops at 2640.
+    KeyingTiming timing = kCat;
+    timing.output_latency = 960;
+    Playout playout(timing, 2);
+    CHECK(playout.submit(ones(2000, 500)));
+    const Run run = play(playout, 10);
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report));
+    CHECK(report.frame_end == 2500);
+    CHECK(run.ptt[2399] && !run.ptt[2400]);
+    CHECK(report.released == 2640);
+    CHECK(report.released >= report.frame_end + timing.ptt_tail);
+    CHECK(report.hears_again == 3600);
+}
+
+ULTRA_TEST(eachReportedPttReleaseHasAFallingEdge) {
+    // From Codex's review: two key-downs back to back still release in between.
+    Playout playout(kCat, 2);
+    CHECK(playout.submit(ones(0, 600)));
+    CHECK(playout.submit(ones(0, 100)));
+    const Run run = play(playout, 12);
+    KeyDownReport first{};
+    CHECK(playout.takeReport(first));
+    const SampleTime off = first.released - kCat.command_latency;
+    CHECK(off > 0 && off < static_cast<SampleTime>(run.ptt.size()));
+    if (off <= 0 || off >= static_cast<SampleTime>(run.ptt.size())) return;
+    const auto edge = static_cast<std::size_t>(off);
+    CHECK(run.ptt[edge - 1] && !run.ptt[edge]);
+}
+
+ULTRA_TEST(voxKeysOnItsLeadInAndHangs) {
+    // VOX never asserts PTT. The lead-in precedes the frames, which start at not_before; the
+    // radio hangs 2400 after the last sample.
+    const KeyingTiming vox{.method = KeyingMethod::Vox,
+                           .output_latency = 0,
+                           .command_latency = 0,
+                           .tx_delay = 0,
+                           .ptt_tail = 0,
+                           .vox_attack = 300,
+                           .vox_hang = 2400,
+                           .rx_recovery = 960};
+    Playout playout(vox, 2);
+    CHECK(playout.submit(ones(1200, 800, 500)));
+    const Run run = play(playout, 12);
+    for (const bool ptt : run.ptt)
+        CHECK(!ptt);
+    CHECK(firstNonZero(run.air) == 700);  // 1200 - 500 of lead-in
+    KeyDownReport report;
+    CHECK(playout.takeReport(report));
+    CHECK(report.frame_start == 1200);
+    CHECK(report.frame_end == 1500);
+    CHECK(report.released == 3900);
+    CHECK(report.hears_again == 4860);
+    CHECK(playout.deaf(700) && playout.deaf(4859) && !playout.deaf(4860));
+}
+
+ULTRA_TEST(keyDownsGoOneAtATimeInOrder) {
+    Playout playout(kCat, 2);
+    CHECK(playout.submit(ones(0, 600)));
+    CHECK(playout.submit({.not_before = 0, .lead_in = 0, .audio = std::vector<float>(100, 0.5F)}));
+    CHECK(!playout.submit(ones(0, 1)));  // the queue holds two
+    CHECK(playout.busy());
+    play(playout, 12);
+    KeyDownReport first;
+    KeyDownReport second;
+    CHECK(playout.takeReport(first));
+    CHECK(playout.takeReport(second));
+    // The second keys in the period after the first's report, and waits out its lead.
+    CHECK(first.frame_start == 720 && first.frame_end == 1320);
+    CHECK(second.frame_start > first.released);
+    CHECK(!playout.busy());
+}
+
+}  // namespace ultra::audio
