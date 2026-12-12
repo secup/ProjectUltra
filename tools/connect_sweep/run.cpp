@@ -1,0 +1,177 @@
+#include "connect_sweep/run.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <span>
+#include <vector>
+
+#include "base/units.hpp"
+#include "engine/station_core.hpp"
+#include "sim/air.hpp"
+#include "sim/card.hpp"
+
+namespace ultra::sweep {
+
+namespace {
+
+constexpr double kPeak = 0.5;              // both radios' PEP, and the modem's transmit peak
+constexpr double kNoiseSigma = 0.01;       // each receiver's floor; the SNR sets the signal to it
+constexpr SampleTime kDecodeBound = 4800;  // C_max until measured on the slowest host
+constexpr SampleTime kPttTail = 480;       // the modem holds PTT 10 ms past its audio
+constexpr SampleTime kChunk = 4800;        // the air runs this long between looks at the events
+
+SampleTime samplesOf(double seconds) {
+    return static_cast<SampleTime>(std::lround(seconds * kSampleRateHz));
+}
+
+// The radio both stations use: an IC-7300-like PTT over CAT, or VOX with a 500 ms hang.
+sim::KeyingConfig radioKeying(bool vox) {
+    sim::KeyingConfig keying{};
+    keying.mode = vox ? sim::KeyingMode::Vox : sim::KeyingMode::Ptt;
+    keying.command_latency_s = vox ? 0.0 : 0.05;
+    keying.tx_delay_s = 0.015;
+    keying.vox_attack_s = vox ? 0.03 : 0.0;
+    keying.vox_hang_s = vox ? 0.5 : 0.0;
+    keying.rx_recovery_s = 0.02;
+    return keying;
+}
+
+// A client that plays nothing, to read a card's input latency before the stations exist.
+class Silent : public sim::CardClient {
+   public:
+    bool period(std::span<const float> /*heard*/, std::span<float> played) override {
+        std::fill(played.begin(), played.end(), 0.0F);
+        return false;
+    }
+};
+
+// What the station is told of its radio and card: the same keying, in samples. The card plays
+// card position k at air sample k with its PTT, and delivers air sample j at j + its input
+// latency (no IF filter here).
+audio::KeyingTiming stationKeying(const sim::KeyingConfig& radio, const sim::CardConfig& card) {
+    Silent silent;
+    const sim::VirtualCard probe(card, silent);
+    audio::KeyingTiming timing{};
+    timing.method =
+        radio.mode == sim::KeyingMode::Vox ? audio::KeyingMethod::Vox : audio::KeyingMethod::Ptt;
+    timing.output_latency = 0;
+    timing.input_latency = static_cast<SampleTime>(probe.inputLatencySamples());
+    timing.command_latency = samplesOf(radio.command_latency_s);
+    timing.tx_delay = samplesOf(radio.tx_delay_s);
+    timing.ptt_tail = radio.mode == sim::KeyingMode::Ptt ? kPttTail : 0;
+    timing.vox_attack = samplesOf(radio.vox_attack_s);
+    timing.vox_hang = samplesOf(radio.vox_hang_s);
+    timing.rx_recovery = samplesOf(radio.rx_recovery_s);
+    return timing;
+}
+
+// A station as the air's card client.
+class Station : public sim::CardClient {
+   public:
+    explicit Station(const engine::StationSettings& settings) : core(settings) {}
+    bool period(std::span<const float> heard, std::span<float> played) override {
+        return core.period(heard, played);
+    }
+    engine::StationCore core;
+};
+
+sim::StationConfig stationConfig(const Cell& cell, double sign) {
+    sim::StationConfig config{};
+    config.card.clock_ppm = sign * cell.clock_ppm / 2.0;
+    config.keying = radioKeying(cell.vox);
+    config.transmitter.pep_amplitude = kPeak;
+    config.receiver.noise_sigma = kNoiseSigma;
+    config.dial_error_hz = sign * cell.dial_hz / 2.0;
+    return config;
+}
+
+engine::StationSettings stationSettings(const char* callsign, const sim::StationConfig& config,
+                                        std::uint64_t seed) {
+    engine::StationSettings settings{};
+    settings.callsign = wire::makeCallsign(callsign).value_or(wire::Callsign{});
+    settings.peak = kPeak;
+    settings.keying = stationKeying(config.keying, config.card);
+    settings.decode_bound = kDecodeBound;
+    settings.seed = seed;
+    return settings;
+}
+
+// One end's view of the call, from its events.
+struct End {
+    bool connected = false;
+    SampleTime connected_at = 0;
+    int connects = 0;
+    int sent = 0;
+    int sent_before_connect = 0;
+    int found = 0;
+    int decoded = 0;
+    bool failed = false;
+
+    void take(engine::StationCore& core) {
+        std::array<engine::StationEvent, 16> events{};
+        while (const std::size_t n = core.poll(events)) {
+            for (const engine::StationEvent& event : std::span(events).first(n))
+                file(event);
+        }
+    }
+
+    void file(const engine::StationEvent& event) {
+        using Kind = engine::StationEventKind;
+        found += event.kind == Kind::FrameHeard ? 1 : 0;
+        decoded +=
+            event.kind == Kind::FrameHeard && event.frame_kind == rx::RxEventKind::FrameDecoded ? 1
+                                                                                                : 0;
+        sent += event.kind == Kind::FrameSent ? 1 : 0;
+        if (event.kind == Kind::Connected) {
+            connected = true;
+            connected_at = event.at;
+            sent_before_connect = sent;
+            ++connects;
+        }
+        if (event.kind == Kind::Disconnected) connected = false;
+        if (event.kind == Kind::CallFailed) failed = true;
+    }
+};
+
+RunResult resultOf(const End& a, const End& b) {
+    RunResult result;
+    result.connected = a.connected && b.connected;
+    result.connect_s =
+        static_cast<double>(std::max(a.connected_at, b.connected_at)) / kSampleRateHz;
+    result.attempts = a.connects > 0 ? a.sent_before_connect : a.sent;
+    result.a_connects = a.connects;
+    result.b_connects = b.connects;
+    result.a_found = a.found;
+    result.a_decoded = a.decoded;
+    result.b_found = b.found;
+    result.b_decoded = b.decoded;
+    result.call_failed = a.failed;
+    return result;
+}
+
+}  // namespace
+
+RunResult runConnect(const Cell& cell, std::uint64_t seed) {
+    const std::array<sim::StationConfig, 2> configs{stationConfig(cell, -1.0),
+                                                    stationConfig(cell, 1.0)};
+    Station a(stationSettings("VE2ABC", configs[0], seed));
+    Station b(stationSettings("W1AW", configs[1], seed + 0x5EED));
+    const std::array<sim::PairConfig, 2> pairs{
+        {{.from = 0, .to = 1, .snr_db = cell.snr_db, .fading = cell.fading},
+         {.from = 1, .to = 0, .snr_db = cell.snr_db, .fading = cell.fading}}};
+    const std::array<sim::CardClient*, 2> clients{&a, &b};
+    sim::Air air(configs, pairs, clients, seed);
+    (void)a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{}));
+    End end_a;
+    End end_b;
+    const SampleTime limit = samplesOf(cell.timeout_s);
+    while (air.now() < limit && !(end_a.connected && end_b.connected) && !end_a.failed) {
+        air.run(kChunk);
+        end_a.take(a.core);
+        end_b.take(b.core);
+    }
+    return resultOf(end_a, end_b);
+}
+
+}  // namespace ultra::sweep
