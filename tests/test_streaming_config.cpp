@@ -501,7 +501,7 @@ struct HeldCfoFrames {
 };
 
 HeldCfoFrames runHeldCfoDataFrames(float link_cfo_hz, float held_cfo_hz, bool certified,
-                                   int frames, uint64_t channel_seed = 29) {
+                                   int frames, uint64_t channel_seed = 29, float snr_db = 3.0f) {
     constexpr Modulation kMod = Modulation::QPSK;
     constexpr CodeRate kRate = CodeRate::R1_4;
     constexpr int kCw = 4;
@@ -515,7 +515,7 @@ HeldCfoFrames runHeldCfoDataFrames(float link_cfo_hz, float held_cfo_hz, bool ce
 
     ota_channel_core::SimulatedChannel channel;
     channel.setSeed(channel_seed);
-    channel.configure(3.0f, ota_channel_core::ChannelType::AWGN);
+    channel.configure(snr_db, ota_channel_core::ChannelType::AWGN);
     channel.setTxCFO(link_cfo_hz);
     constexpr size_t kChunk = 4800;
     HeldCfoFrames out;
@@ -582,12 +582,16 @@ void test_failed_frame_retried_at_its_pilot_cfo_reading() {
     // decoded there too, inside the CPE capture, and left the session 1.5-1.8 Hz off the link (5 of
     // 40 channel seeds on macOS; the Linux CI's realization, 2026-12-12,
     // BUG-CFO-STEP-COARSE-READING-ADOPTED).
+    // Since 2026-12-12 (INV-CFO-FRAME-001) the frame's CW0 peek feeds the tracker its pilots' slope
+    // before the escalation demodulates the whole frame: most frames now decode there, at the link,
+    // and only the rest need the CFO-step hypothesis (seed 29: certified 9 decoded with 7 steps ->
+    // 11 with 2; uncertified 9 with 4 -> 11 with 2). Either way the CRC proves it, and every decoded
+    // frame leaves the tracker at the link.
     CHECK(right.decoded >= 10 && right.redecodes == 0, "the link's own CFO held: the frames decode");
-    CHECK(cert.decoded >= 5 && cert.adopted >= 3 && cert.tracked_near_link >= static_cast<int>(cert.adopted),
+    CHECK(cert.decoded >= 5 && cert.tracked_near_link >= cert.decoded,
           "a certified 5.3 Hz on a 7.3 Hz link: frames decode at their pilots' reading, which "
           "becomes the tracked CFO");
-    CHECK(uncert.decoded >= 5 && uncert.adopted >= 3 &&
-              uncert.tracked_near_link >= static_cast<int>(uncert.adopted),
+    CHECK(uncert.decoded >= 5 && uncert.tracked_near_link >= uncert.decoded,
           "an uncertified 5.3 Hz the LTS pair cannot correct: the same");
     // BUG-CFO-STEP-COARSE-READING-ADOPTED: on this channel realization two frames' LTS pairs read a
     // step to 8.8 Hz and the frames decoded there, so the pair's reading became the session's CFO
@@ -597,12 +601,32 @@ void test_failed_frame_retried_at_its_pilot_cfo_reading() {
     std::cout << "  channel seed 13, held 5.3 certified: " << cert13.decoded << " decoded ("
               << cert13.redecodes << ", " << cert13.adopted << ", " << cert13.tracked_near_link
               << " left at the link)\n";
-    CHECK(cert13.adopted >= 3 && cert13.tracked_near_link >= static_cast<int>(cert13.adopted),
+    CHECK(cert13.decoded >= 5 && cert13.tracked_near_link >= cert13.decoded,
           "a step proven where the LTS pair also read one is taken at the pilots' finer reading");
     CHECK(cert.ledger_attempts == cert.redecodes && cert.ledger_decoded == cert.adopted &&
               uncert.ledger_attempts == uncert.redecodes && uncert.ledger_decoded == uncert.adopted,
           "the hypothesis ledger's CFO-step rows: every re-decode an attempt, every adopted step a "
           "decoded frame (INV-RX-HYPOTHESIS-001)");
+}
+
+// B5 (ARCHITECTURE_PLAN): an UNCERTIFIED prior 4 Hz off the link (a revoke to the handshake's
+// dual-chirp CFO, whose multipath phantom reaches 4.9 Hz wideband). The frame's LTS pair reads the
+// error (significant, inside the phantom support) and its demodulation corrects all of it; the frame
+// decodes there. The tracker must take what the frame decoded at: until 2026-12-12 the pilot ingest
+// clamped every connected frame's move to 2 Hz (kMaxPilotCFODriftHz), so a lone frame left the
+// session 2 Hz off - the value a delivered group then certifies, and a certified prior is never
+// corrected again.
+void test_uncertified_lts_correction_reaches_the_tracker() {
+    constexpr int kFrames = 6;
+    for (const float held : {3.3f, 11.3f}) {
+        const auto r = runHeldCfoDataFrames(7.3f, held, /*certified=*/false, kFrames, 29, 10.0f);
+        std::cout << "  AWGN 10 dB, uncertified " << held << " Hz on a 7.3 Hz link: " << r.decoded
+                  << " of " << kFrames << " decoded, " << r.tracked_near_link
+                  << " left the tracker at the link (re-decodes " << r.redecodes << ")\n";
+        CHECK(r.decoded == kFrames, "a 4 Hz uncertified error is corrected by the frame's own LTS pair");
+        CHECK(r.tracked_near_link == kFrames,
+              "the tracker takes the CFO the frame decoded at, not 2 Hz of it");
+    }
 }
 
 // BUG-FAILED-FRAME-CFO-LATCH: a lone OFDM frame that fails its CRC leaves the CFO tracker as it
@@ -1676,7 +1700,11 @@ void test_group_evm_requires_complete_coverage_and_includes_tail() {
 }  // namespace
 
 int main() {
-    setLogLevel(LogLevel::ERROR);
+    LogLevel level = LogLevel::ERROR;
+    if (const char* env = std::getenv("ULTRA_LOG_LEVEL")) {
+        parseLogLevel(env, level);
+    }
+    setLogLevel(level);
 
     test_coherent_ofdm_config_match();
     test_burst_group_clamps_match();
@@ -1700,6 +1728,7 @@ int main() {
     test_hypothesis_ledger_bookkeeping();
     test_certified_cfo_step_adopted_only_on_crc_pass();
     test_failed_frame_retried_at_its_pilot_cfo_reading();
+    test_uncertified_lts_correction_reaches_the_tracker();
     test_failed_frame_leaves_cfo_tracker_as_found();
 
     if (tests_failed != 0) {

@@ -150,7 +150,7 @@ smaller units with direct tests around their real invariants.
   sync-recovery, and burst paths. The sync-recovery path now adds pre-correction
   CFO back to the residual pilot estimate instead of storing the residual alone. (2026-12-05: the
   pre-corrector was deleted 2026-12-04, R16; the demodulator's estimate is the frame's total CFO
-  and every site feeds it through `CFOTracker::ingestPilotCfo` / `signal_policy::combinePilotCFO`.)
+  and every site feeds it through `CFOTracker::ingestPilotCfo` (the frame's `frame_cfo::read` reading, INV-CFO-FRAME-001).)
 - Streaming frame-level decisions are extracted into `streaming_frame_policy.hpp`
   with direct tests for PING RMS classification, false-lock advancement,
   control-first OFDM peek eligibility, sync-recovery gating, and non-data frame

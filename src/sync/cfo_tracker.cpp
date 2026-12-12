@@ -85,26 +85,16 @@ float CFOTracker::seedFromChirp(float measured_cfo, float correlation, bool conn
     return measured_cfo;
 }
 
-// The per-decode-path "feed back pilot-corrected CFO to cached value" step, in one place:
-// combinePilotCFO + the store(accepted). Doing the store here makes the feedback invariant
-// (docs/CFO_CORRECTION_FLOW.md) un-droppable. The caller keeps its site-specific tail (logs /
-// sync_cfo_ / burst_cfo_) using the returned update.
-signal_policy::PilotCFOUpdate CFOTracker::ingestPilotCfo(float measured, float current,
-                                                         bool clamp_drift) {
-    auto update = signal_policy::combinePilotCFO(measured, current, clamp_drift);
-    if (!std::isfinite(update.accepted_cfo)) {
-        const float tracked_now = tracked();
-        update.accepted_cfo = std::isfinite(current)
-            ? current
-            : (std::isfinite(tracked_now) ? tracked_now : 0.0f);
-        update.clamped = true;
-    }
-    store(update.accepted_cfo);
-    // NOTE (BUG-ANCHOR-CFO-KILL): ingest does NOT certify the warm value — burst
-    // frames ingest residuals BEFORE any LDPC verdict exists, so a crater feeds
-    // noise here. Certification is owned by decode OUTCOMES (certifyWarm on a
-    // delivered group / classic decode success; applyBurstDecodeOutcome revokes on a 0/N group).
-    return update;
+// The per-decode-path "feed back the frame's CFO to the cached value" step, in one place
+// (INV-CFO-FRAME-001; the store makes the feedback invariant, docs/CFO_CORRECTION_FLOW.md,
+// un-droppable).
+float CFOTracker::ingestPilotCfo(float frame_cfo_hz) {
+    if (std::isfinite(frame_cfo_hz)) store(frame_cfo_hz);
+    // NOTE (BUG-ANCHOR-CFO-KILL): ingest does NOT certify. A group head, a late join or a member
+    // without a pre-decode ingests before its verdict; certification is owned by decode OUTCOMES
+    // (the decoder's certifyWarm on a decoded frame whose reading certifies, applyBurstDecodeOutcome
+    // on a delivered group; a 0/N group revokes).
+    return tracked();
 }
 
 // BUG-ANCHOR-CFO-KILL: connected full-anchor seed — the chirp is

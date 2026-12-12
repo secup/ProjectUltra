@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sync/cfo_policy.hpp"   // PilotCFOUpdate (return type of ingestPilotCfo)
+#include "sync/cfo_policy.hpp"
 #include "sync/chirp_phantom.hpp"  // the default phantom bound (wideband chirp)
 
 #include <algorithm>
@@ -19,17 +19,17 @@ namespace sync {
 // Boundary: the chirp coarse-CFO (ChirpSync's dual-chirp gap) and the LTS/pilot residual
 // (ChannelEqualizer) are ESTIMATORS — they also do timing / channel-estimation, so the CFO math
 // stays in them. They FEED this tracker. CFOTracker owns the cached value, the chirp-seed drift
-// clamp (`signal_policy::limitConnectedCFODrift`), and the per-frame pilot-feedback combine
-// (`signal_policy::combinePilotCFO`).
+// clamp (`signal_policy::limitConnectedCFODrift`), and the per-frame store of a frame's reading
+// (`frame_cfo::read`, INV-CFO-FRAME-001).
 //
 // ⚠ FEEDBACK INVARIANT (docs/CFO_CORRECTION_FLOW.md §"Invariants" #4): after each frame is
 // demodulated, the pilot-corrected CFO MUST be stored back here so the NEXT frame starts from the
 // corrected value. Without it a wrong chirp CFO re-injects every frame → progressive phase drift →
 // CW failures on fading. Never drop the store-after-demod.
 //
-// `tracked()`/`store()`/`reset()` are plain load/store/zero of the cached value; the chirp-seed and
-// pilot-feedback arbitration live in `seedFromChirp()` / `ingestPilotCfo()` so the policy-fn
-// calls + the store sit here instead of being woven through the decode paths.
+// `tracked()`/`store()`/`reset()` are plain load/store/zero of the cached value; the chirp-seed
+// arbitration lives in `seedFromChirp()` and the per-frame store in `ingestPilotCfo()`, so the
+// policy-fn calls + the store sit here instead of being woven through the decode paths.
 class CFOTracker {
 public:
     enum class BurstOutcomeAction {
@@ -207,13 +207,14 @@ public:
         return chirp_count_;
     }
 
-    // Ingest a frame's measured CFO (the demodulator ran at the decode CFO in its NCO, so its pilot/LTS
-    // estimate is the frame's total CFO) — arbitrate it against `current` via
-    // signal_policy::combinePilotCFO, then STORE the accepted result as the new tracked CFO (this IS the
-    // feedback invariant — centralized here so a call site can't drop the store). Returns the full
-    // update so the caller does its own logging / sync_cfo_ / burst_cfo_ tail. `current` is the
-    // per-site baseline (tracked()/burst_cfo_/sync_cfo_).
-    signal_policy::PilotCFOUpdate ingestPilotCfo(float measured, float current, bool clamp_drift);
+    // Store a frame's CFO reading (frame_cfo::read: the CFO it was demodulated at plus its pilots'
+    // slope when significant) as the tracked CFO - this IS the feedback invariant, centralized so a
+    // call site can't drop the store - and return the stored value. A non-finite reading stores
+    // nothing. The value is absolute: a frame demodulated twice stores its last reading, never the
+    // sum of two moves. No clamp (INV-CFO-FRAME-001): the LTS stage already bounded its correction by
+    // the prior's phantom support, the slope by its significance and unwrap tests, and a frame that
+    // fails its CRC leaves the tracker as it found it (the caller restores, or never ingests).
+    float ingestPilotCfo(float frame_cfo_hz);
 
     // Store a CFO value — the chirp seed, or the post-demod pilot-corrected feedback (the invariant).
     // ATOMIC: touched by the RX + control threads.

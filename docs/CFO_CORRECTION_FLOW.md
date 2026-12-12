@@ -392,12 +392,21 @@ LTS correction, and a CRC pass alone proves only that the error was inside the C
 3. Also updates its `last_cfo_` (and sets `has_last_cfo_`) so `estimatedCFO()` returns the
    corrected value. `estimatedCFO()` returns `last_cfo_` once a sync or a frame has measured it,
    0 Hz included (the flag, never |CFO| > ε; before 2026-12-05 it tested `|last_cfo_| > 0.1`)
-4. The decoder calls `cfo_tracker_.ingestPilotCfo(waveform_->estimatedCFO(), current, clamp_drift)`:
-   `signal_policy::combinePilotCFO` limits the move to `kMaxPilotCFODriftHz` = 2 Hz from `current`
-   when `clamp_drift` (burst members and the first group frame: always; classic frames: when
-   connected; a decoded control frame: never, it is the value certified), then STORES the accepted
-   value in the tracker (the store is inside `ingestPilotCfo`, so no site can drop it)
-5. The returned value becomes `sync_cfo_` / `burst_cfo_`, so the next frame of the group (and the
+4. The decoder reads the frame's CFO with ONE rule on every OFDM path (INV-CFO-FRAME-001,
+   `frame_cfo::read`, `src/ofdm/frame_cfo.hpp`; `StreamingDecoder::takeFrameCfo`): the CFO it was
+   demodulated at (`estimatedCFO()`) plus its pilots' common-phase slope when the slope reads an
+   error at the LTS stage's 3-sigma test, and `cfo_tracker_.ingestPilotCfo(value)` STORES it (the
+   store is inside `ingestPilotCfo`, so no site can drop it). No clamp: the LTS stage bounded its
+   correction by the prior's phantom support, the slope by its significance and unwrap tests.
+   When: a lone frame before its verdict (undone on a failure, `undoFailedFrameCfoWalk`; settled
+   on a pass, `settleDecodedFrameCfo`); a control frame on its CRC pass; a burst member after its
+   pre-decode (a failed pre-decode moves nothing); a group head, a late join or a member without a
+   pre-decode before its verdict (the group's outcome settles it, `applyBurstDecodeOutcome`). A
+   DECODED frame whose reading certifies (`cpe_cfo::certifies` and `confirms`) certifies the value.
+   Until 2026-12-12 only a first-peek control frame read its slope; every data frame stored the
+   demodulation CFO clamped to `kMaxPilotCFODriftHz` = 2 Hz and a lone data frame never certified
+   (ARCHITECTURE_PLAN B5)
+5. The stored value becomes `sync_cfo_` / `burst_cfo_`, so the next frame of the group (and the
    next search) starts from it
 
 ```
@@ -405,7 +414,7 @@ Frame N processing:
   setFrequencyOffset(decode_cfo)         ←── tracker value (may be a chirp phantom)
   processPresynced()                     ←── LTS fixes an uncertified residual; CPE per symbol
   cfo_hz_ = demodulator->getFrequencyOffset()  ←── read back corrected value
-  cfo_tracker_.ingestPilotCfo(...)       ←── clamp + store as the tracked value
+  cfo_tracker_.ingestPilotCfo(frame_cfo::read(...))  ←── demod CFO + significant slope, stored
 
 Frame N+1 processing:
   setFrequencyOffset(burst_cfo_ / sync_cfo_)   ←── now uses corrected value from frame N!
@@ -538,7 +547,7 @@ symbols.
 | `src/sync/chirp_sync.hpp` | Chirp generation, `ChirpSync::detectDualChirp` (the only chirp CFO estimator) |
 | `src/sync/cfo_acquisition.hpp` | The acquisition range (+-100 Hz wideband, +-50 Hz narrowband), INV-CFO-008 |
 | `src/sync/cfo_tracker.hpp/.cpp` | `CFOTracker`: tracked value, chirp arbitration, chirp median, CFO step, certification / revocation, `ingestPilotCfo` |
-| `src/sync/cfo_policy.hpp` | `limitConnectedCFODrift`, `connectedAnchorCFOSeed`, `combinePilotCFO`, `kChirpTrustCorr` (namespace `signal_policy`; `sync/signal_policy.hpp` includes it) |
+| `src/sync/cfo_policy.hpp` | `limitConnectedCFODrift`, `connectedAnchorCFOSeed`, `kChirpTrustCorr` (namespace `signal_policy`; `sync/signal_policy.hpp` includes it) |
 | `src/ofdm/lts_cfo_update.hpp` | LTS frame-correction decision (significance test, MMSE gain, prior sigma) |
 | `src/ofdm/cpe_cfo.hpp` | Frame CFO from the CPE trajectory; the certificate tests (`certifies`, `confirms`) |
 | `src/ofdm/ofdm_stream_processor.cpp` | `OFDMDemodulator::setFrequencyOffset()`, `setFrequencyOffsetWithPhase()`, `setCfoPriorSigmaHz()`, `processPresynced()`, `getFrequencyOffset()`, `getFrameCfoMeasurement()` |

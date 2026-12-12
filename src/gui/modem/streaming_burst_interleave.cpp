@@ -631,8 +631,9 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     auto soft = ok ? waveform_->getSoftBits() : std::vector<float>{};
     if (ok && !soft.empty()) {
         const float residual = waveform_->estimatedCFO();
-        const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual, tracked_cfo, /*clamp_drift=*/true);
-        burst_cfo_ = cfo_update.accepted_cfo;
+        // INV-CFO-FRAME-001: before its verdict (decoded at group end; the outcome settles it).
+        takeFrameCfo(/*decoded=*/false);
+        burst_cfo_ = cfo_tracker_.tracked();
         burst_soft_buffer_.push_back(std::move(soft));
         burst_substantive_members_ = 1;
         burst_predecoded_.emplace_back();  // group-start frame: finalize decodes it
@@ -963,10 +964,9 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
 
     // This demodulation's CFO-step hypothesis (cfo_step::finest), for a failed pre-decode.
     const cfo_step::Hypothesis step_cfo = frameCfoStepHypothesis(/*slope_alone=*/false);
-    // Update CFO from pilot tracking (the frame's measured total CFO)
+    // The frame's measured total CFO (the metrics' residual); its reading feeds the tracker after
+    // its pre-decode's verdict, below.
     const float residual_cfo = waveform_->estimatedCFO();
-    const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, burst_cfo_, /*clamp_drift=*/true);
-    burst_cfo_ = cfo_update.accepted_cfo;
     noteFadingIndex(sessionFadingIndex(/*channel_evidence_ok=*/false));
 
     ++burst_substantive_members_;
@@ -999,9 +999,20 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
     // Only a pre-decode that ran and passed its CRC proves the frame is where it was demodulated.
     const bool frame_decoded = !burst_predecoded_.empty() && burst_predecoded_.back().valid &&
                                burst_predecoded_.back().result.success;
+    // INV-CFO-FRAME-001: the member's reading moves the tracker when its pre-decode passed (and
+    // certifies it when the reading certifies), or when no pre-decode ran (the group's outcome then
+    // settles it). A member that failed its pre-decode leaves the tracker as it found it, as a lone
+    // frame does (BUG-FAILED-FRAME-CFO-LATCH): until 2026-12-12 its reading, clamped to 2 Hz, was the
+    // next member's demodulation CFO.
+    const bool predecode_ran = !burst_predecoded_.empty() && burst_predecoded_.back().valid;
+    if (!predecode_ran || frame_decoded) {
+        takeFrameCfo(frame_decoded);  // the pre-decode reads the waveform, never demodulates
+        burst_cfo_ = cfo_tracker_.tracked();
+        if (frame_decoded) burst_predecoded_.back().result.cfo_hz = burst_cfo_;
+    }
     pushBurstMetricTemplate(residual_cfo, frame_evidence_ok, frame_decoded);
     appendBurstPhysicalDiagnostics(abs_burst, burst_soft_buffer_.back(), next_rms,
-                                   residual_cfo, cfo_update.accepted_cfo,
+                                   residual_cfo, burst_cfo_,
                                    /*erasure=*/false, /*process_ok=*/true);
     if (const auto tail = retryBurstMemberAtCfoStep(block, step_cfo, member_demod_cfo)) {
         physical_tail = *tail;
@@ -1171,10 +1182,9 @@ std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vecto
     attempt.decoded();
     adoptCrcProvenCfoStep(step_cfo_hz, held_cfo_hz, "burst member", step.readingName());
     captureConstellationSnapshot();
-    // The member's own CFO feedback at the proven CFO, as for any demodulated member.
-    burst_cfo_ = cfo_tracker_.ingestPilotCfo(waveform_->estimatedCFO(), step_cfo_hz,
-                                             /*clamp_drift=*/true)
-                     .accepted_cfo;
+    // The member's own reading at the proven CFO, as for any decoded member (INV-CFO-FRAME-001).
+    takeFrameCfo(/*decoded=*/true);
+    burst_cfo_ = cfo_tracker_.tracked();
     if (anchored_burst_backstop_armed_ && v2::isDataFrame(result.frame_type)) {
         anchored_burst_payload_seen_ = true;
     }
