@@ -146,9 +146,12 @@ int simulate(const Options& options) {
         probeAudio(plan, channel.peak, 1.0, static_cast<std::size_t>(number(options, "copies", 1)))
             .samples,
         channel);
-    if (options.contains("out"))
-        writeCapture(options.at("out"),
-                     {.sample_rate_hz = kSampleRateHz, .samples = capture.recorded});
+    if (options.contains("out") &&
+        !writeCapture(options.at("out"),
+                      {.sample_rate_hz = kSampleRateHz, .samples = capture.recorded})) {
+        std::cerr << "cannot write " << options.at("out") << "\n";
+        return 1;
+    }
     return verdict(options, printReport(std::cout, plan, receive(capture.recorded, plan),
                                         {.snr_db = capture.truth.snr_db,
                                          .dial_offset_hz = capture.truth.dial_offset_hz}));
