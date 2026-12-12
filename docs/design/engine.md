@@ -57,6 +57,46 @@ set by the protocol (when the peer hears again, from its announced deaf-after), 
 a thread ran; `not_before` carries it. The real-time gate checks that real decodes stay inside
 `C_max` (SPEC, Real-time gate).
 
+## What is built (M2)
+
+`StationCore` runs Inline; `Threading::Threads` comes with the real-card engine (asserted until
+then). Every period has the first one's size. One `period()`:
+- **Clocks.** rx works in stream positions (card capture positions); session and Playout work in air
+  times. The heard sample at card position j left the air at j - `input_latency`. The engine
+  converts at the boundary: the deaf mask, `Heard.start` and the `decidedThrough()` progress are air
+  times. A test pins the answer's start on the air to the rule within 64 samples, with a 4800-sample
+  capture delay at the answerer.
+- the heard samples go to `rx::RobustReceiver`, zeroed where `Playout::deaf` (air time);
+- its events wait `decode_bound` with the `decidedThrough()` they were emitted at, then reach
+  `session::CallControl`: a decoded block is opened and parsed with `wire` (`Heard`), a failed one
+  is only a `FrameHeard` station event;
+- each `KeyDownReport` becomes a `Sent`; commands (`call`, `hangUp`) run in the order given; the
+  held `decidedThrough()` values become `advance()`;
+- a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
+  next unconsumed sample: `wire::firstContactAccepts` with the station's hash,
+  `wire::infoBlockAccepts` with `pairKey(peer, me)`, or nothing. A chirp found before keeps the
+  acceptance it was found under;
+- a job is taken from session only in the period Playout keys it, so a hang-up or an answer still
+  revokes it until the key edge (`CallControl::nextJobAt`); it is rendered
+  (`tx::renderJob`, a VOX lead-in of `vox_attack` + 10 ms) and submitted.
+
+The receiver is built with every control shape a call can carry: 16-FSK and DBPSK, 320/1296 and
+160/648; the acceptance decides what counts. `CallSettings::deaf_after` is
+`audio::deafAfterBound(keying, period)`. `reply_slack` is the protocol's answer envelope,
+`session::kMaxAnswerLateness` (1.5 s): a caller cannot know its peer's timing, so every station
+keeps its own worst answer lateness within it. `engine::answerLateness(settings, period)` sums
+capture latency, a receiver step and the analytic delay bound (2048, until rx publishes its decision
+lag), the decode bound, two periods, the PTT lead or the VOX lead-in, and output latency. It is
+asserted at the session's start, and a test holds the slowest supported station (200 ms card
+buffers each way, 2048-sample periods, a 500 ms CAT command or VOX attack) within the envelope. `StationSettings` adds `take_calls` and the run's `seed`.
+
+The tests run two stations over a simulated air: each card plays into it output-latency late while
+its PTT is up (VOX keys on the audio) and captures it input-latency late, its own transmission
+included (a TX monitor). Covered: a call; unequal delays (a 9600-sample output buffer) connecting
+at the first attempt; a station not taking calls; a hang-up's Disconnect decoded by the peer; an
+answer not yet keyed revoked by a hang-up; the answer's start on the air; calls crossed on the air;
+and no station ever finding a frame that starts on its own transmission.
+
 ## The control step
 
 One event loop: `session`, then `link` and `rate`. It takes:
