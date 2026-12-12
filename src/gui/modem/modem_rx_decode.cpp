@@ -65,7 +65,7 @@ std::string fadingEvidenceJournalFields(const FadingEvidence& ff) {
 }
 }  // namespace
 
-bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecoder& source) {
+bool ModemEngine::deliverFrame(const DecodeResult& result, const PendingRx& item) {
     const Bytes& frame_data = result.frame_data;
     // The station's LIVE callsign (setLocalCallsign; tracks runtime MYCALL changes), never the log
     // label: a label used as the address filter dropped frames addressed to the operator's current
@@ -80,7 +80,7 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
     }
 
     SnrReading reading = frameSnrReading(result);
-    if (source.hasLastFadingIndex()) reading.fading_index = source.getLastFadingIndex();
+    if (item.source_fading_valid) reading.fading_index = item.source_fading;
     reading.frame_fading = result.frame_fading;
     const int64_t heard_ms = clock_.ms();
     // channel_db is the value a consumer acts on (a bound's edge when the reading is outside its
@@ -115,7 +115,7 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
                   result.codewords_ok, result.codewords_failed,
                   snrSourceToString(result.snr_source), channel_field, fading_field.c_str(),
                   result.decoded_mcdpsk ? modulationToString(result.decoded_mcdpsk_mod) : "OFDM",
-                  static_cast<unsigned long long>(clock_.samples()));
+                  static_cast<unsigned long long>(item.rx_sample));
     ultra::diagnostics::DiagnosticsRecorder::instance().emitText(
         "phy", "frame.rx", fields);
 
@@ -139,9 +139,10 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
     frame.reading = reading;
     frame.decoded_mcdpsk = result.decoded_mcdpsk;
     frame.mcdpsk_mod = result.decoded_mcdpsk_mod;
-    frame.doppler_score = getDopplerCoherenceScore();
-    frame.doppler_hz = getDopplerCoherenceDopplerHz();
-    frame.doppler_valid = getDopplerCoherenceValid();
+    // The Doppler verdict of the decoder that decoded it, at capture (INV-RX-THREAD-001).
+    frame.doppler_score = item.doppler_score;
+    frame.doppler_hz = item.doppler_hz;
+    frame.doppler_valid = item.doppler_valid;
     emitRxEvent(frame);
 
     last_rx_complete_ms_ = clock_.ms();

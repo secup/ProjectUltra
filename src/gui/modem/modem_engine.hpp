@@ -32,6 +32,8 @@
 #include <atomic>
 #include <limits>
 #include <thread>
+#include <deque>
+#include <condition_variable>
 #include <chrono>
 
 namespace ultra {
@@ -121,7 +123,7 @@ public:
     // Synchronous mode: caller drives decode instead of internal thread.
     // Use for simulation where feed+decode must be lockstep (no overflows).
     void setSynchronousMode(bool enabled);
-    bool isSynchronousMode() const { return synchronous_mode_; }
+    bool isSynchronousMode() const { return synchronous_mode_.load(); }
 
     // Process RX buffer synchronously (call after feedAudio in sync mode).
     // Does one round of search/decode, same as the internal decode thread would.
@@ -250,9 +252,12 @@ public:
     // protocol reads a frame's SNR from it, never from getStats(), whose live overlay belongs to the
     // primary decoder.
     // The receiver's output stream (INV-RX-EVENT-001, rx_event.hpp): every decode outcome the session
-    // acts on, as one event that carries its evidence, delivered on the thread that produced it in the
-    // order the per-kind callbacks below fire (they are views of this stream: each event reaches the
-    // sink first, then its kind's callback). The protocol binding consumes it. Any thread.
+    // acts on, as one event that carries its evidence, in the order the decoders produced them (the
+    // per-kind callbacks below are views of this stream: each event reaches the sink first, then its
+    // kind's callback). While decode threads run, the events are delivered on ONE thread, the
+    // receiver's dispatcher (the protocol's thread for every receive outcome, INV-RX-THREAD-001); in
+    // synchronous mode, inline on the thread that drives processRxBuffer. The protocol binding
+    // consumes it. Any thread.
     using RxEventSink = std::function<void(const rx_event::RxEvent&)>;
     void setRxEventSink(RxEventSink sink) { rx_event_sink_.set(std::move(sink)); }
 
@@ -829,6 +834,68 @@ private:
     // never reassigned (INV-DECODER-CALLBACKS-001, H1).
     std::unique_ptr<StreamingDecoder> makeRxDecoder();
     void installDecoderCallbacks(StreamingDecoder* decoder);
+
+    // INV-RX-THREAD-001 (Layer 5 slice 5b): a decode thread CAPTURES an outcome - with everything it
+    // needs from the decoder that produced it, read now - and posts it; the dispatcher DELIVERS it:
+    // the decoder-role rules (a listener's failures are not this session's evidence, its DATA moves
+    // the session first), the session-state writes a frame makes (the peer's CFO, the call's
+    // bandwidth, the handshake framing), the address filter, the event. Role and session state are
+    // read when the outcome is delivered, on the one thread that also runs the protocol's reaction to
+    // the outcomes before it, so a crossing or a session's end is seen in order.
+    struct PendingRx {
+        enum class Kind { Frame, FrameFailed, Group, Event, IdleFrame };
+        Kind kind = Kind::Event;
+        StreamingDecoder* source = nullptr;
+        // The source's explicit resets (StreamingDecoder::explicitResets) at capture: an outcome of
+        // audio the receiver has since been told to discard (a reset during an earlier outcome's
+        // delivery) is not delivered, as it never was when delivery ran inside the decode pass.
+        uint32_t source_resets = 0;
+        bool primary_only = false;  // Kind::Event: a failure report (the primary's only)
+        DecodeResult result;        // Frame, FrameFailed, IdleFrame
+        rx_event::RxEvent event;    // Group, Event
+        // Frame / IdleFrame: what deliverFrame and the frame's handshake writes read off the source.
+        BandwidthMode detected_bandwidth = BandwidthMode::WIDE;
+        bool source_fading_valid = false;
+        float source_fading = 0.0f;
+        uint64_t rx_sample = 0;  // the station clock at capture (the frame.rx journal's rx_sample)
+        float doppler_score = 0.0f;
+        float doppler_hz = 0.0f;
+        bool doppler_valid = false;
+        // The decode stamps as of capture, from the source and from the primary then: answered by
+        // lastRxSubstantiveMs / lastAnchoredBackstopMs during the delivery (RxDispatchStamps).
+        int64_t emit_ms = 0;
+        int64_t source_substantive_ms = 0, primary_substantive_ms = 0;
+        int64_t source_backstop_ms = 0, primary_backstop_ms = 0;
+    };
+    // The decode-time stamps a delivery answers with: the decode that produced an ACK is the one
+    // being delivered, not whatever the decoders heard while it waited (StationCore's deferred tone
+    // ACK arms on lastRxSubstantiveMs; the backstop re-confirm reads its age, INV-TONE-ACK-005).
+    struct RxDispatchStamps {
+        const ModemEngine* engine = nullptr;
+        int64_t emit_ms = 0;
+        int64_t substantive_ms = 0;
+        int64_t backstop_ms = 0;
+    };
+    static inline thread_local RxDispatchStamps* t_rx_dispatch_ = nullptr;
+    PendingRx captureRx(PendingRx::Kind kind, StreamingDecoder* source) const;
+    // A decoder's report as an event (primary_only: a failure report, which a listener's is not).
+    void postRxEvent(StreamingDecoder* source, rx_event::RxEvent event, bool primary_only);
+    void postRx(PendingRx&& item);
+    void dispatchRx(PendingRx& item);
+    void dispatchFrame(PendingRx& item);
+    void dispatchIdleFrame(PendingRx& item);
+    void rxDispatchLoop();
+    void startRxDispatchThread();
+    // drain: deliver what is queued first (a switch to synchronous mode); else drop it (destruction:
+    // the consumers may be gone, and a delivery can key the transmitter).
+    void stopRxDispatchThread(bool drain);
+    std::mutex rx_dispatch_mutex_;
+    std::condition_variable rx_dispatch_cv_;
+    std::deque<PendingRx> rx_dispatch_queue_;
+    std::thread rx_dispatch_thread_;
+    bool rx_dispatch_running_ = false;  // rx_dispatch_mutex_
+    bool rx_dispatch_stop_ = false;     // rx_dispatch_mutex_
+    std::thread::id rx_dispatch_thread_id_;
     void applyStoredDecoderSettings(StreamingDecoder* decoder);
     void updateDualListen();
     void configureListener(StreamingDecoder* listener, protocol::WaveformMode waveform);
@@ -843,7 +910,10 @@ private:
     // ========================================================================
 
     // RX/Decode thread (disabled in synchronous mode)
-    bool synchronous_mode_ = false;
+    // Atomic: the start guards read it on the dispatcher (a delivery can start the listener).
+    std::atomic<bool> synchronous_mode_{false};
+    // Set first thing in ~ModemEngine: nothing is delivered or started after it.
+    std::atomic<bool> rx_shutdown_{false};
     std::thread rx_decode_thread_;
     std::atomic<bool> rx_decode_running_{false};
     // Dual-listen: the second decoder slot's own decode thread (bound to the object, not the role).
@@ -865,7 +935,7 @@ private:
     std::atomic<bool> rx_idle_running_{false};
     void configureIdleReceiver();
     void onIdleReceiverFrame(const DecodeResult& result);
-    void deliverIdleReceiverFrame(const DecodeResult& result);
+    void deliverIdleReceiverFrame(const PendingRx& item);
     void processIdleReceiver();
     void startRxIdleThread();
     void stopRxIdleThread();
@@ -881,8 +951,9 @@ private:
     // Returns false when a valid frame is addressed to another station (including
     // our own reflected TX).  Callers must suppress protocol/UI/diagnostic receive
     // notifications for such frames.
-    // `source` is the decoder that decoded the frame: its fading reading rides the frame's SnrReading.
-    bool deliverFrame(const DecodeResult& result, const StreamingDecoder& source);
+    // `item` carries what was read off the decoder that decoded the frame when it was captured: its
+    // fading reading rides the frame's SnrReading, its Doppler verdict the Frame event.
+    bool deliverFrame(const DecodeResult& result, const PendingRx& item);
     // Whether a decoded frame speaks for this station's peer, so that its CFO, its chirp's bandwidth
     // and its handshake framing may set the peer's (H8): addressed to this station, and inside a
     // session sent by the session's peer. A stranger's frame (a CONNECT to another station, a third
@@ -905,7 +976,8 @@ private:
     mutable std::mutex stats_mutex_;
     HeardChannelSnr heard_channel_;  // deliverFrame; stats_mutex_
 
-    // Callbacks (called on the decode threads; CallbackSlot, INV-DECODER-CALLBACKS-001)
+    // Callbacks (called on the receiver's dispatcher, or inline in synchronous mode; CallbackSlot,
+    // INV-DECODER-CALLBACKS-001)
     CallbackSlot<RxEventSink> rx_event_sink_;  // setRxEventSink
     // Emits one event: the sink, then its kind's callback (INV-RX-EVENT-001).
     void emitRxEvent(const rx_event::RxEvent& event);

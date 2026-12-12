@@ -9,6 +9,10 @@
 // A burst group: the Group event carries exactly what the engine's last-group accessors return during
 // the group's view callback (the values the protocol binding read there until slice 5a): per-member
 // channel SNRs, EVMs, carriers, temporal CVs, fading evidence, the level verdict, the broadband reading.
+//
+// With decode threads (the GUI's and the TNC's receiver, INV-RX-THREAD-001, slice 5b): every event and
+// its view are delivered on ONE thread, the receiver's dispatcher - never the feeding thread, never a
+// decode thread - in the order the decoders produced them.
 
 #include "gui/modem/modem_engine.hpp"
 #include "protocol/connection_policy.hpp"
@@ -17,8 +21,13 @@
 #include "ultra/logging.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <mutex>
+#include <set>
+#include <thread>
 #include <random>
 #include <string>
 #include <variant>
@@ -292,11 +301,107 @@ void mcDpskLostFrame() {
           "a lost MC-DPSK frame carries its rung and its demodulation's evidence (none when its rung is unknown)");
 }
 
+// Feeds one chunk, then waits while the session decoder is more than half a second behind: as fast as
+// this build decodes (a sanitizer build decodes slower than real time; audio fed faster than it is
+// searched overflows the ring, and that is the machine's speed, not the receiver's verdict).
+void feedPaced(ModemEngine& rx, const float* samples, size_t n) {
+    rx.feedAudio(samples, n);
+    const float backlog_ms = rx.getDecoderStats().backlog_ms;
+    const int wait_ms = backlog_ms > 500.0f ? static_cast<int>(std::min(200.0f, backlog_ms / 4.0f)) : 2;
+    std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+}
+
+// The same lone frames through a receiver with decode threads: one delivery thread, in order.
+void asyncDeliveryOnOneThread() {
+    std::mt19937 rng(17);
+    constexpr Modulation kMod = Modulation::QPSK;
+    constexpr CodeRate kRate = CodeRate::R1_2;
+    ModemEngine tx;
+    tx.setLogPrefix("TX");
+    tx.setLocalCallsign(kLocal);
+    tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, kMod, kRate);
+    tx.setMcDpskSessionAddresses(v2::hashCallsign(kLocal), v2::hashCallsign(kPeer));
+    const int cw = tx.getFixedFrameCodewords();
+    const size_t cap = v2::getFixedFramePayloadCapacity(kRate, cw);
+
+    std::mutex mu;
+    std::string order;
+    int outcomes = 0;
+    std::set<std::thread::id> threads;
+    std::vector<Bytes> delivered;
+    const std::thread::id feeder = std::this_thread::get_id();
+    {
+        ModemEngine rx;
+        rx.setLogPrefix("RX");
+        // Audio arrives faster than real time: the verdict is the delivery thread, not this
+        // machine's decode speed (a decoder behind live sheds its backlog, LOAD-SHED).
+        rx.setRealTimeAudioForTesting(false);
+        rx.setSynchronousMode(false);
+        rx.setLocalCallsign(kPeer);
+        rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, kMod, kRate);
+        rx.setMcDpskSessionAddresses(v2::hashCallsign(kPeer), v2::hashCallsign(kLocal));
+        rx.crossConnectedWaveform(WaveformMode::OFDM_CHIRP, kMod, kRate, cw, 0, 0);
+        rx.setRxEventSink([&](const rx_event::RxEvent& e) {
+            std::lock_guard<std::mutex> lock(mu);
+            threads.insert(std::this_thread::get_id());
+            if (std::holds_alternative<rx_event::Frame>(e)) {
+                order += 'S';
+                ++outcomes;
+            } else if (std::holds_alternative<rx_event::FrameFailed>(e)) {
+                order += 'F';
+                ++outcomes;
+            }
+        });
+        rx.setRawDataCallback([&](const Bytes& data, bool, const SnrReading&) {
+            std::lock_guard<std::mutex> lock(mu);
+            threads.insert(std::this_thread::get_id());
+            order += 'V';
+            delivered.push_back(data);
+        });
+        constexpr int kClean = 3;
+        std::vector<Bytes> sent;
+        for (int k = 0; k <= kClean; ++k) {
+            const Bytes frame = v2::makeFixedDataFrame(kLocal, kPeer, static_cast<uint16_t>(1 + k),
+                                                       payloadBytes(cap, 40u + static_cast<uint32_t>(k)), kRate, cw)
+                                    .serialize();
+            if (k < kClean) sent.push_back(frame);
+            const auto air = onAir(tx.transmit(frame), rng, k == kClean ? 0.8 : 0.0);
+            // A radio's audio never stops: the frame, then noise until its outcome is delivered
+            // (each decode pass runs on new audio). Chunks of 20 ms, paced to the decoder.
+            constexpr size_t kChunk = 960;
+            for (size_t i = 0; i < air.size(); i += kChunk) {
+                feedPaced(rx, air.data() + i, std::min(kChunk, air.size() - i));
+            }
+            const double frac = in_band::noiseBandwidthHz() / 24000.0;
+            std::normal_distribution<float> g(0.0f, static_cast<float>(kNoiseRms / std::sqrt(frac)));
+            std::vector<float> noise(kChunk);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            for (;;) {
+                {
+                    std::lock_guard<std::mutex> lock(mu);
+                    if (outcomes > k) break;
+                }
+                if (std::chrono::steady_clock::now() > deadline) break;
+                for (float& v : noise) v = g(rng);
+                feedPaced(rx, noise.data(), noise.size());
+            }
+        }
+        std::lock_guard<std::mutex> lock(mu);
+        check(delivered == sent, "with decode threads every frame is delivered, its bytes intact");
+    }  // the engine stops its threads here: nothing is delivered after it is gone
+    std::printf("  async order %s on %zu thread(s)\n", order.c_str(), threads.size());
+    check(order == "SVSVSVF", "with decode threads the events arrive in decode order, each before its view (" +
+                                  order + ")");
+    check(threads.size() == 1 && threads.count(feeder) == 0,
+          "with decode threads every event and view runs on one thread, the receiver's dispatcher");
+}
+
 }  // namespace
 
 int main() {
     setLogLevel(LogLevel::WARN);
     loneFramesAndAFailedOne();
+    asyncDeliveryOnOneThread();
     groupCarriesWhatTheAccessorsRead();
     mcDpskLostFrame();
     std::printf("%s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);

@@ -50,18 +50,10 @@ std::unique_ptr<StreamingDecoder> ModemEngine::makeRxDecoder() {
 // the protocol switches to it first. The protocol's failure reports come only from the primary.
 // Called by makeRxDecoder only, on a decoder no thread runs yet.
 void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
+    // Capture (this decode thread): the decoder-side facts of a decoded frame; its delivery - the
+    // role rules, the session-state writes, the event - is dispatchFrame's (INV-RX-THREAD-001).
     decoder->setFrameCallback([this, decoder](const DecodeResult& result) {
         const bool delivered = result.success && !result.frame_data.empty();
-        if (!streaming_decoder_.isPrimary(decoder)) {
-            if (!delivered) {
-                return;
-            }
-            // DATA on the other waveform is the peer's traffic moving there; a control frame is
-            // delivered as it came (a late repeat must not move the session).
-            if (v2::isDataFrame(result.frame_type)) {
-                noteListenerDelivery(decoder);
-            }
-        }
         if (delivered && result.physical_turn_complete) {
             // The peer's turn is over: the other decoder's provisional air gate guards nothing
             // (BUG-LISTENER-GATE-HOLDS-MCDPSK-ACK) - drop it before this frame's ACK is decided.
@@ -70,51 +62,17 @@ void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
                 if (other != nullptr && other != decoder) other->notePeerTurnCompletedElsewhere();
             }
         }
+        // A listener's failures never reach the session (dispatchFrame drops them too).
+        if (!delivered && !streaming_decoder_.isPrimary(decoder)) return;
         // Update SNR/sync stats before delivering frame so downstream callbacks
         // (ProtocolEngine via raw_data_callback_) read fresh channel estimates.
         updateStats([&](LoopbackStats& s) {
             copyDecodeSnrMetrics(s, result);
             s.synced = result.success;
         });
-
-        // Only a frame of this station's peer sets the peer's CFO and handshake state (H8).
-        const bool peer_evidence = delivered && framePeerEvidence(result);
-        if (delivered) {
-            // The peer's CFO, from this frame, before it is delivered: delivering the CONNECT (or
-            // CONNECT_ACK) enters the session, and setConnected seeds the decoders' session CFO
-            // from peer_cfo_hz_ inside this call. Saved after delivery, every session would be
-            // seeded from the frame BEFORE the one that completed the handshake
-            // (BUG-HANDSHAKE-CFO-SEED-STALE: a 0.71-correlation PING read 5.95 Hz on a 7.30 Hz link,
-            // and the 1 Hz connected clamp then rejects every later 7.30 Hz chirp). Only an LDPC-verified frame speaks for the peer: a failed
-            // decode's chirp may be a false lock.
-            // A measured 0 Hz is a measurement: well-calibrated rigs sit within a fraction of a hertz,
-            // and a magnitude test here (or at the two seeding sites) would leave such a session with
-            // no reference at all (BUG-PEER-CFO-ZERO-SENTINEL).
-            if (peer_evidence && std::isfinite(result.cfo_hz)) {
-                peer_cfo_hz_ = result.cfo_hz;
-                peer_cfo_known_ = true;
-            }
-            if (peer_evidence && (result.frame_type == v2::FrameType::CONNECT ||
-                                  result.frame_type == v2::FrameType::CONNECT_ACK ||
-                                  result.frame_type == v2::FrameType::CONNECT_NAK)) {
-                // A handshake frame heard while not connected names the call's bandwidth, before the
-                // reply is built inside this delivery: the CONNECT opens the call on its chirp's
-                // bandwidth, and the CONNECT_ACK / CONNECT_NAK answers on the caller's.
-                if (!connected_ && streaming_decoder_.isPrimary(decoder)) {
-                    setCallNarrowband(decoder->getDetectedBandwidth() == BandwidthMode::NARROW);
-                }
-                peer_handshake_mfsk_.store(result.handshake_mfsk, std::memory_order_relaxed);
-                peer_handshake_fast_.store(result.handshake_fast, std::memory_order_relaxed);
-                if (result.frame_type != v2::FrameType::CONNECT) {
-                    handshake_connect_tx_count_.store(0, std::memory_order_relaxed);
-                }
-            }
-            if (const auto observer = decode_observer_.get()) (*observer)(result);
-            if (deliverFrame(result, *decoder)) {
-                notifyFrameParsed(result.frame_data, result.frame_type);
-            }
-        }
-        last_rx_complete_ms_ = clock_.ms();
+        PendingRx item = captureRx(PendingRx::Kind::Frame, decoder);
+        item.result = result;
+        postRx(std::move(item));
     });
 
     // A present frame that failed (the decoder's own presence proof; setFrameFailedCallback): its
@@ -123,24 +81,9 @@ void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
     // decode.fail journal line) never ran. A listener's failures are locks on the other waveform's
     // identical chirp, not this session's evidence.
     decoder->setFrameFailedCallback([this, decoder](const DecodeResult& result) {
-        if (!streaming_decoder_.isPrimary(decoder)) return;
-        char fields[224];
-        std::snprintf(fields, sizeof(fields),
-                      "{\"cw_ok\":%d,\"cw_failed\":%d,\"snr_db\":%.1f,"
-                      "\"snr_source\":\"%s\",\"mcdpsk\":%d}",
-                      result.codewords_ok, result.codewords_failed, result.snr_db,
-                      snrSourceToString(result.snr_source), result.decoded_mcdpsk ? 1 : 0);
-        ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "decode.fail", fields);
-        rx_event::FrameFailed failed;
-        failed.fading = result.frame_fading;
-        failed.channel = result.channel_snr;
-        failed.decoded_mcdpsk = result.decoded_mcdpsk;
-        failed.mcdpsk_mod = result.decoded_mcdpsk_mod;
-        failed.codewords_ok = result.codewords_ok;
-        failed.codewords_failed = result.codewords_failed;
-        failed.frame_evidence = result.frame_evidence;
-        failed.sync_correlation = result.sync_correlation;
-        emitRxEvent(failed);
+        PendingRx item = captureRx(PendingRx::Kind::FrameFailed, decoder);
+        item.result = result;
+        postRx(std::move(item));
     });
 
     // §14.27: forward a decoded interleaved burst (delivered as a unit) to the
@@ -150,93 +93,82 @@ void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
         [this, decoder](uint16_t group_seq, const std::vector<Bytes>& frames, bool all_ok,
                         float quality, uint16_t frame_mask,
                         uint8_t group_size, bool geometry_proven) {
-            if (!streaming_decoder_.isPrimary(decoder)) {
-                if (!all_ok && frame_mask == 0) {
-                    return;  // an empty group on the listener: the other waveform's chirp
-                }
-                noteListenerDelivery(decoder);
-            }
+            // An empty group on the listener is the other waveform's chirp (dispatchRx drops it).
+            if (!streaming_decoder_.isPrimary(decoder) && !all_ok && frame_mask == 0) return;
             updateStats([&](LoopbackStats& s) { s.synced = all_ok; });
             journalBurstGroupFrames(*decoder, group_seq, frame_mask, group_size);
-            {
-                // The group's per-frame metrics are this decoder's (groupDecoder()); the event takes
-                // them now, with the engine's accessors the protocol binding read during the group
-                // callback until slice 5a (INV-RX-EVENT-001), and the views still read them in scope.
-                const ModemEngine* const outer_engine = t_group_engine_;
-                StreamingDecoder* const outer_decoder = t_group_decoder_;
-                t_group_engine_ = this;
-                t_group_decoder_ = decoder;
-                rx_event::Group group;
-                group.group_seq = group_seq;
-                group.frames = frames;
-                group.all_ok = all_ok;
-                group.quality = quality;
-                group.frame_mask = frame_mask;
-                group.group_size = group_size;
-                group.geometry_proven = geometry_proven;
-                group.fading_index = getGroupFadingIndex();
-                group.ofdm_measured = hasLastOFDMBroadbandSNR();
-                if (group.ofdm_measured) {
-                    group.snr_db = getLastOFDMBroadbandSNR();
-                    group.snr_source = SNRSource::OFDM_BROADBAND;
-                } else {
-                    const LoopbackStats stats = getStats();
-                    group.snr_db = stats.snr_db;
-                    group.snr_source = stats.snr_source;
-                }
-                group.channel = getLastGroupChannelSnrFrames();
-                group.evm_snr = getLastGroupEvmSnrFrames();
-                group.carriers = getLastGroupFrameCarriers();
-                group.temporal_cv = getLastGroupTemporalCvFrames();
-                group.fading = getLastGroupFadingEvidenceFrames();
-                group.level_verdict = getRxLevelVerdict();
-                group.level_verdict_seq = getRxLevelVerdictSeq();
-                emitRxEvent(group);
-                t_group_engine_ = outer_engine;
-                t_group_decoder_ = outer_decoder;
+            // The group's evidence, read now off the decoder that delivered it (INV-RX-EVENT-001):
+            // its per-member metrics (groupDecoder() in this scope), its broadband reading and level
+            // verdict. Delivered by the dispatcher (INV-RX-THREAD-001), which runs the role rules.
+            PendingRx item = captureRx(PendingRx::Kind::Group, decoder);
+            const ModemEngine* const outer_engine = t_group_engine_;
+            StreamingDecoder* const outer_decoder = t_group_decoder_;
+            t_group_engine_ = this;
+            t_group_decoder_ = decoder;
+            rx_event::Group group;
+            group.group_seq = group_seq;
+            group.frames = frames;
+            group.all_ok = all_ok;
+            group.quality = quality;
+            group.frame_mask = frame_mask;
+            group.group_size = group_size;
+            group.geometry_proven = geometry_proven;
+            group.fading_index = getGroupFadingIndex();
+            group.ofdm_measured = decoder->hasLastOFDMBroadbandSNREstimate();
+            if (group.ofdm_measured) {
+                group.snr_db = decoder->getLastOFDMBroadbandSNREstimate();
+                group.snr_source = SNRSource::OFDM_BROADBAND;
+            } else {
+                const LoopbackStats stats = getStats();
+                group.snr_db = stats.snr_db;
+                group.snr_source = stats.snr_source;
             }
-            last_rx_complete_ms_ = clock_.ms();
+            group.channel = getLastGroupChannelSnrFrames();
+            group.evm_snr = getLastGroupEvmSnrFrames();
+            group.carriers = getLastGroupFrameCarriers();
+            group.temporal_cv = getLastGroupTemporalCvFrames();
+            group.fading = getLastGroupFadingEvidenceFrames();
+            group.level_verdict = decoder->getRxLevelVerdict();
+            group.level_verdict_seq = decoder->getRxLevelVerdictSeq();
+            item.event = std::move(group);
+            // Inline (synchronous mode) the delivery runs in this scope too.
+            postRx(std::move(item));
+            t_group_engine_ = outer_engine;
+            t_group_decoder_ = outer_decoder;
         });
 
     decoder->setDataSyncAcceptedCallback([this, decoder](float sync_correlation) {
-        if (!streaming_decoder_.isPrimary(decoder)) return;
-        emitRxEvent(rx_event::DataSyncAccepted{sync_correlation});
+        postRxEvent(decoder, rx_event::DataSyncAccepted{sync_correlation}, /*primary_only=*/true);
     });
 
     // The protocol's decoder callbacks: the failure reports only from the primary.
     decoder->setAnchoredBurstNoGroupCallback([this, decoder](bool payload_seen) {
-        if (!streaming_decoder_.isPrimary(decoder)) return;
-        emitRxEvent(rx_event::AnchoredNoGroup{payload_seen});
+        postRxEvent(decoder, rx_event::AnchoredNoGroup{payload_seen}, true);
     });
     decoder->setMcDpskMarginCallback([this, decoder](bool upper_rung_margin) {
-        if (!streaming_decoder_.isPrimary(decoder)) return;
-        emitRxEvent(rx_event::McDpskMargin{upper_rung_margin});
+        postRxEvent(decoder, rx_event::McDpskMargin{upper_rung_margin}, true);
     });
     decoder->setMcDpskGeometryCallback([this, decoder](int cw_count) {
-        if (!streaming_decoder_.isPrimary(decoder)) return;
-        emitRxEvent(rx_event::McDpskGeometry{cw_count});
+        postRxEvent(decoder, rx_event::McDpskGeometry{cw_count}, true);
     });
     decoder->setMcDpskFrameLostCallback([this, decoder](int modulation) {
-        if (!streaming_decoder_.isPrimary(decoder)) return;
-        emitRxEvent(rx_event::McDpskFrameLost{modulation});
+        postRxEvent(decoder, rx_event::McDpskFrameLost{modulation}, true);
     });
     // Any decoder that delivered the burst's frames: a listener's delivery moves the session
     // to its waveform (noteListenerDelivery), and those frames want their ACK as much.
-    decoder->setMcDpskBurstTailLostCallback([this](int frames_delivered) {
-        emitRxEvent(rx_event::McDpskBurstTailLost{frames_delivered});
+    decoder->setMcDpskBurstTailLostCallback([this, decoder](int frames_delivered) {
+        postRxEvent(decoder, rx_event::McDpskBurstTailLost{frames_delivered}, false);
     });
     decoder->setBurstOutcomeUnknownCallback([this, decoder]() {
-        if (!streaming_decoder_.isPrimary(decoder)) return;
-        emitRxEvent(rx_event::BurstOutcomeUnknown{});
+        postRxEvent(decoder, rx_event::BurstOutcomeUnknown{}, true);
     });
     decoder->setDescriptorModeChangeCallback(
         [this, decoder](Modulation mod, CodeRate rate, int cw_per_frame) {
-            if (!streaming_decoder_.isPrimary(decoder)) return;
-            emitRxEvent(rx_event::DescriptorModeChange{mod, rate, cw_per_frame});
+            postRxEvent(decoder, rx_event::DescriptorModeChange{mod, rate, cw_per_frame}, true);
         });
     // From every decoder (INV-DESC-WINDOW-001: the session has one ARQ).
-    decoder->setBurstWindowAnchorCallback([this](uint8_t epoch, uint16_t base_low) {
-        emitRxEvent(rx_event::BurstWindowAnchor{epoch, base_low});
+    decoder->setBurstWindowAnchorCallback([this, decoder](uint8_t epoch, uint16_t base_low) {
+        postRxEvent(decoder, rx_event::BurstWindowAnchor{epoch, base_low}, false);
     });
     // Dual-listen chirp hint: the MC-DPSK listener's chirp lock tells the OFDM primary where a
     // full-chirp frame began (its structure-only group search does not look for chirps).
@@ -309,8 +241,19 @@ void ModemEngine::setIdleReceiveReason(std::atomic<bool>& reason, bool active, c
               protocol::waveformModeToString(waveform_mode_));
 }
 
+// The idle receiver's thread: a decoded frame is captured with what its delivery reads off the idle
+// decoder, and delivered by the dispatcher (INV-RX-THREAD-001), in order with the session's outcomes:
+// the close-grace gate asks the protocol, which must have seen everything decoded before it.
 void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
     if (!r.success) return;  // frames are the session decoders' to deliver
+    if (r.frame_type != v2::FrameType::CONNECT) return;
+    PendingRx item = captureRx(PendingRx::Kind::IdleFrame, idle_rx_.get());
+    item.result = r;
+    postRx(std::move(item));
+}
+
+void ModemEngine::dispatchIdleFrame(PendingRx& item) {
+    const DecodeResult& r = item.result;
     if (r.frame_type == v2::FrameType::CONNECT && idle_rx_half_open_.load(std::memory_order_acquire)) {
         // The caller repeats the CONNECT whose ACK it missed: delivered as the session's decoders
         // would deliver it, mirroring its framing for the replayed ACK (as installDecoderCallbacks).
@@ -318,7 +261,7 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
                   log_prefix_.c_str(), protocol::waveformModeToString(waveform_mode_), r.snr_db);
         peer_handshake_mfsk_.store(r.handshake_mfsk, std::memory_order_relaxed);
         peer_handshake_fast_.store(r.handshake_fast, std::memory_order_relaxed);
-        deliverIdleReceiverFrame(r);
+        deliverIdleReceiverFrame(item);
         return;
     }
     if (r.frame_type != v2::FrameType::CONNECT || !idle_rx_close_grace_.load(std::memory_order_acquire)) {
@@ -328,7 +271,7 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
     // one), so the grace ends when it calls this station (the gate checks the destination).
     const auto cf = v2::ConnectFrame::deserialize(r.frame_data);
     if (!cf) return;
-    const bool narrow = idle_rx_->getDetectedBandwidth() == BandwidthMode::NARROW;
+    const bool narrow = item.detected_bandwidth == BandwidthMode::NARROW;
     LOG_MODEM(INFO, "[%s/idle] Close grace: %s CONNECT heard (SNR %.1f dB) - its sender is idle",
               log_prefix_.c_str(), narrow ? "narrowband" : "wideband", r.snr_db);
     // The grace ends first (the session's end resets the call's bandwidth and the CFO reference);
@@ -347,7 +290,7 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
     }
     peer_handshake_mfsk_.store(r.handshake_mfsk, std::memory_order_relaxed);
     peer_handshake_fast_.store(r.handshake_fast, std::memory_order_relaxed);
-    deliverIdleReceiverFrame(r);
+    deliverIdleReceiverFrame(item);
 }
 
 // A frame the idle receiver decoded, delivered with the evidence a session decoder's frame carries
@@ -357,7 +300,8 @@ void ModemEngine::onIdleReceiverFrame(const DecodeResult& r) {
 // and every such call opened on MC-DPSK 16-FSK-F at 28 dB. After the grace
 // the primary is fresh, so its physical-SNR ring then holds exactly this CONNECT's reading, as when
 // it decodes an idle CONNECT itself.
-void ModemEngine::deliverIdleReceiverFrame(const DecodeResult& r) {
+void ModemEngine::deliverIdleReceiverFrame(const PendingRx& item) {
+    const DecodeResult& r = item.result;
     updateStats([&](LoopbackStats& s) {
         copyDecodeSnrMetrics(s, r);
         s.synced = true;
@@ -368,7 +312,7 @@ void ModemEngine::deliverIdleReceiverFrame(const DecodeResult& r) {
     if (const auto observer = decode_observer_.get()) (*observer)(r);
     // The idle receiver decoded it: its fading reading rides the frame (the session decoder's was reset
     // by the close, BUG-IDLE-RECEIVER-CONNECT-NO-FADING).
-    if (idle_rx_ && deliverFrame(r, *idle_rx_)) notifyFrameParsed(r.frame_data, r.frame_type);
+    if (deliverFrame(r, item)) notifyFrameParsed(r.frame_data, r.frame_type);
 }
 
 // One pass of the idle receiver: decode, then drop its queue - what a reason asks for went through
@@ -382,7 +326,7 @@ void ModemEngine::processIdleReceiver() {
 }
 
 void ModemEngine::startRxIdleThread() {
-    if (!idle_rx_ || synchronous_mode_ || rx_idle_running_) return;
+    if (!idle_rx_ || synchronous_mode_ || rx_idle_running_ || rx_shutdown_) return;
     rx_idle_running_ = true;
     rx_idle_thread_ = std::thread([this] {
         // Not fed while inactive: processBuffer then waits on its own condition variable.
@@ -507,12 +451,189 @@ void ModemEngine::updateDualListen() {
 // role the object has (slot 0's is rx_decode_thread_).
 void ModemEngine::startRxListenerThread() {
     StreamingDecoder* decoder = streaming_decoder_.slot(1);
-    if (decoder == nullptr || synchronous_mode_ || rx_listener_running_) {
+    if (decoder == nullptr || synchronous_mode_ || rx_listener_running_ || rx_shutdown_) {
         return;
     }
     rx_listener_running_ = true;
     rx_listener_thread_ =
         std::thread([this, decoder] { rxDecodeLoopFor(decoder, rx_listener_running_); });
+}
+
+// ============================================================================
+// DELIVERY (the receiver's dispatcher, or inline in synchronous mode; INV-RX-THREAD-001)
+// ============================================================================
+
+ModemEngine::PendingRx ModemEngine::captureRx(PendingRx::Kind kind, StreamingDecoder* source) const {
+    PendingRx item;
+    item.kind = kind;
+    item.source = source;
+    item.emit_ms = clock_.ms();
+    if (source != nullptr) {
+        item.source_resets = source->explicitResets();
+        item.detected_bandwidth = source->getDetectedBandwidth();
+        item.source_fading_valid = source->hasLastFadingIndex();
+        if (item.source_fading_valid) item.source_fading = source->getLastFadingIndex();
+        item.doppler_score = source->getLastDopplerCoherenceScore();
+        item.doppler_hz = source->getLastMeasuredDopplerHz();
+        item.doppler_valid = source->getLastDopplerCoherenceValid();
+        item.source_substantive_ms = source->lastRxSubstantiveMs();
+        item.source_backstop_ms = source->lastAnchoredBackstopMs();
+    }
+    item.rx_sample = clock_.samples();
+    if (const StreamingDecoder* primary = streaming_decoder_.primary()) {
+        item.primary_substantive_ms = primary->lastRxSubstantiveMs();
+        item.primary_backstop_ms = primary->lastAnchoredBackstopMs();
+    } else {
+        item.primary_substantive_ms = item.primary_backstop_ms = -1000000;
+    }
+    return item;
+}
+
+void ModemEngine::postRxEvent(StreamingDecoder* source, rx_event::RxEvent event, bool primary_only) {
+    PendingRx item = captureRx(PendingRx::Kind::Event, source);
+    item.primary_only = primary_only;
+    item.event = std::move(event);
+    postRx(std::move(item));
+}
+
+void ModemEngine::dispatchRx(PendingRx& item) {
+    // An outcome of audio a reset has since discarded (the reset came with an earlier outcome's
+    // delivery): never delivered, as when delivery ran inside the decode pass the reset abandoned.
+    if (item.source != nullptr && item.source->explicitResets() != item.source_resets) {
+        LOG_MODEM(DEBUG, "[%s] RX dispatch: an outcome captured before a decoder reset - dropped",
+                  log_prefix_.c_str());
+        return;
+    }
+    if (item.kind == PendingRx::Kind::IdleFrame) {
+        dispatchIdleFrame(item);
+        return;
+    }
+    // The decode stamps the delivery answers with are the primary's as of capture, the primary
+    // being the decoder that is primary once the role rules below have run.
+    RxDispatchStamps stamps;
+    stamps.engine = this;
+    stamps.emit_ms = item.emit_ms;
+    const auto setStamps = [&] {
+        const bool from_source = streaming_decoder_.isPrimary(item.source);
+        stamps.substantive_ms = from_source ? item.source_substantive_ms : item.primary_substantive_ms;
+        stamps.backstop_ms = from_source ? item.source_backstop_ms : item.primary_backstop_ms;
+    };
+    setStamps();
+    RxDispatchStamps* const outer = t_rx_dispatch_;
+    t_rx_dispatch_ = &stamps;
+    switch (item.kind) {
+        case PendingRx::Kind::Frame:
+            dispatchFrame(item);
+            break;
+        case PendingRx::Kind::FrameFailed: {
+            // A listener's failures are locks on the other waveform's identical chirp.
+            if (!streaming_decoder_.isPrimary(item.source)) break;
+            const DecodeResult& result = item.result;
+            char fields[224];
+            std::snprintf(fields, sizeof(fields),
+                          "{\"cw_ok\":%d,\"cw_failed\":%d,\"snr_db\":%.1f,"
+                          "\"snr_source\":\"%s\",\"mcdpsk\":%d}",
+                          result.codewords_ok, result.codewords_failed, result.snr_db,
+                          snrSourceToString(result.snr_source), result.decoded_mcdpsk ? 1 : 0);
+            ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "decode.fail", fields);
+            rx_event::FrameFailed failed;
+            failed.fading = result.frame_fading;
+            failed.channel = result.channel_snr;
+            failed.decoded_mcdpsk = result.decoded_mcdpsk;
+            failed.mcdpsk_mod = result.decoded_mcdpsk_mod;
+            failed.codewords_ok = result.codewords_ok;
+            failed.codewords_failed = result.codewords_failed;
+            failed.frame_evidence = result.frame_evidence;
+            failed.sync_correlation = result.sync_correlation;
+            emitRxEvent(failed);
+            break;
+        }
+        case PendingRx::Kind::Group: {
+            const auto& group = std::get<rx_event::Group>(item.event);
+            if (!streaming_decoder_.isPrimary(item.source)) {
+                // An empty group on the listener: the other waveform's chirp.
+                if (!group.all_ok && group.frame_mask == 0) break;
+                noteListenerDelivery(item.source);
+                setStamps();
+            }
+            // In synchronous mode the views still read the group accessors in the group's scope.
+            const ModemEngine* const outer_engine = t_group_engine_;
+            StreamingDecoder* const outer_decoder = t_group_decoder_;
+            t_group_engine_ = this;
+            t_group_decoder_ = item.source;
+            emitRxEvent(item.event);
+            t_group_engine_ = outer_engine;
+            t_group_decoder_ = outer_decoder;
+            // After the protocol's reaction, as when the group was delivered in the decode pass: a
+            // reply rendered in it times the peer's release from the evidence before this group.
+            last_rx_complete_ms_ = clock_.ms();
+            break;
+        }
+        case PendingRx::Kind::Event:
+            if (item.primary_only && !streaming_decoder_.isPrimary(item.source)) break;
+            emitRxEvent(item.event);
+            break;
+        case PendingRx::Kind::IdleFrame:
+            break;
+    }
+    t_rx_dispatch_ = outer;
+}
+
+void ModemEngine::dispatchFrame(PendingRx& item) {
+    const DecodeResult& result = item.result;
+    const bool delivered = result.success && !result.frame_data.empty();
+    if (!streaming_decoder_.isPrimary(item.source)) {
+        if (!delivered) return;
+        // DATA on the other waveform is the peer's traffic moving there; a control frame is
+        // delivered as it came (a late repeat must not move the session).
+        if (v2::isDataFrame(result.frame_type)) {
+            noteListenerDelivery(item.source);
+            // The listener's frame moved the session: the stamps are its decoder's now.
+            if (t_rx_dispatch_ != nullptr && streaming_decoder_.isPrimary(item.source)) {
+                t_rx_dispatch_->substantive_ms = item.source_substantive_ms;
+                t_rx_dispatch_->backstop_ms = item.source_backstop_ms;
+            }
+        }
+    }
+    // Only a frame of this station's peer sets the peer's CFO and handshake state (H8).
+    const bool peer_evidence = delivered && framePeerEvidence(result);
+    if (delivered) {
+        // The peer's CFO, from this frame, before it is delivered: delivering the CONNECT (or
+        // CONNECT_ACK) enters the session, and setConnected seeds the decoders' session CFO
+        // from peer_cfo_hz_ inside this call. Saved after delivery, every session would be
+        // seeded from the frame BEFORE the one that completed the handshake
+        // (BUG-HANDSHAKE-CFO-SEED-STALE: a 0.71-correlation PING read 5.95 Hz on a 7.30 Hz link,
+        // and the 1 Hz connected clamp then rejects every later 7.30 Hz chirp). Only an LDPC-verified frame speaks for the peer: a failed
+        // decode's chirp may be a false lock.
+        // A measured 0 Hz is a measurement: well-calibrated rigs sit within a fraction of a hertz,
+        // and a magnitude test here (or at the two seeding sites) would leave such a session with
+        // no reference at all (BUG-PEER-CFO-ZERO-SENTINEL).
+        if (peer_evidence && std::isfinite(result.cfo_hz)) {
+            peer_cfo_hz_ = result.cfo_hz;
+            peer_cfo_known_ = true;
+        }
+        if (peer_evidence && (result.frame_type == v2::FrameType::CONNECT ||
+                              result.frame_type == v2::FrameType::CONNECT_ACK ||
+                              result.frame_type == v2::FrameType::CONNECT_NAK)) {
+            // A handshake frame heard while not connected names the call's bandwidth, before the
+            // reply is built inside this delivery: the CONNECT opens the call on its chirp's
+            // bandwidth, and the CONNECT_ACK / CONNECT_NAK answers on the caller's.
+            if (!connected_ && streaming_decoder_.isPrimary(item.source)) {
+                setCallNarrowband(item.detected_bandwidth == BandwidthMode::NARROW);
+            }
+            peer_handshake_mfsk_.store(result.handshake_mfsk, std::memory_order_relaxed);
+            peer_handshake_fast_.store(result.handshake_fast, std::memory_order_relaxed);
+            if (result.frame_type != v2::FrameType::CONNECT) {
+                handshake_connect_tx_count_.store(0, std::memory_order_relaxed);
+            }
+        }
+        if (const auto observer = decode_observer_.get()) (*observer)(result);
+        if (deliverFrame(result, item)) {
+            notifyFrameParsed(result.frame_data, result.frame_type);
+        }
+    }
+    // After the protocol's reaction (see the Group case in dispatchRx).
+    last_rx_complete_ms_ = clock_.ms();
 }
 
 // A listener decoded something: the peer is on the listener's waveform. Report it before the frame

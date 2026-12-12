@@ -13,6 +13,59 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: the receiver's outcomes are delivered on one thread, in decode order (Layer 5 slice 5b, INV-RX-THREAD-001)
+
+**What was wrong:** each decode thread ran the protocol inside its own decode pass. The primary's and the
+dual-listen listener's threads entered the protocol concurrently, serialised only by its mutex in whatever
+order the locks fell. A decode pass stalled while the protocol rendered a reply. Session state one decode
+thread wrote (the peer's CFO, the call's bandwidth, the handshake framing) raced the other thread's
+delivery. The idle receiver's CONNECT ran the close-grace gate and the call on its own thread, ahead of
+outcomes the session's decoders had already produced.
+
+**What changed:**
+- A decode thread now only CAPTURES an outcome (`ModemEngine::captureRx`, `PendingRx`) and posts it
+  (`postRx`). The capture holds the result plus what its delivery reads off the decoder that produced it,
+  read at once:
+  - detected bandwidth, fading index and Doppler verdict;
+  - a group's per-member evidence, broadband reading and level verdict, read off the decoder that
+    delivered it (until now the engine's accessors read the primary);
+  - the decode stamps of that decoder and of the primary;
+  - the decoder's count of explicit resets.
+- One dispatcher thread per engine (`rxDispatchLoop`, started with the decode thread) delivers the
+  outcomes in the order they were posted (`dispatchRx`, `dispatchFrame`, `dispatchIdleFrame`). It runs the
+  role rules, the frame's session-state writes, the address filter and the event (INV-RX-EVENT-001).
+  `last_rx_complete_ms_` is stamped after the protocol's reaction, as before.
+- During a delivery, `lastRxSubstantiveMs` and `lastAnchoredBackstopMs` answer the delivered outcome's
+  stamps. The deferred tone ACK and the backstop re-confirm (INV-TONE-ACK-005) judge the decode that
+  produced the ACK, not what the decoders heard while it waited in the queue.
+- An outcome captured before its decoder's `reset()` is not delivered (the decode pass that reset abandoned
+  never delivered it). An overflow's discard keeps what was decoded (`StreamingDecoder::explicitResets`).
+- `applyPendingConnectedOFDMMode` keeps the decoder state for a request equal to what it runs while a
+  group is collected (`descriptor_follow_through`). The protocol's reaction to a descriptor's mode hop can
+  now arrive after the descriptor channel has applied it; a rebuild there would drop the group in flight.
+- The binding reads the frame's own MC-DPSK rung (`frame.mcdpsk_mod`), not the decoder's latest.
+- `~ModemEngine` ends the deliveries first: it drops what is queued and refuses new work, so a delivered
+  CONNECT can no longer start the listener behind the stops. Then it stops the decode threads.
+  `setSynchronousMode(true)` stops the decode threads, then delivers what is queued.
+- Synchronous mode (tests, tools, replay) delivers inline, so its outputs are unchanged.
+- The one deliberate difference: a listener's control frame and an idle-receiver CONNECT carry the Doppler
+  verdict of the decoder that decoded them; before, they carried the primary's last one.
+- The tone-ACK callback (on the feeder) and the queries stay synchronous.
+
+**Verification:**
+- TX golden: IDENTICAL (238 cases).
+- Replay corpus: IDENTICAL (synchronous path).
+- ctest: 254/254.
+- New CTest `RxEventStream` `asyncDeliveryOnOneThread`: with decode threads, every event and view runs on
+  one thread (not the feeder), in decode order (`SVSVSVF`), and every frame is delivered.
+  - The test feeds noise between frames: a decode pass runs on new audio, and a radio's audio never stops.
+  - It paces its feed to the decoder's backlog (`getDecoderStats().backlog_ms`), so a sanitizer build
+    that decodes slower than real time is not overrun.
+- TSan: 0 races in `ResetFeedRace*` (all 11 modes), `RxEventStream` (incl. the async case) and
+  `DualListenEngine`.
+- GUI A/B against 5a (dab0cf1a), 3 seeds: AWGN 20, Good 10, Good 3, 500 Hz AWGN 15, a -3 dB dip (follow
+  crossing); TNC reconnect, 2 seeds. The results are recorded when it completes.
+
 ## 2026-12-11: the receiver's output is one event stream; a present failed frame is reported (Layer 5 slice 5a, INV-RX-EVENT-001)
 
 **What was wrong:** the receiver reached the protocol through 13 callbacks, and the binding

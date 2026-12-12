@@ -2993,7 +2993,7 @@ after). The idle receiver's one callback (`onIdleReceiverFrame`) is installed wh
 creates it, before its thread starts. Nothing reassigns them afterwards. What varies is decided at CALL time
 by the lambda:
 - the decoder's role: `streaming_decoder_.isPrimary(decoder)` (a role flip, `RxDecoderPair::flip`, moves no
-  callback);
+  callback), read where the outcome is DELIVERED (`dispatchRx`, INV-RX-THREAD-001), not where it is captured;
 - the protocol's target: the receiver's event sink (`setRxEventSink`, INV-RX-EVENT-001) and each per-kind
   view (`setRawDataCallback`, `setBurstGroupCallback`, `setAnchoredBurstNoGroupCallback`, ...
   `setDecodeObserver`, `setStatusCallback`, `setCloseGraceCallGate`) is a `CallbackSlot` (`src/gui/modem/callback_slot.hpp`): set() publishes an
@@ -3035,8 +3035,8 @@ carries the evidence its consumer reads, captured where it is emitted:
   the channel let through);
 - the rest (waveform observed, data sync, anchored-no-group, outcome unknown, the MC-DPSK rate evidence,
   descriptor mode change, window anchor) carry their callbacks' arguments.
-Events are delivered on the thread that produced them, in the order the per-kind callbacks fired before
-(a frame: its waveform, then its bytes; a listener's frame: `WaveformObserved`, then the frame).
+Events are delivered in the order the per-kind callbacks fired before (a frame: its waveform, then its bytes;
+a listener's frame: `WaveformObserved`, then the frame), on the receiver's dispatcher (INV-RX-THREAD-001).
 
 **Why:** until 2026-12-11 the binding read a group's evidence off the engine DURING the group callback,
 through accessors valid only inside it, and the frame's coherence verdict off the primary decoder: an outcome
@@ -3052,6 +3052,48 @@ evidence its consumer needs inside it; a consumer never reads an engine accessor
 a callback. CTest `RxEventStream` (each frame reaches the sink before its view, the Group event equals the
 accessors in scope, a present OFDM and MC-DPSK failure reach the sink as `FrameFailed`), `ResetFeedRaceCallbacks`
 (the sink re-installed while both decoders run).
+
+### INV-RX-THREAD-001: the receiver's outcomes are delivered on one thread, in decode order (2026-12-11)
+**Rule:** a decode thread (the primary's, the dual-listen listener's, the idle receiver's) never runs the
+protocol. It CAPTURES an outcome (`ModemEngine::captureRx`, `modem_dual_listen.cpp`): the result, plus
+everything its delivery reads off the decoder that produced it, read NOW - the detected bandwidth, the
+fading index, the Doppler verdict, a group's per-member evidence, broadband reading and level verdict, the
+decode stamps (`lastRxSubstantiveMs`, `lastAnchoredBackstopMs`) of that decoder and of the primary, the
+decoder's explicit-reset count - and posts it (`postRx`). The receiver's dispatcher (`rxDispatchLoop`, one
+thread per engine, started with the decode thread) DELIVERS each in the order posted (`dispatchRx`):
+- the decoder-role rules: a listener's failures and empty groups are dropped, a listener's DATA frame or
+  group moves the session first (`noteListenerDelivery`), the failure reports are the primary's only;
+- the session-state writes a frame makes: the peer's CFO, the call's bandwidth, the handshake framing;
+- the address filter and the event (`deliverFrame`, `emitRxEvent`), then `last_rx_complete_ms_`;
+- the idle receiver's CONNECT (the half-open repeat, the close grace's gate and call).
+During a delivery `lastRxSubstantiveMs()` answers the captured stamp and `lastAnchoredBackstopMs()` the
+captured stamp shifted by the delivery's lag (its AGE is the one at capture): the decode that produced the
+outcome, not what the decoders heard while it waited. An outcome captured before its decoder's `reset()`
+(a reset that came with an earlier outcome's delivery, or an operator discard) is not delivered, as the
+decode pass the reset abandoned never delivered it; an overflow's discard keeps what was decoded. In
+synchronous mode (`setSynchronousMode(true)`: tests, tools, replay) `postRx` delivers inline, on the
+thread driving `processRxBuffer`. Shutdown: `~ModemEngine` ends the deliveries first (queued outcomes are
+dropped, the one in flight finishes; nothing is delivered or started after it), then stops the decode
+threads; `setSynchronousMode(true)` stops the decode threads, then delivers what is queued.
+The tone-ACK callback (on the feeder) and the queries (the tone-ACK acceptance predicate, the in-flight
+span, the rx-activity query) stay synchronous.
+
+**Why:** until 2026-12-11 each decode thread ran the protocol inside its decode pass: the primary's and the
+listener's threads entered the protocol concurrently (serialised only by its mutex, in whatever order the
+locks fell), a decode pass stalled while the protocol rendered a reply, and session state written by one
+decode thread (the peer's CFO, the call's bandwidth) raced the other's delivery. One delivery thread puts
+every receive reaction in decode order on one thread. Queuing moves the delivery after the decode pass, so
+everything the delivery reads off a decoder is captured with the outcome: read at delivery it would be a
+later frame's (a role flip, a new frame's Doppler, a newer backstop stamp, the next MC-DPSK rung).
+A descriptor's mode hop requested by the protocol now lands after the decoder has applied it on the
+descriptor channel: `applyPendingConnectedOFDMMode` keeps the decoder state for a request equal to what it
+runs while the group is collected (`descriptor_follow_through`), as it did for an adopted rung.
+
+**Check:** a new outcome is captured on the decode thread with every decoder-side fact its delivery needs
+(`PendingRx`) and posted; the role rules and session-state writes go in `dispatchRx`/`dispatchFrame`. Never
+read a decoder's "last" accessor during a delivery. Never stop the dispatcher from a delivery
+(`stopRxDispatchThread` refuses its own thread). CTest `RxEventStream` (`asyncDeliveryOnOneThread`: every
+event and view on one thread, not the feeder, in decode order), `ResetFeedRace*` under TSan.
 
 ### INV-MFSK-TONE-TEMPORAL-001: the 16-FSK temporal fading term is each tone's variation about its own mean (2026-12-11)
 **Rule:** `updateMfskFadingIndices` (`src/psk/multi_carrier_dpsk.cpp`) measures the temporal term on the decided

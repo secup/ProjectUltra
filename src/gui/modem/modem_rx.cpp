@@ -26,6 +26,8 @@ void ModemEngine::setSynchronousMode(bool enabled) {
         stopRxIdleThread();
         stopRxListenerThread();
         stopRxDecodeThread();
+        // What they captured is delivered, then outcomes are delivered inline (INV-RX-THREAD-001).
+        stopRxDispatchThread(/*drain=*/true);
         LOG_MODEM(INFO, "[%s] Synchronous RX mode enabled (no decode thread)", log_prefix_.c_str());
     } else {
         // Restart decode threads for async operation
@@ -74,9 +76,76 @@ void ModemEngine::processRxBuffer() {
     }
 }
 
-void ModemEngine::startRxDecodeThread() {
-    if (rx_decode_running_ || synchronous_mode_) return;
+// ============================================================================
+// THE RECEIVER'S DISPATCHER (INV-RX-THREAD-001, Layer 5 slice 5b)
+// ============================================================================
+// One thread delivers every outcome the decode threads capture, in the order they were posted: the
+// protocol's reaction to the receiver runs on it, never on a decode thread (which kept decoding
+// while the protocol rendered a reply under its mutex, or stalled behind it).
 
+void ModemEngine::postRx(PendingRx&& item) {
+    if (rx_shutdown_.load()) return;  // the engine is being destroyed
+    {
+        std::lock_guard<std::mutex> lock(rx_dispatch_mutex_);
+        if (rx_dispatch_running_) {
+            rx_dispatch_queue_.push_back(std::move(item));
+            rx_dispatch_cv_.notify_one();
+            return;
+        }
+    }
+    // No dispatcher (synchronous mode, or no decode thread yet): delivered here, as the caller of
+    // processRxBuffer would see it.
+    dispatchRx(item);
+}
+
+void ModemEngine::startRxDispatchThread() {
+    std::lock_guard<std::mutex> lock(rx_dispatch_mutex_);
+    if (rx_dispatch_running_ || rx_shutdown_) return;
+    rx_dispatch_running_ = true;
+    rx_dispatch_stop_ = false;
+    rx_dispatch_thread_ = std::thread(&ModemEngine::rxDispatchLoop, this);
+    rx_dispatch_thread_id_ = rx_dispatch_thread_.get_id();
+}
+
+void ModemEngine::stopRxDispatchThread(bool drain) {
+    {
+        std::lock_guard<std::mutex> lock(rx_dispatch_mutex_);
+        if (!rx_dispatch_running_) return;
+        if (std::this_thread::get_id() == rx_dispatch_thread_id_) {
+            // A delivery cannot stop its own thread (it would join itself).
+            LOG_MODEM(ERROR, "[%s] RX dispatcher: stop requested from its own thread - ignored",
+                      log_prefix_.c_str());
+            return;
+        }
+        rx_dispatch_stop_ = true;
+        if (!drain) rx_dispatch_queue_.clear();
+        rx_dispatch_cv_.notify_all();
+    }
+    if (rx_dispatch_thread_.joinable()) rx_dispatch_thread_.join();
+    std::lock_guard<std::mutex> lock(rx_dispatch_mutex_);
+    rx_dispatch_running_ = false;
+    rx_dispatch_thread_id_ = std::thread::id{};
+    rx_dispatch_queue_.clear();
+}
+
+void ModemEngine::rxDispatchLoop() {
+    for (;;) {
+        PendingRx item;
+        {
+            std::unique_lock<std::mutex> lock(rx_dispatch_mutex_);
+            rx_dispatch_cv_.wait(lock, [this] { return rx_dispatch_stop_ || !rx_dispatch_queue_.empty(); });
+            if (rx_dispatch_queue_.empty()) return;  // stop requested, nothing left to deliver
+            item = std::move(rx_dispatch_queue_.front());
+            rx_dispatch_queue_.pop_front();
+        }
+        dispatchRx(item);
+    }
+}
+
+void ModemEngine::startRxDecodeThread() {
+    if (rx_decode_running_ || synchronous_mode_ || rx_shutdown_) return;
+
+    startRxDispatchThread();  // before the first outcome can be captured
     rx_decode_running_ = true;
     rx_decode_thread_ = std::thread(&ModemEngine::rxDecodeLoop, this);
     LOG_MODEM(INFO, "[%s] RX decode thread started", log_prefix_.c_str());

@@ -1516,6 +1516,23 @@ void StreamingDecoder::applyPendingConnectedOFDMMode() {
                   log_prefix_.c_str(), modulationToString(mod), codeRateToString(rate));
         return;
     }
+    // The same follow-through of a descriptor's mode hop, landing while the group it announced is
+    // being collected (the protocol reacts to the descriptor on the receiver's dispatcher,
+    // INV-RX-THREAD-001, so its request can reach this boundary after the descriptor channel has
+    // applied the hop): the decoder already runs exactly this, and a rebuild here would drop the
+    // group's warm timing and its members in flight.
+    const bool descriptor_follow_through =
+        descriptor_group_size_locked_ && connected_ && mode == mode_ && waveform_ &&
+        mod == current_modulation_ && rate == code_rate_ &&
+        ofdm_carriers_ == static_cast<int>(config.num_carriers) &&
+        waveform_->getPilotSpacing() == static_cast<int>(config.pilot_spacing);
+    if (descriptor_follow_through) {
+        LOG_MODEM(INFO,
+                  "[%s] StreamingDecoder: session follows the descriptor's %s %s while its group is "
+                  "collected - decoder state kept",
+                  log_prefix_.c_str(), modulationToString(mod), codeRateToString(rate));
+        return;
+    }
     dropRungTrialLocked();
 
     // FIXED-GRID: a connected same-grid OFDM reconfig (mode-hop that
@@ -1774,6 +1791,7 @@ std::shared_ptr<const audio::NoiseFloorShape> StreamingDecoder::noiseFloorBefore
 void StreamingDecoder::reset(bool reset_doppler_coherence) {
     // Increment generation BEFORE acquiring lock - any ongoing search will see new value
     reset_generation_.fetch_add(1);
+    explicit_resets_.fetch_add(1, std::memory_order_acq_rel);
 
     std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
 

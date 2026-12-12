@@ -112,8 +112,11 @@ inline void wireModemToProtocol(ModemEngine& modem,
             }
             // MC-DPSK rate change: the receiver's controller needs the constellation of the
             // frame BEFORE onRxData, which may emit the end-of-turn ACK carrying its command.
+            // The rung is the frame's own (its decoder's latch when it decoded; the dispatcher
+            // delivers it after later frames may have moved the latch, INV-RX-THREAD-001).
             if (modem.getWaveformMode() == protocol::WaveformMode::MC_DPSK) {
-                protocol.noteRxMcDpskModulation(modem.lastMcDpskRxModulation());
+                protocol.noteRxMcDpskModulation(frame.decoded_mcdpsk ? frame.mcdpsk_mod
+                                                                     : modem.lastMcDpskRxModulation());
             }
             // A CONNECT to this station opens the call on its chirp's bandwidth (the modem took it
             // from the decoder that heard it, before this delivery): the CONNECT_ACK and the

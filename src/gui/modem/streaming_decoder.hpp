@@ -678,6 +678,9 @@ public:
     void stampAnchoredBackstop() const { last_anchored_backstop_ms_.store(clockMs()); }
     bool hasLastPhysicalSnr() const { return last_physical_snr_valid_.load(); }
     // MC-DPSK rate change: the constellation the last decoded MC-DPSK frame used.
+    // reset() calls so far (any thread). Not the overflow's discards, which keep what was decoded:
+    // the receiver's dispatcher drops an outcome captured before a reset (INV-RX-THREAD-001).
+    uint32_t explicitResets() const { return explicit_resets_.load(std::memory_order_acquire); }
     Modulation lastMcDpskRxModulation() const {
         return static_cast<Modulation>(last_mc_dpsk_rx_modulation_.load(std::memory_order_relaxed));
     }
@@ -1849,6 +1852,7 @@ private:
     // Reset generation counter - incremented on reset(), checked after slow operations
     // to detect if state was reset mid-operation (e.g., during correlation)
     std::atomic<uint32_t> reset_generation_{0};
+    std::atomic<uint32_t> explicit_resets_{0};  // reset() calls only (explicitResets)
 
     // Audio-activity instrumentation: independent of chirp-search, observes
     // RMS transitions in the incoming sample stream. Each high-RMS arrival is

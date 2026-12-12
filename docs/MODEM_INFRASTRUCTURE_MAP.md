@@ -42,7 +42,9 @@ engine decoder's `std::function` callbacks are installed once, before its thread
 output (INV-RX-EVENT-001, 2026-12-11) is one event stream, `rx_event::RxEvent` (`rx_event.hpp`) through
 `ModemEngine::emitRxEvent` (`modem_rx_decode.cpp`): the sink the protocol binding installs
 (`setRxEventSink`), then the per-kind views; each event carries its evidence (a frame its reading, a group
-its members', a present failed frame its own, `FrameFailed`). Note:
+its members', a present failed frame its own, `FrameFailed`). The decode threads capture outcomes and one
+dispatcher thread per engine delivers them in decode order (INV-RX-THREAD-001, `captureRx` / `postRx` /
+`dispatchRx` in `modem_dual_listen.cpp`, `rxDispatchLoop` in `modem_rx.cpp`; inline in synchronous mode). Note:
 `modem_rx_decode.cpp` is **not** DSP — it's post-decode delivery/routing only.
 
 | Stage | Purpose | Where | When | Class |
@@ -1023,7 +1025,13 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    (MC-DPSK)); the engine's old failure branch in the frame callback, which never ran (the decoder calls the
    frame callback only for decoded frames), went with it, so the `decode.fail` journal line now appears.
    `StreamingDecoder::readMcDpskFrameFading` is the one MC-DPSK evidence read (`populateDecodeMetrics` and
-   the failed-frame report). Next: slice 5b, the stream drained by one protocol thread.
+   the failed-frame report). Slice 5b (2026-12-11, INV-RX-THREAD-001): the stream is delivered on one
+   thread, the receiver's dispatcher (`rxDispatchLoop`); the decode threads capture each outcome with its
+   decoder-side evidence (`PendingRx`) and post it, the role rules and the frame's session-state writes run
+   at delivery (`dispatchRx`, `dispatchFrame`, `dispatchIdleFrame`); `lastRxSubstantiveMs` /
+   `lastAnchoredBackstopMs` answer the delivered outcome's stamps; a decoder keeps its state for a mode
+   request equal to what it runs mid-group (`descriptor_follow_through`); `~ModemEngine` ends deliveries
+   before it stops the decode threads.
 
 **Consolidate (duplication, not dead):**
 4b. **Frame-airtime closed form — DONE 2026-07-28, 2→1.** `OFDMChirpWaveform::getMinSamplesForCWCount`

@@ -89,6 +89,12 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
 }
 
 ModemEngine::~ModemEngine() {
+    // The receiver's deliveries end first (INV-RX-THREAD-001): what is queued is dropped (its
+    // consumers may be gone), a delivery in flight finishes, and from here every outcome a decode
+    // thread still captures is dropped and no receive thread is started (a delivered CONNECT would
+    // start the dual-listen listener behind the stops below).
+    rx_shutdown_.store(true);
+    stopRxDispatchThread(/*drain=*/false);
     stopRxIdleThread();
     stopRxListenerThread();
     stopRxDecodeThread();
@@ -1338,10 +1344,17 @@ Modulation ModemEngine::lastMcDpskRxModulation() const {
 }
 
 int64_t ModemEngine::lastRxSubstantiveMs() const {
+    // During an outcome's delivery: the decode that produced it (INV-RX-THREAD-001).
+    if (t_rx_dispatch_ != nullptr && t_rx_dispatch_->engine == this) return t_rx_dispatch_->substantive_ms;
     return streaming_decoder_ ? streaming_decoder_->lastRxSubstantiveMs() : -1000000;
 }
 
 int64_t ModemEngine::lastAnchoredBackstopMs() const {
+    // During an outcome's delivery: the backstop's AGE as of the outcome's capture, on the live
+    // clock (now - stamp reads what it read when delivery ran inside the decode pass).
+    if (t_rx_dispatch_ != nullptr && t_rx_dispatch_->engine == this) {
+        return t_rx_dispatch_->backstop_ms + (clock_.ms() - t_rx_dispatch_->emit_ms);
+    }
     return streaming_decoder_ ? streaming_decoder_->lastAnchoredBackstopMs() : -1000000;
 }
 
