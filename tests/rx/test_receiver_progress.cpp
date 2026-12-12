@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -8,6 +9,7 @@
 #include "air.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "phy/symbol_grid.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sim/random.hpp"
 #include "sync/chirp.hpp"
@@ -111,6 +113,62 @@ ULTRA_TEST(decidedThroughNeverPromisesAFrameThatComesLater) {
             promised = now;
         }
         CHECK(promised > static_cast<SampleTime>(sent.frame_starts.back() + heard.delay));
+    }
+}
+
+// A frame's event has come by the push that takes the stream to its last symbol's end plus
+// decisionLag(), for frames ending at different offsets within a decision step.
+ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
+    for (const RobustShape& shape : kShapes) {
+        for (const double gap_s : {1.0, 1.013}) {
+            Transmission sent;
+            test::appendFrame(sent, shape.modulation, shape.code, gap_s, 70);
+            // The last symbol's end (the rendered frame goes on with the peak control's tail).
+            const std::size_t frame_end =
+                sent.frame_starts[0] +
+                2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
+                phy::robustSymbols(shape.modulation, shape.code.air_bits) *
+                    phy::kRobustSymbolSamples;
+            sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(2.0 * kSampleRateHz),
+                              0.0F);
+            const Heard heard = test::overTheAir(sent.audio, Air{});
+            RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+            const auto by = static_cast<std::size_t>(
+                static_cast<SampleTime>(frame_end + heard.delay) + receiver.decisionLag());
+            std::vector<RxEvent> events;
+            receiver.push(std::span(heard.audio).first(by), events);
+            CHECK(decoded(events) == sent.infos);
+        }
+    }
+}
+
+// A reception refused under one acceptance is never joined with a frame judged by the next. One
+// 16-FSK frame sent three times at -15 dB decodes at its second copy, joined with the first. With a
+// new acceptance from the second copy's chirp, the first is forgotten: the second is refused alone
+// and the frame decodes at its third copy, joined with the second only.
+ULTRA_TEST(aNewAcceptanceForgetsEarlierRefusals) {
+    Transmission sent;
+    for (int copy = 0; copy < 3; ++copy)
+        test::appendFrame(sent, Modulation::Fsk16, kShapes[0].code, 1.0, 77);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -15.0, .seed = 6});
+    const std::size_t second = sent.frame_starts[1] + heard.delay;
+    const std::size_t third = sent.frame_starts[2] + heard.delay;
+    for (const bool renew : {false, true}) {
+        RobustReceiver receiver(sync::kWideChirp, kShapes, only(sent.infos[0]));
+        std::vector<RxEvent> events;
+        receiver.push(std::span(heard.audio).first(second), events);
+        if (renew) receiver.setAcceptance(only(sent.infos[0]), static_cast<SampleTime>(second));
+        receiver.push(std::span(heard.audio).subspan(second), events);
+        receiver.finish(events);
+        std::vector<const RxEvent*> joined;
+        for (const RxEvent& event : events) {
+            if (event.kind == RxEventKind::FrameDecoded) joined.push_back(&event);
+        }
+        CHECK(joined.size() == 1);
+        if (joined.size() != 1) continue;
+        const auto expected = static_cast<double>(renew ? third : second);
+        CHECK(std::abs(static_cast<double>(joined[0]->evidence.start) - expected) < 100.0);
+        CHECK(joined[0]->copies == 2);
     }
 }
 

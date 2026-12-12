@@ -49,6 +49,11 @@ class RobustReceiver {
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
     // to start by then with no event is missing, not late. Never decreases.
     SampleTime decidedThrough() const;
+    // A frame whose last symbol ends at stream sample e has had its event by the push that takes
+    // the stream to e + decisionLag(): the analytic filter's delay, one decision step, and the
+    // sample the frame's fractional start may need. Stream samples only; the decode's CPU time
+    // is the caller's to bound.
+    SampleTime decisionLag() const;
 
     // The next received audio. Appends an event for each frame whose last shape has arrived.
     void push(std::span<const float> audio, std::vector<RxEvent>& events);
