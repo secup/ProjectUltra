@@ -14,6 +14,7 @@
 #include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
+#include "session/call_control.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine {
@@ -183,6 +184,25 @@ SampleTime firstOwn(const OnAir& station, std::size_t from) {
 }
 
 }  // namespace
+
+ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
+    // The supported envelope: 200 ms card buffers each way, 2048-sample periods, the decode bound,
+    // and a 500 ms CAT command with a 30 ms T/R switch, or a 500 ms VOX attack.
+    StationSettings ptt = settingsFor("W1AW", 1);
+    ptt.keying.input_latency = 9600;
+    ptt.keying.output_latency = 9600;
+    ptt.keying.command_latency = 24000;
+    ptt.keying.tx_delay = 1440;
+    CHECK(answerLateness(ptt, 2048) <= session::kMaxAnswerLateness);
+    StationSettings vox = ptt;
+    vox.keying.method = audio::KeyingMethod::Vox;
+    vox.keying.vox_attack = 24000;
+    CHECK(answerLateness(vox, 2048) <= session::kMaxAnswerLateness);
+    // Each term counts: a second of capture delay alone leaves the envelope.
+    StationSettings beyond = ptt;
+    beyond.keying.input_latency = 48000;
+    CHECK(answerLateness(beyond, 2048) > session::kMaxAnswerLateness);
+}
 
 ULTRA_TEST(twoStationsConnect) {
     OnAir a(settingsFor("VE2ABC", 1));

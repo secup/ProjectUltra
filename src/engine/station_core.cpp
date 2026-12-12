@@ -92,7 +92,6 @@ struct StationCore::Impl {
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
     void followAcceptance(SampleTime from);
     void startSession(SampleTime period);
-    SampleTime answerLateness(SampleTime period) const;
 
     StationSettings settings;
     wire::StationHash me;
@@ -120,14 +119,12 @@ StationCore::Impl::Impl(const StationSettings& s)
       shapes(controlShapes()),
       receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)) {}
 
-// How late after its not_before this station's answer can start on the air, at worst: the chirp
-// reaches the card input_latency late, the receiver decides it a step and the analytic delay after
-// its end, control sees it decode_bound and up to a period later; then Playout keys in the next
-// period, the radio needs its key lead, and the audio its output latency.
-SampleTime StationCore::Impl::answerLateness(SampleTime period) const {
+SampleTime answerLateness(const StationSettings& settings, SampleTime period) {
     const audio::KeyingTiming& k = settings.keying;
+    const bool vox = k.method == audio::KeyingMethod::Vox;
+    // Until the chirp: the PTT command and the T/R switch, or the lead-in the VOX swallows.
     const SampleTime key_up =
-        std::max(k.command_latency + k.tx_delay, k.vox_attack + kVoxLeadInMargin);
+        vox ? k.vox_attack + kVoxLeadInMargin : k.command_latency + k.tx_delay;
     return k.input_latency + kReceiverStep + kAnalyticDelayBound + settings.decode_bound +
            2 * period + key_up + k.output_latency;
 }
@@ -139,7 +136,7 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.deaf_after = audio::deafAfterBound(settings.keying, period);
     // The caller cannot know its peer's timing: both keep to the protocol's envelope.
     call.reply_slack = session::kMaxAnswerLateness;
-    assert(answerLateness(period) <= session::kMaxAnswerLateness);
+    assert(answerLateness(settings, period) <= session::kMaxAnswerLateness);
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
     followAcceptance(0);

@@ -58,6 +58,14 @@ struct StationEvent {
     rx::FrameEvidence evidence;
 };
 
+// How late after its not_before this station's answer can start its chirp on the air, at worst,
+// for a card period of `period` samples: the chirp reaches the card input_latency late, the
+// receiver decides it a step and the analytic delay after its end, control sees it decode_bound
+// and up to a period later; Playout keys in the next period, the radio needs its PTT lead or the
+// VOX its lead-in, and the audio its output latency. A station must keep it within
+// session::kMaxAnswerLateness, the protocol's envelope: check it when settings are chosen.
+SampleTime answerLateness(const StationSettings& settings, SampleTime period);
+
 class StationCore {
    public:
     explicit StationCore(const StationSettings& settings);

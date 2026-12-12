@@ -83,10 +83,12 @@ then). Every period has the first one's size. One `period()`:
 The receiver is built with every control shape a call can carry: 16-FSK and DBPSK, 320/1296 and
 160/648; the acceptance decides what counts. `CallSettings::deaf_after` is
 `audio::deafAfterBound(keying, period)`. `reply_slack` is the protocol's answer envelope,
-`session::kMaxAnswerLateness` (1 s): a caller cannot know its peer's timing, so every station keeps
-its own worst answer lateness within it - capture latency, a receiver step and the analytic delay
-bound (2048, until rx publishes its decision lag), the decode bound, two periods, key-up and output
-latency (asserted). `StationSettings` adds `take_calls` and the run's `seed`.
+`session::kMaxAnswerLateness` (1.5 s): a caller cannot know its peer's timing, so every station
+keeps its own worst answer lateness within it. `engine::answerLateness(settings, period)` sums
+capture latency, a receiver step and the analytic delay bound (2048, until rx publishes its decision
+lag), the decode bound, two periods, the PTT lead or the VOX lead-in, and output latency. It is
+asserted at the session's start, and a test holds the slowest supported station (200 ms card
+buffers each way, 2048-sample periods, a 500 ms CAT command or VOX attack) within the envelope. `StationSettings` adds `take_calls` and the run's `seed`.
 
 The tests run two stations over a simulated air: each card plays into it output-latency late while
 its PTT is up (VOX keys on the audio) and captures it input-latency late, its own transmission
