@@ -9,7 +9,7 @@
 #include <numbers>
 
 #include "base/units.hpp"
-#include "dsp/kaiser.hpp"
+#include "phy/soft_bits.hpp"
 
 namespace ultra::phy {
 
@@ -19,42 +19,17 @@ int toneBin(int tone) {
     return kFsk16FirstBin + kFsk16SpacingBins * tone;
 }
 
-// ln I0(x), exact below 30 and by Hankel's expansion above (its next term is under 3e-6 there).
-double logBesselI0(double x) {
-    if (x < 30.0) return std::log(dsp::besselI0(x));
-    return x - 0.5 * std::log(2.0 * std::numbers::pi * x) +
-           std::log1p(1.0 / (8.0 * x) + 9.0 / (128.0 * x * x));
-}
-
-double logSumExp(double a, double b) {
-    return std::max(a, b) + std::log1p(std::exp(-std::abs(a - b)));
-}
-
-// The signal-bearing bin's law, Y = h + n with h a Rician path: a line of power a2 and scatter,
-// so |Y|^2 has mean a2 + v and v = scatter + noise. Moments of the frame's symbols give both.
-struct Rician {
-    double a2;
-    double v;
-};
-
 // Each tone's bits (the Gray code's inverse), MSB first.
-constexpr std::array<int, kFsk16Tones> kToneValue = [] {
-    std::array<int, kFsk16Tones> values{};
-    for (int tone = 0; tone < kFsk16Tones; ++tone)
-        values[static_cast<std::size_t>(tone ^ (tone >> 1))] = tone;
+constexpr std::array<std::size_t, kFsk16Tones> kToneValue = [] {
+    std::array<std::size_t, kFsk16Tones> values{};
+    for (std::size_t value = 0; value < values.size(); ++value)
+        values[value ^ (value >> 1)] = value;
     return values;
 }();
 
-Rician ricianFromMoments(double mean, double variance, double noise) {
-    // mean = a2 + v and variance = 2 a2 v + v^2, so v = mean - sqrt(mean^2 - variance).
-    const double v = std::clamp(mean - std::sqrt(std::max(0.0, mean * mean - variance)), noise,
-                                std::max(noise, mean));
-    return {.a2 = std::max(0.0, mean - v), .v = v};
-}
-
 // The four bit LLRs of one symbol from its tone energies: each tone's log-likelihood ratio against
 // noise alone, e (1/noise - 1/v) + ln I0(2 sqrt(a2 e) / v), marginalised over the tones.
-void symbolLlrs(std::span<const double> energies, const Rician& law, double noise,
+void symbolLlrs(std::span<const double> energies, const RicianLaw& law, double noise,
                 std::span<float> llrs) {
     std::array<double, kFsk16Tones> metric{};
     for (std::size_t tone = 0; tone < metric.size(); ++tone) {
@@ -62,16 +37,7 @@ void symbolLlrs(std::span<const double> energies, const Rician& law, double nois
         metric[tone] =
             e * (1.0 / noise - 1.0 / law.v) + logBesselI0(2.0 * std::sqrt(law.a2 * e) / law.v);
     }
-    for (int bit = 0; bit < kFsk16BitsPerSymbol; ++bit) {
-        const int mask = 1 << (kFsk16BitsPerSymbol - 1 - bit);
-        double zero = -std::numeric_limits<double>::infinity();
-        double one = -std::numeric_limits<double>::infinity();
-        for (std::size_t tone = 0; tone < metric.size(); ++tone) {
-            double& side = (kToneValue[tone] & mask) != 0 ? one : zero;
-            side = logSumExp(side, metric[tone]);
-        }
-        llrs[static_cast<std::size_t>(bit)] = static_cast<float>(zero - one);
-    }
+    marginalise(metric, kToneValue, llrs);
 }
 
 }  // namespace
@@ -124,9 +90,11 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
     noise =
         std::max(noise, eps * eps * std::log2(static_cast<double>(kRobustSymbolSamples)) * mean);
     const double noise_bins = kFsk16Tones - 1;
-    const Rician law =
-        ricianFromMoments(mean - noise_bins * noise,
-                          sum_squares / count - mean * mean - noise_bins * noise * noise, noise);
+    const EnergyMoments signal_bin{
+        .mean = mean - noise_bins * noise,
+        .variance = sum_squares / count - mean * mean - noise_bins * noise * noise};
+    RicianLaw law{};
+    ricianLaws(std::span(&signal_bin, 1), noise, std::span(&law, 1));
     for (std::size_t k = 0; k < grid.count; ++k) {
         symbolLlrs(std::span(energies_).subspan(k * kFsk16Tones, kFsk16Tones), law, noise,
                    llrs.subspan(k * kFsk16BitsPerSymbol, kFsk16BitsPerSymbol));

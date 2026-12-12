@@ -13,7 +13,6 @@
 
 namespace ultra::phy {
 
-inline constexpr std::size_t kRobustSymbolSamples = 1024;
 inline constexpr int kFsk16Tones = 16;
 inline constexpr int kFsk16BitsPerSymbol = 4;
 inline constexpr int kFsk16FirstBin = 10;

@@ -28,9 +28,12 @@ Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of 
   index), one tone at a time at a constant envelope at the transmitter's peak: the full PEP
   carries data. Every tone completes whole cycles in a symbol, so the phase is continuous with no
   state.
-- DPSK sends 1 (DBPSK) or 2 (DQPSK, Gray) coded bits per carrier per symbol as phase increments
-  over the previous symbol; the reference symbol's phases are a fixed low-crest set. The carriers
-  sum, so the peak is set by `tx`'s peak control, not here.
+- DPSK (`dpskModulate`) sends 1 (DBPSK) or 2 (DQPSK) coded bits per carrier per symbol as
+  phase steps over the previous symbol: DBPSK steps 0 or pi; DQPSK steps at odd multiples of
+  pi/4, Gray-labelled (first bit: the sign of the step's sine; second: of its cosine). The
+  reference symbol carries Newman's phases pi c^2 / 8, a low crest. The carriers sum, so the peak
+  is set by `tx`'s peak control, not here. There is no guard interval: ITU Poor's 2 ms is 9 % of a
+  symbol, measured below.
 
 ### Demodulators
 
@@ -40,24 +43,34 @@ mixed by -CFO and read by one FFT.
 
 - **Noise.** sigma^2 per bin is the mean energy of the noise bins (between tones or carriers, in
   the waveform's band): orthogonal, so no signal leaks into them.
-- **16-FSK soft bits.** Per symbol the tone energies e_i. The signal-bearing bin is Y = h + n
-  with h a Rician path (a line of power a2 and scatter), so |Y|^2 has mean a2 + v with
-  v = scatter + sigma^2. Each tone's log-likelihood ratio against noise alone is
-  e (1/sigma^2 - 1/v) + ln I0(2 sqrt(a2 e) / v): the AWGN metric (ln I0, scatter 0) and the
-  Rayleigh metric (square-law, a2 = 0) are its two ends. The frame gives a2 and v without
-  decisions: each symbol's total energy holds its signal bin and 15 bins of noise alone, so the
-  signal bin's mean is mean(total) - 15 sigma^2 and its variance var(total) - 15 sigma^4, and
-  mean = a2 + v, variance = 2 a2 v + v^2. Bit LLRs marginalise the 16 tones exactly
-  (log-sum-exp). (The square-law metric alone, as first proposed here, overstates AWGN's soft
-  bits: at -12 dB Es/N0 is 6 dB and ln I0(x) is nearly x, not x^2 / 4.) The FFT's float rounding
-  floors sigma^2, so a noiseless frame still gives finite soft bits; digital silence gives none.
-- **DPSK soft bits.** Per carrier z = y_n conj(y_{n-1}). With per-carrier signal energy E_c
-  (mean |y|^2 - sigma^2 over the frame) and Var(z) ~ 2 sigma^2 E_c + sigma^4, Re and Im of z
-  (rotated by pi/4 for DQPSK) are Gaussian about +-E_c (+-E_c / sqrt 2): LLR = 2 m x / s^2 per
-  axis. Per carrier, so a carrier in a fade weighs less.
-- **Residual CFO (DPSK).** The chirp's phantom leaves up to ~5 Hz, which turns a symbol by up to
-  0.67 rad: too much for DQPSK. The demodulator estimates it decision-free from z^M (M = 2 or 4,
-  every carrier and symbol of the frame) and removes it before the soft bits.
+- **One Rician law per frame, one power per bin** (`phy/rician.hpp`). A signal-bearing bin is
+  Y = h + n with h a Rician path, a line of power a2 and scatter: |Y|^2 has mean a2 + v and
+  variance 2 a2 v + v^2, v = scatter + sigma^2. AWGN is scatter 0; Rayleigh fading is a2 = 0. Each
+  bin keeps its own power P = mean - sigma^2 (two paths fade each frequency differently) and all
+  share one line fraction rho, the channel's character (its Doppler is the same at every
+  frequency): a2 = rho P, v = (1 - rho) P + sigma^2. Summed over the bins, variance =
+  (1 - rho^2) P^2 + 2 P sigma^2 + sigma^4 gives rho in closed form, without decisions. (A law per
+  DPSK carrier from its own 82 symbols read the variance too noisily: soft bits 25 % too
+  cautious.) The FFT's float rounding floors sigma^2, so a noiseless frame still gives finite soft
+  bits; digital silence gives none.
+- **16-FSK soft bits.** Per symbol the tone energies e_i. Each tone's log-likelihood ratio against
+  noise alone is e (1/sigma^2 - 1/v) + ln I0(2 sqrt(a2 e) / v): AWGN's ln I0 metric and
+  Rayleigh's square law are its two ends. The law comes from the symbols' total energies, each
+  its signal bin and 15 bins of noise alone: the signal bin's mean is mean(total) - 15 sigma^2 and
+  its variance var(total) - 15 sigma^4. Bit LLRs marginalise the 16 tones exactly (log-sum-exp).
+  (The square-law metric alone, first proposed here, overstates AWGN's soft bits: at -12 dB Es/N0
+  is 6 dB and ln I0(x) is nearly x, not x^2 / 4.)
+- **DPSK soft bits.** Per carrier, the two-symbol likelihood of each step with h held over both
+  symbols: q = y_prev + e^(-j step) y_now carries the signal coherently when the step is right, and
+  ln p = |q|^2 s2 / (sigma^2 (sigma^2 + 2 s2)) + ln I0(2 sqrt(a2) |q| / (sigma^2 + 2 s2)), s2 the
+  scatter. On AWGN this is the exact noncoherent DBPSK metric; on Rayleigh it is Re(z), the
+  classic differential detector; for DQPSK it handles the four non-orthogonal steps exactly. Bit
+  LLRs marginalise the steps. Per carrier, so a carrier in a fade weighs less.
+- **Residual CFO (DPSK).** The chirp's phantom leaves up to 5.8 Hz (ITU Poor), which turns a
+  symbol by 0.78 rad: DBPSK would lose 3 dB and DQPSK fail. Every step is a multiple of 2 pi / M
+  from the first, so z^M (z = y_now conj(y_prev)) turns by M times the residual rotation whatever
+  was sent (Viterbi and Viterbi, |z| weighting). The frame is measured again at the corrected CFO.
+  Unambiguous within pi / M per symbol: 11.7 Hz DBPSK, 5.9 Hz DQPSK.
 
 ### Measured (16-FSK)
 
@@ -74,6 +87,23 @@ at small |L| but up to a few times overconfident between |L| = 2 and 7: one law 
 cannot see which tones the two-path channel has faded. Per-tone laws (each tone carries about a
 sixteenth of the symbols) are the next step if the coded floor on Good needs them; the M2 gate
 decides.
+
+### Measured (DPSK)
+
+Per-carrier Es/N0 through the simulator (81-symbol frames, 7 Hz dial offset):
+
+| | Eb/N0 | Bit errors | Theory | Soft bits predict |
+| --- | --- | --- | --- | --- |
+| DBPSK | 2 dB | 0.1021 | 0.1025 | 0.1087 |
+| DBPSK | 4 dB | 0.0409 | 0.0406 | 0.0431 |
+| DBPSK | 6 dB | 0.0094 | 0.0093 | 0.0102 |
+| DQPSK | 6 dB | 0.0180 | 0.0172 | 0.0178 |
+| DQPSK | 8 dB | 0.0042 | 0.0036 | 0.0039 |
+
+The frame's own SNR reading equals the Es/N0 within 0.05 dB. A CFO 5.5 Hz off is read back
+within 0.03 Hz at Es/N0 11 dB, and DQPSK still meets its error rate. DBPSK at Es/N0 10 dB: bit
+errors 0.040 on ITU Good, 0.048 Moderate, 0.068 Poor (Rayleigh's 1 / (2 (1 + Es/N0)) is 0.045;
+Poor adds its 9 % of inter-symbol interference), soft bits predicting 10-14 % fewer.
 
 ### Frame measurements
 

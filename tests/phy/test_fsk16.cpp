@@ -1,17 +1,16 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
-#include <optional>
+#include <utility>
 #include <vector>
 
 #include "base/units.hpp"
+#include "channel.hpp"
 #include "check.hpp"
-#include "dsp/analytic.hpp"
 #include "phy/fsk16.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
-#include "sim/receiver.hpp"
 
 namespace ultra::phy {
 
@@ -21,7 +20,6 @@ constexpr double kAmplitude = 0.5;
 constexpr double kNoiseSigma = 0.01;
 constexpr std::size_t kLead = 4800;
 constexpr std::size_t kSymbols = 162;  // a short control frame: 648 air bits
-constexpr dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
 
 struct Frame {
     std::vector<std::uint8_t> bits;
@@ -39,23 +37,12 @@ Frame receive(double snr_db, std::uint64_t seed) {
     std::vector<float> audio(kLead, 0.0f);
     fsk16Modulate(frame.bits, kAmplitude, audio);
     audio.resize(audio.size() + kLead, 0.0f);
-    dsp::AnalyticFilter tx_analytic(kAnalytic, kSampleRateHz);
-    std::vector<dsp::Complex> sent(audio.size());
-    tx_analytic.process(audio, sent);
     sim::PathConfig path_config;
     path_config.gain = sim::pathGainForSnr(snr_db, kAmplitude, kNoiseSigma);
     path_config.dial_offset_hz = 3.0;
-    sim::Path path(path_config, random);
-    sim::ReceiverConfig receiver_config;
-    receiver_config.noise_sigma = kNoiseSigma;
-    sim::Receiver receiver(receiver_config, random);
-    for (std::size_t n = 0; n < audio.size(); ++n)
-        audio[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
-    dsp::AnalyticFilter rx_analytic(kAnalytic, kSampleRateHz);
-    frame.analytic.resize(audio.size());
-    rx_analytic.process(audio, frame.analytic);
-    frame.grid = {.first = static_cast<double>(kLead + tx_analytic.delaySamples() +
-                                               rx_analytic.delaySamples()),
+    test::Received received = test::throughChannel(audio, path_config, kNoiseSigma, random);
+    frame.analytic = std::move(received.analytic);
+    frame.grid = {.first = static_cast<double>(kLead) + received.delay,
                   .stride = static_cast<double>(kRobustSymbolSamples),
                   .count = kSymbols};
     return frame;
