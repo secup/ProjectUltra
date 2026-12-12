@@ -1,16 +1,18 @@
 # The module layering (docs/SPEC.md, Architecture). One line per module, lowest layer first:
 #   <module>: <modules it may depend on>
+# A dependency may also be a third-party target (thirdparty/CMakeLists.txt, ultra_<name>).
 # CMake links each module to exactly these, and tools/check_standards.py rejects an #include of
 # any other module. A module's directory exists only once it holds code.
 base:
+dsp: base pocketfft
 fec: base
 wire: base
-phy: base
-sync: base phy
+phy: base dsp
+sync: base dsp phy
 audio: base
-sim: base
-tx: base phy fec wire
-rx: base sync phy fec wire
+sim: base dsp
+tx: base dsp phy fec wire
+rx: base dsp sync phy fec wire
 link: base wire rx tx
 rate: base phy rx
 session: base wire rx tx link rate

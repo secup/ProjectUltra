@@ -35,7 +35,7 @@ v2 is a half-duplex HF data modem that runs over an SSB radio's audio. It moves 
 | FEC | One turbo codeword per OFDM data frame. LDPC (N = 648) for control frames. CRC seeded from both callsigns. |
 | Link | Selective-repeat ARQ with bursts of frames per key-down. A short tone ACK carries the receiver's rate and waveform command. |
 | Rate control | The receiver picks the rung from its decoded frames. A session crosses between the robust and fast waveforms as the channel moves. |
-| Session | PING/PONG, CONNECT/CONNECT_ACK, MODE_CHANGE, DATA/ACK and DISCONNECT. Periodic station ID, a listen-only monitor mode and an optional manual call accept. |
+| Session | CONNECT/CONNECT_ACK (a call opens with its CONNECT), MODE_CHANGE, DATA/ACK and DISCONNECT. Periodic station ID, a listen-only monitor mode and an optional manual call accept. |
 | Frontends | Desktop GUI, a TNC with a host TCP API (VARA HF API compatible), and a CLI that encodes frames and decodes recordings. |
 | Simulator | A channel server that real stations connect to. It models ITU-R F.1487 fading (AWGN, Good, Moderate, Poor) and per-path CFO and clock offset. It also models a peak-limited TX with ALC, half-duplex blanking, VOX and RX gain. |
 | Platforms | macOS, Linux (including Raspberry Pi 5) and Windows. |
@@ -110,7 +110,7 @@ Samples rise from audio to rx as events, and jobs fall from control to tx. The l
 | `rx` | The receiver pipeline: acquire, slice, demodulate, measure, decode, recover (bounded), emit `RxEvent` | Protocol decisions |
 | `link` | Selective-repeat ARQ, turn-taking, tone ACK content, file transfer | Reading samples |
 | `rate` | The rate controller: the connect pick and in-session rung and waveform commands, from `FrameEvidence` | Demodulating |
-| `session` | Call control: PING, CONNECT, MODE_CHANGE, DISCONNECT, station ID, monitor, manual accept | Touching audio |
+| `session` | Call control: CONNECT, MODE_CHANGE, DISCONNECT, station ID, monitor, manual accept | Touching audio |
 | `engine` | `StationCore`: builds the modules, owns the threads; the only interface frontends see | Algorithms |
 | `app` | GUI, TNC API, CLI, all thin | Modem logic of any kind |
 | `sim` | Channel models, channel server, virtual sound device on the sample clock, TX/PA model | Anything production links |
@@ -187,6 +187,7 @@ None of the following is ported, even as an option. An agent who finds a reason 
   - LDPC data frames
   - single-carrier PSK
   - the OTFS/MFSK placeholders
+- **PING/PONG.** A bare chirp carries no address, so every idle station answered every PING and a third station could seize a call on another's PONG; v1 removed them on 2026-12-10.
 - **Retired link machinery:** stop-and-wait ARQ, the burst controller, GROUP_ACK/NACK and the variable-codeword data frame.
 - **Every environment switch and A/B baseline arm.** v1 still reads 45.
 - **The 35-stage per-frame hypothesis chain.** v2 keeps a short ordered list. A recovery hypothesis stays only while it shows a measured win rate within its CPU budget.
@@ -228,7 +229,7 @@ v2 is built in ten milestones. Measurement comes first, the robust link before t
 
 1. **M0 Foundations.** Set up the repository layout, CMake and CI on three OSes with sanitizers. Add clang-format and clang-tidy, plus a standards linter: file and function size, banned identifiers, no `getenv`, no wall clock in modem code. *Gate:* the modules build green everywhere, and the linter fails on a planted breach.
 2. **M1 Measurement first.** Build the channel models, the channel server, a virtual sound device on the sample clock, the TX/PA model and the truth harness. *Gate:* the channel models reproduce ITU-R F.1487 statistics (Doppler spectrum, path delays, levels) in tests.
-3. **M2 Robust connect.** Build chirp sync and CFO, the 16-FSK and DPSK modems, LDPC control frames, `wire`, and PING/PONG and CONNECT between two engines. *Gate:* connect at -12 dB AWGN and -8 dB Good on 20 of 20 seeds, with SNR and CFO truth tests inside their bounds.
+3. **M2 Robust connect.** Build chirp sync and CFO, the 16-FSK and DPSK modems, LDPC control frames, `wire`, and CONNECT/CONNECT_ACK between two engines. *Gate:* connect at -12 dB AWGN and -8 dB Good on 20 of 20 seeds, with SNR and CFO truth tests inside their bounds.
 4. **M3 Robust data.** Add compact data frames, turbo, selective-repeat ARQ, the tone ACK and rung changes within the robust waveform. *Gate:* a 1 KB file at -10 dB AWGN on every seed, with goodput within 10 % of v1 or better.
 5. **M4 OFDM PHY.** Build geometry, modulator, demodulator, channel estimate, LLRs and the LTS meter. *Gate:* truth tests on every rung; bit error rate vs theory on AWGN; frame error rate on Good and Moderate at or below v1's measured anchors.
 6. **M5 OFDM link.** Add bursts, the descriptor, the rate controller and the waveform crossing between robust and fast. *Gate:* the wideband matrix at or above v1 in every cell.

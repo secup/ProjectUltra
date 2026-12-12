@@ -10,5 +10,6 @@ include(cmake/Standards.cmake)
 include(cmake/Modules.cmake)
 
 enable_testing()
+add_subdirectory(thirdparty)
 ultra_add_modules()
 add_subdirectory(tests)
