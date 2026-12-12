@@ -102,3 +102,20 @@ The gate, measured on v2 at the commit that added the tool (20 seeds per cell):
 Around the gate (5 seeds per cell, all connected): AWGN -14 dB needs 4.2 attempts on average
 (median 94 s); AWGN -10 to +10 and Good -10 to +10 connect at the first attempt or the second;
 Moderate and Poor at 0 and 10 dB at the first.
+
+## station_live
+
+One `StationCore`, Threads, on a real sound card and a VOX-keyed radio: a v2 CONNECT on the air.
+It prints the station's events (with each frame's SNR and CFO readings) as they come, then hangs
+up and waits 10 s for a Disconnect to go.
+
+```
+station_live --list
+station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
+             [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
+             [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
+```
+
+Unset, each latency is the card's buffering (3 periods of 10 ms). It ends with the card's bad
+periods and the receiver's dropped samples, both 0 on a healthy run. It has no CTest: CI has no
+sound card.

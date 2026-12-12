@@ -22,8 +22,19 @@ the radio. It makes no DSP or protocol decision.
     latency, T/R delay and tail, VOX attack and hang, receiver recovery.
 - **`audio/wav_file.hpp`:** WAV in and out, for recordings and the rig probe.
 
-The device backend (one portable audio library, SPEC 17) and CAT/RTS/DTR PTT follow in M8; the
-simulator stands in for both until then.
+- **`audio/sound_card.hpp`:** a real card, duplex at 48 kHz mono float, on miniaudio (SPEC 17;
+  `thirdparty/miniaudio`, device I/O only, no other part of it compiled in).
+  - `SoundCard::open(config, callback)`: capture and playback by name (exact, else the first
+    containing it; empty for the system default), `period_samples` and the buffering `periods`.
+    The callback (`CardCallback::period`, the station's) runs on miniaudio's audio thread with
+    exactly `period_samples` each way; a period of another size is zero-filled, counted
+    (`badPeriods`) and never reaches the station.
+  - `bufferedSamples()`: the card's buffering each way, a lower bound on the station's latency;
+    the driver's and the radio's own (its IF filter, its USB codec) are unknown, as on any rig,
+    and the protocol's guard absorbs them.
+  - `listCardDevices()`: the names, the default first.
+
+CAT and RTS/DTR PTT follow in M8; until then a real station keys by VOX.
 
 ## Playout
 

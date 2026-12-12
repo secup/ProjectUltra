@@ -1,0 +1,194 @@
+#include "audio/sound_card.hpp"
+
+#include <algorithm>
+#include <span>
+#include <utility>
+
+#include "miniaudio.h"
+
+namespace ultra::audio {
+
+namespace {
+
+constexpr ma_uint32 kSampleRate = 48000;
+
+struct Listed {
+    std::vector<ma_device_info> capture;
+    std::vector<ma_device_info> playback;
+};
+
+// The context's devices, the default first in each direction.
+bool listOn(ma_context& context, Listed& listed, std::string& error) {
+    ma_device_info* playback = nullptr;
+    ma_device_info* capture = nullptr;
+    ma_uint32 playbacks = 0;
+    ma_uint32 captures = 0;
+    if (ma_context_get_devices(&context, &playback, &playbacks, &capture, &captures) !=
+        MA_SUCCESS) {
+        error = "cannot list the sound devices";
+        return false;
+    }
+    const auto sorted = [](ma_device_info* first, ma_uint32 count) {
+        std::vector<ma_device_info> infos(first, first + count);
+        std::stable_partition(infos.begin(), infos.end(),
+                              [](const ma_device_info& info) { return info.isDefault != 0; });
+        return infos;
+    };
+    listed.capture = sorted(capture, captures);
+    listed.playback = sorted(playback, playbacks);
+    return true;
+}
+
+// The device named `wanted` exactly, else the first whose name contains it; none for "".
+const ma_device_info* find(const std::vector<ma_device_info>& infos, const std::string& wanted) {
+    if (wanted.empty()) return nullptr;
+    const auto exact = std::find_if(infos.begin(), infos.end(), [&wanted](const auto& info) {
+        return wanted == static_cast<const char*>(info.name);
+    });
+    if (exact != infos.end()) return &*exact;
+    const auto part = std::find_if(infos.begin(), infos.end(), [&wanted](const auto& info) {
+        return std::string(static_cast<const char*>(info.name)).find(wanted) != std::string::npos;
+    });
+    return part != infos.end() ? &*part : nullptr;
+}
+
+std::vector<std::string> namesOf(const std::vector<ma_device_info>& infos) {
+    std::vector<std::string> names;
+    names.reserve(infos.size());
+    for (const ma_device_info& info : infos)
+        names.emplace_back(static_cast<const char*>(info.name));
+    return names;
+}
+
+}  // namespace
+
+struct SoundCard::Impl {
+    Impl(CardCallback& station, std::size_t period) : callback(station), period_samples(period) {}
+    ~Impl() {
+        if (device_open) ma_device_uninit(device.get());
+        if (context_open) ma_context_uninit(&context);
+    }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+
+    // miniaudio's audio thread: never allocates, locks or waits.
+    void run(float* out, const float* in, ma_uint32 frames) {
+        const std::span<float> played(out, frames);
+        if (frames != period_samples) {
+            std::fill(played.begin(), played.end(), 0.0F);
+            bad.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        ptt.store(callback.period(std::span<const float>(in, frames), played),
+                  std::memory_order_relaxed);
+    }
+
+    CardCallback& callback;
+    std::size_t period_samples;
+    SampleTime buffered = 0;
+    ma_context context{};
+    // Filled by ma_device_init, which every use follows.
+    std::unique_ptr<ma_device> device = std::make_unique_for_overwrite<ma_device>();
+    bool context_open = false;
+    bool device_open = false;
+    std::atomic<std::uint64_t> bad{0};
+    std::atomic<bool> ptt{false};
+};
+
+namespace {
+
+void onPeriod(ma_device* device, void* out, const void* in, ma_uint32 frames) {
+    auto* impl = static_cast<SoundCard::Impl*>(device->pUserData);
+    impl->run(static_cast<float*>(out), static_cast<const float*>(in), frames);
+}
+
+}  // namespace
+
+std::optional<CardDevices> listCardDevices(std::string& error) {
+    ma_context context{};
+    if (ma_context_init(nullptr, 0, nullptr, &context) != MA_SUCCESS) {
+        error = "no audio backend";
+        return std::nullopt;
+    }
+    Listed listed;
+    const bool ok = listOn(context, listed, error);
+    ma_context_uninit(&context);
+    if (!ok) return std::nullopt;
+    return CardDevices{namesOf(listed.capture), namesOf(listed.playback)};
+}
+
+std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCallback& callback,
+                                           std::string& error) {
+    auto impl = std::make_unique<Impl>(callback, config.period_samples);
+    if (ma_context_init(nullptr, 0, nullptr, &impl->context) != MA_SUCCESS) {
+        error = "no audio backend";
+        return nullptr;
+    }
+    impl->context_open = true;
+    Listed listed;
+    if (!listOn(impl->context, listed, error)) return nullptr;
+    const ma_device_info* capture = find(listed.capture, config.capture);
+    const ma_device_info* playback = find(listed.playback, config.playback);
+    if ((!config.capture.empty() && capture == nullptr) ||
+        (!config.playback.empty() && playback == nullptr)) {
+        error = "no such sound device (list them with --list)";
+        return nullptr;
+    }
+    ma_device_config device = ma_device_config_init(ma_device_type_duplex);
+    device.capture.pDeviceID = capture != nullptr ? &capture->id : nullptr;
+    device.capture.format = ma_format_f32;
+    device.capture.channels = 1;
+    device.playback.pDeviceID = playback != nullptr ? &playback->id : nullptr;
+    device.playback.format = ma_format_f32;
+    device.playback.channels = 1;
+    device.sampleRate = kSampleRate;
+    device.periodSizeInFrames = static_cast<ma_uint32>(config.period_samples);
+    device.periods = config.periods;
+    device.dataCallback = onPeriod;
+    device.pUserData = impl.get();
+    if (ma_device_init(&impl->context, &device, impl->device.get()) != MA_SUCCESS) {
+        error = "cannot open the sound devices at 48 kHz mono";
+        return nullptr;
+    }
+    impl->device_open = true;
+    impl->buffered = static_cast<SampleTime>(config.period_samples) * config.periods;
+    return std::unique_ptr<SoundCard>(new SoundCard(std::move(impl)));
+}
+
+SoundCard::SoundCard(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+SoundCard::~SoundCard() {
+    stop();
+}
+
+bool SoundCard::start(std::string& error) {
+    if (ma_device_start(impl_->device.get()) == MA_SUCCESS) return true;
+    error = "cannot start the sound devices";
+    return false;
+}
+
+void SoundCard::stop() {
+    if (ma_device_is_started(impl_->device.get()) != 0) (void)ma_device_stop(impl_->device.get());
+}
+
+std::string SoundCard::captureName() const {
+    return static_cast<const char*>(impl_->device->capture.name);
+}
+
+std::string SoundCard::playbackName() const {
+    return static_cast<const char*>(impl_->device->playback.name);
+}
+
+SampleTime SoundCard::bufferedSamples() const {
+    return impl_->buffered;
+}
+
+std::uint64_t SoundCard::badPeriods() const {
+    return impl_->bad.load(std::memory_order_relaxed);
+}
+
+bool SoundCard::ptt() const {
+    return impl_->ptt.load(std::memory_order_relaxed);
+}
+
+}  // namespace ultra::audio
