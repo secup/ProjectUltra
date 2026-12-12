@@ -186,7 +186,8 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
     const bool vox = settings.keying.method == audio::KeyingMethod::Vox;
     const auto lead_in =
         vox ? static_cast<std::size_t>(settings.keying.vox_attack + kVoxLeadInMargin) : 0U;
-    while (!playout.busy()) {
+    // A job Playout could not key this period stays in session, where a hang-up still revokes it.
+    while (playout.readyToKey(end - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
         if (!due || !keysNow(*due, take_until)) return;
         std::optional<tx::TxJob> job = calls->takeJob();
