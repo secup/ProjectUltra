@@ -19,7 +19,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-FADING-CLASS-LATCHED-AT-CONNECT, BUG-FADING-INDEX-IF-FILTER, BUG-FADING-THETA-TAIL-BIASED, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-FADING-CLASS-LATCHED-AT-CONNECT, BUG-OFDM-Z-HIGH-SNR-FLOOR, BUG-FADING-INDEX-IF-FILTER, BUG-FADING-THETA-TAIL-BIASED, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
@@ -105,19 +105,31 @@ Moderate verdict would mispredict a lost descriptor's count.
   pick, follow ladder, tone-ACK staircase, pacing/coherence, window/file-block sizing, the wire byte as a
   class: the data sender has no frame evidence of its own, BUG-SENDER-FADING-NEVER-MEASURED).
   OFDM z's power, measured (GUI, 2026-12-11, 8 KB, 7.3 Hz): FADING on every window look from the first
-  OFDM frame on Good 8/15 and Moderate 20 (z median 5-92). But its null is off on short sessions
-  (BUG-OFDM-Z-PROFILE-VARIANCE): no consumer acts on an OFDM-only contradiction of a carried AWGN
-  until that lands.
+  OFDM frame on Good 8/15 and Moderate 20 (z median 5-92). Its short-session null was fixed 2026-12-11
+  (BUG-OFDM-Z-PROFILE-VARIANCE, cc7676ae); its high-SNR null is not (BUG-OFDM-Z-HIGH-SNR-FLOOR): no
+  consumer acts on an OFDM-only contradiction of a carried AWGN until that lands. OFDM frames carry no
+  z_design yet, so OFDM evidence alone can never prove AWGN (a 500 Hz session stays UNKNOWN).
 
-### BUG-OFDM-Z-PROFILE-VARIANCE (open, 2026-12-11) — P2: an OFDM frame's temporal z is over-dispersed on a short session
-**Symptom.** GUI AWGN 10/15 dB, 6 runs, 100 OFDM frames: z mean 0.49, sd 1.61, 8 frames above 3 (the
-null's N(0, 1) expects ~0.13); AWGN 10 dB seed 6 read FADING on 13 of 20 window looks.
-**Mechanism.** `fading_index::frameReading` weights carrier k by 1/S_k, S_k the static profile's mean over
-K decorrelated frames; its variance counts the frame's own noise only, not the profile's (~1/K). Offline
-(production ModemEngine, 12 sessions of burst members at 12 dB, CFO 7.3 Hz): sd 1.65 with 0-3 frames in
-the profile, 1.14 at 12-15. **Fix:** on `win/ofdm-z-profile-var` (the profile's variance in the
-reading's; CTest FadingIndex A7). A smaller second effect, a positive mean with CFO at high SNR (25 dB,
-7.3 Hz, clipped: mean 0.79), fits inter-carrier leakage common to both LTS copies; measured after the fix.
+### BUG-OFDM-Z-HIGH-SNR-FLOOR (open, 2026-12-12) — P2: a strong clean OFDM link reads FADING; the class test has no effect-size floor
+**Symptom.** Offline (production ModemEngine TX -> RX, lone flat frames, the z fix in): OFDM z mean at
+35 dB per carrier: 0 Hz dial -0.05; 0.002 Hz 7.4; 1 Hz 8.5; 3.65 Hz 9.1; 7.3 Hz 1.6; 25 dB about a
+tenth of that, 15 dB ~0. GUI AWGN 20 at 7.3 Hz logged "Channel class -> FADING" in 2 of 3 seeds (batch 4
+A/B).
+**Mechanisms (two).** (1) The receiver's mixer had no image rejection: each carrier's mirror leaked into
+the lowest carriers at a nonzero dial offset (-21 dB on the lowest carrier at 7 Hz; fixed by mac dev,
+ofdm-mirror 9ec8f562). (2) Physical, in the TX waveform: x = Re{s e^{j w_c t}} folds s's sidelobes
+below audio DC onto the low carriers; any dial offset rotates that fold against the main content, so the
+lowest ~10 carriers' LTS power moves 0.1-0.3 dB frame to frame at 35 dB (an ideal FFT shift reproduces
+it; a TX high-pass at 60-120 Hz does not remove it: mean z 7.1-8.0). A real rig shifts the real audio
+x, so it is on air too. TX spectral shaping (mac dev) would shrink it.
+**Design flaw.** `fading_cfar::classify` tests "no temporal variation"; at high SNR any variation that
+costs nothing (this fold, an ALC wobble of 0.1 dB) is significant.
+**Fix (agreed 2026-12-12):** an effect-size floor per frame: FADING iff sum (z - z_floor) / sqrt(N) > 3,
+z_floor = rho z_design, rho = CV^2_floor / CV^2_design at the reading's lag, CV_floor = sigma ln10 / 10,
+sigma = 4.343 / sqrt(N_cells) dB (the frame's own EVM noise: the rate selector cannot see a variation
+below it; the same yardstick as `steadyEvmSpreadBoundDb`). Needs OFDM's z_design (the design pair),
+which this bug's slice adds; baselined on the mirror fix. A peer whose ALC pumps 0.5-1 dB still reads
+FADING: that costs margin and is no false alarm.
 
 ### BUG-FADING-INDEX-IF-FILTER (open, 2026-12-11) — P2: a clean channel behind a real IF filter reads as fading
 **Mechanism.** The MC-DPSK CONNECT fading index adds the frequency CV of the per-carrier (per-tone)
