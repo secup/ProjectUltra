@@ -47,16 +47,15 @@ class Silent : public sim::CardClient {
     }
 };
 
-// What the station is told of its radio and card: the same keying, in samples. The card plays
-// card position k at air sample k with its PTT, and delivers air sample j at j + its input
-// latency (no IF filter here).
+// What the station is told of its radio and card: the same keying, in samples, and the card's
+// own buffering each way, read from the card (no IF filter here).
 audio::KeyingTiming stationKeying(const sim::KeyingConfig& radio, const sim::CardConfig& card) {
     Silent silent;
     const sim::VirtualCard probe(card, silent);
     audio::KeyingTiming timing{};
     timing.method =
         radio.mode == sim::KeyingMode::Vox ? audio::KeyingMethod::Vox : audio::KeyingMethod::Ptt;
-    timing.output_latency = 0;
+    timing.output_latency = static_cast<SampleTime>(probe.outputLatencySamples());
     timing.input_latency = static_cast<SampleTime>(probe.inputLatencySamples());
     timing.command_latency = samplesOf(radio.command_latency_s);
     timing.tx_delay = samplesOf(radio.tx_delay_s);
