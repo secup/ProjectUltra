@@ -1,0 +1,38 @@
+#pragma once
+
+// What the receiver says about every frame it demodulates: the receiver's only output
+// (docs/design/rx.md).
+
+#include <cstdint>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "fec/codec.hpp"
+
+namespace ultra::rx {
+
+// One frame's measurements, whether it decoded or not.
+struct FrameEvidence {
+    SampleTime start;       // the frame's chirp: its up sweep's first sample in the stream
+    double cfo_hz;          // the chirp's reading plus what the demodulator removed beyond it
+    double channel_snr_db;  // the chirp's PEP over the noise in 3 kHz: the one SNR scale
+    double carrier_snr_db;  // the frame's signal over its noise, per used FFT bin
+    double chirp_strength;  // the detection's S * TB (its weaker sweep)
+};
+
+enum class RxEventKind : std::uint8_t {
+    FrameDecoded,  // the InfoCheck accepted the frame's information block
+    FrameFailed,   // a chirp was found and no expected frame decoded after it
+};
+
+struct RxEvent {
+    RxEventKind kind;
+    Modulation modulation;  // decoded: the frame's; failed: the last one tried
+    fec::CodeSpec code;
+    std::vector<std::uint8_t> info;  // decoded: the information block; failed: empty
+    FrameEvidence evidence;
+    fec::DecodeOutcome outcome;
+};
+
+}  // namespace ultra::rx
