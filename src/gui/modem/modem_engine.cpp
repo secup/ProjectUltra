@@ -98,6 +98,9 @@ ModemEngine::~ModemEngine() {
     stopRxIdleThread();
     stopRxListenerThread();
     stopRxDecodeThread();
+    // The decoders are quiet now: the process's totals (a station may quit inside a session, as the
+    // GUI gate's stations do once the file is through, and never log a session end).
+    logHypothesisLedger("shutdown");
 }
 
 void ModemEngine::setLogPrefix(const std::string& prefix) {
