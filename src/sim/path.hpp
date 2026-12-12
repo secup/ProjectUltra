@@ -1,8 +1,8 @@
 #pragma once
 
 // One sender's signal on its way to one receiver: gain, Watterson fading and the dial offset
-// between the two radios, all on the analytic signal. Every path takes the same analytic filter,
-// so every path has the same latency (docs/design/sim.md).
+// between the two radios. A path takes the sender's analytic signal (the Transmitter makes it
+// once for every path) and gives the receiver real audio; the first path adds no delay.
 
 #include <complex>
 #include <cstddef>
@@ -10,7 +10,6 @@
 #include <span>
 #include <vector>
 
-#include "dsp/analytic.hpp"
 #include "sim/fading_tap.hpp"
 #include "sim/random.hpp"
 
@@ -37,19 +36,16 @@ class Path {
    public:
     Path(const PathConfig& config, const Random& random);
 
-    float step(float input);
-    void process(std::span<const float> input, std::span<float> output);
+    // One analytic sample in, one real sample out.
+    float step(std::complex<double> analytic);
+    void process(std::span<const std::complex<double>> analytic, std::span<float> output);
 
-    // Output sample n carries input sample n - latencySamples() on the first path.
-    std::size_t latencySamples() const { return analytic_.delaySamples(); }
-
-    // The path's current response to a tone at frequency_hz (above 0): an input cos(w t) leaves
-    // as Re{H e^(j w t)}, delayed by latencySamples() and moved up by the dial offset.
+    // The path's current response at frequency_hz (above 0): an analytic input e^(j w n) leaves
+    // as Re{H e^(j w n)}, moved up by the dial offset.
     std::complex<double> frequencyResponse(double frequency_hz) const;
 
    private:
     PathConfig config_;
-    dsp::AnalyticFilter analytic_;
     std::vector<FadingTap> taps_;                // two for a fading path, none otherwise
     std::vector<std::complex<double>> delayed_;  // a ring holding the second path's delay
     std::size_t delayed_head_ = 0;

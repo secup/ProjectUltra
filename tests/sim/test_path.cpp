@@ -12,70 +12,58 @@ namespace ultra::sim {
 
 namespace {
 
-// The analytic filter's ripple (60 dB design): a tone's response is within this of exact.
-constexpr double kAnalyticRipple = 1e-3;
+// Output samples are floats: a one-second projection of them is exact to about 1e-7.
+constexpr double kFloatProjection = 1e-5;
 
-std::vector<float> tone(double frequency_hz, std::size_t length) {
-    std::vector<float> samples(length);
+std::vector<std::complex<double>> analyticTone(double frequency_hz, std::size_t length) {
+    std::vector<std::complex<double>> samples(length);
     for (std::size_t n = 0; n < length; ++n) {
-        samples[n] = static_cast<float>(std::cos(2.0 * std::numbers::pi * frequency_hz *
-                                                 static_cast<double>(n) / kSampleRateHz));
+        samples[n] = std::polar(
+            1.0, 2.0 * std::numbers::pi * frequency_hz * static_cast<double>(n) / kSampleRateHz);
     }
     return samples;
 }
 
-// The output's complex amplitude at frequency_hz, referred to the input's time (n - latency),
-// over one second from `start`: an integer number of cycles of every integer-Hz tone, so
-// other tones and images project to zero.
+// The output's complex amplitude at frequency_hz over one second from `start`: an integer number
+// of cycles of every integer-Hz tone, so other tones project to zero. Re{H e^(j w n)} gives H / 2.
 std::complex<double> projection(const std::vector<float>& output, double frequency_hz,
-                                std::size_t start, std::size_t latency) {
+                                std::size_t start) {
     const auto measured = static_cast<std::size_t>(kSampleRateHz);
     std::complex<double> sum = 0.0;
     for (std::size_t n = start; n < start + measured; ++n) {
-        const double phase = 2.0 * std::numbers::pi * frequency_hz *
-                             (static_cast<double>(n) - static_cast<double>(latency)) /
-                             kSampleRateHz;
+        const double phase =
+            2.0 * std::numbers::pi * frequency_hz * static_cast<double>(n) / kSampleRateHz;
         sum += static_cast<double>(output[n]) * std::polar(1.0, -phase);
     }
     return sum / static_cast<double>(measured);
 }
 
-std::vector<float> run(Path& path, const std::vector<float>& input) {
+std::vector<float> run(Path& path, const std::vector<std::complex<double>>& input) {
     std::vector<float> output(input.size());
     path.process(input, output);
     return output;
 }
 
+constexpr FadingProfile kStaticTwoPath{.delay_s = 0.002, .spread_hz = 0.0};
+
 }  // namespace
 
-ULTRA_TEST(awgnPathIsGainAndDelay) {
+ULTRA_TEST(awgnPathIsItsGain) {
     Path path({.gain = 0.7, .fading = std::nullopt}, Random(1));
-    const std::vector<float> input = tone(1234.0, 20000);
+    const std::vector<std::complex<double>> input = analyticTone(1234.0, 5000);
     const std::vector<float> output = run(path, input);
-    const std::size_t latency = path.latencySamples();
-    for (std::size_t n = latency; n < input.size(); ++n) {
-        CHECK_NEAR(output[n], 0.7 * input[n - latency], 1e-4);
+    for (std::size_t n = 0; n < input.size(); ++n) {
+        CHECK_NEAR(output[n], 0.7 * input[n].real(), 1e-6);
     }
 }
 
-ULTRA_TEST(everyPathHasTheSameLatency) {
-    const Path awgn({}, Random(1));
-    const Path poor({.fading = kItuPoor}, Random(1));
-    CHECK(awgn.latencySamples() == poor.latencySamples());
-}
-
 ULTRA_TEST(staticTwoPathMatchesItsResponse) {
-    // Both paths take the same analytic filter, so a tone leaves at A(f) H(f) with
-    // |A(f) - 1| <= the ripple.
     for (const double frequency_hz : {300.0, 1500.0, 2700.0}) {
-        Path path({.gain = 0.5, .fading = FadingProfile{.delay_s = 0.002, .spread_hz = 0.0}},
-                  Random(17));
-        const std::size_t latency = path.latencySamples();
-        const std::vector<float> output = run(path, tone(frequency_hz, 3 * latency + 48000));
-        const std::complex<double> response = path.frequencyResponse(frequency_hz);
-        const std::complex<double> measured =
-            2.0 * projection(output, frequency_hz, 3 * latency, latency);
-        CHECK_NEAR(std::abs(measured - response), 0.0, kAnalyticRipple * std::abs(response) + 1e-5);
+        Path path({.gain = 0.5, .fading = kStaticTwoPath}, Random(17));
+        const std::vector<float> output = run(path, analyticTone(frequency_hz, 49000));
+        const std::complex<double> measured = 2.0 * projection(output, frequency_hz, 1000);
+        CHECK_NEAR(std::abs(measured - path.frequencyResponse(frequency_hz)), 0.0,
+                   kFloatProjection);
     }
 }
 
@@ -85,7 +73,7 @@ ULTRA_TEST(twoPathMeanPowerIsTheGainSquared) {
     constexpr int kSeeds = 400;
     double power = 0.0;
     for (int seed = 0; seed < kSeeds; ++seed) {
-        const Path path({.gain = 0.5, .fading = FadingProfile{.delay_s = 0.002, .spread_hz = 0.0}},
+        const Path path({.gain = 0.5, .fading = kStaticTwoPath},
                         Random(static_cast<std::uint64_t>(seed)));
         power += std::norm(path.frequencyResponse(1000.0));
     }
@@ -94,16 +82,13 @@ ULTRA_TEST(twoPathMeanPowerIsTheGainSquared) {
 
 ULTRA_TEST(dialOffsetMovesTheTone) {
     Path path({.gain = 0.8, .fading = std::nullopt, .dial_offset_hz = 10.0}, Random(1));
-    const std::size_t latency = path.latencySamples();
-    const std::vector<float> output = run(path, tone(1000.0, 2 * latency + 48000));
-    const double moved = 2.0 * std::abs(projection(output, 1010.0, 2 * latency, latency));
-    const double left = 2.0 * std::abs(projection(output, 1000.0, 2 * latency, latency));
-    CHECK_NEAR(moved, 0.8, kAnalyticRipple * 0.8);
-    CHECK(left < kAnalyticRipple * 0.8);
+    const std::vector<float> output = run(path, analyticTone(1000.0, 48000));
+    CHECK_NEAR(2.0 * std::abs(projection(output, 1010.0, 0)), 0.8, kFloatProjection);
+    CHECK_NEAR(std::abs(projection(output, 1000.0, 0)), 0.0, kFloatProjection);
 }
 
 ULTRA_TEST(pathIgnoresChunking) {
-    const std::vector<float> input = tone(777.0, 30000);
+    const std::vector<std::complex<double>> input = analyticTone(777.0, 30000);
     Path whole_path({.fading = kItuModerate, .dial_offset_hz = 3.5}, Random(21));
     const std::vector<float> whole = run(whole_path, input);
     for (const std::size_t chunk : {1u, 333u}) {

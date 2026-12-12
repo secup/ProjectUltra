@@ -12,9 +12,13 @@ One sender's signal reaches one receiver through a **path**; a receiver adds its
 the sum of every path that reaches it.
 
 ```
-sender audio -> TX radio (ALC, PA) -> path: gain, fading, dial offset, clock offset -> sum
-             -> receiver: + noise floor, IF filter, RX gain, half-duplex blanking -> receiver audio
+sender audio -> transmitter: analytic signal, ALC, PA      (once per sender)
+             -> path: gain, fading, dial offset           (one per sender-receiver pair)
+             -> sum -> receiver: + noise floor, IF filter, RX gain, half-duplex blanking
 ```
+
+Each station's sound card runs on its own clock: its virtual device resamples between the air's
+master clock and the station's, so a pair's clock offset is the difference of the two cards.
 
 Built in this order, each with its tests:
 
@@ -22,14 +26,16 @@ Built in this order, each with its tests:
 2. `noise`: the SNR scale and the receiver's noise.
 3. `fading_tap`, `path`: Watterson fading (ITU-R F.1487) and the dial offset on the analytic
    signal.
-4. Clock offset, TX radio (ALC and PA), IF filter, RX gain, half-duplex blanking, VOX.
-5. The channel server and the virtual sound device on the sample clock.
+4. `transmitter`: the analytic signal once per sender, the radio's ALC and PA.
+5. The clock resampler, IF filter, RX gain, half-duplex blanking, VOX.
+6. The channel server and the virtual sound device on the sample clock.
 
 ## The SNR scale
 
 Channel SNR = the sender's peak envelope power over the noise power in 3000 Hz (SPEC, One SNR
-scale). With the transmitter's full-PEP envelope amplitude `A` (audio units) and real white noise
-of standard deviation `sigma` at 48 kHz:
+scale). With the transmitter's output envelope at full PEP `A` (audio units,
+`Transmitter::outputPepAmplitude()`: the ALC's PEP after the PA's compression) and real white
+noise of standard deviation `sigma` at 48 kHz:
 
 - PEP = A^2 / 2 (a sine at the envelope peak).
 - The noise spreads sigma^2 over 0..24 kHz, so 3000 Hz holds sigma^2 * 3000 / 24000 = sigma^2 / 8.
@@ -51,9 +57,21 @@ follows from its own SNR against that floor.
 - The process runs at a low rate and is linearly interpolated to 48 kHz. The update interval T
   keeps the interpolation error below -60 dB for spectral content up to 4 sigma_f:
   (pi * 4 sigma_f * T)^2 / 2 <= 1e-3.
-- Every path, fading or not, takes the same analytic filter (`dsp::AnalyticFilter`), so every
-  path has the same latency, `latencySamples()`. Truth tests locate spans with it.
+- The transmitter makes the analytic signal once (`dsp::AnalyticFilter`), and every path from
+  that sender takes it. Every link therefore has one latency, the transmitter's
+  `latencySamples()` (34 ms, like a sound card's buffering plus propagation); truth tests locate
+  spans with it. A path's first ray adds no delay.
 - The dial offset rotates the analytic signal by e^(j 2 pi f t).
+
+## Transmitter (ALC and PA)
+
+- The ALC is a one-pole level loop on the envelope: attack 1-5 ms when the driven envelope exceeds
+  PEP, release 100-500 ms back toward unity (`TransmitterConfig`, radio-typical defaults 2 ms and
+  300 ms). A burst start overshoots for a few milliseconds; a loud segment holds the next down.
+- The PA is Rapp AM/AM with smoothness p (2-3 solid state) and saturation 3 dB above PEP. It
+  compresses 0.49 dB at PEP, so the SNR scale's reference is the output PEP, not the ALC's
+  threshold.
+- Both act as one real gain on the envelope; the phase passes untouched.
 
 ## Invariants
 
@@ -67,4 +85,6 @@ follows from its own SNR against that floor.
 `tests/sim/`: generator golden values (checked on all three platforms) and Gaussian moments;
 the noise level in 3 kHz against the SNR formula; tap power, Rayleigh envelope and Doppler
 autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) within standard-error bounds; a path's tone
-response against `frequencyResponse`; chunk invariance.
+response against `frequencyResponse` (exact on analytic input); chunk invariance; the
+transmitter's quiet pass-through, overdrive held at the output PEP, and its ALC attack and release
+time constants.
