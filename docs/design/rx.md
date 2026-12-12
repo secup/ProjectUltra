@@ -174,6 +174,35 @@ mostly wins by landing in another fade and decoding alone; joins add 1-3 frames 
 (Good -8 dB DBPSK connect 3 / 6 / 8 with 3 joined; Good -12 dB 16-FSK control 3 / 8 / 8 with 1).
 CPU: the runs' time grows with the audio only (11.4, 21.6, 31.8 s for 1, 2, 3 copies).
 
+## The tone ACK receiver (M3)
+
+`rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
+the window (`AckWindow`: the first and last sample the ACK may start at, 1.5 s apart; the
+session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window
+and decides once the latest ACK the window allows has ended, plus `decisionLag()`.
+
+- **The sync search.** Every eighth of a symbol (128 samples) across the window, one FFT mixed by
+  -CFO reads the 16 tones. The statistic is the Costas tones' energy summed over the 12 sync
+  symbols, over the noise per bin. The noise is the median of the bins between the tones, read
+  over the window, over ln 2 (the median of an exponential law), so a strong ACK in the window
+  doesn't raise it. On noise alone the statistic is Gamma(12, 1); a window's maximum behaves as
+  that of about 212 independent hypotheses a second (measured: p99.9 33.1 over 0.5 s, 35.3 over
+  1.5 s).
+- **No threshold.** The receiver always decodes its best timing and lets the block's check
+  decide (docs/design/phy.md, Tone ACK). A threshold would only add misses: a strong interferer
+  passes any threshold, and noise alone is refused by the CRC.
+- **Word timing.** The sync is 12 symbols of 72, and alone it timed the ACK poorly near the floor
+  (at -12 dB, 20 of 31 failures were mistimed by more than 16 samples). From the sync's best, the
+  timing that holds the most of the whole word's energy wins (each sync symbol's own tone, each
+  data symbol's strongest), searched ±256 samples in 16-sample steps.
+- **Decode.** `Fsk16Demodulator` reads the 60 data symbols at that timing, and fec decodes under
+  the window's acceptance. The event carries the block, the timing, the sync statistic and the
+  word's carrier SNR. Digital silence gives no sync and no decode.
+
+Cost: a 1.5 s window is about 650 FFTs for the search and 2,400 for the word timing. Measured in
+Release on an Apple M-series, 13 ms per window (median of 32; 6 s of audio's analytic filter
+included).
+
 ## Measured (sim, Release, Apple M-series)
 
 One frame of each robust modulation (160 information bits; 648 air bits, 656 for DQPSK) at a
@@ -220,6 +249,11 @@ second copy's chirp, set before the stream, while the first copy is pending or a
 chirp, it decodes at the third, joined with the second only.
 Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
 already reported, it never decreases, and it passes every frame once the stream goes on.
+`tests/rx/test_ack_receiver.cpp`: an ACK at six places across its 1.5 s window decodes, timed
+within 16 samples; 20 ACKs at random places at -11 dB (AWGN, a 37 Hz dial) all decode; a window
+of noise decodes nothing, and one of digital silence gives no sync; the event is the same for
+pushes of 1, 480 and 4801 samples, and comes in the push that reaches the latest ACK's end plus
+decisionLag(), not one sample before.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,

@@ -150,4 +150,45 @@ Bit error rate against theory on AWGN for 16-FSK (noncoherent orthogonal) and DB
 (differential); LLR calibration (the mean of tanh(L/2) against the observed bit agreement); SNR
 truth from -12 to 30 dB; residual CFO within its bound; chunk-free (frame-level) determinism; a
 frame cut halfway by digital silence gives the whole frame's soft bits and carrier ratio on its
-heard half (within 10 %) and none after.
+heard half (within 10 %) and none after. The tone ACK (`tests/phy/test_ack_tone.cpp`): its sync is a
+Costas array (distinct tones, every displacement between two of its symbols distinct); an ACK is
+its sync's tones, then its bits exactly as `fsk16Modulate` sends them, `ackSamples` long.
+
+## Tone ACK (M3)
+
+The receiver's answer to a burst, `phy/ack_tone.hpp`. wire seals the ACK word into a 56-bit block
+(32 content bits and a CRC-24 under the pair key), fec turbo-codes it to 240 bits (rate 7/30), and
+the ACK goes on the air as a 12-symbol sync, then 60 data symbols, all 16-FSK at the transmitter's
+peak: 72 symbols, 1.54 s. (v1's tone ACK took 6.8 s at -10 dB.) 16-FSK because an ACK must
+arrive whenever the data did: it is the robust waveform's bottom rung, at a constant envelope at
+the full PEP.
+
+- **No chirp.** The sender knows when the ACK may start (link: within 1.5 s after the burst's
+  end, the receiver's announced deaf-after and the guard) and the session's CFO, so the ACK needs
+  timing only. The sync is 12 tones on a Costas array: Welch's for the prime 17 and root 3 (tone
+  k = 3^(k+1) mod 17, less one), cut to 12 columns. Shifted by any number of symbols and tones, it
+  meets its own tones on at most one symbol, so neither a mistimed search nor the ACK's own data
+  can pass for it. The data symbols are `fsk16Modulate`'s; `fsk16AppendTone` writes one tone, so
+  the sync and the data share one modulator.
+- **Sizes, measured.** The study ran the real chain: these tones, the sim path (a 3 Hz dial),
+  `Fsk16Demodulator`, fec, and rx's search (below). Each cell is 400 ACKs, each at a random place
+  in a 1.5 s window, with a CFO error of 0.15 Hz sd on AWGN and 0.8 Hz on ITU Good. FER:
+
+| sync + info/air bits (length) | AWGN -13 | -12 | -11 | -10 | Good -8 | -6 | -4 | -2 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 + 56/240 (1.54 s) | 28 % | 2.2 % | 0 | 0 | 13 % | 5.8 % | 2.2 % | 0.8 % |
+| 12 + 56/192 (1.28 s) | 46 % | 9.5 % | 0.8 % | 0 | 17 % | 8.2 % | 4.8 % | 2.8 % |
+| 8 + 48/176 (1.11 s) | 48 % | 10.5 % | 1.0 % | 0.2 % | 19 % | 7.5 % | 4.2 % | 3.5 % |
+
+  With the timing known (the genie), four Hamming (15,11) copies of 60 bits lose 15 % at -12 dB
+  AWGN, where turbo 48/240 loses 0.7 %. On Good -6 dB they lose 26 % to turbo's 5 %, and Hamming
+  keeps a floor where turbo has none (2.7 % at +2 dB, against 0). Turbo is about 2 dB better on
+  AWGN. On Good the remainder is fading outage: a Doppler of 0.1 Hz holds the whole ACK inside one
+  fade, sync and data alike, and only ARQ covers that.
+- **False ACKs: the CRC alone guards.** The search always decodes its best timing (rx), so every
+  turn decodes something. A strong 16-FSK station on the frequency drives the sync statistic to
+  600-1800 (noise: under 37), so no threshold could reject it either. On noise, fec's decoder
+  passes a b-bit check at 6.3, 6.8 and 7.1 times 2^-b for b = 6, 8, 10 (20,000 decodes each),
+  rising towards its iteration count; bounded by its 16 iterations, a 24-bit CRC gives
+  16 x 2^-24 = 9.5e-7 false ACKs per turn. A CRC-16 would give 2.4e-4, against link's target of
+  1e-5.

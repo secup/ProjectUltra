@@ -1,0 +1,136 @@
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <span>
+#include <vector>
+
+#include "air.hpp"
+#include "base/units.hpp"
+#include "check.hpp"
+#include "fec/codec.hpp"
+#include "phy/ack_tone.hpp"
+#include "rx/ack_receiver.hpp"
+#include "sim/random.hpp"
+
+namespace ultra::rx {
+
+namespace {
+
+using test::Air;
+using test::Heard;
+
+constexpr fec::CodeSpec kAckCode{.info_bits = 56, .air_bits = phy::kAckAirBits};
+constexpr std::size_t kLead = 48'000;
+constexpr std::size_t kWindow = 72'000;  // 1.5 s: link's bound on when an ACK starts
+
+// An ACK `offset` samples into a window that opens after kLead of silence.
+struct Sent {
+    std::vector<float> audio;
+    std::vector<std::vector<std::uint8_t>> infos;
+    std::size_t start;  // the ACK's first sample
+};
+
+Sent ackAt(std::size_t offset, std::uint64_t seed) {
+    Sent sent{.audio = std::vector<float>(kLead + offset, 0.0F),
+              .infos = {test::randomInfo(kAckCode.info_bits / 8, seed)},
+              .start = kLead + offset};
+    const fec::Codec codec(kAckCode);
+    std::vector<std::uint8_t> air(kAckCode.air_bits / 8);
+    codec.encode(sent.infos[0], air);
+    std::vector<std::uint8_t> bits;
+    bits.reserve(kAckCode.air_bits);
+    for (std::size_t i = 0; i < kAckCode.air_bits; ++i)
+        bits.push_back(static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1));
+    phy::ackModulate(bits, test::kPeak, sent.audio);
+    sent.audio.resize(kLead + kWindow + phy::ackSamples(kAckCode.air_bits) + kLead, 0.0F);
+    return sent;
+}
+
+std::vector<AckEvent> receive(const Sent& sent, const Heard& heard, std::size_t chunk = 0) {
+    AckReceiver receiver(kAckCode);
+    const SampleTime open = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
+    receiver.expect({.from = open,
+                     .to = open + static_cast<SampleTime>(kWindow),
+                     .cfo_hz = Air{}.dial_offset_hz,
+                     .accepts = test::sentBlocks(sent.infos)});
+    std::vector<AckEvent> events;
+    const std::span<const float> audio(heard.audio);
+    for (std::size_t at = 0; at < audio.size();) {
+        const std::size_t take = chunk == 0 ? audio.size() : std::min(chunk, audio.size() - at);
+        receiver.push(audio.subspan(at, take), events);
+        at += take;
+    }
+    return events;
+}
+
+}  // namespace
+
+// An ACK anywhere in its window decodes, timed within a refinement step of its first sample.
+ULTRA_TEST(anAckAnywhereInItsWindowDecodes) {
+    for (std::size_t i = 0; i < 6; ++i) {
+        const Sent sent = ackAt(i * (kWindow / 5), 10 + i);
+        const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 0.0, .seed = 10 + i});
+        const std::vector<AckEvent> events = receive(sent, heard);
+        CHECK(events.size() == 1);
+        if (events.size() != 1) continue;
+        CHECK(events[0].decoded && events[0].info == sent.infos[0]);
+        const auto truth = static_cast<double>(sent.start + heard.delay);
+        CHECK(std::abs(static_cast<double>(events[0].start) - truth) <= 16.0);
+    }
+}
+
+// Near the floor: at -11 dB (AWGN, a 37 Hz dial, the peak-limited transmitter) every one of 20
+// ACKs at random places in the window decodes (docs/design/rx.md, Tone ACK).
+ULTRA_TEST(anAckDecodesAtMinus11Db) {
+    std::size_t decoded = 0;
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        sim::Random random(seed);
+        const Sent sent = ackAt(static_cast<std::size_t>(random.uniform() * kWindow), seed);
+        const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -11.0, .seed = seed});
+        const std::vector<AckEvent> events = receive(sent, heard);
+        decoded += events.size() == 1 && events[0].decoded ? 1 : 0;
+    }
+    CHECK(decoded == 20);
+}
+
+// A window holding noise alone, or digital silence (a receiver fed zeros), decodes nothing; the
+// silence gives no sync at all.
+ULTRA_TEST(noiseOrSilenceDecodesNothing) {
+    Sent sent = ackAt(0, 3);
+    std::fill(sent.audio.begin(), sent.audio.end(), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 3});
+    const std::vector<AckEvent> noise = receive(sent, heard);
+    CHECK(noise.size() == 1 && !noise[0].decoded && noise[0].sync > 0.0);
+    const Heard silence{.audio = std::vector<float>(heard.audio.size(), 0.0F), .delay = 0};
+    const std::vector<AckEvent> none = receive(sent, silence);
+    CHECK(none.size() == 1 && !none[0].decoded && none[0].sync == 0.0);
+}
+
+// The event is the same whatever the push sizes, and comes in the push that reaches the latest
+// ACK's end plus decisionLag(), not before.
+ULTRA_TEST(theEventComesByItsLagWhateverThePushes) {
+    const Sent sent = ackAt(kWindow / 3, 21);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -6.0, .seed = 21});
+    const std::vector<AckEvent> whole = receive(sent, heard);
+    for (const std::size_t chunk : {std::size_t{1}, std::size_t{480}, std::size_t{4801}}) {
+        const std::vector<AckEvent> pieces = receive(sent, heard, chunk);
+        CHECK(pieces.size() == 1 && whole.size() == 1);
+        if (pieces.size() != 1 || whole.size() != 1) continue;
+        CHECK(pieces[0].decoded == whole[0].decoded && pieces[0].start == whole[0].start);
+    }
+    AckReceiver receiver(kAckCode);
+    const SampleTime open = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
+    const SampleTime to = open + static_cast<SampleTime>(kWindow);
+    receiver.expect(
+        {.from = open, .to = to, .cfo_hz = 37.0, .accepts = test::sentBlocks(sent.infos)});
+    const auto due = static_cast<std::size_t>(
+        to + static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits)) + receiver.decisionLag());
+    std::vector<AckEvent> events;
+    receiver.push(std::span(heard.audio).first(due - 1), events);
+    CHECK(events.empty());
+    receiver.push(std::span(heard.audio).subspan(due - 1, 1), events);
+    CHECK(events.size() == 1);
+}
+
+}  // namespace ultra::rx
