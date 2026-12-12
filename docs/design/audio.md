@@ -18,7 +18,7 @@ the radio. It makes no DSP or protocol decision.
   - `deaf(t)`: whether the receiver is deaf at air time `t`, for the engine to mute it;
     capture arrives late, so `t` may lie in an earlier key-down's span: the last eight spans
     are kept, a key-down before the receiver recovered joins the span before it;
-  - `KeyingTiming`: the radio and card as configured, in samples: output latency, PTT command
+  - `KeyingTiming`: the radio and card as configured, in samples: output and input latency, PTT command
     latency, T/R delay and tail, VOX attack and hang, receiver recovery.
 - **`audio/wav_file.hpp`:** WAV in and out, for recordings and the rig probe.
 

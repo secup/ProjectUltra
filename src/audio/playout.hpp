@@ -6,7 +6,9 @@
 //
 // Times. The callback sees card positions; a sample written at position p reaches the radio at
 // p + output_latency. Every time this class reports is that air time, on the station's clock:
-// what the peer hears and what the session announces.
+// what the peer hears and what the session announces. Capture is late the other way: the sample
+// the card delivers at position j left the air at j - input_latency (Playout itself plays only;
+// the engine converts what it hears).
 //
 // Threads: the control thread calls submit() and takeReport(); the audio callback calls period()
 // and deaf(). They meet only in lock-free queues, and the callback never allocates or frees: a
@@ -34,6 +36,7 @@ enum class KeyingMethod : std::uint8_t {
 struct KeyingTiming {
     KeyingMethod method = KeyingMethod::Ptt;
     SampleTime output_latency = 0;   // card position -> the radio's audio input
+    SampleTime input_latency = 0;    // the air -> the card position the sample is captured at
     SampleTime command_latency = 0;  // PTT: the PTT line or CAT command -> the radio
     SampleTime tx_delay = 0;         // PTT: keyed -> audio reaches the air (T/R relay, PA)
     SampleTime ptt_tail = 0;         // PTT: held after the last audio sample
