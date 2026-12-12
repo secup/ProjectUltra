@@ -616,8 +616,11 @@ int main() {
                 rx.crossConnectedWaveform(to, Modulation::QPSK, CodeRate::R1_2, cw, 0, 0);
             }
         };
-        // What wireModemToProtocol installs: every engine-level target a decode thread calls.
+        // What wireModemToProtocol installs: every engine-level target a decode thread calls (the
+        // event sink, INV-RX-EVENT-001, and the per-kind views of its stream).
+        std::atomic<int> sink_events{0};
         auto install = [&] {
+            rx.setRxEventSink([&](const rx_event::RxEvent&) { sink_events.fetch_add(1); });
             rx.setRawDataCallback([&](const Bytes&, bool, const SnrReading&) { delivered.fetch_add(1); });
             rx.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>&, bool, float, uint16_t,
                                          uint8_t, bool) { groups.fetch_add(1); });
@@ -700,12 +703,14 @@ int main() {
         rx_owner.reset();
         const int in_session = delivered.load() - heard_idle;
         // Under a sanitizer the race is the verdict (the decoders may lag the audio).
-        const bool ok = kSanitized || (heard_idle > 0 && in_session >= 3);
+        // Every delivered frame reached the sink first (its view fires after it).
+        const bool ok = sink_events.load() >= delivered.load() &&
+                        (kSanitized || (heard_idle > 0 && in_session >= 3));
         std::printf("%s callbacks re-installed %d times while both decoders ran: %d CONNECT before "
                     "the session, %d of %zu session frame(s) delivered, %d follow crossing(s), %d "
-                    "other callback(s)\n",
+                    "other callback(s), %d sink event(s)\n",
                     ok ? "[PASS]" : "[FAIL]", installs.load(), heard_idle, in_session, frames.size(),
-                    follows.load(), other_calls.load());
+                    follows.load(), other_calls.load(), sink_events.load());
         return ok ? 0 : 1;
     }
 

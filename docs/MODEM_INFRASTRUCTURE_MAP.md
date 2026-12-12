@@ -38,7 +38,11 @@ applied at `feedAudio` entry, `streaming_decoder.cpp:397`). Callbacks (INV-DECOD
 engine decoder's `std::function` callbacks are installed once, before its thread runs
 (`ModemEngine::makeRxDecoder` -> `installDecoderCallbacks`, `modem_dual_listen.cpp:38`/`:52`; the primary at
 `modem_engine.cpp:62`, the listener in `updateDualListen` `:417`) and never reassigned; each reads its role
-(`isPrimary`) and the protocol's target (a `CallbackSlot`, `callback_slot.hpp`) when called. Note:
+(`isPrimary`) and the protocol's target (a `CallbackSlot`, `callback_slot.hpp`) when called. The receiver's
+output (INV-RX-EVENT-001, 2026-12-11) is one event stream, `rx_event::RxEvent` (`rx_event.hpp`) through
+`ModemEngine::emitRxEvent` (`modem_rx_decode.cpp`): the sink the protocol binding installs
+(`setRxEventSink`), then the per-kind views; each event carries its evidence (a frame its reading, a group
+its members', a present failed frame its own, `FrameFailed`). Note:
 `modem_rx_decode.cpp` is **not** DSP — it's post-decode delivery/routing only.
 
 | Stage | Purpose | Where | When | Class |
@@ -1009,6 +1013,17 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
    count-less 4-CW overloads + cache, `NackPayload::isFailed`, `SoftCombineBuffer::setTTL` (their tests move
    first). Outside the slice, reported: `StreamingEncoder::encodeChirpPreamble` (no caller), the unused
    `class LDPCDecoder;` in `src/ofdm/demodulator_impl.hpp`.
+5r. ~~Receiver orchestration, one event stream (ARCHITECTURE_PLAN Layer 5, slice 5a)~~ — **DONE 2026-12-11**
+   (INV-RX-EVENT-001; behaviour-neutral for the session: TX golden, replay corpus): `rx_event.hpp` (13 event
+   kinds), `ModemEngine::setRxEventSink` / `emitRxEvent` (`modem_rx_decode.cpp`; the sink, then the
+   per-kind view). `wireModemToProtocol` installs the sink only (was 13 receive setters) and reads no
+   engine accessor that is valid only inside a callback: a group's evidence and the frame's Doppler verdict
+   ride the events. New: `FrameFailed` (a present frame that failed, the decoder's own presence proof,
+   `StreamingDecoder::setFrameFailedCallback` from `deliverDecodedFrame` (OFDM) and `noteMcDpskFrameLost`
+   (MC-DPSK)); the engine's old failure branch in the frame callback, which never ran (the decoder calls the
+   frame callback only for decoded frames), went with it, so the `decode.fail` journal line now appears.
+   `StreamingDecoder::readMcDpskFrameFading` is the one MC-DPSK evidence read (`populateDecodeMetrics` and
+   the failed-frame report). Next: slice 5b, the stream drained by one protocol thread.
 
 **Consolidate (duplication, not dead):**
 4b. **Frame-airtime closed form — DONE 2026-07-28, 2→1.** `OFDMChirpWaveform::getMinSamplesForCWCount`

@@ -19,6 +19,7 @@
 #include "rx_decoder_pair.hpp"     // primary + dual-listen listener (docs/DUAL_LISTEN_DESIGN_2026_11_11.md)
 #include "streaming_encoder.hpp"  // StreamingEncoder - unified TX encoder
 #include "callback_slot.hpp"  // engine callbacks the decode threads call (INV-DECODER-CALLBACKS-001)
+#include "rx_event.hpp"       // the receiver's output stream (INV-RX-EVENT-001)
 #include <array>
 #include <memory>
 #include <optional>
@@ -248,6 +249,13 @@ public:
     // The three-argument form also gets the frame's own SNR reading (INV-SNR-READING-001): the
     // protocol reads a frame's SNR from it, never from getStats(), whose live overlay belongs to the
     // primary decoder.
+    // The receiver's output stream (INV-RX-EVENT-001, rx_event.hpp): every decode outcome the session
+    // acts on, as one event that carries its evidence, delivered on the thread that produced it in the
+    // order the per-kind callbacks below fire (they are views of this stream: each event reaches the
+    // sink first, then its kind's callback). The protocol binding consumes it. Any thread.
+    using RxEventSink = std::function<void(const rx_event::RxEvent&)>;
+    void setRxEventSink(RxEventSink sink) { rx_event_sink_.set(std::move(sink)); }
+
     using FrameDataCallback =
         std::function<void(const Bytes&, bool physical_turn_complete, const SnrReading&)>;
     using RawDataCallback = std::function<void(const Bytes&, bool physical_turn_complete)>;
@@ -898,6 +906,9 @@ private:
     HeardChannelSnr heard_channel_;  // deliverFrame; stats_mutex_
 
     // Callbacks (called on the decode threads; CallbackSlot, INV-DECODER-CALLBACKS-001)
+    CallbackSlot<RxEventSink> rx_event_sink_;  // setRxEventSink
+    // Emits one event: the sink, then its kind's callback (INV-RX-EVENT-001).
+    void emitRxEvent(const rx_event::RxEvent& event);
     CallbackSlot<FrameDataCallback> raw_data_callback_;
     CallbackSlot<BurstGroupCallback> burst_group_callback_;
     bool burst_transport_rx_enabled_ = true;  // unconditional — burst is THE OFDM file path (no env gate)

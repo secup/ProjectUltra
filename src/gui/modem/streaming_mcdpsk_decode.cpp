@@ -480,6 +480,43 @@ DecodeResult StreamingDecoder::decodeMCDPSKFrame(const std::vector<float>& soft_
     return result;
 }
 
+void StreamingDecoder::readMcDpskFrameFading(FadingEvidence& out) const {
+    if (!waveform_) return;
+    // The frame's own fading measurement: the waveform's terms from its last demodulation, this
+    // frame's (a read: nothing latches here).
+    float frequency = NAN, temporal = NAN;
+    if (waveform_->getFadingComponents(frequency, temporal) &&
+        (std::isfinite(frequency) || std::isfinite(temporal))) {
+        out.measured = true;
+        out.index = waveform_->getFadingIndex();
+        out.frequency = frequency;
+        out.temporal = temporal;
+        // The temporal term's significance and its design-channel triple, from the same
+        // demodulation (INV-MCDPSK-TEMPORAL-Z-001); fading_cfar::classify reads them.
+        IWaveform::TemporalFadingZ tz;
+        if (waveform_->getTemporalFadingZ(tz)) {
+            out.temporal_z = tz.z;
+            out.temporal_z_design = tz.design;
+            out.temporal_z_design_sd = tz.design_sd;
+            out.temporal_z_design_skew = tz.design_skew;
+        }
+    }
+}
+
+void StreamingDecoder::reportFailedMcDpskFrame(int modulation) {
+    if (!frame_failed_callback_) return;
+    DecodeResult failed;
+    failed.success = false;
+    failed.decoded_mcdpsk = true;
+    failed.cfo_hz = sync_cfo_;
+    failed.sync_correlation = sync_correlation_;
+    if (modulation >= 0) {
+        failed.decoded_mcdpsk_mod = static_cast<Modulation>(modulation);
+        readMcDpskFrameFading(failed.frame_fading);
+    }
+    frame_failed_callback_(failed);
+}
+
 // MC-DPSK frames decode sequentially (no frame interleaving). A tracked frame that fails is decoded
 // again from the same demodulation's untracked soft bits: the residual tracker can never cost a
 // frame.

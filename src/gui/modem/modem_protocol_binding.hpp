@@ -6,6 +6,7 @@
 #include "protocol/protocol_engine.hpp"
 
 #include <functional>
+#include <variant>
 #include <vector>
 
 namespace ultra {
@@ -51,9 +52,16 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // The frontend hook observes afterwards (no duplication of the core forwarding).
     // (hooks captured by copy here AND in the burst-group binding below — both delivery
     // paths must feed the frontend's SNR observation.)
-    modem.setRawDataCallback(
-        [&modem, &protocol, hooks](const Bytes& data, bool physical_turn_complete,
-                                   const SnrReading& reading) {
+    // INV-RX-EVENT-001: the receiver's output is ONE event stream (rx_event.hpp); each handler below
+    // reads its event's evidence, never the engine's last-group accessors (valid only during the
+    // emit). Same thread and order as the per-kind callbacks this replaced (slice 5a).
+    auto on_frame = [&modem, &protocol, hooks](const rx_event::Frame& frame) {
+            // A control reply goes out on the waveform its request arrived on
+            // (BUG-REPLY-ON-WRONG-WAVEFORM): before the frame (the reply is built inside onRxData).
+            protocol.noteRxFrameMcDpsk(frame.decoded_mcdpsk, frame.mcdpsk_mod);
+            const Bytes& data = frame.data;
+            const bool physical_turn_complete = frame.physical_turn_complete;
+            const SnrReading& reading = frame.reading;
             // The frame's own reading (INV-SNR-READING-001), not getStats(): its live overlay
             // is the primary decoder's last OFDM reading, which it put on frames the other
             // dual-listen decoder delivered (BUG-SNR-READING-OVERLAY).
@@ -99,9 +107,8 @@ inline void wireModemToProtocol(ModemEngine& modem,
                 // classification once enough OFDM data has pooled (see design doc). The
                 // approximate dopplerHz readout rides the same feed (retx trough-pacing
                 // deferral only — docs/RETX_PACING_DESIGN_2026_07_03.md).
-                protocol.setChannelCoherence(modem.getDopplerCoherenceScore(),
-                                             modem.getDopplerCoherenceDopplerHz(),
-                                             modem.getDopplerCoherenceValid());
+                protocol.setChannelCoherence(frame.doppler_score, frame.doppler_hz,
+                                             frame.doppler_valid);
             }
             // MC-DPSK rate change: the receiver's controller needs the constellation of the
             // frame BEFORE onRxData, which may emit the end-of-turn ACK carrying its command.
@@ -121,15 +128,18 @@ inline void wireModemToProtocol(ModemEngine& modem,
             if (hooks.after_rx_data) {
                 hooks.after_rx_data(data, snr_db, measured_fading, snr_source, use_quality, channel_db);
             }
-        });
+        };
 
     // §14.27: a decoded interleaved burst delivered as a unit -> protocol burst transport
     // (deliver-once + one tone ACK per group), for every front end.
-    modem.setBurstGroupCallback(
-        [&modem, &protocol, hooks](uint16_t group_seq, const std::vector<Bytes>& frames,
-                                   bool all_ok, float quality, uint16_t frame_mask,
-                                   uint8_t group_size,
-                                   bool geometry_proven) {
+    auto on_group = [&protocol, hooks](const rx_event::Group& group) {
+            const uint16_t group_seq = group.group_seq;
+            const std::vector<Bytes>& frames = group.frames;
+            const bool all_ok = group.all_ok;
+            const float quality = group.quality;
+            const uint16_t frame_mask = group.frame_mask;
+            const uint8_t group_size = group.group_size;
+            const bool geometry_proven = group.geometry_proven;
             // The group's channel SNRs speak for this link only where a CRC proves the group: a
             // member decoded (its session-seeded CRC places the group and names the link) or the
             // descriptor did (geometry_proven) - the provenance the group EVM already requires
@@ -151,26 +161,18 @@ inline void wireModemToProtocol(ModemEngine& modem,
             if (hooks.before_rx_data || hooks.after_rx_data) {
                 // NaN when the decoder measured none: the ACK staircase skips it
                 // (BUG-ACK-STAIRCASE-UNMEASURED-FADING), as setChannelQuality does above.
-                const float measured_fading = modem.getGroupFadingIndex();
+                const float measured_fading = group.fading_index;
                 // stats.snr_db/snr_source are stats-queue-drained and stay stale on
                 // this path (measured: frozen at the handshake mcdpsk reading while
                 // fading updated live) — the decoder's lock-free last-broadband
                 // atomics are the honest per-logical-frame feed.
-                float group_snr_db = 0.0f;
-                SNRSource group_snr_source = SNRSource::NONE;
-                if (modem.hasLastOFDMBroadbandSNR()) {
-                    group_snr_db = modem.getLastOFDMBroadbandSNR();
-                    group_snr_source = SNRSource::OFDM_BROADBAND;
-                } else {
-                    const auto stats = modem.getStats();
-                    group_snr_db = stats.snr_db;
-                    group_snr_source = stats.snr_source;
-                }
+                const float group_snr_db = group.snr_db;
+                const SNRSource group_snr_source = group.snr_source;
                 // The group's channel SNR: its members' linear power mean (a dB mean reads a
                 // faded group low), the members that measured one (each its own LTS reading).
                 double group_lin = 0.0;
                 int group_n = 0;
-                for (const snr_scale::ChannelSnr& c : modem.getLastGroupChannelSnrFrames()) {
+                for (const snr_scale::ChannelSnr& c : group.channel) {
                     if (!group_proven || !c.estimated()) continue;
                     group_lin += std::pow(10.0, static_cast<double>(c.db) / 10.0);
                     ++group_n;
@@ -191,48 +193,69 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // group's tone-burst ACK, which carries the drive advisory derived from
             // the verdict. The seq lets the Connection ignore stale re-feeds (e.g. a
             // timed-out group re-delivering the previous measurement).
-            protocol.setRxLevelVerdict(modem.getRxLevelVerdict(),
-                                       modem.getRxLevelVerdictSeq());
+            protocol.setRxLevelVerdict(group.level_verdict, group.level_verdict_seq);
             // RX-AUTHORITY: BEFORE onBurstGroupReceived (which computes the rung command this
             // group's ACK carries), tell the protocol whether the decoder has measured the OFDM
             // channel: no rung is commanded before it. Only the fact is consumed.
-            if (modem.hasLastOFDMBroadbandSNR()) {
+            if (group.ofdm_measured) {
                 protocol.noteBurstChannelMeasured();
             }
             // The members' channel SNRs (each its own LTS reading, INV-SNR-SCALE-001), before
             // onBurstGroupReceived: this group's ACK reads the pool. Only a proven group's (above).
-            for (const snr_scale::ChannelSnr& c : modem.getLastGroupChannelSnrFrames()) {
+            for (const snr_scale::ChannelSnr& c : group.channel) {
                 if (group_proven && c.estimated()) protocol.addChannelSnr(c, ReadingLevel::Ofdm);
             }
             // The group's per-frame EVM and carriers for the EVM rate selector.
-            protocol.setBurstFrameEvms(modem.getLastGroupEvmSnrFrames(),
-                                       modem.getLastGroupFrameCarriers());
-            protocol.setBurstFrameTemporalCvs(modem.getLastGroupTemporalCvFrames());
+            protocol.setBurstFrameEvms(group.evm_snr, group.carriers);
+            protocol.setBurstFrameTemporalCvs(group.temporal_cv);
             protocol.onBurstGroupReceived(group_seq, frames, all_ok, quality, frame_mask,
                                           group_size, geometry_proven);
-        });
+        };
 
-    modem.setAnchoredBurstNoGroupCallback(
-        [&protocol](bool payload_seen) {
-            protocol.onAnchoredBurstNoGroup(payload_seen);
-        });
-    modem.setBurstOutcomeUnknownCallback(
-        [&protocol]() { protocol.onBurstOutcomeUnknown(); });
-    // MC-DPSK rate change: frames the decoder could not decode are the receiver controller's
-    // loss evidence (-1 = the burst's first frame failed at every constellation).
-    modem.setMcDpskFrameLostCallback(
-        [&protocol](int modulation) { protocol.noteRxMcDpskFrameLost(modulation); });
-    // An MC-DPSK burst whose end-of-turn frame was lost: the frames it delivered are acknowledged
-    // at the burst's end, not after the sender's timeout (BUG-MCDPSK-TAIL-LOST-NO-ACK).
-    modem.setMcDpskBurstTailLostCallback(
-        [&protocol](int frames_delivered) { protocol.onMcDpskBurstTailLost(frames_delivered); });
-    // MC-DPSK rate change: the up-step's evidence (a burst's first frame still decodes with 4x
-    // the noise).
-    modem.setMcDpskMarginCallback(
-        [&protocol](bool upper_rung_margin) { protocol.noteRxMcDpskMargin(upper_rung_margin); });
-    // The peer's MC-DPSK frames arrived at another geometry than the session's (it fell back).
-    modem.setMcDpskGeometryCallback(
-        [&protocol](int cw_count) { protocol.noteRxMcDpskGeometry(cw_count); });
+    modem.setRxEventSink([&protocol, on_frame, on_group](const rx_event::RxEvent& event) {
+        if (const auto* frame = std::get_if<rx_event::Frame>(&event)) {
+            on_frame(*frame);
+        } else if (const auto* group = std::get_if<rx_event::Group>(&event)) {
+            on_group(*group);
+        } else if (const auto* e = std::get_if<rx_event::AnchoredNoGroup>(&event)) {
+            protocol.onAnchoredBurstNoGroup(e->payload_seen);
+        } else if (std::holds_alternative<rx_event::BurstOutcomeUnknown>(event)) {
+            protocol.onBurstOutcomeUnknown();
+        } else if (const auto* e = std::get_if<rx_event::McDpskFrameLost>(&event)) {
+            // MC-DPSK rate change: frames the decoder could not decode are the receiver
+            // controller's loss evidence (-1 = the burst's first frame failed at every constellation).
+            protocol.noteRxMcDpskFrameLost(e->modulation);
+        } else if (const auto* e = std::get_if<rx_event::McDpskBurstTailLost>(&event)) {
+            // An MC-DPSK burst whose end-of-turn frame was lost: the frames it delivered are
+            // acknowledged at the burst's end, not after the sender's timeout
+            // (BUG-MCDPSK-TAIL-LOST-NO-ACK).
+            protocol.onMcDpskBurstTailLost(e->frames_delivered);
+        } else if (const auto* e = std::get_if<rx_event::McDpskMargin>(&event)) {
+            // MC-DPSK rate change: the up-step's evidence (a burst's first frame still decodes
+            // with 4x the noise).
+            protocol.noteRxMcDpskMargin(e->upper_rung_margin);
+        } else if (const auto* e = std::get_if<rx_event::McDpskGeometry>(&event)) {
+            // The peer's MC-DPSK frames arrived at another geometry than the session's (it fell back).
+            protocol.noteRxMcDpskGeometry(e->cw_count);
+        } else if (const auto* e = std::get_if<rx_event::WaveformObserved>(&event)) {
+            // Dual-listen: a frame arrived on the other wideband waveform - the connection follows
+            // the peer to it before the frame is processed (the engine emits this first, then the
+            // frame).
+            protocol.noteRxWaveform(e->mode);
+        } else if (const auto* e = std::get_if<rx_event::DescriptorModeChange>(&event)) {
+            // DESC-SWITCH: a mode-hop BURST_HEADER descriptor -> protocol follow-through (RX-side
+            // applyDataMode: window/timers/chunk capacity track the sender's announced mode; NO
+            // MODE_CHANGE ACK fires).
+            protocol.onDescriptorModeChange(e->mod, e->rate, e->cw_per_frame);
+        } else if (const auto* e = std::get_if<rx_event::BurstWindowAnchor>(&event)) {
+            // The peer's window anchor from its burst descriptor (INV-DESC-WINDOW-001).
+            protocol.noteBurstWindowAnchor(e->epoch, e->base_low);
+        } else if (const auto* e = std::get_if<rx_event::DataSyncAccepted>(&event)) {
+            // Accepted OFDM data-sync -> protocol (warm-sync / burst-cadence bookkeeping).
+            protocol.onAcceptedOFDMDataSync(e->sync_correlation);
+        }
+        // rx_event::FrameFailed: no consumer yet (the class decision's unbiased pool).
+    });
     // PHY_MASK_V1 (negotiated in CONNECT_ACK): the carrier-LDPC interleaver spreads each OFDM
     // codeword across the carriers, on the encoder AND every decoder. It changes the bit order on
     // the air, so both stations must switch it together: wired here, in the binding every front
@@ -257,24 +280,9 @@ inline void wireModemToProtocol(ModemEngine& modem,
     // A turn token to a warm peer goes behind the light preamble (wideband OFDM).
     protocol.setLightControlOnceCallback([&modem]() { modem.transmitNextLight(); });
     protocol.setPeerTxReleaseCallback([&modem](uint32_t ms) { modem.setPeerTxReleaseMs(ms); });
-    // Dual-listen: a frame arrived on the other wideband waveform - the connection follows the peer
-    // to it before the frame is processed (the engine calls this first, then delivers).
-    modem.setRxWaveformObservedCallback(
-        [&protocol](protocol::WaveformMode mode) { protocol.noteRxWaveform(mode); });
     // Handshake carrier sense: the decoder's chirp-lock evidence (lock-free atomic read).
     protocol.setRxActivityQuery(
         [&modem](uint32_t within_ms) { return modem.rxSignalActive(static_cast<int64_t>(within_ms)); });
-    // A control reply goes out on the waveform its request arrived on (BUG-REPLY-ON-WRONG-WAVEFORM).
-    modem.setRxFrameWaveformCallback(
-        [&protocol](bool mcdpsk, Modulation mod) { protocol.noteRxFrameMcDpsk(mcdpsk, mod); });
-    // DESC-SWITCH: a mode-hop BURST_HEADER descriptor -> protocol follow-through (RX-side
-    // applyDataMode: window/timers/chunk capacity track the sender's announced mode; NO
-    // MODE_CHANGE ACK fires). Same decoder-thread -> engine-mutex class as the burst-group
-    // forwarding above.
-    modem.setDescriptorModeChangeCallback(
-        [&protocol](Modulation mod, CodeRate rate, int cw_per_frame) {
-            protocol.onDescriptorModeChange(mod, rate, cw_per_frame);
-        });
     // The rung each tone ACK commands: the decoders' first hypothesis for a frame whose burst
     // descriptor is lost (INV-DESC-RUNG-PRIOR-001).
     protocol.setRxRungPriorCallback(
@@ -284,16 +292,6 @@ inline void wireModemToProtocol(ModemEngine& modem,
             } else {
                 modem.setRxRungPrior(std::nullopt);
             }
-        });
-    // The peer's window anchor from its burst descriptor (INV-DESC-WINDOW-001).
-    modem.setBurstWindowAnchorCallback([&protocol](uint8_t epoch, uint16_t base_low) {
-        protocol.noteBurstWindowAnchor(epoch, base_low);
-    });
-
-    // Accepted OFDM data-sync -> protocol (warm-sync / burst-cadence bookkeeping).
-    modem.setDataSyncAcceptedCallback(
-        [&protocol](float sync_correlation) {
-            protocol.onAcceptedOFDMDataSync(sync_correlation);
         });
 
     // §15: tone-burst ACK detections from the monitor -> protocol. Connection

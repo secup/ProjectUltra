@@ -752,6 +752,11 @@ if(TARGET ultra_modem_engine_tools)
     target_link_libraries(test_frame_fading_evidence PRIVATE ultra_modem_engine_tools)
     add_test(NAME FrameFadingEvidence COMMAND test_frame_fading_evidence)
     set_tests_properties(FrameFadingEvidence PROPERTIES TIMEOUT 300)
+    # The receiver's output is one event stream; each event carries its evidence (INV-RX-EVENT-001).
+    add_executable(test_rx_event_stream test_rx_event_stream.cpp)
+    target_link_libraries(test_rx_event_stream PRIVATE ultra_modem_engine_tools)
+    add_test(NAME RxEventStream COMMAND test_rx_event_stream)
+    set_tests_properties(RxEventStream PROPERTIES TIMEOUT 300)
     # The replay score's premise (N4, tools/replay_score.py): a decoded frame's bytes hash to what
     # its sender rendered, for v2 control frames and both compact DATA layouts.
     add_executable(test_tx_ledger_hash test_tx_ledger_hash.cpp)

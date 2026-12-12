@@ -460,6 +460,16 @@ public:
     // ========================================================================
 
     void setFrameCallback(FrameDecodedCallback callback) { frame_callback_ = callback; }
+    // A present frame that failed (INV-RX-EVENT-001), on a connected session: the decoder's own
+    // presence proof held and the CRC did not. OFDM: a lone frame with decoded codewords or an LTS
+    // pair above its noise law (frame_evidence); MC-DPSK: every frame the rate controller counts lost
+    // (noteMcDpskFrameLost). The result carries the frame's own evidence where the frame's
+    // demodulation measured it (frame_fading.measured), else none. Burst members are not reported
+    // here: a group carries every member's evidence (getLastGroupFadingEvidenceFrames). Installed
+    // once, before the decoder's thread runs.
+    void setFrameFailedCallback(FrameDecodedCallback callback) {
+        frame_failed_callback_ = std::move(callback);
+    }
     void setBurstGroupCallback(BurstGroupCallback callback) { burst_group_callback_ = callback; }
     void setBurstWindowAnchorCallback(BurstWindowAnchorCallback callback) {
         burst_window_anchor_callback_ = std::move(callback);
@@ -2034,6 +2044,7 @@ private:
 
     // Callbacks
     FrameDecodedCallback frame_callback_;
+    FrameDecodedCallback frame_failed_callback_;  // setFrameFailedCallback
     BurstGroupCallback burst_group_callback_;
     BurstWindowAnchorCallback burst_window_anchor_callback_;
     DescriptorModeChangeCallback descriptor_mode_change_callback_;  // DESC-SWITCH
@@ -2139,10 +2150,17 @@ private:
     size_t mc_burst_compact_fail_pos_ = SIZE_MAX;
     size_t mc_burst_compact_fail_abs_ = 0;
     void noteMcDpskFrameLost(int modulation) {
-        if (connected_ && mode_ == protocol::WaveformMode::MC_DPSK && mc_dpsk_frame_lost_callback_) {
-            mc_dpsk_frame_lost_callback_(modulation);
-        }
+        if (!connected_ || mode_ != protocol::WaveformMode::MC_DPSK) return;
+        if (mc_dpsk_frame_lost_callback_) mc_dpsk_frame_lost_callback_(modulation);
+        reportFailedMcDpskFrame(modulation);
     }
+    // The lost frame as a failed-frame report (setFrameFailedCallback), its evidence read from the
+    // waveform's demodulation of it at `modulation`; -1 (the frame failed at every constellation:
+    // its rung is unknown, the waveform's reading is at the session's) carries none.
+    void reportFailedMcDpskFrame(int modulation);
+    // The waveform's fading terms from its last MC-DPSK demodulation (INV-FADING-EVIDENCE-001), the
+    // reading populateDecodeMetrics puts on a decoded frame.
+    void readMcDpskFrameFading(FadingEvidence& out) const;
     std::function<void()> burst_outcome_unknown_callback_;
     mutable std::atomic<float> last_ofdm_broadband_snr_db_{0.0f};
     // A decoder used alone (no setNoiseFloorSource) learns its own floor from its feed (idleNoise);

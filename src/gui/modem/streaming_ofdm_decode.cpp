@@ -2328,6 +2328,12 @@ void StreamingDecoder::noteDecodedFrameFadingIndex(const FrameDecodeAttempt& ctx
 // decoder (the caller stops).
 bool StreamingDecoder::deliverDecodedFrame(FrameDecodeAttempt& ctx) {
     DecodeResult& result = ctx.result;
+    // A present OFDM frame that failed (setFrameFailedCallback; an MC-DPSK one is reported where
+    // the rate controller counts it lost).
+    if (frame_failed_callback_ && connected_ && ctx.is_ofdm && !result.success &&
+        (result.codewords_ok > 0 || result.frame_evidence)) {
+        frame_failed_callback_(result);
+    }
     if (result.success || result.codewords_ok > 0) {
         // Decoded codewords are SUBSTANTIVE peer-TX evidence (noise
         // candidates never survive LDPC) — feeds the ack-repeat cancel gate.

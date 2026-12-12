@@ -3,6 +3,16 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-DECODE-FAIL-BRANCH-DEAD (fixed 2026-12-11) — the engine's failed-frame branch never ran
+**Found by:** Layer 5 slice 5a (INV-RX-EVENT-001), when its `FrameFailed` event was hung on it. **Cause:** the
+session decoders' frame callback (`installDecoderCallbacks`, `modem_dual_listen.cpp`) had a failure branch
+(`!result.success && codewords_failed > 0`: the `decode.fail` journal line), but `StreamingDecoder` calls its
+frame callback only for decoded frames (`streaming_ofdm_decode.cpp` `if (result.success && frame_callback_)`,
+and every other call site). **Effect:** diagnostics only - no `decode.fail` line ever reached a field
+report, and nothing downstream could see a present frame that failed (the fading class decision pooled
+survivors). **Fix:** `StreamingDecoder::setFrameFailedCallback`, fired on the decoder's own presence proof;
+the engine journals and emits `FrameFailed` from it. **Verified:** CTest `RxEventStream`.
+
 ### BUG-PEER-CFO-FROM-STRANGER-FRAME (fixed 2026-12-11) — a stranger's frame set this station's peer CFO and handshake state
 **Found by:** the Layer 5 audit (ARCHITECTURE_PLAN H8). **Cause:** the session decoders' frame callback
 (`modem_dual_listen.cpp`) saved every decoded frame's CFO as the peer's (`peer_cfo_hz_`) BEFORE

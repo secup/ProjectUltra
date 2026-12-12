@@ -13,6 +13,43 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: the receiver's output is one event stream; a present failed frame is reported (Layer 5 slice 5a, INV-RX-EVENT-001)
+
+**What was wrong:** the receiver reached the protocol through 13 callbacks, and the binding
+(`wireModemToProtocol`) read evidence off the engine while they ran: a group's channel SNRs, EVMs, carriers,
+temporal CVs, level verdict and broadband reading through `getLastGroup*()` accessors valid only inside
+the group callback (`groupDecoder()`), and a frame's Doppler verdict off the primary decoder. An outcome
+could not be queued, so the protocol had to run on the decode threads (ARCHITECTURE_PLAN Layer 5: "why two
+paths"). And a frame that was present but failed never reached the engine: the decoder calls its frame
+callback only for decoded frames, so the engine's failure branch - its `decode.fail` journal line - never
+ran (BUG-DECODE-FAIL-BRANCH-DEAD), and the fading class decision saw survivors only.
+
+**What changed:**
+- `src/gui/modem/rx_event.hpp`: `rx_event::RxEvent`, a variant of 13 kinds; `Frame` carries the bytes, the
+  frame's `SnrReading`, its waveform and the Doppler verdict; `Group` the group and its decoder's
+  per-member evidence, read inside the group's scope with the same accessors.
+- `ModemEngine::setRxEventSink` / `emitRxEvent` (`modem_rx_decode.cpp`): every emit site builds its event;
+  the sink gets it first, then its kind's view (`setRawDataCallback`, ... unchanged for the tools and tests).
+- `wireModemToProtocol` installs only the sink; its handlers are the old callbacks' bodies reading the
+  event's fields. The one engine read left is `getWaveformMode()` in the frame handler (session state, 5b).
+- `FrameFailed`: `StreamingDecoder::setFrameFailedCallback`, fired where the decoder's own presence proof
+  held and the CRC did not: an OFDM lone frame with decoded codewords or an LTS pair above its noise law
+  (`deliverDecodedFrame`), an MC-DPSK frame the rate controller counts lost (`noteMcDpskFrameLost`; at
+  its rung with the waveform's evidence, or `AUTO` with none when it failed at every constellation). The
+  engine forwards the session decoder's only (a listener's failures are the other waveform's chirp) and
+  journals `decode.fail`. No consumer yet: the class decision's unbiased pool (Windows L7 asked for it).
+- `StreamingDecoder::readMcDpskFrameFading`: the one MC-DPSK evidence read (`populateDecodeMetrics` and the
+  failed-frame report).
+
+**Verified:** CTest `RxEventStream` (new): four lone OFDM frames reach the sink before their views with the
+same bytes and readings; a frame with its payload under noise 20 dB over the peak reaches it as
+`FrameFailed` with its LTS's evidence; a 4-member burst's `Group` event equals every accessor in the group's
+scope; an MC-DPSK burst's buried second frame reaches it as `FrameFailed` at DBPSK with its z.
+`ResetFeedRaceCallbacks` re-installs the sink with the views while both decoders run. TX golden IDENTICAL,
+full ctest, replay corpus IDENTICAL (frames).
+
+---
+
 ## 2026-12-11: MC-DPSK frames carry their temporal z and its design triple on the evidence (INV-FADING-EVIDENCE-001)
 
 **What was missing:** the MC-DPSK demodulator measures each frame's temporal-fading significance z and

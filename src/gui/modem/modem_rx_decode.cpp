@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <variant>
 
 namespace ultra {
 namespace gui {
@@ -120,7 +121,8 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
 
     LOG_MODEM(INFO, "[%s] deliverFrame: %zu bytes, callback=%s",
               log_prefix_.c_str(), frame_data.size(),
-              static_cast<bool>(raw_data_callback_) ? "set" : "NOT SET");
+              (static_cast<bool>(rx_event_sink_) || static_cast<bool>(raw_data_callback_)) ? "set"
+                                                                                           : "NOT SET");
 
     updateStats([](LoopbackStats& s) {
         s.frames_received++;
@@ -131,15 +133,81 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const StreamingDecode
         heard_channel_ = {reading.channel, heard_ms};
     }
 
-    if (const auto frame_waveform = rx_frame_waveform_cb_.get()) {
-        (*frame_waveform)(result.decoded_mcdpsk, result.decoded_mcdpsk_mod);
-    }
-    if (const auto deliver = raw_data_callback_.get()) {
-        (*deliver)(frame_data, result.physical_turn_complete, reading);
-    }
+    rx_event::Frame frame;
+    frame.data = frame_data;
+    frame.physical_turn_complete = result.physical_turn_complete;
+    frame.reading = reading;
+    frame.decoded_mcdpsk = result.decoded_mcdpsk;
+    frame.mcdpsk_mod = result.decoded_mcdpsk_mod;
+    frame.doppler_score = getDopplerCoherenceScore();
+    frame.doppler_hz = getDopplerCoherenceDopplerHz();
+    frame.doppler_valid = getDopplerCoherenceValid();
+    emitRxEvent(frame);
 
     last_rx_complete_ms_ = clock_.ms();
     return true;
+}
+
+namespace {
+template <class... Ts>
+struct Overloaded : Ts... {
+    using Ts::operator()...;
+};
+template <class... Ts>
+Overloaded(Ts...) -> Overloaded<Ts...>;
+}  // namespace
+
+// INV-RX-EVENT-001: the sink first, then the event's kind's callback (the views), in the order the
+// per-kind callbacks fired before slice 5a (a frame: its waveform, then its bytes).
+void ModemEngine::emitRxEvent(const rx_event::RxEvent& event) {
+    if (const auto sink = rx_event_sink_.get()) (*sink)(event);
+    std::visit(
+        Overloaded{
+            [&](const rx_event::Frame& e) {
+                if (const auto cb = rx_frame_waveform_cb_.get()) (*cb)(e.decoded_mcdpsk, e.mcdpsk_mod);
+                if (const auto cb = raw_data_callback_.get()) {
+                    (*cb)(e.data, e.physical_turn_complete, e.reading);
+                }
+            },
+            [](const rx_event::FrameFailed&) {},
+            [&](const rx_event::Group& e) {
+                if (const auto cb = burst_group_callback_.get()) {
+                    (*cb)(e.group_seq, e.frames, e.all_ok, e.quality, e.frame_mask, e.group_size,
+                          e.geometry_proven);
+                }
+            },
+            [&](const rx_event::WaveformObserved& e) {
+                if (const auto cb = rx_waveform_observed_cb_.get()) (*cb)(e.mode);
+            },
+            [&](const rx_event::DataSyncAccepted& e) {
+                if (const auto cb = data_sync_accepted_callback_.get()) (*cb)(e.sync_correlation);
+            },
+            [&](const rx_event::AnchoredNoGroup& e) {
+                if (const auto cb = anchored_no_group_cb_.get()) (*cb)(e.payload_seen);
+            },
+            [&](const rx_event::BurstOutcomeUnknown&) {
+                if (const auto cb = burst_outcome_unknown_cb_.get()) (*cb)();
+            },
+            [&](const rx_event::McDpskFrameLost& e) {
+                if (const auto cb = mcdpsk_frame_lost_cb_.get()) (*cb)(e.modulation);
+            },
+            [&](const rx_event::McDpskBurstTailLost& e) {
+                if (const auto cb = mcdpsk_burst_tail_lost_cb_.get()) (*cb)(e.frames_delivered);
+            },
+            [&](const rx_event::McDpskMargin& e) {
+                if (const auto cb = mcdpsk_margin_cb_.get()) (*cb)(e.upper_rung_margin);
+            },
+            [&](const rx_event::McDpskGeometry& e) {
+                if (const auto cb = mcdpsk_geometry_cb_.get()) (*cb)(e.cw_count);
+            },
+            [&](const rx_event::DescriptorModeChange& e) {
+                if (const auto cb = descriptor_mode_change_cb_.get()) (*cb)(e.mod, e.rate, e.cw_per_frame);
+            },
+            [&](const rx_event::BurstWindowAnchor& e) {
+                if (const auto cb = burst_window_anchor_cb_.get()) (*cb)(e.epoch, e.base_low);
+            },
+        },
+        event);
 }
 
 void ModemEngine::journalBurstGroupFrames(const StreamingDecoder& decoder, uint16_t group_seq,

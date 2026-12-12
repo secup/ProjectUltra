@@ -503,7 +503,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   2. File moves (done: 648cf60c).
   3. One readiness function (done: 10c61e5a).
   4. Install the callbacks once, H1 (done: 203c8a31).
-  5. `RxEventSink`.
+  5. `RxEventSink`: 5a one event stream, each event carrying its evidence, and the failed-frame report
+     (done 2026-12-11, INV-RX-EVENT-001); 5b the stream drained by one protocol thread.
   6. `HypothesisRunner`.
   7. Split `DecodeResult`.
 - **Seams:**

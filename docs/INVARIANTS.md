@@ -2984,7 +2984,7 @@ requested copy (or an atomic request flag) and apply it at the owner's boundary.
 (`docs/DECODER_OWNERSHIP_DESIGN_2026_12_08.md`).
 
 ### INV-DECODER-CALLBACKS-001: a decoder's callbacks are installed once, before its thread runs; the engine's targets are read at call time (2026-12-11)
-**Rule:** a `StreamingDecoder` that `ModemEngine` runs gets its `std::function` callbacks (frame, burst group,
+**Rule:** a `StreamingDecoder` that `ModemEngine` runs gets its `std::function` callbacks (frame, failed frame, burst group,
 data sync, anchored-no-group, MC-DPSK margin / geometry / frame lost / tail lost, outcome unknown, descriptor
 mode change, window anchor, chirp lock) exactly once, from `ModemEngine::makeRxDecoder` ->
 `installDecoderCallbacks` (`src/gui/modem/modem_dual_listen.cpp`), before any thread runs it: the primary in
@@ -2994,9 +2994,9 @@ creates it, before its thread starts. Nothing reassigns them afterwards. What va
 by the lambda:
 - the decoder's role: `streaming_decoder_.isPrimary(decoder)` (a role flip, `RxDecoderPair::flip`, moves no
   callback);
-- the protocol's target: each engine callback the binding installs (`setRawDataCallback`,
-  `setBurstGroupCallback`, `setAnchoredBurstNoGroupCallback`, ... `setDecodeObserver`, `setStatusCallback`,
-  `setCloseGraceCallGate`) is a `CallbackSlot` (`src/gui/modem/callback_slot.hpp`): set() publishes an
+- the protocol's target: the receiver's event sink (`setRxEventSink`, INV-RX-EVENT-001) and each per-kind
+  view (`setRawDataCallback`, `setBurstGroupCallback`, `setAnchoredBurstNoGroupCallback`, ...
+  `setDecodeObserver`, `setStatusCallback`, `setCloseGraceCallGate`) is a `CallbackSlot` (`src/gui/modem/callback_slot.hpp`): set() publishes an
   immutable `std::function` behind a `shared_ptr` under a leaf mutex, the caller copies the pointer under it
   and invokes its copy outside. The setters may run on any thread at any time.
 The tone-ACK hooks are not in this rule: they are posted to the feeder (INV-DECODER-OWNER-001).
@@ -3014,6 +3014,44 @@ lock-order edge; a callback may replace its own slot).
 `CallbackSlot` at call time; never call a `StreamingDecoder::set*Callback` on a decoder a thread may be
 running. Prove with `ULTRA_RESET_FEED_MODE=callbacks build/tests/test_reset_feed_race` (CTest
 `ResetFeedRaceCallbacks`) under TSan.
+
+### INV-RX-EVENT-001: the receiver's output is one event stream, and each event carries its evidence (2026-12-11)
+**Rule:** every decode outcome the session acts on leaves `ModemEngine` as one `rx_event::RxEvent`
+(`src/gui/modem/rx_event.hpp`) through `ModemEngine::emitRxEvent`: the sink (`setRxEventSink`) first, then
+the event's per-kind view (`setRawDataCallback`, `setBurstGroupCallback`, ... - kept for the tools and
+tests that read one kind). The protocol binding (`wireModemToProtocol`) installs only the sink. An event
+carries the evidence its consumer reads, captured where it is emitted:
+- `Frame`: the bytes, the frame's own `SnrReading` (INV-SNR-READING-001, with its fading evidence), the
+  waveform it decoded on, and the session decoder's Doppler verdict at delivery;
+- `Group`: the group and its delivering decoder's per-member evidence (channel SNRs, EVMs, carriers,
+  temporal CVs, fading evidence), the level verdict, the broadband reading - read with the same accessors
+  inside the group's scope (`t_group_decoder_`), so a consumer never reads `getLastGroup*()`;
+- `FrameFailed`: a PRESENT frame that failed, on the session decoder (never the dual-listen listener), with
+  its own evidence. "Present" is the decoder's own proof (`StreamingDecoder::setFrameFailedCallback`): an
+  OFDM lone frame with decoded codewords or an LTS pair above its noise law (`frame_evidence`); an MC-DPSK
+  frame the rate controller counts lost (`noteMcDpskFrameLost`), at its rung, or `AUTO` with no evidence
+  when it failed at every constellation. Burst members ride `Group` (every member's evidence, `frame_mask`
+  the decoded ones). No consumer yet: the class decision's unbiased pool (survivors alone are the frames
+  the channel let through);
+- the rest (waveform observed, data sync, anchored-no-group, outcome unknown, the MC-DPSK rate evidence,
+  descriptor mode change, window anchor) carry their callbacks' arguments.
+Events are delivered on the thread that produced them, in the order the per-kind callbacks fired before
+(a frame: its waveform, then its bytes; a listener's frame: `WaveformObserved`, then the frame).
+
+**Why:** until 2026-12-11 the binding read a group's evidence off the engine DURING the group callback,
+through accessors valid only inside it, and the frame's coherence verdict off the primary decoder: an outcome
+could not be queued, so the protocol had to run on the decode threads (two delivery paths, the frame path
+and the group path, each reading the engine differently; ARCHITECTURE_PLAN Layer 5). An event that carries
+its evidence can be queued: slice 5b drains the stream on one protocol thread. Queries stay synchronous
+(the tone-ACK acceptance predicate, the in-flight span, the close-grace gate, the rx-activity query).
+The failed-frame report exists because the frame callback only ever saw decoded frames: the engine's failure
+branch (the `decode.fail` journal line) never ran.
+
+**Check:** a new decode outcome is a new `RxEvent` alternative emitted through `emitRxEvent`, with the
+evidence its consumer needs inside it; a consumer never reads an engine accessor that is valid only during
+a callback. CTest `RxEventStream` (each frame reaches the sink before its view, the Group event equals the
+accessors in scope, a present OFDM and MC-DPSK failure reach the sink as `FrameFailed`), `ResetFeedRaceCallbacks`
+(the sink re-installed while both decoders run).
 
 ### INV-MFSK-TONE-TEMPORAL-001: the 16-FSK temporal fading term is each tone's variation about its own mean (2026-12-11)
 **Rule:** `updateMfskFadingIndices` (`src/psk/multi_carrier_dpsk.cpp`) measures the temporal term on the decided
