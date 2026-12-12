@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Triage after batch 3: BUG-FOLLOW-ENTRY-TWO-SCALES closed, the Layer 7 card's TX-level line corrected (docs)
+
+- **BUG-FOLLOW-ENTRY-TWO-SCALES** moves to KNOWN_BUGS_FIXED: f8b31018 (one channel SNR, slice 3b) put
+  the follow's `sessionLadderPick` on the entry's scale and floors (`selectLadderRungOnChannel`,
+  `kOfdmChannelFloor*`); `ofdmFollowFloorShiftDb` is gone and the DBPSK data-over-control lift is read
+  only by a calibration test. BUG-OFDM-FLOOR-STAYS-MCDPSK keeps its own (unrun) GUI check, its pointer
+  updated.
+- **ARCHITECTURE_PLAN** Layer 7 "Wrong": the PAPR-offset line said "fixed 2026-12-10: `TxLevelModel` in
+  StationCore"; the model was deleted with the offset by R27 (942143e2). Both found by mac dev's audit.
+
 ## 2026-12-11: The GUI gate on Windows stops only its own stations (BUG-GATE-PARALLEL-STOP)
 
 **What broke:** `tools/gui_qso_scenario.sh` stopped Windows processes by executable path alone, so two

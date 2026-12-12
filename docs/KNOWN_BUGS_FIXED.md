@@ -3,6 +3,19 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-FOLLOW-ENTRY-TWO-SCALES (fixed 2026-12-11, f8b31018) — the connect pick and the waveform follow judged OFDM on two scales
+**Was:** the entry pick judged OFDM on the CONNECT's DBPSK control reading against 0.5 / 2.0 dB; the
+follow (`Connection::sessionLadderPick`) judged DBPSK DATA readings (~2.9 dB higher,
+`mcDpskDbpskDataOverControlReadingDb`) against floors of its own (2.5 / 5 dB, `ofdmFollowFloorShiftDb`).
+**Fixed by** one channel SNR (slice 3b, f8b31018; the offset zoo deleted by R27, 942143e2):
+`sessionLadderPick` reads the acknowledged burst's frames from `channel_snr_pool_` and picks with
+`selectLadderRungOnChannel`, the entry's own function, against the one floor table
+(`kOfdmChannelFloorAwgnDb` / `kOfdmChannelFloorFadingDb` 0.5, `kOfdmChannelFloorModerateDb` 11.5, on the
+dial; measured as forced-OFDM against forced-MC-DPSK races, 2026-12-11). `ofdmFollowFloorShiftDb` no
+longer exists; `snr_scale::mcDpskDbpskDataOverControlReadingDb` is read only by CTest
+SnrReadingCalibration. The fix's measurement ("the follow's own crossover") is moot: both decisions read
+the scale the floors were measured on. Closed in the post-batch-3 triage (found by mac dev's audit).
+
 ### BUG-GATE-PARALLEL-STOP (fixed 2026-12-11) — on Windows, a finishing gate run killed every other run's stations
 **Cause:** `gui_qso_scenario.sh` `stop_bin_processes` matched Windows processes on the executable's path
 alone (Git Bash has no pkill that sees them), so the cleanup of one run stopped the `ultra_gui` stations of

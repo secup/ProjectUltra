@@ -19,7 +19,7 @@ evidence are marked "(re-rated 2026-12-06)". Open entries by priority:
 | P | entries |
 |---|---|
 | P1 | none |
-| P2 | BUG-FADING-CLASS-LATCHED-AT-CONNECT, BUG-FADING-INDEX-IF-FILTER, BUG-FADING-THETA-TAIL-BIASED, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-FOLLOW-ENTRY-TWO-SCALES, BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
+| P2 | BUG-FADING-CLASS-LATCHED-AT-CONNECT, BUG-FADING-INDEX-IF-FILTER, BUG-FADING-THETA-TAIL-BIASED, BUG-TURN-TOKEN-LOST-IN-FADES, BUG-CLOSE-LOST-IN-LONG-FADE (TNC list), BUG-SNR-BLIND-TO-CRASHES, BUG-NARROW-CONNECT-PICK-SCATTER, BUG-COHERENCE-THRESHOLD-PLATFORM-BROKEN |
 | P3 | every other entry below |
 | P4 | "Anchor age ignores light-LTS singletons" (TNC list), BUG-MEASURE-ACK-FER-SESSION-CONFIGS, BUG-ESCAPE-MODECHANGE-ON-HEARD-LINK |
 
@@ -809,7 +809,10 @@ narrowband receiver became its own entry (BUG-STICKY-NARROWBAND-DETECTION, fixed
   **UPDATE 2026-12-06 (triage):** STILL OPEN, NEEDS MEASUREMENT. The follow's up-crossing floor is still
   AWGN 2.5 / Good 5 (`kOFDMFollowFloorAwgnDb`, `waveform_selection.hpp:105-106`, applied via
   `ofdmFollowFloorShiftDb`), while the connect pick uses 0.5 / 2.0 (`:45`, `:67`): the same two-scale
-  issue as BUG-FOLLOW-ENTRY-TWO-SCALES, which owns the fix. GUI cases: `tools/gui_qso_scenario.sh
+  issue as BUG-FOLLOW-ENTRY-TWO-SCALES, which owns the fix. **UPDATE 2026-12-11:** that bug is closed
+  (f8b31018, slice 3b): the follow and the connect pick judge the one channel SNR against one floor
+  table (`kOfdmChannelFloor*`, 0.5 / 0.5 / 11.5 dB on the dial, `waveform_selection.hpp`); the follow
+  floors and `ofdmFollowFloorShiftDb` are gone. This bug's own check is still unrun on the new floors. GUI cases: `tools/gui_qso_scenario.sh
   --channel awgn --snr-db 3 --file-kb 6 --cfo-hz 7.3 --seed S`, seeds 201-205; settled if no run spends
   the rest of the file on MC-DPSK after one crossing down.
 - **BUG-CLOSE-LOST-IN-LONG-FADE** (P2): on ITU Good 8 dB a close can still miss the peer when its copies
@@ -940,25 +943,6 @@ fixed), AWGN 2 dB MC-DPSK +4.5 Hz in 3 min PASS both; a drift that crosses the b
 steps (ITU Good 12 dB +30 Hz in 3 min: main FAIL, fixed 370 bps). Remaining: replace the raw
 correlation test by the peaks' significance against the correlation floor and the distortion
 against the noise-limited ceiling sqrt(s/(1+s)), so on-air chirps vote in the median.
-
-### BUG-FOLLOW-ENTRY-TWO-SCALES (open, 2026-12-02) — P2: the connect pick and the waveform follow judge OFDM on two scales
-
-**UPDATE 2026-12-06 (triage):** unchanged: follow floors 2.5 / 5 (`waveform_selection.hpp:105-130`,
-`ofdmFollowFloorShiftDb`), entry floors 0.5 / 2.0 (`:45`, `:67`), the 16-FSK data-scale lift
-(`mcDpskDbpskDataOverControlReadingDb`, `peak_control.cpp:105` - `snr_scale::`, `phy/core/snr_scale.hpp` since 2026-12-11 -, used in `sessionLadderPick`,
-`connection_follow.cpp:231-299`). BUG-OFDM-FLOOR-STAYS-MCDPSK (TNC list) is a symptom of this. Next
-unchanged: a follow-only MC-DPSK force to measure the follow's own crossover on the control scale, then
-one floor table.
-
-The entry floors (0.5 AWGN / 2.0 Good since 2026-12-02) are measured on the CONNECT's reading, a DBPSK
-CONTROL frame (h = 6 control clip). The follow (`Connection::sessionLadderPick`) judges on the session's
-DPSK DATA readings (h = 0, ~2.9 dB higher at the same channel, `mcDpskDbpskDataOverControlReadingDb`) and
-carries 16-FSK readings UP to that scale; it keeps the old floors (2.5 / 5, `ofdmFollowFloorShiftDb`), so it
-crosses at dial ~2 dB on AWGN while the connect pick enters at ~3 dB. Neither crossing point was measured
-on the follow itself: a forced-MC-DPSK arm is NOT pure MC-DPSK (the follow still crosses), so the
-2026-12-02 crossover campaign measured entry decisions only. Fix: put the follow's readings on the
-control scale and measure its crossover (sessions held on MC-DPSK by a follow-only force, against OFDM
-from the start), then use one floor table.
 
 ### BUG-BLANKER-FADE-UP-LAG (open, 2026-12-01) — P3: a fast fade-up can outrun the blanker's envelope
 
