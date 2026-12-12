@@ -13,6 +13,16 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: Triage after batch 4: BUG-OFDM-Z-PROFILE-VARIANCE closed in the open list, BUG-OFDM-Z-HIGH-SNR-FLOOR opened (docs)
+
+- KNOWN_BUGS: BUG-OFDM-Z-PROFILE-VARIANCE leaves the open list (fixed by cc7676ae + dfae1197, its entry
+  already in KNOWN_BUGS_FIXED). Opened BUG-OFDM-Z-HIGH-SNR-FLOOR (P2): at high SNR with a dial offset a
+  clean OFDM link reads FADING - the receiver's mirror image (mac dev's fix in flight) and the TX's folded
+  sidelobes (physical) move the lowest carriers' LTS power; `fading_cfar` has no effect-size floor. The
+  agreed fix (a per-frame floor rho z_design from the frame's own EVM noise) and its measurements are in
+  the entry. BUG-FADING-CLASS-LATCHED-AT-CONNECT's step-3 note updated (OFDM has no z_design yet).
+- INVARIANTS INV-FADING-VERDICT-001: the OFDM-only restriction now waits on BUG-OFDM-Z-HIGH-SNR-FLOOR.
+
 ## 2026-12-11: A tone symbol of digital silence is an erasure; the CONNECT_ACK word's fields must agree (BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT)
 
 **What broke.** In a call collision (TNC `simultaneous`, AWGN 10 dB, seed 42) BRAVO's monitor accepted a

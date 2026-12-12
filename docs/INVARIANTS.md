@@ -2827,10 +2827,14 @@ from every present frame, CRC or not (receiver slice 5).
 - Time is the caller's modem clock, recorded with the evidence (trace `FrameFading`); out-of-order frames
   count at the newest time seen. The pool clears at the session boundary with the fading reading.
 - Failed frames count when they carry their own z (decoded = false); unmeasured frames never count.
-- Until BUG-OFDM-Z-PROFILE-VARIANCE is fixed, no consumer may act on a FADING verdict that contradicts a
-  carried AWGN on OFDM evidence alone: an OFDM frame read against a 1-3 frame static profile reports z
-  with sd 1.6-2.6 on a flat channel (GUI AWGN 10-15 dB, 100 frames: mean 0.49, sd 1.61, 8 above 3), so
-  a short session's windows read FADING on AWGN (AWGN 10 dB seed 6: 13 of 20 looks).
+- Until BUG-OFDM-Z-HIGH-SNR-FLOOR is fixed, no consumer may act on a FADING verdict that contradicts a
+  carried AWGN on OFDM evidence alone: at >= 25 dB per carrier with any dial offset the lowest carriers'
+  LTS power moves 0.1-0.3 dB frame to frame (the TX's folded sidelobes, physical; and, until the mirror
+  fix, the receiver's image), so a clean strong link reads FADING (offline 35 dB: z mean 7-9; GUI
+  AWGN 20 at 7.3 Hz: 2 of 3 seeds). The short-session null (BUG-OFDM-Z-PROFILE-VARIANCE, sd 1.6-2.6 with
+  a 1-3 frame profile) was fixed 2026-12-11; a residual sd ~1.2-1.3 remains at 10 dB per carrier with a
+  1-2 frame profile. The fix adds an effect-size floor; under it var(z) on a still channel exceeds 1 by a
+  variation x noise term (negligible at rho ~ 5e-4).
 
 **Why:** a per-frame test run for a whole session meets multiple looks (a 3-sigma frame is a false alarm
 somewhere in any long AWGN session) and correlated frames (a still stretch of Good). The window bounds
