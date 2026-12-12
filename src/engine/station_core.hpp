@@ -45,6 +45,7 @@ enum class StationEventKind : std::uint8_t {
     CallFailed,    // the calls went unanswered, or `peer` refused
     Disconnected,  // the call ended
     FrameHeard,    // any frame the receiver demodulated, decoded or not (monitoring, tests)
+    FrameSent,     // a key-down left the air: `at` is its frames' end on the air
 };
 
 struct StationEvent {

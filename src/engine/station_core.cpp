@@ -179,8 +179,13 @@ void StationCore::Impl::control(SampleTime end) {
         held.pop_front();
     }
     audio::KeyDownReport report{};
-    while (playout.takeReport(report))
+    while (playout.takeReport(report)) {
         calls->sent(session::Sent{report.frame_end, report.hears_again});
+        StationEvent sent_event{};
+        sent_event.kind = StationEventKind::FrameSent;
+        sent_event.at = report.frame_end;
+        events.push_back(sent_event);
+    }
     for (const std::optional<wire::Callsign>& command : commands) {
         if (command) calls->call(*command);
         if (!command) calls->hangUp();
