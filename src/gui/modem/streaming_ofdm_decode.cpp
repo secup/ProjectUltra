@@ -1,6 +1,7 @@
 // StreamingDecoder module
 
 #include "ofdm/genie_tx_capture.hpp"
+#include "ofdm/frame_cfo.hpp"
 #include "ofdm/lts_cfo_update.hpp"
 #include "streaming_decoder.hpp"
 #include "monitor_seed_book.hpp"
@@ -400,6 +401,7 @@ void StreamingDecoder::decodeCurrentFrame() {
     recoverOfdmSmallControlFrame(ctx);
     recoverFrameAtCfoStep(ctx);
     undoFailedFrameCfoWalk(ctx);
+    settleDecodedFrameCfo(ctx);
     if (ctx.result.success) {
         for (size_t h = 0; h < kHypothesisCount; ++h) {
             if (ctx.credit_on_crc & (1u << h)) hypotheses_.creditDecoded(static_cast<Hypothesis>(h));
@@ -1034,34 +1036,48 @@ std::pair<bool, Bytes> StreamingDecoder::decodeControlFirstCodeword(
     // tracked, uncertified, so the LTS stage still corrects it.
 void StreamingDecoder::certifyControlFrameCfo() {
     const auto control_measured = waveform_->getFrameCfoMeasurement();
-    const bool control_cpe_significant = cpe_cfo::significant(
-        control_measured.cpe,
-        lts_cfo::significanceThreshold(control_measured.cpe.symbols - 1));
-    const float control_residual_cfo =
-        waveform_->estimatedCFO() +
-        (control_cpe_significant
-             ? static_cast<float>(control_measured.cpe.cfo_hz) : 0.0f);
-    const float control_current_cfo = cfo_tracker_.tracked();
-    const auto control_cfo_update = cfo_tracker_.ingestPilotCfo(
-        control_residual_cfo, control_current_cfo, /*clamp_drift=*/false);
-    sync_cfo_ = control_cfo_update.accepted_cfo;
-    const bool control_certifies =
-        cpe_cfo::certifies(control_measured) &&
-        cpe_cfo::confirms(control_measured.cpe, control_cpe_significant,
-                          lts_cfo::kSignificanceSigmas);
-    if (control_certifies) {
-        cfo_tracker_.certifyWarm();
-    }
+    const frame_cfo::Reading control = takeFrameCfo(/*decoded=*/true);
+    sync_cfo_ = cfo_tracker_.tracked();
     LOG_MODEM(INFO,
               "[%s] Classic OFDM control CFO %s: %.2f Hz "
               "(measured=%.2f, CPE %+.2f +- %.2f Hz over %d "
               "symbols%s, LTS sigma %.2f Hz)",
               log_prefix_.c_str(),
-              control_certifies ? "certified" : "kept uncertified",
-              sync_cfo_, control_residual_cfo, control_measured.cpe.cfo_hz,
+              control.certifies ? "certified" : "kept uncertified",
+              sync_cfo_, control.cfo_hz, control_measured.cpe.cfo_hz,
               control_measured.cpe.sigma_hz, control_measured.cpe.symbols,
-              control_cpe_significant ? " applied" : "",
+              control.slope_applied ? " applied" : "",
               control_measured.lts_sigma_hz);
+}
+
+// INV-CFO-FRAME-001: the frame just demodulated feeds the tracker its reading (frame_cfo::read: the
+// CFO it was demodulated at plus its pilots' slope when significant), the one rule of every OFDM
+// decode path. `decoded`: its CRC passed, and a reading that certifies certifies the value.
+frame_cfo::Reading StreamingDecoder::takeFrameCfo(bool decoded) {
+    const frame_cfo::Reading reading =
+        frame_cfo::read(waveform_->getFrameCfoMeasurement(), waveform_->estimatedCFO());
+    cfo_tracker_.ingestPilotCfo(static_cast<float>(reading.cfo_hz));
+    if (decoded && reading.certifies) cfo_tracker_.certifyWarm();
+    return reading;
+}
+
+// A connected OFDM frame that passed its CRC - first try or a recovery - leaves the tracker at the
+// reading of the demodulation that decoded it, certified when that reading certifies
+// (INV-CFO-FRAME-001), as a control frame decoded on its first peek. Until 2026-12-12 a lone frame
+// kept the value its pre-verdict feedback stored (the demodulation CFO alone, clamped to 2 Hz) and
+// never certified it; a control frame recovered at one codeword kept the failed full-length
+// demodulation's walk.
+void StreamingDecoder::settleDecodedFrameCfo(const FrameDecodeAttempt& ctx) {
+    if (!connected_ || !ctx.is_ofdm || !ctx.result_ready || !ctx.result.success) return;
+    if (!waveform_ || !protocol::isOFDMMode(mode_)) return;
+    const float before = cfo_tracker_.tracked();
+    const frame_cfo::Reading reading = takeFrameCfo(/*decoded=*/true);
+    sync_cfo_ = cfo_tracker_.tracked();
+    if (std::abs(sync_cfo_ - before) > 0.1f) {
+        LOG_MODEM(INFO, "[%s] Decoded frame's CFO: %.2f -> %.2f Hz (%s%s)", log_prefix_.c_str(),
+                  before, sync_cfo_, reading.slope_applied ? "pilot slope applied" : "demodulation CFO",
+                  reading.certifies ? ", certified" : "");
+    }
 }
 
 // Consumes a decoded BURST_HEADER: applies the sender's declared group geometry and rate, hands the
@@ -1838,10 +1854,10 @@ void StreamingDecoder::armBurstAccumulation(FrameDecodeAttempt& ctx) {
     DecodeResult first_metrics;
     populateDecodeMetrics(first_metrics, ctx.is_ofdm, residual_cfo);
     burst_metric_templates_.push_back(first_metrics);
-    const float current_cfo = cfo_tracker_.tracked();
-    const auto cfo_update = cfo_tracker_.ingestPilotCfo(
-        residual_cfo, current_cfo, /*clamp_drift=*/true);
-    burst_cfo_ = cfo_update.accepted_cfo;
+    // INV-CFO-FRAME-001: the head's reading, before its verdict (it decodes at group end; the
+    // group's outcome certifies or rolls back).
+    takeFrameCfo(/*decoded=*/false);
+    burst_cfo_ = cfo_tracker_.tracked();
     const float anchor_rms = sampleRMS(ctx.frame_buffer);
     burst_anchor_rms_ = anchor_rms;  // relative-erasure-gate reference for this group
     // Software-ALC: fresh per-group level accumulator (kept data frames 2..N only;
@@ -1851,7 +1867,7 @@ void StreamingDecoder::armBurstAccumulation(FrameDecodeAttempt& ctx) {
     burst_level_sample_count_ = 0;
     burst_level_peak_ = 0.0f;
     beginBurstDiagnosticsGroup(ctx.frame_sync_abs, burst_soft_buffer_.back(),
-                               anchor_rms, residual_cfo, cfo_update.accepted_cfo);
+                               anchor_rms, residual_cfo, burst_cfo_);
 
     // LTS autocorrelation can lock early on later marked groups inside a
     // long burst. The marker frame is retried above; keep this as a guard
@@ -1899,21 +1915,16 @@ void StreamingDecoder::armBurstAccumulation(FrameDecodeAttempt& ctx) {
 // Feeds the OFDM frame's pilot-corrected CFO back to the tracker (MC-DPSK has no pilot-based
 // tracking and keeps the chirp-derived CFO).
 void StreamingDecoder::feedBackOfdmPilotCfo() {
-    // The demodulator ran at the sync CFO in its NCO; estimatedCFO() is the frame's total CFO.
-    const float residual_cfo = waveform_->estimatedCFO();
+    // Before the frame's verdict: a failure restores the tracker (undoFailedFrameCfoWalk), a pass
+    // settles it (settleDecodedFrameCfo).
     const float current_cfo = cfo_tracker_.tracked();
-    const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, current_cfo, connected_);
-    if (cfo_update.clamped) {
-        LOG_MODEM(WARN, "[%s] Pilot CFO drift clamped: %.2f → %.2f Hz (drift=%.2f, max=%.1f)",
-                  log_prefix_.c_str(), current_cfo, cfo_update.unclamped_cfo,
-                  cfo_update.drift_hz, signal_policy::kMaxPilotCFODriftHz);
+    const frame_cfo::Reading reading = takeFrameCfo(/*decoded=*/false);
+    sync_cfo_ = cfo_tracker_.tracked();
+    if (std::abs(sync_cfo_ - current_cfo) > 0.1f) {
+        LOG_MODEM(INFO, "[%s] CFO updated: %.2f → %.2f Hz (measured %.2f%s)",
+                  log_prefix_.c_str(), current_cfo, sync_cfo_, waveform_->estimatedCFO(),
+                  reading.slope_applied ? ", pilot slope applied" : "");
     }
-
-    if (std::abs(cfo_update.accepted_cfo - current_cfo) > 0.1f) {
-        LOG_MODEM(INFO, "[%s] CFO updated: %.2f → %.2f Hz (measured %.2f)",
-                  log_prefix_.c_str(), current_cfo, cfo_update.accepted_cfo, residual_cfo);
-    }
-    sync_cfo_ = cfo_update.accepted_cfo;
 }
 
 // Escalation for connected OFDM (control-sized initial buffer).
@@ -2076,13 +2087,6 @@ cfo_step::Hypothesis StreamingDecoder::frameCfoStepHypothesis(bool slope_alone) 
                             slope_alone);
 }
 
-// BUG-FAILED-FRAME-CFO-LATCH: the frame's own pilots measured its CFO error - the common-phase slope
-// over its data symbols (cpe_cfo.hpp), significant at the LTS stage's level and at least as fine as
-// the LTS pair (cpe_cfo::certifies: the test a control frame's certificate passes) - so the CFO it
-// ran at plus that slope is the frame's measured CFO. The same as certifyControlFrameCfo reads, but
-// a data frame's feedback stores the LTS-corrected value without it: one 3.5-sigma LTS pair moved a
-// chirp-confirmed 7.30 Hz to 3.42 Hz while the frame's pilots read +4.22 +- 0.23 Hz over it, and
-// the resends failed at the 5.30 Hz it left (TNC AWGN 3 dB, 66 s silent).
 // BUG-FAILED-FRAME-CFO-LATCH: the tracker as this frame found it, taken once per frame (an
 // escalated frame feeds its pilots back at its CW0 peek and again at its full decode).
 // One frame, one pilot reading in the tracker (BUG-RUNG-TRIAL-CFO-WALK-KEPT): a later demodulation

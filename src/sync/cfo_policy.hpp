@@ -1,8 +1,7 @@
 #pragma once
 
-// Chirp and pilot CFO policy: the drift clamps, the chirp trust correlation, the dual chirp's
-// multipath phantom bound, the connected full-anchor CFO seed and the pilot CFO combine (applied
-// by sync::CFOTracker). Part of the signal policy (sync/signal_policy.hpp includes every part).
+// Chirp CFO policy: the chirp drift clamp, the chirp trust correlation, the dual chirp's
+// multipath phantom bound and the connected full-anchor CFO seed (applied by sync::CFOTracker). Part of the signal policy (sync/signal_policy.hpp includes every part).
 
 #include "ultra/band_plan.hpp"
 
@@ -14,7 +13,6 @@ namespace sync {
 namespace signal_policy {
 
 inline constexpr float kMaxSyncCFODriftHz = 1.0f;
-inline constexpr float kMaxPilotCFODriftHz = 2.0f;
 // Chirp correlation below which the gap-derived CFO is peak-jitter-dominated (a fade manufactures
 // a phantom offset, e.g. -1.25 Hz at corr 0.78 on a zero-CFO channel) and must NOT be trusted to
 // MOVE the tracked CFO. Separates measured phantoms (corr ~0.73-0.79) from clean locks (~0.92-0.95).
@@ -105,31 +103,9 @@ inline ConnectedAnchorCFOSeed connectedAnchorCFOSeed(float measured_cfo,
     return {known_cfo, true};  // warm prior sigma <0.1 Hz >> fading-chirp sigma
 }
 
-struct PilotCFOUpdate {
-    float residual_cfo = 0.0f;
-    float unclamped_cfo = 0.0f;
-    float accepted_cfo = 0.0f;
-    float drift_hz = 0.0f;
-    bool clamped = false;
-};
-
-inline PilotCFOUpdate combinePilotCFO(float measured_cfo,
-                                      float reference_cfo,
-                                      bool clamp_drift,
-                                      float max_drift_hz = kMaxPilotCFODriftHz) {
-    PilotCFOUpdate update;
-    update.residual_cfo = measured_cfo;
-    update.unclamped_cfo = measured_cfo;
-    update.accepted_cfo = update.unclamped_cfo;
-    update.drift_hz = update.unclamped_cfo - reference_cfo;
-
-    if (clamp_drift && std::abs(update.drift_hz) > max_drift_hz) {
-        update.accepted_cfo = reference_cfo + std::copysign(max_drift_hz, update.drift_hz);
-        update.clamped = true;
-    }
-
-    return update;
-}
+// The per-frame pilot feedback has no clamp since 2026-12-12 (INV-CFO-FRAME-001): a frame's
+// reading is frame_cfo::read, stored by CFOTracker::ingestPilotCfo. Until then
+// combinePilotCFO limited a connected data frame's move to kMaxPilotCFODriftHz = 2 Hz (B5).
 
 }  // namespace signal_policy
 }  // namespace sync

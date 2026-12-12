@@ -124,6 +124,41 @@ snapshot of a two-path Rayleigh channel reads flat on about half the frames (59 
   `cfo_tracker_.ingestPilotCfo(...)`; the tracked CFO lives in `sync::CFOTracker`, it was `last_cfo_`)
 - `src/ofdm/demodulator_impl.hpp` (`cfo_preset` flag, named `chirp_cfo_estimated` until 2026-12-11: any preset CFO sets it)
 
+### INV-CFO-FRAME-001: every OFDM frame feeds the tracker one reading, by one rule (2026-12-12)
+**Rule:** the CFO an OFDM frame feeds the session's tracker is `frame_cfo::read`
+(`src/ofdm/frame_cfo.hpp`): the CFO it was demodulated at (the LTS stage's correction included) plus
+its pilots' common-phase slope when the slope reads an error at the LTS stage's 3-sigma test
+(`lts_cfo::significanceThreshold`, K - 2 dof). `StreamingDecoder::takeFrameCfo(decoded)` stores it
+(`CFOTracker::ingestPilotCfo`: absolute, no clamp) and, for a frame that passed its CRC, certifies it
+when the reading certifies (`cpe_cfo::certifies`: the slope at least as fine as the LTS pair;
+`cpe_cfo::confirms`: applied, or inside the plain 3-sigma band). When each path takes it:
+- a control frame on its first peek: on the CRC pass (`certifyControlFrameCfo`);
+- a lone or connected frame: before its verdict (`feedBackOfdmPilotCfo`), then a failure restores
+  the tracker (`undoFailedFrameCfoWalk`) and a pass - first try or any recovery - settles it at the
+  decoding demodulation's reading (`settleDecodedFrameCfo`);
+- a burst member: after its pre-decode; a failed pre-decode moves nothing;
+- a group head, a late join, a member without a pre-decode: before the verdict; the group's outcome
+  certifies or rolls back (`applyBurstDecodeOutcome`).
+MC-DPSK has no pilot loop (the chirp CFO is trusted, INV-MCDPSK).
+
+**Why:** until 2026-12-12 the same quantity had four rules. A first-peek control frame read its slope,
+stored unclamped and certified; every data frame stored the demodulation CFO alone, clamped to 2 Hz
+from a per-site reference; a lone data frame never certified; a control frame decoded through the lone
+path's fast path or 1-codeword salvage got the data rule (the salvage kept the failed full-length
+demodulation's walk). An uncertified prior 4 Hz off - a revoke to the handshake's dual chirp, whose
+multipath phantom reaches 4.9 Hz wideband - left the tracker at prior + 2 after a frame that decoded
+at the full correction, and a decoded data frame never refined a certified value (ARCHITECTURE_PLAN
+B5; Layer 5 decode-path inventory 2026-12-12). A burst member's reading moved the next member's
+demodulation CFO before its own pre-decode had a verdict; a lone frame's was undone on a failure.
+The clamp also compounded: a frame demodulated twice (an escalation, a rung trial) moved 2 + 2 Hz;
+an absolute store holds one reading per frame.
+
+**Check:** a new OFDM decode path feeds the tracker only through `takeFrameCfo` (or the burst
+member's call of it after the pre-decode); no site computes its own CFO from `estimatedCFO()` for the
+tracker. CTest `StreamingSignalPolicy` (`test_pilot_cfo_update`: the reading, its certificate, the
+unclamped idempotent store), `StreamingConfig` (`test_uncertified_lts_correction_reaches_the_tracker`:
+an uncertified prior 4 Hz off, AWGN 10 dB, every decoded frame leaves the tracker at the link).
+
 ---
 
 ### INV-CFO-004: Never shift a frame with a truncated Hilbert; mix it (2026-11-08)

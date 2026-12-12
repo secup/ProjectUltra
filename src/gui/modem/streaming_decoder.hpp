@@ -38,6 +38,7 @@
 #include "waveform/waveform_interface.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
 #include "ofdm/cfo_step_hypothesis.hpp"  // cfo_step::Hypothesis (INV-CFO-007)
+#include "ofdm/frame_cfo.hpp"  // frame_cfo::Reading (INV-CFO-FRAME-001)
 #include "ofdm/doppler_coherence_estimator.hpp"
 #include "waveform/waveform_factory.hpp"
 #include "protocol/frame_v2.hpp"
@@ -1223,6 +1224,10 @@ private:
     std::pair<bool, Bytes> decodeControlFirstCodeword(const FrameDecodeAttempt& ctx,
                                                       const std::vector<float>& control_soft_bits);
     void certifyControlFrameCfo();
+    // INV-CFO-FRAME-001: the frame just demodulated feeds the tracker its frame_cfo::read reading;
+    // `decoded` (CRC pass) certifies a reading that certifies.
+    frame_cfo::Reading takeFrameCfo(bool decoded);
+    void settleDecodedFrameCfo(const FrameDecodeAttempt& ctx);
     void consumeBurstDescriptor(FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,
                                 const Bytes& data_r14, const ControlPeekProfile& profile);
     void applyBurstDescriptor(const FrameDecodeAttempt& ctx, const v2::HeaderInfo& hdr,

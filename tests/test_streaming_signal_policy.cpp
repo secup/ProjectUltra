@@ -1,4 +1,5 @@
 #include "gui/modem/streaming_decoder.hpp"
+#include "ofdm/frame_cfo.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/chirp_phantom.hpp"
 #include "sync/signal_policy.hpp"
@@ -365,30 +366,48 @@ void test_connected_anchor_cfo_seed() {
                 "fresh tracker keeps the low-corr chirp instead of the default 0 Hz");
 }
 
+// INV-CFO-FRAME-001: one OFDM frame's CFO reading (frame_cfo::read) and its store (no clamp).
 void test_pilot_cfo_update() {
-    auto residual_only = combinePilotCFO(0.25f, 0.0f, false);
-    CHECK_CLOSE(residual_only.unclamped_cfo, 0.25f, 0.0001f,
-                "pilot CFO is the frame's measured CFO");
-    CHECK_CLOSE(residual_only.accepted_cfo, 0.25f, 0.0001f, "unclamped residual accepted");
-    CHECK(!residual_only.clamped, "unclamped update should not clamp");
+    using ultra::frame_cfo::read;
+    auto measured = [](double cpe_hz, double cpe_sigma, int symbols, double lts_sigma) {
+        ultra::cpe_cfo::FrameMeasurement m;
+        m.cpe.cfo_hz = cpe_hz;
+        m.cpe.sigma_hz = cpe_sigma;
+        m.cpe.symbols = symbols;
+        m.lts_sigma_hz = lts_sigma;
+        return m;
+    };
+    // A slope that reads an error is added to the demodulation CFO, and certifies (finer than the
+    // LTS pair, applied).
+    const auto moved = read(measured(0.30, 0.05, 28, 0.40), 7.0);
+    CHECK(moved.slope_applied, "a 6-sigma slope reads an error");
+    CHECK_CLOSE(static_cast<float>(moved.cfo_hz), 7.30f, 1e-5f, "the frame's CFO: demodulation + slope");
+    CHECK(moved.certifies, "a slope finer than the LTS pair, applied, certifies");
+    // Inside the 3-sigma band: the demodulation CFO, confirmed.
+    const auto quiet = read(measured(0.05, 0.05, 28, 0.40), 7.0);
+    CHECK(!quiet.slope_applied, "a 1-sigma slope reads no error");
+    CHECK_CLOSE(static_cast<float>(quiet.cfo_hz), 7.0f, 1e-5f, "the demodulation CFO stands");
+    CHECK(quiet.certifies, "a slope inside 3 sigma confirms the value");
+    // Between 3 sigma and the small-sample t threshold (7 symbols, t(5) ~ 5.2): neither.
+    const auto between = read(measured(0.60, 0.16, 7, 0.40), -6.60);
+    CHECK(!between.slope_applied && !between.certifies,
+          "a 3.75-sigma slope over 7 symbols neither corrects nor certifies");
+    // A slope coarser than the LTS pair, or one whose unwrap may have slipped, proves nothing.
+    CHECK(!read(measured(0.10, 0.50, 28, 0.40), 7.0).certifies,
+          "a slope coarser than the LTS pair does not certify");
+    const auto slipped = read(measured(2.0, std::numeric_limits<double>::infinity(), 72, 0.40), 7.0);
+    CHECK(!slipped.slope_applied && !slipped.certifies && slipped.cfo_hz == 7.0,
+          "a slipped slope (sigma inf) is no reading");
 
-    auto corrected = combinePilotCFO(9.9f, 9.0f, true);
-    CHECK_CLOSE(corrected.unclamped_cfo, 9.9f, 0.0001f,
-                "pilot CFO carries the measured value");
-    CHECK_CLOSE(corrected.accepted_cfo, 9.9f, 0.0001f, "small pilot CFO drift accepted");
-    CHECK(!corrected.clamped, "small pilot CFO drift should not clamp");
-
-    auto positive_clamp = combinePilotCFO(13.5f, 10.0f, true);
-    CHECK(positive_clamp.clamped, "large positive pilot CFO drift should clamp");
-    CHECK_CLOSE(positive_clamp.unclamped_cfo, 13.5f, 0.0001f,
-                "pilot CFO unclamped telemetry");
-    CHECK_CLOSE(positive_clamp.accepted_cfo, 12.0f, 0.0001f,
-                "positive pilot CFO clamp should step from reference");
-
-    auto negative_clamp = combinePilotCFO(5.5f, 10.0f, true);
-    CHECK(negative_clamp.clamped, "large negative pilot CFO drift should clamp");
-    CHECK_CLOSE(negative_clamp.accepted_cfo, 8.0f, 0.0001f,
-                "negative pilot CFO clamp should step from reference");
+    // The store: absolute, no clamp, idempotent, a non-finite reading stores nothing.
+    ultra::sync::CFOTracker tracker;
+    tracker.store(10.0f);
+    CHECK_CLOSE(tracker.ingestPilotCfo(13.5f), 13.5f, 1e-5f,
+                "a 3.5 Hz move is stored whole (the 2 Hz clamp is gone, B5)");
+    CHECK_CLOSE(tracker.ingestPilotCfo(13.5f), 13.5f, 1e-5f,
+                "the same frame read twice stores one value, never two moves");
+    CHECK_CLOSE(tracker.ingestPilotCfo(std::numeric_limits<float>::quiet_NaN()), 13.5f, 1e-5f,
+                "a non-finite reading stores nothing");
 }
 
 void test_burst_outcome_cfo_reconciliation() {
