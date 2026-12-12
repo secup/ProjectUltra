@@ -13,7 +13,7 @@
 
 namespace ultra::wire {
 
-// The air format's version. It rides every frame and seeds every CRC, so stations of different
+// The air format's version. It seeds every CRC, so stations of different
 // versions never act on each other's frames.
 inline constexpr std::uint8_t kWireVersion = 1;
 

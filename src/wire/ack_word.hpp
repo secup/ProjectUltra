@@ -10,7 +10,7 @@
 #include <optional>
 #include <span>
 
-#include "wire/rung_code.hpp"
+#include "base/rung.hpp"
 
 namespace ultra::wire {
 

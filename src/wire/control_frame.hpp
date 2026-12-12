@@ -11,7 +11,7 @@
 #include <span>
 #include <variant>
 
-#include "wire/rung_code.hpp"
+#include "base/rung.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::wire {
@@ -61,13 +61,6 @@ struct ModeChange {
     ModeChangeReason reason;
 };
 
-// A selective acknowledgement of data frames.
-struct Ack {
-    std::uint16_t window_base;    // the first sequence number not yet received
-    std::uint16_t received_mask;  // bit i: window_base + 1 + i received
-    std::uint8_t move_epoch;      // 0..3
-};
-
 struct Disconnect {};
 struct TurnOver {};
 struct TurnRequest {};
@@ -83,7 +76,7 @@ struct Descriptor {
     std::uint8_t move_epoch;    // 0..3
 };
 
-using FrameBody = std::variant<Connect, ConnectAck, Ident, ConnectNak, ModeChange, Ack, Disconnect,
+using FrameBody = std::variant<Connect, ConnectAck, Ident, ConnectNak, ModeChange, Disconnect,
                                TurnOver, TurnRequest, FileCancel, Descriptor>;
 
 struct ControlFrame {

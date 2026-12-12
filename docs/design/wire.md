@@ -21,11 +21,11 @@ outside `wire` reads or writes frame bytes.
   - `sealInfoBlock(content, key, block)` and `openInfoBlock`;
   - `infoBlockAccepts(block, &key)`, which fits `fec::InfoCheck`;
   - `keyOfBlock`.
-- **`wire/rung_code.hpp`:** `RungCode`, a 5-bit index into `base`'s rung catalog.
+- **`base/rung.hpp`:** `RungCode`, the 5-bit index into the rung catalog (used, not defined, here).
 - **`wire/control_frame.hpp`:**
   - `ControlFrame {seq, from, to, body}`;
   - `FrameBody`, a variant of one struct per kind: Connect, ConnectAck, Ident, ConnectNak, ModeChange,
-    Ack, Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor;
+    Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor;
   - `controlContentBytes`, `packControl`, `parseControl`.
 - **`wire/data_frame.hpp`:** `DataHeader`, `dataCapacityBytes`, `packData`, `parseData`.
 - **`wire/ack_word.hpp`:** `AckWord`, `encodeAck(word, key)` (60 coded bits) and
@@ -41,14 +41,13 @@ Connect, ConnectAck and Ident are long frames of 36 bytes, which go as 2 x R1/4 
 
 | Bytes | Field |
 | --- | --- |
-| 0 | version (high nibble), kind (low nibble, the variant index) |
+| 0 | kind (the variant index) |
 | 1-2 | seq |
 | 3-5 | from |
 | 6-8 | to |
-| 9 | 0 |
-| 10-15 | short frame: the kind's fields |
-| 10-19 | long frame: the callsign, upper case, NUL-padded |
-| 20-35 | long frame: the kind's fields |
+| 9-15 | short frame: the kind's fields |
+| 9-18 | long frame: the callsign, upper case, NUL-padded |
+| 19-35 | long frame: the kind's fields |
 
 Kind fields, in order, one byte each unless noted:
 
@@ -57,15 +56,15 @@ Kind fields, in order, one byte each unless noted:
 - **Ident:** none.
 - **ConnectNak:** reason.
 - **ModeChange:** rung, codewords, SNR, reason.
-- **Ack:** window base (2), received mask (2), move epoch.
 - **Descriptor:** frames, codewords, rung, flags (bit 0: full anchor), window base and move epoch
   (2: bits 0-12, 13-14).
 - **Disconnect, TurnOver, TurnRequest and FileCancel:** none.
 
-Unused bytes are zero, and a parse rejects any that aren't.
+Unused bytes are zero, and a parse rejects any that aren't. Data acknowledgements are the tone
+ACK's; a control frame that needs acknowledging gets its kind with the `link` flow that needs it.
 
 **The descriptor** is an ordinary short frame, seeded with the session's pair key like every other.
-Its receiver already knows bytes 0-9 (version, kind, both stations; seq is 0), and those 80 bits are
+Its receiver already knows bytes 0-8 (kind, both stations; seq is 0), and those 72 bits are
 pinned in a weak decode. A frame of another session cannot pass as this session's burst. A monitor
 learns the stations from the Connect, or recovers the key with `keyOfBlock`.
 
@@ -102,7 +101,8 @@ as four (15, 11) Hamming blocks, 11 bits each.
   `pairKey(from, to)` mixes both hashes, the direction and `kWireVersion` through the SplitMix64
   finaliser. A frame of another session, direction or version fails like noise: 2^-32 for frames,
   2^-12 for the ACK. There are no magic bytes.
-- **The version rides every frame:** in the content of control frames, and in every CRC seed.
+- **The version rides every frame in its CRC seed.** A frame of another version fails like noise, so
+  no frame spends a field on it.
 - **One information-block layout** for every coded frame, and one whitening sequence.
 - **Typed fields only.** `link` and `session` build and read structs; `wire` packs them and
   range-checks them. A parse rejects any field out of range and any nonzero unused byte.
