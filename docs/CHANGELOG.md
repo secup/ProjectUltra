@@ -24,7 +24,14 @@ and its variance ignored the profile's estimation noise (~1/K).
 Var(q) beside the profile; `reading()` passes each carrier's relative profile variance to
 `frameReading`, whose per-carrier variance adds (m S_k)^2 Var(S_k) / S_k^2. The single-frame index (no
 profile) is unchanged bit for bit.
-**Verification:** CTest FadingIndex A7 (new; failed on the old code: sd up to 2.59, 41 of 600 above 3);
+**Verification:** CTest FadingIndex A7 (new; 19 of its 32 cells fail on the old code: sd up to 2.59, 41 of
+600 above 3). Its draws come from a Box-Muller on mt19937's words, the same on every platform
+(`std::normal_distribution` is the library's: libc++ failed a cell MSVC passed); its bounds come from 12
+seeds: the full null (sd 0.91-1.10) at >= 10 dB per carrier with a 3-frame profile and at 20 dB;
+conservative (sd 0.63-0.83) at <= 5 dB with a short profile; with a 1-2 frame profile at 10 dB per carrier
+an excess remains (sd 1.09-1.31, up to 13 of 600 above 3 - the GUI's AWGN residual, sd 1.24), not the
+ratio's second-order term (r_P + r_S + 3 r_P r_S - r_S^2 overcorrects, sd 0.16-0.75; open with
+BUG-OFDM-Z-HIGH-SNR-FLOOR);
 ctest 253/253 (clean build, on main b9b0c07f). GUI A/B against main + the gate fix (AWGN 10/15, Good 5/10/15, Moderate 20 dB, seeds 1-3, 8 KB, 7.3 Hz; 36 runs, all PASS): time per case summed over seeds, base / fix: AWGN 10 179 / 176 s, AWGN 15 154 / 154, Good 5 394 / 373, Good 10 263 / 265, Good 15 209 / 201, Moderate 20 163 / 163 (no throughput regression). AWGN OFDM z: mean 0.48 sd 1.64, 8 of 105 above 3 -> mean -0.01 sd 1.24, 1 of 104; the session class's window looks reading FADING on AWGN 26 of 105 -> 0 of 104; Good / Moderate still FADING on every window from the first frame (Good 5 seed 1: 61 of 64 looks, was 69 of 69). Replay corpus: run on mac (the recordings live there).
 
 ## 2026-12-11: MC-DPSK frames carry temporal fading evidence on one scale: z and its design-channel triple (INV-MCDPSK-TEMPORAL-Z-001)
