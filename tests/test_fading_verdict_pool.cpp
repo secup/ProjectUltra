@@ -156,6 +156,52 @@ int main() {
               "FrameFading trace record round-trips");
     }
 
+    {
+        // The decision cells ride the record when set; a record without them keeps the old bytes.
+        trace::FrameFadingObs o;
+        o.evidence = designFrame(0.5f);
+        trace::BodyWriter w0;
+        o.encode(w0);
+        const Bytes old_body = w0.take();
+        o.evidence.decision_cells = 2592;
+        trace::BodyWriter w1;
+        o.encode(w1);
+        const Bytes new_body = w1.take();
+        trace::BodyReader r0(old_body), r1(new_body);
+        const auto d0 = trace::FrameFadingObs::decode(r0);
+        const auto d1 = trace::FrameFadingObs::decode(r1);
+        CHECK(new_body.size() == old_body.size() + 4 && r0.ok() && r1.ok() && r0.atEnd() && r1.atEnd() &&
+                  d0.evidence.decision_cells == 0 && d1.evidence.decision_cells == 2592,
+              "decision_cells round-trips; a record without it is byte-identical to an older one");
+    }
+
+    {
+        // The effect-size floor (fading_cfar.hpp): z_design / decision_cells. A strong clean link whose
+        // frames read z 3.5 against a design of 8000 over 2000 cells (floor 4) is no evidence of fading;
+        // without the cell count the same frames read FADING.
+        FadingVerdictPool with, without;
+        for (uint64_t t = 0; t <= 9000; t += 1000) {
+            FadingEvidence e = designFrame(3.5f);
+            e.temporal_z_design = 8000.0f;
+            e.temporal_z_design_sd = 4000.0f;
+            without.add(e, t, true, true);
+            e.decision_cells = 2000;
+            with.add(e, t, true, true);
+        }
+        CHECK(without.verdict() == Verdict::Fading, "z 3.5 on every frame, no floor -> FADING");
+        CHECK(with.verdict() != Verdict::Fading && with.state().window.verdict != Verdict::Fading,
+              "the same frames over a floor of 4 -> not FADING");
+        FadingVerdictPool real;
+        for (uint64_t t = 0; t <= 9000; t += 1000) {
+            FadingEvidence e = designFrame(6000.0f);
+            e.temporal_z_design = 8000.0f;
+            e.temporal_z_design_sd = 4000.0f;
+            e.decision_cells = 2000;
+            real.add(e, t, true, true);
+        }
+        CHECK(real.verdict() == Verdict::Fading, "a real fade (z at 0.75 of its design) is far above the floor");
+    }
+
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

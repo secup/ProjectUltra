@@ -69,6 +69,10 @@ public:
         e.ev.z_design = ev.temporal_z_design;
         e.ev.z_sd = ev.temporal_z_design_sd;
         e.ev.z_skew = ev.temporal_z_design_skew;
+        // The effect-size floor (fading_cfar.hpp): rho z_design, rho = 1 / N decision cells.
+        e.ev.z_floor = (ev.decision_cells > 0 && std::isfinite(ev.temporal_z_design) && ev.temporal_z_design > 0.0f)
+                           ? ev.temporal_z_design / static_cast<float>(ev.decision_cells)
+                           : 0.0f;
         e.ev.above_knee = above_knee;
         frames_.push_back(e);
         const uint64_t window = windowMs();

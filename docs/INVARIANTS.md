@@ -2805,7 +2805,14 @@ the recorded HF noise bed at three levels and three seeds, the AWGN dial, an SSB
 evidence into FADING, AWGN or UNKNOWN. Each frame gives z (its temporal statistic over the statistic's
 own standard error, ~N(0, 1) with no fading) and, from its own cells, what z would read on the design
 channel (ITU-R F.1487 Good): mean z_design, spread z_sd, skew z_skew.
-- FADING: sum z / sqrt(N) > 3 (Stouffer; a channel that does not fade reads this 0.13 % of the time).
+- FADING: sum (z - z_floor) / sqrt(N) > 3 (Stouffer; a channel whose temporal variation is no larger
+  than the floor reads this at most 0.13 % of the time). z_floor (2026-12-12, BUG-OFDM-Z-HIGH-SNR-FLOOR)
+  is the effect-size floor, z_design / N with N the decision cells behind the frame's own EVM
+  (`FadingEvidence::decision_cells`): the rate selector cannot see a power variation below the frame's
+  EVM noise, 4.343 / sqrt(N) dB, i.e. CV^2 = 1 / N against the design's 1, and z is linear in the
+  channel's temporal power variance. 0 where a frame has no design or no N (MC-DPSK today). Without it
+  a strong clean link read FADING on any variation at all. Under H0 at a variation of the floor's size
+  var(z) exceeds 1 by a variation x noise term, negligible at 1 / N ~ 4e-4.
 - AWGN: sum z below the pooled design reading's 0.13 % point, mean + sqrt(V) (-3 + 4 g / 3), V = sum
   z_sd^2, g = sum z_skew z_sd^3 / V^1.5 clamped to [-1, 1] (first-order Cornish-Fisher; beyond |g| = 1
   the term overshoots). Only frames that carry z_design and z_sd, and whose source vouches they sit
@@ -2831,7 +2838,9 @@ still channel, correlated across nearby frames: the binding gives AWGN only on p
 at least 2 decorrelation times of the design channel (Tc(0.1 Hz) = 4.23 s, the OFDM profile's constant;
 2-3 MC-DPSK frames); FADING may decide on any frame (the safe error); UNKNOWN until then.
 **Known gaps:** a radio's ALC releasing over 100 ms - seconds is a smooth amplitude the temporal
-statistic reads as fading (the safe direction); `above_knee` goes when the receiver reports evidence
+statistic reads as fading (the safe direction; an ALC pumping 0.5-1 dB stays above the floor, rightly:
+it costs margin); the TX's folded sidelobes move the lowest OFDM carriers 0.1-0.3 dB under a dial
+offset well below 1 Hz at >= 30 dB per carrier, above the floor (a transmitter item, not the test's); `above_knee` goes when the receiver reports evidence
 from every present frame, CRC or not (receiver slice 5).
 **Test:** `FadingCfar`.
 
@@ -2976,6 +2985,15 @@ not published rather than published as a guess.
 step from an AF-gain change or the peer's drive advisory is not fading): a 500 Hz channel fades mostly
 flat, which the coherence-time estimators measure. It carries no Good/Moderate information (the ITU
 presets have the same two-path depth; `DopplerCoherenceEstimator` decides that axis).
+**Design reading (2026-12-12).** Each profiled reading carries z_design / z_sd / z_skew
+(`SessionIndex::designZ`): 200 fixed-seed draws of the design channel (ITU-R F.1487 Good, two equal
+paths 0.5 ms apart, Gaussian Doppler sigma 0.05 Hz as sums of 32 sinusoids), each read at the measured
+frame's time and at its profile frames' real ages, the design frame synthesised from the profile's static
+response (m S_k times the draw's gain, plus fresh CN(0, s2) noise) - not the frame's own P_k - s2 times the
+draw: that is already faded on a fading channel, and the double fade read ~1.7x the design. Carrier
+frequencies from `LtsPowers::freq_hz` (the DC skip included). Measured against Watterson channels (lone
+frames, 7.3 Hz): real z / design z = 1.03-1.15 on Good 5-25 dB and Moderate 15 dB; AWGN 15 dB reads
+z -0.2 against a design of 102.
 **Test:** `FadingIndex` (a flat channel's reading unbiased at 0/10/30 dB per carrier; two-path
 snapshots above the boundary; a static response reads fading on the first frame and AWGN once the
 profile reads it; independent and slow fading under a static response not hidden; carriers below the

@@ -13,6 +13,38 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: OFDM frames carry the design-channel reading; the class test gains an effect-size floor (BUG-OFDM-Z-HIGH-SNR-FLOOR, class-test half)
+
+**What was missing:** OFDM frames carried z but no design triple (z_design / sd / skew), so OFDM evidence
+could never prove AWGN (a 500 Hz session stayed UNKNOWN), and `fading_cfar` tested "no temporal variation
+at all": at high SNR any variation that costs nothing read FADING.
+**What changed:**
+- `ofdm::fading_index::SessionIndex::designZ` (INV-OFDM-FADING-INDEX-001): each profiled reading carries
+  the design triple from 200 fixed-seed draws of ITU Good (two equal paths 0.5 ms apart, Gaussian Doppler
+  sigma 0.05 Hz as 32-sinusoid sums), read at the frame's time and its profile frames' real ages; the
+  design frame is synthesised from the profile's static response (m S_k x gain + fresh CN(0, s2) noise).
+  A first draft faded the frame's own P_k - s2, already faded on a fading channel: that double fade read
+  ~1.7x the design (real Good at 0.6 of it: AWGN would have been proven on Good in ~15 frames).
+  `LtsPowers::freq_hz` (filled in `measureLtsFadingIndex`) gives the two-path phase, DC skip included.
+- `FadingEvidence::decision_cells` (OFDM: the frame's `evm_carrier_count`); `fading_cfar::Evidence::z_floor`
+  = z_design / decision_cells (`FadingVerdictPool`); FADING iff sum (z - z_floor) / sqrt(N) > 3
+  (INV-FADING-CFAR-001). The floor is the frame's own EVM noise: 4.343 / sqrt(N) dB is CV^2 = 1 / N. AWGN
+  is judged on z as before. MC-DPSK frames carry no cell count yet (floor 0).
+- Trace `FrameFading` appends decision_cells only when set: older records keep their exact bytes (the
+  narrow500 fixture replays unchanged).
+**Verification:** ctest 256/256 (clean build). New: FadingIndex A8 (design against two-path and flat at
+5 / 15 dB: two-path z at 0.81 / 1.26 of its design, flat z ~0 against designs 1.9 / 19.9; deterministic;
+no carrier frequencies -> no design), FadingCfar floor cases, FadingVerdictPool floor + codec cases.
+Offline against Watterson channels (lone frames, 7.3 Hz): real z / design = 1.03-1.15 on Good 5-25 dB and
+Moderate 15 dB; AWGN 15 dB z -0.2 against a design of 102. GUI A/B against 9ec8f562 (AWGN 10 / 20, Good
+10 / 20, Moderate 20, 7.3 Hz, 8 KB, seeds 1-3, 30 runs all PASS): time summed over seeds base / design
+178 / 178, 136 / 135, 252 / 252, 158 / 161, 167 / 164 s (no throughput cost from the draws). The class:
+Good / Moderate FADING from the first frame in both arms; AWGN now reaches AWGN on OFDM evidence (never
+before). **Open, both arms:** GUI AWGN 20 OFDM frames read z mean 1.3-1.5, 5-6 of 33 above 3 (offline
+lone frames at the same SNR: 0.19), so its windows flip AWGN <-> FADING; the floor (~0.03 there) is not
+its fix. The TX fold at sub-Hz dial offsets (>= 30 dB per carrier) also stays above the floor: a
+transmitter item (mac dev's TX item 43).
+
 ## 2026-12-12: The OFDM receiver cancels its real input's mirror image (BUG-OFDM-RX-MIRROR-IMAGE)
 
 **What broke.** The OFDM demodulator mixes the REAL receive audio down by center + CFO

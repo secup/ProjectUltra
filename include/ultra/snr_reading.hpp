@@ -60,6 +60,10 @@ struct FadingEvidence {
     float temporal_z_design_skew = std::numeric_limits<float>::quiet_NaN();
     int symbols = 0;   // symbols per carrier (tone) the temporal term was taken over; 0 unknown
     int carriers = 0;  // carriers (tones) that entered it; 0 unknown
+    // The decision cells behind the frame's own EVM SNR (OFDM: evm_carrier_count). The class test's
+    // effect-size floor: a temporal variation below the frame's EVM noise, 4.343 / sqrt(N) dB, moves no
+    // rate decision; CV^2 = 1 / N (fading_cfar.hpp). 0: no floor.
+    int decision_cells = 0;
     // The Doppler-coherence verdict (Good vs Moderate) of the decoder that decoded the frame, as it
     // stood at this frame (OFDM; invalid elsewhere).
     bool coherence_valid = false;
