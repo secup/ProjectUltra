@@ -7,9 +7,11 @@ on:
     branches: [v2]
   workflow_dispatch:
 
-# Runs on v2 queue rather than cancel: each merge's check must finish (SPEC, Pull requests).
+# One group per commit: GitHub keeps a single pending run per group, so a group per branch would
+# let a later merge's run replace an earlier one waiting in line. Every v2 commit gets its own run
+# (SPEC, Pull requests); a manual run of the same commit waits for it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:

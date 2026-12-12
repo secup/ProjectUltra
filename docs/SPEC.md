@@ -264,8 +264,9 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
   MSVC's, so on Windows it misses what CI's lint flags. A batch merges when every job passes on
   that commit, recorded with the SHA on its PRs.
 - **CI runs once per merge, on v2**, and on demand (a release runs it): a check after the gate,
-  not a wait before it. Every v2 commit's run completes (runs queue, none is cancelled), and a red
-  v2 is fixed before the next merge.
+  not a wait before it. PRs merge one squashed commit per push, so every v2 commit is a pushed tip,
+  and each gets its own run (one concurrency group per commit: none is cancelled or replaced). A
+  red v2 is fixed before the next merge.
 - The PR description states the claim, the measurement (numbers, seeds, SHA, command) and the v1 file the algorithm came from. That v1 reference never goes in the code.
 
 ### Port, never copy
