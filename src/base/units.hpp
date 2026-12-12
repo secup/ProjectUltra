@@ -10,6 +10,11 @@ namespace ultra {
 // The sound card rate every module runs at: one rate end to end, no resampling inside the modem.
 inline constexpr double kSampleRateHz = 48000.0;
 
+// The noise bandwidth of the channel SNR scale: SNR is the transmitter's peak envelope power over
+// the noise power in this bandwidth, on every estimator, display and decision (SPEC, One SNR
+// scale).
+inline constexpr double kSnrNoiseBandwidthHz = 3000.0;
+
 // Decibels of a power ratio, and back.
 inline double dbFromPowerRatio(double ratio) {
     return 10.0 * std::log10(ratio);
