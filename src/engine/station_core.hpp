@@ -67,7 +67,9 @@ class StationCore {
 
     // The sound card's callback, every period: `heard` was recorded, `played` is to fill. Returns
     // the PTT line. Real-time safe in both threadings' audio work; Inline adds the receiver and
-    // control steps for the period.
+    // control steps for the period. Every period has the first one's size, `heard` and `played`
+    // alike (the announced deaf-after is derived from it). heard[i] was captured at card position
+    // now() + i, and left the air keying.input_latency earlier.
     bool period(std::span<const float> heard, std::span<float> played);
 
     // Threads only: starts and stops the receiver and control threads.

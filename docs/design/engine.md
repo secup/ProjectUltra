@@ -60,27 +60,40 @@ a thread ran; `not_before` carries it. The real-time gate checks that real decod
 ## What is built (M2)
 
 `StationCore` runs Inline; `Threading::Threads` comes with the real-card engine (asserted until
-then). One `period()`:
-- the heard samples go to `rx::RobustReceiver`, zeroed where `Playout::deaf`;
+then). Every period has the first one's size. One `period()`:
+- **Clocks.** rx works in stream positions (card capture positions); session and Playout work in air
+  times. The heard sample at card position j left the air at j - `input_latency`. The engine
+  converts at the boundary: the deaf mask, `Heard.start` and the `decidedThrough()` progress are air
+  times. A test pins the answer's start on the air to the rule within 64 samples, with a 4800-sample
+  capture delay at the answerer.
+- the heard samples go to `rx::RobustReceiver`, zeroed where `Playout::deaf` (air time);
 - its events wait `decode_bound` with the `decidedThrough()` they were emitted at, then reach
   `session::CallControl`: a decoded block is opened and parsed with `wire` (`Heard`), a failed one
   is only a `FrameHeard` station event;
-- each `KeyDownReport` becomes a `Sent`, commands become `call()`/`hangUp()`, and the held
-  `decidedThrough()` values become `advance()`;
-- a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the period's
-  end: `wire::firstContactAccepts` with the station's hash, `wire::infoBlockAccepts` with
-  `pairKey(peer, me)`, or nothing;
-- the jobs are rendered (`tx::renderJob`, a VOX lead-in of `vox_attack` + 10 ms) and submitted.
+- each `KeyDownReport` becomes a `Sent`; commands (`call`, `hangUp`) run in the order given; the
+  held `decidedThrough()` values become `advance()`;
+- a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
+  next unconsumed sample: `wire::firstContactAccepts` with the station's hash,
+  `wire::infoBlockAccepts` with `pairKey(peer, me)`, or nothing. A chirp found before keeps the
+  acceptance it was found under;
+- a job is taken from session only when Playout would key it this period or the next, so a hang-up
+  or an answer still revokes it until then (`CallControl::nextJobAt`); it is rendered
+  (`tx::renderJob`, a VOX lead-in of `vox_attack` + 10 ms) and submitted.
 
 The receiver is built with every control shape a call can carry: 16-FSK and DBPSK, 320/1296 and
 160/648; the acceptance decides what counts. `CallSettings::deaf_after` is
-`audio::deafAfterBound(keying, period)` for the first period's size, and `reply_slack` the decode
-bound, this station's key-up, one receiver step, a bound on the analytic filter's delay (2048
-samples, until rx publishes its own) and one period. `StationSettings` adds `take_calls` and the
-run's `seed`.
+`audio::deafAfterBound(keying, period)`. `reply_slack` is the protocol's answer envelope,
+`session::kMaxAnswerLateness` (1 s): a caller cannot know its peer's timing, so every station keeps
+its own worst answer lateness within it - capture latency, a receiver step and the analytic delay
+bound (2048, until rx publishes its decision lag), the decode bound, two periods, key-up and output
+latency (asserted). `StationSettings` adds `take_calls` and the run's `seed`.
 
-A test runs two stations on one audio wire: A calls, each decodes the other's one frame, and both
-end Connected after the two frames; a station not taking calls never answers.
+The tests run two stations over a simulated air: each card plays into it output-latency late while
+its PTT is up (VOX keys on the audio) and captures it input-latency late, its own transmission
+included (a TX monitor). Covered: a call; unequal delays (a 9600-sample output buffer) connecting
+at the first attempt; a station not taking calls; a hang-up's Disconnect decoded by the peer; an
+answer not yet keyed revoked by a hang-up; the answer's start on the air; calls crossed on the air;
+and no station ever finding a frame that starts on its own transmission.
 
 ## The control step
 

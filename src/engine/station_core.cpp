@@ -87,9 +87,12 @@ struct StationCore::Impl {
     void receive(SampleTime now, std::span<const float> heard);
     void control(SampleTime end);
     void deliver(const rx::RxEvent& event, SampleTime at);
-    void submitJobs();
+    void submitJobs(SampleTime end);
+    bool keysSoon(SampleTime not_before, SampleTime end) const;
+    SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
     void followAcceptance(SampleTime from);
     void startSession(SampleTime period);
+    SampleTime answerLateness(SampleTime period) const;
 
     StationSettings settings;
     wire::StationHash me;
@@ -103,10 +106,11 @@ struct StationCore::Impl {
     std::vector<rx::RxEvent> fresh;
     std::deque<HeldEvent> held;
     std::deque<std::pair<SampleTime, SampleTime>> progress;  // (release, decided through)
-    std::deque<wire::Callsign> commands_call;
-    bool command_hang_up = false;
+    // Operator commands in the order given: a callsign to call, or none to hang up.
+    std::deque<std::optional<wire::Callsign>> commands;
     std::deque<StationEvent> events;
     SampleTime now = 0;
+    SampleTime period_size = 0;  // the first period's; every period has it
 };
 
 StationCore::Impl::Impl(const StationSettings& s)
@@ -116,33 +120,43 @@ StationCore::Impl::Impl(const StationSettings& s)
       shapes(controlShapes()),
       receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)) {}
 
+// How late after its not_before this station's answer can start on the air, at worst: the chirp
+// reaches the card input_latency late, the receiver decides it a step and the analytic delay after
+// its end, control sees it decode_bound and up to a period later; then Playout keys in the next
+// period, the radio needs its key lead, and the audio its output latency.
+SampleTime StationCore::Impl::answerLateness(SampleTime period) const {
+    const audio::KeyingTiming& k = settings.keying;
+    const SampleTime key_up =
+        std::max(k.command_latency + k.tx_delay, k.vox_attack + kVoxLeadInMargin);
+    return k.input_latency + kReceiverStep + kAnalyticDelayBound + settings.decode_bound +
+           2 * period + key_up + k.output_latency;
+}
+
 void StationCore::Impl::startSession(SampleTime period) {
     session::CallSettings call{};
     call.me = settings.callsign;
     call.seed = settings.seed;
     call.deaf_after = audio::deafAfterBound(settings.keying, period);
-    // The peer's decision on its reply's chirp: its decode bound and key-up, one receiver step
-    // and the analytic filter's delay. The key-up is bounded by this station's own timing.
-    const SampleTime key_up = std::max(settings.keying.command_latency + settings.keying.tx_delay,
-                                       settings.keying.vox_attack + kVoxLeadInMargin);
-    call.reply_slack =
-        settings.decode_bound + key_up + kReceiverStep + kAnalyticDelayBound + period;
+    // The caller cannot know its peer's timing: both keep to the protocol's envelope.
+    call.reply_slack = session::kMaxAnswerLateness;
+    assert(answerLateness(period) <= session::kMaxAnswerLateness);
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
     followAcceptance(0);
 }
 
 void StationCore::Impl::receive(SampleTime at, std::span<const float> heard) {
-    // A half-duplex radio hears nothing from its key until it hears again.
+    // A half-duplex radio hears nothing from its key until it hears again. Capture sample j left
+    // the air at airOf(j); rx keeps stream positions, session and Playout read air times.
     masked.assign(heard.begin(), heard.end());
     for (std::size_t i = 0; i < masked.size(); ++i)
-        if (playout.deaf(at + static_cast<SampleTime>(i))) masked[i] = 0.0F;
+        if (playout.deaf(airOf(at + static_cast<SampleTime>(i)))) masked[i] = 0.0F;
     fresh.clear();
     receiver.push(masked, fresh);
     const SampleTime release = at + static_cast<SampleTime>(heard.size()) + settings.decode_bound;
     for (rx::RxEvent& event : fresh)
         held.push_back(HeldEvent{release, std::move(event)});
-    progress.emplace_back(release, receiver.decidedThrough());
+    progress.emplace_back(release, airOf(receiver.decidedThrough()));
 }
 
 void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
@@ -159,7 +173,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     wire::openInfoBlock(event.info, content);
     const std::optional<wire::ControlFrame> frame = wire::parseControl(content);
     if (!frame) return;
-    calls->heard(session::Heard{*frame, event.modulation, event.evidence.start});
+    calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
 }
 
 void StationCore::Impl::control(SampleTime end) {
@@ -170,18 +184,20 @@ void StationCore::Impl::control(SampleTime end) {
     audio::KeyDownReport report{};
     while (playout.takeReport(report))
         calls->sent(session::Sent{report.frame_end, report.hears_again});
-    for (const wire::Callsign& to : commands_call)
-        calls->call(to);
-    commands_call.clear();
-    if (command_hang_up) calls->hangUp();
-    command_hang_up = false;
+    for (const std::optional<wire::Callsign>& command : commands) {
+        if (command) calls->call(*command);
+        if (!command) calls->hangUp();
+    }
+    commands.clear();
     // Decisions control may act on are those of the events it has seen.
     while (!progress.empty() && progress.front().first <= end) {
         calls->advance(progress.front().second);
         progress.pop_front();
     }
+    // Effective for the stream from the next unconsumed sample: every chirp starting there is
+    // judged by the new acceptance, every earlier one by the acceptance it was found under.
     followAcceptance(end);
-    submitJobs();
+    submitJobs(end);
     while (const std::optional<session::CallEvent> call_event = calls->takeEvent()) {
         StationEvent event{};
         event.kind = stationEventOf(call_event->kind);
@@ -200,11 +216,26 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
     receiver.setAcceptance(acceptanceFor(kind, me, peer), from);
 }
 
-void StationCore::Impl::submitJobs() {
+// Whether Playout, which keys in the last period that still lets the frames start on time, would
+// key a job due at `not_before` in this period or the next. Until then the job stays in session,
+// where a hang-up or an answer still revokes it.
+bool StationCore::Impl::keysSoon(SampleTime not_before, SampleTime end) const {
+    const audio::KeyingTiming& k = settings.keying;
+    const bool vox = k.method == audio::KeyingMethod::Vox;
+    const SampleTime lead_in = vox ? k.vox_attack + kVoxLeadInMargin : 0;
+    const SampleTime key_lead =
+        vox ? 0 : std::max<SampleTime>(0, k.command_latency + k.tx_delay - k.output_latency);
+    const SampleTime wanted = not_before - k.output_latency - lead_in;
+    return end + period_size + key_lead > wanted;
+}
+
+void StationCore::Impl::submitJobs(SampleTime end) {
     const bool vox = settings.keying.method == audio::KeyingMethod::Vox;
     const auto lead_in =
         vox ? static_cast<std::size_t>(settings.keying.vox_attack + kVoxLeadInMargin) : 0U;
     while (!playout.busy()) {
+        const std::optional<SampleTime> due = calls->nextJobAt();
+        if (!due || !keysSoon(*due, end)) return;
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) return;
         audio::KeyDown key_down{};
@@ -227,7 +258,12 @@ StationCore::~StationCore() = default;
 
 bool StationCore::period(std::span<const float> heard, std::span<float> played) {
     Impl& s = *impl_;
-    if (!s.calls) s.startSession(static_cast<SampleTime>(heard.size()));
+    if (!s.calls) {
+        s.period_size = static_cast<SampleTime>(heard.size());
+        s.startSession(s.period_size);
+    }
+    // The announced deaf-after holds for this period size only.
+    assert(static_cast<SampleTime>(heard.size()) == s.period_size && played.size() == heard.size());
     const SampleTime start = s.now;
     const SampleTime end = start + static_cast<SampleTime>(heard.size());
     s.receive(start, heard);
@@ -241,12 +277,12 @@ void StationCore::start() {}
 void StationCore::stop() {}
 
 bool StationCore::call(const wire::Callsign& to) {
-    impl_->commands_call.push_back(to);
+    impl_->commands.emplace_back(to);
     return true;
 }
 
 bool StationCore::hangUp() {
-    impl_->command_hang_up = true;
+    impl_->commands.emplace_back(std::nullopt);
     return true;
 }
 

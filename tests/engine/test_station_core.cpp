@@ -1,6 +1,8 @@
-// Two StationCores, Inline, on one audio wire: each one's played period is the other's heard
-// period one period later, with a little noise. The whole station runs: receiver, session,
-// playout; a CONNECT must open the call at both ends.
+// Two StationCores, Inline, over one simulated air. Each station's card plays into the air
+// output_latency after its position, while its PTT is up (a VOX radio keys on the audio), and
+// captures the air input_latency late - its own transmission too, as a radio's TX monitor gives
+// it back, which only its deafness keeps out of its receiver. The whole station runs: receiver,
+// session, playout.
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +23,7 @@ namespace {
 constexpr std::size_t kPeriod = 480;
 constexpr double kPathGain = 0.2;
 constexpr double kNoise = 0.002;
+constexpr double kMonitorGain = 0.5;  // the station's own transmission, back through its monitor
 
 wire::Callsign callsignOf(const char* text) {
     return wire::makeCallsign(text).value_or(wire::Callsign{});
@@ -30,6 +33,7 @@ StationSettings settingsFor(const char* callsign, std::uint64_t seed) {
     StationSettings settings{};
     settings.callsign = callsignOf(callsign);
     settings.keying.method = audio::KeyingMethod::Ptt;
+    settings.keying.input_latency = kPeriod;  // a capture is delivered a period after it began
     settings.keying.command_latency = 240;
     settings.keying.tx_delay = 480;
     settings.keying.ptt_tail = 100;
@@ -39,11 +43,47 @@ StationSettings settingsFor(const char* callsign, std::uint64_t seed) {
     return settings;
 }
 
-// One direction of the wire: path gain and uniform noise of the given RMS.
-void carry(const std::vector<float>& sent, std::vector<float>& heard, std::uint64_t& noise) {
-    for (std::size_t i = 0; i < sent.size(); ++i) {
-        const double u = static_cast<double>(splitmix64Next(noise) >> 11) * 0x1.0p-53 - 0.5;
-        heard[i] = static_cast<float>(kPathGain * sent[i] + kNoise * std::sqrt(12.0) * u);
+// One station on the air: what it put there, by air time.
+struct OnAir {
+    StationCore core;
+    audio::KeyingTiming keying;
+    std::vector<float> air;
+    std::vector<bool> own;  // by air time: this station's transmitter carried audio
+    std::vector<float> heard = std::vector<float>(kPeriod);
+    std::vector<float> played = std::vector<float>(kPeriod);
+    bool keyed_ever = false;  // the transmitter carried audio to the air
+
+    explicit OnAir(const StationSettings& settings) : core(settings), keying(settings.keying) {}
+
+    // Records the period just played at card position `at`.
+    void transmit(SampleTime at, bool ptt) {
+        const bool keyed = keying.method == audio::KeyingMethod::Vox || ptt;
+        const auto from = static_cast<std::size_t>(at + keying.output_latency);
+        air.resize(std::max(air.size(), from + kPeriod), 0.0F);
+        own.resize(air.size(), false);
+        for (std::size_t i = 0; i < kPeriod; ++i) {
+            air[from + i] = keyed ? played[i] : 0.0F;
+            own[from + i] = keyed && played[i] != 0.0F;
+            keyed_ever = keyed_ever || (keyed && played[i] != 0.0F);
+        }
+    }
+};
+
+// A station's air at time t, or silence.
+float airAt(const OnAir& station, SampleTime t) {
+    const auto u = static_cast<std::size_t>(t);
+    return t >= 0 && u < station.air.size() ? station.air[u] : 0.0F;
+}
+
+// The period `listener` captures at card position `at`: the air input_latency earlier, the
+// peer's and its own.
+void capture(OnAir& listener, const OnAir& speaker, SampleTime at, std::uint64_t& noise) {
+    for (std::size_t i = 0; i < kPeriod; ++i) {
+        const SampleTime t = at + static_cast<SampleTime>(i) - listener.keying.input_latency;
+        const double r = static_cast<double>(splitmix64Next(noise) >> 11) * 0x1.0p-53 - 0.5;
+        listener.heard[i] =
+            static_cast<float>(kPathGain * airAt(speaker, t) + kMonitorGain * airAt(listener, t) +
+                               kNoise * std::sqrt(12.0) * r);
     }
 }
 
@@ -54,13 +94,25 @@ struct Outcome {
     SampleTime b_connected = -1;
     int a_decoded = 0;  // frames each decoded
     int b_decoded = 0;
+    std::vector<SampleTime> a_heard;  // the chirp start of every frame each found, in its stream
+    std::vector<SampleTime> b_heard;
 };
+
+// Whether any frame `station` found starts on its own transmission: its deafness failed.
+bool heardItself(const OnAir& station, const std::vector<SampleTime>& starts) {
+    return std::any_of(starts.begin(), starts.end(), [&station](SampleTime start) {
+        const SampleTime t = start - station.keying.input_latency;
+        const auto u = static_cast<std::size_t>(t);
+        return t >= 0 && u < station.own.size() && station.own[u];
+    });
+}
 
 // Files one station's events into its side of the outcome.
 void file(std::span<const StationEvent> events, std::vector<StationEventKind>& kinds,
-          SampleTime& connected, int& decoded) {
+          SampleTime& connected, int& decoded, std::vector<SampleTime>& heard) {
     for (const StationEvent& event : events) {
         if (event.kind == StationEventKind::FrameHeard) {
+            heard.push_back(event.evidence.start);
             decoded += event.frame_kind == rx::RxEventKind::FrameDecoded ? 1 : 0;
             continue;
         }
@@ -69,85 +121,173 @@ void file(std::span<const StationEvent> events, std::vector<StationEventKind>& k
     }
 }
 
-// Runs both stations `seconds` with A calling B at the start; their call events. With `hang_up`,
-// A hangs up as soon as it is connected.
-Outcome run(StationCore& a, StationCore& b, double seconds, bool hang_up = false) {
-    std::vector<float> a_played(kPeriod), b_played(kPeriod), a_heard(kPeriod), b_heard(kPeriod);
+enum class Then : std::uint8_t {
+    StopWhenConnected,
+    AHangsUpWhenConnected,
+    BHangsUpOnDecoding,  // as soon as B decodes a frame
+    RunOn,
+};
+
+// Runs both stations up to `seconds`; their call events.
+Outcome run(OnAir& a, OnAir& b, double seconds, Then then) {
+    // A capture cannot come before the period it was captured in has passed.
+    CHECK(a.keying.input_latency >= static_cast<SampleTime>(kPeriod));
+    CHECK(b.keying.input_latency >= static_cast<SampleTime>(kPeriod));
     std::uint64_t noise = 99;
     Outcome outcome;
     std::vector<StationEvent> events(16);
     const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
     for (std::size_t p = 0; p < periods; ++p) {
-        carry(b_played, a_heard, noise);
-        carry(a_played, b_heard, noise);
-        (void)a.period(a_heard, a_played);
-        (void)b.period(b_heard, b_played);
-        const std::size_t na = a.poll(events);
-        const bool was_connected = outcome.a_connected >= 0;
-        file(std::span(events).first(na), outcome.a, outcome.a_connected, outcome.a_decoded);
-        if (hang_up && !was_connected && outcome.a_connected >= 0) CHECK(a.hangUp());
-        const std::size_t nb = b.poll(events);
-        file(std::span(events).first(nb), outcome.b, outcome.b_connected, outcome.b_decoded);
-        // Both connected and nothing more asked: the rest is silence.
-        if (!hang_up && outcome.a_connected >= 0 && outcome.b_connected >= 0) break;
+        const auto at = static_cast<SampleTime>(p * kPeriod);
+        capture(a, b, at, noise);
+        capture(b, a, at, noise);
+        a.transmit(at, a.core.period(a.heard, a.played));
+        b.transmit(at, b.core.period(b.heard, b.played));
+        const bool a_was = outcome.a_connected >= 0;
+        const int b_was = outcome.b_decoded;
+        file(std::span(events).first(a.core.poll(events)), outcome.a, outcome.a_connected,
+             outcome.a_decoded, outcome.a_heard);
+        file(std::span(events).first(b.core.poll(events)), outcome.b, outcome.b_connected,
+             outcome.b_decoded, outcome.b_heard);
+        if (then == Then::AHangsUpWhenConnected && !a_was && outcome.a_connected >= 0)
+            CHECK(a.core.hangUp());
+        if (then == Then::BHangsUpOnDecoding && b_was == 0 && outcome.b_decoded > 0)
+            CHECK(b.core.hangUp());
+        const bool both = outcome.a_connected >= 0 && outcome.b_connected >= 0;
+        if (then == Then::StopWhenConnected && both) break;
     }
     return outcome;
+}
+
+std::ptrdiff_t connections(const std::vector<StationEventKind>& kinds) {
+    return std::count(kinds.begin(), kinds.end(), StationEventKind::Connected);
+}
+
+// A VOX station whose radio hangs 500 ms: its peers answer it late, on its announced deaf-after.
+StationSettings slowVox(const char* callsign, std::uint64_t seed) {
+    StationSettings vox = settingsFor(callsign, seed);
+    vox.keying = audio::KeyingTiming{};
+    vox.keying.method = audio::KeyingMethod::Vox;
+    vox.keying.input_latency = kPeriod;
+    vox.keying.vox_attack = 240;
+    vox.keying.vox_hang = 24000;
+    vox.keying.rx_recovery = 960;
+    return vox;
+}
+
+// The first air time from `from` on which the station transmitted, or -1.
+SampleTime firstOwn(const OnAir& station, std::size_t from) {
+    for (std::size_t t = from; t < station.own.size(); ++t)
+        if (station.own[t]) return static_cast<SampleTime>(t);
+    return -1;
 }
 
 }  // namespace
 
 ULTRA_TEST(twoStationsConnect) {
-    StationCore a(settingsFor("VE2ABC", 1));
-    StationCore b(settingsFor("W1AW", 2));
-    CHECK(a.call(callsignOf("W1AW")));
-    const Outcome outcome = run(a, b, 25.0);
+    OnAir a(settingsFor("VE2ABC", 1));
+    OnAir b(settingsFor("W1AW", 2));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const Outcome outcome = run(a, b, 25.0, Then::StopWhenConnected);
     CHECK((outcome.a == std::vector{StationEventKind::Calling, StationEventKind::Connected}));
     CHECK((outcome.b == std::vector{StationEventKind::Connected}));
     // Each decoded the other's one frame: B the Connect (8.13 s on 16-FSK), A the ConnectAck. B
     // is connected once its answer is on the air, A once it decoded it: after both frames.
     CHECK(outcome.a_decoded == 1 && outcome.b_decoded == 1);
+    CHECK(!heardItself(a, outcome.a_heard) && !heardItself(b, outcome.b_heard));
     CHECK(outcome.b_connected > 2 * SampleTime{390400} &&
           outcome.a_connected >= outcome.b_connected);
 }
 
+ULTRA_TEST(stationsOfUnequalDelaysConnectFirstTime) {
+    // From Codex's review: an answerer with a 9600-sample output buffer and a long capture delay
+    // answers late; the caller waits the protocol's envelope, not its own timing, so the first
+    // ConnectAck still counts.
+    // Several seeds: a caller that timed out draws back-off slot 0 or 1, and in slot 1 the late
+    // answer arrives while its retry waits.
+    for (std::uint64_t seed = 1; seed <= 4; ++seed) {
+        OnAir a(settingsFor("VE2ABC", seed));
+        StationSettings slow = settingsFor("W1AW", seed + 100);
+        slow.keying.output_latency = 9600;
+        slow.keying.input_latency = 4800;
+        OnAir b(slow);
+        CHECK(a.core.call(callsignOf("W1AW")));
+        const Outcome outcome = run(a, b, 25.0, Then::StopWhenConnected);
+        CHECK((outcome.a == std::vector{StationEventKind::Calling, StationEventKind::Connected}));
+        CHECK((outcome.b == std::vector{StationEventKind::Connected}));
+        CHECK(outcome.a_decoded == 1 && outcome.b_decoded == 1);  // no retry
+        CHECK(!heardItself(a, outcome.a_heard) && !heardItself(b, outcome.b_heard));
+    }
+}
+
 ULTRA_TEST(aStationNotTakingCallsStaysSilent) {
-    StationCore a(settingsFor("VE2ABC", 1));
+    OnAir a(settingsFor("VE2ABC", 1));
     StationSettings quiet = settingsFor("W1AW", 2);
     quiet.take_calls = false;
-    StationCore b(quiet);
-    CHECK(a.call(callsignOf("W1AW")));
-    const Outcome outcome = run(a, b, 25.0);
+    OnAir b(quiet);
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const Outcome outcome = run(a, b, 25.0, Then::RunOn);
     CHECK((outcome.a == std::vector{StationEventKind::Calling}));
-    CHECK(outcome.b.empty());
+    CHECK(outcome.b.empty() && !b.keyed_ever);
 }
 
 ULTRA_TEST(aHangUpReachesThePeer) {
     // The short Disconnect goes through render, the air and B's receiver: B must decode it among
     // the four control shapes, after it hears again, and both stations end the call.
-    StationCore a(settingsFor("VE2ABC", 1));
-    StationCore b(settingsFor("W1AW", 2));
-    CHECK(a.call(callsignOf("W1AW")));
-    const Outcome outcome = run(a, b, 35.0, true);
+    OnAir a(settingsFor("VE2ABC", 1));
+    OnAir b(settingsFor("W1AW", 2));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const Outcome outcome = run(a, b, 35.0, Then::AHangsUpWhenConnected);
     CHECK((outcome.a == std::vector{StationEventKind::Calling, StationEventKind::Connected,
                                     StationEventKind::Disconnected}));
     CHECK((outcome.b == std::vector{StationEventKind::Connected, StationEventKind::Disconnected}));
     CHECK(outcome.b_decoded == 2);  // the Connect and the Disconnect
+    CHECK(!heardItself(a, outcome.a_heard) && !heardItself(b, outcome.b_heard));
+}
+
+ULTRA_TEST(anAnswerNotYetKeyedDiesWithAHangUp) {
+    // From Codex's review: A's VOX hangs 500 ms, so B's answer waits well after B decoded the
+    // Connect. B hangs up in that wait: its answer must never reach the air, and A must not
+    // connect. (A's retry, which B would answer anew, comes after the run.)
+    OnAir a(slowVox("VE2ABC", 1));
+    OnAir b(settingsFor("W1AW", 2));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const Outcome outcome = run(a, b, 14.0, Then::BHangsUpOnDecoding);
+    CHECK(outcome.b_decoded == 1);
+    CHECK(!b.keyed_ever);
+    CHECK((outcome.a == std::vector{StationEventKind::Calling}));
+}
+
+ULTRA_TEST(anAnswerStartsOnTheAirWhenTheCallerHearsAgain) {
+    // A's VOX hangs 500 ms: B decides well before A hears again, so its answer's start is set by
+    // the rule alone - A's Connect's end on the air, A's announced deaf-after (24960) and G -
+    // however late B's card delivers what it hears.
+    OnAir a(slowVox("VE2ABC", 1));
+    StationSettings late = settingsFor("W1AW", 2);
+    late.keying.input_latency = 4800;
+    OnAir b(late);
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const Outcome outcome = run(a, b, 25.0, Then::StopWhenConnected);
+    CHECK(connections(outcome.a) == 1 && connections(outcome.b) == 1);
+    // A's chirp follows its VOX lead-in (attack + 10 ms); a chirp's first sample may be zero.
+    const SampleTime connect = firstOwn(a, 0) + 240 + 480;
+    const SampleTime answer = firstOwn(b, 0);
+    const SampleTime due = connect + 390400 + 24960 + 480;
+    CHECK(firstOwn(a, 0) >= 0 && answer > due - 64 && answer < due + 64);
 }
 
 ULTRA_TEST(callsCrossedOnTheAirAreSettledByTheBackoff) {
     // Both call at once: each is keyed through the other's Connect and hears none of it. The
     // back-off slots part them, and the call opens once, at both ends, within a few exchanges.
     for (std::uint64_t seed = 1; seed <= 2; ++seed) {
-        StationCore a(settingsFor("VE2ABC", seed));
-        StationCore b(settingsFor("W1AW", seed + 100));
-        CHECK(a.call(callsignOf("W1AW")) && b.call(callsignOf("VE2ABC")));
-        const Outcome outcome = run(a, b, 150.0);
-        const auto connected = [](const std::vector<StationEventKind>& kinds) {
-            return std::count(kinds.begin(), kinds.end(), StationEventKind::Connected);
-        };
-        CHECK(connected(outcome.a) == 1 && connected(outcome.b) == 1);
-        CHECK(outcome.a.back() == StationEventKind::Connected);
-        CHECK(outcome.b.back() == StationEventKind::Connected);
+        OnAir a(settingsFor("VE2ABC", seed));
+        OnAir b(settingsFor("W1AW", seed + 100));
+        CHECK(a.core.call(callsignOf("W1AW")) && b.core.call(callsignOf("VE2ABC")));
+        const Outcome outcome = run(a, b, 150.0, Then::StopWhenConnected);
+        CHECK(connections(outcome.a) == 1 && connections(outcome.b) == 1);
+        CHECK(!outcome.a.empty() && outcome.a.back() == StationEventKind::Connected);
+        CHECK(!outcome.b.empty() && outcome.b.back() == StationEventKind::Connected);
+        CHECK(!heardItself(a, outcome.a_heard) && !heardItself(b, outcome.b_heard));
     }
 }
 
