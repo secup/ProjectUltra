@@ -76,8 +76,8 @@ then). Every period has the first one's size. One `period()`:
   next unconsumed sample: `wire::firstContactAccepts` with the station's hash,
   `wire::infoBlockAccepts` with `pairKey(peer, me)`, or nothing. A chirp found before keeps the
   acceptance it was found under;
-- a job is taken from session only when Playout would key it this period or the next, so a hang-up
-  or an answer still revokes it until then (`CallControl::nextJobAt`); it is rendered
+- a job is taken from session only in the period Playout keys it, so a hang-up or an answer still
+  revokes it until the key edge (`CallControl::nextJobAt`); it is rendered
   (`tx::renderJob`, a VOX lead-in of `vox_attack` + 10 ms) and submitted.
 
 The receiver is built with every control shape a call can carry: 16-FSK and DBPSK, 320/1296 and

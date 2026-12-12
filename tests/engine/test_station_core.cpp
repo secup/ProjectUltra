@@ -53,12 +53,14 @@ struct OnAir {
     std::vector<float> heard = std::vector<float>(kPeriod);
     std::vector<float> played = std::vector<float>(kPeriod);
     bool keyed_ever = false;  // the transmitter carried audio to the air
+    bool ptt_ever = false;    // the PTT line went up
 
     explicit OnAir(const StationSettings& settings) : core(settings), keying(settings.keying) {}
 
     // Records the period just played at card position `at`.
     void transmit(SampleTime at, bool ptt) {
         const bool keyed = keying.method == audio::KeyingMethod::Vox || ptt;
+        ptt_ever = ptt_ever || ptt;
         const auto from = static_cast<std::size_t>(at + keying.output_latency);
         air.resize(std::max(air.size(), from + kPeriod), 0.0F);
         own.resize(air.size(), false);
@@ -126,11 +128,12 @@ enum class Then : std::uint8_t {
     StopWhenConnected,
     AHangsUpWhenConnected,
     BHangsUpOnDecoding,  // as soon as B decodes a frame
+    BHangsUpAt,          // after the period that ends at `hang_at`
     RunOn,
 };
 
 // Runs both stations up to `seconds`; their call events.
-Outcome run(OnAir& a, OnAir& b, double seconds, Then then) {
+Outcome run(OnAir& a, OnAir& b, double seconds, Then then, SampleTime hang_at = -1) {
     // A capture cannot come before the period it was captured in has passed.
     CHECK(a.keying.input_latency >= static_cast<SampleTime>(kPeriod));
     CHECK(b.keying.input_latency >= static_cast<SampleTime>(kPeriod));
@@ -153,6 +156,8 @@ Outcome run(OnAir& a, OnAir& b, double seconds, Then then) {
         if (then == Then::AHangsUpWhenConnected && !a_was && outcome.a_connected >= 0)
             CHECK(a.core.hangUp());
         if (then == Then::BHangsUpOnDecoding && b_was == 0 && outcome.b_decoded > 0)
+            CHECK(b.core.hangUp());
+        if (then == Then::BHangsUpAt && at + static_cast<SampleTime>(kPeriod) == hang_at)
             CHECK(b.core.hangUp());
         const bool both = outcome.a_connected >= 0 && outcome.b_connected >= 0;
         if (then == Then::StopWhenConnected && both) break;
@@ -274,7 +279,7 @@ ULTRA_TEST(anAnswerNotYetKeyedDiesWithAHangUp) {
     CHECK(a.core.call(callsignOf("W1AW")));
     const Outcome outcome = run(a, b, 14.0, Then::BHangsUpOnDecoding);
     CHECK(outcome.b_decoded == 1);
-    CHECK(!b.keyed_ever);
+    CHECK(!b.ptt_ever && !b.keyed_ever);
     CHECK((outcome.a == std::vector{StationEventKind::Calling}));
 }
 
@@ -294,6 +299,25 @@ ULTRA_TEST(anAnswerStartsOnTheAirWhenTheCallerHearsAgain) {
     const SampleTime answer = firstOwn(b, 0);
     const SampleTime due = connect + 390400 + 24960 + 480;
     CHECK(firstOwn(a, 0) >= 0 && answer > due - 64 && answer < due + 64);
+}
+
+ULTRA_TEST(aHangUpInTheLastPeriodBeforeKeyingStillWins) {
+    // From Codex's review: the cutoff is the key edge. B's answer to A's slow VOX is due on the air
+    // at 416560 (see above); B's PTT (720-sample lead) goes up in the period ending at 416160. A
+    // hang-up after the period ending at 415680, one period before, must still stop it.
+    OnAir a(slowVox("VE2ABC", 1));
+    OnAir b(settingsFor("W1AW", 2));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const Outcome outcome = run(a, b, 14.0, Then::BHangsUpAt, 415680);
+    CHECK(outcome.b_decoded == 1);
+    CHECK(!b.ptt_ever && !b.keyed_ever);
+    CHECK((outcome.a == std::vector{StationEventKind::Calling}));
+    // The boundary is exact: one period later the answer is keyed already, and goes.
+    OnAir a2(slowVox("VE2ABC", 1));
+    OnAir b2(settingsFor("W1AW", 2));
+    CHECK(a2.core.call(callsignOf("W1AW")));
+    (void)run(a2, b2, 14.0, Then::BHangsUpAt, 416160);
+    CHECK(b2.ptt_ever && b2.keyed_ever);
 }
 
 ULTRA_TEST(callsCrossedOnTheAirAreSettledByTheBackoff) {

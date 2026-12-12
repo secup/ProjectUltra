@@ -88,7 +88,7 @@ struct StationCore::Impl {
     void control(SampleTime end);
     void deliver(const rx::RxEvent& event, SampleTime at);
     void submitJobs(SampleTime end);
-    bool keysSoon(SampleTime not_before, SampleTime end) const;
+    bool keysNow(SampleTime not_before, SampleTime end) const;
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
     void followAcceptance(SampleTime from);
     void startSession(SampleTime period);
@@ -213,17 +213,18 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
     receiver.setAcceptance(acceptanceFor(kind, me, peer), from);
 }
 
-// Whether Playout, which keys in the last period that still lets the frames start on time, would
-// key a job due at `not_before` in this period or the next. Until then the job stays in session,
-// where a hang-up or an answer still revokes it.
-bool StationCore::Impl::keysSoon(SampleTime not_before, SampleTime end) const {
+// Whether Playout, which keys in the last period that still lets the frames start on time, keys a
+// job due at `not_before` in this period (its period() runs right after control, to `end`). Until
+// then the job stays in session, where a hang-up or an answer still revokes it: the cutoff is the
+// key edge, not an earlier hand-off.
+bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     const audio::KeyingTiming& k = settings.keying;
     const bool vox = k.method == audio::KeyingMethod::Vox;
     const SampleTime lead_in = vox ? k.vox_attack + kVoxLeadInMargin : 0;
     const SampleTime key_lead =
         vox ? 0 : std::max<SampleTime>(0, k.command_latency + k.tx_delay - k.output_latency);
     const SampleTime wanted = not_before - k.output_latency - lead_in;
-    return end + period_size + key_lead > wanted;
+    return end + key_lead > wanted;
 }
 
 void StationCore::Impl::submitJobs(SampleTime end) {
@@ -232,7 +233,7 @@ void StationCore::Impl::submitJobs(SampleTime end) {
         vox ? static_cast<std::size_t>(settings.keying.vox_attack + kVoxLeadInMargin) : 0U;
     while (!playout.busy()) {
         const std::optional<SampleTime> due = calls->nextJobAt();
-        if (!due || !keysSoon(*due, end)) return;
+        if (!due || !keysNow(*due, end)) return;
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) return;
         audio::KeyDown key_down{};
