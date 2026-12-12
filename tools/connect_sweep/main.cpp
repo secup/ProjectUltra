@@ -1,56 +1,30 @@
 // connect_sweep: the M2 gate (docs/SPEC.md). Two whole stations over the simulated air, A calling
-// B, for every SNR given and every seed; a call counts only when both ends are Connected.
+// B, for every SNR given and every seed; a call counts only when both ends are Connected, each
+// once, by the timeout.
 //
 //   connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
 //                 [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300]
 //                 [--require N]
+//   connect_sweep --self-test
 //
-// One markdown table row per SNR. --require N exits 3 when a row connected fewer than N seeds.
+// One markdown table row per SNR. --require N exits 3 when a row passed fewer than N seeds; a
+// malformed command line exits 2.
 
-#include <algorithm>
 #include <cstdint>
 #include <exception>
 #include <iomanip>
 #include <iostream>
-#include <map>
-#include <numeric>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "connect_sweep/row.hpp"
 #include "connect_sweep/run.hpp"
 
 namespace ultra::sweep {
 
 namespace {
-
-using Options = std::map<std::string, std::string>;
-
-std::optional<Options> parseOptions(int argc, char** argv) {
-    Options options;
-    for (int i = 1; i + 1 < argc; i += 2) {
-        const std::string key = argv[i];
-        if (key.rfind("--", 0) != 0) return std::nullopt;
-        options[key.substr(2)] = argv[i + 1];
-    }
-    if (argc % 2 == 0) return std::nullopt;
-    return options;
-}
-
-double number(const Options& options, const std::string& key, double fallback) {
-    const auto found = options.find(key);
-    return found == options.end() ? fallback : std::stod(found->second);
-}
-
-std::vector<double> numbers(const std::string& list) {
-    std::vector<double> values;
-    std::stringstream stream(list);
-    std::string item;
-    while (std::getline(stream, item, ','))
-        values.push_back(std::stod(item));
-    return values;
-}
 
 std::optional<std::optional<sim::FadingProfile>> fadingOf(const std::string& name) {
     if (name == "awgn") return std::optional<sim::FadingProfile>{};
@@ -60,23 +34,57 @@ std::optional<std::optional<sim::FadingProfile>> fadingOf(const std::string& nam
     return std::nullopt;
 }
 
-struct Row {
-    std::vector<RunResult> runs;
-    std::vector<std::uint64_t> failed_seeds;
+// The command line, read strictly: every value parses whole, or there is no plan.
+struct Plan {
+    Cell cell;
+    std::vector<double> snrs;
+    std::string fading_name = "awgn";
+    std::uint64_t seeds = 5;
+    std::uint64_t first_seed = 1;
+    std::uint64_t required = 0;
 };
 
-int successes(const Row& row) {
-    return static_cast<int>(std::count_if(row.runs.begin(), row.runs.end(),
-                                          [](const RunResult& r) { return r.connected; }));
-}
-
-// The connected runs' connect times, sorted.
-std::vector<double> connectTimes(const Row& row) {
-    std::vector<double> times;
-    for (const RunResult& run : row.runs)
-        if (run.connected) times.push_back(run.connect_s);
-    std::sort(times.begin(), times.end());
-    return times;
+std::optional<Plan> planOf(const Options& options) {
+    Plan plan;
+    const auto value = [&options](const char* key) -> const std::string* {
+        const auto found = options.find(key);
+        return found == options.end() ? nullptr : &found->second;
+    };
+    const std::string* snrs = value("snr-db");
+    if (snrs == nullptr) return std::nullopt;
+    const auto list = parseNumbers(*snrs);
+    if (!list) return std::nullopt;
+    plan.snrs = *list;
+    if (const std::string* f = value("fading")) plan.fading_name = *f;
+    const auto fading = fadingOf(plan.fading_name);
+    if (!fading) return std::nullopt;
+    plan.cell.fading = *fading;
+    bool ok = true;
+    const auto real = [&](const char* key, double& out) {
+        if (const std::string* text = value(key)) {
+            const auto parsed = parseNumber(*text);
+            ok = ok && parsed.has_value();
+            out = parsed.value_or(out);
+        }
+    };
+    const auto count = [&](const char* key, std::uint64_t& out) {
+        if (const std::string* text = value(key)) {
+            const auto parsed = parseCount(*text);
+            ok = ok && parsed.has_value();
+            out = parsed.value_or(out);
+        }
+    };
+    double vox = 0.0;
+    real("dial-hz", plan.cell.dial_hz);
+    real("clock-ppm", plan.cell.clock_ppm);
+    real("vox", vox);
+    real("timeout-s", plan.cell.timeout_s);
+    count("seeds", plan.seeds);
+    count("seed", plan.first_seed);
+    count("require", plan.required);
+    plan.cell.vox = vox != 0.0;
+    if (!ok || plan.seeds == 0 || plan.cell.timeout_s <= 0.0) return std::nullopt;
+    return plan;
 }
 
 void printHeader() {
@@ -86,69 +94,63 @@ void printHeader() {
         << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |\n";
 }
 
-void printRow(double snr, const Options& options, const Row& row) {
-    const std::vector<double> times = connectTimes(row);
-    int attempts_max = 0;
-    int attempts_sum = 0;
-    for (const RunResult& run : row.runs) {
-        attempts_max = std::max(attempts_max, run.attempts);
-        attempts_sum += run.attempts;
-    }
+void printRow(double snr, const Plan& plan, const RowSummary& row) {
     std::ostringstream line;
-    line << std::fixed << std::setprecision(1) << "| " << snr << " | " << options.at("fading")
-         << " | " << number(options, "dial-hz", 0.0) << " | " << number(options, "clock-ppm", 0.0)
-         << " | " << (number(options, "vox", 0.0) != 0.0 ? "VOX 500 ms" : "PTT") << " | "
-         << successes(row) << "/" << row.runs.size() << " | ";
-    if (times.empty()) line << "- | ";
-    if (!times.empty()) line << times[times.size() / 2] << " / " << times.back() << " | ";
-    line << static_cast<double>(attempts_sum) / static_cast<double>(row.runs.size()) << " / "
-         << attempts_max << " | ";
+    line << std::fixed << std::setprecision(1) << "| " << snr << " | " << plan.fading_name << " | "
+         << plan.cell.dial_hz << " | " << plan.cell.clock_ppm << " | "
+         << (plan.cell.vox ? "VOX 500 ms" : "PTT") << " | " << row.passed << "/" << row.runs
+         << " | ";
+    if (row.connect_s.empty()) line << "- | ";
+    if (!row.connect_s.empty())
+        line << row.connect_s[row.connect_s.size() / 2] << " / " << row.connect_s.back() << " | ";
+    line << row.attempts_mean << " / " << row.attempts_max << " | ";
     for (const std::uint64_t seed : row.failed_seeds)
         line << seed << " ";
-    std::cout << line.str() << "|" << std::endl;  // a long sweep shows each row as it ends
+    std::cout << line.str() << "|\n" << std::flush;  // a long sweep shows each row as it ends
 }
 
 // Every seed's run for one SNR; a failure's details go to stderr, for the bug report.
-Row runRow(const Cell& cell, std::uint64_t first_seed, int seeds) {
-    Row row;
-    for (int i = 0; i < seeds; ++i) {
-        const std::uint64_t seed = first_seed + static_cast<std::uint64_t>(i);
+RowSummary runRow(const Cell& cell, const Plan& plan) {
+    std::vector<RunResult> runs;
+    std::vector<std::uint64_t> seeds;
+    for (std::uint64_t i = 0; i < plan.seeds; ++i) {
+        const std::uint64_t seed = plan.first_seed + i;
         const RunResult run = runConnect(cell, seed);
-        row.runs.push_back(run);
-        if (run.connected && run.a_connects == 1 && run.b_connects == 1) continue;
-        row.failed_seeds.push_back(seed);
+        runs.push_back(run);
+        seeds.push_back(seed);
+        if (passed(run, cell.timeout_s)) continue;
         std::cerr << "seed " << seed << " at " << cell.snr_db << " dB: connected " << run.connected
-                  << ", connects A " << run.a_connects << " B " << run.b_connects << ", attempts "
-                  << run.attempts << ", A found/decoded " << run.a_found << "/" << run.a_decoded
-                  << ", B " << run.b_found << "/" << run.b_decoded << ", A gave up "
-                  << run.call_failed << "\n";
+                  << " at " << run.connect_s << " s, connects A " << run.a_connects << " B "
+                  << run.b_connects << ", attempts " << run.attempts << ", A found/decoded "
+                  << run.a_found << "/" << run.a_decoded << ", B " << run.b_found << "/"
+                  << run.b_decoded << ", A gave up " << run.call_failed << "\n";
     }
-    return row;
+    return summarize(runs, seeds, cell.timeout_s);
 }
 
-int sweep(Options& options) {
-    if (!options.contains("snr-db")) return 2;
-    options.try_emplace("fading", "awgn");
-    const auto fading = fadingOf(options.at("fading"));
-    if (!fading) return 2;
-    Cell cell;
-    cell.fading = *fading;
-    cell.dial_hz = number(options, "dial-hz", 0.0);
-    cell.clock_ppm = number(options, "clock-ppm", 0.0);
-    cell.vox = number(options, "vox", 0.0) != 0.0;
-    cell.timeout_s = number(options, "timeout-s", 300.0);
-    const auto seeds = static_cast<int>(number(options, "seeds", 5.0));
-    const auto first_seed = static_cast<std::uint64_t>(number(options, "seed", 1.0));
-    const auto required = static_cast<int>(number(options, "require", 0.0));
+int sweep(const Plan& plan) {
     printHeader();
     bool short_of_required = false;
-    for (const double snr : numbers(options.at("snr-db"))) {
+    Cell cell = plan.cell;
+    for (const double snr : plan.snrs) {
         cell.snr_db = snr;
-        const Row row = runRow(cell, first_seed, seeds);
-        printRow(snr, options, row);
-        short_of_required = short_of_required || successes(row) < required;
+        const RowSummary row = runRow(cell, plan);
+        printRow(snr, plan, row);
+        short_of_required =
+            short_of_required || static_cast<std::uint64_t>(row.passed) < plan.required;
     }
     return short_of_required ? 3 : 0;
+}
+
+int run(const std::vector<std::string>& args) {
+    if (args.size() == 1 && args[0] == "--self-test") return selfTest() == 0 ? 0 : 1;
+    const std::optional<Options> options = parseOptions(args);
+    const std::optional<Plan> plan = options ? planOf(*options) : std::nullopt;
+    if (!plan) {
+        std::cerr << "usage: connect_sweep --snr-db S[,S...] [options] (see the source)\n";
+        return 2;
+    }
+    return sweep(*plan);
 }
 
 }  // namespace
@@ -157,12 +159,9 @@ int sweep(Options& options) {
 
 int main(int argc, char** argv) {
     try {
-        std::optional<ultra::sweep::Options> options = ultra::sweep::parseOptions(argc, argv);
-        const int status = options ? ultra::sweep::sweep(*options) : 2;
-        if (status == 2)
-            std::cerr << "usage: connect_sweep --snr-db S[,S...] [options] (see the source)\n";
-        return status;
-    } catch (const std::exception& error) {  // a number that does not parse, a failed allocation
+        const std::vector<std::string> args(argv + 1, argv + argc);
+        return ultra::sweep::run(args);
+    } catch (const std::exception& error) {  // a failed allocation
         std::cerr << "connect_sweep: " << error.what() << "\n";
         return 2;
     }

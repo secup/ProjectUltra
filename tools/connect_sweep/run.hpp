@@ -23,7 +23,7 @@ struct Cell {
 
 struct RunResult {
     bool connected = false;  // both ends Connected at the end, the only success
-    double connect_s = 0.0;  // the later end's Connected, from the call
+    double connect_s = 0.0;  // the later end's Connected on the air, from the call
     int attempts = 0;        // A's key-downs until it connected, or in all
     int a_connects = 0;      // Connected events, each end: exactly one each on a success
     int b_connects = 0;

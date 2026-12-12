@@ -28,12 +28,13 @@ struct InfoCheck {
     const void* context;
 };
 
-// Information bits the receiver knows before decoding: the first `bits` bits of the block
-// (MSB-first) equal those of `bytes`. The decoder holds them as certain a-priori evidence, wherever
-// rate matching places, repeats or omits them on the air.
-struct KnownPrefix {
-    std::span<const std::uint8_t> bytes;
-    std::size_t bits;
+// Information bits the receiver knows before decoding: where a bit of `mask` is 1, the block's bit
+// equals that of `values` (both info_bits / 8 bytes, MSB-first, like the block; empty: nothing
+// known). The decoder holds them as certain a-priori evidence, wherever rate matching places,
+// repeats or omits them on the air.
+struct KnownBits {
+    std::span<const std::uint8_t> values;
+    std::span<const std::uint8_t> mask;
 };
 
 enum class DecodeStop : std::uint8_t {
@@ -75,9 +76,9 @@ class Codec {
 
     // air_llrs: air_bits soft bits in air order (positive = bit 0, any uniform scale). info
     // receives the final hard decisions whatever the outcome, so a caller may inspect a refused
-    // block; a known prefix comes back as given.
+    // block; known bits come back as given.
     DecodeOutcome decode(std::span<const Llr> air_llrs, InfoCheck check,
-                         std::span<std::uint8_t> info, KnownPrefix known = {});
+                         std::span<std::uint8_t> info, KnownBits known = {});
 
    private:
     struct State;
