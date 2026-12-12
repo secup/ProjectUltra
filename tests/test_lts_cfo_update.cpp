@@ -25,6 +25,7 @@
 //     only when r is a real pair's (chi), significant and beyond the prior's explanation (support +
 //     t sqrt(sigma_r^2 + sigma_D^2)); never when the LTS applied r. Monte Carlo at 500 Hz: a right
 //     certified prior with Gaussian Doppler fires on <= 0.5 % of frames, a true 4 Hz step on > 99.5 %.
+#include "ofdm/cfo_step_hypothesis.hpp"
 #include "ofdm/lts_cfo_update.hpp"
 #include "ofdm/cpe_cfo.hpp"
 #include "sync/chirp_phantom.hpp"
@@ -34,7 +35,9 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace ultra;
@@ -199,6 +202,59 @@ int main() {
                   m);
             check(significant > trials * 0.99, "cpe: a 1.9 Hz error is significant on every frame");
         }
+        // The unwrap (cpe_cfo::kMaxExpectedSlips). 500 Hz grid, 4 Hz error: T = 2240 / 48000 s, an
+        // increment of 1.17 rad per symbol over 72 symbols. The trajectory is built the way the
+        // demodulator builds it: each phase observed wrapped, unwrapped against the previous one.
+        {
+            const double Tn = 2240.0 / 48000.0;
+            const double f = 4.0;
+            auto unwrapped = [&](double noise, int K, std::mt19937& g) {
+                std::normal_distribution<double> n(0.0, noise);
+                std::vector<float> th;
+                for (int k = 0; k < K; ++k) {
+                    float obs = static_cast<float>(
+                        std::remainder(0.3 + 2.0 * M_PI * f * Tn * k + n(g), 2.0 * M_PI));
+                    if (!th.empty()) {
+                        const float prev = th.back();
+                        obs = prev + std::remainder(obs - prev, 2.0f * static_cast<float>(M_PI));
+                    }
+                    th.push_back(obs);
+                }
+                return th;
+            };
+            std::mt19937 g(5);
+            int clean_ok = 0, faded_kept = 0, faded_kept_biased = 0;
+            double clean_worst = 0.0;
+            for (int t = 0; t < 500; ++t) {
+                const auto c = cpe_cfo::fromTrajectory(unwrapped(0.1, 72, g), Tn);
+                if (std::isfinite(c.sigma_hz)) {
+                    ++clean_ok;
+                    clean_worst = std::max(clean_worst, std::abs(c.cfo_hz - f));
+                }
+                const auto d = cpe_cfo::fromTrajectory(unwrapped(1.0, 72, g), Tn);
+                if (std::isfinite(d.sigma_hz)) {
+                    ++faded_kept;
+                    if (std::abs(d.cfo_hz - f) > 3.0 * d.sigma_hz) ++faded_kept_biased;
+                }
+            }
+            char m[220];
+            std::snprintf(m, sizeof(m),
+                          "cpe unwrap: 4 Hz at 500 Hz, phase noise 0.1 rad: %d of 500 kept (worst error "
+                          "%.3f Hz); 1.0 rad (a fade): %d kept, %d of them biased beyond 3 sigma",
+                          clean_ok, clean_worst, faded_kept, faded_kept_biased);
+            check(clean_ok == 500 && clean_worst < 0.05 && faded_kept_biased == 0, m);
+            // One slip, low noise: the increment that wrapped is an outlier of the scatter.
+            std::vector<float> slipped;
+            for (int k = 0; k < 72; ++k) {
+                slipped.push_back(static_cast<float>(2.0 * M_PI * f * Tn * k -
+                                                     (k >= 36 ? 2.0 * M_PI : 0.0) +
+                                                     0.05 * std::sin(1.7 * k)));
+            }
+            const auto s1 = cpe_cfo::fromTrajectory(slipped, Tn);
+            std::snprintf(m, sizeof(m), "cpe unwrap: one 2 pi slip mid-frame (slope reads %.2f Hz, "
+                          "expected slips %.2f) is no measurement", s1.cfo_hz, s1.expected_slips);
+            check(!std::isfinite(s1.sigma_hz) && !cpe_cfo::certifies(cpe_cfo::FrameMeasurement{s1, 1.0, 0.0}), m);
+        }
         const auto short_e = cpe_cfo::fromTrajectory({0.0f, 0.1f, 0.2f}, T);
         check(!std::isfinite(short_e.cfo_hz) && !std::isfinite(short_e.sigma_hz),
               "cpe: fewer than 4 symbols give no estimate");
@@ -220,6 +276,55 @@ int main() {
         check(cpe_cfo::confirms(quiet, false, lts_cfo::kSignificanceSigmas) &&
                   cpe_cfo::confirms(ambiguous, true, lts_cfo::kSignificanceSigmas),
               "cpe: a reading inside 3 sigma, or an applied one, confirms");
+    }
+
+    // 5b. The step hypothesis is the frame's finest reading (cfo_step::finest, INV-CFO-007).
+    // The measured case (BUG-CFO-STEP-COARSE-READING-ADOPTED): a QPSK R1/4 frame at AWGN 3 dB ran
+    // at a certified 5.3 Hz on a 7.3 Hz link; its LTS pair read a step to 8.81 Hz (sigma 1.3), its
+    // pilots +2.0 +- 0.05 Hz over 28 symbols. The pair's reading decodes too (inside the CPE
+    // capture) and was adopted 1.5 Hz off the link; the slope's is the link.
+    {
+        auto frame = [](double lts_step, double lts_sigma, double cpe, double cpe_sigma, int K) {
+            cpe_cfo::FrameMeasurement m;
+            m.lts_step_cfo_hz = lts_step;
+            m.lts_sigma_hz = lts_sigma;
+            m.cpe.cfo_hz = cpe;
+            m.cpe.sigma_hz = cpe_sigma;
+            m.cpe.symbols = K;
+            return m;
+        };
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        const auto both = cfo_step::finest(frame(8.81, 1.3, 2.0, 0.05, 28), 5.3, false);
+        check(both.valid() && both.from_slope && std::abs(both.cfo_hz - 7.3) < 1e-9,
+              "step: the slope is the hypothesis when it is finer than the pair and agrees with it");
+        // The pair read a step its slope does not see (a false pair on a frame that failed for
+        // another reason): the finer reading says the frame ran at the right CFO.
+        const auto quiet = cfo_step::finest(frame(8.81, 1.3, 0.02, 0.05, 28), 7.3, false);
+        check(!quiet.valid(), "step: a slope that reads no error and agrees with the pair: no step");
+        // A 4 Hz step on the 500 Hz grid at 10 dB: both read it, the slope finer.
+        const auto narrow = cfo_step::finest(frame(11.25, 0.15, 3.98, 0.03, 20), 7.3, false);
+        check(narrow.from_slope && std::abs(narrow.cfo_hz - 11.28) < 1e-9,
+              "step: a real step both readings see is taken at the slope's reading");
+        // Disagreement beyond the joint error: an alias of a step past half the symbol rate (the
+        // slope is ambiguous modulo 1/T_sym = 20.8 Hz at 500 Hz), or a bent slope - the pair stays.
+        const auto alias = cfo_step::finest(frame(18.3, 0.3, 11.0 - 20.8, 0.05, 20), 7.3, false);
+        check(alias.valid() && !alias.from_slope && std::abs(alias.cfo_hz - 18.3) < 1e-9,
+              "step: a slope that disagrees with the pair (an alias) leaves the pair's step");
+        // A slope coarser than the pair (a short frame) never overrules it.
+        const auto coarse = cfo_step::finest(frame(9.3, 0.2, 0.5, 0.4, 5), 7.3, false);
+        check(coarse.valid() && !coarse.from_slope && std::abs(coarse.cfo_hz - 9.3) < 1e-9,
+              "step: a slope coarser than the pair leaves the pair's step");
+        // No pair step: only a lone frame asks its slope alone.
+        const auto lone = cfo_step::finest(frame(nan, 1.3, 2.0, 0.05, 28), 5.3, true);
+        const auto member = cfo_step::finest(frame(nan, 1.3, 2.0, 0.05, 28), 5.3, false);
+        check(lone.from_slope && std::abs(lone.cfo_hz - 7.3) < 1e-9 && !member.valid(),
+              "step: without a pair step the slope asks only for a lone frame");
+        const auto unmeasured = cfo_step::finest(frame(nan, 1.3, nan, inf, 2), 5.3, true);
+        check(!unmeasured.valid(), "step: nothing measured, no hypothesis");
+        check(std::string(both.readingName()) == "pilot phase slope" &&
+                  std::string(alias.readingName()) == "LTS",
+              "step: the hypothesis names its reading");
     }
 
     // 6. The phantom bound: the prior's support, tested with the reading's own errors.

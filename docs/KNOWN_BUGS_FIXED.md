@@ -3,6 +3,22 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CFO-STEP-COARSE-READING-ADOPTED (fixed 2026-12-12; found by the Linux CI of the low-crest LTS) — a CRC-proven CFO step was taken at the coarse LTS reading
+**Symptom:** `StreamingConfig` failed on Linux only: a lone QPSK R1/4 frame at AWGN 3 dB, received at a
+certified 5.3 Hz on a 7.3 Hz link, proved a CFO step that left the session more than 0.5 Hz off the link.
+**Cause:** the step hypothesis (INV-CFO-007) was the LTS pair's step whenever the pair read one (sigma
+~1.3 Hz at 3 dB); the frame's pilot slope (+-0.05 Hz) was asked only without a pair step. The frame
+decodes through ~2 Hz of error, so it decoded at the pair's 8.8-9.1 Hz too, and that became the
+session's CFO (macOS, 40 channel seeds: 5 adoptions off the link, all at the pair's reading). The
+slope itself slipped by 2 pi on faded frames with a large error (500 Hz Good 10, 4 Hz: +1.1 / +2.7 Hz
+read), its sigma not showing it.
+**Fix:** `cfo_step::finest` (`src/ofdm/cfo_step_hypothesis.hpp`): every OFDM site's hypothesis is the
+finer reading that agrees with the other; `cpe_cfo::fromTrajectory` refuses a slope whose unwrap may
+have slipped (`kMaxExpectedSlips`). INV-CFO-007, CHANGELOG 2026-12-12.
+**Evidence:** measure_ack_fer 576 runs: adopted-step error 0.203 -> 0.073 Hz mean, > 0.5 Hz off
+359 -> 59; decoded 2515 -> 2519 data frames, descriptors and burst frames equal. 40-seed sweep: 5 -> 0
+off-link adoptions. GUI A/B with CFO steps: see the CHANGELOG entry.
+
 ### BUG-OFDM-LTS-RUNG-HEADROOM (fixed 2026-12-12; found by win dev through the fading index) — every rung clipped the OFDM LTS differently
 **Cause:** the LTS (a Zadoff-Chu sequence with the BPSK pilots on the pilot carriers) had a 7.7 dB crest
 wideband, 5.1 dB at 500 Hz, and peak control clipped it at each rung's headroom: the receiver's channel

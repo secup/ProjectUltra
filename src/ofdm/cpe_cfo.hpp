@@ -28,7 +28,23 @@ struct Estimate {
     double cfo_hz = std::numeric_limits<double>::quiet_NaN();     // residual CFO over the frame
     double sigma_hz = std::numeric_limits<double>::infinity();    // its standard error
     int symbols = 0;
+    // The expected number of 2 pi slips in the trajectory's unwrap (fromTrajectory); above
+    // kMaxExpectedSlips the slope is no measurement and sigma_hz is +inf.
+    double expected_slips = 0.0;
 };
+
+// The trajectory is unwrapped symbol to symbol: each increment is taken into [-pi, pi] about the
+// previous symbol's phase. An increment whose true value plus its noise crosses +-pi wraps the other
+// way, and the fitted slope loses 2 pi over the rest of the frame (~0.45 Hz per slip over 72 symbols
+// of the 500 Hz grid). A slope whose increments sit near pi, or whose increments are noisy (a fade),
+// is therefore biased toward zero, and its regression sigma does not show it. Measured
+// (measure_ack_fer, 500 Hz ITU Good 10 dB, a 4 Hz error: 1.17 rad per symbol): the slope read +1.1
+// and +2.7 Hz on faded frames whose error was +4.0 Hz. The test: with the fitted increment d and the
+// increments' own scatter s_d (centred on d; slips are outliers that inflate it), the probability an
+// increment crossed +-pi is P(|d + n| > pi), n ~ N(0, s_d^2), and the frame's expected slip count is
+// (K - 1) times that. Above 5 % the unwrap is not trusted at the 95 % level used for the noise radii
+// elsewhere (the -ln 0.05 convention), and the slope is no measurement.
+constexpr double kMaxExpectedSlips = 0.05;
 
 // What one demodulated frame measured about its own CFO error (relative to the CFO it ran at).
 struct FrameMeasurement {
@@ -96,6 +112,24 @@ inline Estimate fromTrajectory(const std::vector<float>& theta, double symbol_se
     const double w = 2.0 * M_PI * symbol_seconds;
     e.cfo_hz = slope / w;
     e.sigma_hz = std::sqrt(rss / (static_cast<double>(K) - 2.0) / sxx) / w;
+    // Unwrap reliability (kMaxExpectedSlips): the K - 1 increments about the fitted one.
+    double sdd = 0.0;
+    for (size_t k = 1; k < K; ++k) {
+        const double d = static_cast<double>(theta[k]) - static_cast<double>(theta[k - 1]) - slope;
+        sdd += d * d;
+    }
+    const double s_d = std::sqrt(sdd / (static_cast<double>(K) - 2.0));
+    double p_slip = 0.0;
+    if (s_d > 0.0) {
+        const double z = s_d * std::sqrt(2.0);
+        p_slip = 0.5 * std::erfc((M_PI - slope) / z) + 0.5 * std::erfc((M_PI + slope) / z);
+    } else if (std::abs(slope) >= M_PI) {
+        p_slip = 1.0;
+    }
+    e.expected_slips = static_cast<double>(K - 1) * p_slip;
+    if (e.expected_slips > kMaxExpectedSlips) {
+        e.sigma_hz = std::numeric_limits<double>::infinity();
+    }
     return e;
 }
 

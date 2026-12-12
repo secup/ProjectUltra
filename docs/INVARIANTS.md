@@ -298,6 +298,27 @@ corrected its clock, an operator's clarifier, another transmitter). `CFOTracker`
   steps a 2 Hz error that fails a QPSK R1/4 frame, while the frame's pilots read it to +-0.05 Hz
   (measure_ack_fer data4_full, AWGN 3 dB, 5.3 Hz held on a 7.3 Hz link: 3 -> 42 of 60 frames
   certified, 8 -> 45 uncertified; the right CFO held: 57 of 60, no re-demodulation).
+- **the hypothesis is the frame's FINEST reading (2026-12-12, BUG-CFO-STEP-COARSE-READING-ADOPTED,
+  `cfo_step::finest`, `src/ofdm/cfo_step_hypothesis.hpp`):** at every OFDM site (control-first frame,
+  burst member, lone frame) the frame's two readings of its CFO error are weighed as one quantity.
+  When its pilots' slope certifies (sigma_cpe <= sigma_lts) and agrees with the LTS pair's step within
+  z sqrt(sigma_lts^2 + sigma_cpe^2 + sigma_D^2) (z = 3, sigma_D the design Doppler), the slope
+  decides: significant, the frame is demodulated once more at it with the LTS stage held; not
+  significant, there is no step (the frame ran at the right CFO and failed for another reason). A
+  slope that disagrees - an alias (it is unwrapped symbol to symbol, so ambiguous modulo 1/T_sym:
+  41.7 Hz wideband, 20.8 Hz at 500 Hz), a slope bent by ICI - leaves the pair's step. Only a lone
+  frame asks its slope when the pair offers no step (bullet above). Why: a QPSK R1/4 frame decodes
+  through ~2 Hz of error (the CPE correction follows it), so a frame that failed at a certified
+  5.3 Hz on a 7.3 Hz link also decoded at its pair's 8.8-9.1 Hz reading, and the CRC-proven step put
+  the session 1.5-1.8 Hz off the link (StreamingConfig, AWGN 3 dB, 40 channel seeds: all 5 pair
+  adoptions > 0.5 Hz off, every slope adoption within 0.07 Hz; Linux CI drew such a realization).
+  A slope is a measurement only when its unwrap holds (`cpe_cfo::fromTrajectory`,
+  `kMaxExpectedSlips`): the trajectory is unwrapped symbol to symbol, so increments near +-pi or noisy
+  increments (a fade) slip by 2 pi and bias the slope toward zero without showing in its regression
+  sigma (500 Hz ITU Good 10 dB, a 4 Hz error = 1.17 rad per symbol: +1.1 and +2.7 Hz read on faded
+  frames). With the fitted increment d and the increments' own scatter s_d, the frame's expected slip
+  count (K - 1) P(|d + n| > pi) above 5 % makes the slope's sigma infinite - it then neither certifies
+  a control frame nor overrules an LTS step.
 - **a failed lone OFDM frame leaves the tracker as it found it (2026-12-08,
   BUG-FAILED-FRAME-CFO-LATCH):** a frame's pilot feedback (`feedBackOfdmPilotCfo`: its LTS-corrected
   CFO, clamped to a 2 Hz step) moves the tracker before its CRC is known. When a connected OFDM frame

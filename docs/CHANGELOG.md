@@ -13,6 +13,71 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: A CFO step is proven at the frame's finest reading, and a slipped CPE slope is no measurement (BUG-CFO-STEP-COARSE-READING-ADOPTED, INV-CFO-007; ARCHITECTURE_PLAN Layer 2 slice 6)
+
+**What broke.** The low-crest LTS branch failed two CTests on Linux only (all three Linux jobs, gcc
+and clang alike: glibc's libm draws another noise realization, so Linux is another seed):
+- `StreamingConfig`: "a certified 5.3 Hz on a 7.3 Hz link: frames decode at their pilots' reading,
+  which becomes the tracked CFO" - a proven CFO step left the tracker more than 0.5 Hz off the link.
+- `DescriptorKnownBits`: "every extra descriptor is a pinned-decode rescue" - 47 - 28 = 19 extra
+  descriptors, 20 rescues.
+
+**Cause 1 (a receiver bug).** A failed OFDM frame is demodulated once more at a CFO its prior cannot
+explain, and a CRC pass adopts that CFO as the session's (INV-CFO-007). The hypothesis was the LTS
+pair's step whenever the pair read one; the pilots' common-phase slope was asked only when it did
+not. The pair is the coarse reading (sigma ~1.3 Hz at AWGN 3 dB), and a QPSK R1/4 frame decodes
+through ~2 Hz of error (the CPE correction follows it), so a frame that failed at a certified 5.3 Hz
+on a 7.3 Hz link also decoded at its pair's 8.8-9.1 Hz reading, and the session was put 1.5-1.8 Hz
+off the link. Reproduced on macOS by sweeping the test's channel seed: 5 of 40 seeds' adoptions were
+off the link, all at the pair's reading; every slope adoption was within 0.07 Hz.
+
+**Cause 2 (the slope itself).** The CPE trajectory is unwrapped symbol to symbol; an increment whose
+value plus noise crosses +-pi wraps the other way and the fitted slope loses ~0.45 Hz per slip (72
+symbols, 500 Hz). On a fade with a 4 Hz error (1.17 rad per 500 Hz symbol) the slope read +1.1 and
++2.7 Hz, its regression sigma not showing it - and it also feeds control-frame certificates.
+
+**Cause 3 (a test).** In one DescriptorKnownBits trial the plain arm's first lock failed and a
+re-search 120 samples on decoded the same descriptor, while the pinned arm rescued it at the first
+lock: one descriptor, consumed in both arms, a rescue in one. Reproduced on macOS at seed bases 5000
+and 9000. No descriptor was gained or lost.
+
+**Fix.**
+- `src/ofdm/cfo_step_hypothesis.hpp` (new), `cfo_step::finest`: the hypothesis of every OFDM site -
+  control-first frame (`retryControlFirstAtCfoStep`), burst member (`retryBurstMemberAtCfoStep`),
+  lone frame (`recoverFrameAtCfoStep`) - is the frame's finest reading. When the slope certifies
+  (sigma_cpe <= sigma_lts) and agrees with the pair's step within 3 sqrt(sigma_lts^2 + sigma_cpe^2 +
+  sigma_D^2), the slope decides: significant, it is the hypothesis (the re-demodulation holds the LTS
+  stage, `cfo_prior_held_for_redemod_`); not significant, there is no step. A disagreeing slope (an
+  alias past half the symbol rate, a bent slope) leaves the pair's step. Only a lone frame asks its
+  slope with no pair step (as before). `StreamingDecoder::frameCfoStepHypothesis(slope_alone)`
+  replaces `frameCfoStepHypothesisHz` / `frameCpeCfoHypothesisHz`; logs name the reading used.
+- `cpe_cfo::fromTrajectory`: the expected number of unwrap slips, (K - 1) P(|d + n| > pi) with the
+  fitted increment d and the increments' own scatter, above 5 % (`kMaxExpectedSlips`) makes the
+  slope's sigma infinite: it then neither certifies a control frame nor overrules an LTS step.
+- `tests/test_descriptor_known_bits.cpp`: judged per trial - pinning never loses a descriptor the
+  plain decode found, and every trial only the pinned arm consumed was a rescue.
+
+**Verified.**
+- measure_ack_fer, base bb45cb9d vs fix, certified 7.3 Hz held, channel 7.3 + error, 3 seeds x 20
+  (576 runs; descriptors, lone data frames and burst groups; 500 Hz AWGN 3/10/20, Good 10, Moderate
+  20; wideband AWGN 3/6/10/20, Good 10, Moderate 20; errors -2..+10 Hz; `ULTRA_LOG_LEVEL=INFO` for the
+  adopted values):
+  - adopted steps 3397 / 3391, mean |error| against the channel's CFO 0.203 -> 0.073 Hz, worst
+    2.46 -> 1.44 Hz, more than 0.5 Hz off 359 -> 59;
+  - decoded: data frames 2515 -> 2519, descriptors 2547 = 2547, burst-group frames 973 = 973; 279 of
+    288 run pairs identical; the runs that lost a frame (4, 1-2 frames each) sit in cells whose totals
+    are equal or higher, and the worst of them won its two frames in the base by decoding at readings
+    0.8 and 2.2 Hz off the link and adopting them;
+  - without the slip test the slope's fading bias lost 3 frames at 500 Hz Good 10 (+4/+6 Hz); with
+    it those cells are equal.
+- StreamingConfig held-CFO cases on 40 channel seeds: off-link adoptions 5 -> 0, certified-prior
+  decodes 367 -> 376 of 480, uncertified 385 = 385, no CTest failure on any seed. New check at
+  channel seed 13 (two off-link adoptions before; fails on the base).
+- `LtsCfoUpdate` §5 (slip test: a clean 4 Hz trajectory kept 500/500, worst error 0.006 Hz; a faded
+  one refused rather than biased; one mid-frame slip refused) and §5b (`cfo_step::finest`).
+- DescriptorKnownBits at seed bases 1000, 5000 and 9000: all checks pass (one plain re-search
+  rescue at 5000 and at 9000, counted and printed).
+
 ## 2026-12-12: The OFDM LTS is one low-crest cell on every carrier, and peak control leaves it unclipped (BUG-OFDM-LTS-RUNG-HEADROOM, INV-OFDM-LTS-CREST-001, INV-TX-LTS-UNCLIPPED-001; WIRE BREAK for OFDM)
 
 **What broke.** The LTS pair - every OFDM frame's channel reference, its LTS meter's signal and (by the

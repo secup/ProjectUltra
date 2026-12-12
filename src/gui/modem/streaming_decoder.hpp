@@ -37,6 +37,7 @@
 #include "ultra/station_clock.hpp"
 #include "waveform/waveform_interface.hpp"
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
+#include "ofdm/cfo_step_hypothesis.hpp"  // cfo_step::Hypothesis (INV-CFO-007)
 #include "ofdm/doppler_coherence_estimator.hpp"
 #include "waveform/waveform_factory.hpp"
 #include "protocol/frame_v2.hpp"
@@ -1215,9 +1216,10 @@ private:
                                     const std::vector<float>& control_soft_bits,
                                     const ControlPeekProfile& profile,
                                     float proven_step_cfo_hz =
-                                        std::numeric_limits<float>::quiet_NaN());
+                                        std::numeric_limits<float>::quiet_NaN(),
+                                    const char* proven_step_reading = "LTS");
     bool retryControlFirstAtCfoStep(FrameDecodeAttempt& ctx, const ControlPeekProfile& profile,
-                                    float step_cfo_hz);
+                                    const cfo_step::Hypothesis& step);
     std::pair<bool, Bytes> decodeControlFirstCodeword(const FrameDecodeAttempt& ctx,
                                                       const std::vector<float>& control_soft_bits);
     void certifyControlFrameCfo();
@@ -1245,14 +1247,13 @@ private:
     void settleMcDpskChirpCfoStep(FrameDecodeAttempt& ctx);
     void recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx);
     void recoverFrameAtCfoStep(FrameDecodeAttempt& ctx);
-    // CFO step (INV-CFO-007, lts_cfo::stepHypothesisHz): the total CFO the frame just demodulated
-    // read with its own LTS pair when its prior could not explain the reading (NaN when none),
-    // and the step a CRC pass at that CFO proves.
-    float frameCfoStepHypothesisHz() const;
-    // A lone data frame's other hypothesis when its LTS pair offers none: the CFO it ran at plus its
-    // pilots' common-phase slope, when that slope is significant and as fine as the LTS pair (NaN
-    // otherwise). Its re-demodulation holds the LTS stage (cfo_prior_held_for_redemod_).
-    float frameCpeCfoHypothesisHz() const;
+    // CFO step (INV-CFO-007): the frame just demodulated, if it fails, is demodulated once more at
+    // its finest reading of a CFO its prior cannot explain - its pilots' common-phase slope when that
+    // is as fine as its LTS pair and agrees with the pair's step, else the pair's step
+    // (cfo_step::finest); a CRC pass there proves the step. slope_alone: a lone data frame whose
+    // pair offers no step may ask its slope alone. A re-demodulation at a slope reading holds the
+    // LTS stage (cfo_prior_held_for_redemod_).
+    cfo_step::Hypothesis frameCfoStepHypothesis(bool slope_alone) const;
     // BUG-FAILED-FRAME-CFO-LATCH: the tracker as a lone OFDM frame found it (taken at its first pilot
     // feedback), put back when the frame fails its CRC.
     void refeedFramePilotCfo(const FrameDecodeAttempt& ctx);
@@ -1664,7 +1665,8 @@ private:
     void foldBurstBlockLevel(const std::vector<float>& block);
     bool predecodeBurstMember();
     std::optional<bool> retryBurstMemberAtCfoStep(const std::vector<float>& block,
-                                                  float step_cfo_hz, float held_cfo_hz);
+                                                  const cfo_step::Hypothesis& step,
+                                                  float held_cfo_hz);
     void noteDeliveredGroupSpan(int exact_physical_group_size);
     void insertLateJoinHeadErasures(int burst_group_size);
     DecodeResult unheardMemberTemplate();

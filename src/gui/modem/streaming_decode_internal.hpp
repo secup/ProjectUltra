@@ -59,12 +59,10 @@ struct StreamingDecoder::FrameDecodeAttempt {
     int expected_codewords = 0;
     bool burst_marker = false;
     std::vector<float> soft_bits;
-    // The frame's CFO-step hypothesis (frameCfoStepHypothesisHz), taken right after its data
-    // demodulation, before any recovery re-demodulates it; NaN when none.
-    float cfo_step_hz = std::numeric_limits<float>::quiet_NaN();
-    // The hypothesis is the frame's pilot-phase slope (frameCpeCfoHypothesisHz), not its LTS pair:
-    // the re-demodulation holds the LTS stage (the pair is the coarser reading).
-    bool cfo_step_from_cpe = false;
+    // The frame's CFO-step hypothesis (frameCfoStepHypothesis), taken right after its data
+    // demodulation, before any recovery re-demodulates it; invalid when none. From the pilots'
+    // slope, its re-demodulation holds the LTS stage (the pair is the coarser reading).
+    cfo_step::Hypothesis cfo_step;
     // An MC-DPSK frame header found only at the frame's chirp reading (decodeMcDpskFrameAtOtherRung):
     // the step is adopted when the frame then decodes (decodeCurrentFrame).
     float mc_step_cfo_hz = std::numeric_limits<float>::quiet_NaN();

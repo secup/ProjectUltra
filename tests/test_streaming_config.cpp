@@ -501,7 +501,7 @@ struct HeldCfoFrames {
 };
 
 HeldCfoFrames runHeldCfoDataFrames(float link_cfo_hz, float held_cfo_hz, bool certified,
-                                   int frames) {
+                                   int frames, uint64_t channel_seed = 29) {
     constexpr Modulation kMod = Modulation::QPSK;
     constexpr CodeRate kRate = CodeRate::R1_4;
     constexpr int kCw = 4;
@@ -514,7 +514,7 @@ HeldCfoFrames runHeldCfoDataFrames(float link_cfo_hz, float held_cfo_hz, bool ce
     encoder.setFixedFrameCodewords(kCw);
 
     ota_channel_core::SimulatedChannel channel;
-    channel.setSeed(29);
+    channel.setSeed(channel_seed);
     channel.configure(3.0f, ota_channel_core::ChannelType::AWGN);
     channel.setTxCFO(link_cfo_hz);
     constexpr size_t kChunk = 4800;
@@ -571,12 +571,17 @@ void test_failed_frame_retried_at_its_pilot_cfo_reading() {
     std::cout << "  AWGN 3 dB lone frames decoded of " << kFrames << " (re-decodes, adopted): held 7.3 "
               << right.decoded << " (" << right.redecodes << ", " << right.adopted
               << "), held 5.3 certified " << cert.decoded << " (" << cert.redecodes << ", "
-              << cert.adopted << "), held 5.3 uncertified " << uncert.decoded << " ("
-              << uncert.redecodes << ", " << uncert.adopted << ")\n";
+              << cert.adopted << ", " << cert.tracked_near_link << " left at the link)"
+              << ", held 5.3 uncertified " << uncert.decoded << " (" << uncert.redecodes << ", "
+              << uncert.adopted << ", " << uncert.tracked_near_link << " left at the link)\n";
     // Before the pilot-slope hypothesis these frames decoded at the 5.3 Hz they ran at only: 0.6
     // (certified) and 1.6 (uncertified) of 12 expected from the 60-frame measurement, 7 of 12 since
     // (measure_ack_fer: 42 and 45 of 60). A frame whose hypothesis decodes leaves the tracker at the
-    // link's CFO; the right CFO held never asks.
+    // link's CFO; the right CFO held never asks. That needs the hypothesis to be the frame's FINEST
+    // reading (cfo_step::finest): a frame whose LTS pair also read a step (8.8-9.1 Hz, sigma ~1.3)
+    // decoded there too, inside the CPE capture, and left the session 1.5-1.8 Hz off the link (5 of
+    // 40 channel seeds on macOS; the Linux CI's realization, 2026-12-12,
+    // BUG-CFO-STEP-COARSE-READING-ADOPTED).
     CHECK(right.decoded >= 10 && right.redecodes == 0, "the link's own CFO held: the frames decode");
     CHECK(cert.decoded >= 5 && cert.adopted >= 3 && cert.tracked_near_link >= static_cast<int>(cert.adopted),
           "a certified 5.3 Hz on a 7.3 Hz link: frames decode at their pilots' reading, which "
@@ -584,6 +589,16 @@ void test_failed_frame_retried_at_its_pilot_cfo_reading() {
     CHECK(uncert.decoded >= 5 && uncert.adopted >= 3 &&
               uncert.tracked_near_link >= static_cast<int>(uncert.adopted),
           "an uncertified 5.3 Hz the LTS pair cannot correct: the same");
+    // BUG-CFO-STEP-COARSE-READING-ADOPTED: on this channel realization two frames' LTS pairs read a
+    // step to 8.8 Hz and the frames decoded there, so the pair's reading became the session's CFO
+    // 1.5 Hz off the link. The finest reading (cfo_step::finest) is the pilots' slope: every proven
+    // step lands at the link.
+    const auto cert13 = runHeldCfoDataFrames(7.3f, 5.3f, /*certified=*/true, kFrames, 13);
+    std::cout << "  channel seed 13, held 5.3 certified: " << cert13.decoded << " decoded ("
+              << cert13.redecodes << ", " << cert13.adopted << ", " << cert13.tracked_near_link
+              << " left at the link)\n";
+    CHECK(cert13.adopted >= 3 && cert13.tracked_near_link >= static_cast<int>(cert13.adopted),
+          "a step proven where the LTS pair also read one is taken at the pilots' finer reading");
     CHECK(cert.ledger_attempts == cert.redecodes && cert.ledger_decoded == cert.adopted &&
               uncert.ledger_attempts == uncert.redecodes && uncert.ledger_decoded == uncert.adopted,
           "the hypothesis ledger's CFO-step rows: every re-decode an attempt, every adopted step a "

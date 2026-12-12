@@ -961,8 +961,8 @@ StreamingDecoder::BurstFrameResult StreamingDecoder::tryDemodulateNextBurstFrame
         return BurstFrameResult::SUCCESS;
     }
 
-    // This demodulation's CFO-step hypothesis (lts_cfo::stepHypothesisHz), for a failed pre-decode.
-    const float step_cfo = frameCfoStepHypothesisHz();
+    // This demodulation's CFO-step hypothesis (cfo_step::finest), for a failed pre-decode.
+    const cfo_step::Hypothesis step_cfo = frameCfoStepHypothesis(/*slope_alone=*/false);
     // Update CFO from pilot tracking (the frame's measured total CFO)
     const float residual_cfo = waveform_->estimatedCFO();
     const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, burst_cfo_, /*clamp_drift=*/true);
@@ -1118,18 +1118,20 @@ bool StreamingDecoder::predecodeBurstMember() {
 }
 
 // INV-CFO-007, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION: the member just pre-decoded failed at the
-// burst's CFO while its own LTS pair read a CFO the prior cannot explain (a certified prior is
-// never corrected, and a warm burst carries no chirp for the step tracker). It is demodulated once
-// more at that CFO; a CRC pass proves the step, and the member's soft bits, pre-decode and metrics
-// become the decoded demodulation's. Nothing changes when the retry fails (its metrics stay the
-// first demodulation's). Returns the decoded member's physical-tail flag, or nullopt.
+// burst's CFO while it read a CFO its prior cannot explain (a certified prior is never corrected,
+// and a warm burst carries no chirp for the step tracker): its pilots' slope when that is the finer
+// reading and agrees with its LTS pair, else the pair's step (cfo_step::finest). It is demodulated
+// once more at that CFO; a CRC pass proves the step, and the member's soft bits, pre-decode and
+// metrics become the decoded demodulation's. Nothing changes when the retry fails (its metrics stay
+// the first demodulation's). Returns the decoded member's physical-tail flag, or nullopt.
 std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vector<float>& block,
-                                                                float step_cfo_hz,
+                                                                const cfo_step::Hypothesis& step,
                                                                 float held_cfo_hz) {
-    if (!std::isfinite(step_cfo_hz) || !burst_transport_rx_ || burst_predecoded_.empty() ||
+    if (!step.valid() || !burst_transport_rx_ || burst_predecoded_.empty() ||
         burst_soft_buffer_.empty()) {
         return std::nullopt;
     }
+    const float step_cfo_hz = static_cast<float>(step.cfo_hz);
     PredecodedFrame& pre = burst_predecoded_.back();
     if (!pre.valid || pre.result.success) {
         return std::nullopt;  // a decoded member never asks
@@ -1138,8 +1140,12 @@ std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vecto
     ++cfo_step_redecodes_;
     waveform_->setFrequencyOffset(step_cfo_hz);
     ultra::genie::eqTrace().site = "burst-frame-cfo-step";
-    if (!processWaveformForCodewords(SampleSpan(block.data(), block.size()),
-                                     fixed_frame_codewords_)) {
+    // At a slope reading the coarser LTS pair would correct the value straight back.
+    cfo_prior_held_for_redemod_ = step.from_slope;
+    const bool demodulated = processWaveformForCodewords(SampleSpan(block.data(), block.size()),
+                                                         fixed_frame_codewords_);
+    cfo_prior_held_for_redemod_ = false;
+    if (!demodulated) {
         return std::nullopt;
     }
     auto soft = waveform_->getSoftBits();
@@ -1156,14 +1162,14 @@ std::optional<bool> StreamingDecoder::retryBurstMemberAtCfoStep(const std::vecto
     pending_total_cw_ = saved_pending_total_cw;
     if (!result.success) {
         LOG_MODEM(INFO,
-                  "[%s] CFO-step hypothesis: burst member %d failed at %.2f Hz and at its own LTS "
+                  "[%s] CFO-step hypothesis: burst member %d failed at %.2f Hz and at its own %s "
                   "reading %.2f Hz (%+.2f Hz): no step",
-                  log_prefix_.c_str(), idx + 1, held_cfo_hz, step_cfo_hz,
+                  log_prefix_.c_str(), idx + 1, held_cfo_hz, step.readingName(), step_cfo_hz,
                   step_cfo_hz - held_cfo_hz);
         return std::nullopt;
     }
     attempt.decoded();
-    adoptCrcProvenCfoStep(step_cfo_hz, held_cfo_hz, "burst member");
+    adoptCrcProvenCfoStep(step_cfo_hz, held_cfo_hz, "burst member", step.readingName());
     captureConstellationSnapshot();
     // The member's own CFO feedback at the proven CFO, as for any demodulated member.
     burst_cfo_ = cfo_tracker_.ingestPilotCfo(waveform_->estimatedCFO(), step_cfo_hz,

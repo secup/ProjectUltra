@@ -396,7 +396,10 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   4. Reuse the ChirpSync buffers (done: e61601f9).
   5. One phantom-bound function (done 2026-12-12: `sync::chirpPhantomBoundHz` from the chirp's own
      autocorrelation, INV-CFO-PHANTOM-001; the tracker's 500 Hz bounds were 30-40 % tight).
-  6. A `StepHypothesis` helper.
+  6. A `StepHypothesis` helper (OFDM part done 2026-12-12: `cfo_step::finest` chooses the hypothesis of
+     every OFDM site - control-first frame, burst member, lone frame - as the frame's finest reading,
+     BUG-CFO-STEP-COARSE-READING-ADOPTED; the five "re-demodulate, adopt on CRC" bodies and the
+     MC-DPSK chirp sites are still separate).
   7. Phase wrap in double (B2) (done: 15bf4d73).
 - **Seams:**
   - `IAcquisitionDetector`, `IFrequencyTracker`, `IClockTracker`;
