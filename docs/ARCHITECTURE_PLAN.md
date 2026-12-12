@@ -442,7 +442,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - tone-ACK codes;
   - chase combining.
 - **Wrong:**
-  - The wire format is spread over 10 or more files and has no version.
+  - The wire format is spread over 10 or more files (one home since slice 5, `src/wire/`) and has no version.
   - The encoder picks the FEC by sniffing bytes.
   - Three LDPC decode schedules exist.
   - The two compact layouts disagree on rate semantics.
@@ -463,7 +463,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   2. Dead API (done: 892311ea).
   3. Resolve the CW1+ KEEP conflict.
   4. One CONNECT wire image (done: e933a782).
-  5. Layouts into `wire/`.
+  5. Layouts into `wire/` (done: ea45ec48).
   6. One scrambler.
   7. One LDPC service with a per-rate cache (B10).
 - **Seams:**
