@@ -3,7 +3,9 @@
 
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 #include "base/units.hpp"
@@ -106,15 +108,17 @@ double measuredSnrDb(const std::vector<float>& heard, double tone_hz) {
 
 }  // namespace
 
-ULTRA_TEST(timingTruthLocatesEveryPulse) {
-    // Cards 30 ppm fast and 50 ppm slow: positions map by the clock ratio, 3 s apart. At 80 dB the
-    // noise's timing error (Cramer-Rao, carrier at 1500 Hz) is ~5e-4 samples, so the bound tests
-    // the harness: the resamplers' 1e-3 phase error is 0.005 samples at 1500 Hz.
+namespace {
+
+// The two pulses' positions in the receiver's software against the truth's, within 0.02 samples.
+void checkPulsesAtTruth(double sender_ppm, double receiver_ppm, std::size_t sender_buffer) {
     StationConfig sender;
-    sender.card.clock_ppm = 30.0;
+    sender.card.clock_ppm = sender_ppm;
+    sender.card.output_latency_samples = sender_buffer;
     sender.receiver.noise_sigma = 1e-6;
     StationConfig receiver;
-    receiver.card.clock_ppm = -50.0;
+    receiver.card.clock_ppm = receiver_ppm;
+    receiver.card.output_latency_samples = 4800;
     receiver.receiver.noise_sigma = 1e-6;
     const std::vector<StationConfig> stations{sender, receiver};
     const std::vector<PairConfig> pairs{{.from = 0, .to = 1, .snr_db = 80.0}};
@@ -122,11 +126,25 @@ ULTRA_TEST(timingTruthLocatesEveryPulse) {
     Player b;
     std::vector<CardClient*> clients{&a, &b};
     Air air(stations, pairs, clients, 3);
-    air.run(samplesFromSeconds(4.3));
+    air.run(samplesFromSeconds(4.6));
     const LinkTruth truth = air.truth(0, 1);
     for (const double centre : kPulseCentres) {
         const double expected = truth.clock_ratio * centre + truth.offset_samples;
         CHECK_NEAR(pulsePosition(b.heard(), expected), expected, 0.02);
+    }
+}
+
+}  // namespace
+
+ULTRA_TEST(timingTruthLocatesEveryPulse) {
+    // Equal cards, and cards 30 ppm fast and 50 ppm slow: positions map by the clock ratio, 3 s
+    // apart. The sender's output buffer (0, 1237 and 9600 samples) delays what it plays; the
+    // receiver's (4800 samples) moves nothing it hears. At 80 dB the noise's timing error
+    // (Cramer-Rao, carrier at 1500 Hz) is ~5e-4 samples, so the bound tests the harness: the
+    // resamplers' 1e-3 phase error is 0.005 samples at 1500 Hz.
+    for (const auto& [sender_ppm, receiver_ppm] : {std::pair{0.0, 0.0}, std::pair{30.0, -50.0}}) {
+        for (const std::size_t buffer : {std::size_t{0}, std::size_t{1237}, std::size_t{9600}})
+            checkPulsesAtTruth(sender_ppm, receiver_ppm, buffer);
     }
 }
 

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <span>
@@ -28,17 +29,23 @@ class AlternatingPtt : public CardClient {
     std::size_t count_ = 0;
 };
 
-// Whether the PTT edge before sample m lies within one sample of an audio crossing of half scale in
-// the same direction: audio rising where the key goes on, falling where it goes off. An edge with
-// no such crossing (missing or reversed audio) is not aligned.
-bool edgeAligned(std::span<const PlayedSample> air, std::size_t m) {
-    const bool rising = air[m].ptt;
-    for (std::size_t j = (m > 1 ? m - 1 : 1); j <= m + 1 && j < air.size(); ++j) {
+// Whether the audio crosses half scale in direction `rising` between samples j - 1 and j for some
+// j within 1.5 samples of `at`.
+bool crossesNear(std::span<const PlayedSample> air, double at, bool rising) {
+    const auto first = static_cast<std::size_t>(std::max(1.0, std::ceil(at - 1.5)));
+    for (std::size_t j = first; static_cast<double>(j) <= at + 1.5 && j < air.size(); ++j) {
         const bool was_high = air[j - 1].audio >= 0.5F;
         const bool is_high = air[j].audio >= 0.5F;
         if (was_high != is_high && is_high == rising) return true;
     }
     return false;
+}
+
+// Whether the PTT edge before sample m lies within one sample of an audio crossing of half scale in
+// the same direction: audio rising where the key goes on, falling where it goes off. An edge with
+// no such crossing (missing or reversed audio) is not aligned.
+bool edgeAligned(std::span<const PlayedSample> air, std::size_t m) {
+    return crossesNear(air, static_cast<double>(m), air[m].ptt);
 }
 
 std::vector<PlayedSample> keyedEvery(std::size_t samples, std::size_t shift, float level) {
@@ -90,45 +97,67 @@ ULTRA_TEST(pttStaysWithItsAudioAtAnyClock) {
 
 namespace {
 
-// The first PTT edge an alternating client's card puts on the air, checking that every edge is
-// with its audio and that the air is silent with the key up before it (up to the ringing).
-std::size_t firstKeyEdge(double ppm, std::size_t output_latency) {
+struct Played {
+    std::vector<PlayedSample> air;
+    std::size_t periods;  // callbacks run by then
+};
+
+// What an alternating client's card puts on the air over 40 periods' worth of air blocks.
+Played playedThrough(double ppm, std::size_t output_latency) {
     AlternatingPtt client;
     VirtualCard card(
         {.clock_ppm = ppm, .period_samples = kPeriod, .output_latency_samples = output_latency},
         client);
     CHECK(card.outputLatencySamples() == output_latency);
-    const std::size_t blocks = 20;
-    std::vector<PlayedSample> air(blocks * kPeriod);
+    const std::size_t blocks = 40;
+    Played played{.air = std::vector<PlayedSample>(blocks * kPeriod), .periods = 0};
     const std::vector<float> silence(kPeriod, 0.0F);
     for (std::size_t block = 0; block < blocks; ++block) {
         card.hear(silence);
-        card.play(std::span(air).subspan(block * kPeriod, kPeriod));
+        card.play(std::span(played.air).subspan(block * kPeriod, kPeriod));
     }
-    std::size_t edge = 0;
-    for (std::size_t m = 1; m < air.size(); ++m) {
-        if (air[m].ptt == air[m - 1].ptt) continue;
-        if (edge == 0) edge = m;
-        CHECK(edgeAligned(air, m));
+    played.periods = card.periodsRun();
+    return played;
+}
+
+// The PTT line of `buffered` is `unbuffered`'s sample for sample; the buffer's span is silent (up
+// to the resampler's ringing); and each of unbuffered's key edges has buffered's audio crossing
+// `shift` air samples later, within 1.5.
+void checkAudioDelayedPttNot(const Played& unbuffered, const Played& buffered, double shift) {
+    std::size_t ptt_differs = 0;
+    for (std::size_t m = 0; m < buffered.air.size(); ++m)
+        ptt_differs += buffered.air[m].ptt != unbuffered.air[m].ptt ? 1 : 0;
+    CHECK(ptt_differs == 0);
+    for (std::size_t m = 0; static_cast<double>(m) + kRinging < shift; ++m)
+        CHECK(std::abs(buffered.air[m].audio) < 1e-3F);
+    std::size_t edges = 0;
+    const auto size = static_cast<double>(unbuffered.air.size());
+    for (std::size_t m = 1; static_cast<double>(m) + shift + 2.0 < size; ++m) {
+        if (unbuffered.air[m].ptt == unbuffered.air[m - 1].ptt) continue;
+        ++edges;
+        CHECK(crossesNear(buffered.air, static_cast<double>(m) + shift, unbuffered.air[m].ptt));
     }
-    for (std::size_t m = 0; m + kRinging < edge; ++m)
-        CHECK(!air[m].ptt && std::abs(air[m].audio) < 1e-3F);
-    return edge;
+    CHECK(edges >= 10);
 }
 
 }  // namespace
 
-// The output buffer delays the audio and its PTT together: the first key-down's edge leaves
-// output_latency card samples later than on an unbuffered card (that many air samples, scaled by
-// the clock, within a sample), every edge still with its audio, and the buffer's span is silent
-// with the key up (but for the resampler's ringing in the samples just ahead of the edge).
-ULTRA_TEST(outputLatencyDelaysAudioAndPttTogether) {
-    const std::size_t latency = 1237;
+// The output buffer delays the audio, never the PTT: a callback's PTT (CAT, RTS) leaves when the
+// callback runs. With output_latency L the PTT line is the unbuffered card's sample for sample, the
+// buffer's span is silent, and each key edge's audio crossing comes L card samples later
+// (L / (1 + ppm) air samples). The callbacks keep the card's clock whatever the buffer: as many
+// run over the same air, give or take the one the resampler's look-ahead calls early (a buffered
+// card must not wait for its buffer to drain).
+ULTRA_TEST(outputLatencyDelaysTheAudioNotThePtt) {
     for (const double ppm : {0.0, 100.0, -100.0}) {
-        const std::size_t unbuffered = firstKeyEdge(ppm, 0);
-        const std::size_t buffered = firstKeyEdge(ppm, latency);
-        const double expected = static_cast<double>(latency) / (1.0 + ppm * 1e-6);
-        CHECK(std::abs(static_cast<double>(buffered - unbuffered) - expected) <= 1.0);
+        const Played unbuffered = playedThrough(ppm, 0);
+        for (const std::size_t latency : {std::size_t{1237}, std::size_t{9600}}) {
+            const Played buffered = playedThrough(ppm, latency);
+            CHECK(buffered.periods + 1 >= unbuffered.periods &&
+                  buffered.periods <= unbuffered.periods + 1);
+            checkAudioDelayedPttNot(unbuffered, buffered,
+                                    static_cast<double>(latency) / (1.0 + ppm * 1e-6));
+        }
     }
 }
 

@@ -35,8 +35,8 @@ VirtualCard::VirtualCard(const CardConfig& config, CardClient& client)
                          2 * (to_air_.halfWidth() + from_air_.halfWidth()) + 2;
     heard_.assign(prefill, 0.0f);
     input_latency_ = prefill;
-    // The output buffer's silence, PTT off, leaves ahead of the client's first period.
-    emit(std::vector<float>(config.output_latency_samples, 0.0F));
+    // The output buffer's silence plays ahead of the first callback's audio.
+    resample(std::vector<float>(config.output_latency_samples, 0.0F));
 }
 
 void VirtualCard::runPeriod() {
@@ -45,38 +45,37 @@ void VirtualCard::runPeriod() {
         sample = heard_.front();
         heard_.pop_front();
     }
-    open_ptt_.push_back(client_.period(period_in_, period_out_));
+    ptt_.push_back(client_.period(period_in_, period_out_));
     ++periods_;
-    emit(period_out_);
+    resample(period_out_);
+    stamp();
 }
 
-// Card audio to the air. Air sample m is the card's output at position q = m * step, emitted only
-// once the resampler has its look-ahead: a period's last samples leave during the next call, under
-// their own PTT. Position q < output_latency is the buffer's silence; after it, client period
-// (q - output_latency) / period_samples.
-void VirtualCard::emit(std::span<const float> card_audio) {
+void VirtualCard::resample(std::span<const float> card_audio) {
     resampled_.clear();
     to_air_.process(card_audio, resampled_);
+    unkeyed_.insert(unkeyed_.end(), resampled_.begin(), resampled_.end());
+}
+
+// Air sample m plays card position q = m * step: its audio from the resampler (emitted once the
+// resampler has its look-ahead), its PTT that of the callback that ran at q, period
+// q / period_samples. A sample waits for both.
+void VirtualCard::stamp() {
     const double step = cardSamplesPerAirSample(config_.clock_ppm);
-    const std::size_t buffered = config_.output_latency_samples;
-    const auto position_of = [step](std::size_t air) {
-        return static_cast<std::size_t>(std::floor(static_cast<double>(air) * step));
+    const auto period_of = [step, this](std::size_t air) {
+        const auto position = static_cast<std::size_t>(std::floor(static_cast<double>(air) * step));
+        return position / config_.period_samples;
     };
-    for (const float sample : resampled_) {
-        const std::size_t position = position_of(air_played_++);
-        bool ptt = false;
-        if (position >= buffered) {
-            const std::size_t period = (position - buffered) / config_.period_samples;
-            assert(period >= first_open_period_ && period - first_open_period_ < open_ptt_.size());
-            ptt = open_ptt_[period - first_open_period_];
-        }
-        played_.push_back({.audio = sample, .ptt = ptt});
+    while (!unkeyed_.empty() && period_of(air_stamped_) < periods_) {
+        const std::size_t period = period_of(air_stamped_);
+        assert(period >= first_ptt_period_);
+        played_.push_back({.audio = unkeyed_.front(), .ptt = ptt_[period - first_ptt_period_]});
+        unkeyed_.pop_front();
+        ++air_stamped_;
     }
-    const std::size_t next_position = position_of(air_played_);
-    while (next_position >= buffered &&
-           first_open_period_ < (next_position - buffered) / config_.period_samples) {
-        open_ptt_.pop_front();
-        ++first_open_period_;
+    while (first_ptt_period_ < period_of(air_stamped_)) {
+        ptt_.pop_front();
+        ++first_ptt_period_;
     }
 }
 
