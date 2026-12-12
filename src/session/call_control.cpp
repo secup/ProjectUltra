@@ -257,6 +257,7 @@ void CallControl::advance(SampleTime decided_through) {
 }
 
 void CallControl::timeOut(SampleTime decided_through) {
+    const SampleTime deadline = *deadline_;
     deadline_.reset();
     if (attempt_ >= settings_.attempts) {
         endExchange();
@@ -264,13 +265,15 @@ void CallControl::timeOut(SampleTime decided_through) {
         emit(CallEventKind::CallFailed);
         return;
     }
-    // The retry waits, cancellable, in one of kBackoffSlots exchange-long slots - and never less
-    // than an answer's sender may stay deaf. The receiver decides a frame it found only after its
-    // end, so the time-out can come right after an answer it failed to decode; that sender's
-    // deaf-after is unknown here (unheard), so the wire's bound stands in for it.
+    // The retry waits, cancellable, in one of kBackoffSlots exchange-long slots - and never keys
+    // before an answer we missed could have ended and its sender heard again. That answer started
+    // by the deadline and lasts a long frame at most; its sender's deaf-after is unknown here
+    // (unheard), so the wire's bound stands in for it. Air time, not decision progress: progress
+    // jumps as the receiver's pending chirps resolve.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
-    const SampleTime answerer_deaf = kMaxDeafAfterMs * kSamplesPerMs + kReplyGuard;
-    retry_at_ = decided_through + std::max(slot * exchangeSamples(), answerer_deaf);
+    const SampleTime answerer_hears =
+        deadline + longFrameSamples(modulation_) + kMaxDeafAfterMs * kSamplesPerMs + kReplyGuard;
+    retry_at_ = std::max(decided_through + slot * exchangeSamples(), answerer_hears);
 }
 
 SampleTime CallControl::exchangeSamples() const {

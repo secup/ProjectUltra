@@ -246,26 +246,30 @@ ULTRA_TEST(theMissedCallShortcutKeepsTheAttemptLimit) {
 }
 
 ULTRA_TEST(aRetryNeverKeysInsideTheHangOfAnAnswerItFailedToDecode) {
-    // The caller's receiver found the answer but could not decode it: it decides the frame only
-    // after its end, so the time-out comes then. The answerer is deaf for a deaf-after the caller
-    // never heard - up to the wire's 2550 ms - and the retry must wait it out, in every slot.
-    for (std::uint64_t seed = 1; seed <= 8; ++seed) {
-        Station caller = stationOf("VE2ABC", seed);
-        Station answerer = stationOf("W1AW", seed + 100);
-        answerer.control.takeCalls(true);
-        caller.control.call(callsignOf("W1AW"));
-        const OnAir connect = caller.transmit(0, answerer.hash).value_or(OnAir{});
-        answerer.control.heard(heardOf(connect));
-        const std::optional<OnAir> answer = answerer.transmit(connect.end, caller.hash);
-        CHECK(answer.has_value());
-        if (!answer) continue;
-        const OnAir& ack = *answer;
-        // Undecoded: the caller's decisions stand at the answer's start until its end.
-        caller.control.advance(ack.start);
-        const std::optional<OnAir> retry = nextFrame(caller, ack.end, answerer.hash);
-        CHECK(retry.has_value());
-        if (!retry) continue;
-        CHECK(retry->start >= ack.end + SampleTime{2550} * 48 + kReplyGuard);
+    // The caller's receiver found the answer but could not decode it. Its decisions reach the
+    // deadline at the answer's end (one pending chirp), or partway through it (a second chirp
+    // found inside the answer, pending: progress jumps). Either way the answerer is deaf for a
+    // deaf-after the caller never heard - up to the wire's 2550 ms - and the retry, in every
+    // slot, must not key before it hears again.
+    for (const SampleTime jump : {SampleTime{-1}, SampleTime{96000}}) {
+        for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+            Station caller = stationOf("VE2ABC", seed);
+            Station answerer = stationOf("W1AW", seed + 100);
+            answerer.control.takeCalls(true);
+            caller.control.call(callsignOf("W1AW"));
+            const OnAir connect = caller.transmit(0, answerer.hash).value_or(OnAir{});
+            answerer.control.heard(heardOf(connect));
+            const std::optional<OnAir> answer = answerer.transmit(connect.end, caller.hash);
+            CHECK(answer.has_value());
+            if (!answer) continue;
+            const OnAir& ack = *answer;
+            const SampleTime decided = jump < 0 ? ack.end : ack.start + jump;
+            caller.control.advance(ack.start);  // undecoded: held at the answer's start
+            const std::optional<OnAir> retry = nextFrame(caller, decided, answerer.hash);
+            CHECK(retry.has_value());
+            if (!retry) continue;
+            CHECK(retry->start >= ack.end + SampleTime{2550} * 48 + kReplyGuard);
+        }
     }
 }
 
