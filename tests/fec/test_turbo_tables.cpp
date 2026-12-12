@@ -50,7 +50,7 @@ ULTRA_TEST(tablesMatchThePortedCode) {
 }
 
 ULTRA_TEST(interleaverIsSRandom) {
-    for (const std::size_t k : {160, 320, 2592}) {
+    for (const std::size_t k : {std::size_t{160}, std::size_t{320}, std::size_t{2592}}) {
         const TurboTables tables = buildTurboTables(k, 2 * k + 16);
         CHECK(isPermutation(tables.interleaver, k));
         // The spread reaches at least 0.4 of the covering bound isqrt(K / 2).

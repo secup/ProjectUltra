@@ -91,7 +91,7 @@ std::optional<Slots> trySRandom(std::size_t k, std::size_t spread, std::uint64_t
 // at 0.6 S0 and steps down. S = 1 always succeeds.
 Slots buildSRandom(std::size_t k, std::size_t& spread) {
     const std::size_t s0 = std::max<std::size_t>(1, isqrt(k / 2));
-    for (spread = std::max<std::size_t>(1, s0 * 3 / 5); spread > 1; --spread) {
+    for (spread = std::max<std::size_t>(1, s0 * 3 / 5); spread >= 1; --spread) {
         for (int attempt = 0; attempt < kSRandomAttempts; ++attempt) {
             auto pi = trySRandom(
                 k, spread,
@@ -99,7 +99,8 @@ Slots buildSRandom(std::size_t k, std::size_t& spread) {
             if (pi) return *std::move(pi);
         }
     }
-    return *trySRandom(k, 1, seedFor(kDomainInterleaver, k, 1, 0));
+    spread = 1;
+    return identity(k);  // unreachable: the first attempt at S = 1 succeeds
 }
 
 // Bresenham selection: over t in [0, K), exactly `count` (<= K) steps keep their bit, evenly
