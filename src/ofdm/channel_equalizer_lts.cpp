@@ -730,6 +730,9 @@ void OFDMDemodulator::Impl::measureLtsFadingIndex(const LtsTraining& lts) {
     // (StreamingDecoder::sessionFadingIndex); this is the single-frame value.
     last_lts_powers.power.assign(config.num_carriers, std::numeric_limits<float>::quiet_NaN());
     last_lts_powers.noise_var = 0.0;
+    last_lts_powers.freq_hz.resize(config.num_carriers);  // the design reading's two-path phase
+    for (size_t k = 0; k < last_lts_powers.freq_hz.size(); ++k)
+        last_lts_powers.freq_hz[k] = ofdm_pilots::carrierFrequencyHzForLogical(config, k);
     const float inv_n = 1.0f / static_cast<float>(std::max<size_t>(1, lts.processed_symbols));
     for (size_t i = 0; i < data_carrier_indices.size() && i < lts.h_sum_data.size() &&
                        i < data_logical_carrier_indices.size(); ++i) {

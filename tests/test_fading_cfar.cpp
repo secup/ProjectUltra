@@ -74,6 +74,20 @@ int main() {
     const Result pr = classify(part.data(), 2);
     CHECK(pr.frames == 2 && pr.verdict == Verdict::Awgn, "AWGN test over the frames above the knee");
 
+    // The effect-size floor: FADING on the excess over it, sum (z - z_floor) / sqrt(N) > 3. AWGN is
+    // judged on z itself.
+    {
+        Evidence e{5.0f, NAN, NAN, NAN, true};
+        std::vector<Evidence> v{e};
+        CHECK(classify(v.data(), 1).verdict == Verdict::Fading, "z 5, no floor -> FADING");
+        v[0].z_floor = 2.5f;
+        CHECK(classify(v.data(), 1).verdict == Verdict::Unknown, "z 5 over a floor of 2.5 -> UNKNOWN");
+        v[0].z_floor = NAN;
+        CHECK(classify(v.data(), 1).verdict == Verdict::Fading, "a NaN floor is no floor");
+        std::vector<Evidence> clean{{0.2f, 8.0f, 2.0f, NAN, true, 0.5f}};
+        CHECK(classify(clean.data(), 1).verdict == Verdict::Awgn, "a floor leaves the AWGN test alone");
+    }
+
     std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
     return g_fail ? 1 : 0;
 }

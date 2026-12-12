@@ -60,6 +60,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <limits>
 #include <vector>
@@ -73,12 +74,20 @@ namespace fading_index {
 struct LtsPowers {
     std::vector<float> power;
     double noise_var = 0.0;
+    // Each logical carrier's frequency (Hz): the design channel's two-path phase across the band
+    // (carriers skip DC, so the grid is not uniform). Empty: no design reading.
+    std::vector<float> freq_hz;
 };
 
 // A frame's reading: c = C1 / m^2 (power CV^2 x rho(1)) and the variance of c from the noise.
 struct Reading {
     double c = std::numeric_limits<double>::quiet_NaN();
     double var = std::numeric_limits<double>::quiet_NaN();
+    // What z = c / sqrt(var) reads on the design channel from this frame's geometry and noise, read
+    // against a profile of the same frames (SessionIndex::designZ): mean, spread, skewness. NaN: none.
+    double z_design = std::numeric_limits<double>::quiet_NaN();
+    double z_design_sd = std::numeric_limits<double>::quiet_NaN();
+    double z_design_skew = std::numeric_limits<double>::quiet_NaN();
     bool valid() const { return std::isfinite(c) && std::isfinite(var) && var >= 0.0; }
 };
 
@@ -179,6 +188,7 @@ public:
         count_.clear();
         pool_.clear();
         folded_ = 0;
+        fold_times_.clear();
     }
 
     // The frame's reading against the profile of the frames decorrelated from it (on its own while
@@ -201,7 +211,138 @@ public:
                 relvar[k] = var_sum_[k] / (cnt * cnt) / (s * s);
             }
         }
-        return frameReading(f, &inv, &relvar);
+        Reading r = frameReading(f, &inv, &relvar);
+        if (r.valid()) designZ(f, t_s, inv, relvar, r);
+        return r;
+    }
+
+    // THE DESIGN READING (INV-FADING-CFAR-001's z_design / z_sd / z_skew for OFDM). The design channel
+    // is ITU-R F.1487 Good: two equal Rayleigh paths kDesignDelayS apart, each with a Gaussian Doppler
+    // spectrum of kDesignDopplerSigmaHz (0.1 Hz spread; the MC-DPSK design's). Each draw is one
+    // realisation of both paths' gain processes (a sum of kDesignSines sinusoids, the MC-DPSK design's
+    // construction), read at the measured frame's time and at each profile frame's: the profile frames
+    // are one design coherence time or more older, but not independent of it (a measured Watterson Good
+    // channel read z at ~0.6 of an independent-frames design: such a design proved real Good AWGN in
+    // ~15 frames). The draw fades this frame's signal part by its gain across the band (normalized to
+    // the draw's band mean: the frame keeps its own power) over the frame's own noise, and the profile
+    // by the mean of its frames' normalized gains; the same reading on that is one design z. Mean,
+    // spread and skewness over kDesignDraws draws (a fixed, platform-independent stream: every frame of
+    // a geometry and history reads the same draws). Profiles of more than kDesignProfileFrames frames
+    // are sampled evenly.
+    static constexpr int kDesignDraws = 200;
+    static constexpr int kDesignSines = 32;
+    static constexpr double kDesignDelayS = 0.5e-3;
+    static constexpr double kDesignDopplerSigmaHz = 0.05;
+    static constexpr size_t kDesignProfileFrames = 48;
+    void designZ(const LtsPowers& f, double t_s, const std::vector<double>& inv,
+                 const std::vector<double>& relvar, Reading& out) const {
+        const size_t n = f.power.size();
+        if (f.freq_hz.size() != n || fold_times_.empty()) return;
+        std::vector<double> ages;  // the profile frames' ages at this frame, at most kDesignProfileFrames
+        const size_t kt = fold_times_.size();
+        const size_t kp = std::min(kt, kDesignProfileFrames);
+        for (size_t j = 0; j < kp; ++j) ages.push_back(t_s - fold_times_[(j * kt) / kp]);
+        uint64_t st = 0x0FD4E51Bull;  // splitmix64: the same stream on every platform
+        auto next = [&st]() {
+            uint64_t z = (st += 0x9E3779B97F4A7C15ull);
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            return z ^ (z >> 31);
+        };
+        auto unit = [&next]() { return (static_cast<double>(next() >> 11) + 0.5) / 9007199254740992.0; };
+        auto normal = [&unit]() { return std::sqrt(-2.0 * std::log(unit())) * std::cos(6.283185307179586 * unit()); };
+        std::vector<double> rot_re(n), rot_im(n);
+        for (size_t k = 0; k < n; ++k) {
+            const double ph = -6.283185307179586 * static_cast<double>(f.freq_hz[k]) * kDesignDelayS;
+            rot_re[k] = std::cos(ph);
+            rot_im[k] = std::sin(ph);
+        }
+        double fm[2][kDesignSines], phm[2][kDesignSines];
+        auto pathGain = [&](int path, double t, double& re, double& im) {
+            re = im = 0.0;
+            for (int m = 0; m < kDesignSines; ++m) {
+                const double ph = 6.283185307179586 * fm[path][m] * t + phm[path][m];
+                re += std::cos(ph);
+                im += std::sin(ph);
+            }
+        };
+        std::vector<double> g(n), prof(n);
+        auto bandGain = [&](double t, std::vector<double>& gain) {  // normalized to its band mean
+            double ar, ai, br, bi;
+            pathGain(0, t, ar, ai);
+            pathGain(1, t, br, bi);
+            double sum = 0.0;
+            size_t cnt = 0;
+            for (size_t k = 0; k < n; ++k) {
+                const double re = ar + br * rot_re[k] - bi * rot_im[k];
+                const double im = ai + br * rot_im[k] + bi * rot_re[k];
+                gain[k] = re * re + im * im;
+                if (std::isfinite(f.power[k])) {
+                    sum += gain[k];
+                    ++cnt;
+                }
+            }
+            const double mean = cnt ? sum / static_cast<double>(cnt) : 0.0;
+            if (!(mean > 0.0)) return false;
+            for (double& x : gain) x /= mean;
+            return true;
+        };
+        LtsPowers faded;
+        faded.noise_var = f.noise_var;
+        faded.power.resize(n);
+        std::vector<double> inv_d(n), relvar_d(n), zs;
+        zs.reserve(kDesignDraws);
+        const double s2 = f.noise_var;
+        const double m = meanSignal(f);
+        if (!(m > 0.0) || !(s2 >= 0.0)) return;
+        const double noise_sd = std::sqrt(s2 / 2.0);
+        for (int d = 0; d < kDesignDraws; ++d) {
+            for (int path = 0; path < 2; ++path)
+                for (int m = 0; m < kDesignSines; ++m) {
+                    fm[path][m] = kDesignDopplerSigmaHz * normal();
+                    phm[path][m] = 6.283185307179586 * unit();
+                }
+            std::fill(prof.begin(), prof.end(), 0.0);
+            bool ok = true;
+            for (size_t j = 0; j < ages.size() && ok; ++j) {
+                ok = bandGain(-ages[j], g);
+                for (size_t k = 0; k < n; ++k) prof[k] += g[k] / static_cast<double>(ages.size());
+            }
+            if (!ok || !bandGain(0.0, g)) continue;
+            for (size_t k = 0; k < n; ++k) {
+                // The design frame: the profile's static response (m S_k) faded by the draw, plus fresh
+                // noise of the frame's variance. Not the frame's own P_k - s2 times the draw: on a fading
+                // channel that is already faded, and a second fade on it read ~1.7x the design.
+                if (!std::isfinite(f.power[k]) || !(inv[k] > 0.0)) {
+                    faded.power[k] = f.power[k];
+                    inv_d[k] = relvar_d[k] = 0.0;
+                    continue;
+                }
+                const double amp = std::sqrt(std::max(0.0, m / inv[k] * g[k]));
+                const double er = noise_sd * normal(), ei = noise_sd * normal();
+                faded.power[k] = static_cast<float>((amp + er) * (amp + er) + ei * ei);
+                // S'_k = S_k G_k: the weight divides by G, Var(S) (the noise's) is kept: relvar / G^2. A
+                // carrier the faded profile puts below the noise is left out, as reading() does.
+                const bool in = prof[k] > 0.0 && m * prof[k] / inv[k] >= s2;
+                inv_d[k] = in ? inv[k] / prof[k] : 0.0;
+                relvar_d[k] = in ? relvar[k] / (prof[k] * prof[k]) : 0.0;
+            }
+            const Reading r = frameReading(faded, &inv_d, &relvar_d);
+            if (r.valid() && r.var > 0.0) zs.push_back(r.c / std::sqrt(r.var));
+        }
+        if (zs.size() < 3) return;
+        const double nz = static_cast<double>(zs.size());
+        double mz = 0.0;
+        for (double z : zs) mz += z;
+        mz /= nz;
+        double m2 = 0.0, m3 = 0.0;
+        for (double z : zs) {
+            m2 += (z - mz) * (z - mz);
+            m3 += (z - mz) * (z - mz) * (z - mz);
+        }
+        out.z_design = mz;
+        out.z_design_sd = std::sqrt(m2 / (nz - 1.0));
+        if (m2 > 0.0) out.z_design_skew = (m3 / nz) / std::pow(m2 / nz, 1.5);
     }
 
     // The published index at stream time t_s: the pooled readings of the evidence frames inside the
@@ -300,6 +441,7 @@ private:
                 ++count_[k];
             }
             ++folded_;
+            fold_times_.push_back(e.t_s);
             pending_.pop_front();
         }
     }
@@ -314,6 +456,7 @@ private:
     std::vector<size_t> count_;
     std::deque<Pooled> pool_;
     size_t folded_ = 0;
+    std::vector<double> fold_times_;  // the profile frames' stream times (the design reading's ages)
 };
 
 }  // namespace fading_index

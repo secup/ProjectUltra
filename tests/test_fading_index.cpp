@@ -431,6 +431,71 @@ void partA7() {
     }
 }
 
+void partA8() {
+    std::printf("A8. the design reading (z_design) against two-path fading and a flat channel\n");
+    std::vector<float> freq(kCarriers);
+    for (size_t k = 0; k < kCarriers; ++k)
+        freq[k] = static_cast<float>(1500.0 + (static_cast<double>(k) - kCarriers / 2.0) * kSpacingHz);
+    for (double snr : {5.0, 15.0}) {
+        for (int fading = 0; fading <= 1; ++fading) {
+            std::mt19937 rng(20261212u + static_cast<unsigned>(snr) * 7u + static_cast<unsigned>(fading));
+            double z_sum = 0.0, zd_sum = 0.0, zsd_sum = 0.0;
+            int n = 0, missing = 0;
+            for (int sess = 0; sess < 60; ++sess) {
+                auto s = session();
+                for (int j = 0; j <= 5; ++j) {
+                    // ITU Good's two paths 0.5 ms apart, independent from frame to frame (frames one
+                    // coherence time apart: the design assumes a little correlation, the safe side).
+                    const auto h = fading ? twoPath(0.5e-3, rng) : flat();
+                    fi::LtsPowers f = observe(h, snr, rng);
+                    f.freq_hz = freq;
+                    bool profiled = false;
+                    const fi::Reading r = s.add(f, (kTc + 0.01) * j, &profiled);
+                    if (j == 0 || !profiled || !r.valid() || !(r.var > 0.0)) continue;
+                    if (!std::isfinite(r.z_design)) { ++missing; continue; }
+                    z_sum += r.c / std::sqrt(r.var);
+                    zd_sum += r.z_design;
+                    zsd_sum += r.z_design_sd;
+                    ++n;
+                }
+            }
+            const double zm = z_sum / std::max(1, n), zdm = zd_sum / std::max(1, n), zsdm = zsd_sum / std::max(1, n);
+            char what[200];
+            std::snprintf(what, sizeof(what), "A8 %s, %2.0f dB per carrier: z mean %.2f, z_design mean %.2f sd %.2f (%d frames, %d without)",
+                          fading ? "two-path" : "flat    ", snr, zm, zdm, zsdm, n, missing);
+            // Measured 2026-12-12: flat 5 / 15 dB z -0.05 / 0.03 against designs 1.9 / 19.9; two-path
+            // z 0.97 / 16.4 against designs 1.20 / 13.1 (0.81 / 1.26 of it). A fading channel must not read
+            // far below its design, or the AWGN test would prove it AWGN: at 0.8 of the design the shortfall
+            // over a pool window (~17 frames) is ~4 against an AWGN margin of 3 x 1.1 x sqrt(17) = 13.
+            // Watterson ITU Good (scratch, 5-25 dB) read 1.03-1.15 of its design.
+            const bool ok = n >= 250 && missing == 0 && zdm > 1.0 && zsdm > 0.0 &&
+                            (fading ? (zm >= 0.75 * zdm && zm <= 1.6 * zdm) : std::fabs(zm) < 0.2);
+            check(ok, what);
+        }
+    }
+}
+
+void partA8b() {
+    // Every frame of a geometry and history reads the same design draws; no carrier frequencies, no design.
+    std::mt19937 rng(7);
+    std::vector<float> freq(kCarriers);
+    for (size_t k = 0; k < kCarriers; ++k)
+        freq[k] = static_cast<float>(1500.0 + (static_cast<double>(k) - kCarriers / 2.0) * kSpacingHz);
+    const auto f0 = observe(flat(), 12.0, rng);
+    auto f1 = observe(flat(), 12.0, rng);
+    f1.freq_hz = freq;
+    auto a = session(), b = session();
+    a.add(f0, 0.0);
+    b.add(f0, 0.0);
+    const fi::Reading ra = a.add(f1, kTc + 0.01), rb = b.add(f1, kTc + 0.01);
+    check(std::isfinite(ra.z_design) && ra.z_design == rb.z_design && ra.z_design_sd == rb.z_design_sd,
+          "A8 the design reading is deterministic (the same frame and history read the same draws)");
+    auto c = session();
+    c.add(f0, 0.0);
+    const fi::Reading rc = c.add(f0, kTc + 0.01);
+    check(rc.valid() && !std::isfinite(rc.z_design), "A8 a frame without carrier frequencies has no design");
+}
+
 void partB() {
     std::printf("B. production receiver, TX filter + 300-2700 Hz IF filter, CFO 7.3 Hz\n");
     const Session cases[] = {
@@ -461,6 +526,8 @@ int main() {
     std::printf("=== OFDM fading index (INV-OFDM-FADING-INDEX-001) ===\n");
     partA();
     partA7();
+    partA8();
+    partA8b();
     partB();
     if (g_failures) {
         std::printf("FAIL: %d check(s)\n", g_failures);

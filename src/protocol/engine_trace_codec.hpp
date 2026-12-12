@@ -235,6 +235,9 @@ struct FrameFadingObs {
             .f32(e.temporal_z_design).f32(e.temporal_z_design_sd).f32(e.temporal_z_design_skew)
             .i32(e.symbols).i32(e.carriers).boolean(e.coherence_valid).f32(e.coherence_score)
             .f32(e.doppler_hz).u64(modem_ms).boolean(decoded).boolean(above_knee);
+        // Appended 2026-12-12, written only when set: a record from before (and any frame without a
+        // floor) keeps its exact bytes, so older traces replay unchanged.
+        if (e.decision_cells != 0) w.i32(e.decision_cells);
     }
     static FrameFadingObs decode(BodyReader& r) {
         FrameFadingObs o;
@@ -255,6 +258,7 @@ struct FrameFadingObs {
         o.modem_ms = r.u64();
         o.decoded = r.boolean();
         o.above_knee = r.boolean();
+        e.decision_cells = r.atEnd() ? 0 : r.i32();  // appended 2026-12-12: older traces, no floor
         return o;
     }
 };

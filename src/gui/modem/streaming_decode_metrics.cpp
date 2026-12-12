@@ -119,6 +119,8 @@ void StreamingDecoder::populateOfdmDecodeMetrics(DecodeResult& result,
     // timing estimate: the phase slope carries the channel's mean delay too (ITU Poor, 2 ms, put 3 of
     // 5 decoded members of a gate recording beyond the fading meter's 24 samples, Good 5 dB 16 of 30).
     result.lts_fading_index = sessionFadingIndex(result.success || channel_evidence_ok, &result.frame_fading);
+    if (result.frame_fading.measured && result.has_evm_snr_db)
+        result.frame_fading.decision_cells = static_cast<int>(result.evm_carrier_count);
     result.pilot_frequency_cv = waveform_->getLastPilotFrequencyCV();
     result.pilot_temporal_cv = waveform_->getLastPilotTemporalCV();
     result.pilot_temporal_autocov = waveform_->getLastPilotTemporalAutocov();
@@ -255,6 +257,10 @@ float StreamingDecoder::sessionFadingIndex(bool decoded, FadingEvidence* frame) 
             frame->temporal = frame->index;
             frame->temporal_z = r.var > 0.0 ? static_cast<float>(r.c / std::sqrt(r.var))
                                             : std::numeric_limits<float>::quiet_NaN();
+            // The design channel's reading of this frame (fading_index::SessionIndex::designZ).
+            frame->temporal_z_design = static_cast<float>(r.z_design);
+            frame->temporal_z_design_sd = static_cast<float>(r.z_design_sd);
+            frame->temporal_z_design_skew = static_cast<float>(r.z_design_skew);
         }
     }
     return fading_profile_.published(t_s);
