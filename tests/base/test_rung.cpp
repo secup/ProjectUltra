@@ -26,6 +26,8 @@ constexpr bool slowestFirstWithinWaveform() {
 }
 static_assert(slowestFirstWithinWaveform());
 
+static_assert(bitsPerSymbol(Modulation::Dbpsk) == 1);
+
 // 64QAM R3/4 carries 4.5 information bits per symbol; QPSK R1/4 carries 0.5.
 static_assert(infoBitsPerSymbol(kRungs.back()) == 4.5);
 static_assert(infoBitsPerSymbol(kRungs[3]) == 0.5);
