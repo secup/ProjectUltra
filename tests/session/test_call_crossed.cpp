@@ -103,4 +103,34 @@ ULTRA_TEST(aRenewedCallEndsTheSessionFirst) {
            std::vector{CallEventKind::Disconnected, CallEventKind::Connected}));
 }
 
+ULTRA_TEST(anUnsentConnectCostsNoAttempt) {
+    // The higher calls with one attempt, but its Connect waits behind its transmitter when the
+    // lower's arrives: dropping it must not spend the attempt. It keys once, after the lower hears
+    // again; answered, the call connects, unanswered it fails after that one Connect.
+    for (const bool answered : {true, false}) {
+        CallSettings settings = settingsFor("W1AW", 3);
+        settings.attempts = 1;
+        Station higher{CallControl(settings), wire::hashCallsign(settings.me)};
+        Station lower = stationOf("VE2ABC", 4);
+        lower.control.call(callsignOf("W1AW"));
+        const OnAir from_lower = lower.transmit(0, higher.hash).value_or(OnAir{});
+        higher.control.call(callsignOf("VE2ABC"));  // queued, never taken
+        higher.control.heard(heardOf(from_lower));
+        const std::optional<OnAir> connect = nextFrame(higher, from_lower.end, lower.hash);
+        CHECK(connect.has_value());
+        if (!connect) continue;
+        CHECK(connect->start >= from_lower.end + kDeafAfter + kReplyGuard);
+        if (answered) {
+            lower.control.heard(heardOf(*connect));
+            const OnAir ack = lower.transmit(connect->end, higher.hash).value_or(OnAir{});
+            higher.control.heard(heardOf(ack));
+            CHECK(higher.control.state() == CallState::Connected);
+            continue;
+        }
+        CHECK(!nextFrame(higher, connect->end, lower.hash));
+        CHECK((eventsOf(higher.control) ==
+               std::vector{CallEventKind::Calling, CallEventKind::CallFailed}));
+    }
+}
+
 }  // namespace ultra::session

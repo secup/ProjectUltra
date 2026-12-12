@@ -184,9 +184,11 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     deadline_ =
         heard.start + longFrameSamples(heard.modulation) + kReplyGuard + settings_.reply_slack;
     retry_at_.reset();
-    std::erase_if(jobs_, [this](const Queued& q) {
+    // An untaken Connect never reached the air: it gives its attempt back.
+    const std::size_t untaken = std::erase_if(jobs_, [this](const Queued& q) {
         return q.kind == JobKind::Connect && q.exchange == exchange_;
     });
+    attempt_ -= static_cast<int>(untaken);
 }
 
 void CallControl::onConnectAck(const Heard& heard) {
