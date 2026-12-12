@@ -101,6 +101,19 @@ ULTRA_TEST(theFramesOwnDistortionIsNotChannelNoise) {
     }
 }
 
+// At a low SNR DQPSK's residual-CFO reading is noise anywhere in +-5.9 Hz; a frame refused after
+// removing it is read once more at the chirp's CFO (through sim::Air at 0 dB: 9/20 -> 17/20).
+ULTRA_TEST(aDpskFrameRefusedAtItsResidualIsReadAtTheChirpsCfo) {
+    Transmission sent;
+    for (std::size_t i = 0; i < 10; ++i)
+        test::appendFrame(sent, Modulation::Dqpsk, kShortDqpsk, 1.0, 40 + i);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 0.0, .seed = 4});
+    std::size_t decoded = 0;
+    for (const RxEvent& event : receive(sent, heard, 4096))
+        decoded += event.kind == RxEventKind::FrameDecoded ? 1 : 0;
+    CHECK(decoded >= 8);
+}
+
 ULTRA_TEST(eventsDoNotDependOnPushSizes) {
     const Transmission sent = everyModulation();
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 0.0});

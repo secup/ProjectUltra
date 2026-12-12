@@ -55,6 +55,8 @@ class RobustReceiver {
     void takeChirps();
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     RxEvent attempt(const sync::ChirpDetection& chirp, std::size_t shape);
+    RxEvent decodeAt(const sync::ChirpDetection& chirp, std::size_t shape,
+                     phy::ResidualCfo residual);
     FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality);
     double frameFirst(const sync::ChirpDetection& chirp) const;  // in history_
     SampleTime historyEnd() const;
