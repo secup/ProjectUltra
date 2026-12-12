@@ -257,4 +257,14 @@ ULTRA_TEST(hangingUpEndsBothEnds) {
     CHECK((eventsOf(b.control) == std::vector{CallEventKind::Disconnected}));
 }
 
+ULTRA_TEST(hangingUpWhileCallingKeysNothingMore) {
+    Station a = stationOf("VE2ABC", 1);
+    a.control.call(callsignOf("W1AW"));
+    a.control.hangUp();
+    CHECK(!a.control.takeJob());
+    CHECK(a.control.state() == CallState::Idle);
+    CHECK(
+        (eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::Disconnected}));
+}
+
 }  // namespace ultra::session

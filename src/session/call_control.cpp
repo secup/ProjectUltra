@@ -57,6 +57,7 @@ void CallControl::call(const wire::Callsign& peer) {
 
 void CallControl::hangUp() {
     if (state_ == CallState::Idle) return;
+    jobs_.clear();  // a Connect or ConnectAck not yet taken is never keyed
     if (state_ == CallState::Connected) queue(JobKind::Disconnect, wire::Disconnect{}, 0);
     emit(CallEventKind::Disconnected);
     state_ = CallState::Idle;
