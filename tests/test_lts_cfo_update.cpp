@@ -12,11 +12,12 @@
 //     slope is unbiased, its stated sigma is calibrated (|err| > 3 sigma on ~0.3-1 % of frames
 //     with the t threshold), < 4 symbols give no estimate, and a frame certifies only when its
 //     sigma is no coarser than the LTS pair's.
-//  6. phantom bound (BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA): the prior's support B = CP/(2 kappa)
-//     (4.8 Hz wideband MEDIUM CP = the 2 ms ITU Poor design delay; 2.0 Hz on the 500 Hz grid); a
+//  6. phantom bound (BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA): the prior's support B, the chirp's phantom
+//     bound over delays <= CP (INV-CFO-PHANTOM-001: ~4.9 Hz wideband MEDIUM CP = the 2 ms ITU Poor
+//     design delay; ~2.3 Hz on the 500 Hz grid); a
 //     residual at B + 1 sigma_r on the 2 ms geometry is applied (and the GUI's r = -6.44 Hz at coh
 //     0.85); flat-fade readings carrying the channel's Doppler (-5.69 Hz wideband, +2.55 Hz at
-//     500 Hz) are applied, a 4 Hz reading at 500 Hz is refused; a 15 Hz residual on a flat channel
+//     500 Hz) are applied, a 500 Hz reading beyond the support's reach is refused; a 15 Hz residual on a flat channel
 //     is refused; a certified prior is never moved; Monte Carlo: a true phantom AT the bound is
 //     corrected on > 99.5 % of frames (the hard |r| < 5 Hz test: ~70 %), a true 15 Hz offset never.
 //  7. CFO-step hypothesis (BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION): a certified prior, or a reading
@@ -26,6 +27,9 @@
 //     certified prior with Gaussian Doppler fires on <= 0.5 % of frames, a true 4 Hz step on > 99.5 %.
 #include "ofdm/lts_cfo_update.hpp"
 #include "ofdm/cpe_cfo.hpp"
+#include "sync/chirp_phantom.hpp"
+#include "sync/chirp_sync.hpp"
+#include "ultra/band_plan.hpp"
 
 #include <cmath>
 #include <complex>
@@ -36,6 +40,22 @@
 using namespace ultra;
 
 namespace {
+// The uncertified prior of the two production OFDM geometries: each chirp's multipath phantom bound
+// over the delays its CP decodes (INV-CFO-PHANTOM-001). Wideband: 300 -> 2700 Hz in 500 ms (kappa
+// 10 samples/Hz), MEDIUM CP 96 = 2 ms. 500 Hz: 1250 -> 1750 Hz in 500 ms (kappa 48), CP 192.
+double widePhantomBoundHz() {
+    return ultra::sync::chirpPhantomBoundHz(ultra::sync::ChirpConfig{}, 96.0 / 48000.0);
+}
+double narrowPhantomBoundHz() {
+    ultra::sync::ChirpConfig c;
+    c.f_start = ultra::band_plan::kNarrowChirp.low_hz;
+    c.f_end = ultra::band_plan::kNarrowChirp.high_hz;
+    c.duration_ms = 500.0f;
+    return ultra::sync::chirpPhantomBoundHz(c, 192.0 / 48000.0);
+}
+double widePrior() { return ultra::lts_cfo::uncertifiedPriorSigmaHz(widePhantomBoundHz()); }
+double narrowPrior() { return ultra::lts_cfo::uncertifiedPriorSigmaHz(narrowPhantomBoundHz()); }
+
 int g_fail = 0;
 void check(bool ok, const char* msg) {
     std::printf("%s %s\n", ok ? "ok:  " : "FAIL:", msg);
@@ -86,17 +106,22 @@ int main() {
         check(p > 0.0006 && p < 0.0015, m);
     }
 
-    // 3. Uncertified (dual-chirp) prior sigma from geometry.
+    // 3. Uncertified (dual-chirp) prior sigma: uniform over the chirp's phantom bound B, B / sqrt 3;
+    //    no bound, no information.
     {
-        const double s = lts_cfo::uncertifiedPriorSigmaHz(96.0, 48000.0, 300.0, 2700.0, 0.5);
-        char m[96];
-        std::snprintf(m, sizeof(m), "uncertified prior sigma = %.3f Hz (expected 2.771)", s);
-        check(std::abs(s - 96.0 / (20.0 * std::sqrt(3.0))) < 1e-9, m);
+        const double B = widePhantomBoundHz();
+        const double s = widePrior();
+        char m[128];
+        std::snprintf(m, sizeof(m), "uncertified prior sigma = %.3f Hz = B / sqrt 3, B %.3f Hz", s, B);
+        check(std::abs(s - B / std::sqrt(3.0)) < 1e-12 && B > 4.8 && B < 5.0, m);
+        check(std::isinf(lts_cfo::uncertifiedPriorSigmaHz(0.0)) &&
+                  std::isinf(lts_cfo::uncertifiedPriorSigmaHz(NAN)),
+              "no phantom bound: the prior carries no information");
     }
 
     // 4. Gain limits.
     {
-        const double chirp = lts_cfo::uncertifiedPriorSigmaHz(96.0, 48000.0, 300.0, 2700.0, 0.5);
+        const double chirp = widePrior();
         check(lts_cfo::gain(0.0, 0.2) == 0.0, "certified prior: K = 0 (frame keeps the certified CFO)");
         check(lts_cfo::gain(INFINITY, 0.2) == 1.0, "no prior information: K = 1");
         check(lts_cfo::gain(chirp, 0.2) > 0.99, "uncertified chirp vs LTS sigma 0.2 Hz: K > 0.99");
@@ -109,7 +134,7 @@ int main() {
     //    a right prior (true residual 0) is almost never corrected; a 2.5 Hz chirp phantom is
     //    always corrected to within 3 sigma; a certified prior is never corrected.
     {
-        const double chirp = lts_cfo::uncertifiedPriorSigmaHz(96.0, 48000.0, 300.0, 2700.0, 0.5);
+        const double chirp = widePrior();
         std::normal_distribution<double> nd(0.0, 0.35);
         const int n = 47, trials = 20000;
         auto measure = [&](double true_hz, double& r, double& sig) {
@@ -202,14 +227,18 @@ int main() {
         using lts_cfo::Decision;
         const int n = 47;
         // Wideband: chirp 300 -> 2700 Hz in 500 ms (kappa 10 samples/Hz), MEDIUM CP 96 = 2 ms, the
-        // ITU Poor design delay. 500 Hz: chirp 1250 -> 1750 Hz in 500 ms (kappa 48), CP 192.
-        const double chirp = lts_cfo::uncertifiedPriorSigmaHz(96.0, 48000.0, 300.0, 2700.0, 0.5);
-        const double narrow = lts_cfo::uncertifiedPriorSigmaHz(192.0, 48000.0, 1250.0, 1750.0, 0.5);
+        // ITU Poor design delay. 500 Hz: chirp 1250 -> 1750 Hz in 500 ms (kappa 48), CP 192. The
+        // supports are the chirps' computed bounds (test_chirp_phantom): ~4.9 and ~2.3 Hz, above
+        // the old CP / (2 kappa) 4.8 and 2.0 by the overlapping main lobes.
+        const double chirp = widePrior();
+        const double narrow = narrowPrior();
         const double B = lts_cfo::phantomBoundHz(chirp);
         char m[200];
-        std::snprintf(m, sizeof(m), "phantom bound: wideband %.3f Hz (expected 4.8), 500 Hz %.3f Hz (expected 2.0)",
-                      B, lts_cfo::phantomBoundHz(narrow));
-        check(std::abs(B - 4.8) < 1e-9 && std::abs(lts_cfo::phantomBoundHz(narrow) - 2.0) < 1e-9, m);
+        std::snprintf(m, sizeof(m), "phantom bound: wideband %.3f Hz (chirp bound %.3f), 500 Hz %.3f Hz (chirp bound %.3f)",
+                      B, widePhantomBoundHz(), lts_cfo::phantomBoundHz(narrow), narrowPhantomBoundHz());
+        check(std::abs(B - widePhantomBoundHz()) < 1e-9 &&
+                  std::abs(lts_cfo::phantomBoundHz(narrow) - narrowPhantomBoundHz()) < 1e-9 &&
+                  B >= 4.8 && narrowPhantomBoundHz() >= 2.0, m);
         check(lts_cfo::phantomBoundHz(0.0) == 0.0 && std::isinf(lts_cfo::phantomBoundHz(INFINITY)),
               "phantom bound: certified prior 0, no-information prior unbounded");
 
@@ -237,7 +266,8 @@ int main() {
         // a flat fade's common Doppler leaves the coherence at ~1. Measured cases: wideband ITU
         // Poor 18 dB r = -5.69 Hz at coh 0.97 (sigma_r 0.22 Hz, truth -4.8 Hz) and 500 Hz Moderate
         // 20 dB r = +2.55 Hz at coh 1.00 (sigma_r 0.07 Hz, truth +2.0 Hz) - both applied; a 500 Hz
-        // reading of 4 Hz (sigma_r 0.15 Hz) is no phantom of that grid and is refused.
+        // reading beyond the support plus its errors (~4.4 Hz at sigma_r 0.15 Hz) is no phantom of
+        // that grid and is refused.
         {
             const double s97 = lts_cfo::residualSigmaHz(0.97, n, T);
             const auto d = lts_cfo::frameCorrection(-5.69, s97, chirp, n);
@@ -247,8 +277,13 @@ int main() {
             const int n500 = 18;
             const auto d2 = lts_cfo::frameCorrection(2.55, 0.07, narrow, n500);
             check(d2.decision == Decision::Applied, "500 Hz flat fade r = +2.55 Hz (sigma_r 0.07): applied");
-            const auto d3 = lts_cfo::frameCorrection(4.0, 0.15, narrow, n500);
-            check(d3.decision == Decision::BeyondPhantomBound, "500 Hz r = 4.0 Hz (sigma_r 0.15): refused");
+            const double r3 = lts_cfo::phantomBoundHz(narrow) +
+                              lts_cfo::significanceThreshold(n500) *
+                                  std::sqrt(0.15 * 0.15 + lts_cfo::kDesignDopplerSigmaHz * lts_cfo::kDesignDopplerSigmaHz) +
+                              0.3;
+            const auto d3 = lts_cfo::frameCorrection(r3, 0.15, narrow, n500);
+            std::snprintf(m, sizeof(m), "500 Hz r = %.2f Hz (sigma_r 0.15): beyond the support's reach, refused", r3);
+            check(d3.decision == Decision::BeyondPhantomBound, m);
         }
         // Just past bound + t sqrt(sigma_r^2 + sigma_D^2): refused.
         {
@@ -319,8 +354,8 @@ int main() {
     //    beyond what the prior explains (its support B, 0 when certified, plus t sqrt(sigma_r^2 +
     //    sigma_D^2)); never when the LTS stage applied r.
     {
-        const double chirp = lts_cfo::uncertifiedPriorSigmaHz(96.0, 48000.0, 300.0, 2700.0, 0.5);
-        const double narrow = lts_cfo::uncertifiedPriorSigmaHz(192.0, 48000.0, 1250.0, 1750.0, 0.5);
+        const double chirp = widePrior();
+        const double narrow = narrowPrior();
         const double T500 = 2240.0 / 48000.0;  // 500 Hz symbol period (2048 + CP 192)
         const int n500 = 16;                   // the 500 Hz descriptor's LTS carriers
         const double chi_ok = 15.8;            // the GUI descriptor's pair chi
@@ -331,13 +366,22 @@ int main() {
             std::snprintf(m, sizeof(m), "step: certified prior, 500 Hz r = +3.96 Hz sigma 0.10: hypothesis %+.2f Hz", h);
             check(h == 3.96, m);
         }
-        // An uncertified 500 Hz prior 4 Hz off: the frame correction refuses it (beyond the 2.0 Hz
-        // support); the step hypothesis takes it.
+        // An uncertified 500 Hz prior off by more than its support explains (~2.3 Hz + t sqrt(sigma_r^2 +
+        // sigma_D^2) = ~4.1 Hz at sigma_r 0.15, 18 carriers): the frame correction refuses it; the
+        // step hypothesis takes it. (4.0 Hz was refused on the old 2.0 Hz support; the computed one
+        // explains it, and the LTS stage applies it.)
         {
-            const double h = lts_cfo::stepHypothesisHz(4.0, 0.15, narrow, 18, chi_ok);
-            check(lts_cfo::frameCorrection(4.0, 0.15, narrow, 18).decision ==
-                          lts_cfo::Decision::BeyondPhantomBound && h == 4.0,
-                  "step: uncertified 500 Hz prior, r = 4.0 Hz refused by the correction, hypothesis 4.0 Hz");
+            const double sd = lts_cfo::kDesignDopplerSigmaHz;
+            const double r = lts_cfo::phantomBoundHz(narrow) +
+                             lts_cfo::significanceThreshold(18) * std::sqrt(0.15 * 0.15 + sd * sd) + 0.3;
+            const double h = lts_cfo::stepHypothesisHz(r, 0.15, narrow, 18, chi_ok);
+            std::snprintf(m, sizeof(m), "step: uncertified 500 Hz prior, r = %.2f Hz refused by the correction, hypothesis %.2f Hz", r, h);
+            check(lts_cfo::frameCorrection(r, 0.15, narrow, 18).decision ==
+                          lts_cfo::Decision::BeyondPhantomBound && h == r,
+                  m);
+            check(lts_cfo::frameCorrection(4.0, 0.15, narrow, 18).decision == lts_cfo::Decision::Applied &&
+                      std::isnan(lts_cfo::stepHypothesisHz(4.0, 0.15, narrow, 18, chi_ok)),
+                  "step: uncertified 500 Hz prior, r = 4.0 Hz inside the computed support: applied, no hypothesis");
         }
         // Applied by the LTS stage (an uncertified wideband prior, r inside the support): no hypothesis.
         check(std::isnan(lts_cfo::stepHypothesisHz(4.0, 0.15, chirp, 47, chi_ok)),

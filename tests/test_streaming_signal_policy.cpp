@@ -1,5 +1,6 @@
 #include "gui/modem/streaming_decoder.hpp"
 #include "sync/cfo_tracker.hpp"
+#include "sync/chirp_phantom.hpp"
 #include "sync/signal_policy.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/types.hpp"
@@ -608,12 +609,10 @@ void test_weak_chirp_does_not_establish() {
 // +73 to -18 Hz and the clamp held +73 for every later chirp (corr ~0.5 < 0.85): all data lost.
 void test_cfo_step() {
     using ultra::sync::CFOTracker;
-    using ultra::sync::signal_policy::chirpMultipathPhantomBoundHz;
-    using ultra::sync::signal_policy::kWidebandChirpPhantomBoundHz;
-    CHECK_CLOSE(kWidebandChirpPhantomBoundHz, 4.8f, 1e-4f, "wideband chirp: 2 ms x 4800 Hz/s / 2");
-    CHECK_CLOSE(chirpMultipathPhantomBoundHz(1250.0f, 1750.0f, 1000.0f), 0.5f, 1e-4f,
-                "narrowband OFDM chirp: 500 Hz in 1 s");
-    const float bound = kWidebandChirpPhantomBoundHz;
+    // The wideband chirp's computed phantom bound (INV-CFO-PHANTOM-001; test_chirp_phantom pins
+    // every geometry against a reference and the detector).
+    const float bound = ultra::sync::widebandChirpPhantomBoundHz();
+    CHECK(bound > 4.8f && bound < 5.0f, "wideband chirp phantom bound ~4.9 Hz");
     {
         CFOTracker t;  // a certified session at +73 Hz, then the link moves to -18 Hz
         t.store(73.2f);

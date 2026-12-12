@@ -10,6 +10,7 @@
 #include "ultra/phy_diagnostics.hpp"
 #include "ofdm/pilot_pattern.hpp"
 #include "ofdm/lts_cfo_update.hpp"
+#include "sync/chirp_phantom.hpp"
 #include "sync/signal_policy.hpp"
 #include <algorithm>
 #include <sstream>
@@ -292,12 +293,13 @@ void OFDMChirpWaveform::setCfoPriorCertified(bool certified) {
         demodulator_->setCfoPriorSigmaHz(0.0);
         return;
     }
-    // Uncertified: the dual-chirp multipath-phantom sigma for THIS waveform's chirp and CP.
+    // Uncertified: the dual-chirp multipath-phantom sigma for THIS waveform's chirp over every delay
+    // its CP decodes (INV-CFO-PHANTOM-001).
     const sync::ChirpConfig chirp = getChirpConfig();
-    demodulator_->setCfoPriorSigmaHz(lts_cfo::uncertifiedPriorSigmaHz(
-        static_cast<double>(config_.getCyclicPrefix()), static_cast<double>(chirp.sample_rate),
-        static_cast<double>(chirp.f_start), static_cast<double>(chirp.f_end),
-        static_cast<double>(chirp.duration_ms) / 1000.0));
+    const double cp_seconds = static_cast<double>(config_.getCyclicPrefix()) /
+                              static_cast<double>(chirp.sample_rate);
+    demodulator_->setCfoPriorSigmaHz(
+        lts_cfo::uncertifiedPriorSigmaHz(sync::chirpPhantomBoundHz(chirp, cp_seconds)));
 }
 
 void OFDMChirpWaveform::setCfoPriorUninformed() {

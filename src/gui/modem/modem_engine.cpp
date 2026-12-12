@@ -9,6 +9,8 @@
 #include "protocol/evm_rate_selector.hpp"
 #include "protocol/waveform_selection.hpp"
 #include "ofdm/pilot_pattern.hpp"
+#include "sync/chirp_phantom.hpp"
+#include "waveform/ofdm_chirp_waveform.hpp"
 #include "ultra/peak_control.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/logging.hpp"
@@ -44,6 +46,21 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
     mc_dpsk_config_.chirp_f_end = band_plan::kWideChirp.high_hz;
     mc_dpsk_config_.chirp_duration_ms = band_plan::kWideChirpDurationMs;
     // Note: Actual MC-DPSK modulation is done by IWaveform via StreamingDecoder
+
+    // The chirp phantom bounds the receive path reads (INV-CFO-PHANTOM-001) - the tracker's at the
+    // design delay, the LTS prior's over each OFDM geometry's CP - are computed once per process
+    // (~0.1 s for all), here rather than on a decode thread at its first chirp or frame.
+    {
+        const ModemConfig wide = presets::balanced();
+        const ModemConfig narrow = presets::narrowbandOFDM();
+        for (const ModemConfig* g : {&wide, &narrow}) {
+            const sync::ChirpConfig chirp = OFDMChirpWaveform::chirpConfigFor(*g);
+            sync::chirpPhantomBoundHz(chirp);
+            sync::chirpPhantomBoundHz(chirp, static_cast<double>(g->getCyclicPrefix()) /
+                                                 static_cast<double>(chirp.sample_rate));
+        }
+        sync::chirpPhantomBoundHz(mc_dpsk_presets::narrowband().getChirpConfig());
+    }
 
     // Initialize StreamingEncoder (unified TX path)
     streaming_encoder_ = std::make_unique<StreamingEncoder>();

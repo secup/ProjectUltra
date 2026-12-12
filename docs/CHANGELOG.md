@@ -13,6 +13,54 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: One dual-chirp CFO phantom bound, computed from the chirp itself (BUG-CHIRP-PHANTOM-BOUND-LOBE, INV-CFO-PHANTOM-001; ARCHITECTURE_PLAN Layer 2 slice 5)
+
+**What broke.** The multipath CFO phantom a dual chirp reads - the up- and down-chirp peaks landing on
+different paths when a fade moves the dominant one between them - was bounded twice, by two closed
+forms that both take the peak to move by the delay alone: the chirp tracker's tau / (2 kappa) at the
+2 ms design delay (`signal_policy::chirpMultipathPhantomBoundHz`: 4.8 Hz wideband, 1.0 Hz on the 500 Hz
+OFDM chirp, 0.5 Hz on the 500 Hz MC-DPSK chirp; INV-CFO-007 reads a chirp beyond it as a false peak or
+a CFO step) and the LTS stage's CP / (2 kappa) (`lts_cfo::uncertifiedPriorSigmaHz`: 4.8 / 2.0 Hz, the
+support of an uncertified prior). Two paths whose main lobes (fs / sweep samples) overlap sum to a
+peak OUTSIDE the paths, by up to ~0.6 of a lobe, and the 500 Hz chirps' lobe (96 samples) is as wide as
+the design delay: the production detector itself, on noiseless two-path dual chirps at zero CFO, reads
+phantoms of 1.375 Hz on the 500 Hz OFDM chirp and 0.677 Hz on the MC-DPSK one - beyond the tracker's
+1.0 and 0.5, so a phantom there was taken for a CFO step candidate. Found by reading (Layer 2 slice 5).
+
+**Changed.** `sync::chirpPhantomBoundHz(chirp, max_delay)` (`src/sync/chirp_phantom.{hpp,cpp}`, new):
+the production template's autocorrelation R (`ChirpSync::upTemplateSin/Cos`, new accessors; the edge
+ramps included), the matched filter's two-path output R(l) + g e^{j phi} R(l - tau), at each delay the
+peak's spread over gain ratio and phase, worst over tau <= max_delay, over 2 kappa; no correlation floor
+(the step logic judges every reading; a 0.5 floor gives the same). Cached per geometry (9-41 ms each),
+precomputed for the production geometries in the ModemEngine constructor, off the decode threads. Each
+consumer states its channel: the tracker (`StreamingDecoder::chirpPhantomBoundHz`, the tone-ACK CFO
+window, `CFOTracker`'s defaults) the 2 ms design delay - 4.9 / 1.40 / 0.69 Hz; the LTS prior
+(`lts_cfo::uncertifiedPriorSigmaHz(B)`, now B / sqrt 3, `OFDMChirpWaveform::setCfoPriorCertified`) every
+delay its CP decodes - 4.9 Hz wideband (CP 96 = 2 ms), 2.27 Hz at 500 Hz (CP 192). The closed form and
+`kWidebandChirpPhantomBoundHz` are deleted. A sinc-pulse model without the ramps over-bounds (5.4 / 1.8
+/ 0.9 Hz): only the template's own autocorrelation is right.
+
+**Behaviour.** Wideband: 4.8 -> 4.9 Hz in both places. 500 Hz: the tracker holds a phantom up to 1.40
+Hz (OFDM) / 0.69 Hz (MC-DPSK handshake) instead of taking it for a step candidate; the LTS stage's
+uncertified-prior support 2.0 -> 2.27 Hz, so a 500 Hz reading of 4.0 Hz at sigma_r 0.15 is now within
+what a phantom plus the reading's errors explains and is applied (it went to the CRC-proven step
+hypothesis before; both land the frame at ~4 Hz).
+
+**Proof.** CTest `ChirpPhantom` (new): the three production geometries, taken from the waveforms' own
+chirp configs, against a numpy reference of the ramped chirps (4.900 / 1.396 / 0.688 Hz vs 4.90 / 1.40
+/ 0.69, within a sample over 2 kappa), never below tau / (2 kappa), growing with the delay; the
+production detector on 576 two-path dual chirps per geometry (each chirp its own gain ratio 0.25-4 and
+phase): worst phantom 4.900 / 1.375 / 0.677 Hz, none beyond the bound. `LtsCfoUpdate` reads its supports
+from the function (the 500 Hz refusal cases now computed from it), `StreamingSignalPolicy` the wideband
+bound. GUI A/B on the landing (f1455095, paired, one gate per tree): 500 Hz behind a 500 Hz IF filter -
+ITU Good 10 dB at 7.3 Hz and Moderate 15 dB at 25 Hz (3 seeds each), AWGN 0 dB and Poor 15 dB (2 seeds
+each) - and wideband Moderate 20 (2 seeds): 12/12 PASS both arms, the same elapsed in 11 (one +2 s), the
+same goodput in 11 (one 260 -> 250 bps at equal time). No arm logged a held phantom, a CFO step or an
+LTS reading beyond the bound: the bounds did not fire on these channels - a no-regression proof, not a
+measured gain.
+
+---
+
 ## 2026-12-12: OFDM frames carry the design-channel reading; the class test gains an effect-size floor (BUG-OFDM-Z-HIGH-SNR-FLOOR, class-test half)
 
 **What was missing:** OFDM frames carried z but no design triple (z_design / sd / skew), so OFDM evidence

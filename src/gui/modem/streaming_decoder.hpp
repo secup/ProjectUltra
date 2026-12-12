@@ -579,8 +579,8 @@ public:
     }
     float sessionReferenceCFOForTesting() const { return cfo_tracker_.sessionReferenceCfoHz(); }
     // The multipath CFO phantom bound of the chirp the current waveform syncs on
-    // (signal_policy::chirpMultipathPhantomBoundHz: 4.8 Hz wideband, 1.0 Hz for the 500 Hz OFDM
-    // chirp's 500 ms sweep, 0.5 Hz for the narrowband MC-DPSK chirp's 1 s sweep).
+    // (sync::chirpPhantomBoundHz, INV-CFO-PHANTOM-001: 4.9 Hz wideband, 1.40 Hz for the 500 Hz OFDM
+    // chirp's 500 ms sweep, 0.69 Hz for the narrowband MC-DPSK chirp's 1 s sweep).
     float chirpPhantomBoundHz() const;
 
     // Expect the next connected OFDM frame to carry full chirp+LTS preamble.

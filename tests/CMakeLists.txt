@@ -114,7 +114,16 @@ add_test(NAME ControlFrameWhitening COMMAND test_control_frame_whitening)
 # LTS-pair frame CFO update (src/ofdm/lts_cfo_update.hpp): derived laws vs Monte Carlo.
 add_executable(test_lts_cfo_update test_lts_cfo_update.cpp)
 target_include_directories(test_lts_cfo_update PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_lts_cfo_update PRIVATE ultra_core)  # sync::chirpPhantomBoundHz
 add_test(NAME LtsCfoUpdate COMMAND test_lts_cfo_update)
+
+# INV-CFO-PHANTOM-001: the dual-chirp multipath CFO phantom bound from the chirp's own
+# autocorrelation, against a numpy reference and the production detector on two-path chirps.
+add_executable(test_chirp_phantom test_chirp_phantom.cpp)
+target_include_directories(test_chirp_phantom PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_chirp_phantom PRIVATE ultra_core)
+add_test(NAME ChirpPhantom COMMAND test_chirp_phantom)
+set_tests_properties(ChirpPhantom PROPERTIES TIMEOUT 300)
 
 add_executable(test_real_hf_loop_channel test_real_hf_loop_channel.cpp)
 target_link_libraries(test_real_hf_loop_channel PRIVATE ota_channel_core)

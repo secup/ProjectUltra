@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sync/cfo_policy.hpp"   // PilotCFOUpdate (return type of ingestPilotCfo)
+#include "sync/chirp_phantom.hpp"  // the default phantom bound (wideband chirp)
 
 #include <algorithm>
 #include <array>
@@ -51,7 +52,7 @@ public:
     // Returns the accepted CFO; does NOT store (the caller applies any diag override, then stores).
     //
     // Beyond the chirp's multipath phantom bound (INV-CFO-007, `phantom_bound_hz`,
-    // signal_policy::chirpMultipathPhantomBoundHz) a reading is no phantom: it is a false peak
+    // sync::chirpPhantomBoundHz) a reading is no phantom: it is a false peak
     // (random, not repeated) or a real change of the link's frequency (a receiver that retuned or
     // corrected its clock, an operator's clarifier, another station - repeated on every frame).
     // Its pair fixed the frame's timing with its own CFO, so holding the CFO alone rescues
@@ -60,7 +61,7 @@ public:
     // (CFO step: the certificate and the session reference are the new value's).
     float seedFromChirp(float measured_cfo, float correlation, bool connected,
                         const char* log_prefix,
-                        float phantom_bound_hz = signal_policy::kWidebandChirpPhantomBoundHz);
+                        float phantom_bound_hz = widebandChirpPhantomBoundHz());
 
     // BUG-ANCHOR-CFO-KILL: seed for a full dual-chirp re-anchor on a
     // CONNECTED OFDM link. Once the tracker has been pilot-refined since the last
@@ -75,7 +76,7 @@ public:
     float seedFromChirpConnectedAnchor(float measured_cfo, float correlation,
                                        const char* log_prefix,
                                        float phantom_bound_hz =
-                                           signal_policy::kWidebandChirpPhantomBoundHz);
+                                           widebandChirpPhantomBoundHz());
     // The value a chirp is clamped against (cfo_tracker.cpp).
     float clampReference(const char* log_prefix) const;
 

@@ -394,7 +394,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   2. Split `signal_policy.hpp` (done: b1c60206).
   3. Move the metrics out (done: 15153d3d).
   4. Reuse the ChirpSync buffers (done: e61601f9).
-  5. One phantom-bound function.
+  5. One phantom-bound function (done 2026-12-12: `sync::chirpPhantomBoundHz` from the chirp's own
+     autocorrelation, INV-CFO-PHANTOM-001; the tracker's 500 Hz bounds were 30-40 % tight).
   6. A `StepHypothesis` helper.
   7. Phase wrap in double (B2) (done: 15bf4d73).
 - **Seams:**

@@ -332,6 +332,11 @@ public:
 
     const ChirpConfig& getConfig() const { return config_; }
 
+    // The matched filter's up-chirp template (with its edge ramps): sin and cos, the analytic chirp's
+    // imaginary and real parts. The phantom bound is computed from it (sync/chirp_phantom.hpp).
+    const Samples& upTemplateSin() const { return up_chirp_template_; }
+    const Samples& upTemplateCos() const { return up_chirp_template_cos_; }
+
 private:
     ChirpConfig config_;
     Samples up_chirp_template_;        // Up-chirp sin (f_start → f_end)

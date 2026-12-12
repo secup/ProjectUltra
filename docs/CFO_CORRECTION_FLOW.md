@@ -120,15 +120,17 @@ PING's chirp signature, the tone ACK's no-prior search and the MC-DPSK training 
 
 **Accuracy:** sub-0.1 Hz on a single path (time-bandwidth 1200). On multipath the estimate can
 carry a PHANTOM: when the dominant path differs between the up- and down-chirp (0.6 s apart), one
-peak moves by up to the delay spread τ, i.e. an error of up to τ/(2κ) Hz (κ = 10 samples/Hz):
-2.4 Hz for ITU Moderate's 1 ms; on ITU Poor (two equal paths 2 ms apart) every switch is the full
-96 samples, 4.8 Hz. Two bounds are in use: the LTS stage's prior is bounded by B = CP/(2κ) = 4.8 Hz
-wideband, 2.0 Hz on the 500 Hz OFDM grid (CP 192, κ 48) (a link OFDM can decode has τ <= CP,
-`lts_cfo::uncertifiedPriorSigmaHz` / `phantomBoundHz`; the LTS stage tests a residual against it
-with the reading's own errors, Stage 2 below), and the tracker's phantom bound is the 2 ms ITU Poor
-design delay × sweep rate / 2 = 4.8 Hz wideband, 1.0 Hz for the 500 Hz OFDM chirp (500 Hz in
-500 ms), 0.5 Hz for the narrowband MC-DPSK handshake chirp (500 Hz in 1 s)
-(`signal_policy::chirpMultipathPhantomBoundHz`, `StreamingDecoder::chirpPhantomBoundHz`).
+peak moves by about the delay spread τ, i.e. an error of about τ/(2κ) Hz (κ = 10 samples/Hz):
+2.4 Hz for ITU Moderate's 1 ms; on ITU Poor (two equal paths 2 ms apart) a switch is ~96 samples,
+4.8 Hz. Where the two paths' main lobes overlap the peak lands outside them, so the bound is computed
+from the chirp's own autocorrelation, ONE function for every consumer (`sync::chirpPhantomBoundHz`,
+INV-CFO-PHANTOM-001), each stating its channel: the tracker the 2 ms ITU Poor design delay - 4.9 Hz
+wideband, 1.40 Hz for the 500 Hz OFDM chirp (500 Hz in 500 ms), 0.69 Hz for the narrowband MC-DPSK
+handshake chirp (500 Hz in 1 s) (`StreamingDecoder::chirpPhantomBoundHz`); the LTS stage's prior
+every delay its CP decodes - B = 4.9 Hz wideband, 2.3 Hz on the 500 Hz OFDM grid (CP 192)
+(`lts_cfo::uncertifiedPriorSigmaHz(B)` / `phantomBoundHz`; the LTS stage tests a residual against it
+with the reading's own errors, Stage 2 below). (Until 2026-12-12: τ/(2κ) 4.8 / 1.0 / 0.5 Hz and
+CP/(2κ) 4.8 / 2.0 Hz.)
 
 **Acceptance (2026-11-08, INV-CFO-005):** a low-correlation chirp is clamped only to a MEASURED
 tracked value (`CFOTracker::established()`); a fresh tracker accepts it. The connected search
@@ -281,7 +283,7 @@ the newest five (an even count drops the oldest). Structure and warm-LTS syncs d
 `src/ofdm/lts_cfo_update.hpp`. The prior's state reaches the demodulator per frame:
 `StreamingDecoder::processWaveformForCodewords` → `OFDMChirpWaveform::setCfoPriorCertified(
 cfo_tracker_.pilotSeeded())` → `OFDMDemodulator::setCfoPriorSigmaHz` (0 = certified, else
-`lts_cfo::uncertifiedPriorSigmaHz` for this waveform's chirp and CP).
+`lts_cfo::uncertifiedPriorSigmaHz` of this waveform's chirp's phantom bound over delays <= its CP).
 
 **How it works (rewritten 2026-11-08):**
 1. Two LTS training symbols are processed through `toBaseband()` (with the current CFO)
@@ -296,8 +298,9 @@ cfo_tracker_.pilotSeeded())` → `OFDMDemodulator::setCfoPriorSigmaHz` (0 = cert
      feedback carry drift;
    - **uncertified prior** (fresh dual chirp, session reference, or revoked/rolled back) → correct
      by K·r iff χ ≥ ln 1000 and |r| > t·σ_r, t = t(n−1, 3σ) (two-sided false-correction
-     probability 0.27 %); K = P/(P+R), P = (CP/(2κ√3))² — the CP-bounded dual-chirp multipath
-     phantom, uniform on ±B, B = CP/(2κ): σ 2.77 Hz for MEDIUM CP 96 and κ = 10 samples/Hz — so
+     probability 0.27 %); K = P/(P+R), P = (B/√3)² — the CP-bounded dual-chirp multipath
+     phantom, uniform on ±B, B = sync::chirpPhantomBoundHz(chirp, CP): σ 2.83 Hz for MEDIUM CP 96
+     and κ = 10 samples/Hz — so
      K ≈ 0.95–0.999;
    - **beyond the phantom bound** (2026-12-05, BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA): refused when
      |r| − t·√(σ_r² + σ_D²) > B, i.e. no phantom inside the prior's support explains r given the
@@ -305,9 +308,9 @@ cfo_tracker_.pilotSeeded())` → `OFDMDemodulator::setCfoPriorSigmaHz` (0 = cert
      0.5 Hz (the design channel ITU Poor, Doppler spread 1 Hz = 2σ_D; `kDesignDopplerSigmaHz`),
      which σ_r does not see on a flat fade (common to every carrier). Same t as the significance
      test; a phantom exactly at B is refused on 0.135 % of frames (≤ ~2.3 % on a flat Rayleigh
-     fade, whose frequency has heavier tails). B = 4.8 Hz wideband (CP 96, κ 10: the 2 ms ITU Poor
-     design delay), 2.0 Hz on the 500 Hz OFDM grid (CP 192, κ 48): wideband limit 6.4-7.2 Hz at coh
-     0.99-0.85, 500 Hz ~3.8 Hz. Logged "NOT applied (beyond phantom bound; ... sigma= bound=)".
+     fade, whose frequency has heavier tails). B = 4.9 Hz wideband (CP 96, κ 10: the 2 ms ITU Poor
+     design delay), 2.3 Hz on the 500 Hz OFDM grid (CP 192, κ 48): wideband limit 6.5-7.3 Hz at coh
+     0.99-0.85, 500 Hz ~4.1 Hz. Logged "NOT applied (beyond phantom bound; ... sigma= bound=)".
      Was a hard |r| < 5 Hz: on ITU Poor every dominant-path switch is the full 4.8 Hz, the
      measured r (σ_r 0.3-0.8 Hz) lands past 5 Hz on 25-40 % of those frames, and the frame was
      demodulated 4.8 Hz off. B is not taken from the frame's measured delay spread: one LTS
@@ -318,7 +321,7 @@ cfo_tracker_.pilotSeeded())` → `OFDMDemodulator::setCfoPriorSigmaHz` (0 = cert
 7. **CFO-step hypothesis** (2026-12-05, `lts_cfo::stepHypothesisHz`, INV-CFO-007): when the stage
    does NOT apply r - a certified prior, or a reading beyond an uncertified prior's support - and
    the reading is a real pair's (χ ≥ ln 1000), significant (|r| > t·σ_r) and beyond what the prior
-   explains (|r| − t·√(σ_r² + σ_D²) > B, B = 0 certified / CP/(2κ) uncertified), the demodulator
+   explains (|r| − t·√(σ_r² + σ_D²) > B, B = 0 certified / the chirp's phantom bound over delays ≤ CP uncertified), the demodulator
    records prior + r (`FrameMeasurement::lts_step_cfo_hz`, logged `- CFO-step hypothesis` on the
    `NOT applied` line). The decoder demodulates a frame that failed its CRC once more there; only a
    CRC pass moves the CFO (a false pair and a real step read alike; the CRC tells them apart).
@@ -535,7 +538,7 @@ symbols.
 | `src/sync/chirp_sync.hpp` | Chirp generation, `ChirpSync::detectDualChirp` (the only chirp CFO estimator) |
 | `src/sync/cfo_acquisition.hpp` | The acquisition range (+-100 Hz wideband, +-50 Hz narrowband), INV-CFO-008 |
 | `src/sync/cfo_tracker.hpp/.cpp` | `CFOTracker`: tracked value, chirp arbitration, chirp median, CFO step, certification / revocation, `ingestPilotCfo` |
-| `src/sync/cfo_policy.hpp` | `limitConnectedCFODrift`, `connectedAnchorCFOSeed`, `combinePilotCFO`, `chirpMultipathPhantomBoundHz`, `kChirpTrustCorr` (namespace `signal_policy`; `sync/signal_policy.hpp` includes it) |
+| `src/sync/cfo_policy.hpp` | `limitConnectedCFODrift`, `connectedAnchorCFOSeed`, `combinePilotCFO`, `kChirpTrustCorr` (namespace `signal_policy`; `sync/signal_policy.hpp` includes it) |
 | `src/ofdm/lts_cfo_update.hpp` | LTS frame-correction decision (significance test, MMSE gain, prior sigma) |
 | `src/ofdm/cpe_cfo.hpp` | Frame CFO from the CPE trajectory; the certificate tests (`certifies`, `confirms`) |
 | `src/ofdm/ofdm_stream_processor.cpp` | `OFDMDemodulator::setFrequencyOffset()`, `setFrequencyOffsetWithPhase()`, `setCfoPriorSigmaHz()`, `processPresynced()`, `getFrequencyOffset()`, `getFrameCfoMeasurement()` |
@@ -567,8 +570,8 @@ Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (b
 6. **Re-process training after CFO correction** — If LTS residual correction changes `freq_offset_hz`, the training symbols must be re-processed to get a clean channel estimate.
 7. **Pilot-CFO feedback is OFDM-only** — Do not apply OFDM pilot-based CFO updates to MC-DPSK frames.
 8. **A revoke without a certificate restores the handshake CFO, not 0 Hz** (INV-CFO-006) — the
-   LTS can only correct an uncertified prior within its phantom bound (B = 4.8 Hz wideband plus
-   the reading's t·√(σ_r² + σ_D²), ~6.4-7.2 Hz), so a 0 Hz default on a 7 Hz link is
+   LTS can only correct an uncertified prior within its phantom bound (B = 4.9 Hz wideband plus
+   the reading's t·√(σ_r² + σ_D²), ~6.5-7.3 Hz), so a 0 Hz default on a 7 Hz link is
    unrecoverable until a chirp re-anchors.
 9. **Until a certificate, no chirp reading outranks another** (INV-CFO-006, amended 2026-11-25) —
    the session reference and the connected clamp's comparison value are the MEDIAN of the session's
@@ -610,7 +613,7 @@ Deleted rows: `src/ofdm/demodulator.cpp` and `src/ofdm/channel_equalizer.cpp` (b
 | Every chirp after a retune/clarifier change logs `CFO sanity: ... clamped` and all data is lost | The drift clamp latched the old value (on-air 2026-12-01: +73 → −18 Hz) | CFO step acquisition (INV-CFO-007): look for `CFO step: two consecutive chirps` |
 | After a small step (a clarifier touch, rig drift) every OFDM frame fails while each LTS logs `residual CFO 4.0 Hz NOT applied (certified prior; ...)` and the CPE reads the same offset | A certified prior is never corrected and warm bursts carry no chirp (BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION, 500 Hz) | CRC-proven step from the frame's own LTS reading (INV-CFO-007): look for `CFO step proven by the CRC` / `CFO-step hypothesis: ... no step` |
 | First frame fails, rest OK | LTS residual not applied | Check the `LTS residual CFO ... NOT applied (...)` reason (DEBUG log): `no pair evidence` (χ < ln 1000), `certified prior`, `beyond phantom bound`, or `within LTS noise` (not significant). (The 2026-02 row said "check threshold (0.3 Hz)"; that fixed threshold is gone.) |
-| All frames fail equally | Systematic CFO error beyond the phantom bound (B + t·√(σ_r² + σ_D²): ~6.4-9 Hz wideband, ~3.8 Hz at 500 Hz) | Check chirp detection and the tracker's log (clamp / step / revoke). Do NOT widen the LTS correction range: B = CP/(2κ) is the phantom bound, the stage corrects phantoms, not acquisition errors |
+| All frames fail equally | Systematic CFO error beyond the phantom bound (B + t·√(σ_r² + σ_D²): ~6.5-9 Hz wideband, ~4.1 Hz at 500 Hz) | Check chirp detection and the tracker's log (clamp / step / revoke). Do NOT widen the LTS correction range: B = CP/(2κ) is the phantom bound, the stage corrects phantoms, not acquisition errors |
 | ~~CW[1]/CW[3] fail more than CW[0]/CW[2]~~ | ~~LLR imbalance in DQPSK demapper~~ | Obsolete: OFDM carries no DQPSK (coherent-only since 2026-05-31) and a data frame is one turbo codeword |
 
 ---

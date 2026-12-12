@@ -3,6 +3,14 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CHIRP-PHANTOM-BOUND-LOBE (fixed 2026-12-12; ARCHITECTURE_PLAN Layer 2 slice 5, found by reading) — the 500 Hz chirp tracker's multipath phantom bound was 30-40 % tight
+**Cause:** both phantom bounds (the tracker's tau / (2 kappa), the LTS prior's CP / (2 kappa)) took the
+correlation peak to move by the delay alone; overlapping main lobes put it up to ~0.6 lobe outside the
+paths, and the 500 Hz chirps' lobe is as wide as the 2 ms design delay. The production detector reads
+1.375 Hz phantoms on the 500 Hz OFDM chirp (bound 1.0) and 0.677 Hz on the MC-DPSK one (bound 0.5).
+**Fix:** one function, `sync::chirpPhantomBoundHz`, from the template's autocorrelation; each consumer
+states its delay (INV-CFO-PHANTOM-001). CTest `ChirpPhantom`.
+
 ### BUG-RX-SINK-SHUTDOWN-UAF (fixed 2026-12-12; Layer 5 audit, found by reading) — a station quitting while its receiver delivered a frame ran the delivery on freed objects
 **Cause:** the GUI and the TNC declare the modem before StationCore (and the GUI before its ProtocolEngine),
 so those die first while the modem's receive threads - stopped only in `~ModemEngine` - keep calling

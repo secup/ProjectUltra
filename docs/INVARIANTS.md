@@ -79,11 +79,13 @@ old-vs-new `SessionContext` driver over the same four cases (24 of 24 receive st
 
 **Implementation (4 stages):**
 ```
-1. Chirp coarse CFO → stored as last_cfo_ (±50 Hz range; on multipath a PHANTOM of up to
-   delay_spread / (2 kappa) Hz, kappa = 10 samples/Hz: ~2.4 Hz on ITU Moderate, 1 ms)
+1. Chirp coarse CFO → stored as last_cfo_ (±50 Hz range; on multipath a PHANTOM of about
+   delay_spread / (2 kappa) Hz, kappa = 10 samples/Hz: ~2.4 Hz on ITU Moderate, 1 ms; bounded by
+   sync::chirpPhantomBoundHz, INV-CFO-PHANTOM-001)
 2. LTS residual fix → K·r when the CFO prior is UNCERTIFIED, |r| > t sigma_r (t = t(n-1, 3 sigma))
-   and |r| - t sqrt(sigma_r^2 + sigma_D^2) <= B, B = CP / (2 kappa) the prior's phantom bound
-   (4.8 Hz wideband, 2.0 Hz at 500 Hz), sigma_D = 0.5 Hz the design channel's Doppler
+   and |r| - t sqrt(sigma_r^2 + sigma_D^2) <= B, B the prior's phantom bound (the chirp's bound
+   over delays <= CP, INV-CFO-PHANTOM-001: 4.9 Hz wideband, 2.3 Hz at 500 Hz), sigma_D = 0.5 Hz the
+   design channel's Doppler
    (src/ofdm/lts_cfo_update.hpp); a CERTIFIED prior is never corrected
 3. Per-symbol CPE → derotates the channel estimate (phase only; freq_offset_hz is not changed)
 4. Feedback loop → propagates corrected CFO back to waveform and StreamingDecoder
@@ -97,7 +99,8 @@ Moderate QPSK R1/2 14.6 % FER vs 0.0 % with the true CFO). The decision depends 
 prior's STATE (certified or not) and the measurement's own significance.
 
 **2026-12-05 corollary (BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA):** never test the residual against the
-phantom bound without the reading's errors. The bound B = CP / (2 kappa) is the SUPPORT of the
+phantom bound without the reading's errors. The bound B (CP / (2 kappa) until 2026-12-12; the chirp's
+computed bound over delays <= CP since, INV-CFO-PHANTOM-001) is the SUPPORT of the
 uncertified prior (uniform, sigma = B / sqrt 3 - the same model that gives K); on ITU Poor every
 dominant-path switch is exactly B, so the measured r lands beyond B on half of those frames. The
 reading carries the LTS noise sigma_r AND the channel's own frequency over the pair (scale sigma_D,
@@ -212,12 +215,40 @@ descriptor) was never found at +7.3 Hz: mistimed fallback, group lost, resend re
 
 ---
 
+### INV-CFO-PHANTOM-001: the dual-chirp CFO phantom bound is computed from the chirp itself, one function for every consumer (2026-12-12)
+**Rule:** the multipath CFO phantom a dual chirp can read is bounded by `sync::chirpPhantomBoundHz(chirp,
+max_delay)` (`src/sync/chirp_phantom.cpp`): the matched filter's output on a two-path channel is
+R(l) + g e^{j phi} R(l - tau), R the production template's autocorrelation (edge ramps included); at
+each delay tau the peak's spread over gain ratio g and phase phi (which a fade may change between the
+up and the down chirp; the delay holds), worst over tau <= max_delay, over 2 kappa (kappa = fs x
+duration / sweep). No correlation floor: the step logic judges every reading the detector reports (a
+floor of 0.5 gives the same bound). Computed once per geometry and cached. Each consumer states its
+channel: the chirp tracker (INV-CFO-007, `StreamingDecoder::chirpPhantomBoundHz`, the tone-ACK CFO
+window) the 2 ms ITU Poor design delay - 4.9 Hz wideband, 1.40 Hz on the 500 Hz OFDM chirp, 0.69 Hz on
+the 500 Hz MC-DPSK chirp; the LTS stage's uncertified prior (`lts_cfo::uncertifiedPriorSigmaHz(B)` =
+B / sqrt 3) every delay its CP decodes - 4.9 Hz wideband (CP 96 = 2 ms), 2.3 Hz at 500 Hz (CP 192).
+
+**Why:** until 2026-12-12 there were two closed forms: tau / (2 kappa) in the tracker (4.8 / 1.0 /
+0.5 Hz) and CP / (2 kappa) in the LTS stage (4.8 / 2.0 Hz). Both take the peak to move by the delay
+alone. Two paths whose main lobes (fs / sweep samples wide) overlap sum to a peak OUTSIDE the paths -
+by up to ~0.6 of a lobe - and on the 500 Hz chirps the lobe (96 samples) is as wide as the design
+delay: the tracker's 500 Hz bounds were 30-40 % tight (a phantom read as a possible CFO step). A
+sinc-pulse model without the ramps over-bounds (5.4 / 1.8 / 0.9 Hz): only the production template's
+own autocorrelation gives the right number. Found by reading (ARCHITECTURE_PLAN Layer 2 slice 5).
+
+**Test:** CTest `ChirpPhantom`: the three production geometries (taken from the waveforms' own chirp
+configs) against a numpy reference of the ramped chirps (4.90 / 1.40 / 0.69 Hz, +-1 sample / 2 kappa),
+never below tau / (2 kappa), growing with the delay; the production detector
+(`ChirpSync::detectDualChirp`) on noiseless two-path dual chirps at zero CFO, each chirp with its own
+gain ratio and phase - no reading beyond the bound, and the worst reaches it. `LtsCfoUpdate` reads its
+supports from the function.
+
 ### INV-CFO-007: Beyond the chirp's multipath phantom bound, a reading is a false peak or a real change - never held forever (2026-12-01)
 
 **Rule:** a dual-chirp CFO reading is either within the multipath phantom bound of the truth
-(`signal_policy::chirpMultipathPhantomBoundHz`: design delay spread 2 ms x sweep rate / 2 = 4.8 Hz
-for the wideband chirp, 1.0 Hz for the 500 Hz OFDM chirp (500 ms), 0.5 Hz for the narrowband
-MC-DPSK handshake chirp (1 s)) or a false peak (anywhere in +-100 Hz). The drift
+(`sync::chirpPhantomBoundHz` at the 2 ms design delay, INV-CFO-PHANTOM-001: 4.9 Hz for the
+wideband chirp, 1.40 Hz for the 500 Hz OFDM chirp (500 ms), 0.69 Hz for the narrowband MC-DPSK
+handshake chirp (1 s)) or a false peak (anywhere in +-100 Hz). The drift
 clamp (`limitConnectedCFODrift`, INV-CFO-005/006) defends the tracked value against PHANTOMS, i.e.
 inside the bound. A reading beyond it is not one: it is a false peak (random from frame to frame)
 or a real change of the link's frequency (repeated on every frame: a receiver that retuned or
@@ -248,7 +279,7 @@ corrected its clock, an operator's clarifier, another transmitter). `CFOTracker`
   (`adoptDecodedStep`). The hypothesis is `lts_cfo::stepHypothesisHz`: the pair is evidence of a
   real frame (chi >= ln 1000), r is significant (|r| > t sigma_r) and beyond the prior's
   explanation, |r| - t sqrt(sigma_r^2 + sigma_D^2) > B, with B = 0 for a CERTIFIED prior and the
-  phantom support CP / (2 kappa) for an uncertified one - i.e. exactly the readings the LTS stage
+  phantom support (INV-CFO-PHANTOM-001, over delays <= CP) for an uncertified one - i.e. exactly the readings the LTS stage
   did not apply. Once per frame and decode hypothesis (a lone frame that is not a control frame can
   pay a 1-codeword control retry before its data decode); a frame that decoded never asks. Sites: the control-first frame
   (the burst descriptor: `retryControlFirstAtCfoStep`), every burst member

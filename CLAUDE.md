@@ -69,11 +69,14 @@ results; see docs/CHANGELOG.md):
 
 **OFDM CFO invariants (full detail: `docs/CFO_CORRECTION_FLOW.md`):**
 - Chirp CFO is coarse — on multipath a dominant-path switch between the up and down chirp
-  gives a PHANTOM of up to delay_spread/(2×10 samples/Hz) (~2.4 Hz on ITU Moderate)
+  gives a PHANTOM of about delay_spread/(2×10 samples/Hz) (~2.4 Hz on ITU Moderate), bounded by
+  `sync::chirpPhantomBoundHz` from the chirp's own autocorrelation (INV-CFO-PHANTOM-001: 4.9 Hz
+  wideband, 1.40 / 0.69 Hz on the 500 Hz OFDM / MC-DPSK chirps)
 - LTS residual CFO corrects an UNCERTIFIED prior (fresh chirp / revoked) when significant
   (|r| > t₍ₙ₋₁₎(3σ)·σ_r, `src/ofdm/lts_cfo_update.hpp`) and consistent with a phantom inside the
-  prior's support given the reading's errors (|r| − t·√(σ_r² + σ_D²) ≤ CP/(2κ) = 4.8 Hz wideband,
-  2.0 Hz at 500 Hz; σ_D = 0.5 Hz the design channel's Doppler; never a hard |r| bound,
+  prior's support given the reading's errors (|r| − t·√(σ_r² + σ_D²) ≤ B, the chirp's phantom bound
+  over delays ≤ CP = 4.9 Hz wideband, 2.3 Hz at 500 Hz, INV-CFO-PHANTOM-001; σ_D = 0.5 Hz the design
+  channel's Doppler; never a hard |r| bound,
   BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA); a CERTIFIED prior is never corrected.
   Never gate it on |CFO| magnitude or channel flatness (the 2026-11-08 BUG-LTS-CFO-SEED-GATE)
 - After demodulation, corrected CFO propagates back to cached `last_cfo_`
@@ -85,7 +88,7 @@ results; see docs/CHANGELOG.md):
   correction that moved it is mostly noise, and kept it was the next frame's prior (BUG-FAILED-FRAME-CFO-LATCH)
 - A burst that proves nothing never resets the CFO to 0 Hz: without a certificate the tracker
   restores the handshake's dual-chirp CFO (session reference, INV-CFO-006). 0 Hz on a 7 Hz link is
-  beyond the LTS correction's phantom bound (CP/(2 kappa): 4.8 Hz wideband, 2.0 Hz at 500 Hz) and killed the link (BUG-CFO-REVOKE-TO-ZERO)
+  beyond the LTS correction's phantom bound (4.9 Hz wideband, 2.3 Hz at 500 Hz) and killed the link (BUG-CFO-REVOKE-TO-ZERO)
 - "CFO measured" is a flag, never `|cfo| > ε`: a peer at 0 Hz is measured (BUG-PEER-CFO-ZERO-SENTINEL —
   the gates' fixed 7.3 Hz dial hid a 0 Hz session getting no CFO reference). Run CFO A/Bs at 0 Hz too
 - NEVER remove the feedback in `ofdm_chirp_waveform.cpp:process()` or the StreamingDecoder's (`cfo_tracker_.ingestPilotCfo` in `streaming_ofdm_decode.cpp` and `streaming_burst_interleave.cpp`) — without it, wrong chirp CFO re-injects every frame → progressive phase drift → CW failures

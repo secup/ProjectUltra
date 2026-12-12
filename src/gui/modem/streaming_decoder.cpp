@@ -17,6 +17,7 @@
 #include "streaming_buffer_policy.hpp"
 #include "streaming_decode_policy.hpp"
 #include "sync/signal_policy.hpp"
+#include "sync/chirp_phantom.hpp"
 #include "waveform/ofdm_chirp_waveform.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "ultra/logging.hpp"
@@ -72,12 +73,10 @@ size_t getOFDMControlFrameSamples(IWaveform* waveform,
 
 namespace {
 
-// The production chirp's multipath CFO phantom bound (signal_policy::chirpMultipathPhantomBoundHz:
-// 300 -> 2700 Hz in 500 ms, 4.8 Hz).
+// The production chirp's multipath CFO phantom bound (sync::chirpPhantomBoundHz, INV-CFO-PHANTOM-001:
+// 300 -> 2700 Hz in 500 ms, 4.9 Hz).
 float toneAckChirpPhantomBoundHz() {
-    const sync::ChirpConfig chirp{};
-    return sync::signal_policy::chirpMultipathPhantomBoundHz(chirp.f_start, chirp.f_end,
-                                                             chirp.duration_ms);
+    return sync::widebandChirpPhantomBoundHz();
 }
 
 using ultra::waveform::tone_burst_ack::kToneAckCfoAcquisitionHalfWidthHz;

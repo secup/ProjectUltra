@@ -37,18 +37,20 @@
 //   - UNCERTIFIED (a fresh dual-chirp estimate, or a revoked / rolled-back value): the
 //     dual-chirp gap estimator reads CFO from the up- and down-chirp correlation-peak
 //     POSITIONS. On multipath the dominant path can differ between the two chirps (they are
-//     ~0.6 s apart, longer than the coherence time on ITU Moderate), moving one peak by up to
-//     the delay spread tau: a phantom of up to tau / (2 kappa) Hz, kappa = fs / chirp_rate
-//     samples per Hz. Any link OFDM can decode has tau <= CP, so the phantom is bounded by
-//     CP / (2 kappa); a uniform (maximum-entropy) prior over that bound has
-//     sigma = CP / (2 kappa sqrt 3). MEDIUM CP 96, kappa 10: bound 4.8 Hz, sigma 2.77 Hz
-//     (measured phantoms: 2.4-3.1 Hz on ITU Moderate, 1 ms = 48 samples -> 2.4 Hz bound).
+//     ~0.6 s apart, longer than the coherence time on ITU Moderate), moving one peak by about
+//     the delay spread tau - a phantom of about tau / (2 kappa) Hz, kappa = fs / chirp_rate
+//     samples per Hz, more where the two paths' main lobes overlap (their sum peaks outside the
+//     paths). Any link OFDM can decode has tau <= CP, so the phantom is bounded by
+//     B = sync::chirpPhantomBoundHz(chirp, CP) (INV-CFO-PHANTOM-001, computed from the chirp's
+//     autocorrelation); a uniform (maximum-entropy) prior over that bound has sigma = B / sqrt 3.
+//     Wideband CP 96, kappa 10: bound 4.9 Hz, sigma 2.83 Hz (measured phantoms: 2.4-3.1 Hz on ITU
+//     Moderate, 1 ms = 48 samples -> 2.4 Hz).
 //     With R of order 0.1-0.5 Hz, K = 0.97-0.999: the LTS measurement takes over.
 //
 // Support (BUG-LTS-CFO-PHANTOM-BOUND-NO-SIGMA, 2026-12-05). The uncertified prior is uniform on
-// [-B, B], B = CP / (2 kappa) = sqrt(3) x its sigma (phantomBoundHz): the largest dominant-path
-// switch of any channel this waveform decodes. On the design channel, ITU Poor (two equal paths
-// 2 ms = CP apart), every switch IS the bound: the peak jumps 96 samples, 96 / 20 = 4.8 Hz. The
+// [-B, B], B = sqrt(3) x its sigma (phantomBoundHz): the largest dominant-path switch of any
+// channel this waveform decodes. On the design channel, ITU Poor (two equal paths 2 ms = CP apart),
+// a switch is about the bound: the peak jumps ~96 samples, 96 / 20 = 4.8 Hz (4.9 the worst). The
 // LTS does not read the CFO error alone: r = e + d + noise, with e the phantom (|e| <= B), d the
 // channel's own frequency over the pair - a fading path's phase moves by its Doppler between the two
 // LTS symbols - and noise of sigma_r. sigma_r comes from the spread ACROSS carriers, so it sees d
@@ -79,8 +81,9 @@
 // coherence-bandwidth ceiling) on a 2 ms channel. A bound from it would refuse the phantom there: a
 // channel-flatness gate, which BUG-LTS-CFO-SEED-GATE forbids. (3) tau_rms is not the maximum excess
 // delay the phantom scales with; their ratio depends on the unknown power-delay profile. So B is
-// the waveform's own decodability bound, tau <= CP: wideband CP 96 at kappa 10 -> 4.8 Hz (= the
-// ITU Poor design delay), 500 Hz CP 192 at kappa 48 -> 2.0 Hz.
+// the waveform's own decodability bound, tau <= CP: wideband CP 96 (= the ITU Poor design delay)
+// -> 4.9 Hz, 500 Hz CP 192 -> 2.3 Hz. (Until 2026-12-12 B was CP / (2 kappa), 4.8 and 2.0 Hz: it
+// left out the main lobes' overlap, which at 500 Hz - a 96-sample lobe - is most of a lobe.)
 //
 // Evidence. On noise the unit-phasor sum is complex Gaussian, so chi = |S|^2 / n ~ Exp(1); a
 // correction is only made when chi >= ln(1000) (false-correction probability 1e-3 per frame),
@@ -131,16 +134,14 @@ inline double residualSigmaHz(double coherence, int n, double symbol_seconds) {
     return std::sqrt(var_rad2) / (2.0 * M_PI * symbol_seconds);
 }
 
-// Prior sigma (Hz) of an UNCERTIFIED, dual-chirp-derived CFO: uniform over the multipath
-// phantom bound CP / (2 kappa), kappa = sample_rate / chirp_rate samples per Hz.
-inline double uncertifiedPriorSigmaHz(double cp_samples, double sample_rate, double f_start_hz,
-                                      double f_end_hz, double chirp_seconds) {
-    const double rate = std::abs(f_end_hz - f_start_hz) / chirp_seconds;  // Hz per second
-    if (!(rate > 0.0) || !(sample_rate > 0.0) || !(cp_samples > 0.0)) {
+// Prior sigma (Hz) of an UNCERTIFIED, dual-chirp-derived CFO: uniform over the chirp's multipath
+// phantom bound B (sync::chirpPhantomBoundHz over delays <= CP, INV-CFO-PHANTOM-001), B / sqrt 3.
+// No bound (a chirp that measures nothing): no information, +inf.
+inline double uncertifiedPriorSigmaHz(double phantom_bound_hz) {
+    if (!(phantom_bound_hz > 0.0) || !std::isfinite(phantom_bound_hz)) {
         return std::numeric_limits<double>::infinity();
     }
-    const double kappa = sample_rate / rate;  // samples of peak shift per Hz of CFO
-    return cp_samples / (2.0 * kappa * std::sqrt(3.0));
+    return phantom_bound_hz / std::sqrt(3.0);
 }
 
 // MMSE gain K = P / (P + R). prior 0 (certified) -> 0; prior +inf (no information) -> 1.

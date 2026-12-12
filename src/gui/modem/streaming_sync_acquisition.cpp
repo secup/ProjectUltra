@@ -5,7 +5,7 @@
 #include "sync/acquisition_mode.hpp"
 #include "streaming_decode_internal.hpp"  // FrameSampleRequirement
 #include "streaming_decode_policy.hpp"
-#include "sync/cfo_policy.hpp"             // chirp phantom bound
+#include "sync/chirp_phantom.hpp"          // chirp phantom bound
 #include "sync/light_sync_policy.hpp"      // light-LTS thresholds
 #include "sync/lts_pair_noise_law.hpp"     // the connected search's false-lock budget
 #include "sync/training_start_policy.hpp"  // classifyDetectedTrainingStart
@@ -68,16 +68,13 @@ size_t StreamingDecoder::chirpCfoPeakLeadSamples() const {
 
 float StreamingDecoder::chirpPhantomBoundHz() const {
     if (const auto* ofdm = dynamic_cast<const OFDMChirpWaveform*>(waveform_.get())) {
-        const auto& c = ofdm->getConfig();
-        return signal_policy::chirpMultipathPhantomBoundHz(c.chirp_f_start, c.chirp_f_end,
-                                                           c.chirp_duration_ms);
+        return static_cast<float>(
+            sync::chirpPhantomBoundHz(OFDMChirpWaveform::chirpConfigFor(ofdm->getConfig())));
     }
     if (const auto* mc = dynamic_cast<const MCDPSKWaveform*>(waveform_.get())) {
-        const auto& c = mc->getConfig();
-        return signal_policy::chirpMultipathPhantomBoundHz(c.chirp_f_start, c.chirp_f_end,
-                                                           c.chirp_duration_ms);
+        return static_cast<float>(sync::chirpPhantomBoundHz(mc->getConfig().getChirpConfig()));
     }
-    return signal_policy::kWidebandChirpPhantomBoundHz;
+    return sync::widebandChirpPhantomBoundHz();
 }
 
 void StreamingDecoder::armProvisionalBurstAirGate(uint64_t anchor_abs,
