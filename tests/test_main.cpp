@@ -13,10 +13,12 @@ namespace {
 void reportFailuresToStderr() {
 #if defined(_MSC_VER)
     _set_error_mode(_OUT_TO_STDERR);
+#if defined(_DEBUG)  // the _Crt* reports exist in the debug runtime only
     for (const int type : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
         _CrtSetReportMode(type, _CRTDBG_MODE_FILE);
         _CrtSetReportFile(type, _CRTDBG_FILE_STDERR);
     }
+#endif
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
 }
