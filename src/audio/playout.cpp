@@ -32,7 +32,9 @@ void Playout::startNext(SampleTime now, SampleTime end) {
         keyed_ = false;
         played_ = 0;
     }
-    if (!active_ || keyed_) return;
+    // After a release PTT stays down for at least the period that starts at it: every reported
+    // release is a falling edge the radio sees.
+    if (!active_ || keyed_ || now <= released_at_) return;
     // Card position of the first frame sample if nothing else held it back.
     const auto lead_in = static_cast<SampleTime>(current_.lead_in);
     const SampleTime wanted = current_.not_before - timing_.output_latency - lead_in;
@@ -59,7 +61,10 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
         if (played_ == current_.audio.size()) {
             report_.frame_start = audio_start_ + lead_in + timing_.output_latency;
             report_.frame_end = t + 1 + timing_.output_latency;
-            ptt_until_ = t + 1 + timing_.ptt_tail;
+            // The radio must stay keyed until the tail has passed its input: the audio gets
+            // there output_latency late, and the release command takes command_latency.
+            ptt_until_ =
+                t + 1 + timing_.output_latency + timing_.ptt_tail - timing_.command_latency;
         }
     }
 }
@@ -88,7 +93,10 @@ bool Playout::period(SampleTime now, std::span<float> played) {
     }
     // PTT falls at the first period start at or after the tail's end; the radio follows when
     // the command reaches it.
-    if (end >= ptt_until_) finish(end + timing_.command_latency);
+    if (end >= ptt_until_) {
+        released_at_ = end;
+        finish(end + timing_.command_latency);
+    }
     return true;
 }
 

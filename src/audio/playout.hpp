@@ -88,14 +88,15 @@ class Playout {
     SpscQueue<KeyDownReport> reports_;
     KeyDown current_;
     KeyDownReport report_{};
-    bool active_ = false;         // current_ holds a key-down
-    bool keyed_ = false;          // its PTT is up (Vox: its time has come)
-    bool reporting_ = false;      // report_ waits for room in reports_
-    SampleTime audio_start_ = 0;  // card position of current_.audio[0]
-    std::size_t played_ = 0;      // samples of current_ played
-    SampleTime ptt_until_ = 0;    // card position PTT may fall at
-    SampleTime deaf_from_ = 0;    // air time the receiver went deaf
-    SampleTime deaf_until_ = 0;   // air time it hears again (when not keyed)
+    bool active_ = false;          // current_ holds a key-down
+    bool keyed_ = false;           // its PTT is up (Vox: its time has come)
+    bool reporting_ = false;       // report_ waits for room in reports_
+    SampleTime audio_start_ = 0;   // card position of current_.audio[0]
+    std::size_t played_ = 0;       // samples of current_ played
+    SampleTime ptt_until_ = 0;     // card position PTT may fall at
+    SampleTime released_at_ = -1;  // card position PTT last fell at
+    SampleTime deaf_from_ = 0;     // air time the receiver went deaf
+    SampleTime deaf_until_ = 0;    // air time it hears again (when not keyed)
 };
 
 }  // namespace ultra::audio

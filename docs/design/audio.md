@@ -30,8 +30,9 @@ simulator stands in for both until then.
 - **PTT.** The command reaches the radio `command_latency` after it is asserted, and the relay and
   PA take `tx_delay` more before audio reaches the air. PTT rises at a period's start: the last
   one that still lets the frames start at `not_before`, or at once when none does. It falls at
-  the first period start at least `ptt_tail` after the last sample; the radio follows
-  `command_latency` later.
+  the first period start that lets the radio, `command_latency` later, release no earlier than
+  `ptt_tail` after the last sample reached its input (output latency included). After a release
+  PTT stays down for at least one period, so every reported release is an edge the radio sees.
 - **VOX.** The modem never asserts PTT. A VOX key-down begins with a lead-in (`tx::voxLeadIn`: a
   1500 Hz tone at the frame's peak, 5 ms ramps, `vox_attack` + 10 ms long) that keys the radio
   and whose start the radio swallows; Playout places it so the frames themselves start at
