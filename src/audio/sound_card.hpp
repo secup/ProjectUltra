@@ -25,6 +25,27 @@ class CardCallback {
     virtual bool period(std::span<const float> heard, std::span<float> played) = 0;
 };
 
+// The card's periods to the station, on the audio thread: a period of any other length than the
+// configured one is a gap the station's sample clock cannot see, so from the first, the station
+// never hears again and the transmitter is unkeyed - a counted fault, never a bridged gap.
+class CardPeriods {
+   public:
+    CardPeriods(CardCallback& callback, std::size_t period_samples)
+        : callback_(callback), period_samples_(period_samples) {}
+
+    // Fills `played` and returns the PTT.
+    bool run(std::span<const float> heard, std::span<float> played);
+
+    // Any thread: the malformed periods, counting every one after the first fault.
+    std::uint64_t badPeriods() const { return bad_.load(std::memory_order_relaxed); }
+
+   private:
+    CardCallback& callback_;
+    std::size_t period_samples_;
+    bool faulted_ = false;  // the audio thread's
+    std::atomic<std::uint64_t> bad_{0};
+};
+
 struct CardDevices {
     std::vector<std::string> capture;  // names, the system default first
     std::vector<std::string> playback;
@@ -65,7 +86,7 @@ class SoundCard {
     // The buffering each way, in samples: the card's own latency, a lower bound on the station's
     // (the driver and the radio add theirs).
     SampleTime bufferedSamples() const;
-    // Periods the backend delivered at another size, zero-filled and never given to the station.
+    // Periods the station never got (CardPeriods): from the first delivered at another size, all.
     std::uint64_t badPeriods() const;
     // The PTT line the station last returned (for a keying backend to follow).
     bool ptt() const;

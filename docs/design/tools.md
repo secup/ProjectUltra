@@ -125,6 +125,9 @@ station_live --self-test
 - **Latency.** Unset, each latency is the card's buffering (3 periods of 10 ms): an estimate.
   The radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and
   the protocol's guard absorbs it.
+- **A deaf receiver ends the run.** A lost card period or a dropped sample is terminal (the
+  receiver never hears again): the tool says so the moment its poll sees it, then ends as below
+  and exits 1.
 - **The end.** It stops answering (`StationCore::takeCalls(false)`), hangs up, and waits up to
   20 s for a call that was up to get its Disconnect on the air and for the transmitter to go
   quiet. It reports whether it ended cleanly, the card's bad periods and the receiver's dropped

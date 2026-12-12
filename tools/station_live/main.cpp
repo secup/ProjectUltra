@@ -105,12 +105,25 @@ class Station : public audio::CardCallback {
     engine::StationCore core;
 };
 
-void runFor(engine::StationCore& core, Watch& watch, double seconds) {
+// Whether the station can still hear: no card period lost, no sample dropped. Either is terminal
+// (CardPeriods, StationCore::droppedSamples): the receiver never hears again.
+bool hearing(const audio::SoundCard& card, const engine::StationCore& core) {
+    return card.badPeriods() == 0 && core.droppedSamples() == 0;
+}
+
+// Runs for `seconds`, or until the station goes deaf, said the moment it does. True if it ran.
+bool runFor(const audio::SoundCard& card, engine::StationCore& core, Watch& watch, double seconds) {
     const auto until = Clock::now() + std::chrono::duration<double>(seconds);
     while (Clock::now() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         watch.poll(core);
+        if (hearing(card, core)) continue;
+        std::cerr << "station_live: the receiver stopped (bad card periods " << card.badPeriods()
+                  << ", dropped samples " << core.droppedSamples()
+                  << "): no call can be heard; ending\n";
+        return false;
     }
+    return true;
 }
 
 // Stops answering and hangs up; a call that was up gets its Disconnect on the air. True when the
@@ -151,14 +164,16 @@ int live(const Plan& plan) {
     }
     if (plan.call) (void)station.core.call(*plan.call);
     Watch watch;
-    runFor(station.core, watch, plan.seconds);
-    const bool quiet = drain(station.core, watch);
+    const bool ran = runFor(*card, station.core, watch, plan.seconds);
+    // A dropped sample leaves the card running: the drain still sends our Disconnect. A lost card
+    // period stops the station's periods, so nothing more can go on the air.
+    const bool quiet = card->badPeriods() == 0 && drain(station.core, watch);
     card->stop();
     station.core.stop();
     std::cout << (quiet ? "ended cleanly" : "ended with a transmission cut off or unconfirmed")
               << "; bad periods " << card->badPeriods() << ", dropped samples "
               << station.core.droppedSamples() << "\n";
-    return quiet && card->badPeriods() == 0 && station.core.droppedSamples() == 0 ? 0 : 1;
+    return ran && quiet && hearing(*card, station.core) ? 0 : 1;
 }
 
 }  // namespace

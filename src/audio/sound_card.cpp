@@ -50,7 +50,8 @@ std::vector<std::string> namesOf(const std::vector<ma_device_info>& infos) {
 }  // namespace
 
 struct SoundCard::Impl {
-    Impl(CardCallback& station, std::size_t period) : callback(station), period_samples(period) {}
+    Impl(CardCallback& station, std::size_t period)
+        : periods(station, period), period_samples(period) {}
     ~Impl() {
         if (device_open) ma_device_uninit(device.get());
         if (context_open) ma_context_uninit(&context);
@@ -60,17 +61,11 @@ struct SoundCard::Impl {
 
     // miniaudio's audio thread: never allocates, locks or waits.
     void run(float* out, const float* in, ma_uint32 frames) {
-        const std::span<float> played(out, frames);
-        if (frames != period_samples) {
-            std::fill(played.begin(), played.end(), 0.0F);
-            bad.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        ptt.store(callback.period(std::span<const float>(in, frames), played),
+        ptt.store(periods.run(std::span<const float>(in, frames), std::span<float>(out, frames)),
                   std::memory_order_relaxed);
     }
 
-    CardCallback& callback;
+    CardPeriods periods;
     std::size_t period_samples;
     SampleTime buffered = 0;
     ma_context context{};
@@ -78,7 +73,6 @@ struct SoundCard::Impl {
     std::unique_ptr<ma_device> device = std::make_unique_for_overwrite<ma_device>();
     bool context_open = false;
     bool device_open = false;
-    std::atomic<std::uint64_t> bad{0};
     std::atomic<bool> ptt{false};
 };
 
@@ -90,6 +84,14 @@ void onPeriod(ma_device* device, void* out, const void* in, ma_uint32 frames) {
 }
 
 }  // namespace
+
+bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
+    faulted_ = faulted_ || heard.size() != period_samples_ || played.size() != period_samples_;
+    if (!faulted_) return callback_.period(heard, played);
+    std::fill(played.begin(), played.end(), 0.0F);
+    bad_.fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
 
 std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
                                           const std::string& wanted, std::string& error) {
@@ -191,7 +193,7 @@ SampleTime SoundCard::bufferedSamples() const {
 }
 
 std::uint64_t SoundCard::badPeriods() const {
-    return impl_->bad.load(std::memory_order_relaxed);
+    return impl_->periods.badPeriods();
 }
 
 bool SoundCard::ptt() const {
