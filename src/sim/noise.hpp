@@ -14,4 +14,10 @@ double noisePowerInBand(double sigma, double bandwidth_hz);
 // sigma = 2 A 10^(-snr_db / 20).
 double noiseSigmaForSnr(double snr_db, double pep_amplitude);
 
+// The amplitude gain that puts a transmitter of output PEP amplitude pep_amplitude at snr_db over
+// a receiver's noise floor of standard deviation noise_sigma: the inverse of noiseSigmaForSnr,
+// g = sigma 10^(snr_db / 20) / (2 A). A receiver's floor is set once; every path into it takes
+// its own gain.
+double pathGainForSnr(double snr_db, double pep_amplitude, double noise_sigma);
+
 }  // namespace ultra::sim

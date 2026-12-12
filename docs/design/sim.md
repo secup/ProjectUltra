@@ -27,8 +27,10 @@ Built in this order, each with its tests:
 3. `fading_tap`, `path`: Watterson fading (ITU-R F.1487) and the dial offset on the analytic
    signal.
 4. `transmitter`: the analytic signal once per sender, the radio's ALC and PA.
-5. The clock resampler, IF filter, RX gain, half-duplex blanking, VOX.
-6. The channel server and the virtual sound device on the sample clock.
+5. `receiver`, `if_filter`: the noise floor, the IF filter, the RX gain and the card's full
+   scale, zeros while keyed.
+6. Keying (PTT and VOX, T/R timing) and the sound card's clock (`dsp::Resampler`).
+7. The channel server and the virtual sound device on the sample clock.
 
 ## The SNR scale
 
@@ -41,8 +43,8 @@ noise of standard deviation `sigma` at 48 kHz:
 - The noise spreads sigma^2 over 0..24 kHz, so 3000 Hz holds sigma^2 * 3000 / 24000 = sigma^2 / 8.
 - SNR = (A^2 / 2) / (sigma^2 / 8) = 4 A^2 / sigma^2, so sigma = 2 A 10^(-SNR / 20).
 
-The receiver's noise is set once from the dial SNR of a reference path; every other path's gain
-follows from its own SNR against that floor.
+A receiver's noise floor is set once; each path into it takes the gain that puts its sender at
+its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
 
 ## Fading (ITU-R F.1487 Watterson model)
 
@@ -73,6 +75,19 @@ follows from its own SNR against that floor.
   threshold.
 - Both act as one real gain on the envelope; the phase passes untouched.
 
+## Receiver
+
+- The order is the radio's: antenna (sum of paths plus the noise floor), IF filter, audio gain,
+  the sound card's clip at +-1.
+- The IF filter is stated by its -6 dB edges, as radios state theirs. It is a Kaiser-windowed
+  ideal band filter, flat within 60 dB (`kIfStopbandDb`, a radio's ultimate rejection) from half
+  a transition inside each edge, and that far down from half a transition outside. Its length
+  grows until the measured response keeps the promise (1250-1750 Hz with a 100 Hz transition:
+  ~1700 taps, 18 ms of delay; `latencySamples()` carries it).
+- While keyed, the antenna is disconnected (the filter sees zeros) and the audio is muted
+  (the card hears exact zeros). The noise is drawn on every sample anyway, so its realisation
+  depends on the sample index alone, never on when the station transmits.
+
 ## Invariants
 
 - Same seed, same channel: the generator is portable, and each random stream is a named child
@@ -87,4 +102,6 @@ the noise level in 3 kHz against the SNR formula; tap power, Rayleigh envelope a
 autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) within standard-error bounds; a path's tone
 response against `frequencyResponse` (exact on analytic input); chunk invariance; the
 transmitter's quiet pass-through, overdrive held at the output PEP, and its ALC attack and release
-time constants.
+time constants; the IF filter's promise (and the shortest length keeping it), its -6 dB edges
+and its stopbands through the receiver; the noise floor at the RX gain; the gain and the card's
+clip; zeros while keyed; the noise realisation independent of keying.
