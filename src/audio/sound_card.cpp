@@ -95,11 +95,13 @@ bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
 
 std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
                                           const std::string& wanted, std::string& error) {
-    const auto exact = std::find(names.begin(), names.end(), wanted);
-    if (exact != names.end()) return static_cast<std::size_t>(exact - names.begin());
+    // The exact names, else the names holding it: one, or the choice is the operator's to make.
     std::vector<std::size_t> matches;
     for (std::size_t i = 0; i < names.size(); ++i)
-        if (names[i].find(wanted) != std::string::npos) matches.push_back(i);
+        if (names[i] == wanted) matches.push_back(i);
+    if (matches.empty())
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (names[i].find(wanted) != std::string::npos) matches.push_back(i);
     if (matches.size() == 1) return matches.front();
     error = matches.empty() ? "no sound device matches \"" + wanted + "\" (list them with --list)"
                             : "\"" + wanted + "\" matches several sound devices:";

@@ -23,6 +23,11 @@ ULTRA_TEST(aDeviceNameMustMeanOneDevice) {
           error.find("Speakers (Realtek)") != std::string::npos);
     error.clear();
     CHECK(!pickCardDevice(names, "Headset", error) && !error.empty());
+    // Two devices of one name: refused whichever is listed first, never the first taken.
+    const std::vector<std::string> twins{"USB Audio CODEC", "Speakers (USB Audio CODEC)",
+                                         "USB Audio CODEC"};
+    error.clear();
+    CHECK(!pickCardDevice(twins, "USB Audio CODEC", error) && !error.empty());
 }
 
 namespace {

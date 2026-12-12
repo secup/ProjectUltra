@@ -230,12 +230,15 @@ bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<flo
     const SampleTime start = card_now.load(std::memory_order_relaxed);
     const SampleTime end = start + static_cast<SampleTime>(heard.size());
     receiveInline(start, heard);
+    const std::uint64_t sent_commands = commands_sent.load(std::memory_order_acquire);
     items.clear();
     while (!held.empty() && held.front().at <= end) {
         items.push_back(std::move(held.front()));
         held.pop_front();
     }
     controlStep(items, end, end);
+    jobs_left.store(calls->nextJobAt().has_value(), std::memory_order_release);
+    commands_done.store(sent_commands, std::memory_order_release);
     const bool ptt = playout.period(start, played);
     card_now.store(end, std::memory_order_release);
     return ptt;
@@ -278,6 +281,20 @@ bool StationCore::takeCalls(bool on) {
 
 bool StationCore::transmitting() const {
     return impl_->playout.busy();
+}
+
+bool StationCore::settled() const {
+    const Impl& s = *impl_;
+    // In this order: a job leaves session for Playout before control publishes jobs_left.
+    if (s.commands_done.load(std::memory_order_acquire) !=
+        s.commands_sent.load(std::memory_order_acquire))
+        return false;
+    if (s.jobs_left.load(std::memory_order_acquire) || s.playout.busy()) return false;
+    // A sample handed to the card at position p is on the air by p + output latency; the card
+    // reaching the release that much later has played every sample before it.
+    const SampleTime released = s.playout.lastReleased();
+    return released < 0 || s.card_now.load(std::memory_order_acquire) >=
+                               released + s.settings.keying.output_latency;
 }
 
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period) {

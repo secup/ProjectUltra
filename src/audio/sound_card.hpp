@@ -51,8 +51,9 @@ struct CardDevices {
     std::vector<std::string> playback;
 };
 
-// Which of `names` the operator meant by `wanted` (not empty): the exact name, else the one name
-// holding it; none, and `error` naming the candidates, when no name or several do.
+// Which of `names` the operator meant by `wanted` (not empty): the one name equal to it, else the
+// one name holding it; none, and `error` naming the candidates, when no name or several do (two
+// devices may share a name).
 std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
                                           const std::string& wanted, std::string& error);
 

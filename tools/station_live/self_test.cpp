@@ -44,6 +44,10 @@ int selfTest() {
     expect(planOf({"--me", "VE2ABC", "--vox-hang-ms", "2530", "--rx-recovery-ms", "20"}, error)
                .has_value(),
            "a deaf-after of 2550 ms");
+    // 2530.03125 + 19.96875 = 2550 ms, but 121441.5 and 958.5 samples each round up: one over.
+    expect(
+        refused({"--me", "VE2ABC", "--vox-hang-ms", "2530.03125", "--rx-recovery-ms", "19.96875"}),
+        "a deaf-after past 2550 ms once rounded to samples");
     expect(refused({"--me", "VE2ABC", "--input-latency-ms", "nan"}), "a non-finite latency");
     expect(refused({"--me", "VE2ABC", "--input-latency-ms", "900", "--output-latency-ms", "900"}),
            "latencies past the answer envelope");

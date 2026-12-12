@@ -98,8 +98,9 @@ bool timingOf(const Reader& r, Timing& t) {
         !r.within("input-latency-ms", 0.0, 1000.0, t.input_ms) ||
         !r.within("output-latency-ms", 0.0, 1000.0, t.output_ms))
         return false;
-    // The radio's deaf-after, as the frames carry it: at most 2550 ms.
-    if (t.hang_ms + t.recovery_ms > 2550.0) {
+    // The radio's deaf-after, as the frames carry it: at most 2550 ms - in the samples the station
+    // will use, each rounded on its own.
+    if (samplesOfMs(t.hang_ms) + samplesOfMs(t.recovery_ms) > SampleTime{2550} * 48) {
         r.error = "--vox-hang-ms plus --rx-recovery-ms must not exceed 2550";
         return false;
     }

@@ -86,6 +86,7 @@ struct End {
     bool up = false;
     int connects = 0;
     bool failed = false;
+    SampleTime last_sent = -1;  // the last FrameSent's end
 
     void take(StationCore& core) {
         std::array<StationEvent, 16> events{};
@@ -95,6 +96,7 @@ struct End {
                 up = event.kind == StationEventKind::Connected ||
                      (up && event.kind != StationEventKind::Disconnected);
                 failed = failed || event.kind == StationEventKind::CallFailed;
+                if (event.kind == StationEventKind::FrameSent) last_sent = event.at;
             }
         }
     }
@@ -122,6 +124,18 @@ ULTRA_TEST(twoThreadedStationsConnect) {
     CHECK(end_a.up && end_b.up && end_a.connects == 1 && end_b.connects == 1);
     CHECK(!end_a.failed && !end_b.failed);
     CHECK(a.core.droppedSamples() == 0 && b.core.droppedSamples() == 0);
+    // The hang-up: settled only once its Disconnect has played out and the radio released.
+    const SampleTime before = end_a.last_sent;
+    CHECK(a.core.hangUp());
+    CHECK(!a.core.settled());
+    bool settled = false;
+    while (air.now() < SampleTime{60} * 48000 && !settled && !a.stuck) {
+        air.run(480);
+        end_a.take(a.core);
+        settled = a.core.settled();
+    }
+    CHECK(settled && end_a.last_sent > before);
+    CHECK(a.core.now() >= end_a.last_sent + 2400);  // the release: command latency after it
     a.core.stop();
     a.core.stop();  // twice is harmless; b stops in its destructor
 }

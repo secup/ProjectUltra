@@ -37,7 +37,8 @@ struct RxItem {
     std::optional<rx::RxEvent> event;
     SampleTime decided_through = 0;
     SampleTime at = 0;
-    // The progress item's alone: queued after its push's events, it proves they all reached control.
+    // The progress item's alone: queued after its push's events, it proves they all reached
+    // control.
     SampleTime consumed = 0;
 };
 
@@ -118,6 +119,7 @@ struct StationCore::Impl {
     std::atomic<SampleTime> control_card{0};      // the card position of control's last step
     std::atomic<std::uint64_t> commands_sent{0};  // commands queued by the frontend
     std::atomic<std::uint64_t> commands_done{0};  // commands control has carried out
+    std::atomic<bool> jobs_left{false};           // session held a job after control's last step
     std::jthread receiver_thread;
     std::jthread control_thread;
 };

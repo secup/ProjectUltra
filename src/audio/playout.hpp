@@ -95,6 +95,9 @@ class Playout {
     // `period_start` - nothing holds the transmitter, and PTT has had its low period since the
     // last release.
     bool readyToKey(SampleTime period_start) const;
+    // Any thread: the air time the radio last released (KeyDownReport::released); -1 before any.
+    // Set before busy() turns false.
+    SampleTime lastReleased() const { return last_released_.load(std::memory_order_acquire); }
 
     static constexpr std::size_t kDeafSpans = 8;
 
@@ -125,6 +128,7 @@ class Playout {
     std::size_t played_ = 0;                   // samples of current_ played
     SampleTime ptt_until_ = 0;                 // card position PTT may fall at
     std::atomic<SampleTime> released_at_{-1};  // card position PTT last fell at
+    std::atomic<SampleTime> last_released_{-1};
     std::array<DeafSpan, kDeafSpans> deaf_{};  // a ring; deaf_last_ is the newest
     std::size_t deaf_last_ = 0;
 };

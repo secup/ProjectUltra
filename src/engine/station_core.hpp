@@ -98,6 +98,10 @@ class StationCore {
 
     // Any thread: a key-down is on the air or waiting in the playout.
     bool transmitting() const;
+    // Any thread: every command so far carried out, nothing left to send, and the card past the
+    // radio's last release - its last frame has left the card and the transmitter is down. What a
+    // frontend waits for after hangUp() before it stops the card.
+    bool settled() const;
 
     // Frontend, one thread: moves the events since the last poll into `events`; returns how many.
     std::size_t poll(std::span<StationEvent> events);

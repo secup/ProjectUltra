@@ -70,7 +70,6 @@ const char* kindName(engine::StationEventKind kind) {
 // The events so far, printed; what they say of the call.
 struct Watch {
     bool connected = false;
-    int sent = 0;
 
     void poll(engine::StationCore& core) {
         std::vector<engine::StationEvent> events(64);
@@ -89,7 +88,6 @@ struct Watch {
                       << " Hz";
         }
         std::cout << "\n" << std::flush;
-        sent += event.kind == Kind::FrameSent ? 1 : 0;
         connected =
             event.kind == Kind::Connected || (connected && event.kind != Kind::Disconnected);
     }
@@ -127,18 +125,16 @@ bool runFor(const audio::SoundCard& card, engine::StationCore& core, Watch& watc
 }
 
 // Stops answering and hangs up; a call that was up gets its Disconnect on the air. True when the
-// station went quiet with nothing cut off, within 20 s.
+// station settled - the hang-up carried out, its Disconnect played out, the radio released -
+// within 20 s.
 bool drain(engine::StationCore& core, Watch& watch) {
-    const bool was_connected = watch.connected;
-    const int sent_before = watch.sent;
     (void)core.takeCalls(false);
     (void)core.hangUp();
     const auto until = Clock::now() + std::chrono::seconds(20);
     while (Clock::now() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         watch.poll(core);
-        const bool disconnect_sent = !was_connected || watch.sent > sent_before;
-        if (disconnect_sent && !core.transmitting()) return true;
+        if (core.settled()) return true;
     }
     return false;
 }

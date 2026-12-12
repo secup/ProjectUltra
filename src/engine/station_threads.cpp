@@ -115,6 +115,7 @@ void StationCore::Impl::controlThreaded() {
     controlStep(items, card, card + 2 * period_size);
     // Published once the step is done: what caughtUp() compares.
     control_through.store(through, std::memory_order_release);
+    jobs_left.store(calls->nextJobAt().has_value(), std::memory_order_release);
     commands_done.store(sent_commands, std::memory_order_release);
     control_card.store(card, std::memory_order_release);
 }

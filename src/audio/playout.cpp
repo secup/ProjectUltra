@@ -95,6 +95,7 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
 
 void Playout::finish(SampleTime released) {
     report_.released = released;
+    last_released_.store(released, std::memory_order_release);
     report_.hears_again = released + timing_.rx_recovery;
     report_.spent = std::move(current_.audio);
     deaf_[deaf_last_].until = report_.hears_again;
