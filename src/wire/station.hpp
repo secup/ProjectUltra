@@ -2,8 +2,8 @@
 
 // Station addressing. A frame names its stations by 24-bit callsign hashes, and every CRC on the
 // air is seeded from the sender's and the receiver's: a frame of another pair of stations, or of
-// another wire version, fails the check exactly as noise does (false accept 2^-32), without
-// spending a byte on addresses in a data frame.
+// another wire version, fails the check exactly as noise does (false accept 2^-32 per check),
+// without spending a byte on addresses in a data frame.
 
 #include <array>
 #include <cstddef>
@@ -17,16 +17,22 @@ namespace ultra::wire {
 // versions never act on each other's frames.
 inline constexpr std::uint8_t kWireVersion = 1;
 
-// A callsign: 1..10 characters of A-Z, 0-9 and '/', upper case on the air.
-inline constexpr std::size_t kMaxCallsignChars = 10;
+// A callsign: a base of 3..11 characters of A-Z, 0-9 and '/', and an optional SSID 0..15
+// ("K1ABC-10"). On the air it takes 10 bytes: 6 bits per character, then 4 for the SSID.
+inline constexpr std::size_t kMinCallsignChars = 3;
+inline constexpr std::size_t kMaxCallsignChars = 11;
+inline constexpr std::uint8_t kMaxSsid = 15;
+inline constexpr std::size_t kCallsignBytes = 10;
 
-// A valid callsign's text, upper case, NUL-padded.
+// A valid callsign: its base upper case and NUL-padded, and its SSID (0: none).
 struct Callsign {
     std::array<char, kMaxCallsignChars> chars;
+    std::uint8_t ssid;
     friend bool operator==(const Callsign&, const Callsign&) = default;
 };
 
-// The callsign of a text, case-folded; empty when the text is not a valid callsign.
+// The callsign of a text ("ve2abc", "K1ABC-10"), case-folded; empty when the text is not a valid
+// callsign. "-0" is refused: SSID 0 is written without a suffix.
 std::optional<Callsign> makeCallsign(std::string_view text);
 
 // A station's 24-bit address. Two values are reserved: 0 (none) and 0xFFFFFF (every station).
