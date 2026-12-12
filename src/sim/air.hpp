@@ -40,6 +40,18 @@ struct PairConfig {
     std::optional<FadingProfile> fading = std::nullopt;
 };
 
+// What the air did to one sender's signal on its way to one receiver: the truth that estimators
+// are tested against.
+struct LinkTruth {
+    double snr_db;          // the sender's output PEP over the receiver's noise in 3 kHz
+    double dial_offset_hz;  // the receiver hears the sender this far up
+    // The sample the sender's software plays at card position k is heard by the receiver's
+    // software at card position clock_ratio * k + offset_samples (the first ray).
+    double clock_ratio;
+    double offset_samples;
+    std::optional<FadingProfile> fading;
+};
+
 class Air {
    public:
     // clients[i] is station i's software; it must outlive the Air.
@@ -60,13 +72,17 @@ class Air {
 
     const VirtualCard& card(std::size_t station) const;
 
+    // The truth of a pair that hears each other; the pair must be listed.
+    LinkTruth truth(std::size_t from, std::size_t to) const;
+
    private:
     struct Station;
     struct Link {
-        std::size_t from;
-        std::size_t to;
+        PairConfig pair;
         Path path;
     };
+
+    const Link* link(std::size_t from, std::size_t to) const;
 
     void runBlock(std::size_t samples);
 

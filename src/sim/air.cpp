@@ -66,7 +66,7 @@ Air::Air(std::span<const StationConfig> stations, std::span<const PairConfig> pa
             .dial_offset_hz = from.dial_error_hz - to.dial_error_hz};
         const std::string name =
             "path " + std::to_string(pair.from) + "->" + std::to_string(pair.to);
-        links_.push_back({pair.from, pair.to, Path(config, random.child(name))});
+        links_.push_back({pair, Path(config, random.child(name))});
     }
 }
 
@@ -96,8 +96,8 @@ void Air::runBlock(std::size_t samples) {
         }
     }
     for (Link& link : links_) {
-        const Station& from = *stations_[link.from];
-        Station& to = *stations_[link.to];
+        const Station& from = *stations_[link.pair.from];
+        Station& to = *stations_[link.pair.to];
         for (std::size_t n = 0; n < samples; ++n)
             to.antenna[n] += static_cast<double>(link.path.step(from.analytic[n]));
     }
@@ -111,11 +111,36 @@ void Air::runBlock(std::size_t samples) {
     now_ += static_cast<SampleTime>(samples);
 }
 
-const Path* Air::path(std::size_t from, std::size_t to) const {
-    for (const Link& link : links_) {
-        if (link.from == from && link.to == to) return &link.path;
+const Air::Link* Air::link(std::size_t from, std::size_t to) const {
+    for (const Link& candidate : links_) {
+        if (candidate.pair.from == from && candidate.pair.to == to) return &candidate;
     }
     return nullptr;
+}
+
+const Path* Air::path(std::size_t from, std::size_t to) const {
+    const Link* found = link(from, to);
+    return found != nullptr ? &found->path : nullptr;
+}
+
+LinkTruth Air::truth(std::size_t from, std::size_t to) const {
+    const Link* found = link(from, to);
+    assert(found != nullptr);
+    const Station& sender = *stations_[from];
+    const Station& receiver = *stations_[to];
+    // Card position k leaves on the air at k / (1 + e_s), the transmitter and the receiver's IF
+    // filter delay it, and the receiving card reads air position a at a (1 + e_r), behind its
+    // input buffer.
+    const double sender_rate = 1.0 + sender.card.clockPpm() * 1e-6;
+    const double receiver_rate = 1.0 + receiver.card.clockPpm() * 1e-6;
+    const auto air_delay = static_cast<double>(sender.transmitter.latencySamples() +
+                                               receiver.receiver.latencySamples());
+    return {.snr_db = found->pair.snr_db,
+            .dial_offset_hz = sender.dial_error_hz - receiver.dial_error_hz,
+            .clock_ratio = receiver_rate / sender_rate,
+            .offset_samples = air_delay * receiver_rate +
+                              static_cast<double>(receiver.card.inputLatencySamples()),
+            .fading = found->pair.fading};
 }
 
 const VirtualCard& Air::card(std::size_t station) const {
