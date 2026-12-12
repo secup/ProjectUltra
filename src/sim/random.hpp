@@ -1,6 +1,7 @@
 #pragma once
 
-// A portable random generator: xoshiro256** (Blackman and Vigna) seeded through splitmix64.
+// A portable random generator: xoshiro256** (Blackman and Vigna) seeded through base's
+// splitmix64Next.
 // Standard library distributions differ between implementations, so a seed would name a
 // different channel on each platform; these draws are the same everywhere.
 

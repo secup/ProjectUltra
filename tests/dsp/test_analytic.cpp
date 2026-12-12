@@ -1,11 +1,12 @@
 #include <cmath>
+#include <cstdint>
 #include <numbers>
-#include <random>
 #include <vector>
 
 #include "base/units.hpp"
 #include "check.hpp"
 #include "dsp/analytic.hpp"
+#include "uniform.hpp"
 
 namespace ultra::dsp {
 
@@ -43,11 +44,10 @@ ToneResponse toneResponse(double frequency_hz) {
 }  // namespace
 
 ULTRA_TEST(analyticRealPartIsDelayedInput) {
-    std::mt19937 rng(23);
-    std::uniform_real_distribution<float> uniform(-1.0f, 1.0f);
+    std::uint64_t seed = 23;
     std::vector<float> input(20000);
     for (float& sample : input)
-        sample = uniform(rng);
+        sample = test::uniformSample(seed);
     AnalyticFilter filter(kDesign, kSampleRateHz);
     std::vector<Complex> output(input.size());
     filter.process(input, output);

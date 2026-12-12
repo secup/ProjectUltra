@@ -2,17 +2,11 @@
 
 #include <cmath>
 
+#include "base/splitmix64.hpp"
+
 namespace ultra::sim {
 
 namespace {
-
-std::uint64_t splitmix64(std::uint64_t& x) {
-    x += 0x9e3779b97f4a7c15ULL;
-    std::uint64_t z = x;
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-    return z ^ (z >> 31);
-}
 
 std::uint64_t rotl(std::uint64_t x, int k) {
     return (x << k) | (x >> (64 - k));
@@ -33,12 +27,12 @@ std::uint64_t hashName(std::string_view name) {
 Random::Random(std::uint64_t seed) : seed_(seed), state_{} {
     std::uint64_t x = seed;
     for (std::uint64_t& word : state_)
-        word = splitmix64(x);
+        word = splitmix64Next(x);
 }
 
 Random Random::child(std::string_view name) const {
     std::uint64_t x = seed_ ^ hashName(name);
-    return Random(splitmix64(x));
+    return Random(splitmix64Next(x));
 }
 
 std::uint64_t Random::next() {
