@@ -22,16 +22,20 @@ robust receiver; OFDM members (M4) join the same steps.
     judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when
     detected, and a pending one is re-targeted until its first shape is tried. Re-trying a tried
     one would join its held reception with itself, so set it before the frame can arrive: a
-    station sets its reply's acceptance when it sends. Held receptions whose chirp started before
-    `from` are forgotten (below).
+    station sets its reply's acceptance when it sends. Each call opens an epoch: refused
+    receptions join only within theirs (below).
   - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
     event, so a frame expected by then with no event is missing, not late. It is the earliest
     pending chirp, or the last decided step less the detection span (a chirp is reported within
     one dual chirp of its end). It never decreases.
-  - `decisionLag()`: a frame whose last symbol ends at stream sample e has had its event by the
-    push that takes the stream to e + decisionLag(): the analytic filter's delay, one 1024-sample
-    decision step, and a sample for the frame's fractional start (about 1.7k samples). Stream
-    samples only: the decode's CPU time is the caller's bound.
+  - `decisionLag()`: a frame accepted as a shape whose last symbol ends at stream sample e has had
+    its event by the push that takes the stream to e + decisionLag(): the analytic filter's delay,
+    one 1024-sample decision step, and a sample for the frame's fractional start (about 1.7k
+    samples). Three different promises: an accepted frame's event by its end + decisionLag(); a
+    refused frame's `FrameFailed` only once its longest shape has been tried (a short DBPSK frame
+    waits for the long 16-FSK shape's span, 81,920 samples more); and whether a frame is missing,
+    which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
+    bound.
 
 ## The robust receiver
 
@@ -120,11 +124,14 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   mean |LLR|, a seq-differing Connect matched 23 at 0.45 (two-copy threshold), 169 at 1 and all at
   4. A match only proposes a join and the CRC judges it, but a foreign copy in a join dilutes it:
   two true copies at 0.45 decoded 4 of 60, and 0 of 60 with a seq-differing third.
-- **Held receptions end with their acceptance.** `setAcceptance(accepts, from)` forgets those
-  whose chirp started before `from`: they were refused while the station expected something else
-  (an ended call), and joined with the next exchange's frames they only dilute. Open: a station
-  that stays idle keeps one acceptance, so a failed call's copies can meet the same caller's next
-  call (a new seq); the CRC still judges, and session's seq rule refuses a decode of the old one.
+- **Held receptions join only within their acceptance.** Each `setAcceptance` opens an epoch, and
+  a frame takes the epoch of the acceptance in force at its chirp. Its refused readings join, and
+  count against the 3 per shape, only within that epoch: frames refused while the station expected
+  something else (an ended call) only dilute the next exchange's. A frame refused late, after the
+  acceptance changed, still holds under its own epoch (Codex found the call-time cut missed it).
+  An epoch no pending or future frame can belong to is forgotten. Open: a station that stays idle
+  keeps one acceptance, so a failed call's copies can meet the same caller's next call (a new
+  seq); the CRC still judges, and session's seq rule refuses a decode of the old one.
 - **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
   after four Connects is the operator's to retry); one extra decode per refused shape, only when
   something matches. The CRC judges every decode.
@@ -194,10 +201,11 @@ the stream and again after B's chirp is detected: both decode; set just after it
 A frame's event has come by its last symbol's end plus decisionLag(), for both shapes at two
 offsets within a step (removing the step from the lag fails it). One 16-FSK frame sent three
 times at -15 dB decodes at its second copy joined with the first; with a new acceptance from the
-second copy's chirp it decodes at the third, joined with the second only.
+second copy's chirp, set before the stream, while the first copy is pending or at the second's
+chirp, it decodes at the third, joined with the second only.
 Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
 already reported, it never decreases, and it passes every frame once the stream goes on.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a join takes the matching held
-receptions of its shape only, and forget drops them; forgetBefore drops the earlier ones of
-every shape.
+receptions of its shape only, and forget drops them; receptions join only within their epoch,
+whose capacity is its own, and forgetEpochsBefore drops the earlier epochs.

@@ -99,16 +99,16 @@ ULTRA_TEST(joinAddsTheMatchingHeldReceptions) {
     CopyCombiner combiner;
     for (int copy = 0; copy < 5; ++copy) {
         const std::vector<float> llrs = reception(bits, 0.5, random);
-        combiner.hold(0, copy, symbolsOf(llrs), llrs);
+        combiner.hold(0, 0, symbolsOf(llrs), llrs);
     }
     const std::vector<float> other = reception(randomBits(12), 0.5, random);
-    combiner.hold(0, 5, symbolsOf(other), other);  // a different frame, now among the newest three
+    combiner.hold(0, 0, symbolsOf(other), other);  // a different frame, now among the newest three
     const std::vector<float> elsewhere = reception(bits, 0.5, random);
-    combiner.hold(1, 6, symbolsOf(elsewhere), elsewhere);  // the same frame read as another shape
+    combiner.hold(1, 0, symbolsOf(elsewhere), elsewhere);  // the same frame read as another shape
 
     const std::vector<float> fresh = reception(bits, 0.5, random);
     const phy::SoftSymbols symbols = symbolsOf(fresh);
-    const std::optional<JoinedCopies> joined = combiner.join(0, symbols, fresh);
+    const std::optional<JoinedCopies> joined = combiner.join(0, 0, symbols, fresh);
     CHECK(joined.has_value());
     if (!joined) return;
     CHECK(joined->held_ids.size() == 2);  // the two of the newest three that are this frame
@@ -118,32 +118,32 @@ ULTRA_TEST(joinAddsTheMatchingHeldReceptions) {
     CHECK(added != 0.0);
 
     combiner.forget(joined->held_ids);
-    CHECK(!combiner.join(0, symbols, fresh).has_value());
-    CHECK(combiner.join(1, symbols, fresh).has_value());
+    CHECK(!combiner.join(0, 0, symbols, fresh).has_value());
+    CHECK(combiner.join(1, 0, symbols, fresh).has_value());
 }
 
-// forgetBefore drops the receptions whose chirp started earlier, of every shape, and keeps the
-// rest.
-ULTRA_TEST(forgetBeforeDropsEarlierReceptions) {
+// Receptions join only within their epoch; capacity counts per shape and epoch, so a new epoch's
+// copies never push an older one's out; forgetEpochsBefore drops the earlier epochs.
+ULTRA_TEST(receptionsJoinOnlyWithinTheirEpoch) {
     sim::Random random(13);
     const std::vector<std::uint8_t> bits = randomBits(15);
     CopyCombiner combiner;
-    for (const SampleTime start : {100, 200}) {
-        for (const std::size_t shape : {std::size_t{0}, std::size_t{1}}) {
+    for (const std::size_t epoch : {std::size_t{0}, std::size_t{1}}) {
+        for (std::size_t copy = 0; copy < CopyCombiner::kHeldCopies; ++copy) {
             const std::vector<float> llrs = reception(bits, 0.5, random);
-            combiner.hold(shape, start, symbolsOf(llrs), llrs);
+            combiner.hold(0, epoch, symbolsOf(llrs), llrs);
         }
     }
     const std::vector<float> fresh = reception(bits, 0.5, random);
     const phy::SoftSymbols symbols = symbolsOf(fresh);
-    combiner.forgetBefore(200);
-    for (const std::size_t shape : {std::size_t{0}, std::size_t{1}}) {
-        const std::optional<JoinedCopies> joined = combiner.join(shape, symbols, fresh);
-        CHECK(joined.has_value() && joined->held_ids.size() == 1);
+    for (const std::size_t epoch : {std::size_t{0}, std::size_t{1}}) {
+        const std::optional<JoinedCopies> joined = combiner.join(0, epoch, symbols, fresh);
+        CHECK(joined.has_value() && joined->held_ids.size() == CopyCombiner::kHeldCopies);
     }
-    combiner.forgetBefore(201);
-    CHECK(!combiner.join(0, symbols, fresh).has_value());
-    CHECK(!combiner.join(1, symbols, fresh).has_value());
+    CHECK(!combiner.join(0, 2, symbols, fresh).has_value());
+    combiner.forgetEpochsBefore(1);
+    CHECK(!combiner.join(0, 0, symbols, fresh).has_value());
+    CHECK(combiner.join(0, 1, symbols, fresh).has_value());
 }
 
 }  // namespace ultra::rx
