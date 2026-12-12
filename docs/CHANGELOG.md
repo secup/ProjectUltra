@@ -61,7 +61,8 @@ TX unchanged to 0.01 dB (the data sets a linear burst's peak); the catalog withi
 **Wire break.** Every OFDM frame's LTS differs: a station on this build decodes no OFDM frame of an older
 one (MC-DPSK, the handshake and the tone ACKs are unchanged). The replay corpus is re-recorded
 into its own directory, `~/Projects/ultra-replay-corpus-2026-12-12` (the tools' new default; the
-old one stays for the builds before); `tests/data/tx_golden_reference.txt` regenerated.
+old one stays for the builds before): the 14 listed cases and the two hand-added ones (Good 5 seed 44,
+Good 20 seed 42), 16/16 PASS at d68d0cd5, 242 MB; fingerprinted twice on that build, identical; `tests/data/tx_golden_reference.txt` regenerated.
 
 **Proof.** CTest `LtsCrest` (new): the cells unit-modulus; the modulator's crest 1.30 / 1.29 dB per body,
 1.48 / 2.38 dB per pair; through peak control at h = 0..6 the declared pair is the modulator's to > 150
@@ -70,7 +71,21 @@ clipped data's to 0.000 dB, its peak 0.9-4.6 dB under the data's; undeclared, th
 it (26 / 20 dB at h = 0). `PeakControl`: the declared pair the input's up to its gain (> 150 dB), adding
 nothing outside the band to the input's own edges. Full CTest 261/261, `SnrTruthOfdm` and `SnrTruthOfdmLinearTx` certified on the new tables;
 `TxGolden` regenerated (sample counts and leads unchanged; OFDM rms within 0.3 dB, the QPSK R3/4 first
-burst no longer 0.3 dB below the second). GUI A/B: below.
+burst no longer 0.3 dB below the second). GUI A/B against the phantom-bound landing (3d87b5c6;
+paired, each arm's two stations its own build): wideband AWGN 3 (3 seeds) and 20 (2), ITU Good 10 (3)
+and 20 (2), Moderate 20 (2); 500 Hz behind the IF filter AWGN 10 and Good 10 (2 each): 16/16 PASS both
+arms; 11 identical, AWGN 20 +10-20 bps, Good 10 55 -> 49 s and 96 -> 60 s, 500 Hz Good 10 85 -> 87 s.
+The Good 10 gains are NOT claimed: the arms' second groups left at different times (a fading channel
+sampled at other instants). The like-for-like measure - the decision-directed EVM SNR of frames sent at
+the same air time in both arms (46 data frames, AWGN 3 / 20, Good 10 / 20) - moved +0.02 dB: at these
+SNRs the clipped LTS's error (SDR 11.7-25 dB, then averaged by the pilots' Wiener interpolation) sat
+under the channel noise and the data's own clip distortion. The change is throughput-neutral; what it
+buys is a reference that is the same at every rung (the fading index, the LTS meter), on the pilots'
+scale, and a level table whose bursts agree (sd 0.02-0.06 dB). The SNR truth it serves, CTest
+SnrTruthOfdm's judged channel rows run on both builds (wideband QPSK R1/2, 8PSK R2/3, 16QAM R2/3, 32QAM
+R2/3, 64QAM R3/4 and 500 Hz QPSK R1/2, 16QAM R2/3 at truths 0-40 dB): mean |error| 0.31 -> 0.24 dB,
+worst row 1.88 -> 1.38 dB, all PASS both; the worst row (8PSK R2/3 at a true 3.9 dB, +1.38, was +1.43)
+is not this change's (BUG-OFDM-SNR-8PSK-LOW-END-HIGH, filed).
 
 ---
 

@@ -71,6 +71,21 @@ BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
   any nonzero CFO (BUG-OFDM-RX-MIRROR-IMAGE, fixed): the LTS pair difference holds it (the image's
   phase p_s^2 moves between the two symbols), so it read as noise from ~20 dB up, more at 7.3 Hz
   (-0.58) than at 0 Hz (-0.38). Re-measure with the fix before chasing the other suspects.
+- 2026-12-12 (INV-TX-LTS-UNCLIPPED-001): the LTS is no longer clipped and sits at the data's gain at every
+  rung; SnrTruthOfdm's channel rows moved mean |error| 0.31 -> 0.24 dB (45 / 43 rows). The first suspect
+  (the members' LTS level per rung) changed with it: re-measure on the gate with that build too.
+
+### BUG-OFDM-SNR-8PSK-LOW-END-HIGH (open, 2026-12-12; SnrTruthOfdm) — P3: wideband 8PSK R2/3's channel SNR reads ~+1.4 dB at a true 4 dB
+
+- Evidence: CTest SnrTruthOfdm's channel row for W 8PSK R2/3 at truth +3.9 dB: mean error +1.38 dB
+  (sd 0.27, 3 frames) with the low-crest LTS, +1.43 (sd 0.50, 3) before it - every other rung reads
+  within ~0.5 dB from 4 to 40 dB (QPSK R1/2 +0.39, 16QAM R2/3 +0.17, 32QAM +0.04 at the same truth).
+  Inside the row's statistical bound (1.0 + 3.49 s.e. = 2.66 dB), so the test passes; but it is a bias
+  on three frames, not scatter (sd 0.27).
+- Consequence: small - an 8PSK R2/3 frame at a true 4 dB does not decode, so the reading comes from
+  frames the receiver would not run that rung on; the decisions there read the QPSK rows.
+- Next: more frames at 2-6 dB on 8PSK R2/3 (the test's TRUTH_FOCUS) to tell a meter bias (the LTS meter
+  at low SNR on the 8PSK rung's level table entry) from the frame sample.
 
 ### BUG-FADING-CLASS-LATCHED-AT-CONNECT (open, 2026-12-11) — P2: in a session the protocol layer's channel class is the handshake's
 **Evidence** (gate run logs, debug level, truth-align 2026-12-08..10; docs/CFAR_FADING_INDEX_DESIGN_2026_12_11.md
