@@ -1,0 +1,34 @@
+#include "phy/robust.hpp"
+
+#include <cassert>
+
+namespace ultra::phy {
+
+std::size_t robustBitsPerSymbol(Modulation modulation) {
+    return modulation == Modulation::Fsk16 ? static_cast<std::size_t>(kFsk16BitsPerSymbol)
+                                           : dpskBitsPerSymbol(modulation);
+}
+
+std::size_t robustAirBits(Modulation modulation, std::size_t min_air_bits) {
+    const std::size_t per_symbol = robustBitsPerSymbol(modulation);
+    return (min_air_bits + per_symbol - 1) / per_symbol * per_symbol;
+}
+
+std::size_t robustSymbols(Modulation modulation, std::size_t air_bits) {
+    assert(air_bits % robustBitsPerSymbol(modulation) == 0);
+    const std::size_t reference = modulation == Modulation::Fsk16 ? 0 : 1;
+    return air_bits / robustBitsPerSymbol(modulation) + reference;
+}
+
+FrameQuality RobustDemodulator::demodulate(Modulation modulation,
+                                           std::span<const dsp::Complex> analytic, double first,
+                                           double cfo_hz, std::span<float> llrs) {
+    const SymbolGrid grid{.first = first,
+                          .stride = static_cast<double>(kRobustSymbolSamples),
+                          .count = robustSymbols(modulation, llrs.size())};
+    if (modulation == Modulation::Fsk16) return fsk16_.demodulate(analytic, grid, cfo_hz, llrs);
+    DpskDemodulator& dpsk = modulation == Modulation::Dbpsk ? dbpsk_ : dqpsk_;
+    return dpsk.demodulate(analytic, grid, cfo_hz, llrs);
+}
+
+}  // namespace ultra::phy

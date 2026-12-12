@@ -18,6 +18,8 @@ decodes bits. M2 builds the dual chirp.
 - `sync/chirp_detector.hpp`: `ChirpDetector(geometry, false_alarms_per_hour)`; `push(audio,
   found)` appends every dual chirp completed in the audio as a `ChirpDetection {start,
   start_fraction, cfo_hz, strength}`. Positions count the stream's samples from the first pushed.
+- `sync/chirp_level.hpp`: `chirpPower(analytic, up_start, cfo_hz, geometry, noise_per_sample)`,
+  the received chirp's squared envelope: the channel SNR's one scale (below).
 
 ## The detector
 
@@ -60,6 +62,21 @@ decodes bits. M2 builds the dual chirp.
   the paths' Doppler (5.8 Hz on Poor); the estimators after the chirp (the LTS at M4, DPSK's
   residual CFO, `docs/design/phy.md`) cover it. The earliest path is also the timing the OFDM
   cyclic prefix needs.
+
+## The chirp's level
+
+The chirp leaves at the sender's PEP with a constant envelope, so its received power over the
+noise in 3 kHz is the channel SNR on the one scale (SPEC), whatever modulation follows it.
+`chirpPower` projects each sweep, at the detection's timing and CFO, on its known waveform in
+1024-sample blocks: c_b = <x, t> over the block, E_b = |t|^2 there, and
+
+    |A|^2 = sum_b (|c_b|^2 - sigma^2 E_b) / sum_b E_b^2
+
+with sigma^2 the complex noise variance per sample (rx takes it from the frame's noise bins).
+The sigma^2 E_b term removes the noise's share of each projection, 25 % of the reading at
+-12 dB. A block is 21 ms, short against the coherence time, so a fading chirp reads its
+received power. A path 2 ms late reaches a block 10 Hz off (the sweep's rate times the delay)
+and keeps 94 % of its power there.
 
 ## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 

@@ -6,6 +6,7 @@
 
 #include "phy/dpsk.hpp"
 #include "phy/fsk16.hpp"
+#include "phy/robust.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::tx {
@@ -32,19 +33,9 @@ void scaleToPeak(std::span<float> samples, double peak) {
 
 }  // namespace
 
-std::size_t robustBitsPerSymbol(Modulation modulation) {
-    return modulation == Modulation::Fsk16 ? static_cast<std::size_t>(phy::kFsk16BitsPerSymbol)
-                                           : phy::dpskBitsPerSymbol(modulation);
-}
-
-std::size_t robustAirBits(Modulation modulation, std::size_t min_air_bits) {
-    const std::size_t per_symbol = robustBitsPerSymbol(modulation);
-    return (min_air_bits + per_symbol - 1) / per_symbol * per_symbol;
-}
-
 std::vector<float> robustFrame(Modulation modulation, std::span<const std::uint8_t> air,
                                std::size_t air_bits, double peak) {
-    assert(air_bits % robustBitsPerSymbol(modulation) == 0 && air.size() * 8 >= air_bits);
+    assert(air_bits % phy::robustBitsPerSymbol(modulation) == 0 && air.size() * 8 >= air_bits);
     std::vector<float> audio = sync::dualChirp(sync::kWideChirp, peak);
     const std::size_t chirp = audio.size();
     const std::vector<std::uint8_t> bits = unpack(air, air_bits);

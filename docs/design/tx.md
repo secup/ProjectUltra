@@ -11,8 +11,8 @@ that, and `tx` makes it audio.
 - **`tx/robust_frame.hpp`:**
   - `robustFrame(modulation, air, air_bits, peak)`: the dual chirp, then the air bits on 16-FSK or
     DPSK.
-  - `robustAirBits(modulation, min_air_bits)`: the whole-symbol frame size.
-  - `robustBitsPerSymbol`.
+  - A frame's size in whole symbols is phy's (`phy::robustAirBits`, `phy::robustSymbols`), shared
+    with rx.
 
 The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.
 
