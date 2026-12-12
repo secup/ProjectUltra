@@ -158,4 +158,61 @@ ULTRA_TEST(aConnectStartedPastTheEnvelopeMissedOurs) {
     CHECK(higher.control.state() == CallState::Connected);
 }
 
+ULTRA_TEST(aConnectOnTheAirIsNotSentAgainWhenTheCrossedOneIsHeard) {
+    // The higher's Connect is on the air (taken, its report not yet in) when the lower's Connect,
+    // which began before it, is decoded late. The lower hears ours and answers: no second Connect
+    // of ours may be queued over that answer - first call or a retry.
+    for (const bool retry : {false, true}) {
+        Station higher = stationOf("W1AW", 3);
+        Station lower = stationOf("VE2ABC", 4);
+        higher.control.call(callsignOf("VE2ABC"));
+        SampleTime t = 0;
+        if (retry) {  // a first Connect nobody heard, then the retry is due
+            const OnAir lost = higher.transmit(0, lower.hash).value_or(OnAir{});
+            for (t = lost.end; !higher.control.nextJobAt(); t += kReplySlack / 4)
+                higher.control.advance(t);
+        }
+        lower.control.call(callsignOf("W1AW"));
+        const OnAir from_lower = lower.transmit(t, higher.hash).value_or(OnAir{});
+        const std::optional<tx::TxJob> ours = higher.control.takeJob();  // keyed, not reported
+        CHECK(ours.has_value());
+        if (!ours) continue;
+        const OnAir on_air =
+            airOf(*ours, from_lower.end + 7200, wire::pairKey(higher.hash, lower.hash));
+        higher.control.heard(heardOf(from_lower));
+        CHECK(!higher.control.nextJobAt());
+        higher.control.sent(Sent{on_air.end, on_air.end + kDeafAfter});
+        CHECK(!higher.control.nextJobAt());
+        lower.control.heard(heardOf(on_air));
+        CHECK(lower.control.state() == CallState::Answered);
+        const OnAir ack = lower.transmit(on_air.end + kDeafAfter, higher.hash).value_or(OnAir{});
+        higher.control.advance(ack.start);
+        CHECK(!higher.control.nextJobAt());
+        higher.control.heard(heardOf(ack));
+        CHECK(higher.control.state() == CallState::Connected);
+    }
+}
+
+ULTRA_TEST(theMissedCallShortcutKeepsTheAttemptLimit) {
+    // One attempt, spent: a crossed Connect that missed ours sends no second one, and the call
+    // still ends - CallFailed once its wait runs out. With two, exactly one more Connect goes.
+    for (const int attempts : {1, 2}) {
+        CallSettings settings = settingsFor("W1AW", 3);
+        settings.attempts = attempts;
+        Station higher{CallControl(settings), wire::hashCallsign(settings.me)};
+        Station lower = stationOf("VE2ABC", 4);
+        higher.control.call(callsignOf("VE2ABC"));
+        const OnAir first = higher.transmit(0, lower.hash).value_or(OnAir{});
+        lower.control.call(callsignOf("W1AW"));
+        const OnAir late =
+            lower.transmit(first.end + 4 * kMaxAnswerLateness, higher.hash).value_or(OnAir{});
+        higher.control.heard(heardOf(late));
+        const std::optional<OnAir> again = nextFrame(higher, late.start, lower.hash);
+        CHECK(again.has_value() == (attempts == 2));
+        if (attempts == 2) continue;
+        CHECK((eventsOf(higher.control) ==
+               std::vector{CallEventKind::Calling, CallEventKind::CallFailed}));
+    }
+}
+
 }  // namespace ultra::session

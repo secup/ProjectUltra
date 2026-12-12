@@ -187,17 +187,23 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     attempt_ -= static_cast<int>(untaken);
     // The lower hash answers right after its own Connect if it heard ours. A Connect it started
     // later than an answer could, it called instead of answering: it never heard ours. Ours
-    // goes again once it hears again; otherwise wait for its answer from the end of the Connect
-    // just heard, with no retry before it.
+    // goes again once it hears again, if the attempts allow; otherwise wait for its answer from
+    // the end of the Connect just heard, with no retry before it. A Connect of ours taken but not
+    // yet reported is on the air now, after the one heard began: the peer may be answering it.
     const bool could_have_heard =
-        connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack;
-    if (!could_have_heard) {
-        deadline_.reset();
-        sendConnect(peer_free_at_);
-        return;
-    }
+        connectOnAir() ||
+        (connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack);
     deadline_ =
         heard.start + longFrameSamples(heard.modulation) + kReplyGuard + settings_.reply_slack;
+    if (could_have_heard || attempt_ >= settings_.attempts) return;
+    deadline_.reset();
+    sendConnect(peer_free_at_);
+}
+
+bool CallControl::connectOnAir() const {
+    return std::any_of(taken_.begin(), taken_.end(), [this](const Taken& t) {
+        return t.kind == JobKind::Connect && t.exchange == exchange_;
+    });
 }
 
 void CallControl::onConnectAck(const Heard& heard) {
@@ -225,8 +231,9 @@ void CallControl::sent(const Sent& sent) {
     if (taken.exchange != exchange_) return;  // an ended exchange's: only the order is kept
     if (taken.kind == JobKind::Connect && state_ == CallState::Calling) {
         // The peer waits for the deaf-after the Connect announced, which may exceed the actual.
+        // A crossed wait already set keeps the later of the two.
         const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced_);
-        deadline_ = hears + kReplyGuard + settings_.reply_slack;
+        deadline_ = std::max(deadline_.value_or(0), hears + kReplyGuard + settings_.reply_slack);
         connect_end_ = sent.frame_end;
     }
     if (taken.kind == JobKind::ConnectAck && state_ == CallState::Answered) {

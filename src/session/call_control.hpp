@@ -123,6 +123,7 @@ class CallControl {
     void emit(CallEventKind kind);
     void queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before);
     bool ackWaiting() const;
+    bool connectOnAir() const;  // a Connect of this exchange taken, not yet reported
     SampleTime exchangeSamples() const;
 
     CallSettings settings_;
