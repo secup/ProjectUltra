@@ -32,8 +32,8 @@ robust receiver; OFDM members (M4) join the same steps.
     its event by the push that takes the stream to e + decisionLag(): the analytic filter's delay,
     one 1024-sample decision step, and a sample for the frame's fractional start (about 1.7k
     samples). Three different promises: an accepted frame's event by its end + decisionLag(); a
-    refused frame's `FrameFailed` only once its longest shape has been tried (a short DBPSK frame
-    waits for the long 16-FSK shape's span, 81,920 samples more); and whether a frame is missing,
+    refused frame's `FrameFailed` only once its longest shape has been tried (a short DBPSK frame,
+    82 symbols, waits for the long 16-FSK shape's 324: 247,808 samples, 5.2 s, more); and whether a frame is missing,
     which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
     bound.
 
@@ -130,9 +130,14 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   count against the 3 per shape, only within that epoch: frames refused while the station expected
   something else (an ended call) only dilute the next exchange's. A frame refused late, after the
   acceptance changed, still holds under its own epoch (Codex found the call-time cut missed it).
-  An epoch no pending or future frame can belong to is forgotten. Open: a station that stays idle
-  keeps one acceptance, so a failed call's copies can meet the same caller's next call (a new
-  seq); the CRC still judges, and session's seq rule refuses a decode of the old one.
+  An epoch no pending or future frame can belong to is forgotten. Open (Codex): a station that
+  stays idle keeps one acceptance, so a failed call's refused Connects can join the same caller's
+  next call (a new seq; the two agree on 896 of 1296 air bits). The CRC judges, but a joined decode
+  can return the OLD Connect, CRC and all. Only a caller is protected: it checks the seq of what
+  answers it. An idle answerer has no seq to compare, so it would answer the old call, and the
+  caller, now on the new seq, ignores that answer until the answerer hears the new Connect as a
+  renewed call. Not yet measured: how often a join of an old and a new Connect returns the old
+  one, against identical retries as the control; the fix depends on it.
 - **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
   after four Connects is the operator's to retry); one extra decode per refused shape, only when
   something matches. The CRC judges every decode.
@@ -203,15 +208,18 @@ and a payload of zeros reads none (-inf, not 0 / 0); noise alone gives no event;
 over 40 s; two 16-FSK frames at 10 dB whose first holds a false chirp give exactly their two events,
 and two frames sent back to back both decode;
 `tests/rx/test_receiver_joins.cpp`: DBPSK 160/648 copies 1 s apart (two at -8 dB, three at -9 dB
-where only the third joins) give the same events, joins included, under every shape as under DBPSK
-alone (both fail without the at-once hold); four frames that all decode, one with a false chirp
+where only the third joins) give the same events, joins included, under the engine's four shapes
+and the probe's six as under DBPSK alone (both fail without the at-once hold), and the join has
+come by the last copy's end plus decisionLag() (a shorter lag fails it); four frames that all decode, one with a false chirp
 inside it, leave nothing held (withdrawing neither on decode nor inside a decoded frame fails it);
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
 three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB, sent again after three long 16-FSK
 frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
 4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
 scale errors of several dB.
-`tests/rx/test_receiver_progress.cpp`: two frames, B's acceptance set at B's chirp start, before
+`tests/rx/test_receiver_progress.cpp`: a short DBPSK frame that the engine's four shapes all
+refuse has no event while the stream lacks the long 16-FSK shape's span, and its `FrameFailed` by
+that span's end plus decisionLag() (deciding before the last shape fails it); two frames, B's acceptance set at B's chirp start, before
 the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
 A frame's event has come by its last symbol's end plus decisionLag(), for both shapes at two
 offsets within a step (removing the step from the lag fails it). One 16-FSK frame sent three

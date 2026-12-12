@@ -223,7 +223,7 @@ std::optional<FrameBody> parseDescriptor(Reader& r) {
     const std::uint8_t flags = r.byte();
     const std::uint16_t window = r.u16();
     if (!rung || f.frames < 1 || f.frames > kMaxDescriptorFrames || flags > 1 ||
-        (window >> 15) != 0)
+        (window >> kEpochShift) > kMaxEpoch)
         return std::nullopt;
     f.rung = *rung;
     f.full_anchor = flags == 1;

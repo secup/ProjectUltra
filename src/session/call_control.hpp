@@ -119,11 +119,11 @@ class CallControl {
     void onConnectAck(const Heard& heard);
     void onDisconnect(const Heard& heard);
     void notePeer(const Heard& heard, std::uint16_t deaf_after_ms);
-    void timeOut(SampleTime decided_through);
+    void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
     void queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before);
     bool ackWaiting() const;
-    bool connectOnAir() const;  // a Connect of this exchange taken, not yet reported
+    bool onAir(JobKind kind) const;  // a job of this exchange taken, not yet reported
     SampleTime exchangeSamples() const;
 
     CallSettings settings_;
