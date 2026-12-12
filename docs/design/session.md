@@ -131,29 +131,38 @@ engine's control step feeds it and carries out what it asks.
   deaf-after (Playout's bound, announced in its frames) and the reply slack
   (`C_max + K_max + 1024 + delay`, from the engine).
 - **Out:** `tx::TxJob`s to submit, each a `tx::controlTxFrame` with its `not_before`;
-  `acceptance()`, what `rx` should accept (none, first contact, or the peer's pair key; always the
-  long control frames on 16-FSK and DBPSK); `CallEvent`s for the operator.
+  `acceptance()`, what `rx` should accept (none, first contact, or the peer's pair key);
+  `CallEvent`s for the operator. The engine gives `rx` all four control shapes (16-FSK and DBPSK,
+  320/1296 and 160/648) and lets the acceptance decide, so a short Disconnect is heard in every
+  state.
 - **Deterministic:** the back-off slot comes from a `SplitMix64` seeded by the station, so a
   simulated run replays exactly.
 
 | State | On | Then |
 | --- | --- | --- |
-| Idle | `call(B)` | send Connect (new seq), Calling |
+| Idle | `call(B)` | send Connect (a new seq), Calling |
 | Idle, taking calls | Connect to me from A | send ConnectAck (A's seq) at `e + d_A + G`, Answered |
-| Calling B | ConnectAck from B, my seq | Connected |
-| Calling B | `decidedThrough() > D`, no ACK | the identical Connect in a back-off slot, or CallFailed after the last |
+| Calling B | ConnectAck from B, my seq | Connected; a retry waiting for its slot is cancelled |
+| Calling B | `decidedThrough() > D`, no ACK | a retry timer in a back-off slot, or CallFailed after the last |
+| Calling B | the retry timer is due | the identical Connect, at the slot's start |
 | Calling B | Connect from B (both called) | the lower hash answers it (Answered), the higher keeps Calling |
+| Answered or Connected, A | A's Connect again, same seq, a later chirp | the identical ConnectAck after it (A missed it), unless one waits to be sent |
+| Answered or Connected, A | A's Connect, a new seq, after its last frame | a new call: answer it |
+| Answered A | its ConnectAck has left the air | Connected |
+| any but Idle | Disconnect from the peer, the call's seq | Disconnected, Idle |
+| any | `hangUp()` | Disconnect (when Connected) once the peer hears again, Idle (M3: acknowledged) |
+
+Every call and every answer is a new exchange: the jobs it queues carry its generation, and a
+report of an ended exchange's job changes nothing (it only keeps the reports in order). The
+caller's deadline is `D = max(hears_again, frame_end + d_A) + G + slack`, with `d_A` the
+deaf-after it announced, since the peer waits for that one. One reception delivered twice is
+answered once, and a Connect older than the exchange's latest frame from the peer reopens nothing.
 
 Crossed calls: the higher hash does not send again on hearing the lower's Connect. If the lower
 heard the higher's Connect, its ConnectAck is already due about `d + G` after its own Connect, and a
 second Connect from the higher at that moment would key on top of it. If it did not, the higher's
 deadline passes and its back-off retry is a Connect the lower, now Calling, answers. The cost is one
 exchange in the case where one Connect was lost.
-| Answered or Connected, A | A's Connect again, same seq | the identical ConnectAck after it (A missed it) |
-| Answered or Connected, A | A's Connect, a new seq | a new call: answer it |
-| Answered A | its ConnectAck has left the air | Connected |
-| any but Idle | Disconnect from the peer | Disconnected, Idle |
-| any | `hangUp()` | Disconnect, Idle (M3: acknowledged) |
 
 The answerer reports Connected once its ConnectAck is on the air: A may not have heard it, and A's
 retry (answered again) or A's first session frame settles that. A session that hears nothing from
