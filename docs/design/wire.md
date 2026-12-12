@@ -28,8 +28,8 @@ outside `wire` reads or writes frame bytes.
     Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor;
   - `controlContentBytes`, `packControl`, `parseControl`.
 - **`wire/data_frame.hpp`:** `DataHeader`, `dataCapacityBytes`, `packData`, `parseData`.
-- **`wire/ack_word.hpp`:** `AckWord`, `encodeAck(word, key)` (60 coded bits) and
-  `decodeAck(llrs, key)`.
+- **`wire/ack_word.hpp`:** `AckWord`, `sealAck(word, key)` (the 7-byte block), `ackAccepts` (fec's
+  InfoCheck) and `openAck(block)`.
 
 ## Layouts
 
@@ -122,27 +122,36 @@ learns the stations from the Connect, or recovers the key with `keyOfBlock`.
 A partial frame's payload ends with 0x80 and zeros. A frame of 60 information bytes carries 52
 payload bytes.
 
-**Tone ACK word** (44 bits, LSB-first):
+**Tone ACK block** (7 bytes: 56 information bits). Its content is a 32-bit word, LSB-first, stored
+big-endian and whitened like every block's content:
 
 | Bits | Field |
 | --- | --- |
 | 0-5 | group |
 | 6-21 | frame mask |
 | 22 | type |
-| 23-34 | CRC-12 |
-| 35-39 | rung |
-| 40-41 | drive |
-| 42-43 | move epoch |
+| 23-27 | rung |
+| 28-29 | drive |
+| 30-31 | move epoch |
 
-The CRC-12 (polynomial 0x80F) runs over the key's 4 bytes, then the other 32 bits. The word is coded
-as four (15, 11) Hamming blocks, 11 bits each.
+Then `CRC-24(whitened content) XOR (key & 0xFFFFFF)`, big-endian: CRC-24 with polynomial 0x864CFB,
+initial value 0xB704CE, not reflected, no final XOR ("123456789" gives 0x21CF02). `key` is
+pairKey(the ACK's sender, the burst's sender). fec's turbo code carries the block (56 -> 240),
+phy's ACK tones carry the coded bits. A CRC-valid word naming a rung the catalog does not hold is
+refused.
+
+Why 24 bits: the ACK window has no sync threshold (rx's AckReceiver decodes the window's best
+timing), so on a busy frequency another station's 16-FSK reaches the decoder every turn and the CRC
+alone guards it. Up to 16 decoder iterations each test the check: 16 x 2^-24 = 9.5e-7 per turn,
+under the 1e-5 asked of it; CRC-16 would give 2.4e-4 (rx.md measures the sync and the per-try
+pass rate).
 
 ## Invariants
 
 - **Every CRC is seeded with the pair key:** control and data frames, the descriptor and the tone ACK.
   `pairKey(from, to)` mixes both hashes, the direction and `kWireVersion` through the SplitMix64
   finaliser. A frame of another pair of hashes, direction or version fails like noise: 2^-32 per
-  check for frames, 2^-12 for the ACK. Two sessions between the same pair of stations share a key:
+  check for frames, 2^-24 for the ACK. Two sessions between the same pair of stations share a key:
   `session` tells them apart (seq). There are no magic bytes.
 - **The version rides every frame in its CRC seed.** A frame of another version fails like noise, so
   no frame spends a field on it.
@@ -162,10 +171,11 @@ as four (15, 11) Hamming blocks, 11 bits each.
   body; successive iterations' decisions are correlated, so over M checks the union bound M x 2^-32
   holds without assuming independence. Every turbo iteration of every shape and every recovery
   decode is a check: about 1e-7 per foreign chirp at worst. These are bounds, not measurements.
-- **The tone ACK's soft decode:** maximum likelihood over each (15, 11) block's 2048 codewords
-  (minimum distance 3) picks the codeword with the largest LLR correlation. It gains about 2 dB over
-  hard-decision single-error correction at the link's floor. The CRC-12 then rejects 1 - 2^-12 of
-  miscorrected words. The ACK's reliability is measured on the modem, never assumed from this.
+- **The tone ACK's CRC-24** detects every single-bit error and every burst up to 24 bits in its
+  56. Its false accept on noise is 2^-24 per check under the same uniformity assumption, M x 2^-24
+  over M checks; rx measured the noise-only pass rate per check at 6.3-7.1 x 2^-b for small b,
+  growing with the iteration count, so the cap of 16 bounds it. The ACK's reliability is measured
+  on the modem, never assumed from this.
 - **Whitening** gives every frame random-looking content, so no repeated payload builds a peaky
   OFDM symbol.
 

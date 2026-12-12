@@ -1,0 +1,110 @@
+// The tone ACK's block. Vectors pinned from an independent Python implementation of the packing,
+// the whitening and the CRC-24.
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "check.hpp"
+#include "wire/ack_word.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::wire {
+
+namespace {
+
+std::uint32_t keyOf(const char* from, const char* to) {
+    return pairKey(hashCallsign(makeCallsign(from).value_or(Callsign{})),
+                   hashCallsign(makeCallsign(to).value_or(Callsign{})));
+}
+
+constexpr AckWord kWord{.type = AckType::Nack,
+                        .group = 37,
+                        .frame_mask = 0xA5C3,
+                        .rung = {9},
+                        .drive = DriveAdvice::Up,
+                        .move_epoch = 2};
+
+bool accepts(std::span<const std::uint8_t> block, std::uint32_t key) {
+    return ackAccepts(block, &key);
+}
+
+}  // namespace
+
+ULTRA_TEST(crc24HasItsCheckValue) {
+    const std::vector<std::uint8_t> digits = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    CHECK(crc24(digits) == 0x21CF02U);
+}
+
+ULTRA_TEST(aSealedAckMatchesThePinnedVector) {
+    // The zero word shows the whitening stream itself.
+    const std::array<std::uint8_t, kAckBlockBytes> zero{0x53, 0xc2, 0xbe, 0x8c, 0x5b, 0x89, 0x06};
+    CHECK(sealAck(AckWord{}, 0) == zero);
+    const std::array<std::uint8_t, kAckBlockBytes> word{0xc7, 0x2b, 0xce, 0x69, 0x2e, 0xfb, 0xbb};
+    CHECK(sealAck(kWord, 0x12345678U) == word);
+}
+
+ULTRA_TEST(everyFieldRoundTripsAtItsExtremes) {
+    const std::array<AckWord, 3> words{kWord,
+                                       AckWord{.type = AckType::Ack,
+                                               .group = 63,
+                                               .frame_mask = 0xFFFF,
+                                               .rung = {13},
+                                               .drive = DriveAdvice::SteadyHold,
+                                               .move_epoch = 3},
+                                       AckWord{.type = AckType::Ack,
+                                               .group = 0,
+                                               .frame_mask = 0,
+                                               .rung = kNoRung,
+                                               .drive = DriveAdvice::Hold,
+                                               .move_epoch = 0}};
+    const std::uint32_t key = keyOf("VE2ABC", "W1AW");
+    for (const AckWord& w : words) {
+        const auto block = sealAck(w, key);
+        CHECK(accepts(block, key));
+        CHECK(openAck(block) == w);
+    }
+}
+
+// The key is pairKey(the ACK's sender, the burst's sender): the other direction, another pair
+// and another station's ACK all fail like noise.
+ULTRA_TEST(onlyItsOwnPairAndDirectionAcceptsAnAck) {
+    const std::uint32_t key = keyOf("W1AW", "VE2ABC");
+    const auto block = sealAck(kWord, key);
+    CHECK(accepts(block, key));
+    CHECK(!accepts(block, keyOf("VE2ABC", "W1AW")));
+    CHECK(!accepts(block, keyOf("W1AW", "K1ABC")));
+    CHECK(!accepts(block, keyOf("K1ABC", "VE2ABC")));
+}
+
+// A CRC-24 detects every single-bit error, in the content and in the CRC itself.
+ULTRA_TEST(everySingleBitErrorIsRefused) {
+    const std::uint32_t key = keyOf("W1AW", "VE2ABC");
+    const auto block = sealAck(kWord, key);
+    for (std::size_t bit = 0; bit < kAckBlockBytes * 8; ++bit) {
+        auto damaged = block;
+        damaged[bit / 8] = static_cast<std::uint8_t>(damaged[bit / 8] ^ (0x80U >> (bit % 8)));
+        CHECK(!accepts(damaged, key));
+    }
+}
+
+ULTRA_TEST(aBlockOfAnotherSizeIsRefused) {
+    const std::uint32_t key = 0;
+    const auto block = sealAck(AckWord{}, key);
+    CHECK(accepts(block, key));
+    CHECK(!accepts(std::span(block).first(kAckBlockBytes - 1), key));
+    const std::vector<std::uint8_t> longer(kAckBlockBytes + 1, 0);
+    CHECK(!accepts(longer, key));
+}
+
+// A sender only commands catalog rungs: a CRC-valid word naming another code is refused.
+ULTRA_TEST(aRungTheCatalogDoesNotHoldIsRefused) {
+    AckWord word = kWord;
+    word.rung = {kMaxRungCode};
+    const auto block = sealAck(word, 0);
+    CHECK(accepts(block, 0));
+    CHECK(!openAck(block).has_value());
+}
+
+}  // namespace ultra::wire

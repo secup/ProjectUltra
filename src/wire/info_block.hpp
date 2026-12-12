@@ -21,6 +21,10 @@ constexpr std::size_t contentBytes(std::size_t info_bytes) {
 // 0xE3069283. The CRC is stored after the content big-endian.
 std::uint32_t crc32c(std::span<const std::uint8_t> bytes);
 
+// XORs the whitening stream onto `bytes`: whitening and de-whitening are the same operation. Every
+// block's content uses it, from its first byte.
+void whiten(std::span<std::uint8_t> bytes);
+
 // Writes `content` whitened, then its CRC seeded with `key`, into `block`
 // (block.size() == content.size() + kCrcBytes).
 void sealInfoBlock(std::span<const std::uint8_t> content, std::uint32_t key,
