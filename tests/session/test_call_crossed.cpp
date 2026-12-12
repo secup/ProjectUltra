@@ -133,4 +133,29 @@ ULTRA_TEST(anUnsentConnectCostsNoAttempt) {
     }
 }
 
+ULTRA_TEST(aConnectStartedPastTheEnvelopeMissedOurs) {
+    // Both keyed at once, so neither heard the other; the lower's retry starts long after the
+    // higher's Connect ended - had the lower heard it, it would be answering. The higher must not
+    // wait for that answer: its Connect goes again as soon as the lower hears again, and the
+    // lower answers it.
+    Station higher = stationOf("W1AW", 3);
+    Station lower = stationOf("VE2ABC", 4);
+    higher.control.call(callsignOf("VE2ABC"));
+    const OnAir first = higher.transmit(0, lower.hash).value_or(OnAir{});
+    lower.control.call(callsignOf("W1AW"));
+    const OnAir retry =
+        lower.transmit(first.end + 4 * kMaxAnswerLateness, higher.hash).value_or(OnAir{});
+    higher.control.heard(heardOf(retry));
+    const std::optional<SampleTime> due = higher.control.nextJobAt();
+    CHECK(due.has_value());
+    if (!due) return;
+    CHECK(*due >= retry.end + kDeafAfter + kReplyGuard && *due <= retry.end + kDeafAfter + 960);
+    const OnAir again = higher.transmit(*due, lower.hash).value_or(OnAir{});
+    lower.control.heard(heardOf(again));
+    CHECK(lower.control.state() == CallState::Answered);
+    const OnAir ack = lower.transmit(again.end, higher.hash).value_or(OnAir{});
+    higher.control.heard(heardOf(ack));
+    CHECK(higher.control.state() == CallState::Connected);
+}
+
 }  // namespace ultra::session

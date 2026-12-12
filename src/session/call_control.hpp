@@ -136,12 +136,13 @@ class CallControl {
     std::uint16_t seq_ = 0;
     Modulation modulation_ = Modulation::Fsk16;
     int attempt_ = 0;
-    std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
-    std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
-    SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
-    SampleTime peer_free_at_ = 0;         // the peer hears again (its last frame + deaf-after)
-    std::deque<Queued> jobs_;             // to take
-    std::deque<Taken> taken_;             // taken, awaiting their report
+    std::optional<SampleTime> deadline_;     // Calling: the ConnectAck's chirp starts by then
+    std::optional<SampleTime> retry_at_;     // Calling: the back-off's retry, not yet queued
+    SampleTime last_peer_start_ = -1;        // the latest frame heard from the peer this exchange
+    SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
+    std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air
+    std::deque<Queued> jobs_;                // to take
+    std::deque<Taken> taken_;                // taken, awaiting their report
     std::deque<CallEvent> events_;
 };
 
