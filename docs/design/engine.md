@@ -39,9 +39,17 @@ samples delivered (SPEC, standard 8).
 - **Threads** (a real card). `period()` only masks `heard` (deafness), copies it into the
   receiver's 10 s ring and runs the playout; `start()` runs the receiver and control threads,
   which run the same steps as Inline (SPEC, Threads and clock). A thread with nothing to do waits
-  on an atomic counter the producer bumps: no lock, no clock. Samples the ring has no room for are
-  counted (`droppedSamples()`): a receiver that fell 10 s behind is a fault to show. Tools and
-  tests that drive a card faster than real time wait on `caughtUp()` after each period.
+  on an atomic counter the producer bumps: no lock, no clock.
+  - **A receiver 10 s behind is a fault, never a gap.** From the first sample the ring has no room
+    for, the callback queues nothing more: every later sample is dropped and counted
+    (`droppedSamples()`, for the frontend to show), and the receiver never decodes across a hole.
+  - **An acceptance change** goes to the receiver with the stream sample it holds from (the card
+    position of the control step), and counts as made only once queued.
+  - **`caughtUp()`**, for tools and tests that drive a card faster than real time: control has
+    finished a step that saw the card's latest position, every command queued and every result
+    of every sample queued. Control publishes those positions after the step, not when it pops.
+  - Playout's `busy()` and `readyToKey()` read the callback's state through atomics ordered so
+    that control never sees a key-down in neither the queue nor the transmitter.
   Between the threads, every hand-off is an `audio::SpscQueue`:
 
 | From -> to | Queue of | Producer | Consumer |
