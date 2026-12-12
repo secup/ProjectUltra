@@ -144,21 +144,31 @@ ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
 
 // A reception refused under one acceptance is never joined with a frame judged by the next. One
 // 16-FSK frame sent three times at -15 dB decodes at its second copy, joined with the first. With a
-// new acceptance from the second copy's chirp, the first is forgotten: the second is refused alone
-// and the frame decodes at its third copy, joined with the second only.
-ULTRA_TEST(aNewAcceptanceForgetsEarlierRefusals) {
+// new acceptance from the second copy's chirp, the first belongs to the old one: the second is
+// refused alone and the frame decodes at its third copy, joined with the second only. That holds
+// whenever the acceptance is set: before the stream, while the first copy is still pending, or at
+// the second copy's chirp.
+ULTRA_TEST(aNewAcceptanceKeepsEarlierRefusalsApart) {
     Transmission sent;
     for (int copy = 0; copy < 3; ++copy)
         test::appendFrame(sent, Modulation::Fsk16, kShapes[0].code, 1.0, 77);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -15.0, .seed = 6});
+    const std::size_t first = sent.frame_starts[0] + heard.delay;
     const std::size_t second = sent.frame_starts[1] + heard.delay;
     const std::size_t third = sent.frame_starts[2] + heard.delay;
-    for (const bool renew : {false, true}) {
+    const std::size_t chirp = sync::dualChirp(sync::kWideChirp, 1.0).size();
+    struct Case {
+        bool renew;
+        std::size_t set_at;
+    };
+    for (const Case c : {Case{.renew = false, .set_at = 0}, Case{.renew = true, .set_at = 0},
+                         Case{.renew = true, .set_at = first + 2 * chirp + 4096},
+                         Case{.renew = true, .set_at = second}}) {
         RobustReceiver receiver(sync::kWideChirp, kShapes, only(sent.infos[0]));
         std::vector<RxEvent> events;
-        receiver.push(std::span(heard.audio).first(second), events);
-        if (renew) receiver.setAcceptance(only(sent.infos[0]), static_cast<SampleTime>(second));
-        receiver.push(std::span(heard.audio).subspan(second), events);
+        receiver.push(std::span(heard.audio).first(c.set_at), events);
+        if (c.renew) receiver.setAcceptance(only(sent.infos[0]), static_cast<SampleTime>(second));
+        receiver.push(std::span(heard.audio).subspan(c.set_at), events);
         receiver.finish(events);
         std::vector<const RxEvent*> joined;
         for (const RxEvent& event : events) {
@@ -166,7 +176,7 @@ ULTRA_TEST(aNewAcceptanceForgetsEarlierRefusals) {
         }
         CHECK(joined.size() == 1);
         if (joined.size() != 1) continue;
-        const auto expected = static_cast<double>(renew ? third : second);
+        const auto expected = static_cast<double>(c.renew ? third : second);
         CHECK(std::abs(static_cast<double>(joined[0]->evidence.start) - expected) < 100.0);
         CHECK(joined[0]->copies == 2);
     }
