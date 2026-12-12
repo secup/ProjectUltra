@@ -3,6 +3,19 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-CALLSIGN-HASH-TOUPPER-UB (fixed 2026-12-12) — a callsign byte above 0x7F reached std::toupper as a negative char
+**Symptom:** none seen (latent; found reading Layer 4). **Cause:** `hashCallsign` (`src/wire/callsign.cpp`)
+called `std::toupper(char)`; a signed char above 0x7F is outside its domain (undefined; MSVC debug CRT
+asserts). **Fix:** cast to `unsigned char` (as `parseCallsign` does); ASCII hashes unchanged. CTest
+`Protocol` (`test_callsign_hash`). CHANGELOG 2026-12-12.
+
+### BUG-COMPACT-REBUILD-SHORT-INFO (fixed 2026-12-12) — the compact OFDM rebuild read past a short block
+**Symptom:** none seen (latent: both callers pass a block whose header was bounded by the frame capacity).
+**Cause:** `ofdm_frame::rebuildFrame` read `info.begin() + 8` unchecked and wrote the header's length as
+`payload_len` over a payload clamped to the block. **Fix:** returns `std::optional<Bytes>`, nullopt
+unless the block holds header + payload; callers drop such a frame. CTest `OfdmCompactFrame`
+(`testRebuildRefusesShortInfo`). CHANGELOG 2026-12-12.
+
 ### BUG-OFDM-RX-MIRROR-IMAGE (fixed 2026-12-12) — at any CFO the OFDM receiver leaked its input's mirror image into every carrier
 **Symptom:** wideband frame EVM on a 50 dB AWGN channel 45 dB at 0 Hz, 27 at 7 Hz (the gate's dial is
 7.3 Hz), 25 at 12 Hz; per-carrier readings sloped from the lowest carrier (21 dB at 7 Hz, 18 at 12) to

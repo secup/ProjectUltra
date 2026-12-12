@@ -442,6 +442,31 @@ void testLoneFrameRate() {
     CHECK(lone_ok == 6, "the R1/2 lone frame survives the noise every time");
     CHECK(big_ok <= 1, "the R3/4 frame does not");
 }
+// rebuildFrame's contract is total: an information block too short for its header and announced
+// payload is no frame (until 2026-12-12 it read past the end of a block shorter than the header,
+// and serialized a payload_len the payload did not have when the payload was cut).
+void testRebuildRefusesShortInfo() {
+    of::Header h;
+    h.seq = 0x0102;
+    h.length = 5;
+    const uint32_t src = v2::hashCallsign("W1AW"), dst = v2::hashCallsign("VE2ABC");
+    Bytes info(of::kHeaderBytes + 5, 0x5A);
+    const auto full = of::rebuildFrame(info, h, 1, src, dst);
+    CHECK(full.has_value(), "a block that holds header + payload rebuilds");
+    if (full) {
+        const auto parsed = v2::DataFrame::deserialize(*full);
+        CHECK(parsed && parsed->payload_len == 5 && parsed->payload.size() == 5 &&
+                  parsed->seq == 0x0102,
+              "the rebuilt frame's payload_len is its payload's");
+    }
+    info.resize(of::kHeaderBytes + 4);
+    CHECK(!of::rebuildFrame(info, h, 1, src, dst), "a block one payload byte short is no frame");
+    info.resize(3);
+    CHECK(!of::rebuildFrame(info, h, 1, src, dst), "a block shorter than the header is no frame");
+    h.length = 0;
+    info.assign(of::kHeaderBytes, 0);
+    CHECK(of::rebuildFrame(info, h, 1, src, dst).has_value(), "a header alone carries an empty frame");
+}
 }  // namespace
 
 int main() {
@@ -451,6 +476,7 @@ int main() {
     testDescriptorlessGroupIsProvenByPosition();
     testLoneFrameRate();
     testEncoderRefusesWhatDoesNotFit();
+    testRebuildRefusesShortInfo();
     if (failures) {
         std::cout << "OfdmCompactFrame: " << failures << " failure(s)\n";
         return 1;

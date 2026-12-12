@@ -284,6 +284,21 @@ bool test_callsign_hash() {
     // Hash should be 24-bit
     if (h1 > 0xFFFFFF) FAIL("Hash exceeds 24 bits");
 
+    // Case-insensitive, and a byte above 0x7F hashes as its own value on every platform: DJB2 over
+    // the bytes with only a-z raised ("C" locale). Until 2026-12-12 such a byte reached std::toupper
+    // as a negative char (undefined; MSVC's debug CRT asserts).
+    if (v2::hashCallsign("va2mvr") != h1) FAIL("Hash not case-insensitive");
+    const std::string high = std::string("VE2") + static_cast<char>(0xC4) + "B";
+    uint32_t ref = 5381;
+    for (unsigned char c : high) {
+        const unsigned char up = (c >= 'a' && c <= 'z') ? static_cast<unsigned char>(c - 32) : c;
+        ref = ((ref << 5) + ref) ^ up;
+    }
+    if ((ref & 0xFFFFFF) != 0 && (ref & 0xFFFFFF) != 0xFFFFFF &&
+        v2::hashCallsign(high) != (ref & 0xFFFFFF)) {
+        FAIL("A byte above 0x7F does not hash as its value");
+    }
+
     PASS();
     return true;
 }

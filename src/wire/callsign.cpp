@@ -28,7 +28,10 @@ namespace v2 {
 uint32_t hashCallsign(const std::string& callsign) {
     uint32_t hash = 5381;
     for (char c : callsign) {
-        hash = ((hash << 5) + hash) ^ static_cast<uint8_t>(std::toupper(c));
+        // std::toupper takes an unsigned char's value: a byte above 0x7F in a plain (signed) char
+        // is negative, outside its domain (undefined; MSVC's debug CRT asserts). ASCII unchanged.
+        hash = ((hash << 5) + hash) ^
+               static_cast<uint8_t>(std::toupper(static_cast<unsigned char>(c)));
     }
     if (!isAssignableCallsignHash(hash & 0xFFFFFF)) {
         hash = ((hash << 5) + hash) ^ 0x2Fu;

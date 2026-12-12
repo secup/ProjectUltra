@@ -1089,7 +1089,10 @@ void MonitorStation::releaseHeld(PendingSeed& pending, uint32_t src, uint32_t ds
             if (!frame) continue;
             rep.data = std::move(*frame);
         } else {
-            rep.data = protocol::ofdm_frame::rebuildFrame(h.c.info, h.c.header, h.c.cw_count, src, dst);
+            auto frame =
+                protocol::ofdm_frame::rebuildFrame(h.c.info, h.c.header, h.c.cw_count, src, dst);
+            if (!frame) continue;
+            rep.data = std::move(*frame);
         }
         rep.t_ms = h.t_ms;
         // No SNR: a held candidate carries its sync correlation quality, which is not one.

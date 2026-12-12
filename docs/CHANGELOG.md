@@ -13,6 +13,33 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: Two latent reads fixed: the callsign hash's std::toupper, the compact rebuild's bounds (BUG-CALLSIGN-HASH-TOUPPER-UB, BUG-COMPACT-REBUILD-SHORT-INFO)
+
+**What was wrong.** Found reading Layer 4 (docs/ARCHITECTURE_PLAN.md), neither seen on air:
+- `hashCallsign` (`src/wire/callsign.cpp`) passed each `char` to `std::toupper`. A byte above 0x7F in a
+  plain (signed) char is negative, outside `toupper`'s domain: undefined, and MSVC's debug CRT asserts.
+  `parseCallsign` in the same file already cast to `unsigned char`. Callsigns are ASCII by
+  `parseCallsign`'s rule, but the hash is taken of strings that never went through it.
+- `ofdm_frame::rebuildFrame` (`src/protocol/ofdm_data_frame.cpp`) took `info.begin() + 8` before
+  checking the block held a header, and set `payload_len` to the header's length while copying a payload
+  clamped to the block: a short block read past its end or serialized a frame whose length field lied.
+  Both callers (`decodeSeedSearch`, the monitor's `releaseHeld`) pass a block whose header
+  `parseHeaderWithSeed` bounded by the frame's capacity, so neither can reach it today.
+
+**What changed.**
+- `hashCallsign` casts to `unsigned char` before `toupper`. ASCII hashes are unchanged, and in the "C"
+  locale a high byte hashes as its own value on every platform.
+- `rebuildFrame` returns `std::optional<Bytes>`: nullopt unless the block holds the header and the
+  payload it announces, like its MC-DPSK sibling `mcdpsk_frame::rebuildFrame`. `decodeSeedSearch` reports
+  no decode, and the monitor skips the held frame.
+
+**Verification.** New checks: `Protocol` (`test_callsign_hash`: case-insensitive; a 0xC4 byte hashes as
+DJB2 over its value) and `OfdmCompactFrame` (`testRebuildRefusesShortInfo`: full block rebuilds with
+`payload_len` = payload size; one byte short and shorter than the header are nullopt; a header alone is an
+empty frame). `MonitorJoin` and `MonitorStation_*` (the rebuild's callers) pass.
+
+---
+
 ## 2026-12-12: Triage after batch 4: BUG-OFDM-Z-PROFILE-VARIANCE closed in the open list, BUG-OFDM-Z-HIGH-SNR-FLOOR opened (docs)
 
 - KNOWN_BUGS: BUG-OFDM-Z-PROFILE-VARIANCE leaves the open list (fixed by cc7676ae + dfae1197, its entry

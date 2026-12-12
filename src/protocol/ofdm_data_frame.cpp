@@ -120,9 +120,13 @@ bool padMatches(const Bytes& info, const Header& header) {
                       info.begin() + static_cast<std::ptrdiff_t>(used));
 }
 
-Bytes rebuildFrame(const Bytes& info, const Header& header, int cw_count, uint32_t src_hash,
-                   uint32_t dst_hash) {
-    // decode()'s rebuild: the v2 frame the protocol above the modem would have seen.
+std::optional<Bytes> rebuildFrame(const Bytes& info, const Header& header, int cw_count,
+                                  uint32_t src_hash, uint32_t dst_hash) {
+    // decode()'s rebuild: the v2 frame the protocol above the modem would have seen. Until
+    // 2026-12-12 an `info` shorter than its header read past the end, and one shorter than the
+    // announced payload serialized a payload_len the payload did not have.
+    const size_t end = kHeaderBytes + static_cast<size_t>(header.length);
+    if (info.size() < end) return std::nullopt;
     v2::DataFrame frame;
     frame.type = v2::FrameType::DATA;
     frame.flags = header.flags;
@@ -131,7 +135,6 @@ Bytes rebuildFrame(const Bytes& info, const Header& header, int cw_count, uint32
     frame.dst_hash = dst_hash & 0xFFFFFFu;
     frame.total_cw = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(cw_count));
     frame.payload_len = header.length;
-    const size_t end = std::min(info.size(), kHeaderBytes + static_cast<size_t>(header.length));
     frame.payload.assign(info.begin() + kHeaderBytes, info.begin() + static_cast<std::ptrdiff_t>(end));
     return frame.serialize();
 }
@@ -164,11 +167,13 @@ SeedSearchResult decodeSeedSearch(std::span<const float> air_llrs, CodeRate rate
         const auto& hyp = hypotheses[static_cast<size_t>(r.matched_extra_seed)];
         const auto h = parseHeaderWithSeed(r.info_bytes, rate, cw_count, hyp.seed);
         if (!h) return out;  // CRC-32C passed, the header did not: reject (decode()'s rule)
+        auto frame = rebuildFrame(r.info_bytes, *h, cw_count, hyp.src_hash, hyp.dst_hash);
+        if (!frame) return out;
         out.matched = r.matched_extra_seed;
         out.decoded.ok = true;
         out.decoded.compact = true;
         out.decoded.position = h->position;
-        out.decoded.frame = rebuildFrame(r.info_bytes, *h, cw_count, hyp.src_hash, hyp.dst_hash);
+        out.decoded.frame = std::move(*frame);
         return out;
     }
     if (!r.seed_solved) return out;

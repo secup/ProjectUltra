@@ -113,9 +113,11 @@ std::optional<Header> parseHeaderWithSeed(const Bytes& info, CodeRate rate, int 
                                           uint32_t seed);
 // True when the bytes after the header's payload are the fixed-frame pad (v2::padFixedFrameInfo).
 bool padMatches(const Bytes& info, const Header& header);
-// The v2 DATA frame a compact frame's information bytes carry, addressed src -> dst.
-Bytes rebuildFrame(const Bytes& info, const Header& header, int cw_count, uint32_t src_hash,
-                   uint32_t dst_hash);
+// The v2 DATA frame a compact frame's information bytes carry, addressed src -> dst; nullopt when
+// `info` does not hold the header and the payload it announces (a header parseHeaderWithSeed
+// checked always fits: its length is bounded by the frame's capacity).
+std::optional<Bytes> rebuildFrame(const Bytes& info, const Header& header, int cw_count,
+                                  uint32_t src_hash, uint32_t dst_hash);
 
 // decodeSeedSearch in decodeStatus's contract (a candidate is a failed decode: status not success).
 v2::CodewordStatus decodeStatusSeedSearch(const std::vector<float>& air_soft, CodeRate rate,
