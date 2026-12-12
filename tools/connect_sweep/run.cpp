@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "base/units.hpp"
+#include "connect_sweep/row.hpp"
 #include "engine/station_core.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
@@ -46,16 +47,15 @@ class Silent : public sim::CardClient {
     }
 };
 
-// What the station is told of its radio and card: the same keying, in samples. The card plays
-// card position k at air sample k with its PTT, and delivers air sample j at j + its input
-// latency (no IF filter here).
+// What the station is told of its radio and card: the same keying, in samples, and the card's
+// own buffering each way, read from the card (no IF filter here).
 audio::KeyingTiming stationKeying(const sim::KeyingConfig& radio, const sim::CardConfig& card) {
     Silent silent;
     const sim::VirtualCard probe(card, silent);
     audio::KeyingTiming timing{};
     timing.method =
         radio.mode == sim::KeyingMode::Vox ? audio::KeyingMethod::Vox : audio::KeyingMethod::Ptt;
-    timing.output_latency = 0;
+    timing.output_latency = static_cast<SampleTime>(probe.outputLatencySamples());
     timing.input_latency = static_cast<SampleTime>(probe.inputLatencySamples());
     timing.command_latency = samplesOf(radio.command_latency_s);
     timing.tx_delay = samplesOf(radio.tx_delay_s);
@@ -134,11 +134,12 @@ struct End {
     }
 };
 
-RunResult resultOf(const End& a, const End& b) {
+// Each end's events are on its own card's clock: `a_ppm` and `b_ppm`.
+RunResult resultOf(const End& a, const End& b, double a_ppm, double b_ppm) {
     RunResult result;
     result.connected = a.connected && b.connected;
     result.connect_s =
-        static_cast<double>(std::max(a.connected_at, b.connected_at)) / kSampleRateHz;
+        std::max(airSeconds(a.connected_at, a_ppm), airSeconds(b.connected_at, b_ppm));
     result.attempts = a.connects > 0 ? a.sent_before_connect : a.sent;
     result.a_connects = a.connects;
     result.b_connects = b.connects;
@@ -167,11 +168,11 @@ RunResult runConnect(const Cell& cell, std::uint64_t seed) {
     End end_b;
     const SampleTime limit = samplesOf(cell.timeout_s);
     while (air.now() < limit && !(end_a.connected && end_b.connected) && !end_a.failed) {
-        air.run(kChunk);
+        air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
         end_a.take(a.core);
         end_b.take(b.core);
     }
-    return resultOf(end_a, end_b);
+    return resultOf(end_a, end_b, configs[0].card.clock_ppm, configs[1].card.clock_ppm);
 }
 
 }  // namespace ultra::sweep

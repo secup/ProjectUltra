@@ -17,7 +17,8 @@ block into one frame's air bits and decodes soft air bits back.
     `decode(air_llrs, check, info, known = {}) -> DecodeOutcome`.
   - `InfoCheck`: the caller's test of a candidate information block (a function pointer and a
     context; nothing allocates).
-  - `KnownPrefix {bytes, bits}`: information bits the receiver knows before decoding.
+  - `KnownBits {values, mask}`: information bits the receiver knows before decoding, anywhere in
+    the block (a bit of `mask` set: that bit of the block is `values`'s).
   - `DecodeOutcome {stop, iterations, half_agreement}`. `stop` is one of:
     - `Accepted`: the check said yes;
     - `Converged`: the decisions stopped moving and the check refused them;
@@ -30,8 +31,10 @@ block into one frame's air bits and decodes soft air bits back.
   decisions and stops at the first yes. `wire` passes its CRC check, seeded with the pair's key.
 - **Hard decisions on every outcome.** A refused block still comes back. `wire` uses it to read a
   converged block's CRC (the monitor's key recovery); `rx` uses it as evidence.
-- **Known bits stay information bits.** A caller passes what it knows as a prefix of the information
-  block. For the descriptor, `wire` supplies the whitened bytes 0-8 that the receiver knows. `fec` holds
+- **Known bits stay information bits.** A caller passes what it knows as a mask over the information
+  block, so the known fields may lie anywhere. For the descriptor, `wire` supplies the whitened
+  bytes 0-8 that the receiver knows; a caller awaiting a ConnectAck knows all but its five field
+  bytes and the CRC (248 of 320 bits). `fec` holds
   those bits as certain a-priori evidence on the systematic input, so they stay correct wherever rate
   matching repeats, permutes or omits them. No caller sees the air layout.
 - **Deterministic tables.** Every pseudo-random table (interleaver, rate matching, channel permutation)
@@ -90,6 +93,10 @@ block into one frame's air bits and decodes soft air bits back.
   - the control frames at the table's points.
 - **Invariances:** decode result unchanged under a uniform LLR scale; `NoEnergy` on all-zero LLRs; the
   all-zero codeword decodes; 20 % erasures still decode at R1/2.
-- **Known prefix:** a correct prefix lowers FER at the floor; the prefix comes back as given.
+- **Known bits:** each frame is decoded on the same noisy LLRs free and with what the receiver
+  knows (paired). The descriptor's 72-bit prefix (160/648): 26 vs 159 failures of 400 at 0.5 dB,
+  about 0.8 dB. A ConnectAck's scattered 248 of 320 (320/1296): 30 vs 399 at -1.0 dB, about 2 dB
+  at 10 % FER and 2.6 dB at 50 %. The test pins both masks' bit counts. Known bits come back as
+  given wherever they lie, even against contradicting soft bits.
 - **Check contract:** the decode stops at the first accepted iteration, and a check that never accepts
   ends in `Converged` or `Exhausted` with the hard decisions filled.

@@ -57,6 +57,7 @@ void CallControl::endExchange() {
     std::erase_if(jobs_, [](const Queued& q) { return q.kind != JobKind::Disconnect; });
     deadline_.reset();
     retry_at_.reset();
+    connect_end_.reset();
     last_peer_start_ = -1;
 }
 
@@ -132,11 +133,18 @@ void CallControl::onConnect(const Heard& heard) {
     }
     const bool idle_call = state_ == CallState::Idle && taking_calls_;
     // Both called each other: the lower hash answers, the higher waits for that answer.
-    const bool crossed = state_ == CallState::Calling && from_peer && me_.value < peer_.value;
+    const bool calling_peer = state_ == CallState::Calling && from_peer;
+    const bool crossed = calling_peer && me_.value < peer_.value;
+    if (calling_peer && !crossed) {
+        waitForCrossedAnswer(heard);
+        return;
+    }
     // The peer called anew (it lost the session): a new call, never an older Connect than the
     // exchange's latest frame from it.
     const bool renewed = answering && from_peer && heard.start > last_peer_start_;
     if (!idle_call && !crossed && !renewed) return;
+    // A renewed call ends the session the operator saw open.
+    if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     endExchange();
     state_ = CallState::Answered;
     peer_ = frame.from;
@@ -169,6 +177,39 @@ void CallControl::queueAck() {
     queue(JobKind::ConnectAck, ack, peer_free_at_);
 }
 
+void CallControl::waitForCrossedAnswer(const Heard& heard) {
+    notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
+    retry_at_.reset();
+    // An untaken Connect never reached the air: it gives its attempt back.
+    const std::size_t untaken = std::erase_if(jobs_, [this](const Queued& q) {
+        return q.kind == JobKind::Connect && q.exchange == exchange_;
+    });
+    attempt_ -= static_cast<int>(untaken);
+    // The lower hash answers right after its own Connect if it heard ours. A Connect it started
+    // later than an answer could, it called instead of answering: it never heard ours. Ours
+    // goes again once it hears again, if the attempts allow; otherwise wait for its answer from
+    // the end of the Connect just heard, with no retry before it. A Connect of ours taken but not
+    // yet reported is on the air now, after the one heard began: the peer may be answering it.
+    // Ours on the air: its report sets the deadline, from its end - none may run out before.
+    if (connectOnAir()) {
+        deadline_.reset();
+        return;
+    }
+    const bool could_have_heard =
+        connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack;
+    deadline_ =
+        heard.start + longFrameSamples(heard.modulation) + kReplyGuard + settings_.reply_slack;
+    if (could_have_heard || attempt_ >= settings_.attempts) return;
+    deadline_.reset();
+    sendConnect(peer_free_at_);
+}
+
+bool CallControl::connectOnAir() const {
+    return std::any_of(taken_.begin(), taken_.end(), [this](const Taken& t) {
+        return t.kind == JobKind::Connect && t.exchange == exchange_;
+    });
+}
+
 void CallControl::onConnectAck(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (state_ != CallState::Calling || frame.from != peer_ || frame.seq != seq_) return;
@@ -194,8 +235,10 @@ void CallControl::sent(const Sent& sent) {
     if (taken.exchange != exchange_) return;  // an ended exchange's: only the order is kept
     if (taken.kind == JobKind::Connect && state_ == CallState::Calling) {
         // The peer waits for the deaf-after the Connect announced, which may exceed the actual.
+        // A crossed wait already set keeps the later of the two.
         const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced_);
-        deadline_ = hears + kReplyGuard + settings_.reply_slack;
+        deadline_ = std::max(deadline_.value_or(0), hears + kReplyGuard + settings_.reply_slack);
+        connect_end_ = sent.frame_end;
     }
     if (taken.kind == JobKind::ConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;
@@ -209,7 +252,7 @@ void CallControl::advance(SampleTime decided_through) {
     if (retry_at_ && decided_through >= *retry_at_) {
         const SampleTime at = *retry_at_;
         retry_at_.reset();
-        sendConnect(at);  // the identical Connect
+        sendConnect(std::max(at, peer_free_at_));  // the identical Connect, once the peer hears
     }
 }
 

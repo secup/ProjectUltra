@@ -7,8 +7,11 @@
 // its samples per air sample.
 //
 // The card buffers its input like a real one: the first periods hear zeros while the air fills
-// the buffer, about two periods of latency in all. PTT switches at period boundaries, as a PTT
-// issued from a callback does, and stays with the audio of its period through the resampler.
+// the buffer, about two periods of latency in all. Its output is buffered too: what the client
+// writes at card position p leaves for the radio output_latency_samples later (a real card's output
+// buffer and its driver, 5-200 ms), silence with PTT off before the client's first period. PTT
+// switches at period boundaries, as a PTT issued from a callback does, and stays with the audio of
+// its period through the buffer and the resampler.
 
 #include <cstddef>
 #include <deque>
@@ -37,7 +40,8 @@ struct PlayedSample {
 
 struct CardConfig {
     double clock_ppm = 0.0;
-    std::size_t period_samples = 480;  // 10 ms: real callbacks run 5-20 ms
+    std::size_t period_samples = 480;        // 10 ms: real callbacks run 5-20 ms
+    std::size_t output_latency_samples = 0;  // card position -> the radio's input, card clock
 };
 
 class VirtualCard {
@@ -57,10 +61,15 @@ class VirtualCard {
     // the card's clock.
     std::size_t inputLatencySamples() const { return input_latency_; }
 
+    // The output buffer's depth: the client's sample at card position p reaches the air at
+    // p + outputLatencySamples() on the card's clock.
+    std::size_t outputLatencySamples() const { return config_.output_latency_samples; }
+
     double clockPpm() const { return config_.clock_ppm; }
 
    private:
     void runPeriod();
+    void emit(std::span<const float> card_audio);
 
     CardConfig config_;
     CardClient& client_;
@@ -74,7 +83,7 @@ class VirtualCard {
     std::size_t input_latency_;
     std::size_t periods_ = 0;
     // The PTT of each period whose audio the resampler has not finished, the first being period
-    // first_open_period_; and the air samples it has played.
+    // first_open_period_; and the air samples it has played (the output buffer's silence first).
     std::deque<bool> open_ptt_;
     std::size_t first_open_period_ = 0;
     std::size_t air_played_ = 0;

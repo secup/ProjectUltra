@@ -9,7 +9,6 @@
 #include <span>
 #include <vector>
 
-#include "base/sample_time.hpp"
 #include "phy/soft_bits.hpp"
 
 namespace ultra::rx {
@@ -28,35 +27,44 @@ class CopyCombiner {
    public:
     // The new reception joined with every held reception of the same shape that matches it;
     // nullopt when none does.
-    std::optional<JoinedCopies> join(std::size_t shape, const phy::SoftSymbols& symbols,
+    std::optional<JoinedCopies> join(std::size_t shape, std::size_t epoch,
+                                     const phy::SoftSymbols& symbols,
                                      std::span<const float> llrs) const;
-    // Keeps a refused reception whose chirp started at `start`, dropping the shape's oldest beyond
-    // kHeldCopies.
-    void hold(std::size_t shape, SampleTime start, phy::SoftSymbols symbols,
-              std::vector<float> llrs);
-    // Forgets the held receptions a decoded join used.
+    // Holds a reception refused as `shape` under acceptance `epoch` (receptions join only within
+    // one), provisionally: its frame may still decode as a longer shape, and a later copy may need
+    // it before then. Returns its id.
+    std::size_t hold(std::size_t shape, std::size_t epoch, phy::SoftSymbols symbols,
+                     std::vector<float> llrs);
+    // Every shape refused these receptions' frame: they stay, the oldest confirmed beyond
+    // kHeldCopies of their shape and epoch dropped. A misreading held provisionally never pushes
+    // a real copy out.
+    void confirm(std::span<const std::size_t> held_ids);
+    // Forgets held receptions: the ones a decoded join used, or a decoded frame's misreadings.
+    // Ids already gone are ignored.
     void forget(std::span<const std::size_t> held_ids);
-    // Forgets the receptions whose chirp started before `from`.
-    void forgetBefore(SampleTime from);
-
-    // Refused receptions kept per shape. Each further copy adds less (two give up to 3 dB, four
-    // 6 dB) while every held one costs a match test per failure, and a call that is not through
-    // after four sends of its Connect is better retried by its operator.
+    // Receptions held, provisional or confirmed.
+    std::size_t size() const { return held_.size(); }
+    // Forgets the receptions of epochs before `epoch`.
+    void forgetEpochsBefore(std::size_t epoch);
+    // Confirmed receptions kept per shape and epoch. Each further copy adds less (two give up to 3
+    // dB, four 6 dB) while every held one costs a match test per failure, and a call that is not
+    // through after four sends of its Connect is better retried by its operator.
     static constexpr std::size_t kHeldCopies = 3;
     // Independent codewords reach this z with probability 1e-4 (the N(0, 1) tail). Frames that
     // share structure match far more often: two Connects of one pair that differ in their seq
     // agree on 896 of 1296 air bits and read z about 0.38 times a true copy's (docs/design/rx.md).
-    // A match only proposes a join: the CRC judges what is decoded, and receptions refused under
-    // an earlier acceptance are forgotten when it changes (RobustReceiver::setAcceptance).
+    // A match only proposes a join: the CRC judges what is decoded, and receptions join only
+    // within the acceptance (epoch) they were judged under (RobustReceiver::setAcceptance).
     static constexpr double kMatchZ = 3.72;
 
    private:
     struct Held {
         std::size_t id;
         std::size_t shape;
-        SampleTime start;
+        std::size_t epoch;
         phy::SoftSymbols symbols;
         std::vector<float> llrs;
+        bool confirmed = false;
     };
     std::vector<Held> held_;  // oldest first
     std::size_t next_id_ = 0;

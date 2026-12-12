@@ -29,7 +29,8 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
-add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/run.cpp)
+add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/row.cpp
+                             connect_sweep/row_self_test.cpp connect_sweep/run.cpp)
 target_include_directories(connect_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(connect_sweep PRIVATE ultra_engine ultra_sim)
 ultra_apply_standards(connect_sweep)
@@ -39,6 +40,19 @@ add_test(NAME connect_sweep_awgn COMMAND connect_sweep --snr-db -12 --seeds 1 --
 add_test(NAME connect_sweep_good_vox
          COMMAND connect_sweep --snr-db -8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 1
                  --seeds 1 --require 1)
+# The row logic and the parsing; two command lines that must exit 2 (an SNR list of one empty item
+# with a requirement, a misspelled option); and the AWGN cell with its timeout just before the
+# connection (16.7 s), which must exit 3.
+add_test(NAME connect_sweep_self_test COMMAND connect_sweep --self-test)
+function(connect_sweep_exits name status)
+  string(REPLACE ";" "\\;" args "${ARGN}")
+  add_test(NAME ${name}
+           COMMAND ${CMAKE_COMMAND} -DEXPECT=${status} -DCOMMAND=$<TARGET_FILE:connect_sweep>\;${args}
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/connect_sweep/expect_exit.cmake)
+endfunction()
+connect_sweep_exits(connect_sweep_rejects_empty_snr 2 --snr-db , --require 1)
+connect_sweep_exits(connect_sweep_rejects_unknown_option 2 --snr-db -12 --seeds 1 --requre 1)
+connect_sweep_exits(connect_sweep_timeout_counts 3 --snr-db -12 --seeds 1 --timeout-s 16.5 --require 1)
 
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
