@@ -16,6 +16,13 @@ set_tests_properties(frame_probe_sim PROPERTIES FIXTURES_SETUP frame_probe_captu
 set_tests_properties(frame_probe_read PROPERTIES FIXTURES_REQUIRED frame_probe_capture)
 add_test(NAME frame_probe_sim_f32 COMMAND frame_probe sim --snr-db 10 --repeats 1 --require-all 1
                                           --out ${CMAKE_CURRENT_BINARY_DIR}/frame_probe_capture.f32)
+# A capture it cannot write fails the run, naming the file, for both formats.
+foreach(format IN ITEMS wav f32)
+  add_test(NAME frame_probe_sim_unwritable_${format}
+           COMMAND frame_probe sim --snr-db 10 --repeats 1
+                   --out ${CMAKE_CURRENT_BINARY_DIR}/no_such_dir/capture.${format})
+  set_tests_properties(frame_probe_sim_unwritable_${format} PROPERTIES WILL_FAIL TRUE)
+endforeach()
 add_test(NAME frame_probe_read_f32 COMMAND frame_probe read --repeats 1 --require-all 1
                                            --in ${CMAKE_CURRENT_BINARY_DIR}/frame_probe_capture.f32)
 set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_capture_f32)

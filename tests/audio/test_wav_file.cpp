@@ -95,6 +95,13 @@ ULTRA_TEST(readsFloat24BitExtensibleAndAChannel) {
     std::filesystem::remove(path);
 }
 
+// A file that cannot be written (here, into a directory that does not exist) is reported.
+ULTRA_TEST(aWriteThatCannotHappenFails) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "ultra_test_no_such_dir" / "out.wav";
+    CHECK(!writeWav(path, WavAudio{.sample_rate_hz = 48000.0, .samples = {0.5F, -0.5F}}));
+}
+
 ULTRA_TEST(refusesWhatIsNotAWav) {
     const std::filesystem::path path = scratchFile("garbage");
     std::ofstream(path) << "this is not audio";
