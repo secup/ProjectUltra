@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include "call_harness.hpp"
@@ -153,6 +154,30 @@ ULTRA_TEST(aLostFinalAnswerLeavesOnlyTheAnswererConnected) {
     CHECK((eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::CallFailed}));
     CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));
     CHECK(!a.control.takeJob());
+}
+
+ULTRA_TEST(aRedialStillTearsDownTheCallBefore) {
+    // From Codex's review: hang up on B and call C before any job is taken. B still gets its
+    // Disconnect (B's seq), first; C's Connect follows.
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
+    a.control.heard(heardOf(ack));
+    a.control.hangUp();
+    a.control.call(callsignOf("K1ABC"));
+    const OnAir bye = a.transmit(ack.end, b.hash).value_or(OnAir{});
+    CHECK(bye.decoded && std::holds_alternative<wire::Disconnect>(bye.frame.body));
+    CHECK(bye.frame.seq == connect.frame.seq);
+    b.control.heard(heardOf(bye));
+    CHECK(b.control.state() == CallState::Idle);
+    const wire::StationHash c = wire::hashCallsign(callsignOf("K1ABC"));
+    const OnAir to_c = a.transmit(bye.end, c).value_or(OnAir{});
+    CHECK(to_c.decoded && std::holds_alternative<wire::Connect>(to_c.frame.body));
+    CHECK(to_c.start >= bye.end && a.control.state() == CallState::Calling);
 }
 
 }  // namespace ultra::session

@@ -26,7 +26,41 @@ class AlternatingPtt : public CardClient {
     std::size_t count_ = 0;
 };
 
+// Whether the PTT edge before sample m lies within one sample of an audio crossing of half scale in
+// the same direction: audio rising where the key goes on, falling where it goes off. An edge with
+// no such crossing (missing or reversed audio) is not aligned.
+bool edgeAligned(std::span<const PlayedSample> air, std::size_t m) {
+    const bool rising = air[m].ptt;
+    for (std::size_t j = (m > 1 ? m - 1 : 1); j <= m + 1 && j < air.size(); ++j) {
+        const bool was_high = air[j - 1].audio >= 0.5F;
+        const bool is_high = air[j].audio >= 0.5F;
+        if (was_high != is_high && is_high == rising) return true;
+    }
+    return false;
+}
+
+std::vector<PlayedSample> keyedEvery(std::size_t samples, std::size_t shift, float level) {
+    std::vector<PlayedSample> air(samples);
+    for (std::size_t i = 0; i < samples; ++i) {
+        air[i].ptt = (i / kPeriod) % 2 == 1;
+        air[i].audio = ((i + shift) / kPeriod) % 2 == 1 ? level : 0.0F;
+    }
+    return air;
+}
+
 }  // namespace
+
+// The alignment check itself: silent audio, audio a few samples off its key, and audio keyed the
+// opposite way are refused; audio exactly with its key passes.
+ULTRA_TEST(edgeAlignmentRefusesMissingOrShiftedAudio) {
+    const std::size_t samples = 8 * kPeriod;
+    for (std::size_t m = kPeriod; m < samples; m += kPeriod) {
+        CHECK(edgeAligned(keyedEvery(samples, 0, 1.0F), m));
+        CHECK(!edgeAligned(keyedEvery(samples, 0, 0.0F), m));
+        CHECK(!edgeAligned(keyedEvery(samples, 3, 1.0F), m));
+        CHECK(!edgeAligned(keyedEvery(samples, kPeriod, 1.0F), m));
+    }
+}
 
 // The PTT line stays with the audio it keys, on any clock: the card's resampler emits a period's
 // last outputs only during the next call, and each still carries its own period's PTT. Every
@@ -46,12 +80,7 @@ ULTRA_TEST(pttStaysWithItsAudioAtAnyClock) {
         for (std::size_t m = 1; m < air.size(); ++m) {
             if (air[m].ptt == air[m - 1].ptt) continue;
             ++edges;
-            // The audio's half-scale crossing nearest the edge.
-            std::size_t crossing = m;
-            for (std::size_t j = (m > 8 ? m - 8 : 1); j < m + 8 && j < air.size(); ++j) {
-                if ((air[j - 1].audio < 0.5F) != (air[j].audio < 0.5F)) crossing = j;
-            }
-            CHECK(std::abs(static_cast<double>(crossing) - static_cast<double>(m)) <= 1.0);
+            CHECK(edgeAligned(air, m));
         }
         CHECK(edges >= blocks - 4);
     }

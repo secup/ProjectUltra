@@ -129,7 +129,8 @@ bool writeWav(const std::filesystem::path& path, const WavAudio& audio) {
             static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(clipped * 32768.0))),
             2);
     }
-    return static_cast<bool>(out);
+    out.close();  // the last buffered bytes reach the file here, and may fail
+    return !out.fail();
 }
 
 }  // namespace ultra::audio
