@@ -215,4 +215,28 @@ ULTRA_TEST(theMissedCallShortcutKeepsTheAttemptLimit) {
     }
 }
 
+ULTRA_TEST(aRetryNeverKeysInsideTheHangOfAnAnswerItFailedToDecode) {
+    // The caller's receiver found the answer but could not decode it: it decides the frame only
+    // after its end, so the time-out comes then. The answerer is deaf for a deaf-after the caller
+    // never heard - up to the wire's 2550 ms - and the retry must wait it out, in every slot.
+    for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+        Station caller = stationOf("VE2ABC", seed);
+        Station answerer = stationOf("W1AW", seed + 100);
+        answerer.control.takeCalls(true);
+        caller.control.call(callsignOf("W1AW"));
+        const OnAir connect = caller.transmit(0, answerer.hash).value_or(OnAir{});
+        answerer.control.heard(heardOf(connect));
+        const std::optional<OnAir> answer = answerer.transmit(connect.end, caller.hash);
+        CHECK(answer.has_value());
+        if (!answer) continue;
+        const OnAir& ack = *answer;
+        // Undecoded: the caller's decisions stand at the answer's start until its end.
+        caller.control.advance(ack.start);
+        const std::optional<OnAir> retry = nextFrame(caller, ack.end, answerer.hash);
+        CHECK(retry.has_value());
+        if (!retry) continue;
+        CHECK(retry->start >= ack.end + SampleTime{2550} * 48 + kReplyGuard);
+    }
+}
+
 }  // namespace ultra::session
