@@ -8,42 +8,77 @@ decodes bits. M2 builds the dual chirp.
 
 ## Interface (M2)
 
-- `sync/chirp.hpp`:
-  - `ChirpGeometry {low_hz, high_hz, sweep_s, gap_s, ramp_s}`; `kWideChirp` (300-2700 Hz,
-    0.5 s sweeps, 0.1 s gaps, 10 ms ramps: 1.2 s) and `kNarrowChirp` (1250-1750 Hz, 1 s sweeps).
-  - `dualChirp(geometry, amplitude)`: [up][gap][down][gap], a constant envelope at `amplitude`
-    (the transmitter's peak) between raised-cosine ramps.
-  - `ChirpDetector(geometry, false_alarms_per_hour)`: streaming; `push(audio, first_sample,
-    found)` appends every dual chirp completed in the audio as a `ChirpDetection {start, cfo_hz,
-    strength}`.
+- `sync/chirp.hpp`: `ChirpGeometry {low_hz, high_hz, sweep_s, gap_s, ramp_s}`; `kWideChirp`
+  (300-2700 Hz, 0.5 s sweeps, 0.1 s gaps, 10 ms ramps: 1.2 s) and `kNarrowChirp` (1250-1750 Hz,
+  1 s sweeps); `chirpSweep(geometry, up)`, one sweep's analytic signal; `dualChirp(geometry,
+  amplitude)`, [up][gap][down][gap], real, a constant envelope at `amplitude` (the transmitter's
+  peak) between raised-cosine ramps.
+- `sync/chirp_correlator.hpp`: `ChirpCorrelator`, both sweeps' statistic S * TB, sample by sample.
+- `sync/sweep_tracker.hpp`: `SweepTracker`, one sweep's arrivals from its statistic.
+- `sync/chirp_detector.hpp`: `ChirpDetector(geometry, false_alarms_per_hour)`; `push(audio,
+  found)` appends every dual chirp completed in the audio as a `ChirpDetection {start,
+  start_fraction, cfo_hz, strength}`. Positions count the stream's samples from the first pushed.
 
 ## The detector
 
-- **Matched filters on the analytic signal.** The receiver's analytic signal, band-limited to the
-  chirp's band, is correlated with the analytic up and down sweeps: c[n]. The magnitude ignores
-  the carrier phase, so a CFO only moves the peak.
-- **A statistic with a known noise law, at any level.** S[n] = |c[n]|^2 / (E_x[n] E_t), with E_x
-  the band-limited input's energy under the template and E_t the template's. With noise alone,
-  white across the band, c is complex Gaussian and S * TB is exponential with mean 1, TB the
-  sweep's time-bandwidth product (0.5 s x 2400 Hz = 1200). S is a ratio, so no absolute level
-  enters (SPEC, No absolute RX level).
+- **Matched filters on the analytic signal.** A complex band filter (Kaiser, flat over the sweep's
+  band, 60 dB down 100 Hz outside it) gives the band's analytic signal b; it is correlated with
+  the analytic up and down sweeps (FFT convolution): c[n]. The magnitude ignores the carrier
+  phase, so a CFO only moves the peak.
+- **A statistic with a known noise law, at any level.** S = |c|^2 / (E_x E_t), with E_x the
+  energy of b under the template and E_t the template's. With band noise alone c is circular
+  Gaussian and S * TB is exponential with mean 1; TB is the sweep's duration times the band
+  filter's noise bandwidth (2477 Hz wide: TB = 1239). A clean sweep gives S * TB = TB (Cauchy-
+  Schwarz). S is a ratio, so no absolute level enters (SPEC, No absolute RX level).
+- **The filters' rounding is noise.** A float FFT convolution of length L errs by about
+  eps^2 log2(L) of its input's energy times the template's. In digital silence (a keyed
+  receiver hears zeros) E_x holds nothing but that rounding, and S would be any number at all
+  beside a loud signal. E_x therefore carries the rounding's energy too, scaled so the rounding
+  alone reads S * TB <= 1: TB eps^2 log2(L) times the energy of every FFT block the output comes
+  from. On real noise the term is 10^-10 of E_x.
 - **The threshold from the false-alarm budget.** Peaks are about fs / B samples wide, so a sweep
   detector makes B independent trials a second. A budget of F false sweeps an hour gives
-  P = F / (3600 B) per trial and S_th = -ln(P) / TB: for one an hour, S_th TB = 16.0, so a sweep
-  is found down to about -19 dB in its band (-20 dB in 3 kHz). A dual chirp also needs its down
-  sweep where the CFO range puts it, so the pair's false-alarm rate is far below either sweep's.
+  P = F / (3600 B) per trial and a threshold of -ln(P) on S * TB: 16.0 for one an hour. A dual
+  chirp also needs its down sweep where the CFO range puts it, so the pair's false-alarm rate is
+  far below either sweep's.
+- **Arrivals.** The samples above the threshold gather into clusters, one arrival with all its
+  paths (a cluster closes 5 ms after its last sample above the threshold, beyond ITU Poor's 2 ms
+  delay spread). Each local maximum is a path, interpolated by a parabola to a fraction of a
+  sample.
 - **CFO and timing from the pair.** A CFO of df moves the up sweep's peak by -df fs / k and the
   down sweep's by +df fs / k, k the sweep rate (4800 Hz/s wide: 10 samples per Hz). So
-  df = (dn_down - dn_up) k / (2 fs), and the start is the mean of the two, free of the CFO. Peaks
-  are interpolated (parabola on |c|^2) to a fraction of a sample. Range: +-100 Hz.
-- **Multipath phantom.** Paths tau apart that trade dominance between the sweeps move one peak and
-  not the other: a phantom CFO up to tau k / 2 (2.4 Hz on ITU Moderate, 4.8 Hz on Poor). The
-  detector reports the bound with the reading; correcting inside it is the LTS's (M4) and the
-  robust demodulators' residual estimate (`docs/design/phy.md`).
+  df = (dn_down - dn_up) k / (2 fs), and the start is the mean of the two, free of the CFO. An up
+  sweep pairs with the next down sweep within the CFO range (+-100 Hz); the strongest such up
+  sweep wins. The detector reports the pair about 0.9 s after the down sweep ends (the FFT
+  convolution's block), well inside the frame the chirp anchors.
+- **Multipath: time the earliest path.** Each sweep is timed on its earliest path within 10 dB
+  of its strongest (above a linear sweep's -13 dB sidelobes). When the strongest path is used
+  instead, paths tau apart that trade strength between the sweeps read a phantom CFO of
+  tau k / 2: measured on 20 seeds each at 20 dB, 45 % of chirps on ITU Moderate (2.4 Hz) and on
+  Poor (4.8 Hz). Timed on the earliest path, the phantom remains only when that path fades below
+  a tenth of the strongest in one sweep and not the other: 3 of 40. The bound is tau k / 2 plus
+  the paths' Doppler (5.8 Hz on Poor); the estimators after the chirp (the LTS at M4, DPSK's
+  residual CFO, `docs/design/phy.md`) cover it. The earliest path is also the timing the OFDM
+  cyclic prefix needs.
 
-## Tests (M2)
+## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 
-On the sim's truth harness: detection probability against SNR on AWGN and Good (at least 99 %
-at -12 dB in 3 kHz); the false-alarm rate on noise against the budget (hours of noise at 44x
-real time, a Release test); CFO within its Cramer-Rao bound on AWGN at +-100 Hz and inside the
-phantom bound on Moderate and Poor; start within a sample of truth.
+| SNR (3 kHz) | Found | CFO rms | Start rms |
+| --- | --- | --- | --- |
+| -14 dB | 40/40 | 0.074 Hz | 0.78 samples |
+| -16 dB | 40/40 | 0.093 Hz | 0.99 samples |
+| -18 dB | 31/40 | 0.116 Hz | 1.28 samples |
+| -19 dB | 18/40 | 0.130 Hz | 1.51 samples |
+
+Half are found at about -19 dB: S * TB = TB rho / (1 + rho) crosses 16 at an in-band SNR of
+-18.9 dB, -19.7 dB in 3 kHz. The CFO and timing errors are at the Cramer-Rao bound (0.07 Hz and
+0.7 samples at -14 dB). On ITU Good (100 seeds) 99 % are found at -8 dB (v1's 16-FSK floor), 95 %
+at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
+
+## Tests
+
+`tests/sync`: the dual chirp's geometry; the statistic's noise law (mean 1, 1 % above 4.6) and its
+independence of level; the threshold against the budget; timing and CFO across +-100 Hz; every
+chirp at -12 dB within 3 samples and 0.3 Hz; no detection in a minute of noise, nor beside
+digital silence; on Moderate and Poor every chirp found with its CFO within tau k / 2 plus the
+Doppler.

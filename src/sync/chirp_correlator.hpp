@@ -1,0 +1,62 @@
+#pragma once
+
+// The matched-filter statistic of both sweeps of a dual chirp, sample by sample. S = |c|^2 /
+// (E_x E_t): c the correlation of the band-limited analytic input with the sweep, E_x the input's
+// energy under the sweep, E_t the sweep's. With band noise alone S * TB is exponential with mean
+// 1 (TB: the sweep's duration times the band's noise bandwidth); a clean sweep gives S * TB = TB.
+// A ratio: no absolute level enters, and the filters' own rounding counts as noise, so digital
+// silence beside a strong signal reads nothing (docs/design/sync.md).
+
+#include <cstddef>
+#include <vector>
+
+#include "base/sample_time.hpp"
+#include "dsp/fir.hpp"
+#include "sync/chirp.hpp"
+
+namespace ultra::sync {
+
+struct ChirpStatistic {
+    SampleTime position;  // the sweep start both statistics read, counted in input samples
+    double up;            // S * TB for an up sweep starting there
+    double down;          // and for a down sweep
+};
+
+class ChirpCorrelator {
+   public:
+    explicit ChirpCorrelator(const ChirpGeometry& geometry);
+
+    // The next input sample, of any level; the stream's first is sample 0. The statistic trails
+    // the input by the sweep's length and the filters' delays.
+    ChirpStatistic step(float sample);
+
+    double noiseBandwidthHz() const { return noise_bandwidth_hz_; }
+    double timeBandwidth() const { return time_bandwidth_; }
+
+   private:
+    struct Filters;
+    struct Energies {
+        double window;  // under the template
+        double span;    // over the FFT blocks the output comes from
+    };
+    ChirpCorrelator(const ChirpGeometry& geometry, const Filters& filters);
+    Energies updateEnergies(dsp::Complex band);
+
+    dsp::FftFir band_;
+    dsp::FftFir up_;
+    dsp::FftFir down_;
+    std::size_t sweep_samples_;
+    double template_energy_;
+    double noise_bandwidth_hz_;
+    double time_bandwidth_;
+    SampleTime lag_;                   // output n reads the sweep starting at input n - lag_
+    double arithmetic_floor_ = 0.0;    // the rounding's noise, per unit of span energy
+    std::vector<double> energy_ring_;  // |b|^2 of the band output
+    std::size_t energy_head_ = 0;
+    double window_sum_ = 0.0;
+    double span_sum_ = 0.0;
+    std::size_t since_recount_ = 0;
+    SampleTime now_ = 0;
+};
+
+}  // namespace ultra::sync
