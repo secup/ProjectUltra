@@ -1118,6 +1118,25 @@ heard only in part is the sender's to repeat. Never replace the exact-zero test 
 of 4 payloads silenced - 13-26 of 34 - decoded the sent payload before; now none decodes, and half of each
 silenced still decodes).
 
+### INV-RX-SILENCE-001: a demodulated symbol heard as digital silence is an erasure, and no statistic reads it (2026-12-12)
+
+**Rule:** the MC-DPSK demodulators (`MultiCarrierDPSKDemodulator::demodulateSoft` for DBPSK/DQPSK,
+`demodulateMfskSoft` for 16-FSK) find the symbol times whose samples' power sums below n x
+`kDigitalSilenceRms`^2 (the one absolute receive level, INV-RX-LEVEL-001). Their bits are erasures (LLR 0)
+and the output keeps its length; a trailing run of them is cut before the demodulation, so no noise,
+amplitude, EM, fading or SNR statistic reads it. A DPSK symbol whose differential reference was silent
+is an erasure too: the next symbol after a silent one, the first of the next span after a span that ended
+silent (`reference_silent_`, carried by `ContinuationState`), the first after a silent reference symbol
+(`setReference`). The 16-FSK observation spans the whole frame with its silent symbols marked
+(`MfskObservation::silent`), and `jointMfskSoftBits` and `handshake_mfsk::signatureZ` skip them. A frame
+with no silent symbol demodulates exactly as before. **Why:** since 2026-12-10 a keyed receiver is fed
+zeros (INV-RX-KEYED-001), so a frame whose end falls under this station's own key-down (a call collision,
+a reply keyed over the peer) arrives with a silent tail. The demodulators read it as maximally confident
+coin flips (|LLR| 20, half wrong): a frame cut 15 % short decoded 0 of 40 times on DBPSK (2 dB) and
+DQPSK (6 dB) and 25 of 40 on 16-FSK at -8 dB; as erasures 40 of 40 (BUG-MCDPSK-SILENCE-CONFIDENT-LLR).
+INV-TONE-ACK-009 is the tone ACK's form of the same rule. Never replace the digital-silence test with a
+level threshold (INV-RX-LEVEL-001). **Test:** `McDpskDigitalSilence`.
+
 ## Handshake Invariants (2026-11-10)
 
 ### INV-HANDSHAKE-001: a connect frame carries its sender's callsign and fits the smallest frame

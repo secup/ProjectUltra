@@ -13,6 +13,42 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: MC-DPSK symbols heard as digital silence are erasures (INV-RX-SILENCE-001, BUG-MCDPSK-SILENCE-CONFIDENT-LLR)
+
+**What broke.** Since 2026-12-10 a keyed receiver is fed zeros (INV-RX-KEYED-001), so a frame whose end
+falls under the station's own key-down - a call collision, a reply keyed over the peer - arrives with a
+tail of digital silence. Found auditing every detector after the tone CONNECT_ACK false accept
+(INV-TONE-ACK-009, 2026-12-11): the MC-DPSK demodulators read silence as maximally confident coin flips.
+Measured (scratch probe on the batch 4 library, one R1/2 handshake codeword, PEP SNR in 3 kHz, 40 noise
+seeds): over silent symbols |LLR| = 20 (the clip) with 50 % sign accuracy on DBPSK, DQPSK and 16-FSK; a
+frame whose last 15 % was silent decoded 0/40 on DBPSK at -2..+6 dB and on DQPSK at +2..+10 dB, 25/40 on
+16-FSK at -8 dB; 30 % silent, 0/40 everywhere. With the silent tail as erasures: 39-40/40 (15 %),
+40/40 at the higher SNRs (30 %). On 16-FSK the zeros also pulled the frame's noise median down and cut the
+heard symbols' accuracy (100 % -> 85 % at +10 dB with 60 % silent).
+
+**What changed** (`src/psk/multi_carrier_dpsk.cpp`, `multi_carrier_dpsk_demodulator.hpp`):
+- `digitalSilenceSymbols`: the symbol times whose power sums below n x `kDigitalSilenceRms`^2.
+- `demodulateSoft` / `demodulateMfskSoft` are the silence rule around the former bodies
+  (`demodulateDpskSpan` / `demodulateMfskSpan`, unchanged): a trailing silent run is cut before the
+  demodulation and comes back as LLR 0, so no statistic reads it; an interior silent symbol is LLR 0.
+  DPSK: a symbol whose differential reference was silent is LLR 0 (`reference_silent_`: set when a span
+  ends silent or `setReference` reads a silent symbol, carried in `ContinuationState`, cleared by a heard
+  span and `reset`).
+- 16-FSK: the observation spans the whole frame with silent symbols marked (`MfskObservation::silent`,
+  E and mag 0 there); `jointMfskSoftBits` and `handshake_mfsk::signatureZ` skip them.
+A frame with no silent symbol takes the former path exactly.
+
+**Not changed: OFDM.** The same probe on the wideband OFDM frame (QPSK R1/2 6 dB, 16QAM R1/2 14 dB, 20
+seeds) shows silence no worse than the signal simply stopping (tail of noise only): 10 % cut 0/20 vs 0/20
+(QPSK), 16/20 vs 14/20 (16QAM); 20 % 0/20 both. OFDM loses a frame cut at its tail either way - its own
+question (todo), not silence read as evidence.
+
+**Verification.** CTest `McDpskDigitalSilence` (new): silent bits exactly 0 and output length unchanged;
+the heard symbols' bits identical to demodulating the heard span alone; 15 % silent tail 40/40 on 16-FSK
+(-8 dB), DBPSK (2 dB), DQPSK (6 dB); DPSK reference lost across a silent span end and a silent
+`setReference`, restored by a heard one; a 16-FSK copy 40 % silent adds its heard symbols to a whole copy
+(-11 dB: whole alone 15/20, joint 20/20). Full CTest, replay corpus, GUI/TNC A/B: recorded with the landing.
+
 ## 2026-12-12: The channel scale's constant equals its formula (kPepOverChannelDb 1.2869 -> 1.28804)
 
 **What was wrong.** `snr_scale::kPepOverChannelDb` (`src/phy/core/snr_scale.hpp`), the one constant

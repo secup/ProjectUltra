@@ -128,12 +128,14 @@ public:
         std::vector<Complex> prev_symbols;
         double next_phase = 0.0;
         float cfo_hz = 0.0f;
+        bool reference_silent = false;  // the block before ended in digital silence
     };
     ContinuationState continuationState() const {
-        return ContinuationState{prev_symbols_, corr_next_phase_, corr_cfo_hz_};
+        return ContinuationState{prev_symbols_, corr_next_phase_, corr_cfo_hz_, reference_silent_};
     }
     void restoreContinuation(const ContinuationState& s, float cfo_hz) {
         prev_symbols_ = s.prev_symbols;
+        reference_silent_ = s.reference_silent;
         corr_next_phase_ = s.next_phase;
         corr_cfo_hz_ = cfo_hz;
         cfo_hz_ = cfo_hz;
@@ -222,6 +224,10 @@ public:
         // unlike. tone_g[m] scales the symbol's noise, tone_a2[m] is the tone's signal energy.
         std::vector<double> tone_g;
         std::vector<double> tone_a2;
+        // Per symbol, 1 where the receiver heard digital silence (INV-RX-SILENCE-001: its own
+        // key-down): no evidence, E and mag 0 there. Empty: every symbol heard.
+        std::vector<uint8_t> silent;
+        bool silentAt(size_t s) const { return s < silent.size() && silent[s] != 0; }
         double noiseAt(size_t s) const { return s < s2_sym.size() ? s2_sym[s] : s2; }
         double noiseAt(size_t s, size_t m) const {
             return noiseAt(s) * (m < tone_g.size() ? tone_g[m] : 1.0);
@@ -263,8 +269,18 @@ public:
     //       a^2 = E[sum of tone energies] - M s2, unbiased at any SNR (the maximal tone is often a
     //       noise peak at low SNR). Measured (tools/mfsk_proto): 16-FSK R1/2 decodes
     //       20/20 at the GUI gate's -10 dB AWGN on a peak-limited TX.
+    //
+    // Digital silence (INV-RX-SILENCE-001): a symbol time the receiver heard as digital silence (its
+    // own key-down: a keyed receiver is fed zeros, INV-RX-KEYED-001) carries no evidence. Its bits
+    // come out as erasures (LLR 0), and a trailing run of them is cut before demodulation, so no
+    // noise, amplitude, fading or SNR statistic reads it; the observation marks it (silent). Before
+    // 2026-12-12 silence read as maximally confident coin flips (|LLR| 20) and a frame cut 15 % short
+    // by the receiver's own key-down decoded 0 of 40 times on DBPSK/DQPSK (40 of 40 as erasures).
     std::vector<float> demodulateMfskSoft(SampleSpan data);
 
+    // demodulateMfskSoft for M-FSK; DBPSK/DQPSK otherwise, with the same digital-silence rule. A
+    // differential symbol whose reference symbol was silent (in this span, at the end of the span
+    // before it, or the reference symbol itself) is an erasure too.
     std::vector<float> demodulateSoft(SampleSpan data);
 
     std::vector<float> demodulateDataOnly(SampleSpan data);
@@ -492,6 +508,9 @@ private:
     // mean s sum_{i<r} 1/(n-i), variance s^2 sum_{i<r} 1/(n-i)^2 (Renyi). Divided by that mean it
     // is unbiased, relative variance sum 1/(n-i)^2 / (sum 1/(n-i))^2 (0.132 for M = 16, ~7.6
     // effective bins); the median ignores the signal tone when a weak symbol's strongest tone is noise.
+    // The heard spans' demodulations (demodulateMfskSoft / demodulateSoft without the silence rule).
+    std::vector<float> demodulateMfskSpan(SampleSpan data);
+    std::vector<float> demodulateDpskSpan(SampleSpan data);
     static NoiseLevelProfile mfskNoiseProfile(const std::vector<double>& E, size_t nsym, size_t m_sz);
 
     // demodulateMfskSoft's steps, in the order it runs them.
@@ -580,6 +599,9 @@ private:
     const float* corr_origin_ = nullptr;
     double corr_origin_phase_ = 0.0;
     double corr_next_phase_ = 0.0;
+    // The differential reference (prev_symbols_) was digital silence: the next symbol is an erasure
+    // (INV-RX-SILENCE-001).
+    bool reference_silent_ = false;
 
     // Per-carrier signal magnitudes (for fading detection)
     std::vector<float> carrier_magnitudes_;

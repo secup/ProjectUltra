@@ -859,6 +859,14 @@ endforeach()
 
 # INV-HANDSHAKE-COMBINE-001: joint 16-FSK demodulation of K copies of the handshake frame
 # (bit-identical for one copy; four copies buy >= 4 dB).
+# INV-RX-SILENCE-001: MC-DPSK / 16-FSK symbols heard as digital silence (the receiver's own key-down)
+# are erasures: exact zeros, no statistic reads them, a frame cut by silence decodes, the DPSK
+# reference across silence is lost, the 16-FSK observation marks them for joint combining.
+add_executable(test_mcdpsk_digital_silence test_mcdpsk_digital_silence.cpp)
+target_include_directories(test_mcdpsk_digital_silence PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(test_mcdpsk_digital_silence PRIVATE ultra_core)
+add_test(NAME McDpskDigitalSilence COMMAND test_mcdpsk_digital_silence)
+
 add_executable(test_mfsk_joint_combining test_mfsk_joint_combining.cpp)
 target_include_directories(test_mfsk_joint_combining PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(test_mfsk_joint_combining PRIVATE ultra_core)

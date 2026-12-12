@@ -7,10 +7,43 @@
 
 #include "psk/multi_carrier_dpsk.hpp"
 #include "phy/core/snr_scale.hpp"
+#include "sync/digital_silence.hpp"
 #include "ultra/in_band.hpp"
 #include <limits>
 
 namespace ultra {
+
+namespace {
+
+// INV-RX-SILENCE-001: the symbol times of `data` (n samples each) the receiver heard as digital
+// silence - every sample's power summed below n x kDigitalSilenceRms^2, the one absolute receive
+// level (a keyed receiver is fed exact zeros, INV-RX-KEYED-001). Empty when none is.
+std::vector<uint8_t> digitalSilenceSymbols(SampleSpan data, size_t n, size_t nsym) {
+    std::vector<uint8_t> silent;
+    if (n == 0) return silent;
+    const double floor = static_cast<double>(n) * static_cast<double>(sync::signal_policy::kDigitalSilenceRms) *
+                         static_cast<double>(sync::signal_policy::kDigitalSilenceRms);
+    for (size_t s = 0; s < nsym; ++s) {
+        double e = 0.0;
+        const float* x = data.data() + s * n;
+        for (size_t i = 0; i < n; ++i) e += static_cast<double>(x[i]) * x[i];
+        if (e < floor) {
+            if (silent.empty()) silent.assign(nsym, 0);
+            silent[s] = 1;
+        }
+    }
+    return silent;
+}
+
+// The symbols before the trailing run of silent ones.
+size_t heardPrefixSymbols(const std::vector<uint8_t>& silent, size_t nsym) {
+    size_t live = nsym;
+    while (live > 0 && live - 1 < silent.size() && silent[live - 1]) --live;
+    return live;
+}
+
+}  // namespace
+
 
 Samples MultiCarrierDPSKModulator::generatePreamble() {
     Samples chirp = chirp_sync_.generate();
@@ -227,6 +260,7 @@ void MultiCarrierDPSKDemodulator::reset() {
     corr_origin_ = nullptr;
     corr_origin_phase_ = 0.0;
     corr_next_phase_ = 0.0;
+    reference_silent_ = false;
     carrier_magnitudes_.clear();
     temporal_fading_index_ = 0.0f;
     temporal_fading_z_ = std::numeric_limits<float>::quiet_NaN();
@@ -273,6 +307,10 @@ void MultiCarrierDPSKDemodulator::processTraining(SampleSpan training) {
 
 void MultiCarrierDPSKDemodulator::setReference(SampleSpan ref_symbol) {
     if (ref_symbol.size() < (size_t)config_.samples_per_symbol) return;
+    // A reference heard as digital silence is no reference (INV-RX-SILENCE-001): the first symbol
+    // differenced against it is an erasure.
+    reference_silent_ = !digitalSilenceSymbols(
+        ref_symbol, static_cast<size_t>(config_.samples_per_symbol), 1).empty();
 
     for (int c = 0; c < config_.num_carriers; c++) {
         prev_symbols_[c] = demodulateOneSymbol(ref_symbol.data(), c);
@@ -324,6 +362,7 @@ std::vector<float> MultiCarrierDPSKDemodulator::jointMfskSoftBits(
         for (size_t m = 0; m < m_sz; ++m) {
             double v = 0.0;
             for (size_t k = 0; k < K; ++k) {
+                if (copies[k]->silentAt(s)) continue;  // heard as digital silence: no evidence
                 const size_t pm = m ^ maskOf(k, s);  // copy k's physical tone
                 const size_t i = s * m_sz + pm;
                 const double a = amp[k][i];
@@ -352,6 +391,7 @@ std::vector<float> MultiCarrierDPSKDemodulator::jointMfskSoftBits(
                     for (long ds = -kWin; ds <= kWin; ++ds) {
                         const long ss = static_cast<long>(s) + ds;
                         if (ss < 0 || ss >= static_cast<long>(nsym)) continue;
+                        if (obs.silentAt(static_cast<size_t>(ss))) continue;
                         for (long dm = -1; dm <= 1; ++dm) {
                             const long mm = static_cast<long>(m) + dm;
                             if (mm < 0 || mm >= M) continue;
@@ -431,6 +471,46 @@ struct MultiCarrierDPSKDemodulator::MfskFrame {
 };
 
 std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSoft(SampleSpan data) {
+    const size_t n = static_cast<size_t>(std::max(config_.samples_per_symbol, 0));
+    const size_t nsym = n > 0 ? data.size() / n : 0;
+    const std::vector<uint8_t> silent = digitalSilenceSymbols(data, n, nsym);
+    if (silent.empty()) return demodulateMfskSpan(data);
+    // A trailing silent run is cut before the demodulation (no statistic reads it) and comes back
+    // as erasures; an interior silent symbol is an erasure (the statistics around it read its zeros:
+    // a station keys over a frame's middle only in a collision).
+    const size_t heard = heardPrefixSymbols(silent, nsym);
+    const size_t bps = static_cast<size_t>(config_.bitsPerSymbolTime());
+    std::vector<float> bits;
+    if (heard > 0) {
+        bits = demodulateMfskSpan(data.first(heard * n));
+    } else {
+        // Nothing heard: no observation and no SNR reading of this frame (none of the last one's).
+        last_mfsk_observation_ = {};
+        last_mfsk_observation_.tones = config_.mfsk_tones;
+        last_data_aided_snr_valid_ = false;
+    }
+    if (bits.size() > heard * bps) bits.resize(heard * bps);
+    for (size_t s = 0; s < heard; ++s) {
+        if (!silent[s]) continue;
+        for (size_t b = 0; b < bps && s * bps + b < bits.size(); ++b) bits[s * bps + b] = 0.0f;
+    }
+    bits.resize(nsym * bps, 0.0f);
+    // The observation spans the whole frame (copies of one frame combine symbol by symbol), its
+    // silent symbols marked with no energy.
+    MfskObservation& o = last_mfsk_observation_;
+    const size_t m_sz = static_cast<size_t>(std::max(o.tones, 0));
+    o.symbols = nsym;
+    o.E.resize(nsym * m_sz, 0.0);
+    o.mag.resize(nsym * m_sz, 0.0);
+    o.silent = silent;
+    for (size_t s = 0; s < heard; ++s) {
+        if (!silent[s]) continue;
+        for (size_t m = 0; m < m_sz; ++m) o.E[s * m_sz + m] = o.mag[s * m_sz + m] = 0.0;
+    }
+    return bits;
+}
+
+std::vector<float> MultiCarrierDPSKDemodulator::demodulateMfskSpan(SampleSpan data) {
     const int M = config_.mfsk_tones;
     const int bps = config_.bitsPerSymbolTime();
     const int N = config_.samples_per_symbol;
@@ -725,6 +805,7 @@ void MultiCarrierDPSKDemodulator::publishMfskObservation(const MfskFrame& f) {
     last_mfsk_observation_.a2 = a2;
     last_mfsk_observation_.tone_g = f.tone_g;
     last_mfsk_observation_.tone_a2 = f.tone_a2;
+    last_mfsk_observation_.silent.clear();
     noise_bin_level_cv_ = static_cast<float>(noise_prof.levelCv());
     if (noise_prof.valid) {
         // The tone correlator (an unnormalized sum over n samples) of white noise of variance v per
@@ -963,6 +1044,41 @@ std::vector<float> MultiCarrierDPSKDemodulator::demodulateSoft(SampleSpan data) 
     if (config_.isMfsk()) {
         return demodulateMfskSoft(data);
     }
+    const size_t n = static_cast<size_t>(std::max(config_.samples_per_symbol, 0));
+    const size_t nsym = n > 0 ? data.size() / n : 0;
+    const std::vector<uint8_t> silent = digitalSilenceSymbols(data, n, nsym);
+    const bool reference_silent = reference_silent_;
+    if (silent.empty() && !reference_silent) return demodulateDpskSpan(data);
+    // A trailing silent run is cut before the demodulation (no statistic reads it); silent symbols
+    // and every symbol whose differential reference was silent come out as erasures.
+    const size_t heard = heardPrefixSymbols(silent, nsym);
+    const size_t bps = static_cast<size_t>(config_.bitsPerSymbolTime());
+    std::vector<float> bits;
+    if (heard > 0) {
+        bits = demodulateDpskSpan(data.first(heard * n));
+    } else {
+        last_data_aided_snr_valid_ = false;  // nothing heard: no SNR reading of this frame
+    }
+    if (bits.size() > heard * bps) bits.resize(heard * bps);
+    auto erase = [&](size_t s) {
+        for (size_t b = 0; b < bps && s * bps + b < bits.size(); ++b) bits[s * bps + b] = 0.0f;
+    };
+    if (reference_silent && heard > 0) erase(0);
+    for (size_t s = 0; s < heard; ++s) {
+        if (s < silent.size() && silent[s]) {
+            erase(s);
+            if (s + 1 < heard) erase(s + 1);
+        }
+    }
+    bits.resize(nsym * bps, 0.0f);
+    // The next block's first symbol is differenced against this span's last: a silent end (or a
+    // wholly silent span after a silent reference) leaves it no reference.
+    reference_silent_ = heard < nsym || (heard == 0 && reference_silent);
+    return bits;
+}
+
+std::vector<float> MultiCarrierDPSKDemodulator::demodulateDpskSpan(SampleSpan data) {
+    reference_silent_ = false;
     DpskFrame frame;
     frame.num_symbols = data.size() / config_.samples_per_symbol;
 

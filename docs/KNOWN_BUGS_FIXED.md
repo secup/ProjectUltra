@@ -3,6 +3,15 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-MCDPSK-SILENCE-CONFIDENT-LLR (fixed 2026-12-12) — MC-DPSK read its own key-down's silence as confident bits
+**Symptom:** a DBPSK/DQPSK/16-FSK frame whose end fell under the station's own key-down (a keyed receiver is
+fed zeros since 2026-12-10) failed: 15 % silent tail 0/40 decodes on DBPSK and DQPSK, 25/40 on 16-FSK at
+-8 dB. **Cause:** the demodulators output |LLR| 20 (the clip) with random signs over digital silence, and
+16-FSK's frame noise median read the zeros. **Fix:** INV-RX-SILENCE-001: silent symbols are erasures, a
+trailing silent run is cut before the statistics, DPSK erases a symbol whose reference was silent, the
+16-FSK observation marks silent symbols for joint combining. 40/40. CTest `McDpskDigitalSilence`.
+CHANGELOG 2026-12-12.
+
 ### BUG-CALLSIGN-HASH-TOUPPER-UB (fixed 2026-12-12) — a callsign byte above 0x7F reached std::toupper as a negative char
 **Symptom:** none seen (latent; found reading Layer 4). **Cause:** `hashCallsign` (`src/wire/callsign.cpp`)
 called `std::toupper(char)`; a signed char above 0x7F is outside its domain (undefined; MSVC debug CRT

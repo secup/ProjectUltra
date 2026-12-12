@@ -221,16 +221,28 @@ inline double signatureZ(const MultiCarrierDPSKDemodulator::MfskObservation& o) 
     const Signature& sig = signature();
     if (sig.known == 0 || o.symbols != sig.tones.size() || o.E.empty() || o.tones < 2) return 0.0;
     const size_t m_sz = static_cast<size_t>(o.tones);
+    // Symbols heard as digital silence carry no evidence (INV-RX-SILENCE-001): out of the mean and
+    // of the known count.
     double mean = 0.0;
-    for (double e : o.E) mean += e;
-    mean /= static_cast<double>(o.E.size());
+    size_t cells = 0;
+    for (size_t s = 0; s < o.symbols; ++s) {
+        if (o.silentAt(s)) continue;
+        for (size_t m = 0; m < m_sz; ++m) mean += o.E[s * m_sz + m];
+        cells += m_sz;
+    }
+    if (cells == 0) return 0.0;
+    mean /= static_cast<double>(cells);
     if (!(mean > 0.0)) return 0.0;
     double sum = 0.0;
+    size_t known = 0;
     for (size_t s = 0; s < o.symbols; ++s) {
         const int t = sig.tones[s];
-        if (t >= 0 && static_cast<size_t>(t) < m_sz) sum += o.E[s * m_sz + static_cast<size_t>(t)] / mean;
+        if (o.silentAt(s) || t < 0 || static_cast<size_t>(t) >= m_sz) continue;
+        sum += o.E[s * m_sz + static_cast<size_t>(t)] / mean;
+        ++known;
     }
-    const double k = static_cast<double>(sig.known);
+    if (known == 0) return 0.0;
+    const double k = static_cast<double>(known);
     return (sum - k) / std::sqrt(k);
 }
 
