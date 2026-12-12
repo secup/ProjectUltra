@@ -142,7 +142,7 @@ void RobustReceiver::takeChirps() {
                                .epoch = in_force.epoch,
                                .next_shape = 0,
                                .best = {},
-                               .refused = {}});
+                               .held = {}});
     }
     found_.clear();
     // Acceptances no future frame can start under: all but the last one in force by then.
@@ -165,7 +165,10 @@ bool RobustReceiver::insideDecodedFrame(SampleTime start) const {
 // candidate has its event. A frame no shape decodes is reported as the shape whose used bins stood
 // highest over its noise bins: the modulation it most resembles.
 bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
-    if (insideDecodedFrame(candidate.chirp.start)) return true;
+    if (insideDecodedFrame(candidate.chirp.start)) {
+        combiner_.forget(candidate.held);
+        return true;
+    }
     const double first = frameFirst(candidate.chirp);
     while (candidate.next_shape < shapes_.size()) {
         const RobustShape& shape = shapes_[candidate.next_shape];
@@ -180,6 +183,7 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
                                  .end = candidate.chirp.start +
                                         2 * sync::sweepSpacingSamples(geometry_) +
                                         frameSamples(shape)});
+            combiner_.forget(candidate.held);
             events.push_back(std::move(event));
             return true;
         }
@@ -187,12 +191,10 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
             event.evidence.carrier_snr_db > candidate.best->evidence.carrier_snr_db)
             candidate.best = std::move(event);
     }
-    // Refused as every shape: its readings may join a later copy. A frame that decodes, or lies
-    // inside one that did, drops them: they are another shape's misreadings, and held they would
-    // push real copies out of the combiner.
-    for (Refusal& refusal : candidate.refused)
-        combiner_.hold(refusal.shape, candidate.epoch, std::move(refusal.symbols),
-                       std::move(refusal.llrs));
+    // Refused as every shape: its readings stay for later copies. A frame that decodes, or lies
+    // inside one that did, withdraws them (above): they are another shape's misreadings, and kept
+    // they would push real copies out of the combiner.
+    combiner_.confirm(candidate.held);
     if (candidate.best) events.push_back(std::move(*candidate.best));
     return true;
 }
@@ -203,7 +205,9 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
 //    At a low SNR the residual reading is noise anywhere in its unambiguous range, while on
 //    multipath it is the chirp's phantom; the CRC tells which.
 // 2. A refused frame is joined with the earlier refused receptions of the same shape it matches
-//    (a retried Connect), and kept for the next ones when every shape fails too.
+//    (a retried Connect), and held for the next ones at once: a copy may follow before the
+//    longest shape has arrived (a short frame's retry). The hold is provisional until every
+//    shape has refused the frame.
 RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape) {
     const sync::ChirpDetection& chirp = candidate.chirp;
     RxEvent event = decodeAt(chirp, shape, phy::ResidualCfo::Remove);
@@ -216,8 +220,8 @@ RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape) {
     }
     if (std::optional<RxEvent> joined = join(candidate, shape, symbols, llrs, event))
         return *joined;
-    candidate.refused.push_back(
-        {.shape = shape, .symbols = std::move(symbols), .llrs = std::move(llrs)});
+    candidate.held.push_back(
+        combiner_.hold(shape, candidate.epoch, std::move(symbols), std::move(llrs)));
     return event;
 }
 
