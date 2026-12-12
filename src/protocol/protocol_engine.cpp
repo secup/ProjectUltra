@@ -1396,6 +1396,22 @@ void ProtocolEngine::setChannelQuality(float snr_db, float fading_index,
     connection_.setChannelQuality(snr_db, fading_index, source, data_aided);
 }
 
+void ProtocolEngine::noteFrameFadingEvidence(const FadingEvidence& evidence, uint64_t modem_ms,
+                                             bool decoded, bool above_knee) {
+    std::lock_guard<ProtocolEngineMutex> lock(mutex_);
+    if (tracing()) {
+        trace::FrameFadingObs o;
+        o.evidence = evidence;
+        o.modem_ms = modem_ms;
+        o.decoded = decoded;
+        o.above_knee = above_knee;
+        BodyWriter w;
+        o.encode(w);
+        traceRecord(Kind::FrameFading, w.take());
+    }
+    connection_.noteFrameFadingEvidence(evidence, modem_ms, decoded, above_knee);
+}
+
 void ProtocolEngine::addChannelSnr(const snr_scale::ChannelSnr& channel, ReadingLevel level) {
     std::lock_guard<ProtocolEngineMutex> lock(mutex_);
     if (tracing()) {

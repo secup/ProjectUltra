@@ -2769,6 +2769,33 @@ statistic reads as fading (the safe direction); `above_knee` goes when the recei
 from every present frame, CRC or not (receiver slice 5).
 **Test:** `FadingCfar`.
 
+### INV-FADING-VERDICT-001: the session's channel class pools its frames' evidence over a window, with a span rule and a carried AWGN proof (2026-12-11)
+
+**Rule:** `FadingVerdictPool` (`src/protocol/fading_verdict_pool.hpp`, fed by
+`Connection::noteFrameFadingEvidence`) classifies (INV-FADING-CFAR-001) the measured frames of the last
+4 coherence times of the design channel (Tc = 0.423 / 0.1 Hz = 4.23 s; window 16.9 s).
+- AWGN needs the window's AWGN verdict over frames (above their knee, with a design reading) that span
+  >= 2 Tc (8.46 s). Frames within one Tc see one fade; the pooled design spread assumes independent frames.
+- FADING needs no span: the window's pooled z > 3 decides, from the first frame on.
+- A proven AWGN carries until a window says FADING. OFDM frames (z, no design yet) can contradict it,
+  never re-prove it; one frame at 3 sigma among a full window's null frames does not contradict it.
+- After FADING nothing carries: UNKNOWN until a new proof (UNKNOWN is read as fading).
+- Time is the caller's modem clock, recorded with the evidence (trace `FrameFading`); out-of-order frames
+  count at the newest time seen. The pool clears at the session boundary with the fading reading.
+- Failed frames count when they carry their own z (decoded = false); unmeasured frames never count.
+
+**Why:** a per-frame test run for a whole session meets multiple looks (a 3-sigma frame is a false alarm
+somewhere in any long AWGN session) and correlated frames (a still stretch of Good). The window bounds
+how long old evidence outvotes a channel that changes; the span rule makes the AWGN proof cover two
+independent fades; the carry keeps a proof that the session's later frames cannot repeat but can refute.
+A false FADING window clears the proof; the next window spanning 2 Tc restores it: the error is the safe one.
+
+**Never:** prove AWGN from one coherence time of frames; drop a proven AWGN for want of new design
+evidence; let one frame's z override a window once a proof stands; count a frame whose z is another
+frame's.
+
+**Test:** CTest `FadingVerdictPool`.
+
 ### INV-FADING-CLASS-001: the fading index classes AWGN or fading; Moderate is the coherence verdict's (2026-12-06)
 
 **Rule:** a fading index reading decides only AWGN vs fading. At or above `kFadingGoodMax` it enters

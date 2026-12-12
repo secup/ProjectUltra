@@ -13,6 +13,32 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: The session's channel class from its frames' evidence, pooled and logged (INV-FADING-VERDICT-001; BUG-FADING-CLASS-LATCHED-AT-CONNECT step 3, slice 1)
+
+**What was missing.** `fading_cfar::classify` judges the frames it is given; a session needs a rule for
+WHICH frames, over how long, and what a proof is worth once its frames are gone. One frame at 3 sigma
+over a long session is a multiple-looks false alarm, not a channel change; frames inside one coherence
+time see the same fade, so a still stretch of a fading channel could "prove" AWGN; and OFDM frames carry
+z without a design reading, so they can show fading but never prove AWGN.
+
+**What changed.** `src/protocol/fading_verdict_pool.hpp` (new, header-only): the frames of the last 4 Tc
+of the design channel (Tc = 0.423 / 0.1 Hz = 4.23 s; 16.9 s), classified together; AWGN only over frames
+above the knee that SPAN >= 2 Tc (8.46 s); FADING on the window, from any frame; a proven AWGN CARRIES
+until the window says FADING (the proof is the channel's, and z-only frames that cannot re-prove it can
+still contradict it); otherwise UNKNOWN (read as fading). Frames arriving out of order count at the
+newest time (a span reads short, never long). `Connection::noteFrameFadingEvidence(evidence, modem_ms,
+decoded, above_knee)` pools each frame and logs a class change ("Channel class A -> B (window N frames,
+F failed, z, AWGN margin, AWGN span, carried)"); the pool clears with the fading reading at the session
+boundary (`clearFadingReading`). `ProtocolEngine::noteFrameFadingEvidence` forwards it and records it
+(trace `Kind::FrameFading` = 57, the whole `FadingEvidence`, `FrameFadingObs`), and the replay applies it.
+Nothing calls it yet (the binding feeds it from the receiver's Frame / Group / FrameFailed events, Layer
+5) and nothing reads the verdict: consumers move one per slice, each with a GUI A/B.
+
+**Verification.** CTest `FadingVerdictPool` (new, 23 checks: Tc 4.23 s, the span rule, carry over z-only
+frames, one 4-sigma frame in a full window keeps AWGN, a fading window contradicts it on pooled evidence
+not the first frame, no carry after FADING, below-knee frames never prove AWGN, out-of-order times,
+capacity, clear, the FrameFading trace record round-trips). ctest 254/254 (on main 2ef221f8).
+
 ## 2026-12-11: Every delivered frame carries its own fading measurement (INV-FADING-EVIDENCE-001; BUG-FADING-CLASS-LATCHED-AT-CONNECT step 1)
 
 **What was missing:** the protocol's channel class (AWGN / fading) is set at CONNECT and never moves
