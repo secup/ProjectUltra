@@ -355,7 +355,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   1. N1 TX golden vectors.
   2. Dead code (done: 2c57b917).
   3. Move serial PTT into `src/ptt` (done: 3a859b0b).
-  4. Rename the normalizer out of `sim`.
+  4. Rename the normalizer out of `sim` (done: 05f81ec9).
   5. Take the TX lock in `rebuildFilters`.
   6. One in-band FIR factory.
   7. `TxConditioner`.
