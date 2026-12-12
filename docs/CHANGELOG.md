@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: ~StationCore clears the hooks it installed (INV-RX-SHUTDOWN-001)
+
+**What was broken:** StationCore installs ~23 protocol callbacks and a modem gate capturing `this`, and
+nothing removed them. After the receiver-stop fix (25f106d3) no receive delivery reaches a dead station,
+but a protocol driven after it (an abort, a timer tick) still called into it: the extended
+`StationShutdown` (abort + 30 s of ticks + connect after the station dies) crashed with a fail-fast
+(0xC0000409) in the dead station's callback. Today no front end drives the protocol after its station dies,
+so it was latent; robust by construction now.
+**What changed:** `StationCore::~StationCore` (`src/gui/modem/station_core.cpp`), after
+`modem_.stopReceiving()`, sets every `protocol_.set*` hook from `install()` to null and
+`modem_.setCloseGraceCallGate(nullptr)`. Every protocol call site already tests its callback; the clock falls
+back to the system steady clock. With a trace tap attached, the clearing adds CallbackInstalled(false)
+records at the end of a recording, which the replay applies as inputs.
+**Verification:** `StationShutdown` 3/3 PASS (crashed before the change); ctest 259/259; GUI Good 15 dB seed 1 PASS (45 s, both stations exit clean).
+
 ## 2026-12-12: OFDM frames carry the design-channel reading; the class test gains an effect-size floor (BUG-OFDM-Z-HIGH-SNR-FLOOR, class-test half)
 
 **What was missing:** OFDM frames carried z but no design triple (z_design / sd / skew), so OFDM evidence

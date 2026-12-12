@@ -8,7 +8,8 @@
 //
 // The station hears a CONNECT on its asynchronous receiver; the frontend's before-RX hook sleeps
 // inside the delivery while the StationCore is destroyed. The hook must have returned before the
-// destructor did, and never run again.
+// destructor did, and never run again. Then the protocol, which outlives the station, is driven:
+// ~StationCore cleared every hook that captured it.
 
 #include "gui/modem/modem_engine.hpp"
 #include "gui/modem/station_core.hpp"
@@ -121,8 +122,15 @@ int main() {
     check(returned_after_destruction.load() == 0,
           "the delivery in flight finished before StationCore's destructor returned");
     check(entered_after_destruction.load() == 0, "no delivery reaches a destroyed station");
-    // No p.abort() here: the protocol still holds StationCore's callbacks, and no front end drives
-    // the protocol after its station dies - the GUI and the TNC destroy it next, and ~Connection
-    // calls none of them (it clears its file-transfer callbacks before cancelling).
+    // The protocol outlives its station here: driven now, it must find no callback into the dead
+    // station (until 2026-12-12 an abort ran onConnectionChanged on it). The CONNECT the station
+    // took left the protocol mid-handshake, so an abort and timers have callbacks to fire.
+    std::printf("protocol state after the station died: %d\n", static_cast<int>(p.getState()));
+    p.abort();
+    for (int i = 0; i < 200; ++i) p.tick(50);
+    p.connect("ALPHA");
+    for (int i = 0; i < 400; ++i) p.tick(50);
+    p.abort();
+    check(true, "the protocol runs (abort, connect, 30 s of ticks) after its station died");
     return failures == 0 ? 0 : 1;
 }
