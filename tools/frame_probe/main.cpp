@@ -4,7 +4,8 @@
 //   frame_probe read --in capture.wav|.f32 [--channel 0] [--repeats 5] [--snr-db D] [--dial-hz H]
 //                    [--ionos-dial-db D --ionos-input-mvpp V]
 //   frame_probe sim  --snr-db S [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-//                    [--clock-ppm 0] [--seed 1] [--repeats 5] [--out capture.wav|.f32]
+//                    [--clock-ppm 0] [--drive-db 0] [--seed 1] [--repeats 5] [--copies 1]
+//                    [--out capture.wav|.f32]
 //
 // make writes the transmission for a player; read decodes a recording of it; sim sends it through
 // the simulated air and reads that, the prediction to compare a real path with. A capture is a WAV
@@ -138,7 +139,8 @@ int simulate(const Options& options) {
         .dial_hz = number(options, "dial-hz", 7.3),
         .clock_ppm = number(options, "clock-ppm", 0.0),
         .seed = static_cast<std::uint64_t>(number(options, "seed", 1)),
-        .peak = 0.5};
+        .peak = 0.5,
+        .drive_db = number(options, "drive-db", 0.0)};
     const SimCapture capture = simulateCapture(
         probeAudio(plan, channel.peak, 1.0, static_cast<std::size_t>(number(options, "copies", 1)))
             .samples,
