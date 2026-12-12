@@ -41,8 +41,16 @@
 // frame's fade: the profile's own residual fading (1/K of the fading variance after K decorrelated
 // frames) only ADDS to the reading (conservative), and vanishes as the session accumulates frames.
 // Until a decorrelated frame exists the frame is read on its own (a static response then reads as
-// fading - conservative). A carrier whose static response leaves it below the noise (S_k m / s2 < 1:
-// outside a radio's passband) carries no information about fading and is left out.
+// fading - conservative). The profile is itself an estimate: S_k, the mean of K frames' normalized
+// powers q = (P - s2) / m, carries Var(S_k) = sum Var(q) / K^2 (Var(q) = (2 P s2 - s2^2) / m^2), which
+// perturbs each carrier's weight 1/S_k independently between carriers. That adds no bias to C1 but adds
+// variance: Var(w_k P_k) gains (m S_k)^2 Var(S_k) / S_k^2 (first order in S's relative error, the
+// carrier's signal power m S_k times it). Without it a frame read against a 1-3 frame profile - every
+// frame of a short session - reported z with sd 1.6-2.6 on a flat channel (BUG-OFDM-Z-PROFILE-VARIANCE).
+// The first order holds where the relative error is small (>= 10 dB per carrier, or a longer
+// profile); below, it overstates the variance (z conservative: sd 0.7-0.95). A carrier whose static
+// response leaves it below the noise (S_k m / s2 < 1: outside a radio's passband) carries no
+// information about fading and is left out.
 //
 // Blind by construction to FLAT fading (the whole band moving together: each frame is normalized by
 // its own mean), which a 500 Hz channel mostly is; that is the coherence-time estimators' domain
@@ -87,7 +95,8 @@ inline float indexOf(double c) {
 
 // The frame's reading with an optional per-carrier inverse static profile (inv_profile[k] > 0 includes
 // carrier k with weight inv_profile[k]; 0 or NaN leaves it out; nullptr = every carrier, weight 1).
-inline Reading frameReading(const LtsPowers& f, const std::vector<double>* inv_profile = nullptr) {
+inline Reading frameReading(const LtsPowers& f, const std::vector<double>* inv_profile = nullptr,
+                            const std::vector<double>* profile_relvar = nullptr) {
     Reading r;
     const size_t n = f.power.size();
     if (n < kMinPairs + 1 || !(f.noise_var >= 0.0) || !std::isfinite(f.noise_var)) return r;
@@ -114,7 +123,12 @@ inline Reading frameReading(const LtsPowers& f, const std::vector<double>* inv_p
     if (!(m > 0.0)) return r;
     // Var(w P_k) = w^2 (2 |H_k|^2 s2 + s2^2), |H_k|^2 estimated by P_k - s2 (at least 0).
     auto noiseVar = [&](size_t k, double w) {
-        return w * w * std::max(2.0 * f.power[k] * s2 - s2 * s2, s2 * s2);
+        double v = std::max(2.0 * f.power[k] * s2 - s2 * s2, s2 * s2);
+        if (profile_relvar && k < profile_relvar->size() && std::isfinite((*profile_relvar)[k])) {
+            const double signal = m / w;  // the carrier's signal power on the profile, m S_k
+            v += signal * signal * (*profile_relvar)[k];
+        }
+        return w * w * v;
     };
     double c1 = 0.0, v = 0.0, v_pairs = 0.0, v_all = 0.0;
     size_t pairs = 0;
@@ -161,6 +175,7 @@ public:
     void reset() {
         pending_.clear();
         sum_.clear();
+        var_sum_.clear();
         count_.clear();
         pool_.clear();
         folded_ = 0;
@@ -175,13 +190,18 @@ public:
         const double m = meanSignal(f);
         if (!(m > 0.0)) return frameReading(f);
         std::vector<double> inv(f.power.size(), 0.0);
+        std::vector<double> relvar(f.power.size(), 0.0);
         for (size_t k = 0; k < inv.size(); ++k) {
             if (count_[k] == 0) continue;
-            const double s = sum_[k] / static_cast<double>(count_[k]);
+            const double cnt = static_cast<double>(count_[k]);
+            const double s = sum_[k] / cnt;
             // Carriers the static response puts below the noise measure nothing.
-            if (s > 0.0 && s * m >= f.noise_var) inv[k] = 1.0 / s;
+            if (s > 0.0 && s * m >= f.noise_var) {
+                inv[k] = 1.0 / s;
+                relvar[k] = var_sum_[k] / (cnt * cnt) / (s * s);
+            }
         }
-        return frameReading(f, &inv);
+        return frameReading(f, &inv, &relvar);
     }
 
     // The published index at stream time t_s: the pooled readings of the evidence frames inside the
@@ -222,8 +242,12 @@ public:
         Pending e;
         e.t_s = t_s;
         e.q.resize(f.power.size(), std::numeric_limits<double>::quiet_NaN());
+        e.qv.resize(f.power.size(), 0.0);
+        const double s2 = f.noise_var;
         for (size_t k = 0; k < f.power.size(); ++k) {
-            if (std::isfinite(f.power[k])) e.q[k] = (f.power[k] - f.noise_var) / m;
+            if (!std::isfinite(f.power[k])) continue;
+            e.q[k] = (f.power[k] - s2) / m;
+            e.qv[k] = std::max(2.0 * f.power[k] * s2 - s2 * s2, s2 * s2) / (m * m);
         }
         pending_.push_back(std::move(e));
         // A stream clock that stood still must not grow the queue without bound.
@@ -235,6 +259,7 @@ private:
     struct Pending {
         double t_s = 0.0;
         std::vector<double> q;
+        std::vector<double> qv;  // Var(q_k) from the frame's noise
     };
     struct Pooled {
         double t_s = 0.0;
@@ -260,6 +285,7 @@ private:
         if (sum_.size() != carriers) {
             reset();
             sum_.assign(carriers, 0.0);
+            var_sum_.assign(carriers, 0.0);
             count_.assign(carriers, 0);
         }
         return true;
@@ -270,6 +296,7 @@ private:
             for (size_t k = 0; k < e.q.size() && k < sum_.size(); ++k) {
                 if (!std::isfinite(e.q[k])) continue;
                 sum_[k] += e.q[k];
+                if (k < e.qv.size()) var_sum_[k] += e.qv[k];
                 ++count_[k];
             }
             ++folded_;
@@ -283,6 +310,7 @@ private:
     Config cfg_;
     std::deque<Pending> pending_;
     std::vector<double> sum_;
+    std::vector<double> var_sum_;
     std::vector<size_t> count_;
     std::deque<Pooled> pool_;
     size_t folded_ = 0;

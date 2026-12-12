@@ -10,6 +10,10 @@
 //   A5 carriers the static response puts below the noise (outside an IF passband) are left out;
 //   A6 at 5 dB per carrier one frame cannot resolve the boundary (unpublished); the pooled readings
 //      read the flat channel as AWGN and the fading one as fading.
+//   A7 a flat frame's profiled z = c / sqrt(var) stays within the no-fading null whatever the
+//      profile's length: K = 1, 2, 3, 8 decorrelated frames, 0 / 5 / 10 / 20 dB per carrier, with and
+//      without a static response (the profile's own estimation noise is in var; without it sd was
+//      1.9-2.6 at K = 1 and 10-20 dB, 27-41 of 600 frames above 3).
 // Part B, the production receiver (StreamingEncoder -> peak control + peak-limited TX -> channel ->
 // one connected StreamingDecoder per session, as tools/fading_index_sweep): with the GUI's 101-tap TX
 // filter and a radio IF filter, AWGN 5 and 20 dB read below kFadingAwgnMax once the session holds a
@@ -359,6 +363,54 @@ std::vector<double> runSession(const Session& s, uint64_t seed, int frames) {
     return published;
 }
 
+// A7: the profiled z's null. Frames one coherence time apart, so the k-th frame (k >= 1) is read
+// against a profile of exactly k decorrelated frames.
+void partA7() {
+    std::mt19937 rng(20261211);
+    const auto shape = staticShape();
+    for (int shaped_channel = 0; shaped_channel <= 1; ++shaped_channel) {
+        for (double snr : {0.0, 5.0, 10.0, 20.0}) {
+            for (int k_profile : {1, 2, 3, 8}) {
+                std::vector<double> z;
+                const int trials = 600;
+                for (int t = 0; t < trials; ++t) {
+                    auto s = session();
+                    for (int j = 0; j <= k_profile; ++j) {
+                        const auto h = shaped_channel ? shaped(flat(), shape) : flat();
+                        bool profiled = false;
+                        const fi::Reading r = s.add(observe(h, snr, rng), (kTc + 0.01) * j, &profiled);
+                        if (j == k_profile && profiled && r.valid() && r.var > 0.0) z.push_back(r.c / std::sqrt(r.var));
+                    }
+                }
+                double m = 0.0, v = 0.0;
+                int over = 0;
+                for (double x : z) { m += x; if (x > 3.0) ++over; }
+                m /= static_cast<double>(z.size());
+                for (double x : z) v += (x - m) * (x - m);
+                const double sd = std::sqrt(v / static_cast<double>(z.size() - 1));
+                // 600 draws: the mean's standard error ~0.04, the sd's ~0.03. The profile term is the
+                // first-order (delta-method) variance of 1/S: it holds where S's relative error is small
+                // (>= 10 dB per carrier, or a longer profile). With a 1-2 frame profile at 10 dB it leaves
+                // sd ~1.15 (was 1.6-2.6 without the term); at <= 5 dB per carrier, where S is noisy and its
+                // carriers below the noise are left out, it overstates the variance (sd 0.7-0.95:
+                // conservative - fewer false FADING). Bounds: never more than 1 % above 3 (the null's
+                // 0.13 % is ~0.8 of 600), sd <= 1.2, and the full null (sd >= 0.85) where the first
+                // order holds.
+                const bool first_order_holds = snr >= 10.0 || (snr >= 5.0 && k_profile >= 3);
+                const bool ok = z.size() >= 400 && std::fabs(m) < 0.2 && sd < 1.2 && over <= 6 &&
+                                (!first_order_holds || sd > 0.85);
+                char what[220];
+                std::snprintf(what, sizeof(what),
+                              "A7 flat%s, %2.0f dB per carrier, profile of %d frame%s: z mean %+.2f sd %.2f, "
+                              "%d of %zu above 3",
+                              shaped_channel ? " + static response" : "", snr, k_profile, k_profile > 1 ? "s" : "",
+                              m, sd, over, z.size());
+                check(ok, what);
+            }
+        }
+    }
+}
+
 void partB() {
     std::printf("B. production receiver, TX filter + 300-2700 Hz IF filter, CFO 7.3 Hz\n");
     const Session cases[] = {
@@ -388,6 +440,7 @@ int main() {
     setLogLevel(LogLevel::ERROR);
     std::printf("=== OFDM fading index (INV-OFDM-FADING-INDEX-001) ===\n");
     partA();
+    partA7();
     partB();
     if (g_failures) {
         std::printf("FAIL: %d check(s)\n", g_failures);

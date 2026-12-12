@@ -3,6 +3,29 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-OFDM-Z-PROFILE-VARIANCE (fixed 2026-12-11) — an OFDM frame's temporal z was over-dispersed on a short session
+**Symptom.** GUI AWGN 10/15 dB, 6 runs, 100 OFDM frames: z mean 0.49, sd 1.61, 8 frames above 3 (the
+null N(0, 1) expects ~0.13); AWGN 10 dB seed 6 read FADING on 13 of 20 window looks of the session
+channel class (INV-FADING-VERDICT-001). Good 8/15 and Moderate 20 read far outside it (median 5-92).
+**Cause.** `fading_index::frameReading` weights carrier k by 1/S_k, S_k the static profile's mean over
+K decorrelated frames, and its variance counted the frame's own noise only. The profile's estimation
+noise (~1/K) perturbs every weight independently between carriers: no bias in C1, but variance the
+reading did not report. Offline, production ModemEngine (12 sessions x 20 burst members, 12 dB, CFO 7.3
+Hz, clipped): sd 1.65 with 0-3 frames in the profile, 1.14 at 12-15 frames. Every GUI session is short.
+**Fix.** The reading's per-carrier variance adds (m S_k)^2 Var(S_k) / S_k^2: Var(S_k) = sum Var(q) / K^2
+accumulated beside the profile (`SessionIndex` `var_sum_`, `Pending::qv`), the carrier's signal power
+from the profile (m S_k = m / w_k; the observed P_k, which carries the noise, over-corrected ~7x at 0 dB).
+First order in S's relative error; the second order over-corrected (the plug-in divides by the observed
+S_k, which the below-noise exclusion biases high). **Proof.** CTest FadingIndex A7 (flat channel, K =
+1/2/3/8 profile frames, 0/5/10/20 dB per carrier, with and without a static response, 600 draws each):
+sd 0.67-1.16 and at most 6 of 600 above 3 (was up to 2.59 and 41 of 600); the full null at >= 10 dB per
+carrier; conservative (sd 0.7-0.95) at <= 5 dB with a short profile. GUI A/B against main + the gate fix (AWGN 10/15, Good 5/10/15, Moderate 20 dB, seeds 1-3, 8 KB, 7.3 Hz; 36 runs, all PASS): time per case summed over seeds, base / fix: AWGN 10 179 / 176 s, AWGN 15 154 / 154, Good 5 394 / 373, Good 10 263 / 265, Good 15 209 / 201, Moderate 20 163 / 163 (no throughput regression). AWGN OFDM z: mean 0.48 sd 1.64, 8 of 105 above 3 -> mean -0.01 sd 1.24, 1 of 104; the session class's window looks reading FADING on AWGN 26 of 105 -> 0 of 104; Good / Moderate still FADING on every window from the first frame (Good 5 seed 1: 61 of 64 looks, was 69 of 69).
+**Unchanged:** the single-frame index `frameIndex(powers)` (no profile): the demodulator's own index
+(Wiener prior side), `OFDMDemodulator::getFadingIndex`, the frequency term. **Changed:** the profiled
+reading (each frame's FadingEvidence index / temporal / z) and the published session index: its pool
+weights and resolution test carry the larger early variance (published a little later in a session),
+and its mean-subtraction bias term carries the profile's variance (+v / (n m^2), n = 59 carriers).
+
 ### BUG-PEER-CFO-FROM-STRANGER-FRAME (fixed 2026-12-11) — a stranger's frame set this station's peer CFO and handshake state
 **Found by:** the Layer 5 audit (ARCHITECTURE_PLAN H8). **Cause:** the session decoders' frame callback
 (`modem_dual_listen.cpp`) saved every decoded frame's CFO as the peer's (`peer_cfo_hz_`) BEFORE
