@@ -13,6 +13,7 @@
 #include "phy/fsk16.hpp"
 #include "phy/symbol_grid.hpp"
 #include "sync/chirp.hpp"
+#include "tx/peak_control.hpp"
 #include "tx/robust_frame.hpp"
 
 namespace ultra::tx {
@@ -55,6 +56,17 @@ std::vector<float> demodulate(Modulation modulation, std::vector<float> audio,
     return llrs;
 }
 
+double largestEnvelope(std::vector<float> audio) {
+    dsp::AnalyticFilter filter({.transition_hz = 100.0, .stopband_db = 60.0}, kSampleRateHz);
+    audio.resize(audio.size() + filter.delaySamples(), 0.0F);
+    std::vector<dsp::Complex> analytic(audio.size());
+    filter.process(audio, analytic);
+    double largest = 0.0;
+    for (const dsp::Complex& z : analytic)
+        largest = std::max(largest, static_cast<double>(std::abs(z)));
+    return largest;
+}
+
 }  // namespace
 
 ULTRA_TEST(framesAreSizedInWholeSymbols) {
@@ -71,23 +83,24 @@ ULTRA_TEST(aFrameIsTheChirpThenItsSymbols) {
         const std::size_t air_bits = robustAirBits(m, 648);
         const std::vector<std::uint8_t> air(air_bits / 8, 0x6C);
         const std::vector<float> audio = robustFrame(m, air, air_bits, kPeak);
-        CHECK(audio.size() ==
-              chirpSamples() + symbolsOnAir(m, air_bits) * phy::kRobustSymbolSamples);
+        // The band-limited payload's faded tail follows the last symbol; its lead-in lies on the
+        // chirp's closing silence.
+        CHECK(audio.size() == chirpSamples() +
+                                  symbolsOnAir(m, air_bits) * phy::kRobustSymbolSamples +
+                                  kPeakControlTailSamples);
     }
 }
 
 ULTRA_TEST(everyModulationLeavesAtThePeak) {
+    // The radio's PEP is the analytic envelope's: the chirp's, 16-FSK's and DPSK's largest is the
+    // peak, within the analytic filter's ripple.
     std::uint64_t state = 3;
     for (const Modulation m : kRobust) {
         const std::size_t air_bits = robustAirBits(m, 1296);
         std::vector<std::uint8_t> air(air_bits / 8);
         for (auto& b : air)
             b = static_cast<std::uint8_t>(splitmix64Next(state));
-        const std::vector<float> audio = robustFrame(m, air, air_bits, kPeak);
-        float largest = 0.0F;
-        for (const float s : audio)
-            largest = std::max(largest, std::fabs(s));
-        CHECK_NEAR(largest, kPeak, 1e-3);
+        CHECK_NEAR(largestEnvelope(robustFrame(m, air, air_bits, kPeak)), kPeak, 0.01 * kPeak);
     }
 }
 
