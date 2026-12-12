@@ -11,7 +11,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <stop_token>
 #include <thread>
 #include <vector>
 
@@ -76,8 +75,8 @@ struct StationCore::Impl {
 
     // Threads (station_threads.cpp).
     bool periodThreads(std::span<const float> heard, std::span<float> played);
-    void receiverLoop(const std::stop_token& stop);
-    void controlLoop(const std::stop_token& stop);
+    void receiverLoop();
+    void controlLoop();
     void controlThreaded();
     void wakeControl();
     bool caughtUp() const;
@@ -120,8 +119,10 @@ struct StationCore::Impl {
     std::atomic<std::uint64_t> commands_sent{0};  // commands queued by the frontend
     std::atomic<std::uint64_t> commands_done{0};  // commands control has carried out
     std::atomic<bool> jobs_left{false};           // session held a job after control's last step
-    std::jthread receiver_thread;
-    std::jthread control_thread;
+    // std::thread and a flag, not jthread: Apple's libc++ has no jthread.
+    std::atomic<bool> stopping{false};
+    std::thread receiver_thread;
+    std::thread control_thread;
 };
 
 std::vector<rx::RobustShape> controlShapes();
