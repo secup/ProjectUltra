@@ -8,3 +8,4 @@ One line per decision, newest first, with the measurement or reason behind it.
 - 2026-12-12: tests use `tests/check.hpp` (one small header) instead of a framework, under standard 17.
 - 2026-12-12: owners are two sessions, Mac and Windows (`README.md`, Owners).
 - 2026-12-12: v2 lives on the orphan branch `v2`; v1 (`main`) is frozen except for fixes to on-air harm.
+- 2026-12-12: one code family, turbo, for every frame. Measured against the girth-8 LDPC with its min-sum factor swept (fec PR #42), turbo leads at 1 % FER by 0.25 dB (short control frame), 0.05 dB (long, R1/2) and 0.75 dB (robust long). The LDPC family and its second decoder are not built.
