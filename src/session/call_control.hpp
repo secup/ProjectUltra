@@ -113,6 +113,7 @@ class CallControl {
     void endExchange();
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
+    void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
     void onConnectAck(const Heard& heard);
