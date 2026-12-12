@@ -121,12 +121,4 @@ Samples Resampler::flush() {
     return out;
 }
 
-void Resampler::reset() {
-    impl_->buf.clear();
-    impl_->buf_start = 0;
-    impl_->input_total = 0;
-    impl_->output_total = 0;
-    impl_->t = 0.0;
-}
-
 } // namespace ultra

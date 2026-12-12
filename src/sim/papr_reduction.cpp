@@ -162,7 +162,6 @@ void fillBroadbandStats(PaprReductionMeasurement& result,
 
     if (post) {
         result.post_peak = peak;
-        result.post_rms = rms;
         result.post_papr_db = paprDb(peak, rms);
         result.post_in_band_rms = measurement.in_band_rms;
     } else {
@@ -311,7 +310,6 @@ PaprReductionMeasurement applyPaprReduction(std::vector<float>& samples,
         return result;
     }
 
-    result.rms_takeback_gain = last_takeback_gain;
     samples = std::move(working);
     result.applied = true;
     fillBroadbandStats(result, samples, true);

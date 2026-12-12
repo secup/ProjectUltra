@@ -13,6 +13,55 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Radio interface, dead code (Layer 1 slice 2)
+
+**What was dead, and why it is provably unreachable** (no caller in src/, tools/ or tests/, names
+grepped there and in CMake, strings and docs; the build without them is the proof for each):
+- `audio::SpectralCarrierSense::learnedBins()`: no caller.
+- `AudioEngine::getRxBufferSize()`: no caller. CTest UltraGuiOtaClient calls
+  `OtaAudioBackend::getRxBufferSize`, another class's, which stays.
+- `ModemEngine::getConnectWaveform()`: no reader (REMOVAL_BACKLOG R28's open item). The setter and
+  `connect_waveform_` stay: `transmit()` reads the member to pick the waveform when not connected
+  (`selectTxWaveform`).
+- `Resampler::reset()`: no caller. The WAV reader and CTest Resampler use `process` / `flush`.
+- `phy::kOfdmPaprReductionReferenceThresholdDb` (no reader) and `PaprReductionMeasurement::post_rms` /
+  `rms_takeback_gain` (written by `applyPaprReduction`, read by nothing: the encoder's log line and
+  CTest PaprReduction read the other fields).
+- `src/sim/channel_calibration.hpp`: three `ultra::sim` aliases of the `ota_channel_core` reference
+  constants had no user; the fourth, `kModemReferencePower`, had one, CTest NoiseFloorCalibration,
+  which now reads `ota_channel_core::kModemReferencePower` (the constant the alias named).
+- `tests/CMakeLists.txt` listed `test_tx_burst_normalization.cpp` for test warnings. The file went with
+  `cli_simulator` (207a0af).
+
+**The card's two named items were stale:**
+- `setRxMuted` went 2026-12-10 (e27fe328), replaced by `AudioEngine::setRxKeyed` (INV-RX-KEYED-001).
+- The PAPR-reduction setting is not dead. `StreamingEncoder::applyPaprReductionIfNeeded` returns for
+  every coherent modulation, and no session frame is non-coherent OFDM. But the GUI's F2/F3 test pattern
+  (`ModemEngine::transmitTestPattern`) sets the encoder to OFDM_CHIRP with `Modulation::DQPSK` (the
+  waveform sends QPSK), and the clip runs on it. Measured with a scratch program on this build:
+  crest 9.38 -> 7.10 dB (F2) and 9.32 -> 6.81 dB (F3), 91 200 of 100 800 samples changed. Removing the
+  setting changes that audio, so it stays. The MAP row said "never clips" (now 🟠).
+
+**Kept, with the reason:**
+- The F1-F7 keys (`App::render`, `app.cpp:2169-2202`): operator-visible, and REMOVAL_BACKLOG KEEP
+  entries name `generateTestTone`, `transmitTestPattern`, `injectSignalFromFile`.
+- `src/sim/awgn.hpp` (KEEP entry; a test fixture).
+
+**Verification:**
+- Fresh Release configure + build (no compile error: nothing called the deleted code).
+- CTest TxGolden passes; `tools/tx_golden_compare.sh` against the reference build: TX IDENTICAL,
+  238 cases.
+- Replay corpus (32 bundles), reference fingerprints against this build: `--compare` IDENTICAL,
+  32/32 SAME.
+- `ctest --test-dir build --output-on-failure -j3`: 253/253 pass, including the 10
+  EngineTraceFixture replays, ProtocolHarness, NoiseFloorCalibration, PaprReduction, Resampler and
+  UltraGuiOtaClient.
+- Docs: MAP §2 PAPR row (🔴 -> 🟠, what it clips), three stale `modem_engine.hpp/.cpp` file:line refs,
+  §7 item 5r; REMOVAL_BACKLOG completed-removals row and R28's open item closed; the Layer 1 card's
+  dead-code list.
+
+---
+
 ## 2026-12-11: Sync and acquisition, the chirp search reuses its buffers (Layer 2 slice 4)
 
 **What changed:** `ChirpSync::detectChirpTemplateFFT` (`src/sync/chirp_sync.hpp`), the correlation behind
@@ -211,6 +260,7 @@ reads, including the M-FSK pass's for a frame that decoded there. `populateDecod
 spread; the flat channel's z reads noise (|z| < 4) and the 1.5 Hz swing's clears the one-frame FADING bound
 of 3 (flat z -0.28 / 0.45, swinging 10.3 / 11.0; design mean 8.1-8.6, sd 1.1-2.3). Full ctest
 253/253 and the replay corpus IDENTICAL.
+
 
 ---
 

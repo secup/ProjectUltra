@@ -85,9 +85,6 @@ public:
     // Get expected output size for given input size
     size_t outputSize(size_t input_size) const;
 
-    // Reset state
-    void reset();
-
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -14,7 +14,6 @@
 
 #include "audio/spectral_carrier_sense.hpp"
 #include "ota_channel_core/models.hpp"
-#include "sim/channel_calibration.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
@@ -139,7 +138,7 @@ int main() {
                       dial, seed);
                 if (!real) {
                     const double read_snr =
-                        10.0 * std::log10(ultra::sim::kModemReferencePower / r.floor);
+                        10.0 * std::log10(ultra::ota_channel_core::kModemReferencePower / r.floor);
                     CHECK(std::fabs(read_snr - dial) <= 0.2,
                           "awgn %+.0f dB seed %u: the reference power over the floor reads the dial "
                           "(%.2f dB)", dial, seed, read_snr);

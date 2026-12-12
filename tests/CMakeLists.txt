@@ -1528,7 +1528,6 @@ ultra_enable_test_warnings(
     test_sync_controller_phase.cpp
     test_snr_source_routing.cpp
     test_operator_snr.cpp
-    test_tx_burst_normalization.cpp
     test_hardware_tx_normalization.cpp
     test_streaming_mc_dpsk.cpp
     test_channel_snr_calibration.cpp

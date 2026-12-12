@@ -567,7 +567,6 @@ public:
     void setOwnVoxKeying(bool on) { own_vox_keying_.store(on, std::memory_order_relaxed); }
 
     void setConnectWaveform(protocol::WaveformMode mode);
-    protocol::WaveformMode getConnectWaveform() const { return connect_waveform_; }
 
     void setHandshakeComplete(bool complete);
 

@@ -93,7 +93,6 @@ public:
 
     // RX: Get captured samples (for real input mode)
     std::vector<float> getRxSamples(size_t max_samples);
-    size_t getRxBufferSize() const;
 
     // Input capture backend selection (for Linux USB edge cases)
     void setInputCaptureMode(InputCaptureMode mode) { input_capture_mode_ = mode; }

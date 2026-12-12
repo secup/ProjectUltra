@@ -296,11 +296,6 @@ std::vector<float> AudioEngine::getRxSamples(size_t max_samples) {
     return samples;
 }
 
-size_t AudioEngine::getRxBufferSize() const {
-    std::lock_guard<AudioEngineMutex> lock(rx_mutex_);
-    return rx_buffer_.size();
-}
-
 void AudioEngine::startPlayback() {
     if (output_device_ != 0) {
         SDL_PauseAudioDevice(output_device_, 0);  // 0 = unpause

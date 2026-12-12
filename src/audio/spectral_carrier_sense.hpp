@@ -151,9 +151,6 @@ public:
     double activityThresholdFor(size_t history_blocks) const;
     uint32_t activityHangMs() const { return activity_hang_ms_; }
     size_t bandBins() const { return bin_hi_ - bin_lo_; }
-    // The bins the floor learns: the in-band filter's support (DC up to where it falls 60 dB), which
-    // holds the decision band.
-    size_t learnedBins() const { return learn_hi_; }
     // The band test: the Gamma shape of the sum of `bins` adjacent noise bins over its mean - one
     // periodogram's, or the block average's (the variance from the windows' power correlation alone).
     double bandFrameShape(size_t bins) const;
