@@ -2,6 +2,8 @@
 
 One line per decision, newest first, with the measurement or reason behind it.
 
+- 2026-12-12: `tools` may use `audio` and `tx` (cmake/modules.txt): `frame_probe` transmits known frames for a real analog path and reads its recording, before any engine exists. It still holds no private copy of a modem stage.
+- 2026-12-12: the channel SNR on the one scale is read from the chirp, never from the frame: the chirp's power (it leaves at PEP with a constant envelope) over the channel's noise in the chirp's silent gaps. The frame's noise bins hold tx's peak-control distortion (DPSK clipped 10-14 dB under its signal), which would cap a clean channel's reading near 12 dB. Measured through `sim::Air`: within +0.13 dB of truth from -14 to 20 dB AWGN, CFO within 0.01 Hz from -10 dB up.
 - 2026-12-12: a `dsp` module (FFT, streaming FIR, analytic signal) sits under `phy`, `sync`, `tx`, `rx` and `sim`: the simulator and the receiver need the same analytic filter, and standard 1 allows one implementation. PocketFFT is private to it.
 - 2026-12-12: lint tools pinned to clang-format 22.1.4 and clang-tidy 22.1.8 (PyPI wheels), so CI and local runs agree.
 - 2026-12-12: a module's directory exists only once it holds code; M0 builds `base` alone.

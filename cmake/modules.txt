@@ -18,4 +18,4 @@ rate: base phy rx
 session: base wire rx tx link rate
 engine: base audio sync phy fec wire tx rx link rate session
 app: base engine
-tools: base engine rx sim
+tools: base audio engine rx sim tx
