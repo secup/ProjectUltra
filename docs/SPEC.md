@@ -32,7 +32,7 @@ v2 is a half-duplex HF data modem that runs over an SSB radio's audio. It moves 
 | Robust waveform | Chirp-synchronised multi-tone. 16-FSK has a constant envelope and is the bottom rung. 8-carrier DBPSK/DQPSK sits above it. Works down to -12 dB AWGN. |
 | Fast waveform | Coherent OFDM, QPSK to 64QAM, code rates R1/4 to R3/4. Wideband: FFT 1024, 59 carriers at 46.875 Hz, CP 96 samples (2 ms). Narrowband: FFT 2048, 21 carriers, CP 192. The same code runs both geometries. |
 | Sync | A dual up/down chirp at connect gives timing and CFO (±100 Hz). An LTS pair heads every OFDM frame. A burst descriptor heads each group. |
-| FEC | One turbo codeword per OFDM data frame. LDPC (N = 648) for control frames. CRC seeded from both callsigns. |
+| FEC | One turbo codeword per frame, data and control alike: one code family. CRC seeded from both callsigns. |
 | Link | Selective-repeat ARQ with bursts of frames per key-down. A short tone ACK carries the receiver's rate and waveform command. |
 | Rate control | The receiver picks the rung from its decoded frames. A session crosses between the robust and fast waveforms as the channel moves. |
 | Session | CONNECT/CONNECT_ACK (a call opens with its CONNECT), MODE_CHANGE, DATA/ACK and DISCONNECT. Periodic station ID, a listen-only monitor mode and an optional manual call accept. |
@@ -105,7 +105,7 @@ Samples rise from audio to rx as events, and jobs fall from control to tx. The l
 | `tx` | One path from frame bits to air samples: modulate, in-band filter (one FIR factory), peak control, level | Choosing what to send |
 | `sync` | Chirp detection, LTS/structure acquisition, `CfoTracker`, `ClockTracker` (sound-card drift) | Decoding bits |
 | `phy` | Waveforms `fsk16`, `dpsk`, `ofdm`: geometry, modulator, demodulator, channel estimate, equaliser, LLRs, frame measurements | Holding session state |
-| `fec` | Turbo and LDPC behind one `Codec` interface; interleavers | Knowing frame types |
+| `fec` | The turbo code behind one `Codec` interface: rate matching, the channel permutation, known-bit pinning | Knowing frame types |
 | `wire` | Every frame format in one place: headers, CRCs, descriptor, ACK words, wire version | DSP |
 | `rx` | The receiver pipeline: acquire, slice, demodulate, measure, decode, recover (bounded), emit `RxEvent` | Protocol decisions |
 | `link` | Selective-repeat ARQ, turn-taking, tone ACK content, file transfer | Reading samples |
@@ -184,7 +184,7 @@ None of the following is ported, even as an option. An agent who finds a reason 
   - Schmidl-Cox sync (OFDM_COX)
   - differential OFDM (DQPSK/D8PSK on OFDM)
   - the decision-directed channel tracker
-  - LDPC data frames
+  - LDPC codes, for data and control frames alike: turbo leads by 0.05-0.75 dB at 1 % FER on every control frame (fec PR #42)
   - single-carrier PSK
   - the OTFS/MFSK placeholders
 - **PING/PONG.** A bare chirp carries no address, so every idle station answered every PING and a third station could seize a call on another's PONG; v1 removed them on 2026-12-10.
@@ -229,7 +229,7 @@ v2 is built in ten milestones. Measurement comes first, the robust link before t
 
 1. **M0 Foundations.** Set up the repository layout, CMake and CI on three OSes with sanitizers. Add clang-format and clang-tidy, plus a standards linter: file and function size, banned identifiers, no `getenv`, no wall clock in modem code. *Gate:* the modules build green everywhere, and the linter fails on a planted breach.
 2. **M1 Measurement first.** Build the channel models, the channel server, a virtual sound device on the sample clock, the TX/PA model and the truth harness. *Gate:* the channel models reproduce ITU-R F.1487 statistics (Doppler spectrum, path delays, levels) in tests.
-3. **M2 Robust connect.** Build chirp sync and CFO, the 16-FSK and DPSK modems, LDPC control frames, `wire`, and CONNECT/CONNECT_ACK between two engines. *Gate:* connect at -12 dB AWGN and -8 dB Good on 20 of 20 seeds, with SNR and CFO truth tests inside their bounds.
+3. **M2 Robust connect.** Build chirp sync and CFO, the 16-FSK and DPSK modems, turbo control frames, `wire`, and CONNECT/CONNECT_ACK between two engines. *Gate:* connect at -12 dB AWGN and -8 dB Good on 20 of 20 seeds, with SNR and CFO truth tests inside their bounds.
 4. **M3 Robust data.** Add compact data frames, turbo, selective-repeat ARQ, the tone ACK and rung changes within the robust waveform. *Gate:* a 1 KB file at -10 dB AWGN on every seed, with goodput within 10 % of v1 or better.
 5. **M4 OFDM PHY.** Build geometry, modulator, demodulator, channel estimate, LLRs and the LTS meter. *Gate:* truth tests on every rung; bit error rate vs theory on AWGN; frame error rate on Good and Moderate at or below v1's measured anchors.
 6. **M5 OFDM link.** Add bursts, the descriptor, the rate controller and the waveform crossing between robust and fast. *Gate:* the wideband matrix at or above v1 in every cell.
