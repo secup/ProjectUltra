@@ -412,21 +412,21 @@ CfoStepOutcome runCertifiedCfoStepDescriptor(float channel_cfo_hz, float certifi
 void test_hypothesis_ledger_bookkeeping() {
     HypothesisLedger ledger;
     {
-        HypothesisAttempt a(ledger, Hypothesis::NearbySync);
+        HypothesisAttempt a(ledger, Hypothesis::MarkerTiming);
         a.accept();
     }
     {
-        HypothesisAttempt a(ledger, Hypothesis::NearbySync);
+        HypothesisAttempt a(ledger, Hypothesis::MarkerTiming);
         a.decodedIf(true);
     }
-    { HypothesisAttempt a(ledger, Hypothesis::NearbySync); }
+    { HypothesisAttempt a(ledger, Hypothesis::MarkerTiming); }
     {
         HypothesisAttempt a(ledger, Hypothesis::FrameCfoStep);
         a.cancel();
     }
     ledger.creditDecoded(Hypothesis::McOtherRung);
     const auto t = ledger.totals();
-    const auto& ns = t[static_cast<size_t>(Hypothesis::NearbySync)];
+    const auto& ns = t[static_cast<size_t>(Hypothesis::MarkerTiming)];
     CHECK(ns.attempts == 3 && ns.accepted == 2 && ns.decoded == 1 && ns.max_micros <= ns.micros,
           "ledger: three attempts, two kept, one decoded, the worst time inside the total");
     CHECK(t[static_cast<size_t>(Hypothesis::FrameCfoStep)].attempts == 0,

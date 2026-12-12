@@ -13,6 +13,27 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: The nearby-sync retry is deleted (REMOVAL_BACKLOG R30; ARCHITECTURE_PLAN Layer 5 slice 6b)
+
+**What was there.** A connected OFDM frame that failed its CRC was demodulated twice more, at its lock +-8
+samples (`recoverFrameAtNearbySync`). It was accepted without a CRC, on any first codeword that decoded, and
+it moved `sync_position_` without moving the frame's buffer or origin.
+
+**Evidence.**
+- ~2000 scratch GUI logs of 2026-12: ~500 runs, 0 recoveries.
+- The replay corpus (the receiver hypothesis ledger, INV-RX-HYPOTHESIS-001): 0 runs.
+- The 96-sample cyclic prefix already absorbs a lock 8 samples off.
+
+**Changed.** Deleted the function, its stats recorder, the ten `DecoderStats::sync_recovery_*` counters
+(read by nothing), `kMinSyncRecoveryCorrelation` / `allowSyncRecovery` and its `StreamingFramePolicy` case,
+and the ledger family `NearbySync` (25 families). The marker timing retry and the frame CFO step stay
+(R30 KEEP).
+
+**Proof.** CTest `StreamingConfig`, `StreamingFramePolicy`, `DescriptorlessRungPrior` pass. The replay
+corpus and the GUI A/B are recorded with the Layer 5 slice 6b landing.
+
+---
+
 ## 2026-12-12: The receiver counts what each hypothesis costs and buys (INV-RX-HYPOTHESIS-001; ARCHITECTURE_PLAN Layer 5 slice 6a)
 
 **What was missing.** A frame that fails its first reading is tried again under other hypotheses: another

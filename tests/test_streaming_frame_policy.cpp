@@ -76,15 +76,6 @@ void test_control_first_peek_policy() {
           "full-frame sample count should not run control-first peek");
 }
 
-void test_sync_recovery_gate() {
-    CHECK(!allowSyncRecovery(kMinSyncRecoveryCorrelation - 0.001f),
-          "sync recovery should reject below threshold");
-    CHECK(allowSyncRecovery(kMinSyncRecoveryCorrelation),
-          "sync recovery should allow exact threshold");
-    CHECK(allowSyncRecovery(kMinSyncRecoveryCorrelation + 0.1f),
-          "sync recovery should allow strong correlation");
-}
-
 void test_burst_descriptor_anchor_flags_match_current_group() {
     namespace v2 = ultra::protocol::v2;
 
@@ -243,7 +234,6 @@ int main() {
     test_rms_and_chirp_signature();
     test_false_lock_advance();
     test_control_first_peek_policy();
-    test_sync_recovery_gate();
     test_burst_descriptor_anchor_flags_match_current_group();
     test_non_data_frame_detection();
     test_consumed_samples_policy();

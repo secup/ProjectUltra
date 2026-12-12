@@ -396,7 +396,6 @@ void StreamingDecoder::decodeCurrentFrame() {
     }
     settleMcDpskChirpCfoStep(ctx);
     recoverOfdmSmallControlFrame(ctx);
-    recoverFrameAtNearbySync(ctx);
     recoverFrameAtCfoStep(ctx);
     undoFailedFrameCfoWalk(ctx);
     if (ctx.result.success) {
@@ -2008,150 +2007,6 @@ void StreamingDecoder::recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx) {
     }
 }
 
-// Multi-candidate light-sync recovery (connected OFDM):
-// If decode fails at the detected sync point, retry nearby timing candidates.
-// detectDataSync() scans with coarse steps, and clean light-preamble locks can
-// still land late enough to leave only part of a fixed frame decodable.
-void StreamingDecoder::recoverFrameAtNearbySync(FrameDecodeAttempt& ctx) {
-    const int attempted_codewords = ctx.result.codewords_ok + ctx.result.codewords_failed;
-    const bool partial_fixed_ofdm_failure =
-        attempted_codewords >= 2 &&
-        attempted_codewords <= v2::kMaxFixedFrameCodewords &&
-        ctx.result.codewords_ok < attempted_codewords;
-    const bool d8psk_data_mode = (current_modulation_ == Modulation::D8PSK);
-    if (!ctx.result.success && ctx.is_ofdm && connected_ &&
-        (ctx.result.codewords_ok == 0 || (d8psk_data_mode && partial_fixed_ofdm_failure))) {
-        // Keep this recovery path gated by high sync correlation. Moderate-fading
-        // hardware traces showed low-confidence syncs can pass the LLR gate, then
-        // repeated full fixed-frame LDPC retries burn several seconds with zero
-        // recoveries and trigger ARQ timeouts. Prefer earlier candidates first:
-        // late light-sync locks show up as a positive LTS phase slope.
-        const int d8psk_retry_deltas[] = {-32, -24, -16, -8, 8, 16, 24, 32};
-        const int default_retry_deltas[] = {8, -8};
-        const int* retry_deltas = d8psk_data_mode ? d8psk_retry_deltas : default_retry_deltas;
-        const size_t retry_delta_count = d8psk_data_mode
-            ? (sizeof(d8psk_retry_deltas) / sizeof(d8psk_retry_deltas[0]))
-            : (sizeof(default_retry_deltas) / sizeof(default_retry_deltas[0]));
-        bool recovered = false;
-        int recovered_delta = 0;
-        uint64_t recovery_attempts = 0;
-
-        const bool allow_sync_recovery = frame_policy::allowSyncRecovery(sync_correlation_);
-        if (!allow_sync_recovery) {
-            LOG_MODEM(INFO, "[%s] Multi-candidate sync recovery skipped: corr=%.2f < %.2f",
-                      log_prefix_.c_str(), sync_correlation_,
-                      frame_policy::kMinSyncRecoveryCorrelation);
-        }
-
-        // Ring position -> absolute sample; call with the buffer mutex held, so the copied
-        // samples and their position come from one ring state.
-        auto ringPosToAbsoluteLocked = [this](size_t ring_pos) -> size_t {
-            const size_t fed = sync_controller_.ring_.total_fed_;
-            const size_t capacity = sync_controller_.ring_.buffer_capacity_samples_;
-            if (fed < capacity) {
-                return ring_pos;
-            }
-            const size_t oldest_abs = fed - capacity;
-            const size_t oldest_pos = sync_controller_.ring_.write_pos_;
-            const size_t offset = (ring_pos >= oldest_pos)
-                ? (ring_pos - oldest_pos)
-                : (capacity - oldest_pos + ring_pos);
-            return oldest_abs + offset;
-        };
-
-        std::optional<HypothesisAttempt> attempt;
-        if (allow_sync_recovery) attempt.emplace(hypotheses_, Hypothesis::NearbySync);
-        if (allow_sync_recovery) {
-            for (size_t retry_idx = 0; retry_idx < retry_delta_count; ++retry_idx) {
-                const int delta = retry_deltas[retry_idx];
-                if (delta < 0 && sync_controller_.ring_.total_fed_ < sync_controller_.ring_.buffer_capacity_samples_ &&
-                    sync_position_ < static_cast<size_t>(-delta)) {
-                    continue;
-                }
-                recovery_attempts++;
-                size_t retry_sync = sync_controller_.ring_.wrapRingIndexLocked(sync_position_ + sync_controller_.ring_.buffer_capacity_samples_ + delta);
-
-                std::vector<float> retry_buffer;
-                size_t retry_len = ctx.frame_len;
-                size_t retry_abs = 0;
-                {
-                    std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-                    size_t available;
-                    if (sync_controller_.ring_.write_pos_ >= retry_sync) {
-                        available = sync_controller_.ring_.write_pos_ - retry_sync;
-                    } else {
-                        available = sync_controller_.ring_.buffer_capacity_samples_ - retry_sync + sync_controller_.ring_.write_pos_;
-                    }
-                    retry_len = std::min(retry_len, available);
-                    if (retry_len == 0) {
-                        continue;
-                    }
-                    retry_buffer.resize(retry_len);
-                    for (size_t i = 0; i < retry_len; ++i) {
-                        retry_buffer[i] = sync_controller_.ring_.buffer_[sync_controller_.ring_.wrapRingIndexLocked(retry_sync + i)];
-                    }
-                    retry_abs = ringPosToAbsoluteLocked(retry_sync);
-                }
-
-                waveform_->reset();
-                waveform_->setAbsoluteTrainingPosition(retry_abs);
-                waveform_->setFrequencyOffset(ctx.decode_cfo);
-                const int retry_expected_codewords =
-                    expectedOFDMCodewordsForSamples(retry_buffer.size());
-                ultra::genie::eqTrace().site = "sync-recovery";
-                bool retry_ok = processWaveformForCodewords(
-                    SampleSpan(retry_buffer.data(), retry_buffer.size()), retry_expected_codewords);
-                if (!retry_ok) {
-                    continue;
-                }
-                captureConstellationSnapshot();
-                auto retry_bits = waveform_->getSoftBits();
-                if (retry_bits.empty()) {
-                    continue;
-                }
-
-                auto retry_result = decodeFrame(retry_bits, sync_snr_, sync_cfo_);
-                if (d8psk_data_mode) {
-                    if (!retry_result.success) {
-                        continue;
-                    }
-                } else if (!(retry_result.success || retry_result.codewords_ok > 0)) {
-                    continue;
-                }
-
-                LOG_MODEM(INFO, "[%s] Multi-candidate sync recovery: delta=%+d samples succeeded",
-                          log_prefix_.c_str(), delta);
-                if (retry_result.success) {
-                    attempt->decoded();
-                } else {
-                    attempt->accept();  // a first codeword without the frame's CRC
-                }
-
-                // Keep CFO tracking consistent with the accepted retry candidate.
-                const float residual_cfo = waveform_->estimatedCFO();
-                const float current_cfo = cfo_tracker_.tracked();
-                const auto cfo_update = cfo_tracker_.ingestPilotCfo(residual_cfo, current_cfo, connected_);
-                sync_cfo_ = cfo_update.accepted_cfo;
-
-                sync_position_ = retry_sync;
-                ctx.frame_len = retry_len;
-                ctx.result = std::move(retry_result);
-                recovered_delta = delta;
-                recovered = true;
-                break;
-            }
-        }
-
-        if (recovery_attempts > 0) {
-            recordSyncRecoveryStats(recovery_attempts, recovered, recovered_delta);
-        }
-
-        if (!recovered) {
-            LOG_MODEM(DEBUG, "[%s] Multi-candidate sync recovery: no nearby offset decoded",
-                      log_prefix_.c_str());
-        }
-    }
-}
 
 // INV-CFO-007, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION: a connected OFDM frame that failed at the
 // session's CFO (and every recovery above) while its own LTS pair read a CFO its prior cannot
@@ -2165,8 +2020,8 @@ void StreamingDecoder::recoverFrameAtCfoStep(FrameDecodeAttempt& ctx) {
     HypothesisAttempt attempt(hypotheses_, Hypothesis::FrameCfoStep);
     ++cfo_step_redecodes_;
     const char* reading_kind = ctx.cfo_step_from_cpe ? "pilot phase slope" : "LTS";
-    // As the sync recovery does: a fresh pass from this frame's own origin (a recovery above may
-    // have moved the waveform's training position).
+    // A fresh pass from this frame's own origin (a stage above - the monitor ladder, the small
+    // control frame - may have left the waveform at another training position or profile).
     waveform_->reset();
     waveform_->setAbsoluteTrainingPosition(ctx.frame_sync_abs);
     waveform_->setFrequencyOffset(ctx.cfo_step_hz);
@@ -2276,26 +2131,6 @@ void StreamingDecoder::adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_h
               step_cfo_hz - held_cfo_hz);
 }
 
-// The multi-candidate sync recovery's attempts and its successes by timing delta, into the stats.
-void StreamingDecoder::recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered,
-                                               int recovered_delta) {
-    std::lock_guard<std::mutex> slock(stats_mutex_);
-    stats_.sync_recovery_attempts += recovery_attempts;
-    if (recovered) {
-        stats_.sync_recovery_successes++;
-        switch (recovered_delta) {
-            case 8: stats_.sync_recovery_delta_p8++; break;
-            case -8: stats_.sync_recovery_delta_m8++; break;
-            case 16: stats_.sync_recovery_delta_p16++; break;
-            case -16: stats_.sync_recovery_delta_m16++; break;
-            case 24: stats_.sync_recovery_delta_p24++; break;
-            case -24: stats_.sync_recovery_delta_m24++; break;
-            case 32: stats_.sync_recovery_delta_p32++; break;
-            case -32: stats_.sync_recovery_delta_m32++; break;
-            default: break;
-        }
-    }
-}
 
 // The frame's decode time and outcome into the stats, and its quality metrics into the result.
 void StreamingDecoder::recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx) {

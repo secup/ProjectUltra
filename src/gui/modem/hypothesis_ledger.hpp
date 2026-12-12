@@ -5,7 +5,8 @@
 // A frame that fails at the receiver's first reading is tried again under other hypotheses: another
 // CFO, another rung, another timing, another reading of the same audio, a combination with earlier
 // copies. Each costs decode-thread time, and none had a measure of what it buys: one of them, the
-// nearby-sync retry, ran ~500 times over the scratch GUI logs of 2026-12 and recovered nothing.
+// nearby-sync retry (deleted 2026-12-12), ran ~500 times over the scratch GUI logs of 2026-12 and
+// recovered nothing.
 // The ledger counts, per hypothesis family:
 //   attempts  - the hypothesis was tried (its gate passed and it spent work);
 //   accepted  - its own acceptance test passed (a CRC for most; see kAcceptsWithoutCrc);
@@ -37,7 +38,6 @@ enum class Hypothesis : uint8_t {
     ControlSalvage,         // a failed frame's first 648 bits as an R1/4 control codeword
     MonitorRungLadder,      // monitor: a lone frame at the other rungs
     SmallControlFrame,      // a failed frame's first control length re-demodulated as a control frame
-    NearbySync,             // a failed frame re-demodulated a few samples either side of its lock
     FrameCfoStep,           // INV-CFO-007: a failed frame at its LTS step or its pilots' CPE slope
     BurstMemberCfoStep,     // a failed burst member at its LTS CFO step
     BurstRedecode,          // a burst member decoded again at its group's end (geometry known)
@@ -70,7 +70,6 @@ inline const char* hypothesisName(Hypothesis h) {
         case Hypothesis::ControlSalvage: return "control_salvage";
         case Hypothesis::MonitorRungLadder: return "monitor_rung_ladder";
         case Hypothesis::SmallControlFrame: return "small_control_frame";
-        case Hypothesis::NearbySync: return "nearby_sync";
         case Hypothesis::FrameCfoStep: return "frame_cfo_step";
         case Hypothesis::BurstMemberCfoStep: return "burst_member_cfo_step";
         case Hypothesis::BurstRedecode: return "burst_redecode";
@@ -92,8 +91,7 @@ inline const char* hypothesisName(Hypothesis h) {
 // Families whose own acceptance is not a frame CRC: their `accepted` says only that the attempt
 // was kept; `decoded` is credited when the frame then passes its CRC.
 inline constexpr bool kAcceptsWithoutCrc(Hypothesis h) {
-    return h == Hypothesis::MarkerTiming || h == Hypothesis::NearbySync ||
-           h == Hypothesis::McOtherRung;
+    return h == Hypothesis::MarkerTiming || h == Hypothesis::McOtherRung;
 }
 
 struct HypothesisTally {

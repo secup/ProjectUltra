@@ -43,7 +43,6 @@ inline bool chirpSignatureReal(float chirp_corr, float chirp_cfo_hz,
 }
 inline constexpr size_t kDefaultFalseLockAdvanceSamples = 1024;
 inline constexpr size_t kMinFalseLockAdvanceSamples = 512;
-inline constexpr float kMinSyncRecoveryCorrelation = 0.80f;
 
 // Does a window's in-band power read as NOISE against a measured noise reference? Both are
 // chi-square power estimates with 2·B·T degrees of freedom (B = the in-band filter's width), so the
@@ -121,10 +120,6 @@ inline bool shouldRunControlFirstOFDMPeek(int pending_total_cw,
            is_ofdm &&
            connected &&
            frame_len <= control_frame_samples;
-}
-
-inline bool allowSyncRecovery(float sync_correlation) {
-    return sync_correlation >= kMinSyncRecoveryCorrelation;
 }
 
 

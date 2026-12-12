@@ -680,6 +680,21 @@ a noise floor that does not follow the transmitter, as on the air; a bench whose
 reads every span at one SNR, so its channel SNR differs across waveforms by the span levels. The switch
 no longer reaches any pick (2026-12-11); whether that bench needs an equivalent is the operator's call.
 
+### R30. The nearby-sync retry (`recoverFrameAtNearbySync`) — **DONE 2026-12-12** (Layer 5 slice 6b)
+
+**Why dead:** a connected OFDM frame that failed was demodulated twice more, 8 samples either side of its
+lock, and accepted on a first codeword without its CRC. Over ~2000 scratch GUI logs of 2026-12 it ran ~500
+times and recovered nothing ("Multi-candidate sync recovery: SUCCESS" never logged); the replay corpus
+never reached it (INV-RX-HYPOTHESIS-001's ledger). The OFDM cyclic prefix (96 samples wideband) already
+absorbs a lock 8 samples off, and the frame-structure and warm-LTS detectors place the lock on the LTS pair.
+
+**Deleted:** `StreamingDecoder::recoverFrameAtNearbySync` and `recordSyncRecoveryStats`, the ten
+`DecoderStats::sync_recovery_*` counters (read by nothing), `kMinSyncRecoveryCorrelation` /
+`allowSyncRecovery` and its CTest case (`StreamingFramePolicy`), the ledger family `NearbySync`.
+
+**KEEP:** `retryBurstMarkerFrameTiming` (the marked group head re-sliced at its timing slope: ~1270 hits in
+the same logs, the group decodes there) and `recoverFrameAtCfoStep` (INV-CFO-007), the retries beside it.
+
 ### R29. `ultra_tnc --ofdm-config` / `ofdm_config` (`OFDMConfigPreset`) — `QUEUED` (2026-12-11, Layer 9 slice 2)
 
 **Why dead:** parsed, stored, read by nothing. Since 2026-12-02 (StationCore) the TNC sets no OFDM

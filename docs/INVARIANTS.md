@@ -3234,12 +3234,12 @@ event and view on one thread, not the feeder, in decode order), `ResetFeedRace*`
 ### INV-RX-HYPOTHESIS-001: every receiver hypothesis is counted in the ledger (2026-12-12)
 **Rule:** a decode attempt the receiver makes beyond a frame's first reading - another CFO, rung, codeword
 count, timing, reading of the same audio, or a combination with earlier copies - is a hypothesis, and it
-runs inside a `HypothesisAttempt` of its family (`src/gui/modem/hypothesis_ledger.hpp`, 26 families). The
+runs inside a `HypothesisAttempt` of its family (`src/gui/modem/hypothesis_ledger.hpp`, 25 families). The
 scope opens after the family's gate passed and before its first demodulation or decode, and closes with
 the verdict:
 - `decoded` only on the produced frame's CRC (or a decode's own CRC-valid header for a control codeword);
 - `accept()` for a family whose acceptance is not a CRC (`kAcceptsWithoutCrc`: the marker timing re-slice,
-  the nearby-sync's first codeword, the MC-DPSK header at another rung), credited `decoded` through the
+  the MC-DPSK header at another rung), credited `decoded` through the
   frame's `credit_on_crc` when the frame then passes its CRC (the marker frame is judged with its group and
   not credited);
 - `cancel()` when the attempt turned out to spend nothing.
@@ -3253,8 +3253,9 @@ and summed over the corpus by `tools/replay_corpus.sh` (`hypotheses.txt`, not fi
 decodes, under 26 families added one bug at a time, with no CPU budget and no measure of what each buys.
 The first measurement (replay corpus, 30 bundles): three MC-DPSK rung searches spent ~12 s of decode-thread
 time and saved no frame; the nearby-sync retry recovered nothing in ~2000 scratch GUI logs, though it ran
-~500 times. A budget across hypotheses (ARCHITECTURE_PLAN Layer 5 slice 6b) is set from this ledger, and a
-family that never pays is deleted on its evidence.
+~500 times (deleted 2026-12-12 on that evidence, REMOVAL_BACKLOG R30). A budget across hypotheses
+(ARCHITECTURE_PLAN Layer 5 slice 6b) is set from this ledger, and a family that never pays is deleted on its
+evidence.
 
 **Test:** CTest `StreamingConfig`: `test_hypothesis_ledger_bookkeeping` (attempt, accept, decoded, cancel,
 CRC credit, unique names); the CFO-step tests require the ledger's OFDM CFO-step rows to equal the decoder's

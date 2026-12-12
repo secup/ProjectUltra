@@ -83,7 +83,7 @@
 //       above PLUS CFO -> 0 and cfo_preset -> false.
 //   streaming_sync_acquisition.cpp runSyncDetectors()  waveform_->reset() at the top
 //       of EVERY sync search.
-//   streaming_ofdm_decode.cpp retryBurstMarkerFrameTiming(), recoverFrameAtNearbySync():
+//   streaming_ofdm_decode.cpp retryBurstMarkerFrameTiming(), recoverFrameAtCfoStep():
 //       retry paths; both re-arm setAbsoluteTrainingPosition() and CFO afterwards.
 //
 // Waveform replacement (all estimator state gone, new object):

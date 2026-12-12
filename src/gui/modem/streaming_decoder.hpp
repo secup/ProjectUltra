@@ -237,16 +237,6 @@ struct DecoderStats {
     float peak_backlog_ms = 0.0f;
     float buffer_fill_percent = 0.0f;
     float avg_decode_time_ms = 0.0f;
-    uint64_t sync_recovery_attempts = 0;
-    uint64_t sync_recovery_successes = 0;
-    uint64_t sync_recovery_delta_p8 = 0;
-    uint64_t sync_recovery_delta_m8 = 0;
-    uint64_t sync_recovery_delta_p16 = 0;
-    uint64_t sync_recovery_delta_m16 = 0;
-    uint64_t sync_recovery_delta_p24 = 0;
-    uint64_t sync_recovery_delta_m24 = 0;
-    uint64_t sync_recovery_delta_p32 = 0;
-    uint64_t sync_recovery_delta_m32 = 0;
 };
 
 // Callbacks for frame delivery
@@ -1245,7 +1235,6 @@ private:
     bool escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx);
     void settleMcDpskChirpCfoStep(FrameDecodeAttempt& ctx);
     void recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx);
-    void recoverFrameAtNearbySync(FrameDecodeAttempt& ctx);
     void recoverFrameAtCfoStep(FrameDecodeAttempt& ctx);
     // CFO step (INV-CFO-007, lts_cfo::stepHypothesisHz): the total CFO the frame just demodulated
     // read with its own LTS pair when its prior could not explain the reading (NaN when none),
@@ -1261,7 +1250,6 @@ private:
     void undoFailedFrameCfoWalk(const FrameDecodeAttempt& ctx);
     void adoptCrcProvenCfoStep(float step_cfo_hz, float held_cfo_hz, const char* frame_kind,
                                const char* reading_kind = "LTS");
-    void recordSyncRecoveryStats(uint64_t recovery_attempts, bool recovered, int recovered_delta);
     void recordDecodeTimeAndMetrics(FrameDecodeAttempt& ctx);
     void noteDecodedFrameFadingIndex(const FrameDecodeAttempt& ctx);
     bool deliverDecodedFrame(FrameDecodeAttempt& ctx);

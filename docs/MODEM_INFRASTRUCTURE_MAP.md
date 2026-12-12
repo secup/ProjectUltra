@@ -1167,18 +1167,18 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
     every present frame now reports. CTest `RxEventStream` (`bindingFeedsTheChannelClass`).
 5ad. **Receiver hypothesis ledger (ARCHITECTURE_PLAN Layer 5, slice 6a) — 2026-12-12, measurement only**
     (INV-RX-HYPOTHESIS-001; TX golden and replay corpus IDENTICAL): `gui/modem/hypothesis_ledger.hpp`
-    (26 families, `HypothesisAttempt` RAII), `StreamingDecoder::hypotheses_` / `hypothesisTotals()`,
+    (25 families, `HypothesisAttempt` RAII), `StreamingDecoder::hypotheses_` / `hypothesisTotals()`,
     `ModemEngine::hypothesisTotals()` / `logHypothesisLedger()` (`[HYP]` lines at every session end,
     `modem_mode.cpp` `setConnected(false)`), `ultra_replay` JSON `hypotheses` + text table,
     `tools/replay_corpus.sh` `hypotheses.txt`. Sites: `streaming_ofdm_decode.cpp` (control peek, pinned
     descriptor, control CFO step, marker timing, rung trial, HARQ chase, header cw count, lone lower rate,
-    control salvage, monitor ladder, small control frame, nearby sync, frame CFO step),
+    control salvage, monitor ladder, small control frame, frame CFO step),
     `streaming_burst_interleave.cpp` (member CFO step, group-end decode), `streaming_mcdpsk_decode.cpp`
     (other rung, compact alt-cw / other rung / CFO step, untracked, handshake 16-FSK / joint, data combine,
     continuation step), `streaming_decoder.cpp` (half-open CONNECT). Next: the budget (slice 6b), and a
-    decision per family on the ledger's evidence (candidates for deletion: the nearby-sync retry
-    `recoverFrameAtNearbySync`, 0 recoveries; the MC-DPSK rung searches, 0 in the corpus - GUI measurement
-    first; check REMOVAL_BACKLOG KEEP lists).
+    decision per family on the ledger's evidence (the nearby-sync retry `recoverFrameAtNearbySync`, 0
+    recoveries, DELETED 2026-12-12 with its stats and `kMinSyncRecoveryCorrelation`, REMOVAL_BACKLOG R30;
+    the MC-DPSK rung searches, 0 in the corpus - GUI measurement first; check REMOVAL_BACKLOG KEEP lists).
 5ac. ~~Tone symbols of digital silence; the CONNECT_ACK word's own check bits
     (BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT)~~ — **DONE 2026-12-11**: `ToneBurstDetector::decodeAlignedAt`
     counts a symbol whose every tone read exactly zero (`DecodeAlignedResult::silent_symbols`): it breaks
