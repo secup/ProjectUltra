@@ -1,0 +1,111 @@
+# session
+
+Draft from rx's owner, for `session`'s owner to take over and edit: the CONNECT exchange's timing
+in samples, and what `rx` listens for in each call state. Nothing here is built yet.
+
+## Airtimes (wideband)
+
+A robust frame is the dual chirp (57,600 samples: two 0.5 s sweeps, each followed by a 0.1 s
+gap), then its symbols of 1024 samples, then peak control's faded tail (1024 samples).
+
+| Frame | Symbols | Samples | Seconds |
+| --- | --- | --- | --- |
+| 16-FSK connect, 320/1296 | 324 | 390,400 | 8.133 |
+| DBPSK connect, 320/1296 | 163 | 225,536 | 4.699 |
+| DBPSK fast connect, 320/648 | 82 | 142,592 | 2.971 |
+| 16-FSK short control, 160/648 | 162 | 224,512 | 4.677 |
+| DBPSK short control, 160/648 | 82 | 142,592 | 2.971 |
+| DQPSK short control, 160/656 | 42 | 101,632 | 2.117 |
+
+These are checked against `frame_probe make`: five rounds of the six frames, plus 4 s of lead and
+tail and 29 s of gaps, make 160.84 s. One function should give a shape's length, so `session`
+never recomputes it: `tx`'s, since `tx` makes the frame.
+
+## The exchange
+
+A calls B. All times are in the sample count of the station that acts.
+
+1. **A keys its Connect.** The frame's last sample leaves the air at `e_A` on A's clock. A's TX
+   release `r_A` is announced in the Connect, in 10 ms units (480 samples). It covers A's own
+   T/R turnaround and VOX hang.
+2. **B decides it.** B's receiver demodulates each expected shape once its last symbol is in
+   the history. The frame ends at `start + length(shape)` on B's clock, where `start` is
+   `FrameEvidence::start`, the chirp's up sweep. B's decision comes at most one receiver step
+   (1024 samples), plus the analytic filter's delay (`dsp::AnalyticFilter::delaySamples()`), plus
+   the decode's compute `C`, after that.
+3. **B replies.** B keys its ConnectAck at `max(decision, frame end + r_A)`, never inside A's
+   release. B's own key-up (T/R, VOX attack) is B's transmitter's to fill, and B's release rides
+   in the ConnectAck.
+4. **A waits.** A expects the ConnectAck's last sample by
+   `e_A + r_A + C_max + K_max + T_ack + 1024 + delay` on its own clock:
+   - `C_max` is the decode compute on the slowest supported host, as a protocol constant in
+     samples. It still has to be measured on a Pi 5. On an Apple M-series machine the receiver
+     runs about 230 times faster than real time, so an 8 s frame decodes in about 35 ms.
+   - `K_max` is the longest key-up a station may take (T/R 5-30 ms, plus the VOX attack bound).
+   - `T_ack` is the longest ConnectAck shape B may answer with.
+   - Clock offsets add nothing that matters: 100 ppm over 20 s is 2 ms.
+
+## Retries
+
+- **A retry is the identical frame:** the same seq, the same fields, so the same codeword. A
+  receiver can then add the LLRs of failed copies. In v1, joint combining of 16-FSK copies moved
+  the CONNECT floor from -11 to -16 dB. Anything that would change between attempts stays out of
+  the Connect.
+- **Back-off:** two stations that call at the same moment key together and hear nothing
+  (half-duplex). Draw the retry's start among N slots of one exchange each: two colliders meet
+  again with probability 1/N.
+  - With listen-before-talk (M7), a station that hears a Connect addressed to it during its
+    back-off answers it instead (the call-collision rule).
+  - With no collision, the back-off is pure loss, so N stays small (2).
+- **The limit:** after n failed exchanges the call fails, with probability (1 - p)^n where p is
+  one exchange's success. The operator's patience sets n, not the modem.
+
+## The first Connect's modulation
+
+There is no PING, so the caller has no reading of the channel before its first frame.
+
+- **Expected time.** Sending DBPSK first costs `E_d + (1 - p) E_f`. Sending 16-FSK first costs
+  `E_f`. Here `E_d` and `E_f` are a whole exchange at that modulation (both frames plus the
+  turnarounds, about 9.9 s and 16.8 s) and `p` is the chance that the DBPSK exchange succeeds. So
+  DBPSK first pays only when `p > E_d / E_f`, about 0.59.
+- **Floors through `sim::Air`** (`frame_probe sim`, peak control on, 10 frames per point):
+
+  | Channel | DBPSK connect | 16-FSK connect |
+  | --- | --- | --- |
+  | AWGN -12 dB | 0/10 | 10/10 |
+  | AWGN -6 dB | 10/10 | 10/10 |
+  | Good -8 dB | 4/10 | 10/10 |
+  | Good -4 dB | 8/10 | 10/10 |
+  | Good 0 dB | 10/10 | 10/10 |
+
+  The on-air paths this modem was first used on read -12 to -16 dB.
+- **Proposal:**
+  - Send 16-FSK first.
+  - Send DBPSK first only on a recent reading of the target's own signal, that is the channel
+    SNR of a decoded frame from it, at or above the DBPSK connect's floor plus a margin. The margin
+    covers fading (2-4 dB between AWGN and Good) and the two directions: the path loss is
+    reciprocal, but each end's noise floor and TX power are not.
+  - Retries are always 16-FSK.
+  - The ConnectAck takes the Connect's modulation.
+
+## What rx listens for
+
+`rx::RobustReceiver` tries every shape it is given on every chirp it finds, so each extra shape
+costs one demodulation and one decode per chirp. The shapes and the `InfoCheck` change with the
+state:
+
+| State | Shapes | InfoCheck |
+| --- | --- | --- |
+| Idle, taking calls | Connect: 16-FSK and DBPSK 320/1296 | a block whose key is `pairKey(from, me)` for the `from` it carries |
+| Idle, not taking calls | none (rx only listens) | — |
+| Calling B | ConnectAck and Connect (a collision) from B, both modulations, 320/1296 | `pairKey(B, me)` |
+| Answered A (ConnectAck sent) | A's Connect again (its retry: answer again), then A's first session frame | `pairKey(A, me)` |
+| Monitor | every shape | any key (`keyOfBlock`) |
+
+The DBPSK fast connect (320/648) is in no list: nothing sends it without a PING's reading.
+
+## Open
+
+- `C_max` measured on a Pi 5.
+- The VOX attack bound in `K_max`.
+- 500 Hz: the narrow chirp is 2.2 s, and the narrow robust modulation is not built yet.
