@@ -540,9 +540,11 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
      - **Once per frame:** a rung-trial group head is decoded twice (placeholder stored, decoded again
        at finalize); a rung trial holding feedback skips it when the frame decodes as control.
      - **Evidence to the protocol** (with Windows, `modem_protocol_binding.hpp`): one `FrameEvidence`
-       per demodulated frame carried by Frame, FrameFailed and each Group member (today 5 parallel
-       vectors), one binding feed; today the EVM selector sees only group members and the Doppler
-       coherence only lone frames.
+       per demodulated frame carried by Frame, FrameFailed and each Group member (done 2026-12-12), one
+       binding feed, `feedFrameEvidence` with its consumer table `frameEvidenceConsumers` (done
+       2026-12-12, identity). Still per path, each its own slice with a GUI A/B: the EVM selector sees
+       only group members, the Doppler coherence only lone frames (on the front end's quality reading),
+       and members share the group's capture time.
   7. Split `DecodeResult`.
 - **Seams:**
   - a `FrameReceiver` registry;

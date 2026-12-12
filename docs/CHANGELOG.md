@@ -13,6 +13,23 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: The binding feeds every frame's evidence through one function (ARCHITECTURE_PLAN Layer 5 slice 6, behaviour-neutral)
+
+**What was there:** three copies of the per-frame feed in `modem_protocol_binding.hpp` - the lone frame's
+(channel SNR, fading), the lost frame's (fading) and the group members' (channel SNR, fading, EVM vectors),
+each with its own gate. Which consumers a frame reached was an accident of its delivery path.
+**What changed:** `feedFrameEvidence(protocol, frames, n, kind, proven, channel_level)` with the consumer
+table `frameEvidenceConsumers(FrameEvidenceKind)`: LoneDecoded {channel SNR, fading}, LoneFailed {fading},
+GroupMember {channel SNR, fading, EVM selector} - today's sets, unchanged. A delivery's frames go as a
+batch in the replaced paths' phase order (every channel SNR, then every fading, then the EVM vectors), so
+the engine trace's records come in the same order. Gates unchanged: a lone frame of this link
+(`rxFrameMeasuresOurLink`), a proven group (a decoded member or the descriptor), a lost MC-DPSK frame with
+measured fading.
+**Verification:** `RxEventStream` with every trace record its engines emit (clock queries aside) dumped
+before and after: identical, 61 records with bodies (a lone frame, a lost MC-DPSK frame, a proven group with a
+failed member, a stranger's frame); ctest 261/262 on Windows, the miss SnrTruthOfdmLinearTx (decoder-only,
+the base's: N QPSK R1/2 at +39 dB -1.09 against a bound of 1.06).
+
 ## 2026-12-12: Every demodulated frame carries one evidence record (INV-RX-EVENT-001; ARCHITECTURE_PLAN Layer 5 slice 6, behaviour-neutral)
 
 **What was broken.** The receiver's events carried a frame's evidence three ways: a decoded lone frame

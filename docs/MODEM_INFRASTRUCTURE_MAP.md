@@ -1067,6 +1067,12 @@ Buckets per the env-knobs→runtime-derivation workstream: **[FEAT]** in-flight 
     `lastAnchoredBackstopMs` answer the delivered outcome's stamps; a decoder keeps its state for a mode
     request equal to what it runs mid-group (`descriptor_follow_through`); `~ModemEngine` ends deliveries
     before it stops the decode threads.
+5ab. ~~One per-frame evidence feed (ARCHITECTURE_PLAN Layer 5 slice 6)~~ — **DONE 2026-12-12** (behaviour-
+    neutral): `rx_event::FrameEvidence` on Frame, FrameFailed and each Group member (the group's 5 parallel
+    vectors gone); `feedFrameEvidence` + `frameEvidenceConsumers(FrameEvidenceKind)` in
+    `modem_protocol_binding.hpp`, the one place that decides which per-frame consumers a frame reaches (the
+    lone / lost / member feeds were three copies). Open, each a behaviour slice: lone frames to the EVM
+    selector, members to the Doppler coherence, per-member capture time.
 5s. ~~Radio interface, serial PTT moved into `src/ptt` (ARCHITECTURE_PLAN Layer 1, slice 3)~~ — **DONE
    2026-12-11** (a move: TX golden IDENTICAL, replay corpus IDENTICAL): `src/gui/serial_ptt.{hpp,cpp}`
    (`SerialPttLine`, `SerialPttController`, the RTS/DTR line driver) now `src/ptt/serial_ptt.{hpp,cpp}`,

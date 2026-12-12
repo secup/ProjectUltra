@@ -48,6 +48,67 @@ struct ModemProtocolFrontendHooks {
 // An event's capture time (StationClock::ms, never negative) on the protocol's modem clock.
 inline uint64_t rxEventMs(int64_t rx_ms) { return rx_ms > 0 ? static_cast<uint64_t>(rx_ms) : 0; }
 
+// Which per-frame consumers a frame's evidence reaches, by how it arrived. ONE table, so the choice is
+// explicit, not an accident of the delivery path (docs/ARCHITECTURE_PLAN.md, the per-frame pipeline).
+// Today's sets, unchanged from the three paths this replaced (2026-12-12):
+// - a decoded lone frame: its channel SNR and its fading evidence (its Doppler coherence and channel
+//   quality ride the front end's scalar reading, on_frame's use_quality, not this evidence);
+// - a lone frame that failed: its fading evidence only;
+// - a burst group's members: channel SNR, fading, and the EVM selector's per-frame EVM / carriers /
+//   temporal CV.
+enum class FrameEvidenceKind { LoneDecoded, LoneFailed, GroupMember };
+struct FrameEvidenceConsumers {
+    bool channel_snr;
+    bool fading;
+    bool evm_selector;
+};
+constexpr FrameEvidenceConsumers frameEvidenceConsumers(FrameEvidenceKind kind) {
+    switch (kind) {
+        case FrameEvidenceKind::LoneDecoded: return {true, true, false};
+        case FrameEvidenceKind::LoneFailed: return {false, true, false};
+        case FrameEvidenceKind::GroupMember: return {true, true, true};
+    }
+    return {false, false, false};
+}
+
+// One delivery's frames (a lone frame, or a group's members) into the protocol's per-frame consumers.
+// proven: the evidence is this link's (a lone frame: its addresses or session CRC; a group: a member's
+// CRC or the descriptor's; a failed frame: its MC-DPSK position) - nothing enters a pool unproven, the
+// EVM selector excepted (it reads its own per-group provenance, finalizeGroupEvmSnr). channel_level:
+// the scale the frames' channel SNRs read on. Phase order is the replaced paths': every frame's channel
+// SNR, then every frame's fading, then the EVM vectors (the pools are independent; the order keeps the
+// engine trace's record order).
+inline void feedFrameEvidence(protocol::ProtocolEngine& protocol, const rx_event::FrameEvidence* frames,
+                              size_t n, FrameEvidenceKind kind, bool proven, ReadingLevel channel_level) {
+    const FrameEvidenceConsumers use = frameEvidenceConsumers(kind);
+    if (use.channel_snr && proven) {
+        for (size_t i = 0; i < n; ++i) {
+            if (frames[i].channel.estimated()) protocol.addChannelSnr(frames[i].channel, channel_level);
+        }
+    }
+    // Every present frame of the link reports, decoded or not, so no frame is a survivor the class
+    // must discount: each is vouched above its knee (fading_cfar::Evidence::above_knee). A group's
+    // members share its capture time: their span reads short, never long (FadingVerdictPool).
+    if (use.fading && proven) {
+        for (size_t i = 0; i < n; ++i) {
+            protocol.noteFrameFadingEvidence(frames[i].fading, rxEventMs(frames[i].rx_ms), frames[i].decoded,
+                                             frames[i].above_knee);
+        }
+    }
+    if (use.evm_selector) {
+        std::vector<float> evms;
+        std::vector<FrameCarrierReadings> carriers;
+        std::vector<float> temporal_cvs;
+        for (size_t i = 0; i < n; ++i) {
+            evms.push_back(frames[i].evm_snr_db);
+            carriers.push_back(frames[i].carriers);
+            temporal_cvs.push_back(frames[i].temporal_cv);
+        }
+        protocol.setBurstFrameEvms(evms, carriers);
+        protocol.setBurstFrameTemporalCvs(temporal_cvs);
+    }
+}
+
 inline void wireModemToProtocol(ModemEngine& modem,
                                 protocol::ProtocolEngine& protocol,
                                 ModemProtocolFrontendHooks hooks = {}) {
@@ -87,19 +148,11 @@ inline void wireModemToProtocol(ModemEngine& modem,
             if (our_link && !use_quality) {
                 protocol.setMeasuredSNR(snr_db, snr_source, snr_data_aided);
             }
-            // The frame's channel SNR (one scale, INV-SNR-SCALE-001): every frame of this link,
-            // whatever carried it, before onRxData (the reply to it reads the pool).
-            if (our_link && frame.evidence.channel.estimated()) {
-                protocol.addChannelSnr(frame.evidence.channel, reading.level);
-            }
-            // The frame's own fading evidence into the session's channel class (INV-FADING-VERDICT-001),
-            // at its capture time on the station clock. Every present frame of the link reports, decoded
-            // (here) or not (FrameFailed, Group members), so no frame is a survivor the class must
-            // discount: each is vouched above its knee (fading_cfar::Evidence::above_knee).
-            if (our_link) {
-                protocol.noteFrameFadingEvidence(frame.evidence.fading, rxEventMs(frame.evidence.rx_ms),
-                                                 frame.evidence.decoded, frame.evidence.above_knee);
-            }
+            // The frame's channel SNR (one scale, INV-SNR-SCALE-001) and its fading evidence
+            // (INV-FADING-VERDICT-001), every frame of this link whatever carried it, before onRxData
+            // (the reply to it reads the pools).
+            feedFrameEvidence(protocol, &frame.evidence, 1, FrameEvidenceKind::LoneDecoded, our_link,
+                              reading.level);
             {
                 // Whose path each SNR reading measured (the transmitter, by the frame's src_hash;
                 // a frame without a v2 header - compact data - is the session pair's by its CRC).
@@ -216,31 +269,11 @@ inline void wireModemToProtocol(ModemEngine& modem,
             if (group.ofdm_measured) {
                 protocol.noteBurstChannelMeasured();
             }
-            // The members' channel SNRs (each its own LTS reading, INV-SNR-SCALE-001), before
-            // onBurstGroupReceived: this group's ACK reads the pool. Only a proven group's (above).
-            for (const rx_event::FrameEvidence& m : group.members) {
-                if (group_proven && m.channel.estimated()) protocol.addChannelSnr(m.channel, ReadingLevel::Ofdm);
-            }
-            // Every member's fading evidence, decoded or not (bit i of frame_mask: member i, each
-            // physical frame one logical frame), into the session's channel class - a proven group's
-            // only, as its channel SNRs (above). The members share the group's capture time: their
-            // span reads short, never long (FadingVerdictPool).
-            if (group_proven) {
-                for (const rx_event::FrameEvidence& m : group.members) {
-                    protocol.noteFrameFadingEvidence(m.fading, rxEventMs(m.rx_ms), m.decoded, m.above_knee);
-                }
-            }
-            // The group's per-frame EVM and carriers for the EVM rate selector.
-            std::vector<float> member_evms;
-            std::vector<FrameCarrierReadings> member_carriers;
-            std::vector<float> member_temporal_cvs;
-            for (const rx_event::FrameEvidence& m : group.members) {
-                member_evms.push_back(m.evm_snr_db);
-                member_carriers.push_back(m.carriers);
-                member_temporal_cvs.push_back(m.temporal_cv);
-            }
-            protocol.setBurstFrameEvms(member_evms, member_carriers);
-            protocol.setBurstFrameTemporalCvs(member_temporal_cvs);
+            // The members' evidence (each its own LTS reading; decoded = bit i of frame_mask), before
+            // onBurstGroupReceived: this group's ACK reads the pools and the EVM selector. A proven
+            // group's only (above), the EVM vectors excepted.
+            feedFrameEvidence(protocol, group.members.data(), group.members.size(),
+                              FrameEvidenceKind::GroupMember, group_proven, ReadingLevel::Ofdm);
             protocol.onBurstGroupReceived(group_seq, frames, all_ok, quality, frame_mask,
                                           group_size, geometry_proven);
         };
@@ -294,9 +327,8 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // session CRC (seeded from this pair's callsigns) fails another QSO's frames too, and
             // its LTS evidence would be that path's. This link's OFDM failures ride proven groups.
             const rx_event::FrameEvidence& ev = e->evidence;
-            if (ev.mcdpsk && ev.fading.measured) {
-                protocol.noteFrameFadingEvidence(ev.fading, rxEventMs(ev.rx_ms), ev.decoded, ev.above_knee);
-            }
+            feedFrameEvidence(protocol, &ev, 1, FrameEvidenceKind::LoneFailed,
+                              ev.mcdpsk && ev.fading.measured, ReadingLevel::Ofdm);
         }
     });
     // PHY_MASK_V1 (negotiated in CONNECT_ACK): the carrier-LDPC interleaver spreads each OFDM
