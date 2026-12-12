@@ -48,20 +48,28 @@ if [[ "$ON_WINDOWS" -eq 1 ]]; then
   command -v python3 >/dev/null 2>&1 || PYTHON=python
 fi
 # Stop every process started from BIN with this name. pkill -f matches the command line; Git Bash
-# has no pkill that sees Windows processes, so there the match is on the executable's path.
+# has no pkill that sees Windows processes, so there the match is on the executable's path AND on
+# this run's OUT in the command line (every station and the server get a path under OUT): matching
+# the path alone stopped the stations of every other gate run from the same build, so of two runs in
+# parallel the first to finish killed the other mid-transfer (RESULT=FAIL, process_exit_before_pass).
 stop_bin_processes() {
   local name="$1"
   if [[ "$ON_WINDOWS" -eq 1 ]]; then
-    local exe
+    local exe out_match mine
     exe="$(cygpath -w "$BIN/$name.exe")"
+    # The form Git Bash hands a Windows program (/c/x -> C:/x; a relative OUT stays relative), with
+    # the slash every path under OUT has after it: run s1 must not match run s10.
+    out_match="$(cygpath -m "$OUT")"
+    out_match="${out_match%/}"
+    mine="\$_.ExecutablePath -eq '$exe' -and \$_.CommandLine -like '*$out_match/*'"
     if [[ "$name" == "ultra_gui" ]]; then
       # A station quits cleanly first, as SIGTERM makes it on macOS/Linux (SDL's SIGTERM -> SDL_QUIT):
       # its clean exit writes -rec (OUT/<station>_{rx,tx}.f32) and flushes its logs. ultra_gui polls a
       # quit event named for its process id (main_gui.cpp); a station still running 20 s later is
       # forced, below.
-      powershell.exe -NoProfile -Command "\$ps = @(Get-CimInstance Win32_Process -Filter \"Name='$name.exe'\" | Where-Object { \$_.ExecutablePath -eq '$exe' }); foreach (\$p in \$ps) { try { \$e = [System.Threading.EventWaitHandle]::OpenExisting('Local\\ultra_gui_quit_' + \$p.ProcessId); [void]\$e.Set(); \$e.Dispose() } catch {} }; foreach (\$p in \$ps) { Wait-Process -Id \$p.ProcessId -Timeout 20 -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+      powershell.exe -NoProfile -Command "\$ps = @(Get-CimInstance Win32_Process -Filter \"Name='$name.exe'\" | Where-Object { $mine }); foreach (\$p in \$ps) { try { \$e = [System.Threading.EventWaitHandle]::OpenExisting('Local\\ultra_gui_quit_' + \$p.ProcessId); [void]\$e.Set(); \$e.Dispose() } catch {} }; foreach (\$p in \$ps) { Wait-Process -Id \$p.ProcessId -Timeout 20 -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
     fi
-    powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='$name.exe'\" | Where-Object { \$_.ExecutablePath -eq '$exe' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }" >/dev/null 2>&1 || true
+    powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='$name.exe'\" | Where-Object { $mine } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }" >/dev/null 2>&1 || true
   else
     pkill -f "$BIN/$name${2:+ $2}" 2>/dev/null || true
   fi

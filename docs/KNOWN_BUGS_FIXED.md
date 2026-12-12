@@ -3,6 +3,19 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-GATE-PARALLEL-STOP (fixed 2026-12-11) — on Windows, a finishing gate run killed every other run's stations
+**Cause:** `gui_qso_scenario.sh` `stop_bin_processes` matched Windows processes on the executable's path
+alone (Git Bash has no pkill that sees them), so the cleanup of one run stopped the `ultra_gui` stations of
+every run started from the same build. **Effect:** of two runs in parallel, the second to finish lost
+both stations mid-transfer when the first ended: `RESULT=FAIL`, `REASON=process_exit_before_pass`,
+`FILE_CRC_OK_COUNT=0`, both station logs ending on `OPERATOR_EVENT_STATS reason=shutdown` at the moment
+the other run finished (2026-12-11, good 15 dB and moderate 20 dB seed 2, each a few seconds after seed
+1 passed; awgn 15 survived because both seeds finished in the same second). A/Bs whose arms ran from
+different builds were not affected. **Fix:** the match also requires this run's `OUT/` in the process's
+command line (every station's `--log-file` and the server's `--captures-root` are under it); the trailing
+slash keeps run `s1` from matching `s10`. **Not fixed:** the macOS/Linux branch (`pkill -f "$BIN/<name>"`)
+has the same reach; it is only exposed by parallel runs from one build.
+
 ### BUG-DECODE-FAIL-BRANCH-DEAD (fixed 2026-12-11) — the engine's failed-frame branch never ran
 **Found by:** Layer 5 slice 5a (INV-RX-EVENT-001), when its `FrameFailed` event was hung on it. **Cause:** the
 session decoders' frame callback (`installDecoderCallbacks`, `modem_dual_listen.cpp`) had a failure branch
@@ -12,6 +25,7 @@ and every other call site). **Effect:** diagnostics only - no `decode.fail` line
 report, and nothing downstream could see a present frame that failed (the fading class decision pooled
 survivors). **Fix:** `StreamingDecoder::setFrameFailedCallback`, fired on the decoder's own presence proof;
 the engine journals and emits `FrameFailed` from it. **Verified:** CTest `RxEventStream`.
+
 
 ### BUG-PEER-CFO-FROM-STRANGER-FRAME (fixed 2026-12-11) — a stranger's frame set this station's peer CFO and handshake state
 **Found by:** the Layer 5 audit (ARCHITECTURE_PLAN H8). **Cause:** the session decoders' frame callback
