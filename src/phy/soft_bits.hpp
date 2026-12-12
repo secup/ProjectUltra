@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <span>
+#include <vector>
 
 namespace ultra::phy {
 
@@ -38,5 +39,23 @@ double logSumExp(double a, double b);
 // carries the bits of labels[h], MSB first, llrs.size() of them.
 void marginalise(std::span<const double> metric, std::span<const std::size_t> labels,
                  std::span<float> llrs);
+
+// A frame's evidence before its bits: for each group (a 16-FSK symbol, a DPSK carrier step), the
+// log-likelihood of each hypothesis, up to a constant per group. Two receptions of one frame,
+// each with its own noise, combine by adding these: their likelihoods multiply. A group with no
+// evidence holds zeros.
+struct SoftSymbols {
+    std::span<const std::size_t> labels;  // hypothesis h carries the bits of labels[h]
+    std::size_t bits_per_group = 0;
+    std::vector<double> metric;  // labels.size() per group, groups in bit order
+
+    // Resets to `groups` groups of no evidence.
+    void reset(std::span<const std::size_t> group_labels, std::size_t bits, std::size_t groups);
+    // Adds another reception of the same frame shape.
+    void add(const SoftSymbols& other);
+};
+
+// Every group's bit LLRs through marginalise: llrs.size() is groups * bits_per_group.
+void softBits(const SoftSymbols& symbols, std::span<float> llrs);
 
 }  // namespace ultra::phy

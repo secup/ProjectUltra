@@ -38,8 +38,11 @@ One object per received stream. Each `push`:
 5. **Decode.** `fec::Codec::decode` with the caller's `InfoCheck`. The first shape it accepts
    ends the candidate with `FrameDecoded`.
 6. **Recover.** Each hypothesis is bounded and stays only while its measured win rate pays its
-   CPU (below). Today there is one: a DPSK frame refused after removing a residual CFO is decoded
-   once more at the chirp's own CFO.
+   CPU (below), in this order:
+   1. a DPSK frame refused after removing a residual CFO is decoded once more at the chirp's own
+      CFO;
+   2. a refused frame is joined with the earlier refused receptions of the same shape it matches
+      (`rx::CopyCombiner`), and kept for the next ones when that fails too.
 7. **Emit.** A candidate no shape decodes ends with `FrameFailed`, carrying the attempt whose
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false
    chirp costs one decode per shape and never a false frame.
@@ -77,6 +80,42 @@ and kept only if it decodes. One extra decode, on DPSK frames that failed and ha
 
 About 1 dB on DQPSK's floor on AWGN, nothing lost anywhere (only failures are retried).
 
+## Recovery: joined receptions
+
+A frame sent again unchanged (a retried Connect, docs/design/session.md) is the same codeword.
+Each refused reception keeps its hypothesis metrics (`phy::SoftSymbols`: per 16-FSK symbol the 16
+tones', per DPSK carrier step the 2 or 4 steps'), and a new refused reception adds every held one
+of the same shape that matches it: the receptions' noise is independent, so their likelihoods
+multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's four bits share.
+
+- **Match:** z = sum(t_a t_b) / sqrt(sum(t_a^2 t_b^2)), t = tanh(LLR / 2). Different codewords give
+  z ~ N(0, 1); a match needs z > 3.72 (a 1e-4 tail). Two receptions each 3 dB under a rate-1/4
+  code's threshold give z near 6.6 over 1296 bits.
+- **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
+  after four Connects is the operator's to retry); one extra decode per refused shape, only when
+  something matches. The CRC judges every decode.
+- A held reception read as the wrong shape also matches its own copy (the same audio misread the
+  same way): that join costs a decode and fails its CRC.
+
+`frame_probe sim --copies C` (each frame sent C times in a row, `sim::Air`, peak control, 10
+frames, seed 5), frames decoded by any reception with 1 / 2 / 3 copies; on AWGN a second
+reception almost never decodes alone, so the gain there is the join's:
+
+| Channel | 16-FSK connect | 16-FSK control | DBPSK connect | DBPSK control |
+| --- | --- | --- | --- | --- |
+| AWGN -8 dB | 10 / 10 / 10 | 10 / 10 / 10 | 0 / 10 / 10 | 0 / 8 / 10 |
+| AWGN -9 dB | 10 / 10 / 10 | 10 / 10 / 10 | 0 / 1 / 9 | 0 / 2 / 6 |
+| AWGN -13 dB | 3 / 10 / 10 | 3 / 10 / 10 | 0 | 0 |
+| AWGN -14 dB | 0 / 10 / 10 | 0 / 9 / 10 | 0 | 0 |
+| AWGN -15 dB | 0 / 0 / 8 | 0 / 0 / 7 | 0 | 0 |
+| AWGN -16, -17 dB | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 |
+
+About 2 dB with two receptions and 2.5-3 dB with three, on 16-FSK and DBPSK alike (coherent
+addition would give 3 and 4.8 dB; noncoherent detection loses part of it). On ITU Good a retry
+mostly wins by landing in another fade and decoding alone; joins add 1-3 frames of 10 per point
+(Good -8 dB DBPSK connect 3 / 6 / 8 with 3 joined; Good -12 dB 16-FSK control 3 / 8 / 8 with 1).
+CPU: the runs' time grows with the audio only (11.4, 21.6, 31.8 s for 1, 2, 3 copies).
+
 ## Measured (sim, Release, Apple M-series)
 
 One frame of each robust modulation (160 information bits; 648 air bits, 656 for DQPSK) at a
@@ -100,4 +139,8 @@ The receiver processes 13.7 s of audio in 0.06 s: about 230 times faster than re
 every modulation decodes with its timing, CFO and SNR; the channel SNR at -10, 0, 20 and 40 dB
 on every frame, decoded or not, and at 30 dB behind frames clipped hard; the same events for pushes of 1, 777 and all samples; -40 and +10 dB
 receive gain; a recording that stops early; noise alone gives no event; memory bounded over 40 s;
-ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without).
+ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
+three times at -15 dB decodes only by joining receptions.
+`tests/rx/test_copy_combiner.cpp`: different frames give z with mean 0 and variance 1 and never
+match; receptions at the two-copy threshold always match; a join takes the matching held
+receptions of its shape only, and forget drops them.

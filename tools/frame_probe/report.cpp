@@ -32,7 +32,8 @@ struct Stats {
 
 struct ShapeTally {
     std::size_t sent = 0;
-    std::size_t decoded = 0;
+    std::size_t decoded = 0;  // distinct planned frames, by any reception
+    std::size_t joined = 0;   // of them, first decoded by joining receptions
     Stats snr;
     Stats carrier;
     Stats cfo;
@@ -49,9 +50,10 @@ std::size_t planIndex(const std::vector<PlannedFrame>& plan, const rx::RxEvent& 
 void printEvent(std::ostream& out, const rx::RxEvent& event, std::size_t index,
                 const std::vector<PlannedFrame>& plan) {
     const rx::FrameEvidence& e = event.evidence;
+    const std::string joined = event.copies > 1 ? std::format(" (x{})", event.copies) : "";
     const std::string what =
         event.kind == rx::RxEventKind::FrameDecoded && index < plan.size()
-            ? std::format("frame {:3} {}", index, probeShapes()[plan[index].shape].name)
+            ? std::format("frame {:3} {}{}", index, probeShapes()[plan[index].shape].name, joined)
             : std::string("FAILED");
     out << std::format(
         "{:9.3f} s  {:36} SNR {:6.2f} dB  carrier {:6.2f} dB  CFO {:8.3f} Hz  "
@@ -62,13 +64,14 @@ void printEvent(std::ostream& out, const rx::RxEvent& event, std::size_t index,
 
 void printSummary(std::ostream& out, const std::vector<ShapeTally>& tallies, std::size_t failed,
                   const Truth& truth) {
-    out << "\nshape                                 decoded   SNR mean (sd)     carrier   CFO mean "
-           "(sd)\n";
+    out << "\nshape                                 decoded joined   SNR mean (sd)     carrier   "
+           "CFO "
+           "mean (sd)\n";
     for (std::size_t s = 0; s < tallies.size(); ++s) {
         const ShapeTally& t = tallies[s];
         out << std::format(
-            "{:36} {:3}/{:<3}   {:6.2f} ({:4.2f}) dB  {:6.2f} dB  {:8.3f} ({:5.3f}) Hz\n",
-            probeShapes()[s].name, t.decoded, t.sent, t.snr.mean(), t.snr.spread(),
+            "{:36} {:3}/{:<3} {:4}   {:6.2f} ({:4.2f}) dB  {:6.2f} dB  {:8.3f} ({:5.3f}) Hz\n",
+            probeShapes()[s].name, t.decoded, t.sent, t.joined, t.snr.mean(), t.snr.spread(),
             t.carrier.mean(), t.cfo.mean(), t.cfo.spread());
     }
     out << std::format("chirps found with no frame decoded: {}\n", failed);
@@ -96,6 +99,7 @@ std::size_t printReport(std::ostream& out, const std::vector<PlannedFrame>& plan
     for (const PlannedFrame& frame : plan)
         ++tallies[frame.shape].sent;
     std::size_t failed = 0;
+    std::vector<bool> seen(plan.size(), false);
     for (const rx::RxEvent& event : events) {
         const std::size_t index = planIndex(plan, event);
         printEvent(out, event, index, plan);
@@ -104,7 +108,11 @@ std::size_t printReport(std::ostream& out, const std::vector<PlannedFrame>& plan
             continue;
         }
         ShapeTally& t = tallies[plan[index].shape];
-        ++t.decoded;
+        if (!seen[index]) {
+            seen[index] = true;
+            ++t.decoded;
+            t.joined += event.copies > 1 ? 1 : 0;
+        }
         t.snr.add(event.evidence.channel_snr_db);
         t.carrier.add(event.evidence.carrier_snr_db);
         t.cfo.add(event.evidence.cfo_hz);

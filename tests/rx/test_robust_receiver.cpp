@@ -114,6 +114,23 @@ ULTRA_TEST(aDpskFrameRefusedAtItsResidualIsReadAtTheChirpsCfo) {
     CHECK(decoded >= 8);
 }
 
+// One 16-FSK frame sent three times unchanged at -15 dB, under its single-reception floor: the
+// refused receptions join, and the frame decodes from more than one.
+ULTRA_TEST(refusedReceptionsOfOneFrameJoin) {
+    Transmission sent;
+    for (int copy = 0; copy < 3; ++copy)
+        test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 77);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -15.0, .seed = 6});
+    std::size_t alone = 0;
+    std::size_t joined = 0;
+    for (const RxEvent& event : receive(sent, heard, 4096)) {
+        if (event.kind != RxEventKind::FrameDecoded) continue;
+        (event.copies > 1 ? joined : alone) += 1;
+    }
+    CHECK(alone == 0);
+    CHECK(joined >= 1);
+}
+
 ULTRA_TEST(eventsDoNotDependOnPushSizes) {
     const Transmission sent = everyModulation();
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 0.0});
