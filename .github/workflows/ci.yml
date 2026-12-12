@@ -1,8 +1,10 @@
 name: ci
 
 on:
+  # A PR's branch is built by its pull_request run alone (on the PR merged into v2): building
+  # its pushes too ran every job twice.
   push:
-    branches: [v2, "v2-**"]
+    branches: [v2]
   pull_request:
     branches: [v2]
   workflow_dispatch:
@@ -23,6 +25,9 @@ jobs:
           # Release drops asserts and optimises: what ships, and what an assert-only variable or
           # an optimiser-exposed bug breaks.
           - os: ubuntu-24.04
+            build: Release
+          # And with clang (Apple's): it warns on a constant used only inside an assert.
+          - os: macos-15
             build: Release
     runs-on: ${{ matrix.os }}
     steps:
