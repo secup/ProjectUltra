@@ -308,6 +308,10 @@ public:
     // The link's channel SNR (Connection::channelSnrEstimate).
     ChannelSnrEstimate channelSnrEstimate(uint64_t max_age_ms = UINT64_MAX,
                                           size_t max_frames = ChannelSnrPool::kCapacity) const;
+    // One received frame's own fading evidence (Connection::noteFrameFadingEvidence,
+    // INV-FADING-VERDICT-001): every measured frame of this station's link, decoded or not.
+    void noteFrameFadingEvidence(const FadingEvidence& evidence, uint64_t modem_ms, bool decoded,
+                                 bool above_knee);
     // Set channel quality including fading detection.
     void setChannelQuality(float snr_db, float fading_index,
                            SNRSource source = SNRSource::NONE,

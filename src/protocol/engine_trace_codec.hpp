@@ -221,6 +221,44 @@ struct ChannelSnrObs {
     }
 };
 
+// One frame's own fading evidence (ProtocolEngine::noteFrameFadingEvidence): the whole
+// FadingEvidence, so a later consumer of any field replays from today's traces.
+struct FrameFadingObs {
+    FadingEvidence evidence;
+    uint64_t modem_ms = 0;
+    bool decoded = false;
+    bool above_knee = false;
+
+    void encode(BodyWriter& w) const {
+        const FadingEvidence& e = evidence;
+        w.boolean(e.measured).f32(e.index).f32(e.frequency).f32(e.temporal).f32(e.temporal_z)
+            .f32(e.temporal_z_design).f32(e.temporal_z_design_sd).f32(e.temporal_z_design_skew)
+            .i32(e.symbols).i32(e.carriers).boolean(e.coherence_valid).f32(e.coherence_score)
+            .f32(e.doppler_hz).u64(modem_ms).boolean(decoded).boolean(above_knee);
+    }
+    static FrameFadingObs decode(BodyReader& r) {
+        FrameFadingObs o;
+        FadingEvidence& e = o.evidence;
+        e.measured = r.boolean();
+        e.index = r.f32();
+        e.frequency = r.f32();
+        e.temporal = r.f32();
+        e.temporal_z = r.f32();
+        e.temporal_z_design = r.f32();
+        e.temporal_z_design_sd = r.f32();
+        e.temporal_z_design_skew = r.f32();
+        e.symbols = r.i32();
+        e.carriers = r.i32();
+        e.coherence_valid = r.boolean();
+        e.coherence_score = r.f32();
+        e.doppler_hz = r.f32();
+        o.modem_ms = r.u64();
+        o.decoded = r.boolean();
+        o.above_knee = r.boolean();
+        return o;
+    }
+};
+
 }  // namespace trace
 }  // namespace protocol
 }  // namespace ultra

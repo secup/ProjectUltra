@@ -471,6 +471,20 @@ bool Connection::tickDisconnectResponderGrace(uint32_t elapsed_ms) {
     return false;
 }
 
+void Connection::noteFrameFadingEvidence(const FadingEvidence& evidence, uint64_t modem_ms,
+                                         bool decoded, bool above_knee) {
+    const fading_cfar::Verdict before = fading_verdict_pool_.verdict();
+    if (!fading_verdict_pool_.add(evidence, modem_ms, decoded, above_knee)) return;
+    const FadingVerdictPool::State& s = fading_verdict_pool_.state();
+    if (s.verdict == before) return;
+    LOG_MODEM(INFO,
+              "[%s] Channel class %s -> %s (window %d frames, %d failed, z %.2f, AWGN margin %.2f, "
+              "AWGN span %.1f s%s)",
+              local_call_.c_str(), fadingVerdictName(before), fadingVerdictName(s.verdict),
+              s.window.frames, s.failed_frames, s.window.z_pooled, s.window.awgn_margin,
+              static_cast<double>(s.awgn_span_ms) / 1000.0, s.carried ? ", carried" : "");
+}
+
 void Connection::tick(uint32_t elapsed_ms) {
     soft_combine_harq_.tick(elapsed_ms);
     // Age the connect-SNR pool on the modem-time tick (elapsed_ms is

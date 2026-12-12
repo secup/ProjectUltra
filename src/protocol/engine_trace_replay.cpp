@@ -459,6 +459,11 @@ private:
                 e.addChannelSnr(o.channel, o.level);
                 break;
             }
+            case Kind::FrameFading: {
+                const FrameFadingObs o = FrameFadingObs::decode(r);
+                e.noteFrameFadingEvidence(o.evidence, o.modem_ms, o.decoded, o.above_knee);
+                break;
+            }
             case Kind::ChannelCoherence: {
                 const float score = r.f32();
                 const float doppler = r.f32();

@@ -93,6 +93,11 @@ Moderate verdict would mispredict a lost descriptor's count.
   `FadingCfar`); the MC-DPSK temporal z at the source on `win/mcdpsk-temporal-z`. OFDM's design z needs
   the carrier spacing on `LtsPowers` (after the L3 slice).
 - Step 3: the binding feeds both paths to every consumer and the latched feed goes; one GUI A/B.
+  Slice 1 (2026-12-11, INV-FADING-VERDICT-001): the session pool (`FadingVerdictPool`: 4 Tc window,
+  AWGN over >= 2 Tc span, carry until a FADING window) and `Connection::noteFrameFadingEvidence`,
+  traced and replayed; logged only. Next: the binding's feed, then the consumers one per slice (entry
+  pick, follow ladder, tone-ACK staircase, pacing/coherence, window/file-block sizing, the wire byte as a
+  class: the data sender has no frame evidence of its own, BUG-SENDER-FADING-NEVER-MEASURED).
 
 ### BUG-FADING-INDEX-IF-FILTER (open, 2026-12-11) — P2: a clean channel behind a real IF filter reads as fading
 **Mechanism.** The MC-DPSK CONNECT fading index adds the frequency CV of the per-carrier (per-tone)
