@@ -25,8 +25,9 @@ now computes the formula from `radio::kHardwareTxDefaultPeakTarget` and
 `ota_channel_core::kModemReferenceInBandRms` and requires the constant within 1e-4 dB (the old literal
 fails it).
 
-**Verification.** `SnrReading` PASS; full CTest and the replay corpus against batch 4: recorded with
-the landing.
+**Verification.** `SnrReading` PASS. With the two fixes below, against batch 4 (ad0b81d2): TX golden
+IDENTICAL (238 cases); full CTest 255/255; the replay corpus IDENTICAL (every bundle decodes the same frame
+sequence and tone-ACK detections: a 0.0011 dB shift moves no decision there).
 
 ## 2026-12-12: Two latent reads fixed: the callsign hash's std::toupper, the compact rebuild's bounds (BUG-CALLSIGN-HASH-TOUPPER-UB, BUG-COMPACT-REBUILD-SHORT-INFO)
 
