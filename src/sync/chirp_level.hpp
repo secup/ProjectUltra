@@ -30,4 +30,11 @@ double chirpGapNoise(std::span<const dsp::Complex> analytic, double up_start, do
 
 inline constexpr std::size_t kGapGuardSamples = 1024;
 
+// The channel SNR reading's standard deviation relative to the truth, at a true channel SNR `snr`
+// (a power ratio) on AWGN, the whole chirp heard: chirpPower over chirpGapNoise, from their own
+// laws (docs/design/sync.md, The chirp's level). Each block's projection carries the noise's cross
+// term and the noise's own power; the gap reading has 1 / D relative variance on its D bins, and
+// enters twice, as the divisor and as the noise share removed from each projection.
+double chirpSnrReadingSigma(const ChirpGeometry& geometry, double snr);
+
 }  // namespace ultra::sync
