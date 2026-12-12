@@ -482,6 +482,11 @@ add_executable(test_fading_cfar test_fading_cfar.cpp)
 target_link_libraries(test_fading_cfar PRIVATE ultra_core)
 add_test(NAME FadingCfar COMMAND test_fading_cfar)
 
+# The session's channel class from its frames' evidence (INV-FADING-VERDICT-001): window, span, carry.
+add_executable(test_fading_verdict_pool test_fading_verdict_pool.cpp)
+target_link_libraries(test_fading_verdict_pool PRIVATE ultra_core)
+add_test(NAME FadingVerdictPool COMMAND test_fading_verdict_pool)
+
 # The rung catalog (INV-RUNG-001): every per-rung table it replaced, frozen, against it.
 add_executable(test_rung_catalog test_rung_catalog.cpp)
 target_link_libraries(test_rung_catalog PRIVATE ultra_core)

@@ -84,6 +84,7 @@ enum class Kind : uint16_t {
     BurstChannelMeasured = 54,
     InboundCallBandwidth = 55,
     ChannelSnr = 56,  // f32 db, f32 lo_db, f32 hi_db, u8 status, u8 ReadingLevel (ChannelSnrObs)
+    FrameFading = 57,  // one frame's FadingEvidence, u64 modem_ms, u8 decoded, u8 above_knee (FrameFadingObs)
     // Queries: what a front-end provider answered.
     QueryTxActive = 64,
     QueryChannelBusy = 65,

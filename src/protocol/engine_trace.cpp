@@ -58,6 +58,7 @@ const char* kindName(Kind kind) {
         case Kind::BurstChannelMeasured: return "BurstChannelMeasured";
         case Kind::InboundCallBandwidth: return "InboundCallBandwidth";
         case Kind::ChannelSnr: return "ChannelSnr";
+        case Kind::FrameFading: return "FrameFading";
         case Kind::QueryTxActive: return "QueryTxActive";
         case Kind::QueryChannelBusy: return "QueryChannelBusy";
         case Kind::QueryRxActivity: return "QueryRxActivity";

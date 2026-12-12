@@ -9,6 +9,7 @@
 #include "close_state.hpp"
 #include "call_setup.hpp"
 #include "channel_snr_pool.hpp"
+#include "fading_verdict_pool.hpp"
 #include <algorithm>
 #include <atomic>
 #include "waveform/tone_burst_ack/tone_burst_ack_monitor.hpp"
@@ -732,6 +733,14 @@ public:
         }
     }
     float getFadingIndex() const { return fading_index_; }
+    // One received frame's own fading evidence (INV-FADING-VERDICT-001): every measured frame of
+    // this station's link, decoded or not (decoded = its CRC passed); above_knee = its SNR clears its
+    // rung's decode knee (fading_cfar::Evidence; goes when every present frame reports). Pooled into
+    // the session's channel class (fadingVerdict). Nothing reads the verdict yet: it is logged.
+    void noteFrameFadingEvidence(const FadingEvidence& evidence, uint64_t modem_ms, bool decoded,
+                                 bool above_knee);
+    fading_cfar::Verdict fadingVerdict() const { return fading_verdict_pool_.verdict(); }
+    const FadingVerdictPool::State& fadingVerdictState() const { return fading_verdict_pool_.state(); }
     // Whether this end has taken a fading reading this session. A data SENDER hears its peer
     // only as tone ACKs, which feed nothing: its fading_index_ is the 0.0 default, which is
     // "unmeasured", never "AWGN" ("measured" is a flag, never a value; BUG-SENDER-FADING-NEVER-MEASURED).
@@ -1007,7 +1016,11 @@ private:
         fading_index_ = 0.0f;
         fading_measured_ = false;
         ms_since_fading_update_ = 0x7FFFFFFF;
+        fading_verdict_pool_.clear();
     }
+    // The session's frames' own fading evidence and the channel class it proves
+    // (noteFrameFadingEvidence); cleared with fading_index_ at the session boundary.
+    FadingVerdictPool fading_verdict_pool_;
     float coherence_score_ = 0.0f;   // Doppler coherence (|H|^2 autocorr); high=Good slow fading
     float coherence_doppler_hz_ = 0.0f;  // measured RMS Doppler (Hz) riding the coherence feed;
                                          // 0 = not estimable (retx trough pacing falls back to
