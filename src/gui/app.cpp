@@ -2166,8 +2166,16 @@ void App::render() {
 
     pollRxDeviceArrival();
 
-    // === DEBUG: Test signal keys (F1-F7) ===
-    if (ImGui::IsKeyPressed(ImGuiKey_F1)) {
+    // === DEBUG: Test signal keys (F1-F3, F7) - developer simulator only ===
+    // F1-F3 key the transmitter outside the protocol (no carrier sense, no ARQ, no TX shaping on the
+    // patterns) and F7 blocks this loop, which feeds RX audio, while it reads a file: in a release
+    // station any stray press mid-QSO went on the air (BUG-GUI-FKEYS-KEY-TX). They act only under
+    // -sim, with no session or call in progress (DISCONNECTED), nothing keyed, and no text field
+    // taking the keyboard.
+    const bool debug_keys = simulation_enabled_ && !ImGui::GetIO().WantTextInput &&
+                            protocol_.getState() == protocol::ConnectionState::DISCONNECTED &&
+                            !tx_in_progress_.load(std::memory_order_relaxed);
+    if (debug_keys && ImGui::IsKeyPressed(ImGuiKey_F1)) {
         auto tone = modem_.generateTestTone(1.0f);
         if (!queueRealTxSamples(tone, "TEST tone")) {
             appendRxLogLine("[TEST] Failed to queue tone TX");
@@ -2175,7 +2183,7 @@ void App::render() {
             appendRxLogLine("[TEST] Sent 1500 Hz tone");
         }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F2)) {
+    if (debug_keys && ImGui::IsKeyPressed(ImGuiKey_F2)) {
         auto samples = modem_.transmitTestPattern(0);
         if (!queueRealTxSamples(samples, "TEST pattern0")) {
             appendRxLogLine("[TEST] Failed to queue pattern TX");
@@ -2183,7 +2191,7 @@ void App::render() {
             appendRxLogLine("[TEST] Sent pattern: ALL ZEROS (LDPC encoded)");
         }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F3)) {
+    if (debug_keys && ImGui::IsKeyPressed(ImGuiKey_F3)) {
         auto samples = modem_.transmitTestPattern(1);
         if (!queueRealTxSamples(samples, "TEST pattern1")) {
             appendRxLogLine("[TEST] Failed to queue pattern TX");
@@ -2191,7 +2199,7 @@ void App::render() {
             appendRxLogLine("[TEST] Sent pattern: DEADBEEF (LDPC encoded)");
         }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F7)) {
+    if (debug_keys && ImGui::IsKeyPressed(ImGuiKey_F7)) {
         const char* test_file = "tests/data/test_connect_data_sequence.f32";
         size_t injected = modem_.injectSignalFromFile(test_file);
         if (injected > 0) {

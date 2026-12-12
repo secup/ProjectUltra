@@ -712,6 +712,24 @@ BUG-OFDM-Z-HIGH-SNR-FLOOR);
 ctest 253/253 (clean build, on main b9b0c07f). GUI A/B against main + the gate fix (AWGN 10/15, Good 5/10/15, Moderate 20 dB, seeds 1-3, 8 KB, 7.3 Hz; 36 runs, all PASS): time per case summed over seeds, base / fix: AWGN 10 179 / 176 s, AWGN 15 154 / 154, Good 5 394 / 373, Good 10 263 / 265, Good 15 209 / 201, Moderate 20 163 / 163 (no throughput regression). AWGN OFDM z: mean 0.48 sd 1.64, 8 of 105 above 3 -> mean -0.01 sd 1.24, 1 of 104; the session class's window looks reading FADING on AWGN 26 of 105 -> 0 of 104; Good / Moderate still FADING on every window from the first frame (Good 5 seed 1: 61 of 64 looks, was 69 of 69). Replay corpus: run on mac (the recordings live there).
 
 ---
+## 2026-12-11: The GUI's F1-F3 / F7 test keys act only in the developer simulator, idle and unkeyed (BUG-GUI-FKEYS-KEY-TX)
+
+- **What broke:** `App::render` read F1 (1500 Hz tone), F2/F3 (an OFDM DQPSK R1/4 test pattern) and F7
+  (inject `tests/data/test_connect_data_sequence.f32`) in every build, mid-session included, whatever
+  had the keyboard. F1-F3 queued audio through `queueRealTxSamples(in_qso_data=false)`: no carrier
+  sense, no ARQ, keyed over a peer's burst. F2/F3 also left the encoder on OFDM_CHIRP/DQPSK
+  (`ModemEngine::transmitTestPattern`). F7 read a file on the render loop, which feeds RX audio
+  (~1.9 s of stalled receive). Found by mac dev's Layer 9 audit.
+- **Fix:** the keys act only under `-sim`, with the connection DISCONNECTED, nothing keyed
+  (`tx_in_progress_`), and no text field taking the keyboard (`ImGui::GetIO().WantTextInput`). The
+  functions stay (REMOVAL_BACKLOG KEEP list).
+- **Open (operator):** the "OFDM PAPR Reduction" setting shapes nothing but these patterns: every
+  session OFDM frame logs "PAPR reduction skipped ... coherent OFDM linear TX". Whether to drop or
+  relabel it is not decided here (ARCHITECTURE_PLAN Layer 1 dead-code list).
+- **Verification:** build clean; ctest 253/253; GUI gate good 15 dB seed 1 PASS, 62 s, 1520 bps (8 KB, 7.3 Hz; main's A/B arm 60 s) (the gate never
+  presses a key: this proves no regression only).
+
+---
 
 ## 2026-12-11: MC-DPSK frames carry temporal fading evidence on one scale: z and its design-channel triple (INV-MCDPSK-TEMPORAL-Z-001)
 

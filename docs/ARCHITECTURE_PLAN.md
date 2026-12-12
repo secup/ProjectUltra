@@ -338,7 +338,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - Dead code (checked in slice 2; the list it was written with was partly stale):
     - `setRxMuted` is gone (2026-12-10, e27fe328: `AudioEngine::setRxKeyed`, INV-RX-KEYED-001);
     - the PAPR-reduction setting clips no session frame. It clips one transmission: the F2/F3 test pattern, whose OFDM frame is labelled DQPSK;
-    - F1-F3 key the transmitter in the release GUI, and F7 feeds a recording into the live receiver (`App::render`, `app.cpp:2169-2202`).
+    - F1-F3 keyed the transmitter in the release GUI, and F7 fed a recording into the live receiver (`App::render`) - fixed 2026-12-11, BUG-GUI-FKEYS-KEY-TX: the keys act only in -sim, idle and unkeyed.
 - **Missing:**
   - a PTT/T-R timing model and latency calibration;
   - a sample-timeline contract (overflow and capture stop drop audio silently);

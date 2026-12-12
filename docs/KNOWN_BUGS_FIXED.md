@@ -65,6 +65,12 @@ reading (each frame's FadingEvidence index / temporal / z) and the published ses
 weights and resolution test carry the larger early variance (published a little later in a session),
 and its mean-subtraction bias term carries the profile's variance (+v / (n m^2), n = 59 carriers).
 
+### BUG-GUI-FKEYS-KEY-TX (fixed 2026-12-11) — F1-F3 keyed the transmitter in any build, mid-session included
+**Found by:** mac dev's Layer 9 audit. **Cause:** `App::render` acted on F1/F2/F3/F7 unconditionally;
+F1-F3 queue test audio outside the protocol (no carrier sense), F2/F3 leave the encoder on DQPSK, F7
+blocks the RX-feeding render loop on a file read. **Fix:** the keys need `-sim`, DISCONNECTED, nothing
+keyed and no text input (`src/gui/app.cpp`, render). See CHANGELOG 2026-12-11.
+
 ### BUG-PEER-CFO-FROM-STRANGER-FRAME (fixed 2026-12-11) — a stranger's frame set this station's peer CFO and handshake state
 **Found by:** the Layer 5 audit (ARCHITECTURE_PLAN H8). **Cause:** the session decoders' frame callback
 (`modem_dual_listen.cpp`) saved every decoded frame's CFO as the peer's (`peer_cfo_hz_`) BEFORE
