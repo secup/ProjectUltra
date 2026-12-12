@@ -15,9 +15,16 @@ function(ultra_module_tests module)
   if(NOT module STREQUAL "sim" AND TARGET ultra_sim)
     target_link_libraries(test_${module} PRIVATE ultra_sim)
   endif()
+  # A module's tests take their input from the shipped module that makes it, never a copy of it.
+  foreach(source IN LISTS ULTRA_TEST_SOURCES_${module})
+    target_link_libraries(test_${module} PRIVATE ultra_${source})
+  endforeach()
   ultra_apply_standards(test_${module})
   add_test(NAME ${module} COMMAND test_${module})
 endfunction()
+
+# rx's tests receive frames as tx builds them (peak control included).
+set(ULTRA_TEST_SOURCES_rx tx)
 
 foreach(module IN LISTS ULTRA_MODULE_ORDER)
   if(TARGET ultra_${module})
