@@ -92,7 +92,7 @@ struct Codec::State {
     }
 
     bool gatherSlots(std::span<const Llr> air_llrs);
-    void prepare(KnownPrefix known);
+    void prepare(KnownBits known);
     int iterate(DecodeOutcome& outcome, std::span<std::uint8_t> info);
 };
 
@@ -124,11 +124,14 @@ void Codec::encode(std::span<const std::uint8_t> info, std::span<std::uint8_t> a
 }
 
 DecodeOutcome Codec::decode(std::span<const Llr> air_llrs, InfoCheck check,
-                            std::span<std::uint8_t> info, KnownPrefix known) {
+                            std::span<std::uint8_t> info, KnownBits known) {
     State& st = *state_;
     std::fill(info.begin(), info.end(), std::uint8_t{0});
-    for (std::size_t i = 0; i < known.bits; ++i)
-        setBit(info, i, bitOf(known.bytes, i));
+    assert(known.mask.empty() ||
+           (known.mask.size() == info.size() && known.values.size() == info.size()));
+    for (std::size_t i = 0; i < known.mask.size() * 8; ++i) {
+        if (bitOf(known.mask, i) != 0) setBit(info, i, bitOf(known.values, i));
+    }
     DecodeOutcome outcome{DecodeStop::NoEnergy, 0, 0.5F};
     if (!st.gatherSlots(air_llrs)) return outcome;
     st.prepare(known);
@@ -164,13 +167,14 @@ bool Codec::State::gatherSlots(std::span<const Llr> air_llrs) {
 }
 
 // Lays the slots out for the two constituent decoders and sets the known bits' constraints.
-void Codec::State::prepare(KnownPrefix known) {
+void Codec::State::prepare(KnownBits known) {
     const std::size_t k = spec.info_bits;
     for (std::size_t i = 0; i < k; ++i) {
         par1[i] = slots[k + i];
         par2[i] = slots[2 * k + i];
-        known1[i] = i < known.bits ? static_cast<BitConstraint>(bitOf(known.bytes, i))
-                                   : BitConstraint::Free;
+        const bool is_known = !known.mask.empty() && bitOf(known.mask, i) != 0;
+        known1[i] =
+            is_known ? static_cast<BitConstraint>(bitOf(known.values, i)) : BitConstraint::Free;
     }
     for (std::size_t i = 0; i < kTerminationSteps; ++i) {
         sys1[k + i] = slots[3 * k + 2 * i];
