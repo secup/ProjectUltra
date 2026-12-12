@@ -11,7 +11,9 @@
 // Binding: the burst's CRC is computed in the call's domain (connectAckCrcDomain of the two
 // callsign hashes, never the data ACKs' domain 0): it verifies only at the initiator that placed
 // this call to this responder, and a data ACK never verifies as a CONNECT_ACK, nor this as a data
-// ACK (2^-12 by accident; the field validity in unpackConnectAckWord adds ~1 bit more).
+// ACK (2^-12 by accident). unpackConnectAckWord adds 4.0 bits more: 4144 of the 2^16 profile codes
+// name an answer a responder sends (valid codes whose fields agree with the waveform,
+// connectAckProfileConsistent; field validity alone passed 43 %, 1.2 bits, until 2026-12-11).
 //
 // Station identification: the responder's callsign no longer goes out at the connect. It goes out
 // in its first IDENT (INV-STATION-ID-001: every kStationIdIntervalMs of a session, and in the
@@ -31,6 +33,7 @@
 // The two readings are display-only at the initiator (notifyDataModeChanged); the release is
 // rounded up so the initiator never keys inside the responder's VOX hang.
 
+#include "ultra/ofdm_link_adaptation.hpp"
 #include "wire/tone_ack.hpp"
 #include "wire/v2_frame.hpp"
 
@@ -114,7 +117,28 @@ inline uint32_t packConnectAckWord(const ConnectAckTone& a) {
            (release << cw_::kReleaseShift);
 }
 
-// nullopt for a word no responder sends: an unused waveform, modulation, rate or rung code.
+// The profile's fields agree with its waveform: an OFDM answer commits a modulation the OFDM band
+// carries (committedModulationFor) on that waveform's own rung, an MC-DPSK answer an MC-DPSK
+// constellation on an MC-DPSK rung (or none named). The responder sends the tone only when its word
+// unpacks to its own pick (connection_handlers.cpp, `fits`), so a profile outside this - a forced
+// one - goes as the ConnectFrame and is never refused; at the initiator these are check bits on top
+// of the CRC-12 (BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT read OFDM_NARROW DBPSK on a wideband call).
+inline bool connectAckProfileConsistent(WaveformMode waveform, Modulation modulation, LadderRungId rung) {
+    if (waveform == WaveformMode::MC_DPSK) {
+        return isMcDpskModulation(modulation) &&
+               (rung == LadderRungId::UNKNOWN || rung == LadderRungId::ROBUST_LOW ||
+                rung == LadderRungId::ROBUST_MID || rung == LadderRungId::ROBUST ||
+                rung == LadderRungId::STANDARD);
+    }
+    const LadderRungId own = waveform == WaveformMode::OFDM_CHIRP    ? LadderRungId::OFDM_CHIRP
+                           : waveform == WaveformMode::OFDM_NARROW ? LadderRungId::OFDM_NARROW
+                                                                   : LadderRungId::UNKNOWN;
+    return own != LadderRungId::UNKNOWN && rung == own &&
+           ofdm_link_adaptation::isOfdmCarriedModulation(modulation);
+}
+
+// nullopt for a word no responder sends: an unused waveform, modulation, rate or rung code, or a
+// profile whose fields disagree with its waveform (connectAckProfileConsistent).
 inline std::optional<ConnectAckTone> unpackConnectAckWord(uint32_t w) {
     namespace cw_ = connect_ack_word;
     const auto field = [w](uint32_t shift, uint32_t bits) { return (w >> shift) & cw_::mask(bits); };
@@ -134,6 +158,7 @@ inline std::optional<ConnectAckTone> unpackConnectAckWord(uint32_t w) {
     const uint32_t rung = field(cw_::kRungShift, cw_::kRungBits);
     if (rung > static_cast<uint32_t>(LadderRungId::OFDM_NARROW)) return std::nullopt;
     a.rung = static_cast<LadderRungId>(rung);
+    if (!connectAckProfileConsistent(a.waveform, a.modulation, a.rung)) return std::nullopt;
     a.forced_profile = field(cw_::kForcedShift, 1) != 0;
     a.phy_mask_v1 = field(cw_::kPhyMaskShift, 1) != 0;
     a.snr_db = kConnectAckToneSnrFloorDb +

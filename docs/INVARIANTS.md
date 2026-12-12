@@ -1079,6 +1079,23 @@ three of four: three distinct tones is what the alias has. **Test:** `ToneBurstA
 (`slower_ack_never_passes_a_faster_rung`: 25/50 ms read at 12, 50 at 25, 100 at 50, 200 at 100, every
 quarter-symbol offset, 64 payloads: 0 intact preambles in ~63k reads, 4 of which pass the CRC).
 
+### INV-TONE-ACK-009: a tone symbol of digital silence is an erasure, never a decision (2026-12-11)
+
+**Rule:** `decodeAlignedAt` counts a symbol whose every tone measured exactly zero energy
+(`DecodeAlignedResult::silent_symbols`): one in the preamble leaves `costas_intact` false, one in the
+payload leaves no payload (the word is not decoded around it). A symbol only partly silent measured its
+tone and decides. **Why:** digital silence is the one absolute level a receiver reads (INV-RX-LEVEL-001),
+and since 2026-12-10 a keyed station's receive is exactly that (the radio path blanks it). The demapper
+broke the all-zero tie to tone 0, so a silent symbol was a confident tone 0 with no evidence: in a call
+collision BRAVO's monitor accepted a tone CONNECT_ACK ALPHA never sent - a Costas match on the tail of
+ALPHA's 16-FSK CONNECT, the payload running into BRAVO's own blanked receive (min_conf 0.000, the only
+accept of 41,906 in the logs below 1.0; BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT). Hamming(15,11) could
+fill two erasures a block, but the CRC-12 is the burst's only protection and each fill spends it: an ACK
+heard only in part is the sender's to repeat. Never replace the exact-zero test with a level threshold
+(INV-RX-LEVEL-001). **Test:** `ToneBurstAckRoundTrip` (`silent_symbols_are_erasures`: every tone-0 symbol
+of 4 payloads silenced - 13-26 of 34 - decoded the sent payload before; now none decodes, and half of each
+silenced still decodes).
+
 ## Handshake Invariants (2026-11-10)
 
 ### INV-HANDSHAKE-001: a connect frame carries its sender's callsign and fits the smallest frame
@@ -1218,13 +1235,16 @@ GUI gate with `ULTRA_STATION_ID_INTERVAL_MS` (a gate hook that may only shorten 
 CONNECT and, after each, listens for `ExpectConnectAckToneCallback`'s window (until the next retry) with
 every receive decoder verifying tone bursts in the call's CRC domain (`v2::connectAckCrcDomain(initiator
 hash, responder hash)`, never the data ACKs' 0) on the band it called on (`Connection::callNarrowband`),
-at the widest-span candidate floor (`tone_ack_armed_span_` = SIZE_MAX: the word's own predicate - field
-validity, ~1.2 bits - is as weak as a full window's). Entering CONNECTED or DISCONNECTED (or a cancelled
+at the widest-span candidate floor (`tone_ack_armed_span_` = SIZE_MAX: the word's own predicate is as weak
+as a full window's - field validity and, since 2026-12-11, fields that agree with the waveform
+(`connectAckProfileConsistent`: an OFDM commit on its waveform's rung, an MC-DPSK constellation on an
+MC-DPSK rung or none), 4.0 bits; field validity alone was 1.2). Entering CONNECTED or DISCONNECTED (or a cancelled
 call) ends the wait: domain 0, the session's band. (2) A responder answering such a CONNECT puts its pick
 in the 32-bit word (`wire/connect_ack_tone.hpp`: waveform, modulation, rate, codewords, rung, forced,
 PHY mask, its reading in 2 dB, fading in 0.2, its transmit release rounded UP to 40 ms) and keys it as a
 tone burst on the band of the CONNECT it heard (`narrowband_override_`), when every protocol field
-round-trips the word and the tone (staircase rung for its reading, 34 symbols) is shorter on the air than
+round-trips the word (the same unpack the initiator runs, so a profile it refuses - a forced one whose
+fields disagree with the waveform - goes as the frame, never refused) and the tone (staircase rung for its reading, 34 symbols) is shorter on the air than
 the frame the reply would mirror (FAST or robust, `connectControlFrameAirtimeMs(cw)`); else the frame
 goes, as before. A replay (duplicate CONNECT) re-keys the same tone. (3) The initiator handles the word as
 the CONNECT_ACK frame it replaces (`handleConnectAckTone` -> `handleConnectAck`). (4) The responder's
@@ -2822,7 +2842,24 @@ A false FADING window clears the proof; the next window spanning 2 Tc restores i
 evidence; let one frame's z override a window once a proof stands; count a frame whose z is another
 frame's.
 
-**Test:** CTest `FadingVerdictPool`.
+- The feed (2026-12-11, `wireModemToProtocol`, `modem_protocol_binding.hpp`): every decoded frame of this
+  link (`Frame`, the A4 stranger rule `rxFrameMeasuresOurLink`), every present failed MC-DPSK frame
+  (`FrameFailed`: a position in the burst the session decoder demodulates), and every member of a proven
+  group (`Group`, a member decoded or the descriptor;
+  member i decoded iff bit i of `frame_mask`, one logical frame per physical frame), each at its event's
+  `rx_ms` (members share the group's). Every present frame reports, decoded or not (INV-RX-EVENT-001), so
+  each is vouched above its knee (`above_knee` true). What still never reports: a burst never acquired,
+  and an MC-DPSK first frame lost at every constellation (no evidence: its rung is unknown). Both are
+  deep fades, the survivor bias the knee guarded; measured by the pool's verdicts on fading GUI runs at
+  the MC-DPSK floor (CHANGELOG 2026-12-11). A lone OFDM frame that failed is not fed: the session CRC
+  (seeded from the pair's callsigns) fails another QSO's frames too, so nothing proves its owner; this
+  link's OFDM failures arrive as members of proven groups, and OFDM evidence cannot prove AWGN anyway.
+  Residual: an MC-DPSK burst of another session at this session's rung (its chirp is the same) is counted
+  as this link's, as the MC-DPSK rate controller already counts it.
+
+**Test:** CTest `FadingVerdictPool`; the feed, CTest `RxEventStream` (`bindingFeedsTheChannelClass`: a
+decoded and a lost MC-DPSK frame, a group's members by their mask bits, a stranger's frame - failed at this
+session's CRC - feeding nothing, read off the protocol engine's trace).
 
 ### INV-FADING-CLASS-001: the fading index classes AWGN or fading; Moderate is the coherence verdict's (2026-12-06)
 
@@ -3080,10 +3117,12 @@ carries the evidence its consumer reads, captured where it is emitted:
   OFDM lone frame with decoded codewords or an LTS pair above its noise law (`frame_evidence`); an MC-DPSK
   frame the rate controller counts lost (`noteMcDpskFrameLost`), at its rung, or `AUTO` with no evidence
   when it failed at every constellation. Burst members ride `Group` (every member's evidence, `frame_mask`
-  the decoded ones). No consumer yet: the class decision's unbiased pool (survivors alone are the frames
-  the channel let through);
+  the decoded ones). Its consumer is the class decision's unbiased pool (survivors alone are the frames
+  the channel let through; INV-FADING-VERDICT-001);
 - the rest (waveform observed, data sync, anchored-no-group, outcome unknown, the MC-DPSK rate evidence,
   descriptor mode change, window anchor) carry their callbacks' arguments.
+`Frame`, `FrameFailed` and `Group` also carry `rx_ms`, the station clock (`StationClock::ms`, the fed
+audio) when the decode thread captured the outcome: a delivery that waits behind others keeps its time.
 Events are delivered in the order the per-kind callbacks fired before (a frame: its waveform, then its bytes;
 a listener's frame: `WaveformObserved`, then the frame), on the receiver's dispatcher (INV-RX-THREAD-001).
 

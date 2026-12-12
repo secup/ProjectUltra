@@ -13,6 +13,67 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: A tone symbol of digital silence is an erasure; the CONNECT_ACK word's fields must agree (BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT)
+
+**What broke.** In a call collision (TNC `simultaneous`, AWGN 10 dB, seed 42) BRAVO's monitor accepted a
+tone CONNECT_ACK ALPHA never sent: `normalized_peak 0.048 min_conf 0.000 hamming_corrected 2 cfo -25 Hz`,
+the word OFDM_NARROW DBPSK R1/4 at -20 dB, an answer no responder sends; ALPHA never connected (300 s
+timeout). **Root cause.** `ToneBurstDetector::demapDibit` breaks an all-zero tie to tone 0, and since the
+radio path (2026-12-10) a keyed station's receive is exactly zero: BRAVO keyed its own CONNECT while its
+monitor waited, a Costas match on the tail of ALPHA's 16-FSK CONNECT ran its payload into BRAVO's blanked
+receive, and the silent symbols read as confident tone 0s. Hamming(15,11) is perfect (every 15-bit word
+decodes), so the CRC-12 was the only check, against every time and carrier hypothesis of a 24 s window.
+`min_conf` is 0 only when all four tones read exactly 0: of 41,906 tone-ACK accepts in the session logs,
+this one alone was below 1.0.
+
+**What changed.**
+- `decodeAlignedAt` (`tone_burst_detector.cpp`): a symbol whose every tone measured exactly zero energy is
+  counted (`DecodeAlignedResult::silent_symbols`); one in the preamble breaks `costas_intact`, one in the
+  payload leaves no payload (INV-TONE-ACK-009). Exact zero is the one absolute level a receiver reads
+  (INV-RX-LEVEL-001); a partly silent symbol measured its tone and decides.
+- `wire/connect_ack_tone.hpp`: `connectAckProfileConsistent` - an OFDM answer commits a modulation the
+  band carries on its own waveform's rung, an MC-DPSK answer an MC-DPSK constellation on an MC-DPSK rung
+  or none - required by `unpackConnectAckWord`. The responder keys the tone only when its word unpacks to
+  its own pick (`fits`), so a profile outside the rule goes as the frame, never refused. A chance word
+  names a profile 6.3 % of the time (4144 of the 2^16 profile codes; 4.0 check bits), 43 % before (1.2).
+- Not done: "the answer's bandwidth must be the call's" - a responder whose operator chose 500 Hz answers
+  a wideband call OFDM_NARROW (`selectNegotiatedMode`, the local preference).
+
+**Verification.** `ToneBurstAckRoundTrip` `silent_symbols_are_erasures`: every tone-0 symbol of four
+payloads silenced (13-26 of 34): all four decoded the sent payload before the fix, none after; half of
+each silenced still decodes. `FrameV2` tone CONNECT_ACK word: seven inconsistent profiles refused, every
+MC-DPSK ladder rung and every OFDM commit (6 constellations x 2 waveforms) unpacks.
+Batch 4 proof (TX golden, full CTest, replay corpus, paired GUI/TNC runs against batch 3): recorded when it completes.
+
+---
+
+## 2026-12-11: The binding feeds the session's channel class (INV-FADING-VERDICT-001; BUG-FADING-CLASS-LATCHED-AT-CONNECT step 3, slice 2)
+
+**What was missing.** The class pool (slice 1) had no input: nothing called
+`ProtocolEngine::noteFrameFadingEvidence`, and `rx_event::FrameFailed` had no consumer.
+
+**What changed.**
+- `rx_event::Frame`, `FrameFailed` and `Group` carry `rx_ms`, the station clock at the audio's capture
+  (`PendingRx::emit_ms`, INV-RX-THREAD-001): the pool times frames by when they were on the air, not when
+  the decode thread finished them.
+- `wireModemToProtocol` (`modem_protocol_binding.hpp`) feeds the pool: a decoded frame of this link
+  (`Frame` through `rxFrameMeasuresOurLink`, the A4 stranger rule), a failed MC-DPSK frame (`FrameFailed`:
+  a position in the burst the session decoder demodulates at the session's rung), and every member of a
+  proven group (`Group`: decoded by its mask bit, at the group's capture time).
+- A lone OFDM frame that fails is NOT fed: the session CRC (seeded from the pair's callsigns) fails
+  another QSO's frames too, so nothing proves its owner (the stranger test caught the first version
+  feeding one). This link's OFDM failures arrive as members of proven groups.
+- Still logged only (`Channel class A -> B`); the consumers follow one per slice.
+
+**Verification.** `RxEventStream` `bindingFeedsTheChannelClass`, read off the protocol engine's trace:
+an MC-DPSK burst feeds its decoded frame and its lost one, each at its capture time; a 4-member OFDM group
+feeds 4 entries at the group's time, decoded by mask bit; a group whose third member is another pair's
+frame feeds that member's own measured evidence (finite z), decoded false (no survivor bias); a stranger's
+lone frame feeds nothing.
+Batch 4 proof (TX golden, full CTest, replay corpus, paired GUI/TNC runs against batch 3): recorded when it completes.
+
+---
+
 ## 2026-12-11: The GUI gate on Windows stops only its own stations (BUG-GATE-PARALLEL-STOP)
 
 **What broke:** `tools/gui_qso_scenario.sh` stopped Windows processes by executable path alone, so two

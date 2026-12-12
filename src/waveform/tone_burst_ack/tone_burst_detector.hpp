@@ -48,6 +48,12 @@ struct DecodeAlignedResult {
     // symbols under the four preamble reads, so at most three distinct tones: noiseless it never
     // passes (0 of 63k reads, every rung pair), and with noise only a read flipped onto the missing tone.
     bool costas_intact = false;
+    // Symbols whose every tone measured exactly zero energy: digital silence, the one absolute level
+    // a receiver reads (INV-RX-LEVEL-001; a keyed radio's blanked receive). Such a symbol carries no
+    // decision - its all-zero tie broke to tone 0 until 2026-12-11, and a call collision then accepted
+    // a tone CONNECT_ACK read into its own blanked receive (BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT).
+    // One in the preamble leaves costas_intact false; one in the payload leaves no payload.
+    int silent_symbols = 0;
 };
 
 struct DetectAndDecodeResult {

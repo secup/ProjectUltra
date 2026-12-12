@@ -358,6 +358,17 @@ float ToneBurstDetector::costasCorrelationAtOffset(SampleSpan samples,
 
 // ----- decode aligned -----
 
+namespace {
+// Digital silence (DecodeAlignedResult::silent_symbols): no tone measured any energy. Exact zero, the
+// one absolute test a receiver makes (INV-RX-LEVEL-001); any signal or noise, at any level, is above it.
+bool silentSymbol(const std::vector<float>& magnitudes) {
+    for (float m : magnitudes) {
+        if (m > 0.0f) return false;
+    }
+    return true;
+}
+}  // namespace
+
 DecodeAlignedResult ToneBurstDetector::decodeAlignedAt(SampleSpan samples,
                                                         size_t num_samples,
                                                         uint32_t symbol_ms,
@@ -374,11 +385,17 @@ DecodeAlignedResult ToneBurstDetector::decodeAlignedAt(SampleSpan samples,
     // signal with two of the four in place clears any noise-referenced floor - a slower ACK read at
     // this rung does (its 4 reads span <= 2 of its symbols, <= 3 distinct tones), and 1 in 4096 of
     // those reads passes the CRC (measured: a 25 ms ACK read at 12 ms, Good 2-8 dB).
+    // A silent preamble symbol decided nothing: its tie must not read as pattern tone 0.
     result.costas_intact = true;
     for (uint32_t s = 0; s < kCostasSymbols && result.costas_intact; ++s) {
         const auto mags = toneMagnitudes(samples + static_cast<size_t>(s) * samples_per_symbol,
                                          samples_per_symbol, diversity_, offset_hz);
         float conf = 0.0f;
+        if (silentSymbol(mags)) {
+            ++result.silent_symbols;
+            result.costas_intact = false;
+            break;
+        }
         result.costas_intact = demapDibit(mags, conf) == kCostasPattern[s];
     }
 
@@ -393,11 +410,17 @@ DecodeAlignedResult ToneBurstDetector::decodeAlignedAt(SampleSpan samples,
         const auto mags =
             toneMagnitudes(samples + window_start, samples_per_symbol, diversity_, offset_hz);
         float conf = 0.0f;
+        if (silentSymbol(mags)) ++result.silent_symbols;
         const uint8_t dibit = demapDibit(mags, conf);
         dibits.push_back(dibit);
         if (conf < min_conf) min_conf = conf;
     }
     result.min_confidence = min_conf;
+    // A silent payload symbol is an erasure. The word is not decoded around it: Hamming(15,11) could
+    // fill two erasures in a block, but the CRC-12 is the burst's only protection and each fill spends
+    // it; an ACK the receiver heard only in part (its own transmitter keyed over a whole symbol) is
+    // the sender's to repeat.
+    if (result.silent_symbols > 0) return result;
     result.payload = decodePayloadDibits(dibits, result.stats, rungCmdCrcSpanEnabled(), crc_domain_);
     return result;
 }

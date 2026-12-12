@@ -684,6 +684,55 @@ void test_slower_ack_never_passes_a_faster_rung() {
     }
 }
 
+// A keyed receiver reads digital silence (every sample exactly 0: the radio path blanks a station's
+// receive while it transmits, INV-RX-LEVEL-001's one absolute level). A silent symbol measured nothing,
+// yet the demapper broke its all-zero tie to tone 0: in a call collision a station's monitor accepted a
+// tone CONNECT_ACK whose payload ran into its own blanked receive (min_conf 0.000,
+// BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT). Silenced on exactly the symbols that carry tone 0 - the
+// Costas preamble's included - the burst decoded to the sent payload. A silent symbol is an erasure:
+// such a burst must not decode. A symbol only partly silent still measured its tone and still decides.
+void test_silent_symbols_are_erasures() {
+    std::printf("[test] silent_symbols_are_erasures\n");
+    ToneBurstEncoder enc;
+    ToneBurstDetector det;
+    const uint32_t sps = (kSampleRate * kBaselineSymbolMs) / 1000u;
+    int silenced_total = 0;
+    for (int v = 0; v < 4; ++v) {
+        enc.resetPhase();
+        const auto orig = samplePayload(v);
+        const auto clean = enc.encode(orig);
+        const auto tones = buildOnAirDibits(orig, kDataAckCrcDomain);
+        EXPECT_EQ(tones.size(), static_cast<size_t>(kTotalSymbols));
+        const auto r_clean = det.decodeAligned(clean.data(), clean.size());
+        EXPECT(r_clean.payload.has_value() && payloadsEqual(*r_clean.payload, orig));  // not vacuous
+
+        auto silent = clean;
+        int silenced = 0;
+        for (size_t s = 0; s < tones.size(); ++s) {
+            if (tones[s] != 0) continue;
+            std::fill(silent.begin() + static_cast<std::ptrdiff_t>(s * sps),
+                      silent.begin() + static_cast<std::ptrdiff_t>((s + 1) * sps), 0.0f);
+            ++silenced;
+        }
+        silenced_total += silenced;
+        const auto r_silent = det.decodeAligned(silent.data(), silent.size());
+        std::printf("  variant %d: %d of %zu symbols silenced (tone 0): %s (min_conf %.2f)\n", v, silenced,
+                    tones.size(), r_silent.payload ? "DECODED" : "erased", r_silent.min_confidence);
+        EXPECT(!r_silent.payload.has_value());
+
+        // Half of each tone-0 symbol silenced: the other half still carries the tone.
+        auto half = clean;
+        for (size_t s = 0; s < tones.size(); ++s) {
+            if (tones[s] != 0) continue;
+            std::fill(half.begin() + static_cast<std::ptrdiff_t>(s * sps),
+                      half.begin() + static_cast<std::ptrdiff_t>(s * sps + sps / 2), 0.0f);
+        }
+        const auto r_half = det.decodeAligned(half.data(), half.size());
+        EXPECT(r_half.payload.has_value() && payloadsEqual(*r_half.payload, orig));
+    }
+    EXPECT(silenced_total > 0);  // the sequences do carry tone 0 somewhere
+}
+
 int main() {
     test_noise_only_never_reaches_the_floor();
     test_noise_reference_ignores_the_ack();
@@ -704,6 +753,7 @@ int main() {
     test_detect_and_decode_with_leading_silence();
     test_acquisition_range_offsets();
     test_detect_and_decode_at_plus5_db_with_silence();
+    test_silent_symbols_are_erasures();
     if (g_failures > 0) {
         std::fprintf(stderr, "\n%d test assertion(s) failed\n", g_failures);
         return 1;

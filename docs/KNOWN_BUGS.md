@@ -95,7 +95,9 @@ Moderate verdict would mispredict a lost descriptor's count.
 - Step 3: the binding feeds both paths to every consumer and the latched feed goes; one GUI A/B.
   Slice 1 (2026-12-11, INV-FADING-VERDICT-001): the session pool (`FadingVerdictPool`: 4 Tc window,
   AWGN over >= 2 Tc span, carry until a FADING window) and `Connection::noteFrameFadingEvidence`,
-  traced and replayed; logged only. Next: the binding's feed, then the consumers one per slice (entry
+  traced and replayed; logged only. Slice 2 (2026-12-11): the binding's feed (`wireModemToProtocol`: decoded
+  frames of the link, failed MC-DPSK frames, a proven group's members by their mask bits, at the event's capture
+  time `rx_ms`); still logged only. Next: the consumers one per slice (entry
   pick, follow ladder, tone-ACK staircase, pacing/coherence, window/file-block sizing, the wire byte as a
   class: the data sender has no frame evidence of its own, BUG-SENDER-FADING-NEVER-MEASURED).
   OFDM z's power, measured (GUI, 2026-12-11, 8 KB, 7.3 Hz): FADING on every window look from the first

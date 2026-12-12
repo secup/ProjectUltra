@@ -30,6 +30,10 @@ namespace rx_event {
 // evidence, INV-FADING-EVIDENCE-001), the waveform it decoded on, and the session decoder's Doppler
 // verdict at delivery (the channel-quality feed's coherence input).
 struct Frame {
+    // The station clock (StationClock::ms, the fed audio) when the decoder put the outcome out: the
+    // frame's time on the modem clock, captured on the decode thread (INV-RX-THREAD-001), so a
+    // delivery that waits behind others keeps it. The fading class pools frames by it.
+    int64_t rx_ms = 0;
     Bytes data;
     bool physical_turn_complete = false;
     SnrReading reading;
@@ -42,7 +46,8 @@ struct Frame {
 
 // A present frame that failed, on a connected session's decoder (never the dual-listen listener's):
 // no bytes, its own fading evidence and channel reading, for the class decision's unbiased pool
-// (survivors alone are the frames the channel let through). No consumer yet. "Present" is the
+// (survivors alone are the frames the channel let through; the binding feeds it to the session's
+// channel class, INV-FADING-VERDICT-001). "Present" is the
 // decoder's own proof (StreamingDecoder::setFrameFailedCallback): an OFDM lone frame with decoded
 // codewords or an LTS pair above its noise law (frame_evidence); an MC-DPSK frame the rate
 // controller counts lost (mcdpsk_mod its rung; AUTO when it failed at every constellation, and then
@@ -50,6 +55,7 @@ struct Frame {
 // frame's demodulation measured nothing; an MC-DPSK failure carries no channel reading and no
 // codeword counts. Burst members ride Group (every member's evidence, frame_mask the decoded ones).
 struct FrameFailed {
+    int64_t rx_ms = 0;  // as Frame::rx_ms
     FadingEvidence fading;
     snr_scale::ChannelSnr channel;
     bool decoded_mcdpsk = false;
@@ -63,6 +69,7 @@ struct FrameFailed {
 // A burst group delivered as a unit, with the delivering decoder's per-member evidence (every member
 // the receiver demodulated, decoded or not: frame_mask says which decoded).
 struct Group {
+    int64_t rx_ms = 0;  // as Frame::rx_ms: the group's delivery (its members arrive together)
     uint16_t group_seq = 0;
     std::vector<Bytes> frames;
     bool all_ok = false;

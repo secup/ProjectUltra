@@ -106,6 +106,7 @@ void ModemEngine::installDecoderCallbacks(StreamingDecoder* decoder) {
             t_group_engine_ = this;
             t_group_decoder_ = decoder;
             rx_event::Group group;
+            group.rx_ms = item.emit_ms;
             group.group_seq = group_seq;
             group.frames = frames;
             group.all_ok = all_ok;
@@ -537,6 +538,7 @@ void ModemEngine::dispatchRx(PendingRx& item) {
                           snrSourceToString(result.snr_source), result.decoded_mcdpsk ? 1 : 0);
             ultra::diagnostics::DiagnosticsRecorder::instance().emitText("phy", "decode.fail", fields);
             rx_event::FrameFailed failed;
+            failed.rx_ms = item.emit_ms;
             failed.fading = result.frame_fading;
             failed.channel = result.channel_snr;
             failed.decoded_mcdpsk = result.decoded_mcdpsk;

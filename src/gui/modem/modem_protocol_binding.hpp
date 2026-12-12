@@ -45,6 +45,9 @@ struct ModemProtocolFrontendHooks {
     RxObserver after_rx_data;
 };
 
+// An event's capture time (StationClock::ms, never negative) on the protocol's modem clock.
+inline uint64_t rxEventMs(int64_t rx_ms) { return rx_ms > 0 ? static_cast<uint64_t>(rx_ms) : 0; }
+
 inline void wireModemToProtocol(ModemEngine& modem,
                                 protocol::ProtocolEngine& protocol,
                                 ModemProtocolFrontendHooks hooks = {}) {
@@ -88,6 +91,14 @@ inline void wireModemToProtocol(ModemEngine& modem,
             // whatever carried it, before onRxData (the reply to it reads the pool).
             if (our_link && reading.channel.estimated()) {
                 protocol.addChannelSnr(reading.channel, reading.level);
+            }
+            // The frame's own fading evidence into the session's channel class (INV-FADING-VERDICT-001),
+            // at its capture time on the station clock. Every present frame of the link reports, decoded
+            // (here) or not (FrameFailed, Group members), so no frame is a survivor the class must
+            // discount: each is vouched above its knee (fading_cfar::Evidence::above_knee).
+            if (our_link) {
+                protocol.noteFrameFadingEvidence(reading.frame_fading, rxEventMs(frame.rx_ms),
+                                                 /*decoded=*/true, /*above_knee=*/true);
             }
             {
                 // Whose path each SNR reading measured (the transmitter, by the frame's src_hash;
@@ -208,6 +219,17 @@ inline void wireModemToProtocol(ModemEngine& modem,
             for (const snr_scale::ChannelSnr& c : group.channel) {
                 if (group_proven && c.estimated()) protocol.addChannelSnr(c, ReadingLevel::Ofdm);
             }
+            // Every member's fading evidence, decoded or not (bit i of frame_mask: member i, each
+            // physical frame one logical frame), into the session's channel class - a proven group's
+            // only, as its channel SNRs (above). The members share the group's capture time: their
+            // span reads short, never long (FadingVerdictPool).
+            if (group_proven) {
+                for (size_t i = 0; i < group.fading.size(); ++i) {
+                    const bool decoded = i < 16 && ((frame_mask >> i) & 1u) != 0;
+                    protocol.noteFrameFadingEvidence(group.fading[i], rxEventMs(group.rx_ms), decoded,
+                                                     /*above_knee=*/true);
+                }
+            }
             // The group's per-frame EVM and carriers for the EVM rate selector.
             protocol.setBurstFrameEvms(group.evm_snr, group.carriers);
             protocol.setBurstFrameTemporalCvs(group.temporal_cv);
@@ -256,8 +278,18 @@ inline void wireModemToProtocol(ModemEngine& modem,
         } else if (const auto* e = std::get_if<rx_event::DataSyncAccepted>(&event)) {
             // Accepted OFDM data-sync -> protocol (warm-sync / burst-cadence bookkeeping).
             protocol.onAcceptedOFDMDataSync(e->sync_correlation);
+        } else if (const auto* e = std::get_if<rx_event::FrameFailed>(&event)) {
+            // A present frame that failed (the session decoder's own presence proof): its fading
+            // evidence joins the class's pool with the survivors (INV-FADING-VERDICT-001) where its
+            // place proves it this link's - an MC-DPSK frame is a position in the burst the session
+            // decoder demodulates at the session's rung. A lone OFDM frame that failed is not: the
+            // session CRC (seeded from this pair's callsigns) fails another QSO's frames too, and
+            // its LTS evidence would be that path's. This link's OFDM failures ride proven groups.
+            if (e->decoded_mcdpsk && e->fading.measured) {
+                protocol.noteFrameFadingEvidence(e->fading, rxEventMs(e->rx_ms), /*decoded=*/false,
+                                                 /*above_knee=*/true);
+            }
         }
-        // rx_event::FrameFailed: no consumer yet (the class decision's unbiased pool).
     });
     // PHY_MASK_V1 (negotiated in CONNECT_ACK): the carrier-LDPC interleaver spreads each OFDM
     // codeword across the carriers, on the encoder AND every decoder. It changes the bit order on

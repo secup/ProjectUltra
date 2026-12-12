@@ -3,6 +3,19 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT (fixed 2026-12-11) — a call collision accepted a tone CONNECT_ACK nobody sent
+**Symptom:** TNC `simultaneous` (both stations call each other; AWGN 10 dB, seed 42): BRAVO's monitor
+accepted a tone CONNECT_ACK (`normalized_peak 0.048 min_conf 0.000 hamming_corrected 2 cfo -25 Hz`,
+word OFDM_NARROW DBPSK R1/4 -20 dB); ALPHA never connected (300 s). Intermittent in CTest
+`TncScenarioListen`. **Cause:** the demapper broke an all-zero tie to tone 0, and a keyed station's
+receive is exactly zero since the radio path (2026-12-10): BRAVO keyed its CONNECT while it waited, a
+Costas match on the tail of ALPHA's 16-FSK CONNECT ran the payload into BRAVO's blanked receive, and
+the silent symbols decided tone 0 with no evidence; Hamming(15,11) decodes any word, so only the CRC-12
+stood against a 24 s window's hypotheses. Of 41,906 accepts in the logs only this one had min_conf < 1.
+**Fix:** a symbol of digital silence is an erasure (INV-TONE-ACK-009); the CONNECT_ACK word's fields
+must agree with its waveform (`connectAckProfileConsistent`, 4.0 check bits, was 1.2; the responder uses
+the same unpack to choose tone or frame). CHANGELOG 2026-12-11.
+
 ### BUG-GATE-PARALLEL-STOP (fixed 2026-12-11) — on Windows, a finishing gate run killed every other run's stations
 **Cause:** `gui_qso_scenario.sh` `stop_bin_processes` matched Windows processes on the executable's path
 alone (Git Bash has no pkill that sees them), so the cleanup of one run stopped the `ultra_gui` stations of

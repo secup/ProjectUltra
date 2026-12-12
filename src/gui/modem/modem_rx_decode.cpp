@@ -134,6 +134,7 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const PendingRx& item
     }
 
     rx_event::Frame frame;
+    frame.rx_ms = item.emit_ms;
     frame.data = frame_data;
     frame.physical_turn_complete = result.physical_turn_complete;
     frame.reading = reading;

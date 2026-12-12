@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstring>
 #include <cmath>
+#include <cstdio>
 #include <initializer_list>
 #include <optional>
 #include <stdexcept>
@@ -13,6 +14,7 @@
 #include "../src/fec/ldpc_codec.hpp"
 #include "../src/protocol/frame_v2.hpp"
 #include "../src/wire/connect_ack_tone.hpp"
+#include "../src/protocol/connection_policy_selection.hpp"
 #include "../src/waveform/tone_burst_ack/tone_burst_payload.hpp"
 #include "gui/modem/frame_decoder.hpp"
 #include "env_compat.hpp"
@@ -1556,6 +1558,56 @@ void test_connect_ack_tone_word() {
         requireTrue(!unpackConnectAckWord((9u << 2)), "modulation 9: unused");
         requireTrue(!unpackConnectAckWord((7u << 6)), "code rate 7: unused");
         requireTrue(!unpackConnectAckWord((7u << 13)), "rung 7: unused");
+        // A profile whose fields disagree with its waveform: no responder sends it as a tone (its own
+        // `fits` check uses this unpack), so the initiator refuses it - the collision's false word
+        // read OFDM_NARROW DBPSK (BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT).
+        {
+            const auto word = [](WaveformMode wf, Modulation mod, LadderRungId rung) {
+                ConnectAckTone a;
+                a.waveform = wf; a.modulation = mod; a.code_rate = CodeRate::R1_4; a.cw_count = 1;
+                a.rung = rung;
+                return unpackConnectAckWord(packConnectAckWord(a));
+            };
+            requireTrue(!word(WaveformMode::OFDM_NARROW, Modulation::DBPSK, LadderRungId::OFDM_NARROW),
+                        "OFDM with a differential constellation: refused");
+            requireTrue(!word(WaveformMode::OFDM_CHIRP, Modulation::MFSK16, LadderRungId::OFDM_CHIRP),
+                        "OFDM with 16-FSK: refused");
+            requireTrue(!word(WaveformMode::OFDM_CHIRP, Modulation::QAM256, LadderRungId::OFDM_CHIRP),
+                        "OFDM with a constellation the band does not carry: refused");
+            requireTrue(!word(WaveformMode::MC_DPSK, Modulation::QAM16, LadderRungId::ROBUST),
+                        "MC-DPSK with a coherent constellation: refused");
+            requireTrue(!word(WaveformMode::OFDM_CHIRP, Modulation::QPSK, LadderRungId::OFDM_NARROW),
+                        "a wideband answer on the 500 Hz rung: refused");
+            requireTrue(!word(WaveformMode::OFDM_NARROW, Modulation::QPSK, LadderRungId::UNKNOWN),
+                        "an OFDM answer with no rung: refused");
+            requireTrue(!word(WaveformMode::MC_DPSK, Modulation::DQPSK, LadderRungId::OFDM_CHIRP),
+                        "MC-DPSK on an OFDM rung: refused");
+            requireTrue(word(WaveformMode::MC_DPSK, Modulation::DBPSK, LadderRungId::UNKNOWN).has_value(),
+                        "MC-DPSK with no rung named: an answer a responder sends");
+            // Every MC-DPSK ladder rung and every OFDM entry rung a responder commits passes.
+            for (const auto id : {LadderRungId::ROBUST_LOW, LadderRungId::ROBUST_MID, LadderRungId::ROBUST,
+                                  LadderRungId::STANDARD}) {
+                const auto r = connection_policy::ladderRungForId(id);
+                requireTrue(word(r.waveform, r.modulation, id).has_value(), "an MC-DPSK ladder rung unpacks");
+            }
+            for (const auto wf : {WaveformMode::OFDM_CHIRP, WaveformMode::OFDM_NARROW}) {
+                const LadderRungId id =
+                    wf == WaveformMode::OFDM_CHIRP ? LadderRungId::OFDM_CHIRP : LadderRungId::OFDM_NARROW;
+                for (const auto m : {Modulation::BPSK, Modulation::QPSK, Modulation::QAM8, Modulation::QAM16,
+                                     Modulation::QAM32, Modulation::QAM64}) {
+                    requireTrue(word(wf, connection_policy::committedModulationFor(wf, m), id).has_value(),
+                                "an OFDM commit unpacks");
+                }
+            }
+            // The word's check bits beyond the CRC-12: the fraction of the 2^16 profile codes (waveform,
+            // modulation, rate, codewords, rung) a chance word lands in.
+            uint32_t ok = 0;
+            for (uint32_t w = 0; w < (1u << 16); ++w) ok += unpackConnectAckWord(w).has_value() ? 1u : 0u;
+            const double frac = static_cast<double>(ok) / 65536.0;
+            std::printf("    [info] %u of 65536 profile codes unpack (%.4f, %.1f check bits)\n", ok, frac,
+                        -std::log2(frac));
+            requireTrue(frac < 0.1, "a chance word mostly names no profile a responder sends");
+        }
 
         const uint32_t a_hash = hashCallsign("W1ABC");
         const uint32_t b_hash = hashCallsign("K2DEF");

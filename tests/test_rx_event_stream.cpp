@@ -13,8 +13,17 @@
 // With decode threads (the GUI's and the TNC's receiver, INV-RX-THREAD-001, slice 5b): every event and
 // its view are delivered on ONE thread, the receiver's dispatcher - never the feeding thread, never a
 // decode thread - in the order the decoders produced them.
+//
+// The binding feeds the session's channel class (INV-FADING-VERDICT-001): every present frame of the
+// link - a decoded frame, a lost one (FrameFailed), each member of a proven group with its decoded bit -
+// reaches ProtocolEngine::noteFrameFadingEvidence (read off its trace) at the event's capture time on the
+// station clock; a stranger's frame (failed at this session's CRC, owner unproven) reaches nothing.
 
 #include "gui/modem/modem_engine.hpp"
+#include "gui/modem/modem_protocol_binding.hpp"
+#include "protocol/engine_trace.hpp"
+#include "protocol/engine_trace_codec.hpp"
+#include "protocol/protocol_engine.hpp"
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ultra/in_band.hpp"
@@ -23,6 +32,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <cmath>
 #include <cstdio>
 #include <mutex>
@@ -301,6 +311,178 @@ void mcDpskLostFrame() {
           "a lost MC-DPSK frame carries its rung and its demodulation's evidence (none when its rung is unknown)");
 }
 
+// The binding's fading feed, read off the protocol engine's trace (every noteFrameFadingEvidence call is
+// one FrameFading record, before the pool's own filter).
+struct FadingFeed {
+    std::vector<protocol::trace::FrameFadingObs> obs;
+    std::shared_ptr<protocol::trace::EngineTap> tap() {
+        return std::make_shared<protocol::trace::EngineTap>(
+            [this](uint64_t, protocol::trace::Kind kind, const Bytes& body) {
+                if (kind != protocol::trace::Kind::FrameFading) return;
+                protocol::trace::BodyReader r(body);
+                obs.push_back(protocol::trace::FrameFadingObs::decode(r));
+            });
+    }
+};
+
+void bindingFeedsTheChannelClass() {
+    std::mt19937 rng(29);
+    {
+        // MC-DPSK: a burst whose first frame decodes and whose second is lost (as mcDpskLostFrame).
+        ModemEngine tx;
+        tx.setLogPrefix("TX");
+        tx.setLocalCallsign(kLocal);
+        tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
+        tx.setMcDpskSessionAddresses(v2::hashCallsign(kLocal), v2::hashCallsign(kPeer));
+        tx.crossConnectedWaveform(WaveformMode::MC_DPSK, Modulation::DBPSK, CodeRate::R1_4, 3, 8, 1024);
+        protocol::ProtocolEngine protocol;
+        protocol.setLocalCallsign(kPeer);
+        FadingFeed feed_obs;
+        protocol.attachTrace(feed_obs.tap());
+        ModemEngine rx;
+        rx.setLogPrefix("RX");
+        rx.setSynchronousMode(true);
+        rx.setLocalCallsign(kPeer);
+        rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, Modulation::QPSK, CodeRate::R1_4);
+        rx.setMcDpskSessionAddresses(v2::hashCallsign(kPeer), v2::hashCallsign(kLocal));
+        rx.crossConnectedWaveform(WaveformMode::MC_DPSK, Modulation::DBPSK, CodeRate::R1_4, 3, 8, 1024);
+        wireModemToProtocol(rx, protocol);
+        int views = 0;
+        rx.setRawDataCallback([&](const Bytes&, bool, const SnrReading&) { ++views; });
+        auto a = v2::DataFrame::makeData(kLocal, kPeer, 1, "feed frame a");
+        a.flags |= v2::Flags::MORE_FRAG;
+        const auto burst = tx.transmitBurst(
+            {a.serialize(), v2::DataFrame::makeData(kLocal, kPeer, 2, "feed frame b").serialize()}, 0);
+        const std::vector<float> air = onAir(burst, rng, 0.6);
+        feed(rx, air);
+        const int64_t fed_ms = rx.clock().ms();
+        int decoded = 0, failed = 0;
+        bool sound = true;
+        uint64_t decoded_ms = 0;
+        for (const auto& o : feed_obs.obs) {
+            std::printf("  MC-DPSK feed: decoded=%d above_knee=%d t=%llu ms measured=%d z=%.2f\n", o.decoded ? 1 : 0,
+                        o.above_knee ? 1 : 0, static_cast<unsigned long long>(o.modem_ms),
+                        o.evidence.measured ? 1 : 0, o.evidence.temporal_z);
+            sound = sound && o.above_knee && o.modem_ms > 0 && o.modem_ms <= static_cast<uint64_t>(fed_ms);
+            if (o.decoded) {
+                ++decoded;
+                decoded_ms = o.modem_ms;
+                sound = sound && o.evidence.measured && std::isfinite(o.evidence.temporal_z);
+            } else {
+                ++failed;
+                sound = sound && o.modem_ms >= decoded_ms;
+            }
+        }
+        check(views == 1 && decoded == 1 && failed >= 1 && sound,
+              "the binding feeds a decoded MC-DPSK frame and the lost one, each at its capture time");
+    }
+    {
+        // An OFDM group (every member decoded), then a stranger's lone frame (not this link's).
+        constexpr Modulation kMod = Modulation::QPSK;
+        constexpr CodeRate kRate = CodeRate::R1_2;
+        constexpr const char* kStranger = "K1XYZ";
+        constexpr const char* kStrangerPeer = "N1ABC";
+        ModemEngine tx;
+        tx.setLogPrefix("TX");
+        tx.setLocalCallsign(kLocal);
+        tx.joinConnectedSession(WaveformMode::OFDM_CHIRP, kMod, kRate);
+        tx.setMcDpskSessionAddresses(v2::hashCallsign(kLocal), v2::hashCallsign(kPeer));
+        const int cw = protocol::connection_policy::recommendCWCount(kMod, kRate, WaveformMode::OFDM_CHIRP);
+        tx.crossConnectedWaveform(WaveformMode::OFDM_CHIRP, kMod, kRate, cw, 0, 0);
+        const int ofdm_cw = tx.getFixedFrameCodewords();
+        constexpr int kMembers = 4;
+        std::vector<Bytes> group;
+        for (int i = 0; i < kMembers; ++i) {
+            group.push_back(v2::makeFixedDataFrame(kLocal, kPeer, static_cast<uint16_t>(80 + i),
+                                                   payloadBytes(40, 90u + static_cast<uint32_t>(i)), kRate, ofdm_cw)
+                                .serialize());
+        }
+        protocol::ProtocolEngine protocol;
+        protocol.setLocalCallsign(kPeer);
+        FadingFeed feed_obs;
+        protocol.attachTrace(feed_obs.tap());
+        ModemEngine rx;
+        rx.setLogPrefix("RX");
+        rx.setSynchronousMode(true);
+        rx.setLocalCallsign(kPeer);
+        rx.joinConnectedSession(WaveformMode::OFDM_CHIRP, kMod, kRate);
+        rx.setMcDpskSessionAddresses(v2::hashCallsign(kPeer), v2::hashCallsign(kLocal));
+        rx.crossConnectedWaveform(WaveformMode::OFDM_CHIRP, kMod, kRate, cw, 0, 0);
+        wireModemToProtocol(rx, protocol);
+        int group_views = 0;
+        uint16_t mask = 0;
+        rx.setBurstGroupCallback([&](uint16_t, const std::vector<Bytes>&, bool, float, uint16_t m, uint8_t, bool) {
+            ++group_views;
+            mask = m;
+        });
+        feed(rx, onAir(tx.transmitBurst(group), rng));
+        const size_t clean_n = feed_obs.obs.size();
+        int members_decoded = 0;
+        bool sound = clean_n == static_cast<size_t>(kMembers);
+        for (size_t i = 0; i < clean_n; ++i) {
+            const auto& o = feed_obs.obs[i];
+            std::printf("  group feed: member %zu decoded=%d t=%llu ms measured=%d\n", i, o.decoded ? 1 : 0,
+                        static_cast<unsigned long long>(o.modem_ms), o.evidence.measured ? 1 : 0);
+            members_decoded += o.decoded ? 1 : 0;
+            sound = sound && o.above_knee && o.decoded == (((mask >> i) & 1u) != 0) &&
+                    o.modem_ms == feed_obs.obs[0].modem_ms && o.modem_ms > 0;
+        }
+        check(group_views == 1 && sound && members_decoded == kMembers,
+              "the binding feeds every member of a proven group, decoded by its mask bit, at the group's time");
+
+        // A proven group with a member that fails (another pair's frame in its slot: the session CRC
+        // fails, its LTS is as present as its neighbours'). The failed member feeds its own measured
+        // evidence, decoded false: a pool fed only the survivors would read a fading channel calmer than
+        // it is (survivor bias).
+        constexpr int kFailedSlot = 2;
+        std::vector<Bytes> holed;
+        for (int i = 0; i < kMembers; ++i) {
+            holed.push_back((i == kFailedSlot
+                                 ? v2::makeFixedDataFrame(kStranger, kStrangerPeer, static_cast<uint16_t>(84 + i),
+                                                          payloadBytes(40, 190u + static_cast<uint32_t>(i)), kRate,
+                                                          ofdm_cw)
+                                 : v2::makeFixedDataFrame(kLocal, kPeer, static_cast<uint16_t>(84 + i),
+                                                          payloadBytes(40, 190u + static_cast<uint32_t>(i)), kRate,
+                                                          ofdm_cw))
+                                .serialize());
+        }
+        const size_t before_holed = feed_obs.obs.size();
+        feed(rx, onAir(tx.transmitBurst(holed), rng));
+        const size_t holed_n = feed_obs.obs.size() - before_holed;
+        bool holed_sound = holed_n == static_cast<size_t>(kMembers) && group_views == 2;
+        for (size_t i = 0; i < holed_n && holed_sound; ++i) {
+            const auto& o = feed_obs.obs[before_holed + i];
+            std::printf("  holed group feed: member %zu decoded=%d measured=%d z=%.2f (mask bit %u)\n", i,
+                        o.decoded ? 1 : 0, o.evidence.measured ? 1 : 0, o.evidence.temporal_z,
+                        static_cast<unsigned>((mask >> i) & 1u));
+            const bool failed = static_cast<int>(i) == kFailedSlot;
+            holed_sound = o.decoded == !failed && o.decoded == (((mask >> i) & 1u) != 0) &&
+                          o.evidence.measured && std::isfinite(o.evidence.temporal_z);
+        }
+        check(holed_sound,
+              "a proven group's failed member feeds its own measured evidence (finite z), decoded false");
+        const size_t after_group = feed_obs.obs.size();
+
+        int stranger_views = 0;
+        rx.setRawDataCallback([&](const Bytes&, bool, const SnrReading&) { ++stranger_views; });
+        const Bytes stranger = v2::makeFixedDataFrame(kStranger, kStrangerPeer, 7, payloadBytes(40, 7u), kRate,
+                                                      ofdm_cw)
+                                   .serialize();
+        feed(rx, onAir(tx.transmit(stranger), rng));
+        std::printf("  stranger: %d view(s), %zu feed record(s) after the group's %zu\n", stranger_views,
+                    feed_obs.obs.size(), after_group);
+        for (size_t i = after_group; i < feed_obs.obs.size(); ++i) {
+            std::printf("    extra feed: decoded=%d t=%llu measured=%d\n", feed_obs.obs[i].decoded ? 1 : 0,
+                        static_cast<unsigned long long>(feed_obs.obs[i].modem_ms),
+                        feed_obs.obs[i].evidence.measured ? 1 : 0);
+        }
+        // Another QSO's frame fails this session's CRC (seeded from the pair's callsigns): a present
+        // failed frame whose owner nothing proves - it must not speak for this link's channel.
+        check(stranger_views == 0 && feed_obs.obs.size() == after_group,
+              "a stranger's frame (it fails this session's CRC) feeds nothing to the channel class");
+    }
+}
+
 // Feeds one chunk, then waits while the session decoder is more than half a second behind: as fast as
 // this build decodes (a sanitizer build decodes slower than real time; audio fed faster than it is
 // searched overflows the ring, and that is the machine's speed, not the receiver's verdict).
@@ -404,6 +586,7 @@ int main() {
     asyncDeliveryOnOneThread();
     groupCarriesWhatTheAccessorsRead();
     mcDpskLostFrame();
+    bindingFeedsTheChannelClass();
     std::printf("%s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }
