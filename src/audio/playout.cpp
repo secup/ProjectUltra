@@ -23,7 +23,19 @@ bool Playout::busy() const {
 }
 
 bool Playout::deaf(SampleTime t) const {
-    return t >= deaf_from_ && (keyed_ || t < deaf_until_);
+    return std::any_of(deaf_.begin(), deaf_.end(),
+                       [t](const DeafSpan& span) { return t >= span.from && t < span.until; });
+}
+
+void Playout::goDeaf(SampleTime from) {
+    DeafSpan& last = deaf_[deaf_last_];
+    // A key-down before the receiver recovered from the last one: still the same deafness.
+    if (last.until > last.from && from <= last.until) {
+        last.until = kOpen;
+        return;
+    }
+    deaf_last_ = (deaf_last_ + 1) % kDeafSpans;
+    deaf_[deaf_last_] = DeafSpan{from, kOpen};
 }
 
 void Playout::startNext(SampleTime now, SampleTime end) {
@@ -48,7 +60,7 @@ void Playout::startNext(SampleTime now, SampleTime end) {
               : 0;
     if (end + lead <= wanted) return;
     audio_start_ = std::max(wanted, now + lead);
-    deaf_from_ = ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency;
+    goDeaf(ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency);
     keyed_ = true;
 }
 
@@ -73,10 +85,19 @@ void Playout::finish(SampleTime released) {
     report_.released = released;
     report_.hears_again = released + timing_.rx_recovery;
     report_.spent = std::move(current_.audio);
-    deaf_until_ = report_.hears_again;
+    deaf_[deaf_last_].until = report_.hears_again;
     active_ = false;
     keyed_ = false;
     reporting_ = true;
+}
+
+SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period) {
+    if (timing.method == KeyingMethod::Vox) return timing.vox_hang + timing.rx_recovery;
+    // PTT falls at the first period end at or after both the frame's last period and the tail's
+    // end less the command latency; the radio releases command_latency later.
+    const SampleTime wait =
+        std::max(timing.ptt_tail, timing.command_latency - timing.output_latency);
+    return std::max<SampleTime>(wait, 0) + period - 1 + timing.rx_recovery;
 }
 
 bool Playout::period(SampleTime now, std::span<float> played) {
