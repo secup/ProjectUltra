@@ -40,9 +40,10 @@ add_test(NAME connect_sweep_awgn COMMAND connect_sweep --snr-db -12 --seeds 1 --
 add_test(NAME connect_sweep_good_vox
          COMMAND connect_sweep --snr-db -8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 1
                  --seeds 1 --require 1)
-# The row logic and the parsing; two command lines that must exit 2 (an SNR list of one empty item
-# with a requirement, a misspelled option); and the AWGN cell with its timeout just before the
-# connection (16.7 s), which must exit 3.
+# The row logic and the parsing; three command lines that must exit 2 (an SNR list of one empty
+# item with a requirement, a misspelled option, --require-judged 2); the AWGN cell with its timeout
+# just before the connection (16.7 s), which must exit 3; and the Good cell under the sign-off's
+# --require-judged 1, which one seed's few frames cannot meet: exit 3.
 add_test(NAME connect_sweep_self_test COMMAND connect_sweep --self-test)
 function(connect_sweep_exits name status)
   string(REPLACE ";" "\\;" args "${ARGN}")
@@ -52,6 +53,7 @@ function(connect_sweep_exits name status)
 endfunction()
 connect_sweep_exits(connect_sweep_rejects_empty_snr 2 --snr-db , --require 1)
 connect_sweep_exits(connect_sweep_rejects_unknown_option 2 --snr-db -12 --seeds 1 --requre 1)
+connect_sweep_exits(connect_sweep_rejects_judged_two 2 --snr-db -12 --seeds 1 --require-judged 2)
 # --vox is 0 or 1, and a clock offset the cards' resamplers cannot run is refused.
 connect_sweep_exits(connect_sweep_rejects_vox_2 2 --snr-db -12 --seeds 1 --vox 2)
 connect_sweep_exits(connect_sweep_rejects_vox_half 2 --snr-db -12 --seeds 1 --vox 0.5)
@@ -59,3 +61,5 @@ connect_sweep_exits(connect_sweep_rejects_vox_negative 2 --snr-db -12 --seeds 1 
 connect_sweep_exits(connect_sweep_rejects_clock 2 --snr-db -12 --seeds 1 --clock-ppm 19900)
 connect_sweep_exits(connect_sweep_rejects_clock_negative 2 --snr-db -12 --seeds 1 --clock-ppm -19900)
 connect_sweep_exits(connect_sweep_timeout_counts 3 --snr-db -12 --seeds 1 --timeout-s 16.5 --require 1)
+connect_sweep_exits(connect_sweep_good_unjudged 3 --snr-db -8 --fading good --seeds 1 --require 1
+                    --require-judged 1)

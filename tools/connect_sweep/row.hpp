@@ -43,9 +43,18 @@ bool covered(const RunResult& run, double timeout_s);
 RowSummary summarize(std::span<const RunResult> runs, std::span<const std::uint64_t> seeds,
                      double timeout_s, const TruthBounds& bounds);
 
-// The row meets the gate: at least `required` seeds passed; every seed ran with its truth covered;
-// the truth valid, within its bounds and its SNR judged.
-bool meets(const RowSummary& row, std::uint64_t required);
+// What a row must show. A smoke check proves the call connects and its readings exist, are valid
+// and within their bounds. The sign-off also claims the SNR reading: on fading that takes 20
+// frames (kMinFadingFrames), which one seed's call (2-6 frames) never gives, so the claim is the
+// command's, never every row's.
+struct Gate {
+    std::uint64_t required = 0;  // seeds that must pass
+    bool snr_judged = false;     // the row's SNR must have been judged
+};
+
+// The row meets the gate: at least `gate.required` seeds passed; every seed ran with its truth
+// covered; the truth valid and within its bounds; its SNR judged when the gate claims it.
+bool meets(const RowSummary& row, const Gate& gate);
 
 using Options = std::map<std::string, std::string>;
 

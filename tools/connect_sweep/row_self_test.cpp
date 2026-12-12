@@ -121,39 +121,80 @@ void truth() {
 // The gate needs every seed's truth, from both ends, valid and judged: a reading missing or NaN
 // must fail it, never pass by having nothing to compare.
 void coverage() {
-    expect(meets(twenty([](RunResult& /*run*/) {}), 20), "20 covered runs meet the gate");
+    expect(meets(twenty([](RunResult& /*run*/) {}), {.required = 20}),
+           "20 covered runs meet the gate");
     const RowSummary deaf_a = twenty([](RunResult& r) { r.readings[0].clear(); });
-    expect(!meets(deaf_a, 19) && deaf_a.uncovered_seeds == std::vector<std::uint64_t>{20},
+    expect(!meets(deaf_a, {.required = 19}) &&
+               deaf_a.uncovered_seeds == std::vector<std::uint64_t>{20},
            "an end's readings dropped");
-    expect(!meets(twenty([](RunResult& r) { r.b_found = 2; }), 19), "a frame without its reading");
+    expect(!meets(twenty([](RunResult& r) { r.b_found = 2; }), {.required = 19}),
+           "a frame without its reading");
     const RowSummary unheard = twenty([](RunResult& r) {
         r.readings = {};
         r.a_found = 0;
         r.b_found = 0;
     });
-    expect(!meets(unheard, 19), "a passed run in which neither end heard a frame");
+    expect(!meets(unheard, {.required = 19}), "a passed run in which neither end heard a frame");
     const std::vector<RunResult> nineteen(19, good());
     std::vector<std::uint64_t> seeds;
     for (std::uint64_t s = 1; s <= 20; ++s)
         seeds.push_back(s);
-    expect(!meets(summarize(nineteen, seeds, 300.0, truthBounds(std::nullopt)), 19),
+    expect(!meets(summarize(nineteen, seeds, 300.0, truthBounds(std::nullopt)), {.required = 19}),
            "a seed dropped");
-    expect(!meets(summarize({}, {}, 300.0, truthBounds(std::nullopt)), 0), "no runs at all");
+    expect(!meets(summarize({}, {}, 300.0, truthBounds(std::nullopt)), {.required = 0}),
+           "no runs at all");
     const double nan = std::numeric_limits<double>::quiet_NaN();
-    expect(!meets(twenty([nan](RunResult& r) { r.readings[1][0].cfo_error_hz = nan; }), 19),
+    expect(!meets(twenty([nan](RunResult& r) { r.readings[1][0].cfo_error_hz = nan; }),
+                  {.required = 19}),
            "a NaN CFO error");
-    expect(!meets(twenty([nan](RunResult& r) { r.readings[0][0].snr_error_db = nan; }), 19),
+    expect(!meets(twenty([nan](RunResult& r) { r.readings[0][0].snr_error_db = nan; }),
+                  {.required = 19}),
            "a NaN SNR error");
     for (const double sigma : {0.0, -0.14, nan}) {
         const RowSummary row =
             twenty([sigma](RunResult& r) { r.readings[0][0].snr_sigma = sigma; });
-        expect(!meets(row, 19) && row.truth.invalid == 1, "a sigma not finite and positive");
+        expect(!meets(row, {.required = 19}) && row.truth.invalid == 1,
+               "a sigma not finite and positive");
     }
     const std::vector<std::uint64_t> five{1, 2, 3, 4, 5};
     const RowSummary few =
         summarize(std::vector<RunResult>(5, good()), five, 300.0, truthBounds(sim::kItuGood));
-    expect(few.truth.within && !few.truth.snr_judged && !meets(few, 5),
-           "fading with 10 frames: the SNR unjudged fails the gate");
+    expect(few.truth.within && !few.truth.snr_judged && meets(few, {.required = 5}) &&
+               !meets(few, {.required = 5, .snr_judged = true}),
+           "fading with 10 frames: meets a smoke check, never the sign-off");
+    const std::vector<std::uint64_t> ten{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    const RowSummary judged =
+        summarize(std::vector<RunResult>(10, good()), ten, 300.0, truthBounds(sim::kItuGood));
+    expect(judged.truth.frames == kMinFadingFrames && judged.truth.snr_judged &&
+               meets(judged, {.required = 10, .snr_judged = true}),
+           "fading with exactly 20 frames on the truth: the sign-off is met");
+}
+
+// The CI smoke cells: one seed, a call's few frames. Connecting with both ends' readings valid and
+// within bounds passes; a failed call, a missing direction, a frame without its reading, an
+// invalid or out-of-bound CFO fail it, judged SNR or not.
+void smoke() {
+    const auto one = [](const RunResult& run) {
+        const std::vector<std::uint64_t> seed{1};
+        return summarize(std::vector<RunResult>{run}, seed, 300.0, truthBounds(sim::kItuGood));
+    };
+    constexpr Gate kSmoke{.required = 1};
+    expect(meets(one(good()), kSmoke), "a clean first-attempt call");
+    RunResult failed = good();
+    failed.connected = false;
+    expect(!meets(one(failed), kSmoke), "a failed call");
+    RunResult one_way = good();
+    one_way.readings[1].clear();
+    expect(!meets(one(one_way), kSmoke), "a missing direction");
+    RunResult unread = good();
+    unread.a_found = 2;
+    expect(!meets(one(unread), kSmoke), "a frame without its reading");
+    RunResult invalid = good();
+    invalid.readings[0][0].cfo_error_hz = std::numeric_limits<double>::quiet_NaN();
+    expect(!meets(one(invalid), kSmoke), "an invalid CFO");
+    RunResult far = good();
+    far.readings[0][0].cfo_error_hz = 1.7;
+    expect(!meets(one(far), kSmoke), "a CFO past Good's bound");
 }
 
 void parsing() {
@@ -175,7 +216,8 @@ void parsing() {
     expect(!parseOptions(twice), "an option given twice");
     const std::vector<std::string> odd{"--snr-db"};
     expect(!parseOptions(odd), "an option with no value");
-    const std::vector<std::string> fine{"--snr-db", "-12", "--require", "1"};
+    const std::vector<std::string> fine{"--snr-db",         "-12", "--require", "1",
+                                        "--require-judged", "1"};
     expect(parseOptions(fine).has_value(), "valid options");
     expect(clockFits(0.0) && clockFits(100.0) && clockFits(-100.0), "a real card's offsets");
     expect(clockFits(19800.0) && clockFits(-19800.0), "each card 0.99 % off, both steps inside");
@@ -190,6 +232,7 @@ int selfTest() {
     clocks();
     truth();
     coverage();
+    smoke();
     parsing();
     std::cout << (failures == 0 ? "self-test passed\n" : "self-test FAILED\n");
     return failures;

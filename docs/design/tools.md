@@ -76,6 +76,7 @@ attempts, or at the timeout; the air never runs past the timeout.
 ```
 connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
               [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300] [--require N]
+              [--require-judged 0|1]
 connect_sweep --self-test
 ```
 
@@ -106,23 +107,33 @@ exits 2.
   each end found, and on a passed run at least one per end (a call connects only on frames both
   ends heard). A reading with a non-finite error or a sigma not finite and positive is invalid
   and fails the row (a NaN fails every comparison, so a max ignores it). An empty pool is not
-  within its bounds. The SNR must have been judged (a fading row needs 20 frames).
+  within its bounds.
+- **The SNR claim is the sign-off's.** A fading row's SNR is judged from 20 frames, and one
+  seed's call gives each end 1-3. So the judged SNR is the command's requirement
+  (`--require-judged 1`, every sign-off row), not every row's: a smoke check proves the call
+  connects with both ends' readings present, valid and within the CFO bound, and the sign-off
+  adds the SNR. A row's SNR unjudged under `--require-judged 1` fails it.
 - **The output.** One markdown row per SNR: passed seeds, connect time (the later end's
   Connected, median and max, passed runs only), A's key-downs (until connected, or in all; every
   run counts), the seeds that failed, and the truth: frames heard, the worst SNR reading in its
   law's sigmas, the mean SNR error with its standard error, the worst CFO error, within or
   OUTSIDE, and what kept it from the gate (SNR not judged, invalid readings, uncovered seeds).
   Each failure's details (connects per end, frames found and decoded per end, whether A gave up)
-  go to stderr, for the bug report. `--require N` exits 3 when a row passed fewer than N seeds, a
-  seed's truth is short, or the truth is invalid, unjudged or outside its bounds.
+  go to stderr, for the bug report. A row short of its gate exits 3: fewer than `--require N`
+  seeds passed, a seed's truth short, the truth invalid or outside its bounds, or under
+  `--require-judged 1` its SNR unjudged.
 - **In CI.** Two cells, one seed each (smoke checks, not the gate): -12 dB AWGN with PTT, and
   -8 dB Good with a 7.3 Hz dial offset, 100 ppm and VOX. Also `--self-test` (the row logic, the
   truth's bounds, its coverage and validity: an end's readings dropped, a seed dropped, NaN SNR
-  and CFO errors, a bad sigma, an unjudged fading row; and the parsing), two command lines that must be refused, and the AWGN cell with
-  its timeout set just before its connection (16.7 s), which must not count.
+  and CFO errors, a bad sigma; a 10-frame fading row meeting a smoke check but not the sign-off,
+  a 20-frame one meeting both; the one-seed smoke verdicts: a clean call passes, a failed call, a
+  missing direction, a frame without its reading, an invalid or out-of-bound CFO fail; and the
+  parsing), three command lines that must be refused, the AWGN cell with its timeout set just
+  before its connection (16.7 s), which must not count, and the Good cell under
+  `--require-judged 1`, which one seed cannot meet.
 
 The gate, seeds 1-20 per cell, each row one command:
-`connect_sweep --seeds 20 --seed 1 --require 20` with `--snr-db -12`; `--snr-db -12 --dial-hz 7.3
+`connect_sweep --seeds 20 --seed 1 --require 20 --require-judged 1` with `--snr-db -12`; `--snr-db -12 --dial-hz 7.3
 --clock-ppm 100 --vox 1`; `--snr-db -8 --fading good`; `--snr-db -8 --fading good --dial-hz -50
 --clock-ppm -100 --vox 1`. Measured (Release) with the sync fix of #105 and session's VOX retry fix
 of #106:

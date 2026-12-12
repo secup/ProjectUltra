@@ -61,14 +61,16 @@ RowSummary summarize(std::span<const RunResult> runs, std::span<const std::uint6
     return row;
 }
 
-bool meets(const RowSummary& row, std::uint64_t required) {
-    return static_cast<std::uint64_t>(row.passed) >= required && row.every_seed &&
-           row.uncovered_seeds.empty() && row.truth.within && row.truth.snr_judged;
+bool meets(const RowSummary& row, const Gate& gate) {
+    return static_cast<std::uint64_t>(row.passed) >= gate.required && row.every_seed &&
+           row.uncovered_seeds.empty() && row.truth.within &&
+           (row.truth.snr_judged || !gate.snr_judged);
 }
 
 std::optional<Options> parseOptions(std::span<const std::string> args) {
-    static const std::set<std::string> known{"snr-db", "fading", "dial-hz",   "clock-ppm", "vox",
-                                             "seeds",  "seed",   "timeout-s", "require"};
+    static const std::set<std::string> known{"snr-db",  "fading",        "dial-hz", "clock-ppm",
+                                             "vox",     "seeds",         "seed",    "timeout-s",
+                                             "require", "require-judged"};
     if (args.size() % 2 != 0) return std::nullopt;
     Options options;
     for (std::size_t i = 0; i < args.size(); i += 2) {
