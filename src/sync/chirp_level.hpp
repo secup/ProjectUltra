@@ -1,0 +1,33 @@
+#pragma once
+
+// The received dual chirp's level: the channel SNR's one scale. The chirp leaves at the sender's
+// PEP with a constant envelope, so its power over the noise in 3 kHz is the channel SNR whatever
+// modulation follows it (docs/design/sync.md).
+
+#include <cstddef>
+#include <span>
+
+#include "dsp/fft.hpp"
+#include "sync/chirp.hpp"
+
+namespace ultra::sync {
+
+// The squared envelope of the received chirp, |A|^2, whose up sweep starts at `up_start` in the
+// analytic span and arrives `cfo_hz` up. Each sweep is projected on its known waveform in blocks
+// short against the coherence time, so a fading chirp is measured at its mean power; the noise's
+// share of each projection (noise_per_sample: the complex noise variance) is removed.
+double chirpPower(std::span<const dsp::Complex> analytic, double up_start, double cfo_hz,
+                  const ChirpGeometry& geometry, double noise_per_sample);
+
+// The channel's noise in the chirp's band, read in the silence after each sweep: 1024-sample FFT
+// blocks from kGapGuardSamples after the sweep ends (its multipath and the analytic filter's
+// tails) to kGapGuardSamples before the gap ends (a payload may fade in there), the bins of the
+// chirp's band as received. Returns it as the complex noise variance per sample a white noise of
+// that density has (an FFT bin of N samples holds N times it), 0 when the span holds no block.
+// No transmitted signal reaches these bins, so a frame's own distortion never reads as noise.
+double chirpGapNoise(std::span<const dsp::Complex> analytic, double up_start, double cfo_hz,
+                     const ChirpGeometry& geometry);
+
+inline constexpr std::size_t kGapGuardSamples = 1024;
+
+}  // namespace ultra::sync

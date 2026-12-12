@@ -1,0 +1,167 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+#include "air.hpp"
+#include "base/units.hpp"
+#include "check.hpp"
+#include "rx/robust_receiver.hpp"
+#include "sync/chirp.hpp"
+
+namespace ultra::rx {
+
+namespace {
+
+using test::Air;
+using test::Heard;
+using test::Transmission;
+
+constexpr fec::CodeSpec kShort{.info_bits = 160, .air_bits = 648};
+constexpr fec::CodeSpec kShortDqpsk{.info_bits = 160, .air_bits = 656};
+
+constexpr std::array<RobustShape, 3> kShapes{
+    {{.modulation = Modulation::Fsk16, .code = kShort},
+     {.modulation = Modulation::Dbpsk, .code = kShort},
+     {.modulation = Modulation::Dqpsk, .code = kShortDqpsk}}};
+
+std::size_t samples(double seconds) {
+    return static_cast<std::size_t>(seconds * kSampleRateHz);
+}
+
+// One frame of each robust modulation, a second of silence before each.
+Transmission everyModulation() {
+    Transmission transmission;
+    for (std::size_t i = 0; i < kShapes.size(); ++i)
+        test::appendFrame(transmission, kShapes[i].modulation, kShapes[i].code, 1.0, 10 + i);
+    return transmission;
+}
+
+std::vector<RxEvent> receive(const Transmission& sent, const Heard& heard, std::size_t chunk) {
+    RobustReceiver receiver(sync::kWideChirp, kShapes,
+                            {.accepts = test::sentBlock, .context = &sent.infos});
+    std::vector<RxEvent> events;
+    for (std::size_t at = 0; at < heard.audio.size(); at += chunk) {
+        const std::size_t size = std::min(chunk, heard.audio.size() - at);
+        receiver.push(std::span(heard.audio).subspan(at, size), events);
+    }
+    receiver.finish(events);
+    return events;
+}
+
+}  // namespace
+
+ULTRA_TEST(decodesEveryRobustModulation) {
+    const Transmission sent = everyModulation();
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    const std::vector<RxEvent> events = receive(sent, heard, 4096);
+    CHECK(events.size() == kShapes.size());
+    for (std::size_t i = 0; i < events.size() && i < kShapes.size(); ++i) {
+        CHECK(events[i].kind == RxEventKind::FrameDecoded);
+        CHECK(events[i].modulation == kShapes[i].modulation);
+        CHECK(events[i].info == sent.infos[i]);
+        const auto truth = static_cast<double>(sent.frame_starts[i] + heard.delay);
+        CHECK_NEAR(static_cast<double>(events[i].evidence.start), truth, 2.0);
+        CHECK_NEAR(events[i].evidence.cfo_hz, 37.0, 0.1);
+        CHECK_NEAR(events[i].evidence.channel_snr_db, 10.0, 0.5);
+    }
+}
+
+// The chirp's level is the channel SNR whatever follows it, decoded or not.
+ULTRA_TEST(readsTheChannelSnrOnTheOneScale) {
+    const Transmission sent = everyModulation();
+    for (const double snr_db : {-10.0, 0.0, 20.0, 40.0}) {
+        const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = snr_db});
+        const std::vector<RxEvent> events = receive(sent, heard, 4096);
+        CHECK(events.size() == kShapes.size());
+        for (const RxEvent& event : events)
+            CHECK_NEAR(event.evidence.channel_snr_db, snr_db, 0.5);
+    }
+}
+
+// The channel's noise is read where nothing was sent: a frame whose own distortion fills the bins
+// between its carriers (a transmitter clipping hard) still reads the channel's SNR. The clipped
+// frames stay under PEP, so the radio's ALC leaves the next chirp's level alone.
+ULTRA_TEST(theFramesOwnDistortionIsNotChannelNoise) {
+    Transmission sent = everyModulation();
+    for (std::size_t i = 1; i < sent.frame_starts.size(); ++i) {
+        const std::size_t first = sent.frame_starts[i] + samples(1.2);
+        const std::size_t end =
+            i + 1 < sent.frame_starts.size() ? sent.frame_starts[i + 1] : sent.audio.size();
+        for (std::size_t n = first; n < end; ++n)
+            sent.audio[n] = std::clamp(sent.audio[n], -0.1F, 0.1F) * 3.0F;
+    }
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 30.0});
+    const std::vector<RxEvent> events = receive(sent, heard, 4096);
+    CHECK(events.size() == kShapes.size());
+    for (const RxEvent& event : events) {
+        CHECK(event.kind == RxEventKind::FrameDecoded);
+        CHECK_NEAR(event.evidence.channel_snr_db, 30.0, 0.5);
+    }
+}
+
+ULTRA_TEST(eventsDoNotDependOnPushSizes) {
+    const Transmission sent = everyModulation();
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 0.0});
+    const std::vector<RxEvent> whole = receive(sent, heard, heard.audio.size());
+    for (const std::size_t chunk : {std::size_t{1}, std::size_t{777}}) {
+        const std::vector<RxEvent> pieces = receive(sent, heard, chunk);
+        CHECK(pieces.size() == whole.size());
+        for (std::size_t i = 0; i < pieces.size() && i < whole.size(); ++i) {
+            CHECK(pieces[i].kind == whole[i].kind);
+            CHECK(pieces[i].info == whole[i].info);
+            CHECK(pieces[i].evidence.start == whole[i].evidence.start);
+            CHECK(pieces[i].evidence.cfo_hz == whole[i].evidence.cfo_hz);
+        }
+    }
+}
+
+// The receiver reads no absolute level: a station hears its peer at whatever level its operator
+// set.
+ULTRA_TEST(hearsAnyLevel) {
+    const Transmission sent = everyModulation();
+    for (const double gain_db : {-40.0, 10.0}) {
+        const Heard heard = test::overTheAir(sent.audio, Air{.rx_gain_db = gain_db});
+        const std::vector<RxEvent> events = receive(sent, heard, 4096);
+        CHECK(events.size() == kShapes.size());
+        for (const RxEvent& event : events) {
+            CHECK(event.kind == RxEventKind::FrameDecoded);
+            CHECK_NEAR(event.evidence.channel_snr_db, 10.0, 0.5);
+        }
+    }
+}
+
+// A recording may stop before a frame's longer shapes could arrive: the frame is decided on what
+// did.
+ULTRA_TEST(aRecordingThatStopsDecidesItsLastFrame) {
+    const Transmission sent = everyModulation();
+    Heard heard = test::overTheAir(sent.audio, Air{});
+    // The dual chirp and the DQPSK frame (2.1 s) arrive; DBPSK's 1.75 s frame would end later.
+    heard.audio.resize(sent.frame_starts.back() + heard.delay + samples(2.4));
+    const std::vector<RxEvent> events = receive(sent, heard, 4096);
+    CHECK(events.size() == kShapes.size());
+    if (events.size() == kShapes.size()) CHECK(events.back().info == sent.infos.back());
+}
+
+ULTRA_TEST(noiseAloneGivesNoEvent) {
+    const Transmission silence{
+        .audio = std::vector<float>(samples(20.0)), .frame_starts = {}, .infos = {}};
+    const Heard heard = test::overTheAir(silence.audio, Air{});
+    CHECK(receive(silence, heard, 4096).empty());
+}
+
+// The receiver keeps the last chirp and the longest frame, however long the stream runs.
+ULTRA_TEST(memoryStaysBounded) {
+    Transmission sent = everyModulation();
+    sent.audio.resize(samples(40.0));
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    RobustReceiver receiver(sync::kWideChirp, kShapes,
+                            {.accepts = test::sentBlock, .context = &sent.infos});
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    CHECK(events.size() == kShapes.size());
+    CHECK(receiver.bufferedSamples() < samples(20.0));
+}
+
+}  // namespace ultra::rx

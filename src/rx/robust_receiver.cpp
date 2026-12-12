@@ -1,0 +1,171 @@
+#include "rx/robust_receiver.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+
+#include "base/units.hpp"
+#include "sync/chirp_level.hpp"
+
+namespace ultra::rx {
+
+namespace {
+
+// The receiver decides at the end of every step of the stream, counted from its first sample, so
+// its events do not depend on how the stream is cut into pushes.
+constexpr SampleTime kStepSamples = 1024;
+
+// Noise may pass for one chirp sweep an hour; a false chirp costs one decode attempt per shape,
+// never a false frame (the InfoCheck refuses it).
+constexpr double kFalseSweepsPerHour = 1.0;
+
+// Image rejection far below any noise floor, with a transition below the chirp's 300 Hz edge.
+constexpr dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
+
+SampleTime frameSamples(const RobustShape& shape) {
+    return static_cast<SampleTime>(phy::robustSymbols(shape.modulation, shape.code.air_bits)) *
+           static_cast<SampleTime>(phy::kRobustSymbolSamples);
+}
+
+}  // namespace
+
+RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
+                               std::span<const RobustShape> shapes, fec::InfoCheck check)
+    : geometry_(geometry),
+      shapes_(shapes.begin(), shapes.end()),
+      check_(check),
+      detector_(geometry, kFalseSweepsPerHour),
+      analytic_(kAnalytic, kSampleRateHz),
+      keep_(0) {
+    std::stable_sort(shapes_.begin(), shapes_.end(),
+                     [](const RobustShape& a, const RobustShape& b) {
+                         return frameSamples(a) < frameSamples(b);
+                     });
+    SampleTime longest = 0;
+    for (const RobustShape& shape : shapes_) {
+        assert(fec::isValid(shape.code));
+        codecs_.emplace_back(shape.code);
+        longest = std::max(longest, frameSamples(shape));
+    }
+    // A chirp is reported within one dual chirp of its end (the correlator's FFT block and the
+    // sweep tracker's spread), and its frame follows it.
+    const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry);
+    keep_ = 2 * chirp + longest + kStepSamples + static_cast<SampleTime>(analytic_.delaySamples());
+}
+
+void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& events) {
+    while (!audio.empty()) {
+        const SampleTime end = historyEnd();
+        const SampleTime to_step = kStepSamples - end % kStepSamples;
+        const auto take = std::min(audio.size(), static_cast<std::size_t>(to_step));
+        const std::span<const float> piece = audio.first(take);
+        audio = audio.subspan(take);
+        block_.resize(take);
+        analytic_.process(piece, block_);
+        history_.insert(history_.end(), block_.begin(), block_.end());
+        detector_.push(piece, found_);
+        if (historyEnd() % kStepSamples != 0) continue;
+        takeChirps();
+        std::erase_if(candidates_, [&](Candidate& c) { return advance(c, false, events); });
+        trimHistory();
+    }
+}
+
+void RobustReceiver::finish(std::vector<RxEvent>& events) {
+    takeChirps();
+    for (Candidate& candidate : candidates_)
+        advance(candidate, true, events);
+    candidates_.clear();
+}
+
+void RobustReceiver::takeChirps() {
+    for (const sync::ChirpDetection& chirp : found_)
+        candidates_.push_back({.chirp = chirp, .next_shape = 0, .best = std::nullopt});
+    found_.clear();
+}
+
+// Tries each shape whose frame has arrived (every shape once the stream has ended); true once the
+// candidate has its event. A frame no shape decodes is reported as the shape whose used bins stood
+// highest over its noise bins: the modulation it most resembles.
+bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
+    const double first = frameFirst(candidate.chirp);
+    while (candidate.next_shape < shapes_.size()) {
+        const RobustShape& shape = shapes_[candidate.next_shape];
+        if (!ended && first + static_cast<double>(frameSamples(shape)) + 1.0 >
+                          static_cast<double>(history_.size()))
+            return false;
+        RxEvent event = attempt(candidate.chirp, candidate.next_shape);
+        ++candidate.next_shape;
+        if (event.kind == RxEventKind::FrameDecoded) {
+            events.push_back(std::move(event));
+            return true;
+        }
+        if (!candidate.best ||
+            event.evidence.carrier_snr_db > candidate.best->evidence.carrier_snr_db)
+            candidate.best = std::move(event);
+    }
+    if (candidate.best) events.push_back(std::move(*candidate.best));
+    return true;
+}
+
+RxEvent RobustReceiver::attempt(const sync::ChirpDetection& chirp, std::size_t shape) {
+    const RobustShape& expected = shapes_[shape];
+    llrs_.assign(expected.code.air_bits, 0.0F);
+    const phy::FrameQuality quality = demodulator_.demodulate(
+        expected.modulation, history_, frameFirst(chirp), chirp.cfo_hz, llrs_);
+    std::vector<std::uint8_t> info(expected.code.info_bits / 8);
+    const fec::DecodeOutcome outcome = codecs_[shape].decode(llrs_, check_, info);
+    const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
+    if (!decoded) info.clear();
+    return {.kind = decoded ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
+            .modulation = expected.modulation,
+            .code = expected.code,
+            .info = std::move(info),
+            .evidence = measure(chirp, quality),
+            .outcome = outcome};
+}
+
+FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
+                                      const phy::FrameQuality& quality) {
+    // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
+    // transmitter's own distortion (peak control, PA). An FFT bin of N samples holds N times the
+    // noise variance of one sample.
+    const double up_start =
+        frameFirst(chirp) - 2.0 * static_cast<double>(sync::sweepSpacingSamples(geometry_));
+    double noise = sync::chirpGapNoise(history_, up_start, chirp.cfo_hz, geometry_);
+    if (noise <= 0.0)
+        noise = quality.noise_per_bin / static_cast<double>(phy::kRobustSymbolSamples);
+    const double power = sync::chirpPower(history_, up_start, chirp.cfo_hz, geometry_, noise);
+    const double noise_in_scale = noise * kSnrNoiseBandwidthHz / kSampleRateHz;
+    return {.start = chirp.start,
+            .cfo_hz = chirp.cfo_hz + quality.residual_cfo_hz,
+            .channel_snr_db = dbFromPowerRatio(power / noise_in_scale),
+            .carrier_snr_db =
+                dbFromPowerRatio(std::max(0.0, quality.signal_per_bin) / quality.noise_per_bin),
+            .chirp_strength = chirp.strength};
+}
+
+// The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after the
+// up sweep, delayed by the analytic filter.
+double RobustReceiver::frameFirst(const sync::ChirpDetection& chirp) const {
+    const SampleTime start = chirp.start + 2 * sync::sweepSpacingSamples(geometry_) +
+                             static_cast<SampleTime>(analytic_.delaySamples()) - history_start_;
+    return static_cast<double>(start) + chirp.start_fraction;
+}
+
+SampleTime RobustReceiver::historyEnd() const {
+    return history_start_ + static_cast<SampleTime>(history_.size());
+}
+
+// Drops what no frame can need any more, a step's worth of samples at least at a time.
+void RobustReceiver::trimHistory() {
+    SampleTime oldest = historyEnd() - keep_;
+    for (const Candidate& candidate : candidates_)
+        oldest = std::min(oldest, candidate.chirp.start);
+    const SampleTime drop = oldest - history_start_;
+    if (drop < keep_) return;
+    history_.erase(history_.begin(), history_.begin() + static_cast<std::ptrdiff_t>(drop));
+    history_start_ += drop;
+}
+
+}  // namespace ultra::rx

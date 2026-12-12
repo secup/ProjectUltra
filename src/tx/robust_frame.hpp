@@ -14,17 +14,9 @@
 
 namespace ultra::tx {
 
-// Air bits one data symbol of a robust modulation carries: 4 (16-FSK), 8 (DBPSK), 16 (DQPSK).
-std::size_t robustBitsPerSymbol(Modulation modulation);
-
-// The air bits of a frame sized in whole symbols: the fewest symbols that hold `min_air_bits`,
-// times the bits per symbol. A frame is never padded; the code is rate-matched to this length
-// instead.
-std::size_t robustAirBits(Modulation modulation, std::size_t min_air_bits);
-
 // The frame's audio. `air` holds `air_bits` bits packed MSB-first, as fec::Codec::encode writes
-// them; air_bits must be a whole number of symbols (robustAirBits). modulation: Fsk16, Dbpsk or
-// Dqpsk. peak: the largest sample, in full scale.
+// them; air_bits must be a whole number of symbols (phy::robustAirBits). modulation: Fsk16, Dbpsk
+// or Dqpsk. peak: the largest sample, in full scale.
 std::vector<float> robustFrame(Modulation modulation, std::span<const std::uint8_t> air,
                                std::size_t air_bits, double peak);
 

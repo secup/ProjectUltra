@@ -107,9 +107,32 @@ Poor adds its 9 % of inter-symbol interference), soft bits predicting 10-14 % fe
 
 ### Frame measurements
 
-Every demodulated frame reports its SNR on the channel scale (PEP over noise in 3 kHz) from the
-symbols the decoder confirmed (data-aided, rx passes them back), and an EVM-type quality from the
-soft bits. The SNR of each waveform has a truth test on the sim (SPEC, Truth).
+A demodulator reports its frame's noise per FFT bin, its signal per used bin (the carrier SNR)
+and the residual CFO it removed (`FrameQuality`). The channel SNR on the one scale is not read
+from the frame: the chirp before it leaves at the sender's PEP with a constant envelope, so rx
+reads the chirp's power (`sync::chirpPower`) over this noise, whatever modulation follows
+(docs/design/rx.md).
+
+### Open: when to remove the residual CFO
+
+DPSK removes its z^M reading always. Bit errors at a per-carrier Es/N0, 200 frames of 81
+symbols, the chirp's CFO given exactly or 2-4 Hz off; "gated" uses the reading only when it
+stands out of the eight carriers' own readings by a Student t at 3 sigma:
+
+| | Es/N0 | CFO off | Always | Gated |
+| --- | --- | --- | --- | --- |
+| DQPSK | 1 dB | 0 | 0.2568 | 0.2421 |
+| DQPSK | 3 dB | 0 | 0.1769 | 0.1703 |
+| DQPSK | 5 dB | 2 Hz | 0.1028 | 0.1182 |
+| DQPSK | 3 dB | 4 Hz | 0.1989 | 0.2160 |
+| DBPSK | 0 dB | 2 Hz | 0.1870 | 0.1963 |
+
+Gating helps when the chirp is exact (AWGN) and costs when the chirp carries the multipath
+phantom (up to 2.4 Hz on Moderate, 4.8 Hz on Poor), so neither is right alone. The candidate is a
+recovery hypothesis in rx: a frame that fails at the corrected CFO is decoded once more at the
+chirp's, kept only if its measured win rate at the coded floor pays its CPU. Until that
+measurement, DPSK keeps "always": it costs at most 0.015 in bit errors, and the evidence's CFO
+reading at a low SNR is noise anywhere in the unambiguous range (a settle rule must weigh it).
 
 ### Tests (M2)
 

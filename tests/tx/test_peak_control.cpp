@@ -11,6 +11,7 @@
 #include "dsp/fft.hpp"
 #include "fec/codec.hpp"
 #include "phy/dpsk.hpp"
+#include "phy/robust.hpp"
 #include "phy/symbol_grid.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
@@ -63,7 +64,7 @@ bool acceptsExpected(std::span<const std::uint8_t> info, const void* context) {
 // Whether one short DBPSK control frame survives the simulated transmitter (ALC and PA at drive
 // 0 dB), an AWGN path at snr_db on the PEP scale and a receiver that knows where it starts.
 bool shortFrameSurvives(double snr_db, sim::Random& random) {
-    const fec::CodeSpec spec{160, robustAirBits(Modulation::Dbpsk, 648)};
+    const fec::CodeSpec spec{160, phy::robustAirBits(Modulation::Dbpsk, 648)};
     fec::Codec codec(spec);
     std::vector<std::uint8_t> block(spec.info_bits / 8);
     for (auto& b : block)
