@@ -27,6 +27,8 @@ outside `wire` reads or writes frame bytes.
   - `FrameBody`, a variant of one struct per kind: Connect, ConnectAck, Ident, ConnectNak, ModeChange,
     Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor;
   - `controlContentBytes`, `packControl`, `parseControl`.
+- **`wire/known_block.hpp`:** `KnownBits {values, mask}`, `knownBlock(content, content_mask, key)`
+  and `knownConnectAck(seq, answerer, caller)` (see Known bits).
 - **`wire/data_frame.hpp`:** `DataHeader`, `dataCapacityBytes`, `packData`, `parseData`.
 - **`wire/ack_word.hpp`:** `AckWord`, `encodeAck(word, key)` (60 coded bits) and
   `decodeAck(llrs, key)`.
@@ -109,6 +111,21 @@ Its receiver already knows bytes 0-8 (kind, both stations; seq is 0), and those 
 pinned in a weak decode, so a parse refuses a descriptor whose seq is not 0. A frame of another
 session fails the check like noise, unless its pair of stations has the same two hashes. A monitor
 learns the stations from the Connect, or recovers the key with `keyOfBlock`.
+
+**Known bits.** A station often knows much of the next block before decoding it, and a decoder
+that pins those bits gains margin. `KnownBits` is laid out as the sealed block fec decodes - the
+whitened content, then the CRC, bit i at `(byte[i / 8] >> (7 - i % 8)) & 1` - with `mask` 1 where
+known and `values` 0 where not. Whitening XORs a fixed stream, so each known content bit stays a
+known block bit. **The CRC is never known**, even when every content bit is: it is the decode's own
+check, and a decoder pinning a whole block could only return the template, accepted on any
+waveform with any evidence.
+- **The answer to a call** (`knownConnectAck`): its kind, seq, both stations, the answerer's
+  callsign and the zero padding, 31 of the 36 content bytes, **248 bits**. The five fields (rung,
+  codewords, SNR, verdict, deaf-after) and so the CRC are not. Tests seal 2000 answers with random
+  fields and check every known bit, and check that another seq, answerer or destination breaks
+  them.
+- **A Connect retry** repeats the first: every content bit (`knownBlock` with a full mask), the
+  CRC left to the decode.
 
 **Data frame** (one turbo codeword):
 
