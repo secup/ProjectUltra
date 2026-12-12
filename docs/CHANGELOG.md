@@ -13,6 +13,45 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: One scrambler: five sequences, none merged (Layer 4 slice 6)
+
+**What the card said:** the scrambling / whitening exists in more than one place; make one
+implementation. **What was found:** five copies, and no two produce the same sequence, so they are not
+one scrambler and merging any two would change the bytes on the air:
+- W1 `kControlFrameWhitening` (`protocol/frame_v2.hpp:103`): a fixed 20-byte table XORed over a
+  one-codeword OFDM control frame, undone after the decode (INV-FRAME-WHITEN-001).
+- W2 the turbo info-block whitening (`fec/turbo_codec.cpp:326`): SplitMix64 from "TURBWH01", 8 bytes
+  per draw LSB first, XORed over the whole info block, undone by the decoder.
+- W3 the fixed-frame pad (`padFixedFrameInfo`, `protocol/frame_v2.cpp:433`): xorshift32 (13/17/5) from
+  0x9E3779B9, the low byte per step, fills the bytes past the frame (the receiver ignores them).
+- W4 the burst pad frame (`makeOFDMBurstPadPayload`, `protocol/connection_arq.cpp:37`): the same
+  xorshift32 from `0xA5C35A7D ^ rate << 24 ^ pad_index * 0x9E3779B1`, fills the whole payload, byte 0 = 0x7F.
+- W5 the OFDM settling fill (`generateSettlingSymbols`, `waveform/ofdm_chirp_waveform.cpp:344`):
+  SplitMix64 from 0x5E771E5EEDC0FFEE, one low byte per draw, peaky symbols redrawn.
+Only W1 and W2 scramble; W3-W5 generate filler. Their generator steps repeat (SplitMix64 in W2 and W5,
+xorshift32 in W3 and W4) with different seeds, spans and byte orders: left as they are.
+
+**What changed:** W1's comment said the table is "SplitMix64 from a fixed seed". The SplitMix64
+finalizer is a bijection, so the table's first 8 bytes invert to the one seed that would give them as a
+draw (in either byte order); its next draw is not the table's next 8 bytes. The commit that added the
+table (d8c56c1d) records no seed. The comment now says the 20 bytes are the definition. No code change.
+
+**Verification:**
+- Scratch program linked against `libultra_core.a`, every copy reproduced (W2, W4, W5 live in anonymous
+  namespaces / a member and are copied verbatim): the W1 and W3 copies agree with production
+  (`whitenControlFrame`, `padFixedFrameInfo`) and the SplitMix64 step with `fec::turbo::splitmix64Next`
+  in 1,016,444 cases (random buffers at every on-air length: the v2 payload capacities and info blocks
+  at every rate and 1-16 codewords, and 0-32 bytes; 154 lengths, max 1072), 0 mismatches; a negative
+  control finds 16,338. Pairwise, over every
+  on-air length (W4 at six rates x pad index 0-3): 15,606 comparisons, 0 equal sequences. First bytes:
+  W1 6d 1c 6c 15, W2 cc ca 3a 45, W3 19 3e 3a b5, W4 (R1/2, pad 0) 7f 41 1d db, W5 22 9e f2 88.
+- Fresh Release configure + `--clean-first` build; the slice-5 round trip still 11,803,018 cases, 0
+  mismatches. CTest TxGolden passes; `tools/tx_golden_compare.sh`: TX IDENTICAL, 238 cases. Replay
+  corpus: IDENTICAL, 32/32 SAME. `ctest --test-dir build --output-on-failure -j3`: 253/253 pass.
+- MAP §7 5z.
+
+---
+
 ## 2026-12-11: Every on-air layout in `src/wire/` (Layer 4 slice 5)
 
 **What was spread:** the byte and bit layouts on the air lived in ten files, mostly as literal

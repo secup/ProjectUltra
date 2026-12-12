@@ -97,8 +97,9 @@ std::vector<Bytes> encodeFrameWithLDPC(const Bytes& frame_data, CodeRate rate);
 // The sender XORs the 20 frame bytes with this fixed sequence before LDPC encoding. LDPC decoding
 // does not depend on the whitening, so the receiver decodes as before and recognizes a whitened
 // frame by its whitened magic (unwhitenControlCodeword); a raw-magic codeword (MC-DPSK control
-// frames, data-frame CW0, an older unwhitened sender) is left untouched. The sequence is
-// SplitMix64 from a fixed seed (integer-only, identical on every platform).
+// frames, data-frame CW0, an older unwhitened sender) is left untouched. The 20 bytes are the
+// definition: no generator or seed was recorded with them (d8c56c1d), and no SplitMix64 seed gives
+// them as 8-byte draws. Not the turbo info-block whitening (fec/turbo_codec.cpp) nor any pad fill.
 inline constexpr std::array<uint8_t, 20> kControlFrameWhitening = {
     0x6D, 0x1C, 0x6C, 0x15, 0x56, 0x31, 0x80, 0x77, 0x84, 0xFA,
     0x83, 0xF6, 0x90, 0x9B, 0x85, 0xEC, 0xE6, 0x1F, 0xCF, 0x65};
