@@ -2491,6 +2491,22 @@ CTest `DescriptorKnownBits` compares the table with real descriptors bit for bit
 them at ITU Good 5 dB (BUG-CONTROL-PRESCREEN-DROPS-DESCRIPTORS), and pinning the 82 fixed bits is a
 shortened code worth ~2 dB on a fading channel, from the same air bits.
 
+### INV-DESC-CONSUME-001: a decoded descriptor configures its group whichever demodulation decoded it (2026-12-12)
+
+**Rule:** a BURST_HEADER decoded in a connected OFDM session is consumed (`consumeBurstDescriptor`: the
+group geometry, rate, warm handoff, window anchor and mode hop) and never published as a frame, whether
+the control-first peek decoded it or, after the peek failed, the escalated full-length decode's
+one-codeword salvage (`salvageOneCodewordControlFrame`), the one-codeword re-demodulation
+(`recoverOfdmSmallControlFrame`) or the frame's CFO-step retry did (`consumeRecoveredBurstDescriptor`,
+after the frame's CFO settles; its arrival is measured from the descriptor's one-codeword end).
+
+**Why:** the protocol has no BURST_HEADER handler. Until 2026-12-12 only the peek consumed a descriptor;
+one recovered later went up as a frame, was dropped, and its group arrived undeclared. It surfaced when
+the per-frame CFO rule (INV-CFO-FRAME-001) moved the escalated demodulation onto the link's CFO, which
+made the salvage succeed where the peek had failed (measure_ack_fer `desc_light`, AWGN 3 dB, +3 Hz).
+
+**Check:** `measure_ack_fer --config desc_light` counts consumed descriptors (`descriptorsConsumedForTesting`).
+
 ### INV-DESC-RUNG-PRIOR-001: a frame without its descriptor is tried at the rung its receiver commanded, then at the rung in use (2026-12-05)
 
 **Rule:** every tone ACK a station keys in an OFDM session hands its decoders the rung that ACK

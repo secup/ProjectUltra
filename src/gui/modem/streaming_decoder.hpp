@@ -1257,6 +1257,7 @@ private:
     bool escalateConnectedOfdmPeek(FrameDecodeAttempt& ctx);
     void settleMcDpskChirpCfoStep(FrameDecodeAttempt& ctx);
     void recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx);
+    bool consumeRecoveredBurstDescriptor(FrameDecodeAttempt& ctx);
     void recoverFrameAtCfoStep(FrameDecodeAttempt& ctx);
     // CFO step (INV-CFO-007): the frame just demodulated, if it fails, is demodulated once more at
     // its finest reading of a CFO its prior cannot explain - its pilots' common-phase slope when that

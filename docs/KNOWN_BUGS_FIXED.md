@@ -3,6 +3,25 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-DESC-RECOVERED-PUBLISHED-AS-FRAME (fixed 2026-12-12; found by the CFO change's frame-level A/B) — a descriptor decoded after its peek failed was published, not consumed
+**Symptom:** measure_ack_fer `desc_light` at AWGN 3 dB, +3 Hz: fewer descriptors consumed once the escalated
+demodulation ran at the link's CFO (26 -> 22 of 60).
+**Cause:** only the control-first peek consumed a BURST_HEADER; the full-length decode's 1-CW salvage, the
+1-CW re-demodulation and the CFO-step retry published one as a frame, which the protocol drops.
+**Fix:** `consumeRecoveredBurstDescriptor` -> `consumeBurstDescriptor` (INV-DESC-CONSUME-001).
+**Evidence:** 22 -> 42 / 23 -> 48 of 60 descriptors (certified / uncertified prior), no run worse.
+
+### BUG-CFO-INGEST-CLAMP (fixed 2026-12-12; ARCHITECTURE_PLAN B5) — a frame's CFO reading was clamped to 2 Hz under four different rules
+**Symptom:** an uncertified prior 4 Hz off left the tracker at prior + 2 after a frame that decoded at the
+full LTS correction; the next frame started 2 Hz off (AWGN 3 dB, +3 Hz: 12 of 60 data frames decoded).
+**Cause:** the data-frame feedback clamped each update to 2 Hz while the LTS stage may correct up to the
+4.8 Hz phantom bound; control-first, lone, head/late-join and member frames each fed the tracker by a
+different rule (slope or not, clamp or not, certify or not).
+**Fix:** one reading per frame (`frame_cfo::read`), stored absolute, certified by one criterion;
+INV-CFO-FRAME-001, CHANGELOG 2026-12-12.
+**Evidence:** measure_ack_fer 288 runs per arm: data frames 2519 -> 2582 / 2532 -> 2583 of 2640, AWGN 3 dB
++3 Hz 12 -> 54 of 60; GUI gate 32/32 PASS both arms, -0.2 % time.
+
 ### BUG-CFO-STEP-COARSE-READING-ADOPTED (fixed 2026-12-12; found by the Linux CI of the low-crest LTS) — a CRC-proven CFO step was taken at the coarse LTS reading
 **Symptom:** `StreamingConfig` failed on Linux only: a lone QPSK R1/4 frame at AWGN 3 dB, received at a
 certified 5.3 Hz on a 7.3 Hz link, proved a CFO step that left the session more than 0.5 Hz off the link.

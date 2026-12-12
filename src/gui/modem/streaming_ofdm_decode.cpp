@@ -407,6 +407,9 @@ void StreamingDecoder::decodeCurrentFrame() {
             if (ctx.credit_on_crc & (1u << h)) hypotheses_.creditDecoded(static_cast<Hypothesis>(h));
         }
     }
+    if (consumeRecoveredBurstDescriptor(ctx)) {
+        return;
+    }
 
     recordDecodeTimeAndMetrics(ctx);
     ctx.is_non_data_frame = frame_policy::isNonDataFrame(
@@ -2021,6 +2024,30 @@ void StreamingDecoder::recoverOfdmSmallControlFrame(FrameDecodeAttempt& ctx) {
     }
 }
 
+
+// INV-DESC-CONSUME-001: a burst descriptor configures the group that follows whichever demodulation
+// of its frame decoded it. The control-first peek is the usual one; when its codeword fails the
+// frame is escalated to a full-length decode, and that decode's one-codeword salvage, the
+// one-codeword re-demodulation above or the CFO-step retry can still decode the descriptor. Until
+// 2026-12-12 only the peek consumed one: a descriptor decoded later was published as a frame, which
+// the protocol ignores, and its group arrived undeclared (found when a better CFO made the escalated
+// demodulation good enough to salvage it, measure_ack_fer desc_light at AWGN 3 dB). The frame's CFO is already settled (settleDecodedFrameCfo, the peek's certifyControlFrameCfo). True
+// when the frame was consumed.
+bool StreamingDecoder::consumeRecoveredBurstDescriptor(FrameDecodeAttempt& ctx) {
+    if (!ctx.result_ready || !ctx.result.success || !ctx.is_ofdm || !connected_ || !waveform_) {
+        return false;
+    }
+    const auto hdr = v2::parseHeader(ctx.result.frame_data);
+    if (!(hdr.valid && hdr.total_cw == 1 && hdr.type == v2::FrameType::BURST_HEADER)) return false;
+    // One codeword: arrival tracking and the warm handoff measure from the descriptor's own end, not
+    // from the end of the full-length demodulation it was recovered from.
+    const size_t one_cw = static_cast<size_t>(waveform_->getMinSamplesForControlFrame());
+    if (one_cw > 0 && one_cw < ctx.frame_len) ctx.frame_len = one_cw;
+    LOG_MODEM(INFO, "[%s] Burst descriptor decoded after its control-first peek failed: consumed",
+              log_prefix_.c_str());
+    consumeBurstDescriptor(ctx, hdr, ctx.result.frame_data, ControlPeekProfile{});
+    return true;
+}
 
 // INV-CFO-007, BUG-NARROW-CFO-STEP-4HZ-KILLS-SESSION: a connected OFDM frame that failed at the
 // session's CFO (and every recovery above) while its own LTS pair read a CFO its prior cannot

@@ -13,6 +13,27 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: A decoded burst descriptor configures its group whichever demodulation decoded it (BUG-DESC-RECOVERED-PUBLISHED-AS-FRAME, INV-DESC-CONSUME-001)
+
+**What was broken.** Only the control-first peek consumed a BURST_HEADER. When the peek's codeword failed,
+the frame was escalated to a full-length decode, whose one-codeword salvage (`salvageOneCodewordControlFrame`),
+the one-codeword re-demodulation (`recoverOfdmSmallControlFrame`) or the CFO-step retry could still decode
+the descriptor - and it was then published as an ordinary frame. The protocol has no BURST_HEADER handler,
+so the descriptor was dropped and its group arrived undeclared (no group size, rate, warm handoff, window
+anchor). It surfaced in the CFO change's frame-level A/B (measure_ack_fer `desc_light`, AWGN 3 dB, +3 Hz):
+the escalated demodulation, now at the link's CFO, salvaged descriptors the peek had failed, and the harness
+counted them lost (26 -> 22 of 60, certified prior).
+
+**What changed.** `consumeRecoveredBurstDescriptor` (`streaming_ofdm_decode.cpp`), called in
+`decodeCurrentFrame` after the frame's CFO settles: a decoded one-codeword BURST_HEADER in connected OFDM
+goes to `consumeBurstDescriptor` like the peek's, its arrival measured from its one-codeword end, and is never
+published.
+
+**Verification.** measure_ack_fer, the 156 descriptor/burst runs of the CFO A/B per arm (same arguments):
+`desc_light` AWGN 3 dB +3 Hz 22 -> 42 of 60 (certified prior) and 23 -> 48 (uncertified), -2 Hz 52 -> 55;
+against the build before the CFO change 26 -> 42 and 33 -> 48; burst frames equal; no run worse. CTest
+`StreamingConfig`, `Burst*`, `Descriptor*`, `RxEventStream`, `StreamingMcDpsk` 14/14.
+
 ## 2026-12-12: No decoder holds its ring lock while it takes the other's (INV-RX-LOCK-ORDER-001; ARCHITECTURE_PLAN B6)
 
 **What was broken.** A lock-order inventory of the receive path (every mutex, every nesting, which threads
@@ -87,6 +108,41 @@ for members weighted by time, channel quality for members).
 member's decoded bit, time and decoder; the binding's fading feed per kind) prints the same lines as the
 base build (timestamps aside); `ctest -LE slow` 237/237; replay corpus fingerprints identical to the base
 (`tools/replay_corpus.sh --compare`).
+
+## 2026-12-12: Every OFDM frame feeds the CFO tracker one reading, by one rule (BUG-CFO-INGEST-CLAMP, INV-CFO-FRAME-001; ARCHITECTURE_PLAN B5, Layer 5 slice 6)
+
+**What was broken.** The same quantity - the CFO a frame leaves the tracker at - had four rules. A
+control frame decoded on its first peek read its pilots' slope, stored it unclamped and certified it.
+Every data frame stored the demodulation CFO alone, clamped to 2 Hz per update. A lone data frame never
+certified. A control frame decoded by the lone path's fast path or 1-codeword salvage got the data rule
+and kept the failed full-length demodulation's walk. The 2 Hz clamp was the visible fault: the LTS stage
+may legally correct an uncertified prior by up to 4.8 Hz (the phantom bound), so a correct 4 Hz correction
+arrived as 2, and the next frame started 2 Hz off. A failed member's reading became the next member's CFO,
+and a frame demodulated twice moved 2 + 2 Hz.
+
+**What changed.** `frame_cfo::read` (`src/ofdm/frame_cfo.hpp`): the CFO the frame was demodulated at, plus
+its pilots' slope when the slope reads an error at the LTS stage's 3-sigma test; a decoded frame certifies
+the value when the slope certifies. `StreamingDecoder::takeFrameCfo` stores it at every site; a lone frame
+settles at the reading of the demodulation that decoded it (`settleDecodedFrameCfo`); a burst member feeds
+after its pre-decode, and a failed pre-decode moves nothing. `CFOTracker::ingestPilotCfo` stores the
+absolute value: no clamp (`kMaxPilotCFODriftHz` and `combinePilotCFO` deleted), one reading per frame
+however often the frame is demodulated.
+
+**Verification.**
+- CTest: `StreamingSignalPolicy` `test_pilot_cfo_update` (the reading, its certificate, the store);
+  `StreamingConfig` `test_uncertified_lts_correction_reaches_the_tracker` (4 Hz off, AWGN 10 dB: 4 then
+  6 of 6 frames leave the tracker at the link, both signs); the held-CFO checks judge decoded frames at
+  the link (seed 29: 9 -> 11 decoded of 12).
+- measure_ack_fer, 288 runs per arm (wideband and 500 Hz, AWGN 3-20 dB, Good 10, Moderate 20, priors -2 to
+  +10 Hz off, certified and uncertified), against the finest-reading fix it builds on: data frames 2519 ->
+  2582 decoded of 2640 (certified prior) and 2532 -> 2583 (uncertified); AWGN 3 dB at +3 Hz 12 -> 54 and
+  21 -> 56 of 60; burst frames 973 -> 976 and 1058 -> 1063 of 1104; step re-decodes about halved. Descriptors
+  2547 -> 2541 and 2568 -> 2556 of 2640: a descriptor recovered after a failed peek was published as a frame
+  (BUG-DESC-RECOVERED-PUBLISHED-AS-FRAME, fixed next).
+- GUI gate, 16 paired cases x 2 seeds (wideband AWGN 3/10/20, Good 5/10/20, Moderate 15, Poor 15; 500 Hz
+  AWGN 0/15, Good 10, Moderate 20; +-4 Hz CFO steps): 32/32 PASS both arms, total time 2251 -> 2246 s (-0.2 %).
+- SnrTruthOfdm: unchanged (the 500 Hz +39 dB cell reads -0.98 dB before and after, macOS; it predates
+  this change, BUG-OFDM-FFT-WINDOW-NO-CP-GUARD).
 
 ## 2026-12-12: ~StationCore clears the hooks it installed (INV-RX-SHUTDOWN-001)
 

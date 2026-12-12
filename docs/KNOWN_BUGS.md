@@ -75,6 +75,26 @@ BUG-GUI-RADIO-TX-CAPTURE-GAP (P1, fixed the same day, in KNOWN_BUGS_FIXED.md).
   rung; SnrTruthOfdm's channel rows moved mean |error| 0.31 -> 0.24 dB (45 / 43 rows). The first suspect
   (the members' LTS level per rung) changed with it: re-measure on the gate with that build too.
 
+### BUG-OFDM-FFT-WINDOW-NO-CP-GUARD (open, 2026-12-12; SnrTruthOfdmLinearTx on Windows) — P2: the FFT window starts at the timing lock, with no guard into the cyclic prefix
+
+- Evidence: CTest SnrTruthOfdmLinearTx, 500 Hz QPSK R1/2, E9 per-carrier decoding SNR at truth +39 dB:
+  -0.98 dB (macOS, sd 0.06) and -1.09 dB (Windows, sd 0.03; fails its 1.06 bound), on main 0205ee93 and
+  on 9bfce7b6 alike (not the CFO change); the +31 dB cell reads -0.47, the +23 dB cell -0.28. Noise-free
+  (noise -200 dB), the receiver's LTS-pair meter reads +38.4 / +45.3 dB in-band: the two LTS windows
+  differ by ~-40 dB with no noise at all. An uncommitted build of the low-crest LTS branch locked the same
+  bursts one sample earlier (160736 vs 160737) and read +139 dB noise-free, -0.43 dB at +39 dB.
+- Mechanism (from the code): `abs_fft_start = A + (T + s) * S + CP` (`src/ofdm/symbol_timing_contract.hpp`)
+  with A the matched-filter lock (`OFDMChirpWaveform::detectDataSync`): no advance into the CP. A lock one
+  sample late puts the next symbol's first sample - through the band filter's precursor - into the window;
+  for the LTS pair the second symbol's next is the data, the first's is the second's CP, so the pair
+  difference holds it and the meter counts it as noise; every data symbol carries the same ISI.
+- Consequence: an implementation floor near 45 dB in-band at 500 Hz: the SNR readings fall below the truth
+  from ~30 dB up, and the dense rungs lose ~0.1-0.4 dB of EVM at 25-30 dB.
+- Fix direction: advance every FFT window g samples into the CP, g from the lock's timing jitter and the
+  TX/RX filters' precursor span (a multiple of 1/B, the matched filter's main lobe), within the CP left
+  after the design delay spread; the channel estimate absorbs the phase ramp (same window for LTS and
+  data). Behaviour change: frame-level A/B on dense rungs + SnrTruthOfdm + GUI gate.
+
 ### BUG-OFDM-SNR-8PSK-LOW-END-HIGH (open, 2026-12-12; SnrTruthOfdm) — P3: wideband 8PSK R2/3's channel SNR reads ~+1.4 dB at a true 4 dB
 
 - Evidence: CTest SnrTruthOfdm's channel row for W 8PSK R2/3 at truth +3.9 dB: mean error +1.38 dB
