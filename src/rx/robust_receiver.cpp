@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 
 #include "base/units.hpp"
 #include "sync/chirp_level.hpp"
@@ -167,6 +168,17 @@ RxEvent RobustReceiver::decodeAt(const sync::ChirpDetection& chirp, std::size_t 
             .outcome = outcome};
 }
 
+namespace {
+
+// The frame's signal over its noise per used bin. A payload with no energy at all (digital silence:
+// a receiver fed zeros while its station keyed) carries no carrier: -inf, never 0/0.
+double carrierSnrDb(const phy::FrameQuality& quality) {
+    if (quality.noise_per_bin <= 0.0) return -std::numeric_limits<double>::infinity();
+    return dbFromPowerRatio(std::max(0.0, quality.signal_per_bin) / quality.noise_per_bin);
+}
+
+}  // namespace
+
 FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
                                       const phy::FrameQuality& quality) {
     // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
@@ -182,8 +194,7 @@ FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
     return {.start = chirp.start,
             .cfo_hz = chirp.cfo_hz + quality.residual_cfo_hz,
             .channel_snr_db = dbFromPowerRatio(power / noise_in_scale),
-            .carrier_snr_db =
-                dbFromPowerRatio(std::max(0.0, quality.signal_per_bin) / quality.noise_per_bin),
+            .carrier_snr_db = carrierSnrDb(quality),
             .chirp_strength = chirp.strength};
 }
 

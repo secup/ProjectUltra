@@ -11,7 +11,7 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength}`, one per
-    demodulated frame, decoded or not;
+    demodulated frame, decoded or not; `carrier_snr_db` is -inf when no payload symbol was heard;
   - `RxEvent {kind, modulation, code, info, evidence, outcome}`, kind `FrameDecoded` or
     `FrameFailed`.
 - `rx/robust_receiver.hpp`: `RobustShape {modulation, code}`, a frame the receiver may meet after
@@ -135,12 +135,18 @@ The receiver processes 13.7 s of audio in 0.06 s: about 230 times faster than re
 
 ## Tests
 
-`tests/rx/test_robust_receiver.cpp`, over the simulated air (`tests/rx/air.hpp`):
-every modulation decodes with its timing, CFO and SNR; the channel SNR at -10, 0, 20 and 40 dB
-on every frame, decoded or not, and at 30 dB behind frames clipped hard; the same events for pushes of 1, 777 and all samples; -40 and +10 dB
-receive gain; a recording that stops early; noise alone gives no event; memory bounded over 40 s;
+`tests/rx/test_robust_receiver.cpp`, over the simulated air (`tests/rx/air.hpp`), the frames
+built by tx as they are shipped (`tx::robustFrame`, peak control included):
+every modulation decodes with its timing, CFO and SNR, and so do both long Connect shapes; the
+channel SNR at -10, 0, 20 and 40 dB on every frame, decoded or not, and at 30 dB behind frames
+clipped hard; the same events for pushes of 1, 777 and all samples; -40 and +10 dB receive gain;
+a recording that stops early; a frame cut halfway by zeros reads the whole frame's carrier ratio,
+and a payload of zeros reads none (-inf, not 0 / 0); noise alone gives no event; memory bounded
+over 40 s;
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
-three times at -15 dB decodes only by joining receptions.
+three times at -15 dB decodes only by joining receptions. One frame's channel SNR is checked within
+4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
+scale errors of several dB.
 `tests/rx/test_copy_combiner.cpp`: different frames give z with mean 0 and variance 1 and never
 match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them.

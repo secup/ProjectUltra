@@ -18,7 +18,7 @@ struct FrameEvidence {
     SampleTime start;       // the frame's chirp: its up sweep's first sample in the stream
     double cfo_hz;          // the chirp's reading plus what the demodulator removed beyond it
     double channel_snr_db;  // the chirp's PEP over the noise in 3 kHz: the one SNR scale
-    double carrier_snr_db;  // the frame's signal over its noise, per used FFT bin
+    double carrier_snr_db;  // the frame's signal over its noise, per used FFT bin; -inf: none
     double chirp_strength;  // the detection's S * TB (its weaker sweep)
 };
 
@@ -29,7 +29,7 @@ enum class RxEventKind : std::uint8_t {
 
 struct RxEvent {
     RxEventKind kind;
-    Modulation modulation;  // decoded: the frame's; failed: the last one tried
+    Modulation modulation;  // decoded: the frame's; failed: the shape it read with most carrier
     fec::CodeSpec code;
     std::vector<std::uint8_t> info;  // decoded: the information block; failed: empty
     FrameEvidence evidence;          // the newest reception's

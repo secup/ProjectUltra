@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 #include "air.hpp"
@@ -9,6 +10,7 @@
 #include "check.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
+#include "sync/chirp_level.hpp"
 
 namespace ultra::rx {
 
@@ -26,6 +28,17 @@ constexpr std::array<RobustShape, 3> kShapes{
      {.modulation = Modulation::Dbpsk, .code = kShort},
      {.modulation = Modulation::Dqpsk, .code = kShortDqpsk}}};
 
+// The two long Connect shapes (docs/design/session.md): what an idle station listens for.
+constexpr fec::CodeSpec kLong{.info_bits = 320, .air_bits = 1296};
+constexpr std::array<RobustShape, 2> kConnectShapes{
+    {{.modulation = Modulation::Fsk16, .code = kLong},
+     {.modulation = Modulation::Dbpsk, .code = kLong}}};
+
+// A frame's channel SNR reading spreads by its noise reading's: 4 blocks of 51 bins in the chirp's
+// gaps, 204 complex degrees of freedom, 1 / sqrt(204) = 7 %, 0.3 dB (docs/design/sync.md). One
+// frame's reading is checked within 4 of that; a scale error (an offset) would be several dB.
+constexpr double kSnrReadingToleranceDb = 4.0 * 0.3;
+
 std::size_t samples(double seconds) {
     return static_cast<std::size_t>(seconds * kSampleRateHz);
 }
@@ -38,8 +51,9 @@ Transmission everyModulation() {
     return transmission;
 }
 
-std::vector<RxEvent> receive(const Transmission& sent, const Heard& heard, std::size_t chunk) {
-    RobustReceiver receiver(sync::kWideChirp, kShapes,
+std::vector<RxEvent> receive(const Transmission& sent, const Heard& heard, std::size_t chunk,
+                             std::span<const RobustShape> shapes = kShapes) {
+    RobustReceiver receiver(sync::kWideChirp, shapes,
                             {.accepts = test::sentBlock, .context = &sent.infos});
     std::vector<RxEvent> events;
     for (std::size_t at = 0; at < heard.audio.size(); at += chunk) {
@@ -64,7 +78,64 @@ ULTRA_TEST(decodesEveryRobustModulation) {
         const auto truth = static_cast<double>(sent.frame_starts[i] + heard.delay);
         CHECK_NEAR(static_cast<double>(events[i].evidence.start), truth, 2.0);
         CHECK_NEAR(events[i].evidence.cfo_hz, 37.0, 0.1);
-        CHECK_NEAR(events[i].evidence.channel_snr_db, 10.0, 0.5);
+        CHECK_NEAR(events[i].evidence.channel_snr_db, 10.0, kSnrReadingToleranceDb);
+    }
+}
+
+// The long Connect shapes give the same truth: each decodes, at its start, CFO and channel SNR.
+ULTRA_TEST(readsTheTruthOfTheConnectShapes) {
+    Transmission sent;
+    for (std::size_t i = 0; i < kConnectShapes.size(); ++i)
+        test::appendFrame(sent, kConnectShapes[i].modulation, kConnectShapes[i].code, 1.0, 20 + i);
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    const std::vector<RxEvent> events = receive(sent, heard, 4096, kConnectShapes);
+    CHECK(events.size() == kConnectShapes.size());
+    for (std::size_t i = 0; i < events.size() && i < kConnectShapes.size(); ++i) {
+        CHECK(events[i].kind == RxEventKind::FrameDecoded);
+        CHECK(events[i].modulation == kConnectShapes[i].modulation);
+        CHECK(events[i].info == sent.infos[i]);
+        const auto truth = static_cast<double>(sent.frame_starts[i] + heard.delay);
+        CHECK_NEAR(static_cast<double>(events[i].evidence.start), truth, 2.0);
+        CHECK_NEAR(events[i].evidence.cfo_hz, 37.0, 0.1);
+        CHECK_NEAR(events[i].evidence.channel_snr_db, 10.0, kSnrReadingToleranceDb);
+    }
+}
+
+// A receiver fed zeros from halfway through a frame (its own station keyed) reads the frame's
+// carrier ratio from what it heard, as the whole frame's within the reading's spread: silence never
+// counts as a quiet channel.
+ULTRA_TEST(aFrameCutBySilenceReadsItsHeardPart) {
+    Transmission sent;
+    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 30);
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    Heard cut = heard;
+    const std::size_t payload =
+        sent.frame_starts[0] + heard.delay + sync::dualChirp(sync::kWideChirp, 1.0).size();
+    std::fill(cut.audio.begin() + static_cast<std::ptrdiff_t>(payload + samples(0.85)),
+              cut.audio.end(), 0.0F);
+    const std::vector<RxEvent> whole = receive(sent, heard, 4096);
+    const std::vector<RxEvent> part = receive(sent, cut, 4096);
+    CHECK(whole.size() == 1 && part.size() == 1);
+    if (whole.size() == 1 && part.size() == 1)
+        CHECK_NEAR(part[0].evidence.carrier_snr_db, whole[0].evidence.carrier_snr_db, 1.0);
+}
+
+// A receiver fed zeros from the end of the chirp's noise reading on hears no payload symbol at all:
+// the frame is reported failed with no carrier (-inf, never 0 / 0) and the chirp's channel SNR.
+ULTRA_TEST(aSilentPayloadReadsNoCarrier) {
+    Transmission sent;
+    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 31);
+    Heard heard = test::overTheAir(sent.audio, Air{});
+    const std::size_t payload =
+        sent.frame_starts[0] + heard.delay + sync::dualChirp(sync::kWideChirp, 1.0).size();
+    std::fill(heard.audio.begin() + static_cast<std::ptrdiff_t>(payload - sync::kGapGuardSamples),
+              heard.audio.end(), 0.0F);
+    const std::vector<RxEvent> events = receive(sent, heard, 4096);
+    CHECK(events.size() == 1);
+    for (const RxEvent& event : events) {
+        CHECK(event.kind == RxEventKind::FrameFailed);
+        CHECK(std::isinf(event.evidence.carrier_snr_db) && event.evidence.carrier_snr_db < 0.0);
+        CHECK_NEAR(event.evidence.channel_snr_db, 10.0, kSnrReadingToleranceDb);
     }
 }
 
@@ -76,7 +147,7 @@ ULTRA_TEST(readsTheChannelSnrOnTheOneScale) {
         const std::vector<RxEvent> events = receive(sent, heard, 4096);
         CHECK(events.size() == kShapes.size());
         for (const RxEvent& event : events)
-            CHECK_NEAR(event.evidence.channel_snr_db, snr_db, 0.5);
+            CHECK_NEAR(event.evidence.channel_snr_db, snr_db, kSnrReadingToleranceDb);
     }
 }
 
@@ -97,7 +168,7 @@ ULTRA_TEST(theFramesOwnDistortionIsNotChannelNoise) {
     CHECK(events.size() == kShapes.size());
     for (const RxEvent& event : events) {
         CHECK(event.kind == RxEventKind::FrameDecoded);
-        CHECK_NEAR(event.evidence.channel_snr_db, 30.0, 0.5);
+        CHECK_NEAR(event.evidence.channel_snr_db, 30.0, kSnrReadingToleranceDb);
     }
 }
 
@@ -157,7 +228,7 @@ ULTRA_TEST(hearsAnyLevel) {
         CHECK(events.size() == kShapes.size());
         for (const RxEvent& event : events) {
             CHECK(event.kind == RxEventKind::FrameDecoded);
-            CHECK_NEAR(event.evidence.channel_snr_db, 10.0, 0.5);
+            CHECK_NEAR(event.evidence.channel_snr_db, 10.0, kSnrReadingToleranceDb);
         }
     }
 }
