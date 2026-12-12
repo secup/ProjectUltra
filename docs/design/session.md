@@ -122,11 +122,16 @@ The DBPSK fast connect (320/648) is in no list: nothing sends it without a PING'
 `session::CallControl` is a pure step machine: no audio, no threads, no clock of its own. The
 engine's control step feeds it and carries out what it asks.
 
-- **In:** `call(peer)`, `hangUp()`, `takeCalls(bool)` from the operator; each decoded `RxEvent`
-  (control opens and parses its block with `wire`); each `audio::KeyDownReport`; and
-  `advance(decided_through)`, `rx`'s `decidedThrough()`, which is the only clock it reads.
-- **Out:** `tx::TxJob`s to submit (with `not_before`); the acceptance and shapes `rx` should use
-  from a given sample on; `StationEvent`s for the operator.
+- **In:** `call(peer)`, `hangUp()`, `takeCalls(bool)` from the operator; `heard(Heard)`, each
+  decoded control frame parsed, with its modulation and chirp start; `sent(Sent)`, each
+  `audio::KeyDownReport` as its frame end and hears-again (session may not depend on audio); and
+  `advance(decided_through)`, `rx`'s `decidedThrough()`, the only clock it reads.
+- **Settings:** the station's callsign, the back-off seed, the attempts per call (6), its own
+  deaf-after (Playout's bound, announced in its frames) and the reply slack
+  (`C_max + K_max + 1024 + delay`, from the engine).
+- **Out:** `tx::TxJob`s to submit, each a `tx::controlTxFrame` with its `not_before`;
+  `acceptance()`, what `rx` should accept (none, first contact, or the peer's pair key; always the
+  long control frames on 16-FSK and DBPSK); `CallEvent`s for the operator.
 - **Deterministic:** the back-off slot comes from a `SplitMix64` seeded by the station, so a
   simulated run replays exactly.
 
@@ -137,9 +142,10 @@ engine's control step feeds it and carries out what it asks.
 | Calling B | ConnectAck from B, my seq | Connected |
 | Calling B | `decidedThrough() > D`, no ACK | the identical Connect in a back-off slot, or CallFailed after the last |
 | Calling B | Connect from B (both called) | the lower hash answers it (Answered), the higher keeps Calling |
-| Answered A | A's Connect again, same seq | the identical ConnectAck (A missed it) |
-| Answered A | A's Connect, a new seq | a new call: answer it |
+| Answered or Connected, A | A's Connect again, same seq | the identical ConnectAck after it (A missed it) |
+| Answered or Connected, A | A's Connect, a new seq | a new call: answer it |
 | Answered A | its ConnectAck has left the air | Connected |
+| any but Idle | Disconnect from the peer | Disconnected, Idle |
 | any | `hangUp()` | Disconnect, Idle (M3: acknowledged) |
 
 The answerer reports Connected once its ConnectAck is on the air: A may not have heard it, and A's
