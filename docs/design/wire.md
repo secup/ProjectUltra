@@ -1,0 +1,137 @@
+# wire
+
+## Purpose
+
+Every on-air frame format in one place:
+- the information block that carries a frame (whitening and CRC);
+- station addressing and the CRC seed;
+- every control frame kind as typed fields;
+- the data frame;
+- the tone ACK word;
+- the wire version.
+
+`wire` does no DSP and chooses no code. It produces and checks the bytes `fec` encodes. Nothing
+outside `wire` reads or writes frame bytes.
+
+## Interface
+
+- **`wire/station.hpp`:** `kWireVersion`, `Callsign` and `makeCallsign`, `StationHash` (24 bits; 0 and
+  0xFFFFFF reserved), `hashCallsign` and `pairKey(from, to)`.
+- **`wire/info_block.hpp`:**
+  - `sealInfoBlock(content, key, block)` and `openInfoBlock`;
+  - `infoBlockAccepts(block, &key)`, which fits `fec::InfoCheck`;
+  - `keyOfBlock`.
+- **`base/rung.hpp`:** `RungCode`, the 5-bit index into the rung catalog (used, not defined, here).
+- **`wire/control_frame.hpp`:**
+  - `ControlFrame {seq, from, to, body}`;
+  - `FrameBody`, a variant of one struct per kind: Connect, ConnectAck, Ident, ConnectNak, ModeChange,
+    Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor;
+  - `controlContentBytes`, `packControl`, `parseControl`.
+- **`wire/data_frame.hpp`:** `DataHeader`, `dataCapacityBytes`, `packData`, `parseData`.
+- **`wire/ack_word.hpp`:** `AckWord`, `encodeAck(word, key)` (60 coded bits) and
+  `decodeAck(llrs, key)`.
+
+## Layouts
+
+Multi-byte fields are big-endian. A frame's content is whitened (a SplitMix64 byte stream with a
+fixed seed, the same for every frame), then followed by `CRC-32C(whitened content) XOR key`.
+
+**Control frames.** A short frame is 16 bytes: with its CRC, 160 of LDPC R1/4's 162 information bits.
+Connect, ConnectAck and Ident are long frames of 36 bytes, which go as 2 x R1/4 or 1 x R1/2.
+
+| Bytes | Field |
+| --- | --- |
+| 0 | kind (the variant index) |
+| 1-2 | seq |
+| 3-5 | from |
+| 6-8 | to |
+| 9-15 | short frame: the kind's fields |
+| 9-18 | long frame: the callsign, upper case, NUL-padded |
+| 19-35 | long frame: the kind's fields |
+
+Kind fields, in order, one byte each unless noted:
+
+- **Connect:** waveform mask, forced rung, forced codewords, TX release (10 ms).
+- **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, TX release.
+- **Ident:** none.
+- **ConnectNak:** reason.
+- **ModeChange:** rung, codewords, SNR, reason.
+- **Descriptor:** frames, codewords, rung, flags (bit 0: full anchor), window base and move epoch
+  (2: bits 0-12, 13-14).
+- **Disconnect, TurnOver, TurnRequest and FileCancel:** none.
+
+Unused bytes are zero, and a parse rejects any that aren't. Data acknowledgements are the tone
+ACK's; a control frame that needs acknowledging gets its kind with the `link` flow that needs it.
+
+**The descriptor** is an ordinary short frame, seeded with the session's pair key like every other.
+Its receiver already knows bytes 0-8 (kind, both stations; seq is 0), and those 72 bits are
+pinned in a weak decode. A frame of another session cannot pass as this session's burst. A monitor
+learns the stations from the Connect, or recovers the key with `keyOfBlock`.
+
+**Data frame** (one turbo codeword):
+
+| Bytes | Field |
+| --- | --- |
+| 0 | bit 0 last of turn, bit 1 epoch rebase, bit 2 partial, bits 6-7 move epoch |
+| 1-2 | seq |
+| 3 | index (high nibble), count - 1 (low nibble) |
+| 4.. | payload |
+
+A partial frame's payload ends with 0x80 and zeros. Three R1/4 codewords' worth (60 information
+bytes) carry 52 payload bytes.
+
+**Tone ACK word** (44 bits, LSB-first):
+
+| Bits | Field |
+| --- | --- |
+| 0-5 | group |
+| 6-21 | frame mask |
+| 22 | type |
+| 23-34 | CRC-12 |
+| 35-39 | rung |
+| 40-41 | drive |
+| 42-43 | move epoch |
+
+The CRC-12 (polynomial 0x80F) runs over the key's 4 bytes, then the other 32 bits. The word is coded
+as four (15, 11) Hamming blocks, 11 bits each.
+
+## Invariants
+
+- **Every CRC is seeded with the pair key:** control and data frames, the descriptor and the tone ACK.
+  `pairKey(from, to)` mixes both hashes, the direction and `kWireVersion` through the SplitMix64
+  finaliser. A frame of another session, direction or version fails like noise: 2^-32 for frames,
+  2^-12 for the ACK. There are no magic bytes.
+- **The version rides every frame in its CRC seed.** A frame of another version fails like noise, so
+  no frame spends a field on it.
+- **One information-block layout** for every coded frame, and one whitening sequence.
+- **Typed fields only.** `link` and `session` build and read structs; `wire` packs them and
+  range-checks them. A parse rejects any field out of range and any nonzero unused byte.
+- **`wire` carries a rung only as a `RungCode`.** The catalog that gives it meaning is `base`'s.
+- **No meaning is overloaded.** Every flag and field means one thing.
+
+## Physics relied on
+
+- **CRC-32C** (Castagnoli) has Hamming distance 6 up to 5,243 bits, so it detects every pattern of
+  up to 5 errors in any control frame and in data blocks up to that size; beyond it, distance 4 to
+  2^31 bits. Its false accept on noise is 2^-32.
+- **The tone ACK's soft decode:** maximum likelihood over each (15, 11) block's 2048 codewords
+  (minimum distance 3) picks the codeword with the largest LLR correlation. It gains about 2 dB over
+  hard-decision single-error correction at the link's floor. The CRC-12 then rejects 1 - 2^-12 of
+  miscorrected words. The ACK's reliability is measured on the modem, never assumed from this.
+- **Whitening** gives every frame random-looking content, so no repeated payload builds a peaky
+  OFDM symbol.
+
+## Tests
+
+`tests/wire/`:
+
+- **Round trips:** pack, parse and pack again for every kind and field range; rejection of each
+  out-of-range field, of nonzero unused bytes, and of malformed padding.
+- **Pinned vectors:** the whitening stream, the CRC-32C check value, the pair key of known callsigns,
+  and one sealed block per frame shape.
+- **Seed separation:** a block sealed for (A to B) is refused for (B to A), for another pair, and
+  under another version; the same holds for the ACK word; `keyOfBlock` recovers the key of a sealed
+  block.
+- **Tone ACK:** a noiseless round trip for every field value; any single error per block is
+  corrected; the soft decode's word error rate beats hard decoding on BPSK/AWGN by the expected
+  margin.
