@@ -38,9 +38,10 @@ class DpskDemodulator {
 
     // Soft bits (positive: 0) for the data symbols on `grid`, whose first symbol is the
     // reference: llrs.size() must be dpskBitsPerSymbol * (grid.count - 1). The frame is read
-    // after mixing by -cfo_hz, then by the residual CFO its own symbols show.
+    // after mixing by -cfo_hz, then (Remove) by the residual CFO its own symbols show.
     FrameQuality demodulate(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
-                            double cfo_hz, std::span<float> llrs);
+                            double cfo_hz, std::span<float> llrs,
+                            ResidualCfo residual = ResidualCfo::Remove);
 
    private:
     // Every carrier's bin in every symbol, and the frame's noise per bin.

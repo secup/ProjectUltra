@@ -37,7 +37,9 @@ One object per received stream. Each `push`:
    distortion. An FFT bin of N samples holds N times one sample's noise variance.
 5. **Decode.** `fec::Codec::decode` with the caller's `InfoCheck`. The first shape it accepts
    ends the candidate with `FrameDecoded`.
-6. **Recover.** Nothing yet: each hypothesis joins with its measured win rate and CPU budget.
+6. **Recover.** Each hypothesis is bounded and stays only while its measured win rate pays its
+   CPU (below). Today there is one: a DPSK frame refused after removing a residual CFO is decoded
+   once more at the chirp's own CFO.
 7. **Emit.** A candidate no shape decodes ends with `FrameFailed`, carrying the attempt whose
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false
    chirp costs one decode per shape and never a false frame.
@@ -53,6 +55,27 @@ trimmed in amortised blocks, so it holds at most twice that: about 12 s with 3.5
 
 **No absolute level.** Detection, demodulation and decoding are ratios; the test runs at -40 and
 +10 dB receive gain.
+
+## Recovery: the chirp's CFO
+
+DPSK removes the residual CFO its own symbols show (z^M, docs/design/phy.md): on multipath the
+chirp's CFO carries a phantom of up to 2.4 Hz (Moderate) or 4.8 Hz (Poor), which the residual
+takes out. At a low SNR the reading is noise anywhere in the unambiguous range (+-5.9 Hz for
+DQPSK) and turns every step by up to its decision margin; no gate on the reading alone serves
+both cases (phy.md's table). The CRC does: a refused frame is read once more at the chirp's CFO,
+and kept only if it decodes. One extra decode, on DPSK frames that failed and had a residual.
+
+`frame_probe sim`, 20 frames per shape and point, seed 5, without and with the recovery:
+
+| Channel | DQPSK | DBPSK fast connect | DBPSK control |
+| --- | --- | --- | --- |
+| AWGN -1 dB | 2 -> 5 | 1 -> 1 | 20 -> 20 |
+| AWGN 0 dB | 9 -> 17 | 19 -> 19 | 20 -> 20 |
+| AWGN 1 dB | 17 -> 20 | 20 -> 20 | 20 -> 20 |
+| Good 0 dB | 10 -> 12 | 7 -> 8 | 13 -> 14 |
+| Good 3, Moderate 3 and 6, Poor 6 dB | unchanged | unchanged | unchanged |
+
+About 1 dB on DQPSK's floor on AWGN, nothing lost anywhere (only failures are retried).
 
 ## Measured (sim, Release, Apple M-series)
 
@@ -76,4 +99,5 @@ The receiver processes 13.7 s of audio in 0.06 s: about 230 times faster than re
 `tests/rx/test_robust_receiver.cpp`, over the simulated air (`tests/rx/air.hpp`):
 every modulation decodes with its timing, CFO and SNR; the channel SNR at -10, 0, 20 and 40 dB
 on every frame, decoded or not, and at 30 dB behind frames clipped hard; the same events for pushes of 1, 777 and all samples; -40 and +10 dB
-receive gain; a recording that stops early; noise alone gives no event; memory bounded over 40 s.
+receive gain; a recording that stops early; noise alone gives no event; memory bounded over 40 s;
+ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without).

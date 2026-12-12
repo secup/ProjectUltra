@@ -20,15 +20,16 @@ std::size_t robustSymbols(Modulation modulation, std::size_t air_bits) {
     return air_bits / robustBitsPerSymbol(modulation) + reference;
 }
 
-FrameQuality RobustDemodulator::demodulate(Modulation modulation,
-                                           std::span<const dsp::Complex> analytic, double first,
-                                           double cfo_hz, std::span<float> llrs) {
-    const SymbolGrid grid{.first = first,
+FrameQuality RobustDemodulator::demodulate(const RobustRead& read,
+                                           std::span<const dsp::Complex> analytic,
+                                           std::span<float> llrs) {
+    const SymbolGrid grid{.first = read.first,
                           .stride = static_cast<double>(kRobustSymbolSamples),
-                          .count = robustSymbols(modulation, llrs.size())};
-    if (modulation == Modulation::Fsk16) return fsk16_.demodulate(analytic, grid, cfo_hz, llrs);
-    DpskDemodulator& dpsk = modulation == Modulation::Dbpsk ? dbpsk_ : dqpsk_;
-    return dpsk.demodulate(analytic, grid, cfo_hz, llrs);
+                          .count = robustSymbols(read.modulation, llrs.size())};
+    if (read.modulation == Modulation::Fsk16)
+        return fsk16_.demodulate(analytic, grid, read.cfo_hz, llrs);
+    DpskDemodulator& dpsk = read.modulation == Modulation::Dbpsk ? dbpsk_ : dqpsk_;
+    return dpsk.demodulate(analytic, grid, read.cfo_hz, llrs, read.residual);
 }
 
 }  // namespace ultra::phy

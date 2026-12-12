@@ -96,11 +96,11 @@ DpskDemodulator::DpskDemodulator(Modulation modulation)
 
 FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
                                          const SymbolGrid& grid, double cfo_hz,
-                                         std::span<float> llrs) {
+                                         std::span<float> llrs, ResidualCfo residual) {
     assert(grid.count >= 1 && llrs.size() == dpskBitsPerSymbol(modulation_) * (grid.count - 1));
     std::ranges::fill(llrs, 0.0f);
     measure(analytic, grid, cfo_hz);
-    const double residual_hz = residualCfoHz(grid);
+    const double residual_hz = residual == ResidualCfo::Remove ? residualCfoHz(grid) : 0.0;
     if (residual_hz != 0.0) measure(analytic, grid, cfo_hz + residual_hz);
     // Each carrier's law over the frame: a carrier in a fade weighs less.
     std::array<EnergyMoments, kDpskCarriers> moments{};
