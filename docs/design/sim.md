@@ -198,5 +198,7 @@ its audio's crossing in the same direction at 0 and +-100 ppm (the check refuses
 shifted and reversed audio), an output buffer of 1237 and 9600 samples leaving the PTT line the
 unbuffered card's sample for sample and the buffer silent while each edge's audio crossing comes
 the buffer later (scaled by the clock, within 1.5 samples), as many callbacks run as unbuffered
-(within one; delaying the PTT with the audio fails it), a monitor hearing two senders on
-independent paths, and the same seed giving the same air; the truth tests (Truth).
+(within one; delaying the PTT with the audio fails it), a one-sample period at +-100 ppm whose
+every air sample carries the PTT of the callback at its card position through three skipped
+periods, buffered or not (retiring an unissued period fails its assert), a monitor hearing two
+senders on independent paths, and the same seed giving the same air; the truth tests (Truth).

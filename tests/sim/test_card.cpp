@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -157,6 +158,53 @@ ULTRA_TEST(outputLatencyDelaysTheAudioNotThePtt) {
                   buffered.periods <= unbuffered.periods + 1);
             checkAudioDelayedPttNot(unbuffered, buffered,
                                     static_cast<double>(latency) / (1.0 + ppm * 1e-6));
+        }
+    }
+}
+
+namespace {
+
+// Keys period n by a hash of n, so a sample stamped with another period's PTT shows.
+class HashedPtt : public CardClient {
+   public:
+    static bool pttOf(std::size_t period) {
+        return (static_cast<std::uint64_t>(period) * 0x9E3779B97F4A7C15ULL) >> 63 != 0;
+    }
+    bool period(std::span<const float> /*heard*/, std::span<float> played) override {
+        std::fill(played.begin(), played.end(), 0.0F);
+        return pttOf(count_++);
+    }
+
+   private:
+    std::size_t count_ = 0;
+};
+
+}  // namespace
+
+// A one-sample period at +100 ppm skips a period: air sample 10,000 plays card position 10,001,
+// whose callback has not run when sample 9,999's has. Every air sample still carries the PTT of
+// the callback at its card position, through three skips, buffered output or not.
+ULTRA_TEST(aOneSamplePeriodKeepsEveryPttAcrossSkips) {
+    for (const double ppm : {100.0, -100.0}) {
+        for (const std::size_t latency : {std::size_t{0}, std::size_t{1237}}) {
+            HashedPtt client;
+            VirtualCard card(
+                {.clock_ppm = ppm, .period_samples = 1, .output_latency_samples = latency}, client);
+            const std::size_t samples = 30'010;
+            std::vector<PlayedSample> air(samples);
+            const std::vector<float> silence(1, 0.0F);
+            for (std::size_t m = 0; m < samples; ++m) {
+                card.hear(silence);
+                card.play(std::span(air).subspan(m, 1));
+            }
+            const double step = 1.0 + ppm * 1e-6;
+            std::size_t wrong = 0;
+            for (std::size_t m = 0; m < samples; ++m) {
+                const auto position =
+                    static_cast<std::size_t>(std::floor(static_cast<double>(m) * step));
+                wrong += air[m].ptt != HashedPtt::pttOf(position) ? 1 : 0;
+            }
+            CHECK(wrong == 0);
         }
     }
 }

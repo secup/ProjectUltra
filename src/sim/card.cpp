@@ -1,5 +1,6 @@
 #include "sim/card.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <span>
@@ -73,7 +74,11 @@ void VirtualCard::stamp() {
         unkeyed_.pop_front();
         ++air_stamped_;
     }
-    while (first_ptt_period_ < period_of(air_stamped_)) {
+    // Retire the periods behind the next sample, but only those issued: a one-sample period at a
+    // fast clock skips one (position 10,000 to 10,002), and the next sample's may not have run.
+    const std::size_t behind = std::min(periods_, period_of(air_stamped_));
+    while (first_ptt_period_ < behind) {
+        assert(!ptt_.empty());
         ptt_.pop_front();
         ++first_ptt_period_;
     }
