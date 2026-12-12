@@ -2654,7 +2654,7 @@ after two silent rounds fired the collapse escape on the trough's rounds; a cros
 **Test:** `EvmRateSelector`, `WaveformFollow` (`test_first_ofdm_group_climbs_one_rung`,
 `test_escape_needs_the_peer_heard`).
 
-### INV-THREAD-001: state shared between the engine's threads is atomic or locked (2026-11-12)
+### INV-THREAD-003: state shared between the engine's threads is atomic or locked (2026-11-12; numbered INV-THREAD-001 until 2026-12-12, a duplicate of the feed/decode buffer rule)
 **Rule:** the receiving engine runs one decode thread per decoder (two under dual-listen), the GUI's
 main thread (protocol tick, mode changes, TX) and its render reads. Anything two of them touch is an
 atomic or is read and written under one mutex; a lazily built table is built by `std::call_once`
