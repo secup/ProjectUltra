@@ -1,9 +1,11 @@
 # Function size and shape limits (docs/SPEC.md, standards 9-10), enforced in CI on every
 # translation unit. The file length limit and the layering are tools/check_standards.py's.
+# Fixed random seeds are required, not a hazard: every result names the seeds that reproduce it.
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-random-generator-seed,
   readability-function-size,
   readability-identifier-naming,
   modernize-use-override,

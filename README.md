@@ -22,13 +22,16 @@ TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy.
 | `src/<module>/` | One directory per module; `cmake/modules.txt` lists the modules and what each may depend on |
 | `tests/<module>/` | That module's tests, one executable per module (`tests/check.hpp` is the harness) |
 | `tools/` | The standards checker and measurement tools |
+| `thirdparty/` | PocketFFT, under its own licence |
 | `docs/SPEC.md` | The specification |
 | `docs/design/<module>.md` | One design note per module |
 | `docs/decisions.md` | One line per decision, with its measurement |
 
 ## Milestone
 
-**M0 Foundations** (in progress): layout, CMake, CI on three platforms, the standards linter.
+- **M0 Foundations**: done (layout, CMake, CI on three platforms, the standards linter).
+- **M1 Measurement first**: in progress (`dsp`, then `sim`: channel models, channel server,
+  virtual sound device, TX/PA model, truth harness).
 
 ## Owners
 
@@ -37,5 +40,5 @@ the other side reviews them before implementation starts.
 
 | Module | Owner |
 | --- | --- |
-| `base`, `sim`, `sync`, `phy`, `rx`, `rate`, `tools` | Mac |
+| `base`, `dsp`, `sim`, `sync`, `phy`, `rx`, `rate`, `tools` | Mac |
 | `audio`, `fec`, `wire`, `tx`, `link`, `session`, `engine`, `app` | Windows |
