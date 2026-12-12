@@ -3266,6 +3266,27 @@ evidence.
 CRC credit, unique names); the CFO-step tests require the ledger's OFDM CFO-step rows to equal the decoder's
 own re-decode and adopted-step counters, failed and passed.
 
+### INV-RX-HYPOTHESIS-002: a hypothesis is decided once per frame (2026-12-12)
+**Rule:** a hypothesis that reads only the frame's own audio - another rung, another CFO, another codeword
+count - gives the same answer every time it is tried on the same audio, so it is demodulated once per
+frame, whatever the slice stage that reaches it. The MC-DPSK first frame keeps its decided set per frame
+(`StreamingDecoder::mcDpskTriedForFrame`, keyed on the frame's stream position): the header at the held
+CFO per other rung once the slice held that rung's first codeword, the compact frame at the held CFO per
+other rung once the slice held that rung's frame at every codeword-count hypothesis, the CFO-step header,
+the CFO-step compact frame per rung. A rung whose compact frame fits the slice at no hypothesis is not
+demodulated at all (`mcdpsk_frame::decode` refuses fewer LLRs than the frame's air bits). A search that
+demodulated nothing restores nothing and leaves no ledger attempt (`HypothesisAttempt::cancel`). A longer
+slice re-tries only what it newly holds.
+
+**Why:** a first frame is re-sliced up to five times as its audio arrives (the slice stages), and each
+stage ran every rung search again on audio the last stage had already read: in the replay corpus the
+held-CFO rung searches cost ~11 s of decode-thread time for no frame (INV-RX-HYPOTHESIS-001's ledger);
+deciding each once cut that to ~3.3 s (-71 %) with every bundle decoding the same frames.
+
+**Test:** the replay corpus (`tools/replay_corpus.sh --compare`: IDENTICAL; `hypotheses.txt`: the rung
+families' attempts and time); CTest `StreamingMCDPSK` / `MCDPSKCfoStep` / `MCDPSKFrame` (the rung switch and
+CFO-step decodes it must keep).
+
 ### INV-MFSK-TONE-TEMPORAL-001: the 16-FSK temporal fading term is each tone's variation about its own mean (2026-12-11)
 **Rule:** `updateMfskFadingIndices` (`src/psk/multi_carrier_dpsk.cpp`) measures the temporal term on the decided
 tone's power E about EACH TONE'S OWN MEAN, pooled over the tones (confident symbols, posterior >= 0.9):

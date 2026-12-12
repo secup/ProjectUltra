@@ -584,16 +584,24 @@ bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& fr
     };
     const Modulation configured = mc->getModulation();
     const SampleSpan frame(frame_buffer.data(), frame_buffer.size());
-    for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
-        if (alt == configured) {
+    uint32_t& tried = mcDpskTriedForFrame();
+    bool moved = false;  // the waveform left the configured rung or CFO
+    const auto& rungs = protocol::connection_policy::kMcDpskRungModulations;
+    for (size_t ri = 0; ri < std::size(rungs); ++ri) {
+        const Modulation alt = rungs[ri];
+        const uint32_t held_bit = 1u << (kMcTriedHeldHeaderShift + ri);
+        if (alt == configured || (tried & held_bit) != 0) {
             continue;
         }
         mc->configure(alt, code_rate_);
         mc->setFrequencyOffset(decode_cfo);
+        moved = true;
         if (!processWaveformForCodewords(frame, 1)) {
             continue;
         }
         std::vector<float> alt_bits = mc->getSoftBits();
+        // Decided once the slice held this rung's whole first codeword (the header).
+        if (alt_bits.size() >= v2::LDPC_CODEWORD_BITS) tried |= held_bit;
         if (mcDpskCw0IsFrameHeader(alt_bits, code_rate_)) {
             LOG_MODEM(INFO, "[%s] MC-DPSK first frame decodes at %s (configured %s): "
                       "the sender changed constellation",
@@ -610,19 +618,15 @@ bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& fr
     // A one-codeword frame fits the first slice stage, so the header is looked for at the
     // hypothesis once per frame (bit 31 of the frame's tried set).
     constexpr uint32_t kHeaderTriedBit = 1u << 31;
-    const size_t frame_key = static_cast<size_t>(current_frame_stream_pos_);
-    if (mc_step_tried_sync_abs_ != frame_key) {
-        mc_step_tried_sync_abs_ = frame_key;
-        mc_step_tried_rungs_ = 0;
-    }
     if (const float step_cfo = mcDpskCfoStepHypothesisHz(decode_cfo);
         step_cfo_used != nullptr && std::isfinite(step_cfo) &&
-        (mc_step_tried_rungs_ & kHeaderTriedBit) == 0) {
-        mc_step_tried_rungs_ |= kHeaderTriedBit;
+        (tried & kHeaderTriedBit) == 0) {
+        tried |= kHeaderTriedBit;
         ++cfo_step_redecodes_;
         for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
             mc->configure(alt, code_rate_);
             mc->setFrequencyOffset(step_cfo);
+            moved = true;
             if (!processWaveformForCodewords(frame, 1)) {
                 continue;
             }
@@ -638,11 +642,24 @@ bool StreamingDecoder::decodeMcDpskFrameAtOtherRung(const std::vector<float>& fr
             }
         }
     }
+    if (!moved) {
+        attempt.cancel();  // every hypothesis already decided for this frame: nothing demodulated
+        return false;
+    }
     mc->configure(configured, code_rate_);
     mc->setFrequencyOffset(decode_cfo);
     processWaveformForCodewords(frame, 1);
     soft_bits = mc->getSoftBits();
     return false;
+}
+
+uint32_t& StreamingDecoder::mcDpskTriedForFrame() {
+    const size_t frame_key = static_cast<size_t>(current_frame_stream_pos_);
+    if (mc_step_tried_sync_abs_ != frame_key) {
+        mc_step_tried_sync_abs_ = frame_key;
+        mc_step_tried_rungs_ = 0;
+    }
+    return mc_step_tried_rungs_;
 }
 
 bool StreamingDecoder::mcDpskFirstFrameLostWithData(const std::vector<float>& frame_buffer,
@@ -1154,17 +1171,43 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     }
     const Modulation configured = mc->getModulation();
     const SampleSpan frame(frame_buffer.data(), frame_buffer.size());
+    uint32_t& tried = mcDpskTriedForFrame();
+    bool moved = false;  // the waveform left the configured rung or CFO
+    // A rung's compact frame decodes only from a slice that holds it (training + reference + its
+    // data symbols: one symbol short leaves fewer LLRs than the frame's air bits, and
+    // mcdpsk_frame::decode refuses), so a rung whose frame fits at no geometry is not demodulated,
+    // and one that fits at every geometry is decided for the frame.
+    auto fits = [&](Modulation m, int cw) {
+        return frame_buffer.size() >=
+               static_cast<size_t>(std::max(0, mc->getCompactFrameSamplesAt(m, cw)));
+    };
+    auto holdsEveryGeometry = [&](Modulation m) {
+        for (const int cw : codeword_hypotheses) if (!fits(m, cw)) return false;
+        return true;
+    };
+    auto holdsAnyGeometry = [&](Modulation m) {
+        for (const int cw : codeword_hypotheses) if (fits(m, cw)) return true;
+        return false;
+    };
     std::optional<HypothesisAttempt> other_rung;
     other_rung.emplace(hypotheses_, Hypothesis::McCompactOtherRung);
-    for (const Modulation alt : protocol::connection_policy::kMcDpskRungModulations) {
-        if (alt == configured) {
+    bool other_rung_tried = false;
+    const auto& held_rungs = protocol::connection_policy::kMcDpskRungModulations;
+    for (size_t ri = 0; ri < std::size(held_rungs); ++ri) {
+        const Modulation alt = held_rungs[ri];
+        const uint32_t held_bit = 1u << (kMcTriedHeldCompactShift + ri);
+        if (alt == configured || (tried & held_bit) != 0 || !holdsAnyGeometry(alt)) {
             continue;
         }
+        const bool decides = holdsEveryGeometry(alt);
         mc->configure(alt, code_rate_);
         mc->setFrequencyOffset(decode_cfo);
+        moved = true;
+        other_rung_tried = true;
         if (!processWaveformForCodewords(frame, 1)) {
             continue;
         }
+        if (decides) tried |= held_bit;
         std::vector<float> alt_bits = mc->getSoftBits();
         decoded = attempt(alt_bits, decoded_cw);
         if (decoded.ok) {
@@ -1187,29 +1230,25 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
     // rung's whole frame (before that the held attempt at the expected rung proved nothing, and a
     // frame that will decode there must never pay); each rung is then demodulated at the hypothesis
     // once per frame, whatever the slice stage (a rung whose frame does not fit yet waits).
+    if (!other_rung_tried) other_rung->cancel();
     other_rung.reset();
     const bool configured_frame_seen =
         frame_buffer.size() >=
         static_cast<size_t>(std::max(0, mc->getCompactFrameSamplesAt(configured, configured_cw)));
     if (const float step_cfo = mcDpskCfoStepHypothesisHz(decode_cfo);
         configured_frame_seen && std::isfinite(step_cfo)) {
-        const size_t frame_key = static_cast<size_t>(current_frame_stream_pos_);
-        if (mc_step_tried_sync_abs_ != frame_key) {
-            mc_step_tried_sync_abs_ = frame_key;
-            mc_step_tried_rungs_ = 0;
-        }
         bool counted = false;
         std::optional<HypothesisAttempt> step_attempt;
         const auto& rungs = protocol::connection_policy::kMcDpskRungModulations;
         for (size_t ri = 0; ri < std::size(rungs); ++ri) {
             const Modulation alt = rungs[ri];
             const uint32_t bit = 1u << ri;
-            if ((mc_step_tried_rungs_ & bit) != 0 ||
+            if ((tried & bit) != 0 ||
                 frame_buffer.size() <
                     static_cast<size_t>(std::max(0, mc->getCompactFrameSamplesAt(alt, configured_cw)))) {
                 continue;
             }
-            mc_step_tried_rungs_ |= bit;
+            tried |= bit;
             if (!counted) {
                 ++cfo_step_redecodes_;
                 counted = true;
@@ -1217,6 +1256,7 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
             }
             mc->configure(alt, code_rate_);
             mc->setFrequencyOffset(step_cfo);
+            moved = true;
             if (!processWaveformForCodewords(frame, 1)) {
                 continue;
             }
@@ -1248,10 +1288,14 @@ std::optional<DecodeResult> StreamingDecoder::decodeMcDpskCompactFirstFrame(
         mc_monitor_candidate_frame_ = true;
         return std::nullopt;
     }
-    mc->configure(configured, code_rate_);
-    mc->setFrequencyOffset(decode_cfo);
-    processWaveformForCodewords(frame, 1);
-    soft_bits = mc->getSoftBits();
+    if (moved) {
+        // Back to the configured rung's reading of the frame (the combiner below and the stages
+        // after this one read it); nothing moved, the caller's reading is still the waveform's.
+        mc->configure(configured, code_rate_);
+        mc->setFrequencyOffset(decode_cfo);
+        processWaveformForCodewords(frame, 1);
+        soft_bits = mc->getSoftBits();
+    }
     // INV-MCDPSK-DATA-COMBINE-001: a copy of a frame that failed before (or a resend of one decoded).
     if (auto recovered = recoverMcDpskDataFrame(soft_bits, current_frame_stream_pos_)) {
         measureMcDpskFirstFramePayload(frame_buffer, configured_cw);

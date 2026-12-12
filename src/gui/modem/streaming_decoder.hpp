@@ -2426,11 +2426,23 @@ private:
     // continuation frame that fails at mc_burst_cfo_ is demodulated once more at it. NaN when none
     // or once a frame proved it.
     float mc_burst_step_cfo_hz_ = std::numeric_limits<float>::quiet_NaN();
-    // The sync whose compact first frame tried the step hypothesis, and the rungs it tried (bit =
-    // index in kMcDpskRungModulations): each rung is demodulated at the hypothesis once per frame,
-    // whatever the slice stage.
+    // INV-RX-HYPOTHESIS-002: the MC-DPSK first frame's hypotheses already decided for the frame at
+    // mc_step_tried_sync_abs_ (its stream position), one bit each (mcDpskTriedForFrame):
+    //   bits 0..7   the compact frame at the CFO-step hypothesis, per rung (index in
+    //               kMcDpskRungModulations);
+    //   bits 8..15  the frame header at the held CFO, per rung other than the configured one, once
+    //               the slice held that rung's first codeword;
+    //   bits 16..23 the compact frame at the held CFO, per rung other than the configured one, once
+    //               the slice held that rung's frame at every geometry hypothesis;
+    //   bit 31      the frame header at the CFO-step hypothesis (every rung).
+    // Each is demodulated once per frame, whatever the slice stage: the same hypothesis on the same
+    // audio gives the same answer, and a later stage only lengthens the slice.
     size_t mc_step_tried_sync_abs_ = SIZE_MAX;
     uint32_t mc_step_tried_rungs_ = 0;
+    static constexpr uint32_t kMcTriedHeldHeaderShift = 8;
+    static constexpr uint32_t kMcTriedHeldCompactShift = 16;
+    // The tried set of the frame being decoded (cleared on a new frame).
+    uint32_t& mcDpskTriedForFrame();
     int mc_burst_frames_decoded_ = 0;
     // The compact burst in progress: frames delivered to the protocol, and whether one of them
     // ended the turn (finishMCDPSKCompactBurst reports a burst whose end was lost).

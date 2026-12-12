@@ -13,6 +13,31 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: The MC-DPSK first frame decides each rung and CFO hypothesis once (INV-RX-HYPOTHESIS-002; ARCHITECTURE_PLAN Layer 5 slice 6b)
+
+**What was wasted.** A first frame is re-sliced as its audio arrives (up to five slice stages), and every
+stage ran the held-CFO searches at the other rungs again on audio the stage before had already read: the
+header at each other rung (`decodeMcDpskFrameAtOtherRung`) and the compact frame at each other rung
+(`decodeMcDpskCompactFirstFrame`). The same hypothesis on the same audio gives the same answer. The
+hypothesis ledger (INV-RX-HYPOTHESIS-001) put them first in the replay corpus: 139 attempts, ~11.3 s of
+decode-thread time, no frame; the 12-session GUI ledger run (stations that logged at shutdown) 100 attempts,
+~8 s, no frame. The CFO-step hypotheses already ran once per frame.
+
+**Changed** (`streaming_mcdpsk_decode.cpp`, `streaming_decoder.hpp`):
+- one decided set per frame, `mcDpskTriedForFrame()` (the CFO-step bits plus a bit per rung for the
+  held-CFO header and compact frame);
+- the header at a rung is decided once the slice held its first codeword; the compact frame at a rung once
+  the slice held its frame at every codeword-count hypothesis; a rung whose frame fits no hypothesis is
+  not demodulated (its decode would refuse the short LLRs);
+- a search that demodulated nothing cancels its ledger attempt and restores nothing.
+
+**Proof.** Full CTest 255/255. Replay corpus vs the ledger baseline: IDENTICAL (every bundle the same
+frames and tone-ACK detections); ledger `mc_other_rung` 78 -> 40 attempts, 7.4 -> 2.6 s;
+`mc_compact_other_rung` 61 -> 28, 3.9 -> 0.65 s; `mc_compact_alt_cw` 196 -> 91; every other family
+unchanged. GUI A/B: with the HARQ slice (CHANGELOG to follow).
+
+---
+
 ## 2026-12-12: A frame that fails at both rungs of a rung trial leaves the CFO as it found it (BUG-RUNG-TRIAL-CFO-WALK-KEPT)
 
 **What broke.** A lone OFDM frame arriving while a commanded rung switch is in doubt is demodulated at the
