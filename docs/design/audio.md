@@ -16,6 +16,8 @@ the radio. It makes no DSP or protocol decision.
   - `submit(KeyDown)` and `takeReport(KeyDownReport&)`: control thread;
   - `period(now, played) -> ptt`: callback.
   - `deaf(t)`: whether the receiver is deaf at air time `t`, for the engine to mute it;
+    capture arrives late, so `t` may lie in an earlier key-down's span: the last eight spans
+    are kept, a key-down before the receiver recovered joins the span before it;
   - `KeyingTiming`: the radio and card as configured, in samples: output latency, PTT command
     latency, T/R delay and tail, VOX attack and hang, receiver recovery.
 - **`audio/wav_file.hpp`:** WAV in and out, for recordings and the rig probe.
@@ -40,6 +42,10 @@ simulator stands in for both until then.
 - **The report** gives the frames' first and last sample on the air, when the transmitter left the
   air, and when the receiver hears again (`rx_recovery` later). The session announces the
   difference as its deaf-after and times replies from the peer's; it has no VOX or PTT case.
+- **The announced deaf-after** is `deafAfterBound(timing, period)`: the largest
+  hears_again - frame_end any report can give (PTT: `max(ptt_tail, command_latency - output_latency)
+  + period - 1`; VOX: `vox_hang`; plus `rx_recovery`). A station announces it before its first
+  report; a test sweeps latencies, tails and frame lengths against it.
 - **Deafness** runs from the radio keying until it hears again.
 - **One key-down at a time, in submission order.** A station is half-duplex.
 

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -175,6 +176,110 @@ ULTRA_TEST(keyDownsGoOneAtATimeInOrder) {
     CHECK(first.frame_start == 720 && first.frame_end == 1320);
     CHECK(second.frame_start > first.released);
     CHECK(!playout.busy());
+}
+
+namespace {
+
+// Runs `periods` card periods, and after each asks deaf() about the capture the engine reads in
+// it: the period `delay` samples earlier, as a card with that input latency delivers it.
+std::vector<bool> deafAsCaptured(Playout& playout, std::size_t periods, SampleTime delay) {
+    std::vector<bool> deaf(periods * kPeriod, false);
+    std::vector<float> played(kPeriod);
+    for (std::size_t p = 0; p < periods; ++p) {
+        const auto now = static_cast<SampleTime>(p * kPeriod);
+        (void)playout.period(now, played);
+        for (SampleTime t = now - delay; t < now - delay + static_cast<SampleTime>(kPeriod); ++t)
+            if (t >= 0) deaf[static_cast<std::size_t>(t)] = playout.deaf(t);
+    }
+    return deaf;
+}
+
+// The first air time in [from, to) whose deafness is not `expected`, or `to`.
+std::size_t firstOtherThan(const std::vector<bool>& deaf, std::size_t from, std::size_t to,
+                           bool expected) {
+    while (from < to && deaf[from] == expected)
+        ++from;
+    return from;
+}
+
+}  // namespace
+
+ULTRA_TEST(aDelayedCaptureStaysMutedAcrossKeyDowns) {
+    // From Codex's review: capture arrives 1440 samples late. The second key-down starts before
+    // the receiver recovered from the first; a query for the first's own frame [720, 1320), made
+    // after the second keyed, must still be deaf, and the two spans join without a gap.
+    Playout playout(kCat, 2);
+    CHECK(playout.submit(ones(0, 600)));
+    CHECK(playout.submit(ones(0, 100)));
+    const std::vector<bool> deaf = deafAsCaptured(playout, 20, 1440);
+    KeyDownReport first{};
+    KeyDownReport second{};
+    CHECK(playout.takeReport(first) && playout.takeReport(second));
+    const auto from = static_cast<std::size_t>(kCat.command_latency);
+    const auto until = static_cast<std::size_t>(second.hears_again);
+    CHECK(firstOtherThan(deaf, from, until, true) == until);
+    CHECK(!deaf[from - 1] && !deaf[until]);
+}
+
+ULTRA_TEST(aDelayedCaptureHearsBetweenSeparateKeyDowns) {
+    // A later second key-down leaves a real gap, which the delayed capture hears.
+    Playout playout(kCat, 2);
+    CHECK(playout.submit(ones(0, 600)));
+    CHECK(playout.submit(ones(9600, 100)));
+    const std::vector<bool> deaf = deafAsCaptured(playout, 40, 1440);
+    KeyDownReport first{};
+    KeyDownReport second{};
+    CHECK(playout.takeReport(first) && playout.takeReport(second));
+    const auto first_back = static_cast<std::size_t>(first.hears_again);
+    const auto second_from = static_cast<std::size_t>(second.frame_start) - 720;  // keyed lead
+    CHECK(firstOtherThan(deaf, 240, first_back, true) == first_back);
+    CHECK(firstOtherThan(deaf, first_back, second_from, false) == second_from);
+    const auto second_back = static_cast<std::size_t>(second.hears_again);
+    CHECK(firstOtherThan(deaf, second_from, second_back, true) == second_back);
+}
+
+namespace {
+
+// The largest hears_again - frame_end of key-downs 1..960 samples long (in steps of 37).
+SampleTime worstDeafAfter(const KeyingTiming& timing) {
+    SampleTime worst = 0;
+    for (std::size_t samples = 1; samples <= 2 * kPeriod; samples += 37) {
+        Playout playout(timing, 2);
+        CHECK(playout.submit(ones(7000, samples)));
+        (void)play(playout, 80);
+        KeyDownReport report{};
+        CHECK(playout.takeReport(report));
+        worst = std::max(worst, report.hears_again - report.frame_end);
+    }
+    return worst;
+}
+
+}  // namespace
+
+ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
+    // Over latencies and tails, every report stays within the bound, and the worst comes within
+    // the frame lengths' step of it.
+    bool within = true;
+    SampleTime closest = kPeriod;
+    for (const SampleTime output : {0, 480, 960, 4800}) {
+        for (const SampleTime command : {0, 240, 4800}) {
+            for (const SampleTime tail : {0, 100, 2400}) {
+                KeyingTiming timing = kCat;
+                timing.output_latency = output;
+                timing.command_latency = command;
+                timing.ptt_tail = tail;
+                const SampleTime gap = deafAfterBound(timing, kPeriod) - worstDeafAfter(timing);
+                within = within && gap >= 0;
+                closest = std::min(closest, gap);
+            }
+        }
+    }
+    CHECK(within);
+    CHECK(closest < 37);
+    KeyingTiming vox = kCat;
+    vox.method = KeyingMethod::Vox;
+    vox.vox_hang = 2400;
+    CHECK(deafAfterBound(vox, kPeriod) == 2400 + kCat.rx_recovery);
 }
 
 }  // namespace ultra::audio

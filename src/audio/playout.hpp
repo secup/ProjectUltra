@@ -12,8 +12,10 @@
 // and deaf(). They meet only in lock-free queues, and the callback never allocates or frees: a
 // spent key-down's buffer travels back in its report, to be freed on the control thread.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -57,6 +59,13 @@ struct KeyDownReport {
     std::vector<float> spent;  // the key-down's buffer, to free off the callback
 };
 
+// The longest a key-down's report can put between its frames' end on the air and the receiver
+// hearing again (hears_again - frame_end), for callbacks of `period` samples: what a station
+// announces as its deaf-after before it knows the report. PTT: the tail, or the release command's
+// lead over the output latency, plus up to a period of waiting for a period start; VOX: the hang.
+// The receiver's recovery in both.
+SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period);
+
 class Playout {
    public:
     // Up to `queued` key-downs waiting, and as many reports.
@@ -71,32 +80,43 @@ class Playout {
     bool period(SampleTime now, std::span<float> played);
 
     // Audio callback: the station's receiver is deaf at air time `t` (keyed, or not yet
-    // recovered).
+    // recovered). Capture reaches the engine late, so `t` may lie in an earlier key-down's span:
+    // the last kDeafSpans spans are kept, overlapping ones merged; each holds at least one frame,
+    // so they reach back far beyond any capture delay.
     bool deaf(SampleTime t) const;
 
     // Audio callback: a key-down is keyed or waiting.
     bool busy() const;
 
+    static constexpr std::size_t kDeafSpans = 8;
+
    private:
+    struct DeafSpan {
+        SampleTime from = 0;   // air time the receiver went deaf
+        SampleTime until = 0;  // air time it hears again; kOpen while keyed
+    };
+    static constexpr SampleTime kOpen = std::numeric_limits<SampleTime>::max();
+
     bool ptt() const { return timing_.method == KeyingMethod::Ptt; }
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
     void finish(SampleTime released);
+    void goDeaf(SampleTime from);
 
     KeyingTiming timing_;
     SpscQueue<KeyDown> pending_;
     SpscQueue<KeyDownReport> reports_;
     KeyDown current_;
     KeyDownReport report_{};
-    bool active_ = false;          // current_ holds a key-down
-    bool keyed_ = false;           // its PTT is up (Vox: its time has come)
-    bool reporting_ = false;       // report_ waits for room in reports_
-    SampleTime audio_start_ = 0;   // card position of current_.audio[0]
-    std::size_t played_ = 0;       // samples of current_ played
-    SampleTime ptt_until_ = 0;     // card position PTT may fall at
-    SampleTime released_at_ = -1;  // card position PTT last fell at
-    SampleTime deaf_from_ = 0;     // air time the receiver went deaf
-    SampleTime deaf_until_ = 0;    // air time it hears again (when not keyed)
+    bool active_ = false;                      // current_ holds a key-down
+    bool keyed_ = false;                       // its PTT is up (Vox: its time has come)
+    bool reporting_ = false;                   // report_ waits for room in reports_
+    SampleTime audio_start_ = 0;               // card position of current_.audio[0]
+    std::size_t played_ = 0;                   // samples of current_ played
+    SampleTime ptt_until_ = 0;                 // card position PTT may fall at
+    SampleTime released_at_ = -1;              // card position PTT last fell at
+    std::array<DeafSpan, kDeafSpans> deaf_{};  // a ring; deaf_last_ is the newest
+    std::size_t deaf_last_ = 0;
 };
 
 }  // namespace ultra::audio

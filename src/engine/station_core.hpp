@@ -35,6 +35,8 @@ struct StationSettings {
     // arrived (C_max). Inline holds every RxEvent this long before control sees it, so a reply
     // timed too tightly for a real station's threads fails in the simulator too.
     SampleTime decode_bound = 0;
+    bool take_calls = true;  // answer a Connect addressed to this station
+    std::uint64_t seed = 0;  // the session's back-off draws: a simulated run replays exactly
 };
 
 enum class StationEventKind : std::uint8_t {
@@ -47,8 +49,8 @@ enum class StationEventKind : std::uint8_t {
 
 struct StationEvent {
     StationEventKind kind;
-    SampleTime at;  // on this station's clock
-    wire::Callsign peer;
+    SampleTime at;           // on this station's clock
+    wire::StationHash peer;  // the call's other station, by its hash
     // The frame behind the event, where there is one: decoded or failed, its modulation and its
     // measurements.
     rx::RxEventKind frame_kind;
