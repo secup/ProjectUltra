@@ -29,8 +29,9 @@ Built in this order, each with its tests:
 4. `transmitter`: the analytic signal once per sender, the radio's ALC and PA.
 5. `receiver`, `if_filter`: the noise floor, the IF filter, the RX gain and the card's full
    scale, zeros while keyed.
-6. Keying (PTT and VOX, T/R timing) and the sound card's clock (`dsp::Resampler`).
-7. The channel server and the virtual sound device on the sample clock.
+6. `keying`: PTT and VOX, with the radio's T/R timing.
+7. The sound card's clock (`dsp::Resampler`).
+8. The channel server and the virtual sound device on the sample clock.
 
 ## The SNR scale
 
@@ -88,6 +89,20 @@ its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
   (the card hears exact zeros). The noise is drawn on every sample anyway, so its realisation
   depends on the sample index alone, never on when the station transmits.
 
+## Keying
+
+- PTT: the command reaches the radio `command_latency_s` after the station asserts it (CAT
+  0.1-0.5 s, RTS/DTR ~1 ms). The receiver is deaf from then; the T/R relay and PA take
+  `tx_delay_s` (5-30 ms; IC-7300 ~15 ms, FT-891 ~20 ms) before audio reaches the air. Release
+  stops the transmission after the same command latency.
+- VOX: the first non-zero sample after silence keys the radio (the modem's idle output is exact
+  digital silence, the only absolute level a station may test). The first `vox_attack_s` of audio
+  never reaches the air; the radio stays keyed `vox_hang_s` after the last non-zero sample, so a
+  gap inside the hang is one transmission with one lost attack.
+- After release the receiver stays deaf `rx_recovery_s` (~20 ms) while the relay returns.
+- Keying acts on the radio's audio in air time: after the sending card's clock, before the
+  transmitter's ALC.
+
 ## Invariants
 
 - Same seed, same channel: the generator is portable, and each random stream is a named child
@@ -104,4 +119,6 @@ response against `frequencyResponse` (exact on analytic input); chunk invariance
 transmitter's quiet pass-through, overdrive held at the output PEP, and its ALC attack and release
 time constants; the IF filter's promise (and the shortest length keeping it), its -6 dB edges
 and its stopbands through the receiver; the noise floor at the RX gain; the gain and the card's
-clip; zeros while keyed; the noise realisation independent of keying.
+clip; zeros while keyed; the noise realisation independent of keying; PTT keying after the
+command latency and the relay, VOX's lost attack and its hang, a gap inside the hang kept as one
+transmission.
