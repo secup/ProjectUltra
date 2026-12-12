@@ -20,7 +20,7 @@ namespace {
 namespace channel = ultra::ota_channel_core;
 namespace gui = ultra::gui;
 namespace protocol = ultra::protocol;
-namespace sim = ultra::sim;
+namespace radio = ultra::radio;
 namespace v2 = ultra::protocol::v2;
 
 int tests_run = 0;
@@ -59,7 +59,7 @@ double maxVectorDelta(const std::vector<float>& a, const std::vector<float>& b) 
 std::vector<float> makeSyntheticBurst(float desired_peak,
                                       uint32_t seed,
                                       size_t active_samples =
-                                          sim::kTxBurstMinimumActiveSamples + 997) {
+                                          radio::kTxBurstMinimumActiveSamples + 997) {
     constexpr size_t kPrefix = 128;
     constexpr size_t kSuffix = 192;
     std::vector<float> samples(kPrefix + active_samples + kSuffix, 0.0f);
@@ -174,10 +174,10 @@ void proof1_apiCorrectness() {
         std::vector<float> burst = makeSyntheticBurst(peaks(rng),
                                                       0x1000u + static_cast<uint32_t>(i));
         const std::vector<float> original = burst;
-        const auto rms_measure = sim::measureTxBurstInBandRms(burst);
+        const auto rms_measure = radio::measureTxBurstInBandRms(burst);
         const float peak_before = samplePeak(burst);
 
-        const auto hw = sim::normalizeTxBurstForHardware(burst, kTarget);
+        const auto hw = radio::normalizeTxBurstForHardware(burst, kTarget);
         const float measured_after = samplePeak(burst);
         const float expected_gain = kTarget / peak_before;
         const double gain_tol = std::max(1.0e-6, std::abs(expected_gain) * 1.0e-6);
@@ -211,7 +211,7 @@ void proof2_operatorTargets() {
     constexpr float kTolerance = 0.001f;
     std::vector<float> burst = makeSyntheticBurst(0.82f, 0x2200u);
     for (float target : {0.3f, 0.5f, 0.7f}) {
-        const auto hw = sim::normalizeTxBurstForHardware(burst, target);
+        const auto hw = radio::normalizeTxBurstForHardware(burst, target);
         CHECK(std::abs(hw.peak_after_gain - target) <= kTolerance,
               "Proof2 sequential target reported");
         CHECK(std::abs(samplePeak(burst) - target) <= kTolerance,
@@ -224,26 +224,26 @@ void proof2_operatorTargets() {
     // receiver's crest-factor clip detector. Operator settings stay clamped to
     // 0.7 upstream (settings.cpp).
     std::vector<float> high = makeSyntheticBurst(0.4f, 0x2210u);
-    const auto high_result = sim::normalizeTxBurstForHardware(high, 1.5f);
-    CHECK(std::abs(high_result.target_peak - sim::kSoftwareAlcMaxPeakTarget) <= kTolerance,
+    const auto high_result = radio::normalizeTxBurstForHardware(high, 1.5f);
+    CHECK(std::abs(high_result.target_peak - radio::kSoftwareAlcMaxPeakTarget) <= kTolerance,
           "Proof2 high target clamps to ALC ceiling");
-    CHECK(std::abs(samplePeak(high) - sim::kSoftwareAlcMaxPeakTarget) <= kTolerance,
+    CHECK(std::abs(samplePeak(high) - radio::kSoftwareAlcMaxPeakTarget) <= kTolerance,
           "Proof2 high clamp peak measured");
 
     // The ALC ceiling itself passes through un-clamped (the loop's top rung).
     std::vector<float> alc_top = makeSyntheticBurst(0.4f, 0x2230u);
     const auto alc_top_result =
-        sim::normalizeTxBurstForHardware(alc_top, sim::kSoftwareAlcMaxPeakTarget);
-    CHECK(std::abs(alc_top_result.target_peak - sim::kSoftwareAlcMaxPeakTarget) <= kTolerance,
+        radio::normalizeTxBurstForHardware(alc_top, radio::kSoftwareAlcMaxPeakTarget);
+    CHECK(std::abs(alc_top_result.target_peak - radio::kSoftwareAlcMaxPeakTarget) <= kTolerance,
           "Proof2 ALC ceiling target accepted");
-    CHECK(std::abs(samplePeak(alc_top) - sim::kSoftwareAlcMaxPeakTarget) <= kTolerance,
+    CHECK(std::abs(samplePeak(alc_top) - radio::kSoftwareAlcMaxPeakTarget) <= kTolerance,
           "Proof2 ALC ceiling peak measured");
 
     std::vector<float> low = makeSyntheticBurst(0.4f, 0x2220u);
-    const auto low_result = sim::normalizeTxBurstForHardware(low, 0.01f);
-    CHECK(std::abs(low_result.target_peak - sim::kHardwareTxMinPeakTarget) <= kTolerance,
+    const auto low_result = radio::normalizeTxBurstForHardware(low, 0.01f);
+    CHECK(std::abs(low_result.target_peak - radio::kHardwareTxMinPeakTarget) <= kTolerance,
           "Proof2 low target clamps to min");
-    CHECK(std::abs(samplePeak(low) - sim::kHardwareTxMinPeakTarget) <= kTolerance,
+    CHECK(std::abs(samplePeak(low) - radio::kHardwareTxMinPeakTarget) <= kTolerance,
           "Proof2 low clamp peak measured");
 }
 
@@ -254,7 +254,7 @@ void proof3_burstBoundaryInvariant() {
     }
     const std::vector<float> original = fragment;
 
-    const auto hw = sim::normalizeTxBurstForHardware(fragment, 0.5f);
+    const auto hw = radio::normalizeTxBurstForHardware(fragment, 0.5f);
     CHECK(hw.burst_fragment_warning, "Proof3 fragment warning set");
     CHECK(hw.active_samples == fragment.size(), "Proof3 fragment active count");
     CHECK(maxVectorDelta(fragment, original) == 0.0,
@@ -272,7 +272,7 @@ void proof4_burstTypePeakConsistency() {
     for (const BurstSpec& spec : operationalBursts()) {
         std::vector<float> samples = spec.build();
         CHECK(!samples.empty(), spec.label + " generated samples");
-        const auto hw = sim::normalizeTxBurstForHardware(samples, kTarget);
+        const auto hw = radio::normalizeTxBurstForHardware(samples, kTarget);
         std::cout << spec.label << ","
                   << hw.active_samples << ","
                   << hw.peak_before_gain << ","
@@ -290,14 +290,14 @@ void proof4_burstTypePeakConsistency() {
 
 void proof5_pathDisjointness() {
     std::vector<float> burst = makeSyntheticBurst(0.85f, 0x5151u,
-                                                  sim::kTxBurstMinimumActiveSamples + 3456);
+                                                  radio::kTxBurstMinimumActiveSamples + 3456);
     std::vector<float> sim_copy = burst;
     std::vector<float> hw_copy = burst;
 
-    const auto sim_pre = sim::measureTxBurstInBandRms(sim_copy);
-    const auto sim_norm = sim::normalizeTxBurstToReference(sim_copy);
-    const auto sim_post = sim::measureTxBurstInBandRms(sim_copy);
-    const auto hw_norm = sim::normalizeTxBurstForHardware(hw_copy, 0.5f);
+    const auto sim_pre = radio::measureTxBurstInBandRms(sim_copy);
+    const auto sim_norm = radio::normalizeTxBurstToReference(sim_copy);
+    const auto sim_post = radio::measureTxBurstInBandRms(sim_copy);
+    const auto hw_norm = radio::normalizeTxBurstForHardware(hw_copy, 0.5f);
 
     CHECK(!sim_norm.burst_fragment_warning, "Proof5 simulator path whole burst");
     CHECK(!hw_norm.burst_fragment_warning, "Proof5 hardware path whole burst");
@@ -312,8 +312,8 @@ void proof5_pathDisjointness() {
 
     std::vector<float> hw_repeat = burst;
     std::vector<float> sim_repeat = burst;
-    const auto hw_repeat_norm = sim::normalizeTxBurstForHardware(hw_repeat, 0.5f);
-    const auto sim_repeat_norm = sim::normalizeTxBurstToReference(sim_repeat);
+    const auto hw_repeat_norm = radio::normalizeTxBurstForHardware(hw_repeat, 0.5f);
+    const auto sim_repeat_norm = radio::normalizeTxBurstToReference(sim_repeat);
     CHECK(std::abs(hw_repeat_norm.gain_to_target - hw_norm.gain_to_target) <= 1.0e-6f,
           "Proof5 hardware gain repeatable after simulator path");
     CHECK(std::abs(sim_repeat_norm.gain_to_reference - sim_norm.gain_to_reference) <= 1.0e-6f,

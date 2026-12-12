@@ -70,7 +70,7 @@ struct Params {
     int uw_len = 16;
     int block_data = 112;
     int air_bits = 2592;            // = an OFDM_NARROW data frame (4 x 648)
-    float tx_peak = ultra::sim::kHardwareTxDefaultPeakTarget;
+    float tx_peak = ultra::radio::kHardwareTxDefaultPeakTarget;
     bool rx_filter = true;
     float rls_lambda = 0.99f;
     int nff = 12;                   // feedforward taps, T/2 spaced
@@ -750,7 +750,7 @@ void runPoint(const Params& p, const Constellation& c, float snr_db) {
             }
         }
         papr_sum += 10.0 * std::log10(pk * pk / (pw / std::max<size_t>(1, act)));
-        ultra::sim::normalizeTxBurstForHardware(tx, p.tx_peak);
+        ultra::radio::normalizeTxBurstForHardware(tx, p.tx_peak);
         occ::ChannelConfig cc;
         cc.type = channelType(p.channel);
         cc.snr_db = snr_db;

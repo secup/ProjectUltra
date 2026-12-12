@@ -26,7 +26,7 @@ public:
 
     // On by default: each transmitFromA() burst is scaled to the modem reference in-band RMS (0.3048),
     // the OLD average-level TX model (--tx-model sim). A caller that keys its bursts at a fixed PEAK,
-    // as a radio and --tx-model hardware do (sim::normalizeTxBurstForHardware), must turn it off, or
+    // as a radio and --tx-model hardware do (radio::normalizeTxBurstForHardware), must turn it off, or
     // the burst's PAPR is normalized away: a clip's power gain, a louder chirp, a constant-envelope
     // waveform's PEP advantage all vanish from the measurement (BUG-TOOLS-PEAK-MODEL-UNDONE).
     void setTxBurstNormalizationEnabled(bool enabled) {

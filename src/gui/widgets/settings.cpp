@@ -480,11 +480,11 @@ bool AppSettings::load(const std::string& path) {
     }
 
     if (!std::isfinite(tx_drive)) {
-        tx_drive = ultra::sim::kHardwareTxDefaultPeakTarget;
+        tx_drive = ultra::radio::kHardwareTxDefaultPeakTarget;
     }
     tx_drive = std::clamp(tx_drive,
-                          ultra::sim::kHardwareTxMinPeakTarget,
-                          ultra::sim::kHardwareTxMaxPeakTarget);
+                          ultra::radio::kHardwareTxMinPeakTarget,
+                          ultra::radio::kHardwareTxMaxPeakTarget);
 
     return true;
 }
@@ -1032,20 +1032,20 @@ void SettingsWindow::renderAudioTab(AppSettings& settings) {
     ImGui::SetNextItemWidth(200);
     float tx_drive_pct = settings.tx_drive * 100.0f;
     if (ImGui::SliderFloat("##tx_drive", &tx_drive_pct,
-                           ultra::sim::kHardwareTxMinPeakTarget * 100.0f,
-                           ultra::sim::kHardwareTxMaxPeakTarget * 100.0f,
+                           ultra::radio::kHardwareTxMinPeakTarget * 100.0f,
+                           ultra::radio::kHardwareTxMaxPeakTarget * 100.0f,
                            "%.0f%%")) {
         settings.tx_drive = std::clamp(tx_drive_pct / 100.0f,
-                                       ultra::sim::kHardwareTxMinPeakTarget,
-                                       ultra::sim::kHardwareTxMaxPeakTarget);
+                                       ultra::radio::kHardwareTxMinPeakTarget,
+                                       ultra::radio::kHardwareTxMaxPeakTarget);
     }
     if (ImGui::IsItemHovered()) {
         const float dbfs = 20.0f * std::log10(std::max(
-            settings.tx_drive, ultra::sim::kHardwareTxMinPeakTarget));
+            settings.tx_drive, ultra::radio::kHardwareTxMinPeakTarget));
         ImGui::SetTooltip("Target peak %.2f full scale (%.1f dBFS). Default %.2f.",
                           settings.tx_drive,
                           dbfs,
-                          ultra::sim::kHardwareTxDefaultPeakTarget);
+                          ultra::radio::kHardwareTxDefaultPeakTarget);
     }
     ImGui::SameLine();
     ImGui::TextDisabled("Target peak (0.05-0.70 FS, default 0.50)");

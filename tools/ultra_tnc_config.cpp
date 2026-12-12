@@ -128,8 +128,8 @@ std::optional<float> parseTxDriveTarget(const std::string& value) {
         return std::nullopt;
     }
     return std::clamp(*parsed,
-                      ultra::sim::kHardwareTxMinPeakTarget,
-                      ultra::sim::kHardwareTxMaxPeakTarget);
+                      ultra::radio::kHardwareTxMinPeakTarget,
+                      ultra::radio::kHardwareTxMaxPeakTarget);
 }
 
 bool envFlagEnabled(const char* name) {

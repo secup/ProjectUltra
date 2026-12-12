@@ -1,7 +1,7 @@
 // test_snr_truth.cpp - every SNR the receiver publishes for a frame, against the truth.
 //
 // The truth: each frame is rendered by ModemEngine (the production TX chain: peak control, the
-// chirp lift, the TX filter) and scaled to the radio's peak (sim::normalizeTxBurstForHardware, the
+// chirp lift, the TX filter) and scaled to the radio's peak (radio::normalizeTxBurstForHardware, the
 // GUI sim's hardware TX); white noise is generated here and added. The true SNR of a span is the
 // clean signal's in-band power over it (in_band::filter, the receiver's band) over the noise's own
 // in-band power over the same span. Spans are located on the CLEAN signal from the transmitter's
@@ -146,7 +146,7 @@ struct Air {
 };
 
 Air onAir(std::vector<float> burst, float noise_db, std::mt19937& rng) {
-    sim::normalizeTxBurstForHardware(burst, kRadioPeak);
+    radio::normalizeTxBurstForHardware(burst, kRadioPeak);
     Air a;
     a.clean.assign(kLeadSamples, 0.0f);
     a.clean.insert(a.clean.end(), burst.begin(), burst.end());

@@ -4,7 +4,7 @@
 #include <span>
 #include <vector>
 
-namespace ultra::sim {
+namespace ultra::radio {
 
 inline constexpr float kTxBurstActiveThreshold = 1.0e-6f;
 inline constexpr float kTxBurstPeakWarningThreshold = 0.95f;
@@ -107,4 +107,4 @@ TxBurstHardwareMeasurement normalizeTxBurstForHardware(
     std::vector<float>& samples,
     float target_peak = kHardwareTxDefaultPeakTarget);
 
-}  // namespace ultra::sim
+}  // namespace ultra::radio

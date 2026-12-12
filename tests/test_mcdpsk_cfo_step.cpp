@@ -89,7 +89,7 @@ Outcome runBurst(float channel_cfo_hz, float held_cfo_hz, float snr_db, bool sil
     enc.setFixedFrameCodewords(3);
     enc.setMcDpskCompactFrames(true);
     auto burst = enc.encodeBurstLight(frames);
-    (void)sim::normalizeTxBurstForHardware(burst, 0.5f);
+    (void)radio::normalizeTxBurstForHardware(burst, 0.5f);
     if (silence_payload) {
         // Keep the dual chirp (its reading is the hypothesis), silence the frames' data.
         const size_t keep = std::min(burst.size(), size_t(48000) * 2);

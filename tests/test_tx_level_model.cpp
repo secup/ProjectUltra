@@ -1,6 +1,6 @@
 // test_tx_level_model.cpp - ultra/tx_level.hpp's crest table against the encoder: a DBPSK CONNECT
 // and a warm burst of every wideband OFDM rung, rendered by ModemEngine, each scaled to one peak as a
-// radio's TX path does (sim::normalizeTxBurstForHardware), compared on their typical in-band level.
+// radio's TX path does (radio::normalizeTxBurstForHardware), compared on their typical in-band level.
 // Every entry must sit within kTableToleranceDb of the measurement; the output lists the values to
 // re-read the table from when one moves. (The GUI's TxLevelModel, which turned the table into the
 // connect pick's PAPR offset, was deleted 2026-12-11 with the offset: the pick reads the channel SNR.)
@@ -37,8 +37,8 @@ void check(bool ok, const std::string& what) {
 }
 
 float typicalDb(std::vector<float> x) {
-    sim::normalizeTxBurstForHardware(x, kRadioPeak);
-    return 20.0f * std::log10(sim::measureTxBurstInBandRms(x).in_band_typical_rms);
+    radio::normalizeTxBurstForHardware(x, kRadioPeak);
+    return 20.0f * std::log10(radio::measureTxBurstInBandRms(x).in_band_typical_rms);
 }
 
 Bytes payloadBytes(size_t n, uint32_t seed) {

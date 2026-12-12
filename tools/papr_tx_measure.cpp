@@ -4,7 +4,7 @@
 // PRODUCTION StreamingEncoder path (the exact transmitBurst config: z=27, cw=4,
 // BURST_HEADER descriptor on), then measures, per frame in
 // the group:
-//   - in-band RMS  (ultra::sim::measureTxBurstInBandRms / referenceBand FIR)
+//   - in-band RMS  (ultra::radio::measureTxBurstInBandRms / referenceBand FIR)
 //   - broadband RMS
 //   - peak
 // under BOTH normalizeTxBurstForHardware(samples, 0.5) and
@@ -35,7 +35,7 @@ using ultra::Bytes;
 namespace gui = ultra::gui;
 namespace protocol = ultra::protocol;
 namespace v2 = ultra::protocol::v2;
-namespace sim = ultra::sim;
+namespace radio = ultra::radio;
 
 namespace {
 
@@ -157,17 +157,17 @@ int main() {
     // ---- Compute the two whole-block normalization SCALARS ----
     // normalizeTxBurstForHardware(0.5): gain = 0.5 / global_peak  (single scalar)
     std::vector<float> hw_copy = group;
-    sim::TxBurstHardwareMeasurement hwm = sim::normalizeTxBurstForHardware(hw_copy, 0.5f);
+    radio::TxBurstHardwareMeasurement hwm = radio::normalizeTxBurstForHardware(hw_copy, 0.5f);
     double hw_gain = hwm.gain_to_target;
 
     // normalizeTxBurstToReference: gain = kModemReferenceInBandRms / group_in_band_rms
     std::vector<float> ref_copy = group;
-    sim::TxBurstRmsMeasurement refm = sim::normalizeTxBurstToReference(ref_copy);
+    radio::TxBurstRmsMeasurement refm = radio::normalizeTxBurstToReference(ref_copy);
     double ref_gain = refm.gain_to_reference;
 
     std::printf("=== RAW GROUP (un-normalized encodeBurstLight output) ===\n");
     std::printf("samples=%zu  global_peak=%.5f\n", total, peakRange(group, 0, total));
-    sim::TxBurstRmsMeasurement raw = sim::measureTxBurstInBandRms(group);
+    radio::TxBurstRmsMeasurement raw = radio::measureTxBurstInBandRms(group);
     std::printf("whole-group in-band RMS=%.6f  broadband RMS=%.6f  active=%zu\n\n",
                 raw.in_band_rms, raw.broadband_rms, raw.active_samples);
 
@@ -194,7 +194,7 @@ int main() {
         // broadband = plain RMS; in-band needs FIR. measureTxBurstInBandRms wants a
         // contiguous active region. We slice the segment and measure it standalone.
         std::vector<float> slice(group.begin() + s.begin, group.begin() + end);
-        sim::TxBurstRmsMeasurement sm = sim::measureTxBurstInBandRms(slice);
+        radio::TxBurstRmsMeasurement sm = radio::measureTxBurstInBandRms(slice);
         double seg_inband = sm.in_band_rms;
         double seg_broad  = sm.broadband_rms;
         double seg_peak   = peakRange(group, s.begin, end);
@@ -241,11 +241,11 @@ int main() {
     {
         // anchor region
         std::vector<float> aslice(group.begin(), group.begin() + anchor_region_end);
-        sim::TxBurstRmsMeasurement am = sim::measureTxBurstInBandRms(aslice);
+        radio::TxBurstRmsMeasurement am = radio::measureTxBurstInBandRms(aslice);
         // representative data frame (last light member)
         size_t db_begin = anchor_region_end + size_t(light_members - 1) * size_t(data_block);
         std::vector<float> dslice(group.begin() + db_begin, group.begin() + db_begin + data_block);
-        sim::TxBurstRmsMeasurement dm = sim::measureTxBurstInBandRms(dslice);
+        radio::TxBurstRmsMeasurement dm = radio::measureTxBurstInBandRms(dslice);
         double delta_db = db20(dm.in_band_rms, am.in_band_rms);
         std::printf("data-frame in-band RMS=%.6f  anchor-region in-band RMS=%.6f  data-anchor=%+.2f dB\n",
                     dm.in_band_rms, am.in_band_rms, delta_db);
@@ -284,7 +284,7 @@ int main() {
         for (const auto& s : segs) {
             if (s.len == 0) continue;
             std::vector<float> slice(group.begin() + s.begin, group.begin() + s.begin + s.len);
-            sim::TxBurstRmsMeasurement m = sim::measureTxBurstInBandRms(slice);
+            radio::TxBurstRmsMeasurement m = radio::measureTxBurstInBandRms(slice);
             double pseg = peakRange(group, s.begin, s.begin + s.len);
             std::printf("  %-38s standalone PAPR(in-band)=%.2f dB (peak %.4f / RMS %.5f)\n",
                         s.label.c_str(), db20(pseg, m.in_band_rms), pseg, m.in_band_rms);

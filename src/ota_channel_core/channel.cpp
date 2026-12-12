@@ -134,7 +134,7 @@ std::vector<float> SimulatedChannel::normalizeTxBurst(std::span<const float> sam
         return normalized;
     }
 
-    const auto measurement = ultra::sim::normalizeTxBurstToReference(normalized);
+    const auto measurement = ultra::radio::normalizeTxBurstToReference(normalized);
     if (measurement.peak_clip_error || measurement.peak_warning) {
         LOG_WARN("CHANNEL",
                  "TX burst normalization %s peak_after_gain=%.3f "

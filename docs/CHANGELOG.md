@@ -13,6 +13,40 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Radio interface, the TX level code leaves `sim` (Layer 1 slice 4)
+
+**What was misplaced:** the production TX level code, the hardware peak normalizer every station's
+transmitter runs (`normalizeTxBurstForHardware`, `tx_drive`), the in-band burst measurement
+(`measureTxBurstInBandRms`), the simulator's average-level model (`normalizeTxBurstToReference`) and
+the peak-target constants the settings window and `ultra_tnc --tx-drive` clamp to, was namespace
+`ultra::sim` in `src/sim/tx_burst_normalization.cpp`. The PAPR clip (`phy::applyPaprReduction`, which
+the encoder links) sat beside it in `src/sim/papr_reduction.cpp`.
+
+**What changed:** a rename, no arithmetic. Namespace `ultra::sim` -> `ultra::radio` in
+`include/ultra/tx_burst_normalization.hpp` and its source; both sources `git mv`'d to `src/radio/`.
+Every user follows: `app.cpp` / `app.hpp`, `settings.cpp` / `settings.hpp`, `ota_channel_core/channel.cpp`,
+`ultra_tnc.cpp`, `ultra_tnc_config.{hpp,cpp}`, the tools (`tx_golden`, `papr_tx_measure`,
+`fading_index_sweep`, `lowsnr_floor`, `sc_narrow_bench`, `measure_ack_fer`) and 13 tests, comments with
+them (`tx_level.hpp`, KNOWN_BUGS). `src/sim/` now holds only `awgn.hpp`, a test fixture (KEEP).
+
+**Left as is, reported:** both files still build into the `ota_channel_core` library (moving them to a
+library of their own changes the link graph: a later slice); the normalizer reads the simulator's
+reference level `ota_channel_core::kModemReferenceInBandRms`; its fragment warning still logs under the
+`SIM` tag (a log text change). The Layer 9 card's slice 5 ("Move TX DSP out of `src/sim`") is this move.
+
+**Verification:**
+- Fresh Release configure + build (`src/radio/*.cpp` compiled into `ota_channel_core`; no `sim::` left
+  but `sim::awgn`, the test fixture).
+- CTest TxGolden passes; `tools/tx_golden_compare.sh` against the reference build: TX IDENTICAL,
+  238 cases.
+- Replay corpus: `--compare` IDENTICAL, 32/32 SAME.
+- `ctest --test-dir build --output-on-failure -j3`: 253/253 pass, including TxBurstHardwareNormalization,
+  PaprReduction, TxLevelModel, UltraTNCConfig, ProtocolHarness and the 10 EngineTraceFixture replays.
+- Docs: MAP §2 rows (one in-band convention's user list, PAPR reduction's algorithm path), §7 item 5t;
+  the Layer 1 card; `PEAK_CONTROL_DESIGN_2026_11_21.md`'s path.
+
+---
+
 ## 2026-12-11: Radio interface, serial PTT moved into `src/ptt` (Layer 1 slice 3)
 
 **What was misplaced:** the RTS/DTR serial line driver (`SerialPttLine`, `SerialPttController`) lived in

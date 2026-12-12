@@ -3,7 +3,7 @@
 // The transmitted level of each waveform on a peak-limited transmitter.
 //
 // A radio's transmitter is peak-limited: every burst is scaled to the same peak (the hardware TX
-// path, sim::normalizeTxBurstForHardware; a real PA). Each waveform then goes out at its own
+// path, radio::normalizeTxBurstForHardware; a real PA). Each waveform then goes out at its own
 // average in-band level under that peak, set by its envelope and by peak control
 // (ultra/peak_control.hpp: each OFDM rung is clipped at a headroom derived from its EVM threshold,
 // so a dense rung keeps more of its crest and rides lower). The peer reads the connect SNR on the
@@ -13,7 +13,7 @@
 //
 // The table is the encoder's own output, not a fit: a DBPSK CONNECT and a warm burst of each
 // wideband rung rendered by ModemEngine, each scaled to one peak, compared on their typical in-band
-// level (sim::measureTxBurstInBandRms, the median 50 ms window). CTest TxLevelModel re-measures every
+// level (radio::measureTxBurstInBandRms, the median 50 ms window). CTest TxLevelModel re-measures every
 // entry and fails when one moves by more than its tolerance: re-read the table from that test's
 // output whenever a burst's content, a rung's headroom or the control frame changes.
 //

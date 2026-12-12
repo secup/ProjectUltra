@@ -365,8 +365,8 @@ add_library(ultra_dsp_base STATIC
 target_include_directories(ultra_dsp_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 add_library(ota_channel_core STATIC
-    src/sim/tx_burst_normalization.cpp
-    src/sim/papr_reduction.cpp
+    src/radio/tx_burst_normalization.cpp
+    src/radio/papr_reduction.cpp
     src/ota_channel_core/rng.cpp
     src/ota_channel_core/models.cpp
     src/ota_channel_core/mixer.cpp

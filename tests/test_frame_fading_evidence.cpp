@@ -59,7 +59,7 @@ Bytes payloadBytes(size_t n, uint32_t seed) {
 // The burst at the radio's peak through `channel`, a noise lead-in and tail, white noise throughout.
 template <typename Channel>
 std::vector<float> onAir(std::vector<float> burst, std::mt19937& rng, Channel channel) {
-    sim::normalizeTxBurstForHardware(burst, kRadioPeak);
+    radio::normalizeTxBurstForHardware(burst, kRadioPeak);
     channel(burst);
     const double frac = in_band::noiseBandwidthHz() / 24000.0;
     std::normal_distribution<float> g(0.0f, static_cast<float>(kNoiseRms / std::sqrt(frac)));

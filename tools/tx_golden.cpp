@@ -397,12 +397,12 @@ std::vector<Case> buildCases() {
              {"ofdm_burst", wbBurst}, {"mc_burst", mcBurst}, {"connect", connect}}) {
         add("hwnorm_" + name, [src] {
             auto x = src();
-            (void)sim::normalizeTxBurstForHardware(x);
+            (void)radio::normalizeTxBurstForHardware(x);
             return x;
         });
         add("refnorm_" + name, [src] {
             auto x = src();
-            (void)sim::normalizeTxBurstToReference(x);
+            (void)radio::normalizeTxBurstToReference(x);
             return x;
         });
     }

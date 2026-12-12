@@ -330,10 +330,10 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
 ### Layer 1: Radio interface (TX chain, audio, PTT, carrier sense)
 - **Does:** turns waveforms into what a peak-limited SSB transmitter keys, and turns capture into the stream the decoders and carrier sense read.
 - **Wrong:**
-  - It has no home: it is spread over `ModemEngine`, App, ultra_tnc, AudioEngine, `src/ptt`, `src/audio`, `src/dsp` and `src/sim`.
+  - It has no home: it is spread over `ModemEngine`, App, ultra_tnc, AudioEngine, `src/ptt`, `src/audio`, `src/dsp` and `src/radio` (the level code and the PAPR clip, in `src/sim` until slice 4).
   - The transmitter exists twice (GUI and TNC).
   - Five TX entry points each assemble the shaping chain by hand, in different orders.
-  - The production level code lives in `ultra::sim`.
+  - The production level code lived in `ultra::sim` (`ultra::radio` since slice 4; it still builds into the `ota_channel_core` library).
   - The 50-2950 Hz filter is built in 10 or more places, and three estimators measure the same noise floor.
   - Dead code (checked in slice 2; the list it was written with was partly stale):
     - `setRxMuted` is gone (2026-12-10, e27fe328: `AudioEngine::setRxKeyed`, INV-RX-KEYED-001);

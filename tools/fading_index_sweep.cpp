@@ -163,7 +163,7 @@ std::vector<float> txChain(std::vector<float> s, const Args& a, const ultra::Mod
             }
         }
     }
-    ultra::sim::normalizeTxBurstForHardware(s, kTxPeak);
+    ultra::radio::normalizeTxBurstForHardware(s, kTxPeak);
     return s;
 }
 

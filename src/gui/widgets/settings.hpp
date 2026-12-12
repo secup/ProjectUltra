@@ -67,7 +67,7 @@ struct AppSettings {
     char output_device[128] = "Default";  // Selected output device name
     int tx_delay_ms = 50;      // Delay before TX after PTT
     int tx_tail_ms = 50;       // Delay after TX before releasing PTT
-    float tx_drive = ultra::sim::kHardwareTxDefaultPeakTarget; // TX peak target
+    float tx_drive = ultra::radio::kHardwareTxDefaultPeakTarget; // TX peak target
     bool papr_reduction_enabled = ultra::phy::kPaprReductionDefaultEnabled;
 
     // Audio Filter Settings

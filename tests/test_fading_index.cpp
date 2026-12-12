@@ -343,7 +343,7 @@ std::vector<double> runSession(const Session& s, uint64_t seed, int frames) {
         if (peak_control::enabled() && headroom.h_db >= 0.0f) {
             peak_control::apply(tx, headroom.h_db, 48000.0f, lo, hi);
         }
-        sim::normalizeTxBurstForHardware(tx, 0.8f);
+        radio::normalizeTxBurstForHardware(tx, 0.8f);
         dec.setKnownCFO(7.3f);
         dec.expectFullOFDMAnchorOnce();
         dec.announceChirpAnchorOnce();

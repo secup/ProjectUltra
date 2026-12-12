@@ -21,7 +21,7 @@ costs nothing (`app.cpp` `simPaprPenaltyEnabled()`). Every A/B in this design ru
 
 ## 2. What exists and why it failed (2026-07-02 sim, 2026-07-13 rig)
 
-`phy::applyPaprReduction` (`src/sim/papr_reduction.cpp`), called once per burst from
+`phy::applyPaprReduction` (`src/radio/papr_reduction.cpp`; `src/sim/` until 2026-12-11), called once per burst from
 `StreamingEncoder::applyPaprReductionIfNeeded` (`streaming_encoder.cpp:150`, burst site `:966`),
 knob `ULTRA_COHERENT_PAPR_DB` (default 0 = off, `:88`):
 

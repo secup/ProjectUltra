@@ -251,7 +251,7 @@ check the false-busy rate on noise alone.
 **Physics:** an upper-sideband transmitter sends audio x(t) as s(t) = x cos(w t) - H{x} sin(w t): its RF
 envelope is |x + j H{x}|, the analytic signal's magnitude, after the transmitter's SSB filter. The ALC
 and the PA limit THAT peak. Every TX path here (ModemEngine's peak normalization, the hardware TX model
-`sim::normalizeTxBurstForHardware`, the gate's `--tx-model hardware`) normalizes the audio sample peak.
+`radio::normalizeTxBurstForHardware`, the gate's `--tx-model hardware`) normalizes the audio sample peak.
 **Measured** (CTest `SnrTruth`, TRUTH_LEVELS_ONLY=1, the production render through a 300-2700 Hz SSB
 band-limit): the RF envelope peak over the audio sample peak is +2.84 dB on a 16-FSK DATA burst and
 +0.65 dB on DBPSK / DQPSK. An ideal continuous-phase 16-FSK (500-2500 Hz, 1024-sample symbols, numpy)

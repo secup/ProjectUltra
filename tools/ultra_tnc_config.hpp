@@ -41,7 +41,7 @@ struct Config {
     uint16_t port = 8300;
     std::string callsign = "NOCALL";
     float snr_db = 20.0f;
-    float tx_drive = ultra::sim::kHardwareTxDefaultPeakTarget;
+    float tx_drive = ultra::radio::kHardwareTxDefaultPeakTarget;
     bool papr_reduction = ultra::phy::kPaprReductionDefaultEnabled;
     ultra::CodeRate forced_rate = ultra::CodeRate::AUTO;
     ultra::Modulation forced_mod = ultra::Modulation::AUTO;

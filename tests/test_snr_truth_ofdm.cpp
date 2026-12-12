@@ -3,7 +3,7 @@
 //
 // The truth: a connected session's data burst (descriptor + members) is rendered by ModemEngine's
 // transmitBurst (the production TX chain: peak control per rung, the TX filter) and scaled to the
-// radio's peak (sim::normalizeTxBurstForHardware); white noise of known density is added here. Spans
+// radio's peak (radio::normalizeTxBurstForHardware); white noise of known density is added here. Spans
 // are located on the CLEAN signal: every frame opens with its two-symbol LTS, found by normalized
 // correlation with the modulator's own LTS; a frame's data runs from its LTS's end to the next
 // frame's LTS.
@@ -137,7 +137,7 @@ struct Air {
 };
 
 Air onAir(std::vector<float> burst, float noise_db, std::mt19937& rng) {
-    sim::normalizeTxBurstForHardware(burst, kRadioPeak);
+    radio::normalizeTxBurstForHardware(burst, kRadioPeak);
     Air a;
     a.clean.assign(kLeadSamples, 0.0f);
     a.clean.insert(a.clean.end(), burst.begin(), burst.end());
@@ -969,8 +969,8 @@ void judge(const std::string& family, const std::string& estimate, double lo, do
 
 // The warm burst's levels, noise-free.
 float typicalDb(std::vector<float> x) {
-    sim::normalizeTxBurstForHardware(x, kRadioPeak);
-    return 20.0f * std::log10(sim::measureTxBurstInBandRms(x).in_band_typical_rms);
+    radio::normalizeTxBurstForHardware(x, kRadioPeak);
+    return 20.0f * std::log10(radio::measureTxBurstInBandRms(x).in_band_typical_rms);
 }
 
 // Every rung of the catalog on both geometries: the span-level table covers what a session can send.

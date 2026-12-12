@@ -42,7 +42,7 @@ void check(bool ok, const std::string& what) {
 }
 
 std::vector<float> onAir(std::vector<float> burst, std::mt19937& rng) {
-    sim::normalizeTxBurstForHardware(burst, 0.8f);
+    radio::normalizeTxBurstForHardware(burst, 0.8f);
     const double frac = in_band::noiseBandwidthHz() / 24000.0;
     std::normal_distribution<float> g(0.0f, static_cast<float>(kNoiseRms / std::sqrt(frac)));
     std::vector<float> air(24000, 0.0f);

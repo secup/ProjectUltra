@@ -1012,8 +1012,8 @@ private:
                 // the GUI's sim does under the same flag (tnc_scenario.py --tx-model hardware,
                 // the default). Until 2026-11-24 the TNC ignored it and scaled every burst to the
                 // same AVERAGE level, so every TNC sweep ran the old sim TX model.
-                ultra::sim::normalizeTxBurstForHardware(samples, cfg_.tx_drive);
-            } else if (const auto measurement = ultra::sim::normalizeTxBurstToReference(samples);
+                ultra::radio::normalizeTxBurstForHardware(samples, cfg_.tx_drive);
+            } else if (const auto measurement = ultra::radio::normalizeTxBurstToReference(samples);
                        measurement.peak_warning || measurement.peak_clip_error) {
                 LOG_WARN("AUDIO",
                          "OTASim TX burst normalization peak_after_gain=%.3f "
@@ -1046,13 +1046,13 @@ private:
         }
 
         const auto measurement =
-            ultra::sim::normalizeTxBurstForHardware(samples, cfg_.tx_drive);
+            ultra::radio::normalizeTxBurstForHardware(samples, cfg_.tx_drive);
         if (measurement.burst_fragment_warning) {
             LOG_WARN("AUDIO",
                      "Hardware TX peak normalization bypassed fragment: "
                      "active=%zu minimum=%zu samples=%zu target=%.3f",
                      measurement.active_samples,
-                     ultra::sim::kTxBurstMinimumActiveSamples,
+                     ultra::radio::kTxBurstMinimumActiveSamples,
                      samples.size(),
                      measurement.target_peak);
         }

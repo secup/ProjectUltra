@@ -6,7 +6,7 @@
 // did: mfsk_x 67.8 over 28.9) was dropped as an anchor and cost the sender an RTO resend.
 //
 // Both halves on real encoder audio (the StreamingEncoder ModemEngine runs), peak-limited as a radio
-// keys it (sim::normalizeTxBurstForHardware); the verdict as connectedLockIsOfdmAnchor reads it, the
+// keys it (radio::normalizeTxBurstForHardware); the verdict as connectedLockIsOfdmAnchor reads it, the
 // lock's timing error over +-48 samples and its CFO error over +-1 Hz, the channel's bulk delay taken
 // out as a chirp lock does:
 //   1. 16-FSK and 16-FSK-F compact first frames, AWGN and ITU Good, -12 to +20 dB: no frame whose
@@ -69,7 +69,7 @@ int framesPerCell() {
 }
 
 std::vector<float> peakLimited(std::vector<float> s) {
-    (void)sim::normalizeTxBurstForHardware(s, sim::kHardwareTxDefaultPeakTarget);
+    (void)radio::normalizeTxBurstForHardware(s, radio::kHardwareTxDefaultPeakTarget);
     return s;
 }
 

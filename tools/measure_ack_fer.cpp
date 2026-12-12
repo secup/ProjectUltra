@@ -630,7 +630,7 @@ TrialOutcome runFrame(gui::StreamingDecoder& decoder,
         std::cerr << "tx frame samples " << tx_air.size() << " (" << tx_air.size() / 48.0
                   << " ms) PAPR " << 10.0 * std::log10(pk * pk / (pw / std::max<size_t>(1, act))) << " dB\n";
     }
-    if (g_tx_peak > 0.0f) ultra::sim::normalizeTxBurstForHardware(tx_air, g_tx_peak);
+    if (g_tx_peak > 0.0f) ultra::radio::normalizeTxBurstForHardware(tx_air, g_tx_peak);
     // MEASURE_LEAD_ZEROS_MS: silence prepended to the burst in the SAME transmit call (the channel
     // model's state and filter delay run continuously through it) - a check on the pre-roll path.
     if (const char* lz = std::getenv("MEASURE_LEAD_ZEROS_MS")) {

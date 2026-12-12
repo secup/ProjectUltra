@@ -154,7 +154,7 @@ std::vector<Complex> analyticSignal(std::span<const float> samples) {
 std::vector<float> rawEnvelopeClipOnly(std::span<const float> samples,
                                        float target_db) {
     std::vector<float> clipped(samples.begin(), samples.end());
-    const auto measurement = ultra::sim::measureTxBurstInBandRms(samples);
+    const auto measurement = ultra::radio::measureTxBurstInBandRms(samples);
     if (measurement.active_samples == 0 || !(measurement.broadband_rms > 0.0f)) {
         return clipped;
     }
@@ -186,7 +186,7 @@ struct Spectrum {
 };
 
 Spectrum makeSpectrum(std::span<const float> samples) {
-    const auto measurement = ultra::sim::measureTxBurstInBandRms(samples);
+    const auto measurement = ultra::radio::measureTxBurstInBandRms(samples);
     const size_t begin = measurement.active_begin;
     const size_t active_samples = measurement.active_samples;
     const size_t fft_size = nextPowerOfTwo(std::max<size_t>(2048, active_samples));
@@ -269,10 +269,10 @@ void runSyntheticRegression(bool proof_mode) {
     for (uint32_t seed = 1; seed <= 100; ++seed) {
         std::vector<float> samples = makeSyntheticOfdmLikeBurst(seed * 7919u);
         const std::vector<float> before = samples;
-        const auto pre = ultra::sim::measureTxBurstInBandRms(before);
+        const auto pre = ultra::radio::measureTxBurstInBandRms(before);
         auto measurement =
             ultra::phy::applyPaprReduction(samples, kThresholdDb, true);
-        const auto post = ultra::sim::measureTxBurstInBandRms(samples);
+        const auto post = ultra::radio::measureTxBurstInBandRms(samples);
 
         const float peak_drop_db =
             dbRmsRatio(measurement.post_peak, measurement.pre_peak);

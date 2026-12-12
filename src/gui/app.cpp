@@ -3011,7 +3011,7 @@ void App::handleDriveAdvisory(uint8_t advisory, uint8_t group_seq) {
     // equilibrium. The knee is a property of the attached card — ULTRA_ALC_MAX_DRIVE
     // overrides the 0.70 default (clamped [0.3, kSoftwareAlcMaxPeakTarget]).
     static const float kAlcCeiling = [] {
-        const float hard_max = ultra::sim::kSoftwareAlcMaxPeakTarget;  // 0.85 abs digital
+        const float hard_max = ultra::radio::kSoftwareAlcMaxPeakTarget;  // 0.85 abs digital
         if (const char* e = std::getenv("ULTRA_ALC_MAX_DRIVE")) {
             const float v = std::strtof(e, nullptr);
             if (v >= 0.3f && v <= hard_max) return v;
@@ -3342,8 +3342,8 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
             // sim path below RMS-normalizes to reference and ignores drive entirely.
             const float peak_target = (kSimTxPeak > 0.0f)
                 ? kSimTxPeak : effectiveTxDriveForContext(context);
-            const auto hw = ultra::sim::normalizeTxBurstForHardware(sim_samples, peak_target);
-            const auto post = ultra::sim::measureTxBurstInBandRms(sim_samples);
+            const auto hw = ultra::radio::normalizeTxBurstForHardware(sim_samples, peak_target);
+            const auto post = ultra::radio::measureTxBurstInBandRms(sim_samples);
             LOG_WARN("AUDIO",
                      "OTASim TX PAPR-penalty ON: peak_before=%.3f peak_after=%.3f "
                      "gain=%.4f in_band_rms=%.6f (%.2f dB vs reference 0.30483)",
@@ -3352,7 +3352,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
                      20.0f * std::log10(std::max(post.in_band_rms, 1e-6f) / 0.30482664f));
         } else {
             const auto measurement =
-                ultra::sim::normalizeTxBurstToReference(sim_samples);
+                ultra::radio::normalizeTxBurstToReference(sim_samples);
             if (measurement.peak_warning || measurement.peak_clip_error) {
                 LOG_WARN("AUDIO",
                          "OTASim TX burst normalization peak_after_gain=%.3f "
@@ -3435,7 +3435,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
     // MC-DPSK keep the configured settings_.tx_drive. One scalar per whole burst —
     // adjustments land between bursts, never inside one.
     const float requested_peak = effectiveTxDriveForContext(context);
-    const auto measurement = ultra::sim::normalizeTxBurstForHardware(
+    const auto measurement = ultra::radio::normalizeTxBurstForHardware(
         hardware_samples, requested_peak);
     if (protocol::connection_policy::softwareAlcEnabled() && context &&
         std::strcmp(context, gui::tx_context::kBurst) == 0) {
@@ -3461,7 +3461,7 @@ bool App::doQueueRealTxSamples(const std::vector<float>& samples, const char* co
                  "active=%zu minimum=%zu samples=%zu target=%.3f",
                  context ? context : "TX audio",
                  measurement.active_samples,
-                 ultra::sim::kTxBurstMinimumActiveSamples,
+                 ultra::radio::kTxBurstMinimumActiveSamples,
                  hardware_samples.size(),
                  measurement.target_peak);
     }

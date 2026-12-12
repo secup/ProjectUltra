@@ -8,7 +8,7 @@
 #include <cmath>
 #include <limits>
 
-namespace ultra::sim {
+namespace ultra::radio {
 namespace {
 
 
@@ -228,4 +228,4 @@ TxBurstRmsMeasurement normalizeTxBurstToReference(std::vector<float>& samples) {
     return result;
 }
 
-}  // namespace ultra::sim
+}  // namespace ultra::radio

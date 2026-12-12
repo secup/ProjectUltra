@@ -9,7 +9,7 @@
 // the channel scale, INV-SNR-READING-001's channelSnrDb; the channel SNR is now measured per span,
 // INV-SNR-SCALE-001, and these readings stay the decoders' own.) Covered: the CONNECT, MC-DPSK DATA on DBPSK / DQPSK / 16-FSK / 16-FSK-F,
 // every commandable wideband OFDM rung and three 500 Hz rungs. Here each waveform is rendered by
-// ModemEngine, scaled to one transmitter peak (sim::normalizeTxBurstForHardware, a radio's TX
+// ModemEngine, scaled to one transmitter peak (radio::normalizeTxBurstForHardware, a radio's TX
 // path), passed through white noise at one in-band level, and decoded by a ModemEngine receiver; the
 // reading the frame carries to the protocol is compared with the CONNECT's.
 //
@@ -84,7 +84,7 @@ Bytes payloadBytes(size_t n, uint32_t seed) {
 // Noise lead-in, the burst scaled to the radio's peak, noise tail; white noise of the given
 // in-band RMS throughout.
 std::vector<float> onAir(std::vector<float> burst, std::mt19937& rng, float noise_rms) {
-    sim::normalizeTxBurstForHardware(burst, kRadioPeak);
+    radio::normalizeTxBurstForHardware(burst, kRadioPeak);
     const double frac = in_band::noiseBandwidthHz() / 24000.0;
     std::normal_distribution<float> g(0.0f, static_cast<float>(noise_rms / std::sqrt(frac)));
     std::vector<float> air(24000, 0.0f);

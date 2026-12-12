@@ -244,10 +244,10 @@ void test_applyConfigKey_tx_drive_clamped() {
     CHECK(applyConfigKey("tx_drive", "0.50", cfg), "tx_drive ok");
     CHECK(std::abs(cfg.tx_drive - 0.50f) < 0.0001f, "tx_drive value stored");
     CHECK(applyConfigKey("tx-drive", "1.50", cfg), "tx-drive alias ok");
-    CHECK(std::abs(cfg.tx_drive - ultra::sim::kHardwareTxMaxPeakTarget) < 0.0001f,
+    CHECK(std::abs(cfg.tx_drive - ultra::radio::kHardwareTxMaxPeakTarget) < 0.0001f,
           "tx_drive clamps to hardware ceiling");
     CHECK(applyConfigKey("tx_drive", "0.01", cfg), "low tx_drive ok");
-    CHECK(std::abs(cfg.tx_drive - ultra::sim::kHardwareTxMinPeakTarget) < 0.0001f,
+    CHECK(std::abs(cfg.tx_drive - ultra::radio::kHardwareTxMinPeakTarget) < 0.0001f,
           "tx_drive clamps to hardware floor");
     CHECK(!applyConfigKey("tx_drive", "bad", cfg), "bad tx_drive rejected");
     pass("applyConfigKey: tx_drive hardware peak target parsed and clamped");

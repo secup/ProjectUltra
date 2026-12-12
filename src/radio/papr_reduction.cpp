@@ -152,7 +152,7 @@ std::vector<float> idealReferenceBandLimit(std::span<const float> samples) {
 void fillBroadbandStats(PaprReductionMeasurement& result,
                         std::span<const float> samples,
                         bool post) {
-    const auto measurement = sim::measureTxBurstInBandRms(samples);
+    const auto measurement = radio::measureTxBurstInBandRms(samples);
     const size_t begin = measurement.active_begin;
     const size_t end = measurement.active_end;
     const std::span<const float> active =
@@ -233,7 +233,7 @@ PaprReductionMeasurement applyPaprReduction(std::vector<float>& samples,
     std::vector<float> working(samples);
     float last_takeback_gain = 1.0f;
     for (int iteration = 0; iteration < 1; ++iteration) {
-        const auto current_measure = sim::measureTxBurstInBandRms(working);
+        const auto current_measure = radio::measureTxBurstInBandRms(working);
         if (current_measure.active_samples == 0 ||
             !(current_measure.broadband_rms > 0.0f)) {
             break;
@@ -271,7 +271,7 @@ PaprReductionMeasurement applyPaprReduction(std::vector<float>& samples,
         std::vector<float> filtered = idealReferenceBandLimit(
             referenceBandLimitAligned(
                 referenceBandLimitAligned(referenceBandLimitAligned(clipped))));
-        const auto active_filtered = sim::measureTxBurstInBandRms(filtered);
+        const auto active_filtered = radio::measureTxBurstInBandRms(filtered);
         if (active_filtered.active_samples > 0) {
             double mean = 0.0;
             for (size_t i = active_filtered.active_begin;
@@ -284,7 +284,7 @@ PaprReductionMeasurement applyPaprReduction(std::vector<float>& samples,
                 filtered[i] -= static_cast<float>(mean);
             }
         }
-        const auto filtered_measure = sim::measureTxBurstInBandRms(filtered);
+        const auto filtered_measure = radio::measureTxBurstInBandRms(filtered);
         if (result.pre_in_band_rms > 0.0f &&
             filtered_measure.in_band_rms > 0.0f &&
             std::isfinite(result.pre_in_band_rms) &&

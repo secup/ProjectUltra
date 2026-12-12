@@ -301,13 +301,13 @@ private:
     // baseline. Written on the protocol-callback thread, read on the main TX
     // thread → atomic. Reset to baseline on CONNECTED and DISCONNECTED
     // transitions (per-connection scope).
-    std::atomic<float> alc_tx_drive_{ultra::sim::kHardwareTxDefaultPeakTarget};
+    std::atomic<float> alc_tx_drive_{ultra::radio::kHardwareTxDefaultPeakTarget};
     // The operator's TX drive (settings_.tx_drive) as the protocol threads read it: the settings
     // window edits settings_ in place on the render thread, while the software-ALC callbacks
     // (resetSoftwareAlc on a connection change, handleDriveAdvisory on a tone ACK; protocol mutex,
     // decode / feed / tick threads) take their baseline from it. Published by the render thread
     // after each settings draw; render-thread readers keep settings_ (BUG-APP-TX-DRIVE-CROSS-THREAD).
-    std::atomic<float> tx_drive_baseline_{ultra::sim::kHardwareTxDefaultPeakTarget};
+    std::atomic<float> tx_drive_baseline_{ultra::radio::kHardwareTxDefaultPeakTarget};
     // Repeat-ACK dedup (one adjustment per ACKed group): last group_seq/advisory
     // acted on. Written by handleDriveAdvisory (tone-burst detection path) and
     // resetSoftwareAlc (connection-state callback); the two never overlap in
