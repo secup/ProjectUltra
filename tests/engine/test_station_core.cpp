@@ -68,8 +68,9 @@ void file(std::span<const StationEvent> events, std::vector<StationEventKind>& k
     }
 }
 
-// Runs both stations `seconds` with A calling B at the start; their call events.
-Outcome run(StationCore& a, StationCore& b, double seconds) {
+// Runs both stations `seconds` with A calling B at the start; their call events. With `hang_up`,
+// A hangs up as soon as it is connected.
+Outcome run(StationCore& a, StationCore& b, double seconds, bool hang_up = false) {
     std::vector<float> a_played(kPeriod), b_played(kPeriod), a_heard(kPeriod), b_heard(kPeriod);
     std::uint64_t noise = 99;
     Outcome outcome;
@@ -81,7 +82,9 @@ Outcome run(StationCore& a, StationCore& b, double seconds) {
         (void)a.period(a_heard, a_played);
         (void)b.period(b_heard, b_played);
         const std::size_t na = a.poll(events);
+        const bool was_connected = outcome.a_connected >= 0;
         file(std::span(events).first(na), outcome.a, outcome.a_connected, outcome.a_decoded);
+        if (hang_up && !was_connected && outcome.a_connected >= 0) CHECK(a.hangUp());
         const std::size_t nb = b.poll(events);
         file(std::span(events).first(nb), outcome.b, outcome.b_connected, outcome.b_decoded);
     }
@@ -113,6 +116,19 @@ ULTRA_TEST(aStationNotTakingCallsStaysSilent) {
     const Outcome outcome = run(a, b, 25.0);
     CHECK((outcome.a == std::vector{StationEventKind::Calling}));
     CHECK(outcome.b.empty());
+}
+
+ULTRA_TEST(aHangUpReachesThePeer) {
+    // The short Disconnect goes through render, the air and B's receiver: B must decode it among
+    // the four control shapes, after it hears again, and both stations end the call.
+    StationCore a(settingsFor("VE2ABC", 1));
+    StationCore b(settingsFor("W1AW", 2));
+    CHECK(a.call(callsignOf("W1AW")));
+    const Outcome outcome = run(a, b, 35.0, true);
+    CHECK((outcome.a == std::vector{StationEventKind::Calling, StationEventKind::Connected,
+                                    StationEventKind::Disconnected}));
+    CHECK((outcome.b == std::vector{StationEventKind::Connected, StationEventKind::Disconnected}));
+    CHECK(outcome.b_decoded == 2);  // the Connect and the Disconnect
 }
 
 }  // namespace ultra::engine
