@@ -555,8 +555,20 @@ outcomes the session's decoders had already produced.
     that decodes slower than real time is not overrun.
 - TSan: 0 races in `ResetFeedRace*` (all 11 modes), `RxEventStream` (incl. the async case) and
   `DualListenEngine`.
-- GUI A/B against 5a (dab0cf1a), 3 seeds: AWGN 20, Good 10, Good 3, 500 Hz AWGN 15, a -3 dB dip (follow
-  crossing); TNC reconnect, 2 seeds. The results are recorded when it completes.
+- GUI A/B, 5b alone (5d165ae2) against 5a (dab0cf1a), the arms side by side, all PASS:
+  - AWGN 20, 500 Hz AWGN 15 and the -3 dB dip (follow crossing), seeds 42-44: equal to the second
+    (60/60/59 s, 104/96/95 s, 60/60/60 s both arms); Good 10: 79/80 s equal, seed 44 87 -> 116 s.
+  - Good 3, 2 KB, seeds 42-52 (11 pairs): 1192 -> 1252 s (+5 %); per-pair difference mean +5.5 s, sd 18 s
+    (t = 1.0); 7 slower, 4 faster.
+  - TNC reconnect (Good 10), 2 seeds: equal but seed 2's reply, 6.1 -> 11.3 s.
+  - Every outlier is one loss on the decode thread, which this slice does not change: a burst descriptor
+    lost at LTS in-band 0.0 dB that the other arm (other noise samples: the arms run side by side in
+    real time) decoded at 0.1 dB, so a 26.7 s retransmission timeout; a TURNOVER whose control codeword
+    converged to a neighbour codeword (`38 50` read `B8 50`, once in 34 runs). The delivery-side readings
+    are level: the sender's ACK times within 1-7 ms, BRAVO's decode lag p50 10 / 7 ms and p90 18 / 17 ms,
+    LOAD-SHED backlog p50 4.8 / 4.7 s, descriptor-less frames 11 / 10, false locks 20 / 20, descriptors
+    decoded 67 / 64 (Good 3 and 10 runs). No regression detected; the gate audio was not recorded, so the
+    outliers could not be replayed bit for bit.
 
 ## 2026-12-11: the receiver's output is one event stream; a present failed frame is reported (Layer 5 slice 5a, INV-RX-EVENT-001)
 
