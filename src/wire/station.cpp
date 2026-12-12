@@ -1,5 +1,7 @@
 #include "wire/station.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 #include "base/splitmix64.hpp"
@@ -49,6 +51,68 @@ std::optional<Callsign> makeCallsign(std::string_view text) {
         if (!allowed(c)) return std::nullopt;
         callsign.chars[i] = c;
     }
+    return callsign;
+}
+
+namespace {
+
+constexpr unsigned kCharBits = 6;
+constexpr unsigned kSsidBits = 4;
+constexpr std::uint8_t kSlashCode = 37;
+
+std::uint8_t charCode(char c) {
+    if (c >= 'A' && c <= 'Z') return static_cast<std::uint8_t>(c - 'A' + 1);
+    if (c >= '0' && c <= '9') return static_cast<std::uint8_t>(c - '0' + 27);
+    if (c == '/') return kSlashCode;
+    return 0;
+}
+
+char codeChar(std::uint8_t code) {
+    if (code >= 1 && code <= 26) return static_cast<char>('A' + code - 1);
+    if (code >= 27 && code <= 36) return static_cast<char>('0' + code - 27);
+    return code == kSlashCode ? '/' : '\0';
+}
+
+// MSB-first bit access to a byte span.
+void putBits(std::span<std::uint8_t> bytes, std::size_t at, unsigned bits, unsigned value) {
+    for (unsigned i = 0; i < bits; ++i) {
+        const std::size_t bit = at + i;
+        if (((value >> (bits - 1 - i)) & 1U) != 0)
+            bytes[bit / 8] |= static_cast<std::uint8_t>(0x80U >> (bit % 8));
+    }
+}
+
+unsigned getBits(std::span<const std::uint8_t> bytes, std::size_t at, unsigned bits) {
+    unsigned value = 0;
+    for (unsigned i = 0; i < bits; ++i) {
+        const std::size_t bit = at + i;
+        value = (value << 1) | ((bytes[bit / 8] >> (7 - bit % 8)) & 1U);
+    }
+    return value;
+}
+
+}  // namespace
+
+void packCallsign(const Callsign& callsign, std::span<std::uint8_t, kCallsignBytes> out) {
+    std::fill(out.begin(), out.end(), std::uint8_t{0});
+    for (std::size_t i = 0; i < kMaxCallsignChars; ++i)
+        putBits(out, i * kCharBits, kCharBits, charCode(callsign.chars[i]));
+    putBits(out, kMaxCallsignChars * kCharBits, kSsidBits, callsign.ssid);
+}
+
+std::optional<Callsign> unpackCallsign(std::span<const std::uint8_t, kCallsignBytes> in) {
+    Callsign callsign{};
+    std::size_t length = 0;
+    for (std::size_t i = 0; i < kMaxCallsignChars; ++i) {
+        const auto code = static_cast<std::uint8_t>(getBits(in, i * kCharBits, kCharBits));
+        if (code > kSlashCode || (code != 0 && length != i)) return std::nullopt;
+        if (code != 0) callsign.chars[length++] = codeChar(code);
+    }
+    if (length < kMinCallsignChars) return std::nullopt;
+    const std::size_t ssid_at = kMaxCallsignChars * kCharBits;
+    callsign.ssid = static_cast<std::uint8_t>(getBits(in, ssid_at, kSsidBits));
+    for (std::size_t bit = ssid_at + kSsidBits; bit < kCallsignBytes * 8; ++bit)
+        if (getBits(in, bit, 1) != 0) return std::nullopt;
     return callsign;
 }
 

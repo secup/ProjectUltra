@@ -53,8 +53,7 @@ Transmission everyModulation() {
 
 std::vector<RxEvent> receive(const Transmission& sent, const Heard& heard, std::size_t chunk,
                              std::span<const RobustShape> shapes = kShapes) {
-    RobustReceiver receiver(sync::kWideChirp, shapes,
-                            {.accepts = test::sentBlock, .context = &sent.infos});
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     for (std::size_t at = 0; at < heard.audio.size(); at += chunk) {
         const std::size_t size = std::min(chunk, heard.audio.size() - at);
@@ -257,8 +256,7 @@ ULTRA_TEST(memoryStaysBounded) {
     Transmission sent = everyModulation();
     sent.audio.resize(samples(40.0));
     const Heard heard = test::overTheAir(sent.audio, Air{});
-    RobustReceiver receiver(sync::kWideChirp, kShapes,
-                            {.accepts = test::sentBlock, .context = &sent.infos});
+    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     CHECK(events.size() == kShapes.size());

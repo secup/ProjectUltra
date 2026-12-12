@@ -96,8 +96,22 @@ std::size_t controlContentBytes(const FrameBody& body);
 // range are a caller error, checked by assertion.
 void packControl(const ControlFrame& frame, std::span<std::uint8_t> out);
 
-// A frame from 16 or 36 decoded content bytes; empty when any field is out of range or the size
-// does not match the kind.
+// A frame from 16 or 36 decoded content bytes; empty when any field is out of range, an unused
+// byte or bit is set, the size does not match the kind, a long frame's callsign does not hash to
+// its `from`, or a descriptor's seq is not 0. A rung or codeword count wire can carry may still be
+// one the session cannot use: rate and link judge that, never wire.
 std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in);
+
+// The SNR scale of ConnectAck and ModeChange: (dB + 20) x 4 in a byte. A value beyond the scale
+// is sent as its end.
+inline constexpr float kMinFrameSnrDb = -20.0F;
+inline constexpr float kMaxFrameSnrDb = 43.75F;
+
+// The check of a station that is in no session: whether a candidate block is a Connect addressed
+// to it. `me` must point to the station's own hash, never a reserved one. The key is the pair key
+// of the Connect's own claimed sender (bytes 3-5) and this station; the CRC then confirms the
+// sender, and the whole Connect must parse, its callsign hashing to that sender. Its signature fits
+// fec's InfoCheck, with `me` (a const StationHash*) as the context.
+bool firstContactAccepts(std::span<const std::uint8_t> block, const void* me);
 
 }  // namespace ultra::wire

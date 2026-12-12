@@ -15,8 +15,18 @@ robust receiver; OFDM members (M4) join the same steps.
   - `RxEvent {kind, modulation, code, info, evidence, outcome}`, kind `FrameDecoded` or
     `FrameFailed`.
 - `rx/robust_receiver.hpp`: `RobustShape {modulation, code}`, a frame the receiver may meet after
-  a chirp; `RobustReceiver(geometry, shapes, check)`; `push(audio, events)`; `finish(events)` when
-  a recording ends; `bufferedSamples()`.
+  a chirp; `Acceptance`, what a decoded block must pass (a value: wire's key check, or the
+  first-contact check, captured with its key); `RobustReceiver(geometry, shapes, accepts)`;
+  `push(audio, events)`; `finish(events)` when a recording ends; `bufferedSamples()`;
+  - `setAcceptance(accepts, from)`: frames whose chirp starts at or after stream sample `from` are
+    judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when
+    detected, and a pending one is re-targeted until its first shape is tried. Re-trying a tried
+    one would join its held reception with itself, so set it before the frame can arrive: a
+    station sets its reply's acceptance when it sends.
+  - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
+    event, so a frame expected by then with no event is missing, not late. It is the earliest
+    pending chirp, or the last decided step less the detection span (a chirp is reported within
+    one dual chirp of its end). It never decreases.
 
 ## The robust receiver
 
@@ -147,6 +157,10 @@ ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); on
 three times at -15 dB decodes only by joining receptions. One frame's channel SNR is checked within
 4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
 scale errors of several dB.
+`tests/rx/test_receiver_progress.cpp`: two frames, B's acceptance set at B's chirp start, before
+the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
+Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
+already reported, it never decreases, and it passes every frame once the stream goes on.
 `tests/rx/test_copy_combiner.cpp`: different frames give z with mean 0 and variance 1 and never
 match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them.
