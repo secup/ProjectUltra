@@ -464,7 +464,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   3. Resolve the CW1+ KEEP conflict.
   4. One CONNECT wire image (done: e933a782).
   5. Layouts into `wire/` (done: ea45ec48).
-  6. One scrambler.
+  6. One scrambler (done: d1148ca6; five different sequences, none merged: MAP 5z).
   7. One LDPC service with a per-rate cache (B10).
 - **Seams:**
   - a `FrameCode` registry negotiated by wire code id;
