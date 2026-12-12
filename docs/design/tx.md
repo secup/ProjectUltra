@@ -16,6 +16,12 @@ that, and `tx` makes it audio.
 - **`tx/tx_job.hpp`:** `TxFrame`, `TxJob` (one key-down: its frames and `not_before`), and
   `renderJob(job, peak)`, the frames' robust audio back to back (docs/design/engine.md).
 - **`tx/peak_control.hpp`:** `controlPeak(audio, control, peak)` and `envelopePaprDb`.
+- **`tx/control_tx.hpp`:** the one place that says how a control frame goes on the air.
+  - `controlCode(modulation, content_bytes)`: a short frame's 160-bit block in 648 air bits, a long
+    frame's 320 in 1296, rounded up to whole symbols (DQPSK short: 656).
+  - `controlTxFrame(frame, modulation)`: packed, sealed with `wire::pairKey(from, to)`, encoded.
+  - `robustFrameSamples(modulation, air_bits)`: the frame's length on the air (chirp, symbols,
+    peak control's tail), equal to `robustFrame`'s size. session times exchanges with it.
 
 The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.
 
