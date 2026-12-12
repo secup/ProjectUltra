@@ -117,9 +117,13 @@ class RobustReceiver {
         std::size_t next_shape = 0;     // shapes before it were tried and refused
         std::optional<RxEvent> best;    // the refused attempt the frame most resembles
         std::vector<std::size_t> held;  // its refused readings, held provisionally
-        std::size_t next_member = 0;    // members before it have had their events
+        bool first_decided = false;     // the chirp's own frame has had its event
+        std::size_t next_member = 1;    // later members before it have been read
         std::size_t members = 1;        // its frames: more once its first reads as a burst's
-        std::size_t member_shape = 0;   // the burst's shape in shapes_, once it is open
+        std::size_t burst_members = 1;  // the most its expectation allows (1: no burst)
+        std::size_t member_shape = 0;   // the burst's shape in shapes_, under a burst expectation
+        std::vector<RxEvent> ahead{};   // members read while the first frame awaits a longer shape
+        std::vector<std::size_t> member_held{};  // the refused member readings not yet final
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
     struct Occupied {
@@ -139,18 +143,23 @@ class RobustReceiver {
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool advanceFirst(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool advanceMembers(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
+    bool readAhead(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
+    std::optional<RxEvent> readMember(Candidate& candidate, bool ended);
+    void releaseAhead(Candidate& candidate, std::vector<RxEvent>& events);
+    void expectBurst(Candidate& candidate) const;
     void openBurst(Candidate& candidate, const RxEvent* decoded);
     void selectKnown(const Candidate& candidate, std::size_t shape);
-    RxEvent attempt(Candidate& candidate, std::size_t shape);
-    RxEvent decodeAt(const Candidate& candidate, std::size_t shape, phy::ResidualCfo residual);
+    RxEvent attempt(Candidate& candidate, std::size_t shape, std::size_t member);
+    RxEvent decodeAt(const Candidate& candidate, std::size_t shape, phy::ResidualCfo residual,
+                     std::size_t member);
     std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
                                 const phy::SoftSymbols& symbols, std::span<const float> llrs,
                                 const RxEvent& refused);
     fec::DecodeOutcome decodeBlock(std::size_t shape, std::span<std::uint8_t> info);
     FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality);
-    double frameFirst(const sync::ChirpDetection& chirp) const;  // in history_
-    double memberFirst(const Candidate& candidate) const;        // its next member's, in history_
-    SampleTime memberSpan(const Candidate& candidate) const;     // a member's samples, as heard
+    double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
+    double memberFirst(const Candidate& candidate, std::size_t member) const;  // in history_
+    SampleTime memberSpan(const Candidate& candidate) const;  // a member's samples, as heard
     SampleTime historyEnd() const;
     void trimHistory();
 

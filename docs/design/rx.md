@@ -97,6 +97,13 @@ clock ratio.
   the end-of-turn member still arrives and the sender gets a selective ACK with the hole (v1's
   fixed-length frames). A first member no shape decodes still opens the burst (v1's lost first
   frame); a first frame decoded as another shape (a control frame) stands alone.
+- **A lost first member does not wait for a longer shape.** Once the first frame has been refused
+  as the burst's shape, the later members are read as they arrive, even while it waits for a
+  longer shape (the engine's long 16-FSK control frame is 324 symbols; two DQPSK members end at
+  164, 3.4 s sooner, past a reply's allowance). A member that decodes shows the burst on the air,
+  inside any longer frame's span: the first frame is reported lost at once and the members follow
+  in order. Until one does they wait for the first frame's verdict: decoded as a longer frame,
+  they lay inside it and are dropped with their held readings.
 - **One event per member, in order,** with its index (`RxEvent::member`) and the chirp's shared
   evidence, the carrier SNR its own. rx reads every place up to the window: a burst shorter than
   the window leaves places with no signal, reported `FrameFailed` with their carrier SNR, and link,
@@ -282,7 +289,10 @@ Over random push sizes at -6 and 10 dB, no event comes for a chirp before a deci
 already reported, it never decreases, and it passes every frame once the stream goes on.
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
-decoding at their places; a burst of two under a window of three reports its empty third place
+decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose
+first member is lost has both events (the hole, then member 1) by member 1's end plus the
+receiver's lags, and nothing more, while a real long control frame under the same expectation
+decodes alone with nothing held (fails with the members waiting for the longest shape); a burst of two under a window of three reports its empty third place
 failed, its carrier SNR more than 10 dB under the members'; a control frame under a burst
 expectation stands alone; through a card 100 ppm fast and told so, every member decodes, while
 told a ratio 0.4 % off, the last fails; 16-FSK bursts at 10 dB give exactly their members over
