@@ -67,12 +67,18 @@ class RobustReceiver {
         std::size_t next_shape = 0;   // shapes before it were tried and refused
         std::optional<RxEvent> best;  // the refused attempt the frame most resembles
     };
+    // A decoded frame on the air: from its chirp's start to its last symbol's end.
+    struct Occupied {
+        SampleTime start;
+        SampleTime end;
+    };
     struct ScheduledAcceptance {
         SampleTime from;
         Acceptance accepts;
     };
 
     void takeChirps();
+    bool insideDecodedFrame(SampleTime start) const;
     const Acceptance& acceptanceAt(SampleTime start) const;
     SampleTime undetectedFrom() const;  // the earliest start of a chirp not yet reported
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
@@ -100,6 +106,7 @@ class RobustReceiver {
     std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_
     SampleTime history_start_ = 0;
     std::vector<Candidate> candidates_;
+    std::vector<Occupied> occupied_;  // decoded frames a later chirp may still lie inside
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;
