@@ -27,9 +27,11 @@ std::vector<std::uint8_t> unpack(std::span<const std::uint8_t> air, std::size_t 
 //     envelope (the radio's) overshoots its level by up to 29 % at symbol boundaries.
 //   DBPSK, clip 1.1 (carrier SNR about 0 dB at its floor): 10.8 -> 3.1 dB, 10 dB.
 //   DQPSK, clip 1.3 (about +5 dB): 9.3 -> 3.8 dB, 13.6 dB.
-// Measured through the simulated transmitter (ALC + Rapp PA) on the PEP SNR scale, short frame:
-// DBPSK scaled plainly to PEP loses 40/40 frames at -4 dB; controlled, 10/40 at -5 dB. DQPSK at
-// -1 dB: 40/40 -> 5/40.
+// Measured through the simulated transmitter (ALC + Rapp PA) on the PEP SNR scale, short frame,
+// 40 frames: DBPSK at -6 dB, 40 lost with the real samples' peak at PEP, 6 controlled (carrier
+// SNR -3.6 -> +0.4 dB); DQPSK at -2 dB, 40 -> 10. 16-FSK pays ~0.4 dB in the simulator, whose PA
+// soft-clips the raw spikes for free (at -12 dB 0 lost raw, 2 controlled); a real radio's PA
+// turns those spikes into splatter.
 constexpr int kPeakControlIterations = 4;
 
 PeakControl peakControlFor(Modulation modulation) {

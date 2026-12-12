@@ -75,9 +75,13 @@ bool shortFrameSurvives(double snr_db, sim::Random& random) {
     sim::Transmitter transmitter(sim::TransmitterConfig{.pep_amplitude = kPeak});
     std::vector<std::complex<double>> sent(audio.size());
     transmitter.process(audio, sent);
-    sim::Path path({}, random);
-    sim::Receiver receiver(
-        {.noise_sigma = sim::noiseSigmaForSnr(snr_db, transmitter.outputPepAmplitude())}, random);
+    // The path brings the sender down to the receiver's noise floor; the floor itself sits far
+    // under the sound card's full scale, as on a radio.
+    constexpr double kNoiseSigma = 0.01;
+    sim::Path path(
+        {.gain = sim::pathGainForSnr(snr_db, transmitter.outputPepAmplitude(), kNoiseSigma)},
+        random);
+    sim::Receiver receiver({.noise_sigma = kNoiseSigma}, random);
     std::vector<float> heard(audio.size());
     for (std::size_t n = 0; n < audio.size(); ++n)
         heard[n] = receiver.step(path.step(sent[n]), false);
@@ -138,13 +142,13 @@ ULTRA_TEST(theTailsFadeToSilence) {
 }
 
 ULTRA_TEST(aControlledShortFrameDecodesWherePlainScalingLosesIt) {
-    // DBPSK at -4 dB through the simulated radio: measured 40/40 frames lost scaled plainly to
-    // PEP, 0/40 controlled.
+    // DBPSK at -6 dB through the simulated radio: measured 40/40 frames lost with the real
+    // samples' peak scaled to PEP, 6/40 controlled.
     sim::Random random(77);
     int survived = 0;
     for (int f = 0; f < 20; ++f)
-        survived += shortFrameSurvives(-4.0, random) ? 1 : 0;
-    CHECK(survived >= 18);
+        survived += shortFrameSurvives(-6.0, random) ? 1 : 0;
+    CHECK(survived >= 13);
 }
 
 }  // namespace ultra::tx
