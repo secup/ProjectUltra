@@ -680,6 +680,28 @@ a noise floor that does not follow the transmitter, as on the air; a bench whose
 reads every span at one SNR, so its channel SNR differs across waveforms by the span levels. The switch
 no longer reaches any pick (2026-12-11); whether that bench needs an equivalent is the operator's call.
 
+### R31. `fec::SoftCombineBuffer` and its wiring — `QUEUED` (2026-12-12, after INV-OFDM-HARQ-001)
+
+**Why dead:** its one user, the turbo data frame's whole-frame chase (`chaseCombineTurboFrame`, keyed on
+the header a failed decode read), never combined a compact OFDM frame (0 recoveries in ~3000 GUI logs and
+in the replay corpus, BUG-OFDM-HARQ-NEVER-COMBINES) and was deleted 2026-12-12: failed compact frames go to
+`DataFrameCombiner`. No session sends a v2-layout DATA frame (a session DATA frame that does not fit the
+compact layout is refused since 2026-12-04), so nothing can reach a v2 chase either.
+
+**Scope:** `src/fec/soft_combine.{hpp,cpp}` and `tests/test_soft_combine.cpp` (CTest `SoftCombine`); the
+wiring `Connection::setSoftCombiningHARQ` / `softCombineBuffer` / `soft_combine_harq_`,
+`ProtocolEngine::setSoftCombiningHARQ` / `softCombineBuffer`, engine-trace ConfigKey `SoftCombiningHarq`
+(reserve its number), `ModemEngine::setSoftCombineBuffer` / `soft_combine_buffer_` (+ dual-listen's
+`applyStoredDecoderSettings` line), `StreamingDecoder::setSoftCombineBuffer` / `harq_buffer_` /
+`req_harq_buffer_`, the calls in `app.cpp`, `ultra_tnc.cpp` (`configureModem`), `monitor_station.cpp`,
+`replay_runner.cpp`, the chase-combining case of `test_turbo_data_frame.cpp` and the buffers in
+`test_reset_feed_race.cpp`, `test_ultra_gui_ota_client.cpp`'s source-text pins; `ULTRA_HARQ_DEBUG_*`
+(MAP §6). Connection / ProtocolEngine are win's boundary files: ping first.
+
+**KEEP:** `DataFrameCombiner` (`gui/modem/data_frame_combiner`) - the combining for BOTH waveforms;
+`CodewordStatus::harq_attempts` (the combiner fills it); the handshake 16-FSK combiner
+(INV-HANDSHAKE-COMBINE-001).
+
 ### R30. The nearby-sync retry (`recoverFrameAtNearbySync`) — **DONE 2026-12-12** (Layer 5 slice 6b)
 
 **Why dead:** a connected OFDM frame that failed was demodulated twice more, 8 samples either side of its

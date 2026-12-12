@@ -1111,6 +1111,7 @@ void StreamingDecoder::setMode(protocol::WaveformMode mode, bool connected) {
     if (ending_connected_session) {
         handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
         mc_data_combiner_clear_requested_.store(true, std::memory_order_release);
+        ofdm_data_combiner_clear_requested_.store(true, std::memory_order_release);
         pending_mode_ending_session_ = true;
     }
     if (!connected) {

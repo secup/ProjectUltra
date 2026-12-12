@@ -1784,6 +1784,8 @@ void StreamingDecoder::armBurstAccumulation(FrameDecodeAttempt& ctx) {
 
     // Initialize accumulation state with first frame's soft bits (a fresh marker-armed group is
     // never a late-join, whatever an earlier exit left behind).
+    burst_group_stream_pos_ = current_frame_stream_pos_;
+    burst_group_first_member_ = 0;
     burst_soft_buffer_.clear();
     burst_predecoded_.clear();
     descriptor_group_size_locked_ = false;  // group ended/aborted — cfg writes may apply again
@@ -2750,9 +2752,59 @@ v2::CodewordStatus StreamingDecoder::decodeOfdmTurboFrame(const std::vector<floa
         last_turbo_position_index_ = frame_detail.position.index;
         last_turbo_position_count_ = frame_detail.position.count;
     }
-    const Bytes& hard_info = frame_detail.hard_info;
-    return chaseCombineTurboFrame(soft_bits, rate, cw_count, session_peer, session_local,
-                                  session_known, frame_detail.compact, hard_info, std::move(st));
+    // INV-OFDM-HARQ-001: a failed compact frame is held and matched by content with the other
+    // copies of it (DataFrameCombiner); a decoded one retires its held copies.
+    if (!session_known) return st;
+    if (ofdm_data_combiner_clear_requested_.exchange(false, std::memory_order_acq_rel)) {
+        ofdm_data_combiner_.clear();
+    }
+    const auto g = ofdmCombinerGeometry(rate, cw_count);
+    const uint64_t pos = turboReceptionStreamPos();
+    if (st.allSuccess()) {
+        if (frame_detail.compact) ofdm_data_combiner_.noteDecoded(g, st.data[0], pos);
+        return st;
+    }
+    HypothesisAttempt attempt(hypotheses_, Hypothesis::HarqChase);  // a failed frame offered
+    const auto out =
+        ofdm_data_combiner_.onFailed(g, soft_bits, nullptr, pos, turboReceptionPosition());
+    attempt.decodedIf(out.ok);
+    if (!out.ok) {
+        if (out.stored) {
+            LOG_MODEM(DEBUG, "[%s] OFDM DATA frame held for combining (%s, best match z=%.1f, %zu held)",
+                      log_prefix_.c_str(), out.joined ? "with copies of it" : "alone", out.z,
+                      ofdm_data_combiner_.heldCopies());
+        }
+        return st;
+    }
+    LOG_MODEM(INFO, "[%s] OFDM DATA frame decoded by combining %d copies (+%.1f dB, z=%.1f)",
+              log_prefix_.c_str(), out.copies,
+              10.0 * std::log10(static_cast<double>(std::max(1, out.copies))), out.z);
+    v2::CodewordStatus combined = v2::turboFrameStatusShell(cw_count);
+    combined.data[0] = out.v2_frame;
+    std::fill(combined.decoded.begin(), combined.decoded.end(), true);
+    std::fill(combined.unsatisfied_checks.begin(), combined.unsatisfied_checks.end(), 0);
+    std::fill(combined.iterations.begin(), combined.iterations.end(),
+              st.iterations.empty() ? 0 : st.iterations[0]);
+    std::fill(combined.harq_attempts.begin(), combined.harq_attempts.end(), out.copies);
+    // A combined frame was decoded without its position (the copies were placed by the receiver):
+    // it proves no group size (noteBurstMemberPosition reads a decoded header's position only).
+    last_turbo_position_index_ = -1;
+    last_turbo_position_count_ = 0;
+    return combined;
+}
+
+v2::CodewordStatus StreamingDecoder::decodeTurboFrameForTesting(const std::vector<float>& soft,
+                                                                CodeRate rate, int cw_count,
+                                                                uint64_t pos, int member,
+                                                                int group_size) {
+    current_frame_stream_pos_ = pos;
+    burst_group_stream_pos_ = pos;
+    burst_group_first_member_ = 0;
+    burst_group_size_ = group_size;
+    burst_logical_index_ = member;
+    const auto st = decodeOfdmTurboFrame(soft, rate, cw_count);
+    burst_logical_index_ = -1;
+    return st;
 }
 
 // Monitor only (INV-MONITOR-SEED-001, monitor_seed_book.hpp): a receiver without the session's
@@ -2798,110 +2850,45 @@ v2::CodewordStatus StreamingDecoder::decodeOfdmTurboFrameSeedSearch(
     return st;
 }
 
-// The turbo frame's HARQ: a failed reception is combined with the stored ones of the same frame
-// (keyed by its header) and decoded again; a decoded frame drops its history.
-v2::CodewordStatus StreamingDecoder::chaseCombineTurboFrame(
-    const std::vector<float>& soft_bits, CodeRate rate, int cw_count, uint32_t session_peer,
-    uint32_t session_local, bool session_known, bool frame_compact, const Bytes& hard_info,
-    v2::CodewordStatus st) {
-    // Whole-frame chase combining. FRESH decode first (above), so a stored
-    // history can never block a decode the fresh reception manages alone.
-    const size_t air_bits =
-        static_cast<size_t>(v2::sanitizeFixedFrameCodewords(cw_count)) *
-        v2::LDPC_CODEWORD_BITS;
-    if (!harq_buffer_ || !harq_buffer_->enabled() || soft_bits.size() < air_bits) {
-        return st;
+DataFrameCombiner::Geometry StreamingDecoder::ofdmCombinerGeometry(CodeRate rate,
+                                                                  int cw_count) const {
+    DataFrameCombiner::Geometry g;
+    g.layout = DataFrameCombiner::Layout::OFDM;
+    g.codewords = v2::sanitizeFixedFrameCodewords(cw_count);
+    g.rate = rate;
+    g.modulation = current_modulation_;  // the channel, not the code: copies at two rungs combine
+    // The direction the frame travelled: the peer sent it to us (ofdm_frame::decode's order).
+    g.src_hash = mc_compact_peer_hash_.load();
+    g.dst_hash = mc_compact_local_hash_.load();
+    // Two decodes within half a frame of each other read one reception (members are a frame apart).
+    g.same_reception_samples = std::max<uint64_t>(1, ofdmFrameSamples() / 2);
+    return g;
+}
+
+size_t StreamingDecoder::ofdmFrameSamples() const {
+    return waveform_ ? static_cast<size_t>(std::max(
+                           0, waveform_->getMinSamplesForCWCount(fixed_frame_codewords_)))
+                     : 0;
+}
+
+uint64_t StreamingDecoder::turboReceptionStreamPos() const {
+    if (burst_logical_index_ < 0) return current_frame_stream_pos_;
+    const int64_t from_first = static_cast<int64_t>(burst_logical_index_) - burst_group_first_member_;
+    const int64_t pos = static_cast<int64_t>(burst_group_stream_pos_) +
+                        from_first * static_cast<int64_t>(ofdmFrameSamples());
+    return pos > 0 ? static_cast<uint64_t>(pos) : 0;
+}
+
+DataFrameCombiner::Position StreamingDecoder::turboReceptionPosition() const {
+    DataFrameCombiner::Position p;
+    if (burst_logical_index_ < 0) {
+        p.index = 0;  // a lone frame: the sender's singleton egress (INV-OFDM-FRAME-001)
+        p.count = 1;
+    } else if (burst_logical_index_ < burst_group_size_) {
+        p.index = burst_logical_index_;
+        p.count = burst_group_size_;
     }
-    // Key from the decoded frame on success, or from the failed decode's hard
-    // decisions when their header passes its own CRC (v2: magic + 16-bit HCRC;
-    // compact: the session-seeded header CRC). Both receptions of one frame must
-    // build the same key, so a compact frame keys on its compact header either way.
-    struct KeyHeader {
-        uint32_t src = 0, dst = 0;
-        uint16_t seq = 0, hcrc = 0;
-        uint8_t flags = 0;
-    };
-    std::optional<KeyHeader> kh;
-    if (session_known && (!st.allSuccess() || frame_compact)) {
-        if (const auto ch = protocol::ofdm_frame::parseHeader(
-                hard_info, rate, cw_count, session_peer,
-                session_local)) {
-            kh = KeyHeader{session_peer & 0xFFFFFFu, session_local & 0xFFFFFFu,
-                           ch->seq, ch->header_crc, ch->flags};
-        }
-    }
-    if (!kh) {
-        const Bytes& hsrc = st.allSuccess() ? st.data[0] : hard_info;
-        if (hsrc.size() >= v2::DataFrame::HEADER_SIZE) {
-            const auto hdr = v2::parseHeader(hsrc);
-            if (hdr.valid && !hdr.is_control &&
-                hdr.total_cw == v2::sanitizeFixedFrameCodewords(cw_count) &&
-                !v2::isOFDMBurstPadHeader(hdr)) {
-                kh = KeyHeader{hdr.src_hash, hdr.dst_hash, hdr.seq,
-                               v2::layout::getBe16(hsrc.data() + v2::layout::header::kHeaderCrc),
-                               hsrc[v2::layout::header::kFlags]};
-            }
-        }
-    }
-    if (!kh) {
-        return st;
-    }
-    fec::SoftCombineBuffer::HarqKeyInputs ki;
-    ki.sender_hash = kh->src;
-    ki.dst_hash = kh->dst;
-    ki.seq = kh->seq;
-    ki.rate = rate;
-    ki.cw_count = static_cast<uint8_t>(v2::sanitizeFixedFrameCodewords(cw_count));
-    ki.cw_index = fec::SoftCombineBuffer::kWholeFrameCwIndex;
-    ki.modulation = current_modulation_;
-    ki.physical_burst_end = (kh->flags & v2::Flags::PHYSICAL_BURST_END) != 0;
-    ki.waveform_mode = static_cast<int>(mode_);
-    ki.ofdm_data_carriers = ofdm_data_carriers_;
-    ki.header_crc = kh->hcrc;
-    const auto key = fec::SoftCombineBuffer::makeKey(ki);
-    if (st.allSuccess()) {
-        harq_buffer_->drop(key);
-        return st;
-    }
-    constexpr int64_t kTurboHarqSameReceptionMs = 3000;
-    const int64_t now_fed = audioClockSamples();
-    if (key == turbo_harq_last_key_ &&
-        audioClockMs(now_fed - turbo_harq_last_fed_) < kTurboHarqSameReceptionMs) {
-        return st;  // same reception (timing retry) — never self-combine
-    }
-    turbo_harq_last_key_ = key;
-    turbo_harq_last_fed_ = now_fed;
-    std::vector<float> fresh(soft_bits.begin(),
-                             soft_bits.begin() + static_cast<std::ptrdiff_t>(air_bits));
-    std::vector<float> combined;
-    const int attempts = harq_buffer_->combine(key, fresh, combined);
-    if (attempts > 1) {
-        HypothesisAttempt attempt(hypotheses_, Hypothesis::HarqChase);
-        protocol::ofdm_frame::DecodeResult detail2;
-        auto st2 = protocol::ofdm_frame::decodeStatus(
-            combined, rate, cw_count, session_peer, session_local,
-            session_known, &detail2);
-        if (st2.allSuccess()) {
-            const auto h2 = v2::parseHeader(st2.data[0]);
-            if (h2.valid && h2.seq == kh->seq && h2.src_hash == kh->src &&
-                h2.dst_hash == kh->dst) {
-                harq_buffer_->drop(key);
-                attempt.decoded();
-                std::fill(st2.harq_attempts.begin(), st2.harq_attempts.end(), attempts);
-                if (detail2.compact && detail2.position.known()) {
-                    last_turbo_position_index_ = detail2.position.index;
-                    last_turbo_position_count_ = detail2.position.count;
-                }
-                LOG_MODEM(INFO, "[%s] Turbo HARQ: seq=%u recovered from %d combined receptions",
-                          log_prefix_.c_str(), static_cast<unsigned>(kh->seq), attempts);
-                return st2;
-            }
-        }
-        harq_buffer_->retain(key, std::move(combined));
-    } else {
-        harq_buffer_->retain(key, std::move(fresh));
-    }
-    return st;
+    return p;
 }
 
 // A DATA frame outside a burst group has no descriptor to declare its rate: the sender

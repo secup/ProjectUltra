@@ -1028,8 +1028,8 @@ size_t StreamingDecoder::mcDpskFullFirstFrameSamples() const {
     return waveform_ ? static_cast<size_t>(waveform_->getMinSamplesForControlFrame()) : 0;
 }
 
-McDpskDataCombiner::Geometry StreamingDecoder::mcDpskCombinerGeometry() const {
-    McDpskDataCombiner::Geometry g;
+DataFrameCombiner::Geometry StreamingDecoder::mcDpskCombinerGeometry() const {
+    DataFrameCombiner::Geometry g;
     g.codewords = mcDpskCompactCodewords();
     g.rate = code_rate_;
     g.modulation = waveform_ ? waveform_->getModulation() : Modulation::DBPSK;

@@ -600,6 +600,8 @@ bool StreamingDecoder::lateJoinBurstAccumulation(size_t frame_sync_abs) {
     // Arm the group state exactly like the marker path (a failed member joins as an
     // in-place erasure — the join itself still buys the REST of the group).
     pending_total_cw_ = 0;
+    burst_group_stream_pos_ = streamPosOfAbs(frame_sync_abs);  // = the lone decode's position
+    burst_group_first_member_ = join_index;
     burst_soft_buffer_.clear();
     burst_predecoded_.clear();
     burst_metric_templates_.clear();

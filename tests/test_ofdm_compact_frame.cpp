@@ -13,6 +13,7 @@
 // 4. Refusal: a session DATA frame larger than the compact layout is refused (no v2-layout
 //    fallback), alone or in a burst; outside a session a frame larger than the v2 layout is refused
 //    (it was truncated); a burst pad frame keeps the v2 layout inside a session.
+#include "gui/modem/data_frame_combiner.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
 #include "gui/modem/streaming_frame_policy.hpp"
@@ -27,6 +28,7 @@
 #include <limits>
 #include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace ultra;
@@ -469,8 +471,189 @@ void testRebuildRefusesShortInfo() {
 }
 }  // namespace
 
+// INV-OFDM-HARQ-001 (BUG-OFDM-HARQ-NEVER-COMBINES): one DATA frame sent twice - as member 2 of an
+// 8-frame turn, then resent alone at the end of the next turn (position 0 of 1, PHYSICAL_BURST_END)
+// - is two different turbo codewords: the header carries the position and the flags, and the turbo
+// codeword covers the header. Until 2026-12-12 the receiver keyed its chase buffer on the header a
+// failed decode read, so no compact frame was ever chase-combined (0 "Turbo HARQ ... recovered" lines
+// in ~3000 GUI logs). Each copy is now placed by the slot the receiver sliced it from and matched by
+// content (DataFrameCombiner, as MC-DPSK's), so the two copies combine. A reception is identified by
+// where it sits in the stream, never by when it is decoded: a second decode of the same reception
+// replaces its copy.
+std::vector<float> noisyLlrs(const Bytes& air, int n_bits, double esn0_db, std::mt19937& rng) {
+    const double sigma = std::sqrt(1.0 / (2.0 * std::pow(10.0, esn0_db / 10.0)));
+    std::normal_distribution<double> noise(0.0, sigma);
+    std::vector<float> llr(static_cast<size_t>(n_bits));
+    for (int a = 0; a < n_bits; ++a) {
+        const double s = ((air[static_cast<size_t>(a / 8)] >> (7 - a % 8)) & 1) ? -1.0 : 1.0;
+        llr[static_cast<size_t>(a)] = static_cast<float>(2.0 * (s + noise(rng)) / (sigma * sigma));
+    }
+    return llr;
+}
+
+std::vector<uint8_t> airBitsOf(const Bytes& air, int n_bits) {
+    std::vector<uint8_t> bits(static_cast<size_t>(n_bits));
+    for (int a = 0; a < n_bits; ++a) {
+        bits[static_cast<size_t>(a)] = static_cast<uint8_t>((air[static_cast<size_t>(a / 8)] >> (7 - a % 8)) & 1);
+    }
+    return bits;
+}
+
+// The placement pattern: a frame sent at any position, carried by positionFlipPattern, is the same
+// frame with the position not known - for any content (the code is affine and the header CRC linear
+// in the field); with the end-of-turn flag it differs from that by turnEndFlipPattern alone.
+void testPositionPattern() {
+    constexpr CodeRate kRate = CodeRate::R2_3;
+    constexpr int kCw = 8;
+    constexpr int kBits = kCw * 648;
+    const size_t cap = v2::ofdmSessionPayloadCapacity(kRate, kCw);
+    DataFrameCombiner::Geometry g;
+    g.layout = DataFrameCombiner::Layout::OFDM;
+    g.codewords = kCw;
+    g.rate = kRate;
+    std::mt19937 rng(5);
+    for (int trial = 0; trial < 3; ++trial) {
+        Bytes payload(cap - static_cast<size_t>(7 * trial));
+        for (auto& b : payload) b = static_cast<uint8_t>(rng() & 0xFF);
+        auto frame = v2::makeFixedDataFrame("ALPHA", "BRAVO", static_cast<uint16_t>(77 + trial),
+                                            payload, kRate, kCw, cap);
+        const auto unplaced = airBitsOf(*of::encode(frame.serialize(), kRate, kCw, of::Position{}), kBits);
+        auto ended = frame;
+        ended.flags = static_cast<uint8_t>(ended.flags | v2::Flags::PHYSICAL_BURST_END);
+        const auto unplaced_ended =
+            airBitsOf(*of::encode(ended.serialize(), kRate, kCw, of::Position{}), kBits);
+        const auto& turn_end = DataFrameCombiner::turnEndFlipPattern(g);
+        CHECK(turn_end.size() == static_cast<size_t>(kBits), "a turn-end pattern bit per air bit");
+        bool turn_end_ok = turn_end.size() == static_cast<size_t>(kBits);
+        for (int a = 0; turn_end_ok && a < kBits; ++a) {
+            turn_end_ok = (unplaced[static_cast<size_t>(a)] ^ turn_end[static_cast<size_t>(a)]) ==
+                          unplaced_ended[static_cast<size_t>(a)];
+        }
+        CHECK(turn_end_ok, "the end-of-turn flag is one fixed pattern, at the position not known");
+        for (const of::Position pos : {of::Position{0, 1}, of::Position{2, 8}, of::Position{15, 16}}) {
+            for (const auto* f : {&frame, &ended}) {
+                const auto sent = airBitsOf(*of::encode(f->serialize(), kRate, kCw, pos), kBits);
+                const auto& place = DataFrameCombiner::positionFlipPattern(g, pos);
+                bool ok = place.size() == static_cast<size_t>(kBits);
+                const auto& want = f == &frame ? unplaced : unplaced_ended;
+                for (int a = 0; ok && a < kBits; ++a) {
+                    ok = (sent[static_cast<size_t>(a)] ^ place[static_cast<size_t>(a)]) ==
+                         want[static_cast<size_t>(a)];
+                }
+                CHECK(ok, "frame " << trial << " at " << pos.index << "/" << pos.count
+                                   << (f == &ended ? " (turn end)" : "")
+                                   << " placed is the frame with the position not known");
+            }
+        }
+    }
+    CHECK(DataFrameCombiner::positionFlipPattern(g, of::Position{}).empty(),
+          "no pattern for a position the receiver does not know");
+}
+
+void testChaseAcrossTransmissions() {
+    constexpr CodeRate kRate = CodeRate::R1_2;
+    constexpr Modulation kMod = Modulation::QPSK;
+    constexpr int kCw = 5;
+    constexpr int kBits = kCw * 648;
+    const uint32_t alpha = v2::hashCallsign("ALPHA");
+    const uint32_t bravo = v2::hashCallsign("BRAVO");
+    const size_t cap = v2::ofdmSessionPayloadCapacity(kRate, kCw);
+    std::mt19937 rng(11);
+    Bytes payload(cap);
+    for (auto& b : payload) b = static_cast<uint8_t>(rng() & 0xFF);
+    auto first = v2::makeFixedDataFrame("ALPHA", "BRAVO", 321, payload, kRate, kCw, cap);
+    first.flags = static_cast<uint8_t>(v2::Flags::VERSION_V2 | v2::Flags::MORE_FRAG);
+    auto resend = first;
+    resend.flags = static_cast<uint8_t>(first.flags | v2::Flags::PHYSICAL_BURST_END);
+    const Bytes air_first = *of::encode(first.serialize(), kRate, kCw, of::Position{2, 8});
+    const Bytes air_head = *of::encode(first.serialize(), kRate, kCw, of::Position{0, 8});
+    const Bytes air_resend = *of::encode(resend.serialize(), kRate, kCw, of::Position{0, 1});
+    int differ = 0;
+    for (int a = 0; a < kBits; ++a) {
+        differ += ((air_first[static_cast<size_t>(a / 8)] ^ air_resend[static_cast<size_t>(a / 8)]) >>
+                   (7 - a % 8)) & 1;
+    }
+    CHECK(differ > kBits / 10, "the two transmissions are different codewords (" << differ << " of "
+                                   << kBits << " air bits differ)");
+    auto makeDecoder = [&]() {
+        auto d = std::make_unique<StreamingDecoder>();
+        d->setConnectedOFDMMode(protocol::WaveformMode::OFDM_CHIRP, ofdmGeometry(kMod, kRate), kMod, kRate);
+        d->setFixedFrameCodewords(kCw);
+        d->setMcDpskSessionAddresses(bravo, alpha);
+        d->applyPendingConfigForTesting();
+        return d;
+    };
+    auto deliveredAs = [&](const v2::CodewordStatus& st, uint16_t seq) {
+        if (!st.allSuccess()) return false;
+        const auto h = v2::parseHeader(st.data[0]);
+        return h.valid && h.seq == seq &&
+               (st.data[0][v2::layout::header::kFlags] & v2::Flags::PHYSICAL_BURST_END) != 0;
+    };
+    constexpr uint64_t kFirstPos = 96000, kResendPos = 480000;
+
+    // Es/N0 -3 dB: one reception of this frame decodes 0 times in 200 (two combined: 200 in 200).
+    constexpr double kEsN0 = -3.0;
+    int delivered = 0, delivered_same = 0, wrong_seq_delivered = 0, head_delivered = 0;
+    size_t worst_held_same = 0, worst_held_head = 0;
+    constexpr int kTrials = 6;
+    for (int t = 0; t < kTrials; ++t) {
+        const auto llr_first = noisyLlrs(air_first, kBits, kEsN0, rng);
+        const auto llr_resend = noisyLlrs(air_resend, kBits, kEsN0, rng);
+        {   // member 2 of 8, then resent alone: combined, as the resend was sent
+            auto d = makeDecoder();
+            const auto a = d->decodeTurboFrameForTesting(llr_first, kRate, kCw, kFirstPos, 2, 8);
+            CHECK(!a.allSuccess(), "one reception alone fails at Es/N0 -3 dB");
+            const auto b = d->decodeTurboFrameForTesting(llr_resend, kRate, kCw, kResendPos, -1, 1);
+            delivered += deliveredAs(b, 321) ? 1 : 0;
+        }
+        {   // one reception decoded three times: one copy, never combined with itself
+            auto d = makeDecoder();
+            bool any = false;
+            for (int k = 0; k < 3; ++k) {
+                any |= d->decodeTurboFrameForTesting(llr_first, kRate, kCw, kFirstPos, 2, 8).allSuccess();
+                worst_held_same = std::max(worst_held_same, d->ofdmCombinerHeldForTesting());
+            }
+            delivered_same += any ? 1 : 0;
+        }
+        {   // another frame's resend does not combine with it
+            auto other = resend;
+            other.seq = 322;
+            const auto llr_other = noisyLlrs(*of::encode(other.serialize(), kRate, kCw, of::Position{0, 1}),
+                                             kBits, kEsN0, rng);
+            auto d = makeDecoder();
+            (void)d->decodeTurboFrameForTesting(llr_first, kRate, kCw, kFirstPos, 2, 8);
+            wrong_seq_delivered +=
+                d->decodeTurboFrameForTesting(llr_other, kRate, kCw, kResendPos, -1, 1).allSuccess() ? 1 : 0;
+        }
+        {   // a group head is decoded alone (placed 0 of 1), then as member 0 of 8: one reception,
+            // the member decode's placement kept; the resend combines with it
+            const auto llr_head = noisyLlrs(air_head, kBits, kEsN0, rng);
+            auto d = makeDecoder();
+            (void)d->decodeTurboFrameForTesting(llr_head, kRate, kCw, kFirstPos, -1, 1);
+            (void)d->decodeTurboFrameForTesting(llr_head, kRate, kCw, kFirstPos, 0, 8);
+            worst_held_head = std::max(worst_held_head, d->ofdmCombinerHeldForTesting());
+            head_delivered +=
+                deliveredAs(d->decodeTurboFrameForTesting(llr_resend, kRate, kCw, kResendPos, -1, 1), 321)
+                    ? 1 : 0;
+        }
+    }
+    std::cout << "  chase across transmissions (Es/N0 -3 dB, member 2/8 then resent 0/1): "
+              << delivered << "/" << kTrials << " delivered; head decoded alone then as 0/8: "
+              << head_delivered << "/" << kTrials << " (held " << worst_held_head
+              << "); one reception three times: " << delivered_same << "/" << kTrials << " (held "
+              << worst_held_same << "); another seq: " << wrong_seq_delivered << "/" << kTrials << "\n";
+    CHECK(delivered == kTrials, "a resend at another position combines with the first copy");
+    CHECK(head_delivered == kTrials && worst_held_head == 1,
+          "a head decoded alone and as its member is one copy, placed as the member");
+    CHECK(delivered_same == 0 && worst_held_same == 1,
+          "one reception decoded three times is one copy: never combined with itself");
+    CHECK(wrong_seq_delivered == 0, "another frame does not combine");
+}
+
 int main() {
     ultra::setLogLevel(ultra::LogLevel::ERROR);
+    testPositionPattern();
+    testChaseAcrossTransmissions();
     testCodec();
     testEndToEnd();
     testDescriptorlessGroupIsProvenByPosition();

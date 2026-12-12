@@ -3,6 +3,19 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-OFDM-HARQ-NEVER-COMBINES (fixed 2026-12-12; found by the Layer 5 hypothesis inventory) — no compact OFDM DATA frame was ever chase-combined
+**Symptom:** 0 "Turbo HARQ ... recovered" lines in ~3000 GUI logs since the compact layout (2026-11-12), 0
+HarqChase decodes in the replay corpus; a unit test at Es/N0 -3 dB (one copy never decodes, two do): a
+frame sent as member 2 of 8 and resent alone combined 0 times in 6.
+**Cause:** the chase buffer keyed a failed frame on the header its failed decode read. Below one copy's
+threshold that header almost never passes its CRC (no key), and a resend's header differs anyway: the
+compact header carries the frame's position in its turn and the end-of-turn flag, and the turbo codeword
+covers it, so two transmissions of one frame are two codewords under two header CRCs.
+**Fix:** failed compact OFDM frames go to the content-matched combiner MC-DPSK already used (generalized
+as `DataFrameCombiner`), each copy placed by the slot the receiver sliced it from (`positionFlipPattern`,
+exact: the code is affine); a reception is identified by its stream place. INV-OFDM-HARQ-001; CTest
+`OfdmCompactFrame` 6/6 delivered.
+
 ### BUG-RUNG-TRIAL-CFO-WALK-KEPT (fixed 2026-12-12; found by the Layer 5 hypothesis inventory) — a frame that failed at both rungs of a rung trial kept its CFO walk
 **Symptom:** CTest `StreamingConfig` (new case): the receiver holds 9.7 Hz (uncertified) on a 7.3 Hz link,
 and its last ACK commanded QPSK R1/2 cw8 (pilot grid sp8) that the sender did not obey. A lone QPSK R1/4

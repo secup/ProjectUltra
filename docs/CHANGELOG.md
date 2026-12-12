@@ -13,6 +13,56 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: A failed OFDM DATA frame combines with its resend (BUG-OFDM-HARQ-NEVER-COMBINES, INV-OFDM-HARQ-001)
+
+**What broke.** No compact OFDM DATA frame was ever chase-combined, from the compact layout (2026-11-12) to
+now: 0 "Turbo HARQ ... recovered" lines in ~3000 GUI logs, 0 HarqChase decodes in the replay corpus. The
+chase buffer keyed a failed frame on the header its failed decode read (`chaseCombineTurboFrame`). Below
+one copy's threshold - the only place combining helps - that header almost never passes its CRC, so no
+key was formed (unit test: 0 combines in 6 at Es/N0 -3 dB). And a resend's header is not the first copy's:
+the compact header carries the frame's position in its turn and the end-of-turn flag, and the turbo
+codeword covers the header, so a frame sent as member 2 of 8 and resent alone is another codeword (~28 %
+of the air bits at QPSK R1/2, 5 codewords) under another header CRC. Found by the Layer 5 hypothesis
+inventory (the HarqChase family never decoded).
+
+**Changed.**
+- `gui/modem/data_frame_combiner.{hpp,cpp}` (was `mcdpsk_data_combiner`, `McDpskDataCombiner`): the
+  content-matched combiner of INV-MCDPSK-DATA-COMBINE-001 takes both compact layouts
+  (`Geometry::layout`). For OFDM it places each copy by the position the receiver sliced it at:
+  `positionFlipPattern` carries it to the same frame with the position not known (the code is affine
+  and the header CRC linear in the field, so the pattern is one per position whatever the frame
+  carries); from there the MC-DPSK rules are unchanged (identity z on encoder 2's parity, the end-of-turn
+  flip, CRC judge, the new copy must carry the decoded codeword). An OFDM geometry is the code (rate,
+  codewords, direction), not the modulation. The same-reception distance is per geometry (OFDM: half a
+  frame). OFDM holds 64 copies (`kOfdmCombinerCopies`: the 16-frame window, 4 copies each).
+- `StreamingDecoder::decodeOfdmTurboFrame`: a failed compact frame goes to `ofdm_data_combiner_` with
+  its slot (`turboReceptionPosition`: member i of the group's size, a lone frame 0 of 1) and its stream
+  place (`turboReceptionStreamPos`: a member at its group's first heard frame plus a frame length per
+  member, so every decode of one reception is at one place - a timing retry, a CFO step, the group-end
+  decode, a head decoded alone and then as member 0 replace its copy). A decoded frame retires its held
+  copies; a combined one proves no group size. The session end clears it with the MC-DPSK combiner.
+  `burst_group_stream_pos_` / `burst_group_first_member_` are set where a group arms.
+- Deleted: `chaseCombineTurboFrame` and its 3 s same-reception window (`kTurboHarqSameReceptionMs`,
+  `turbo_harq_last_key_` / `_fed_`). `fec::SoftCombineBuffer` is now unread; its wiring is REMOVAL_BACKLOG
+  R31.
+
+**Proof.** CTest `OfdmCompactFrame`: `testPositionPattern` (three frames, three positions, both flags:
+every placed transmission is the frame with the position not known; the turn-end flag one fixed
+pattern) and `testChaseAcrossTransmissions` at Es/N0 -3 dB (one copy decodes 0 in 200): a member 2/8 copy
+then its resend 0/1 with the end-of-turn flag deliver 6/6 as the resend was sent (0/6 before); one
+reception decoded three times holds one copy and delivers 0/6; a group head decoded alone then as member
+0 of 8 holds one copy, and the resend combines with it 6/6; another seq's resend 0/6. `McDpskDataCombining`,
+`SoftCombine`, `TurboDataFrame`, `StreamingConfig`, `ResetFeedRace*` pass. GUI A/B (base the ledger
+branch b945a052, 15 cases: AWGN 3 / AWGN 5 / Good 5 x 3 seeds, Good 8 / Moderate 15 / a 30 s 3 dB dip x 2):
+15/15 PASS both arms, total 1048 -> 1034 s (level). Combining fired only on fading (Good 5 dB 3, 1 and 3
+combined decodes in its three seeds, Good 8 one): Good 5 s44 175 -> 146 s, s43 64 -> 62, s42 94 -> 105
+(within the 0-5 dB fading spread, which needs many seeds per arm to resolve). AWGN 3-5 dB and Moderate 15
+fail too few frames for a resend to meet a held copy; the dip's failed frames were held and their resends
+at 20 dB decoded alone (dip s42 89 -> 99 s: a descriptor the test arm missed at 55 s, in structure
+acquisition with nothing combined; s43 identical).
+
+---
+
 ## 2026-12-12: The MC-DPSK first frame decides each rung and CFO hypothesis once (INV-RX-HYPOTHESIS-002; ARCHITECTURE_PLAN Layer 5 slice 6b)
 
 **What was wasted.** A first frame is re-sliced as its audio arrives (up to five slice stages), and every

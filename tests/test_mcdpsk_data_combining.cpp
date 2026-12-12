@@ -1,5 +1,5 @@
 // INV-MCDPSK-DATA-COMBINE-001: failed compact MC-DPSK DATA frames are matched by content and
-// combined (gui/modem/mcdpsk_data_combiner). Proves, through the real modulator, demodulator and
+// combined (gui/modem/data_frame_combiner). Proves, through the real modulator, demodulator and
 // turbo codec (PEP-referenced SNR, noise in 3 kHz, white over the 48 kHz band):
 //   1. the end-of-turn flag changes a frame's codeword by ONE fixed pattern whatever its content
 //      (the code is affine), at every MC-DPSK rung;
@@ -11,7 +11,7 @@
 //   5. a decoded frame retires its held copies; another frame's stay; a failed resend of a decoded
 //      frame is held like any copy, never handed up on its z alone;
 //   6. one reception is never combined with itself.
-#include "gui/modem/mcdpsk_data_combiner.hpp"
+#include "gui/modem/data_frame_combiner.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/mcdpsk_frame.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
@@ -63,9 +63,9 @@ Bytes dataFrame(uint16_t seq, uint8_t flags, std::mt19937* rng, uint8_t fill = 0
     return f.serialize();
 }
 
-McDpskDataCombiner::Geometry geometry(Modulation mod) {
+DataFrameCombiner::Geometry geometry(Modulation mod) {
     const auto f = v2::DataFrame::deserialize(dataFrame(1, v2::Flags::VERSION_V2, nullptr));
-    McDpskDataCombiner::Geometry g;
+    DataFrameCombiner::Geometry g;
     g.codewords = kCodewords;
     g.rate = kRate;
     g.modulation = mod;
@@ -121,7 +121,7 @@ Copy receive(const Bytes& frame, Modulation mod, double snr_db, std::mt19937& rn
     return c;
 }
 
-bool decodesAlone(const Copy& c, Modulation mod, const McDpskDataCombiner::Geometry& g) {
+bool decodesAlone(const Copy& c, Modulation mod, const DataFrameCombiner::Geometry& g) {
     return mcf::decode(c.soft, kCodewords, kRate, mod, g.src_hash, g.dst_hash).ok;
 }
 
@@ -136,7 +136,7 @@ double combinedRate(Modulation mod, double snr_db, int copies, int trials, std::
     for (int t = 0; t < trials; ++t) {
         const Bytes frame = dataFrame(static_cast<uint16_t>(100 + t),
                                       v2::Flags::VERSION_V2 | v2::Flags::MORE_FRAG, &rng);
-        McDpskDataCombiner comb;
+        DataFrameCombiner comb;
         bool done = false;
         bool first_failed = true;
         std::vector<Copy> all;  // every copy received, for the oracle (all combined, no matching)
@@ -191,7 +191,7 @@ int main() {
 
     // 1. One flip pattern per geometry, whatever the content (the code is affine over GF(2)).
     for (const Modulation mod : rungs) {
-        const auto& pattern = McDpskDataCombiner::turnEndFlipPattern(kCodewords, kRate, mod);
+        const auto& pattern = DataFrameCombiner::turnEndFlipPattern(geometry(mod));
         CHECK(pattern.size() == static_cast<size_t>(mcf::airBitsFor(kCodewords, mod)),
               "the flip pattern spans the frame's air bits");
         size_t ones = 0;
@@ -224,8 +224,8 @@ int main() {
     //    file whose frames differ only in seq), each tested as sent and flipped, as the combiner does.
     for (const Modulation mod : {Modulation::MFSK16, Modulation::DBPSK}) {
         const auto g = geometry(mod);
-        const auto& parity = McDpskDataCombiner::parityPositions(kCodewords, kRate, mod);
-        const auto& flip = McDpskDataCombiner::turnEndFlipPattern(kCodewords, kRate, mod);
+        const auto& parity = DataFrameCombiner::parityPositions(geometry(mod));
+        const auto& flip = DataFrameCombiner::turnEndFlipPattern(geometry(mod));
         const double snr = isMfskModulation(mod) ? -15.0 : -3.0;  // ~2 dB under one copy's threshold
         double max_diff = 0.0, min_same = 1e9;
         int same_matched = 0, same_n = 0;
@@ -240,21 +240,21 @@ int main() {
             const Copy a2 = receive(a, mod, snr, rng);
             const Copy b1 = receive(b, mod, snr, rng);
             auto best = [&](const Copy& x, const Copy& y) {
-                return std::max(McDpskDataCombiner::identityZ(x.soft, y.soft, {}, parity),
-                                McDpskDataCombiner::identityZ(x.soft, y.soft, flip, parity));
+                return std::max(DataFrameCombiner::identityZ(x.soft, y.soft, {}, parity),
+                                DataFrameCombiner::identityZ(x.soft, y.soft, flip, parity));
             };
             const double zs = best(a1, a2), zd = best(a1, b1);
             max_diff = std::max(max_diff, zd);
             min_same = std::min(min_same, zs);
             ++same_n;
-            if (zs >= McDpskDataCombiner::kTryZ) ++same_matched;
+            if (zs >= DataFrameCombiner::kTryZ) ++same_matched;
         }
         (void)g;
         std::printf("%-8s identity at %.0f dB: same frame min z %.1f (%d/%d >= try %.1f), different "
                     "frames max z %.1f (join %.1f)\n",
                     modulationToString(mod), snr, min_same, same_matched, same_n,
-                    McDpskDataCombiner::kTryZ, max_diff, McDpskDataCombiner::kJoinZ);
-        CHECK(max_diff < McDpskDataCombiner::kJoinZ, "different frames never join one cluster");
+                    DataFrameCombiner::kTryZ, max_diff, DataFrameCombiner::kJoinZ);
+        CHECK(max_diff < DataFrameCombiner::kJoinZ, "different frames never join one cluster");
         CHECK(same_matched >= same_n * 8 / 10, "copies of one frame are tried together");
     }
 
@@ -296,7 +296,7 @@ int main() {
             const Bytes first = dataFrame(static_cast<uint16_t>(t), (t & 1) ? f1 : f0, &content);
             std::mt19937 content2(static_cast<uint32_t>(500 + t));
             const Bytes resend = dataFrame(static_cast<uint16_t>(t), (t & 1) ? f0 : f1, &content2);
-            McDpskDataCombiner comb;
+            DataFrameCombiner comb;
             const Copy c1 = receive(first, mod, snr, rng);
             if (decodesAlone(c1, mod, g)) continue;
             ++trials;
@@ -329,7 +329,7 @@ int main() {
             const uint8_t f0 = v2::Flags::VERSION_V2 | v2::Flags::MORE_FRAG;
             const Bytes a = dataFrame(static_cast<uint16_t>(t), f0, &rng);
             const Bytes b = dataFrame(static_cast<uint16_t>(t + 40), f0, &rng);
-            McDpskDataCombiner comb;
+            DataFrameCombiner comb;
             const Copy ca = receive(a, mod, snr, rng);
             const Copy cb = receive(b, mod, snr, rng);
             if (decodesAlone(ca, mod, g) || decodesAlone(cb, mod, g)) continue;
@@ -366,7 +366,7 @@ int main() {
             const Copy c = receive(frame, mod, -14.5, rng);
             if (decodesAlone(c, mod, g)) continue;
             ++tried;
-            McDpskDataCombiner comb;
+            DataFrameCombiner comb;
             comb.onFailed(g, c.soft, &c.obs, 5000);
             const auto out = comb.onFailed(g, c.soft, &c.obs, 5000 + 100);
             if (out.ok) ++self_decodes;

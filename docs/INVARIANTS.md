@@ -1359,8 +1359,9 @@ different handshake frame never reaches kCopyCarriesFrameZ while a real copy at 
 
 **Rule:** a compact MC-DPSK DATA frame (INV-MCDPSK-FRAME-001) that fails alone, in a burst's first
 frame (`decodeMcDpskCompactFirstFrame`, after every rung/CFO retry, at the configured rung) or in a
-continuation (`continueMCDPSKCompactBurst`), goes to `McDpskDataCombiner::onFailed`
-(`gui/modem/mcdpsk_data_combiner`) with its air LLRs, its 16-FSK observation
+continuation (`continueMCDPSKCompactBurst`), goes to `DataFrameCombiner::onFailed`
+(`gui/modem/data_frame_combiner`, named `McDpskDataCombiner` until 2026-12-12, when OFDM joined it:
+INV-OFDM-HARQ-001) with its air LLRs, its 16-FSK observation
 (`MCDPSKWaveform::lastDataMfskObservation`) and its position on the monotonic sample clock. The seq
 rides inside the failed codeword, so copies are matched by CONTENT: (1) the identity statistic
 z = sum(t_a t_b)/sqrt(sum(t_a^2 t_b^2)), t = tanh(LLR/2), over the air positions of turbo ENCODER 2's
@@ -2186,6 +2187,35 @@ on the classic path, replaces the descriptorless air ceiling with the turn's rea
 **Why:** the v2 layout spent 19 bytes of a turbo frame on framing the codec already provides (24 % of a
 QPSK R1/4 4-codeword frame), and no frame told the receiver how long its burst was: a group whose
 descriptor and tail were lost could not be acknowledged even when its middle decoded.
+
+### INV-OFDM-HARQ-001: a failed OFDM DATA frame is placed by its slot and combined by content (2026-12-12)
+
+**Rule:** a compact OFDM DATA frame (INV-OFDM-FRAME-001) whose decode fails goes to the decoder's
+`DataFrameCombiner` (the MC-DPSK combiner of INV-MCDPSK-DATA-COMBINE-001, one class for both layouts,
+`Geometry::layout`), never to a buffer keyed on a header the failed decode read. The receiver places
+the copy by where it sliced it - a burst member is index i of the group's size, a lone frame 0 of 1
+(`StreamingDecoder::turboReceptionPosition`) - and the combiner carries it to the same frame with the
+position not known (`DataFrameCombiner::positionFlipPattern`); every held OFDM copy is in that
+codeword. From there the MC-DPSK rules hold unchanged: identity z over encoder 2's parity, as sent or
+with the end-of-turn flag flipped (`turnEndFlipPattern`), a combined decode only for the likeliest
+clusters, the 32-bit session CRC judges, the new copy must carry the decoded codeword. A frame decoded
+by combining carries no position: it proves no group size. A copy is one reception by where it sits on
+the decoder's stream clock (`turboReceptionStreamPos`: a member at its group's first heard frame plus
+one frame length per member; a lone frame at its own place), never by when it is decoded: a second
+decode of one reception (a timing retry, a CFO step, a member's group-end decode, a head decoded alone
+and then as member 0) replaces its copy. The geometry is the CODE (rate, codewords, direction), not the
+modulation: copies at two rungs of one rate combine.
+
+**Why:** the turbo codeword covers the 8-byte header, and a resend's header differs from the first
+copy's - its position in another turn and the end-of-turn flag (~28 % of the air bits at QPSK R1/2,
+5 codewords). The old chase buffer keyed on the header CRC a FAILED decode read: below one copy's
+threshold, where combining is the only way to decode, that header almost never passes its CRC, and a
+resend's header names another position anyway. From the compact layout (2026-11-12) to 2026-12-12 no
+compact frame was chase-combined (0 recoveries in ~3000 GUI logs, 0 in the replay corpus;
+BUG-OFDM-HARQ-NEVER-COMBINES). The code is linear over GF(2) and the whitening, seeded CRC-32C and
+trellis tail are affine, so a header field's change is one fixed pattern whatever the frame carries:
+the placement is exact. Tests: `OfdmCompactFrame` `testPositionPattern` / `testChaseAcrossTransmissions`,
+`McDpskDataCombining`.
 
 ### INV-TX-RELEASE-001: no transmission starts its audio while the peer's transmitter is still keyed
 

@@ -1,11 +1,14 @@
 #pragma once
-// INV-MCDPSK-DATA-COMBINE-001: soft combining of failed compact MC-DPSK DATA frames.
+// INV-MCDPSK-DATA-COMBINE-001 / INV-OFDM-HARQ-001: soft combining of failed compact DATA frames, on
+// both waveforms (MC-DPSK: protocol/mcdpsk_frame; OFDM: protocol/ofdm_data_frame).
 //
-// A compact DATA frame (protocol/mcdpsk_frame) is ONE turbo codeword whose sequence number rides
-// inside the codeword, so a frame that fails does not know which frame it is, and the existing
-// sequence-keyed buffer (fec::SoftCombineBuffer, used by OFDM) cannot hold it. Guessing the number
-// from the ARQ state feeds a fade's confidently wrong LLRs back into later decodes. Here a failed
-// frame is matched by its CONTENT:
+// A compact DATA frame is ONE turbo codeword whose sequence number rides inside the codeword, so a
+// frame that fails does not know which frame it is, and a sequence-keyed buffer cannot hold it (the
+// OFDM chase buffer, fec::SoftCombineBuffer keyed on the header a failed decode read, never matched
+// a compact frame: below one copy's threshold that header almost never passes its CRC, and the
+// position it carries differs between transmissions - BUG-OFDM-HARQ-NEVER-COMBINES). Guessing the
+// number from the ARQ state feeds a fade's confidently wrong LLRs back into later decodes. Here a
+// failed frame is matched by its CONTENT:
 //
 //   - Identity. Two receptions of one codeword agree in sign far beyond chance; two different
 //     codewords do not. The statistic z = sum(t_a t_b) / sqrt(sum(t_a^2 t_b^2)), t = tanh(LLR/2),
@@ -20,6 +23,14 @@
 //       * encoder 2 reads the bits through the S-random interleaver, and any difference also moves
 //         the CRC-32C (~16 bits at scattered positions), so its parity differences break up.
 //     ~N(0,1) for different frames; ~sqrt(N) x mean(t_a t_b) for the same one.
+//   - The position (OFDM). An OFDM frame also carries its place in its physical turn (index and
+//     count, INV-OFDM-FRAME-001), which a resend changes. The receiver knows it - the slot it sliced
+//     the copy from and its group's size; a lone frame is 0 of 1 - and the code is affine, so each
+//     OFDM copy is carried to the codeword of the same frame with the position NOT KNOWN by the
+//     pattern encode(at position) ^ encode(position not known) (positionFlipPattern; the header CRC
+//     is linear in the field, so the pattern is the same for every frame). Every held OFDM copy is
+//     in that codeword; a decode there yields the frame without a position. A wrong slot costs the
+//     copy its matches, never a frame (the CRC judges).
 //   - The end-of-turn flag. A resend may carry another PHYSICAL_BURST_END bit than the first send
 //     (the marker goes on whatever frame ends the turn); every other byte of a sequence number's
 //     frame is fixed. The turbo code (two RSC encoders, terminated, whitening, CRC-32C, rate
@@ -43,6 +54,7 @@
 //
 // Copies age out (kWindowSamples), a re-demodulation of the same reception replaces its copy (no
 // self-combining), and the session's end clears everything. Always on.
+#include "protocol/ofdm_data_frame.hpp"
 #include "psk/multi_carrier_dpsk.hpp"
 #include "ultra/types.hpp"
 
@@ -52,20 +64,32 @@
 
 namespace ultra {
 
-class McDpskDataCombiner {
+class DataFrameCombiner {
 public:
+    // The compact layout a frame was received in.
+    enum class Layout : uint8_t { MCDPSK, OFDM };
     // The session geometry a compact DATA frame was received at, and the direction it travelled.
     struct Geometry {
+        Layout layout = Layout::MCDPSK;
         int codewords = 0;
         CodeRate rate = CodeRate::R1_4;
+        // MC-DPSK: part of the codeword (a 16-FSK rung's air bits). OFDM: the channel only - the
+        // codeword is the rate's and the codewords' - so copies at two modulations combine.
         Modulation modulation = Modulation::DBPSK;
         uint32_t src_hash = 0;
         uint32_t dst_hash = 0;
+        // Two copies closer than this on the stream clock are one reception (0: kSameReceptionSamples).
+        uint64_t same_reception_samples = 0;
         bool operator==(const Geometry& o) const {
-            return codewords == o.codewords && rate == o.rate && modulation == o.modulation &&
+            return layout == o.layout && codewords == o.codewords && rate == o.rate &&
+                   (layout == Layout::OFDM || modulation == o.modulation) &&
                    src_hash == o.src_hash && dst_hash == o.dst_hash;
         }
     };
+    using Position = protocol::ofdm_frame::Position;
+
+    // max_copies: all clusters together (kMaxCopies; the OFDM receiver holds its ARQ window's worth).
+    explicit DataFrameCombiner(size_t max_copies = kMaxCopies) : max_copies_(max_copies) {}
 
     struct Outcome {
         bool ok = false;
@@ -94,12 +118,14 @@ public:
     // sync position; frames of a burst are a frame length (>= 0.5 s) apart.
     static constexpr uint64_t kSameReceptionSamples = 4800;
 
-    // A compact DATA frame failed alone. soft: its air LLRs (at least airBitsFor(codewords,
-    // modulation); positive = bit 0); mfsk: the 16-FSK observation behind them (nullptr, or no
-    // symbols, at a DPSK rung); stream_pos: the frame's position on a monotonic sample clock.
-    // Returns the frame when combining recovers it; otherwise the copy is held for later.
+    // A compact DATA frame failed alone. soft: its air LLRs (at least airBits(g); positive = bit 0);
+    // mfsk: the 16-FSK observation behind them (nullptr, or no symbols, at a DPSK rung or OFDM);
+    // stream_pos: the frame's position on a monotonic sample clock; position (OFDM): where the
+    // receiver placed it in its turn - an OFDM copy without one is not held. Returns the frame when
+    // combining recovers it (an OFDM frame without its position); otherwise the copy is held.
     Outcome onFailed(const Geometry& g, const std::vector<float>& soft,
-                     const MultiCarrierDPSKDemodulator::MfskObservation* mfsk, uint64_t stream_pos);
+                     const MultiCarrierDPSKDemodulator::MfskObservation* mfsk, uint64_t stream_pos,
+                     const Position& position = {});
 
     // A compact DATA frame decoded (alone or combined): held copies of it are dropped.
     void noteDecoded(const Geometry& g, const Bytes& v2_frame, uint64_t stream_pos);
@@ -108,13 +134,16 @@ public:
     size_t heldCopies() const;
 
     // Exposed for tests.
+    // The frame's air bits (MC-DPSK: mcdpsk_frame::airBitsFor; OFDM: codewords x 648).
+    static size_t airBits(const Geometry& g);
     // The air-bit pattern by which a frame with PHYSICAL_BURST_END differs from the same frame
-    // without it (1 = differs), air order, airBitsFor(codewords, modulation) long.
-    static const std::vector<uint8_t>& turnEndFlipPattern(int codewords, CodeRate rate,
-                                                          Modulation modulation);
+    // without it (1 = differs), air order, airBits(g) long (OFDM: both with the position not known).
+    static const std::vector<uint8_t>& turnEndFlipPattern(const Geometry& g);
+    // OFDM: the pattern by which a frame sent at `position` differs from the same frame with the
+    // position not known (empty: not an OFDM geometry, or the position is not known).
+    static const std::vector<uint8_t>& positionFlipPattern(const Geometry& g, const Position& position);
     // Air positions of encoder 2's parity (decoder slots [2K, 3K)), ascending.
-    static const std::vector<uint32_t>& parityPositions(int codewords, CodeRate rate,
-                                                        Modulation modulation);
+    static const std::vector<uint32_t>& parityPositions(const Geometry& g);
     // The identity statistic over `positions`; flip (may be empty) negates b where set.
     static double identityZ(const std::vector<float>& a, const std::vector<float>& b,
                             const std::vector<uint8_t>& flip,
@@ -143,6 +172,7 @@ private:
     void dropSameReception(const Geometry& g, uint64_t now);
     void enforceCapacity();
 
+    size_t max_copies_ = kMaxCopies;
     std::vector<Cluster> clusters_;
 };
 

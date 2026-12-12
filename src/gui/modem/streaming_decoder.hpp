@@ -43,7 +43,8 @@
 #include "protocol/mcdpsk_frame.hpp"  // compact MC-DPSK frame decode result
 #include "psk/multi_carrier_dpsk.hpp"   // MultiCarrierDPSKDemodulator::ContinuationState
 #include "fec/soft_combine.hpp"
-#include "mcdpsk_data_combiner.hpp"   // INV-MCDPSK-DATA-COMBINE-001
+#include "data_frame_combiner.hpp"   // INV-MCDPSK-DATA-COMBINE-001, INV-OFDM-HARQ-001
+#include "protocol/connection_policy_arq.hpp"  // the OFDM ARQ window (the OFDM combiner's capacity)
 #include "sync/sync_controller.hpp"   // SyncController — sync/z state owner (refactor §7)
 #include "sync/sync_ring_buffer.hpp"  // SyncRingBuffer — the shared audio ring (refactor §7 C3)
 #include "sync/cfo_tracker.hpp"       // CFOTracker — the tracked-CFO state (refactor §7 C-CFO)
@@ -479,6 +480,7 @@ public:
     void requestHandshakeMfskClear() {
         handshake_mfsk_clear_requested_.store(true, std::memory_order_release);
         mc_data_combiner_clear_requested_.store(true, std::memory_order_release);
+        ofdm_data_combiner_clear_requested_.store(true, std::memory_order_release);
     }
     // DISCONNECTING is still a connected coherent-OFDM receive phase, but only
     // hardened control frames are legal.  The protocol/GUI thread writes this;
@@ -837,6 +839,13 @@ public:
     // What each of this decoder's hypothesis families tried, kept and cost (INV-RX-HYPOTHESIS-001).
     // Any thread.
     HypothesisTotals hypothesisTotals() const { return hypotheses_.totals(); }
+    // Tests: one turbo frame decode of `soft` (with the OFDM combiner), read as the reception at
+    // stream position `pos`: member `member` of a `group_size`-frame burst group whose first heard
+    // frame (member 0) is there, or a lone frame (member -1).
+    v2::CodewordStatus decodeTurboFrameForTesting(const std::vector<float>& soft, CodeRate rate,
+                                                  int cw_count, uint64_t pos, int member,
+                                                  int group_size);
+    size_t ofdmCombinerHeldForTesting() const { return ofdm_data_combiner_.heldCopies(); }
 
     // MC-DPSK rate change: a connected MC-DPSK data frame this decoder could not decode, with the
     // constellation its burst was at (static_cast<int>(Modulation)), or -1 when the burst's first
@@ -1328,11 +1337,6 @@ private:
                                 size_t bytes_per_cw, DecodeResult& result);
     v2::CodewordStatus decodeOfdmTurboFrame(const std::vector<float>& soft_bits, CodeRate rate,
                                             int cw_count);
-    v2::CodewordStatus chaseCombineTurboFrame(const std::vector<float>& soft_bits, CodeRate rate,
-                                              int cw_count, uint32_t session_peer,
-                                              uint32_t session_local, bool session_known,
-                                              bool frame_compact, const Bytes& hard_info,
-                                              v2::CodewordStatus st);
     void retryLoneDataFrameAtLowerRates(const std::vector<float>& soft_bits, CodeRate& rate,
                                         int decode_cw_count, v2::CodewordStatus& cw_status);
     bool salvageOneCodewordControlFrame(const std::vector<float>& soft_bits, CodeRate sr,
@@ -1542,9 +1546,24 @@ private:
     // INV-MCDPSK-DATA-COMBINE-001: failed compact DATA frames, matched by content and combined with
     // later copies of the same frame (and resends of decoded frames recognised). Decode thread only;
     // a session end clears it at the next use (mc_data_combiner_clear_requested_, any thread).
-    McDpskDataCombiner mc_data_combiner_;
+    DataFrameCombiner mc_data_combiner_;
     std::atomic<bool> mc_data_combiner_clear_requested_{false};
-    McDpskDataCombiner::Geometry mcDpskCombinerGeometry() const;
+    DataFrameCombiner::Geometry mcDpskCombinerGeometry() const;
+    // INV-OFDM-HARQ-001: the same for compact OFDM DATA frames, each copy placed by where the
+    // receiver sliced it (its position in its turn); a session end clears it as the above. It holds
+    // the widest OFDM ARQ window's frames, four copies each.
+    static constexpr size_t kOfdmCombinerCopies =
+        4 * protocol::connection_policy::kCoherentWideOFDMWindowFrames;
+    DataFrameCombiner ofdm_data_combiner_{kOfdmCombinerCopies};
+    std::atomic<bool> ofdm_data_combiner_clear_requested_{false};
+    DataFrameCombiner::Geometry ofdmCombinerGeometry(CodeRate rate, int cw_count) const;
+    // The current turbo decode's reception: its place on the stream clock (a burst member: its
+    // group's first heard frame's place plus one frame length per member from it, so every decode
+    // of one member is at one place) and its place in its turn (a member: index of the group's
+    // size; a lone frame: 0 of 1).
+    uint64_t turboReceptionStreamPos() const;
+    DataFrameCombiner::Position turboReceptionPosition() const;
+    size_t ofdmFrameSamples() const;
     // A compact DATA frame failed alone (its air LLRs at the waveform's current rung, the frame's
     // position on the monotonic sample clock): the v2 frame when combining recovers it.
     std::optional<Bytes> recoverMcDpskDataFrame(const std::vector<float>& soft, uint64_t stream_pos);
@@ -2027,15 +2046,16 @@ private:
     bool burst_transport_rx_ = true;
     bool req_burst_transport_rx_ = true;  // requested (ring mutex); applied in applyPendingModeLocked
 
+    // Unread since 2026-12-12: compact OFDM frames combine in ofdm_data_combiner_ (INV-OFDM-HARQ-001)
+    // and no session sends a v2-layout DATA frame. REMOVAL_BACKLOG R31 deletes the wiring.
     fec::SoftCombineBuffer* harq_buffer_ = nullptr;  // Non-owning; Connection owns lifecycle.
     fec::SoftCombineBuffer* req_harq_buffer_ = nullptr;  // requested (ring mutex), as above
-    // Turbo whole-frame HARQ same-reception guard: the timing-retry path re-demodulates
-    // and re-decodes the SAME reception within milliseconds; combining it again would
-    // double-count one noise realization. A genuine ARQ retransmission of the same seq
-    // arrives a full turnaround cycle later (>= ~8 s at OFDM rates), so a key seen within
-    // kTurboHarqSameReceptionMs is treated as the same reception.
-    fec::SoftCombineBuffer::Key turbo_harq_last_key_{};
-    int64_t turbo_harq_last_fed_ = 0;  // on the audio clock
+    // The stream position of the burst group being collected (its first heard frame) and that
+    // frame's member index: with a member's index, the reception a member decode reads
+    // (turboReceptionStreamPos). The first heard frame was decoded alone before the group armed,
+    // so its member decode is the same reception as that lone decode.
+    uint64_t burst_group_stream_pos_ = 0;
+    int burst_group_first_member_ = 0;
 
     // Decoded frame queue
     std::queue<DecodeResult> frame_queue_;

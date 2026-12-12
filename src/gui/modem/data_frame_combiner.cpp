@@ -1,9 +1,10 @@
-// INV-MCDPSK-DATA-COMBINE-001 - see mcdpsk_data_combiner.hpp.
-#include "gui/modem/mcdpsk_data_combiner.hpp"
+// INV-MCDPSK-DATA-COMBINE-001 / INV-OFDM-HARQ-001 - see data_frame_combiner.hpp.
+#include "gui/modem/data_frame_combiner.hpp"
 
 #include "fec/turbo_codec.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/mcdpsk_frame.hpp"
+#include "protocol/ofdm_data_frame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,18 +18,45 @@ namespace ultra {
 
 namespace v2 = protocol::v2;
 namespace mcf = protocol::mcdpsk_frame;
+namespace odf = protocol::ofdm_frame;
+using Layout = DataFrameCombiner::Layout;
 
 namespace {
 
 constexpr float kReferenceLlr = 20.0f;  // a decoded codeword as LLRs (the demappers' clip)
 
-using GeometryKey = std::tuple<int, int, int>;
-GeometryKey keyOf(int codewords, CodeRate rate, Modulation modulation) {
-    return {codewords, static_cast<int>(rate), static_cast<int>(modulation)};
+// The codeword's identity: the layout, the codewords, the rate and (MC-DPSK) the modulation.
+using GeometryKey = std::tuple<int, int, int, int>;
+GeometryKey keyOf(const DataFrameCombiner::Geometry& g) {
+    return {static_cast<int>(g.layout), g.codewords, static_cast<int>(g.rate),
+            g.layout == Layout::MCDPSK ? static_cast<int>(g.modulation) : -1};
 }
 
-size_t airBits(const McDpskDataCombiner::Geometry& g) {
-    return static_cast<size_t>(mcf::airBitsFor(g.codewords, g.modulation));
+// The frame's air bits as packed bytes (OFDM: at `position`).
+std::optional<Bytes> encodeAir(const DataFrameCombiner::Geometry& g, const Bytes& v2_frame,
+                               const DataFrameCombiner::Position& position = {}) {
+    if (g.layout == Layout::OFDM) return odf::encode(v2_frame, g.rate, g.codewords, position);
+    return mcf::encode(v2_frame, g.codewords, g.rate, g.modulation);
+}
+
+struct AirDecode {
+    bool ok = false;
+    Bytes v2_frame;
+};
+// One decode of air LLRs under the session's seed (OFDM: the compact layout only).
+AirDecode decodeAir(const DataFrameCombiner::Geometry& g, const std::vector<float>& soft) {
+    AirDecode out;
+    if (g.layout == Layout::OFDM) {
+        auto d = odf::decode(std::span<const float>(soft.data(), soft.size()), g.rate, g.codewords,
+                             g.src_hash, g.dst_hash, true);
+        out.ok = d.ok && d.compact;
+        if (out.ok) out.v2_frame = std::move(d.frame);
+        return out;
+    }
+    auto d = mcf::decode(soft, g.codewords, g.rate, g.modulation, g.src_hash, g.dst_hash);
+    out.ok = d.ok;
+    if (out.ok) out.v2_frame = std::move(d.v2_frame);
+    return out;
 }
 
 // Packed MSB-first air bytes -> confident LLRs (positive = bit 0).
@@ -43,12 +71,28 @@ std::vector<float> llrsOf(const Bytes& air, size_t bits) {
 }
 
 // A v2 DATA frame for the geometry's codec (content irrelevant: the code is affine).
-Bytes probeFrame(int codewords, CodeRate rate, uint8_t flags) {
-    const size_t cap = mcf::payloadCapacity(codewords, rate);
+Bytes probeFrame(const DataFrameCombiner::Geometry& g, uint8_t flags) {
+    const size_t cap = g.layout == Layout::OFDM ? v2::ofdmSessionPayloadCapacity(g.rate, g.codewords)
+                                                : mcf::payloadCapacity(g.codewords, g.rate);
     Bytes payload(std::min<size_t>(cap, 8), 0x5A);
-    auto f = v2::DataFrame::makeData("PROBE", "PROBE", 1, payload, rate);
+    auto f = g.layout == Layout::OFDM
+                 ? v2::makeFixedDataFrame("PROBE", "PROBE", 1, payload, g.rate, g.codewords, cap)
+                 : v2::DataFrame::makeData("PROBE", "PROBE", 1, payload, g.rate);
     f.flags = flags;
     return f.serialize();
+}
+
+// The pattern (1 = differs) between two encodings, airBits long; empty when either failed.
+std::vector<uint8_t> differencePattern(const std::optional<Bytes>& a, const std::optional<Bytes>& b,
+                                       size_t bits) {
+    std::vector<uint8_t> out;
+    if (!a || !b || a->size() * 8 < bits || b->size() * 8 < bits) return out;
+    out.resize(bits);
+    for (size_t i = 0; i < bits; ++i) {
+        const int sh = 7 - static_cast<int>(i % 8);
+        out[i] = static_cast<uint8_t>((((*a)[i / 8] ^ (*b)[i / 8]) >> sh) & 1u);
+    }
+    return out;
 }
 
 uint8_t toggledTurnEnd(uint8_t flags) {
@@ -118,36 +162,52 @@ std::mutex g_table_mutex;
 
 }  // namespace
 
-const std::vector<uint8_t>& McDpskDataCombiner::turnEndFlipPattern(int codewords, CodeRate rate,
-                                                                   Modulation modulation) {
+size_t DataFrameCombiner::airBits(const Geometry& g) {
+    if (g.layout == Layout::OFDM) {
+        return static_cast<size_t>(v2::sanitizeFixedFrameCodewords(g.codewords)) *
+               v2::LDPC_CODEWORD_BITS;
+    }
+    return static_cast<size_t>(mcf::airBitsFor(g.codewords, g.modulation));
+}
+
+const std::vector<uint8_t>& DataFrameCombiner::turnEndFlipPattern(const Geometry& g) {
     static std::map<GeometryKey, std::vector<uint8_t>> cache;
     std::lock_guard<std::mutex> lock(g_table_mutex);
-    auto& slot = cache[keyOf(codewords, rate, modulation)];
+    auto& slot = cache[keyOf(g)];
     if (!slot.empty()) return slot;
     const uint8_t base = static_cast<uint8_t>(v2::Flags::VERSION_V2 | v2::Flags::MORE_FRAG);
-    const auto a = mcf::encode(probeFrame(codewords, rate, base), codewords, rate, modulation);
-    const auto b = mcf::encode(probeFrame(codewords, rate, toggledTurnEnd(base)), codewords, rate,
-                               modulation);
-    const size_t bits = static_cast<size_t>(mcf::airBitsFor(codewords, modulation));
-    if (!a || !b || a->size() * 8 < bits || b->size() * 8 < bits) return slot;
-    slot.resize(bits);
-    for (size_t i = 0; i < bits; ++i) {
-        const int sh = 7 - static_cast<int>(i % 8);
-        slot[i] = static_cast<uint8_t>((((*a)[i / 8] ^ (*b)[i / 8]) >> sh) & 1u);
-    }
+    slot = differencePattern(encodeAir(g, probeFrame(g, base)),
+                             encodeAir(g, probeFrame(g, toggledTurnEnd(base))), airBits(g));
     return slot;
 }
 
-const std::vector<uint32_t>& McDpskDataCombiner::parityPositions(int codewords, CodeRate rate,
-                                                                 Modulation modulation) {
+const std::vector<uint8_t>& DataFrameCombiner::positionFlipPattern(const Geometry& g,
+                                                                   const Position& position) {
+    static std::map<std::pair<GeometryKey, uint8_t>, std::vector<uint8_t>> cache;
+    static const std::vector<uint8_t> none;
+    if (g.layout != Layout::OFDM || !position.known()) return none;
+    std::lock_guard<std::mutex> lock(g_table_mutex);
+    auto& slot = cache[{keyOf(g), odf::packPosition(position)}];
+    if (!slot.empty()) return slot;
+    const Bytes probe = probeFrame(g, static_cast<uint8_t>(v2::Flags::VERSION_V2));
+    slot = differencePattern(encodeAir(g, probe, position), encodeAir(g, probe), airBits(g));
+    return slot;
+}
+
+const std::vector<uint32_t>& DataFrameCombiner::parityPositions(const Geometry& g) {
     static std::map<GeometryKey, std::vector<uint32_t>> cache;
     std::lock_guard<std::mutex> lock(g_table_mutex);
-    auto& slot = cache[keyOf(codewords, rate, modulation)];
+    auto& slot = cache[keyOf(g)];
     if (!slot.empty()) return slot;
-    if (!mcf::carries(codewords, rate, modulation)) return slot;  // no such frame: nothing to match
-    const size_t info = mcf::infoBytesFor(codewords, rate);
+    size_t info = 0;
+    if (g.layout == Layout::OFDM) {
+        info = odf::infoBytesFor(g.rate, v2::sanitizeFixedFrameCodewords(g.codewords));
+    } else {
+        if (!mcf::carries(g.codewords, g.rate, g.modulation)) return slot;  // no such frame
+        info = mcf::infoBytesFor(g.codewords, g.rate);
+    }
     const int K = fec::turbo::infoBitsForBytes(info);
-    const int N = mcf::airBitsFor(codewords, modulation);
+    const int N = static_cast<int>(airBits(g));
     const auto& t = fec::turbo::tables(K, N);
     // Encoder 2's parity, decoder slots [2K, 3K): see the header (encoder 1 reads the frame's fields
     // in order, and two early-field differences give it the same periodic parity difference).
@@ -158,7 +218,7 @@ const std::vector<uint32_t>& McDpskDataCombiner::parityPositions(int codewords, 
     return slot;
 }
 
-double McDpskDataCombiner::identityZ(const std::vector<float>& a, const std::vector<float>& b,
+double DataFrameCombiner::identityZ(const std::vector<float>& a, const std::vector<float>& b,
                                      const std::vector<uint8_t>& flip,
                                      const std::vector<uint32_t>& positions) {
     double sum = 0.0, var = 0.0;
@@ -173,7 +233,7 @@ double McDpskDataCombiner::identityZ(const std::vector<float>& a, const std::vec
     return var > 0.0 ? sum / std::sqrt(var) : 0.0;
 }
 
-std::vector<float> McDpskDataCombiner::combine(const Cluster& c, const Copy* extra, size_t skip) {
+std::vector<float> DataFrameCombiner::combine(const Cluster& c, const Copy* extra, size_t skip) {
     std::vector<const Copy*> group;
     for (size_t k = 0; k < c.copies.size(); ++k) {
         if (k != skip) group.push_back(&c.copies[k]);
@@ -182,9 +242,9 @@ std::vector<float> McDpskDataCombiner::combine(const Cluster& c, const Copy* ext
     if (group.empty()) return {};
     const size_t bits = airBits(c.g);
     // Every copy's `flipped` is relative to copies[0], whose codeword the result is in.
-    const auto& flip = turnEndFlipPattern(c.g.codewords, c.g.rate, c.g.modulation);
+    const auto& flip = turnEndFlipPattern(c.g);
 
-    bool joint = isMfskModulation(c.g.modulation);
+    bool joint = c.g.layout == Layout::MCDPSK && isMfskModulation(c.g.modulation);
     for (const Copy* k : group) joint = joint && hasObservation(k->mfsk);
     if (joint) {
         // jointMfskSoftBits labels the tones by its FIRST copy's codeword (the group's lead): each
@@ -218,7 +278,7 @@ std::vector<float> McDpskDataCombiner::combine(const Cluster& c, const Copy* ext
     return sum;
 }
 
-void McDpskDataCombiner::rebase(Cluster& c) {
+void DataFrameCombiner::rebase(Cluster& c) {
     if (c.copies.empty()) {
         c.combined.clear();
         return;
@@ -229,7 +289,7 @@ void McDpskDataCombiner::rebase(Cluster& c) {
     c.combined = combine(c, nullptr, SIZE_MAX);
 }
 
-void McDpskDataCombiner::expire(uint64_t now) {
+void DataFrameCombiner::expire(uint64_t now) {
     auto old = [now](uint64_t pos) { return now > pos && now - pos > kWindowSamples; };
     for (auto& c : clusters_) {
         const size_t before = c.copies.size();
@@ -243,10 +303,12 @@ void McDpskDataCombiner::expire(uint64_t now) {
                     clusters_.end());
 }
 
-void McDpskDataCombiner::dropSameReception(const Geometry& g, uint64_t now) {
-    auto same = [now](uint64_t pos) {
+void DataFrameCombiner::dropSameReception(const Geometry& g, uint64_t now) {
+    const uint64_t tolerance =
+        g.same_reception_samples > 0 ? g.same_reception_samples : kSameReceptionSamples;
+    auto same = [now, tolerance](uint64_t pos) {
         const uint64_t d = now > pos ? now - pos : pos - now;
-        return d < kSameReceptionSamples;
+        return d < tolerance;
     };
     for (auto& c : clusters_) {
         if (!(c.g == g)) continue;
@@ -261,8 +323,8 @@ void McDpskDataCombiner::dropSameReception(const Geometry& g, uint64_t now) {
                     clusters_.end());
 }
 
-void McDpskDataCombiner::enforceCapacity() {
-    while (heldCopies() > kMaxCopies && !clusters_.empty()) {
+void DataFrameCombiner::enforceCapacity() {
+    while (heldCopies() > max_copies_ && !clusters_.empty()) {
         // The cluster whose newest copy is oldest goes first.
         auto newest = [](const Cluster& c) {
             uint64_t p = 0;
@@ -277,25 +339,25 @@ void McDpskDataCombiner::enforceCapacity() {
     }
 }
 
-size_t McDpskDataCombiner::heldCopies() const {
+size_t DataFrameCombiner::heldCopies() const {
     size_t n = 0;
     for (const auto& c : clusters_) n += c.copies.size();
     return n;
 }
 
-void McDpskDataCombiner::clear() { clusters_.clear(); }
+void DataFrameCombiner::clear() { clusters_.clear(); }
 
-void McDpskDataCombiner::noteDecoded(const Geometry& g, const Bytes& v2_frame,
+void DataFrameCombiner::noteDecoded(const Geometry& g, const Bytes& v2_frame,
                                      uint64_t /*stream_pos*/) {
     if (g.codewords <= 0 || clusters_.empty()) return;
     const size_t bits = airBits(g);
-    const auto air = mcf::encode(v2_frame, g.codewords, g.rate, g.modulation);
+    const auto air = encodeAir(g, v2_frame);  // OFDM: the position not known, as every held copy
     if (!air || air->size() * 8 < bits) return;
     const std::vector<float> ref = llrsOf(*air, bits);
     // Held copies of this frame (either end-of-turn flag) are done. A cluster of another frame
     // dropped by chance (kDropZ) only loses its copies.
-    const auto& flip = turnEndFlipPattern(g.codewords, g.rate, g.modulation);
-    const auto& parity = parityPositions(g.codewords, g.rate, g.modulation);
+    const auto& flip = turnEndFlipPattern(g);
+    const auto& parity = parityPositions(g);
     clusters_.erase(std::remove_if(clusters_.begin(), clusters_.end(),
                                    [&](const Cluster& c) {
                                        if (!(c.g == g) || c.combined.size() < bits) return false;
@@ -306,24 +368,31 @@ void McDpskDataCombiner::noteDecoded(const Geometry& g, const Bytes& v2_frame,
                     clusters_.end());
 }
 
-McDpskDataCombiner::Outcome McDpskDataCombiner::onFailed(
+DataFrameCombiner::Outcome DataFrameCombiner::onFailed(
     const Geometry& g, const std::vector<float>& soft,
-    const MultiCarrierDPSKDemodulator::MfskObservation* mfsk, uint64_t stream_pos) {
+    const MultiCarrierDPSKDemodulator::MfskObservation* mfsk, uint64_t stream_pos,
+    const Position& position) {
     Outcome out;
     if (g.codewords <= 0) return out;
     const size_t bits = airBits(g);
     if (bits == 0 || soft.size() < bits) return out;
-    const auto& flip = turnEndFlipPattern(g.codewords, g.rate, g.modulation);
-    const auto& parity = parityPositions(g.codewords, g.rate, g.modulation);
+    const auto& flip = turnEndFlipPattern(g);
+    const auto& parity = parityPositions(g);
     if (flip.size() != bits || parity.empty()) return out;
+    const std::vector<uint8_t>* to_unplaced = nullptr;  // OFDM: this copy's position pattern
+    if (g.layout == Layout::OFDM) {
+        to_unplaced = &positionFlipPattern(g, position);
+        if (to_unplaced->size() != bits) return out;  // no position: the copy cannot be placed
+    }
 
     expire(stream_pos);
     dropSameReception(g, stream_pos);
 
     Copy fresh;
     fresh.soft.assign(soft.begin(), soft.begin() + static_cast<std::ptrdiff_t>(bits));
+    if (to_unplaced) fresh.soft = flippedSoft(fresh.soft, *to_unplaced);
     fresh.pos = stream_pos;
-    if (mfsk && isMfskModulation(g.modulation)) {
+    if (mfsk && g.layout == Layout::MCDPSK && isMfskModulation(g.modulation)) {
         const size_t symbols = bits / static_cast<size_t>(getBitsPerSymbol(g.modulation));
         fresh.mfsk = cutObservation(*mfsk, symbols);
     }
@@ -356,11 +425,11 @@ McDpskDataCombiner::Outcome McDpskDataCombiner::onFailed(
         probe.flipped = flipped;
         const auto soft_c = combine(c, &probe, skip);
         if (soft_c.size() < bits) return false;
-        auto d = mcf::decode(soft_c, g.codewords, g.rate, g.modulation, g.src_hash, g.dst_hash);
+        auto d = decodeAir(g, soft_c);
         if (!d.ok) return false;
         // The NEW copy must carry the decoded frame (INV-HANDSHAKE-COMBINE-001's guard): held
         // copies of one frame must not decode as it when another frame arrives.
-        const auto air = mcf::encode(d.v2_frame, g.codewords, g.rate, g.modulation);
+        const auto air = encodeAir(g, d.v2_frame);
         if (!air) return false;
         const double carries = identityZ(llrsOf(*air, bits), fresh.soft,
                                          flipped ? flip : std::vector<uint8_t>{}, parity);
@@ -412,11 +481,8 @@ McDpskDataCombiner::Outcome McDpskDataCombiner::onFailed(
         }
         if (used.size() >= 2) {
             const auto soft_u = combine(u, nullptr, SIZE_MAX);
-            auto d = soft_u.size() >= bits
-                         ? mcf::decode(soft_u, g.codewords, g.rate, g.modulation, g.src_hash, g.dst_hash)
-                         : mcf::DecodeResult{};
-            const auto air = d.ok ? mcf::encode(d.v2_frame, g.codewords, g.rate, g.modulation)
-                                  : std::optional<Bytes>{};
+            auto d = soft_u.size() >= bits ? decodeAir(g, soft_u) : AirDecode{};
+            const auto air = d.ok ? encodeAir(g, d.v2_frame) : std::optional<Bytes>{};
             if (air && identityZ(llrsOf(*air, bits), fresh.soft, {}, parity) >= kCopyCarriesZ) {
                 out.ok = true;
                 out.v2_frame = d.v2_frame;  // in the new copy's codeword: its own flag

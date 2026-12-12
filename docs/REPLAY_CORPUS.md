@@ -81,8 +81,8 @@ count (`event_timeline.cpp` `appendRxRungPriorActionsFromGuiLog`).
 ## The replay
 
 `ultra_replay` runs the station's receiver as `ultra_gui` does - a `ModemEngine` (both dual-listen
-decoders, the engine's MC-DPSK profile, the OFDM geometry per waveform, the callsign filter, a chase
-buffer) - in synchronous mode: each 960-sample block is fed and processed on the calling thread. It
+decoders, the engine's MC-DPSK profile, the OFDM geometry per waveform, the callsign filter, and the
+decoders' data-frame combiners, INV-MCDPSK-DATA-COMBINE-001 / INV-OFDM-HARQ-001) - in synchronous mode: each 960-sample block is fed and processed on the calling thread. It
 applies the station's protocol actions to the engine at their journal times, as `StationCore` /
 `wireModemToProtocol` do live: the connection state (control-only receive, connected, bare-chirp PING
 reception, the session addresses that seed compact-frame CRCs), the negotiated waveform and data mode,
@@ -210,9 +210,11 @@ wall-clock gates do not see audio time:
   (`kBurstDrainWallBudgetMs`) measure `steady_clock`. At replay speed the first two practically never
   fire (live they end a group whose members stopped arriving) and the third yields depending on CPU
   speed.
-- `streaming_ofdm_decode.cpp`: turbo chase combining skips a copy that arrives within 3000 ms of wall
-  time of the previous one (`kTurboHarqSameReceptionMs`): at replay speed, resends tens of seconds of
-  audio apart can fall inside it.
+- `streaming_ofdm_decode.cpp`: turbo chase combining skipped a copy within 3000 ms of the previous one
+  (`kTurboHarqSameReceptionMs`), on wall time until 2026-12-06, then on the audio clock; deleted
+  2026-12-12 with the chase it guarded: the OFDM combiner identifies a reception by its stream place,
+  not by when it is decoded (INV-OFDM-HARQ-001). (That chase buffer was never enabled in `ultra_replay`
+  either: a `SoftCombineBuffer` starts disabled.)
 - `checkIfReadyToDecode` and `mcBurstAudioStalled` measure wall time since the feed last advanced;
   replay feeds every block, so they never trip.
 
