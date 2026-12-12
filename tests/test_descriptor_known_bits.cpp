@@ -78,8 +78,14 @@ void testKnownBitsMatchEveryDescriptor() {
     }
 }
 
-// One arm: kTrials descriptors at kSnrDb through AWGN, a fresh connected decoder each.
-struct ArmResult { int consumed = 0; int rescued = 0; };
+// One arm: kTrials descriptors at kSnrDb through AWGN, a fresh connected decoder each. Per trial:
+// whether a descriptor was consumed, and whether the pinned decode rescued one.
+struct ArmResult {
+    int consumed = 0;
+    int rescued = 0;
+    std::vector<bool> trial_consumed;
+    std::vector<bool> trial_rescued;
+};
 ArmResult runArm(const std::vector<float>& tx, Modulation mod, CodeRate rate, float snr_db,
                  int trials, bool pinned) {
     ArmResult r;
@@ -104,8 +110,12 @@ ArmResult runArm(const std::vector<float>& tx, Modulation mod, CodeRate rate, fl
             decoder.feedAudio(rx.data() + pos, len);
             decoder.processBuffer();
         }
-        r.consumed += decoder.descriptorsConsumedForTesting() > 0 ? 1 : 0;
-        r.rescued += decoder.descriptorKnownBitRescuesForTesting() > 0 ? 1 : 0;
+        const bool consumed = decoder.descriptorsConsumedForTesting() > 0;
+        const bool rescued = decoder.descriptorKnownBitRescuesForTesting() > 0;
+        r.consumed += consumed ? 1 : 0;
+        r.rescued += rescued ? 1 : 0;
+        r.trial_consumed.push_back(consumed);
+        r.trial_rescued.push_back(rescued);
     }
     return r;
 }
@@ -132,14 +142,31 @@ void testPinnedDecodeRecoversWeakDescriptors() {
     constexpr float kSnrDb = 2.0f;
     const ArmResult plain = runArm(tx, mod, rate, kSnrDb, kTrials, /*pinned=*/false);
     const ArmResult pinned = runArm(tx, mod, rate, kSnrDb, kTrials, /*pinned=*/true);
+    // Judged per trial: the arms share each trial's channel realization, but not its later locks.
+    // A descriptor whose first lock fails the plain decode can still be found by the plain arm at
+    // a re-search 120 samples on (the false lock is rejected and the search moves past it), while
+    // the pinned arm rescues it at the first lock: one descriptor, consumed in both arms, a rescue
+    // in one. The old aggregate check (extra consumed == rescues) failed on such a trial (Linux CI,
+    // 2026-12-12; seed bases 5000 and 9000 on macOS) though no descriptor was gained or lost.
+    int lost_by_pinning = 0;
+    int extra_not_rescued = 0;
+    int rescued_at_earlier_lock = 0;
+    for (int t = 0; t < kTrials; ++t) {
+        if (plain.trial_consumed[t] && !pinned.trial_consumed[t]) ++lost_by_pinning;
+        if (pinned.trial_consumed[t] && !plain.trial_consumed[t] && !pinned.trial_rescued[t]) {
+            ++extra_not_rescued;
+        }
+        if (plain.trial_consumed[t] && pinned.trial_rescued[t]) ++rescued_at_earlier_lock;
+    }
     std::cout << "AWGN " << kSnrDb << " dB, " << kTrials << " descriptors: plain decode "
               << plain.consumed << ", with the fixed bits pinned " << pinned.consumed << " ("
-              << pinned.rescued << " recovered by the second decode)\n";
+              << pinned.rescued << " recovered by the second decode, " << rescued_at_earlier_lock
+              << " of them found by the plain arm at a later lock)\n";
     CHECK(plain.rescued == 0, "no rescue when the pinned decode is off");
     CHECK(pinned.consumed >= plain.consumed + 4,
           "pinning the fixed bits recovers descriptors the plain decode loses");
-    CHECK(pinned.consumed - plain.consumed == pinned.rescued,
-          "every extra descriptor is a pinned-decode rescue");
+    CHECK(lost_by_pinning == 0, "pinning never loses a descriptor the plain decode found");
+    CHECK(extra_not_rescued == 0, "every extra descriptor is a pinned-decode rescue");
 }
 }  // namespace
 
