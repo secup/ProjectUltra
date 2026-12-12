@@ -1,0 +1,28 @@
+# Each test executable is one module's tests, built from tests/<module>/*.cpp and linked to that
+# module; the standards checker runs as a test too, on the tree and on its own planted breaches.
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+function(ultra_module_tests module)
+  file(GLOB sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${module}/*.cpp)
+  if(NOT sources)
+    return()
+  endif()
+  add_executable(test_${module} ${CMAKE_CURRENT_SOURCE_DIR}/test_main.cpp ${sources})
+  target_include_directories(test_${module} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(test_${module} PRIVATE ultra_${module})
+  ultra_apply_standards(test_${module})
+  add_test(NAME ${module} COMMAND test_${module})
+endfunction()
+
+foreach(module IN LISTS ULTRA_MODULE_ORDER)
+  if(TARGET ultra_${module})
+    ultra_module_tests(${module})
+  endif()
+endforeach()
+
+add_test(NAME standards
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py
+                 --root ${CMAKE_SOURCE_DIR})
+add_test(NAME standards_self_test
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py --self-test)

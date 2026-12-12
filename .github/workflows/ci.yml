@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  push:
+    branches: [v2, "v2-**"]
+  pull_request:
+    branches: [v2]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+      - name: Build
+        run: cmake --build build --config Debug --parallel 4
+      - name: Test
+        run: ctest --test-dir build -C Debug --output-on-failure
+
+  sanitize:
+    name: sanitize (${{ matrix.kind }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: address+undefined
+            flag: -DULTRA_SANITIZE=ON
+          - kind: thread
+            flag: -DULTRA_TSAN=ON
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug ${{ matrix.flag }}
+      - name: Build
+        run: cmake --build build --parallel 4
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  lint:
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned clang-format and clang-tidy
+        run: python3 -m pip install --user clang-format==22.1.4 clang-tidy==22.1.8
+      - name: Standards
+        run: python3 tools/check_standards.py && python3 tools/check_standards.py --self-test
+      - name: Format
+        run: git ls-files '*.cpp' '*.hpp' | xargs clang-format --dry-run --Werror
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+      - name: Tidy
+        run: git ls-files 'src/*.cpp' 'tests/*.cpp' | xargs clang-tidy -p build --quiet

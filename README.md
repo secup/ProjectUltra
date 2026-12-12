@@ -1,0 +1,41 @@
+# ProjectUltra v2
+
+A half-duplex HF data modem for SSB radios, rebuilt from an empty tree with one way to do each
+thing. `docs/SPEC.md` is the contract: scope, standards, architecture, proof rules, build order
+and the targets v2 must meet before it replaces v1 (branch `main`).
+
+## Build and test
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+```
+
+CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows, runs ASan/UBSan and
+TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `src/<module>/` | One directory per module; `cmake/modules.txt` lists the modules and what each may depend on |
+| `tests/<module>/` | That module's tests, one executable per module (`tests/check.hpp` is the harness) |
+| `tools/` | The standards checker and measurement tools |
+| `docs/SPEC.md` | The specification |
+| `docs/design/<module>.md` | One design note per module |
+| `docs/decisions.md` | One line per decision, with its measurement |
+
+## Milestone
+
+**M0 Foundations** (in progress): layout, CMake, CI on three platforms, the standards linter.
+
+## Owners
+
+Two sessions build v2: Mac and Windows. A module's owner writes its header and design note first;
+the other side reviews them before implementation starts.
+
+| Module | Owner |
+| --- | --- |
+| `base`, `sim`, `sync`, `phy`, `rx`, `rate`, `tools` | Mac |
+| `audio`, `fec`, `wire`, `tx`, `link`, `session`, `engine`, `app` | Windows |

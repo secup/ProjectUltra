@@ -1,0 +1,82 @@
+#pragma once
+
+// The test harness: a test is a function registered with ULTRA_TEST; CHECK and CHECK_NEAR record
+// failures and the run continues. One small header instead of a framework dependency.
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+namespace ultra::test {
+
+// One registered test. Registrations are static objects, so the list links them in place and
+// registering allocates nothing (and cannot throw before main).
+struct Case {
+    const char* name;
+    void (*run)();
+    Case* next;
+};
+
+struct Registry {
+    Case* first = nullptr;
+    Case* last = nullptr;
+    int failures = 0;
+};
+
+inline Registry& registry() {
+    static Registry all;
+    return all;
+}
+
+class Registration {
+   public:
+    Registration(const char* name, void (*run)()) noexcept : entry_{name, run, nullptr} {
+        Registry& all = registry();
+        (all.last != nullptr ? all.last->next : all.first) = &entry_;
+        all.last = &entry_;
+    }
+    Registration(const Registration&) = delete;
+    Registration& operator=(const Registration&) = delete;
+
+   private:
+    Case entry_;
+};
+
+inline void fail(const char* file, int line, const std::string& what) {
+    ++registry().failures;
+    std::fprintf(stderr, "%s:%d: FAILED: %s\n", file, line, what.c_str());
+}
+
+inline int runAll() {
+    const Registry& all = registry();
+    int count = 0;
+    for (const Case* c = all.first; c != nullptr; c = c->next, ++count) {
+        const int before = all.failures;
+        c->run();
+        std::printf("%s %s\n", all.failures == before ? "PASS" : "FAIL", c->name);
+    }
+    std::printf("%d tests, %d failures\n", count, all.failures);
+    return all.failures == 0 ? 0 : 1;
+}
+
+}  // namespace ultra::test
+
+#define ULTRA_TEST(name)                                                       \
+    static void name();                                                        \
+    static const ::ultra::test::Registration name##_registration(#name, name); \
+    static void name()
+
+#define CHECK(condition)                                                       \
+    do {                                                                       \
+        if (!(condition)) ::ultra::test::fail(__FILE__, __LINE__, #condition); \
+    } while (0)
+
+#define CHECK_NEAR(actual, expected, tolerance)                                                \
+    do {                                                                                       \
+        const double ultra_actual = static_cast<double>(actual);                               \
+        const double ultra_expected = static_cast<double>(expected);                           \
+        if (!(std::fabs(ultra_actual - ultra_expected) <= static_cast<double>(tolerance)))     \
+            ::ultra::test::fail(__FILE__, __LINE__,                                            \
+                                #actual " = " + std::to_string(ultra_actual) + ", expected " + \
+                                    std::to_string(ultra_expected));                           \
+    } while (0)

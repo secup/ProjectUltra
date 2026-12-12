@@ -1,0 +1,19 @@
+# The module layering (docs/SPEC.md, Architecture). One line per module, lowest layer first:
+#   <module>: <modules it may depend on>
+# CMake links each module to exactly these, and tools/check_standards.py rejects an #include of
+# any other module. A module's directory exists only once it holds code.
+base:
+fec: base
+wire: base
+phy: base
+sync: base phy
+audio: base
+sim: base
+tx: base phy fec wire
+rx: base sync phy fec wire
+link: base wire rx tx
+rate: base phy rx
+session: base wire rx tx link rate
+engine: base audio sync phy fec wire tx rx link rate session
+app: base engine
+tools: base engine rx sim
