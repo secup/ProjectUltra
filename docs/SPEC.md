@@ -76,7 +76,7 @@ These rules are not guidelines. A PR that breaks one is not merged, and CI check
 ### Language and tooling
 
 16. C++20 with clang-format and clang-tidy. Builds use `-Wall -Wextra -Werror` on clang, gcc and MSVC. CI runs ASan/UBSan and TSan builds.
-17. Allowed dependencies: PocketFFT, Dear ImGui (GUI only) and one portable audio library. Anything else needs the owner's approval.
+17. Allowed dependencies: PocketFFT, Dear ImGui (GUI only) and one portable audio library, miniaudio (the owner's choice). Anything else needs the owner's approval.
 18. The real-time path does no allocation and no logging, and holds no lock across DSP. Logs go to a lock-free queue drained elsewhere.
 19. Errors are values (`expected`-style results). A fallback that hides a failure is a defect.
 
@@ -171,6 +171,7 @@ Each row below cost v1 days or weeks to find, usually as a session-killing bug. 
 | Complex baseband | Demodulate an analytic signal with a tested image rejection. | v1 leaked a mirror image at any CFO: its lowest carrier sat only 21 dB above the image at 7 Hz. |
 | Own transmission | While keyed, the receiver gets zeros. Silence is never decoded as bits. | MC-DPSK read its own key-down silence as confident bits. |
 | VOX | Model attack and hang. Announce the release delay. Never reply inside the peer's hang. | Every file transfer failed with 500 ms VOX radios. |
+| Answer timing | A reply's chirp starts on the air no earlier than the peer hears again (its frame's end plus its announced deaf-after plus G = 10 ms) and no later than L = 1.5 s after that. Each station checks its own worst case against L when its settings are chosen; a caller waits exactly L. G and L are wire-level constants. | The caller cannot know the answerer's latencies. A deadline from its own timing missed an answerer with a 200 ms output buffer. |
 | Carrier sense | Use a per-bin CFAR plus a whole-band test, both from the noise law. | A per-bin test alone misses flat OFDM below about +9 dB. |
 | Per-path channel | Each sender-receiver pair has its own fade, CFO and clock offset in the simulator. | Needed for a correct third station (monitor). |
 
