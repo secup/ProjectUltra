@@ -12,10 +12,10 @@ Known robust frames over an analog path, real or simulated, without any protocol
 the same plan, so the reader knows every frame that was sent.
 
 - **The plan** (`tools/frame_probe/plan.hpp`): `--repeats` rounds of every robust frame a session
-  sends: the 16-FSK connect (320/1296), the 16-FSK control frame (160/648), the DBPSK fast connect
-  (320/648), the DBPSK and the DQPSK control frames (160/648, 160/656). Each information block is
-  drawn from its place in the plan; 2 s of silence lead and trail, 1 s between frames. Five
-  rounds take about 2 minutes.
+  sends: the 16-FSK connect (320/1296), the 16-FSK control frame (160/648), the DBPSK connect
+  and fast connect (320/1296, 320/648), the DBPSK and the DQPSK control frames (160/648,
+  160/656). Each information block is drawn from its place in the plan; 2 s of silence lead and
+  trail, 1 s between frames. Five rounds take about 2.5 minutes.
 - **`frame_probe make --out probe.wav`** writes it: 48 kHz, 16-bit, mono, every frame at `--peak`
   (0.5 of full scale) through `tx::robustFrame`.
 - **`frame_probe read --in capture.wav`** decodes a recording of it (48 kHz WAV, PCM or float,
