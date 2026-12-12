@@ -8,16 +8,7 @@
 
 namespace ultra::sim {
 
-namespace {
-
-// Everything a modem sends sits above 100 Hz, where an SSB radio's audio passband starts. Images
-// 60 dB down sit 20 dB under the noise at the highest SNR the truth tests use (40 dB).
-constexpr dsp::AnalyticDesign kPathAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
-
-}  // namespace
-
-Path::Path(const PathConfig& config, const Random& random)
-    : config_(config), analytic_(kPathAnalytic, kSampleRateHz) {
+Path::Path(const PathConfig& config, const Random& random) : config_(config) {
     if (!config_.fading) return;
     taps_.emplace_back(config_.fading->spread_hz, random.child("fading:path1"));
     taps_.emplace_back(config_.fading->spread_hz, random.child("fading:path2"));
@@ -27,8 +18,7 @@ Path::Path(const PathConfig& config, const Random& random)
     delayed_.assign(delay, 0.0);
 }
 
-float Path::step(float input) {
-    const std::complex<double> analytic(analytic_.step(input));
+float Path::step(std::complex<double> analytic) {
     std::complex<double> out = analytic;
     if (!taps_.empty()) {
         const std::complex<double> delayed = delayed_[delayed_head_];
@@ -43,10 +33,10 @@ float Path::step(float input) {
     return static_cast<float>(out.real());
 }
 
-void Path::process(std::span<const float> input, std::span<float> output) {
-    assert(output.size() == input.size());
-    for (std::size_t i = 0; i < input.size(); ++i)
-        output[i] = step(input[i]);
+void Path::process(std::span<const std::complex<double>> analytic, std::span<float> output) {
+    assert(output.size() == analytic.size());
+    for (std::size_t i = 0; i < analytic.size(); ++i)
+        output[i] = step(analytic[i]);
 }
 
 std::complex<double> Path::frequencyResponse(double frequency_hz) const {
