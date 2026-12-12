@@ -52,7 +52,9 @@ Acceptance CallControl::acceptance() const {
 
 void CallControl::endExchange() {
     ++exchange_;
-    jobs_.clear();
+    // The exchange's answers and retries are revoked. A Disconnect is a teardown already
+    // committed: it still goes, first, to its call's peer with its call's seq.
+    std::erase_if(jobs_, [](const Queued& q) { return q.kind != JobKind::Disconnect; });
     deadline_.reset();
     retry_at_.reset();
     last_peer_start_ = -1;
