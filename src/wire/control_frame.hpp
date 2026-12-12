@@ -32,7 +32,10 @@ struct Connect {
     std::uint8_t waveform_mask;     // bit w: the caller receives waveform w of the rung catalog
     RungCode forced_rung;           // kNoRung: the answering station picks
     std::uint8_t forced_codewords;  // 0: the answering station picks
-    std::uint16_t tx_release_ms;    // the caller's key-up to audio delay, 0..2550, 10 ms steps
+    // How long after its frames' last sample on the air the caller hears again (PTT tail, the
+    // radio's release or VOX hang, T/R recovery): 0..2550, rounded up to 10 ms. A reply starts
+    // no earlier.
+    std::uint16_t deaf_after_ms;
 };
 
 // The call accepted. Long frame.
@@ -42,7 +45,7 @@ struct ConnectAck {
     std::uint8_t codewords;
     float selection_snr_db;  // -20..43.75, 0.25 dB steps
     ChannelVerdict channel;
-    std::uint16_t tx_release_ms;
+    std::uint16_t deaf_after_ms;  // the answerer's, as Connect's
 };
 
 // Station identification. Long frame.

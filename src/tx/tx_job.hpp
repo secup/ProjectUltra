@@ -1,0 +1,42 @@
+#pragma once
+
+// One key-down, as the control thread asks for it (SPEC, Data that crosses modules): its frames,
+// coded, and the earliest sample they may reach the air. tx renders it to audio off the
+// callback; audio plays it and reports when it was on the air (docs/design/engine.md).
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+
+namespace ultra::tx {
+
+// One frame's coded air bits, packed MSB-first as fec::Codec::encode writes them, a whole number
+// of symbols of `modulation` (phy::robustAirBits).
+struct TxFrame {
+    Modulation modulation;
+    std::vector<std::uint8_t> air;
+    std::size_t air_bits;
+};
+
+struct TxJob {
+    // The first sample of the frames may not reach the air before this, on the station's clock:
+    // a reply waits for the peer to hear again, a retry for its back-off. 0: as soon as the
+    // channel allows.
+    SampleTime not_before = 0;
+    std::vector<TxFrame> frames;  // sent back to back, each a robust frame (its own chirp)
+};
+
+// What keys a VOX radio before the frames: a 1500 Hz tone at `peak`, `samples` long, with 5 ms
+// raised-cosine ramps. Mid-band on every SSB filter, so the VOX hears it; ending in silence, so
+// the chirp after it starts as it would after any gap. The radio swallows its first part (the
+// VOX attack); the rest reaches the air ahead of the chirp, which the detector ignores.
+std::vector<float> voxLeadIn(std::size_t samples, double peak);
+
+// The job's audio at `peak` (the analytic envelope's largest value): `lead_in` samples of
+// voxLeadIn (0 under PTT), then every frame rendered by robustFrame, in order.
+std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in);
+
+}  // namespace ultra::tx
