@@ -49,6 +49,8 @@ int selfTest() {
         refused({"--me", "VE2ABC", "--vox-hang-ms", "2530.03125", "--rx-recovery-ms", "19.96875"}),
         "a deaf-after past 2550 ms once rounded to samples");
     expect(refused({"--me", "VE2ABC", "--input-latency-ms", "nan"}), "a non-finite latency");
+    expect(refused({"--me", "VE2ABC", "--seconds", " 5"}), "a number with a leading space");
+    expect(refused({"--me", "VE2ABC", "--seconds", "5s"}), "a number with a unit");
     expect(refused({"--me", "VE2ABC", "--input-latency-ms", "900", "--output-latency-ms", "900"}),
            "latencies past the answer envelope");
     expect(refused({"--me", "VE2ABC", "--peak", "1.5"}), "a peak above full scale");

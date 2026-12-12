@@ -1,12 +1,13 @@
 #include "station_live/plan.hpp"
 
-#include <charconv>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
 #include <set>
-#include <system_error>
 
 namespace ultra::live {
 
@@ -14,11 +15,15 @@ namespace {
 
 using Options = std::map<std::string, std::string>;
 
+// strtod, not from_chars: Apple's libc++ has no floating-point from_chars. The tool never sets a
+// locale, so the decimal point is '.'.
 std::optional<double> numberOf(const std::string& text) {
-    double value = 0.0;
-    const char* end = text.data() + text.size();
-    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
-    if (text.empty() || ec != std::errc{} || ptr != end || !std::isfinite(value))
+    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) != 0)
+        return std::nullopt;
+    char* end = nullptr;
+    errno = 0;
+    const double value = std::strtod(text.c_str(), &end);
+    if (errno != 0 || end != text.c_str() + text.size() || !std::isfinite(value))
         return std::nullopt;
     return value;
 }
