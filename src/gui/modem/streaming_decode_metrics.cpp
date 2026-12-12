@@ -81,25 +81,8 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
     } else {
         populateMcDpskDecodeMetrics(result, residual_cfo_hz);
         if (waveform_) {
-            // The frame's own fading measurement (INV-FADING-EVIDENCE-001): the waveform's terms
-            // from its last demodulation, this frame's (a read: nothing latches here).
-            float frequency = NAN, temporal = NAN;
-            if (waveform_->getFadingComponents(frequency, temporal) &&
-                (std::isfinite(frequency) || std::isfinite(temporal))) {
-                result.frame_fading.measured = true;
-                result.frame_fading.index = waveform_->getFadingIndex();
-                result.frame_fading.frequency = frequency;
-                result.frame_fading.temporal = temporal;
-                // The temporal term's significance and its design-channel triple, from the same
-                // demodulation (INV-MCDPSK-TEMPORAL-Z-001); fading_cfar::classify reads them.
-                IWaveform::TemporalFadingZ tz;
-                if (waveform_->getTemporalFadingZ(tz)) {
-                    result.frame_fading.temporal_z = tz.z;
-                    result.frame_fading.temporal_z_design = tz.design;
-                    result.frame_fading.temporal_z_design_sd = tz.design_sd;
-                    result.frame_fading.temporal_z_design_skew = tz.design_skew;
-                }
-            }
+            // The frame's own fading measurement (INV-FADING-EVIDENCE-001).
+            readMcDpskFrameFading(result.frame_fading);
             // A decoded 16-FSK frame's data-aided reading is its payload's channel SNR too (never
             // clipped), certified lower than the physical: on its own span's scale (it is published
             // on the DPSK scale, kMfskOverDbpskReadingDb under it).
