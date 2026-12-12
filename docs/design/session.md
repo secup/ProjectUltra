@@ -43,14 +43,19 @@ A calls B. All times are in the sample count of the station that acts.
    offset. `audio::Playout` keys B's radio ahead of `not_before` when it can (PTT lead, VOX
    lead-in), and starts the frame later only when the decision itself comes late. B's deaf-after
    rides in the ConnectAck.
-4. **A waits.** The ConnectAck's chirp starts by `D = e_A + d_A + G + C_max + K_max + 1024 + delay`
-   on A's clock. A decides it missing when `rx`'s `decidedThrough()` passes `D` with no event for
-   it, and keys its retry then. An ACK whose chirp starts at or before `D` wins over the timeout,
-   however late its decode:
-   - `C_max` is the decode compute on the slowest supported host, as a protocol constant in
-     samples. It still has to be measured on a Pi 5. On an Apple M-series machine the receiver
-     runs about 230 times faster than real time, so an 8 s frame decodes in about 35 ms.
-   - `K_max` is the longest key-up a station may take (T/R 5-30 ms, plus the VOX attack bound).
+4. **A waits.** The ConnectAck's chirp starts by `D = max(hears_again, e_A + d_A) + G + L` on A's
+   clock, where `L` = `session::kMaxAnswerLateness` (1 s) is the protocol's answer envelope: every
+   station starts its answer's chirp on the air no later than `L` after the answer's earliest
+   start. A decides the answer missing when `rx`'s `decidedThrough()` (converted to air time)
+   passes `D` with no event for it, and its retry then waits for a back-off slot. An ACK whose
+   chirp starts at or before `D` wins over the timeout, however late its decode:
+   - A caller cannot know its peer's timing, so the bound is a protocol constant and each station
+     keeps its own lateness within it: its capture latency, the receiver's decision lag, its
+     decode bound `C_max`, a control period and an output period, its key-up (T/R 5-30 ms or the
+     VOX attack) and its output latency. The engine asserts this at the session's start.
+   - `C_max` is the decode compute on the slowest supported host. It still has to be measured on
+     a Pi 5. On an Apple M-series machine the receiver runs about 230 times faster than real time,
+     so an 8 s frame decodes in about 35 ms.
    - The ConnectAck's own length is not in `D`: `decidedThrough()` waits for its decode.
    - Clock offsets add nothing that matters: 100 ppm over 20 s is 2 ms.
 
@@ -129,7 +134,7 @@ engine's control step feeds it and carries out what it asks.
   `advance(decided_through)`, `rx`'s `decidedThrough()`, the only clock it reads.
 - **Settings:** the station's callsign, the back-off seed, the attempts per call (6), its own
   deaf-after (Playout's bound, announced in its frames) and the reply slack
-  (`C_max + K_max + 1024 + delay`, from the engine).
+  (`kMaxAnswerLateness`, from the engine).
 - **Out:** `tx::TxJob`s to submit, each a `tx::controlTxFrame` with its `not_before`;
   `acceptance()`, what `rx` should accept (none, first contact, or the peer's pair key);
   `CallEvent`s for the operator. The engine gives `rx` all four control shapes (16-FSK and DBPSK,
