@@ -41,12 +41,26 @@ void VirtualCard::runPeriod() {
         sample = heard_.front();
         heard_.pop_front();
     }
-    const bool ptt = client_.period(period_in_, period_out_);
+    open_ptt_.push_back(client_.period(period_in_, period_out_));
     ++periods_;
     resampled_.clear();
     to_air_.process(period_out_, resampled_);
-    for (const float sample : resampled_)
-        played_.push_back({.audio = sample, .ptt = ptt});
+    // Air sample m is the card's audio at position m * step, emitted only once the resampler has
+    // its look-ahead: a period's last samples leave during the next call, under their own PTT.
+    const double step = cardSamplesPerAirSample(config_.clock_ppm);
+    for (const float sample : resampled_) {
+        const auto position =
+            static_cast<std::size_t>(std::floor(static_cast<double>(air_played_++) * step));
+        const std::size_t period = position / config_.period_samples;
+        assert(period >= first_open_period_ && period - first_open_period_ < open_ptt_.size());
+        played_.push_back({.audio = sample, .ptt = open_ptt_[period - first_open_period_]});
+    }
+    const auto next_position =
+        static_cast<std::size_t>(std::floor(static_cast<double>(air_played_) * step));
+    while (first_open_period_ < next_position / config_.period_samples) {
+        open_ptt_.pop_front();
+        ++first_open_period_;
+    }
 }
 
 void VirtualCard::play(std::span<PlayedSample> played) {
