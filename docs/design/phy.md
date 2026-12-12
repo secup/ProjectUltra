@@ -24,9 +24,10 @@ Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of 
 
 ### Modulators
 
-- 16-FSK sends 4 coded bits per symbol (MSB first, Gray-mapped onto the tone index), one tone at
-  a time, continuous phase, constant envelope at the transmitter's peak: the full PEP carries
-  data.
+- 16-FSK (`fsk16Modulate`) sends 4 coded bits per symbol (MSB first, Gray-mapped onto the tone
+  index), one tone at a time at a constant envelope at the transmitter's peak: the full PEP
+  carries data. Every tone completes whole cycles in a symbol, so the phase is continuous with no
+  state.
 - DPSK sends 1 (DBPSK) or 2 (DQPSK, Gray) coded bits per carrier per symbol as phase increments
   over the previous symbol; the reference symbol's phases are a fixed low-crest set. The carriers
   sum, so the peak is set by `tx`'s peak control, not here.
@@ -39,11 +40,17 @@ mixed by -CFO and read by one FFT.
 
 - **Noise.** sigma^2 per bin is the mean energy of the noise bins (between tones or carriers, in
   the waveform's band): orthogonal, so no signal leaks into them.
-- **16-FSK soft bits.** Per symbol the tone energies e_i. The metric is square-law: with mean
-  signal energy W per symbol, ln p(e | tone i) = e_i W / (sigma^2 (sigma^2 + W)) + const. It is
-  optimal on Rayleigh fading, and on AWGN at the SNRs 16-FSK runs at (ln I0(x) ~ x^2 / 4) it is
-  the exact metric too. W is the mean over the frame of (sum of e_i - 16 sigma^2), which is
-  unbiased at any SNR. Bit LLRs marginalise the 16 hypotheses exactly (log-sum-exp).
+- **16-FSK soft bits.** Per symbol the tone energies e_i. The signal-bearing bin is Y = h + n
+  with h a Rician path (a line of power a2 and scatter), so |Y|^2 has mean a2 + v with
+  v = scatter + sigma^2. Each tone's log-likelihood ratio against noise alone is
+  e (1/sigma^2 - 1/v) + ln I0(2 sqrt(a2 e) / v): the AWGN metric (ln I0, scatter 0) and the
+  Rayleigh metric (square-law, a2 = 0) are its two ends. The frame gives a2 and v without
+  decisions: each symbol's total energy holds its signal bin and 15 bins of noise alone, so the
+  signal bin's mean is mean(total) - 15 sigma^2 and its variance var(total) - 15 sigma^4, and
+  mean = a2 + v, variance = 2 a2 v + v^2. Bit LLRs marginalise the 16 tones exactly
+  (log-sum-exp). (The square-law metric alone, as first proposed here, overstates AWGN's soft
+  bits: at -12 dB Es/N0 is 6 dB and ln I0(x) is nearly x, not x^2 / 4.) The FFT's float rounding
+  floors sigma^2, so a noiseless frame still gives finite soft bits; digital silence gives none.
 - **DPSK soft bits.** Per carrier z = y_n conj(y_{n-1}). With per-carrier signal energy E_c
   (mean |y|^2 - sigma^2 over the frame) and Var(z) ~ 2 sigma^2 E_c + sigma^4, Re and Im of z
   (rotated by pi/4 for DQPSK) are Gaussian about +-E_c (+-E_c / sqrt 2): LLR = 2 m x / s^2 per
@@ -51,6 +58,22 @@ mixed by -CFO and read by one FFT.
 - **Residual CFO (DPSK).** The chirp's phantom leaves up to ~5 Hz, which turns a symbol by up to
   0.67 rad: too much for DQPSK. The demodulator estimates it decision-free from z^M (M = 2 or 4,
   every carrier and symbol of the frame) and removes it before the soft bits.
+
+### Measured (16-FSK)
+
+Through the simulator's path and receiver, with analytic filters at both ends (`tests/phy`):
+
+| SNR (3 kHz) | Es/N0 | Bit errors | Noncoherent 16-FSK theory |
+| --- | --- | --- | --- |
+| -14 dB | 4.1 dB | 0.273 | 0.276 |
+| -12 dB | 6.1 dB | 0.169 | 0.173 |
+| -10 dB | 8.1 dB | 0.070 | 0.073 |
+
+The soft bits predict their own error rate within 10 % on AWGN. On ITU Good they are calibrated
+at small |L| but up to a few times overconfident between |L| = 2 and 7: one law for the frame
+cannot see which tones the two-path channel has faded. Per-tone laws (each tone carries about a
+sixteenth of the symbols) are the next step if the coded floor on Good needs them; the M2 gate
+decides.
 
 ### Frame measurements
 
