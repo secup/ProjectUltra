@@ -124,6 +124,10 @@ target_include_directories(test_chirp_phantom PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_chirp_phantom PRIVATE ultra_core)
 add_test(NAME ChirpPhantom COMMAND test_chirp_phantom)
 set_tests_properties(ChirpPhantom PROPERTIES TIMEOUT 300)
+# The production detector cross-check: 1728 dual-chirp detections, 15 s Release, beyond the sanitizer
+# job's timeout under ASan/UBSan Debug (label slow: that job runs -LE slow; the Release jobs run it).
+add_test(NAME ChirpPhantomDetector COMMAND test_chirp_phantom --detector)
+set_tests_properties(ChirpPhantomDetector PROPERTIES LABELS slow TIMEOUT 300)
 
 add_executable(test_real_hf_loop_channel test_real_hf_loop_channel.cpp)
 target_link_libraries(test_real_hf_loop_channel PRIVATE ota_channel_core)

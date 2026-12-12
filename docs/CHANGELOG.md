@@ -191,7 +191,9 @@ hypothesis before; both land the frame at ~4 Hz).
 chirp configs, against a numpy reference of the ramped chirps (4.900 / 1.396 / 0.688 Hz vs 4.90 / 1.40
 / 0.69, within a sample over 2 kappa), never below tau / (2 kappa), growing with the delay; the
 production detector on 576 two-path dual chirps per geometry (each chirp its own gain ratio 0.25-4 and
-phase): worst phantom 4.900 / 1.375 / 0.677 Hz, none beyond the bound. `LtsCfoUpdate` reads its supports
+phase): worst phantom 4.900 / 1.375 / 0.677 Hz, none beyond the bound (CTest `ChirpPhantomDetector`,
+`--detector`, label slow since the same day: its 1728 detections, 15 s in Release, timed out at 20 min
+in the ASan/UBSan job, which runs `-LE slow`; the Release test jobs run it). `LtsCfoUpdate` reads its supports
 from the function (the 500 Hz refusal cases now computed from it), `StreamingSignalPolicy` the wideband
 bound. GUI A/B on the landing (f1455095, paired, one gate per tree): 500 Hz behind a 500 Hz IF filter -
 ITU Good 10 dB at 7.3 Hz and Moderate 15 dB at 25 Hz (3 seeds each), AWGN 0 dB and Poor 15 dB (2 seeds

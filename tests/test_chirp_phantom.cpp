@@ -21,6 +21,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace ultra;
@@ -70,7 +71,12 @@ Samples twoPathDualChirp(const sync::ChirpSync& cs, const Samples& down_sin, con
 
 }  // namespace
 
-int main() {
+// No argument: the bound and its geometry (fast; runs under the sanitizers). --detector: the production
+// detector cross-check alone, 1728 dual-chirp detections (15 s Release, past the sanitizer job's 20 min
+// under ASan/UBSan Debug: CTest ChirpPhantomDetector, label "slow", which that job leaves out and the
+// Release test jobs run in full).
+int main(int argc, char** argv) {
+    const bool detector = argc > 1 && std::string(argv[1]) == "--detector";
     const sync::ChirpConfig wide = OFDMChirpWaveform::chirpConfigFor(presets::balanced());
     const sync::ChirpConfig narrow_ofdm = OFDMChirpWaveform::chirpConfigFor(presets::narrowbandOFDM());
     const sync::ChirpConfig narrow_mc = mc_dpsk_presets::narrowband().getChirpConfig();
@@ -95,6 +101,7 @@ int main() {
                           {"500 Hz MC-DPSK", narrow_mc, 0.69}};
     char m[256];
     for (const auto& c : cases) {
+        if (detector) break;
         const double kappa = kappaOf(c.cfg);
         const double b = sync::chirpPhantomBoundHz(c.cfg);
         const double tau_only = sync::kDesignMaxDelaySpreadS * c.cfg.sample_rate / (2.0 * kappa);
@@ -109,12 +116,15 @@ int main() {
                       c.name, b1, b, b4);
         check(b1 <= b + 1e-12 && b <= b4 + 1e-12, m);
     }
+    if (!detector) {
     check(std::abs(sync::widebandChirpPhantomBoundHz() - sync::chirpPhantomBoundHz(sync::ChirpConfig{})) < 1e-6 &&
               std::abs(sync::chirpPhantomBoundHz(sync::ChirpConfig{}) - sync::chirpPhantomBoundHz(wide)) < 1e-9,
           "the wideband default is the OFDM wideband chirp's bound");
     sync::ChirpConfig flat = wide;
     flat.f_end = flat.f_start;
     check(sync::chirpPhantomBoundHz(flat) == 0.0, "a chirp with no sweep measures no CFO: bound 0");
+    return failures == 0 ? 0 : 1;
+    }
 
     // The production detector at zero CFO: every reading is a phantom. Two paths the design delay
     // apart, each chirp with its own gain ratio (one path 4x stronger, or nearly equal: the lobes'

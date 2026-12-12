@@ -240,7 +240,8 @@ own autocorrelation gives the right number. Found by reading (ARCHITECTURE_PLAN 
 configs) against a numpy reference of the ramped chirps (4.90 / 1.40 / 0.69 Hz, +-1 sample / 2 kappa),
 never below tau / (2 kappa), growing with the delay; the production detector
 (`ChirpSync::detectDualChirp`) on noiseless two-path dual chirps at zero CFO, each chirp with its own
-gain ratio and phase - no reading beyond the bound, and the worst reaches it. `LtsCfoUpdate` reads its
+gain ratio and phase - no reading beyond the bound, and the worst reaches it (CTest
+`ChirpPhantomDetector`, label slow: outside the sanitizer job). `LtsCfoUpdate` reads its
 supports from the function.
 
 ### INV-CFO-007: Beyond the chirp's multipath phantom bound, a reading is a false peak or a real change - never held forever (2026-12-01)
