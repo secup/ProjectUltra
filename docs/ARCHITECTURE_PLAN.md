@@ -126,7 +126,11 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
   - callbacks are rewired while the decode thread may be calling them. **Fixed 2026-12-11 (Layer 5 slice 4, 203c8a31, H1,
     INV-DECODER-CALLBACKS-001):** each decoder's callbacks are installed once, before its thread runs; the
     engine's targets are read at call time (`CallbackSlot`);
-  - nested ring mutexes (a latent deadlock);
+  - nested ring mutexes (a latent deadlock). **Fixed 2026-12-12 (INV-RX-LOCK-ORDER-001):** the one cycle
+    was the dual-listen chirp hint, sent under the sender's ring lock to the other decoder, which locks
+    its own (the same code on both decoders: opposite orders); it is now sent after the lock. Every
+    other nesting runs one way. The decoder pair's slot pointers are read through atomics (a data race
+    on the listener's first creation);
   - the TX filter is rebuilt without the TX lock while a transmission renders. **Fixed 2026-12-12
     (INV-TX-FILTER-001):** a transmission filters with its own copy of the published design.
 - **B7** Frames found by the listener or idle decoder reach the protocol carrying the primary decoder's SNR and fading. **SNR fixed 2026-12-10** (INV-SNR-READING-001), **fading fixed 2026-12-11** (`SnrReading::fading_index`, the source decoder's; BUG-IDLE-RECEIVER-CONNECT-NO-FADING). Left: the binding's Doppler coherence verdict (`setChannelCoherence`) still reads the primary decoder - OFDM-only, and a listener's frame that moves the session flips the pair first; a listener's OFDM control frame that does not would carry the primary's verdict.

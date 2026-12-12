@@ -1048,8 +1048,9 @@ private:
     // answers in the modulation of the CONNECT it answers. Counted per call (beginOutboundCall).
     std::atomic<int> handshake_connect_tx_count_{0};
     // Control-frame bandwidth (setNarrowbandControl / endCall): the operator's and the call's.
-    // control_bandwidth_mutex_ orders the encoder rebuild between the decode thread (a chirp heard)
-    // and the front end's thread (an operator setting, a session end).
+    // control_bandwidth_mutex_ orders the encoder rebuild between the receiver's dispatcher (a call's
+    // chirp heard: dispatchFrame, INV-RX-THREAD-001) and the front end's thread (an operator setting,
+    // a session end).
     std::atomic<bool> operator_narrowband_control_{false};
     std::atomic<bool> call_narrowband_{false};
     std::mutex control_bandwidth_mutex_;

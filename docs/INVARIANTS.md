@@ -3442,6 +3442,30 @@ the destructor does, and no delivery reaches the destroyed station afterwards. T
 outlives the station, is aborted, ticked 30 s, connected and aborted (without the hook clearing: a
 fail-fast crash, 0xC0000409, on Windows).
 
+### INV-RX-LOCK-ORDER-001: no decoder holds its sample-ring lock while it takes another decoder's (2026-12-12)
+**Rule:** a decoder's ring mutex (`sync_controller_.ring_.buffer_mutex_`) is the innermost lock of its
+own state: while it is held the decoder takes no other decoder's ring and calls no callback that could.
+The dual-listen chirp hint (`setChirpLockCallback` -> the other decoder's `noteExternalChirpAnchor`,
+which locks that decoder's ring) is recorded under the lock by `commitSyncLocked`
+(`pending_chirp_hint_samples_ago_`) and sent by `searchForSync` after the lock is released. The decoder
+pair's slot pointers are read through atomics (`RxDecoderPair::raw_`): a decode thread reads the other
+slot while the front end's thread creates the listener (`setSlot`, which only fills an empty slot).
+
+**Why:** a lock-order inventory (2026-12-12, ARCHITECTURE_PLAN B6 "nested ring mutexes") found one cycle:
+each decoder's decode thread held its own ring while it locked the other's to deliver the hint, and both
+decoders run the same code, so the two orders were opposite. It needed both decoders in connected
+MC-DPSK at once, which only the engine's configuration prevented; had it fired, `feedAudio` - the GUI's
+render loop - would have blocked on the held ring and frozen the station. Without the cycle the hint
+still made one decoder's audio feed wait on the other's ring. Every other nesting in the receive path
+runs one way (the engine's `tx_mutex_` -> a ring -> `physical_ring_mutex_` / `CfoTracker` / the decoder's
+queue and stats mutexes; `StationCore::ack_mutex_` -> the primary's ring) and ends in a mutex that takes
+nothing further. The slot read was a data race on a `unique_ptr` during the listener's first creation.
+
+**Check:** CTest `StreamingMcDpsk` (`runListenerGateClearedByCompletedTurn`): while the hint callback
+runs, a probe thread takes the sending decoder's ring lock (`burstAirSamplesRemaining`) within 2 s.
+A new callback fired from inside a ring-lock scope, or a new lock taken under one, needs the same
+inventory (the order above).
+
 ### INV-RX-THREAD-001: the receiver's outcomes are delivered on one thread, in decode order (2026-12-11)
 **Rule:** a decode thread (the primary's, the dual-listen listener's, the idle receiver's) never runs the
 protocol. It CAPTURES an outcome (`ModemEngine::captureRx`, `modem_dual_listen.cpp`): the result, plus

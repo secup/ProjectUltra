@@ -860,7 +860,8 @@ public:
     // Dual-listen chirp hint (BUG-CONNECTED-OFDM-IGNORES-CHIRP). A connected MC-DPSK decoder that
     // locks a dual chirp reports how many samples ago the frame's training began; the engine hands
     // it to the OFDM primary (noteExternalChirpAnchor), whose structure-only group search does not
-    // look for chirps. Decode thread, under this decoder's buffer mutex.
+    // look for chirps. Decode thread, after this decoder's buffer mutex is released (the receiver
+    // takes its own: INV-RX-LOCK-ORDER-001).
     void setChirpLockCallback(std::function<void(size_t samples_ago)> cb) {
         chirp_lock_callback_ = std::move(cb);
     }
@@ -1766,6 +1767,9 @@ private:
     // ring_.buffer_mutex_: the absolute (this decoder's clock) training start of a chirp the other
     // decoder locked.
     std::function<void(size_t samples_ago)> chirp_lock_callback_;
+    // A chirp lock's hint for the other decoder, set under the ring lock by commitSyncLocked and sent
+    // by searchForSync once the lock is released (decode thread only).
+    std::optional<size_t> pending_chirp_hint_samples_ago_;
     std::atomic<bool> dual_listen_listener_{false};  // setDualListenListener
     bool external_anchor_valid_ = false;
     size_t external_anchor_abs_ = 0;

@@ -13,6 +13,32 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: No decoder holds its ring lock while it takes the other's (INV-RX-LOCK-ORDER-001; ARCHITECTURE_PLAN B6)
+
+**What was broken.** A lock-order inventory of the receive path (every mutex, every nesting, which threads
+run it) found one cycle. A connected MC-DPSK decoder that locks a dual chirp hints the other decoder
+(`setChirpLockCallback` -> `noteExternalChirpAnchor`); the hint was called from `commitSyncLocked`, under
+the sender's ring mutex, and `noteExternalChirpAnchor` locks the receiver's ring. Both decoders install
+the same callback, so the two orders were opposite: a deadlock needed only both decoders in connected
+MC-DPSK at once, which the engine's configuration (the listener always runs the other waveform) prevents
+but nothing enforces. Had it fired, `feedAudio` - the GUI's render loop - blocks on the held ring and
+the station freezes. Short of the cycle, every hint made one decoder's audio feed wait on the other's
+ring. Separately, `RxDecoderPair::slot()` read a `unique_ptr` that the front end's thread assigns when it
+first creates the listener (a data race; the frame callback reads the other slot without the
+listener-active check). The `control_bandwidth_mutex_` comment named the decode thread; `setCallNarrowband`
+runs on the dispatcher since INV-RX-THREAD-001.
+
+**What changed.** `commitSyncLocked` records the hint (`pending_chirp_hint_samples_ago_`) and
+`searchForSync` sends it after the lock scope (the age is read under the lock; the receiving decoder's
+window already absorbs the two slots' feed skew, `kHintLead`). `RxDecoderPair` publishes each slot's
+pointer through an atomic (`raw_`) and every reader uses it; `setSlot` only fills an empty slot.
+
+**Verification.** CTest `StreamingMcDpsk` `runListenerGateClearedByCompletedTurn`: the hint callback starts a
+probe thread that takes the sending decoder's ring lock (`burstAirSamplesRemaining`) and must get it within
+2 s (with the lock held it waits until the callback returns, and the check counts it). The test was
+written with the fix, so it has no recorded failing run; the pre-fix call was `chirp_lock_callback_(age)`
+in `commitSyncLocked`, inside `searchForSync`'s lock scope. `ctest -LE slow`; replay corpus identical.
+
 ## 2026-12-12: Every frame the decoder hands out leaves through one function; a decoded frame's CFO has one meaning (ARCHITECTURE_PLAN Layer 5 slice 6)
 
 **What was broken.** Six decoder sites handed a frame out (lone OFDM, control-first, MC-DPSK first and

@@ -1,5 +1,6 @@
 #include <thread>
 #include <chrono>
+#include <future>
 #include "gui/modem/streaming_frame_policy.hpp"
 #include "gui/modem/streaming_decoder.hpp"
 #include "gui/modem/streaming_encoder.hpp"
@@ -1182,7 +1183,22 @@ bool runListenerGateClearedByCompletedTurn(bool clear_on_turn_end = true, int fe
                                   CodeRate::R1_4);
     listener.expectFullOFDMAnchorOnce();
     // The engine's wiring (modem_dual_listen.cpp): the chirp hint, and the completed turn.
-    mc.setChirpLockCallback([&](size_t ago) { listener.noteExternalChirpAnchor(ago); });
+    // INV-RX-LOCK-ORDER-001: the hint is sent with mc's own ring lock released. A probe thread takes
+    // that lock (burstAirSamplesRemaining) while the callback runs: under the lock it waits until the
+    // callback returns (the two decoders' opposite lock orders, a latent deadlock of the audio feed).
+    int hints = 0, hints_under_lock = 0;
+    std::vector<std::thread> probes;
+    mc.setChirpLockCallback([&](size_t ago) {
+        ++hints;
+        auto taken = std::make_shared<std::promise<void>>();
+        std::future<void> done = taken->get_future();
+        probes.emplace_back([&mc, taken] {
+            (void)mc.burstAirSamplesRemaining();
+            taken->set_value();
+        });
+        if (done.wait_for(std::chrono::seconds(2)) != std::future_status::ready) ++hints_under_lock;
+        listener.noteExternalChirpAnchor(ago);
+    });
     uint64_t held_at_turn_end = 0;
     bool turn_end = false;
     mc.setFrameCallback([&](const DecodeResult& r) {
@@ -1217,11 +1233,14 @@ bool runListenerGateClearedByCompletedTurn(bool clear_on_turn_end = true, int fe
             break;
         }
     }
-    const bool ok = turn_end && held_at_turn_end > 0 && (clear_on_turn_end ? after == 0 : after > 0);
+    for (std::thread& t : probes) t.join();
+    const bool ok = turn_end && held_at_turn_end > 0 && (clear_on_turn_end ? after == 0 : after > 0) &&
+                    hints > 0 && hints_under_lock == 0;
     std::cout << (ok ? "" : "FAIL: ") << "OFDM listener gate on an MC-DPSK turn"
               << (clear_on_turn_end ? "" : " (not cleared)")
               << (feed_pause_ms > 0 ? " (feed 5x behind real time)" : "") << ": turn_end=" << turn_end << ", "
-              << held_at_turn_end << " samples held at the turn's end, " << after << " after\n";
+              << held_at_turn_end << " samples held at the turn's end, " << after << " after; "
+              << hints << " chirp hint(s), " << hints_under_lock << " sent under the ring lock\n";
     return ok;
 }
 

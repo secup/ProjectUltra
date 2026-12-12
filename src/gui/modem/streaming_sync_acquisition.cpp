@@ -242,8 +242,21 @@ void StreamingDecoder::searchForSync() {
 
     if (ctx.found) {
         measureBurstNoiseReference(ctx);
-        std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
-        commitSyncLocked(ctx);
+        {
+            std::lock_guard<std::mutex> lock(sync_controller_.ring_.buffer_mutex_);
+            commitSyncLocked(ctx);
+        }
+        // The dual-listen chirp hint goes to the other decoder after this decoder's ring lock is
+        // released (INV-RX-LOCK-ORDER-001): the other takes its own ring lock, and with this one
+        // held the two decoders - running the same code - took the two locks in opposite orders, a
+        // latent deadlock that would freeze the audio feed (feedAudio waits on this ring); and this
+        // decoder's feed waited on the other's ring for every hint. The hint's age was read with
+        // the lock held; the other decoder's window absorbs the feed skew (kHintLead).
+        if (pending_chirp_hint_samples_ago_.has_value()) {
+            const size_t samples_ago = *pending_chirp_hint_samples_ago_;
+            pending_chirp_hint_samples_ago_.reset();
+            if (chirp_lock_callback_) chirp_lock_callback_(samples_ago);
+        }
     } else if (!ctx.search_buffer.empty()) {
         noteSyncSearchMiss(ctx);
     }
@@ -963,7 +976,7 @@ void StreamingDecoder::commitSyncLocked(SyncSearchAttempt& ctx) {
         const size_t age = total > abs_training_pos ? total - abs_training_pos : 0;
         const size_t horizon = sync_controller_.search_backlog_cap_samples_;
         if (horizon == 0 || age <= horizon) {
-            chirp_lock_callback_(age);
+            pending_chirp_hint_samples_ago_ = age;  // sent after the lock (searchForSync)
         }
     }
 
