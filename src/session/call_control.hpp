@@ -79,6 +79,9 @@ class CallControl {
     void sent(const Sent& sent);  // the report of the oldest job taken and not yet reported
     void advance(SampleTime decided_through);
 
+    // The next job's not_before, if one waits. A job stays revocable (hang-up, an answer, a new
+    // exchange) until taken, so the engine takes it only when its transmitter would key it.
+    std::optional<SampleTime> nextJobAt() const;
     std::optional<tx::TxJob> takeJob();
     std::optional<CallEvent> takeEvent();
 

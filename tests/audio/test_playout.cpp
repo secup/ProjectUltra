@@ -44,6 +44,7 @@ std::size_t firstNonZero(const std::vector<float>& air) {
 // PTT by CAT: 240 samples to reach the radio, 480 more for its relay and PA; 960 to recover.
 constexpr KeyingTiming kCat{.method = KeyingMethod::Ptt,
                             .output_latency = 0,
+                            .input_latency = 0,
                             .command_latency = 240,
                             .tx_delay = 480,
                             .ptt_tail = 100,
@@ -140,6 +141,7 @@ ULTRA_TEST(voxKeysOnItsLeadInAndHangs) {
     // radio hangs 2400 after the last sample.
     const KeyingTiming vox{.method = KeyingMethod::Vox,
                            .output_latency = 0,
+                           .input_latency = 0,
                            .command_latency = 0,
                            .tx_delay = 0,
                            .ptt_tail = 0,

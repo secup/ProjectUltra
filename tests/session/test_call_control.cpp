@@ -145,8 +145,9 @@ ULTRA_TEST(hangingUpEndsBothEndsOnceThePeerHears) {
 ULTRA_TEST(hangingUpWhileCallingKeysNothingMore) {
     Station a = stationOf("VE2ABC", 1);
     a.control.call(callsignOf("W1AW"));
+    CHECK(a.control.nextJobAt().value_or(-1) == 0);
     a.control.hangUp();
-    CHECK(!a.control.takeJob() && a.control.state() == CallState::Idle);
+    CHECK(!a.control.nextJobAt() && !a.control.takeJob() && a.control.state() == CallState::Idle);
     CHECK(
         (eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::Disconnected}));
 }
