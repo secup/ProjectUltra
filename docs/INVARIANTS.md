@@ -3376,6 +3376,11 @@ accessors in scope, a present OFDM and MC-DPSK failure reach the sink as `FrameF
 flight finished, every receive thread joined; nothing delivered or started afterwards; idempotent, and
 `~ModemEngine` calls it too). The destructor holds no StationCore lock while it waits: the delivery in
 flight may need one.
+Then it clears every hook it installed that captures it: the protocol's callbacks and queries (each set to
+null; the protocol's clock falls back to the system steady clock) and the modem's close-grace call gate. A
+protocol driven after its station dies (an abort, a tick, a connect) finds no callback, never a dead
+station; every protocol call site tests its callback first. A new hook installed in `StationCore::install`
+gets its line in the destructor.
 
 **Why:** the GUI (`app.hpp`: modem, then protocol, then station) and the TNC (`ultra_tnc.cpp`: modem, then
 station) declare the modem first, so it is destroyed last, and until 2026-12-12 its receive threads stopped
@@ -3386,7 +3391,9 @@ staircase, `ProtocolEngine::onRxData`). Quitting while a frame was being deliver
 
 **Test:** CTest `StationShutdown`: a CONNECT delivered on the asynchronous receiver; the frontend's
 before-RX hook sleeps inside the delivery while the StationCore is destroyed - the hook has returned before
-the destructor does, and no delivery reaches the destroyed station afterwards.
+the destructor does, and no delivery reaches the destroyed station afterwards. Then the protocol, which
+outlives the station, is aborted, ticked 30 s, connected and aborted (without the hook clearing: a
+fail-fast crash, 0xC0000409, on Windows).
 
 ### INV-RX-THREAD-001: the receiver's outcomes are delivered on one thread, in decode order (2026-12-11)
 **Rule:** a decode thread (the primary's, the dual-listen listener's, the idle receiver's) never runs the

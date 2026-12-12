@@ -29,6 +29,34 @@ StationCore::StationCore(ModemEngine& modem, protocol::ProtocolEngine& protocol)
 // in flight, which stopReceiving waits for, may take one.
 StationCore::~StationCore() {
     modem_.stopReceiving();
+    // Every hook install() gave the protocol and the modem captures this station: none outlives it
+    // (INV-RX-SHUTDOWN-001). A protocol driven after its station dies (an abort, a timer) finds its
+    // callbacks unset, never a dead station; its clock falls back to the system's steady clock. No
+    // lock is held here, and the receiver is stopped: nothing calls these hooks while they change.
+    protocol_.setArmToneBurstAckMonitorCallback(nullptr);
+    protocol_.setChannelBusyQuery(nullptr);
+    protocol_.setConnectWaveformChangedCallback(nullptr);
+    protocol_.setDataModeChangedCallback(nullptr);
+    protocol_.setDataTurnAcquiredCallback(nullptr);
+    protocol_.setDisconnectTeardownCallback(nullptr);
+    protocol_.setDriveAdvisoryCallback(nullptr);
+    protocol_.setExpectConnectAckToneCallback(nullptr);
+    protocol_.setFullOFDMAnchorExpectedCallback(nullptr);
+    protocol_.setHandshakeConfirmedCallback(nullptr);
+    protocol_.setLocalCloseCallback(nullptr);
+    protocol_.setModeNegotiatedCallback(nullptr);
+    protocol_.setOutboundCallStartCallback(nullptr);
+    protocol_.setSessionCallsignsCallback(nullptr);
+    protocol_.setStationConnectionChangedCallback(nullptr);
+    protocol_.setStationIdCallback(nullptr);
+    protocol_.setStationIdLeadCallback(nullptr);
+    protocol_.setSteadyClock(nullptr);
+    protocol_.setTransmitBurstCallback(nullptr);
+    protocol_.setTransmitConnectAckToneCallback(nullptr);
+    protocol_.setTransmitToneBurstAckCallback(protocol::ProtocolEngine::TransmitToneBurstAckCallback{});
+    protocol_.setTxActiveProvider(nullptr);
+    protocol_.setTxDataCallback(nullptr);
+    modem_.setCloseGraceCallGate(nullptr);
 }
 
 bool StationCore::isInQsoDataFrame(const Bytes& frame) {
