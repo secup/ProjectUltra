@@ -17,6 +17,10 @@ constexpr std::size_t contentBytes(std::size_t info_bytes) {
     return info_bytes - kCrcBytes;
 }
 
+// CRC-32C (Castagnoli; reflected, initial and final value 0xFFFFFFFF): "123456789" gives
+// 0xE3069283. The CRC is stored after the content big-endian.
+std::uint32_t crc32c(std::span<const std::uint8_t> bytes);
+
 // Writes `content` whitened, then its CRC seeded with `key`, into `block`
 // (block.size() == content.size() + kCrcBytes).
 void sealInfoBlock(std::span<const std::uint8_t> content, std::uint32_t key,

@@ -33,8 +33,20 @@ outside `wire` reads or writes frame bytes.
 
 ## Layouts
 
-Multi-byte fields are big-endian. A frame's content is whitened (a SplitMix64 byte stream with a
-fixed seed, the same for every frame), then followed by `CRC-32C(whitened content) XOR key`.
+Multi-byte fields are big-endian. A frame's content is whitened, then followed by
+`CRC-32C(whitened content) XOR key`, big-endian.
+
+- **Whitening:** XOR with a byte stream: successive `splitmix64Next` outputs from the seed
+  0x57484954454E3031 ("WHITEN01"), each giving 8 bytes, least significant first.
+- **CRC-32C:** Castagnoli, reflected (polynomial 0x82F63B78), initial and final value
+  0xFFFFFFFF; "123456789" gives 0xE3069283.
+- **Station hash:** FNV-1a (64-bit) over the callsign's 10 characters, NUL padding included,
+  then one `splitmix64Next` with that as its state; the top 24 bits. 0 becomes 1 and 0xFFFFFF
+  becomes 0xFFFFFE, so neither reserved value occurs.
+- **Pair key:** the low 32 bits of `splitmix64Next` with the state
+  `version << 48 | from << 24 | to`.
+
+The tests pin these against an independent implementation.
 
 **Control frames.** A short frame is 16 bytes: with its CRC, a 160-bit turbo block in 648 air bits.
 Connect, ConnectAck and Ident are long frames of 36 bytes: a 320-bit block in 1296 air bits on the
