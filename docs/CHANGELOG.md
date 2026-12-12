@@ -48,9 +48,32 @@ hold noise, whose image is ~20 dB below the noise.
 3 dB of the same frames at 0 Hz - wideband 7 / 12 Hz EVM 45.2 / 44.9 dB (45.2), lowest carriers
 45.8 / 45.4 (45.8); 500 Hz 3 / 5 Hz 52.9 / 52.0 (52.9). The numbers above for the old receiver
 came from `tools/fading_index_sweep` (same encoder, channel and decoder, per-carrier readings printed). A channel-applied shift (`SimulatedChannel::applyTxCFO`) still reads 42.5-42.7 dB at
-500 Hz 1-7.3 Hz (was 38.9-42.2): that floor is the channel model's own, absent when the transmitter is
-synthesized off-frequency (52). Proof (TX golden, full CTest, replay corpus, paired GUI A/B against
-batch 4): recorded when it completes.
+500 Hz 1-7.3 Hz (was 38.9-42.2), ~33-36 dB on the lowest wideband carriers at 7 Hz. That floor is
+the transmitter's, and physical: the real TX audio Re{s e^{jwt}} folds the symbols' sidelobes below
+0 Hz back onto the band (the lowest wideband carrier is 3 bins from DC), and a real radio's dial shift
+moves that folded copy the other way from the carriers, so no receiver-side term removes it. The
+off-frequency-synthesized transmitter (52 dB) has no shift after its fold and isolates the receiver.
+The remedy is on the TX side (symbol windowing or a higher lowest carrier), not taken here.
+
+**Proof** (against batch 4, ad0b81d2):
+- TX golden: identical, 238 cases (the fix is receive-only).
+- Full CTest: 254/256. The two failures, `EngineTraceFixture_narrow500_alpha` and
+  `L7Decisions_narrow500_alpha`, came from the narrow500 fixture this branch inherited, which batch 4
+  re-recorded (c5728ad8). Rebased on batch 4, the branch replays the re-recorded fixture: the 44
+  engine-trace, L7 and `OFDMMirrorImage` tests pass.
+- Replay corpus: IDENTICAL. Every bundle decodes the same frame sequence and the same tone-ACK
+  detections.
+- Paired GUI A/B, seeds 42-44: AWGN 30 / 20, AWGN 20 at 0 Hz, Good 20, Moderate 20 and 500 Hz AWGN 25.
+  18/18 PASS on both arms, with equal goodput:
+  - AWGN 30: 5110-5120 bps;
+  - AWGN 20: 3840-3850 bps;
+  - Good 20: 1990 -> 2020, 2780 = 2780, 1890 = 1890 bps;
+  - Moderate 20: 1840 -> 1820, 1980 = 1980, 2200 = 2200 bps;
+  - 500 Hz: 640 = 640 bps.
+- The connect-time channel-class verdicts are the same on AWGN.
+- The gate's decision-directed EVM did not move (AWGN 20 at 14 dB, AWGN 30 at 20 dB): the leak was
+  below what the dense rungs' frame EVM resolves on this PEP-referenced scale. Re-measuring the EVM
+  ceilings is a separate item.
 
 ## 2026-12-11: A tone symbol of digital silence is an erasure; the CONNECT_ACK word's fields must agree (BUG-TONE-CONNECT-ACK-COLLISION-FALSE-ACCEPT)
 
