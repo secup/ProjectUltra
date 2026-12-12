@@ -1,6 +1,7 @@
 #pragma once
 
-// multi_carrier_dpsk_config.hpp - MC-DPSK configuration, the 16-FSK reading offset, the presets.
+// multi_carrier_dpsk_config.hpp - MC-DPSK configuration and the presets (the 16-FSK reading offset,
+// kMfskOverDbpskReadingDb, is the SNR scale's: phy/core/snr_scale.hpp).
 
 #include "ultra/band_plan.hpp"
 #include "sync/chirp_sync.hpp"
@@ -8,18 +9,6 @@
 #include <vector>
 
 namespace ultra {
-
-// A 16-FSK payload's in-band level over the DBPSK CONNECT's data span, both leaving the production TX
-// (ModemEngine: peak control, the chirp lift, the TX filter) at one peak: the 16-FSK payload is constant
-// envelope at the peak, the CONNECT's 8-carrier sum (h = 6 control clip) rides below it. A 16-FSK frame's
-// readings are reported less this, on the DBPSK control scale every MC-DPSK threshold was calibrated on.
-// MEASURED on the TX render: CTest SnrTruth prints it ("16-FSK payload over the DBPSK CONNECT's data
-// span, same peak": +7.06 dB; +9.11 on a linear TX). It was 6.5 until 2026-12-10, fitted on the GUI gate
-// to readings that carried the 16-FSK estimator's own errors (BUG-MFSK-READING-CEILING, fixed); with the
-// estimator certified against the truth the constant is the TX level gap alone. To be replaced by the
-// one-scale channel SNR (every span's level below the peak, measured; docs/KNOWN_BUGS.md
-// BUG-FOLLOW-ENTRY-TWO-SCALES).
-inline constexpr float kMfskOverDbpskReadingDb = 7.06f;
 
 // Configuration for multi-carrier DPSK
 struct MultiCarrierDPSKConfig {

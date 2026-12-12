@@ -6,7 +6,7 @@
 // (ultra/tx_level.hpp), and a reading is the received waveform's average power over the noise (its
 // DECODING SNR). So the same channel reads differently on a DBPSK CONNECT, a DBPSK DATA frame and
 // each OFDM rung. A reading therefore carries the waveform it was taken on (`level`, and the rung for
-// OFDM), and with it the frame's CHANNEL SNR (`channel`, ultra/snr_scale.hpp, INV-SNR-SCALE-001):
+// OFDM), and with it the frame's CHANNEL SNR (`channel`, phy/core/snr_scale.hpp, INV-SNR-SCALE-001):
 // the one scale every pick and display compares across waveforms. (Until 2026-12-11 a per-level
 // offset table, channelSnrDb(SnrReading), converted readings to the channel scale:
 // INV-SNR-READING-001, superseded by INV-SNR-SCALE-001.)
@@ -16,7 +16,7 @@
 // whose live overlay could put the primary decoder's last OFDM reading on a frame the other
 // dual-listen decoder delivered (BUG-SNR-READING-OVERLAY).
 
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "ultra/types.hpp"
 
 #include <cmath>
@@ -71,7 +71,7 @@ enum class ReadingLevel : uint8_t {
     Unknown = 0,    // no waveform known: the idle meter (chirp-referenced, not verified against the
                     // dial), a configured seed, a replayed trace
     McDpskControl,  // a v2 MC-DPSK frame at the control clip (the handshake); 16-FSK readings are
-                    // mapped onto this scale where they are measured (kMfskOverDbpskReadingDb)
+                    // mapped onto this scale where they are measured (snr_scale::kMfskOverDbpskReadingDb)
     McDpskData,     // a compact DBPSK / DQPSK DATA frame at the data clip (both h = 0)
     Ofdm,           // an OFDM frame at its rung (mod, rate)
 };
@@ -103,7 +103,7 @@ struct SnrReading {
     // The frame's physical SNR, (P_rx - N) / N over its training or data span: its own scale (logged
     // with the reading). NaN when the waveform measured none.
     float physical_db = std::numeric_limits<float>::quiet_NaN();
-    // The frame's channel SNR on the one scale (ultra/snr_scale.hpp, INV-SNR-SCALE-001): comparable
+    // The frame's channel SNR on the one scale (phy/core/snr_scale.hpp, INV-SNR-SCALE-001): comparable
     // across waveforms as it stands, no per-level offset.
     snr_scale::ChannelSnr channel;
     // The fading index of the decoder that decoded the frame, as that decoder held it when it handed

@@ -23,7 +23,7 @@
 // left out the chirp anchor). Until 2026-12-11 the connect pick judged OFDM at the CONNECT's reading
 // minus this gap (the PAPR correction, INV-SNR-PAPR-001, and the reading-to-channel map,
 // INV-SNR-READING-001); the pick now reads the channel SNR (INV-SNR-SCALE-001, each span's level in
-// ultra/snr_scale.hpp) and no production path reads this table. It stays the measured record of the
+// phy/core/snr_scale.hpp) and no production path reads this table. It stays the measured record of the
 // waveforms' crests (CTest TxLevelModel judges it, SnrTruthOfdm and SnrReadingCalibration print
 // and compare against it).
 

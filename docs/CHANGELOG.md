@@ -13,6 +13,81 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: PHY waveforms, `SnrScale` (Layer 3 slice 4)
+
+**What moved** (behaviour-neutral; every formula verbatim): the receiver's SNR scale is one component,
+`src/phy/core/snr_scale.hpp` (ARCHITECTURE_PLAN Layer 3's `phy/core`; the namespace stays
+`ultra::snr_scale`).
+- `include/ultra/snr_scale.hpp` moved there whole (git rename): the channel scale (`kPepOverChannelDb`,
+  `levelDb`, `channelDb`, `spanSnrDb`), the span level tables, `ChannelSnr` / `ChannelStatus`, `fromSpan`,
+  the certified ranges, `preferInFrame`, and the two per-waveform channel conversions `mcDpskChannel` /
+  `ofdmChannel`.
+- The cross-scale constants that lived beside their users joined it:
+  - `kMfskOverDbpskReadingDb` (7.06 dB, a 16-FSK reading -> the DBPSK control scale), from
+    `psk/multi_carrier_dpsk_config.hpp`;
+  - `mcDpskDbpskDataOverControlReadingDb()` (a DBPSK DATA reading over the control scale), from
+    `src/ofdm/peak_control.cpp`, now inline over peak control's public curve API (`mcDpsk8x1024Curve`,
+    `chooseHeadroomOnCurve`, `mcDpskToneBandThresholdDb`, `curveGainAtDb`);
+  - `kAckSweepToDialDb` (-0.92 dB, the tone ACK staircase's sweep axis -> the dial), from
+    `waveform/tone_burst_ack/tone_burst_constants.hpp` (`symbolMsForChannelSnr` reads it there).
+- Callers updated (no forwarding header): the includes in `waveform_selection.hpp`, `channel_snr_pool.hpp`,
+  `monitor_station.hpp`, `operator_snr.hpp`, `streaming_sync_acquisition.cpp`, `snr_reading.hpp`,
+  `tone_burst_constants.hpp`, `multi_carrier_dpsk.cpp` and four tests; `snr_scale::` at every use of the
+  three moved names. Stale comments: the old path in eleven files, and `physical_snr.hpp` cited
+  `snr_scale::powerRatioSdDb` (it is `in_band::powerRatioSdDb`).
+
+**Kept outside, with reasons:**
+- `tx_level::ofdmBelowHandshakeDb` (each OFDM rung's crest under the handshake): it reads the rung catalog
+  (`protocol/rung_catalog.hpp`); in `phy/core` it would make the PHY core include the protocol.
+- `ultra/in_band.hpp`: the in-band filter convention (the reference FIR, its noise bandwidth, the broadband
+  conversion), shared by the simulator, the carrier sense and every estimator: the DSP layer's.
+- Decoding SNRs (`dd_evm_model`, `effective_snr`) and the estimators' own Es/N0 -> in-band conversions
+  (`ltsMeterInBandGainDb`, the MC-DPSK and 16-FSK data-aided readings): what a demodulator sees stays on
+  its waveform (the scale's own rule).
+
+**Found, not changed:**
+- `kPepOverChannelDb` = 1.2869 dB, while the formula its comment gives, 10 log10((0.5^2 / 2) /
+  0.30482664^2), is 1.28804 dB: 0.0011 dB, far inside every SNR test's tolerance; correcting it would move
+  every channel SNR by that much.
+- Checked, not a disagreement: the span tables put a DBPSK DATA payload 3.74 dB over the CONNECT's data span
+  (`kPayloadDbpsk` -3.58 against -0.26 - 7.06), `mcDpskDbpskDataOverControlReadingDb` says 2.94. The first is
+  total in-band power (a power ratio's scale), the second the WANTED power G(h) on the clip curve (a
+  data-aided reading's scale, the clip's distortion counted as noise): two quantities, each on its own
+  scale.
+
+**Line counts:** 24 files, +110 -89: `snr_scale.hpp` 364 -> 409 (the three moved items and the component's
+header), `peak_control.hpp` 143 -> 136, `peak_control.cpp` 258 -> 249, `multi_carrier_dpsk_config.hpp`
+217 -> 206, `tone_burst_constants.hpp` 450 -> 447; the rest one-line include / name updates.
+
+**Verification:**
+- Bit identity (scratch program: the base's header verbatim in its own namespace, the moved functions
+  verbatim, against the new component; linked against `libultra_core.a`): 110,265,747 cases per run,
+  0 mismatches, at -O3 and -O0, with `ULTRA_PEAK_CONTROL` unset and =0 (the level tables switch on it) -
+  every constant and level-table row; `levelDb` over every span id (7 spans, two of them out of range, x 256
+  modulation values x 10 rates x control x narrow: 71,680 ids); `channelDb` / `spanSnrDb` over a 0.05 dB
+  grid -60..80 plus 0, -0, NaN, +-inf, +-FLT_MAX, denormals and every range edge with its neighbouring
+  floats; `fromSpan` against 8 ranges (NaN and inf edges among them); `preferInFrame` and every `ChannelSnr`
+  method over readings of every status and 8 sampling errors (NaN, 0, negative, inf among them);
+  `mcDpskChannel` and `ofdmChannel` over their argument grids; `channelStatusToString` (out-of-range
+  values too); `kMfskOverDbpskReadingDb` as its callers apply it; `mcDpskDbpskDataOverControlReadingDb()`
+  (2.94 dB on, 0 off); the staircase (`symbolMsForChannelSnr`, `symbolMsForSNR`) over a 0.001 dB grid
+  -40..40 plus each edge's neighbouring floats. Negative control (`kPepOverChannelDb` 1e-4 dB off, each
+  moved constant 1 ulp off): 20,603,706 mismatches.
+- TX golden: `ctest -R TxGolden` passes; `tools/tx_golden_compare.sh` against the reference build: TX
+  IDENTICAL, 238 cases.
+- Replay corpus (32 bundles, 476 frames, 65 tone ACKs): `--compare` against the reference build IDENTICAL,
+  32/32 SAME.
+- The SNR CTests' printed output, run from this build and from the reference build (log lines removed):
+  identical for SnrTruth, SnrTruthLinearTx, SnrReadingCalibration, MCDPSKSnrCalibration, OFDMSnrCalibration,
+  EVMSnrCalibration, SnrReading, ToneAckStaircase and TxLevelModel (8,122 printed values); SnrTruthOfdm and
+  SnrTruthOfdmLinearTx (13,865 values) identical but for the header path they print. The replay corpus's
+  decode logs (33,501 lines, 1,830 of them SNR readings) are identical to the slice-3 build's, wall-clock
+  timings aside.
+- `ctest --test-dir build --output-on-failure -j3` (fresh configure): 253/253 pass, the SNR CTests among them
+  (SnrTruth, SnrTruthLinearTx, SnrTruthOfdm, SnrTruthOfdmLinearTx, SnrReading, SnrReadingCalibration,
+  SnrSanityLevels, MCDPSKSnrCalibration, OFDMSnrCalibration, EVMSnrCalibration, EffectiveSnr, ChannelSnrPool,
+  OperatorSnr, SNRSourceRouting, TxLevelModel, ToneAckStaircase); no compiler warnings (linker notes only).
+
 ## 2026-12-11: PHY waveforms, one source for the duplicated tables (Layer 3 slice 3)
 
 **What was duplicated** (each copy identical to the others, bit for bit, and nothing but care kept the

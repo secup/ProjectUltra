@@ -3,7 +3,7 @@
 // read the frame's demodulation, not the sync (moved from streaming_sync_acquisition.cpp,
 // ARCHITECTURE_PLAN Layer 2 slice 3).
 
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "streaming_decoder.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
 #include "ultra/in_band.hpp"
@@ -57,7 +57,8 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
             // A 16-FSK payload is published on the DPSK scale (BUG-MFSK-PHYSICAL-SNR-SCALE) by the
             // FRAME's constellation: the M-FSK handshake frame is demodulated by a waveform set to
             // DBPSK, which published its payload raw, 7.06 dB high (CTest SnrTruth, 2026-12-11).
-            const float phys = isMfskModulation(mod) ? chosen.span_db - kMfskOverDbpskReadingDb : chosen.db;
+            const float phys =
+                isMfskModulation(mod) ? chosen.span_db - snr_scale::kMfskOverDbpskReadingDb : chosen.db;
             last_physical_snr_db_.store(phys);
             last_physical_snr_valid_.store(true);
             notePhysicalSnrSample(mcDpskPhysicalSampleOf(result, phys));  // §5: distribution ring
@@ -85,10 +86,10 @@ void StreamingDecoder::populateDecodeMetrics(DecodeResult& result, bool is_ofdm,
             readMcDpskFrameFading(result.frame_fading);
             // A decoded 16-FSK frame's data-aided reading is its payload's channel SNR too (never
             // clipped), certified lower than the physical: on its own span's scale (it is published
-            // on the DPSK scale, kMfskOverDbpskReadingDb under it).
+            // on the DPSK scale, snr_scale::kMfskOverDbpskReadingDb under it).
             const float mfsk_data_aided =
                 (result.success && isMfskModulation(channel_mod) && result.has_mcdpsk_data_aided_snr_db)
-                    ? result.mcdpsk_data_aided_snr_db + kMfskOverDbpskReadingDb
+                    ? result.mcdpsk_data_aided_snr_db + snr_scale::kMfskOverDbpskReadingDb
                     : std::numeric_limits<float>::quiet_NaN();
             // Each profile its own span levels (CTest SnrTruth): the wideband 8-carrier session
             // profile, and the 500 Hz 4-carrier handshake profile (a linear TX).

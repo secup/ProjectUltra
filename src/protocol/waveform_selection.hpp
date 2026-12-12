@@ -9,7 +9,7 @@
 #include "protocol/frame_v2.hpp"  // WaveformMode
 #include "protocol/rung_catalog.hpp"
 #include "ultra/ofdm_link_adaptation.hpp"
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "ultra/types.hpp"        // CodeRate
 
 #include <array>

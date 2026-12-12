@@ -13,7 +13,7 @@ namespace ultra {
 namespace gui {
 namespace handshake_mfsk {
 
-// The M-FSK demodulation reports its reading DBPSK-equivalent (kMfskOverDbpskReadingDb,
+// The M-FSK demodulation reports its reading DBPSK-equivalent (snr_scale::kMfskOverDbpskReadingDb,
 // psk/multi_carrier_dpsk.hpp), so the connect pick's thresholds hold for an M-FSK CONNECT.
 
 inline MultiCarrierDPSKConfig configFor(const MultiCarrierDPSKConfig& profile) {

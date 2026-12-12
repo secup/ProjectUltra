@@ -2,7 +2,7 @@
 // TNC: BUG-ACK-STAIRCASE-SLOW-ON-DROP (a drop lengthens the next ACK at once), BUG-TNC-ACK-FIXED-25MS
 // (one rule for both frontends). Since 2026-12-11 it reads each frame's CHANNEL SNR (the dial,
 // INV-SNR-SCALE-001), whatever waveform carried the frame: the edges below are the sweep's
-// (tone_burst_constants.hpp) less kAckSweepToDialDb (0.92 dB):
+// (tone_burst_constants.hpp) less snr_scale::kAckSweepToDialDb (0.92 dB, phy/core/snr_scale.hpp):
 //   AWGN    12 ms from +0.08, 25 from -2.92, 50 from -5.92, 100 from -8.92, 200 below
 //   fading  12 ms from +12.08, 25 from +1.08, 50 from -2.92, 100 from -8.92, 200 below
 #include "gui/modem/tone_ack_staircase.hpp"
@@ -25,7 +25,7 @@ int failures = 0;
 }  // namespace
 
 int main() {
-    // The table on the dial, edge by edge (the sweep's edges + the margin - kAckSweepToDialDb).
+    // The table on the dial, edge by edge (the sweep's edges + the margin - snr_scale::kAckSweepToDialDb).
     // (each edge checked 0.03 dB either side: the float sum lands within an ulp of it)
     CHECK(tba::symbolMsForChannelSnr(0.11f) == 12 && tba::symbolMsForChannelSnr(0.05f) == 25,
           "AWGN 12 ms edge on the dial: -1 + 2 (margin) - 0.92 = +0.08");

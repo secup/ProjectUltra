@@ -281,7 +281,7 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   path, so OFDM data rides ~1 dB below the MC-DPSK CONNECT — 3-4 dB until 2026-11-10, when the
   unscrambled BURST_HEADER symbol set every burst's peak, INV-FRAME-WHITEN-001) and the radio's
   ALC/PA `--tx-pa SPEC` (`TxPaAlcChannelModel`). The connect-time pick reads the channel SNR, each
-  OFDM rung at its own data span's level under the TX peak (INV-SNR-SCALE-001, `ultra/snr_scale.hpp`);
+  OFDM rung at its own data span's level under the TX peak (INV-SNR-SCALE-001, `phy/core/snr_scale.hpp`);
   no PAPR correction exists (INV-SNR-PAPR-001 and `ULTRA_PAPR_SNR_CORRECTION` were retired and deleted
   2026-12-11, R27). Before blaming a waveform's PAPR, record the TX (`--record`) and find which
   symbol sets the burst's peak.

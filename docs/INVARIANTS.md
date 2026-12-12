@@ -962,7 +962,7 @@ is keyed inside `onRxData`, a group's ACK inside `onBurstGroupReceived`): since 
 the frame's CHANNEL SNR (the dial, INV-SNR-SCALE-001; a group's: its members' linear power mean; a frame of
 another link, or one without a channel SNR, leaves it as it was), min(median of the last 5 frames, the
 latest one), one rule whatever waveform carried the frame (fading column when the frames measured fading);
-the table is the sweep's, converted by `kAckSweepToDialDb` (-0.92 dB: the sweep's ACK peak 0.45 against
+the table is the sweep's, converted by `snr_scale::kAckSweepToDialDb` (-0.92 dB: the sweep's ACK peak 0.45 against
 the radio's 0.5, CTest SnrTruth). No frontend computes its own. (Until then an OFDM reading sat 1.9-5.4 dB
 under the dial by its rung's LTS level, and an MC-DPSK reading 5.4 dB under it and was confined to the
 AWGN column at 25 ms or longer.)
@@ -1974,7 +1974,7 @@ each range edge names the bug that sets it.
 transmitter sends every burst at one peak A; each span of it (a chirp, a training, a payload, an LTS)
 rides at its own in-band power under A^2/2. A power-ratio reading of a span (the MC-DPSK physical SNR,
 the OFDM LTS meter) therefore gives
-    channel SNR = span SNR - levelDb(span) - kPepOverChannelDb   (ultra/snr_scale.hpp)
+    channel SNR = span SNR - levelDb(span) - kPepOverChannelDb   (phy/core/snr_scale.hpp)
 on the gate's dial scale (kPepOverChannelDb = 10 log10((0.5^2/2)/0.3048^2) = 1.29 dB, the hardware TX
 peak over the PING noise reference). The span levels are MEASURED on the production TX render (CTests
 `SnrTruth` / `SnrTruthOfdm` re-render them noise-free and fail on a drift beyond 0.15 dB), never fitted

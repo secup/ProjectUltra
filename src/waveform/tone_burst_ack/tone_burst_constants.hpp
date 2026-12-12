@@ -46,6 +46,7 @@
 
 #pragma once
 
+#include "phy/core/snr_scale.hpp"  // kAckSweepToDialDb
 #include "sync/cfo_acquisition.hpp"
 #include <array>
 #include <cstdint>
@@ -197,9 +198,9 @@ inline constexpr float kAck100msAwgnEdgeDb = -10.0f;
 // 10-12 dB reading and 9 % at 12-14, but a 12 dB edge ran the GUI gate on ITU Good 15 dB ~15 % slower
 // (12 ms at a 12-14 dB reading loses 0/17 there), so the edge was 8 dB (BUG-ACK-12MS-EDGE-ON-FADING).
 // That reading sat under the dial by the LTS's level: reading = dial + 1.29 + levelDb(LTS), -3.22 at
-// QPSK R2/3 and -3.71 at R3/4 (the rungs a Good 15 dB session ran; ultra/snr_scale.hpp), so the same
-// edge on the sweep's axis (dial - kAckSweepToDialDb) is 8 + 2.85..3.34 = ~11 dB (2026-12-11, INV-SNR-
-// SCALE-001: the staircase reads the channel SNR). The 2026-12-08 sweep reads 12 ms at 97.5 % on Good
+// QPSK R2/3 and -3.71 at R3/4 (the rungs a Good 15 dB session ran; phy/core/snr_scale.hpp), so the same
+// edge on the sweep's axis (dial - snr_scale::kAckSweepToDialDb) is 8 + 2.85..3.34 = ~11 dB (2026-12-11,
+// INV-SNR-SCALE-001: the staircase reads the channel SNR). The 2026-12-08 sweep reads 12 ms at 97.5 % on Good
 // 6 dB and 98.5 % on Moderate 8 dB; the GUI-tuned edge stays.
 inline constexpr float kAck12msFadingEdgeDb = 11.0f;
 
@@ -229,13 +230,9 @@ inline constexpr float kAck25msFadingFromDb = 2.0f;
 inline constexpr float kAck50msFadingFromDb = -2.0f;
 inline constexpr float kAck100msFadingFromDb = -8.0f;
 
-// THE SWEEP'S AXIS AND THE DIAL. The table above is on tools/measure_ack_staircase's SNR axis: the
-// noise sized from the modem reference RMS (0.3048 in band), the ACK as the encoder renders it, at its
-// peak kToneAmplitude. The dial (the channel SNR, INV-SNR-SCALE-001) sizes the same noise and puts the
-// burst at the radio's peak (0.5 on the gate's hardware TX): the same ACK-to-noise ratio sits
-// 20 log10(0.45 / 0.5) = 0.92 dB lower on the dial. CTest SnrTruth renders both ACKs and checks this
-// against the in-band power each puts on the air (the TX filter included).
-inline constexpr float kAckSweepToDialDb = -0.92f;
+// THE SWEEP'S AXIS AND THE DIAL. The table above is on tools/measure_ack_staircase's SNR axis; the dial
+// (the channel SNR, INV-SNR-SCALE-001) reads the same ACK-to-noise ratio snr_scale::kAckSweepToDialDb
+// (-0.92 dB, phy/core/snr_scale.hpp) lower.
 
 inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = false) {
     if (fading_present) {
@@ -255,7 +252,7 @@ inline constexpr uint32_t symbolMsForSNR(float snr_db, bool fading_present = fal
 // The staircase on the channel SNR (the dial): the rung the table gives where the ACK, at the
 // radio's peak, has the sweep's ACK-to-noise ratio.
 inline constexpr uint32_t symbolMsForChannelSnr(float channel_db, bool fading_present = false) {
-    return symbolMsForSNR(channel_db - kAckSweepToDialDb, fading_present);
+    return symbolMsForSNR(channel_db - snr_scale::kAckSweepToDialDb, fading_present);
 }
 
 // ============================================================================
@@ -442,7 +439,7 @@ static_assert(kTotalSymbols == 34, "expected 34 total symbols");
 
 // Peak amplitude of the rendered ACK. A narrowband ACK is one tone at this peak (PAPR 3 dB); a
 // wideband ACK sums two half-amplitude tones (the diversity subband) to the same peak (PAPR
-// 6 dB). How the dial relates to it: kAckSweepToDialDb.
+// 6 dB). How the dial relates to it: snr_scale::kAckSweepToDialDb.
 inline constexpr float kToneAmplitude = 0.45f;  // peak; 0 dBFS = 1.0
 
 }  // namespace tone_burst_ack

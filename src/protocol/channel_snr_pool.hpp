@@ -1,5 +1,5 @@
 #pragma once
-// The channel SNR of this station's link (ultra/snr_scale.hpp, INV-SNR-SCALE-001), pooled over the
+// The channel SNR of this station's link (phy/core/snr_scale.hpp, INV-SNR-SCALE-001), pooled over the
 // frames it decoded from the peer on EVERY waveform: one scale, so a waveform switch neither clears
 // nor shifts it (each frame's estimate sits within ~0.2 dB of the dial whatever carried it, CTests
 // SnrTruth / SnrTruthOfdm). The input to the waveform choice, the follow and the operator's display.
@@ -13,7 +13,7 @@
 // every pool built near an edge. The POOL is judged against the frames' mean range instead.
 
 #include "ultra/snr_reading.hpp"
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 
 #include <algorithm>
 #include <array>

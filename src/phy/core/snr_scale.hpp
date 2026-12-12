@@ -1,5 +1,12 @@
 #pragma once
 
+// SnrScale (phy/core): the receiver's SNR scales and every constant that converts between them - the
+// one channel scale and each span's level under the TX peak (below), the reading offsets of the
+// per-waveform reading scales (kMfskOverDbpskReadingDb, mcDpskDbpskDataOverControlReadingDb) and the
+// tone ACK staircase's sweep axis (kAckSweepToDialDb). Not here: the in-band noise convention
+// (ultra/in_band.hpp, the reference filter every estimator and the simulator share) and each OFDM
+// rung's crest under the handshake (tx_level::ofdmBelowHandshakeDb, read from the rung catalog).
+//
 // One channel-SNR scale (INV-SNR-SCALE-001, 2026-12-10).
 //
 // A transmitter is peak-limited: every burst leaves at the same peak A, and each part of it (a span: a
@@ -360,5 +367,43 @@ inline ChannelSnr ofdmChannel(float lts_db, Modulation mod, CodeRate rate, bool 
     const ChannelSnr power = fromSpan(power_span_db, id, kOfdmLtsPowerLoDb, kOfdmLtsPowerHiDb);
     return preferInFrame(power, power_sd_db, meter, lts_sd_db);
 }
+
+// ---- The reading scales and the tone ACK's sweep axis --------------------------------------------
+
+// A 16-FSK payload's in-band level over the DBPSK CONNECT's data span, both leaving the production TX
+// (ModemEngine: peak control, the chirp lift, the TX filter) at one peak: the 16-FSK payload is constant
+// envelope at the peak, the CONNECT's 8-carrier sum (h = 6 control clip) rides below it. A 16-FSK frame's
+// readings are reported less this, on the DBPSK control scale every MC-DPSK threshold was calibrated on.
+// MEASURED on the TX render: CTest SnrTruth prints it ("16-FSK payload over the DBPSK CONNECT's data
+// span, same peak": +7.06 dB; +9.11 on a linear TX). It was 6.5 until 2026-12-10, fitted on the GUI gate
+// to readings that carried the 16-FSK estimator's own errors (BUG-MFSK-READING-CEILING, fixed); with the
+// estimator certified against the truth the constant is the TX level gap alone. To be replaced by the
+// one-scale channel SNR (every span's level below the peak, measured; docs/KNOWN_BUGS.md
+// BUG-FOLLOW-ENTRY-TWO-SCALES).
+inline constexpr float kMfskOverDbpskReadingDb = 7.06f;
+
+// How far above the control frames' reading scale a DBPSK DATA frame of the session reads: both are
+// the same 8-carrier DPSK payload, the data clipped at its own chooseHeadroom choice and the control
+// frame at kMcDpskControlHeadroomDb, so G(h_data) - G(h_control) on the MC-DPSK curve (+2.94 dB:
+// 5.62 at h=0 vs 2.68 at h=6; GUI gate at AWGN 3 dB: DBPSK data read -0.2 where the handshake
+// read -3.2). 0 with peak control off. The curve and the headroom choice are peak control's
+// (ultra/peak_control.hpp).
+inline float mcDpskDbpskDataOverControlReadingDb() {
+    if (!peak_control::enabled()) return 0.0f;
+    const auto& curve = peak_control::mcDpsk8x1024Curve();
+    const peak_control::Choice data = peak_control::chooseHeadroomOnCurve(
+        curve, peak_control::mcDpskToneBandThresholdDb(/*dqpsk=*/false, 8, 1024));
+    const float g_data = data.h_db < 0.0f ? 0.0f : data.curve_g_db;
+    return g_data - peak_control::curveGainAtDb(curve, peak_control::kMcDpskControlHeadroomDb);
+}
+
+// THE TONE ACK SWEEP'S AXIS AND THE DIAL. The staircase table (waveform/tone_burst_ack/
+// tone_burst_constants.hpp, symbolMsForSNR) is on tools/measure_ack_staircase's SNR axis: the
+// noise sized from the modem reference RMS (0.3048 in band), the ACK as the encoder renders it, at its
+// peak kToneAmplitude. The dial (the channel SNR, INV-SNR-SCALE-001) sizes the same noise and puts the
+// burst at the radio's peak (0.5 on the gate's hardware TX): the same ACK-to-noise ratio sits
+// 20 log10(0.45 / 0.5) = 0.92 dB lower on the dial. CTest SnrTruth renders both ACKs and checks this
+// against the in-band power each puts on the air (the TX filter included).
+inline constexpr float kAckSweepToDialDb = -0.92f;
 
 }  // namespace ultra::snr_scale

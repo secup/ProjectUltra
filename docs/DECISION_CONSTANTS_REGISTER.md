@@ -43,7 +43,7 @@ close each decision sits to its best value.
 | `kConnectFadingSigmaGood` | connection_policy_connect_snr.hpp:254 | 0.129 | **SUSP**: rig N=48 on the July estimator |
 | `kCoherenceGood/ModerateThreshold` | connection_policy_channel.hpp:49-50 | 0.45 / 0.30 | **SUSP**: GUI sweep 2026-06; its own comment: "SIM-scale, ~0.045 on the rig" |
 | `kConnectPickFrames` | channel_snr_pool.hpp:86 | 4 | **POL** (copied pool size) |
-| Span levels, `kPepOverChannelDb` | snr_scale.hpp | per rung | **CERT** (TX render, SnrTruth/SnrTruthOfdm) |
+| Span levels, `kPepOverChannelDb` | phy/core/snr_scale.hpp | per rung | **CERT** (TX render, SnrTruth/SnrTruthOfdm) |
 | ~~Old entry/follow floors, `mcDpskLadderRung`, `kMcDpskReadingBelowChannelDb` 5.4, fade basis 5 / affine 19.55, PAPR offsets, `ULTRA_PAPR_SNR_CORRECTION`~~ | (deleted) | — | **ZOO / FIT: DELETED 2026-12-11 (slice 3e, R27)**, with the selection SNR `connectSelectionSnrDb`, the physical cap, the old ladder `selectLadderRung` / `selectLadderRungPaprCorrected`, `recommendWaveformAndRate` and the reading-to-channel map (`channelSnrDb(SnrReading)`, `readingBelowChannelDb`). `ULTRA_PAPR_SNR_CORRECTION` went with the operator's approval |
 
 ## 2. Entry rung and CW — data-span scale

@@ -1,6 +1,6 @@
 // A reading carries the waveform it was taken on (its level and rung) and the frame's channel SNR
 // (INV-SNR-SCALE-001). The reading-to-channel offset map this test pinned (INV-SNR-READING-001,
-// channelSnrDb) was deleted 2026-12-11: the channel SNR is measured per span (ultra/snr_scale.hpp).
+// channelSnrDb) was deleted 2026-12-11: the channel SNR is measured per span (phy/core/snr_scale.hpp).
 
 #include "ultra/snr_reading.hpp"
 

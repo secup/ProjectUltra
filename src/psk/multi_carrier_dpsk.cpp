@@ -6,6 +6,7 @@
 // multi_carrier_dpsk.cpp - MC-DPSK modulator and demodulator member functions (see the headers).
 
 #include "psk/multi_carrier_dpsk.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "ultra/in_band.hpp"
 #include <limits>
 
@@ -904,9 +905,10 @@ void MultiCarrierDPSKDemodulator::updateMfskFadingIndices(const MfskFrame& f) {
 }
 
 // Data-aided in-band SNR: Es/N0 = a^2 / s2 per symbol, over the in-band noise bandwidth
-// (in_band::noiseBandwidthHz, the reference FIR's) - then reported DBPSK-EQUIVALENT (kMfskOverDbpskReadingDb):
-// every MC-DPSK threshold (the connect pick, the follow's crossings) is calibrated on the
-// DPSK frames' readings, and a 16-FSK frame carries more average power at the same peak.
+// (in_band::noiseBandwidthHz, the reference FIR's) - then reported DBPSK-EQUIVALENT
+// (snr_scale::kMfskOverDbpskReadingDb): every MC-DPSK threshold (the connect pick, the follow's
+// crossings) is calibrated on the DPSK frames' readings, and a 16-FSK frame carries more average power at
+// the same peak.
 // The RATIO OF THE MEANS (mean signal over the frame's mean noise, crashes at their power). The
 // reading decides OFDM entry and the up-crossing, and OFDM's decoder knows no per-symbol noise:
 // under crashes its effective SNR is the mean, not the capacity-equivalent one these metrics
@@ -922,7 +924,7 @@ void MultiCarrierDPSKDemodulator::updateMfskDataAidedSNR(const MfskFrame& f) {
     last_data_aided_snr_valid_ = false;
     if (snr_inband > 0.0 && std::isfinite(snr_inband)) {
         last_data_aided_snr_db_ = std::clamp(
-            static_cast<float>(10.0 * std::log10(snr_inband)) - kMfskOverDbpskReadingDb,
+            static_cast<float>(10.0 * std::log10(snr_inband)) - snr_scale::kMfskOverDbpskReadingDb,
             -20.0f, 60.0f);
         last_data_aided_snr_valid_ = true;
     }
@@ -1621,13 +1623,13 @@ void MultiCarrierDPSKDemodulator::updateDataSpanPhysicalSNR(SampleSpan data) {
     // Measured at any excess over the reference; the signal-presence test is 3 dB over it (on raw
     // power). A decoded frame's CRC answers presence on its own (populateDecodeMetrics).
     if (p_n > 0.0 && rx_power > p_n) {
-        // A 16-FSK payload (constant envelope at the peak) carries kMfskOverDbpskReadingDb more
+        // A 16-FSK payload (constant envelope at the peak) carries snr_scale::kMfskOverDbpskReadingDb more
         // average power than the DPSK span every consumer of the physical SNR was calibrated on
         // (the fading selection's physical cap, the follow's OFDM judgment): it is published on
         // the DPSK scale, as its reading is (BUG-MFSK-PHYSICAL-SNR-SCALE: published raw, a
         // 16-FSK-F burst at a fade crest caps the selection ~6 dB high and commands OFDM at
         // ITU Good -2..-5 dB).
-        const float scale_db = config_.isMfsk() ? kMfskOverDbpskReadingDb : 0.0f;
+        const float scale_db = config_.isMfsk() ? snr_scale::kMfskOverDbpskReadingDb : 0.0f;
         physical_payload_.span_db = static_cast<float>(10.0 * std::log10((rx_power - p_n) / p_n));
         const double rx_sd = in_band::meanPowerRelativeSd(rx.samples, config_.sample_rate);
         physical_payload_.span_sd_db = in_band::powerRatioSdDb(

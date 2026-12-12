@@ -129,7 +129,7 @@ struct DecodeResult {
     // waveform measured one: per-reading physical evidence for the waveform-follow pick.
     bool has_physical_snr_db = false;
     float physical_snr_db = 0.0f;
-    // The frame's CHANNEL SNR on the one scale (INV-SNR-SCALE-001, ultra/snr_scale.hpp): the same
+    // The frame's CHANNEL SNR on the one scale (INV-SNR-SCALE-001, phy/core/snr_scale.hpp): the same
     // number whichever waveform carried the frame - its span's reading less that span's level under
     // the transmitter's peak, on the dial's scale: the in-frame reading (16-FSK data-aided, OFDM LTS
     // meter) unless multipath self-noise shows against the span's power ratio, then the power ratio

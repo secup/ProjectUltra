@@ -22,7 +22,7 @@
 
 #include "gui/modem/station_action.hpp"
 #include "protocol/frame_v2.hpp"
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "ultra/types.hpp"
 
 #include <array>

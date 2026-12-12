@@ -1,6 +1,6 @@
 // StreamingDecoder module
 
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "streaming_decoder.hpp"
 #include "sync/acquisition_mode.hpp"
 #include "streaming_decode_internal.hpp"  // FrameSampleRequirement

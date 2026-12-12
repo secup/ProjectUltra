@@ -926,7 +926,7 @@ against the noise-limited ceiling sqrt(s/(1+s)), so on-air chirps vote in the me
 
 **UPDATE 2026-12-06 (triage):** unchanged: follow floors 2.5 / 5 (`waveform_selection.hpp:105-130`,
 `ofdmFollowFloorShiftDb`), entry floors 0.5 / 2.0 (`:45`, `:67`), the 16-FSK data-scale lift
-(`mcDpskDbpskDataOverControlReadingDb`, `peak_control.cpp:105`, used in `sessionLadderPick`,
+(`mcDpskDbpskDataOverControlReadingDb`, `peak_control.cpp:105` - `snr_scale::`, `phy/core/snr_scale.hpp` since 2026-12-11 -, used in `sessionLadderPick`,
 `connection_follow.cpp:231-299`). BUG-OFDM-FLOOR-STAYS-MCDPSK (TNC list) is a symptom of this. Next
 unchanged: a follow-only MC-DPSK force to measure the follow's own crossover on the control scale, then
 one floor table.

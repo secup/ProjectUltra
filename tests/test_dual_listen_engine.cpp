@@ -10,6 +10,7 @@
 #include "protocol/connection_policy.hpp"
 #include "protocol/frame_v2.hpp"
 #include "ota_channel_core/models.hpp"
+#include "phy/core/snr_scale.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -929,8 +930,9 @@ int main() {
     {
         const float physical = listenerThroughOfdmSpellMeasuresFallbackPhysical();
         // The noise is set on the 16-FSK-F burst's own power (~7 dB); a 16-FSK physical SNR is
-        // published on the DPSK scale, kMfskOverDbpskReadingDb under it (BUG-MFSK-PHYSICAL-SNR-SCALE).
-        const float on_burst = physical + kMfskOverDbpskReadingDb;
+        // published on the DPSK scale, snr_scale::kMfskOverDbpskReadingDb under it
+        // (BUG-MFSK-PHYSICAL-SNR-SCALE).
+        const float on_burst = physical + snr_scale::kMfskOverDbpskReadingDb;
         check(std::isfinite(physical) && on_burst > 3.0f && on_burst < 11.0f,
               "a listener that sat through OFDM traffic measures the fallback frame's physical SNR "
               "(~7 dB on the burst, published on the DPSK scale)");

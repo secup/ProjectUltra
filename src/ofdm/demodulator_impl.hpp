@@ -64,7 +64,7 @@ struct OFDMDemodulator::Impl {
     bool last_snr_db_estimate_valid = false;
     float last_snr_db_estimate = 0.0f;
     // The LTS meter's reading of THIS physical frame (processPresynced pass), not carried over from
-    // an earlier frame: the frame's channel SNR is derived from it (ultra/snr_scale.hpp). A pass
+    // an earlier frame: the frame's channel SNR is derived from it (phy/core/snr_scale.hpp). A pass
     // whose LTS published nothing has none (BUG-OFDM-FAILED-MEMBER-READING's stale reading).
     bool lts_frame_reading_valid = false;
     float lts_frame_reading_db = 0.0f;

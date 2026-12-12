@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Per-frame TRUTH of the channel SNR from a session's recordings, against the modem's own readings.
 
-WHAT IT MEASURES. The modem certifies one channel SNR per decoded frame (include/ultra/snr_scale.hpp,
+WHAT IT MEASURES. The modem certifies one channel SNR per decoded frame (src/phy/core/snr_scale.hpp,
 INV-SNR-SCALE-001) and logs it as `channel_db` in the receiver's `frame.rx` diagnostics record:
 
     channel SNR = 10 log10((A^2 / 2) / N_band) - 1.2869 dB

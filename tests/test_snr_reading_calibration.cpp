@@ -17,6 +17,7 @@
 // its prediction by more than kToleranceDb.
 
 #include "gui/modem/modem_engine.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "protocol/frame_v2.hpp"
 #include "protocol/rung_catalog.hpp"
 #include "ultra/in_band.hpp"
@@ -57,7 +58,7 @@ constexpr float kToleranceDb = 1.0f;
 // waveforms' TX level gaps. NaN for an OFDM rung not in the crest table, or an unknown level.
 float readingOverConnectDb(ReadingLevel level, Modulation mod, CodeRate rate) {
     switch (level) {
-        case ReadingLevel::McDpskData: return peak_control::mcDpskDbpskDataOverControlReadingDb();
+        case ReadingLevel::McDpskData: return snr_scale::mcDpskDbpskDataOverControlReadingDb();
         case ReadingLevel::Ofdm: return -tx_level::ofdmBelowHandshakeDb(mod, rate);
         case ReadingLevel::McDpskControl: return 0.0f;
         case ReadingLevel::Unknown:
@@ -238,8 +239,8 @@ int main() {
         // channel). DQPSK's reading is capped near 4.5 dB in-band by a phase-domain distortion floor
         // the clip leaves on it (BUG-DQPSK-DATA-READING-FLOOR): the conversion does not hold for it.
         // 16-FSK is constant-envelope (the clip leaves it whole) and its readings are mapped onto the
-        // control scale (kMfskOverDbpskReadingDb, the TX level gap measured on the render): it reads
-        // like a CONNECT. On the quiet channel it is past its estimator's range: the tones' image
+        // control scale (snr_scale::kMfskOverDbpskReadingDb, the TX level gap measured on the render): it
+        // reads like a CONNECT. On the quiet channel it is past its estimator's range: the tones' image
         // cross-talk floors a 16-FSK reading at ~28 dB before the mapping (CTest SnrTruth).
         for (Modulation mod : {Modulation::DBPSK, Modulation::DQPSK, Modulation::MFSK16,
                                Modulation::MFSK16_FAST}) {

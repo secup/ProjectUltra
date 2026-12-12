@@ -48,7 +48,7 @@
 #include "ultra/ofdm_link_adaptation.hpp"
 #include "ultra/ofdm.hpp"
 #include "ultra/peak_control.hpp"
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "ota_channel_core/models.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 #include "ultra/tx_level.hpp"
@@ -1095,7 +1095,7 @@ void txLevels(const std::vector<Family>& fams) {
                 "   in-band level, the catalog's tx_crest_below_handshake_db definition; conv: the occupied\n"
                 "   cells' power over the reference-FIR in-band power of the LTS / data span - how far the\n"
                 "   meter's per-cell x Nc*df/B conversion over-reads the in-band SNR; LTS sd: over the bursts;\n"
-                "   snr_scale: ultra/snr_scale.hpp's LTS level, judged within max(0.15, 3 sd); its data\n"
+                "   snr_scale: phy/core/snr_scale.hpp's LTS level, judged within max(0.15, 3 sd); its data\n"
                 "   level is judged against data-CE the same way)\n");
 }
 

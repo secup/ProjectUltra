@@ -17,7 +17,7 @@
 // (ChannelSnr::boundDb: "at most" / "at least"), marked so.
 
 #include "protocol/channel_snr_pool.hpp"
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 
 #include <algorithm>
 #include <cmath>

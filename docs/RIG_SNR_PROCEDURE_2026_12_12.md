@@ -6,7 +6,7 @@
    noise suppression or "enhancement" making the noise follow the signal.)
 2. Does the IONOS dial, together with the measured input level, **predict the channel SNR**?
 3. Per decoded frame: the **truth** of the channel SNR from the recordings against the modem's own
-   `channel_db` (INV-SNR-SCALE-001, `include/ultra/snr_scale.hpp`), at WGN 0 / 10 / 20 / 30.
+   `channel_db` (INV-SNR-SCALE-001, `src/phy/core/snr_scale.hpp`), at WGN 0 / 10 / 20 / 30.
 4. Per dial: the fading index the answering station reads on a flat chain.
 
 Tools: `tools/ionos_ctl.py` (simulator control), the Windows capture-chain probe

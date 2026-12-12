@@ -17,7 +17,7 @@
 //               (StreamingDecoder::populateDecodeMetrics, ultra/physical_snr.hpp)
 //   data-aided  the frame's data symbols (MultiCarrierDPSKDemodulator::updateDataAidedSNREstimate)
 //   training    the frame's training symbols (updateTrainingSNREstimate)
-// A 16-FSK frame publishes its physical and data-aided values less kMfskOverDbpskReadingDb (the
+// A 16-FSK frame publishes its physical and data-aided values less snr_scale::kMfskOverDbpskReadingDb (the
 // DBPSK control scale): they are judged with it added back, and the TX level gap that constant
 // stands for is measured here too (a 16-FSK payload over a DBPSK CONNECT's data span, same peak).
 //
@@ -43,7 +43,7 @@
 #include "ultra/in_band.hpp"
 #include "ultra/logging.hpp"
 #include "ultra/peak_control.hpp"
-#include "ultra/snr_scale.hpp"
+#include "phy/core/snr_scale.hpp"
 #include "ota_channel_core/models.hpp"
 #include "ultra/tx_burst_normalization.hpp"
 #include "waveform/mc_dpsk_waveform.hpp"
@@ -451,12 +451,12 @@ void runConnectMfsk(float noise_db, int frames, std::mt19937& rng) {
                   fam + ": the frame reports its own constellation (16-FSK), not the waveform's");
             if (r.has_physical_snr_db) {
                 addRow(fam, "physical", "data", noise_db, a.trueSnrDb(payload),
-                       r.physical_snr_db + kMfskOverDbpskReadingDb,
-                       noiseRefErrDb(a, payload, r.physical_snr_db + kMfskOverDbpskReadingDb));
+                       r.physical_snr_db + snr_scale::kMfskOverDbpskReadingDb,
+                       noiseRefErrDb(a, payload, r.physical_snr_db + snr_scale::kMfskOverDbpskReadingDb));
             }
             if (r.has_mcdpsk_data_aided_snr_db) {
                 addRow(fam, "data-aided", "data", noise_db, a.trueSnrDb(payload),
-                       r.mcdpsk_data_aided_snr_db + kMfskOverDbpskReadingDb);
+                       r.mcdpsk_data_aided_snr_db + snr_scale::kMfskOverDbpskReadingDb);
             }
             scoreChannel(fam, "data", noise_db, a, payload, r.channel_snr);
         }
@@ -507,7 +507,7 @@ void runConnectNarrow(float noise_db, int frames, std::mt19937& rng) {
 
 void runMcDpskBurst(Modulation mod, float noise_db, int bursts, std::mt19937& rng) {
     const bool mfsk = isMfskModulation(mod);
-    const float scale = mfsk ? kMfskOverDbpskReadingDb : 0.0f;
+    const float scale = mfsk ? snr_scale::kMfskOverDbpskReadingDb : 0.0f;
     const std::string fam = std::string("MC-DPSK DATA ") + modulationToString(mod);
     for (int b = 0; b < bursts; ++b) {
         McPair p(mod);
@@ -561,7 +561,7 @@ void runMcDpskBurst(Modulation mod, float noise_db, int bursts, std::mt19937& rn
 }
 
 // A 16-FSK payload's in-band power over a DBPSK CONNECT's data span at the same peak: the TX level
-// gap kMfskOverDbpskReadingDb stands for.
+// gap snr_scale::kMfskOverDbpskReadingDb stands for.
 void mfskScale() {
     std::mt19937 rng(2);
     McPair p(Modulation::MFSK16);
@@ -581,7 +581,7 @@ void mfskScale() {
     const Span payload{t0 + g.training + g.reference, t0 + g.training + g.reference + 3 * data_len};
     const double gap = db(a.s(payload)) - connectDataPowerDb();
     std::printf("16-FSK payload over the DBPSK CONNECT's data span, same peak: %+.2f dB "
-                "(kMfskOverDbpskReadingDb %.2f)\n", gap, kMfskOverDbpskReadingDb);
+                "(kMfskOverDbpskReadingDb %.2f)\n", gap, snr_scale::kMfskOverDbpskReadingDb);
 }
 
 // ---- span levels: every MC-DPSK span's in-band power below the transmitter's peak power ----
@@ -633,7 +633,7 @@ double levelBelowPeakDb(const Air& a, const Span& sp) {
 }
 
 // One kind of span, measured on several noise-free renders (different payloads).
-// Each span's measured level, judged against the one-scale table (ultra/snr_scale.hpp) it calibrates.
+// Each span's measured level, judged against the one-scale table (phy/core/snr_scale.hpp) it calibrates.
 struct LevelStat {
     std::vector<double> v;
     snr_scale::SpanId id;
@@ -651,7 +651,7 @@ void noteLevel(const std::string& kind, double db_below_peak, const snr_scale::S
 // (peak kToneAmplitude) in noise sized from the reference RMS (tools/measure_ack_staircase); on the
 // air the ACK leaves at the radio's peak, through the TX filter. The dial D at which it has the
 // sweep's ACK-to-noise ratio at sweep SNR S: D - S = 10 log10(P_sweep / ref^2) - kPep - level(ACK).
-// The staircase converts with kAckSweepToDialDb (INV-SNR-SCALE-001, 2026-12-11).
+// The staircase converts with snr_scale::kAckSweepToDialDb (INV-SNR-SCALE-001, 2026-12-11).
 void toneAckSweepToDial() {
     namespace tba = waveform::tone_burst_ack;
     std::mt19937 rng(9);
@@ -680,8 +680,8 @@ void toneAckSweepToDial() {
     for (double v : d_minus_s) m += v;
     m /= static_cast<double>(d_minus_s.size());
     std::printf("  tone ACK sweep axis -> dial: %+.2f dB (kAckSweepToDialDb %+.2f)\n", m,
-                tba::kAckSweepToDialDb);
-    check(std::fabs(m - tba::kAckSweepToDialDb) <= 0.1,
+                snr_scale::kAckSweepToDialDb);
+    check(std::fabs(m - snr_scale::kAckSweepToDialDb) <= 0.1,
           "the tone ACK staircase's sweep axis sits kAckSweepToDialDb over the dial (within 0.1 dB)");
 }
 
