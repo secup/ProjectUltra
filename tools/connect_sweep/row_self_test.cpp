@@ -81,6 +81,8 @@ void parsing() {
     expect(parseNumbers("-12,-8.5") == std::vector<double>{-12.0, -8.5}, "an SNR list");
     expect(!parseNumber("1e") && !parseNumber("7.3Hz") && !parseNumber(""), "partial numbers");
     expect(!parseNumber("nan") && !parseNumber("inf"), "non-finite numbers");
+    expect(!parseNumber(" 7.3") && !parseNumber("1e999"), "a leading space, an overflow");
+    expect(parseNumber("7.3") == 7.3 && parseNumber("-12") == -12.0, "plain numbers");
     expect(!parseCount("1.5") && !parseCount("-1") && !parseCount("20x"), "invalid counts");
     expect(parseCount("9007199254740992") == 9007199254740992ULL &&
                parseCount("9007199254740993") == 9007199254740993ULL,
