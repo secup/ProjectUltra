@@ -154,11 +154,11 @@ ULTRA_TEST(aReceiverTenSecondsBehindIsAFaultNotAGap) {
     std::array<float, 480> played{};
     for (int p = 0; p < 1002; ++p)
         (void)core.period(heard, played);
-    CHECK(core.droppedSamples() == 2U * 480U);
+    CHECK(core.droppedSamples() == std::uint64_t{2} * 480);
     core.start();
     CHECK(waitCaughtUp(core));
     (void)core.period(heard, played);  // still dropped: the fault stands
-    CHECK(core.droppedSamples() == 3U * 480U);
+    CHECK(core.droppedSamples() == std::uint64_t{3} * 480);
     CHECK(waitCaughtUp(core));
 }
 

@@ -11,7 +11,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <stop_token>
 #include <thread>
 #include <vector>
 
@@ -37,7 +36,8 @@ struct RxItem {
     std::optional<rx::RxEvent> event;
     SampleTime decided_through = 0;
     SampleTime at = 0;
-    // The progress item's alone: queued after its push's events, it proves they all reached control.
+    // The progress item's alone: queued after its push's events, it proves they all reached
+    // control.
     SampleTime consumed = 0;
 };
 
@@ -70,8 +70,8 @@ struct StationCore::Impl {
 
     // Threads (station_threads.cpp).
     bool periodThreads(std::span<const float> heard, std::span<float> played);
-    void receiverLoop(const std::stop_token& stop);
-    void controlLoop(const std::stop_token& stop);
+    void receiverLoop();
+    void controlLoop();
     void controlThreaded();
     void wakeControl();
     bool caughtUp() const;
@@ -104,8 +104,8 @@ struct StationCore::Impl {
     std::atomic<SampleTime> heard_written{0};                // samples into heard_ring
     // After a sample heard_ring had no room for, nothing more goes in: the receiver never sees a
     // gap inside its stream. A fault the frontend shows (droppedSamples).
-    bool overflowed = false;                      // the callback's
-    std::atomic<std::uint64_t> dropped{0};        // samples heard_ring had no room for
+    bool overflowed = false;                // the callback's
+    std::atomic<std::uint64_t> dropped{0};  // samples heard_ring had no room for
     SampleTime rx_consumed = 0;  // the receiver thread's: the stream position of its next sample
     std::atomic<std::uint64_t> rx_wake{0};        // the receiver's work counter
     std::atomic<std::uint64_t> wake{0};           // control's work counter
@@ -113,8 +113,10 @@ struct StationCore::Impl {
     std::atomic<SampleTime> control_card{0};      // the card position of control's last step
     std::atomic<std::uint64_t> commands_sent{0};  // commands queued by the frontend
     std::atomic<std::uint64_t> commands_done{0};  // commands control has carried out
-    std::jthread receiver_thread;
-    std::jthread control_thread;
+    // std::thread and a flag, not jthread: Apple's libc++ has no jthread.
+    std::atomic<bool> stopping{false};
+    std::thread receiver_thread;
+    std::thread control_thread;
 };
 
 std::vector<rx::RobustShape> controlShapes();

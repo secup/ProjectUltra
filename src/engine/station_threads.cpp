@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <stop_token>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -65,17 +64,17 @@ bool StationCore::Impl::periodThreads(std::span<const float> heard, std::span<fl
     return ptt;
 }
 
-void StationCore::Impl::receiverLoop(const std::stop_token& stop) {
+void StationCore::Impl::receiverLoop() {
     std::vector<float> chunk(kReceiverChunk);
     std::vector<rx::RxEvent> found;
     std::uint64_t seen = 0;
     // The receiver alone pushes, so room only grows while it waits; control drains every step.
-    const auto hand = [this, &stop](RxItem&& item) {
-        while (rx_out.size() == rx_out.capacity() && !stop.stop_requested())
+    const auto hand = [this](RxItem&& item) {
+        while (rx_out.size() == rx_out.capacity() && !stopping.load(std::memory_order_acquire))
             std::this_thread::yield();
         (void)rx_out.tryPush(std::move(item));
     };
-    while (!stop.stop_requested()) {
+    while (!stopping.load(std::memory_order_acquire)) {
         rx_wake.wait(seen, std::memory_order_acquire);
         seen = rx_wake.load(std::memory_order_acquire);
         while (const std::size_t n = heard_ring.popSome(chunk)) {
@@ -119,9 +118,9 @@ void StationCore::Impl::controlThreaded() {
     control_card.store(card, std::memory_order_release);
 }
 
-void StationCore::Impl::controlLoop(const std::stop_token& stop) {
+void StationCore::Impl::controlLoop() {
     std::uint64_t seen = 0;
-    while (!stop.stop_requested()) {
+    while (!stopping.load(std::memory_order_acquire)) {
         wake.wait(seen, std::memory_order_acquire);
         seen = wake.load(std::memory_order_acquire);
         controlThreaded();
@@ -142,15 +141,15 @@ bool StationCore::Impl::caughtUp() const {
 void StationCore::start() {
     Impl& s = *impl_;
     if (s.settings.threading != Threading::Threads || s.control_thread.joinable()) return;
-    s.receiver_thread = std::jthread([&s](const std::stop_token& stop) { s.receiverLoop(stop); });
-    s.control_thread = std::jthread([&s](const std::stop_token& stop) { s.controlLoop(stop); });
+    s.stopping.store(false, std::memory_order_release);
+    s.receiver_thread = std::thread([&s] { s.receiverLoop(); });
+    s.control_thread = std::thread([&s] { s.controlLoop(); });
 }
 
 void StationCore::stop() {
     Impl& s = *impl_;
     if (!s.control_thread.joinable()) return;
-    s.receiver_thread.request_stop();
-    s.control_thread.request_stop();
+    s.stopping.store(true, std::memory_order_release);
     bump(s.rx_wake);
     bump(s.wake);
     s.receiver_thread.join();
