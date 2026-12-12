@@ -11,7 +11,7 @@ phy: base dsp
 sync: base dsp phy
 audio: base
 sim: base dsp
-tx: base dsp phy fec wire
+tx: base dsp phy sync fec wire
 rx: base dsp sync phy fec wire
 link: base wire rx tx
 rate: base phy rx
