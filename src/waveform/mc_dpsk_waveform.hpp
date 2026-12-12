@@ -178,6 +178,7 @@ public:
     // Based on per-carrier signal magnitude variance
     float getFadingIndex() const override;
     bool getFadingComponents(float& frequency, float& temporal) const override;
+    bool getTemporalFadingZ(TemporalFadingZ& out) const override;
 
 
 private:
@@ -209,6 +210,8 @@ private:
     float mfsk_fading_override_ = 0.0f;
     float mfsk_fading_override_frequency_ = 0.0f;
     float mfsk_fading_override_temporal_ = 0.0f;
+    TemporalFadingZ pending_mfsk_temporal_z_;
+    TemporalFadingZ mfsk_temporal_z_override_;
     bool last_data_aided_snr_valid_ = false;
     float last_cfo_ = 0.0f;
 };

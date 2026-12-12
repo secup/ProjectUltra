@@ -2800,7 +2800,9 @@ suppression pool).
   - OFDM: the frame's LTS reading as `SessionIndex::add` took it, only if that LTS joined the pool
     (a real pair or a decoded frame); its temporal term and z only against a static profile decorrelated
     from the frame;
-  - MC-DPSK / 16-FSK: the waveform's terms from its last demodulation (this frame's).
+  - MC-DPSK / 16-FSK: the waveform's terms from its last demodulation (this frame's), and its temporal z
+    with the design channel's mean, spread and skew (`IWaveform::getTemporalFadingZ`,
+    INV-MCDPSK-TEMPORAL-Z-001).
 
   A frame that did not demodulate (a burst erasure, an unheard member) carries none: the waveform's last
   LTS is another frame's.
@@ -2815,8 +2817,9 @@ suppression pool).
 - **Classify on the temporal term, never the frequency term:** a static IF filter or a still multipath
   reads in a frame's across-carrier selectivity exactly as fading does (BUG-FADING-INDEX-IF-FILTER).
 - **Test:** CTest `FrameFadingEvidence` (one receiver: MC-DPSK frames' temporal follows a flat then a
-  swinging channel while the latched index does not move; OFDM flat frames' z stays in the null after the
-  profile exists, two-path frames' z is far outside it).
+  swinging channel while the latched index does not move, their z stays inside 4 on the flat channel and
+  clears the one-frame FADING bound of 3 on the swinging one, with a finite design mean and spread; OFDM
+  flat frames' z stays in the null after the profile exists, two-path frames' z is far outside it).
 
 ### INV-OFDM-FADING-INDEX-001: the OFDM fading index is the pooled lag-1 carrier-power autocovariance against the session's static profile (2026-12-05)
 **Rule:** an OFDM frame's READING (`src/ofdm/fading_index.hpp`, `frameReading`) is computed from its

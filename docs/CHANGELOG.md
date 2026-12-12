@@ -13,6 +13,26 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: MC-DPSK frames carry their temporal z and its design triple on the evidence (INV-FADING-EVIDENCE-001)
+
+**What was missing:** the MC-DPSK demodulator measures each frame's temporal-fading significance z and
+what z would read on the design fading channel (mean, spread, skew; INV-MCDPSK-TEMPORAL-Z-001, Windows
+L7), but nothing carried them past the demodulator: a frame's `FadingEvidence` left them NaN, so the class
+decision (`fading_cfar::classify`) had no MC-DPSK input.
+
+**What changed:** `IWaveform::getTemporalFadingZ(TemporalFadingZ&)` (default false; OFDM measures z in
+the decoder's LTS profile). `MCDPSKWaveform` answers from the same demodulation `getFadingComponents`
+reads, including the M-FSK pass's for a frame that decoded there. `populateDecodeMetrics` fills
+`frame_fading.temporal_z` / `_design` / `_design_sd` / `_design_skew`; `frame.rx` already journals them
+(`ff_z/ff_zd/ff_zsd/ff_zsk`). Measurement only: no decision reads them yet.
+
+**Verified:** CTest `FrameFadingEvidence`: every MC-DPSK DATA frame carries z with a finite design mean and
+spread; the flat channel's z reads noise (|z| < 4) and the 1.5 Hz swing's clears the one-frame FADING bound
+of 3 (flat z -0.28 / 0.45, swinging 10.3 / 11.0; design mean 8.1-8.6, sd 1.1-2.3). Full ctest
+253/253 and the replay corpus IDENTICAL.
+
+---
+
 ## 2026-12-11: MC-DPSK frames carry temporal fading evidence on one scale: z and its design-channel triple (INV-MCDPSK-TEMPORAL-Z-001)
 
 **What was broken:** the MC-DPSK temporal fading index is a CV whose fading reading grows with SNR and

@@ -126,9 +126,12 @@ void mcDpskFramesCarryTheirOwnTemporal() {
     const auto faded = receive(rx, onAir(burstOf(1), rng, swinging));
     auto summary = [](const char* what, const std::vector<SnrReading>& rs) {
         for (const auto& r : rs) {
-            std::printf("  %s: measured=%d index=%.3f freq=%.3f temporal=%.3f latched=%.3f\n", what,
-                        r.frame_fading.measured ? 1 : 0, r.frame_fading.index, r.frame_fading.frequency,
-                        r.frame_fading.temporal, r.fading_index);
+            std::printf("  %s: measured=%d index=%.3f freq=%.3f temporal=%.3f z=%.2f z_design=%.2f sd=%.2f "
+                        "skew=%.2f latched=%.3f\n",
+                        what, r.frame_fading.measured ? 1 : 0, r.frame_fading.index,
+                        r.frame_fading.frequency, r.frame_fading.temporal, r.frame_fading.temporal_z,
+                        r.frame_fading.temporal_z_design, r.frame_fading.temporal_z_design_sd,
+                        r.frame_fading.temporal_z_design_skew, r.fading_index);
         }
     };
     summary("flat", calm);
@@ -154,6 +157,22 @@ void mcDpskFramesCarryTheirOwnTemporal() {
     check(faded_min > calm_max + 0.5f * swing_index,
           "the swinging channel's frames read their own fade (flat max " + std::to_string(calm_max) +
               ", swinging min " + std::to_string(faded_min) + ", swing alone " + std::to_string(swing_index) + ")");
+    // The temporal term's significance and its design triple (INV-MCDPSK-TEMPORAL-Z-001) ride each
+    // frame: z is ~N(0, 1) with no fading, so a flat frame stays inside 4 (6e-5 two-sided), and the
+    // swing - correlated over the 2-symbol lag - clears classify's one-frame FADING bound of 3.
+    bool z_carried = true;
+    for (const auto* rs : {&calm, &faded}) {
+        for (const auto& r : *rs) {
+            z_carried = z_carried && std::isfinite(r.frame_fading.temporal_z) &&
+                        std::isfinite(r.frame_fading.temporal_z_design) &&
+                        r.frame_fading.temporal_z_design_sd > 0.0f;
+        }
+    }
+    check(z_carried, "every MC-DPSK DATA frame carries its temporal z and the design channel's mean and spread");
+    check(std::fabs(calm[0].frame_fading.temporal_z) < 4.0f && std::fabs(calm[1].frame_fading.temporal_z) < 4.0f,
+          "the flat channel's z reads noise (|z| < 4)");
+    check(faded[0].frame_fading.temporal_z > 3.0f && faded[1].frame_fading.temporal_z > 3.0f,
+          "the swinging channel's z clears the one-frame FADING bound (> 3)");
     // The decoder's latched index is the same number on all four frames (or unmeasured on all):
     // the frames' own evidence is what moved.
     const auto same = [](float a, float b) { return (std::isnan(a) && std::isnan(b)) || a == b; };

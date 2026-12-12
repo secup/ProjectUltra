@@ -251,6 +251,17 @@ public:
     // whose index is such a sum (MC-DPSK: frequency CV of the per-carrier / per-tone magnitudes, and
     // the noise-corrected temporal CV). false = the waveform's index has no such split (OFDM).
     virtual bool getFadingComponents(float& /*frequency*/, float& /*temporal*/) const { return false; }
+    // MEASUREMENT ONLY: the temporal term's significance z and what z would read on the design fading
+    // channel (mean, spread, skew; INV-MCDPSK-TEMPORAL-Z-001), from the demodulation
+    // getFadingComponents reads. NaN = unmeasured. false = the waveform has none (OFDM: the decoder
+    // measures z against its session's LTS profile).
+    struct TemporalFadingZ {
+        float z = std::numeric_limits<float>::quiet_NaN();
+        float design = std::numeric_limits<float>::quiet_NaN();
+        float design_sd = std::numeric_limits<float>::quiet_NaN();
+        float design_skew = std::numeric_limits<float>::quiet_NaN();
+    };
+    virtual bool getTemporalFadingZ(TemporalFadingZ& /*out*/) const { return false; }
     // OFDM: the last LTS's carrier powers and estimate variance and its serial (0 = none); the
     // decoder measures them against the session's static profile.
     virtual uint64_t getLastLtsPowers(ofdm::fading_index::LtsPowers& /*out*/) const { return 0; }
