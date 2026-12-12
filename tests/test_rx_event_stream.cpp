@@ -65,7 +65,7 @@ Bytes payloadBytes(size_t n, uint32_t seed) {
 // noise ~20 dB over the radio's peak from that fraction of the burst on (the payload; the preamble and
 // LTS before it are left intact).
 std::vector<float> onAir(std::vector<float> burst, std::mt19937& rng, double corrupt_from = 0.0) {
-    sim::normalizeTxBurstForHardware(burst, kRadioPeak);
+    radio::normalizeTxBurstForHardware(burst, kRadioPeak);
     if (corrupt_from > 0.0) {
         std::normal_distribution<float> hit(0.0f, 8.0f);
         for (size_t n = static_cast<size_t>(corrupt_from * static_cast<double>(burst.size())); n < burst.size(); ++n) {

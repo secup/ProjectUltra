@@ -638,7 +638,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   2. Warn on inert TNC options.
   3. N5 env registry.
   4. Build `ModemEngine` once as a library.
-  5. Move TX DSP out of `src/sim`.
+  5. Move TX DSP out of `src/sim` (done by Layer 1 slice 4, 05f81ec9: `src/radio/`, namespace `ultra::radio`).
   6. Move the TNC station into `src/tnc`.
 - **Seams:** the toolkit in §7.
 

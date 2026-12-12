@@ -309,8 +309,8 @@ Boundary tests: `tests/test_waveform_policy.cpp`, `tests/test_connection_policy.
   keeps its averaging (AWGN 20 64QAM again, 710 -> 800 bps).
 - **Recommendation:** OFDM_CHIRP (coherent; the OFDM band has no DQPSK); rate auto - the connect
   pick from `kWideCoherentLadder`, then the receiver's rung commands.
-- **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`frame_v2.hpp:31` "formerly
-  OFDM_COX — removed"); it was a Schmidl-Cox experiment never auto-selected and is **not
+- **OFDM_COX:** REMOVED — enum value `0x00` is reserved (`wire/v2_frame.hpp:38` "0x00
+  reserved, never reuse"); it was a Schmidl-Cox experiment never auto-selected and is **not
   selectable**. Its code (S-C preamble generator, `OFDMDemodulator::process()` search, the
   `ofdm_sync.cpp` correlation helpers) was deleted 2026-12-04 (R3): warm-LTS sync never used it,
   `OFDMChirpWaveform::detectDataSync` runs its own S-C-style LTS-pair correlation. **OTFS/MFSK:** reserved enum/wire values only — no
