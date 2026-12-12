@@ -21,6 +21,10 @@ decodes bits. M2 builds the dual chirp.
 - `sync/chirp_level.hpp`: `chirpPower(analytic, up_start, cfo_hz, geometry, noise_per_sample)`,
   the received chirp's squared envelope, and `chirpGapNoise(analytic, up_start, cfo_hz,
   geometry)`, the channel's noise in its gaps: together the channel SNR on the one scale (below).
+- `sync/clock_tracker.hpp` (M3): `ClockTracker`, the session's drift model. `addBurst(points)`
+  takes one burst's timed members (`ClockPoint {nominal, offset}`: sender samples after the
+  chirp's end, and how many receiver samples later than that the member was heard); `ratio()` is
+  the receiver's samples per sender sample, for rx's `Expectation::clock_ratio` (below).
 
 ## The detector
 
@@ -96,6 +100,32 @@ bins (204 wideband: four blocks of 51) adds (1 + g)^2 / D, g = sum_b E_b / (q su
 share removed. It is 0.141 at -12 dB, 0.076 at 0 dB and 0.070 (0.3 dB) above; 200 chirps each
 measured 0.141, 0.075 and 0.070.
 
+## Sound-card drift (M3)
+
+Two sound cards never share a clock: 20-50 ppm apart is common, cheap USB cards reach 100-200.
+One dual chirp cannot tell the clocks apart from the CFO (its two sweeps cancel the timing's
+share of the offset, 0.01 Hz at 100 ppm), so a burst is synchronized by its chirp and its members
+read at the stride times the session's ratio, never re-timed on their own (SPEC: per-member
+re-slicing lost about 50 % of bursts on fading). Uncorrected, it costs: three 16-FSK members at
+-10 dB through a card 200 ppm off decoded 47 of 60 (the third 9 of 20) where told the ratio
+they decoded 60 of 60; DQPSK at -2 dB, 46 of 60 against 55.
+
+- **A line per burst.** rx times each decoded member; its offsets lie on offset = c + s *
+  nominal, s the clocks' rate difference, c the chirp's own timing error. The slope is
+  Theil-Sen's (the median pairwise slope), so a middle member misread in a fade does not tilt it.
+  A line steeper than 500 ppm, which no pair of cards reaches, is a misreading.
+- **The session's slope is the mean over the last 8 bursts**, applied only once it differs from
+  0 beyond Student's t at the bursts' degrees of freedom for a two-sided 0.27 % (a 3-sigma normal
+  tail: 236 standard errors at 2 bursts, 19.2 at 3, 4.53 at 8). On a multipath channel the paths'
+  mean delay wanders within a burst and looks like a slope, but that trend changes from burst to
+  burst while a clock offset does not: its spread is what the test weighs. One burst is never
+  trusted. On AWGN (members timed to about half a sample, a burst's slope to about 3 ppm) 100
+  ppm is applied from the third burst.
+- **Measured** (`tests/sync/test_clock_tracker.cpp`'s model: three members 166k samples apart,
+  each misread by Gaussian noise; 20,000 sessions of 8 bursts): with fading-size misreadings
+  (8 samples), 0 ppm is corrected on 0.28 % of decisions, by under 200 ppm; at 100 ppm the
+  99.73 % interval misses the truth in 0.29 % of sessions.
+
 ## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 
 | SNR (3 kHz) | Found | CFO rms | Start rms |
@@ -118,4 +148,8 @@ chirp at -12 dB within 3 samples and 0.3 Hz; no detection in a minute of noise, 
 digital silence; on Moderate and Poor every chirp found with its CFO within tau k / 2 plus the
 Doppler; the earliest-path level on synthetic clusters, every chirp at -8 dB within 3 samples and
 0.3 Hz, and both sweeps' highest sidelobe at most 0.05; the SNR reading's spread its law at -12,
-0 and 20 dB.
+0 and 20 dB. `test_clock_tracker.cpp`: 100 ppm from the third burst within 2 ppm (one burst
+never trusted); 0 ppm under 8-sample misreadings significant on under 0.5 % of 14,000 decisions,
+by under 200 ppm; 100 ppm under them significant in 95 % or more of 2000 sessions, its interval
+missing in under 0.6 %; a lone member, a 603 ppm line and a middle member 200 samples off move
+nothing; the model follows eight bursts at -50 ppm after eight at +100.
