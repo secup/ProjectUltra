@@ -43,7 +43,18 @@ this one alone was below 1.0.
 payloads silenced (13-26 of 34): all four decoded the sent payload before the fix, none after; half of
 each silenced still decodes. `FrameV2` tone CONNECT_ACK word: seven inconsistent profiles refused, every
 MC-DPSK ladder rung and every OFDM commit (6 constellations x 2 waveforms) unpacks.
-Batch 4 proof (TX golden, full CTest, replay corpus, paired GUI/TNC runs against batch 3): recorded when it completes.
+Batch 4 proof (a5672618 against batch 3 8dd32e19, both built from clean trees): TX golden IDENTICAL (238
+cases); replay corpus IDENTICAL (every bundle decodes to the same frames and tone-ACK detections). CTest 253/255:
+`EngineTraceFixture_narrow500_alpha` and `L7Decisions_narrow500_alpha` diverged at record 52 - the fixture had
+recorded a tone candidate at 6.9 s whose word reads OFDM_NARROW + BPSK + rung ROBUST_MID + forced as plausible; this
+check refuses it, while the real CONNECT_ACK at 15.3 s (OFDM_NARROW 8PSK R2/3, rung OFDM_NARROW, 20 dB) passes. The
+narrow500 fixture and its L7 goldens were re-recorded on this build (`tools/make_engine_trace_fixtures.sh`'s
+narrow500 session, PASS 500 bps; `engine_trace_replay --decisions / --observations`, `test_l7_mirror --print`): the
+decisions are the same session shape (MC-DPSK connect, OFDM_NARROW 8PSK R2/3, climb to 64QAM R3/4) at timestamps
+10-200 ms apart, and the new trace has no junk candidate; the 43 EngineTrace / L7 tests pass. TNC `simultaneous`
+(AWGN 10, seeds 42-47): 6/6 PASS both arms; connect 26.3 s x5 + 37.1 (batch 3) vs 26.3 x3 + 42.2 / 65.9 / 42.1
+(this). Not this change: the first CONNECT's retry wait is a clock-seeded jitter draw - 20.4, 25.9 or 28.5 s in
+both arms (batch 3's seed 47 drew 25.9 too) - and a draw near the peer's 26.0 s retry collides again.
 
 ---
 
@@ -70,7 +81,16 @@ an MC-DPSK burst feeds its decoded frame and its lost one, each at its capture t
 feeds 4 entries at the group's time, decoded by mask bit; a group whose third member is another pair's
 frame feeds that member's own measured evidence (finite z), decoded false (no survivor bias); a stranger's
 lone frame feeds nothing.
-Batch 4 proof (TX golden, full CTest, replay corpus, paired GUI/TNC runs against batch 3): recorded when it completes.
+Batch 4 proof: the same run. GUI A/B, 15 paired runs (AWGN 20 21 KB, Good 10 8 KB, Good 3 2 KB, 500 Hz AWGN 15
+4 KB, Moderate 20 8 KB, seeds 42-44), batch 3 -> this, goodput bps: AWGN 20 3850 / 3840 / 3850 -> 3850 / 3850 / 3840;
+Good 10 1020 / 1160 / 790 -> 1020 / 1030 / 790; Good 3 260 / 330 / 160 -> 250 / 330 / 130; 500 Hz 330 / 430 / 390 ->
+440 / 430 / 430; Moderate 20 1820 / 1980 / 2200 -> 1660 / 1980 / 2200; 15/15 PASS both arms (the pool is log-only:
+the differing pairs go both ways, run timing). The class it logged: Good 10, Good 3 and Moderate 20 -> FADING in
+9/9; 500 Hz stayed UNKNOWN in 3/3 (by design: only MC-DPSK frames carry the design triple that proves AWGN, and the
+500 Hz handshake spans less than 2 decorrelation times); AWGN 20 at the gate's 7.3 Hz dial read FADING in 2 of 3
+seeds (42, 44; 43 stayed UNKNOWN) - wrong. Suspected: the receiver's mirror image at a nonzero CFO
+(BUG-OFDM-RX-MIRROR-IMAGE, found the same night) moves the lowest carriers' readings frame to frame; checked in
+that fix's A/B.
 
 ---
 

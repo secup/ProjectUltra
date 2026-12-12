@@ -1,13 +1,13 @@
-14710 negotiate OFDM-NARROW
-14710 mode 8PSK R2/3 cw=8 carriers=0 sps=0
-30610 prior 8PSK R2/3 cw=8
-30610 ack g=1 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
-43210 prior 8PSK R2/3 cw=8
-43210 ack g=3 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
-55740 prior 64QAM R3/4 cw=16
-55740 ack g=5 ACK word=12 ofdm:64QAM R3/4 probe=0 advisory=3 complete=1
-58320 mode 64QAM R3/4 cw=16 carriers=0 sps=0
-68390 prior 64QAM R3/4 cw=16
-68390 ack g=7 ACK word=12 ofdm:64QAM R3/4 probe=0 advisory=3 complete=1
-79710 prior 64QAM R3/4 cw=16
-79710 ack g=8 ACK word=12 ofdm:64QAM R3/4 probe=0 advisory=3 complete=1
+14730 negotiate OFDM-NARROW
+14730 mode 8PSK R2/3 cw=8 carriers=0 sps=0
+30700 prior 8PSK R2/3 cw=8
+30700 ack g=1 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
+43320 prior 8PSK R2/3 cw=8
+43320 ack g=3 ACK word=5 ofdm:8PSK R2/3 probe=0 advisory=0 complete=1
+55940 prior 64QAM R3/4 cw=16
+55940 ack g=5 ACK word=12 ofdm:64QAM R3/4 probe=0 advisory=3 complete=1
+58540 mode 64QAM R3/4 cw=16 carriers=0 sps=0
+68600 prior 64QAM R3/4 cw=16
+68600 ack g=7 ACK word=12 ofdm:64QAM R3/4 probe=0 advisory=3 complete=1
+79910 prior 64QAM R3/4 cw=16
+79910 ack g=8 ACK word=12 ofdm:64QAM R3/4 probe=0 advisory=3 complete=1

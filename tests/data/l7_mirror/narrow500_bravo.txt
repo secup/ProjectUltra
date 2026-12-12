@@ -1,7 +1,7 @@
 seeds reproducing every modelled decision (MISSING_INPUT: the seed rung): 0,1,2,3,4,5,6,7,8,9,10,11,12
-30610 sent=ofdm:8PSK R2/3 MATCH
-43210 sent=ofdm:8PSK R2/3 MATCH
-55740 sent=ofdm:64QAM R3/4 MATCH
-68390 sent=ofdm:64QAM R3/4 MATCH
-79710 sent=ofdm:64QAM R3/4 MATCH
+30700 sent=ofdm:8PSK R2/3 MATCH
+43320 sent=ofdm:8PSK R2/3 MATCH
+55940 sent=ofdm:64QAM R3/4 MATCH
+68600 sent=ofdm:64QAM R3/4 MATCH
+79910 sent=ofdm:64QAM R3/4 MATCH
 seed 0: 5 match, 0 diff, 0 not modelled
