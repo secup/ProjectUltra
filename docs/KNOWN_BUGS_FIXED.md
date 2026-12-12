@@ -3,6 +3,13 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-RX-SINK-SHUTDOWN-UAF (fixed 2026-12-12; Layer 5 audit, found by reading) — a station quitting while its receiver delivered a frame ran the delivery on freed objects
+**Cause:** the GUI and the TNC declare the modem before StationCore (and the GUI before its ProtocolEngine),
+so those die first while the modem's receive threads - stopped only in `~ModemEngine` - keep calling
+StationCore's hooks and the protocol.
+**Fix:** `~StationCore` calls `ModemEngine::stopReceiving()` first (INV-RX-SHUTDOWN-001); CTest
+`StationShutdown`.
+
 ### BUG-NARROW-CHIRP-LEAD-WIDEBAND (fixed 2026-12-12; ARCHITECTURE_PLAN B3, found by reading) — a 500 Hz chirp search looked back only as far as the wideband chirp needs
 **Symptom (from the geometry):** a full-anchored 500 Hz group starting at the post-frame search floor loses
 its up-chirp peak at a dial offset above ~+21 Hz (the 500 Hz acquisition range is ±50 Hz).

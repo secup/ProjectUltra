@@ -24,6 +24,13 @@ using protocol::WaveformMode;
 StationCore::StationCore(ModemEngine& modem, protocol::ProtocolEngine& protocol)
     : modem_(modem), protocol_(protocol) {}
 
+// INV-RX-SHUTDOWN-001 (BUG-RX-SINK-SHUTDOWN-UAF): no delivery may run on this station's hooks or on a
+// protocol declared after the modem once this returns. No StationCore lock is held here: the delivery
+// in flight, which stopReceiving waits for, may take one.
+StationCore::~StationCore() {
+    modem_.stopReceiving();
+}
+
 bool StationCore::isInQsoDataFrame(const Bytes& frame) {
     const auto header = protocol::v2::parseHeader(frame);
     return header.valid && protocol::v2::isDataFrame(header.type);

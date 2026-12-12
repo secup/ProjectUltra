@@ -1178,6 +1178,20 @@ target_link_libraries(test_connect_ack_tone_station PRIVATE ultra_core ota_chann
 add_test(NAME ConnectAckToneStation COMMAND test_connect_ack_tone_station)
 set_tests_properties(ConnectAckToneStation PROPERTIES TIMEOUT 300)
 
+# INV-RX-SHUTDOWN-001: StationCore ends the receiver before it dies (a delivery in flight finishes,
+# none follows), BUG-RX-SINK-SHUTDOWN-UAF.
+add_executable(test_station_shutdown
+    test_station_shutdown.cpp
+    ${ULTRA_MODEM_ENGINE_SOURCES}
+)
+target_include_directories(test_station_shutdown PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
+target_link_libraries(test_station_shutdown PRIVATE ultra_core ota_channel_core)
+add_test(NAME StationShutdown COMMAND test_station_shutdown)
+set_tests_properties(StationShutdown PROPERTIES TIMEOUT 300)
+
 # Monitor mode (docs/MONITOR_MODE_DESIGN_2026_12_07.md): the session follower's station actions from
 # heard frames (CONNECT / CONNECT_ACK / DISCONNECT / CONNECT_NAK / the link-loss silence bound),
 # per-direction session addresses (a compact DATA frame decodes only in its own direction's

@@ -13,6 +13,28 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: A station ends its receiver before it dies (BUG-RX-SINK-SHUTDOWN-UAF, INV-RX-SHUTDOWN-001)
+
+**What broke.** The GUI declares `ModemEngine modem_` (app.hpp:118) before `ProtocolEngine protocol_`
+(:359) and `StationCore station_` (:362); the TNC `modem_` (ultra_tnc.cpp:681) before `station_` (:684).
+Members die in reverse order, so StationCore - and in the GUI the ProtocolEngine - died first, while the
+modem's decode, listener, idle and dispatch threads ran on until `~ModemEngine`. The dispatcher calls the
+hooks StationCore installed (the tone-ACK staircase, then `ProtocolEngine::onRxData` through the binding):
+a frame delivered while the station quit ran on freed objects. Found by reading (Layer 5 audit, todo 27).
+
+**Changed.** `ModemEngine::stopReceiving()` (new, public, idempotent): the first half of `~ModemEngine`
+(set `rx_shutdown_`, stop the dispatcher without draining - a delivery in flight finishes - then the idle,
+listener and decode threads); `~ModemEngine` calls it. `StationCore::~StationCore()` (new) calls it before
+any of its members, or the frontend's protocol declared before it, is destroyed. (StationCore is win dev's
+file; the change was agreed.)
+
+**Proof.** CTest `StationShutdown` (new): a CONNECT on the asynchronous receiver, the frontend's
+before-RX hook sleeping 500 ms inside the delivery while StationCore is destroyed. Before the fix the
+destructor returned under the running hook (it finished after the station was gone); now the hook has
+returned before the destructor does, and no delivery follows.
+
+---
+
 ## 2026-12-12: A 500 Hz chirp search looks back as far as its own chirp needs (BUG-NARROW-CHIRP-LEAD-WIDEBAND, INV-CHIRP-003; ARCHITECTURE_PLAN B3)
 
 **What broke.** A connected chirp search may start before the post-frame search floor, because with a

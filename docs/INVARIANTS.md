@@ -3249,6 +3249,24 @@ a callback. CTest `RxEventStream` (each frame reaches the sink before its view, 
 accessors in scope, a present OFDM and MC-DPSK failure reach the sink as `FrameFailed`), `ResetFeedRaceCallbacks`
 (the sink re-installed while both decoders run).
 
+### INV-RX-SHUTDOWN-001: the receiver ends before the station its callbacks reach (2026-12-12)
+**Rule:** whoever owns the targets of the receiver's callbacks ends the receiver before they die:
+`StationCore`'s destructor calls `ModemEngine::stopReceiving()` first (queued deliveries dropped, the one in
+flight finished, every receive thread joined; nothing delivered or started afterwards; idempotent, and
+`~ModemEngine` calls it too). The destructor holds no StationCore lock while it waits: the delivery in
+flight may need one.
+
+**Why:** the GUI (`app.hpp`: modem, then protocol, then station) and the TNC (`ultra_tnc.cpp`: modem, then
+station) declare the modem first, so it is destroyed last, and until 2026-12-12 its receive threads stopped
+only in `~ModemEngine`: StationCore (and in the GUI the ProtocolEngine) was destroyed under a running
+dispatcher whose next delivery - or the one in flight - ran its hooks on freed objects (the tone-ACK
+staircase, `ProtocolEngine::onRxData`). Quitting while a frame was being delivered could crash
+(BUG-RX-SINK-SHUTDOWN-UAF, ARCHITECTURE_PLAN Layer 5 audit).
+
+**Test:** CTest `StationShutdown`: a CONNECT delivered on the asynchronous receiver; the frontend's
+before-RX hook sleeps inside the delivery while the StationCore is destroyed - the hook has returned before
+the destructor does, and no delivery reaches the destroyed station afterwards.
+
 ### INV-RX-THREAD-001: the receiver's outcomes are delivered on one thread, in decode order (2026-12-11)
 **Rule:** a decode thread (the primary's, the dual-listen listener's, the idle receiver's) never runs the
 protocol. It CAPTURES an outcome (`ModemEngine::captureRx`, `modem_dual_listen.cpp`): the result, plus
@@ -3268,9 +3286,9 @@ outcome, not what the decoders heard while it waited. An outcome captured before
 (a reset that came with an earlier outcome's delivery, or an operator discard) is not delivered, as the
 decode pass the reset abandoned never delivered it; an overflow's discard keeps what was decoded. In
 synchronous mode (`setSynchronousMode(true)`: tests, tools, replay) `postRx` delivers inline, on the
-thread driving `processRxBuffer`. Shutdown: `~ModemEngine` ends the deliveries first (queued outcomes are
-dropped, the one in flight finishes; nothing is delivered or started after it), then stops the decode
-threads; `setSynchronousMode(true)` stops the decode threads, then delivers what is queued.
+thread driving `processRxBuffer`. Shutdown (INV-RX-SHUTDOWN-001): `ModemEngine::stopReceiving` - called
+by `~StationCore` and by `~ModemEngine` - ends the deliveries first (queued outcomes are dropped, the one in
+flight finishes; nothing is delivered or started after it), then stops the decode threads; `setSynchronousMode(true)` stops the decode threads, then delivers what is queued.
 The tone-ACK callback (on the feeder) and the queries (the tone-ACK acceptance predicate, the in-flight
 span, the rx-activity query) stay synchronous.
 

@@ -88,10 +88,16 @@ ModemEngine::ModemEngine(const MultiCarrierDPSKConfig& mc_dpsk_config) {
 }
 
 ModemEngine::~ModemEngine() {
-    // The receiver's deliveries end first (INV-RX-THREAD-001): what is queued is dropped (its
-    // consumers may be gone), a delivery in flight finishes, and from here every outcome a decode
-    // thread still captures is dropped and no receive thread is started (a delivered CONNECT would
-    // start the dual-listen listener behind the stops below).
+    stopReceiving();
+}
+
+// INV-RX-SHUTDOWN-001: the receiver's deliveries end first (INV-RX-THREAD-001): what is queued is
+// dropped (its consumers may be gone), a delivery in flight finishes, and from here every outcome a
+// decode thread still captures is dropped and no receive thread is started (a delivered CONNECT would
+// start the dual-listen listener behind the stops below). When it returns, no receive thread runs and
+// none of the receiver's callbacks is running or will run. The owner of those callbacks' targets
+// calls it before they die (StationCore's destructor); ~ModemEngine calls it too.
+void ModemEngine::stopReceiving() {
     rx_shutdown_.store(true);
     stopRxDispatchThread(/*drain=*/false);
     stopRxIdleThread();

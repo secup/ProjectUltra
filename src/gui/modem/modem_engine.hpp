@@ -123,6 +123,11 @@ public:
     // Synchronous mode: caller drives decode instead of internal thread.
     // Use for simulation where feed+decode must be lockstep (no overflows).
     void setSynchronousMode(bool enabled);
+    // Ends the receiver for good (INV-RX-SHUTDOWN-001): queued deliveries dropped, one in flight
+    // finished, every receive thread joined, nothing delivered or started afterwards. Idempotent. The
+    // owner of the receiver's callback targets calls it before they die (~StationCore); a call from a
+    // delivery itself cannot join its own thread and leaves the dispatcher to ~ModemEngine.
+    void stopReceiving();
     bool isSynchronousMode() const { return synchronous_mode_.load(); }
 
     // Process RX buffer synchronously (call after feedAudio in sync mode).
@@ -916,7 +921,8 @@ private:
     // RX/Decode thread (disabled in synchronous mode)
     // Atomic: the start guards read it on the dispatcher (a delivery can start the listener).
     std::atomic<bool> synchronous_mode_{false};
-    // Set first thing in ~ModemEngine: nothing is delivered or started after it.
+    // Set first thing in stopReceiving (~StationCore, ~ModemEngine): nothing is delivered or started
+    // after it.
     std::atomic<bool> rx_shutdown_{false};
     std::thread rx_decode_thread_;
     std::atomic<bool> rx_decode_running_{false};

@@ -91,6 +91,9 @@ struct StationFrontend {
 class StationCore {
 public:
     StationCore(ModemEngine& modem, protocol::ProtocolEngine& protocol);
+    // Ends the modem's receiver first (INV-RX-SHUTDOWN-001): its dispatcher calls the hooks installed
+    // here and the protocol, which the GUI and the TNC declare after the modem (destroyed first).
+    ~StationCore();
 
     StationCore(const StationCore&) = delete;
     StationCore& operator=(const StationCore&) = delete;
