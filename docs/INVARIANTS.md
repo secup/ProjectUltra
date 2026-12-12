@@ -769,7 +769,7 @@ float corr_Q = sum(signal * sin(chirp_phase));  // Quadrature
 float magnitude = sqrt(corr_I*corr_I + corr_Q*corr_Q);  // CFO-invariant!
 ```
 
-**Location:** `src/sync/chirp_sync.hpp:361` (`initFFT`: the analytic templates cos + j sin) and `:480`
+**Location:** `src/sync/chirp_sync.hpp:373` (`initFFT`: the analytic templates cos + j sin) and `:497`
 (`detectChirpTemplateFFT`: the magnitude of the complex correlation). Since 2026-12-06 the FFT path is
 the only chirp correlation: the time-domain one (`computeComplexTemplateCorrelation`, on a 1 ms grid at the
 fixed 0.15) took the down-chirp search near a window's end (BUG-CHIRP-TD-COARSE-GRID)
@@ -1629,6 +1629,24 @@ energy is in those windows), and there the buffer's floor decides as before.
 **Test:** `ChirpCfar` (a +14 dB 500 Hz chirp entering band-limited noise past the search: 41 / 60 windows
 claimed an up chirp before it at 9205ddd8, 0 / 60 now; the floors, white-noise and IF-filtered, and the
 real chirps' reach unchanged).
+
+### INV-CHIRP-SCRATCH-001: a ChirpSync's search scratch is its own, one thread at a time (2026-12-11)
+
+**Rule:** `detectChirpTemplateFFT` correlates in member scratch (`scratch_time_`, `scratch_freq_`,
+`scratch_energy_`, `scratch_cells_`, `scratch_side_`), never in a static or shared buffer, and writes
+every element it reads first in each call - the zero-padded input's tail past a shorter input is zeroed
+explicitly. A `ChirpSync` instance searches on one thread at a time: the `detectDualChirp*` methods are
+`const` but not reentrant. Each instance belongs to one waveform (`OFDMChirpWaveform::chirp_sync_`,
+`MCDPSKWaveform::chirp_sync_`), whose `detectSync` runs only on the decode thread of the
+`StreamingDecoder` that owns it (INV-DECODER-OWNER-001); every decoder (session, dual-listen wide /
+narrow, listener, idle receiver) has its own waveforms. A new caller that searches one instance from two
+threads needs its own instance.
+**Why:** the search allocated ~5 MB per correlation (four 128k complex vectors, a double running sum),
+up to ten correlations per search (an up and a down per dual chirp, up to four more dual-chirp passes in the earlier-anchor recovery) (ARCHITECTURE_PLAN Layer 2 slice 4). A tail left by a longer
+earlier input changes every lag's FFT rounding: without the zeroing, normalized correlations reached 361
+and real chirps were missed (`ChirpCfar` case 7's negative control).
+**Test:** `ChirpCfar` case 7 (a search after a longer one returns what a fresh instance returns, bit for
+bit).
 
 ---
 

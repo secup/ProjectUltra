@@ -354,6 +354,21 @@ private:
     mutable std::atomic<bool> fft_initialized_{false};
     mutable std::mutex fft_init_mutex_;  // Protects FFT initialization
 
+    // Detection scratch, reused by every detectChirpTemplateFFT call of THIS instance (each call
+    // writes every element it reads first), so a correlation no longer allocates ~5 MB (four 128k
+    // complex vectors and the running sum). Held for the instance's life: 2 x 1 MB complex + up to
+    // 1 MB double, after the first search. ONE THREAD AT A TIME per instance (the detectDualChirp*
+    // methods are const but not reentrant; INV-CHIRP-SCRATCH-001): each ChirpSync belongs to one
+    // waveform (OFDMChirpWaveform / MCDPSKWaveform::chirp_sync_), and a waveform's detectSync runs
+    // only on the decode thread of the StreamingDecoder that owns it (INV-DECODER-OWNER-001) - the
+    // session decoder's waveform_, its dual-listen wide_listen_waveform_ / narrow_waveform_ and every
+    // other decoder (the listener, the idle receiver) each hold their own instance. Never static.
+    mutable std::vector<Complex> scratch_time_;    // zero-padded input, then the correlation
+    mutable std::vector<Complex> scratch_freq_;    // the input's spectrum, then x conj(template)
+    mutable std::vector<double> scratch_energy_;   // running sum of the input's energy
+    mutable std::vector<float> scratch_cells_;     // noise-reference cells, one per noise stride
+    mutable std::vector<float> scratch_side_;      // one side's cells around the peak
+
     // Initialize FFT for fast correlation (lazy, thread-safe)
     void initFFT() const {
         if (fft_initialized_.load(std::memory_order_acquire)) return;  // Fast path
@@ -422,28 +437,32 @@ private:
         const size_t fft_input_len = std::min(samples.size(), FFT_SIZE);
         const size_t search_len = fft_input_len - chirp_len + 1;
 
-        // Zero-pad signal and compute FFT
-        std::vector<Complex> signal_complex(FFT_SIZE, Complex(0, 0));
+        // Zero-pad signal and compute FFT (the scratch's tail past this input is zeroed: an
+        // earlier, longer input of this instance left its samples there)
+        scratch_time_.resize(FFT_SIZE);
         for (size_t i = 0; i < fft_input_len; i++) {
-            signal_complex[i] = Complex(samples[i], 0);
+            scratch_time_[i] = Complex(samples[i], 0);
         }
+        std::fill(scratch_time_.begin() + static_cast<std::ptrdiff_t>(fft_input_len),
+                  scratch_time_.end(), Complex(0, 0));
 
-        std::vector<Complex> signal_fft(FFT_SIZE);
-        fft_->forward(signal_complex.data(), signal_fft.data());
+        scratch_freq_.resize(FFT_SIZE);
+        fft_->forward(scratch_time_.data(), scratch_freq_.data());
 
-        // Multiply in frequency domain
-        std::vector<Complex> product(FFT_SIZE);
+        // Multiply in frequency domain (in place: each bin is read once, then written)
         for (size_t i = 0; i < FFT_SIZE; i++) {
-            product[i] = signal_fft[i] * tmpl_fft[i];
+            scratch_freq_[i] = scratch_freq_[i] * tmpl_fft[i];
         }
 
-        // IFFT to get correlation
-        std::vector<Complex> corr_complex(FFT_SIZE);
-        fft_->inverse(product.data(), corr_complex.data());
+        // IFFT to get correlation (into the input's buffer: the zero-padded input is done)
+        fft_->inverse(scratch_freq_.data(), scratch_time_.data());
+        const std::vector<Complex>& corr_complex = scratch_time_;
 
         // Window energies for the normalization, from a running sum. In double: in float, the
         // difference of two large partial sums cancels to rounding garbage over quiet stretches.
-        std::vector<double> cumsum_energy(fft_input_len + 1, 0.0);
+        std::vector<double>& cumsum_energy = scratch_energy_;
+        cumsum_energy.resize(fft_input_len + 1);
+        cumsum_energy[0] = 0.0;
         for (size_t i = 0; i < fft_input_len; i++) {
             cumsum_energy[i + 1] =
                 cumsum_energy[i] + static_cast<double>(samples[i]) * samples[i];
@@ -468,7 +487,8 @@ private:
         const float band_hz = std::max(1.0f, std::fabs(config_.f_end - config_.f_start));
         const size_t noise_stride = std::max<size_t>(
             1, static_cast<size_t>(config_.sample_rate / (4.0f * band_hz)));
-        std::vector<float> noise_cells;
+        std::vector<float>& noise_cells = scratch_cells_;
+        noise_cells.clear();
         noise_cells.reserve(search_len / noise_stride + 1);
 
         for (size_t pos = 0; pos < search_len; pos++) {
@@ -519,9 +539,9 @@ private:
             const size_t hi = std::min(noise_cells.size(), peak_cell + 1 + reach_cells);
             auto sideFloor = [&](size_t a, size_t b) {
                 if (b <= a) return 0.0f;
-                std::vector<float> side(noise_cells.begin() + static_cast<std::ptrdiff_t>(a),
-                                        noise_cells.begin() + static_cast<std::ptrdiff_t>(b));
-                return noiseReferencedCorrelationFloor(side, band_hz);  // 0 under 64 cells
+                scratch_side_.assign(noise_cells.begin() + static_cast<std::ptrdiff_t>(a),
+                                     noise_cells.begin() + static_cast<std::ptrdiff_t>(b));
+                return noiseReferencedCorrelationFloor(scratch_side_, band_hz);  // 0 under 64 cells
             };
             local_floor = std::max(sideFloor(lo, mid),
                                    sideFloor(std::min(noise_cells.size(), peak_cell + 1), hi));

@@ -25,6 +25,10 @@
 //    threshold: a -10 dB chirp's down half (correlation ~0.1, floor ~0.04) was refused, and a CFO
 //    that moved the down peak between grid points (2 x 10 samples/Hz) read it on the peak's skirt.
 //    Every chirp correlation now runs the FFT path: every lag, the noise-referenced floor.
+// 7. The detector reuses its correlation buffers from search to search (ARCHITECTURE_PLAN Layer 2
+//    slice 4): an instance that searched a window longer than its FFT, then searches a shorter one,
+//    returns what a fresh instance returns on it, bit for bit (a stale tail past the shorter input
+//    changes the FFT's rounding at every lag).
 #include "sync/chirp_sync.hpp"
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
@@ -242,6 +246,39 @@ int main() {
         }
         std::cout << "a -4 dB chirp late in the window at 0.6-5.4 Hz: " << offset_found << "/6 found\n";
         CHECK(offset_found == 6, "a -4 dB dual chirp late in the window must be found at any dial offset");
+    }
+
+    {
+        // 7. A search after a longer one: the same result as a fresh instance's, bit for bit.
+        ChirpConfig tx_config;
+        tx_config.tx_cfo_hz = 3.3f;
+        const auto chirp = ChirpSync(tx_config).generate();
+        const float in_band_fraction = (2700.0f - 300.0f) / (kFs / 2.0f);
+        const float gain = std::sqrt(in_band_fraction * std::pow(10.0f, -4.0f / 10.0f) / chirpOnPower(chirp));
+        auto longer = whiteNoise(140000, 1300, 1.0f);  // past the 131072-sample FFT: all of it written
+        for (size_t i = 0; i < chirp.size(); ++i) longer[30000 + i] += gain * chirp[i];
+        auto shorter = whiteNoise(70000, 1301, 1.0f);
+        for (size_t i = 0; i < chirp.size(); ++i) shorter[5000 + i] += gain * chirp[i];
+        const ChirpSync reused;
+        const auto first = reused.detectDualChirp(SampleSpan(longer.data(), longer.size()), 0.15f);
+        const auto again = reused.detectDualChirp(SampleSpan(shorter.data(), shorter.size()), 0.15f);
+        const float again_floor = reused.lastNoiseFloorCorrelation();
+        const ChirpSync fresh;
+        const auto ref = fresh.detectDualChirp(SampleSpan(shorter.data(), shorter.size()), 0.15f);
+        const bool same = again.success == ref.success && again.up_chirp_start == ref.up_chirp_start &&
+                          again.down_chirp_start == ref.down_chirp_start &&
+                          again.strongest_up_candidate_start == ref.strongest_up_candidate_start &&
+                          again.cfo_hz == ref.cfo_hz && again.up_correlation == ref.up_correlation &&
+                          again.down_correlation == ref.down_correlation &&
+                          again.gap_error_samples == ref.gap_error_samples &&
+                          again_floor == fresh.lastNoiseFloorCorrelation();
+        std::cout << "a search after a longer one: " << (first.success ? "found" : "missed")
+                  << " then " << (again.success ? "found" : "missed") << " at " << again.up_chirp_start
+                  << " (corr " << again.up_correlation << " / " << again.down_correlation << ", CFO "
+                  << again.cfo_hz << " Hz), a fresh instance " << ref.up_chirp_start << " ("
+                  << ref.up_correlation << " / " << ref.down_correlation << ")\n";
+        CHECK(first.success && again.success, "both dual chirps must be found");
+        CHECK(same, "a reused detector must return exactly what a fresh one returns");
     }
 
     if (failures) {

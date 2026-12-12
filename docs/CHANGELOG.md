@@ -13,6 +13,60 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-11: Sync and acquisition, the chirp search reuses its buffers (Layer 2 slice 4)
+
+**What changed:** `ChirpSync::detectChirpTemplateFFT` (`src/sync/chirp_sync.hpp`), the correlation behind
+every dual-chirp search (each `detectDualChirp` runs it for the up chirp and, when found, the down chirp; the
+earlier-anchor recovery adds up to four more `detectDualChirp` passes: up to ten correlations a search),
+allocated per call four 128k complex vectors (the zero-padded input, its spectrum, the product, the
+correlation: 4 x 1 MB), the window-energy running sum (up to 1 MB of double), the noise cells and two
+copies of a side's cells around the peak. They are now member scratch of the instance, sized on first
+use and kept: two complex buffers (the input, then the correlation in the same buffer; its spectrum,
+multiplied by the template's in place), the running sum, the cells and one side buffer. Each element is
+written before it is read in every call; the input buffer's tail past a shorter input is zeroed
+explicitly (an earlier, longer input of the same instance left samples, then its correlation, there).
+Same arithmetic, same order: the in-place product is the same expression per bin, the inverse FFT writes
+the same values into another buffer.
+
+**Thread ownership (why each reuse is safe):** the scratch is per instance, never static. The
+`detectDualChirp*` methods stay `const` but are no longer reentrant on one instance, and they need not
+be: each `ChirpSync` is owned by one waveform (`OFDMChirpWaveform::chirp_sync_`,
+`MCDPSKWaveform::chirp_sync_`; the MC-DPSK modulator's own instance only generates), and a waveform's
+`detectSync` runs only on the decode thread of the `StreamingDecoder` that owns it
+(INV-DECODER-OWNER-001): the session decoder's `waveform_`, its dual-listen `wide_listen_waveform_` /
+`narrow_waveform_`, the dual-listen listener and the idle receiver are separate decoders with separate
+waveforms, so separate scratch. A replaced waveform parked in `retired_waveforms_` keeps its own. Within
+one call the up search, the down search (a shorter window) and the recovery passes run one after the
+other and return values, never references into the scratch. New INV-CHIRP-SCRATCH-001.
+
+Memory: ~3 MB held per ChirpSync that has searched (beside the 2 MB of template spectra it already
+held), against ~5 MB allocated and freed per correlation before. Left: pocketfft still allocates its
+own working copy inside every transform (`FFT::forward` / `inverse`), outside this class.
+
+Docs: MAP §7 item 5v and the chirp row's `chirp_sync.hpp` lines; INVARIANTS INV-CHIRP-SCRATCH-001 (new) and
+INV-CHIRP-001's lines.
+
+**Verified:**
+- Bit-identity (scratch program linked against `libultra_core.a`, the base header verbatim in its own
+  namespace vs this one, one persistent instance of each so reuse across calls is exercised): every
+  `DualChirpResult` field of `detectDualChirp` and `detectDualChirpWithEarlierRecovery` (success,
+  up/down/strongest positions, CFO, both correlations, gap error) and `lastNoiseFloorCorrelation`,
+  compared bit for bit: **21,716 cases, 0 mismatches**. 7,696 synthetic (wideband, 500 Hz 500 ms and
+  1000 ms chirps, a 40 ms gap without ramps; CFO -95..+99 Hz, SNR +40..-12 dB, lengths 500 samples to past the
+  131072 FFT, a second stronger late chirp; edges: zeros, DC, x1e30, x1e-30, negated, NaN, +-inf, thresholds
+  0-2) and 14,020 sliding windows (30000-122600 samples) over the 16 replay-corpus RX recordings, all searched
+  by the same instances in turn. Negative control (the same header without the tail zeroing): 16,895
+  mismatches.
+- CTest `ChirpCfar` case 7 (new): an instance that searched a window longer than its FFT returns on a
+  shorter one exactly what a fresh instance returns. Without the tail zeroing it fails (and cases 1-5
+  with it: a stale correlation in the tail lifts the FFT's rounding noise at every lag, normalized
+  correlations up to 361).
+- Fresh Release configure + build; CTest TxGolden passes, `tools/tx_golden_compare.sh` against the reference
+  build (0ca09353): TX IDENTICAL (238 cases); replay corpus: IDENTICAL, 32/32 bundles (every replay frame's
+  record, `sync_corr` and `cfo_hz` included, 476 x 18 fields: 0 differences); `ctest -j3`: 253/253 pass.
+
+---
+
 ## 2026-12-11: Sync and acquisition, the decode metrics leave the sync file (Layer 2 slice 3)
 
 **What moved:** a frame's metrics - `StreamingDecoder::populateDecodeMetrics` and its stages
