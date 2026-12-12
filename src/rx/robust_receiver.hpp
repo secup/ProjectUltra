@@ -66,11 +66,18 @@ class RobustReceiver {
     std::size_t bufferedSamples() const { return history_.size(); }
 
    private:
+    // A shape's refused reading, held for joining only if the whole candidate is refused.
+    struct Refusal {
+        std::size_t shape;
+        phy::SoftSymbols symbols;
+        std::vector<float> llrs;
+    };
     struct Candidate {
         sync::ChirpDetection chirp;
         Acceptance accepts;
         std::size_t next_shape = 0;   // shapes before it were tried and refused
         std::optional<RxEvent> best;  // the refused attempt the frame most resembles
+        std::vector<Refusal> refused;
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
     struct Occupied {
@@ -87,7 +94,7 @@ class RobustReceiver {
     const Acceptance& acceptanceAt(SampleTime start) const;
     SampleTime undetectedFrom() const;  // the earliest start of a chirp not yet reported
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
-    RxEvent attempt(const sync::ChirpDetection& chirp, std::size_t shape);
+    RxEvent attempt(Candidate& candidate, std::size_t shape);
     RxEvent decodeAt(const sync::ChirpDetection& chirp, std::size_t shape,
                      phy::ResidualCfo residual);
     std::optional<RxEvent> join(std::size_t shape, const phy::SoftSymbols& symbols,
