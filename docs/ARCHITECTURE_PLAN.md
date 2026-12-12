@@ -425,7 +425,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
 - **First slices:**
   1. Dead code (done: 9db2f100).
   2. Names and comments (done: 30383f15).
-  3. One source for the duplicated tables.
+  3. One source for the duplicated tables (done: fac271a8).
   4. `SnrScale`.
   5. One frame state per demodulator.
   6. The geometry module.
