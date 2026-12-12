@@ -138,6 +138,34 @@ ULTRA_TEST(aSilentPayloadReadsNoCarrier) {
     }
 }
 
+// A strong 16-FSK payload passes the chirp detector's noise threshold now and then (its statistic
+// is not noise's): these two frames at 10 dB hold one such chirp, inside the first. A chirp inside
+// a decoded frame is its payload and gives no event.
+ULTRA_TEST(aChirpInsideADecodedFrameIsItsPayload) {
+    Transmission sent;
+    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 50);
+    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 51);
+    sent.audio.resize(sent.audio.size() + samples(2.0), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    const std::vector<RxEvent> events = receive(sent, heard, 4096);
+    CHECK(events.size() == 2);
+    for (std::size_t i = 0; i < events.size() && i < 2; ++i)
+        CHECK(events[i].info == sent.infos[i]);
+}
+
+// A job's frames go back to back: the second chirp starts where the first frame ends.
+ULTRA_TEST(framesBackToBackBothDecode) {
+    Transmission sent;
+    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 52);
+    test::appendFrame(sent, Modulation::Dbpsk, kShort, 0.0, 53);
+    sent.audio.resize(sent.audio.size() + samples(2.0), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    const std::vector<RxEvent> events = receive(sent, heard, 4096);
+    CHECK(events.size() == 2);
+    for (std::size_t i = 0; i < events.size() && i < 2; ++i)
+        CHECK(events[i].info == sent.infos[i]);
+}
+
 // The chirp's level is the channel SNR whatever follows it, decoded or not.
 ULTRA_TEST(readsTheChannelSnrOnTheOneScale) {
     const Transmission sent = everyModulation();

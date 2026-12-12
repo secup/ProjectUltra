@@ -27,6 +27,10 @@ bool acceptsBlock(std::span<const std::uint8_t> info, const void* accepts) {
     return (*static_cast<const Acceptance*>(accepts))(info);
 }
 
+// A job's frames go back to back (tx::renderJob), so the next frame's chirp starts at this one's
+// end; its timing errs by the paths' spread and filter tails, which kGapGuardSamples bounds.
+constexpr auto kNextChirpSlack = static_cast<SampleTime>(sync::kGapGuardSamples);
+
 SampleTime frameSamples(const RobustShape& shape) {
     return static_cast<SampleTime>(phy::robustSymbols(shape.modulation, shape.code.air_bits)) *
            static_cast<SampleTime>(phy::kRobustSymbolSamples);
@@ -129,10 +133,21 @@ void RobustReceiver::takeChirps() {
         acceptances_.erase(acceptances_.begin());
 }
 
+// A decoded frame holds the channel for its span: a chirp found inside it is its own payload (a
+// strong 16-FSK payload passes the detector's noise threshold now and then: its statistic is not
+// noise's), never a frame. Such a candidate ends without an event. It is still pending when its
+// host decodes, since no frame outlasts the longest shape.
+bool RobustReceiver::insideDecodedFrame(SampleTime start) const {
+    return std::ranges::any_of(occupied_, [start](const Occupied& span) {
+        return start > span.start && start + kNextChirpSlack < span.end;
+    });
+}
+
 // Tries each shape whose frame has arrived (every shape once the stream has ended); true once the
 // candidate has its event. A frame no shape decodes is reported as the shape whose used bins stood
 // highest over its noise bins: the modulation it most resembles.
 bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
+    if (insideDecodedFrame(candidate.chirp.start)) return true;
     const double first = frameFirst(candidate.chirp);
     while (candidate.next_shape < shapes_.size()) {
         const RobustShape& shape = shapes_[candidate.next_shape];
@@ -143,6 +158,10 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
         RxEvent event = attempt(candidate.chirp, candidate.next_shape);
         ++candidate.next_shape;
         if (event.kind == RxEventKind::FrameDecoded) {
+            occupied_.push_back({.start = candidate.chirp.start,
+                                 .end = candidate.chirp.start +
+                                        2 * sync::sweepSpacingSamples(geometry_) +
+                                        frameSamples(shape)});
             events.push_back(std::move(event));
             return true;
         }
@@ -257,6 +276,8 @@ SampleTime RobustReceiver::historyEnd() const {
 
 // Drops what no frame can need any more, a step's worth of samples at least at a time.
 void RobustReceiver::trimHistory() {
+    const SampleTime decided = decidedThrough();
+    std::erase_if(occupied_, [decided](const Occupied& span) { return span.end <= decided; });
     SampleTime oldest = historyEnd() - keep_;
     for (const Candidate& candidate : candidates_)
         oldest = std::min(oldest, candidate.chirp.start);

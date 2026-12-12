@@ -57,6 +57,14 @@ One object per received stream. Each `push`:
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false
    chirp costs one decode per shape and never a false frame.
 
+**A decoded frame holds the channel.** A chirp found inside a decoded frame's span (its chirp's
+start to its last symbol) is that frame's payload, not a frame, and ends without an event. A strong
+16-FSK payload passes the detector's noise-calibrated threshold now and then (its statistic is not
+noise's): at 10 dB, three chirps in a 140 s `frame_probe sim` plan, with S·TB 16-19 against ~1140
+for real chirps. Each cost a decode per shape, a `FrameFailed`, and a held reception that pushes a
+real one out of the combiner. The span's end gives way by `kGapGuardSamples` (the paths' spread and
+filter tails), so a job's next frame, whose chirp starts where this frame ends, is never dropped.
+
 **Decisions on a fixed step.** The receiver advances its candidates only when the stream reaches a
 multiple of 1024 samples, counted from its first sample. The detector and the history have then
 seen exactly the same samples however the audio was cut into pushes, so the events are the same
@@ -152,7 +160,8 @@ channel SNR at -10, 0, 20 and 40 dB on every frame, decoded or not, and at 30 dB
 clipped hard; the same events for pushes of 1, 777 and all samples; -40 and +10 dB receive gain;
 a recording that stops early; a frame cut halfway by zeros reads the whole frame's carrier ratio,
 and a payload of zeros reads none (-inf, not 0 / 0); noise alone gives no event; memory bounded
-over 40 s;
+over 40 s; two 16-FSK frames at 10 dB whose first holds a false chirp give exactly their two events,
+and two frames sent back to back both decode;
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
 three times at -15 dB decodes only by joining receptions. One frame's channel SNR is checked within
 4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
