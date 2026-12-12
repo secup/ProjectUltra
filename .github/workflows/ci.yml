@@ -7,9 +7,10 @@ on:
     branches: [v2]
   workflow_dispatch:
 
+# Runs on v2 queue rather than cancel: each merge's check must finish (SPEC, Pull requests).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:

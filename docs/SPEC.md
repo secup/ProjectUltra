@@ -254,15 +254,18 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
 - One purpose per PR, under about 400 changed lines excluding tests.
 - Tests and the design-note update ship in the same PR.
 - **The pre-merge gate** runs on the exact commit that merges: one integration branch per batch
-  (v2 plus its PRs, merged in order). Every configuration CI has, split between the owners:
-  Windows (MSVC Release and Debug, every test, `check_standards.py`), macOS (Release and Debug
-  with Apple clang and libc++), and Linux (gcc Release, ASan/UBSan and TSan with clang, and the
-  lint: clang-format and clang-tidy at ci.yml's pinned versions, 22.1.4 and 22.1.8, over
-  `src/*.cpp` and `tests/*.cpp`). The lint belongs on Linux: clang-tidy's optional-access check
-  models libstdc++'s `std::optional`, not MSVC's, so on Windows it misses what CI's lint flags.
-  A batch merges when every part passes on that commit, recorded on its PRs.
+  (v2 plus its PRs, merged in order). The gate is every job in `.github/workflows/ci.yml`, run
+  with that job's own commands, compilers and file lists; ci.yml is the list, so a job added
+  there joins the gate. The owners split it: Windows runs the windows jobs, Mac the macOS jobs
+  natively and the ubuntu jobs (gcc Debug and Release, both clang sanitizers, and the lint:
+  the standards check and its self-test, clang-format over every tracked `.cpp` and `.hpp`,
+  clang-tidy over `src` and `tests`, at ci.yml's pinned versions) on a Linux builder. The lint
+  belongs on Linux: clang-tidy's optional-access check models libstdc++'s `std::optional`, not
+  MSVC's, so on Windows it misses what CI's lint flags. A batch merges when every job passes on
+  that commit, recorded with the SHA on its PRs.
 - **CI runs once per merge, on v2**, and on demand (a release runs it): a check after the gate,
-  not a wait before it. A red v2 is fixed before the next merge.
+  not a wait before it. Every v2 commit's run completes (runs queue, none is cancelled), and a red
+  v2 is fixed before the next merge.
 - The PR description states the claim, the measurement (numbers, seeds, SHA, command) and the v1 file the algorithm came from. That v1 reference never goes in the code.
 
 ### Port, never copy
