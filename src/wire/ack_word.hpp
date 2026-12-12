@@ -2,8 +2,8 @@
 
 // The tone ACK's block: the receiver's whole reply to a burst (which frames arrived, and the rung
 // and drive level it commands next) in 32 content bits, whitened, then a CRC-24 seeded with the
-// pair key: 7 bytes, 56 information bits, which fec's turbo code and phy's 16-FSK ACK carry. An
-// ACK of another session, direction or version fails like noise.
+// call's ACK key: 7 bytes, 56 information bits, which fec's turbo code and phy's 16-FSK ACK carry.
+// An ACK of another call (even between the same stations), direction or version fails like noise.
 
 #include <array>
 #include <cstddef>
@@ -39,8 +39,14 @@ struct AckWord {
 // gives 0x21CF02.
 std::uint32_t crc24(std::span<const std::uint8_t> bytes);
 
-// The block of a word. `key` is pairKey(the ACK's sender, the burst's sender); its low 24 bits
-// seed the CRC.
+// The key that seeds a call's ACKs: pairKey(the ACK's sender, the burst's sender) mixed with the
+// call's seq (its Connect's, which the ConnectAck echoes and a new call renews). Two calls between
+// the same stations share a pair key, so the pair key alone would let an earlier call's ACK pass
+// in a later one with no chance collision at all; group and epoch restart. With the call in the
+// key, that ACK fails like noise (2^-24). A domain tag keeps it apart from every frame's key.
+std::uint32_t ackKey(std::uint32_t pair_key, std::uint16_t call_seq);
+
+// The block of a word. `key` is the call's ackKey; its low 24 bits seed the CRC.
 std::array<std::uint8_t, kAckBlockBytes> sealAck(const AckWord& word, std::uint32_t key);
 
 // Whether a candidate block is an ACK sealed with `key`. Its signature fits fec's InfoCheck, with

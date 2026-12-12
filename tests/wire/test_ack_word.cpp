@@ -43,6 +43,7 @@ ULTRA_TEST(aSealedAckMatchesThePinnedVector) {
     CHECK(sealAck(AckWord{}, 0) == zero);
     const std::array<std::uint8_t, kAckBlockBytes> word{0xc7, 0x2b, 0xce, 0x69, 0x2e, 0xfb, 0xbb};
     CHECK(sealAck(kWord, 0x12345678U) == word);
+    CHECK(ackKey(0x12345678U, 0x1234) == 0x77069701U);
 }
 
 ULTRA_TEST(everyFieldRoundTripsAtItsExtremes) {
@@ -67,15 +68,27 @@ ULTRA_TEST(everyFieldRoundTripsAtItsExtremes) {
     }
 }
 
-// The key is pairKey(the ACK's sender, the burst's sender): the other direction, another pair
-// and another station's ACK all fail like noise.
+// The key is ackKey(pairKey(the ACK's sender, the burst's sender), the call's seq): the other
+// direction, another pair and another station's ACK all fail like noise.
 ULTRA_TEST(onlyItsOwnPairAndDirectionAcceptsAnAck) {
-    const std::uint32_t key = keyOf("W1AW", "VE2ABC");
+    const std::uint32_t key = ackKey(keyOf("W1AW", "VE2ABC"), 7);
     const auto block = sealAck(kWord, key);
     CHECK(accepts(block, key));
-    CHECK(!accepts(block, keyOf("VE2ABC", "W1AW")));
-    CHECK(!accepts(block, keyOf("W1AW", "K1ABC")));
-    CHECK(!accepts(block, keyOf("K1ABC", "VE2ABC")));
+    CHECK(!accepts(block, ackKey(keyOf("VE2ABC", "W1AW"), 7)));
+    CHECK(!accepts(block, ackKey(keyOf("W1AW", "K1ABC"), 7)));
+    CHECK(!accepts(block, ackKey(keyOf("K1ABC", "VE2ABC"), 7)));
+}
+
+// Two calls between the same stations in the same direction share a pair key, and a word can
+// repeat its group and epoch across them: only the call's seq tells their ACKs apart.
+ULTRA_TEST(anEarlierCallsAckIsRefusedInALaterCall) {
+    const std::uint32_t pair = keyOf("W1AW", "VE2ABC");
+    const auto earlier = sealAck(kWord, ackKey(pair, 0x1234));
+    CHECK(accepts(earlier, ackKey(pair, 0x1234)));
+    for (const std::uint16_t later :
+         {std::uint16_t{0x1235}, std::uint16_t{0x9234}, std::uint16_t{0}, std::uint16_t{0xFFFF}})
+        CHECK(!accepts(earlier, ackKey(pair, later)));
+    CHECK(ackKey(pair, 0x1234) != pair);  // never a frame's key
 }
 
 // A CRC-24 detects every single-bit error, in the content and in the CRC itself.

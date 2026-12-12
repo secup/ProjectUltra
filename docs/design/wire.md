@@ -28,8 +28,8 @@ outside `wire` reads or writes frame bytes.
     Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor;
   - `controlContentBytes`, `packControl`, `parseControl`.
 - **`wire/data_frame.hpp`:** `DataHeader`, `dataCapacityBytes`, `packData`, `parseData`.
-- **`wire/ack_word.hpp`:** `AckWord`, `sealAck(word, key)` (the 7-byte block), `ackAccepts` (fec's
-  InfoCheck) and `openAck(block)`.
+- **`wire/ack_word.hpp`:** `AckWord`, `ackKey(pair_key, call_seq)`, `sealAck(word, key)` (the 7-byte
+  block), `ackAccepts` (fec's InfoCheck) and `openAck(block)`.
 
 ## Layouts
 
@@ -135,8 +135,12 @@ big-endian and whitened like every block's content:
 | 30-31 | move epoch |
 
 Then `CRC-24(whitened content) XOR (key & 0xFFFFFF)`, big-endian: CRC-24 with polynomial 0x864CFB,
-initial value 0xB704CE, not reflected, no final XOR ("123456789" gives 0x21CF02). `key` is
-pairKey(the ACK's sender, the burst's sender). fec's turbo code carries the block (56 -> 240),
+initial value 0xB704CE, not reflected, no final XOR ("123456789" gives 0x21CF02). `key` is the call's
+`ackKey(pairKey(the ACK's sender, the burst's sender), the call's seq)`: SplitMix64 of
+0x414B ("AK") << 48 | pair key << 16 | seq, the low 32 bits. Two calls between the same stations
+share a pair key, and the word's group and epoch restart with a call, so the pair key alone would
+accept an earlier call's ACK outright. The call's seq (its Connect's, echoed by the ConnectAck, new
+for every call) makes it fail like noise: 2^-24 per check. fec's turbo code carries the block (56 -> 240),
 phy's ACK tones carry the coded bits. A CRC-valid word naming a rung the catalog does not hold is
 refused.
 
@@ -190,6 +194,6 @@ pass rate).
 - **Seed separation:** a block sealed for (A to B) is refused for (B to A), for another pair, and
   under another version; the same holds for the ACK word; `keyOfBlock` recovers the key of a sealed
   block.
-- **Tone ACK:** a noiseless round trip for every field value; any single error per block is
-  corrected; the soft decode's word error rate beats hard decoding on BPSK/AWGN by the expected
-  margin.
+- **Tone ACK:** the CRC-24 check value and pinned blocks; every field at its extremes; the other
+  direction, other pairs and an earlier call between the same stations refused; every single-bit
+  error refused. Its decoding and error rates are fec's and phy's to measure (phy.md, rx.md).

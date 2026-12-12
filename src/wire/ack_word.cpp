@@ -8,11 +8,15 @@
 #include <span>
 
 #include "base/rung.hpp"
+#include "base/splitmix64.hpp"
 #include "wire/info_block.hpp"
 
 namespace ultra::wire {
 
 namespace {
+
+// "AK": the ACK key's domain, above the pair key's 32 bits and the seq's 16.
+constexpr std::uint64_t kAckKeyDomain = 0x414BULL;
 
 constexpr std::uint32_t kCrc24Polynomial = 0x864CFBU;
 constexpr std::uint32_t kCrc24Initial = 0xB704CEU;
@@ -54,6 +58,12 @@ std::uint32_t storedCrc(std::span<const std::uint8_t> block) {
 }
 
 }  // namespace
+
+std::uint32_t ackKey(std::uint32_t pair_key, std::uint16_t call_seq) {
+    std::uint64_t state =
+        (kAckKeyDomain << 48) | (std::uint64_t{pair_key} << 16) | std::uint64_t{call_seq};
+    return static_cast<std::uint32_t>(splitmix64Next(state));
+}
 
 std::uint32_t crc24(std::span<const std::uint8_t> bytes) {
     std::uint32_t crc = kCrc24Initial;
