@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -70,12 +71,33 @@ ULTRA_TEST(decodesEveryRobustModulation) {
 // The chirp's level is the channel SNR whatever follows it, decoded or not.
 ULTRA_TEST(readsTheChannelSnrOnTheOneScale) {
     const Transmission sent = everyModulation();
-    for (const double snr_db : {-10.0, 0.0, 20.0}) {
+    for (const double snr_db : {-10.0, 0.0, 20.0, 40.0}) {
         const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = snr_db});
         const std::vector<RxEvent> events = receive(sent, heard, 4096);
         CHECK(events.size() == kShapes.size());
         for (const RxEvent& event : events)
             CHECK_NEAR(event.evidence.channel_snr_db, snr_db, 0.5);
+    }
+}
+
+// The channel's noise is read where nothing was sent: a frame whose own distortion fills the bins
+// between its carriers (a transmitter clipping hard) still reads the channel's SNR. The clipped
+// frames stay under PEP, so the radio's ALC leaves the next chirp's level alone.
+ULTRA_TEST(theFramesOwnDistortionIsNotChannelNoise) {
+    Transmission sent = everyModulation();
+    for (std::size_t i = 1; i < sent.frame_starts.size(); ++i) {
+        const std::size_t first = sent.frame_starts[i] + samples(1.2);
+        const std::size_t end =
+            i + 1 < sent.frame_starts.size() ? sent.frame_starts[i + 1] : sent.audio.size();
+        for (std::size_t n = first; n < end; ++n)
+            sent.audio[n] = std::clamp(sent.audio[n], -0.1F, 0.1F) * 3.0F;
+    }
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 30.0});
+    const std::vector<RxEvent> events = receive(sent, heard, 4096);
+    CHECK(events.size() == kShapes.size());
+    for (const RxEvent& event : events) {
+        CHECK(event.kind == RxEventKind::FrameDecoded);
+        CHECK_NEAR(event.evidence.channel_snr_db, 30.0, 0.5);
     }
 }
 

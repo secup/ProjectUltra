@@ -19,7 +19,8 @@ decodes bits. M2 builds the dual chirp.
   found)` appends every dual chirp completed in the audio as a `ChirpDetection {start,
   start_fraction, cfo_hz, strength}`. Positions count the stream's samples from the first pushed.
 - `sync/chirp_level.hpp`: `chirpPower(analytic, up_start, cfo_hz, geometry, noise_per_sample)`,
-  the received chirp's squared envelope: the channel SNR's one scale (below).
+  the received chirp's squared envelope, and `chirpGapNoise(analytic, up_start, cfo_hz,
+  geometry)`, the channel's noise in its gaps: together the channel SNR on the one scale (below).
 
 ## The detector
 
@@ -72,11 +73,19 @@ noise in 3 kHz is the channel SNR on the one scale (SPEC), whatever modulation f
 
     |A|^2 = sum_b (|c_b|^2 - sigma^2 E_b) / sum_b E_b^2
 
-with sigma^2 the complex noise variance per sample (rx takes it from the frame's noise bins).
+with sigma^2 the complex noise variance per sample.
 The sigma^2 E_b term removes the noise's share of each projection, 25 % of the reading at
 -12 dB. A block is 21 ms, short against the coherence time, so a fading chirp reads its
 received power. A path 2 ms late reaches a block 10 Hz off (the sweep's rate times the delay)
 and keeps 94 % of its power there.
+
+The noise is read where nothing was sent: the 0.1 s gap after each sweep, in 1024-sample FFT
+blocks from 1024 samples after the sweep ends (multipath and the analytic filter's tails) to
+1024 before the gap ends (a payload's faded lead-in may start there), on the bins of the chirp's
+band as received. The frame's own noise bins would not do: they also hold the transmitter's
+distortion (peak control clips DPSK 10-14 dB under its signal), which would cap a clean
+channel's reading near 12 dB. Four blocks of 51 bins read the noise within about 0.3 dB (one
+standard deviation) on the wideband chirp.
 
 ## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 

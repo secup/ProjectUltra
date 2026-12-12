@@ -48,6 +48,42 @@ struct Projector {
     }
 };
 
+// Sums the energy of a band's bins over the blocks of silent gaps.
+class GapReader {
+   public:
+    GapReader(std::span<const dsp::Complex> analytic, double low_hz, double high_hz)
+        : analytic_(analytic),
+          first_bin_(static_cast<std::size_t>(std::max(1.0, std::ceil(low_hz / kBinHz)))),
+          last_bin_(static_cast<std::size_t>(std::floor(high_hz / kBinHz))) {}
+
+    // The blocks within [start, end) that the span holds.
+    void add(long long start, long long end) {
+        const auto length = static_cast<long long>(kBlockSamples);
+        for (long long at = start; at + length <= end; at += length) {
+            if (at < 0 || static_cast<std::size_t>(at) + kBlockSamples > analytic_.size()) continue;
+            std::copy_n(analytic_.begin() + at, kBlockSamples, block_.begin());
+            fft_.forward(block_);
+            for (std::size_t bin = first_bin_; bin <= last_bin_; ++bin) {
+                energy_ += std::norm(std::complex<double>(block_[bin]));
+                ++bins_;
+            }
+        }
+    }
+
+    // The mean energy of a bin, 0 when no block was read.
+    double binEnergy() const { return bins_ > 0 ? energy_ / static_cast<double>(bins_) : 0.0; }
+
+   private:
+    static constexpr double kBinHz = kSampleRateHz / static_cast<double>(kBlockSamples);
+    std::span<const dsp::Complex> analytic_;
+    std::size_t first_bin_;
+    std::size_t last_bin_;
+    dsp::Fft fft_{kBlockSamples};
+    std::vector<dsp::Complex> block_ = std::vector<dsp::Complex>(kBlockSamples);
+    double energy_ = 0.0;
+    std::size_t bins_ = 0;
+};
+
 }  // namespace
 
 double chirpPower(std::span<const dsp::Complex> analytic, double up_start, double cfo_hz,
@@ -60,6 +96,18 @@ double chirpPower(std::span<const dsp::Complex> analytic, double up_start, doubl
                   first + static_cast<long long>(sweepSpacingSamples(geometry)));
     if (projector.template2 <= 0.0) return 0.0;
     return std::max(0.0, projector.signal / projector.template2);
+}
+
+double chirpGapNoise(std::span<const dsp::Complex> analytic, double up_start, double cfo_hz,
+                     const ChirpGeometry& geometry) {
+    const long long first = std::llround(up_start);
+    const auto spacing = static_cast<long long>(sweepSpacingSamples(geometry));
+    const auto sweep = static_cast<long long>(sweepSamples(geometry));
+    const auto guard = static_cast<long long>(kGapGuardSamples);
+    GapReader reader(analytic, geometry.low_hz + cfo_hz, geometry.high_hz + cfo_hz);
+    for (const long long gap : {first + sweep, first + spacing + sweep})
+        reader.add(gap + guard, gap + spacing - sweep - guard);
+    return reader.binEnergy() / static_cast<double>(kBlockSamples);
 }
 
 }  // namespace ultra::sync
