@@ -98,18 +98,27 @@ exits 2.
   frame reads its own fade, so the row's mean power ratio lies within 4 standard errors of the
   truth (judged from 20 frames), and each CFO within the multipath phantom tau k / 2 plus the
   Doppler plus 0.3 Hz (1.6 Hz on Good). A reading outside its bound goes to stderr with its seed,
-  its frame and how long before it the hearer's own key-down ended (a chirp inside its own VOX
+  its frame and how long before it the hearer's own key-down ended, both on the hearer's input
+  stream: the key-down's end on the air plus its card's input latency (a chirp inside its own VOX
   hang is partly unheard).
+- **The truth is complete or the gate fails.** A missing reading must fail the gate, never pass
+  for lack of anything to compare. Each seed is checked before the pool: one reading per frame
+  each end found, and on a passed run at least one per end (a call connects only on frames both
+  ends heard). A reading with a non-finite error or a sigma not finite and positive is invalid
+  and fails the row (a NaN fails every comparison, so a max ignores it). An empty pool is not
+  within its bounds. The SNR must have been judged (a fading row needs 20 frames).
 - **The output.** One markdown row per SNR: passed seeds, connect time (the later end's
   Connected, median and max, passed runs only), A's key-downs (until connected, or in all; every
   run counts), the seeds that failed, and the truth: frames heard, the worst SNR reading in its
   law's sigmas, the mean SNR error with its standard error, the worst CFO error, within or
-  OUTSIDE. Each failure's details (connects per end, frames found and decoded per end, whether A
-  gave up) go to stderr, for the bug report. `--require N` exits 3 when a row passed fewer than N
-  seeds or its truth is outside its bounds.
+  OUTSIDE, and what kept it from the gate (SNR not judged, invalid readings, uncovered seeds).
+  Each failure's details (connects per end, frames found and decoded per end, whether A gave up)
+  go to stderr, for the bug report. `--require N` exits 3 when a row passed fewer than N seeds, a
+  seed's truth is short, or the truth is invalid, unjudged or outside its bounds.
 - **In CI.** Two cells, one seed each (smoke checks, not the gate): -12 dB AWGN with PTT, and
   -8 dB Good with a 7.3 Hz dial offset, 100 ppm and VOX. Also `--self-test` (the row logic, the
-  truth's bounds and the parsing), two command lines that must be refused, and the AWGN cell with
+  truth's bounds, its coverage and validity: an end's readings dropped, a seed dropped, NaN SNR
+  and CFO errors, a bad sigma, an unjudged fading row; and the parsing), two command lines that must be refused, and the AWGN cell with
   its timeout set just before its connection (16.7 s), which must not count.
 
 The gate, seeds 1-20 per cell, each row one command:

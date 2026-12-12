@@ -38,6 +38,7 @@ bool snrWithin(const TruthReading& reading);
 
 struct TruthSummary {
     int frames = 0;
+    int invalid = 0;  // readings with a non-finite error, or a sigma not finite and positive
     double snr_worst_sigmas = 0.0;  // the largest |reading / truth - 1| in its law's sigmas
     double snr_mean_db = 0.0;       // the mean linear power ratio, in dB
     double snr_mean_se_db = 0.0;    // its standard error, in dB (fading's test)
@@ -46,10 +47,15 @@ struct TruthSummary {
     // mean tested against its own estimated spread needs that many (with 3 frames a "4 standard
     // errors" miss is a t with 2 degrees of freedom: 6 %).
     bool snr_judged = false;
-    bool within = true;  // every judged reading inside its bound
+    // Every reading valid, at least one, and every judged reading inside its bound. An invalid
+    // reading is outside: a NaN must not pass a bound by failing every comparison.
+    bool within = false;
 };
 
 inline constexpr int kMinFadingFrames = 20;
+
+// A reading that can be judged at all: finite errors, a finite positive sigma.
+bool validReading(const TruthReading& reading);
 
 TruthSummary judgeTruth(std::span<const TruthReading> readings, const TruthBounds& bounds);
 

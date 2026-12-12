@@ -97,6 +97,21 @@ void printHeader() {
            "|\n";
 }
 
+// The row's truth cells; the verdict names what kept it from the gate.
+void printTruth(const RowSummary& row, std::ostringstream& line) {
+    const TruthSummary& truth = row.truth;
+    line << "| " << truth.frames << " | " << std::setprecision(2) << truth.snr_worst_sigmas << "; "
+         << truth.snr_mean_db << " +- " << truth.snr_mean_se_db << " | " << truth.cfo_worst_hz
+         << " | " << (truth.within ? "within" : "OUTSIDE");
+    if (!truth.snr_judged) line << " (SNR not judged)";
+    if (truth.invalid > 0) line << " (" << truth.invalid << " invalid readings)";
+    if (!row.uncovered_seeds.empty()) line << " (uncovered seeds:";
+    for (const std::uint64_t seed : row.uncovered_seeds)
+        line << " " << seed;
+    if (!row.uncovered_seeds.empty()) line << ")";
+    line << " ";
+}
+
 void printRow(double snr, const Plan& plan, const RowSummary& row) {
     std::ostringstream line;
     line << std::fixed << std::setprecision(1) << "| " << snr << " | " << plan.fading_name << " | "
@@ -109,11 +124,7 @@ void printRow(double snr, const Plan& plan, const RowSummary& row) {
     line << row.attempts_mean << " / " << row.attempts_max << " | ";
     for (const std::uint64_t seed : row.failed_seeds)
         line << seed << " ";
-    const TruthSummary& truth = row.truth;
-    line << "| " << truth.frames << " | " << std::setprecision(2) << truth.snr_worst_sigmas << "; "
-         << truth.snr_mean_db << " +- " << truth.snr_mean_se_db << " | " << truth.cfo_worst_hz
-         << " | " << (truth.within ? "within" : "OUTSIDE")
-         << (truth.snr_judged ? "" : " (SNR not judged: < 20 frames)") << " ";
+    printTruth(row, line);
     std::cout << line.str() << "|\n" << std::flush;  // a long sweep shows each row as it ends
 }
 

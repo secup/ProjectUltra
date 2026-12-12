@@ -118,6 +118,7 @@ struct End {
     };
     std::vector<Heard> heard;           // every frame found, decoded or not
     std::vector<SampleTime> sent_ends;  // each own key-down's end on the air
+    SampleTime input_latency = 0;       // air sample j reaches this end's input stream at j + it
 
     void take(engine::StationCore& core) {
         std::array<engine::StationEvent, 16> events{};
@@ -185,8 +186,9 @@ struct Hearing {
 };
 
 // Every frame `end` heard, against its path's truth. A reading outside its bound goes to stderr
-// with its frame and how long before its chirp this end's own key-down ended: a chirp that starts
-// inside its own radio's VOX hang is partly unheard.
+// with its frame and how long before its chirp this end's own key-down ended, both in its input
+// stream (a key-down's end on the air reaches it the card's input latency later): a chirp that
+// starts inside its own radio's VOX hang is partly unheard.
 void addReadings(const End& end, const Hearing& hearing, std::vector<TruthReading>& out) {
     const double sigma =
         sync::chirpSnrReadingSigma(sync::kWideChirp, std::pow(10.0, hearing.truth.snr_db / 10.0));
@@ -196,12 +198,14 @@ void addReadings(const End& end, const Hearing& hearing, std::vector<TruthReadin
             .snr_sigma = sigma,
             .cfo_error_hz = heard.evidence.cfo_hz - cfoTruthHz(hearing.truth)};
         out.push_back(reading);
-        if (std::abs(reading.cfo_error_hz) <= hearing.bounds.cfo_hz &&
+        if (validReading(reading) && std::abs(reading.cfo_error_hz) <= hearing.bounds.cfo_hz &&
             (hearing.bounds.fading || snrWithin(reading)))
             continue;
         SampleTime own_end = -1;
-        for (const SampleTime sent_end : end.sent_ends)
-            if (sent_end <= heard.evidence.start) own_end = sent_end;
+        for (const SampleTime sent_end : end.sent_ends) {
+            const SampleTime heard_end = sent_end + end.input_latency;
+            if (heard_end <= heard.evidence.start) own_end = heard_end;
+        }
         std::cerr << "  truth, seed " << hearing.seed << ": " << hearing.name << " heard a "
                   << (heard.decoded ? "decoded" : "failed") << " frame at " << heard.evidence.start
                   << " (modulation " << static_cast<int>(heard.modulation) << ", strength "
@@ -227,6 +231,8 @@ RunResult runConnect(const Cell& cell, std::uint64_t seed) {
     (void)a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{}));
     End end_a;
     End end_b;
+    end_a.input_latency = stationKeying(configs[0].keying, configs[0].card).input_latency;
+    end_b.input_latency = stationKeying(configs[1].keying, configs[1].card).input_latency;
     const SampleTime limit = samplesOf(cell.timeout_s);
     while (air.now() < limit && !(end_a.connected && end_b.connected) && !end_a.failed) {
         air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
@@ -236,9 +242,9 @@ RunResult runConnect(const Cell& cell, std::uint64_t seed) {
     RunResult result = resultOf(end_a, end_b, configs[0].card.clock_ppm, configs[1].card.clock_ppm);
     const TruthBounds bounds = truthBounds(cell.fading);
     addReadings(end_a, {.name = "A", .seed = seed, .truth = air.truth(1, 0), .bounds = bounds},
-                result.readings);
+                result.readings[0]);
     addReadings(end_b, {.name = "B", .seed = seed, .truth = air.truth(0, 1), .bounds = bounds},
-                result.readings);
+                result.readings[1]);
     return result;
 }
 

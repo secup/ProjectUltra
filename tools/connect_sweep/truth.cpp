@@ -35,13 +35,20 @@ TruthBounds truthBounds(const std::optional<sim::FadingProfile>& fading) {
 }
 
 bool snrWithin(const TruthReading& reading) {
-    return sigmasOff(reading) <= kTruthSigmas;
+    return validReading(reading) && sigmasOff(reading) <= kTruthSigmas;
+}
+
+bool validReading(const TruthReading& reading) {
+    return std::isfinite(reading.snr_error_db) && std::isfinite(reading.cfo_error_hz) &&
+           std::isfinite(reading.snr_sigma) && reading.snr_sigma > 0.0;
 }
 
 TruthSummary judgeTruth(std::span<const TruthReading> readings, const TruthBounds& bounds) {
     TruthSummary summary;
     summary.frames = static_cast<int>(readings.size());
-    if (readings.empty()) return summary;
+    summary.invalid = static_cast<int>(std::ranges::count_if(
+        readings, [](const TruthReading& reading) { return !validReading(reading); }));
+    if (readings.empty() || summary.invalid > 0) return summary;
     double sum = 0.0;
     double sum_squares = 0.0;
     for (const TruthReading& reading : readings) {

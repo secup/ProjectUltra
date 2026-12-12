@@ -4,6 +4,7 @@
 // B, each a StationCore behind its own virtual sound card and radio, and the run ends when both
 // are connected, when A gives up, or at the timeout.
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -33,8 +34,9 @@ struct RunResult {
     int a_decoded = 0;
     int b_found = 0;
     int b_decoded = 0;
-    bool call_failed = false;            // A gave up after its attempts
-    std::vector<TruthReading> readings;  // every frame either end heard, against its path's truth
+    bool call_failed = false;  // A gave up after its attempts
+    // Every frame each end heard, against its path's truth: [0] A's, [1] B's. One per frame found.
+    std::array<std::vector<TruthReading>, 2> readings;
 };
 
 RunResult runConnect(const Cell& cell, std::uint64_t seed);
