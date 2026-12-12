@@ -1,0 +1,79 @@
+#pragma once
+
+// The channel server: every station's radio and sound card, and a path for every pair that hears
+// each other, stepped together on the air's master sample clock. Deterministic per seed and as
+// fast as the machine runs (docs/design/sim.md).
+//
+// Each sample: every card plays its station's audio and PTT line; keying decides what reaches the
+// air and who is deaf; every sender's transmitter makes its analytic signal once; each receiver
+// sums the paths that reach it, adds its noise floor, and its card hears the result.
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "base/sample_time.hpp"
+#include "sim/card.hpp"
+#include "sim/keying.hpp"
+#include "sim/path.hpp"
+#include "sim/receiver.hpp"
+#include "sim/transmitter.hpp"
+
+namespace ultra::sim {
+
+struct StationConfig {
+    CardConfig card;
+    KeyingConfig keying;
+    TransmitterConfig transmitter;
+    ReceiverConfig receiver;     // its noise_sigma must be above 0 for any pair into it
+    double dial_error_hz = 0.0;  // how far this radio's dial sits above the true frequency
+};
+
+// One sender heard by one receiver. Pairs not listed do not hear each other.
+struct PairConfig {
+    std::size_t from = 0;
+    std::size_t to = 0;
+    double snr_db = 0.0;  // the sender's output PEP over the receiver's noise in 3 kHz
+    std::optional<FadingProfile> fading = std::nullopt;
+};
+
+class Air {
+   public:
+    // clients[i] is station i's software; it must outlive the Air.
+    Air(std::span<const StationConfig> stations, std::span<const PairConfig> pairs,
+        std::span<CardClient* const> clients, std::uint64_t seed);
+    ~Air();
+    Air(const Air&) = delete;
+    Air& operator=(const Air&) = delete;
+
+    // Advances the air by `samples` master-clock samples.
+    void run(SampleTime samples);
+
+    SampleTime now() const { return now_; }
+
+    // The true path from one station to another, for truth tests; nullptr if they don't hear
+    // each other.
+    const Path* path(std::size_t from, std::size_t to) const;
+
+    const VirtualCard& card(std::size_t station) const;
+
+   private:
+    struct Station;
+    struct Link {
+        std::size_t from;
+        std::size_t to;
+        Path path;
+    };
+
+    void runBlock(std::size_t samples);
+
+    std::vector<std::unique_ptr<Station>> stations_;
+    std::vector<Link> links_;
+    std::size_t block_;
+    SampleTime now_ = 0;
+};
+
+}  // namespace ultra::sim

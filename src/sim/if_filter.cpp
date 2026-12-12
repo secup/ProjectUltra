@@ -67,8 +67,9 @@ std::vector<dsp::Complex> ifFilterTaps(const IfFilterConfig& config, double samp
     const double f2 = config.high_hz / sample_rate_hz;
     std::vector<dsp::Complex> taps = windowedBandTaps(length, f1, f2, beta);
     while (ifFilterWorstError(taps, config, sample_rate_hz) > limit_error) {
+        assert(length < length_limit && "the design cannot keep its promise");
+        if (length >= length_limit) break;
         length += 2;
-        assert(length <= length_limit);
         taps = windowedBandTaps(length, f1, f2, beta);
     }
     return taps;

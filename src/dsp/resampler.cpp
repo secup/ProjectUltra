@@ -57,8 +57,9 @@ std::size_t resamplerHalfWidth(const ResamplerDesign& design, double sample_rate
     const std::size_t limit = 2 * half_width + 2;
     const double error_limit = std::pow(10.0, -design.error_db / 20.0);
     while (resamplerWorstError(half_width, design, sample_rate_hz) > error_limit) {
+        assert(half_width < limit && "the design cannot keep its promise");
+        if (half_width >= limit) break;
         ++half_width;
-        assert(half_width <= limit);
     }
     return half_width;
 }
