@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "phy/soft_bits.hpp"
 
 namespace ultra::rx {
@@ -29,23 +30,31 @@ class CopyCombiner {
     // nullopt when none does.
     std::optional<JoinedCopies> join(std::size_t shape, const phy::SoftSymbols& symbols,
                                      std::span<const float> llrs) const;
-    // Keeps a refused reception, dropping the shape's oldest beyond kHeldCopies.
-    void hold(std::size_t shape, phy::SoftSymbols symbols, std::vector<float> llrs);
+    // Keeps a refused reception whose chirp started at `start`, dropping the shape's oldest beyond
+    // kHeldCopies.
+    void hold(std::size_t shape, SampleTime start, phy::SoftSymbols symbols,
+              std::vector<float> llrs);
     // Forgets the held receptions a decoded join used.
     void forget(std::span<const std::size_t> held_ids);
+    // Forgets the receptions whose chirp started before `from`.
+    void forgetBefore(SampleTime from);
 
     // Refused receptions kept per shape. Each further copy adds less (two give up to 3 dB, four
     // 6 dB) while every held one costs a match test per failure, and a call that is not through
     // after four sends of its Connect is better retried by its operator.
     static constexpr std::size_t kHeldCopies = 3;
-    // Different frames reach this z with probability 1e-4 (the N(0, 1) tail): a false match
-    // wastes one decode, and the CRC still judges what is decoded.
+    // Independent codewords reach this z with probability 1e-4 (the N(0, 1) tail). Frames that
+    // share structure match far more often: two Connects of one pair that differ in their seq
+    // agree on 896 of 1296 air bits and read z about 0.38 times a true copy's (docs/design/rx.md).
+    // A match only proposes a join: the CRC judges what is decoded, and receptions refused under
+    // an earlier acceptance are forgotten when it changes (RobustReceiver::setAcceptance).
     static constexpr double kMatchZ = 3.72;
 
    private:
     struct Held {
         std::size_t id;
         std::size_t shape;
+        SampleTime start;
         phy::SoftSymbols symbols;
         std::vector<float> llrs;
     };
