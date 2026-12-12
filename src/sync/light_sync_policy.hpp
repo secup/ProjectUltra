@@ -13,8 +13,8 @@ namespace sync {
 namespace signal_policy {
 
 // LIGHT-LTS ACCEPTANCE (SyncController::detectConnectedLightSync, ::detectFullAnchorFallback). The
-// statistic is OFDMChirpWaveform::detectDataSync's score on the two-symbol light LTS: a Zadoff-Chu
-// pair on every carrier, the same for every rung. Its noise law (ltsPairNoiseExceedance: occupied
+// statistic is OFDMChirpWaveform::detectDataSync's score on the two-symbol light LTS: its designed
+// cell on every carrier, the same for every rung (never clipped since 2026-12-12, INV-OFDM-LTS-CREST-001). Its noise law (ltsPairNoiseExceedance: occupied
 // band x symbol time, the window's length) and its value on a real frame (the LTS's SNR, the
 // channel) do not depend on the data constellation, and nothing here does: the rule depends only
 // on the window the score was searched in.

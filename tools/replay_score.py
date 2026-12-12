@@ -222,7 +222,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--build", default=os.path.join(ROOT, "build"))
     ap.add_argument("--corpus", default=os.environ.get("ULTRA_REPLAY_CORPUS",
-                                                       "~/Projects/ultra-replay-corpus"))
+                                                       "~/Projects/ultra-replay-corpus-2026-12-12"))
     ap.add_argument("--out")
     ap.add_argument("-j", "--jobs", type=int, default=2)
     ap.add_argument("--case", action="append")

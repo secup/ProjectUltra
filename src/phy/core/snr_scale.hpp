@@ -89,51 +89,55 @@ inline constexpr float kNarrowChirpControl = -0.47f;
 inline constexpr float kNarrowTrainingControl = -6.05f;
 
 // OFDM LTS span, dB under A^2 / 2, per rung, wideband (59 carriers) and 500 Hz (21 carriers), on the
-// production TX (peak control on): CTest SnrTruthOfdm, four warm bursts of different payloads, each
-// level within ~0.1 dB across bursts, anchored or chirpless, of 1 to 16 frames (the clip is referenced
-// to the OFDM symbols alone, INV-TX-CLIP-REFERENCE-001; the LTS pair leaves it exact,
-// INV-TX-LTS-REPEAT-001). Taken over the LTS symbols' BODIES, the meter's FFT windows: the LTS is one
-// fixed sequence whose CP carries less than its body's power, so the CP-inclusive span sat 0.1-0.3 dB
-// lower and the channel SNR read that much high (BUG-OFDM-LTS-LEVEL-CP). 2026-12-11.
+// production TX (peak control on): CTest SnrTruthOfdm, eight warm bursts of different payloads per rung
+// (sd 0.02-0.06 dB), anchored or chirpless, of 1 to 16 frames (the clip is referenced to the OFDM
+// symbols alone, INV-TX-CLIP-REFERENCE-001; the LTS is not clipped and leaves at the clipped data's
+// Bussgang gain, INV-TX-LTS-UNCLIPPED-001, so it sits 0.2-0.3 dB under the data's power at the QPSK
+// rungs - their clip's distortion power - and within 0.1 dB at the dense ones). Taken over the LTS
+// symbols' BODIES, the meter's FFT windows (BUG-OFDM-LTS-LEVEL-CP: the old LTS's CP carried less than
+// its body's power). Re-measured 2026-12-12 for the low-crest LTS (INV-OFDM-LTS-CREST-001): the LTS
+// 0.65-1.0 dB lower at the QPSK / 8PSK rungs (it was clipped less than the data and sat above them),
+// the data within 0.07 dB.
 struct OfdmLevel {
     Modulation mod;
     CodeRate rate;
     float wide, narrow;
 };
 inline constexpr std::array<OfdmLevel, 12> kOfdmLts{{
-    {Modulation::QPSK, CodeRate::R1_4, -3.19f, -2.38f},
-    {Modulation::QPSK, CodeRate::R1_2, -3.16f, -2.57f},
-    {Modulation::QPSK, CodeRate::R2_3, -3.22f, -2.57f},
-    {Modulation::QPSK, CodeRate::R3_4, -3.71f, -3.02f},
-    {Modulation::QAM8, CodeRate::R2_3, -4.27f, -3.53f},
-    {Modulation::QAM8, CodeRate::R3_4, -4.26f, -3.55f},
-    {Modulation::QAM16, CodeRate::R1_2, -5.00f, -4.23f},
-    {Modulation::QAM16, CodeRate::R2_3, -4.95f, -4.22f},
-    {Modulation::QAM16, CodeRate::R3_4, -4.96f, -4.22f},
-    {Modulation::QAM32, CodeRate::R2_3, -5.74f, -5.10f},
-    {Modulation::QAM64, CodeRate::R2_3, -6.72f, -6.08f},
-    {Modulation::QAM64, CodeRate::R3_4, -6.72f, -6.15f},
+    {Modulation::QPSK, CodeRate::R1_4, -3.85f, -3.17f},
+    {Modulation::QPSK, CodeRate::R1_2, -4.16f, -3.43f},
+    {Modulation::QPSK, CodeRate::R2_3, -4.18f, -3.43f},
+    {Modulation::QPSK, CodeRate::R3_4, -4.50f, -3.77f},
+    {Modulation::QAM8, CodeRate::R2_3, -4.92f, -4.19f},
+    {Modulation::QAM8, CodeRate::R3_4, -4.91f, -4.23f},
+    {Modulation::QAM16, CodeRate::R1_2, -5.47f, -4.76f},
+    {Modulation::QAM16, CodeRate::R2_3, -5.45f, -4.74f},
+    {Modulation::QAM16, CodeRate::R3_4, -5.46f, -4.77f},
+    {Modulation::QAM32, CodeRate::R2_3, -6.09f, -5.44f},
+    {Modulation::QAM64, CodeRate::R2_3, -6.89f, -6.21f},
+    {Modulation::QAM64, CodeRate::R3_4, -6.90f, -6.25f},
 }};
 // A linear TX (ULTRA_PEAK_CONTROL=0, a test arm): the burst's own random crest sets its level, the same
 // for every constellation (OFDM symbols are Gaussian-like): the mean over 48 bursts per geometry (LTS
-// bodies); one burst scatters ~0.5 dB around it (and longer bursts sit lower).
+// bodies); one burst scatters ~0.5 dB around it (and longer bursts sit lower). Unchanged to 0.01 dB by
+// the low-crest LTS (2026-12-12): the data sets a linear burst's peak.
 inline constexpr float kOfdmLtsLinearWide = -10.16f;
 inline constexpr float kOfdmLtsLinearNarrow = -9.70f;
 // OFDM data span, dB under A^2 / 2, the same measurement (CTest SnrTruthOfdm's level table, data-CE):
 // the denser the constellation, the further peak control backs its data off the peak.
 inline constexpr std::array<OfdmLevel, 12> kOfdmData{{
-    {Modulation::QPSK, CodeRate::R1_4, -3.64f, -2.97f},
-    {Modulation::QPSK, CodeRate::R1_2, -3.95f, -3.29f},
-    {Modulation::QPSK, CodeRate::R2_3, -3.99f, -3.27f},
-    {Modulation::QPSK, CodeRate::R3_4, -4.38f, -3.68f},
-    {Modulation::QAM8, CodeRate::R2_3, -4.82f, -4.14f},
-    {Modulation::QAM8, CodeRate::R3_4, -4.82f, -4.16f},
-    {Modulation::QAM16, CodeRate::R1_2, -5.46f, -4.77f},
-    {Modulation::QAM16, CodeRate::R2_3, -5.44f, -4.75f},
-    {Modulation::QAM16, CodeRate::R3_4, -5.42f, -4.76f},
-    {Modulation::QAM32, CodeRate::R2_3, -6.11f, -5.47f},
-    {Modulation::QAM64, CodeRate::R2_3, -6.94f, -6.28f},
-    {Modulation::QAM64, CodeRate::R3_4, -6.90f, -6.29f},
+    {Modulation::QPSK, CodeRate::R1_4, -3.58f, -2.92f},
+    {Modulation::QPSK, CodeRate::R1_2, -3.94f, -3.24f},
+    {Modulation::QPSK, CodeRate::R2_3, -3.95f, -3.25f},
+    {Modulation::QPSK, CodeRate::R3_4, -4.33f, -3.66f},
+    {Modulation::QAM8, CodeRate::R2_3, -4.84f, -4.14f},
+    {Modulation::QAM8, CodeRate::R3_4, -4.82f, -4.15f},
+    {Modulation::QAM16, CodeRate::R1_2, -5.45f, -4.75f},
+    {Modulation::QAM16, CodeRate::R2_3, -5.43f, -4.74f},
+    {Modulation::QAM16, CodeRate::R3_4, -5.43f, -4.75f},
+    {Modulation::QAM32, CodeRate::R2_3, -6.13f, -5.47f},
+    {Modulation::QAM64, CodeRate::R2_3, -6.93f, -6.27f},
+    {Modulation::QAM64, CodeRate::R3_4, -6.90f, -6.28f},
 }};
 inline constexpr float kOfdmDataLinearWide = -10.21f;
 inline constexpr float kOfdmDataLinearNarrow = -9.71f;

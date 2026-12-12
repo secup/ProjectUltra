@@ -10,6 +10,7 @@
 #include "demodulator_impl.hpp"
 #include "demodulator_constants.hpp"
 #include "pilot_pattern.hpp"
+#include "lts_sequence.hpp"
 
 namespace ultra {
 
@@ -60,8 +61,8 @@ void OFDMDemodulator::Impl::activateCarrierPattern(size_t symbol_index) {
 }
 
 void OFDMDemodulator::Impl::generateSequences() {
-    // Zadoff-Chu LTS sequence (the modulator's generateTrainingSymbols places the same one)
-    sync_sequence = ofdm_pilots::ltsSequence(config.num_carriers);
+    // The LTS cells of every logical carrier (the modulator's generateTrainingSymbols places them)
+    lts_cells = ofdm_pilots::ltsCells(config.num_carriers);
 
     LOG_DEMOD(DEBUG, "Demod pilot config: %zu pilots, %zu data carriers",
               pilot_carrier_indices.size(), data_carrier_indices.size());

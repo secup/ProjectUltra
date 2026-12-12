@@ -226,7 +226,7 @@ struct ModemEngine::TxFramePlan {
     bool handshake_frame = false;
     size_t mcdpsk_chirp_span = 0;
     std::vector<peak_control::SampleRange> ofdm_chirp_spans;  // in the encoded frame's samples
-    std::vector<peak_control::RepeatPair> ofdm_lts_repeats;   // the same
+    std::vector<peak_control::SampleRange> ofdm_lts_spans;   // the same
 };
 
 // One frame's transmit audio: the waveform, constellation and rate it goes out on, then the
@@ -478,7 +478,7 @@ std::vector<float> ModemEngine::encodeTxFrame(const Bytes& data, TxFramePlan& pl
     }
     plan.mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
     plan.ofdm_chirp_spans = streaming_encoder_->takeOfdmChirpSpans();
-    plan.ofdm_lts_repeats = streaming_encoder_->takeOfdmLtsRepeats();
+    plan.ofdm_lts_spans = streaming_encoder_->takeOfdmLtsSpans();
     return samples;
 }
 
@@ -560,7 +560,7 @@ std::vector<float> ModemEngine::shapeTxFrameAudio(const std::vector<float>& samp
         not_reference.push_back({0, lead_in_samples});
         applyOfdmPeakControl(processed, streaming_encoder_->lastFrameModulation(),
                              streaming_encoder_->lastFrameCodeRate(), not_reference,
-                             offsetRepeats(plan.ofdm_lts_repeats, lead_in_samples));
+                             offsetSpans(plan.ofdm_lts_spans, lead_in_samples));
     }
     liftMcDpskChirpToBurstPeak(processed, plan.mcdpsk_chirp_span, lead_in_samples);
     liftChirpSpansToBurstPeak(processed, ofdm_chirps);
@@ -678,13 +678,13 @@ std::vector<float> ModemEngine::transmitBurst(
     std::vector<float> samples;
     size_t mcdpsk_chirp_span = 0;
     std::vector<peak_control::SampleRange> ofdm_chirp_spans;
-    std::vector<peak_control::RepeatPair> ofdm_lts_repeats;
+    std::vector<peak_control::SampleRange> ofdm_lts_spans;
     try {
         samples = streaming_encoder_->encodeBurstLight(frame_data_list,
                                                         anchor_options);
         mcdpsk_chirp_span = streaming_encoder_->takeMcDpskChirpSpan();
         ofdm_chirp_spans = streaming_encoder_->takeOfdmChirpSpans();
-        ofdm_lts_repeats = streaming_encoder_->takeOfdmLtsRepeats();
+        ofdm_lts_spans = streaming_encoder_->takeOfdmLtsSpans();
     } catch (const std::exception& e) {
         LOG_MODEM(ERROR, "[%s] TX Burst: encodeBurstLight THREW '%s' (frames=%zu, cw=%d, mod=%s, rate=%s) — TX aborted, no samples",
                   log_prefix_.c_str(), e.what(), frame_data_list.size(),
@@ -748,7 +748,7 @@ std::vector<float> ModemEngine::transmitBurst(
     if (protocol::isOFDMMode(waveform_mode_)) {
         auto not_reference = ofdm_chirps;
         not_reference.push_back({0, lead_in_samples});  // the T/R silence and its settling fill
-        applyPeakControl(processed, not_reference, offsetRepeats(ofdm_lts_repeats, lead_in_samples));
+        applyPeakControl(processed, not_reference, offsetSpans(ofdm_lts_spans, lead_in_samples));
     } else {
         applyPeakControl(processed);  // MC-DPSK: its curve was measured on whole bursts
     }
@@ -782,7 +782,7 @@ std::vector<float> ModemEngine::transmitBurst(
 // GUI 11 cases +14 %: AWGN 6 dB +56 %, Good 10 +60 %, Moderate 15 +42 %, none lower).
 void ModemEngine::applyPeakControl(std::vector<float>& samples,
                                    const std::vector<peak_control::SampleRange>& not_reference,
-                                   const std::vector<peak_control::RepeatPair>& repeats) const {
+                                   const std::vector<peak_control::SampleRange>& lts_spans) const {
     if (!peak_control::enabled()) return;
     // MC-DPSK data bursts on the session geometry the curve was measured on (8 carriers, 1024-sample
     // symbols, 500-2500 Hz); other MC-DPSK profiles (narrowband 4-carrier) stay linear.
@@ -811,16 +811,16 @@ void ModemEngine::applyPeakControl(std::vector<float>& samples,
     if (waveform_mode_ == protocol::WaveformMode::OFDM_NARROW) {
         // The narrowband burst gets the wideband rung headroom on its own band (config_ is the
         // narrowband geometry here): the 21-carrier crest is the same Gaussian-like tail.
-        applyOfdmPeakControl(samples, data_modulation_, data_code_rate_, not_reference, repeats);
+        applyOfdmPeakControl(samples, data_modulation_, data_code_rate_, not_reference, lts_spans);
         return;
     }
     if (waveform_mode_ != protocol::WaveformMode::OFDM_CHIRP) return;
-    applyOfdmPeakControl(samples, data_modulation_, data_code_rate_, not_reference, repeats);
+    applyOfdmPeakControl(samples, data_modulation_, data_code_rate_, not_reference, lts_spans);
 }
 
 void ModemEngine::applyOfdmPeakControl(std::vector<float>& samples, Modulation mod, CodeRate rate,
                                        const std::vector<peak_control::SampleRange>& not_reference,
-                                       const std::vector<peak_control::RepeatPair>& repeats) const {
+                                       const std::vector<peak_control::SampleRange>& lts_spans) const {
     if (!peak_control::enabled() || !ofdm_link_adaptation::isCoherentModulation(mod)) return;
     const uint8_t rung = protocol::coherentRungIndexFor(mod, rate);
     if (rung == protocol::kRungIdxNone) return;
@@ -831,7 +831,7 @@ void ModemEngine::applyOfdmPeakControl(std::vector<float>& samples, Modulation m
     const float hi = ofdm_pilots::carrierFrequencyHzForLogical(config_, config_.num_carriers - 1) +
                      3.0f * df;
     const auto r = peak_control::apply(samples, choice.h_db, static_cast<float>(config_.sample_rate),
-                                       lo, hi, not_reference, repeats);
+                                       lo, hi, not_reference, lts_spans);
     if (r.applied) {
         LOG_MODEM(INFO, "[%s] Peak control %s %s: h=%.0f dB crest %.2f -> %.2f dB (predicted %+.2f dB, D %.1f dB)",
                   log_prefix_.c_str(), modulationToString(mod), codeRateToString(rate),
@@ -1041,15 +1041,6 @@ void ModemEngine::liftMcDpskChirpToBurstPeak(std::vector<float>& burst, size_t c
               20.0f * std::log10(gain));
 }
 
-std::vector<peak_control::RepeatPair> ModemEngine::offsetRepeats(
-    const std::vector<peak_control::RepeatPair>& pairs, size_t offset) {
-    std::vector<peak_control::RepeatPair> out = pairs;
-    for (auto& p : out) {
-        p.src += offset;
-        p.dst += offset;
-    }
-    return out;
-}
 
 std::vector<peak_control::SampleRange> ModemEngine::offsetSpans(
     const std::vector<peak_control::SampleRange>& spans, size_t offset) {

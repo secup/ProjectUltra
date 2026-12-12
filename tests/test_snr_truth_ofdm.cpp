@@ -838,8 +838,8 @@ void runBurst(const Family& f, float noise_db, uint32_t seed, std::mt19937& rng)
         std::fflush(stdout);
     }
     if (noise_db <= kFloorNoiseDb + 1.0) {
-        // The transmitter's LTS pairs (INV-TX-LTS-REPEAT-001): each frame's two training symbols
-        // leave the TX as one repeated waveform (a group-start marker's negated), so the LTS meter's
+        // The transmitter's LTS pairs (INV-TX-LTS-UNCLIPPED-001): each frame's two training symbols
+        // leave the TX as the modulator's repeated waveform (a group-start marker's negated), so the LTS meter's
         // difference holds the channel's noise alone. Pair SDR = symbol power over the power of the
         // symbols' difference, over each symbol's FFT window on the clean render - placed kEarly
         // samples into the CP, as a receiver places it: the locator's correlation peak on a clipped
@@ -1036,7 +1036,10 @@ void txLevels(const std::vector<Family>& fams) {
                 std::string where = "outside";
                 for (size_t j = 0; j < bs.lts.size(); ++j) {
                     if (at >= bs.lts[j].begin && at < bs.lts[j].end) where = "LTS " + std::to_string(j);
-                    if (at >= bs.data[j].begin && at < bs.data[j].end) where = "data " + std::to_string(j);
+                    if (at >= bs.data[j].begin && at < bs.data[j].end) {
+                        where = "data " + std::to_string(j) + " (+" + std::to_string(at - bs.data[j].begin) + " / -" +
+                                std::to_string(bs.data[j].end - at) + ")";
+                    }
                 }
                 if (at < bs.lts.front().begin) where = "before frame 0";
                 std::printf("    burst %d: desc %d, %zu frames, peak %.3f at %s; LTS levels", b, bs.has_desc ? 1 : 0,
@@ -1236,7 +1239,7 @@ int main() {
         const double s_level = linear_tx ? 0.5 : 0.0;
         judge(fam, "channel", -60.0, 80.0, 1.0, std::sqrt(s_meter * s_meter + s_level * s_level));
     }
-    // The LTS pairs leave the transmitter as repeats (INV-TX-LTS-REPEAT-001): the meter's noise-free
+    // The LTS pairs leave the transmitter as repeats (INV-TX-LTS-UNCLIPPED-001): the meter's noise-free
     // floor is the pair SDR, which must sit well above the meter's certified range (+40 dB).
     for (const auto& [fam, v] : g_lts_pair_sdr) {
         if (v.empty()) continue;

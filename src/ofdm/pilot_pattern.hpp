@@ -136,21 +136,7 @@ inline bool isPilotLogical(const ModemConfig& config,
     return false;
 }
 
-// The LTS training sequence: a Zadoff-Chu sequence (root u = 1, coprime with every length) of
-// num_carriers elements, for its autocorrelation. The modulator places element i % N on data carrier
-// i of each LTS symbol (OFDMModulator::generateTrainingSymbols) and the demodulator estimates the
-// channel against the same sequence (OFDMDemodulator::Impl::estimateChannelFromLTS).
-inline std::vector<Complex> ltsSequence(size_t num_carriers) {
-    size_t N = num_carriers;
-    size_t u = 1;  // Root index (coprime with N)
-
-    std::vector<Complex> sync_sequence(N);
-    for (size_t n = 0; n < N; ++n) {
-        float phase = -M_PI * u * n * (n + 1) / N;
-        sync_sequence[n] = Complex(std::cos(phase), std::sin(phase));
-    }
-    return sync_sequence;
-}
+// The LTS training symbol's cells: ofdm_pilots::ltsCells (lts_sequence.hpp, INV-OFDM-LTS-CREST-001).
 
 inline Complex pilotSymbolForLogical(size_t logical) {
     // Deterministic BPSK pilots keyed by logical carrier. Scattered pilots move

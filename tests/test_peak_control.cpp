@@ -167,10 +167,11 @@ int main() {
         for (size_t i = 20000; i < 24000; ++i) gap_silent = gap_silent && x[i] == 0.0f;
         check(rr.applied && gap_silent, "an internal silent gap stays exact zeros");
     }
-    // A training pair the receiver measures noise on by repetition (INV-TX-LTS-REPEAT-001): through
-    // the clip each copy catches the band limit's ringing from different neighbours, so without care
-    // the two differ; with the pair declared they leave the clip identical (a marker pair negated),
-    // and the band stays clean.
+    // A training pair the receiver takes as its reference (INV-TX-LTS-UNCLIPPED-001): through the
+    // clip each copy is clipped and catches the band limit's ringing from different neighbours, so
+    // without care the two differ and neither is what the modulator made; declared unclipped they
+    // leave the clip as the input had them (an exact repeat, a marker pair negated), and the band
+    // stays clean.
     {
         constexpr size_t kSym = 1120, kBody = 1024, kCp = kSym - kBody;
         auto bandNoise = [](size_t n, uint32_t seed) {
@@ -204,16 +205,30 @@ int main() {
             auto plain = x;
             pc::apply(plain, 1.0f, 48000.0f, 250.0f, 2750.0f);
             auto rep = x;
-            const std::vector<pc::RepeatPair> pairs = {{src, src + kSym, kSym, sign, 1500.0f}};
-            const auto rr = pc::apply(rep, 1.0f, 48000.0f, 250.0f, 2750.0f, {}, pairs);
+            const std::vector<pc::SampleRange> spans = {{src, src + 2 * kSym}};
+            const auto rr = pc::apply(rep, 1.0f, 48000.0f, 250.0f, 2750.0f, {}, spans);
             const double sdr_plain = pairSdr(plain), sdr_rep = pairSdr(rep);
-            std::printf("  LTS-like pair (%s): SDR %.1f dB through the clip, %.1f dB declared\n",
-                        sign > 0 ? "repeated" : "negated", sdr_plain, sdr_rep);
+            // The declared span against the input, up to its level (matched to the clipped samples').
+            double xy = 0, xx = 0;
+            for (size_t i = 0; i < 2 * kSym; ++i) {
+                xy += double(x[src + i]) * rep[src + i];
+                xx += double(x[src + i]) * x[src + i];
+            }
+            const double gain = xy / std::max(xx, 1e-30);
+            double e_in = 0, d_in = 0;
+            for (size_t i = 0; i < 2 * kSym; ++i) {
+                e_in += gain * gain * double(x[src + i]) * x[src + i];
+                d_in += (double(rep[src + i]) - gain * x[src + i]) * (double(rep[src + i]) - gain * x[src + i]);
+            }
+            const double sdr_input = 10.0 * std::log10(e_in / std::max(d_in, 1e-30));
+            std::printf("  LTS-like pair (%s): pair SDR %.1f dB through the clip, %.1f dB declared; declared vs input %.1f dB\n",
+                        sign > 0 ? "repeated" : "negated", sdr_plain, sdr_rep, sdr_input);
             check(rr.applied && sdr_rep > 60.0, "a declared training pair leaves the clip an exact repeat");
+            check(sdr_input > 60.0, "a declared training pair leaves the clip as the input had it (up to its level)");
             check(sdr_plain < sdr_rep, "(the undeclared pair does not: the test sees the clip's difference)");
-            // The copy's ends meet their neighbours with a one-sample step about the clip's
-            // distortion in size: energy outside the band over the signal (Welch, Hann 4096, so the
-            // tones' own leakage stays put) stays under -40 dB of the in-band energy.
+            // The declared span leaves with its own edges - here the abrupt starts of independent tone
+            // blocks, as raw as an OFDM symbol boundary - so the band is judged against the input's:
+            // the clip adds nothing outside it (Welch, Hann 4096, so the tones' own leakage stays put).
             auto oobDb = [&](const std::vector<float>& y) {
                 constexpr size_t W = 4096;
                 double in = 0, out = 0;
@@ -230,9 +245,10 @@ int main() {
                 }
                 return 10 * std::log10(out / in);
             };
-            const double oob_plain = oobDb(plain), oob_rep = oobDb(rep);
-            std::printf("    out-of-band / in-band %.1f dB declared, %.1f dB plain\n", oob_rep, oob_plain);
-            check(oob_rep < -40.0, "the declared pair keeps the band (< -40 dB outside)");
+            const double oob_plain = oobDb(plain), oob_rep = oobDb(rep), oob_in = oobDb(x);
+            std::printf("    out-of-band / in-band %.1f dB declared, %.1f dB plain, %.1f dB the input\n", oob_rep,
+                        oob_plain, oob_in);
+            check(oob_rep < oob_in, "the declared pair adds nothing outside the band to the input's own edges");
         }
     }
     std::printf("%s\n", g_fail ? "FAILED" : "ALL PASSED");

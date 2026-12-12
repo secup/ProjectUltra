@@ -1067,14 +1067,14 @@ private:
     // airtime unchanged); see StreamingEncoder::settlingLeadInFill.
     // not_reference: samples outside the waveform's own symbols (an OFDM burst's chirps, the
     // lead-in), left out of the clip's level reference (INV-TX-CLIP-REFERENCE-001).
-    // repeats: the OFDM LTS pairs left exact repeats by the clip (INV-TX-LTS-REPEAT-001).
+    // lts_spans: the OFDM LTS pairs, left unclipped (INV-TX-LTS-UNCLIPPED-001).
     void applyPeakControl(std::vector<float>& samples,
                           const std::vector<peak_control::SampleRange>& not_reference = {},
-                          const std::vector<peak_control::RepeatPair>& repeats = {}) const;
+                          const std::vector<peak_control::SampleRange>& lts_spans = {}) const;
     // The wideband coherent OFDM clip at the headroom of rung (mod, rate).
     void applyOfdmPeakControl(std::vector<float>& samples, Modulation mod, CodeRate rate,
                               const std::vector<peak_control::SampleRange>& not_reference = {},
-                              const std::vector<peak_control::RepeatPair>& repeats = {}) const;
+                              const std::vector<peak_control::SampleRange>& lts_spans = {}) const;
     void applyControlPeakControl(std::vector<float>& samples) const;
     // INV-MCDPSK-CHIRP-PEAK-001: the final MC-DPSK burst's leading dual chirp (chirp_span samples
     // after the lead-in) at the peak of the rest of the burst, then the burst back at the transmit
@@ -1089,8 +1089,6 @@ private:
     // The OFDM chirp spans in the shaped audio and the clip's non-reference set (chirps + lead-in).
     static std::vector<peak_control::SampleRange> offsetSpans(
         const std::vector<peak_control::SampleRange>& spans, size_t offset);
-    static std::vector<peak_control::RepeatPair> offsetRepeats(
-        const std::vector<peak_control::RepeatPair>& pairs, size_t offset);
     // lead_in_samples_out: where the signal starts in the returned burst (the chirp lift's origin).
     std::vector<float> postProcessTx(const std::vector<float>& samples,
                                      int lead_in_ms = -1, int tail_ms = -1,

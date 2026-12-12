@@ -17,7 +17,7 @@
 #       sample count), ACK/NACK, group sequence, frame mask, rate hint, rung command, drive
 #       advisory, move epoch, symbol length, Hamming-corrected blocks. No timing, SNR, CFO or
 #       other float fields.
-#       Defaults: --build build, --corpus ~/Projects/ultra-replay-corpus,
+#       Defaults: --build build, --corpus ~/Projects/ultra-replay-corpus-2026-12-12,
 #                 --out replay_fp_<build commit>, -j 2 (each replay is CPU-bound; runs niced).
 #
 #   tools/replay_corpus.sh --compare DIR_A DIR_B
@@ -34,7 +34,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build"
-CORPUS="${ULTRA_REPLAY_CORPUS:-$HOME/Projects/ultra-replay-corpus}"
+CORPUS="${ULTRA_REPLAY_CORPUS:-$HOME/Projects/ultra-replay-corpus-2026-12-12}"  # this air format's (docs/REPLAY_CORPUS.md)
 OUT=""
 RUNS="${TMPDIR:-/tmp}/ultra_replay_runs"
 JOBS=2

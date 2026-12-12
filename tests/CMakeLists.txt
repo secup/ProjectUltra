@@ -1650,6 +1650,13 @@ target_include_directories(test_peak_control PRIVATE
 target_link_libraries(test_peak_control PRIVATE ultra_core ota_channel_core)
 add_test(NAME PeakControl COMMAND test_peak_control)
 
+# INV-OFDM-LTS-CREST-001 / INV-TX-LTS-UNCLIPPED-001: the LTS's designed crest on the modulator's
+# output, and the same unclipped pair through peak control at every headroom.
+add_executable(test_lts_crest test_lts_crest.cpp)
+target_include_directories(test_lts_crest PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_lts_crest PRIVATE ultra_core)
+add_test(NAME LtsCrest COMMAND test_lts_crest)
+
 # Link-control TX plan (docs/LINK_STATE_MACHINE_DESIGN_2026_11_24.md slice 1): every rule's positive
 # case and the conditions that must keep it off.
 add_executable(test_link_control_plan test_link_control_plan.cpp)

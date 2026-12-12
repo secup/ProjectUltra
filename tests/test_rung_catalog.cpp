@@ -115,7 +115,8 @@ float ofdmBelowHandshakeDb(Modulation mod, CodeRate rate) {
         float db;
     };
     static constexpr Row kRows[] = {
-        // Re-measured 2026-12-11 (CTest TxLevelModel) after INV-TX-CLIP-REFERENCE-001 / INV-TX-LTS-REPEAT-001.
+        // Re-measured 2026-12-11 (CTest TxLevelModel) after INV-TX-CLIP-REFERENCE-001 / INV-TX-LTS-REPEAT-001;
+        // re-checked 2026-12-12 after INV-TX-LTS-UNCLIPPED-001 (within 0.09 dB).
         {Modulation::QAM64, CodeRate::R3_4, -0.49f}, {Modulation::QAM64, CodeRate::R2_3, -0.50f},
         {Modulation::QAM32, CodeRate::R2_3, -1.25f}, {Modulation::QAM16, CodeRate::R3_4, -1.97f},
         {Modulation::QAM16, CodeRate::R2_3, -1.94f}, {Modulation::QAM8, CodeRate::R3_4, -2.54f},

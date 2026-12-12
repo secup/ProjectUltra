@@ -483,7 +483,8 @@ bool StreamingDecoder::acquireSyncSearchWindow(SyncSearchAttempt& ctx) {
 }
 
 // The light-LTS acceptance rule for this decoder's window: the grid and the window, never the
-// session's rung - the light LTS is the same Zadoff-Chu pair for every rung, so its score's noise
+// session's rung - the light LTS is the same pair for every rung (its designed cells, never clipped:
+// INV-OFDM-LTS-CREST-001), so its score's noise
 // law and its value on a real frame do not depend on the constellation (signal_policy::
 // lightSyncThresholds; until 2026-12-11 a QPSK/BPSK test here sent 8PSK-64QAM to the deleted
 // differential rung's rule, BUG-LIGHT-SYNC-THRESHOLD-BY-MODULATION).

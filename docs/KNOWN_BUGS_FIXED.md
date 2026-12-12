@@ -3,6 +3,16 @@
 The fixed and closed entries of `docs/KNOWN_BUGS.md`, newest at the top (split out 2026-12-06 so the
 open list reads in one pass). A bug fixed or closed moves here from `KNOWN_BUGS.md` with its evidence.
 
+### BUG-OFDM-LTS-RUNG-HEADROOM (fixed 2026-12-12; found by win dev through the fading index) — every rung clipped the OFDM LTS differently
+**Cause:** the LTS (a Zadoff-Chu sequence with the BPSK pilots on the pilot carriers) had a 7.7 dB crest
+wideband, 5.1 dB at 500 Hz, and peak control clipped it at each rung's headroom: the receiver's channel
+reference changed shape with the rung (SDR 11.7 dB at h = 0 to 25.5 dB at h = 6), the fading index's z
+moved with the rung on AWGN 20 dB, and at 500 Hz the clipped LTS still set the burst's peak on 3 of 8 bursts.
+**Fix:** one designed unit-modulus cell on every carrier, pilots included (1.3 dB per symbol body,
+INV-OFDM-LTS-CREST-001), and the LTS pair left unclipped at the clipped data's Bussgang gain
+(INV-TX-LTS-UNCLIPPED-001): the same reference at every rung, its peak 0.9-4.6 dB under the data's.
+Wire break for OFDM. CTest `LtsCrest`; the SNR scale's LTS levels re-measured (`SnrTruthOfdm`).
+
 ### BUG-CHIRP-PHANTOM-BOUND-LOBE (fixed 2026-12-12; ARCHITECTURE_PLAN Layer 2 slice 5, found by reading) — the 500 Hz chirp tracker's multipath phantom bound was 30-40 % tight
 **Cause:** both phantom bounds (the tracker's tau / (2 kappa), the LTS prior's CP / (2 kappa)) took the
 correlation peak to move by the delay alone; overlapping main lobes put it up to ~0.6 lobe outside the

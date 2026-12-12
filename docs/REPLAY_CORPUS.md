@@ -16,8 +16,10 @@ are behaviour-neutral on that corpus.
 
 ## The corpus
 
-Kept outside git at `~/Projects/ultra-replay-corpus/<case>/` (`ULTRA_REPLAY_CORPUS` or `--corpus`
-moves it): `alpha.zip`, `bravo.zip`, the gate's `summary.env`, `case.cmd` (the command and the
+Kept outside git, one corpus per air format, at the directory the tree's own `replay_corpus.sh`
+defaults to: `~/Projects/ultra-replay-corpus-2026-12-12/<case>/` since the low-crest OFDM LTS
+(INV-OFDM-LTS-CREST-001, a wire break); `~/Projects/ultra-replay-corpus/` holds the recording for the
+builds before it (`ULTRA_REPLAY_CORPUS` or `--corpus` moves it). Each case holds `alpha.zip`, `bravo.zip`, the gate's `summary.env`, `case.cmd` (the command and the
 commit that recorded it) and `gate.log`. `tools/replay_corpus.sh --list` prints the cases:
 
 | Case | Gate arguments (seed 42, hardware TX model, half-duplex radios) |

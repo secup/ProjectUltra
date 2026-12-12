@@ -127,11 +127,12 @@ public:
     std::vector<peak_control::SampleRange> takeOfdmChirpSpans() {
         return std::exchange(last_ofdm_chirp_spans_, {});
     }
-    // The LTS pairs of the same output (each OFDM frame's two training symbols, a group-start
-    // marker's with sign -1): peak control leaves each pair an exact repeat, so the receiver's LTS
-    // meter reads the channel's noise and not the clip's (INV-TX-LTS-REPEAT-001). Reading clears.
-    std::vector<peak_control::RepeatPair> takeOfdmLtsRepeats() {
-        return std::exchange(last_ofdm_lts_repeats_, {});
+    // The LTS pairs of the same output (each OFDM frame's two training symbols): peak control
+    // leaves them as the modulator made them, so the receiver's channel reference is the same at
+    // every rung and its LTS meter reads the channel's noise, not the clip's
+    // (INV-TX-LTS-UNCLIPPED-001). Reading clears.
+    std::vector<peak_control::SampleRange> takeOfdmLtsSpans() {
+        return std::exchange(last_ofdm_lts_spans_, {});
     }
     // The (modulation, code rate) the last encodeFrame call sent at: the data mode, or the control
     // profile for a control frame (ModemEngine keys a single frame's peak-control headroom on it).
@@ -341,14 +342,14 @@ private:
     bool last_frame_handshake_fast_ = false;
     size_t last_mcdpsk_chirp_span_ = 0;
     std::vector<peak_control::SampleRange> last_ofdm_chirp_spans_;  // takeOfdmChirpSpans()
-    std::vector<peak_control::RepeatPair> last_ofdm_lts_repeats_;   // takeOfdmLtsRepeats()
+    std::vector<peak_control::SampleRange> last_ofdm_lts_spans_;    // takeOfdmLtsSpans()
     // The chirp part of an OFDM full preamble (everything ahead of its two-symbol LTS); 0 when the
     // waveform has no separate data preamble.
     size_t ofdmChirpLength(const Samples& full_preamble);
     // Records the LTS pair that ends a preamble at `preamble_end` in the output (an OFDM waveform
     // with a data preamble only; every OFDM preamble ends with its two LTS symbols).
-    void noteOfdmLtsPair(std::vector<peak_control::RepeatPair>& out, size_t preamble_end,
-                         size_t preamble_len, bool group_start_marker);
+    void noteOfdmLtsPair(std::vector<peak_control::SampleRange>& out, size_t preamble_end,
+                         size_t preamble_len);
     std::vector<Bytes> last_burst_wire_frames_;  // lastBurstWireFrames()
     Modulation last_frame_mod_ = Modulation::AUTO;
     CodeRate last_frame_rate_ = CodeRate::R1_4;

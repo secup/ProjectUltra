@@ -46,7 +46,8 @@ inline float ofdmBelowHandshakeDb(Modulation mod, CodeRate rate) {
     // CTest TxLevelModel, 2026-12-11 (VE2ABC -> W1AW, three full frames per burst, second burst);
     // held in the rung catalog. Re-measured after the clip stopped counting the chirp anchor in its
     // reference (INV-TX-CLIP-REFERENCE-001: an anchored burst is clipped as hard as a chirpless one,
-    // 0.5-1.4 dB more than before) and the LTS pairs left it exact (INV-TX-LTS-REPEAT-001).
+    // 0.5-1.4 dB more than before) and the LTS pairs left it exact (INV-TX-LTS-REPEAT-001). Re-checked
+    // 2026-12-12 with the LTS unclipped at the data's gain (INV-TX-LTS-UNCLIPPED-001): within 0.09 dB.
     if (const auto* r = protocol::rung::ofdm(protocol::rung::ofdmId(mod, rate))) {
         return r->tx_crest_below_handshake_db;
     }

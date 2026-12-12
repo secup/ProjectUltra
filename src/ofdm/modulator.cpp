@@ -5,6 +5,7 @@
 #include "ultra/dsp.hpp"
 #include "ultra/logging.hpp"
 #include "pilot_pattern.hpp"
+#include "lts_sequence.hpp"
 #include "genie_tx_capture.hpp"
 #include "constellation_map.hpp"
 #include <algorithm>
@@ -18,8 +19,8 @@ struct OFDMModulator::Impl {
     FFT fft;
     NCO mixer;
 
-    // LTS sequence (Zadoff-Chu for good correlation properties) and pilots
-    std::vector<Complex> sync_sequence;
+    // The LTS cell of every logical carrier (lts_sequence.hpp) and the pilots
+    std::vector<Complex> lts_cells;
     std::vector<Complex> pilot_sequence;
 
     // Carrier mapping
@@ -38,7 +39,6 @@ struct OFDMModulator::Impl {
     std::vector<Complex> time_domain_scratch;
     std::vector<Complex> symbol_with_cp_scratch;
     std::vector<Complex> symbol_data_scratch;
-    std::vector<Complex> lts_data_scratch;
     Samples real_signal_scratch;
 
     Impl(const ModemConfig& cfg)
@@ -62,7 +62,6 @@ struct OFDMModulator::Impl {
         time_domain_scratch.resize(config.fft_size);
         symbol_with_cp_scratch.resize(config.fft_size + cp_len);
         symbol_data_scratch.reserve(data_carrier_indices.size());
-        lts_data_scratch.resize(data_carrier_indices.size());
         real_signal_scratch.reserve(config.fft_size + cp_len);
     }
 
@@ -83,8 +82,8 @@ struct OFDMModulator::Impl {
     }
 
     void generateSequences() {
-        // Zadoff-Chu sequence for the LTS training symbols (generateTrainingSymbols)
-        sync_sequence = ofdm_pilots::ltsSequence(config.num_carriers);
+        // The LTS training symbol's cells, pilot positions included (generateTrainingSymbols)
+        lts_cells = ofdm_pilots::ltsCells(config.num_carriers);
 
         // DEBUG: Log pilot configuration for comparison with RX
         LOG_DEBUG("MOD", "Mod pilot config: %zu pilots, %zu data carriers",
@@ -148,6 +147,22 @@ struct OFDMModulator::Impl {
                                            pilot_carrier_indices.size());
         }
 
+        return timeDomainWithCp(freq_domain);
+    }
+
+    // The LTS training symbol (INV-OFDM-LTS-CREST-001): its cell on EVERY logical carrier, the
+    // pilot positions included - no pilot of its own, no data.
+    const std::vector<Complex>& createTrainingSymbol() {
+        auto& freq_domain = freq_domain_scratch;
+        freq_domain.assign(config.fft_size, Complex(0, 0));
+        for (size_t l = 0; l < all_carrier_fft_indices.size() && l < lts_cells.size(); ++l) {
+            freq_domain[static_cast<size_t>(all_carrier_fft_indices[l])] = lts_cells[l];
+        }
+        return timeDomainWithCp(freq_domain);
+    }
+
+    // IFFT a frequency-domain symbol and prepend its cyclic prefix.
+    const std::vector<Complex>& timeDomainWithCp(const std::vector<Complex>& freq_domain) {
         // IFFT to time domain
         auto& time_domain = time_domain_scratch;
         time_domain.resize(config.fft_size);
@@ -316,7 +331,7 @@ Samples OFDMModulator::generateTrainingSymbols(int count) {
 
     impl_->mixer.reset();
 
-    // Set up the symbol-0 carrier pattern; data_carrier_indices feeds LTS generation.
+    // The symbol-0 carrier pattern (the LTS fills every carrier; data symbols start at pattern 0).
     impl_->activateCarrierPattern(0);
 
     // DEBUG: Print carrier indices
@@ -332,18 +347,11 @@ Samples OFDMModulator::generateTrainingSymbols(int count) {
     Samples training;
     training.reserve(static_cast<size_t>(std::max(count, 0)) * impl_->config.getSymbolDuration());
 
-    // Generate LTS: known sequence on all carriers
-    auto& lts_data = impl_->lts_data_scratch;
-    lts_data.resize(impl_->data_carrier_indices.size());
-    for (size_t i = 0; i < lts_data.size(); ++i) {
-        lts_data[i] = impl_->sync_sequence[i % impl_->sync_sequence.size()];
-    }
-
     // Generate each symbol separately to maintain mixer phase coherence
     // (complexToReal advances the mixer, so we can't reuse the same samples)
-    // Note: createOFDMSymbol already adds the cyclic prefix
+    // Note: createTrainingSymbol already adds the cyclic prefix
     for (int i = 0; i < count; ++i) {
-        const auto& long_sym = impl_->createOFDMSymbol(lts_data);  // Returns CP + FFT samples
+        const auto& long_sym = impl_->createTrainingSymbol();  // Returns CP + FFT samples
         const auto& lts_real = impl_->complexToReal(long_sym);
         training.insert(training.end(), lts_real.begin(), lts_real.end());
     }

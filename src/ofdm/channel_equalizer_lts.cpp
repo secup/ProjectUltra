@@ -137,9 +137,8 @@ void OFDMDemodulator::Impl::estimateChannelFromLTS(const float* training_samples
     // This is used by processPresynced() for chirp-synced modes where we have
     // training symbols for initial channel estimation.
     //
-    // The LTS carries:
-    //   - sync_sequence on data carriers
-    //   - pilot_sequence on pilot carriers (if use_pilots=true)
+    // The LTS carries its cell on every logical carrier, pilot positions included (lts_cells,
+    // INV-OFDM-LTS-CREST-001): no pilot of its own.
     //
     // We estimate H for BOTH data and pilot carriers so that subsequent
     // updateChannelEstimate() calls can use pilots for tracking.
@@ -263,7 +262,7 @@ size_t OFDMDemodulator::Impl::accumulateLtsSymbols(LtsTraining& lts, bool log_fi
             for (size_t i = 0; i < std::min(size_t(5), data_carrier_indices.size()); ++i) {
                 int idx = data_carrier_indices[i];
                 rp += snprintf(rx_buf + rp, sizeof(rx_buf) - rp, "[%d]=(%.3f,%.3f) ", idx, freq[idx].real(), freq[idx].imag());
-                Complex tx = sync_sequence[i % sync_sequence.size()];
+                Complex tx = lts_cells[data_logical_carrier_indices[i]];
                 tp += snprintf(tx_buf + tp, sizeof(tx_buf) - tp, "(%.3f,%.3f) ", tx.real(), tx.imag());
             }
             LOG_DEMOD(DEBUG, "LTS RX freq[idx] first 5 carriers: %s", rx_buf);
@@ -274,7 +273,7 @@ size_t OFDMDemodulator::Impl::accumulateLtsSymbols(LtsTraining& lts, bool log_fi
         for (size_t i = 0; i < data_carrier_indices.size(); ++i) {
             int idx = data_carrier_indices[i];
             Complex rx = freq[idx];
-            Complex tx = sync_sequence[i % sync_sequence.size()];
+            Complex tx = lts_cells[data_logical_carrier_indices[i]];
 
             // H = rx / tx (LS estimate)
             if (std::abs(tx) > 0.01f) {
@@ -288,7 +287,7 @@ size_t OFDMDemodulator::Impl::accumulateLtsSymbols(LtsTraining& lts, bool log_fi
         for (size_t i = 0; i < pilot_carrier_indices.size(); ++i) {
             int idx = pilot_carrier_indices[i];
             Complex rx = freq[idx];
-            Complex tx = pilot_sequence[i];  // Pilots use pilot_sequence, not sync_sequence
+            Complex tx = lts_cells[pilot_logical_carrier_indices[i]];  // the LTS cell, not the pilot
 
             // H = rx / tx (LS estimate)
             if (std::abs(tx) > 0.01f) {

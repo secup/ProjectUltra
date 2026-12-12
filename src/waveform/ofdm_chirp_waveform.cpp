@@ -9,6 +9,7 @@
 #include "ultra/timing_profiler.hpp"
 #include "ultra/phy_diagnostics.hpp"
 #include "ofdm/pilot_pattern.hpp"
+#include "ofdm/lts_sequence.hpp"
 #include "ofdm/lts_cfo_update.hpp"
 #include "sync/chirp_phantom.hpp"
 #include "sync/signal_policy.hpp"
@@ -578,11 +579,13 @@ int structureTemplateSymbols(const ModemConfig& g, int samples_per_symbol) {
 }
 
 // Known-pair template for one frame geometry. Pairs are (LTS symbol a, data symbol k) on a
-// carrier that is a PILOT in data symbol k's pattern but a ZADOFF-CHU cell in the LTS, so the
-// known product q = pilot * conj(ZC) is pseudo-random across carriers. That is what makes the
-// statistic immune to STATIONARY signals (a CW tone has the same lagged phase on every bin;
-// multiplying by conj(q) scatters it), the role per-cell scrambling plays in preamble-less designs.
-// LTS1->LTS2 and pilot->pilot pairs (q = 1) are deliberately excluded for that reason.
+// carrier that is a PILOT in data symbol k's pattern; the LTS carries its own designed cell there
+// (lts_sequence.hpp, INV-OFDM-LTS-CREST-001), so the known product q = pilot * conj(LTS cell) is
+// pseudo-random across carriers. That is what makes the statistic immune to STATIONARY signals (a
+// CW tone has the same lagged phase on every bin; multiplying by conj(q) scatters it), the role
+// per-cell scrambling plays in preamble-less designs. LTS1->LTS2 and pilot->pilot pairs (q = 1) are
+// deliberately excluded for that reason. (Until 2026-12-12 the LTS carried the pilots on the
+// pattern-0 pilot carriers, so data symbols of pattern 0 gave q = 1 there and were left out.)
 struct StructPair {
     uint8_t s_lo, s_hi;
     uint16_t l;
@@ -621,23 +624,17 @@ StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>&
     const size_t nc = g.num_carriers;
     std::vector<Complex> x_fft(nc);
     for (size_t l = 0; l < nc; ++l) x_fft[l] = out[static_cast<size_t>(bins[l])];
-    // Common convention constant c (scale * mixer phase), observed on pattern-0 pilots whose
-    // abstract value is pilotSymbolForLogical(l).
+    // Common convention constant c (scale * mixer phase), observed on every LTS cell, whose
+    // abstract value is ltsCells(nc)[l].
+    const std::vector<Complex> cells = ofdm_pilots::ltsCells(nc);
     Complex c(0, 0);
-    std::vector<uint8_t> p0(nc, 0);
-    for (size_t l = 0; l < nc; ++l) {
-        if (ofdm_pilots::isPilotLogical(g, l, 0)) {
-            p0[l] = 1;
-            c += x_fft[l] * std::conj(ofdm_pilots::pilotSymbolForLogical(l));
-        }
-    }
+    for (size_t l = 0; l < nc; ++l) c += x_fft[l] * std::conj(cells[l]);
     if (std::abs(c) < 1.0e-12f) return t;
     t.x_lts.resize(nc);
     for (size_t l = 0; l < nc; ++l) t.x_lts[l] = x_fft[l] / c;
     for (int k = 0; k + 2 < symbols; ++k) {
-        if ((k % std::max(1, t.pilot_spacing)) == 0) continue;  // pattern 0: pilots equal LTS pilots
         for (size_t l = 0; l < nc; ++l) {
-            if (p0[l] || !ofdm_pilots::isPilotLogical(g, l, static_cast<size_t>(k))) continue;
+            if (!ofdm_pilots::isPilotLogical(g, l, static_cast<size_t>(k))) continue;
             const Complex x_lts = x_fft[l] / c;
             const Complex q = ofdm_pilots::pilotSymbolForLogical(l) * std::conj(x_lts);
             for (int a = 0; a < 2; ++a) {
@@ -669,7 +666,7 @@ StructTemplate buildStructTemplate(const ModemConfig& g, const std::vector<int>&
 //   S_L = sum u,   chi = sum_L |S_L|^2 / n_L,
 // gives chi ~ Gamma(K = #lag groups, 1) when no aligned frame is present, and chi ~ n * rho^2
 // when one is (rho = per-cell coherence; unit normalization makes it amplitude-, AGC- and
-// fade-depth-invariant). Pairs: LTS (Zadoff-Chu) cell -> data-pilot cell (see
+// fade-depth-invariant). Pairs: LTS cell -> data-pilot cell (see
 // buildStructTemplate for why only these). Templates: the control profile (every burst
 // descriptor) and the current data geometry (light data frames); the max over both is tested.
 // Threshold: Gamma(K) inverse survival at the per-test probability false_alarm_budget /

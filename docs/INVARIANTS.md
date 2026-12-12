@@ -903,7 +903,8 @@ state, the reject streak and the window - never the modulation or code rate. The
 takes `kWarmWindowFloor` with no weak band and the WARM position gate below it; a cold window takes the
 connected floors and their reject-streak ladder. Any future change to a floor derives it from the
 score's noise law over the window (`ltsPairNoiseThreshold`) for that grid, the same for every rung.
-**Why:** the score is the light LTS's - a Zadoff-Chu pair on every carrier, identical for every rung
+**Why:** the score is the light LTS's - its designed cell on every carrier, identical for every rung
+(and since 2026-12-12 never clipped, INV-TX-LTS-UNCLIPPED-001)
 - so neither its noise law nor its value on a real frame depends on the payload constellation. A rule
 keyed on "QPSK or BPSK" (written 2026-02, when the other OFDM rungs were differential) sent coherent
 8PSK-64QAM to the differential rung's warm floor, 0.25, under the window's noise ceiling (~0.44): a
@@ -2002,7 +2003,56 @@ transmission's filter state out of the next (a key-down starts from silence on t
 same whatever was keyed before it; 200 frames keyed while another thread changes the setting every 200 us all come
 out whole and finite (run under -fsanitize=thread/address for a deterministic report of the old race).
 
+### INV-OFDM-LTS-CREST-001: the OFDM LTS is one designed low-crest cell on every carrier (2026-12-12)
+
+**Rule:** the LTS training symbol carries `ofdm_pilots::ltsCells(Nc)[l]` on EVERY logical carrier l,
+pilot positions included (`src/ofdm/lts_sequence.hpp`): unit-modulus cells whose phases are designed
+for the lowest envelope crest - a table for the production geometries (`tools/design_lts_phases.py`,
+reproducible bit for bit: 1.30 dB per symbol body on the 59 wideband carriers, 1.29 dB on the 21 at
+500 Hz; ~1.5 / ~2.4 dB over the pair with the symbol boundary), the Zadoff-Chu sequence of the length
+for any other carrier count. The modulator (`createTrainingSymbol`), the channel estimate
+(`estimateChannelFromLTS`, data AND pilot carriers) and the frame-structure template
+(`buildStructTemplate`) read the same cells. A table, not a start-up computation: both stations must
+hold the same cells bit for bit, and an iterative optimizer on two platforms' floating point can
+settle on different optima.
+
+**Why:** until 2026-12-12 the LTS was a Zadoff-Chu sequence on the data carriers with the BPSK pilots
+on the pilot carriers; the pilots broke the chirp-like phase and the crest was 7.7 dB wideband / 5.1 dB
+at 500 Hz (3.5 / 3.7 without pilots). Peak control clipped it at every rung, each at its own headroom:
+the channel reference changed shape with the rung (SDR 11.7 dB at h = 0 to 25.5 dB at h = 6 wideband),
+which moved the fading index's z with the rung on AWGN and biased the per-carrier channel estimate of
+a 20 dB control frame (BUG-OFDM-LTS-RUNG-HEADROOM, found by win dev), and at 500 Hz the clipped LTS
+still set the burst's peak on 3 of 8 bursts. The cells' phases do not change any sync correlator: a
+cyclic symbol's autocorrelation depends on the per-carrier power alone. A wire change: every OFDM frame's
+reference (the replay corpus is re-recorded for it).
+
+**Test:** CTest `LtsCrest`: the cells unit-modulus, the modulator's crest per body and per pair on both
+geometries, and INV-TX-LTS-UNCLIPPED-001 below.
+
+### INV-TX-LTS-UNCLIPPED-001: the LTS pair leaves the clip as the modulator made it, at the data's gain (2026-12-12)
+
+**Rule:** peak control does not clip an OFDM frame's LTS pair (`peak_control::apply`'s `unclipped`
+spans, from `StreamingEncoder::takeOfdmLtsSpans`): the pair leaves as its input samples, scaled by the
+clip's gain on the symbols it clips - their Bussgang gain, the in-band correlation of the clipped
+samples with their input over the input's power. That is the gain the data's useful part and its pilots
+go through (the clip's distortion is uncorrelated with its input), so the LTS channel estimate, which
+seeds the Wiener pilot history, has the pilots' scale - as on a linear transmitter, where both are 1.
+(Matching the clipped data's mean POWER instead put the LTS above the pilots by the clip's distortion,
+up to ~0.5 dB at h = 0.) The scaled span is put back before every band limit of the clip's passes but
+the last, so the step where it meets the clipped symbols rings into them and the next pass clips that
+like any other regrowth; before the last (no pass follows) it keeps what the previous limit left in it
+(reset there too, a burst's peak rose 0.26 dB, 7 samples past an LTS; reset only after the passes,
+0.75 dB: the level table's per-burst scatter went 0.01 -> 0.10-0.32 dB until this). The
+result: the same reference at every rung (shape exact, level = the data's; CTest `LtsCrest`: > 150 dB
+to the modulator's pair up to its level at every headroom h = 0 .. 6), an exact repeat (80-86 dB; the
+LTS meter's noise is the channel's, INV-TX-LTS-REPEAT-001 below), and the burst's peak never in it (its
+crest sits 0.9-4.6 dB under the clipped data's at every headroom). Free only because of
+INV-OFDM-LTS-CREST-001: the old 7.7 dB LTS at the data's gain would have set the peak.
+
 ### INV-TX-LTS-REPEAT-001: an OFDM frame's LTS pair leaves the transmitter as an exact repeat (2026-12-11)
+
+*Since 2026-12-12 met by INV-TX-LTS-UNCLIPPED-001 (the pair leaves the clip as the modulator's own,
+an exact repeat); the copy mechanism below and `RepeatPair` are gone.*
 
 **Rule:** the receiver's LTS meter (the OFDM channel SNR's source, INV-SNR-SCALE-001) takes its noise
 from the difference of a frame's two LTS symbols, so the transmitter must send them identical (a

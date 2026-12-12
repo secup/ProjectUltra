@@ -129,7 +129,7 @@ float thresholdOnFramesOfRungDb(float eta_b_db, const Choice& a, const Choice& b
 }
 
 Result apply(std::vector<float>& x, float h_db, float fs, float lo_hz, float hi_hz,
-             const std::vector<SampleRange>& not_reference, const std::vector<RepeatPair>& repeats) {
+             const std::vector<SampleRange>& not_reference, const std::vector<SampleRange>& unclipped) {
     Result r;
     r.h_db = h_db;
     if (x.empty() || !(h_db >= 0.0f)) return r;
@@ -188,42 +188,69 @@ Result apply(std::vector<float>& x, float h_db, float fs, float lo_hz, float hi_
     if (!(mean_env > 0.0)) return r;
     const float A = static_cast<float>(std::sqrt(mean_env)) * std::pow(10.0f, h_db / 20.0f);
 
+    // The unclipped training (INV-TX-LTS-UNCLIPPED-001): never clipped, and its band-limited analytic
+    // samples kept to put back after the passes.
+    std::vector<uint8_t> kept(x.size(), 0);
+    for (const auto& u : unclipped) {
+        for (size_t i = u.begin; i < std::min(u.end, x.size()); ++i) kept[i] = 1;
+    }
+    std::vector<std::pair<size_t, Cx>> original;
+    for (size_t i = 0; i < x.size(); ++i) {
+        if (kept[i]) original.emplace_back(i, z[i]);
+    }
+
+    // The span's level: the clip's gain on the symbols it clips - the Bussgang gain, the in-band
+    // correlation of their clipped samples with their input over the input's power. That is the gain
+    // the data's useful part and its pilots go through (the clip's distortion is uncorrelated with its
+    // input), so the LTS's channel estimate, which seeds the Wiener pilot history, has the pilots'
+    // scale - as on a linear transmitter, where both are 1. Left at its own level the span would sit
+    // as far above them as the clip took power off (3.6 dB at h = 0 wideband) and at a low headroom
+    // its peak above theirs, setting the burst's peak (1.5 dB at h = 0 with a 1.5 dB-crest LTS); at
+    // the clipped symbols' gain its crest (~1.5 dB wideband, ~2.4 dB at 500 Hz with the symbol
+    // boundary) sits under the clipped data's at every headroom (>= 3.6 / 3.0 dB).
+    std::vector<Cx> z0;
+    if (!original.empty()) z0.assign(z.begin() + static_cast<std::ptrdiff_t>(a), z.begin() + static_cast<std::ptrdiff_t>(e));
+    float g = 1.0f;
+    auto matchLevel = [&] {
+        double cross = 0.0, p_in = 0.0;
+        for (size_t i = a; i < e; ++i) {
+            if (!reference[i] || kept[i]) continue;
+            const Cx& u = z0[i - a];
+            cross += static_cast<double>(z[i].real()) * u.real() + static_cast<double>(z[i].imag()) * u.imag();
+            p_in += std::norm(u);
+        }
+        if (p_in > 0.0 && cross > 0.0) g = static_cast<float>(cross / p_in);
+        for (const auto& [i, v] : original) z[i] = v * g;
+    };
+
     static const float kOvershoot[] = {1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
-    for (float k : kOvershoot) {
-        for (auto& c : z) {
+    constexpr size_t kPasses = sizeof(kOvershoot) / sizeof(kOvershoot[0]);
+    for (size_t pass = 0; pass < kPasses; ++pass) {
+        const float k = kOvershoot[pass];
+        for (size_t i = 0; i < z.size(); ++i) {
+            if (i < kept.size() && kept[i]) continue;
+            auto& c = z[i];
             const float m = std::abs(c);
             if (m > A) c *= std::pow(A / m, k);
         }
+        // The span back at the clipped symbols' gain before every band limit but the last: the step
+        // where it meets them rings into them, and the next pass clips that like any other regrowth.
+        // Not before the last (no pass follows to clip it): there the span keeps what the previous
+        // band limit left in it, so the last limit adds only the clip's own regrowth (reset there too,
+        // a burst's peak rose 0.26 dB, 7 samples past an LTS; never reset, 0.75 dB).
+        if (!original.empty() && pass + 1 < kPasses) matchLevel();
         fftInPlace(z, true);
         maskBand(z, fs, lo_hz, hi_hz);
         fftInPlace(z, false);
     }
-    // The training pairs as exact repeats (RepeatPair): on the analytic signal, a passband shift of
-    // d samples of a repeated baseband block is the block times exp(j 2 pi f_c d / fs).
-    auto repeatPairs = [&] {
-        for (const auto& p : repeats) {
-            if (p.len == 0 || p.dst <= p.src || p.dst + p.len > x.size()) continue;
-            const double turns = static_cast<double>(p.carrier_hz) * static_cast<double>(p.dst - p.src) /
-                                 static_cast<double>(fs);
-            const double ph = 2.0 * M_PI * (turns - std::floor(turns));
-            const Cx rot = Cx(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph))) * p.sign;
-            for (size_t i = 0; i < p.len; ++i) z[p.dst + i] = z[p.src + i] * rot;
-        }
-    };
-    if (!repeats.empty()) {
-        // Repeat, band-limit, repeat. The copy meets its neighbours with a step the size of the old
-        // difference (the pair SDR, 21-28 dB on a QPSK R1/2 clip); band-limited, that step rings back
-        // through the whole copy (one repeat + band limit leaves the pair SDR within ~3 dB of the
-        // clip's own: the brickwall's tails decay as 1/n), so the last word is the copy: the pair is
-        // exact and the step stays on air - a one-sample transient per frame at the pair's two ends,
-        // about the clip's distortion in size. Modelled on a 4-frame QPSK burst at h = 1 dB (Welch,
-        // Hann): energy outside the carriers -50.6 -> -43.5 dB of the in-band energy, all of it inside
-        // the SSB passband next to the band edges, below any radio's own IMD; CTest PeakControl bounds it.
-        repeatPairs();
-        fftInPlace(z, true);
-        maskBand(z, fs, lo_hz, hi_hz);
-        fftInPlace(z, false);
-        repeatPairs();
+    if (!original.empty()) {
+        // The span leaves as its INPUT samples x g: the modulator's own pair - an exact repeat (the
+        // mixer turns a whole number of times per symbol on the production geometries) - and not a
+        // band-limited copy, which rings differently at its two ends. Its neighbours' last band limit
+        // ran against it (above), so they meet it with the input's own symbol boundary, as on a
+        // linear transmitter.
+        matchLevel();
+        for (const auto& [i, v] : original) z[i] = Cx(g * x[i], g * v.imag());  // the input, for the crest too
     }
     const auto post = crest(z).second;
     r.post_crest_db = post > 0.0 ? static_cast<float>(10.0 * std::log10(post)) : 0.0f;

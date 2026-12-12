@@ -13,6 +13,67 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: The OFDM LTS is one low-crest cell on every carrier, and peak control leaves it unclipped (BUG-OFDM-LTS-RUNG-HEADROOM, INV-OFDM-LTS-CREST-001, INV-TX-LTS-UNCLIPPED-001; WIRE BREAK for OFDM)
+
+**What broke.** The LTS pair - every OFDM frame's channel reference, its LTS meter's signal and (by the
+pair's difference) its noise - had a 7.7 dB envelope crest wideband, 5.1 dB at 500 Hz: a Zadoff-Chu
+sequence on the data carriers with the BPSK pilots on the pilot carriers, which break its chirp-like
+phase (3.5 / 3.7 dB without them). Peak control clipped it with the data at each rung's own headroom,
+so the reference changed shape with the rung: its SDR to the modulator's LTS was 11.7 dB at h = 0 and
+25.5 dB at h = 6 wideband. The receiver divides by it. win dev found it through the fading index: its z
+moved with the rung on AWGN 20 dB (a control frame at QPSK R1/2 and a data frame at 16QAM read different
+channels); the same distortion biased every per-carrier channel estimate a frame starts from, and at
+500 Hz the clipped LTS still set the burst's peak on 3 of 8 bursts. The 2026-12-11 repeat copy
+(INV-TX-LTS-REPEAT-001) made the pair an exact repeat but kept the clip's distortion in both symbols.
+
+**Changed.**
+- `src/ofdm/lts_sequence.hpp` (new): `ofdm_pilots::ltsCells(Nc)`, unit-modulus cells on EVERY logical
+  carrier, pilot positions included, phases designed for the lowest envelope crest - a table for the
+  production geometries (59 wideband, 21 at 500 Hz; `tools/design_lts_phases.py` reproduces it bit for
+  bit: 1.30 / 1.29 dB per symbol body, ~1.5 / ~2.4 dB over the pair with the symbol boundary), the
+  Zadoff-Chu sequence of the length for any other carrier count. A table, not a start-up optimization:
+  both stations must hold the same cells bit for bit.
+- The modulator's `createTrainingSymbol`, the channel estimate (`estimateChannelFromLTS`, now dividing
+  the pilot carriers by the LTS cell too) and the frame-structure template (`buildStructTemplate`, which
+  now pairs the pattern-0 pilots too: they no longer equal the LTS) read the same cells;
+  `ofdm_pilots::ltsSequence` is deleted. No sync correlator changes shape: a cyclic symbol's
+  autocorrelation depends on the per-carrier power alone.
+- `peak_control::apply(..., unclipped)` (was `repeats`, `RepeatPair` deleted): the encoder's LTS spans
+  (`StreamingEncoder::takeOfdmLtsSpans`, was `takeOfdmLtsRepeats`; `ModemEngine::offsetSpans`) are not
+  clipped; they leave as their input samples times the clip's Bussgang gain on the clipped symbols (the
+  in-band correlation of their output with their input over the input's power) - the gain the data's
+  pilots go through, so the LTS channel estimate that seeds the Wiener pilot history has the pilots'
+  scale, as on a linear transmitter. The scaled span is put back before every band limit but the last.
+  Measured on the way (CTest `LtsCrest`, the SNR-truth level table): matching the clipped data's mean
+  POWER instead put the LTS above the pilots by the clip's distortion (0.2 dB on the production rungs);
+  putting the span back only after the passes left its edge's ringing unclipped (a burst's peak +0.75 dB,
+  the table's per-burst scatter 0.01 -> 0.32 dB); putting it back before the last limit too, +0.26 dB 7
+  samples past an LTS. As shipped: 0.03 dB.
+
+**Level tables re-measured** (the LTS's level against the peak changed at every rung: it now sits at the
+data's gain, LTS-data -0.2 dB, was +0.5..+0.8): `snr_scale::detail::kOfdmLts` / `kOfdmData` and the
+linear-TX constants (CTest `SnrTruthOfdm`, 8 warm bursts per rung), the rung catalog's
+`tx_crest_below_handshake_db` (CTest `TxLevelModel`). The LTS moved -0.66 / -1.00 / -0.96 / -0.79 dB
+(wideband QPSK R1/4 .. R3/4; 500 Hz -0.79 / -0.86 / -0.86 / -0.75), -0.65 at 8PSK, -0.5 .. -0.1 at the
+dense rungs (it was clipped less than the data and sat above them); the data within 0.07 dB; the linear
+TX unchanged to 0.01 dB (the data sets a linear burst's peak); the catalog within 0.09 dB (kept).
+
+**Wire break.** Every OFDM frame's LTS differs: a station on this build decodes no OFDM frame of an older
+one (MC-DPSK, the handshake and the tone ACKs are unchanged). The replay corpus is re-recorded
+into its own directory, `~/Projects/ultra-replay-corpus-2026-12-12` (the tools' new default; the
+old one stays for the builds before); `tests/data/tx_golden_reference.txt` regenerated.
+
+**Proof.** CTest `LtsCrest` (new): the cells unit-modulus; the modulator's crest 1.30 / 1.29 dB per body,
+1.48 / 2.38 dB per pair; through peak control at h = 0..6 the declared pair is the modulator's to > 150
+dB up to its gain, an exact repeat (86 / 80 dB), the same waveform at every headroom, its gain the
+clipped data's to 0.000 dB, its peak 0.9-4.6 dB under the data's; undeclared, the clip still distorts
+it (26 / 20 dB at h = 0). `PeakControl`: the declared pair the input's up to its gain (> 150 dB), adding
+nothing outside the band to the input's own edges. Full CTest 261/261, `SnrTruthOfdm` and `SnrTruthOfdmLinearTx` certified on the new tables;
+`TxGolden` regenerated (sample counts and leads unchanged; OFDM rms within 0.3 dB, the QPSK R3/4 first
+burst no longer 0.3 dB below the second). GUI A/B: below.
+
+---
+
 ## 2026-12-12: One dual-chirp CFO phantom bound, computed from the chirp itself (BUG-CHIRP-PHANTOM-BOUND-LOBE, INV-CFO-PHANTOM-001; ARCHITECTURE_PLAN Layer 2 slice 5)
 
 **What broke.** The multipath CFO phantom a dual chirp reads - the up- and down-chirp peaks landing on

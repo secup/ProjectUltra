@@ -220,8 +220,9 @@ struct OFDMDemodulator::Impl {
     size_t constellation_valid_air_bits_ = static_cast<size_t>(-1);
     size_t constellation_capacity_air_bits_ = 0;
 
-    // LTS reference sequence (Zadoff-Chu on the data carriers; must match the modulator)
-    std::vector<Complex> sync_sequence;
+    // The LTS reference: one cell per LOGICAL carrier, pilot positions included (lts_sequence.hpp,
+    // INV-OFDM-LTS-CREST-001; must match the modulator)
+    std::vector<Complex> lts_cells;
 
     // Pre-computed interpolation lookup
     struct InterpInfo {
