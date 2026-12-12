@@ -1,7 +1,10 @@
 # session
 
-Draft from rx's owner, for `session`'s owner to take over and edit: the CONNECT exchange's timing
-in samples, and what `rx` listens for in each call state. Nothing here is built yet.
+The CONNECT exchange's timing in samples, and what `rx` listens for in each call state. Drafted by
+rx's owner, taken over by session's. Nothing here is built yet.
+
+All times are air times on the acting station's clock (docs/design/engine.md): when a sample is on
+the air at its radio, never when a callback handled it.
 
 ## Airtimes (wideband)
 
@@ -25,29 +28,39 @@ never recomputes it: `tx`'s, since `tx` makes the frame.
 
 A calls B. All times are in the sample count of the station that acts.
 
-1. **A keys its Connect.** The frame's last sample leaves the air at `e_A` on A's clock. A's TX
-   release `r_A` is announced in the Connect, in 10 ms units (480 samples). It covers A's own
-   T/R turnaround and VOX hang.
+1. **A keys its Connect.** The frame's last sample is on the air at `e_A` on A's clock
+   (`KeyDownReport::frame_end`). A announces its deaf-after `d_A = hears_again - frame_end` in the
+   Connect, rounded up to 10 ms (480 samples): its PTT tail, its radio's release or VOX hang, and
+   its T/R recovery, all from `audio::Playout`.
 2. **B decides it.** B's receiver demodulates each expected shape once its last symbol is in
-   the history. The frame ends at `start + length(shape)` on B's clock, where `start` is
+   the history. The frame ends at `e_B = start + length(shape)` on B's clock, where `start` is
    `FrameEvidence::start`, the chirp's up sweep. B's decision comes at most one receiver step
    (1024 samples), plus the analytic filter's delay (`dsp::AnalyticFilter::delaySamples()`), plus
-   the decode's compute `C`, after that.
-3. **B replies.** B keys its ConnectAck at `max(decision, frame end + r_A)`, never inside A's
-   release. B's own key-up (T/R, VOX attack) is B's transmitter's to fill, and B's release rides
-   in the ConnectAck.
-4. **A waits.** A expects the ConnectAck's last sample by
-   `e_A + r_A + C_max + K_max + T_ack + 1024 + delay` on its own clock:
+   the decode's compute `C`, after that. The simulator holds every event `decode_bound` = `C_max`
+   (`Threading::Inline`), so a margin too tight for the slowest host fails in simulation first.
+3. **B replies.** B submits its ConnectAck with `not_before = e_B + d_A + G`: the frame starts on
+   the air no earlier than A hears again. `G` (480 samples) covers B's error on `e_B` and the clock
+   offset. `audio::Playout` keys B's radio ahead of `not_before` when it can (PTT lead, VOX
+   lead-in), and starts the frame later only when the decision itself comes late. B's deaf-after
+   rides in the ConnectAck.
+4. **A waits.** The ConnectAck's chirp starts by `D = e_A + d_A + G + C_max + K_max + 1024 + delay`
+   on A's clock. A decides it missing when `rx`'s `decidedThrough()` passes `D` with no event for
+   it, and keys its retry then. An ACK whose chirp starts at or before `D` wins over the timeout,
+   however late its decode:
    - `C_max` is the decode compute on the slowest supported host, as a protocol constant in
      samples. It still has to be measured on a Pi 5. On an Apple M-series machine the receiver
      runs about 230 times faster than real time, so an 8 s frame decodes in about 35 ms.
    - `K_max` is the longest key-up a station may take (T/R 5-30 ms, plus the VOX attack bound).
-   - `T_ack` is the longest ConnectAck shape B may answer with.
+   - The ConnectAck's own length is not in `D`: `decidedThrough()` waits for its decode.
    - Clock offsets add nothing that matters: 100 ppm over 20 s is 2 ms.
 
 ## Retries
 
-- **A retry is the identical frame:** the same seq, the same fields, so the same codeword. A
+A ConnectAck carries its Connect's seq: A accepts only the answer to its current call
+(docs/design/wire.md), so a late ConnectAck to an earlier call opens no session.
+
+- **A retry is the identical frame:** the same seq, the same fields, so the same codeword. A new
+  call (after the last retry, or the operator's next attempt) takes a new seq. A
   receiver can then add the LLRs of failed copies. In v1, joint combining of 16-FSK copies moved
   the CONNECT floor from -11 to -16 dB. Anything that would change between attempts stays out of
   the Connect.
@@ -79,7 +92,7 @@ There is no PING, so the caller has no reading of the channel before its first f
   | Good 0 dB | 10/10 | 10/10 |
 
   The on-air paths this modem was first used on read -12 to -16 dB.
-- **Proposal:**
+- **Decision (session):**
   - Send 16-FSK first.
   - Send DBPSK first only on a recent reading of the target's own signal, that is the channel
     SNR of a decoded frame from it, at or above the DBPSK connect's floor plus a margin. The margin
@@ -96,7 +109,7 @@ state:
 
 | State | Shapes | InfoCheck |
 | --- | --- | --- |
-| Idle, taking calls | Connect: 16-FSK and DBPSK 320/1296 | a block whose key is `pairKey(from, me)` for the `from` it carries |
+| Idle, taking calls | Connect: 16-FSK and DBPSK 320/1296 | `wire::firstContactAccepts` (context: my hash) |
 | Idle, not taking calls | none (rx only listens) | — |
 | Calling B | ConnectAck and Connect (a collision) from B, both modulations, 320/1296 | `pairKey(B, me)` |
 | Answered A (ConnectAck sent) | A's Connect again (its retry: answer again), then A's first session frame | `pairKey(A, me)` |
@@ -106,6 +119,6 @@ The DBPSK fast connect (320/648) is in no list: nothing sends it without a PING'
 
 ## Open
 
-- `C_max` measured on a Pi 5.
+- `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
 - The VOX attack bound in `K_max`.
 - 500 Hz: the narrow chirp is 2.2 s, and the narrow robust modulation is not built yet.
