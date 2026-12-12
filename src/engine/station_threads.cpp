@@ -140,20 +140,27 @@ bool StationCore::Impl::caughtUp() const {
 
 void StationCore::start() {
     Impl& s = *impl_;
-    if (s.settings.threading != Threading::Threads || s.control_thread.joinable()) return;
+    if (s.settings.threading != Threading::Threads || s.receiver_thread.joinable() ||
+        s.control_thread.joinable())
+        return;
     s.stopping.store(false, std::memory_order_release);
     s.receiver_thread = std::thread([&s] { s.receiverLoop(); });
-    s.control_thread = std::thread([&s] { s.controlLoop(); });
+    try {
+        s.control_thread = std::thread([&s] { s.controlLoop(); });
+    } catch (...) {  // the system refused a thread: the receiver is stopped, never left running
+        stop();
+        throw;
+    }
 }
 
 void StationCore::stop() {
     Impl& s = *impl_;
-    if (!s.control_thread.joinable()) return;
+    if (!s.receiver_thread.joinable() && !s.control_thread.joinable()) return;
     s.stopping.store(true, std::memory_order_release);
     bump(s.rx_wake);
     bump(s.wake);
-    s.receiver_thread.join();
-    s.control_thread.join();
+    if (s.receiver_thread.joinable()) s.receiver_thread.join();
+    if (s.control_thread.joinable()) s.control_thread.join();
 }
 
 }  // namespace ultra::engine

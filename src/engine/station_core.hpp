@@ -81,7 +81,8 @@ class StationCore {
     // now() + i, and left the air keying.input_latency earlier.
     bool period(std::span<const float> heard, std::span<float> played);
 
-    // Threads only: starts and stops the receiver and control threads.
+    // Threads only: starts and stops the receiver and control threads. If the system refuses a
+    // thread, start() throws with neither running; stop() is safe at any point.
     void start();
     void stop();
 
