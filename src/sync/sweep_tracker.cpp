@@ -1,8 +1,16 @@
 #include "sync/sweep_tracker.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ultra::sync {
+
+double pathLevel(double strongest) {
+    const double noise_amplitude = std::sqrt(-std::log(kFalsePathProbability));
+    const double sidelobe_and_noise =
+        std::pow(std::sqrt(kSidelobeLevel * strongest) + noise_amplitude, 2.0);
+    return std::min(strongest, std::max(kPathLevel * strongest, sidelobe_and_noise));
+}
 
 SweepTracker::SweepTracker(double threshold, SampleTime max_spread)
     : threshold_(threshold), max_spread_(max_spread) {}
@@ -42,8 +50,9 @@ SweepPeak SweepTracker::close() const {
     // span while still rising; then its last value stands for it.
     if (paths_.empty()) return {.position = last_above_, .fraction = 0.0, .strength = previous_};
     // The strongest path itself qualifies, so the search always finds one.
+    const double level = pathLevel(strongest);
     const SweepPeak earliest = *std::ranges::find_if(
-        paths_, [&](const SweepPeak& path) { return path.strength >= kPathLevel * strongest; });
+        paths_, [level](const SweepPeak& path) { return path.strength >= level; });
     return {.position = earliest.position, .fraction = earliest.fraction, .strength = strongest};
 }
 

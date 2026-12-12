@@ -98,6 +98,38 @@ double chirpPower(std::span<const dsp::Complex> analytic, double up_start, doubl
     return std::max(0.0, projector.signal / projector.template2);
 }
 
+double chirpSnrReadingSigma(const ChirpGeometry& geometry, double snr) {
+    // |A|^2 / sigma^2 per sample: the SNR is |A|^2 over the noise in 3 kHz of the fs-wide band.
+    const double q = snr * kSnrNoiseBandwidthHz / kSampleRateHz;
+    double sum_e = 0.0;                // sum of E_b = |t|^2 over each block, both sweeps
+    double sum_e2 = 0.0;               // sum of E_b^2
+    double projection_variance = 0.0;  // sum of 2 E_b^3 / q + E_b^2 / q^2: Var(|A|^2 read) / |A|^4,
+                                       // before the division by sum_e2^2
+    for (const bool up : {true, false}) {
+        const std::vector<dsp::Complex> sweep = chirpSweep(geometry, up);
+        for (std::size_t block = 0; block + kBlockSamples <= sweep.size(); block += kBlockSamples) {
+            double energy = 0.0;
+            for (std::size_t n = block; n < block + kBlockSamples; ++n)
+                energy += std::norm(std::complex<double>(sweep[n]));
+            sum_e += energy;
+            sum_e2 += energy * energy;
+            projection_variance += 2.0 * energy * energy * energy / q + energy * energy / (q * q);
+        }
+    }
+    const SampleTime gap = sweepSpacingSamples(geometry) - sweepSamples(geometry) -
+                           2 * static_cast<SampleTime>(kGapGuardSamples);
+    const auto gap_blocks =
+        static_cast<double>(std::max<SampleTime>(0, gap / static_cast<SampleTime>(kBlockSamples)));
+    const double bin_hz = kSampleRateHz / static_cast<double>(kBlockSamples);
+    const double bins = std::floor(geometry.high_hz / bin_hz) -
+                        std::max(1.0, std::ceil(geometry.low_hz / bin_hz)) + 1.0;
+    const double noise_bins = 2.0 * gap_blocks * bins;  // the gaps after both sweeps
+    const double noise_share = sum_e / (q * sum_e2);    // the noise removed, over |A|^2
+    const double variance = projection_variance / (sum_e2 * sum_e2) +
+                            (1.0 + noise_share) * (1.0 + noise_share) / noise_bins;
+    return std::sqrt(variance);
+}
+
 double chirpGapNoise(std::span<const dsp::Complex> analytic, double up_start, double cfo_hz,
                      const ChirpGeometry& geometry) {
     const long long first = std::llround(up_start);
