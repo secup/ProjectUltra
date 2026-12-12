@@ -97,8 +97,6 @@ class Playout {
 
     static constexpr std::size_t kDeafSpans = 8;
 
-    static constexpr std::size_t kDeafSpans = 8;
-
    private:
     struct DeafSpan {
         SampleTime from = 0;   // air time the receiver went deaf
