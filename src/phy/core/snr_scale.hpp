@@ -42,9 +42,12 @@
 
 namespace ultra::snr_scale {
 
-// 10 log10((0.5^2 / 2) / 0.30482664^2): the gate's hardware TX peak (kHardwareTxDefaultPeakTarget) over
-// its noise reference (the PING's in-band RMS, encodePing).
-inline constexpr float kPepOverChannelDb = 1.2869f;
+// 10 log10((0.5^2 / 2) / 0.30482664^2) = 1.28804: the gate's hardware TX peak
+// (kHardwareTxDefaultPeakTarget) over its noise reference (the PING's in-band RMS, encodePing; the
+// simulator's ota_channel_core::kModemReferenceInBandRms). A literal because std::log10 is not
+// constexpr before C++26; CTest SnrReading holds it to the formula over those two constants (it read
+// 1.2869, 0.0011 dB off its own formula, until 2026-12-12).
+inline constexpr float kPepOverChannelDb = 1.28804f;
 
 enum class Span : uint8_t {
     McDpskChirp,     // the dual chirp in front of an MC-DPSK frame, lifted to the burst's peak

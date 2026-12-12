@@ -3,7 +3,11 @@
 // channelSnrDb) was deleted 2026-12-11: the channel SNR is measured per span (phy/core/snr_scale.hpp).
 
 #include "ultra/snr_reading.hpp"
+#include "ultra/tx_burst_normalization.hpp"
+#include "ota_channel_core/models.hpp"
+#include "phy/core/snr_scale.hpp"
 
+#include <cmath>
 #include <cstdio>
 
 using namespace ultra;
@@ -34,6 +38,15 @@ int main() {
     r.level = ReadingLevel::McDpskControl;
     check(r.valid() && !r.channel.estimated(),
           "a reading is valid on its own; its channel SNR is the decoder's (snr_scale), never derived from it");
+
+    // The channel scale's one constant is its formula over the constants it names: the hardware TX
+    // peak and the simulator's noise reference RMS.
+    const double peak = ultra::radio::kHardwareTxDefaultPeakTarget;
+    const double ref = ultra::ota_channel_core::kModemReferenceInBandRms;
+    const double pep_over_channel = 10.0 * std::log10((peak * peak / 2.0) / (ref * ref));
+    std::printf("kPepOverChannelDb %.5f, formula %.5f\n", snr_scale::kPepOverChannelDb, pep_over_channel);
+    check(std::fabs(snr_scale::kPepOverChannelDb - pep_over_channel) < 1e-4,
+          "kPepOverChannelDb is 10 log10((peak^2 / 2) / reference RMS^2)");
 
     std::printf("%s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

@@ -13,6 +13,21 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: The channel scale's constant equals its formula (kPepOverChannelDb 1.2869 -> 1.28804)
+
+**What was wrong.** `snr_scale::kPepOverChannelDb` (`src/phy/core/snr_scale.hpp`), the one constant
+between a span's power-ratio SNR and the channel SNR (INV-SNR-SCALE-001), is documented as
+10 log10((0.5^2 / 2) / 0.30482664^2) - the hardware TX peak over the simulator's noise reference RMS -
+which is 1.28804; the literal read 1.2869 (found reading Layer 3). Every channel SNR read 0.0011 dB high.
+
+**What changed.** The literal is 1.28804 (std::log10 is not constexpr before C++26). CTest `SnrReading`
+now computes the formula from `radio::kHardwareTxDefaultPeakTarget` and
+`ota_channel_core::kModemReferenceInBandRms` and requires the constant within 1e-4 dB (the old literal
+fails it).
+
+**Verification.** `SnrReading` PASS; full CTest and the replay corpus against batch 4: recorded with
+the landing.
+
 ## 2026-12-12: Two latent reads fixed: the callsign hash's std::toupper, the compact rebuild's bounds (BUG-CALLSIGN-HASH-TOUPPER-UB, BUG-COMPACT-REBUILD-SHORT-INFO)
 
 **What was wrong.** Found reading Layer 4 (docs/ARCHITECTURE_PLAN.md), neither seen on air:

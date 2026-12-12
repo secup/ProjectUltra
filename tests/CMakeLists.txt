@@ -493,7 +493,8 @@ target_link_libraries(test_rung_catalog PRIVATE ultra_core)
 add_test(NAME RungCatalog COMMAND test_rung_catalog)
 
 add_executable(test_snr_reading test_snr_reading.cpp)
-target_link_libraries(test_snr_reading PRIVATE ultra_core)
+target_include_directories(test_snr_reading PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(test_snr_reading PRIVATE ultra_core ota_channel_core)
 add_test(NAME SnrReading COMMAND test_snr_reading)
 
 # The link's channel SNR pool (INV-SNR-SCALE-001): linear mean, every frame pooled, the pool judged
