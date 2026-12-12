@@ -54,15 +54,19 @@ decodes bits. M2 builds the dual chirp.
   sweep pairs with the next down sweep within the CFO range (+-100 Hz); the strongest such up
   sweep wins. The detector reports the pair about 0.9 s after the down sweep ends (the FFT
   convolution's block), well inside the frame the chirp anchors.
-- **Multipath: time the earliest path.** Each sweep is timed on its earliest path within 10 dB
-  of its strongest (above a linear sweep's -13 dB sidelobes). When the strongest path is used
-  instead, paths tau apart that trade strength between the sweeps read a phantom CFO of
-  tau k / 2: measured on 20 seeds each at 20 dB, 45 % of chirps on ITU Moderate (2.4 Hz) and on
-  Poor (4.8 Hz). Timed on the earliest path, the phantom remains only when that path fades below
-  a tenth of the strongest in one sweep and not the other: 3 of 40. The bound is tau k / 2 plus
-  the paths' Doppler (5.8 Hz on Poor); the estimators after the chirp (the LTS at M4, DPSK's
-  residual CFO, `docs/design/phy.md`) cover it. The earliest path is also the timing the OFDM
-  cyclic prefix needs.
+- **Multipath: time the earliest path.** Each sweep is timed on its earliest path within 10 dB of
+  its strongest and above what the strongest's own sidelobe (-13 dB) plus the noise can reach:
+  (sqrt(0.05 S) + z)^2 with exp(-z^2) = 1e-4 (`pathLevel`), which binds below about 5 dB. With the
+  tenth alone, noise lifted the first sidelobe (29 samples early) over it on 3.6 % of chirps at
+  -10 dB and 4.6 % at -8 dB: 1.5 Hz of CFO. Now none of 500 from -14 to 0 dB (CFO rms at -8 dB
+  0.32 -> 0.04 Hz); on Good at -8 dB 27 -> 18 of 200 beyond 0.3 Hz, at 20 dB the same. When the
+  strongest path is used instead, paths tau apart that trade strength between the sweeps read a
+  phantom CFO of tau k / 2: measured on 20 seeds each at 20 dB, 45 % of chirps on ITU Moderate
+  (2.4 Hz) and on Poor (4.8 Hz). Timed on the earliest path, the phantom remains only when that
+  path fades below a tenth of the strongest in one sweep and not the other: 3 of 40. The bound is
+  tau k / 2 plus the paths' Doppler (5.8 Hz on Poor); the estimators after the chirp (the LTS at
+  M4, DPSK's residual CFO, `docs/design/phy.md`) cover it. The earliest path is also the timing
+  the OFDM cyclic prefix needs.
 
 ## The chirp's level
 
@@ -84,8 +88,13 @@ blocks from 1024 samples after the sweep ends (multipath and the analytic filter
 1024 before the gap ends (a payload's faded lead-in may start there), on the bins of the chirp's
 band as received. The frame's own noise bins would not do: they also hold the transmitter's
 distortion (peak control clips DPSK 10-14 dB under its signal), which would cap a clean
-channel's reading near 12 dB. Four blocks of 51 bins read the noise within about 0.3 dB (one
-standard deviation) on the wideband chirp.
+channel's reading near 12 dB.
+
+The reading's relative spread (`chirpSnrReadingSigma`) follows from both: with q = |A|^2 / sigma^2,
+the projection adds sum_b (2 E_b^3 / q + E_b^2 / q^2) / (sum_b E_b^2)^2, and the noise read on D
+bins (204 wideband: four blocks of 51) adds (1 + g)^2 / D, g = sum_b E_b / (q sum_b E_b^2) the
+share removed. It is 0.141 at -12 dB, 0.076 at 0 dB and 0.070 (0.3 dB) above; 200 chirps each
+measured 0.141, 0.075 and 0.070.
 
 ## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 
@@ -107,4 +116,6 @@ at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
 independence of level; the threshold against the budget; timing and CFO across +-100 Hz; every
 chirp at -12 dB within 3 samples and 0.3 Hz; no detection in a minute of noise, nor beside
 digital silence; on Moderate and Poor every chirp found with its CFO within tau k / 2 plus the
-Doppler.
+Doppler; the earliest-path level on synthetic clusters, every chirp at -8 dB within 3 samples and
+0.3 Hz, and both sweeps' highest sidelobe at most 0.05; the SNR reading's spread its law at -12,
+0 and 20 dB.

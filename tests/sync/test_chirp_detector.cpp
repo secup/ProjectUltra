@@ -101,6 +101,19 @@ ULTRA_TEST(chirpIsFoundAtLowSnr) {
     CHECK(missed == 0);
 }
 
+// At -8 dB the first sidelobe (0.05 of the peak, 29 samples early) with the noise passed the
+// tenth on about 5 % of sweeps: a chirp 15 samples early with 1.5 Hz of CFO. Seed 2 did.
+ULTRA_TEST(aSidelobeIsNotTakenForAnEarlierPath) {
+    for (std::uint64_t seed = 1; seed <= 30; ++seed) {
+        const std::vector<ChirpDetection> found =
+            detect(received({.snr_db = -8.0, .cfo_hz = 23.0, .seed = seed}));
+        CHECK(found.size() == 1);
+        if (found.size() != 1) continue;
+        CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead), 3.0);
+        CHECK_NEAR(found[0].cfo_hz, 23.0, 0.3);
+    }
+}
+
 ULTRA_TEST(chirpIsNotFoundInNoise) {
     sim::Random random(3);
     std::vector<float> noise(static_cast<std::size_t>(60.0 * kSampleRateHz));
