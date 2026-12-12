@@ -251,7 +251,7 @@ void CallControl::sent(const Sent& sent) {
 
 void CallControl::advance(SampleTime decided_through) {
     if (state_ != CallState::Calling) return;
-    if (deadline_ && decided_through > *deadline_) timeOut(decided_through);
+    if (deadline_ && decided_through > *deadline_) timeOut(*deadline_, decided_through);
     if (retry_at_ && decided_through >= *retry_at_) {
         const SampleTime at = *retry_at_;
         retry_at_.reset();
@@ -259,8 +259,7 @@ void CallControl::advance(SampleTime decided_through) {
     }
 }
 
-void CallControl::timeOut(SampleTime decided_through) {
-    const SampleTime deadline = *deadline_;
+void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     deadline_.reset();
     if (attempt_ >= settings_.attempts) {
         endExchange();
