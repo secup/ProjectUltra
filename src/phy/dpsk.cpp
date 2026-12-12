@@ -154,10 +154,14 @@ void DpskDemodulator::measure(std::span<const dsp::Complex> analytic, const Symb
     double noise = 0.0;
     double signal = 0.0;
     std::size_t noise_count = 0;
+    std::size_t heard = 0;
     for (std::size_t k = 0; k < grid.count; ++k) {
         const long long start = std::llround(grid.first + static_cast<double>(k) * grid.stride);
         if (start < 0 || static_cast<std::size_t>(start) + kRobustSymbolSamples > analytic.size())
             continue;
+        if (!heardSymbol(analytic.subspan(static_cast<std::size_t>(start), kRobustSymbolSamples)))
+            continue;
+        ++heard;
         for (std::size_t n = 0; n < kRobustSymbolSamples; ++n) {
             const auto index = static_cast<std::size_t>(start) + n;
             const double turns =
@@ -180,7 +184,8 @@ void DpskDemodulator::measure(std::span<const dsp::Complex> analytic, const Symb
     noise_ = noise_count > 0 ? noise / static_cast<double>(noise_count) : 0.0;
     // The FFT's own rounding is noise too: a noiseless frame still gives finite soft bits.
     const double eps = std::numeric_limits<float>::epsilon();
-    const double per_bin = signal / static_cast<double>(std::max<std::size_t>(1, bins_.size()));
+    const double per_bin =
+        signal / static_cast<double>(std::max<std::size_t>(1, heard * kDpskCarriers));
     noise_ = std::max(noise_,
                       eps * eps * std::log2(static_cast<double>(kRobustSymbolSamples)) * per_bin);
 }

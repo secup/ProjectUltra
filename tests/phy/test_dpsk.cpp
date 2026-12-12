@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -153,6 +154,38 @@ ULTRA_TEST(dpskGivesNoEvidenceFromSilence) {
     DpskDemodulator(Modulation::Dbpsk).demodulate(frame.analytic, frame.grid, 7.0, llrs);
     for (const float llr : llrs)
         CHECK(llr == 0.0f);
+}
+
+// A frame cut by digital silence reads as its heard part alone (as
+// fsk16ReadsACutFrameAsItsHeardPart).
+ULTRA_TEST(dpskReadsACutFrameAsItsHeardPart) {
+    Frame frame = receive(Modulation::Dbpsk, 8.0, 9);
+    std::vector<float> whole(frame.bits.size());
+    DpskDemodulator demodulator(Modulation::Dbpsk);
+    const FrameQuality whole_quality =
+        demodulator.demodulate(frame.analytic, frame.grid, 7.0, whole);
+    const std::size_t cut = frame.grid.count / 2;
+    const auto at =
+        static_cast<std::size_t>(std::llround(frame.grid.first)) + cut * kRobustSymbolSamples;
+    std::fill(frame.analytic.begin() + static_cast<std::ptrdiff_t>(at), frame.analytic.end(),
+              dsp::Complex{});
+    std::vector<float> heard(frame.bits.size());
+    const FrameQuality heard_quality =
+        demodulator.demodulate(frame.analytic, frame.grid, 7.0, heard);
+    // Step k joins symbols k - 1 and k: the heard ones are the first cut - 1.
+    const std::size_t heard_bits = (cut - 1) * kDpskCarriers;
+    double whole_sum = 0.0;
+    double heard_sum = 0.0;
+    for (std::size_t n = 0; n < heard_bits; ++n) {
+        whole_sum += std::abs(whole[n]);
+        heard_sum += std::abs(heard[n]);
+    }
+    CHECK_NEAR(heard_sum / whole_sum, 1.0, 0.1);
+    for (std::size_t n = heard_bits; n < heard.size(); ++n)
+        CHECK(heard[n] == 0.0f);
+    CHECK_NEAR(heard_quality.signal_per_bin / heard_quality.noise_per_bin,
+               whole_quality.signal_per_bin / whole_quality.noise_per_bin,
+               0.1 * whole_quality.signal_per_bin / whole_quality.noise_per_bin);
 }
 
 }  // namespace ultra::phy

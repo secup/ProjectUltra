@@ -27,6 +27,16 @@ the same plan, so the reader knows every frame that was sent.
   radio, its ALC and PA, the path with `--fading`, `--dial-hz` and `--clock-ppm`, the receiving
   radio and card) and reads the recording: the prediction a real path is compared with. `--out`
   keeps the recording (a WAV, or a raw `.f32` by its extension).
+- `--drive-db D` (sim) sets the sending radio's audio gain against the level where the probe's
+  peak just reaches PEP, as an operator sets it: the truth stays the radio's PEP over the noise
+  (the dial), so the readings show what a mis-set level delivers. Measured (AWGN, 5 repeats,
+  seed 5):
+  - underdriven by 6 dB, every frame arrives 5.4-5.6 dB weaker (the PA compresses 0.5 dB at PEP)
+    and reads so: a reading that low on a real path points at the level, not the channel;
+  - overdriven by 6 or 12 dB, the ALC holds the chirp and 16-FSK at PEP (readings within 0.2 dB of
+    the dial) and the PA's compression raises DPSK's average power: at -5 dB DBPSK fast connect
+    and DQPSK control decode 1/5 at drive 0, 4/5 at +6, 5/5 at +12. The simulator scores the
+    channel's band only; on a radio that compression also splatters outside it.
 - `--copies C` sends every frame C times in a row, unchanged, as a retried frame is (both ends
   must agree, like `--repeats`). The report counts each planned frame once, by any reception, and
   how many first decoded by joining receptions (docs/design/rx.md).

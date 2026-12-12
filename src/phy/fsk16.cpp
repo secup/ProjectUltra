@@ -71,18 +71,22 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
     std::ranges::fill(llrs, 0.0f);
     symbols_.reset(kToneValue, kFsk16BitsPerSymbol, grid.count);
     double noise = measure(analytic, grid, cfo_hz);
-    // The symbol's total holds its signal bin and 15 bins of noise alone.
+    // The symbol's total holds its signal bin and 15 bins of noise alone. A symbol with no energy
+    // at all was not heard (beyond the span, or digital silence) and is no part of the law.
     double sum = 0.0;
     double sum_squares = 0.0;
+    std::size_t heard = 0;
     for (std::size_t k = 0; k < grid.count; ++k) {
         double total = 0.0;
         for (std::size_t tone = 0; tone < kFsk16Tones; ++tone)
             total += energies_[k * kFsk16Tones + tone];
+        if (total == 0.0) continue;
+        ++heard;
         sum += total;
         sum_squares += total * total;
     }
-    const double count = static_cast<double>(grid.count);
-    const double mean = grid.count > 0 ? sum / count : 0.0;
+    const auto count = static_cast<double>(heard);
+    const double mean = heard > 0 ? sum / count : 0.0;
     if (mean <= 0.0) return {.noise_per_bin = 0.0, .signal_per_bin = 0.0, .residual_cfo_hz = 0.0};
     // The FFT's own rounding is noise too: a noiseless frame still gives finite soft bits.
     const double eps = std::numeric_limits<float>::epsilon();
@@ -103,7 +107,7 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
         .noise_per_bin = noise, .signal_per_bin = law.a2 + law.v - noise, .residual_cfo_hz = 0.0};
 }
 
-// A symbol the span does not hold leaves its energies at 0: no evidence either way.
+// A symbol the span does not hold, or not heard, leaves its energies at 0: no evidence either way.
 double Fsk16Demodulator::measure(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
                                  double cfo_hz) {
     energies_.assign(grid.count * kFsk16Tones, 0.0);
@@ -112,6 +116,8 @@ double Fsk16Demodulator::measure(std::span<const dsp::Complex> analytic, const S
     for (std::size_t k = 0; k < grid.count; ++k) {
         const long long start = std::llround(grid.first + static_cast<double>(k) * grid.stride);
         if (start < 0 || static_cast<std::size_t>(start) + kRobustSymbolSamples > analytic.size())
+            continue;
+        if (!heardSymbol(analytic.subspan(static_cast<std::size_t>(start), kRobustSymbolSamples)))
             continue;
         for (std::size_t n = 0; n < kRobustSymbolSamples; ++n) {
             const double phase =

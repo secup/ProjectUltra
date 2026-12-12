@@ -43,6 +43,7 @@ class Recorder : public sim::CardClient {
 SimCapture simulateCapture(const std::vector<float>& played, const SimChannel& channel) {
     std::array<sim::StationConfig, 2> stations{};
     stations[0].transmitter.pep_amplitude = channel.peak;
+    stations[0].transmitter.drive_db = channel.drive_db;
     stations[0].dial_error_hz = channel.dial_hz;
     stations[1].card.clock_ppm = channel.clock_ppm;
     // The recorder's noise floor: any level does, the pair's SNR sets the signal against it.

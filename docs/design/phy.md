@@ -53,6 +53,11 @@ mixed by -CFO and read by one FFT.
   DPSK carrier from its own 82 symbols read the variance too noisily: soft bits 25 % too
   cautious.) The FFT's float rounding floors sigma^2, so a noiseless frame still gives finite soft
   bits; digital silence gives none.
+- **Unheard symbols** (`heardSymbol`). A symbol whose samples are all exactly zero was not heard:
+  digital silence, such as a receiver fed zeros while its own station is keyed. It gives no soft
+  bits and enters none of the frame's statistics (noise, signal, law), so a frame cut by silence
+  reads as its heard part alone. Counted in, the zeros diluted the noise: the heard half of a DBPSK
+  frame cut in two gave soft bits 55 % too confident and a carrier ratio 3.3 dB high (16-FSK 19 %).
 - **16-FSK soft bits.** Per symbol the tone energies e_i. Each tone's log-likelihood ratio against
   noise alone is e (1/sigma^2 - 1/v) + ln I0(2 sqrt(a2 e) / v): AWGN's ln I0 metric and
   Rayleigh's square law are its two ends. The law comes from the symbols' total energies, each
@@ -143,4 +148,6 @@ unambiguous range: a settle rule must weigh it.
 
 Bit error rate against theory on AWGN for 16-FSK (noncoherent orthogonal) and DBPSK/DQPSK
 (differential); LLR calibration (the mean of tanh(L/2) against the observed bit agreement); SNR
-truth from -12 to 30 dB; residual CFO within its bound; chunk-free (frame-level) determinism.
+truth from -12 to 30 dB; residual CFO within its bound; chunk-free (frame-level) determinism; a
+frame cut halfway by digital silence gives the whole frame's soft bits and carrier ratio on its
+heard half (within 10 %) and none after.

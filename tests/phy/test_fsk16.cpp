@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -133,6 +134,37 @@ ULTRA_TEST(fsk16GivesNoEvidenceFromSilenceOrBeyondTheSpan) {
     llrs = demodulate(frame);
     for (const float llr : llrs)
         CHECK(llr == 0.0f);
+}
+
+// A frame cut by digital silence (its receiver fed zeros once its own station keyed) reads as its
+// heard part alone: there the soft bits and the carrier ratio of the whole frame, within the law's
+// estimate from half the symbols, and no soft bits after the cut.
+ULTRA_TEST(fsk16ReadsACutFrameAsItsHeardPart) {
+    Frame frame = receive(0.0, 4);
+    std::vector<float> whole(frame.bits.size());
+    Fsk16Demodulator demodulator;
+    const FrameQuality whole_quality =
+        demodulator.demodulate(frame.analytic, frame.grid, 3.0, whole);
+    const std::size_t cut = kSymbols / 2;
+    const auto at =
+        static_cast<std::size_t>(std::llround(frame.grid.first)) + cut * kRobustSymbolSamples;
+    std::fill(frame.analytic.begin() + static_cast<std::ptrdiff_t>(at), frame.analytic.end(),
+              dsp::Complex{});
+    std::vector<float> heard(frame.bits.size());
+    const FrameQuality heard_quality =
+        demodulator.demodulate(frame.analytic, frame.grid, 3.0, heard);
+    double whole_sum = 0.0;
+    double heard_sum = 0.0;
+    for (std::size_t n = 0; n < cut * kFsk16BitsPerSymbol; ++n) {
+        whole_sum += std::abs(whole[n]);
+        heard_sum += std::abs(heard[n]);
+    }
+    CHECK_NEAR(heard_sum / whole_sum, 1.0, 0.1);
+    for (std::size_t n = cut * kFsk16BitsPerSymbol; n < heard.size(); ++n)
+        CHECK(heard[n] == 0.0f);
+    CHECK_NEAR(heard_quality.signal_per_bin / heard_quality.noise_per_bin,
+               whole_quality.signal_per_bin / whole_quality.noise_per_bin,
+               0.1 * whole_quality.signal_per_bin / whole_quality.noise_per_bin);
 }
 
 }  // namespace ultra::phy

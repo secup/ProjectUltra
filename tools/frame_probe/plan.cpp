@@ -83,9 +83,8 @@ ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double
     return audio;
 }
 
-bool plannedBlock(std::span<const std::uint8_t> info, const void* plan) {
-    const auto& frames = *static_cast<const std::vector<PlannedFrame>*>(plan);
-    return std::any_of(frames.begin(), frames.end(), [&](const PlannedFrame& frame) {
+bool plannedBlock(std::span<const std::uint8_t> info, const std::vector<PlannedFrame>& plan) {
+    return std::any_of(plan.begin(), plan.end(), [&](const PlannedFrame& frame) {
         return std::equal(info.begin(), info.end(), frame.info.begin(), frame.info.end());
     });
 }

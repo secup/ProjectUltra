@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -23,6 +24,10 @@
 
 namespace ultra::rx {
 
+// What a decoded information block must pass to be the frame (wire's check of its CRC and key). A
+// value: each frame keeps the one it was judged by, whatever is set later.
+using Acceptance = std::function<bool(std::span<const std::uint8_t> info)>;
+
 // A frame the receiver may meet after a chirp: its modulation and code.
 struct RobustShape {
     Modulation modulation;
@@ -31,10 +36,25 @@ struct RobustShape {
 
 class RobustReceiver {
    public:
-    // shapes: every frame a chirp may carry (codes isValid, air bits whole symbols). check: what a
-    // decoded information block must pass, for every shape.
+    // shapes: every frame a chirp may carry (codes isValid, air bits whole symbols). accepts: the
+    // acceptance of every frame until setAcceptance says otherwise.
     RobustReceiver(const sync::ChirpGeometry& geometry, std::span<const RobustShape> shapes,
-                   fec::InfoCheck check);
+                   Acceptance accepts);
+
+    // Frames whose chirp starts at or after stream sample `from` are judged by `accepts`. A frame
+    // whose first shape was already tried keeps the acceptance it was tried with: set it before
+    // the frame can arrive (a station sets its reply's when it sends).
+    void setAcceptance(Acceptance accepts, SampleTime from);
+
+    // Every frame whose chirp starts before this stream sample has had its event: a frame expected
+    // to start by then with no event is missing, not late. Never decreases.
+    SampleTime decidedThrough() const;
+    // A frame accepted as a shape whose last symbol ends at stream sample e has had its event by
+    // the push that takes the stream to e + decisionLag(): the analytic filter's delay, one
+    // decision step, and the sample the frame's fractional start may need. A refused frame's
+    // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
+    // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
+    SampleTime decisionLag() const;
 
     // The next received audio. Appends an event for each frame whose last shape has arrived.
     void push(std::span<const float> audio, std::vector<RxEvent>& events);
@@ -45,38 +65,61 @@ class RobustReceiver {
 
     // The analytic samples held: at most two of the longest chirp-and-frame spans.
     std::size_t bufferedSamples() const { return history_.size(); }
+    // Refused receptions held for later copies: every frame that decodes withdraws its own.
+    std::size_t heldReceptions() const { return combiner_.size(); }
 
    private:
     struct Candidate {
         sync::ChirpDetection chirp;
-        std::size_t next_shape = 0;   // shapes before it were tried and refused
-        std::optional<RxEvent> best;  // the refused attempt the frame most resembles
+        Acceptance accepts;
+        std::size_t epoch = 0;          // which acceptance: refused readings join only within one
+        std::size_t next_shape = 0;     // shapes before it were tried and refused
+        std::optional<RxEvent> best;    // the refused attempt the frame most resembles
+        std::vector<std::size_t> held;  // its refused readings, held provisionally
+    };
+    // A decoded frame on the air: from its chirp's start to its last symbol's end.
+    struct Occupied {
+        SampleTime start;
+        SampleTime end;
+    };
+    struct ScheduledAcceptance {
+        SampleTime from;
+        Acceptance accepts;
+        std::size_t epoch;  // counts setAcceptance calls
     };
 
     void takeChirps();
+    bool insideDecodedFrame(SampleTime start) const;
+    const ScheduledAcceptance& acceptanceAt(SampleTime start) const;
+    SampleTime undetectedFrom() const;  // the earliest start of a chirp not yet reported
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
-    RxEvent attempt(const sync::ChirpDetection& chirp, std::size_t shape);
+    RxEvent attempt(Candidate& candidate, std::size_t shape);
     RxEvent decodeAt(const sync::ChirpDetection& chirp, std::size_t shape,
                      phy::ResidualCfo residual);
-    std::optional<RxEvent> join(std::size_t shape, const phy::SoftSymbols& symbols,
-                                std::span<const float> llrs, const RxEvent& refused);
+    std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
+                                const phy::SoftSymbols& symbols, std::span<const float> llrs,
+                                const RxEvent& refused);
     FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality);
     double frameFirst(const sync::ChirpDetection& chirp) const;  // in history_
     SampleTime historyEnd() const;
     void trimHistory();
 
     sync::ChirpGeometry geometry_;
-    std::vector<RobustShape> shapes_;  // shortest on the air first
-    std::vector<fec::Codec> codecs_;   // one per shape
-    fec::InfoCheck check_;
+    std::vector<RobustShape> shapes_;               // shortest on the air first
+    std::vector<fec::Codec> codecs_;                // one per shape
+    fec::InfoCheck check_;                          // the candidate being tried's acceptance
+    std::vector<ScheduledAcceptance> acceptances_;  // ascending from, the first from the start
+    std::size_t next_epoch_ = 1;
     sync::ChirpDetector detector_;
     dsp::AnalyticFilter analytic_;
     phy::RobustDemodulator demodulator_;
     CopyCombiner combiner_;
     SampleTime keep_;                    // the history a new chirp may need
+    SampleTime detection_span_;          // a chirp's start to its report, at most
     std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_
     SampleTime history_start_ = 0;
     std::vector<Candidate> candidates_;
+    std::vector<Occupied> occupied_;  // decoded frames a later chirp may still lie inside
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;

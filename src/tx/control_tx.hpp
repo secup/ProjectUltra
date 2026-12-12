@@ -1,0 +1,33 @@
+#pragma once
+
+// Control frames as the air carries them: the one place that says which code carries a control
+// frame and how long a robust frame lasts, so session and rx never recompute either.
+
+#include <cstddef>
+
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "fec/codec.hpp"
+#include "tx/tx_job.hpp"
+#include "wire/control_frame.hpp"
+
+namespace ultra::tx {
+
+// Air bits of a short control frame's block (160 bits) and of a long one's (320), before the
+// modulation rounds them up to whole symbols.
+inline constexpr std::size_t kShortControlAirBits = 648;
+inline constexpr std::size_t kLongControlAirBits = 1296;
+
+// The code of a control frame of `content_bytes` (wire::kShortContentBytes or kLongContentBytes)
+// on a robust modulation (Fsk16, Dbpsk, Dqpsk): the block in kShort/kLongControlAirBits, rounded
+// up to whole symbols (DQPSK's short frame: 656).
+fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes);
+
+// A control frame ready to key: packed, sealed with pairKey(from, to), encoded.
+TxFrame controlTxFrame(const wire::ControlFrame& frame, Modulation modulation);
+
+// Samples a robust frame of `air_bits` puts on the air: the dual chirp, its symbols, peak control's
+// tail. Equal to robustFrame(...).size().
+SampleTime robustFrameSamples(Modulation modulation, std::size_t air_bits);
+
+}  // namespace ultra::tx

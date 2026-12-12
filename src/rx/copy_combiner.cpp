@@ -16,11 +16,13 @@ double copyMatchZ(std::span<const float> a, std::span<const float> b) {
     return spread > 0.0 ? agreement / std::sqrt(spread) : 0.0;
 }
 
-std::optional<JoinedCopies> CopyCombiner::join(std::size_t shape, const phy::SoftSymbols& symbols,
+std::optional<JoinedCopies> CopyCombiner::join(std::size_t shape, std::size_t epoch,
+                                               const phy::SoftSymbols& symbols,
                                                std::span<const float> llrs) const {
     JoinedCopies joined{.symbols = symbols, .held_ids = {}};
     for (const Held& held : held_) {
-        if (held.shape != shape || copyMatchZ(llrs, held.llrs) < kMatchZ) continue;
+        if (held.shape != shape || held.epoch != epoch || copyMatchZ(llrs, held.llrs) < kMatchZ)
+            continue;
         joined.symbols.add(held.symbols);
         joined.held_ids.push_back(held.id);
     }
@@ -28,18 +30,38 @@ std::optional<JoinedCopies> CopyCombiner::join(std::size_t shape, const phy::Sof
     return joined;
 }
 
-void CopyCombiner::hold(std::size_t shape, phy::SoftSymbols symbols, std::vector<float> llrs) {
-    const auto same_shape = [shape](const Held& held) { return held.shape == shape; };
-    if (static_cast<std::size_t>(std::ranges::count_if(held_, same_shape)) >= kHeldCopies)
-        held_.erase(std::ranges::find_if(held_, same_shape));
-    held_.push_back(
-        {.id = next_id_++, .shape = shape, .symbols = std::move(symbols), .llrs = std::move(llrs)});
+std::size_t CopyCombiner::hold(std::size_t shape, std::size_t epoch, phy::SoftSymbols symbols,
+                               std::vector<float> llrs) {
+    held_.push_back({.id = next_id_,
+                     .shape = shape,
+                     .epoch = epoch,
+                     .symbols = std::move(symbols),
+                     .llrs = std::move(llrs),
+                     .confirmed = false});
+    return next_id_++;
+}
+
+void CopyCombiner::confirm(std::span<const std::size_t> held_ids) {
+    for (const std::size_t id : held_ids) {
+        const auto it = std::ranges::find(held_, id, &Held::id);
+        if (it == held_.end()) continue;
+        it->confirmed = true;
+        const auto same = [shape = it->shape, epoch = it->epoch](const Held& held) {
+            return held.confirmed && held.shape == shape && held.epoch == epoch;
+        };
+        if (static_cast<std::size_t>(std::ranges::count_if(held_, same)) > kHeldCopies)
+            held_.erase(std::ranges::find_if(held_, same));
+    }
 }
 
 void CopyCombiner::forget(std::span<const std::size_t> held_ids) {
     std::erase_if(held_, [held_ids](const Held& held) {
         return std::ranges::find(held_ids, held.id) != held_ids.end();
     });
+}
+
+void CopyCombiner::forgetEpochsBefore(std::size_t epoch) {
+    std::erase_if(held_, [epoch](const Held& held) { return held.epoch < epoch; });
 }
 
 }  // namespace ultra::rx

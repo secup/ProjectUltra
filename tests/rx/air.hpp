@@ -1,10 +1,9 @@
 #pragma once
 
-// The receiver's tests send robust frames over the simulated air: a radio, a path and a
-// receiving radio whose sound card the receiver reads.
+// The receiver's tests send robust frames, as the shipped transmitter builds them (tx), over the
+// simulated air: a radio, a path and a receiving radio whose sound card the receiver reads.
 
 #include <algorithm>
-#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -14,42 +13,20 @@
 
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
+#include "base/units.hpp"
 #include "fec/codec.hpp"
-#include "phy/dpsk.hpp"
-#include "phy/fsk16.hpp"
+#include "rx/robust_receiver.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "sim/transmitter.hpp"
-#include "sync/chirp.hpp"
+#include "tx/robust_frame.hpp"
 
 namespace ultra::rx::test {
 
 inline constexpr double kPeak = 0.5;
 inline constexpr double kNoiseSigma = 0.01;
-
-// A frame as the transmitter builds it: the dual chirp, then the air bits, every sample within
-// the peak.
-inline std::vector<float> robustFrame(Modulation modulation, std::span<const std::uint8_t> air,
-                                      std::size_t air_bits) {
-    std::vector<std::uint8_t> bits(air_bits);
-    for (std::size_t i = 0; i < air_bits; ++i)
-        bits[i] = static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1U);
-    std::vector<float> audio = sync::dualChirp(sync::kWideChirp, kPeak);
-    const std::size_t chirp = audio.size();
-    if (modulation == Modulation::Fsk16) {
-        phy::fsk16Modulate(bits, kPeak, audio);
-        return audio;
-    }
-    phy::dpskModulate(modulation, bits, 1.0, audio);
-    float largest = 0.0F;
-    for (std::size_t n = chirp; n < audio.size(); ++n)
-        largest = std::max(largest, std::fabs(audio[n]));
-    for (std::size_t n = chirp; n < audio.size(); ++n)
-        audio[n] *= static_cast<float>(kPeak / static_cast<double>(largest));
-    return audio;
-}
 
 // An information block of random bytes, the same for the same seed.
 inline std::vector<std::uint8_t> randomInfo(std::size_t bytes, std::uint64_t seed) {
@@ -75,7 +52,7 @@ inline void appendFrame(Transmission& transmission, Modulation modulation, fec::
     transmission.audio.resize(transmission.audio.size() +
                               static_cast<std::size_t>(gap_s * kSampleRateHz));
     transmission.frame_starts.push_back(transmission.audio.size());
-    const std::vector<float> frame = robustFrame(modulation, air, code.air_bits);
+    const std::vector<float> frame = tx::robustFrame(modulation, air, code.air_bits, kPeak);
     transmission.audio.insert(transmission.audio.end(), frame.begin(), frame.end());
 }
 
@@ -116,12 +93,13 @@ inline Heard overTheAir(std::vector<float> audio, const Air& air) {
     return heard;
 }
 
-// The InfoCheck of a test: the block is one of the transmission's.
-inline bool sentBlock(std::span<const std::uint8_t> info, const void* context) {
-    const auto& infos = *static_cast<const std::vector<std::vector<std::uint8_t>>*>(context);
-    return std::any_of(infos.begin(), infos.end(), [&](const std::vector<std::uint8_t>& sent) {
-        return std::equal(info.begin(), info.end(), sent.begin(), sent.end());
-    });
+// The acceptance of a test: the block is one of `infos` (which must outlive the receiver).
+inline rx::Acceptance sentBlocks(const std::vector<std::vector<std::uint8_t>>& infos) {
+    return [&infos](std::span<const std::uint8_t> info) {
+        return std::any_of(infos.begin(), infos.end(), [&](const std::vector<std::uint8_t>& sent) {
+            return std::equal(info.begin(), info.end(), sent.begin(), sent.end());
+        });
+    };
 }
 
 }  // namespace ultra::rx::test
