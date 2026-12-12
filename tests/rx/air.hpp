@@ -4,17 +4,20 @@
 // simulated air: a radio, a path and a receiving radio whose sound card the receiver reads.
 
 #include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
 #include "fec/codec.hpp"
+#include "phy/symbol_grid.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
@@ -36,17 +39,21 @@ inline std::vector<std::uint8_t> randomInfo(std::size_t bytes, std::uint64_t see
     return info;
 }
 
-// A transmission: frames, each after `gap_s` of silence, and the sample each frame starts at.
+// A transmission: frames, each after `gap_s` of silence; the sample each frame starts at, its shape
+// and its block.
 struct Transmission {
     std::vector<float> audio;
     std::vector<std::size_t> frame_starts;
     std::vector<std::vector<std::uint8_t>> infos;
+    std::vector<RobustShape> shapes;
 };
 
-inline void appendFrame(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
-                        double gap_s, std::uint64_t seed) {
+// `info` as a frame after gap_s seconds.
+inline void appendBlock(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
+                        double gap_s, std::vector<std::uint8_t> info) {
     const fec::Codec codec(code);
-    transmission.infos.push_back(randomInfo(code.info_bits / 8, seed));
+    transmission.infos.push_back(std::move(info));
+    transmission.shapes.push_back({.modulation = modulation, .code = code});
     std::vector<std::uint8_t> air(code.air_bits / 8);
     codec.encode(transmission.infos.back(), air);
     transmission.audio.resize(transmission.audio.size() +
@@ -54,6 +61,11 @@ inline void appendFrame(Transmission& transmission, Modulation modulation, fec::
     transmission.frame_starts.push_back(transmission.audio.size());
     const std::vector<float> frame = tx::robustFrame(modulation, air, code.air_bits, kPeak);
     transmission.audio.insert(transmission.audio.end(), frame.begin(), frame.end());
+}
+
+inline void appendFrame(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
+                        double gap_s, std::uint64_t seed) {
+    appendBlock(transmission, modulation, code, gap_s, randomInfo(code.info_bits / 8, seed));
 }
 
 struct Air {
@@ -100,6 +112,44 @@ inline rx::Acceptance sentBlocks(const std::vector<std::vector<std::uint8_t>>& i
             return std::equal(info.begin(), info.end(), sent.begin(), sent.end());
         });
     };
+}
+
+// How a receiver's decodes match the frames sent. A decode counts for at most one frame, and only
+// as that frame: at its chirp (within half a symbol; a frame read further off decodes nothing), as
+// its shape, with its exact bytes. A decode joined from several receptions counts apart from the
+// frames decoded alone; one that matches no frame not yet counted is unmatched.
+struct Score {
+    std::size_t decoded = 0;
+    std::size_t joined = 0;
+    std::size_t unmatched = 0;
+};
+
+inline Score score(const Transmission& sent, std::size_t delay, std::span<const RxEvent> events) {
+    Score score;
+    std::vector<bool> counted(sent.infos.size(), false);
+    const auto matches = [&](const RxEvent& event, std::size_t frame) {
+        const double start = static_cast<double>(sent.frame_starts[frame] + delay);
+        return !counted[frame] &&
+               std::abs(static_cast<double>(event.evidence.start) - start) <=
+                   0.5 * static_cast<double>(phy::kRobustSymbolSamples) &&
+               event.modulation == sent.shapes[frame].modulation &&
+               event.code.info_bits == sent.shapes[frame].code.info_bits &&
+               event.code.air_bits == sent.shapes[frame].code.air_bits &&
+               event.info == sent.infos[frame];
+    };
+    for (const RxEvent& event : events) {
+        if (event.kind != RxEventKind::FrameDecoded) continue;
+        std::size_t frame = 0;
+        while (frame < sent.infos.size() && !matches(event, frame))
+            ++frame;
+        if (frame == sent.infos.size()) {
+            ++score.unmatched;
+            continue;
+        }
+        counted[frame] = true;
+        ++(event.copies > 1 ? score.joined : score.decoded);
+    }
+    return score;
 }
 
 }  // namespace ultra::rx::test
