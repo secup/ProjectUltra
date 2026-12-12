@@ -11,6 +11,8 @@ namespace ultra::sim {
 namespace {
 
 constexpr std::size_t kPeriod = 480;
+// Samples ahead of a step its resampled audio rings into: the card resampler's half width and more.
+constexpr std::size_t kRinging = 64;
 
 // Keys every other period and plays full scale while keyed, silence otherwise.
 class AlternatingPtt : public CardClient {
@@ -83,6 +85,50 @@ ULTRA_TEST(pttStaysWithItsAudioAtAnyClock) {
             CHECK(edgeAligned(air, m));
         }
         CHECK(edges >= blocks - 4);
+    }
+}
+
+namespace {
+
+// The first PTT edge an alternating client's card puts on the air, checking that every edge is
+// with its audio and that the air is silent with the key up before it (up to the ringing).
+std::size_t firstKeyEdge(double ppm, std::size_t output_latency) {
+    AlternatingPtt client;
+    VirtualCard card(
+        {.clock_ppm = ppm, .period_samples = kPeriod, .output_latency_samples = output_latency},
+        client);
+    CHECK(card.outputLatencySamples() == output_latency);
+    const std::size_t blocks = 20;
+    std::vector<PlayedSample> air(blocks * kPeriod);
+    const std::vector<float> silence(kPeriod, 0.0F);
+    for (std::size_t block = 0; block < blocks; ++block) {
+        card.hear(silence);
+        card.play(std::span(air).subspan(block * kPeriod, kPeriod));
+    }
+    std::size_t edge = 0;
+    for (std::size_t m = 1; m < air.size(); ++m) {
+        if (air[m].ptt == air[m - 1].ptt) continue;
+        if (edge == 0) edge = m;
+        CHECK(edgeAligned(air, m));
+    }
+    for (std::size_t m = 0; m + kRinging < edge; ++m)
+        CHECK(!air[m].ptt && std::abs(air[m].audio) < 1e-3F);
+    return edge;
+}
+
+}  // namespace
+
+// The output buffer delays the audio and its PTT together: the first key-down's edge leaves
+// output_latency card samples later than on an unbuffered card (that many air samples, scaled by
+// the clock, within a sample), every edge still with its audio, and the buffer's span is silent
+// with the key up (but for the resampler's ringing in the samples just ahead of the edge).
+ULTRA_TEST(outputLatencyDelaysAudioAndPttTogether) {
+    const std::size_t latency = 1237;
+    for (const double ppm : {0.0, 100.0, -100.0}) {
+        const std::size_t unbuffered = firstKeyEdge(ppm, 0);
+        const std::size_t buffered = firstKeyEdge(ppm, latency);
+        const double expected = static_cast<double>(latency) / (1.0 + ppm * 1e-6);
+        CHECK(std::abs(static_cast<double>(buffered - unbuffered) - expected) <= 1.0);
     }
 }
 
