@@ -1,4 +1,5 @@
 #include <array>
+#include <cassert>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -12,7 +13,9 @@ namespace ultra::wire {
 
 bool firstContactAccepts(std::span<const std::uint8_t> block, const void* me) {
     if (block.size() != kLongContentBytes + kCrcBytes) return false;
+    assert(me != nullptr);
     const StationHash self = *static_cast<const StationHash*>(me);
+    assert(self != kNoStation && self != kEveryStation);
     std::array<std::uint8_t, kLongContentBytes> content{};
     openInfoBlock(block, content);
     const StationHash from{(std::uint32_t{content[3]} << 16) | (std::uint32_t{content[4]} << 8) |
