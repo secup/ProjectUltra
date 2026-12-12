@@ -62,8 +62,19 @@ bits and decodes soft air bits back. There are two code families behind one inte
   - R1/2, R2/3 and R5/6 use the IEEE 802.11n base matrices.
   - **R3/4** keeps its 802.11n base matrix (the standard's own design), with its two 4-cycles reported
     in the tests.
-  - **R1/4** has no standard matrix. v2 constructs one with girth >= 6, proven by a test. The matrix
-    v2 ports from had a 4-cycle despite its comment.
+  - **R1/4** has no standard matrix. v2's keeps the 802.11n structure (6 information columns of
+    degree 6, the dual-diagonal parity part) with shifts searched for girth 8. Tests prove the girth
+    and full rank (k = 162) on the expanded matrix.
+  - The matrix v2 ports from had girth 4 despite its comment, and codewords of weight 8. Measured
+    with the same normalised min-sum decoder (50 iterations, BPSK/AWGN, 2000 frames per point):
+
+    | Eb/N0 | Factor 0.75, previous | Factor 0.75, girth 8 | Factor 0.9375, previous | Factor 0.9375, girth 8 |
+    | --- | --- | --- | --- | --- |
+    | 2.0 dB | 36 % | 5.8 % | 60 % | 2.6 % |
+    | 3.0 dB | 14 % | 1.2 % | 35 % | 0 % |
+
+    Some of the previous matrix's failures were wrong codewords, which the frame CRC has to catch;
+    the girth-8 code produced none.
   - The normalisation factor is one measured constant per rate family, not a retry schedule. Retrying
     a decode at other factors is a recovery hypothesis, owned and measured by `rx`.
 - **Several LDPC codewords in one frame** (the CONNECT frame) are bit-interleaved across each other:
