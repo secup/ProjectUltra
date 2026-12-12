@@ -127,10 +127,14 @@ RxEvent RobustReceiver::attempt(const sync::ChirpDetection& chirp, std::size_t s
 
 FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
                                       const phy::FrameQuality& quality) {
-    // An FFT bin of N samples holds N times the noise variance of one sample.
-    const double noise = quality.noise_per_bin / static_cast<double>(phy::kRobustSymbolSamples);
+    // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
+    // transmitter's own distortion (peak control, PA). An FFT bin of N samples holds N times the
+    // noise variance of one sample.
     const double up_start =
         frameFirst(chirp) - 2.0 * static_cast<double>(sync::sweepSpacingSamples(geometry_));
+    double noise = sync::chirpGapNoise(history_, up_start, chirp.cfo_hz, geometry_);
+    if (noise <= 0.0)
+        noise = quality.noise_per_bin / static_cast<double>(phy::kRobustSymbolSamples);
     const double power = sync::chirpPower(history_, up_start, chirp.cfo_hz, geometry_, noise);
     const double noise_in_scale = noise * kSnrNoiseBandwidthHz / kSampleRateHz;
     return {.start = chirp.start,

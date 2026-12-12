@@ -30,10 +30,11 @@ One object per received stream. Each `push`:
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
    symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes its residual CFO
    itself (docs/design/phy.md).
-4. **Measure.** The carrier SNR is the frame's own (signal per used bin over its noise bins). The
-   channel SNR is the chirp's power (`sync::chirpPower`) over the frame's noise in 3 kHz: one
-   scale whatever the modulation. An FFT bin of N samples holds N times one sample's noise
-   variance.
+4. **Measure.** The carrier SNR is the frame's own (signal per used bin over its noise bins): its
+   quality, the transmitter's distortion included. The channel SNR is the chirp's power
+   (`sync::chirpPower`) over the channel's noise in 3 kHz, read in the chirp's silent gaps
+   (`sync::chirpGapNoise`): one scale whatever the modulation, and blind to the frame's own
+   distortion. An FFT bin of N samples holds N times one sample's noise variance.
 5. **Decode.** `fec::Codec::decode` with the caller's `InfoCheck`. The first shape it accepts
    ends the candidate with `FrameDecoded`.
 6. **Recover.** Nothing yet: each hypothesis joins with its measured win rate and CPU budget.
@@ -65,13 +66,14 @@ One frame of each robust modulation (160 information bits; 648 air bits, 656 for
 | 10 dB | all three | 9.9 to 10.1 dB | 36.93-37.00 Hz |
 | 20 dB | all three | 19.9 to 20.0 dB | 37.00 Hz |
 
-Above about 25 dB the DPSK frames' noise bins carry the transmitter's own intermodulation, and the
-reading saturates there (29.3 dB at 30 dB): the frame's quality, not the channel's noise.
+With the noise taken from the frames' own bins the reading saturated above about 25 dB (29.3 dB at
+30 dB: the PA's intermodulation); read in the chirp's gaps it holds within 0.5 dB at 40 dB, and
+at 30 dB with the frames clipped to a fifth of their peak.
 The receiver processes 13.7 s of audio in 0.06 s: about 230 times faster than real time.
 
 ## Tests
 
 `tests/rx/test_robust_receiver.cpp`, over the simulated air (`tests/rx/air.hpp`):
-every modulation decodes with its timing, CFO and SNR; the channel SNR at -10, 0 and 20 dB on
-every frame, decoded or not; the same events for pushes of 1, 777 and all samples; -40 and +10 dB
+every modulation decodes with its timing, CFO and SNR; the channel SNR at -10, 0, 20 and 40 dB
+on every frame, decoded or not, and at 30 dB behind frames clipped hard; the same events for pushes of 1, 777 and all samples; -40 and +10 dB
 receive gain; a recording that stops early; noise alone gives no event; memory bounded over 40 s.
