@@ -2,6 +2,7 @@
 // period one period later, with a little noise. The whole station runs: receiver, session,
 // playout; a CONNECT must open the call at both ends.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -87,6 +88,8 @@ Outcome run(StationCore& a, StationCore& b, double seconds, bool hang_up = false
         if (hang_up && !was_connected && outcome.a_connected >= 0) CHECK(a.hangUp());
         const std::size_t nb = b.poll(events);
         file(std::span(events).first(nb), outcome.b, outcome.b_connected, outcome.b_decoded);
+        // Both connected and nothing more asked: the rest is silence.
+        if (!hang_up && outcome.a_connected >= 0 && outcome.b_connected >= 0) break;
     }
     return outcome;
 }
@@ -129,6 +132,23 @@ ULTRA_TEST(aHangUpReachesThePeer) {
                                     StationEventKind::Disconnected}));
     CHECK((outcome.b == std::vector{StationEventKind::Connected, StationEventKind::Disconnected}));
     CHECK(outcome.b_decoded == 2);  // the Connect and the Disconnect
+}
+
+ULTRA_TEST(callsCrossedOnTheAirAreSettledByTheBackoff) {
+    // Both call at once: each is keyed through the other's Connect and hears none of it. The
+    // back-off slots part them, and the call opens once, at both ends, within a few exchanges.
+    for (std::uint64_t seed = 1; seed <= 2; ++seed) {
+        StationCore a(settingsFor("VE2ABC", seed));
+        StationCore b(settingsFor("W1AW", seed + 100));
+        CHECK(a.call(callsignOf("W1AW")) && b.call(callsignOf("VE2ABC")));
+        const Outcome outcome = run(a, b, 150.0);
+        const auto connected = [](const std::vector<StationEventKind>& kinds) {
+            return std::count(kinds.begin(), kinds.end(), StationEventKind::Connected);
+        };
+        CHECK(connected(outcome.a) == 1 && connected(outcome.b) == 1);
+        CHECK(outcome.a.back() == StationEventKind::Connected);
+        CHECK(outcome.b.back() == StationEventKind::Connected);
+    }
 }
 
 }  // namespace ultra::engine
