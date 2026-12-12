@@ -23,6 +23,10 @@ constexpr double kFalseSweepsPerHour = 1.0;
 // Image rejection far below any noise floor, with a transition below the chirp's 300 Hz edge.
 constexpr dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
 
+bool acceptsBlock(std::span<const std::uint8_t> info, const void* accepts) {
+    return (*static_cast<const Acceptance*>(accepts))(info);
+}
+
 SampleTime frameSamples(const RobustShape& shape) {
     return static_cast<SampleTime>(phy::robustSymbols(shape.modulation, shape.code.air_bits)) *
            static_cast<SampleTime>(phy::kRobustSymbolSamples);
@@ -31,13 +35,15 @@ SampleTime frameSamples(const RobustShape& shape) {
 }  // namespace
 
 RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
-                               std::span<const RobustShape> shapes, fec::InfoCheck check)
+                               std::span<const RobustShape> shapes, Acceptance accepts)
     : geometry_(geometry),
       shapes_(shapes.begin(), shapes.end()),
-      check_(check),
+      check_{.accepts = acceptsBlock, .context = nullptr},
+      acceptances_{{.from = std::numeric_limits<SampleTime>::min(), .accepts = std::move(accepts)}},
       detector_(geometry, kFalseSweepsPerHour),
       analytic_(kAnalytic, kSampleRateHz),
-      keep_(0) {
+      keep_(0),
+      detection_span_(0) {
     std::stable_sort(shapes_.begin(), shapes_.end(),
                      [](const RobustShape& a, const RobustShape& b) {
                          return frameSamples(a) < frameSamples(b);
@@ -52,6 +58,38 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
     // sweep tracker's spread), and its frame follows it.
     const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry);
     keep_ = 2 * chirp + longest + kStepSamples + static_cast<SampleTime>(analytic_.delaySamples());
+    detection_span_ = 2 * chirp;
+}
+
+void RobustReceiver::setAcceptance(Acceptance accepts, SampleTime from) {
+    for (Candidate& candidate : candidates_) {
+        if (candidate.chirp.start >= from && candidate.next_shape == 0) candidate.accepts = accepts;
+    }
+    std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
+    acceptances_.push_back({.from = from, .accepts = std::move(accepts)});
+}
+
+const Acceptance& RobustReceiver::acceptanceAt(SampleTime start) const {
+    auto in_force = acceptances_.begin();
+    for (auto it = acceptances_.begin(); it != acceptances_.end() && it->from <= start; ++it)
+        in_force = it;
+    return in_force->accepts;
+}
+
+// The detector reports a chirp within one dual chirp of its end, at the step it completes in; the
+// detections of a step not yet taken are still to come.
+SampleTime RobustReceiver::undetectedFrom() const {
+    SampleTime from = historyEnd() - historyEnd() % kStepSamples - detection_span_;
+    for (const sync::ChirpDetection& chirp : found_)
+        from = std::min(from, chirp.start);
+    return from;
+}
+
+SampleTime RobustReceiver::decidedThrough() const {
+    SampleTime through = undetectedFrom();
+    for (const Candidate& candidate : candidates_)
+        through = std::min(through, candidate.chirp.start);
+    return through;
 }
 
 void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& events) {
@@ -80,9 +118,15 @@ void RobustReceiver::finish(std::vector<RxEvent>& events) {
 }
 
 void RobustReceiver::takeChirps() {
-    for (const sync::ChirpDetection& chirp : found_)
-        candidates_.push_back({.chirp = chirp, .next_shape = 0, .best = std::nullopt});
+    for (const sync::ChirpDetection& chirp : found_) {
+        candidates_.push_back(
+            {.chirp = chirp, .accepts = acceptanceAt(chirp.start), .next_shape = 0, .best = {}});
+    }
     found_.clear();
+    // Acceptances no future frame can start under: all but the last one in force by then.
+    const SampleTime earliest = undetectedFrom();
+    while (acceptances_.size() > 1 && acceptances_[1].from <= earliest)
+        acceptances_.erase(acceptances_.begin());
 }
 
 // Tries each shape whose frame has arrived (every shape once the stream has ended); true once the
@@ -95,6 +139,7 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
         if (!ended && first + static_cast<double>(frameSamples(shape)) + 1.0 >
                           static_cast<double>(history_.size()))
             return false;
+        check_.context = &candidate.accepts;
         RxEvent event = attempt(candidate.chirp, candidate.next_shape);
         ++candidate.next_shape;
         if (event.kind == RxEventKind::FrameDecoded) {
