@@ -284,6 +284,8 @@ std::size_t controlContentBytes(const FrameBody& body) {
 
 void packControl(const ControlFrame& frame, std::span<std::uint8_t> out) {
     assert(out.size() == controlContentBytes(frame.body));
+    // A descriptor's header is known to its receiver, seq 0 included (docs/design/wire.md).
+    assert(!std::holds_alternative<Descriptor>(frame.body) || frame.seq == 0);
     std::fill(out.begin(), out.end(), std::uint8_t{0});
     Writer w(out);
     w.byte(static_cast<std::uint8_t>(frame.body.index()));
@@ -306,6 +308,7 @@ std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in) {
     if (in.size() != (long_kind ? kLongContentBytes : kShortContentBytes)) return std::nullopt;
     std::optional<FrameBody> body = parseFields(kind, r);
     if (!body || !r.restIsZero()) return std::nullopt;
+    if (std::holds_alternative<Descriptor>(*body) && frame.seq != 0) return std::nullopt;
     if (frame.from == kNoStation || frame.from == kEveryStation || frame.to == kNoStation)
         return std::nullopt;
     const Callsign* callsign = senderCallsign(*body);

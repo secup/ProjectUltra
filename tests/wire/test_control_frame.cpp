@@ -84,6 +84,26 @@ ControlFrame shortFrame(FrameBody body) {
     return frame;
 }
 
+// A descriptor: its receiver knows the header, seq 0 included.
+ControlFrame descriptorFrame(const Descriptor& descriptor) {
+    ControlFrame frame = shortFrame(descriptor);
+    frame.seq = 0;
+    frame.to = hashOf("W1AW");
+    return frame;
+}
+
+// Whether a sealed Connect, its content changed at `at` to `value` and sealed again with the right
+// key, still passes the CRC but fails first contact: the parse checks run, not only the CRC.
+bool resealedRefused(std::size_t at, std::uint8_t value) {
+    const ControlFrame call = connectFrom("VE2ABC", "W1AW");
+    Bytes content = packed(call);
+    content[at] = value;
+    const std::uint32_t key = pairKey(call.from, call.to);
+    Bytes block(content.size() + kCrcBytes);
+    sealInfoBlock(content, key, block);
+    return infoBlockAccepts(block, &key) && !firstContactAccepts(block, &call.to);
+}
+
 }  // namespace
 
 ULTRA_TEST(callsignsPackAsPinned) {
@@ -140,13 +160,13 @@ ULTRA_TEST(everyKindRoundTrips) {
     CHECK(roundTrips(shortFrame(TurnOver{})));
     CHECK(roundTrips(shortFrame(TurnRequest{})));
     CHECK(roundTrips(shortFrame(FileCancel{})));
-    CHECK(roundTrips(shortFrame(Descriptor{16, 3, RungCode{12}, true, 8191, 3})));
-    CHECK(roundTrips(shortFrame(Descriptor{1, 1, RungCode{1}, false, 0, 0})));
+    CHECK(roundTrips(descriptorFrame(Descriptor{16, 3, RungCode{12}, true, 8191, 3})));
+    CHECK(roundTrips(descriptorFrame(Descriptor{1, 1, RungCode{1}, false, 0, 0})));
 }
 
 ULTRA_TEST(fieldsKeepTheirValues) {
     const auto parsed =
-        parseControl(packed(shortFrame(Descriptor{7, 2, RungCode{9}, true, 5000, 2})));
+        parseControl(packed(descriptorFrame(Descriptor{7, 2, RungCode{9}, true, 5000, 2})));
     const Descriptor* d = parsed ? std::get_if<Descriptor>(&parsed->body) : nullptr;
     CHECK(d != nullptr && d->frames == 7 && d->codewords == 2 && d->rung == RungCode{9} &&
           d->full_anchor && d->window_base == 5000 && d->move_epoch == 2);
@@ -174,7 +194,7 @@ ULTRA_TEST(outOfRangeFieldsAreRefused) {
         return !parseControl(bytes);
     };
     const ControlFrame call = connectFrom("VE2ABC", "W1AW");
-    const ControlFrame desc = shortFrame(Descriptor{4, 1, RungCode{3}, false, 0, 0});
+    const ControlFrame desc = descriptorFrame(Descriptor{4, 1, RungCode{3}, false, 0, 0});
     CHECK(refused_with(call, 0, 10));     // no kind 10
     CHECK(refused_with(call, 19, 0x08));  // waveform mask bit 3
     CHECK(refused_with(call, 20, 32));    // rung 32
@@ -248,6 +268,68 @@ ULTRA_TEST(firstContactRefusesEverySingleBitError) {
         all_refused = all_refused && !firstContactAccepts(damaged, &b);
     }
     CHECK(all_refused);
+}
+
+ULTRA_TEST(aDescriptorHasTheKnownHeader) {
+    // From Codex's review; the bytes agree with the independent Python implementation.
+    const ControlFrame d = descriptorFrame(Descriptor{7, 2, RungCode{9}, true, 5000, 2});
+    Bytes bytes = packed(d);
+    CHECK(bytes == hex("090000b4dc2ceffaa807020901538800"));
+    CHECK(parseControl(bytes).has_value());
+    CHECK(sealed(d, pairKey(d.from, d.to)) == hex("5ac2be389d6ca30e752fb79434ff6824e30911a6"));
+    bytes[2] = 1;  // seq 1
+    CHECK(!parseControl(bytes));
+    bytes[2] = 0;
+    bytes[1] = 1;  // seq 256
+    CHECK(!parseControl(bytes));
+}
+
+ULTRA_TEST(firstContactRunsEveryParseCheck) {
+    // Each change resealed with the right key: the CRC passes, the parse refuses.
+    CHECK(resealedRefused(23, 1));     // an unused byte
+    CHECK(resealedRefused(19, 0x08));  // waveform mask bit 3
+    CHECK(resealedRefused(20, 32));    // rung 32
+    CHECK(resealedRefused(18, 0x01));  // a callsign trailing bit
+    CHECK(resealedRefused(9, 0x00));   // another callsign: not the sender's
+}
+
+ULTRA_TEST(everyKindByteAndSizeIsDispatchedSafely) {
+    // Every kind byte on both sizes: only a kind of that size parses, and whatever parses packs
+    // back to the same bytes.
+    bool consistent = true;
+    for (const std::size_t size : {kShortContentBytes, kLongContentBytes}) {
+        Bytes bytes = size == kLongContentBytes ? packed(connectFrom("VE2ABC", "W1AW"))
+                                                : packed(shortFrame(Disconnect{}));
+        for (unsigned kind = 0; kind < 256; ++kind) {
+            bytes[0] = static_cast<std::uint8_t>(kind);
+            const std::optional<ControlFrame> frame = parseControl(bytes);
+            if (!frame) continue;
+            consistent =
+                consistent && controlContentBytes(frame->body) == size && packed(*frame) == bytes;
+        }
+    }
+    CHECK(consistent);
+    for (const std::size_t size : {0U, 15U, 17U, 35U, 37U})
+        CHECK(!parseControl(Bytes(size, 0)));
+    const StationHash b = hashOf("W1AW");
+    for (const std::size_t size : {39U, 41U})
+        CHECK(!firstContactAccepts(Bytes(size, 0), &b));
+}
+
+ULTRA_TEST(moreFieldsAreRefused) {
+    ControlFrame broadcast = shortFrame(Disconnect{});
+    broadcast.from = kEveryStation;
+    CHECK(!parseControl(packed(broadcast)));
+    ConnectAck ack{};
+    ack.answerer = callsignOf("VE2ABC");
+    ack.channel = ChannelVerdict::Flat;
+    Bytes bytes = packed(shortFrame(ack));
+    bytes[22] = 4;  // channel verdict 4
+    CHECK(!parseControl(bytes));
+    const ControlFrame ident = shortFrame(Ident{callsignOf("W1AW")});  // not the sender's callsign
+    CHECK(!parseControl(packed(ident)));
+    ack.answerer = callsignOf("W1AW");
+    CHECK(!parseControl(packed(shortFrame(ack))));
 }
 
 }  // namespace ultra::wire
