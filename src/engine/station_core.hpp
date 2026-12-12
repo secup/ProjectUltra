@@ -67,6 +67,10 @@ struct StationEvent {
 // session::kMaxAnswerLateness, the protocol's envelope: check it when settings are chosen.
 SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 
+// Whether a station with these settings and card period answers within the protocol's envelope:
+// a frontend checks it before it builds the station.
+bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
+
 class StationCore {
    public:
     explicit StationCore(const StationSettings& settings);
@@ -81,7 +85,8 @@ class StationCore {
     // now() + i, and left the air keying.input_latency earlier.
     bool period(std::span<const float> heard, std::span<float> played);
 
-    // Threads only: starts and stops the receiver and control threads.
+    // Threads only: starts and stops the receiver and control threads. If the system refuses a
+    // thread, start() throws with neither running; stop() is safe at any point.
     void start();
     void stop();
 
@@ -89,12 +94,30 @@ class StationCore {
     // command queue is full.
     bool call(const wire::Callsign& to);
     bool hangUp();
+    // Whether an incoming call is answered (StationSettings::take_calls, until changed).
+    bool takeCalls(bool on);
+
+    // Any thread: a key-down is on the air or waiting in the playout.
+    bool transmitting() const;
+    // Any thread: every command so far carried out, nothing left to send, the PTT line returned
+    // low, and the card past the radio's last release - its last frame has left the card and the
+    // transmitter is down. What a frontend waits for after hangUp() before it stops the card.
+    bool settled() const;
 
     // Frontend, one thread: moves the events since the last poll into `events`; returns how many.
     std::size_t poll(std::span<StationEvent> events);
 
     // Samples the card has delivered: the station's clock.
     SampleTime now() const;
+
+    // Threads: every sample delivered so far has been through the receiver, and every result and
+    // command through control. For tools and tests that drive the card faster than real time.
+    // Inline: always true.
+    bool caughtUp() const;
+
+    // Threads: heard samples the receiver's 10 s ring had no room for (the receiver fell behind);
+    // any is a fault the frontend should show.
+    std::uint64_t droppedSamples() const;
 
    private:
     struct Impl;

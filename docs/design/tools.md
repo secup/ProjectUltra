@@ -154,3 +154,38 @@ before #106: it moves only retries after an undecoded answer.
 Around the gate (5 seeds per cell, all connected): AWGN -14 dB needs 4.2 attempts on average
 (median 94 s); AWGN -10 to +10 and Good -10 to +10 connect at the first attempt or the second;
 Moderate and Poor at 0 and 10 dB at the first.
+
+## station_live
+
+One `StationCore`, Threads, on a real sound card and a VOX-keyed radio: a v2 CONNECT on the air.
+It prints the station's events (with each frame's SNR and CFO readings) as they come.
+
+```
+station_live --list
+station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
+             [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
+             [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
+station_live --self-test
+```
+
+- **Checked before any device opens.** An unknown, repeated or valueless option, a number that
+  does not parse whole or lies outside its range, a VOX hang plus recovery past the wire's
+  2550 ms, or latencies that would answer later than the protocol's envelope
+  (`engine::withinAnswerEnvelope`) exit 2. A device name must be exact or held by one device
+  only.
+- **Answering is opt-in:** the station answers a call only with `--take-calls 1`.
+- **Latency.** Unset, each latency is the card's buffering (3 periods of 10 ms): an estimate.
+  The radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and
+  the protocol's guard absorbs it.
+- **A deaf receiver ends the run.** A lost card period or a dropped sample is terminal (the
+  receiver never hears again): the tool says so the moment its poll sees it, then ends as below
+  and exits 1.
+- **The end.** It stops answering (`StationCore::takeCalls(false)`), hangs up, and waits up to
+  20 s for the station to settle (`StationCore::settled()`): every command carried out, nothing
+  left to send (a call that was up has had its Disconnect), and the card past the radio's last
+  release plus the output latency, so the last frame has left the card before it stops. It
+  reports whether it ended cleanly, the card's bad periods and the receiver's dropped samples,
+  and exits 0 only when all three are clean.
+- **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
+  sum to 2550 ms can round to one sample over.
+- **In CI** (no sound card): `--self-test`, the command line's checks.

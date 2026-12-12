@@ -1,15 +1,18 @@
 name: ci
 
 on:
+  # Once per merge, on v2 itself: a check after the pre-merge gate (SPEC, Pull requests), which
+  # the owners run locally on the integration branch. A release, or anyone, can run it by hand.
   push:
-    branches: [v2, "v2-**"]
-  pull_request:
     branches: [v2]
   workflow_dispatch:
 
+# One group per commit: GitHub keeps a single pending run per group, so a group per branch would
+# let a later merge's run replace an earlier one waiting in line. Every v2 commit gets its own run
+# (SPEC, Pull requests); a manual run of the same commit waits for it.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -23,6 +26,9 @@ jobs:
           # Release drops asserts and optimises: what ships, and what an assert-only variable or
           # an optimiser-exposed bug breaks.
           - os: ubuntu-24.04
+            build: Release
+          # And with clang (Apple's): it warns on a constant used only inside an assert.
+          - os: macos-15
             build: Release
     runs-on: ${{ matrix.os }}
     steps:
