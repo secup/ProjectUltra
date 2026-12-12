@@ -86,7 +86,7 @@ void StationCore::Impl::receiverLoop(const std::stop_token& stop) {
             receiver.push(std::span(chunk).first(n), found);
             rx_consumed += static_cast<SampleTime>(n);
             for (rx::RxEvent& event : found)
-                hand(RxItem{std::move(event), 0, 0, rx_consumed});
+                hand(RxItem{std::move(event), 0, 0, 0});
             hand(RxItem{std::nullopt, airOf(receiver.decidedThrough()), 0, rx_consumed});
             wakeControl();
         }

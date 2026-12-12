@@ -37,6 +37,7 @@ struct RxItem {
     std::optional<rx::RxEvent> event;
     SampleTime decided_through = 0;
     SampleTime at = 0;
+    // The progress item's alone: queued after its push's events, it proves they all reached control.
     SampleTime consumed = 0;
 };
 
