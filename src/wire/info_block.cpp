@@ -80,6 +80,7 @@ void openInfoBlock(std::span<const std::uint8_t> block, std::span<std::uint8_t> 
 }
 
 std::uint32_t keyOfBlock(std::span<const std::uint8_t> block) {
+    assert(block.size() > kCrcBytes);
     return crc32c(block.first(block.size() - kCrcBytes)) ^ readCrc(block);
 }
 

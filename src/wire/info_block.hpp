@@ -34,8 +34,8 @@ bool infoBlockAccepts(std::span<const std::uint8_t> block, const void* key);
 void openInfoBlock(std::span<const std::uint8_t> block, std::span<std::uint8_t> content);
 
 // The key a block was sealed with, read from its own CRC: valid only for a block the decoder
-// converged on. A listener that knows neither station of a session recovers its key this way and
-// confirms it on the session's next frame.
+// converged on (block.size() > kCrcBytes). A listener that knows neither station of a session
+// recovers its key this way and confirms it on the session's next frame.
 std::uint32_t keyOfBlock(std::span<const std::uint8_t> block);
 
 }  // namespace ultra::wire

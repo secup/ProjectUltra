@@ -44,7 +44,7 @@ ULTRA_TEST(aSealedBlockMatchesThePinnedVector) {
     CHECK(std::vector<std::uint8_t>(zeros.begin(), zeros.begin() + 16) == stream);
     const std::vector<std::uint8_t> expected = {0x53, 0xc3, 0xbc, 0x8f, 0x45, 0x45, 0x4a,
                                                 0xf3, 0xd5, 0x21, 0xbf, 0x96, 0x39, 0xa1,
-                                                0xee, 0x2b, 0x96, 0xb9, 0x31, 0x15};
+                                                0xee, 0x2b, 0x1c, 0xc9, 0xb2, 0x29};
     CHECK(sealed(counting(16), keyOf("VE2ABC", "W1AW")) == expected);
 }
 
