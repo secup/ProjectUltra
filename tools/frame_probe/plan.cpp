@@ -18,11 +18,13 @@ constexpr fec::CodeSpec kFastConnect{.info_bits = 320, .air_bits = 648};
 constexpr fec::CodeSpec kControl{.info_bits = 160, .air_bits = 648};
 constexpr fec::CodeSpec kControlDqpsk{.info_bits = 160, .air_bits = 656};
 
-constexpr std::array<ProbeShape, 5> kShapes{{
+constexpr std::array<ProbeShape, 6> kShapes{{
     {.name = "16-FSK connect 320/1296",
      .shape = {.modulation = Modulation::Fsk16, .code = kConnect}},
     {.name = "16-FSK control 160/648",
      .shape = {.modulation = Modulation::Fsk16, .code = kControl}},
+    {.name = "DBPSK connect 320/1296",
+     .shape = {.modulation = Modulation::Dbpsk, .code = kConnect}},
     {.name = "DBPSK fast connect 320/648",
      .shape = {.modulation = Modulation::Dbpsk, .code = kFastConnect}},
     {.name = "DBPSK control 160/648", .shape = {.modulation = Modulation::Dbpsk, .code = kControl}},
