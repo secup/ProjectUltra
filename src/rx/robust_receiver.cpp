@@ -44,7 +44,7 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
       shapes_(shapes.begin(), shapes.end()),
       check_{.accepts = acceptsBlock, .context = nullptr},
       acceptances_{{.from = std::numeric_limits<SampleTime>::min(),
-                    .accepts = std::move(accepts),
+                    .expected = {.accepts = std::move(accepts), .known = {}},
                     .epoch = 0}},
       detector_(geometry, kFalseSweepsPerHour),
       analytic_(kAnalytic, kSampleRateHz),
@@ -67,19 +67,19 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
     detection_span_ = 2 * chirp;
 }
 
-void RobustReceiver::setAcceptance(Acceptance accepts, SampleTime from) {
+void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // A new epoch: a reception refused under the earlier acceptance belongs to an exchange that
     // ended, and joined with a frame of the next it adds only what their structure shares
     // (docs/design/rx.md). Receptions join only within an epoch.
     const std::size_t epoch = next_epoch_++;
     for (Candidate& candidate : candidates_) {
         if (candidate.chirp.start >= from && candidate.next_shape == 0) {
-            candidate.accepts = accepts;
+            candidate.expected = expected;
             candidate.epoch = epoch;
         }
     }
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
-    acceptances_.push_back({.from = from, .accepts = std::move(accepts), .epoch = epoch});
+    acceptances_.push_back({.from = from, .expected = std::move(expected), .epoch = epoch});
 }
 
 SampleTime RobustReceiver::decisionLag() const {
@@ -138,7 +138,7 @@ void RobustReceiver::takeChirps() {
     for (const sync::ChirpDetection& chirp : found_) {
         const ScheduledAcceptance& in_force = acceptanceAt(chirp.start);
         candidates_.push_back({.chirp = chirp,
-                               .accepts = in_force.accepts,
+                               .expected = in_force.expected,
                                .epoch = in_force.epoch,
                                .next_shape = 0,
                                .best = {},
@@ -175,7 +175,11 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
         if (!ended && first + static_cast<double>(frameSamples(shape)) + 1.0 >
                           static_cast<double>(history_.size()))
             return false;
-        check_.context = &candidate.accepts;
+        check_.context = &candidate.expected.accepts;
+        known_ = nullptr;
+        for (const KnownBlock& known : candidate.expected.known) {
+            if (known.info_bits == shape.code.info_bits) known_ = &known;
+        }
         RxEvent event = attempt(candidate, candidate.next_shape);
         ++candidate.next_shape;
         if (event.kind == RxEventKind::FrameDecoded) {
@@ -233,7 +237,7 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
     if (!joined) return std::nullopt;
     phy::softBits(joined->symbols, llrs_);
     std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
-    const fec::DecodeOutcome outcome = codecs_[shape].decode(llrs_, check_, info);
+    const fec::DecodeOutcome outcome = decodeBlock(shape, info);
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     combiner_.forget(joined->held_ids);
     RxEvent event = refused;
@@ -242,6 +246,18 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
     event.outcome = outcome;
     event.copies = 1 + joined->held_ids.size();
     return event;
+}
+
+// The block in llrs_: with the frame's known bits pinned first when it has some for this shape,
+// then free, for a frame that is not the expected one.
+fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, std::span<std::uint8_t> info) {
+    if (known_ != nullptr) {
+        assert(known_->values.size() == info.size() && known_->mask.size() == info.size());
+        const fec::DecodeOutcome pinned = codecs_[shape].decode(
+            llrs_, check_, info, {.values = known_->values, .mask = known_->mask});
+        if (pinned.stop == fec::DecodeStop::Accepted) return pinned;
+    }
+    return codecs_[shape].decode(llrs_, check_, info);
 }
 
 RxEvent RobustReceiver::decodeAt(const sync::ChirpDetection& chirp, std::size_t shape,
@@ -254,7 +270,7 @@ RxEvent RobustReceiver::decodeAt(const sync::ChirpDetection& chirp, std::size_t 
                                                                .residual = residual},
                                                               history_, llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);
-    const fec::DecodeOutcome outcome = codecs_[shape].decode(llrs_, check_, info);
+    const fec::DecodeOutcome outcome = decodeBlock(shape, info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
     if (!decoded) info.clear();
     return {.kind = decoded ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,

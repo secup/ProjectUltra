@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -43,10 +44,11 @@ struct Transmission {
     std::vector<std::vector<std::uint8_t>> infos;
 };
 
-inline void appendFrame(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
-                        double gap_s, std::uint64_t seed) {
+// `info` as a frame after gap_s seconds.
+inline void appendBlock(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
+                        double gap_s, std::vector<std::uint8_t> info) {
     const fec::Codec codec(code);
-    transmission.infos.push_back(randomInfo(code.info_bits / 8, seed));
+    transmission.infos.push_back(std::move(info));
     std::vector<std::uint8_t> air(code.air_bits / 8);
     codec.encode(transmission.infos.back(), air);
     transmission.audio.resize(transmission.audio.size() +
@@ -54,6 +56,11 @@ inline void appendFrame(Transmission& transmission, Modulation modulation, fec::
     transmission.frame_starts.push_back(transmission.audio.size());
     const std::vector<float> frame = tx::robustFrame(modulation, air, code.air_bits, kPeak);
     transmission.audio.insert(transmission.audio.end(), frame.begin(), frame.end());
+}
+
+inline void appendFrame(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
+                        double gap_s, std::uint64_t seed) {
+    appendBlock(transmission, modulation, code, gap_s, randomInfo(code.info_bits / 8, seed));
 }
 
 struct Air {

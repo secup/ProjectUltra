@@ -24,6 +24,15 @@ robust receiver; OFDM members (M4) join the same steps.
     one would join its held reception with itself, so set it before the frame can arrive: a
     station sets its reply's acceptance when it sends. Each call opens an epoch: refused
     receptions join only within theirs (below).
+  - `setExpectation({accepts, known}, from)`: `setAcceptance` with what the station knows of the
+    frame it awaits: `KnownBlock {info_bits, values, mask}` per block size, the block as fec
+    decodes it (whitened content, then the CRC; MSB-first; mask 1 = known), built by
+    `wire::knownBlock`. A shape of a known block's size is decoded with those bits pinned first,
+    then free, so another frame of that size (a crossed Connect where a ConnectAck is awaited)
+    still decodes; a joined decode is tried the same way. A caller awaiting its ConnectAck knows
+    248 of 320 bits: 20 16-FSK frames at -13 dB decode 20 with them, 2 free; at -14 dB 12 and 0
+    (about 1.5 dB at half the frames; fec alone gains 2.6 dB, docs/design/fec.md: the chirp's
+    detection runs out near -15 dB). `rx` stays plain bytes: neither session nor engine sees fec.
   - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
     event, so a frame expected by then with no event is missing, not late. It is the earliest
     pending chirp, or the last decided step less the detection span (a chirp is reported within
@@ -211,6 +220,10 @@ three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB
 frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
 4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
 scale errors of several dB.
+`tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
+decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
+fails); two frames of the known size whose known bits are neither's both decode (without the free
+decode after the pinned one it fails).
 `tests/rx/test_receiver_progress.cpp`: two frames, B's acceptance set at B's chirp start, before
 the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
 A frame's event has come by its last symbol's end plus decisionLag(), for both shapes at two
