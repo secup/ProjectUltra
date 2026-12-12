@@ -13,6 +13,36 @@ Entries before 2026-11 (2026-01 to 2026-08-05; none were logged in September or 
 
 ---
 
+## 2026-12-12: Every demodulated frame carries one evidence record (INV-RX-EVENT-001; ARCHITECTURE_PLAN Layer 5 slice 6, behaviour-neutral)
+
+**What was broken.** The receiver's events carried a frame's evidence three ways: a decoded lone frame
+(`rx_event::Frame`) had its fields on the event and in its `SnrReading`, a present failed frame
+(`FrameFailed`) its own copy of them, a burst group (`Group`) five parallel per-member vectors (channel SNRs,
+EVMs, carriers, temporal autocovariances, fading evidence). The protocol binding fed each kind by its own
+code, which is how the EVM rate selector came to see only group members and the Doppler coherence only lone
+frames - the "two paths" at the session boundary.
+
+**What changed.** `rx_event::FrameEvidence` (`src/gui/modem/rx_event.hpp`): one demodulated frame's evidence -
+its decoder (primary / dual-listen listener, at capture), capture time, CRC verdict, the fading pool's
+`above_knee`, fading evidence, channel SNR, MC-DPSK rung, EVM, carriers, pilot temporal autocovariance,
+codewords, presence proof, sync correlation, and (a decoded lone frame) its decoder's Doppler verdict.
+`Frame` carries one, `FrameFailed` is one, `Group::members` holds one per physical member (decoded = its
+`frame_mask` bit, the group's capture time). `ModemEngine::frameEvidenceOf` fills it from a `DecodeResult`
+(`modem_rx_decode.cpp`); a member's comes from the group's per-member readings (`modem_dual_listen.cpp`).
+The binding (`modem_protocol_binding.hpp`) reads the record: the same calls, the same order, the same
+values - a member's EVM / carriers / temporal vectors are rebuilt from `members` for
+`setBurstFrameEvms` / `setBurstFrameTemporalCvs`. `PendingRx::source_primary` records the role at capture.
+
+**Why it is neutral.** No consumer set changed: lone decoded -> quality, coherence, SNR, fading; member ->
+SNR, fading, EVM, temporal; failed -> MC-DPSK fading only. Changing who reads what is the next slices',
+each with its own A/B (with Windows, who owns the binding: the EVM selector for lone frames, coherence
+for members weighted by time, channel quality for members).
+
+**Verification.** CTest `RxEventStream` (the Group event equals the accessors member by member, now with each
+member's decoded bit, time and decoder; the binding's fading feed per kind) prints the same lines as the
+base build (timestamps aside); `ctest -LE slow` 237/237; replay corpus fingerprints identical to the base
+(`tools/replay_corpus.sh --compare`).
+
 ## 2026-12-12: A CFO step is proven at the frame's finest reading, and a slipped CPE slope is no measurement (BUG-CFO-STEP-COARSE-READING-ADOPTED, INV-CFO-007; ARCHITECTURE_PLAN Layer 2 slice 6)
 
 **What broke.** The low-crest LTS branch failed two CTests on Linux only (all three Linux jobs, gcc

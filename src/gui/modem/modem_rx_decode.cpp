@@ -65,6 +65,27 @@ std::string fadingEvidenceJournalFields(const FadingEvidence& ff) {
 }
 }  // namespace
 
+rx_event::FrameEvidence ModemEngine::frameEvidenceOf(const DecodeResult& result) {
+    rx_event::FrameEvidence ev;
+    ev.decoded = result.success;
+    ev.fading = result.frame_fading;
+    ev.channel = result.channel_snr;
+    ev.mcdpsk = result.decoded_mcdpsk;
+    ev.mcdpsk_mod = result.decoded_mcdpsk_mod;
+    if (result.has_evm_snr_db && std::isfinite(result.evm_snr_db)) ev.evm_snr_db = result.evm_snr_db;
+    ev.carriers = result.frame_carriers;
+    // -1 is the demodulator's "unmeasured"; a measured autocovariance may be slightly negative (as
+    // finalizeGroupEvmSnr reads a member's).
+    if (std::isfinite(result.pilot_temporal_autocov) && result.pilot_temporal_autocov > -0.5f) {
+        ev.temporal_cv = result.pilot_temporal_autocov;
+    }
+    ev.codewords_ok = result.codewords_ok;
+    ev.codewords_failed = result.codewords_failed;
+    ev.frame_evidence = result.frame_evidence;
+    ev.sync_correlation = result.sync_correlation;
+    return ev;
+}
+
 bool ModemEngine::deliverFrame(const DecodeResult& result, const PendingRx& item) {
     const Bytes& frame_data = result.frame_data;
     // The station's LIVE callsign (setLocalCallsign; tracks runtime MYCALL changes), never the log
@@ -134,16 +155,17 @@ bool ModemEngine::deliverFrame(const DecodeResult& result, const PendingRx& item
     }
 
     rx_event::Frame frame;
-    frame.rx_ms = item.emit_ms;
     frame.data = frame_data;
     frame.physical_turn_complete = result.physical_turn_complete;
     frame.reading = reading;
-    frame.decoded_mcdpsk = result.decoded_mcdpsk;
-    frame.mcdpsk_mod = result.decoded_mcdpsk_mod;
+    frame.evidence = frameEvidenceOf(result);
+    frame.evidence.decoder = item.source_primary ? rx_event::FrameEvidence::Decoder::Primary
+                                                 : rx_event::FrameEvidence::Decoder::Listener;
+    frame.evidence.rx_ms = item.emit_ms;
     // The Doppler verdict of the decoder that decoded it, at capture (INV-RX-THREAD-001).
-    frame.doppler_score = item.doppler_score;
-    frame.doppler_hz = item.doppler_hz;
-    frame.doppler_valid = item.doppler_valid;
+    frame.evidence.doppler_score = item.doppler_score;
+    frame.evidence.doppler_hz = item.doppler_hz;
+    frame.evidence.doppler_valid = item.doppler_valid;
     emitRxEvent(frame);
 
     last_rx_complete_ms_ = clock_.ms();
@@ -166,7 +188,7 @@ void ModemEngine::emitRxEvent(const rx_event::RxEvent& event) {
     std::visit(
         Overloaded{
             [&](const rx_event::Frame& e) {
-                if (const auto cb = rx_frame_waveform_cb_.get()) (*cb)(e.decoded_mcdpsk, e.mcdpsk_mod);
+                if (const auto cb = rx_frame_waveform_cb_.get()) (*cb)(e.evidence.mcdpsk, e.evidence.mcdpsk_mod);
                 if (const auto cb = raw_data_callback_.get()) {
                     (*cb)(e.data, e.physical_turn_complete, e.reading);
                 }

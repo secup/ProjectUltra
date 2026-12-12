@@ -26,22 +26,62 @@ namespace ultra {
 namespace gui {
 namespace rx_event {
 
-// A frame decoded and delivered (deliverFrame): its bytes, its own SNR reading (with its fading
-// evidence, INV-FADING-EVIDENCE-001), the waveform it decoded on, and the session decoder's Doppler
-// verdict at delivery (the channel-quality feed's coherence input).
-struct Frame {
-    // The station clock (StationClock::ms, the fed audio) when the decoder put the outcome out: the
-    // frame's time on the modem clock, captured on the decode thread (INV-RX-THREAD-001), so a
-    // delivery that waits behind others keeps it. The fading class pools frames by it.
+// One demodulated frame's evidence (2026-12-12, ARCHITECTURE_PLAN Layer 5 slice 6, INV-RX-EVENT-001):
+// what the frame's demodulation measured, the same record whichever way the frame reached the
+// session - a decoded lone frame (Frame::evidence), a present lone frame that failed
+// (FrameFailed::evidence), every member of a burst group (Group::members). Until then each kind
+// carried its own fields (a group five parallel vectors) and the protocol binding fed each kind by
+// its own code. Filled by ModemEngine::frameEvidenceOf from the frame's DecodeResult, or for a burst
+// member from the group's per-member readings (finalizeGroupEvmSnr).
+struct FrameEvidence {
+    // The decoder that demodulated it, at capture: the session's (primary) or dual-listen's listener
+    // on the other waveform. A listener's failures never reach the session (the dispatcher drops
+    // them), nor its empty groups.
+    enum class Decoder : uint8_t { Primary, Listener };
+    Decoder decoder = Decoder::Primary;
+    // The station clock (StationClock::ms, the fed audio) when the decoder put the outcome out,
+    // captured on the decode thread (INV-RX-THREAD-001), so a delivery that waits behind others
+    // keeps it. A burst member carries its group's (the members are delivered together: their
+    // span reads short, never long). The fading class pools frames by it.
     int64_t rx_ms = 0;
-    Bytes data;
-    bool physical_turn_complete = false;
-    SnrReading reading;
-    bool decoded_mcdpsk = false;
+    // Its CRC passed (a member: its bit of Group::frame_mask).
+    bool decoded = false;
+    // The fading pool's knee (fading_cfar::Evidence::above_knee): every frame the receiver reports
+    // is present - decoded, or its own presence proof - so true.
+    bool above_knee = true;
+    // Its own fading measurement (INV-FADING-EVIDENCE-001; unmeasured where it measured none) and
+    // its channel SNR on the one scale (INV-SNR-SCALE-001; not_measured where it measured none).
+    FadingEvidence fading;
+    snr_scale::ChannelSnr channel;
+    // Decoded on MC-DPSK, at mcdpsk_mod (a failure: AUTO when it failed at every constellation).
+    bool mcdpsk = false;
     Modulation mcdpsk_mod = Modulation::AUTO;
+    // OFDM: the decision-directed EVM SNR and the carriers as measured (a burst member: NaN / empty
+    // unless its group's geometry is proven and every member measured one), the pilots' |H| lag-1
+    // autocovariance (NaN where unmeasured).
+    float evm_snr_db = std::numeric_limits<float>::quiet_NaN();
+    FrameCarrierReadings carriers;
+    float temporal_cv = std::numeric_limits<float>::quiet_NaN();
+    // A lone frame's codewords, its presence proof (an LTS pair above its noise law) and its sync
+    // correlation; a burst member reports none of these yet.
+    int codewords_ok = 0;
+    int codewords_failed = 0;
+    bool frame_evidence = false;
+    float sync_correlation = 0.0f;
+    // A decoded lone frame: its decoder's Doppler verdict at capture (the channel-quality feed's
+    // coherence input) - the decoder's pooled verdict, not this frame's own reading.
     float doppler_score = 0.0f;
     float doppler_hz = 0.0f;
     bool doppler_valid = false;
+};
+
+// A frame decoded and delivered (deliverFrame): its bytes, its SNR reading (the scalar the front end
+// shows) and its evidence.
+struct Frame {
+    Bytes data;
+    bool physical_turn_complete = false;
+    SnrReading reading;
+    FrameEvidence evidence;
 };
 
 // A present frame that failed, on a connected session's decoder (never the dual-listen listener's):
@@ -55,15 +95,7 @@ struct Frame {
 // frame's demodulation measured nothing; an MC-DPSK failure carries no channel reading and no
 // codeword counts. Burst members ride Group (every member's evidence, frame_mask the decoded ones).
 struct FrameFailed {
-    int64_t rx_ms = 0;  // as Frame::rx_ms
-    FadingEvidence fading;
-    snr_scale::ChannelSnr channel;
-    bool decoded_mcdpsk = false;
-    Modulation mcdpsk_mod = Modulation::AUTO;
-    int codewords_ok = 0;
-    int codewords_failed = 0;
-    bool frame_evidence = false;
-    float sync_correlation = 0.0f;
+    FrameEvidence evidence;
 };
 
 // A burst group delivered as a unit, with the delivering decoder's per-member evidence (every member
@@ -84,11 +116,9 @@ struct Group {
     bool ofdm_measured = false;
     float snr_db = 0.0f;
     SNRSource snr_source = SNRSource::NONE;
-    std::vector<snr_scale::ChannelSnr> channel;
-    std::vector<float> evm_snr;
-    std::vector<FrameCarrierReadings> carriers;
-    std::vector<float> temporal_cv;
-    std::vector<FadingEvidence> fading;
+    // One FrameEvidence per physical member the receiver demodulated, in air order (decoded: its
+    // frame_mask bit).
+    std::vector<FrameEvidence> members;
     // The receiver's level verdict and its sequence number (software ALC).
     int level_verdict = 0;
     uint32_t level_verdict_seq = 0;
