@@ -237,6 +237,14 @@ nothing is deleted on it: the GUI sessions' `[HYP]` lines are the next measureme
   - the certified-descriptor and lone-frame CFO-step tests now also require the ledger's OFDM CFO-step
     rows to equal the decoder's own re-decode and adopted-step counters, in both passed and failed
     cases.
+- First GUI reading (the shutdown ledgers of the 15-run wideband HARQ A/B's test arm, AWGN 3-5, Good 5-8,
+  Moderate 15, a 3 dB dip; 16 of 30 station logs carry one, todo: why the rest end before
+  `~ModemEngine`): the whole retry stack cost ~1.6 s of decode time. Earning their keep: the control first
+  peek (81 tries, 66 decoded, 437 ms), the burst re-decode (62, 52, 84 ms), the resend chase (80, 5, 57 ms).
+  Decoding nothing: the half-open CONNECT retry (10 tries, 473 ms, worst 62 ms), the MC-DPSK other-rung
+  re-demodulation (4, 260 ms, worst 71 ms), the control salvage (75, 88 ms), the M-FSK handshake try (12,
+  58 ms). None is worth deleting on one sample; the expensive-and-empty rows are the ones to watch on the
+  rig corpus.
 
 ---
 
@@ -274,7 +282,15 @@ question (todo), not silence read as evidence.
 the heard symbols' bits identical to demodulating the heard span alone; 15 % silent tail 40/40 on 16-FSK
 (-8 dB), DBPSK (2 dB), DQPSK (6 dB); DPSK reference lost across a silent span end and a silent
 `setReference`, restored by a heard one; a 16-FSK copy 40 % silent adds its heard symbols to a whole copy
-(-11 dB: whole alone 15/20, joint 20/20). Full CTest, replay corpus, GUI/TNC A/B: recorded with the landing.
+(-11 dB: whole alone 15/20, joint 20/20). Full CTest 256/256, TX golden IDENTICAL (238 cases), replay corpus IDENTICAL. GUI A/B (base rx-ledger tip,
+3 seeds): AWGN 0 dB 127/132/134 s both arms, AWGN 10 level (40-42 s), Good 0 dB 114 -> 103, 235 -> 207,
+177 -> 245 s (the 0 dB fading spread). TNC simultaneous call (both stations CONNECT at once, 6 seeds): at
+AWGN 0 dB the transfer 660 -> 561 s (-15 %), the connect 50.7 -> 33.2 s mean (66.1/42.0/26.8/65.9/65.8/37.8
+-> 36.9/26.8/29.3/37.8/42.2/26.3): a station whose CONNECT collided no longer reads its own key-down
+silence as confident bits; AWGN 10 dB 265 -> 276 s (s43 one more CONNECT cycle, 29.4 -> 42.2 s; the other
+five level).
+
+---
 
 ## 2026-12-12: The channel scale's constant equals its formula (kPepOverChannelDb 1.2869 -> 1.28804)
 
@@ -291,6 +307,8 @@ fails it).
 **Verification.** `SnrReading` PASS. With the two fixes below, against batch 4 (ad0b81d2): TX golden
 IDENTICAL (238 cases); full CTest 255/255; the replay corpus IDENTICAL (every bundle decodes the same frame
 sequence and tone-ACK detections: a 0.0011 dB shift moves no decision there).
+
+---
 
 ## 2026-12-12: Two latent reads fixed: the callsign hash's std::toupper, the compact rebuild's bounds (BUG-CALLSIGN-HASH-TOUPPER-UB, BUG-COMPACT-REBUILD-SHORT-INFO)
 

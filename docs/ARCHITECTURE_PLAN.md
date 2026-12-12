@@ -118,7 +118,7 @@ Also: 42 `ULTRA_*` switches are read deep in the code; about 60 dated design doc
 
 **B. Receiver side (Mac)**
 - **B1** On a real radio the GUI clears the decoders at every transmit, which wipes the MC-DPSK CFO lock at each turnaround (`modem_engine.cpp:1395-1430`). No gate runs this path.
-- **B2** Possible hang after long uptime. A float phase-wrap loop (`ofdm_chirp_waveform.cpp:1372`) never ends once the phase passes 2^27 rad: about 59 h at a 100 Hz offset without a reset, or about 34 days at 7.3 Hz. The first test is whether any path (a monitor station, for example) runs that long without a reset.
+- **B2** Possible hang after long uptime. A float phase-wrap loop (`ofdm_chirp_waveform.cpp:1372`) never ends once the phase passes 2^27 rad: about 59 h at a 100 Hz offset without a reset, or about 34 days at 7.3 Hz. The first test is whether any path (a monitor station, for example) runs that long without a reset. **Fixed (15bf4d73):** `OFDMChirpWaveform::cfoPhaseAtSample` takes the cycle count's fraction in double and wraps it with `std::remainder`; no loop.
 - **B3** The 500 Hz chirp lead uses the wideband value (1,000 samples instead of 2,400), so the up-chirp peak is lost above about +21 Hz. **Fixed 2026-12-12 (INV-CHIRP-003, BUG-NARROW-CHIRP-LEAD-WIDEBAND):** the lead is the chirp's own, κ × its acquisition range.
 - **B4** The descriptor is unaddressed (CRC-16, no session hash), so another QSO's descriptor can reconfigure our receiver.
 - **B5** The CFO ingest clamp is 2 Hz, while the LTS correction may legally move up to 4.8 Hz. A correct 4 Hz correction arrives as 2.
@@ -353,7 +353,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - a shared `Transmitter` with a `PttSequencer`;
   - one `RadioTiming` model, also used by the protocol's airtime model.
 - **First slices:**
-  1. N1 TX golden vectors.
+  1. N1 TX golden vectors (done: 55780981, re-pinned at the 11-character callsign c4948f82).
   2. Dead code (done: 2c57b917).
   3. Move serial PTT into `src/ptt` (done: 3a859b0b).
   4. Rename the normalizer out of `sim` (done: 05f81ec9).
@@ -396,7 +396,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   4. Reuse the ChirpSync buffers (done: e61601f9).
   5. One phantom-bound function.
   6. A `StepHypothesis` helper.
-  7. Phase wrap in double (B2).
+  7. Phase wrap in double (B2) (done: 15bf4d73).
 - **Seams:**
   - `IAcquisitionDetector`, `IFrequencyTracker`, `IClockTracker`;
   - the SyncTrace journal;
@@ -431,7 +431,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   4. `SnrScale` (done: 1e49b7e4).
   5. One frame state per demodulator.
   6. The geometry module.
-  7. Move the interleaver to `fec/`.
+  7. Move the interleaver to `fec/` (already there: `src/fec/carrier_ldpc_interleaver.*`; the "CarrierLdpc" name is still open).
 - **Seams:**
   - `IChannelEstimator`, `IEqualizer`, `ILlrModel`, `IFrameObserver`;
   - an injected `IOracle`;
@@ -451,7 +451,8 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - The CONNECT byte patch appears twice (one builder since slice 4, `v2::connectWireImage`).
   - It decodes OFDM frames that no longer exist on the air.
 - **Missing:**
-  - combining across regrouping, and incremental redundancy;
+  - incremental redundancy (combining across regrouping done 2026-12-12: a failed OFDM DATA frame is held and its
+    resend, in any group at any position, combines with it, INV-OFDM-HARQ-001);
   - an addressed descriptor;
   - versioning;
   - soft tone-ACK decoding;
@@ -461,7 +462,7 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - `fec/FrameCode` (turbo and LDPC behind one interface, one LDPC decode service);
   - `framing/` (FrameEncoder from a `TxFrameSpec`; FrameDecoder with a soft history keyed by ARQ identity).
 - **First slices:**
-  1. TX golden vectors.
+  1. TX golden vectors (done: N1, 55780981).
   2. Dead API (done: 892311ea).
   3. Resolve the CW1+ KEEP conflict.
   4. One CONNECT wire image (done: e933a782).
@@ -485,10 +486,13 @@ Each layer card names its own plug-in seams. Each seam carries today's code as i
   - Session rules live in the receiver.
   - Duplication: CFO re-demod ×6, rung search ×5, combiners ×3 (readiness sizing ×2 is one function
     since slice 3).
-  - Hazards H1-H9 (B1, B6, B7). H1 (callbacks rewired under a running decode thread) fixed 2026-12-11 (slice 4, 203c8a31). H6 (the per-TX echo clear) is gone since 2026-12-10 (the keyed receiver gets zeros, B1). H5 (the codeword count changes between readiness and decode, set from another thread) is real: `holdTruncatedBurstFrame` still guards it (slice 3). H7 fixed 2026-12-11 (a frame's fading is its own decoder's). H8 fixed 2026-12-11 (`framePeerEvidence`: only the peer's frames set its CFO and handshake state).
+  - Hazards H1-H9 (B1, B6, B7). H1 (callbacks rewired under a running decode thread) fixed 2026-12-11 (slice 4, 203c8a31). H6 (the per-TX echo clear) is gone since 2026-12-10 (the keyed receiver gets zeros, B1). H5 (the codeword count changes between readiness and decode, set from another thread) is real: `holdTruncatedBurstFrame` still guards it (slice 3). H7 fixed 2026-12-11 (a frame's fading is its own decoder's). H8 fixed 2026-12-11 (`framePeerEvidence`: only the peer's frames set its CFO and handshake state). A tenth, found 2026-12-12: the GUI and the TNC declare the modem before StationCore and the protocol, so they died under the running receiver (BUG-RX-SINK-SHUTDOWN-UAF); fixed the same day, `~StationCore` ends the receiver first (INV-RX-SHUTDOWN-001).
 - **Missing:**
   - per-stage telemetry;
-  - a CPU budget across hypotheses;
+  - a CPU budget across hypotheses (measured since 2026-12-12: the hypothesis ledger, INV-RX-HYPOTHESIS-001, logs
+    each hypothesis's attempts, decodes and time; over the 15-run HARQ A/B the whole retry stack cost ~1.6 s of
+    decode time, the half-open CONNECT retry 473 ms for nothing decoded, the control first peek 437 ms for 66
+    frames; no budget enforced yet);
   - coverage of the hardware path;
   - one protocol thread;
   - parity at 500 Hz (no listener).
