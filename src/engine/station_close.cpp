@@ -35,7 +35,8 @@ constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxBurstSamples;
 void StationCore::Impl::enterClosing() {
     closing = true;
     closing_seq = calls->callSeq();
-    closing_until = airOf(step_from) + kClosingLifetime;
+    // The hang-up's step on this station's clock is that instant on the air: no capture latency.
+    closing_until = step_from + kClosingLifetime;
     data_rx->closeCall();
     for (AckJob& ack : acks_due)
         ack.word.type = wire::AckType::Close;
@@ -83,9 +84,11 @@ bool StationCore::Impl::closingHeard(const wire::ControlFrame& frame, SampleTime
 
 // Whether a closing call holds the link-lost check through `decided_through`: true while one is
 // closing. Once the peer surely gave up the closing call ends locally: the held Disconnect goes.
+// A Close still planned answers a burst begun inside the lifetime: it keys first (Codex on
+// 2bbb91b5: clearing it let a queued call key instead).
 bool StationCore::Impl::closingHolds(SampleTime decided_through) {
     if (!closing) return false;
-    if (decided_through > closing_until) {
+    if (decided_through > closing_until && acks_due.empty()) {
         calls->dropDisconnect();
         endClosing();
     }

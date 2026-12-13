@@ -326,14 +326,18 @@ ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
     CHECK(a.core.call(callsignOf("W1AW")));
     while (a.answered == 0 && air.at < 120 * kSecond)
         step(a, b, air, kQuiet);
+    CHECK(a.answered == 1);
     a.deaf_to_peer = true;
     const SampleTime hung = air.at;
     CHECK(b.core.hangUp());
     CHECK(b.core.call(callsignOf("K1ABC")));
     SampleTime connect = -1;
+    int seen = b.sent;
     while (connect < 0 && air.at < hung + 400 * kSecond) {
         step(a, b, air, kQuiet);
         b.deaf_to_peer = a.saw(StationEventKind::TransferFailed);
+        if (b.sent == seen) continue;  // the air is scanned once per transmission B reports
+        seen = b.sent;
         for (const auto& span : transmissions(b))
             if (span.first > hung && span.second - span.first > tx::renderedAckSamples())
                 connect = span.first;

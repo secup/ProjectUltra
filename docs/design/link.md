@@ -130,7 +130,11 @@ what the receiver and the sender know on the air (review on #120):
   fixed at the hang-up there is no unbounded tail. Not answering would leave a faded retry
   unanswered until the sender's own timer ran out. Known gap: no engine test plays a foreign chirp
   on the mark (the station-pair harness drives real audio only; it needs an RX-event injection
-  seam). The key itself is tested: a Close sealed for another call is noise
+  seam, or a deliberately undecodable robust frame rendered on the mark). "Nothing else" is on
+  the key: on the air the Close is still a transmission, and if the peer's undecodable Disconnect
+  falls on the mark, the Close is timed for a turn the peer may already spend on another call.
+  The lifetime bounds how long that can happen. A burst begun inside the lifetime keeps its
+  Close: the closing ends only once no Close is left to key. The key itself is tested: a Close sealed for another call is noise
   (`tests/engine/test_station_close_key.cpp`). A station whose only job is that held
   Disconnect is settled (`StationCore::settled`); a job queued behind it, or an answer planned,
   is not.
