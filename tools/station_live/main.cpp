@@ -168,6 +168,17 @@ class Ears {
         return {};
     }
 
+    // After the card stopped (Codex on fe666cc9): what its latched counters say, with no stall test
+    // against a card we stopped. A fault between the last poll and the stop is seen here.
+    std::string finalFault() const {
+        if (card_.loss() != audio::CardLoss::None) return "the sound card was lost at the end";
+        if (card_.badPeriods() != 0)
+            return "bad card periods " + std::to_string(card_.badPeriods());
+        if (core_.droppedSamples() != 0)
+            return "dropped samples " + std::to_string(core_.droppedSamples());
+        return {};
+    }
+
     // Empty while the station can hear; else why it cannot: a card fault, or a dropped sample.
     std::string deafness() {
         std::string why = cardFault();
@@ -240,9 +251,10 @@ int live(const Plan& plan) {
     // A dropped sample leaves the card running: the drain still sends our Disconnect. A card that
     // stopped running the station's periods can put nothing more on the air.
     const bool quiet = ears.cardFault().empty() && drain(station.core, watch, ears);
-    const std::string why = ears.deafness();
+    std::string why = ears.deafness();  // the watchdog's verdict, while the card still runs
     card->stop();
     station.core.stop();
+    if (why.empty()) why = ears.finalFault();
     std::cout << (quiet ? "ended cleanly" : "ended with a transmission cut off or unconfirmed")
               << "; " << (why.empty() ? "the receiver heard throughout" : why) << "; bad periods "
               << card->badPeriods() << ", dropped samples " << station.core.droppedSamples()

@@ -1,6 +1,7 @@
 #include "audio/sound_card.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <span>
 #include <utility>
 
@@ -17,7 +18,31 @@ struct Listed {
     std::vector<ma_device_info> playback;
 };
 
-// The context's devices, the default first in each direction.
+// Each direction's default as the backend resolves it at open (a null id), when it names one: the
+// enumerator's flags can be wrong (Codex on fe666cc9: CoreAudio leaves a duplex output default
+// flagged as a default input too). ALSA names none (its "default" PCM is flagged by name).
+std::optional<ma_device_id> resolvedDefault(ma_context& context, ma_device_type type) {
+    ma_device_info info{};
+    if (ma_context_get_device_info(&context, type, nullptr, &info) != MA_SUCCESS)
+        return std::nullopt;
+    const ma_device_id none{};
+    if (std::memcmp(&info.id, &none, sizeof none) == 0) return std::nullopt;
+    return info.id;
+}
+
+// The default's place in `infos`: the resolved one, else the one flagged, if one alone is.
+std::optional<std::size_t> defaultIn(const std::vector<ma_device_info>& infos,
+                                     const std::optional<ma_device_id>& resolved) {
+    std::vector<bool> flagged(infos.size());
+    std::optional<std::size_t> at;
+    for (std::size_t i = 0; i < infos.size(); ++i) {
+        flagged[i] = infos[i].isDefault != 0;
+        if (resolved && ma_device_id_equal(&infos[i].id, &*resolved)) at = i;
+    }
+    return soleDefault(flagged, at);
+}
+
+// The context's devices, the default first in each direction, flagged alone.
 bool listOn(ma_context& context, Listed& listed, std::string& error) {
     ma_device_info* playback = nullptr;
     ma_device_info* capture = nullptr;
@@ -28,14 +53,17 @@ bool listOn(ma_context& context, Listed& listed, std::string& error) {
         error = "cannot list the sound devices";
         return false;
     }
-    const auto sorted = [](ma_device_info* first, ma_uint32 count) {
+    const auto sorted = [&context](ma_device_info* first, ma_uint32 count, ma_device_type type) {
         std::vector<ma_device_info> infos(first, first + count);
+        const std::optional<std::size_t> at = defaultIn(infos, resolvedDefault(context, type));
+        for (std::size_t i = 0; i < infos.size(); ++i)
+            infos[i].isDefault = at == i ? MA_TRUE : MA_FALSE;
         std::stable_partition(infos.begin(), infos.end(),
                               [](const ma_device_info& info) { return info.isDefault != 0; });
         return infos;
     };
-    listed.capture = sorted(capture, captures);
-    listed.playback = sorted(playback, playbacks);
+    listed.capture = sorted(capture, captures, ma_device_type_capture);
+    listed.playback = sorted(playback, playbacks, ma_device_type_playback);
     return true;
 }
 
@@ -105,6 +133,18 @@ void onNotification(const ma_device_notification* notification) {
 
 }  // namespace
 
+std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
+                                       std::optional<std::size_t> resolved) {
+    if (resolved) return resolved;
+    std::optional<std::size_t> at;
+    for (std::size_t i = 0; i < flagged.size(); ++i) {
+        if (!flagged[i]) continue;
+        if (at) return std::nullopt;  // ambiguous: the backend picks at open
+        at = i;
+    }
+    return at;
+}
+
 bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
     delivered_.fetch_add(1, std::memory_order_relaxed);
     if (lost_.load(std::memory_order_acquire)) {
@@ -112,7 +152,14 @@ bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
         return false;
     }
     faulted_ = faulted_ || heard.size() != period_samples_ || played.size() != period_samples_;
-    if (!faulted_) return callback_.period(heard, played);
+    if (!faulted_) {
+        const bool key = callback_.period(heard, played);
+        // A loss published while the station rendered (Codex on fe666cc9): this period is muted
+        // too. One that arrives after this check is the backend's (docs: sound_card.hpp).
+        if (!lost_.load(std::memory_order_acquire)) return key;
+        std::fill(played.begin(), played.end(), 0.0F);
+        return false;
+    }
     std::fill(played.begin(), played.end(), 0.0F);
     bad_.fetch_add(1, std::memory_order_relaxed);
     return false;
@@ -241,7 +288,9 @@ CardLoss SoundCard::loss() const {
 }
 
 bool SoundCard::ptt() const {
-    return impl_->ptt.load(std::memory_order_relaxed);
+    // A lost card keys nothing, even if no period comes after the loss to lower the stored bit.
+    return impl_->loss.load(std::memory_order_acquire) == CardLoss::None &&
+           impl_->ptt.load(std::memory_order_relaxed);
 }
 
 }  // namespace ultra::audio

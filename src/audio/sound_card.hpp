@@ -41,9 +41,13 @@ class CardPeriods {
     // Any thread: every period the card delivered, good or bad (CardWatchdog's progress).
     std::uint64_t delivered() const { return delivered_.load(std::memory_order_relaxed); }
 
-    // Any thread: the card is gone (its backend said so, SoundCard::loss). From the next period on
-    // the station is never called again: every period plays silence with the PTT low, so nothing
-    // reaches a device the station did not open, even before the control thread looks.
+    // Any thread: the card is gone (its backend said so, SoundCard::loss). A period that sees it,
+    // before or after the station renders, is silence with the PTT low, and the station is never
+    // called again, even before the control thread looks.
+    // The limits (Codex on fe666cc9): a loss notified after a period's last check leaves that
+    // period's audio; what the backend already queued or replays without calling us (a fixed-
+    // period adapter), the output latency and a VOX hang are not ours to recall; and a backend
+    // may report a reroute after it, or never. A loss ends the run: its sample clock is not reused.
     void lose() { lost_.store(true, std::memory_order_release); }
 
    private:
@@ -72,6 +76,12 @@ struct CardDevices {
 // devices may share a name).
 std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
                                           const std::string& wanted, std::string& error);
+
+// Which listed device is a direction's default: the one the backend resolves (`resolved`), else
+// the one the enumerator flags if it flags one alone; nothing when it is ambiguous or unknown,
+// and the device then opens with no id (the backend's own default at open, as before pinning).
+std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
+                                       std::optional<std::size_t> resolved);
 
 // The devices the system offers; none, and `error`, when it cannot list them.
 std::optional<CardDevices> listCardDevices(std::string& error);

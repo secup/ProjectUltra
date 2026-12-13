@@ -27,13 +27,21 @@ the radio. It makes no DSP or protocol decision.
   - `SoundCard::open(config, callback)`: capture and playback by name (`pickCardDevice`: the exact
     name, else the one name holding it; several (two devices may share a name) or none refuse, naming the candidates, since on a
     VOX radio playing to the wrong device transmits; empty for the system default), `period_samples` and the buffering `periods`.
+    The system default is the one the backend resolves for that direction (`soleDefault`: the
+    enumerator's flags can be wrong, a duplex output default flagged as an input on CoreAudio), and
+    is opened by its id so the backend cannot move it; ambiguous or unknown (ALSA), it opens with
+    no id, the backend's own default. WASAPI's automatic routing is off.
+  - `loss()`: the backend stopped the device unasked or rerouted it. Terminal: from the first
+    period that sees it (before or after the station renders) the card plays silence, keys
+    nothing (`ptt()` is false once lost) and never calls the station again. Not recalled: audio
+    the backend already queued or replays, the output latency, a VOX hang.
     The callback (`CardCallback::period`, the station's) runs on miniaudio's audio thread with
     exactly `period_samples` each way; a period of another size is zero-filled, counted
     (`badPeriods`) and never reaches the station.
   - `bufferedSamples()`: the card's buffering each way, a lower bound on the station's latency;
     the driver's and the radio's own (its IF filter, its USB codec) are unknown, as on any rig,
     and the protocol's guard absorbs them.
-  - `listCardDevices()`: the names, the default first.
+  - `listCardDevices()`: the names, the resolved default first.
 
 CAT and RTS/DTR PTT follow in M8; until then a real station keys by VOX.
 

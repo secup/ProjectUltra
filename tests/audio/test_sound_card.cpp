@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -30,7 +31,35 @@ ULTRA_TEST(aDeviceNameMustMeanOneDevice) {
     CHECK(!pickCardDevice(twins, "USB Audio CODEC", error) && !error.empty());
 }
 
+// Codex on fe666cc9: CoreAudio flags a duplex output default as a default input too, so A (duplex,
+// the output default) and B (the input default) can both be flagged. The backend's resolution
+// decides, in either order; a lone flag is enough; two flags and no resolution pin nothing (the
+// backend's own default at open), as does no default at all.
+ULTRA_TEST(theDefaultIsTheBackendsNotTheFirstFlagged) {
+    CHECK(soleDefault({true, true}, 1U) == 1U);  // A then B, B resolved
+    CHECK(soleDefault({true, true}, 0U) == 0U);  // B then A, B resolved
+    CHECK(soleDefault({false, true, false}, std::nullopt) == 1U);
+    CHECK(!soleDefault({true, true}, std::nullopt));
+    CHECK(!soleDefault({false, false}, std::nullopt));
+    CHECK(!soleDefault({}, std::nullopt));
+    CHECK(soleDefault({false, false}, 1U) == 1U);  // resolved but unflagged: resolution wins
+}
+
 namespace {
+
+// Loses its own card while it renders, as a notification on another thread can.
+class LosingStation : public CardCallback {
+   public:
+    bool period(std::span<const float> heard, std::span<float> played) override {
+        ++calls;
+        (void)heard;
+        std::fill(played.begin(), played.end(), 0.75F);
+        if (periods != nullptr) periods->lose();
+        return true;
+    }
+    CardPeriods* periods = nullptr;
+    int calls = 0;
+};
 
 // Counts what the station is given; keys and plays a tone.
 class Station : public CardCallback {
@@ -78,6 +107,21 @@ ULTRA_TEST(aLostCardNeverReachesTheStationAgain) {
         CHECK(std::all_of(played.begin(), played.end(), [](float x) { return x == 0.0F; }));
     }
     CHECK(station.samples == 480 && periods.delivered() == 4 && periods.badPeriods() == 0);
+}
+
+// Codex on fe666cc9: a loss published while the station renders mutes that very period, and the
+// next never reaches the station.
+ULTRA_TEST(aLossWhileTheStationRendersMutesThatPeriod) {
+    LosingStation station;
+    CardPeriods periods(station, 480);
+    station.periods = &periods;
+    std::array<float, 480> heard{};
+    std::array<float, 480> played{};
+    CHECK(!periods.run(heard, played));
+    CHECK(std::all_of(played.begin(), played.end(), [](float x) { return x == 0.0F; }));
+    played.fill(1.0F);
+    CHECK(!periods.run(heard, played) && played[0] == 0.0F);
+    CHECK(station.calls == 1 && periods.badPeriods() == 0);
 }
 
 }  // namespace ultra::audio
