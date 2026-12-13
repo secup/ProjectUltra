@@ -18,7 +18,7 @@ namespace {
 constexpr IfFilterConfig kNarrow{.low_hz = 1250.0, .high_hz = 1750.0, .transition_hz = 100.0};
 // The narrow filter, designed (none if it could not be: the gains below then fail).
 std::optional<IfFilter> narrowFilter() {
-    return IfFilter::design(kNarrow, kSampleRateHz);
+    return IfFilter::design(kNarrow);
 }
 // The filter's promise (60 dB), plus float rounding.
 constexpr double kPromise = 1e-3 + 1e-5;
@@ -42,45 +42,43 @@ double toneGain(const ReceiverConfig& config, double frequency_hz) {
 }  // namespace
 
 ULTRA_TEST(ifFilterKeepsItsPromise) {
-    const std::optional<IfFilter> filter = IfFilter::design(kNarrow, kSampleRateHz);
+    const std::optional<IfFilter> filter = IfFilter::design(kNarrow);
     CHECK(filter.has_value());
     if (!filter) return;
     const std::span<const dsp::Complex> taps = filter->taps();
     const double limit = std::pow(10.0, -kIfStopbandDb / 20.0);
     CHECK(taps.size() % 2 == 1);
-    CHECK(ifFilterWorstError(taps, kNarrow, kSampleRateHz) <= limit);
-    // Two taps fewer miss it: the length is the shortest that keeps the promise.
-    CHECK(ifFilterWorstError(taps.subspan(1, taps.size() - 2), kNarrow, kSampleRateHz) > limit);
+    CHECK(ifFilterWorstError(taps, kNarrow) <= limit);
+    // Two taps fewer miss it: the length is the first from the estimate up that keeps it.
+    CHECK(ifFilterWorstError(taps.subspan(1, taps.size() - 2), kNarrow) > limit);
 }
 
-// What the designer refuses, by the validator alone (nothing allocated): a sample rate that is
-// not finite and positive, edges that are not finite, a skirt below 0 Hz or past Nyquist, a
-// passband narrower than its transition, and a transition so narrow its length would pass
-// kMaxIfFilterTaps (1e-20 Hz: an estimate of ~1.7e25 taps). The narrowest transition within the
-// cap is accepted, one a little narrower is not.
+// What the designer refuses, by the validator alone (nothing allocated): edges that are not
+// finite, a skirt below 0 Hz or past Nyquist, a passband narrower than its transition, and a
+// transition so narrow its length would pass kMaxIfFilterTaps (1e-20 Hz: an estimate of ~1.7e25
+// taps). The narrowest transition within the cap is accepted, one a little narrower is not.
+// There is no rate to refuse: every filter is designed at the receiver's 48 kHz.
 ULTRA_TEST(theDesignerRefusesWhatItCannotBuild) {
     constexpr double kInf = std::numeric_limits<double>::infinity();
     const double nan = std::numeric_limits<double>::quiet_NaN();
-    CHECK(isValid(kNarrow, kSampleRateHz));
-    for (const double rate : {kInf, -kInf, nan, 0.0, -kSampleRateHz})
-        CHECK(!isValid(kNarrow, rate));
+    CHECK(isValid(kNarrow));
     const auto with = [](double low, double high, double transition) {
         return IfFilterConfig{.low_hz = low, .high_hz = high, .transition_hz = transition};
     };
-    CHECK(!isValid(with(nan, 1750.0, 100.0), kSampleRateHz));
-    CHECK(!isValid(with(1250.0, kInf, 100.0), kSampleRateHz));
-    CHECK(!isValid(with(1250.0, 1750.0, nan), kSampleRateHz));
-    CHECK(!isValid(with(1250.0, 1750.0, 0.0), kSampleRateHz));
-    CHECK(!isValid(with(50.0, 1750.0, 100.0), kSampleRateHz));
-    CHECK(!isValid(with(1250.0, 1300.0, 100.0), kSampleRateHz));
-    CHECK(!isValid(with(1250.0, 23950.0, 100.0), kSampleRateHz));
-    CHECK(!isValid(with(1250.0, 1750.0, 1e-20), kSampleRateHz));
+    CHECK(!isValid(with(nan, 1750.0, 100.0)));
+    CHECK(!isValid(with(1250.0, kInf, 100.0)));
+    CHECK(!isValid(with(1250.0, 1750.0, nan)));
+    CHECK(!isValid(with(1250.0, 1750.0, 0.0)));
+    CHECK(!isValid(with(50.0, 1750.0, 100.0)));
+    CHECK(!isValid(with(1250.0, 1300.0, 100.0)));
+    CHECK(!isValid(with(1250.0, 23950.0, 100.0)));
+    CHECK(!isValid(with(1250.0, 1750.0, 1e-20)));
     // The cap: 2 (ceil(estimate) + 1) <= kMaxIfFilterTaps, estimate = 52.05 / (14.36 t / fs) + 1.
     const double narrowest = (kIfStopbandDb - 7.95) / 14.36 * kSampleRateHz /
                              (static_cast<double>(kMaxIfFilterTaps) / 2.0 - 3.0);
-    CHECK(isValid(with(1250.0, 1750.0, narrowest), kSampleRateHz));
-    CHECK(!isValid(with(1250.0, 1750.0, narrowest * 0.999), kSampleRateHz));
-    CHECK(!IfFilter::design(with(1250.0, 1750.0, 1e-20), kSampleRateHz).has_value());
+    CHECK(isValid(with(1250.0, 1750.0, narrowest)));
+    CHECK(!isValid(with(1250.0, 1750.0, narrowest * 0.999)));
+    CHECK(!IfFilter::design(with(1250.0, 1750.0, 1e-20)).has_value());
 }
 
 ULTRA_TEST(ifFilterPassesItsBandAndStopsTheRest) {
@@ -92,6 +90,8 @@ ULTRA_TEST(ifFilterPassesItsBandAndStopsTheRest) {
     CHECK_NEAR(toneGain(config, 1750.0), 0.5, kPromise);
     CHECK(toneGain(config, 1199.0) <= kPromise);
     CHECK(toneGain(config, 2500.0) <= kPromise);
+    // Half the band's frequency, where a design at twice the rate would pass (625-875 Hz).
+    CHECK(toneGain(config, 750.0) <= kPromise);
 }
 
 ULTRA_TEST(noiseFloorAtTheRxGain) {

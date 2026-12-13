@@ -140,13 +140,14 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   is lost in every mode, and in `read` and `flat` one whose difference gives no reading too.
 - `--if-filter LOW,HIGH`: the receiving radio's IF filter, its -6 dB edges in Hz
   (`sim::IfFilter`, 100 Hz skirts); the frame is read past its delay. Designed once before any
-  worker starts and refused unless `sim::IfFilter::design` builds it (`sim::isValid`: a finite
-  positive rate and edges, the lower skirt above 0 Hz, the passband wider than one skirt, the
-  upper skirt below the Nyquist frequency, a length within `kMaxIfFilterTaps`; and taps that keep
-  the promise within twice the Kaiser estimate). `--snr-db` takes -60 to 120 dB, `--dial-hz`
-  -100 to 100 Hz (the chirp's acquisition range: at -1000 Hz the band's low carriers pass 0 Hz
-  and no frame decodes; within it the path's and the front end's phases stay exact). Each refusal exits 2 with the usage line, and CTest checks the exit code and
-  the output together (`ofdm_fer/expect_exit.cmake`), with the accepted boundaries and
+  worker starts, at the receiver's 48 kHz, and refused unless `sim::IfFilter::design` builds it
+  (`sim::isValid`: finite edges, the lower skirt above 0 Hz, the passband wider than one skirt,
+  the upper skirt below the Nyquist frequency, a length within `kMaxIfFilterTaps`; and taps that
+  keep the promise at an odd length from the Kaiser estimate up to twice it). `--snr-db` takes
+  -60 to 120 dB, `--dial-hz` -100 to 100 Hz: the SPEC's acquisition range, which is the bound's
+  reason. (Past it, at -1000 Hz, no wideband frame decodes: its band crosses 0 Hz; the 500 Hz
+  band, at 1266-1758 Hz, does not.) Each refusal exits 2 with the usage line, and CTest checks
+  the exit code and the output together (`ofdm_fer/expect_exit.cmake`), with the accepted boundaries and
   fractional inputs given back exactly in the row.
 - What it leaves out, so a row is a controlled decoder comparison, the decode chain's ceiling,
   not the link's: sync (the dial is removed exactly, and the frame's start, the IF filter's

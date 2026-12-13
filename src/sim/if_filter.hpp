@@ -31,19 +31,23 @@ inline constexpr double kIfStopbandDb = 60.0;
 // response check's FFT (8 times the taps, a power of two) stays at 2^19 points.
 inline constexpr std::size_t kMaxIfFilterTaps = 65535;
 
-// A filter the designer can try: a finite, positive sample rate; finite edges; the lower skirt
-// above 0 Hz, the passband wider than one transition and the upper skirt below the Nyquist
-// frequency; and a Kaiser estimate whose length limit stays within kMaxIfFilterTaps. Allocates
-// nothing.
-bool isValid(const IfFilterConfig& config, double sample_rate_hz);
+// Every filter is designed at the receiver's rate, kSampleRateHz (base/units.hpp), the only rate
+// the simulated receiver runs at: a filter designed at another rate puts its edges elsewhere
+// (1250-1750 Hz designed at 96 kHz passes 625-875 Hz at 48 kHz), so the rate is no parameter.
 
-// A designed filter: odd length, symmetric (real) taps whose response keeps the promise above,
-// the shortest length that does. Only design() makes one.
+// A filter the designer can try: finite edges; the lower skirt above 0 Hz, the passband wider than
+// one transition and the upper skirt below the Nyquist frequency; and a Kaiser estimate whose
+// length limit stays within kMaxIfFilterTaps. Allocates nothing.
+bool isValid(const IfFilterConfig& config);
+
+// A designed filter: odd length, symmetric (real) taps whose response keeps the promise above:
+// the first odd length from the Kaiser estimate up that does (not a proven global minimum).
+// Only design() makes one.
 class IfFilter {
    public:
     // The filter, or nothing when the config is not valid or no length up to twice the Kaiser
     // estimate keeps the promise.
-    static std::optional<IfFilter> design(const IfFilterConfig& config, double sample_rate_hz);
+    static std::optional<IfFilter> design(const IfFilterConfig& config);
 
     const IfFilterConfig& config() const { return config_; }
     std::span<const dsp::Complex> taps() const { return taps_; }
@@ -58,7 +62,6 @@ class IfFilter {
 
 // The worst deviation of the taps' response from the promise: |H| - 1 in the passband, |H| in the
 // stopbands. Exposed for tests.
-double ifFilterWorstError(std::span<const dsp::Complex> taps, const IfFilterConfig& config,
-                          double sample_rate_hz);
+double ifFilterWorstError(std::span<const dsp::Complex> taps, const IfFilterConfig& config);
 
 }  // namespace ultra::sim

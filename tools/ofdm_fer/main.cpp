@@ -187,8 +187,7 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         // refused here.
         const std::optional<std::vector<double>> edges = numbers(value);
         if (!edges || edges->size() != 2) return false;
-        plan.if_filter =
-            sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]}, kSampleRateHz);
+        plan.if_filter = sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]});
         return plan.if_filter.has_value();
     }
     if (key == "prior") {
