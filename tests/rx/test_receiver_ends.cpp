@@ -33,6 +33,7 @@ constexpr std::size_t kWindow = 4;  // one place more than a burst sends: its la
 
 std::vector<std::vector<std::uint8_t>> blocks(std::size_t count, std::uint64_t seed) {
     std::vector<std::vector<std::uint8_t>> out;
+    out.reserve(count);
     for (std::size_t k = 0; k < count; ++k)
         out.push_back(test::randomInfo(kMember.code.info_bits / 8, seed + k));
     return out;
