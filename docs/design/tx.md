@@ -34,6 +34,16 @@ that, and `tx` makes it audio.
   - `burstSamples(modulation, air_bits, members)`: a robust burst's length (one chirp, every
     member's symbols with its own reference, one tail), equal to `robustBurst`'s size. link sizes
     its window with it.
+- **`tx/ack_tx.hpp`:** the tone ACK as the air carries it.
+  - `kAckCode`: wire's sealed 56-bit block in phy's 240 air bits (rate 7/30); rx's `AckReceiver`
+    takes the same spec.
+  - `renderAck(word, key, peak)`: `wire::sealAck` under the call's ACK key, encoded, then
+    `phy::ackModulate`'s sync and symbols peak-controlled by `robustPeakControl(Fsk16)`, the rule
+    every 16-FSK signal leaves by (the tones' analytic envelope overshoots by up to 29 % at symbol
+    boundaries; a real PA splatters them). The sync starts `kAckLeadSamples` (the lead-in) into
+    the audio: keyed at its not_before, nothing reaches the air earlier.
+  - `renderedAckSamples()`: lead-in, 72 symbols, tail (75,776). The ACK sender's key-down and the
+    burst sender's wait after a missed ACK use it.
 
 The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.
 
