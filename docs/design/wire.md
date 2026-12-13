@@ -29,7 +29,7 @@ outside `wire` reads or writes frame bytes.
   - `controlContentBytes`, `packControl`, `parseControl`.
 - **`wire/known_block.hpp`:** `KnownBits {values, mask}`, `knownBlock(content, content_mask, key)`
   and `knownConnectAck(seq, answerer, caller)` (see Known bits).
-- **`wire/data_frame.hpp`:** `DataHeader`, `dataCapacityBytes`, `packData`, `parseData`.
+- **`wire/data_frame.hpp`:** `DataHeader`, `dataKey`, `dataCapacityBytes`, `packData`, `parseData`.
 - **`wire/ack_word.hpp`:** `AckWord`, `ackKey(pair_key, call_seq)`, `sealAck(word, key)` (the 7-byte
   block), `ackAccepts` (fec's InfoCheck) and `openAck(block)`.
 
@@ -136,8 +136,14 @@ waveform with any evidence.
 | 3 | index (high nibble), count - 1 (low nibble) |
 | 4.. | payload |
 
-A partial frame's payload ends with 0x80 and zeros. A frame of 60 information bytes carries 52
-payload bytes.
+Bits 3-5 of byte 0 are zero, and index < count. A partial frame's payload ends with 0x80 and
+zeros: its last nonzero byte is the mark. A frame of 60 information bytes carries 52 payload bytes.
+
+Its block is sealed with the call's key, not the pair's: `dataKey(pairKey(the frame's sender, its
+receiver), the call's seq)` = `callKey(pair key, seq, 0x444B "DK")`, so a frame of an earlier call
+between the same stations fails like noise when the seqs differ (the seq stream's terms: Tone ACK
+block). `callKey(pair, seq, domain)` is SplitMix64 of domain << 48 | pair key << 16 | seq, the low
+32 bits; the ACK's is the same mixing under 0x414B "AK".
 
 **Tone ACK block** (7 bytes: 56 information bits). Its content is a 32-bit word, LSB-first, stored
 big-endian and whitened like every block's content:
@@ -156,8 +162,13 @@ initial value 0xB704CE, not reflected, no final XOR ("123456789" gives 0x21CF02)
 `ackKey(pairKey(the ACK's sender, the burst's sender), the call's seq)`: SplitMix64 of
 0x414B ("AK") << 48 | pair key << 16 | seq, the low 32 bits. Two calls between the same stations
 share a pair key, and the word's group and epoch restart with a call, so the pair key alone would
-accept an earlier call's ACK outright. The call's seq (its Connect's, echoed by the ConnectAck, new
-for every call) makes it fail like noise: 2^-24 per check. fec's turbo code carries the block (56 -> 240),
+accept an earlier call's ACK outright. The call's seq (its Connect's, echoed by the ConnectAck)
+makes it fail like noise, 2^-24 per check, whenever the two calls' seqs differ. A seq that recurs
+gives back the same key, so this rests on session's seq stream: drawn from the run's seed, never
+the station's previous call's seq, an earlier one with chance 2^-16 per call; across runs only as
+far as the seed differs, so a real station seeds from its clock (a simulated run replays its seqs
+exactly). An earlier call's ACK also reaches a window only from a peer still in that call: ending a
+call on both sides is session's. fec's turbo code carries the block (56 -> 240),
 phy's ACK tones carry the coded bits. A CRC-valid word naming a rung the catalog does not hold is
 refused.
 
@@ -169,7 +180,8 @@ pass rate).
 
 ## Invariants
 
-- **Every CRC is seeded with the pair key:** control and data frames, the descriptor and the tone ACK.
+- **Every CRC is seeded with the pair key:** control frames and the descriptor with the pair key
+  itself, data frames and the tone ACK with their call's key, the pair key mixed with the call's seq.
   `pairKey(from, to)` mixes both hashes, the direction and `kWireVersion` through the SplitMix64
   finaliser. A frame of another pair of hashes, direction or version fails like noise: 2^-32 per
   check for frames, 2^-24 for the ACK. Two sessions between the same pair of stations share a key:

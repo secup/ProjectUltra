@@ -58,6 +58,18 @@ ULTRA_TEST(airtimeIsTheRenderedLength) {
     }
 }
 
+ULTRA_TEST(aBurstsAirtimeIsItsRenderedLength) {
+    // One chirp and one tail per burst, every member's symbols: link's window rule reads this.
+    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk}) {
+        const TxFrame frame = controlTxFrame(connectFrame(), m);
+        for (std::size_t n = 1; n <= 3; ++n) {
+            const std::vector<std::vector<std::uint8_t>> members(n, frame.air);
+            const std::vector<float> audio = robustBurst(m, members, frame.air_bits, 0.5);
+            CHECK(static_cast<SampleTime>(audio.size()) == burstSamples(m, frame.air_bits, n));
+        }
+    }
+}
+
 ULTRA_TEST(aControlFrameDecodesToItsContent) {
     // Noiseless air bits as strong LLRs: the decoder accepts the block with the pair key, and it
     // opens to the frame that was packed.

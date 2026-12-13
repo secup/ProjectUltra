@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -102,8 +103,14 @@ class RobustReceiver {
     // symbols that did not counting as no evidence.
     void finish(std::vector<RxEvent>& events);
 
-    // A new session: its peer's sound card is another, so the drift model starts again.
-    void newSession() { clock_ = {}; }
+    // A new session, whose peer's frames start at or after stream sample `from` (the chirp of the
+    // frame that made it): its peer's sound card is another, so the drift model starts again, and
+    // no burst whose chirp starts before `from` teaches it, wherever that burst is when the call
+    // comes (still being read, or found later).
+    void newSession(SampleTime from) {
+        clock_ = {};
+        session_from_ = from;
+    }
     // Receiver samples per sender sample, the session's drift model (sync::ClockTracker) as the
     // decoded burst members taught it: a frame's symbols are read at 1024 times it, and a burst's
     // members are placed by it, never re-timed one by one. 1 until it is significant.
@@ -183,6 +190,7 @@ class RobustReceiver {
     phy::RobustDemodulator demodulator_;
     CopyCombiner combiner_;
     sync::ClockTracker clock_;
+    SampleTime session_from_ = std::numeric_limits<SampleTime>::min();  // newSession's `from`
     std::vector<float> reference_;       // a decoded member as phy modulates it, for its timing
     SampleTime keep_;                    // the history a new chirp may need
     SampleTime detection_span_;          // a chirp's start to its report, at most
