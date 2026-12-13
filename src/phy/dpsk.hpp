@@ -39,10 +39,10 @@ class DpskDemodulator {
 
     // Soft bits (positive: 0) for the data symbols on `grid`, whose first symbol is the
     // reference: llrs.size() must be dpskBitsPerSymbol * (grid.count - 1). The frame is read
-    // after mixing by -cfo_hz, then (Remove) by the residual CFO its own symbols show.
+    // after mixing by -cfo_hz, then by the residual CFO its own symbols show as `residual` says.
     FrameQuality demodulate(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
                             double cfo_hz, std::span<float> llrs,
-                            ResidualCfo residual = ResidualCfo::Remove);
+                            ResidualCfo residual = ResidualCfo::Significant);
 
     // The last frame's step metrics, one group per carrier step: what its soft bits came from.
     const SoftSymbols& symbols() const { return symbols_; }
@@ -50,7 +50,11 @@ class DpskDemodulator {
    private:
     // Every carrier's bin in every symbol, and the frame's noise per bin.
     void measure(std::span<const dsp::Complex> analytic, const SymbolGrid& grid, double cfo_hz);
-    double residualCfoHz(const SymbolGrid& grid) const;
+    struct ResidualReading {
+        double hz = 0.0;           // the phasor's angle as a CFO (0: no symbols to read)
+        bool significant = false;  // out of noise's reach (Rayleigh, then 3 standard errors)
+    };
+    ResidualReading residualCfo(const SymbolGrid& grid) const;
 
     Modulation modulation_;
     dsp::Fft fft_;

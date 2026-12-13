@@ -49,7 +49,7 @@ void CopyCombiner::confirm(std::span<const std::size_t> held_ids) {
         const auto same = [shape = it->shape, epoch = it->epoch](const Held& held) {
             return held.confirmed && held.shape == shape && held.epoch == epoch;
         };
-        if (static_cast<std::size_t>(std::ranges::count_if(held_, same)) > kHeldCopies)
+        if (static_cast<std::size_t>(std::ranges::count_if(held_, same)) > capacityOf(it->epoch))
             held_.erase(std::ranges::find_if(held_, same));
     }
 }
@@ -60,8 +60,28 @@ void CopyCombiner::forget(std::span<const std::size_t> held_ids) {
     });
 }
 
+void CopyCombiner::forgetCopiesOf(std::size_t shape, std::size_t epoch,
+                                  std::span<const float> codeword) {
+    std::erase_if(held_, [&](const Held& held) {
+        return held.shape == shape && held.epoch == epoch &&
+               copyMatchZ(codeword, held.llrs) >= kMatchZ;
+    });
+}
+
+void CopyCombiner::setCapacity(std::size_t epoch, std::size_t copies) {
+    std::erase_if(capacities_, [epoch](const auto& set) { return set.first == epoch; });
+    capacities_.emplace_back(epoch, copies);
+}
+
+std::size_t CopyCombiner::capacityOf(std::size_t epoch) const {
+    const auto set =
+        std::ranges::find(capacities_, epoch, &std::pair<std::size_t, std::size_t>::first);
+    return set == capacities_.end() ? kHeldCopies : set->second;
+}
+
 void CopyCombiner::forgetEpochsBefore(std::size_t epoch) {
     std::erase_if(held_, [epoch](const Held& held) { return held.epoch < epoch; });
+    std::erase_if(capacities_, [epoch](const auto& set) { return set.first < epoch; });
 }
 
 }  // namespace ultra::rx

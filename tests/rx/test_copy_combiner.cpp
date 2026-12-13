@@ -180,4 +180,50 @@ ULTRA_TEST(aProvisionalHoldJoinsButPushesNothingOut) {
     CHECK(joined_count() == CopyCombiner::kHeldCopies);
 }
 
+// An epoch given a capacity keeps that many confirmed receptions per shape, the oldest dropped
+// beyond it; another epoch keeps kHeldCopies; forgetEpochsBefore drops a capacity with its epoch.
+ULTRA_TEST(anEpochKeepsTheCapacityItWasGiven) {
+    sim::Random random(23);
+    CopyCombiner combiner;
+    combiner.setCapacity(1, 6);
+    for (std::uint64_t frame = 0; frame < 7; ++frame)
+        keep(combiner, 0, 1, reception(randomBits(100 + frame), 0.5, random));
+    for (std::uint64_t frame = 0; frame < 4; ++frame)
+        keep(combiner, 0, 2, reception(randomBits(200 + frame), 0.5, random));
+    CHECK(combiner.size() == 6 + CopyCombiner::kHeldCopies);
+    const auto joins = [&](std::uint64_t frame, std::size_t epoch) {
+        const std::vector<float> fresh = reception(randomBits(frame), 0.5, random);
+        return combiner.join(0, epoch, symbolsOf(fresh), fresh).has_value();
+    };
+    CHECK(!joins(100, 1) && joins(101, 1) && joins(106, 1));  // the oldest of seven went
+    CHECK(!joins(200, 2) && joins(201, 2));
+    combiner.forgetEpochsBefore(2);
+    combiner.setCapacity(3, 1);
+    CHECK(combiner.size() == CopyCombiner::kHeldCopies);
+}
+
+// A decoded frame's codeword, as certain soft bits, takes every held copy of it in its shape and
+// epoch, weak ones included (mean |LLR| 0.3, z near 13 against the codeword), and nothing else:
+// another frame's, the same frame's as another shape or in another epoch.
+ULTRA_TEST(aDecodedCodewordReleasesItsHeldCopies) {
+    sim::Random random(29);
+    const std::vector<std::uint8_t> bits = randomBits(31);
+    CopyCombiner combiner;
+    combiner.setCapacity(0, 12);
+    for (int copy = 0; copy < 3; ++copy)
+        keep(combiner, 0, 0, reception(bits, 0.3, random));
+    keep(combiner, 0, 0, reception(randomBits(32), 0.3, random));
+    keep(combiner, 1, 0, reception(bits, 0.3, random));
+    keep(combiner, 0, 1, reception(bits, 0.3, random));
+    std::vector<float> codeword(kBits);
+    for (std::size_t i = 0; i < kBits; ++i)
+        codeword[i] = bits[i] == 0 ? 32.0F : -32.0F;
+    combiner.forgetCopiesOf(0, 0, codeword);
+    CHECK(combiner.size() == 3);
+    const std::vector<float> fresh = reception(bits, 0.5, random);
+    CHECK(!combiner.join(0, 0, symbolsOf(fresh), fresh).has_value());
+    CHECK(combiner.join(1, 0, symbolsOf(fresh), fresh).has_value());
+    CHECK(combiner.join(0, 1, symbolsOf(fresh), fresh).has_value());
+}
+
 }  // namespace ultra::rx

@@ -1,0 +1,111 @@
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "air.hpp"
+#include "base/rung.hpp"
+#include "check.hpp"
+#include "rx/data_shape.hpp"
+#include "rx/robust_receiver.hpp"
+#include "sync/chirp.hpp"
+
+namespace ultra::rx {
+
+namespace {
+
+using test::Air;
+using test::Heard;
+using test::Transmission;
+
+constexpr std::size_t kWindow = 4;
+
+RobustShape dqpskData() {
+    return robustDataShape(*rungOfCode(RungCode{3}));
+}
+
+// The same four data frames as a burst, twice, a second apart; the first at `first_gain` of the
+// transmitter's level.
+Transmission sentTwice(double first_gain, std::uint64_t seed) {
+    const RobustShape shape = dqpskData();
+    std::vector<std::vector<std::uint8_t>> infos;
+    infos.reserve(kWindow);
+    for (std::size_t k = 0; k < kWindow; ++k)
+        infos.push_back(test::randomInfo(shape.code.info_bits / 8, seed + k));
+    Transmission sent;
+    test::appendBurst(sent, shape.modulation, shape.code, 1.0, infos);
+    for (float& sample : sent.audio)
+        sample *= static_cast<float>(first_gain);
+    test::appendBurst(sent, shape.modulation, shape.code, 1.0, infos);
+    sent.audio.resize(sent.audio.size() + 4 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    return sent;
+}
+
+struct Received {
+    std::vector<RxEvent> events;
+    std::size_t held = 0;  // receptions the receiver still holds at the end
+};
+
+Received receive(const Heard& heard, const Transmission& sent) {
+    const RobustShape shape = dqpskData();
+    const std::vector<RobustShape> shapes{shape};
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
+                             .known = {},
+                             .burst = BurstExpectation{.member = shape, .members = kWindow}},
+                            0);
+    Received received;
+    receiver.push(heard.audio, received.events);
+    receiver.finish(received.events);
+    received.held = receiver.heldReceptions();
+    return received;
+}
+
+bool decodedAs(const RxEvent& event, const Transmission& sent, std::size_t copies) {
+    return event.kind == RxEventKind::FrameDecoded && event.copies == copies &&
+           event.info == sent.infos[event.member];
+}
+
+}  // namespace
+
+// A burst of four DQPSK R1/4 data frames at -5 dB sent again bit for bit: every member the first
+// burst lost joins its first copy in the second and decodes. Measured over 640 members: 639
+// joined, none decoded alone (rare at -5 dB, it happens on this seed: that frame's copy has
+// nothing to join, and on the air would not be resent); the two-copy floor is -6.1 dB, the
+// single copy's -4.0 (docs/design/rx.md). Under the Connect's three copies per shape each hold
+// pushed out the copy the next member needed, and the members failed.
+ULTRA_TEST(aBurstSentAgainJoinsEveryMember) {
+    const Transmission sent = sentTwice(1.0, 100);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -5.0, .seed = 1});
+    const Received received = receive(heard, sent);
+    CHECK(received.events.size() == 2 * kWindow);
+    if (received.events.size() != 2 * kWindow) return;
+    std::size_t alone = 0;
+    for (std::size_t k = 0; k < kWindow; ++k) {
+        if (decodedAs(received.events[k], sent, 1)) {
+            ++alone;
+            continue;
+        }
+        CHECK(decodedAs(received.events[kWindow + k], sent, 2));
+    }
+    CHECK(alone < kWindow);
+    // Only the copies of frames decoded alone stay held, with nothing to join.
+    CHECK(received.held == alone);
+}
+
+// The first burst 14 dB under the second (-6 dB against 8 dB): its members are refused and held;
+// the second's decode alone and release them, so nothing stays to push a live frame's copies out.
+ULTRA_TEST(framesDecodedAloneReleaseTheirHeldCopies) {
+    const Transmission sent = sentTwice(0.2, 300);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 8.0, .seed = 3});
+    const Received received = receive(heard, sent);
+    CHECK(received.events.size() == 2 * kWindow);
+    if (received.events.size() != 2 * kWindow) return;
+    for (std::size_t k = 0; k < kWindow; ++k) {
+        CHECK(received.events[k].kind == RxEventKind::FrameFailed);
+        CHECK(decodedAs(received.events[kWindow + k], sent, 1));
+    }
+    CHECK(received.held == 0);
+}
+
+}  // namespace ultra::rx
