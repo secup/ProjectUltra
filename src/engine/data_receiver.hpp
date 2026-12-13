@@ -44,6 +44,12 @@ class DataReceiver {
    public:
     // `setup`: the answerer's DataSetup; `me`: this station.
     DataReceiver(const session::DataSetup& setup, wire::StationHash me);
+    // The commander's BurstLength reads this receiver: it stays where it was built.
+    DataReceiver(const DataReceiver&) = delete;
+    DataReceiver& operator=(const DataReceiver&) = delete;
+    DataReceiver(DataReceiver&&) = delete;
+    DataReceiver& operator=(DataReceiver&&) = delete;
+    ~DataReceiver() = default;
 
     // Whether rx's event is a data frame of this call (a data block, decoded or not): a control
     // frame is session's.
@@ -81,6 +87,7 @@ class DataReceiver {
     link::RungCommander commander_;
     rate::RobustRate rate_;
     bool closing_ = false;
+    double burst_clock_ratio_ = 1.0;  // the closing burst's, read by the commander's BurstLength
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a
     // member decoded but wire refused it (rate then counts it as not decoded).
     std::vector<rx::RxEvent> burst_;

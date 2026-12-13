@@ -94,6 +94,8 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_peer = setup->peer;
         file_received = false;
         data_heard = false;
+        data_seen = false;
+        closing_heard = 0;
         peer_ready = setup->peer_free_at;
         // Heard (and noted) in this step or an earlier one; a control step sees far fewer than
         // kControlCfoKept frames, so a miss is a fault.
@@ -218,6 +220,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // decided may still refresh the timer, so only decided progress ends the call (Codex on
     // f6541dd6: a failed late chirp tore it down while that burst was open).
     if (pastLinkLost(airOf(event.evidence.start))) return;
+    noteClosingHeard(airOf(event.evidence.start));
     const link::FileAssembler::Status before = data_rx->status();
     const DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
     if (outcome.evidence) {

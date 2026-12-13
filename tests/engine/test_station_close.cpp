@@ -98,4 +98,40 @@ ULTRA_TEST(aReceiverHangingUpBetweenBurstsClosesInTheNextAckTurn) {
     checkClosed(a, b, air, hung);
 }
 
+ULTRA_TEST(aReceiverHangingUpDuringARetryAfterAFadeClosesInItsTurn) {
+    // Codex on f81feaf5: after B's first answer it hears nothing of A's bursts (a fade), so its
+    // last evidence is A's first burst, over 38 s back by the retry it hears again. A hang-up a
+    // second into that retry must not read the input cursor as silence and key the held Disconnect
+    // into it: the retry, still undecided, gets its Close.
+    Station a(settingsFor("VE2ABC", 25));
+    Station b(settingsFor("W1AW", 26));
+    Air air{0, 85, 86};
+    CHECK(a.core.sendFile(fileOf(1500, 9)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 60.0, kQuiet, [&] { return a.saw(StationEventKind::Connected); }) >
+          0.0);
+    // The first burst answered: B's last evidence (its start) is before now.
+    while (a.answered == 0 && air.at < 120 * kSecond)
+        step(a, b, air, kQuiet);
+    CHECK(a.answered == 1);
+    const SampleTime last_heard = air.at;
+    b.deaf_to_peer = true;
+    // Until the next retry would start past B's 38 s of silence (two of the longest bursts): B
+    // hears again between two bursts.
+    while ((air.at < last_heard + 40 * kSecond || a.core.transmitting()) && air.at < 300 * kSecond)
+        step(a, b, air, kQuiet);
+    CHECK(a.answered == 1 && !a.core.transmitting() && !a.saw(StationEventKind::TransferFailed));
+    b.deaf_to_peer = false;
+    SampleTime keyed = 0;
+    while (keyed < kSecond && air.at < 400 * kSecond) {
+        step(a, b, air, kQuiet);
+        keyed = a.airAt(air.at - 1) != 0.0F ? keyed + static_cast<SampleTime>(kPeriod) : keyed;
+    }
+    CHECK(keyed >= kSecond && a.core.transmitting());
+    const SampleTime hung = air.at;
+    CHECK(b.core.hangUp());
+    step(a, b, air, kQuiet);
+    checkClosed(a, b, air, hung);
+}
+
 }  // namespace ultra::engine

@@ -129,6 +129,7 @@ struct StationCore::Impl {
     void endClosing();
     bool closingHeard(const wire::ControlFrame& frame);
     bool closingHolds(SampleTime decided_through);
+    void noteClosingHeard(SampleTime air);
     void takeCommands();
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
@@ -182,6 +183,9 @@ struct StationCore::Impl {
     // stays, answering the call's bursts with Close until the sender's Disconnect (the held one
     // goes) or silence (the held one keys).
     bool closing = false;
+    std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
+    SampleTime closing_heard = 0;   // the call's latest DATA event, decoded or not
+    bool data_seen = false;         // a DATA event of the call came, decoded or not
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
     std::uint32_t ack_turn = 0;                             // ACK windows opened
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for

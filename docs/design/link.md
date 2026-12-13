@@ -108,8 +108,13 @@ what the receiver and the sender know on the air (review on #120):
   `2 x kMaxBurstSamples` pass with no burst of the call. A Close counts only when it passes the
   call's ACK-key CRC. The sender's transfer then fails (`TransferEnd::PeerClosed`), and its
   Disconnect, timed after the receiver's recovery, confirms. A missed Close costs one burst: the
-  retry gets another. A receiver that hangs up before any DATA keys the ordinary Disconnect, which
-  may land in the first burst: that call ends on the sender's spent sends. Close exists where the
+  retry gets another. Every connected receiver closes this way, DATA heard or not. Silence is
+  judged on rx's decided progress, never the input cursor (a burst still open may yet be
+  answered), and any DATA event of the call, decoded or not, renews it. With no DATA of the call
+  ever heard, `2 x kMaxBurstSamples` of it keys the held Disconnect, so a caller with nothing to
+  send gets it at once. Once DATA was heard, a fade can hide any number of retries, so it waits
+  until the sender surely gave up: 180 s plus `2 x kMaxBurstSamples` past the last burst heard. Only the call's own Disconnect (its seq,
+  to this station) confirms; one of an earlier call is ignored. Close exists where the
   ACK is the sealed block; the bottom rung's tone ACK (rx, to come) reserves its own word for it.
 
 ## Timeouts and failure
