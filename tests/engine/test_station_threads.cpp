@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <span>
 #include <thread>
+#include <vector>
 
 #include "check.hpp"
 #include "engine/station_core.hpp"
@@ -87,6 +88,10 @@ struct End {
     int connects = 0;
     bool failed = false;
     SampleTime last_sent = -1;  // the last FrameSent's end
+    int files_sent = 0;
+    int files_received = 0;
+    int transfers_failed = 0;
+    int acks_answered = 0;  // AckHeard events whose word answered the burst
 
     void take(StationCore& core) {
         std::array<StationEvent, 16> events{};
@@ -97,6 +102,11 @@ struct End {
                      (up && event.kind != StationEventKind::Disconnected);
                 failed = failed || event.kind == StationEventKind::CallFailed;
                 if (event.kind == StationEventKind::FrameSent) last_sent = event.at;
+                files_sent += event.kind == StationEventKind::FileSent ? 1 : 0;
+                files_received += event.kind == StationEventKind::FileReceived ? 1 : 0;
+                transfers_failed += event.kind == StationEventKind::TransferFailed ? 1 : 0;
+                acks_answered +=
+                    event.kind == StationEventKind::AckHeard && event.ack_answered ? 1 : 0;
             }
         }
     }
@@ -204,6 +214,39 @@ ULTRA_TEST(aReceiverTenSecondsBehindIsAFaultNotAGap) {
     (void)core.period(heard, played);  // still dropped: the fault stands
     CHECK(core.droppedSamples() == std::uint64_t{3} * 480);
     CHECK(waitCaughtUp(core));
+}
+
+ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
+    // M3 in Threads (Codex on 90b2681a: the Inline transfer proves nothing of the threads): the
+    // receiver thread applies the data expectation and every ACK window from control's request
+    // queue, and hands DATA and ACK events back; the file arrives whole and the call ends.
+    const std::array<sim::StationConfig, 2> configs{radio(), radio()};
+    Card a(threaded("VE2ABC", configs[0], 1));
+    Card b(threaded("W1AW", configs[1], 2));
+    const std::array<sim::PairConfig, 2> pairs{
+        {{.from = 0, .to = 1, .snr_db = 10.0}, {.from = 1, .to = 0, .snr_db = 10.0}}};
+    const std::array<sim::CardClient*, 2> clients{&a, &b};
+    sim::Air air(configs, pairs, clients, 3);
+    std::vector<std::uint8_t> file(300);
+    for (std::size_t i = 0; i < file.size(); ++i)
+        file[i] = static_cast<std::uint8_t>(i * 7 + 3);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
+    End end_a;
+    End end_b;
+    const auto over = [&] { return end_a.files_sent == 1 && end_b.connects == 1 && !end_b.up; };
+    while (air.now() < SampleTime{300} * 48000 && !over() && !a.stuck && !b.stuck) {
+        air.run(4800);
+        end_a.take(a.core);
+        end_b.take(b.core);
+    }
+    CHECK(!a.stuck && !b.stuck);
+    CHECK(over());
+    CHECK(end_b.files_received == 1 && end_a.transfers_failed == 0 && end_b.transfers_failed == 0);
+    CHECK(end_a.acks_answered >= 1);
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file);
+    CHECK(a.core.droppedSamples() == 0 && b.core.droppedSamples() == 0);
 }
 
 }  // namespace ultra::engine
