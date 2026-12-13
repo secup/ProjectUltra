@@ -453,7 +453,7 @@ mostly wins by landing in another fade and decoding alone; joins add 1-3 frames 
 (Good -8 dB DBPSK connect 3 / 6 / 8 with 3 joined; Good -12 dB 16-FSK control 3 / 8 / 8 with 1).
 CPU: the runs' time grows with the audio only (11.4, 21.6, 31.8 s for 1, 2, 3 copies).
 
-## OFDM frames (M4, agreed on #160, 2026-12-13; tx.md's OFDM contract is still to agree)
+## OFDM frames (M4, agreed on #160, 2026-12-13; tx.md's OFDM contract is #167's)
 
 M4's gate is the PHY's frame error rate. phy.md measures it with the receiver handed the frame's
 start, stride and dial (`ofdm_fer`, a controlled decoder comparison); the gate counts only through
@@ -466,13 +466,14 @@ tx's frames through `sim` into rx. Acquisition (the chirp, below) stays apart fr
 reader, which takes {origin, ratio, CFO and its state, shape}, so M5's members and the sync cost's
 handed arm reuse the reader.
 
-**On the air** (tx, the Windows dev's; its contract is tx.md's, written with the TX OFDM render:
-the gain for the chirp, the LTS and the data, the LTS2/data join, CP equality, the tail, the
-masks). The LTS measures the reference's per-bin SNR. The data's effective SNR also holds the
-data's gain as sent, tx's distortion and the estimate's error; rx reads those from the frame (the
-EVM, the pilots' residuals), never from a calibration sent by the far end. A gain that depends on
-the payload gives no absolute reference across jobs: rx's scale at M4 is the chirp's (the channel
-SNR), and phy.md's TX-side ratio of data to LTS power is not available to a remote receiver.
+**On the air** (tx, the Windows dev's; its contract is tx.md's, The OFDM frame on the air, #167:
+`ofdmKeyDown`, one dual chirp then phy's frame with no gap at any join, the LTS pair untouched by
+peak control, the frame's own band filter). The LTS measures the reference's per-bin SNR. The data's
+effective SNR also holds the data's gain as sent, tx's distortion and the estimate's error; rx reads
+those from the frame (the EVM, the pilots' residuals), never from a calibration sent by the far end.
+A gain that depends on the payload gives no absolute reference across jobs: rx's scale at M4 is the
+chirp's (the channel SNR), and phy.md's TX-side ratio of data to LTS power is not available to a
+remote receiver.
 
 **The shape: a tagged expectation, resolved once.** The robust case stays `RobustShape
 {modulation, code}`. The OFDM case is `{RungCode, CodeSpec}`, resolved once with the receiver's
@@ -526,30 +527,38 @@ the right air length, and the right information length with an air length in ran
    no code computes, and assumes the body is placed. The measurements say the placement is the
    larger error, so the reading below measures both ends of the channel, absolute, and
    places the body with them. So the window takes two reads:
-   - **The LTS search.** The stream, mixed to the chirp's CFO, is correlated with phy's LTS body
-     (the time signal of `ltsCells`) at every lag within +-CP of each LTS body's place on the
-     chirp's grid. The two bodies' correlation powers are summed incoherently: no CFO is
-     assumed, and the chirp's error (within B) turns a body by under 0.1 cycle wideband and
-     0.02 at 500 Hz. Each body's noise correlation is complex Gaussian, so a lag's summed
-     noise power is a sum of two exponentials (chi-square, 4 degrees of freedom). The floor
-     (one body's mean noise power) is the lags' median over that law's median (1.678),
-     robust to the few lags a path takes. A lag is significant above the floor times t, where
-     (1 + t) e^-t = 1 - 0.95^(1/M) for the search's M = 2 CP + 1 lags (t = 10.69 wideband,
-     11.44 at 500 Hz). That is a union bound: neighbouring lags are correlated, so the chance
-     that any noise lag passes is at most 5 %. The first and last significant lags bound the
-     channel's extent as the band resolves it: a path is a lobe about 1 / B wide, 17 samples
-     wideband and 97 at 500 Hz. With no lag significant (an LTS unheard or drowned), the
-     chirp's place stands and the evidence says so.
-   - **The window.** It sits at the centre of the slack the extent leaves. For a body start b
-     on each path, a window starting at w is free of both neighbours when
-     b_last - CP <= w <= b_first; it starts at w = (e_first + e_last - CP) / 2 on the measured
-     extent (phy.md's a with tau_ext = e_last - e_first, the body at e_first).
-     - At 500 Hz one path reads as a ~97-sample lobe, so the midpoint is the paths' centre.
-       Two paths up to CP / 2 apart (96 samples, the design delay) stay inside the slack
-       whatever their power split.
-     - Wideband resolves paths 17 samples apart, and the window sits between the first and the
-       last.
-     - Beyond the CP no window is free; the centre spends the overflow equally on both sides.
+   - **The power-delay profile, from the LTS.** The LTS pair is read on the chirp's grid at the
+     default advance (the front end and `readLts`, two FFTs). The pair's mean channel per
+     carrier holds each path as a phase slope across the band, whatever the lock error within
+     half an FFT. Its inverse DFT over the carriers, with a Hann taper, is the profile
+     h(l) at each lag l from the chirp's body place. A path is a lobe symmetric about its delay,
+     69 samples wide null to null wideband and 390 at 500 Hz, its sidelobes under -31 dB and
+     falling as 1/x^3. Untapered, the contiguous band's profile is a Dirichlet kernel with
+     -13 dB sidelobes: a threshold on it reads a strong path's sidelobes as paths at any SNR
+     worth decoding. No threshold places the window below.
+   - **The noise in it.** The profile's noise is known, not searched for: with taper w_k and
+     `readLts`'s per-carrier difference d_k (the pair's noise, an upper bound on fading), each
+     lag's noise power is F = sum w_k^2 d_k / 2, complex Gaussian. The profile is
+     P(l) = max(0, |h(l)|^2 - F), over the lags within +-(CP + 96) of the chirp's place (the
+     lock's error and the design delay). The frame was heard if its strongest lag passes
+     t F, with e^-t = 1 - 0.95^(1/M) for the M lags searched (t = 8.92 wideband, 9.33 at
+     500 Hz; a union bound, as neighbouring lags are correlated, so noise alone passes at most
+     5 % of frames). Otherwise the chirp's place stands, and the evidence says so.
+   - **The window.** A path whose body starts at b leaves a window starting at w clean when
+     b - CP <= w <= b. Late, the window takes w - b samples of the next symbol; early,
+     b - CP - w of the previous one, each costing about the path's power times the overlap
+     over N. The window starts at the w minimising the interference the profile predicts,
+     J(w) = sum over l of P(l) dist(w, [l - CP, l]). J is convex; where it is flat, the window
+     takes the flat part's centre. For resolved paths inside the CP that is phy.md's
+     a = (CP - tau_ext) / 2, the body at the first path.
+     - Each path's lobe adds a term symmetric about that path's own centre, b - CP / 2, so the
+       minimum lies between the paths' centres, however their lobes merge.
+     - At 500 Hz the design channel's paths lie within CP / 2 (96 of 192 samples). Their
+       centres, and so the window, lie inside the free part, even where one lobe holds both.
+     - Wideband, the lobes (69 samples) are narrower than the CP (96), and the minimum lands
+       within about a lobe's half-width of the free part.
+     - Beyond the CP no window is clean, and J spends the overflow where it costs the least
+       power.
    It moves the frame's grid once, from the frame's own LTS, before the CFO probe (3) reads the
    LTS on it. The stride and the clock model are untouched. Burst members (M5) keep SPEC's
    slicing at stride plus the session's drift model; whether a member takes its window from its
@@ -564,8 +573,8 @@ the right air length, and the right information length with an air length in ran
      both geometries, AWGN, Good, Moderate, Poor and the two fixed two-path channels, at each
      rung's 50 % and 10 % FER points, 200 frames each, paired by seed. A lock error is drawn
      from the measured distributions, or swept over +-CP.
-   - The placement's own error against the truth's extent, and how often a noise lag is taken
-     as a path (the false-path rate the CFAR factor sets), on every case.
+   - On every case: the placement against the truth's free part, how often noise alone passes
+     the heard test (5 % at most), and how often the moved window is worse than the chirp's.
    - Built as `ofdm_fer --timing chirp|lts` (the lock error injected as now), then in rx's frame
      reader.
    Until then the reader takes the advance its caller gives, and its caller (rx) passes the CP

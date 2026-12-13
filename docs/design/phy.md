@@ -375,9 +375,10 @@ clock ratio) and the CFO.
     (CP 96) and 48 at 500 Hz (CP 192). At 500 Hz, a = 4 failed 64QAM R3/4 from a lock 32 samples
     late and a = 48 decoded from 96 early to 64 late (`ofdm_fer --advance --lock-error`, AWGN
     17 dB, 200 frames); the chirp's lock is +29 to +35 late at its p95 on ITU Good.
-  - The reading is rx's (rx.md, OFDM frames, step 2): the span of the significant lags of the
-    LTS bodies' correlation, e_first to e_last, which also places the body at e_first. It runs
-    on the time samples before any FFT, so a frame is still read on at most two grids. It is a
+  - The reading is rx's (rx.md, OFDM frames, step 2): the LTS pair's power-delay profile, from
+    its per-carrier channel with a Hann taper and its known noise subtracted, and the window
+    that minimises the interference the profile predicts; for resolved paths inside the CP that
+    is this a, the body at the first path. It costs the LTS pair's two FFTs once more. It is a
     proposal until its A/B (rx.md) decides it.
   - Why the centre: the analytic signal of a real CP-OFDM stream carries the Hilbert transform's
     1/t tails from every symbol boundary, because the low carriers' sidelobes cross DC. They are
