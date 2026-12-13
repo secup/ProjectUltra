@@ -262,12 +262,15 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
 
 [LTS][LTS][data symbols], each symbol CP + FFT, at the same per-carrier power throughout.
 
-- **LTS:** unit modulus on every carrier, phases computed at start-up for the lowest crest of
-  the real passband symbol: Newman's phases refined by alternating projections (clip in time,
-  restore unit modulus in frequency). Deterministic and derived. v1's hand-designed set reaches
-  1.3 dB; the test asserts 1.5 dB at most on both geometries. Sent twice, identical. The pair's
-  mean is the channel, their difference the noise, their rotation the residual CFO. tx never
-  clips it (SPEC: the reference is low-crest, unclipped and identical on every rung).
+- **LTS:** unit modulus on every carrier, phases for the lowest envelope crest: Newman's phases
+  and 31 drawn starts, each refined by alternating projections (clip the envelope at its mean
+  power + 0.5 dB, restore unit modulus on the carriers). Both ends must hold identical cells on
+  every platform, and an iterative float search need not converge alike everywhere. So the
+  result is frozen as a table of 1/65536 turns, and a test reruns the search's best start to pin
+  the table to it. The crest is 0.83 dB wideband and 1.10 dB at 500 Hz; v1's hand-designed set
+  reached 1.3. Sent twice, identical. The pair's mean is the channel, their difference the
+  noise, their rotation the residual CFO. tx never clips it (SPEC: the reference is low-crest,
+  unclipped and identical on every rung).
 - **Pilots:** BPSK +-1 at unit power from a fixed hash of (symbol, carrier). Carrier i of data
   symbol s is a pilot when (i - s) mod d = 0, so every carrier carries one every d symbols. Its
   regular revisit is the time interpolator's grid, without v1's wrap that gave five carriers two

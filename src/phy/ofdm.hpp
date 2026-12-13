@@ -1,0 +1,99 @@
+#pragma once
+
+// The fast waveform's frame (docs/design/phy.md, OFDM): its geometries, its cells (an LTS pair,
+// then data symbols with scattered pilots and known spare cells) and its modulator. One code for
+// the wideband and the 500 Hz geometry.
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "base/units.hpp"
+#include "dsp/fft.hpp"
+#include "phy/constellation.hpp"
+
+namespace ultra::phy {
+
+// The CP is the design channel's delay (ITU Poor, 2 ms) and doubles with the FFT; the carriers
+// are contiguous, an odd count centred on kOfdmCentreHz.
+struct OfdmGeometry {
+    std::size_t fft_size;
+    std::size_t cp_samples;
+    std::size_t carriers;
+};
+
+inline constexpr OfdmGeometry kWideOfdm{.fft_size = 1024, .cp_samples = 96, .carriers = 59};
+inline constexpr OfdmGeometry kNarrowOfdm{.fft_size = 2048, .cp_samples = 192, .carriers = 21};
+inline constexpr double kOfdmCentreHz = 1500.0;  // both channels' centre (SPEC)
+inline constexpr std::size_t kLtsSymbols = 2;    // the pair: channel, noise and residual CFO
+
+constexpr std::size_t symbolSamples(const OfdmGeometry& geometry) {
+    return geometry.fft_size + geometry.cp_samples;
+}
+
+constexpr double carrierSpacingHz(const OfdmGeometry& geometry) {
+    return kSampleRateHz / static_cast<double>(geometry.fft_size);
+}
+
+// Carrier i's bin in the symbol's FFT of the passband signal: 1500 Hz is exactly bin 32
+// wideband and 64 at 500 Hz (1500 N / 48000, in integers).
+constexpr std::size_t carrierBin(const OfdmGeometry& geometry, std::size_t carrier) {
+    const std::size_t centre = static_cast<std::size_t>(kOfdmCentreHz) * geometry.fft_size /
+                               static_cast<std::size_t>(kSampleRateHz);
+    return centre - (geometry.carriers - 1) / 2 + carrier;
+}
+
+// A frame: its geometry, the modulation of its data cells, its pilot spacing d (carrier i of data
+// symbol s is a pilot when (i - s) mod d is 0) and the codeword's air bits it carries.
+struct OfdmShape {
+    OfdmGeometry geometry;
+    Modulation modulation;
+    std::size_t pilot_spacing;
+    std::size_t air_bits;
+};
+
+bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier);
+
+// Data symbols after the LTS pair: the fewest whose data cells hold the air bits.
+std::size_t dataSymbols(const OfdmShape& shape);
+
+std::size_t frameSamples(const OfdmShape& shape);
+
+// The known value of a cell that carries no air bit: a pilot is +-1, a spare cell (after the air
+// bits, in the last data symbol) one of the constellation's points, both drawn from SplitMix64 on
+// (symbol, carrier), so the receiver knows them all.
+dsp::Complex knownCell(const Constellation& constellation, std::size_t data_symbol,
+                       std::size_t carrier, bool pilot);
+
+// The LTS's cells: unit modulus on every carrier, phases from a frozen table of 1/65536 turns.
+// Both ends must hold the same cells on every platform, and an iterative float search need not
+// converge alike everywhere, so the table is the wire's and the search is its derivation: Newman's
+// phases refined by alternating projections (the envelope made constant, then every carrier's
+// magnitude restored to 1) for the lowest crest. tests/phy/test_ofdm_frame.cpp runs the search
+// and pins the table to it.
+std::vector<dsp::Complex> ltsCells(const OfdmGeometry& geometry);
+
+// The peak over the mean power of a symbol's envelope, read 4 times oversampled: the crest the
+// LTS's phases minimise.
+double envelopeCrest(const OfdmGeometry& geometry, std::span<const dsp::Complex> cells);
+
+// A frame's tables, built once per session configuration: its shape, its data cells'
+// constellation and its LTS cells.
+struct OfdmTables {
+    OfdmShape shape;
+    Constellation constellation;
+    std::vector<dsp::Complex> lts;
+};
+
+OfdmTables ofdmTables(const OfdmShape& shape);
+
+// Appends the frame to `audio`: the LTS pair, then the data symbols, each its CP and its FFT
+// length, real passband at a mean power of rms^2 per sample (every geometry alike; tx sets the
+// peak). air: fec's codeword, shape.air_bits MSB-first in air order; the data cells take them
+// MSB-first in symbol-then-carrier order, a last partial cell's spare bits 0.
+void ofdmModulate(const OfdmTables& tables, std::span<const std::uint8_t> air, double rms,
+                  std::vector<float>& audio);
+
+}  // namespace ultra::phy

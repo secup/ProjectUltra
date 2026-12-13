@@ -1,0 +1,127 @@
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numbers>
+#include <span>
+#include <vector>
+
+#include "base/splitmix64.hpp"
+#include "phy/ofdm.hpp"
+
+namespace ultra::phy {
+
+namespace {
+
+// The data cells of data symbol s: the carriers that are not its pilots.
+std::size_t dataCells(const OfdmShape& shape, std::size_t data_symbol) {
+    std::size_t cells = 0;
+    for (std::size_t carrier = 0; carrier < shape.geometry.carriers; ++carrier)
+        cells += isPilot(shape, data_symbol, carrier) ? 0 : 1;
+    return cells;
+}
+
+// Envelope crest's oversampling: the envelope's peak between samples is read within 0.1 dB.
+constexpr std::size_t kCrestOversampling = 4;
+
+// Appends one symbol, its CP then its FFT length, from `cells` (one per carrier).
+void appendSymbol(const OfdmGeometry& geometry, const dsp::Fft& fft,
+                  std::span<const dsp::Complex> cells, double scale, std::vector<float>& audio) {
+    std::vector<dsp::Complex> bins(geometry.fft_size);
+    for (std::size_t carrier = 0; carrier < geometry.carriers; ++carrier)
+        bins[carrierBin(geometry, carrier)] = cells[carrier];
+    fft.inverse(bins);
+    for (std::size_t n = geometry.fft_size - geometry.cp_samples; n < geometry.fft_size; ++n)
+        audio.push_back(static_cast<float>(scale * bins[n].real()));
+    for (const dsp::Complex sample : bins)
+        audio.push_back(static_cast<float>(scale * sample.real()));
+}
+
+}  // namespace
+
+bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier) {
+    const std::size_t d = shape.pilot_spacing;
+    return (carrier + d - data_symbol % d) % d == 0;
+}
+
+std::size_t dataSymbols(const OfdmShape& shape) {
+    const auto bits = static_cast<std::size_t>(bitsPerSymbol(shape.modulation));
+    const std::size_t cells = (shape.air_bits + bits - 1) / bits;
+    std::size_t symbols = 0;
+    for (std::size_t held = 0; held < cells; ++symbols)
+        held += dataCells(shape, symbols);
+    return symbols;
+}
+
+std::size_t frameSamples(const OfdmShape& shape) {
+    return (kLtsSymbols + dataSymbols(shape)) * symbolSamples(shape.geometry);
+}
+
+dsp::Complex knownCell(const Constellation& constellation, std::size_t data_symbol,
+                       std::size_t carrier, bool pilot) {
+    // One draw per cell: the state is the cell's place, so any cell is drawn on its own.
+    std::uint64_t state = (static_cast<std::uint64_t>(data_symbol) << 32U) | carrier;
+    const std::uint64_t draw = splitmix64Next(state);
+    if (pilot) return {(draw & 1U) != 0 ? -1.0F : 1.0F, 0.0F};
+    return constellation.points[draw % constellation.points.size()];
+}
+
+double envelopeCrest(const OfdmGeometry& geometry, std::span<const dsp::Complex> cells) {
+    const std::size_t length = kCrestOversampling * geometry.fft_size;
+    std::vector<dsp::Complex> bins(length);
+    for (std::size_t carrier = 0; carrier < geometry.carriers; ++carrier)
+        bins[carrierBin(geometry, carrier)] = cells[carrier];
+    const dsp::Fft fft(length);
+    fft.inverse(bins);
+    double peak = 0.0;
+    double power = 0.0;
+    for (const dsp::Complex sample : bins) {
+        peak = std::max(peak, static_cast<double>(std::norm(sample)));
+        power += static_cast<double>(std::norm(sample));
+    }
+    return peak / (power / static_cast<double>(length));
+}
+
+OfdmTables ofdmTables(const OfdmShape& shape) {
+    return {.shape = shape,
+            .constellation = constellationOf(shape.modulation),
+            .lts = ltsCells(shape.geometry)};
+}
+
+void ofdmModulate(const OfdmTables& tables, std::span<const std::uint8_t> air, double rms,
+                  std::vector<float>& audio) {
+    const OfdmShape& shape = tables.shape;
+    const OfdmGeometry& geometry = shape.geometry;
+    assert(air.size() * 8 >= shape.air_bits && tables.lts.size() == geometry.carriers);
+    // Unit cells on N_c carriers through the 1/N inverse FFT give a real part of mean power
+    // N_c / (2 N^2): scaled to rms^2.
+    const auto n = static_cast<double>(geometry.fft_size);
+    const double scale = rms * n * std::sqrt(2.0 / static_cast<double>(geometry.carriers));
+    const dsp::Fft fft(geometry.fft_size);
+    audio.reserve(audio.size() + frameSamples(shape));
+    for (std::size_t s = 0; s < kLtsSymbols; ++s)
+        appendSymbol(geometry, fft, tables.lts, scale, audio);
+    const std::size_t bits = tables.constellation.bits;
+    std::vector<dsp::Complex> cells(geometry.carriers);
+    std::size_t next_bit = 0;
+    for (std::size_t s = 0, symbols = dataSymbols(shape); s < symbols; ++s) {
+        for (std::size_t carrier = 0; carrier < geometry.carriers; ++carrier) {
+            const bool pilot = isPilot(shape, s, carrier);
+            if (pilot || next_bit >= shape.air_bits) {
+                cells[carrier] = knownCell(tables.constellation, s, carrier, pilot);
+                continue;
+            }
+            std::size_t label = 0;
+            for (std::size_t b = 0; b < bits; ++b, ++next_bit) {
+                const bool one = next_bit < shape.air_bits &&
+                                 ((air[next_bit / 8] >> (7 - next_bit % 8)) & 1U) != 0;
+                label = (label << 1U) | (one ? 1U : 0U);
+            }
+            cells[carrier] = tables.constellation.points[label];
+        }
+        appendSymbol(geometry, fft, cells, scale, audio);
+    }
+}
+
+}  // namespace ultra::phy
