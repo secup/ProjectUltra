@@ -133,8 +133,23 @@ whenever the chirp is found, at no air cost):
 - **A mark it does not expect** (a misread, a stale sender) is not answered.
 - **Each call starts at mark 0** and the call's first rung.
 
+## Built (#123)
+
+Pure, on seqs, words and sample times: no audio, no waveform.
+
+- `link::ArqSender` / `ArqReceiver` (`link/arq.hpp`): W slots with repeats, the cumulative word,
+  one answer per burst.
+- `link::cutFile` / `FileAssembler` (`link/file_stream.hpp`).
+- `link::replyNotBefore` / `replyWindow` (`link/turn_timing.hpp`), on `wire/reply_timing.hpp`.
+- `link::SenderTurns` / `planAck` (`link/turns.hpp`): each burst's plan (slots, not_before, rung,
+  mark), its ACK window, its answer; the window per rung from the engine's `WindowRule`.
+- `link::RungCommander` (`link/rung_command.hpp`): one command outstanding, settled by the mark.
+
 ## Open
 
+- The engine's wiring: data frames sealed with `wire::packData` under the data key, the rung's
+  shape from `rx::robustDataShape`, the burst rendered by tx with the mark, rx's expectation per
+  mark, the ACK rendered by `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
+- wire's data header without index, count and the turn flag (a follow-up to #118).
 - The PA duty bound (19 s key-down, from v1) measured on a radio.
-- `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
 - Turn hand-over (TurnOver/TurnRequest) after a file: M3 sends in one direction.
