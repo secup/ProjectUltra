@@ -364,6 +364,23 @@ value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exit
   N.
 - **In CI.** 150 bytes at 10 dB AWGN, one seed, delivered; and a misspelled option refused.
 
+Measured (2026-12-13, v2 at 9ac48ebf, macOS; seeds 1-20 per row, 1024 bytes, `--jobs 6`):
+
+| row | delivered | goodput bps median / min / max | transfer s median / max | A key-downs | unanswered ACK windows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AWGN -10 dB, 0 Hz, 0 ppm, PTT (the gate as written) | 20/20 | 53.0 / 46.9 / 53.0 | 155 / 175 | 9.1 | 0 % |
+| AWGN -10 dB, 7.3 Hz, 100 ppm, VOX 500 ms | 20/20 | 51.8 / 45.9 / 51.8 | 158 / 179 | 9.1 | 0 % |
+| AWGN -12 dB, same | 20/20 | 24.3 / 19.8 / 25.5 | 337 / 414 | 23.8 | 9.5 % |
+| ITU Good -6 dB, same | 20/20 | 38.2 / 29.1 / 47.2 | 215 / 282 | 12.1 | 9.0 % |
+| ITU Good -8 dB, same | 20/20 | 30.2 / 21.6 / 35.6 | 276 / 380 | 16.3 | 16.0 % |
+
+v1's GUI gate on the same span (the sender's transfer), 1 KB at 7.3 Hz on its peak-limited TX
+model: about 20 bps at -10 dB AWGN (6 seeds), one run at -12 dB (604 s), about 10 bps at -8 dB
+on ITU Good (2 seeds, 700-800 s). v1's scale put the burst peak 0.7 dB above its dial, so each v2
+row is 0.7 dB harder than v1's of the same number. The gate's 10 % holds with a wide margin
+(about 2.6 times v1 at -10 dB). At -12 dB the tone ACK is the limit: one ACK window in ten goes
+unanswered, and the sender's key-downs rise from 9 to 24.
+
 ## station_live
 
 One `StationCore`, Threads, on a real sound card and a VOX-keyed radio: a v2 CONNECT on the air.
