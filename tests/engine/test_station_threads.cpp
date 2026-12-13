@@ -86,6 +86,7 @@ class Card : public sim::CardClient {
 struct End {
     bool up = false;
     int connects = 0;
+    int calls = 0;  // Calling events
     bool failed = false;
     SampleTime last_sent = -1;  // the last FrameSent's end
     int files_sent = 0;
@@ -100,6 +101,7 @@ struct End {
         while (const std::size_t n = core.poll(events)) {
             for (const StationEvent& event : std::span(events).first(n)) {
                 connects += event.kind == StationEventKind::Connected ? 1 : 0;
+                calls += event.kind == StationEventKind::Calling ? 1 : 0;
                 up = event.kind == StationEventKind::Connected ||
                      (up && event.kind != StationEventKind::Disconnected);
                 failed = failed || event.kind == StationEventKind::CallFailed;
@@ -258,6 +260,44 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
     CHECK(a.core.droppedSamples() == 0 && b.core.droppedSamples() == 0);
+}
+
+ULTRA_TEST(aThreadedClosingReceiverWithARedialQueuedIsNotSettled) {
+    // Codex on b691c307, in Threads (station_live's shutdown reads settled() there): B hangs up
+    // its connected call and calls another station; the Connect waits behind the held Disconnect,
+    // so B is not settled, though its playout is quiet, until it cancels that call.
+    const std::array<sim::StationConfig, 2> configs{radio(), radio()};
+    Card a(threaded("VE2ABC", configs[0], 1));
+    Card b(threaded("W1AW", configs[1], 2));
+    const std::array<sim::PairConfig, 2> pairs{
+        {{.from = 0, .to = 1, .snr_db = 10.0}, {.from = 1, .to = 0, .snr_db = 10.0}}};
+    const std::array<sim::CardClient*, 2> clients{&a, &b};
+    sim::Air air(configs, pairs, clients, 3);
+    CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
+    End end_a;
+    End end_b;
+    while (air.now() < SampleTime{30} * 48000 && !(end_a.up && end_b.up) && !a.stuck && !b.stuck) {
+        air.run(4800);
+        end_a.take(a.core);
+        end_b.take(b.core);
+    }
+    CHECK(end_a.up && end_b.up);
+    CHECK(b.core.hangUp());
+    CHECK(b.core.call(wire::makeCallsign("K1ABC").value_or(wire::Callsign{})));
+    while (air.now() < SampleTime{40} * 48000 && end_b.calls == 0 && !b.stuck) {
+        air.run(480);
+        end_b.take(b.core);
+    }
+    air.run(48000);  // a second more: control took both commands, the radio released
+    end_b.take(b.core);
+    CHECK(end_b.calls == 1 && !b.core.transmitting() && !b.core.settled());
+    CHECK(b.core.hangUp());
+    bool settled = false;
+    while (air.now() < SampleTime{60} * 48000 && !settled && !b.stuck) {
+        air.run(480);
+        settled = b.core.settled();
+    }
+    CHECK(settled && !b.stuck);
 }
 
 }  // namespace ultra::engine

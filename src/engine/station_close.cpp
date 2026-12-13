@@ -16,10 +16,15 @@ namespace {
 
 // No silence proves the sender stopped: a fade can hide any number of retries (Codex on 144d6ee4),
 // and a lost first burst looks like a caller with nothing to send (Codex on d533d010). So a closing
-// call never keys its held Disconnect on silence: it ends locally once the peer surely gave up,
-// its own link-lost timer (run from our last transmission, at most a burst and its ACK turn after
-// the last burst heard) out. A caller with nothing to send ends on that timer too.
-constexpr SampleTime kSenderGaveUp = kLinkLostSamples + 2 * kMaxBurstSamples;
+// call never keys its held Disconnect: it ends locally once the sender surely gave up. That bound
+// is fixed at the hang-up (Codex on b691c307: an unrelated chirp on the expected mark is a DATA
+// event too, and renewing on events kept a station closing for ever). The sender's link-lost timer
+// runs from what it last heard of us; once we close, all we send is Close, and a Close it hears
+// ends its transfer, so only an answer from before the hang-up can have restarted it. Such an
+// answer starts within a burst of the hang-up (one already committed keys after the burst it
+// answers); the timer then runs 180 s, and the last burst the sender began before giving up ends
+// within the longest burst after it, decided within one more.
+constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxBurstSamples;
 
 }  // namespace
 
@@ -30,18 +35,12 @@ constexpr SampleTime kSenderGaveUp = kLinkLostSamples + 2 * kMaxBurstSamples;
 void StationCore::Impl::enterClosing() {
     closing = true;
     closing_seq = calls->callSeq();
-    closing_heard = std::max(closing_heard, last_evidence);
+    closing_until = airOf(step_from) + kClosingLifetime;
     data_rx->closeCall();
     for (AckJob& ack : acks_due)
         ack.word.type = wire::AckType::Close;
     calls->hangUp();
     calls->retimeDisconnect(kHeldJob);
-}
-
-// Any DATA event of the call, decoded or not: the sender is keying bursts, each of which gets its
-// answer (a marked burst with nothing decoded is answered too).
-void StationCore::Impl::noteClosingHeard(SampleTime air) {
-    closing_heard = std::max(closing_heard, air);
 }
 
 // The closing call is over: its data goes, and the receiver returns to session's acceptance.
@@ -86,7 +85,7 @@ bool StationCore::Impl::closingHeard(const wire::ControlFrame& frame, SampleTime
 // closing. Once the peer surely gave up the closing call ends locally: the held Disconnect goes.
 bool StationCore::Impl::closingHolds(SampleTime decided_through) {
     if (!closing) return false;
-    if (decided_through > std::max(last_evidence, closing_heard) + kSenderGaveUp) {
+    if (decided_through > closing_until) {
         calls->dropDisconnect();
         endClosing();
     }

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "tx/ack_tx.hpp"
@@ -310,6 +311,42 @@ ULTRA_TEST(aClosingReceiverIsSettledWithItsHeldDisconnect) {
     CHECK(b.core.hangUp());
     CHECK(runUntil(a, b, air, 30.0, [&] { return b.core.settled(); }) > 0.0);
     CHECK(b.saw(StationEventKind::Disconnected) && transmissions(b).size() == 1);
+}
+
+ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
+    // Codex on b691c307: no DATA event extends the closing (a failed decode of a foreign chirp on
+    // the expected mark is one). A never hears B after its first ACK, so it retries until its own
+    // link-lost timer ends its side; each retry is answered with Close. B misses A's Disconnect,
+    // so its queued call to another station keys at the hang-up + 180 s + 3 x kMaxBurstSamples,
+    // not at A's last burst + that.
+    Station a(settingsFor("VE2ABC", 41));
+    Station b(settingsFor("W1AW", 42));
+    Air air{0, 97, 98};
+    CHECK(a.core.sendFile(fileOf(1500, 5)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    while (a.answered == 0 && air.at < 120 * kSecond)
+        step(a, b, air, kQuiet);
+    a.deaf_to_peer = true;
+    const SampleTime hung = air.at;
+    CHECK(b.core.hangUp());
+    CHECK(b.core.call(callsignOf("K1ABC")));
+    SampleTime connect = -1;
+    while (connect < 0 && air.at < hung + 400 * kSecond) {
+        step(a, b, air, kQuiet);
+        b.deaf_to_peer = a.saw(StationEventKind::TransferFailed);
+        for (const auto& span : transmissions(b))
+            if (span.first > hung && span.second - span.first > tx::renderedAckSamples())
+                connect = span.first;
+    }
+    const SampleTime lifetime = SampleTime{180} * kSecond + 3 * kMaxBurstSamples;
+    CHECK(connect >= hung + lifetime - kSecond && connect <= hung + lifetime + 10 * kSecond);
+    // B answered A's retries in the meantime, each with Close.
+    int closes = 0;
+    for (const auto& span : transmissions(b))
+        closes += span.first > hung && span.first < connect;
+    CHECK(closes >= 1);
+    CHECK(a.failed_why == std::vector<TransferEnd>{TransferEnd::LinkLost});
+    checkNoOverlap(a, b);
 }
 
 }  // namespace ultra::engine
