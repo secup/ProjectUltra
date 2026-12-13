@@ -61,7 +61,8 @@ std::uint64_t fnv1a(std::span<const std::uint32_t> values) {
 
 }  // namespace
 
-// The LTS tables: three phases each end, and a hash of every phase, in turns of 1/65536.
+// The LTS tables: the first three phases and the last of each, and a hash of all, in turns of
+// 1/65536.
 ULTRA_TEST(theLtsPhasesArePinned) {
     const std::vector<std::uint32_t> wide = ltsTurns(kWideOfdm);
     CHECK(wide.size() == 59 && wide[0] == 57166 && wide[1] == 1426 && wide[2] == 4710 &&
@@ -73,18 +74,60 @@ ULTRA_TEST(theLtsPhasesArePinned) {
     CHECK(fnv1a(narrow) == 0x9620c68670224accULL);
 }
 
-// The pilot spacing of each geometry (the wire's), and a 2592-cell QPSK frame's length at pilot
-// spacings 5 and 8 on both geometries and 6 at 500 Hz (two LTS symbols
-// and the data symbols, each FFT + CP samples).
-ULTRA_TEST(theFrameLengthsArePinned) {
+// A rung's frame comes only from ofdmShape, checked in every build: the robust rungs (1-3), codes
+// the catalog does not hold, a geometry that is neither of the two, no air bits and more than
+// kMaxOfdmAirBits are refused; every OFDM rung's shape has its modulation and the geometry's d.
+ULTRA_TEST(aFramesShapeIsChecked) {
+    for (const int code : {0, 1, 2, 3, 14, 31, 255})
+        CHECK(!ofdmShape(kWideOfdm, RungCode{static_cast<std::uint8_t>(code)}, 5184));
+    for (const OfdmGeometry& malformed :
+         {OfdmGeometry{.fft_size = 1024, .cp_samples = 96, .carriers = 41},
+          OfdmGeometry{.fft_size = 512, .cp_samples = 96, .carriers = 59},
+          OfdmGeometry{.fft_size = 1024, .cp_samples = 0, .carriers = 59},
+          OfdmGeometry{.fft_size = 1024, .cp_samples = 96, .carriers = 0}})
+        CHECK(!ofdmShape(malformed, RungCode{5}, 5184));
+    CHECK(!ofdmShape(kWideOfdm, RungCode{5}, 0));
+    CHECK(!ofdmShape(kNarrowOfdm, RungCode{5}, kMaxOfdmAirBits + 1));
+    CHECK(ofdmShape(kNarrowOfdm, RungCode{4}, kMaxOfdmAirBits).has_value());
     for (const Rung& rung : kRungs) {
         if (rung.waveform != Waveform::Ofdm) continue;
-        CHECK(pilotSpacing(kWideOfdm, rung) == 8 && pilotSpacing(kNarrowOfdm, rung) == 6);
-        const OfdmShape shape = ofdmShape(kNarrowOfdm, rung, 648);
-        CHECK(shape.modulation == rung.modulation && shape.pilot_spacing == 6 &&
-              shape.air_bits == 648 && isValid(shape));
+        for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+            const std::optional<OfdmShape> shape = ofdmShape(g, rung.code, 648);
+            CHECK(shape && shape->geometry == g && shape->modulation == rung.modulation &&
+                  shape->pilot_spacing == (g == kWideOfdm ? 8U : 6U) && shape->air_bits == 648);
+        }
     }
-    static_assert(pilotSpacing(kWideOfdm, kRungs[4]) == 8);
+    static_assert(pilotSpacing(kWideOfdm, kRungs[4]) == 8 &&
+                  pilotSpacing(kNarrowOfdm, kRungs[4]) == 6);
+}
+
+// Every OFDM rung's frame of 2592 cells, on both geometries, appends exactly frameSamples to a
+// buffer that already holds audio.
+ULTRA_TEST(aFrameAppendsTheSamplesItsShapeSays) {
+    for (const Rung& rung : kRungs) {
+        if (rung.waveform != Waveform::Ofdm) continue;
+        const std::size_t air_bits =
+            2592 * static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
+        for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+            const std::optional<OfdmShape> shape = ofdmShape(g, rung.code, air_bits);
+            CHECK(shape.has_value());
+            if (!shape) continue;
+            const std::vector<std::uint8_t> air(air_bits / 8, 0x5A);
+            std::vector<float> audio(123, 0.25F);
+            ofdmModulate(ofdmTables(*shape), air, 0.1, audio);
+            CHECK(audio.size() == 123 + frameSamples(*shape));
+        }
+    }
+}
+
+// A 2592-cell QPSK frame's length: through ofdmShape (QPSK R1/2: 59,360 samples wideband at
+// d = 8, 338,240 at 500 Hz at d = 6), and at spacings 5, 6 and 8 to pin dataSymbols' count (two
+// LTS symbols and the data symbols, each FFT + CP samples).
+ULTRA_TEST(theFrameLengthsArePinned) {
+    const std::optional<OfdmShape> wide = ofdmShape(kWideOfdm, RungCode{5}, 5184);
+    const std::optional<OfdmShape> narrow = ofdmShape(kNarrowOfdm, RungCode{5}, 5184);
+    CHECK(wide && frameSamples(*wide) == 59360);
+    CHECK(narrow && frameSamples(*narrow) == 338240);
     struct Length {
         OfdmGeometry geometry;
         std::size_t spacing;
@@ -106,8 +149,10 @@ ULTRA_TEST(theFrameLengthsArePinned) {
     }
 }
 
-// 32QAM, 8 air bits 0xB3 = 10110 011(00): the first two data cells (carriers 1 and 2 of the first
-// data symbol; carrier 0 is its pilot) carry labels 22 and 12, the second's last two bits pinned 0.
+// 32QAM (8 x 4 levels, unit 1 / sqrt(26)), 8 air bits 0xB3 = 10110 011(00): the first two data
+// cells (carriers 1 and 2, bins 4 and 5, of the first data symbol; carrier 0 is its pilot) are
+// labels 22 = (5 + 3i) / sqrt(26) and 12 = (-3 - 3i) / sqrt(26), the second's last two bits
+// pinned 0.
 ULTRA_TEST(thirtyTwoQamTakesItsLabelsMsbFirst) {
     const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
                                           .modulation = Modulation::Qam32,
@@ -116,16 +161,16 @@ ULTRA_TEST(thirtyTwoQamTakesItsLabelsMsbFirst) {
     const std::array<std::uint8_t, 1> air{0xB3};
     std::vector<float> audio;
     ofdmModulate(tables, air, 0.1, audio);
+    CHECK(audio.size() == frameSamples(tables.shape));
+    if (audio.size() != frameSamples(tables.shape)) return;
+    CHECK(carrierBin(kWideOfdm, 1) == 4 && carrierBin(kWideOfdm, 2) == 5);
     CHECK(isPilot(tables.shape, 0, 0) && !isPilot(tables.shape, 0, 1) &&
           !isPilot(tables.shape, 0, 2));
-    const std::array<std::size_t, 2> labels{22, 12};
-    for (std::size_t i = 0; i < labels.size(); ++i) {
-        const std::complex<double> cell = readCell(kWideOfdm, audio, kLtsSymbols, i + 1, 0.1);
-        std::size_t point = 0;
-        while (tables.constellation.labels[point] != labels[i])
-            ++point;
-        CHECK(std::abs(cell - std::complex<double>(tables.constellation.points[point])) < 1e-4);
-    }
+    const double unit = 1.0 / std::sqrt(26.0);
+    const std::array<std::complex<double>, 2> expected{std::complex<double>(5.0, 3.0) * unit,
+                                                       std::complex<double>(-3.0, -3.0) * unit};
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        CHECK(std::abs(readCell(kWideOfdm, audio, kLtsSymbols, i + 1, 0.1) - expected[i]) < 1e-4);
 }
 
 // The label cursor: 32QAM's 8 air bits fill two cells and leave the cursor at 10, the second
@@ -146,35 +191,70 @@ ULTRA_TEST(aPartialLabelEndsTheCursorAtItsCell) {
     CHECK(frame(8, eight) == frame(10, ten));
 }
 
-// A modulated QPSK frame of 64 air bits (0x0123456789ABCDEF) at RMS 0.1: six samples each geometry,
-// within 1e-5 (a hundred-thousandth of the RMS; rounding differs across platforms' FFTs).
+// A QPSK R1/2 frame of 64 air bits (0x0123456789ABCDEF) at RMS 0.1 through ofdmShape (wideband
+// d = 8, 500 Hz d = 6): samples within 1e-5 (a hundred-thousandth of the RMS; rounding differs
+// across platforms' FFTs). The 500 Hz values agree with an independent sum (Codex) within 4e-9.
 ULTRA_TEST(aModulatedFrameIsPinned) {
     struct Golden {
         OfdmGeometry geometry;
         std::size_t length;
-        std::array<std::size_t, 6> at;
-        std::array<double, 6> value;
+        std::array<std::size_t, 8> at;
+        std::array<double, 8> value;
     };
     constexpr std::array<Golden, 2> kGolden{
         {{kWideOfdm,
           3360,
-          {0, 1, 100, 1127, 1680, 3359},
-          {-0.131364226, -0.127830237, 0.103357568, -0.121763915, -0.0957139209, -0.0724706203}},
+          {0, 1, 100, 1127, 1680, 2240, 3000, 3359},
+          {-0.131364226, -0.127830237, 0.103357568, -0.121763915, -0.0957139209, 0.0413562022,
+           -0.146758318, -0.0724706203}},
          {kNarrowOfdm,
           8960,
-          {0, 1, 100, 2247, 4480, 8959},
-          {-0.00306456094, 0.0239353739, -0.014557451, 0.144725963, 0.0207478236, 0.194947153}}}};
+          {0, 1, 100, 2247, 4480, 4672, 6912, 8959},
+          {-0.00306456094, 0.0239353739, -0.014557451, 0.144725963, 0.00364475511, -0.152752519,
+           0.0729534179, 0.0876041055}}}};
     const std::array<std::uint8_t, 8> air{0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
     for (const Golden& golden : kGolden) {
-        const OfdmTables tables = ofdmTables({.geometry = golden.geometry,
-                                              .modulation = Modulation::Qpsk,
-                                              .pilot_spacing = 8,
-                                              .air_bits = 64});
+        const std::optional<OfdmShape> shape = ofdmShape(golden.geometry, RungCode{5}, 64);
+        CHECK(shape.has_value());
+        if (!shape) continue;
         std::vector<float> audio;
-        ofdmModulate(tables, air, 0.1, audio);
+        ofdmModulate(ofdmTables(*shape), air, 0.1, audio);
         CHECK(audio.size() == golden.length);
+        if (audio.size() != golden.length) continue;
         for (std::size_t i = 0; i < golden.at.size(); ++i)
             CHECK(std::abs(static_cast<double>(audio[golden.at[i]]) - golden.value[i]) < 1e-5);
+    }
+}
+
+// The 500 Hz frame's known cells at d = 6 (the frame above): data symbol 0's pilots on carriers 0
+// and 6 are -1 and +1, data symbol 1's on carrier 19 is -1, and its spare cells past the 32 data
+// cells, carriers 18 and 20, are QPSK label 3, (1 + i) / sqrt(2).
+ULTRA_TEST(theNarrowFramesKnownCellsArePinned) {
+    const std::optional<OfdmShape> checked = ofdmShape(kNarrowOfdm, RungCode{5}, 64);
+    CHECK(checked.has_value());
+    if (!checked) return;
+    const OfdmShape shape = *checked;
+    const std::array<std::uint8_t, 8> air{0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
+    std::vector<float> audio;
+    ofdmModulate(ofdmTables(shape), air, 0.1, audio);
+    CHECK(audio.size() == frameSamples(shape));
+    if (audio.size() != frameSamples(shape)) return;
+    struct Known {
+        std::size_t data_symbol;
+        std::size_t carrier;
+        bool pilot;
+        std::complex<double> value;
+    };
+    const double half = std::sqrt(0.5);
+    const std::array<Known, 5> known{{{0, 0, true, {-1.0, 0.0}},
+                                      {0, 6, true, {1.0, 0.0}},
+                                      {1, 19, true, {-1.0, 0.0}},
+                                      {1, 18, false, {half, half}},
+                                      {1, 20, false, {half, half}}}};
+    for (const Known& k : known) {
+        CHECK(isPilot(shape, k.data_symbol, k.carrier) == k.pilot);
+        CHECK(std::abs(readCell(kNarrowOfdm, audio, kLtsSymbols + k.data_symbol, k.carrier, 0.1) -
+                       k.value) < 1e-4);
     }
 }
 

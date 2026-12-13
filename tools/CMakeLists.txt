@@ -48,14 +48,18 @@ foreach(d IN ITEMS 0 2 32)
   add_test(NAME ofdm_fer_pilot_spacing_${d} COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
                                                     --pilot-spacing ${d} --require-fer 0.5)
 endforeach()
-# The geometry's own spacing (phy::pilotSpacing): 8 wideband, 6 at 500 Hz.
-foreach(geometry_d IN ITEMS wide:8 narrow:6)
-  string(REPLACE ":" ";" pair ${geometry_d})
-  list(GET pair 0 geometry)
-  list(GET pair 1 d)
-  add_test(NAME ofdm_fer_auto_spacing_${geometry} COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
-                                                         --geometry ${geometry})
-  set_tests_properties(ofdm_fer_auto_spacing_${geometry} PROPERTIES
+# The d a row reports: the geometry's own (phy::pilotSpacing) without --pilot-spacing, 8 wideband
+# (64QAM R3/4) and 6 at 500 Hz (QPSK R1/2), and an explicit 5 when given.
+foreach(case IN ITEMS wide:13:0:8 narrow:5:0:6 wide:5:5:5)
+  string(REPLACE ":" ";" fields ${case})
+  list(GET fields 0 geometry)
+  list(GET fields 1 rung)
+  list(GET fields 2 asked)
+  list(GET fields 3 d)
+  add_test(NAME ofdm_fer_reports_d_${geometry}_${rung}_${asked}
+           COMMAND ofdm_fer --rung ${rung} --snr-db 30 --frames 1 --geometry ${geometry}
+                    --pilot-spacing ${asked})
+  set_tests_properties(ofdm_fer_reports_d_${geometry}_${rung}_${asked} PROPERTIES
                        PASS_REGULAR_EXPRESSION "\\| design \\| ${d} \\|")
 endforeach()
 
