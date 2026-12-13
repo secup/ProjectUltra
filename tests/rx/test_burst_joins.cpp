@@ -172,6 +172,7 @@ ULTRA_TEST(aRefusedMemberIsReportedAsTheNamedBurstsShape) {
         Transmission sent;
         for (std::size_t burst = 0; burst < 2; ++burst) {
             std::vector<std::vector<std::uint8_t>> infos;
+            infos.reserve(2);
             for (std::size_t k = 0; k < 2; ++k)
                 infos.push_back(
                     test::randomInfo(quarter.code.info_bits / 8, 10 * seed + 2 * burst + k));

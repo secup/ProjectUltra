@@ -38,7 +38,8 @@ ULTRA_TEST(aReadingIsItsEventsEvidenceAtTheMarkedShape) {
     CHECK(reading && reading->rung == RungCode{2} && reading->decoded);
     CHECK(reading && reading->bit_information == 0.42 && reading->carrier_snr_db == 7.5);
     event.kind = rx::RxEventKind::FrameFailed;
-    CHECK(readingOf(event, RungCode{2}) && !readingOf(event, RungCode{2})->decoded);
+    const std::optional<FrameReading> failed = readingOf(event, RungCode{2});
+    CHECK(failed && !failed->decoded);
     CHECK(!readingOf(event, RungCode{3}));
     CHECK(!readingOf(event, RungCode{1}));
     event.code = {.info_bits = 160, .air_bits = 648};
