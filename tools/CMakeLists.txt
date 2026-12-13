@@ -13,6 +13,12 @@ add_test(NAME frame_probe_sim COMMAND frame_probe sim --snr-db 10 --repeats 1 --
 add_test(NAME frame_probe_read COMMAND frame_probe read --repeats 1 --require-all 1
                                        --in ${CMAKE_CURRENT_BINARY_DIR}/frame_probe_capture.wav)
 set_tests_properties(frame_probe_sim PROPERTIES FIXTURES_SETUP frame_probe_capture)
+# A level where nothing decodes prints no reading: never a 0 and its "error" against the truth.
+add_test(NAME frame_probe_nothing_decoded COMMAND frame_probe sim --snr-db -40 --dial-hz 0
+                                                 --repeats 1)
+set_tests_properties(frame_probe_nothing_decoded PROPERTIES
+  PASS_REGULAR_EXPRESSION "channel SNR: true -40.00 dB, no decoded frame.*dial offset: true 0.000 Hz, no decoded frame"
+  FAIL_REGULAR_EXPRESSION "error [+-]")
 set_tests_properties(frame_probe_read PROPERTIES FIXTURES_REQUIRED frame_probe_capture)
 add_test(NAME frame_probe_sim_f32 COMMAND frame_probe sim --snr-db 10 --repeats 1 --require-all 1
                                           --out ${CMAKE_CURRENT_BINARY_DIR}/frame_probe_capture.f32)
