@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/constellation.hpp"
 #include "phy/ofdm.hpp"
@@ -76,7 +77,14 @@ ULTRA_TEST(theLtsPhasesArePinned) {
 // spacings 5 and 8 on both geometries and 6 at 500 Hz (two LTS symbols
 // and the data symbols, each FFT + CP samples).
 ULTRA_TEST(theFrameLengthsArePinned) {
-    CHECK(pilotSpacing(kWideOfdm) == 8 && pilotSpacing(kNarrowOfdm) == 6);
+    for (const Rung& rung : kRungs) {
+        if (rung.waveform != Waveform::Ofdm) continue;
+        CHECK(pilotSpacing(kWideOfdm, rung) == 8 && pilotSpacing(kNarrowOfdm, rung) == 6);
+        const OfdmShape shape = ofdmShape(kNarrowOfdm, rung, 648);
+        CHECK(shape.modulation == rung.modulation && shape.pilot_spacing == 6 &&
+              shape.air_bits == 648 && isValid(shape));
+    }
+    static_assert(pilotSpacing(kWideOfdm, kRungs[4]) == 8);
     struct Length {
         OfdmGeometry geometry;
         std::size_t spacing;

@@ -292,9 +292,10 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
 
 ### Pilot spacing d: one per geometry, measured
 
-d = 8 wideband and 6 at 500 Hz, on every rung (`pilotSpacing(geometry)`). The receiver must know
-d from the frame, so d is wire-visible; a test pins both values, and the measurement below is
-their derivation.
+d = 8 wideband and 6 at 500 Hz, on every rung: `pilotSpacing(geometry, rung)`, constexpr, and
+`ofdmShape(geometry, rung, air_bits)`, the one place link and phy build a frame's shape. The
+receiver must know d from the frame, so d is wire-visible; a test pins both values, and the
+measurement below is their derivation.
 
 - **The analytic derivation is optimistic.** The design asked d to maximise
   (1 - 1/d) I(eta / (1 + eta eps(d))), with I the constellation's BICM information per cell, eta

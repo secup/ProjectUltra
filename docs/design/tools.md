@@ -126,7 +126,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole bytes.
 - `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
   resolves); `channel`: the profile's own. `--pilot-spacing 0` is the
-  geometry's own (`phy::pilotSpacing`: 8 wideband, 6 at 500 Hz); 1 is refused.
+  geometry's own (`phy::pilotSpacing(geometry, rung)`: 8 wideband, 6 at 500 Hz); 1 is refused.
 - What it leaves out, so a row is the decode chain's ceiling, not the link's: sync (the dial is
   removed exactly and the frame's timing is known, the window at the centre of the CP the design
   channel leaves free), tx's peak control, and rx's noise reading (the true noise plus the

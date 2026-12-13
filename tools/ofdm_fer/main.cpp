@@ -157,8 +157,8 @@ phy::OfdmGeometry geometryOf(const Plan& plan) {
     return plan.narrow ? phy::kNarrowOfdm : phy::kWideOfdm;
 }
 
-std::size_t spacingOf(const Plan& plan) {
-    return plan.pilot_spacing == 0 ? phy::pilotSpacing(geometryOf(plan)) : plan.pilot_spacing;
+std::size_t spacingOf(const Plan& plan, const Rung& rung) {
+    return plan.pilot_spacing == 0 ? phy::pilotSpacing(geometryOf(plan), rung) : plan.pilot_spacing;
 }
 
 std::optional<Plan> planOf(int argc, char** argv) {
@@ -176,7 +176,7 @@ std::optional<Plan> planOf(int argc, char** argv) {
         const Rung& rung = *rungOfCode({code});
         if (!phy::isValid({.geometry = geometryOf(plan),
                            .modulation = rung.modulation,
-                           .pilot_spacing = spacingOf(plan),
+                           .pilot_spacing = spacingOf(plan, rung),
                            .air_bits = airBitsOf(rung)}))
             return std::nullopt;
     }
@@ -291,7 +291,7 @@ int run(const Plan& plan) {
         for (const double snr : plan.snrs) {
             const FrameSetup setup{.geometry = geometryOf(plan),
                                    .rung = rung,
-                                   .pilot_spacing = spacingOf(plan),
+                                   .pilot_spacing = spacingOf(plan, rung),
                                    .fading = profileOf(plan.fading),
                                    .snr_db = snr,
                                    .prior = priorOf(plan),
