@@ -501,16 +501,78 @@ the right air length, and the right information length with an air length in ran
    no ratio today, and its caller finds the chirp's meter by subtracting two nominal spacings from
    it; it will take the same payload term, with the chirp's coordinate passed explicitly, so the
    meter does not move (adding the term to the payload's origin alone would move it 8.64 samples
-   wideband at +200 ppm). `stride` is the symbol times the clock ratio. The window's advance is SPEC's rule (FFT
-   window), a few samples (4) into the CP, never past half of what the design delay (2 ms, 96
-   samples) leaves free, min(4, max(0, (CP - 96) / 2)): 0 wideband, 4 at 500 Hz, on every read.
-   It never moves `first`, the event's end or a member's place. phy's reader takes the advance
-   from its caller: `ofdm_fer` passes the centre of the CP the design delay leaves free,
-   (CP - 96) / 2 (48 at 500 Hz), and phy.md (the window's place) and `ofdm_rx.hpp` describe a
-   centre on an LTS delay reading, (CP - tau_ext) / 2, that no caller computes. M4's first code
-   PR makes every caller pass SPEC's rule, aligns phy.md and the header, and re-measures phy.md's
-   500 Hz FER tables (taken at 48). A centre returns only as a SPEC change, if it measures a win.
-   Never re-sliced (SPEC, Sound-card drift).
+   wideband at +200 ppm). `stride` is the symbol times the clock ratio.
+
+   **The window is placed from the frame's own LTS (proposed SPEC change, FFT window; this
+   revision of #160).** SPEC's rule (a few samples, 4, into the CP) assumes the chirp places the
+   body within a sample or two. Measured through `sync::ChirpDetector` (the strongest detection
+   of each frame; 200 seeds a point, -6 to +20 dB), it does on AWGN (rms under 1 sample) and
+   nowhere else:
+   - ITU Good: wideband median +0.3 to +0.7 samples, p95 +23; 500 Hz median +12, p95 +29 to
+     +35, p5 -9 to -23.
+   - ITU Poor: wideband p5 -6 to -10, p95 +46 to +52; 500 Hz p5 -70 to -98, p95 +60 to +72.
+     The chirp's timing is Doppler-coupled (fs / k samples per Hz: 20 wideband, 96 at 500 Hz),
+     and Poor's paths differ by up to 1 Hz.
+   - Two fixed paths 2 ms apart, the later 10 or 25 dB the stronger: at 500 Hz +84 and +94 at
+     every SNR (one lobe holds both paths, pulled to the stronger); wideband +96 at 25 dB, and
+     at 10 dB the first path (+1.6) from 10 dB SNR up, the stronger (+96) at -6 dB.
+   No fixed advance covers that. At 500 Hz (`ofdm_fer --advance A --lock-error E`, 200 frames
+   from seed 1001), 64QAM R3/4 on AWGN at 17 dB fails from 32 samples late at advance 4 (6/200,
+   then 0/200), and decodes from 96 early to 64 late at advance 48. On Poor at 30 dB, advance 4
+   fails from 48 late (144/200, then 15/200) and advance 48 at 96 early (121/200). QPSK R1/2
+   (AWGN 2.5 dB, Poor 12 dB) decodes everywhere in that range.
+
+   phy.md (the window's place) already sets a = (CP - tau_ext) / 2 on an LTS delay reading that
+   no code computes, and assumes the body is placed. The measurements say the placement is the
+   larger error, so the reading below measures both ends of the channel, absolute, and
+   places the body with them. So the window takes two reads:
+   - **The LTS search.** The stream, mixed to the chirp's CFO, is correlated with phy's LTS body
+     (the time signal of `ltsCells`) at every lag within +-CP of each LTS body's place on the
+     chirp's grid. The two bodies' correlation powers are summed incoherently: no CFO is
+     assumed, and the chirp's error (within B) turns a body by under 0.1 cycle wideband and
+     0.02 at 500 Hz. Each body's noise correlation is complex Gaussian, so a lag's summed
+     noise power is a sum of two exponentials (chi-square, 4 degrees of freedom). The floor
+     (one body's mean noise power) is the lags' median over that law's median (1.678),
+     robust to the few lags a path takes. A lag is significant above the floor times t, where
+     (1 + t) e^-t = 1 - 0.95^(1/M) for the search's M = 2 CP + 1 lags (t = 10.69 wideband,
+     11.44 at 500 Hz). That is a union bound: neighbouring lags are correlated, so the chance
+     that any noise lag passes is at most 5 %. The first and last significant lags bound the
+     channel's extent as the band resolves it: a path is a lobe about 1 / B wide, 17 samples
+     wideband and 97 at 500 Hz. With no lag significant (an LTS unheard or drowned), the
+     chirp's place stands and the evidence says so.
+   - **The window.** It sits at the centre of the slack the extent leaves. For a body start b
+     on each path, a window starting at w is free of both neighbours when
+     b_last - CP <= w <= b_first; it starts at w = (e_first + e_last - CP) / 2 on the measured
+     extent (phy.md's a with tau_ext = e_last - e_first, the body at e_first).
+     - At 500 Hz one path reads as a ~97-sample lobe, so the midpoint is the paths' centre.
+       Two paths up to CP / 2 apart (96 samples, the design delay) stay inside the slack
+       whatever their power split.
+     - Wideband resolves paths 17 samples apart, and the window sits between the first and the
+       last.
+     - Beyond the CP no window is free; the centre spends the overflow equally on both sides.
+   It moves the frame's grid once, from the frame's own LTS, before the CFO probe (3) reads the
+   LTS on it. The stride and the clock model are untouched. Burst members (M5) keep SPEC's
+   slicing at stride plus the session's drift model; whether a member takes its window from its
+   own LTS is M5's question, decided by the same A/B.
+
+   v1 lost about 50 % of bursts on fading by re-slicing members from their own timing estimate
+   (SPEC, Sound-card drift). That is not evidence here: a different estimate, applied
+   differently, at a different place. It is the named failure mode this design is tested
+   against. The proposal is adopted only if it wins on every case, with no loss on any:
+   - The A/B: chirp placement at the CP centre the design delay leaves (0 wideband, 48 at
+     500 Hz) against the LTS placement, on the same received samples. Rungs 4, 5, 9 and 13,
+     both geometries, AWGN, Good, Moderate, Poor and the two fixed two-path channels, at each
+     rung's 50 % and 10 % FER points, 200 frames each, paired by seed. A lock error is drawn
+     from the measured distributions, or swept over +-CP.
+   - The placement's own error against the truth's extent, and how often a noise lag is taken
+     as a path (the false-path rate the CFAR factor sets), on every case.
+   - Built as `ofdm_fer --timing chirp|lts` (the lock error injected as now), then in rx's frame
+     reader.
+   Until then the reader takes the advance its caller gives, and its caller (rx) passes the CP
+   centre the design delay leaves. This revision sets SPEC's rule (FFT window) to that centre
+   whatever the A/B decides: SPEC's 4 fails 32 samples late at 500 Hz, where the chirp's p95 on
+   Good is 29 to 35.
+   Never re-sliced after this read (SPEC, Sound-card drift).
 3. **Demodulate** at the chirp's CFO: `OfdmFrontEnd::read`, then `readLts` (the LTS probe). The
    rotation's validity is carried apart from its uncertainty (`LtsReading`, `ofdm_rx.hpp`): r is
    valid when both LTS symbols were heard and the pair's resultant is nonzero (a cancelling sum
@@ -641,21 +703,20 @@ is rendered through `sim`, and the same received samples go to both arms. Both a
 reader (steps 2-6) with the same CRC acceptance, retry policy, noise estimate, window rule, prior
 and code; the handed arm is given truth's origin, stride and dial in place of acquisition's, and
 nothing else differs. `ofdm_fer` cannot be an arm: it accepts on the transmitted bits (it can never
-accept wrong ones, and iterates past where a CRC would stop), takes the noise it is handed, and
-reads at an advance of 48 at 500 Hz. Every transmission is scored against the truth outside
-decoding, and counted once: a miss, a wrong lock, a decode failure, or a wrong accept (a CRC pass
-on wrong bits: one failed transmission); false events (an event where nothing was sent) are
-reported apart. The tool's own tests plant each: a wrong block that passes the CRC, a miss, an
-extra event. 200 frames a point at least, refined near the crossing; no pass by extrapolation.
-The shift is acquired minus handed (positive: what sync costs). Each resample of whole seeds'
-histories across the sweep refits both arms' 50 % crossings; a resample whose crossing is not
-bracketed in an arm is kept as a bound, never dropped, so an unbounded upper limit cannot pass.
-The budget, an engineering target: the 50 % FER point's shift has a one-sided 95 % upper bound of
-+0.5 dB per rung and geometry on Good and Moderate; AWGN, Poor and a low-FER point are reported.
-M4 must still meet v1's anchors through rx, each with its provenance and its scale: v1's in-band
-average SNR to per-carrier Es/N0 is +0.35 dB wideband and +7.85 dB at 500 Hz (phy.md); neither
-converts a peak-referenced channel SNR to the data's average Es/N0, which tx's peak-to-average
-ratio sets and the test states.
+accept wrong ones, and iterates past where a CRC would stop) and takes the noise it is handed. Every
+transmission is scored against the truth outside decoding, and counted once: a miss, a wrong lock, a
+decode failure, or a wrong accept (a CRC pass on wrong bits: one failed transmission); false events
+(an event where nothing was sent) are reported apart. The tool's own tests plant each: a wrong block
+that passes the CRC, a miss, an extra event. 200 frames a point at least, refined near the crossing;
+no pass by extrapolation. The shift is acquired minus handed (positive: what sync costs). Each
+resample of whole seeds' histories across the sweep refits both arms' 50 % crossings; a resample
+whose crossing is not bracketed in an arm is kept as a bound, never dropped, so an unbounded upper
+limit cannot pass. The budget, an engineering target: the 50 % FER point's shift has a one-sided 95
+% upper bound of +0.5 dB per rung and geometry on Good and Moderate; AWGN, Poor and a low-FER point
+are reported. M4 must still meet v1's anchors through rx, each with its provenance and its scale:
+v1's in-band average SNR to per-carrier Es/N0 is +0.35 dB wideband and +7.85 dB at 500 Hz (phy.md);
+neither converts a peak-referenced channel SNR to the data's average Es/N0, which tx's
+peak-to-average ratio sets and the test states.
 
 The pilots' residuals as the noise reading come from a separate experiment, not this design's
 evidence: phy.md's paired table, measured on #155's branch at 93d0f16b914f1e36b6654a4969967decf3961a71
