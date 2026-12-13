@@ -48,6 +48,9 @@ double decodeOdds(const FrameReading& frame, RungCode target) {
     const Rung* aim = rungOfCode(target);
     const std::optional<RobustCurves> curves = robustCurves(target);
     assert(source != nullptr && aim != nullptr && curves);
+    // A release build keeps no assert: a rung or curve missing gives no odds, never a read
+    // through null.
+    if (source == nullptr || aim == nullptr || !curves) return 0.0;
     if (source->modulation == aim->modulation) return curves->information.at(frame.bit_information);
     if (!std::isfinite(frame.carrier_snr_db)) return 0.0;
     const double carrier = frame.carrier_snr_db - carrierOverChannelDb(source->modulation) +

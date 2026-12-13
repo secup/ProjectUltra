@@ -9,10 +9,10 @@
 
 #include "base/units.hpp"
 #include "connect_sweep/row.hpp"
-#include "dsp/resampler.hpp"
 #include "engine/station_core.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
+#include "sweep_common/stations.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
 
@@ -20,86 +20,11 @@ namespace ultra::sweep {
 
 namespace {
 
-constexpr double kPeak = 0.5;              // both radios' PEP, and the modem's transmit peak
-constexpr double kNoiseSigma = 0.01;       // each receiver's floor; the SNR sets the signal to it
-constexpr SampleTime kDecodeBound = 4800;  // C_max until measured on the slowest host
-constexpr SampleTime kPttTail = 480;       // the modem holds PTT 10 ms past its audio
-constexpr SampleTime kChunk = 4800;        // the air runs this long between looks at the events
-
-SampleTime samplesOf(double seconds) {
-    return static_cast<SampleTime>(std::lround(seconds * kSampleRateHz));
+Radios radiosOf(const Cell& cell) {
+    return {.dial_hz = cell.dial_hz, .clock_ppm = cell.clock_ppm, .vox = cell.vox};
 }
 
-// The radio both stations use: an IC-7300-like PTT over CAT, or VOX with a 500 ms hang.
-sim::KeyingConfig radioKeying(bool vox) {
-    sim::KeyingConfig keying{};
-    keying.mode = vox ? sim::KeyingMode::Vox : sim::KeyingMode::Ptt;
-    keying.command_latency_s = vox ? 0.0 : 0.05;
-    keying.tx_delay_s = 0.015;
-    keying.vox_attack_s = vox ? 0.03 : 0.0;
-    keying.vox_hang_s = vox ? 0.5 : 0.0;
-    keying.rx_recovery_s = 0.02;
-    return keying;
-}
-
-// A client that plays nothing, to read a card's input latency before the stations exist.
-class Silent : public sim::CardClient {
-   public:
-    bool period(std::span<const float> /*heard*/, std::span<float> played) override {
-        std::fill(played.begin(), played.end(), 0.0F);
-        return false;
-    }
-};
-
-// What the station is told of its radio and card: the same keying, in samples, and the card's
-// own buffering each way, read from the card (no IF filter here).
-audio::KeyingTiming stationKeying(const sim::KeyingConfig& radio, const sim::CardConfig& card) {
-    Silent silent;
-    const sim::VirtualCard probe(card, silent);
-    audio::KeyingTiming timing{};
-    timing.method =
-        radio.mode == sim::KeyingMode::Vox ? audio::KeyingMethod::Vox : audio::KeyingMethod::Ptt;
-    timing.output_latency = static_cast<SampleTime>(probe.outputLatencySamples());
-    timing.input_latency = static_cast<SampleTime>(probe.inputLatencySamples());
-    timing.command_latency = samplesOf(radio.command_latency_s);
-    timing.tx_delay = samplesOf(radio.tx_delay_s);
-    timing.ptt_tail = radio.mode == sim::KeyingMode::Ptt ? kPttTail : 0;
-    timing.vox_attack = samplesOf(radio.vox_attack_s);
-    timing.vox_hang = samplesOf(radio.vox_hang_s);
-    timing.rx_recovery = samplesOf(radio.rx_recovery_s);
-    return timing;
-}
-
-// A station as the air's card client.
-class Station : public sim::CardClient {
-   public:
-    explicit Station(const engine::StationSettings& settings) : core(settings) {}
-    bool period(std::span<const float> heard, std::span<float> played) override {
-        return core.period(heard, played);
-    }
-    engine::StationCore core;
-};
-
-sim::StationConfig stationConfig(const Cell& cell, double sign) {
-    sim::StationConfig config{};
-    config.card.clock_ppm = sign * cell.clock_ppm / 2.0;
-    config.keying = radioKeying(cell.vox);
-    config.transmitter.pep_amplitude = kPeak;
-    config.receiver.noise_sigma = kNoiseSigma;
-    config.dial_error_hz = sign * cell.dial_hz / 2.0;
-    return config;
-}
-
-engine::StationSettings stationSettings(const char* callsign, const sim::StationConfig& config,
-                                        std::uint64_t seed) {
-    engine::StationSettings settings{};
-    settings.callsign = wire::makeCallsign(callsign).value_or(wire::Callsign{});
-    settings.peak = kPeak;
-    settings.keying = stationKeying(config.keying, config.card);
-    settings.decode_bound = kDecodeBound;
-    settings.seed = seed;
-    return settings;
-}
+constexpr SampleTime kChunk = 4800;  // the air runs this long between looks at the events
 
 // One end's view of the call, from its events.
 struct End {
@@ -218,19 +143,9 @@ void addReadings(const End& end, const Hearing& hearing, std::vector<TruthReadin
 
 }  // namespace
 
-bool clockFits(double clock_ppm) {
-    for (const double sign : {-1.0, 1.0}) {
-        const double step = 1.0 + sign * clock_ppm / 2.0 * 1e-6;  // stationConfig's card
-        if (!(step > 0.0) || std::abs(step - 1.0) > dsp::kMaxStepOffset ||
-            std::abs(1.0 / step - 1.0) > dsp::kMaxStepOffset)
-            return false;
-    }
-    return true;
-}
-
 RunResult runConnect(const Cell& cell, std::uint64_t seed) {
-    const std::array<sim::StationConfig, 2> configs{stationConfig(cell, -1.0),
-                                                    stationConfig(cell, 1.0)};
+    const std::array<sim::StationConfig, 2> configs{stationConfig(radiosOf(cell), -1.0),
+                                                    stationConfig(radiosOf(cell), 1.0)};
     Station a(stationSettings("VE2ABC", configs[0], seed));
     Station b(stationSettings("W1AW", configs[1], seed + 0x5EED));
     const std::array<sim::PairConfig, 2> pairs{
