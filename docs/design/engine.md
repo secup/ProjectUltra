@@ -96,7 +96,8 @@ then). Every period has the first one's size. One `period()`:
 - its events wait `decode_bound` with the `decidedThrough()` they were emitted at, then reach
   `session::CallControl`: a decoded block is opened and parsed with `wire` (`Heard`), a failed one
   is only a `FrameHeard` station event;
-- each `KeyDownReport` becomes a `Sent`; commands (`call`, `hangUp`) run in the order given; the
+- each `KeyDownReport` becomes a `Sent` (an `expired` one, an answer past its turn, was never
+  on the air: no `Sent`, no `FrameSent`); commands (`call`, `hangUp`) run in the order given; the
   held `decidedThrough()` values become `advance()`;
 - a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
   next unconsumed sample: `wire::firstContactAccepts` with the station's hash,

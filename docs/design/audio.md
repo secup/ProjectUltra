@@ -54,7 +54,9 @@ CAT and RTS/DTR PTT follow in M8; until then a real station keys by VOX.
   and whose start the radio swallows; Playout places it so the frames themselves start at
   `not_before`. The radio stays keyed `vox_hang` after the last sample.
 - **The report** gives the frames' first and last sample on the air, when the transmitter left the
-  air, and when the receiver hears again (`rx_recovery` later). The session announces the
+  air, and when the receiver hears again (`rx_recovery` later). A key-down with a latest start
+  (an answer, link.md) that cannot meet it is never keyed: its report is `expired`, with no times,
+  and nothing about the line, deafness or release changes. The session announces the
   difference as its deaf-after and times replies from the peer's; it has no VOX or PTT case.
 - **The announced deaf-after** is `deafAfterBound(timing, period)`: the largest
   hears_again - frame_end any report can give (PTT: `max(ptt_tail, command_latency - output_latency)

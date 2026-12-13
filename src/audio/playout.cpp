@@ -11,6 +11,7 @@ Playout::Playout(const KeyingTiming& timing, std::size_t queued)
 
 bool Playout::submit(KeyDown&& key_down) {
     assert(key_down.lead_in < key_down.audio.size());
+    assert(key_down.latest_start >= key_down.not_before);
     return pending_.tryPush(std::move(key_down));
 }
 

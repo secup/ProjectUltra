@@ -52,8 +52,9 @@ inline constexpr SampleTime kNoLatestStart = std::numeric_limits<SampleTime>::ma
 struct KeyDown {
     // The first sample of its frames on the air may not come before this.
     SampleTime not_before = 0;
-    // Nor after this: a key-down that would is never keyed (an answer past its turn, whose
-    // caller has stopped listening); its report says it expired.
+    // Nor after this (and not before not_before): a key-down that would is never keyed - an
+    // answer past its turn has lost its guarantee of the caller's window; its report says it
+    // expired.
     SampleTime latest_start = kNoLatestStart;
     // VOX: the samples of `audio` before the frames, which key the radio (tx::voxLeadIn).
     std::size_t lead_in = 0;
@@ -104,7 +105,8 @@ class Playout {
     bool busy() const;
     // Control thread: whether a key-down submitted now could key in the period starting at
     // `period_start` - nothing holds the transmitter, and PTT has had its low period since the
-    // last release.
+    // last release - provided the report queue has room: a completion still waiting to be
+    // published holds the next pop back until control takes a report.
     bool readyToKey(SampleTime period_start) const;
     // Any thread: the air time the radio last released (KeyDownReport::released); -1 before any.
     // Set before busy() turns false.

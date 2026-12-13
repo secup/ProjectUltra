@@ -293,9 +293,8 @@ ULTRA_TEST(aKeyDownStartingByItsLatestStartKeysAtIt) {
     CHECK(playout.submit(std::move(answer)));
     const Run run = play(playout, 6);
     CHECK(run.ptt[0] && firstNonZero(run.air) == 720);
-    KeyDownReport report;
-    CHECK(playout.takeReport(report));
-    CHECK(!report.expired && report.frame_start == 720);
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report) && !report.expired && report.frame_start == 720);
 }
 
 ULTRA_TEST(aKeyDownPastItsLatestStartExpiresUnkeyed) {
@@ -310,12 +309,71 @@ ULTRA_TEST(aKeyDownPastItsLatestStartExpiresUnkeyed) {
     CHECK(firstNonZero(run.air) == 3000);
     CHECK(!run.ptt[0] && !run.ptt[1919] && run.ptt[1920]);  // keyed for 3000 only: 720 ahead
     CHECK(!playout.deaf(240) && !playout.deaf(1999));
-    KeyDownReport report;
-    CHECK(playout.takeReport(report));
-    CHECK(report.expired && report.spent.size() == 500);
-    CHECK(playout.takeReport(report));
-    CHECK(!report.expired && report.frame_start == 3000 && report.frame_end == 3500);
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report) && report.expired && report.spent.size() == 500);
+    report = KeyDownReport{};
+    CHECK(playout.takeReport(report) && !report.expired && report.frame_start == 3000 &&
+          report.frame_end == 3500);
     CHECK(!playout.takeReport(report));
+}
+
+ULTRA_TEST(anAnswerHeldByAReleaseExpiresAtTheNextPeriod) {
+    // Codex on f006fed6: PTT fell at 960, so the period there stays low; an answer whose latest
+    // start is 960 + 720 could start at 1440 + 720 at the soonest and expires; one a period
+    // later keys. Neither touches the earlier release or its deafness.
+    Playout playout(kCat, 2);
+    CHECK(playout.submit(ones(0, 1)));
+    (void)play(playout, 2);  // keyed at 0, its sample at 720; PTT falls at 960
+    CHECK(!playout.readyToKey(960) && playout.readyToKey(1440));
+    KeyDown late = ones(0, 100);
+    late.latest_start = 960 + 720;
+    CHECK(playout.submit(std::move(late)));
+    std::vector<float> played(kPeriod);
+    CHECK(!playout.period(960, played));  // the low period: it waits
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report) && !report.expired && report.released == 1200);
+    CHECK(!playout.period(1440, played));  // expired: nothing keyed, nothing played
+    CHECK(std::all_of(played.begin(), played.end(), [](float x) { return x == 0.0F; }));
+    CHECK(playout.lastReleased() == 1200 && playout.deaf(2159) && !playout.deaf(2160));
+    KeyDown on_time = ones(0, 100);
+    on_time.latest_start = 1920 + 720;
+    CHECK(playout.submit(std::move(on_time)));
+    CHECK(playout.period(1920, played));  // keys at once for 1920 + 720
+    report = KeyDownReport{};
+    CHECK(playout.takeReport(report) && report.expired);
+    for (SampleTime t = 2400; t < 4800; t += static_cast<SampleTime>(kPeriod))
+        (void)playout.period(t, played);
+    report = KeyDownReport{};
+    CHECK(playout.takeReport(report) && !report.expired && report.frame_start == 1920 + 720);
+}
+
+ULTRA_TEST(aVoxAnswerExpiresWithItsLeadInUnplayed) {
+    // VOX, the card 960 late, a 500-sample lead-in: due at once from 0, the frames could start
+    // at 0 + 500 + 960 at the soonest; that keys, one sample less expires with nothing played.
+    const KeyingTiming vox{.method = KeyingMethod::Vox,
+                           .output_latency = 960,
+                           .input_latency = 0,
+                           .command_latency = 0,
+                           .tx_delay = 0,
+                           .ptt_tail = 0,
+                           .vox_attack = 300,
+                           .vox_hang = 2400,
+                           .rx_recovery = 960};
+    for (const SampleTime latest : {SampleTime{1460}, SampleTime{1459}}) {
+        Playout playout(vox, 2);
+        KeyDown answer = ones(0, 800, 500);
+        answer.latest_start = latest;
+        CHECK(playout.submit(std::move(answer)));
+        const Run run = play(playout, 12);
+        KeyDownReport report{};
+        CHECK(playout.takeReport(report));
+        if (latest == 1460) {
+            CHECK(!report.expired && report.frame_start == 1460 && firstNonZero(run.air) == 0);
+        } else {
+            CHECK(report.expired && firstNonZero(run.air) == run.air.size());
+            CHECK(!playout.deaf(960) && playout.lastReleased() == -1);
+        }
+    }
 }
 
 }  // namespace ultra::audio

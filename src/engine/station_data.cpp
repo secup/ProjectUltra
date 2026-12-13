@@ -178,7 +178,9 @@ void StationCore::Impl::takeReports(SampleTime from) {
         assert(!keyed.empty());
         const KeyedJob job = keyed.front();
         keyed.pop_front();
-        if (report.expired) continue;  // an answer past its turn: never on the air, no FrameSent
+        // An answer past its turn (only an ACK carries a latest start): never on the air.
+        assert(!report.expired || job.kind == KeyedJob::Kind::Ack);
+        if (report.expired) continue;
         if (job.kind == KeyedJob::Kind::Control)
             calls->sent(session::Sent{report.frame_end, report.hears_again});
         else {
