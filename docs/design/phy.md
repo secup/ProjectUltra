@@ -385,6 +385,20 @@ clock ratio) and the CFO.
 - **Unheard symbols** (`heardSymbol`) give erasures and enter no statistic.
 - **The image** is the analytic filter's stopband, tested at CFO +-100 Hz. v1 mixed the real
   signal with no filter and leaked a mirror image at any CFO.
+  - Measured (`aDialsImageAndFoldAreBounded`, noiseless frames through a flat path at the dial,
+    each carrier's error over its own fixed factor): from 0 to +100 Hz every wideband carrier
+    reads within 1 dB of 0 Hz (mean -39.4 dB, the lowest carrier -29 dB: the Hilbert tails
+    above). A negative dial moves the band toward 0 Hz: at -50 Hz the mean is -37.3 dB, the
+    lowest carrier -24.5; at -100 Hz (the lowest carrier at 41 Hz in the audio) -28.3 and -14.5,
+    and every carrier, the top one too, about 5 dB above its 0 Hz error. 500 Hz, far from DC:
+    every carrier under -65 dB at every dial.
+  - That is the received audio's own fold, not the filter's image: every carrier's sidelobes
+    below 0 Hz come back mirrored in a real signal, and a 20 Hz transition instead of 100 changes
+    the lowest carrier's error at -100 Hz by under 4 dB (-13 -> -17 dB) and the mean by under
+    2 dB. The receiver cannot remove it; a TX symbol-edge window, which shrinks the sidelobes at
+    their source, would. On a radio, carriers pushed below the passband's edge are lost at any
+    dial anyway, so this is a ceiling only for the lowest few carriers at a large negative dial.
+  - The test fails (every dial) on v1's mistake: the real audio read with no analytic filter.
 - **Residual CFO.** Two readings: the LTS pair's rotation over one symbol, and the slope of the
   pilots' common phase over the whole frame (least squares, weighted |H|^2 / sigma^2), each with
   its standard error. The pair's rotation is unambiguous within fs / (2 stride): +-21.4 Hz

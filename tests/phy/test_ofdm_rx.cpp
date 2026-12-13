@@ -13,6 +13,7 @@
 #include "check.hpp"
 #include "dsp/analytic.hpp"
 #include "dsp/fft.hpp"
+#include "ofdm_sent.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "sim/path.hpp"
@@ -22,59 +23,15 @@ namespace ultra::phy {
 
 namespace {
 
-constexpr double kRms = 0.05;
-constexpr std::size_t kLead = 3000;
-
-OfdmTables tablesFor(const OfdmGeometry& geometry, Modulation modulation) {
-    return ofdmTables({.geometry = geometry,
-                       .modulation = modulation,
-                       .pilot_spacing = 8,
-                       .air_bits = std::size_t{648} * 2});
-}
-
-// A cell of unit value reads as this in the receiver's FFT of the analytic signal: the
-// modulator's scale (a real cosine's analytic signal has its full amplitude).
-double cellScale(const OfdmGeometry& geometry) {
-    return kRms * static_cast<double>(geometry.fft_size) *
-           std::sqrt(2.0 / static_cast<double>(geometry.carriers));
-}
-
-struct Sent {
-    std::vector<std::uint8_t> air;
-    std::vector<float> audio;  // kLead of silence, the frame, kLead of silence
-};
-
-Sent send(const OfdmTables& tables, std::uint64_t seed) {
-    sim::Random random(seed);
-    Sent sent;
-    sent.air.resize((tables.shape.air_bits + 7) / 8);
-    for (std::uint8_t& byte : sent.air)
-        byte = static_cast<std::uint8_t>(random.uniform() * 256.0);
-    sent.audio.assign(kLead, 0.0F);
-    ofdmModulate(tables, sent.air, kRms, sent.audio);
-    sent.audio.resize(sent.audio.size() + kLead, 0.0F);
-    return sent;
-}
-
-// The sent cell at frame symbol s, carrier c (the LTS pair first).
-dsp::Complex sentCell(const OfdmTables& tables, std::span<const std::uint8_t> air, std::size_t s,
-                      std::size_t c) {
-    if (s < kLtsSymbols) return tables.lts[c];
-    const std::size_t data = s - kLtsSymbols;
-    const bool pilot = isPilot(tables.shape, data, c);
-    // Data cells before this one: count them to find its bits.
-    std::size_t index = 0;
-    for (std::size_t t = 0; t <= data; ++t)
-        for (std::size_t k = 0; k < (t == data ? c : tables.shape.geometry.carriers); ++k)
-            index += isPilot(tables.shape, t, k) ? 0 : 1;
-    const std::size_t bits = tables.constellation.bits;
-    if (pilot || index * bits >= tables.shape.air_bits)
-        return knownCell(tables.constellation, data, c, pilot);
-    std::size_t label = 0;
-    for (std::size_t b = index * bits; b < (index + 1) * bits; ++b)
-        label = (label << 1U) | (b < tables.shape.air_bits ? (air[b / 8] >> (7 - b % 8)) & 1U : 0U);
-    return tables.constellation.points[label];
-}
+using test::cellScale;
+using test::kLead;
+using test::kRms;
+using test::meanDb;
+using test::send;
+using test::Sent;
+using test::sentCell;
+using test::tablesFor;
+using test::worstDb;
 
 // A frame as an ideal transmitter on its own clock would put it in the receiver's analytic span:
 // each symbol's own periodic function, scaled to cellScale, evaluated at the receiver's samples
@@ -222,17 +179,6 @@ std::vector<double> hilbertError(const OfdmGeometry& g, double backoff, int fram
         }
     }
     return error;
-}
-
-double meanDb(const std::vector<double>& values) {
-    double sum = 0.0;
-    for (const double v : values)
-        sum += v;
-    return 10.0 * std::log10(sum / static_cast<double>(values.size()));
-}
-
-double worstDb(const std::vector<double>& values) {
-    return 10.0 * std::log10(*std::max_element(values.begin(), values.end()));
 }
 
 }  // namespace
