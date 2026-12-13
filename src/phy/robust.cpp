@@ -20,6 +20,19 @@ std::size_t robustSymbols(Modulation modulation, std::size_t air_bits) {
     return air_bits / robustBitsPerSymbol(modulation) + reference;
 }
 
+void robustModulate(Modulation modulation, std::span<const std::uint8_t> air, std::size_t air_bits,
+                    double amplitude, std::vector<float>& audio) {
+    assert(air.size() * 8 >= air_bits && air_bits % robustBitsPerSymbol(modulation) == 0);
+    std::vector<std::uint8_t> bits(air_bits);
+    for (std::size_t i = 0; i < air_bits; ++i)
+        bits[i] = static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1U);
+    if (modulation == Modulation::Fsk16) {
+        fsk16Modulate(bits, amplitude, audio);
+    } else {
+        dpskModulate(modulation, bits, amplitude, audio);
+    }
+}
+
 FrameQuality RobustDemodulator::demodulate(const RobustRead& read,
                                            std::span<const dsp::Complex> analytic,
                                            std::span<float> llrs) {

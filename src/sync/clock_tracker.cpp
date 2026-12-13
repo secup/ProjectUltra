@@ -4,8 +4,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <numeric>
-#include <vector>
 
 namespace ultra::sync {
 
@@ -16,51 +14,79 @@ namespace {
 constexpr std::array<double, ClockTracker::kWindowBursts - 1> kStudentT{
     235.784, 19.206, 9.219, 6.620, 5.507, 4.904, 4.530};
 
-// Theil-Sen: the median of the pairwise slopes, so one member misread in a fade does not tilt the
-// line. Points at one nominal place give no slope.
-double medianSlope(std::span<const ClockPoint> points) {
-    std::vector<double> slopes;
-    for (std::size_t i = 0; i < points.size(); ++i)
-        for (std::size_t j = i + 1; j < points.size(); ++j) {
-            const double run = points[j].nominal - points[i].nominal;
-            if (run != 0.0) slopes.push_back((points[j].offset - points[i].offset) / run);
-        }
-    if (slopes.empty()) return std::numeric_limits<double>::quiet_NaN();
-    std::ranges::sort(slopes);
-    const std::size_t n = slopes.size();
-    return n % 2 == 1 ? slopes[n / 2] : 0.5 * (slopes[n / 2 - 1] + slopes[n / 2]);
-}
-
 }  // namespace
 
+// The burst's least-squares line and its residual.
 void ClockTracker::addBurst(std::span<const ClockPoint> members) {
     if (members.size() < 2) return;
-    const double slope = medianSlope(members);
+    double mean_x = 0.0;
+    double mean_y = 0.0;
+    for (const ClockPoint& p : members) {
+        mean_x += p.nominal;
+        mean_y += p.offset;
+    }
+    const auto m = static_cast<double>(members.size());
+    mean_x /= m;
+    mean_y /= m;
+    double sxx = 0.0;
+    double sxy = 0.0;
+    for (const ClockPoint& p : members) {
+        sxx += (p.nominal - mean_x) * (p.nominal - mean_x);
+        sxy += (p.nominal - mean_x) * (p.offset - mean_y);
+    }
+    if (sxx <= 0.0) return;
+    const double slope = sxy / sxx;
     if (!std::isfinite(slope) || std::abs(slope) > kMaxPlausibleSlope) return;
-    slopes_.push_back(slope);
-    if (slopes_.size() > kWindowBursts) slopes_.pop_front();
+    double rss = 0.0;
+    for (const ClockPoint& p : members) {
+        const double off = p.offset - mean_y - slope * (p.nominal - mean_x);
+        rss += off * off;
+    }
+    lines_.push_back({.slope = slope, .sxx = sxx, .rss = rss, .dof = members.size() - 2});
+    if (lines_.size() > kWindowBursts) lines_.pop_front();
 }
 
 double ClockTracker::slope() const {
-    if (slopes_.empty()) return 0.0;
-    return std::accumulate(slopes_.begin(), slopes_.end(), 0.0) /
-           static_cast<double>(slopes_.size());
+    if (lines_.empty()) return 0.0;
+    double sum = 0.0;
+    for (const Line& line : lines_)
+        sum += line.slope;
+    return sum / static_cast<double>(lines_.size());
+}
+
+std::size_t ClockTracker::residualDof() const {
+    std::size_t dof = 0;
+    for (const Line& line : lines_)
+        dof += line.dof;
+    return dof;
 }
 
 double ClockTracker::standardError() const {
-    const std::size_t n = slopes_.size();
-    if (n < 2) return std::numeric_limits<double>::infinity();
+    const std::size_t n = lines_.size();
+    const std::size_t dof = residualDof();
+    if (n < 2 || dof < kMinResidualDof) return std::numeric_limits<double>::infinity();
     const double mean = slope();
-    double squares = 0.0;
-    for (const double s : slopes_)
-        squares += (s - mean) * (s - mean);
-    return std::sqrt(squares / static_cast<double>(n - 1) / static_cast<double>(n));
+    double spread = 0.0;
+    double rss = 0.0;
+    double inverse_sxx = 0.0;
+    for (const Line& line : lines_) {
+        spread += (line.slope - mean) * (line.slope - mean);
+        rss += line.rss;
+        inverse_sxx += 1.0 / line.sxx;
+    }
+    const double count = static_cast<double>(n);
+    const double between = spread / (count - 1.0);
+    const double noise =
+        std::max(rss / static_cast<double>(dof), kTimingFloorSamples * kTimingFloorSamples);
+    const double within = noise * inverse_sxx / count;
+    return std::sqrt(std::max(between, within) / count);
 }
 
 bool ClockTracker::significant() const {
-    const std::size_t n = slopes_.size();
-    if (n < 2) return false;
-    return std::abs(slope()) > kStudentT[n - 2] * standardError();
+    const double error = standardError();
+    if (!std::isfinite(error)) return false;
+    const std::size_t dof = std::min(lines_.size() - 1, residualDof());
+    return std::abs(slope()) > kStudentT[std::min(dof, kStudentT.size()) - 1] * error;
 }
 
 double ClockTracker::ratio() const {

@@ -7,10 +7,13 @@
 // re-slicing lost about 50 % of bursts on fading).
 //
 // Each burst's decoded members, timed in rx, lie on a line: offset = c + s * nominal, s the
-// clocks' rate difference. One burst's line is not trusted: on a multipath channel the paths' mean
-// delay wanders within a burst and looks like a slope, but that trend changes from burst to burst
-// while a clock offset does not. So the session's slope is the mean over recent bursts, applied
-// only once it is significant against their spread.
+// clocks' rate difference. Neither one burst nor a few agreeing bursts are trusted on their own:
+// a multipath path switch moves one member (a late last member is a slope to a 3-point line, and
+// two bursts misread alike agree exactly), and the paths' mean delay wanders within a burst like a
+// slope. So each burst's line keeps its residual (how far its members are off it: a switched path
+// is off a line drift would draw), the residuals pooled over recent bursts give the members'
+// timing noise, and the slope is applied only once it stands out of both that noise and the
+// bursts' spread. The error model is zero-mean noise per member, independent across bursts.
 
 #include <cstddef>
 #include <deque>
@@ -32,25 +35,39 @@ class ClockTracker {
     // The recent bursts the session's slope averages: a few minutes of a session, over which a
     // crystal's temperature drift (well under 1 ppm a minute) stays under the slope's spread.
     static constexpr std::size_t kWindowBursts = 8;
+    // A member's timing is never trusted beyond its precision at the robust floors: rms 0.30
+    // samples (16-FSK at -10 dB AWGN; docs/design/rx.md, Drift). A line through members that fit
+    // it exactly claims no more.
+    static constexpr double kTimingFloorSamples = 0.3;
+    // Residual degrees of freedom before the members' noise counts as measured: two bursts of
+    // three members. Bursts of two have none, and one burst cannot tell a switched path from drift.
+    static constexpr std::size_t kMinResidualDof = 2;
 
-    // One burst's timed members; fewer than two give no line and change nothing.
+    // One burst's timed members; fewer than two (or all at one place) give no line.
     void addBurst(std::span<const ClockPoint> members);
 
     // Receiver samples per sender sample: 1 + slope() once it is significant, else exactly 1.
     double ratio() const;
     // The mean of the recent bursts' slopes, samples per sample (ppm * 1e-6); 0 with none.
     double slope() const;
-    // Its standard error over the bursts (their spread over the root of their count); infinite
-    // below two bursts.
+    // Its standard error: the larger of the bursts' spread and the pooled residual noise carried
+    // through each burst's line, over the root of their count. Infinite below two bursts or
+    // kMinResidualDof.
     double standardError() const;
-    // The slope differs from 0 beyond Student's t at the bursts' degrees of freedom for a
-    // two-sided 0.27 % (a 3-sigma normal tail): a 0-ppm link is corrected on about one decision
-    // in 370 by its spread alone, and then by about its standard error.
+    // The slope differs from 0 beyond Student's t for a two-sided 0.27 % (a 3-sigma normal tail)
+    // at the fewer of the bursts' and the residuals' degrees of freedom.
     bool significant() const;
-    std::size_t bursts() const { return slopes_.size(); }
+    std::size_t bursts() const { return lines_.size(); }
 
    private:
-    std::deque<double> slopes_;
+    struct Line {
+        double slope;
+        double sxx;  // the members' spread in nominal: sum (x - mean x)^2
+        double rss;  // the members' squared distances from the line
+        std::size_t dof;
+    };
+    std::size_t residualDof() const;
+    std::deque<Line> lines_;
 };
 
 }  // namespace ultra::sync
