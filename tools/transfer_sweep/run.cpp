@@ -38,6 +38,7 @@ struct End {
     SampleTime last_decoded_at = -1;
     bool failed = false;
     bool call_failed = false;
+    engine::TransferEnd why = engine::TransferEnd::None;  // the first TransferFailed's
     int keydowns = 0;
     std::array<int, 3> found{};  // 16-FSK, DQPSK, DBPSK
     std::array<int, 3> decoded{};
@@ -74,6 +75,7 @@ struct End {
                 call_failed = true;
                 [[fallthrough]];
             case Kind::TransferFailed:
+                if (!failed) why = event.transfer_end;
                 failed = true;
                 failed_at = event.at;
                 break;
@@ -130,6 +132,8 @@ TransferResult resultOf(const End& end_a, const End& end_b, const std::array<dou
     result.a_failed = end_a.failed;
     result.a_call_failed = end_a.call_failed;
     result.b_failed = end_b.failed;
+    result.a_end = end_a.why;
+    result.b_end = end_b.why;
     result.delivered = result.a_sent && result.b_received && result.file_matches &&
                        !result.a_failed && !result.b_failed;
     const double a_ppm = ppm[0];

@@ -203,7 +203,8 @@ for both sweeps, so their radios, cards and keying cannot drift apart): A has a 
 delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
 neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A run ends once both
 ends have their verdict (A's FileSent or failure, B's FileReceived or failure; A's call failing
-ends it, nothing having reached B), or at the timeout. Only StationCore's public API is used:
+ends it, nothing having reached B; a transfer A gave up on runs on to B's own verdict, its
+link-lost timer), or at the timeout. Only StationCore's public API is used:
 `sendFile`, `takeFile`, `call`, `period` (through `sim::Air`) and `poll`.
 
 ```
@@ -222,9 +223,13 @@ value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exit
 - **The output.** One markdown row per SNR: delivered seeds; goodput median, min and max and the
   transfer's median and max seconds (delivered runs only); the connect time's median; A's
   key-downs (mean over every run: CONNECTs, bursts); B's frames decoded of found per modulation
-  (16-FSK, DQPSK, DBPSK), every run; and the seeds not delivered, each with its details on stderr
-  (each end's verdict, whether the file matched, key-downs, frames). A row short of
-  `--require N` delivered seeds exits 3.
+  (16-FSK, DQPSK, DBPSK), every run; B's TransferFailed count; A's ACK windows (answered,
+  decoded, all), the share A heard no ACK in (unanswered windows) and the ACK faults (a window set
+  too late to search, a decoded word that answered nothing: the call's logic, not the channel);
+  and the seeds not delivered, each with its details on stderr. A failed seed's cause is the
+  engine's own: the handshake (A's CallFailed), else the `TransferEnd` of A's TransferFailed
+  (sends spent, no progress, link lost), else B's (link lost, file corrupt), else the timeout.
+  A row short of `--require N` delivered seeds exits 3.
 - **Seeds in parallel.** `--jobs N` runs N seeds at once on threads, each its own stations and
   air; a run is a function of its seed alone (Inline stations), so the table is the same for any
   N.

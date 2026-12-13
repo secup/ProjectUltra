@@ -45,7 +45,6 @@ struct Plan {
 };
 
 constexpr std::uint64_t kMaxJobs = 64;
-constexpr double kLinkLostSeconds = 180.0;  // link.md: nothing from the peer this long
 
 std::optional<Plan> planOf(const Options& options) {
     Plan plan;
@@ -127,18 +126,29 @@ std::vector<TransferResult> runAll(const TransferCell& cell, const Plan& plan) {
     return runs;
 }
 
-// A failed run's cause, as far as the events tell it (TransferFailed carries none yet): the
-// handshake, the link-lost timer (the failure 180 s or more of air after the end last heard its
-// peer: A an answered ACK, or its Connected before any; B a decoded frame), or the sends: a
-// frame's ten sends spent, or no progress over 30 bursts.
-const char* causeOf(const TransferResult& run) {
+const char* nameOf(engine::TransferEnd end) {
+    switch (end) {
+        case engine::TransferEnd::SendsSpent:
+            return "sends spent";
+        case engine::TransferEnd::NoProgress:
+            return "no progress";
+        case engine::TransferEnd::LinkLost:
+            return "link lost";
+        case engine::TransferEnd::FileCorrupt:
+            return "file corrupt";
+        case engine::TransferEnd::None:
+            break;
+    }
+    return "none";
+}
+
+// A failed run's cause: the handshake, the end that failed first's TransferEnd (A's if both, as
+// the sender's verdict ends the transfer), or the timeout.
+std::string causeOf(const TransferResult& run) {
     if (run.a_call_failed) return "handshake";
-    if (!run.a_failed && !run.b_failed) return "timeout";
-    const double failed_s = run.a_failed ? run.a_failed_s : run.b_failed_s;
-    const double heard_s =
-        run.a_failed ? std::max(run.a_last_answered_s, run.connected_s) : run.b_last_decoded_s;
-    if (heard_s < 0.0 || failed_s - heard_s >= kLinkLostSeconds) return "link lost";
-    return "sends spent or no progress";
+    if (run.a_failed) return std::string("A: ") + nameOf(run.a_end);
+    if (run.b_failed) return std::string("B: ") + nameOf(run.b_end);
+    return run.delivered ? "none" : "timeout";
 }
 
 double median(std::vector<double> values) {

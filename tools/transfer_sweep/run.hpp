@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "engine/station_core.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/stations.hpp"
 
@@ -36,10 +37,11 @@ struct TransferResult {
     double connected_s = 0.0;
     double received_s = 0.0;
     double sent_s = 0.0;
-    // Why a run failed (TransferFailed carries no cause yet): when each end failed, and when it
-    // last heard its peer: A an answered ACK, B a decoded frame (a gap of link::kLinkLostSamples
-    // between them is the link-lost timer; a shorter one, the sends running out or no progress).
-    // -1: never.
+    // Why each end's transfer failed (its first TransferFailed's transfer_end; None: it did not,
+    // or the call failed), when, and when it last heard its peer: A an answered ACK, B a decoded
+    // frame. -1: never.
+    engine::TransferEnd a_end = engine::TransferEnd::None;
+    engine::TransferEnd b_end = engine::TransferEnd::None;
     double a_failed_s = -1.0;
     double b_failed_s = -1.0;
     double a_last_decoded_s = -1.0;
