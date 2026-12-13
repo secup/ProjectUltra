@@ -33,15 +33,9 @@ function(ultra_module_tests module)
   endif()
   # The module's isolated tests (ULTRA_ISOLATED_TEST), never in a shard: a hang fails within the
   # job's minute (all of the module's isolated tests together), not at ctest's default while
-  # holding a shard. The job is given the count its sources register, so it fails if one goes
-  # missing (re-run cmake after adding or removing one).
-  set(isolated 0)
-  foreach(source IN LISTS sources)
-    file(STRINGS ${source} registered REGEX "^ULTRA_ISOLATED_TEST\\(")
-    list(LENGTH registered n)
-    math(EXPR isolated "${isolated} + ${n}")
-  endforeach()
-  add_test(NAME ${module}_isolated COMMAND test_${module} --isolated ${isolated})
+  # holding a shard. The job is given the module's list below, and fails unless the module
+  # registers exactly those as isolated (none: the module has none).
+  add_test(NAME ${module}_isolated COMMAND test_${module} --isolated ${ULTRA_ISOLATED_TESTS_${module}})
   set_tests_properties(${module}_isolated PROPERTIES TIMEOUT 60)
 endfunction()
 
@@ -50,6 +44,12 @@ endfunction()
 set(ULTRA_TEST_SHARDS_rx 8)
 set(ULTRA_TEST_SHARDS_engine 4)
 set(ULTRA_TEST_SHARDS_phy 8)
+
+# Each module's isolated tests, by name; a module not listed has none. Named here, not scanned from
+# the sources: a scan of the sources misses a test registered from a header, an indented one or one
+# through another macro, counts one in a comment or a disabled #if, and goes stale until cmake
+# re-runs. An edit here re-runs cmake.
+set(ULTRA_ISOLATED_TESTS_phy aMalformedDifferenceGivesNoReading)
 
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)
@@ -61,7 +61,7 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
 endforeach()
 
 # The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,
-# and that a misspelt --only name or a wrong isolated count fails.
+# and that a misspelt --only name, a malformed shard or a wrong isolated list fails.
 add_executable(test_runner_fixture ${CMAKE_CURRENT_SOURCE_DIR}/test_main.cpp
                                    ${CMAKE_CURRENT_SOURCE_DIR}/runner/fixture.cpp)
 target_include_directories(test_runner_fixture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
