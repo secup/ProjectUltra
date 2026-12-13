@@ -74,6 +74,24 @@ struct LtsReading {
 
 LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride);
 
+// The noise per bin on each carrier, from the LTS pair's difference: sigma_k^2 plus the channel's
+// motion over one stride, which only a Doppler reading can take out (docs/design/phy.md). One
+// frame gives a carrier one exponential reading (two real degrees of freedom), so the band is cut
+// where its readings are significantly not flat and each carrier reads its piece's mean
+// (circular binary segmentation: the likeliest run of carriers unlike the rest of a piece is cut
+// out when flat noise would give its share with probability under kNoiseTail each side,
+// Bonferroni over the piece's runs): the whole band when the noise is flat, the passband apart
+// from an IF filter's skirts, one carrier under a carrier of QRM. lts must be heard.
+std::vector<double> noisePerCarrier(const LtsReading& lts);
+
+// Two-sided 0.27 % (kResidualSignificance's convention): a share of a part's noise sum this
+// improbable says the noise is not flat across it.
+inline constexpr double kNoiseTail = 0.00135;
+
+// P(Beta(inside, total - inside) <= share): the law of the share of `total` independent
+// exponential readings' sum that `inside` of them hold. Exposed for tests.
+double shareCdf(std::size_t inside, std::size_t total, double share);
+
 // The channel model the interpolation assumes: ITU-R F.1487's Gaussian Doppler spectrum of two-
 // sigma spread doppler_hz, R_t(dt) = exp(-(pi s dt)^2 / 2), and about the frame's mean delay a
 // uniform delay profile of the channel's RMS delay spread, width W = sqrt(12) delay_rms_s,

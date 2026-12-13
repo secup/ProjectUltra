@@ -12,11 +12,20 @@
 #include "base/rung.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
+#include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 
 namespace ultra::ofdmfer {
 
 // What every frame of a measurement point shares.
+// The noise per carrier the receiver's estimate and soft bits use.
+enum class NoiseSource {
+    Truth,  // what the channel put on each carrier: the noise and the Doppler's ICI, through the
+            // IF filter's power response
+    Read,   // phy::noisePerCarrier, from the frame's LTS
+    Flat,   // the LTS difference's mean over the band: one noise for every carrier
+};
+
 struct FrameSetup {
     phy::OfdmGeometry geometry;
     Rung rung;
@@ -25,6 +34,8 @@ struct FrameSetup {
     double snr_db;                             // per-carrier Es/N0: a cell's power over its noise
     phy::ChannelPrior prior;                   // the estimate's
     double dial_hz;                            // removed exactly: sync is not measured here
+    std::optional<sim::IfFilterConfig> if_filter = std::nullopt;  // the receiver's (sim::Receiver)
+    NoiseSource noise = NoiseSource::Truth;
 };
 
 // The frame's codeword: v1's production frames, 2592 data cells at every modulation (QPSK 8 x 648
