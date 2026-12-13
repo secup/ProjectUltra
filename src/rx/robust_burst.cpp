@@ -53,7 +53,8 @@ bool RobustReceiver::advanceMembers(Candidate& candidate, bool ended,
         candidate.member_held.clear();
         events.push_back(std::move(*event));
     }
-    if (candidate.members > 1) clock_.addBurst(candidate.timed);
+    if (candidate.members > 1 && candidate.chirp.start >= session_from_)
+        clock_.addBurst(candidate.timed);  // an earlier session's peer teaches this one nothing
     return true;
 }
 
