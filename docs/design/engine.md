@@ -96,8 +96,10 @@ then). Every period has the first one's size. One `period()`:
 - its events wait `decode_bound` with the `decidedThrough()` they were emitted at, then reach
   `session::CallControl`: a decoded block is opened and parsed with `wire` (`Heard`), a failed one
   is only a `FrameHeard` station event;
-- each `KeyDownReport` becomes a `Sent` (an `expired` one, an answer past its turn, was never
-  on the air: no `Sent`, no `FrameSent`); commands (`call`, `hangUp`) run in the order given; the
+- each `KeyDownReport` retires its keyed record, oldest first. A control job's becomes a
+  `CallControl::sent`; a data or ACK job's goes to the data sender; each then a `FrameSent`. An
+  `expired` one (an answer past its turn) was never on the air: it retires its record and does
+  nothing else, no `Sent`, no window, no `FrameSent`; commands (`call`, `hangUp`) run in the order given; the
   held `decidedThrough()` values become `advance()`;
 - a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
   next unconsumed sample: `wire::firstContactAccepts` with the station's hash,
@@ -188,8 +190,9 @@ progress never decides it. Both receivers' events are published before the progr
 2. Each payload: `wire::packData`, sealed with `dataKey(pairKey(A, B), seq)`, coded at the rung's
    shape; the job is `TxShape::RobustBurst` with `order` from the mark (#138). The file is cut once
    (`link::cutFile`, 53 payload bytes a frame).
-3. Reports are tagged by job kind, call generation and turn: only control reports go to
-   `CallControl::sent`; a stale one drains without opening a window.
+3. Reports are tagged by job kind, call generation and turn: only a control report that did not
+   expire goes to `CallControl::sent`; a stale one drains without opening a window; an expired
+   one only retires its record.
 4. The window's `AckEvent`: decoded and opened (`wire::openAck`, a rung outside the call's robust
    set refused), `SenderTurns::acked`, which returns whether the word answered the burst; not
    decoded or refused, `SenderTurns::missed`.

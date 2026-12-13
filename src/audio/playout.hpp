@@ -84,7 +84,9 @@ class Playout {
     // Up to `queued` key-downs waiting, and as many reports.
     Playout(const KeyingTiming& timing, std::size_t queued);
 
-    // Control thread: false when the queue is full. The key-down's audio must not be empty.
+    // Control thread: false only when the queue is full. Preconditions (debug-checked):
+    // lead_in < audio.size() (so the audio is not empty), and not_before <= latest_start - both
+    // in air samples, inclusive, for the frames' first sample.
     bool submit(KeyDown&& key_down);
     bool takeReport(KeyDownReport& report);
 
@@ -109,8 +111,10 @@ class Playout {
     // published holds the next pop back until control takes a report.
     bool readyToKey(SampleTime period_start) const;
     // Control thread: whether the last release's low period still covers the period starting
-    // at `period_start` (released_at_ alone: busy() may flicker while the callback looks at an
-    // empty queue, a release only moves while a key-down is active).
+    // at `period_start` - the card-position cutoff for scheduling a future period, true for
+    // every position up to the last release, so not a record of past PTT states (released_at_
+    // alone: busy() may flicker while the callback looks at an empty queue, a release only moves
+    // while a key-down is active).
     bool heldLowAt(SampleTime period_start) const;
     // Any thread: the air time the radio last released (KeyDownReport::released); -1 before any.
     // Set before busy() turns false.

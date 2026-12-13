@@ -47,9 +47,10 @@ ULTRA_TEST(aKeyDownPastItsLatestStartExpiresUnkeyed) {
 }
 
 ULTRA_TEST(anAnswerHeldByAReleaseExpiresAtTheNextPeriod) {
-    // Codex on f006fed6: PTT fell at 960, so the period there stays low; an answer whose latest
-    // start is 960 + 720 could start at 1440 + 720 at the soonest and expires; one a period
-    // later keys. Neither touches the earlier release or its deafness.
+    // Codex on f006fed6: PTT fell at 960, so the period there stays low; an answer with latest
+    // start 1680 is next looked at in the period at 1440, could start at 2160 at the soonest, and
+    // expires there (at the next callback, not in the low one); its successor (latest start 2640)
+    // keys at 1920 for 2640. Neither touches the earlier release or its deafness.
     Playout playout(kCat, 2);
     CHECK(playout.submit(ones(0, 1)));
     (void)play(playout, 2);  // keyed at 0, its sample at 720; PTT falls at 960
@@ -136,6 +137,54 @@ ULTRA_TEST(theLineIsHeldOnTheCardsClockNotTheRadios) {
     (void)play(playout, 4);  // its sample at 1440; the line falls at 1920
     CHECK(playout.heldLowAt(1920) && !playout.heldLowAt(2400));
     CHECK(playout.lastReleased() >= 2400 && playout.lastReleased() == 1920 + 960);
+}
+
+namespace {
+
+KeyDown answerBy(SampleTime latest_start, std::size_t samples) {
+    KeyDown answer = ones(0, samples);
+    answer.latest_start = latest_start;
+    return answer;
+}
+
+}  // namespace
+
+ULTRA_TEST(aFullReportQueueHoldsTheNextAnswerBackUntilControlTakesAReport) {
+    // Codex on cf1d0280, the readiness caveat: one report slot, CAT. A expires at 0 (its frames
+    // could start at 720 at the soonest), B at 480 (1200 > 1199) while A's report goes out. With
+    // A unread, B's report cannot: readyToKey(960) still says yes (it is conditional on report
+    // space), but C is not popped at 960; once A is taken, B goes out at 1440 and C, now able to
+    // start at 2160 at the soonest, expires. Reports in order, one each, nothing on the air.
+    Playout playout(kCat, 1);
+    std::vector<float> played(kPeriod);
+    bool any_audio = false;
+    bool any_ptt = false;
+    const auto callback = [&](SampleTime now) {
+        any_ptt = playout.period(now, played) || any_ptt;
+        any_audio = any_audio ||
+                    std::any_of(played.begin(), played.end(), [](float x) { return x != 0.0F; });
+    };
+    CHECK(playout.submit(answerBy(719, 100)));
+    callback(0);
+    CHECK(playout.submit(answerBy(1199, 200)));
+    callback(480);
+    CHECK(playout.readyToKey(960));  // report space aside: nothing holds the transmitter
+    CHECK(playout.submit(answerBy(1680, 300)));
+    callback(960);
+    CHECK(playout.busy());  // C still waits: B's report holds the pop back
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report) && report.expired && report.spent.size() == 100);
+    CHECK(!playout.takeReport(report));
+    callback(1440);
+    report = KeyDownReport{};
+    CHECK(playout.takeReport(report) && report.expired && report.spent.size() == 200);
+    callback(1920);
+    report = KeyDownReport{};
+    CHECK(playout.takeReport(report) && report.expired && report.spent.size() == 300);
+    CHECK(!playout.takeReport(report) && !playout.busy());
+    CHECK(!any_audio && !any_ptt && playout.lastReleased() == -1);
+    for (SampleTime t = 0; t < 4800; t += 120)
+        CHECK(!playout.deaf(t));
 }
 
 }  // namespace ultra::audio
