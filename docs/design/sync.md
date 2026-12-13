@@ -104,13 +104,17 @@ decodes bits. M2 builds the dual chirp.
   (`aPathSwitchAtTheDesignDelayReadsThePhantomBound`). The 5.8 Hz above is a different quantity,
   the chirp CFO's error on fading (this bound plus the paths' Doppler), which the detector's
   fading test allows. SPEC's CFO acquisition said 4.9 Hz, "from the chirp's autocorrelation",
-  since M0 with no derivation behind it (v1's bound was CP / (2 kappa), kappa = fs / k samples
-  per Hz: 96 / 20 = 4.8 Hz); it now reads this bound. v1 gave 2.0 Hz at 500 Hz, the same formula
-  at its own 500 Hz CP and anchor sweep. v2 takes the bound at the design delay, not the CP: a
-  path switch's tau is the channel's, and the CP at 500 Hz (192 samples, 4 ms: it doubles with
-  the FFT) is longer than the design channel needs. With v2's narrow sweep (500 Hz in 1 s, kappa
-  96 samples per Hz) that is 96 / (2 x 96) = 0.5 Hz; at the 4 ms CP it would be 1.0 Hz. A
-  residual beyond the bound is not lost: it is the retry's hypothesis (rx.md, OFDM step 6).
+  with no derivation behind it; it now reads this bound, derived from v2's chirp and measured
+  through v2's detector. The bound is taken at the design delay, not the CP: a path switch's
+  tau is the channel's, and the CP at 500 Hz (192 samples, 4 ms: it doubles with the FFT) is
+  longer than the design channel needs. With the narrow sweep (500 Hz in 1 s, kappa = fs / k =
+  96 samples per Hz) that is 96 / (2 x 96) = 0.5 Hz; at the 4 ms CP it would be 1.0 Hz.
+- **What the bound does not settle.** 2 ms is the specification's channel, not a physical limit:
+  a disturbed path spread further fakes more, and its residual then lies beyond the bound, where
+  it is the retry's hypothesis, judged by the CRC (rx.md, OFDM step 6), not lost. Whether a bound
+  should gate the LTS correction at all, and how often a wrong residual passes it on fading
+  (Good, Moderate, Poor), is measured with the sync cost (rx.md), not assumed: until then the
+  bound is a hypothesis with a derivation, not a result.
 
 ## The mark
 
