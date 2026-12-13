@@ -96,7 +96,10 @@ std::vector<double> noisePerCarrier(const LtsReading& lts);
 inline constexpr double kNoiseTail = 0.00135;
 
 // P(Beta(inside, total - inside) <= share): the law of the share of `total` independent
-// exponential readings' sum that `inside` of them hold. Exposed for tests.
+// exponential readings' sum that `inside` of them hold, and its log, summed where the tail is
+// small (exact far under the smallest double; an upper tail is logShareCdf(total - inside, total,
+// 1 - share)). Exposed for tests.
+double logShareCdf(std::size_t inside, std::size_t total, double share);
 double shareCdf(std::size_t inside, std::size_t total, double share);
 
 // The channel model the interpolation assumes: ITU-R F.1487's Gaussian Doppler spectrum of two-
