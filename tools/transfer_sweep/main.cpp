@@ -10,6 +10,7 @@
 // command line exits 2.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -42,6 +43,7 @@ struct Plan {
 };
 
 constexpr std::uint64_t kMaxJobs = 64;
+constexpr double kLinkLostSeconds = 180.0;  // link.md: nothing from the peer this long
 
 std::optional<Plan> planOf(const Options& options) {
     Plan plan;
@@ -110,6 +112,18 @@ std::vector<TransferResult> runAll(const TransferCell& cell, const Plan& plan) {
     return runs;
 }
 
+// A failed run's cause, as far as the events tell it (TransferFailed carries none yet): the
+// handshake, the link-lost timer (the failure 180 s or more after the last frame decoded from the
+// peer), or the sends: a frame's ten sends spent, or no progress over 30 bursts.
+const char* causeOf(const TransferResult& run) {
+    if (run.a_call_failed) return "handshake";
+    if (!run.a_failed && !run.b_failed) return "timeout";
+    const double failed_s = run.a_failed ? run.a_failed_s : run.b_failed_s;
+    const double heard_s = run.a_failed ? run.a_last_decoded_s : run.b_last_decoded_s;
+    if (heard_s < 0.0 || failed_s - heard_s >= kLinkLostSeconds) return "link lost";
+    return "sends spent or no progress";
+}
+
 double median(std::vector<double> values) {
     if (values.empty()) return 0.0;
     std::sort(values.begin(), values.end());
@@ -120,61 +134,77 @@ void printHeader() {
     std::cout << "| SNR dB | channel | dial Hz | ppm | keying | bytes | delivered | goodput bps "
                  "(median / min / max) | transfer s (median / max) | connect s (median) "
                  "| A key-downs (mean) | B 16-FSK / DQPSK / DBPSK decoded of found "
-                 "| failed seeds |\n"
+                 "| B TransferFailed | failed seeds |\n"
               << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | "
-                 "---: | --- |\n";
+                 "---: | ---: | --- |\n";
 }
 
 // One row; each failed seed's details go to stderr, for the bug report. Returns the delivered.
-std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferResult>& runs) {
+// A failed seed's details, for the bug report.
+void reportFailure(std::uint64_t seed, double snr, const TransferResult& run) {
+    std::cerr << "seed " << seed << " at " << snr << " dB: " << causeOf(run) << "; A sent "
+              << run.a_sent << " failed at " << run.a_failed_s << " s (last decoded "
+              << run.a_last_decoded_s << " s), B received " << run.b_received << " failed at "
+              << run.b_failed_s << " s (last decoded " << run.b_last_decoded_s
+              << " s), file matches " << run.file_matches << ", connected at " << run.connected_s
+              << " s, A key-downs " << run.a_keydowns << ", B decoded/found 16-FSK "
+              << run.b_fsk_decoded << "/" << run.b_fsk_found << " DQPSK " << run.b_dqpsk_decoded
+              << "/" << run.b_dqpsk_found << "\n";
+}
+
+// One row's runs, tallied: the delivered runs' times, every run's key-downs and frames.
+struct Tally {
     std::vector<double> goodput;
     std::vector<double> transfer;
     std::vector<double> connect;
     double keydowns = 0.0;
-    std::array<int, 6> b_frames{};
+    std::array<int, 6> b_frames{};  // 16-FSK, DQPSK, DBPSK: decoded, found
+    int b_failures = 0;
     std::ostringstream failed;
-    for (std::size_t i = 0; i < runs.size(); ++i) {
-        const TransferResult& run = runs[i];
+
+    void add(const Plan& plan, double snr, std::uint64_t seed, const TransferResult& run) {
         keydowns += run.a_keydowns;
-        b_frames[0] += run.b_fsk_decoded;
-        b_frames[1] += run.b_fsk_found;
-        b_frames[2] += run.b_dqpsk_decoded;
-        b_frames[3] += run.b_dqpsk_found;
-        b_frames[4] += run.b_dbpsk_decoded;
-        b_frames[5] += run.b_dbpsk_found;
-        const std::uint64_t seed = plan.first_seed + i;
+        const std::array<int, 6> frames{run.b_fsk_decoded, run.b_fsk_found,     run.b_dqpsk_decoded,
+                                        run.b_dqpsk_found, run.b_dbpsk_decoded, run.b_dbpsk_found};
+        for (std::size_t k = 0; k < frames.size(); ++k)
+            b_frames.at(k) += frames.at(k);
         if (run.delivered) {
             goodput.push_back(goodputBps(run, plan.cell.file_bytes));
             transfer.push_back(run.sent_s - run.connected_s);
             connect.push_back(run.connected_s);
-            continue;
+            return;
         }
         failed << seed << " ";
-        std::cerr << "seed " << seed << " at " << snr << " dB: A sent " << run.a_sent << " failed "
-                  << run.a_failed << ", B received " << run.b_received << " failed " << run.b_failed
-                  << ", file matches " << run.file_matches << ", connected at " << run.connected_s
-                  << " s, A key-downs " << run.a_keydowns << ", B decoded/found "
-                  << "16-FSK " << run.b_fsk_decoded << "/" << run.b_fsk_found << " DQPSK "
-                  << run.b_dqpsk_decoded << "/" << run.b_dqpsk_found << "\n";
+        b_failures += run.b_failed ? 1 : 0;
+        reportFailure(seed, snr, run);
     }
+};
+
+// One row; returns the delivered seeds.
+std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferResult>& runs) {
+    Tally tally;
+    for (std::size_t i = 0; i < runs.size(); ++i)
+        tally.add(plan, snr, plan.first_seed + i, runs[i]);
     std::ostringstream line;
     line << std::fixed << std::setprecision(1) << "| " << snr << " | " << plan.fading_name << " | "
          << plan.cell.radios.dial_hz << " | " << plan.cell.radios.clock_ppm << " | "
          << (plan.cell.radios.vox ? "VOX 500 ms" : "PTT") << " | " << plan.cell.file_bytes << " | "
-         << goodput.size() << "/" << runs.size() << " | ";
-    if (goodput.empty()) {
+         << tally.goodput.size() << "/" << runs.size() << " | ";
+    if (tally.goodput.empty()) {
         line << "- | - | - | ";
     } else {
-        const auto [low, high] = std::minmax_element(goodput.begin(), goodput.end());
-        line << median(goodput) << " / " << *low << " / " << *high << " | " << median(transfer)
-             << " / " << *std::max_element(transfer.begin(), transfer.end()) << " | "
-             << median(connect) << " | ";
+        const auto [low, high] = std::minmax_element(tally.goodput.begin(), tally.goodput.end());
+        line << median(tally.goodput) << " / " << *low << " / " << *high << " | "
+             << median(tally.transfer) << " / "
+             << *std::max_element(tally.transfer.begin(), tally.transfer.end()) << " | "
+             << median(tally.connect) << " | ";
     }
-    line << keydowns / static_cast<double>(runs.size()) << " | " << b_frames[0] << "/"
-         << b_frames[1] << " / " << b_frames[2] << "/" << b_frames[3] << " / " << b_frames[4] << "/"
-         << b_frames[5] << " | " << failed.str() << "|\n";
+    const std::array<int, 6>& f = tally.b_frames;
+    line << tally.keydowns / static_cast<double>(runs.size()) << " | " << f[0] << "/" << f[1]
+         << " / " << f[2] << "/" << f[3] << " / " << f[4] << "/" << f[5] << " | "
+         << tally.b_failures << " | " << tally.failed.str() << "|\n";
     std::cout << line.str() << std::flush;  // a long sweep shows each row as it ends
-    return goodput.size();
+    return tally.goodput.size();
 }
 
 int sweep(const Plan& plan) {

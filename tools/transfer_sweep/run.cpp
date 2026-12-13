@@ -34,7 +34,10 @@ struct End {
     SampleTime connected_at = -1;
     SampleTime received_at = -1;
     SampleTime sent_at = -1;
+    SampleTime failed_at = -1;
+    SampleTime last_decoded_at = -1;
     bool failed = false;
+    bool call_failed = false;
     int keydowns = 0;
     std::array<int, 3> found{};  // 16-FSK, DQPSK, DBPSK
     std::array<int, 3> decoded{};
@@ -59,9 +62,12 @@ struct End {
             case Kind::FileSent:
                 sent_at = event.at;
                 break;
-            case Kind::TransferFailed:
             case Kind::CallFailed:
+                call_failed = true;
+                [[fallthrough]];
+            case Kind::TransferFailed:
                 failed = true;
+                failed_at = event.at;
                 break;
             case Kind::FrameSent:
                 ++keydowns;
@@ -79,11 +85,48 @@ struct End {
         if (event.modulation == Modulation::Fsk16) index = 0;
         if (event.modulation == Modulation::Dqpsk) index = 1;
         ++found.at(index);
-        if (event.frame_kind == rx::RxEventKind::FrameDecoded) ++decoded.at(index);
+        if (event.frame_kind != rx::RxEventKind::FrameDecoded) return;
+        ++decoded.at(index);
+        last_decoded_at = event.at;
     }
 
     bool done() const { return failed || received_at >= 0 || sent_at >= 0; }
 };
+
+// The run's result from each end's events, each on its own card's clock (`ppm`: A's, B's).
+TransferResult resultOf(const End& end_a, const End& end_b, const std::array<double, 2>& ppm,
+                        bool file_matches) {
+    TransferResult result;
+    result.file_matches = file_matches;
+    result.a_sent = end_a.sent_at >= 0;
+    result.b_received = end_b.received_at >= 0;
+    result.a_failed = end_a.failed;
+    result.a_call_failed = end_a.call_failed;
+    result.b_failed = end_b.failed;
+    result.delivered = result.a_sent && result.b_received && result.file_matches &&
+                       !result.a_failed && !result.b_failed;
+    const double a_ppm = ppm[0];
+    const double b_ppm = ppm[1];
+    result.connected_s = end_a.connected_at < 0 ? 0.0 : airSeconds(end_a.connected_at, a_ppm);
+    result.received_s = end_b.received_at < 0 ? 0.0 : airSeconds(end_b.received_at, b_ppm);
+    result.sent_s = end_a.sent_at < 0 ? 0.0 : airSeconds(end_a.sent_at, a_ppm);
+    const auto seconds = [](SampleTime at, double ppm) {
+        return at < 0 ? -1.0 : airSeconds(at, ppm);
+    };
+    result.a_failed_s = seconds(end_a.failed_at, a_ppm);
+    result.b_failed_s = seconds(end_b.failed_at, b_ppm);
+    result.a_last_decoded_s = seconds(end_a.last_decoded_at, a_ppm);
+    result.b_last_decoded_s = seconds(end_b.last_decoded_at, b_ppm);
+    result.a_keydowns = end_a.keydowns;
+    result.b_keydowns = end_b.keydowns;
+    result.b_fsk_found = end_b.found[0];
+    result.b_fsk_decoded = end_b.decoded[0];
+    result.b_dqpsk_found = end_b.found[1];
+    result.b_dqpsk_decoded = end_b.decoded[1];
+    result.b_dbpsk_found = end_b.found[2];
+    result.b_dbpsk_decoded = end_b.decoded[2];
+    return result;
+}
 
 }  // namespace
 
@@ -115,29 +158,9 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed) {
         end_a.take(a.core);
         end_b.take(b.core);
     }
-    TransferResult result;
     std::vector<std::uint8_t> taken;
-    result.file_matches = b.core.takeFile(taken) && taken == file;
-    result.a_sent = end_a.sent_at >= 0;
-    result.b_received = end_b.received_at >= 0;
-    result.a_failed = end_a.failed;
-    result.b_failed = end_b.failed;
-    result.delivered = result.a_sent && result.b_received && result.file_matches &&
-                       !result.a_failed && !result.b_failed;
-    const double a_ppm = configs[0].card.clock_ppm;
-    const double b_ppm = configs[1].card.clock_ppm;
-    result.connected_s = end_a.connected_at < 0 ? 0.0 : airSeconds(end_a.connected_at, a_ppm);
-    result.received_s = end_b.received_at < 0 ? 0.0 : airSeconds(end_b.received_at, b_ppm);
-    result.sent_s = end_a.sent_at < 0 ? 0.0 : airSeconds(end_a.sent_at, a_ppm);
-    result.a_keydowns = end_a.keydowns;
-    result.b_keydowns = end_b.keydowns;
-    result.b_fsk_found = end_b.found[0];
-    result.b_fsk_decoded = end_b.decoded[0];
-    result.b_dqpsk_found = end_b.found[1];
-    result.b_dqpsk_decoded = end_b.decoded[1];
-    result.b_dbpsk_found = end_b.found[2];
-    result.b_dbpsk_decoded = end_b.decoded[2];
-    return result;
+    const bool matches = b.core.takeFile(taken) && taken == file;
+    return resultOf(end_a, end_b, {configs[0].card.clock_ppm, configs[1].card.clock_ppm}, matches);
 }
 
 }  // namespace ultra::sweep

@@ -27,13 +27,21 @@ struct TransferResult {
     bool delivered = false;
     bool a_sent = false;
     bool b_received = false;
-    bool a_failed = false;  // TransferFailed or CallFailed at A
-    bool b_failed = false;
-    bool file_matches = false;  // what B took equals what A queued
+    bool a_failed = false;       // TransferFailed or CallFailed at A
+    bool a_call_failed = false;  // CallFailed: the handshake never connected
+    bool b_failed = false;       // TransferFailed at B: its file never completed
+    bool file_matches = false;   // what B took equals what A queued
     // On the air, in seconds from the call: A's Connected, B's FileReceived, A's FileSent.
     double connected_s = 0.0;
     double received_s = 0.0;
     double sent_s = 0.0;
+    // Why a run failed, roughly (TransferFailed carries no cause yet): when each end failed, and
+    // when it last decoded a frame of its peer (a gap of link::kLinkLostSamples between them is
+    // the link-lost timer; a shorter one, the sends running out or no progress). -1: never.
+    double a_failed_s = -1.0;
+    double b_failed_s = -1.0;
+    double a_last_decoded_s = -1.0;
+    double b_last_decoded_s = -1.0;
     int a_keydowns = 0;  // A's key-downs: CONNECTs, bursts, its Disconnect
     int b_keydowns = 0;  // B's: CONNECT_ACKs and ACKs
     // The frames B found and decoded, by modulation: 16-FSK and DQPSK carry data (16-FSK the ACKs'
