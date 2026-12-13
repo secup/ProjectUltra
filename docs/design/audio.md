@@ -27,12 +27,14 @@ the radio. It makes no DSP or protocol decision.
   - `SoundCard::open(config, callback)`: capture and playback by name (`pickCardDevice`: the exact
     name, else the one name holding it; several (two devices may share a name) or none refuse, naming the candidates, since on a
     VOX radio playing to the wrong device transmits; empty for the system default), `period_samples` and the buffering `periods`.
-    The system default is the one the backend names for that direction, if listed (`soleDefault`:
-    the enumerator's flags can be wrong, a duplex output default flagged as an input on CoreAudio),
-    opened by its id so the backend cannot move it. Where the backend names none (ALSA, whose
-    query would open a PCM, so it is never asked; nor is a direction the operator named), a lone
-    flag decides. Named but unlisted (a device changed in between), ambiguous or unknown: it opens
-    with no id, the backend's own default, never a stale flag. WASAPI's automatic routing is off.
+    A direction the operator did not name opens by an id: the backend's default by its id,
+    listed or not (the backends find a device by id at open), else the enumerator's lone flag
+    (ALSA's `default` PCM; ALSA is never queried, nor is a named direction). With neither it opens
+    with no id only where nothing moves it afterwards (WASAPI, its automatic routing off; ALSA),
+    and is refused where a null id follows the system default (CoreAudio tracks the whole duplex
+    device if either id is null; PulseAudio moves an unpinned stream): the operator names it
+    (`defaultOpen`). The listing puts the default first when a listed device is it (`soleDefault`:
+    the enumerator's flags can be wrong, a duplex output default flagged as an input on CoreAudio).
   - `loss()`: the backend stopped the device unasked or rerouted it. Terminal: from the first
     period that sees it (before or after the station renders) the card plays silence, keys
     nothing (`ptt()` is false once lost) and never calls the station again. Not recalled: audio

@@ -15,6 +15,9 @@ constexpr ma_uint32 kSampleRate = 48000;
 struct Listed {
     std::vector<ma_device_info> capture;
     std::vector<ma_device_info> playback;
+    // The backend's own answer, kept by value whether listed or not (Codex on 18163a15).
+    std::optional<ma_device_id> capture_default;
+    std::optional<ma_device_id> playback_default;
 };
 
 // Each direction's default as the backend resolves it at open (a null id), when it names one: the
@@ -62,11 +65,10 @@ bool listOn(ma_context& context, Listed& listed, std::string& error, Ask ask = {
         error = "cannot list the sound devices";
         return false;
     }
-    const auto sorted = [&context](ma_device_info* first, ma_uint32 count, ma_device_type type,
-                                   bool asked) {
+    const auto sorted = [](ma_device_info* first, ma_uint32 count,
+                           const std::optional<ma_device_id>& resolved) {
         std::vector<ma_device_info> infos(first, first + count);
-        const std::optional<std::size_t> at =
-            defaultIn(infos, asked ? resolvedDefault(context, type) : std::nullopt);
+        const std::optional<std::size_t> at = defaultIn(infos, resolved);
         for (std::size_t i = 0; i < infos.size(); ++i)
             infos[i].isDefault = at == i ? MA_TRUE : MA_FALSE;
         std::stable_partition(infos.begin(), infos.end(),
@@ -74,8 +76,12 @@ bool listOn(ma_context& context, Listed& listed, std::string& error, Ask ask = {
         return infos;
     };
     // Copied before the questions: another enumeration would invalidate miniaudio's lists.
-    listed.capture = sorted(capture, captures, ma_device_type_capture, ask.capture);
-    listed.playback = sorted(playback, playbacks, ma_device_type_playback, ask.playback);
+    listed.capture_default =
+        ask.capture ? resolvedDefault(context, ma_device_type_capture) : std::nullopt;
+    listed.playback_default =
+        ask.playback ? resolvedDefault(context, ma_device_type_playback) : std::nullopt;
+    listed.capture = sorted(capture, captures, listed.capture_default);
+    listed.playback = sorted(playback, playbacks, listed.playback_default);
     return true;
 }
 
@@ -85,6 +91,37 @@ std::vector<std::string> namesOf(const std::vector<ma_device_info>& infos) {
     for (const ma_device_info& info : infos)
         names.emplace_back(static_cast<const char*>(info.name));
     return names;
+}
+
+// The id a direction opens with: the operator's device, else the backend's default by its id
+// (listed or not: the backends find a device by id at open), else the lone flagged one (ALSA's
+// "default" PCM), else no id where the backend then pins its choice at open (WASAPI, routing
+// off; ALSA) - refused where a null id follows the system default afterwards (Codex on 18163a15:
+// CoreAudio tracks the whole duplex device if either id is null; PulseAudio moves an unpinned
+// stream). `id` stays empty for the no-id open.
+bool idOf(ma_backend backend, const std::vector<ma_device_info>& infos,
+          const std::optional<ma_device_id>& resolved, const std::string& named,
+          const char* direction, std::optional<ma_device_id>& id, std::string& error) {
+    if (!named.empty()) {
+        const auto at = pickCardDevice(namesOf(infos), named, error);
+        if (!at) return false;
+        id = infos[*at].id;
+        return true;
+    }
+    const bool lone_flag = !infos.empty() && infos.front().isDefault != 0;
+    const bool follows = backend == ma_backend_coreaudio || backend == ma_backend_pulseaudio;
+    switch (defaultOpen(resolved.has_value(), lone_flag, follows)) {
+        case DefaultOpen::ById:
+            id = resolved ? *resolved : infos.front().id;
+            return true;
+        case DefaultOpen::BackendDefault:
+            return true;
+        case DefaultOpen::Refused:
+            break;
+    }
+    error = std::string("the system's default ") + direction +
+            " device cannot be told: name it (--list shows the names)";
+    return false;
 }
 
 }  // namespace
@@ -144,6 +181,11 @@ void onNotification(const ma_device_notification* notification) {
 }
 
 }  // namespace
+
+DefaultOpen defaultOpen(bool resolved_id, bool lone_flag, bool null_follows_default) {
+    if (resolved_id || lone_flag) return DefaultOpen::ById;
+    return null_follows_default ? DefaultOpen::Refused : DefaultOpen::BackendDefault;
+}
 
 std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
                                        const ResolvedDefault& resolved) {
@@ -225,28 +267,20 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     if (!listOn(impl->context, listed, error,
                 {.capture = config.capture.empty(), .playback = config.playback.empty()}))
         return nullptr;
-    // The system default by its id when none is named: the station's sample clock is one device's,
-    // so the backend must never move it to another (it stops instead, a loss the station sees).
-    const auto default_of = [](const std::vector<ma_device_info>& infos) {
-        return !infos.empty() && infos.front().isDefault != 0 ? &infos.front() : nullptr;
-    };
-    const ma_device_info* capture = default_of(listed.capture);
-    const ma_device_info* playback = default_of(listed.playback);
-    if (!config.capture.empty()) {
-        const auto at = pickCardDevice(namesOf(listed.capture), config.capture, error);
-        if (!at) return nullptr;
-        capture = &listed.capture[*at];
-    }
-    if (!config.playback.empty()) {
-        const auto at = pickCardDevice(namesOf(listed.playback), config.playback, error);
-        if (!at) return nullptr;
-        playback = &listed.playback[*at];
-    }
+    // Each direction's device by its id: the station's sample clock is one device's, so the
+    // backend must never move it to another (it stops instead, a loss the station sees).
+    std::optional<ma_device_id> capture;
+    std::optional<ma_device_id> playback;
+    if (!idOf(impl->context.backend, listed.capture, listed.capture_default, config.capture,
+              "capture", capture, error) ||
+        !idOf(impl->context.backend, listed.playback, listed.playback_default, config.playback,
+              "playback", playback, error))
+        return nullptr;
     ma_device_config device = ma_device_config_init(ma_device_type_duplex);
-    device.capture.pDeviceID = capture != nullptr ? &capture->id : nullptr;
+    device.capture.pDeviceID = capture ? &*capture : nullptr;
     device.capture.format = ma_format_f32;
     device.capture.channels = 1;
-    device.playback.pDeviceID = playback != nullptr ? &playback->id : nullptr;
+    device.playback.pDeviceID = playback ? &*playback : nullptr;
     device.playback.format = ma_format_f32;
     device.playback.channels = 1;
     device.sampleRate = kSampleRate;

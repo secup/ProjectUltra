@@ -53,6 +53,17 @@ ULTRA_TEST(theDefaultIsTheBackendsNotTheFirstFlagged) {
     CHECK(!soleDefault({}, ResolvedDefault{}));
 }
 
+// Codex on 18163a15: a direction the operator did not name opens by an id whenever the backend
+// gave one (listed or not), else by a lone flag's; with neither, no id only where nothing moves
+// it afterwards, refused where a null id follows the system default (CoreAudio, PulseAudio).
+ULTRA_TEST(anUnnamedDirectionOpensByAnIdOrIsRefused) {
+    CHECK(defaultOpen(true, false, true) == DefaultOpen::ById);  // B resolved, unlisted
+    CHECK(defaultOpen(true, true, true) == DefaultOpen::ById);
+    CHECK(defaultOpen(false, true, true) == DefaultOpen::ById);              // ALSA's "default" PCM
+    CHECK(defaultOpen(false, false, false) == DefaultOpen::BackendDefault);  // WASAPI, ALSA
+    CHECK(defaultOpen(false, false, true) == DefaultOpen::Refused);  // CoreAudio, PulseAudio
+}
+
 namespace {
 
 // Loses its own card while it renders, as a notification on another thread can.

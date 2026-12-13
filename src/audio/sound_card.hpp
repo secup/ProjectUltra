@@ -79,6 +79,15 @@ struct CardDevices {
 std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
                                           const std::string& wanted, std::string& error);
 
+// How a direction the operator did not name opens (SoundCard::open): by an id - the backend's
+// default by id (`resolved_id`, listed or not), else the enumerator's lone flag (`lone_flag`) -;
+// else with no id, the backend's default at open, where nothing then moves it
+// (`null_follows_default` false: WASAPI with its routing off, ALSA); else refused, where a null id
+// would follow the system default afterwards (CoreAudio tracks the whole duplex device if either
+// id is null; PulseAudio moves an unpinned stream): the operator names the device.
+enum class DefaultOpen : std::uint8_t { ById, BackendDefault, Refused };
+DefaultOpen defaultOpen(bool resolved_id, bool lone_flag, bool null_follows_default);
+
 // The backend's answer for a direction's default: whether it named one by id (`named`; ALSA names
 // none, and a direction the operator named is never asked) and, if so, where it is listed (`at`;
 // none when the list, taken before the question, lacks it: a device changed in between).
@@ -89,8 +98,8 @@ struct ResolvedDefault {
 
 // Which listed device is a direction's default: the one the backend named, if listed; else, when
 // the backend named none, the one the enumerator flags if it flags one alone. Nothing when it is
-// unlisted, ambiguous or unknown (Codex on 4d0751f6: never a stale flag against a newer answer):
-// the device then opens with no id, the backend's own default at open.
+// unlisted, ambiguous or unknown (Codex on 4d0751f6: never a stale flag against a newer answer).
+// It orders the listing; the device opens as defaultOpen says.
 std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
                                        const ResolvedDefault& resolved);
 
