@@ -294,7 +294,9 @@ The pilots' share is the cost; the estimate's error, which acts as noise, is the
 - The 500 Hz symbol is twice as long, so its revisit is twice as far apart.
 
 v1 found d = 5 at R1/4 and dense R3/4 and 8 elsewhere by measurement. The derivation must explain
-that, or the measurement says why not.
+that, or the measurement says why not. The receiver must know d from the rung, so d is
+wire-visible. The derived values are therefore frozen in phy's rung table, and a test pins them
+to the derivation: a change to the derivation cannot silently change the wire.
 
 ### Demodulation
 
@@ -326,9 +328,16 @@ carrier, then frequency across carriers.
   pad cell, with sigma^2 + delta |H|^2; each data cell from the nearest K_t in time on its
   carrier (two-sided), then the nearest K_f carriers. K_t and K_f are a CPU budget, tested to
   move the error variance by under 1 % against using every observation.
-- **Noise sigma^2,** one per frame: the LTS pair's difference less the channel's own change
-  between them, 2 (1 - R_t(T)) P, from the Doppler reading. The noise is the noise; the fading is
-  not noise (v1's in-frame noise counted multipath and Doppler and read up to 20 dB low).
+- **Noise sigma_k^2, per carrier:** the LTS pair's difference less the channel's own change
+  between the two symbols, 2 (1 - R_t(T)) |H_k|^2, from the Doppler reading. The noise is the
+  noise; the fading is not noise (v1's in-frame noise counted multipath and Doppler and read up to
+  20 dB low).
+  - Per carrier, because behind a radio's IF filter the noise follows the filter's shape. One
+    value per frame would average the band edges into the mid-band and make its soft bits
+    overconfident.
+  - One frame gives each carrier two real degrees of freedom. The reading is therefore smoothed
+    across carriers: the filter's shape is smooth over a few carriers, and the window is sized
+    from the reading's own variance. rx may pool it across a session's frames (M5).
 - **Time correlation:** ITU-R F.1487's Gaussian Doppler spectrum, R_t(dt) =
   exp(-(pi s dt)^2 / 2), with s the two-sigma spread (Good 0.1, Moderate 0.5, Poor 1 Hz). v1
   used Jakes's J0, which is not the HF channel's spectrum. s comes per frame from the pilots'
@@ -339,6 +348,8 @@ carrier, then frequency across carriers.
   interpolating and restored after. W comes per frame from the LTS's correlation across carriers
   at lags of one or more (noise-free), at most the CP. A two-path channel tau apart reads W = 1.7
   tau, the uniform width with the same delay spread.
+  - Each carrier's reading is weighted by its SNR, so a filtered-out band edge weighs nothing.
+    An SSB filter's group delay near its edges would otherwise read as delay spread.
 - **Priors narrow only on evidence:** each prior is its reading's upper 3-sigma bound, and is the
   design channel's (1 Hz, 2 ms) until a reading resolves (v1: a prior narrower than the channel
   cost ITU Poor half its frames).
@@ -363,6 +374,9 @@ Per data cell: y, H^ and v = sigma^2 + delta |H^|^2 + eps, at unit mean cell pow
 - **Combining.** Receptions of one frame add their z and g (maximum-ratio combining): exact
   for a known channel, so a lone reception is the one-copy sum. These are phy's `SoftSymbols`
   for OFDM.
+  - It requires a resend to carry bit-identical cells: the same air bits, pilots and pad. This
+    is a requirement on link and tx: a resend may never change the interleave, the puncturing or
+    the pad.
 
 ### Measurements
 
@@ -378,7 +392,22 @@ The frame's `FrameQuality` extends to OFDM:
   standard errors.
 
 The channel SNR on the one scale is rx's: the LTS's power times the burst's peak-to-LTS ratio,
-which tx's peak control knows (M5).
+which tx returns with the rendered job (M5).
+- That ratio is the digital one. A real transmitter's ALC and PA compress the data's peaks more
+  than the low-crest LTS, so on the air the ratio is lower, and the reading is high by the
+  compression.
+- The data's extra distortion shows in delta, but this offset does not. The reading is therefore
+  labelled "per tx's ratio", and the drive advice owns the gap.
+- Rate decisions do not read the channel SNR; they read the effective SNR and the EVM, which do
+  see the compression. A receiver estimate of the on-air ratio (the data's received peak over the
+  LTS) is noisy at low SNR and changed by fading: a candidate for M5, measured before it is used.
+
+### Receiver cost
+
+A frame costs one FFT per symbol, twice when the residual CFO is removed, plus the
+interpolation's K_t + K_f weights per data cell and the log-sum-exp over the constellation's
+points per cell. rx's cost model and its CPU budget (SPEC, recovery hypotheses) count all of these,
+and so do the sanitizer gates' test times.
 
 ### Modulator
 
@@ -395,7 +424,8 @@ power (v1's 500 Hz level once sat 9 dB off). tx sets the peak.
   - The LTS crest. Image rejection at +-100 Hz.
   - Every reading the same at RX gains of -40, 0 and +10 dB.
 - **Truth**, both geometries; AWGN, Good, Moderate and Poor; Es/N0 from -5 to 40 dB; CFO 0, 7.3
-  and 50 Hz; clocks +-200 ppm:
+  and 50 Hz; clocks +-200 ppm; with and without a 300-2700 Hz SSB filter on the TX and on the RX
+  path (mid-band W and eps stay true, and the per-carrier SNR and noise find the edges):
   - sigma^2;
   - residual CFO, and its standard error against its scatter;
   - s and W against the simulator's profile;
