@@ -28,6 +28,18 @@ add_test(NAME frame_probe_read_f32 COMMAND frame_probe read --repeats 1 --requir
 set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_capture_f32)
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
+# The OFDM data frame's FER through the modem's own OFDM receiver (the M4 gate's measurement).
+add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/main.cpp)
+target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim)
+ultra_apply_standards(ofdm_fer)
+# Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs, and a
+# rung that is not OFDM is refused (exit 2).
+add_test(NAME ofdm_fer_smoke COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
+                                     --jobs 2 --require-fer 0.01)
+add_test(NAME ofdm_fer_refuses_a_robust_rung COMMAND ofdm_fer --rung 1 --snr-db 12)
+set_tests_properties(ofdm_fer_refuses_a_robust_rung PROPERTIES WILL_FAIL TRUE)
+
 # The tone ACK through the modem's own receiver: FER over the window, and noise's false acceptances.
 add_executable(ack_probe ack_probe/main.cpp ack_probe/options.cpp ack_probe/self_test.cpp
                          ack_probe/study.cpp ack_probe/trial.cpp)
@@ -86,15 +98,3 @@ target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(station_live PRIVATE ultra_audio ultra_engine)
 ultra_apply_standards(station_live)
 add_test(NAME station_live_self_test COMMAND station_live --self-test)
-
-# The OFDM data frame's FER through the modem's own OFDM receiver (the M4 gate's measurement).
-add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/main.cpp)
-target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim)
-ultra_apply_standards(ofdm_fer)
-# Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs, and a
-# rung that is not OFDM is refused (exit 2).
-add_test(NAME ofdm_fer_smoke COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
-                                     --jobs 2 --require-fer 0.01)
-add_test(NAME ofdm_fer_refuses_a_robust_rung COMMAND ofdm_fer --rung 1 --snr-db 12)
-set_tests_properties(ofdm_fer_refuses_a_robust_rung PROPERTIES WILL_FAIL TRUE)
