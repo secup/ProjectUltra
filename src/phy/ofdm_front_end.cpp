@@ -5,6 +5,7 @@
 #include <limits>
 #include <numbers>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/units.hpp"
@@ -61,19 +62,20 @@ void OfdmFrontEnd::read(const OfdmGridRead& grid, std::span<const dsp::Complex> 
     }
 }
 
-LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride) {
-    LtsReading reading;
-    if (cells.symbols() < kLtsSymbols || cells.heard[0] == 0 || cells.heard[1] == 0) return reading;
-    reading.heard = true;
+namespace {
+
+// One fit of the pair's rotation over one stride, and the reading it gives. Each carrier's
+// y1 conj(y0) turns by the rotation whatever the LTS cell (unit modulus), weighted by its own
+// strength and by weight[c].
+void fitPair(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride,
+             std::span<const double> weight, LtsReading& reading) {
     const std::size_t carriers = cells.carriers;
-    // The rotation over one stride: each carrier's y1 conj(y0) turns by it whatever the LTS cell
-    // (unit modulus), weighted by its own strength.
     std::complex<double> sum = 0.0;
     double weight2 = 0.0;
     std::complex<double> double2 = 0.0;
     for (std::size_t c = 0; c < carriers; ++c) {
-        const std::complex<double> z =
-            std::complex<double>(cells.at(1, c)) * std::conj(std::complex<double>(cells.at(0, c)));
+        const std::complex<double> z = weight[c] * std::complex<double>(cells.at(1, c)) *
+                                       std::conj(std::complex<double>(cells.at(0, c)));
         sum += z;
         weight2 += std::norm(z);
         double2 += z * z;
@@ -101,6 +103,82 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
         reading.channel[c] = 0.5F * (y0 + y1) * std::conj(lts[c]);
         reading.difference[c] = restored * 0.5 * static_cast<double>(std::norm(y1 - y0));
     }
+}
+
+// The next fit's weights from a reading: 1 / each carrier's noise (noisePerCarrier), the largest
+// weight 1, each noise at least the cells' rounding of the pair's mean power (a guard against a
+// zero divisor, not a cap on one carrier's leverage). All 1 where the noise reads flat, or gives
+// no reading.
+std::vector<double> weightsOf(const OfdmCells& cells, const LtsReading& reading) {
+    const std::size_t carriers = cells.carriers;
+    const std::vector<double> noise = noisePerCarrier(reading);
+    std::vector<double> weight(carriers, 1.0);
+    if (noise.size() != carriers) return weight;
+    double power = 0.0;
+    for (std::size_t c = 0; c < carriers; ++c)
+        power += 0.5 * (std::norm(std::complex<double>(cells.at(0, c))) +
+                        std::norm(std::complex<double>(cells.at(1, c))));
+    const double epsilon = std::numeric_limits<float>::epsilon();
+    const double floor = epsilon * epsilon * power / static_cast<double>(carriers);
+    double least = std::numeric_limits<double>::infinity();
+    for (const double n : noise)
+        least = std::min(least, std::max(n, floor));
+    if (!(least > 0.0)) return weight;
+    for (std::size_t c = 0; c < carriers; ++c)
+        weight[c] = least / std::max(noise[c], floor);
+    return weight;
+}
+
+// Each carrier's weight 1 / its pair's power (the largest 1), each power at least the cells'
+// rounding of the pair's mean power: every product then counts for at most one carrier.
+std::vector<double> boundedWeights(const OfdmCells& cells) {
+    const std::size_t carriers = cells.carriers;
+    std::vector<double> power(carriers);
+    double total = 0.0;
+    for (std::size_t c = 0; c < carriers; ++c) {
+        power[c] = 0.5 * (std::norm(std::complex<double>(cells.at(0, c))) +
+                          std::norm(std::complex<double>(cells.at(1, c))));
+        total += power[c];
+    }
+    std::vector<double> weight(carriers, 1.0);
+    const double epsilon = std::numeric_limits<float>::epsilon();
+    const double floor = epsilon * epsilon * total / static_cast<double>(carriers);
+    double least = std::numeric_limits<double>::infinity();
+    for (const double p : power)
+        least = std::min(least, std::max(p, floor));
+    if (!(least > 0.0)) return weight;
+    for (std::size_t c = 0; c < carriers; ++c)
+        weight[c] = least / std::max(power[c], floor);
+    return weight;
+}
+
+}  // namespace
+
+LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride) {
+    LtsReading reading;
+    // Cells of another shape, LTS cells of another count or a stride that is not finite and
+    // positive give no reading (sizes divided, not multiplied, so none can wrap).
+    const std::size_t carriers = cells.carriers;
+    if (carriers == 0 || lts.size() != carriers || cells.y.size() % carriers != 0 ||
+        cells.y.size() / carriers != cells.symbols() || !std::isfinite(stride) || stride <= 0.0)
+        return reading;
+    if (cells.symbols() < kLtsSymbols || cells.heard[0] == 0 || cells.heard[1] == 0) return reading;
+    reading.heard = true;
+    // The rotation's fit weights each carrier by 1 / its noise (the products' maximum-ratio weight
+    // at high SNR), the noise read from the previous fit's difference: at most kLtsFits fits,
+    // ending early when the weights repeat; after the last fit no weights are computed.
+    // The first fit bounds each carrier's say instead: its product over its pair's power,
+    // |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2, at most one carrier's worth, so a carrier of QRM
+    // cannot turn the first fit and hide itself in a difference its own error inflated. A flat
+    // reading then gives equal weights: the plain fit, as before.
+    std::vector<double> weight = boundedWeights(cells);
+    for (int pass = 0; pass < kLtsFits; ++pass) {
+        fitPair(cells, lts, stride, weight, reading);
+        if (pass + 1 == kLtsFits) break;
+        std::vector<double> next = weightsOf(cells, reading);
+        if (next == weight) break;
+        weight = std::move(next);
+    }
     return reading;
 }
 
@@ -108,6 +186,39 @@ double cellRounding(const OfdmGeometry& geometry) {
     const double per_cell = static_cast<double>(std::numeric_limits<float>::epsilon()) *
                             std::log2(static_cast<double>(geometry.fft_size));
     return per_cell * per_cell;
+}
+
+namespace {
+
+bool finite(const dsp::Complex& z) {
+    return std::isfinite(z.real()) && std::isfinite(z.imag());
+}
+
+}  // namespace
+
+bool channelInputsFit(const OfdmTables& tables, const OfdmCells& cells,
+                      const ChannelInputs& inputs) {
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    if (carriers == 0 || cells.carriers != carriers || cells.symbols() < kLtsSymbols) return false;
+    // Divided, not multiplied, so no size can wrap.
+    if (cells.y.size() % carriers != 0 || cells.y.size() / carriers != cells.symbols())
+        return false;
+    if (tables.roles.size() / carriers < cells.symbols() - kLtsSymbols) return false;
+    for (std::size_t i = 0; i < cells.y.size(); ++i)
+        if (cells.heard[i / carriers] != 0 && !finite(cells.y[i])) return false;
+    const LtsReading* lts = inputs.lts;
+    if (lts == nullptr || !lts->heard || lts->channel.size() != carriers) return false;
+    for (const dsp::Complex& h : lts->channel)
+        if (!finite(h)) return false;
+    if (inputs.noise.size() != carriers) return false;
+    for (const double n : inputs.noise)
+        if (!std::isfinite(n) || n < 0.0) return false;
+    // The prior and the stride in their physical domain (ofdm_rx.hpp), NaN failing each test.
+    const ChannelPrior& p = inputs.prior;
+    const double symbol = static_cast<double>(symbolSamples(tables.shape.geometry));
+    return p.doppler_hz >= 0.0 && p.doppler_hz <= kMaxPriorDopplerHz && p.delay_rms_s >= 0.0 &&
+           p.delay_rms_s <= kMaxPriorDelayRmsS &&
+           std::abs(inputs.stride / symbol - 1.0) <= kMaxStrideOffset;
 }
 
 }  // namespace ultra::phy

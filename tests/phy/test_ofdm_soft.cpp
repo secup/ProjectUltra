@@ -1,9 +1,11 @@
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <span>
 #include <vector>
 
 #include "check.hpp"
@@ -66,9 +68,10 @@ BitTally tallyFrames(const OfdmGeometry& g, const Case& c, Modulation modulation
         const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
         const std::vector<double> noise(g.carriers, noiseReading(g, c, trial.noise_per_bin));
         ChannelEstimate estimate;
-        estimateChannel(
+        CHECK(estimateChannel(
             tables, read,
-            {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride}, estimate);
+            {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride},
+            estimate));
         OfdmSoftCells soft;
         ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
         ofdmLlrs(tables, soft, llrs);
@@ -144,9 +147,40 @@ ULTRA_TEST(thePartialCellLeavesOutThePointsItCannotCarry) {
 // Through the whole receiver (front end, LTS, channel estimate, soft bits) on every ITU channel
 // and both geometries, 16QAM at 12 dB: the soft bits expect the bit errors they make. One channel
 // per test, so their shards run them in parallel.
-// A digital loopback: no noise at all, and a noise reading of exactly 0 (an identical LTS pair),
-// heard at RX gains of -40, 0 and +10 dB on both geometries. The estimate and the soft bits floor
-// it at the cells' rounding, a share of their power: every LLR finite and right.
+namespace {
+
+// The frame's soft bits with `noise` as each carrier's: one per carrier, finite and not negative,
+// and every LLR finite, not 0 and of the sent bit's sign.
+void checkDecodesRight(const OfdmTables& tables, const OfdmCells& read, const LtsReading& lts,
+                       const std::vector<double>& noise, const Trial& trial) {
+    CHECK(noise.size() == tables.shape.geometry.carriers);
+    CHECK(std::all_of(noise.begin(), noise.end(),
+                      [](double n) { return std::isfinite(n) && n >= 0.0; }));
+    ChannelEstimate estimate;
+    CHECK(estimateChannel(
+        tables, read,
+        {.lts = &lts, .noise = noise, .prior = kOfdmCases[0].prior, .stride = trial.grid.stride},
+        estimate));
+    OfdmSoftCells soft;
+    ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
+    std::vector<float> llrs(tables.shape.air_bits);
+    ofdmLlrs(tables, soft, llrs);
+    std::size_t wrong = 0;
+    std::size_t unusable = 0;
+    for (std::size_t b = 0; b < llrs.size(); ++b) {
+        unusable += std::isfinite(llrs[b]) && llrs[b] != 0.0F ? 0 : 1;
+        wrong += (llrs[b] < 0.0F) != airBit(trial.air, b) ? 1 : 0;
+    }
+    CHECK(unusable == 0);
+    CHECK(wrong == 0);
+}
+
+}  // namespace
+
+// A digital loopback: no noise at all, heard at RX gains of -40, 0 and +10 dB on both geometries,
+// with the noise the meter reads from the pair's own difference (float rounding's) and from that
+// difference all 0 (digital silence, read as 0 on every carrier). The estimate and the soft bits
+// floor it at the cells' rounding, a share of their power: every LLR finite and right.
 ULTRA_TEST(aNoiselessFrameGivesFiniteSoftBitsThatAreRight) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
         const OfdmTables tables = ofdmTables({.geometry = g,
@@ -165,27 +199,85 @@ ULTRA_TEST(aNoiselessFrameGivesFiniteSoftBitsThatAreRight) {
             front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape),
                            read);
             const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
-            const std::vector<double> noise(g.carriers, 0.0);
-            ChannelEstimate estimate;
-            estimateChannel(tables, read,
-                            {.lts = &lts,
-                             .noise = noise,
-                             .prior = kOfdmCases[0].prior,
-                             .stride = trial.grid.stride},
-                            estimate);
-            OfdmSoftCells soft;
-            ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
-            std::vector<float> llrs(tables.shape.air_bits);
-            ofdmLlrs(tables, soft, llrs);
-            std::size_t wrong = 0;
-            std::size_t unusable = 0;
-            for (std::size_t i = 0; i < llrs.size(); ++i) {
-                unusable += std::isfinite(llrs[i]) && llrs[i] != 0.0F ? 0 : 1;
-                wrong += (llrs[i] < 0.0F) != airBit(trial.air, i) ? 1 : 0;
-            }
-            CHECK(unusable == 0);
-            CHECK(wrong == 0);
+            CHECK(lts.heard);
+            // The pair's own reading (float rounding's), and the same pair's difference all 0.
+            LtsReading silent = lts;
+            silent.difference.assign(g.carriers, 0.0);
+            for (const LtsReading& reading : {lts, silent})
+                checkDecodesRight(tables, read, lts, noisePerCarrier(reading), trial);
         }
+    }
+}
+
+// An LTS pair missing its first or its second symbol (digital silence where it was: a frame cut
+// at its start, a symbol lost to the card) is not heard, on both geometries: no residual, no
+// channel and no noise reading (the runner loses such a frame), while the other symbol is read.
+ULTRA_TEST(anLtsPairMissingASymbolIsNotHeard) {
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+        const OfdmTables tables = ofdmTables({.geometry = g,
+                                              .modulation = Modulation::Qpsk,
+                                              .pilot_spacing = 8,
+                                              .air_bits = std::size_t{648} * 4});
+        const Trial trial = runTrial(tables, kOfdmCases[0], 20.0,
+                                     std::floor(static_cast<double>(g.cp_samples) / 2.0), 9);
+        for (const std::size_t missing : {std::size_t{0}, std::size_t{1}}) {
+            std::vector<dsp::Complex> analytic = trial.analytic;
+            // The symbol's whole span, CP and body: no other symbol's window reaches into it.
+            const double start =
+                trial.grid.first + static_cast<double>(missing) * trial.grid.stride;
+            const auto first = static_cast<std::size_t>(std::floor(start));
+            const auto last = static_cast<std::size_t>(std::ceil(start + trial.grid.stride));
+            std::fill(analytic.begin() + static_cast<std::ptrdiff_t>(first),
+                      analytic.begin() + static_cast<std::ptrdiff_t>(last), dsp::Complex{});
+            OfdmFrontEnd front_end(g);
+            OfdmCells read;
+            front_end.read(trial.grid, analytic, kLtsSymbols, read);
+            CHECK(read.heard[missing] == 0 && read.heard[1 - missing] == 1);
+            const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
+            CHECK(!lts.heard);
+            CHECK(noisePerCarrier(lts).empty());
+        }
+    }
+}
+
+// Inputs of another shape are refused where they are read: the LTS pair is not read from LTS cells
+// of another count, cells whose y is not exactly their symbols' size, or a stride that is not
+// finite and positive; and the soft cells of a frame whose y has one value more than its
+// estimate's frame are all erasures (every LLR 0), where the same frame's own cells are not.
+ULTRA_TEST(inputsOfAnotherShapeAreRefusedWhereTheyAreRead) {
+    const OfdmGeometry& g = kWideOfdm;
+    const OfdmTables tables = ofdmTables({.geometry = g,
+                                          .modulation = Modulation::Qpsk,
+                                          .pilot_spacing = 8,
+                                          .air_bits = std::size_t{648} * 4});
+    const Trial trial = runTrial(tables, kOfdmCases[0], 20.0,
+                                 std::floor(static_cast<double>(g.cp_samples) / 2.0), 11);
+    OfdmFrontEnd front_end(g);
+    OfdmCells read;
+    front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), read);
+    const double stride = trial.grid.stride;
+    const LtsReading lts = readLts(read, tables.lts, stride);
+    CHECK(lts.heard);
+    CHECK(!readLts(read, std::span(tables.lts).first(g.carriers - 1), stride).heard);
+    OfdmCells longer = read;
+    longer.y.push_back({});
+    CHECK(!readLts(longer, tables.lts, stride).heard);
+    for (const double bad : {0.0, -stride, std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity()})
+        CHECK(!readLts(read, tables.lts, bad).heard);
+    const std::vector<double> noise = noisePerCarrier(lts);
+    ChannelEstimate estimate;
+    CHECK(estimateChannel(
+        tables, read, {.lts = &lts, .noise = noise, .prior = kOfdmCases[0].prior, .stride = stride},
+        estimate));
+    for (const OfdmCells* cells : {&read, &longer}) {
+        OfdmSoftCells soft;
+        ofdmSoftCells(tables, *cells, estimate, {.per_carrier = noise}, soft);
+        std::vector<float> llrs(tables.shape.air_bits);
+        ofdmLlrs(tables, soft, llrs);
+        const bool erased =
+            std::all_of(llrs.begin(), llrs.end(), [](float l) { return l == 0.0F; });
+        CHECK(erased == (cells == &longer));
     }
 }
 
@@ -217,8 +309,9 @@ ULTRA_TEST(aHeardCellWithNoChannelAndNoNoiseIsAnErasure) {
     }
 }
 
-// Digital silence where a frame was expected: no channel and no noise. Every cell is an erasure:
-// LLRs of exactly 0, never NaN.
+// Digital silence where a frame was expected: no channel and no noise. Its LTS pair is not heard,
+// so there is no estimate (estimateChannel refuses the frame, the estimate empty), and the soft
+// bits of no estimate are erasures: LLRs of exactly 0, never NaN.
 ULTRA_TEST(aSilentFrameGivesErasures) {
     const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
                                           .modulation = Modulation::Qpsk,
@@ -236,12 +329,15 @@ ULTRA_TEST(aSilentFrameGivesErasures) {
     const LtsReading lts = readLts(read, tables.lts, grid.stride);
     const std::vector<double> noise(kWideOfdm.carriers, 0.0);
     ChannelEstimate estimate;
-    estimateChannel(
+    CHECK(!lts.heard);
+    CHECK(!estimateChannel(
         tables, read,
         {.lts = &lts, .noise = noise, .prior = kOfdmCases[0].prior, .stride = grid.stride},
-        estimate);
+        estimate));
+    CHECK(estimate.h.empty() && estimate.error.empty());
     OfdmSoftCells soft;
     ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
+    CHECK(!soft.cells.empty());
     std::vector<float> llrs(tables.shape.air_bits, 1.0F);
     ofdmLlrs(tables, soft, llrs);
     std::size_t nonzero = 0;

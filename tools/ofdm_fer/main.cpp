@@ -3,36 +3,41 @@
 //
 //   ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //            [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
+//            [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
+//            [--outcomes FILE]
 //
 // One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson interval, the
 // mean turbo iterations, and v1's 50 %-FER point where v1 measured one (wideband, ITU Good, its
 // in-band SNR + 0.35 dB). SNR is per-carrier Es/N0. Frame f of a point is seed + f, so a row is
 // the same for any --jobs. --prior design: the estimate's prior is the design channel's (ITU Poor,
-// as before a reading resolves); channel: the profile's own. --pilot-spacing 0 is v1's rule (5 at
-// R1/4 and 32/64QAM R3/4, else 8). The noise the receiver uses is the true noise plus the
-// Doppler's ICI, as its reading would hold. --require-fer F exits 3 when a row's FER is F or more.
-// A malformed command line exits 2.
+// as before a reading resolves); channel: the profile's own. --pilot-spacing 0 is the
+// geometry's own (phy::pilotSpacing), 1 is refused. --noise: what the receiver's estimate and soft
+// bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),
+// read (the frame's LTS, phy::noisePerCarrier), flat (the LTS difference's mean over the band) or
+// residual (the pilots' leave-one-out residuals, phy::residualNoise).
+// --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
+// --dial-hz within +-100 (the chirp's acquisition).
+// --require-fer F exits 3 when a row's FER is F or more. A malformed command line exits 2.
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <map>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "base/rung.hpp"
 #include "ofdm_fer/frame.hpp"
+#include "ofdm_fer/measure.hpp"
+#include "ofdm_fer/outcomes.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -44,12 +49,15 @@ struct Plan {
     std::string fading = "good";
     bool narrow = false;
     bool channel_prior = false;
+    NoiseSource noise = NoiseSource::Truth;
+    std::optional<sim::IfFilter> if_filter;
     std::size_t pilot_spacing = 0;
     std::uint64_t frames = 200;
     std::uint64_t seed = 1;
     std::uint64_t jobs = 1;
     double dial_hz = 7.3;
     double require_fer = 2.0;
+    std::string outcomes;  // a CSV file each frame's outcome is appended to; none if empty
 };
 
 std::optional<double> number(const std::string& text) {
@@ -117,7 +125,7 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return true;
     };
     if (key == "pilot-spacing") {
-        // 0 is v1's rule; 1 would make every cell a pilot.
+        // 0 is the geometry's own; 1 would make every cell a pilot.
         std::uint64_t d = 0;
         if (!count(0, 32, d) || d == 1) return false;
         plan.pilot_spacing = static_cast<std::size_t>(d);
@@ -126,7 +134,13 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "frames") return count(1, 1000000, plan.frames);
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
-    if (key == "dial-hz") return real(plan.dial_hz);
+    if (key == "dial-hz") {
+        // The tool limits the sweep to the specified acquisition range, +-100 Hz (SPEC: the
+        // chirp's CFO, and the truth tests' CFO range); the path's and the front end's phases stay
+        // exact over any run. (At -1000 Hz the wideband band's low carriers pass 0 Hz: in the
+        // tool's wideband fixture no frame decodes there.)
+        return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
+    }
     if (key == "require-fer") return real(plan.require_fer);
     return false;
 }
@@ -134,9 +148,12 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
 bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "rung") return readRungs(value, plan);
     if (key == "snr-db") {
+        // Within [-60, 120] dB the noise and the signal stay far from underflow and overflow.
         const auto list = numbers(value);
         plan.snrs = list.value_or(std::vector<double>{});
-        return list.has_value();
+        return list.has_value() && std::all_of(plan.snrs.begin(), plan.snrs.end(), [](double snr) {
+                   return snr >= -60.0 && snr <= 120.0;
+               });
     }
     if (key == "fading") {
         plan.fading = value;
@@ -146,18 +163,33 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         plan.narrow = value == "narrow";
         return value == "wide" || value == "narrow";
     }
+    if (key == "noise") {
+        for (const NoiseSource source :
+             {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat, NoiseSource::Residual}) {
+            if (value == noiseName(source)) {
+                plan.noise = source;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (key == "if-filter") {
+        // Designed once, before any worker starts: a filter that cannot keep its promise is
+        // refused here.
+        const std::optional<std::vector<double>> edges = numbers(value);
+        if (!edges || edges->size() != 2) return false;
+        plan.if_filter = sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]});
+        return plan.if_filter.has_value();
+    }
     if (key == "prior") {
         plan.channel_prior = value == "channel";
         return value == "design" || value == "channel";
     }
+    if (key == "outcomes") {
+        plan.outcomes = value;
+        return !value.empty();
+    }
     return readNumber(key, value, plan);
-}
-
-// v1's rule: 5 at R1/4 (and R1/3) and the dense R3/4s, else 8.
-std::size_t v1PilotSpacing(const Rung& rung) {
-    const bool low = rung.rate.value() < 0.34;
-    const bool dense_high = bitsPerSymbol(rung.modulation) >= 5 && rung.rate.value() > 0.7;
-    return low || dense_high ? 5 : 8;
 }
 
 phy::OfdmGeometry geometryOf(const Plan& plan) {
@@ -165,7 +197,7 @@ phy::OfdmGeometry geometryOf(const Plan& plan) {
 }
 
 std::size_t spacingOf(const Plan& plan, const Rung& rung) {
-    return plan.pilot_spacing == 0 ? v1PilotSpacing(rung) : plan.pilot_spacing;
+    return plan.pilot_spacing == 0 ? phy::pilotSpacing(geometryOf(plan), rung) : plan.pilot_spacing;
 }
 
 std::optional<Plan> planOf(int argc, char** argv) {
@@ -233,99 +265,120 @@ phy::ChannelPrior priorOf(const Plan& plan) {
     return {.doppler_hz = profile->spread_hz, .delay_rms_s = profile->delay_s / 2.0};
 }
 
-struct Point {
-    std::uint64_t decoded = 0;
-    std::uint64_t iterations = 0;
-};
-
-Point measure(const Plan& plan, const FrameSetup& setup) {
-    std::atomic<std::uint64_t> next{0};
-    std::mutex mutex;
-    Point point;
-    std::exception_ptr failure;
-    const auto worker = [&] {
-        try {
-            FrameRunner runner(setup);
-            for (std::uint64_t f = next++; f < plan.frames; f = next++) {
-                const FrameResult result = runner.run(plan.seed + f);
-                const std::scoped_lock lock(mutex);
-                point.decoded += result.decoded ? 1 : 0;
-                point.iterations += static_cast<std::uint64_t>(result.iterations);
-            }
-        } catch (...) {
-            const std::scoped_lock lock(mutex);
-            if (!failure) failure = std::current_exception();
-            next = plan.frames;
-        }
-    };
-    // Room for every worker first, and a worker that fails to start stops the others and joins
-    // them before it is reported: a joinable thread destroyed while unwinding ends the process.
-    std::vector<std::thread> threads;
-    threads.reserve(plan.jobs);
-    try {
-        for (std::uint64_t j = 0; j < plan.jobs; ++j)
-            threads.emplace_back(worker);
-    } catch (...) {
-        next = plan.frames;
-        for (std::thread& thread : threads)
-            thread.join();
-        throw;
-    }
-    for (std::thread& thread : threads)
-        thread.join();
-    if (failure) std::rethrow_exception(failure);
-    return point;
+// --outcomes: every frame's outcome appended as a CSV line, so arms run on the same seeds can be
+// compared frame by frame (paired) and resampled; a header starts a new file.
+// --noise residual: the frames the residuals read of those measured, the frames with a carrier
+// they did not cover, and the reading's mean rise over the LTS reading; "-" for another noise.
+std::string residualColumn(const Plan& plan, const Point& point) {
+    if (plan.noise != NoiseSource::Residual) return "-";
+    std::array<char, 96> text{};
+    const double rise =
+        point.residual_read == 0 ? 0.0 : point.rise_db / static_cast<double>(point.residual_read);
+    std::snprintf(text.data(), text.size(), "read %llu/%llu, partial %llu, %+.2f dB",
+                  static_cast<unsigned long long>(point.residual_read),
+                  static_cast<unsigned long long>(plan.frames),
+                  static_cast<unsigned long long>(point.partial), rise);
+    return text.data();
 }
 
-std::pair<double, double> wilson(std::uint64_t k, std::uint64_t n) {
-    constexpr double kZ = 1.959964;
-    const double nn = static_cast<double>(n);
-    const double p = static_cast<double>(k) / nn;
-    const double centre = (p + kZ * kZ / (2.0 * nn)) / (1.0 + kZ * kZ / nn);
-    const double half =
-        kZ * std::sqrt(p * (1.0 - p) / nn + kZ * kZ / (4.0 * nn * nn)) / (1.0 + kZ * kZ / nn);
-    return {std::max(0.0, centre - half), std::min(1.0, centre + half)};
+void printHeader() {
+    std::printf(
+        "| rung | geometry | channel | IF filter | noise | prior | d | Es/N0 dB | decoded | FER | "
+        "FER 95 %% | iterations | v1 50 %% point | dial Hz | first seed | residuals |\n| --- | --- "
+        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | "
+        "--- |\n");
+}
+
+FrameSetup setupOf(const Plan& plan, const Rung& rung, double snr) {
+    return {.geometry = geometryOf(plan),
+            .rung = rung,
+            .pilot_spacing = spacingOf(plan, rung),
+            .fading = profileOf(plan.fading),
+            .snr_db = snr,
+            .prior = priorOf(plan),
+            .dial_hz = plan.dial_hz,
+            .if_filter = plan.if_filter,
+            .noise = plan.noise};
+}
+
+// Every input as given, so a row can be run again.
+struct Labels {
+    std::string filter;
+    std::string dial;
+};
+
+Labels labelsOf(const Plan& plan) {
+    return {.filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
+                                           exact(plan.if_filter->config().high_hz) + " Hz"
+                                     : "none",
+            .dial = exact(plan.dial_hz)};
+}
+
+// One point's row; its FER.
+double printRow(const Plan& plan, const FrameSetup& setup, const Point& point,
+                const Labels& labels) {
+    const Rung& rung = setup.rung;
+    const std::uint64_t failures = plan.frames - point.decoded;
+    const double fer = static_cast<double>(failures) / static_cast<double>(plan.frames);
+    const auto [low, high] = wilson(failures, plan.frames);
+    std::printf(
+        "| %u %s R%u/%u | %s | %s | %s | %s | %s | %zu | %s | %llu/%llu | %.3f | "
+        "%.3f-%.3f | %.1f | %s | %s | %llu | %s |\n",
+        rung.code.value, modulationName(rung.modulation), rung.rate.numerator,
+        rung.rate.denominator, plan.narrow ? "500 Hz" : "wide", plan.fading.c_str(),
+        labels.filter.c_str(), noiseName(plan.noise), plan.channel_prior ? "channel" : "design",
+        setup.pilot_spacing, exact(setup.snr_db).c_str(),
+        static_cast<unsigned long long>(point.decoded),
+        static_cast<unsigned long long>(plan.frames), fer, low, high,
+        static_cast<double>(point.iterations) / static_cast<double>(plan.frames),
+        v1Column(rung.code.value, plan.narrow).c_str(), labels.dial.c_str(),
+        static_cast<unsigned long long>(plan.seed), residualColumn(plan, point).c_str());
+    std::fflush(stdout);
+    return fer;
 }
 
 int run(const Plan& plan) {
-    std::printf(
-        "| rung | geometry | channel | prior | d | Es/N0 dB | decoded | FER | FER 95 %% | "
-        "iterations | v1 50 %% point |\n| --- | --- | --- | --- | ---: | ---: | ---: | ---: | "
-        "--- | ---: | ---: |\n");
+    printHeader();
+    const Labels labels = labelsOf(plan);
+    Outcomes outcomes(plan.outcomes);
+    if (!outcomes.ok()) {
+        std::fprintf(stderr, "ofdm_fer: cannot append to %s (or it holds another header)\n",
+                     plan.outcomes.c_str());
+        return 4;
+    }
     bool failed = false;
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
         for (const double snr : plan.snrs) {
-            const FrameSetup setup{.geometry = geometryOf(plan),
-                                   .rung = rung,
-                                   .pilot_spacing = spacingOf(plan, rung),
-                                   .fading = profileOf(plan.fading),
-                                   .snr_db = snr,
-                                   .prior = priorOf(plan),
-                                   .dial_hz = plan.dial_hz};
-            const Point point = measure(plan, setup);
-            const std::uint64_t failures = plan.frames - point.decoded;
-            const double fer = static_cast<double>(failures) / static_cast<double>(plan.frames);
-            const auto [low, high] = wilson(failures, plan.frames);
-            std::printf(
-                "| %u %s R%u/%u | %s | %s | %s | %zu | %.1f | %llu/%llu | %.3f | %.3f-%.3f | "
-                "%.1f | %s |\n",
-                code, modulationName(rung.modulation), rung.rate.numerator, rung.rate.denominator,
-                plan.narrow ? "500 Hz" : "wide", plan.fading.c_str(),
-                plan.channel_prior ? "channel" : "design", setup.pilot_spacing, snr,
-                static_cast<unsigned long long>(point.decoded),
-                static_cast<unsigned long long>(plan.frames), fer, low, high,
-                static_cast<double>(point.iterations) / static_cast<double>(plan.frames),
-                v1Column(code, plan.narrow).c_str());
-            std::fflush(stdout);
-            failed = failed || fer >= plan.require_fer;
+            const FrameSetup setup = setupOf(plan, rung, snr);
+            const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
+            failed = printRow(plan, setup, point, labels) >= plan.require_fer || failed;
+            const std::string snr_text = exact(snr);
+            outcomes.write({.rung = code,
+                            .geometry = plan.narrow ? "narrow" : "wide",
+                            .channel = plan.fading,
+                            .if_filter = labels.filter,
+                            .dial_hz = labels.dial,
+                            .pilot_spacing = setup.pilot_spacing,
+                            .prior = plan.channel_prior ? "channel" : "design",
+                            .noise = noiseName(plan.noise),
+                            .snr_db = snr_text},
+                           point.frames, plan.seed);
+            if (!outcomes.ok()) {
+                std::fprintf(stderr, "ofdm_fer: writing to %s failed\n", plan.outcomes.c_str());
+                return 4;
+            }
         }
+    }
+    outcomes.close();
+    if (!outcomes.ok()) {
+        std::fprintf(stderr, "ofdm_fer: closing %s failed\n", plan.outcomes.c_str());
+        return 4;
     }
     return failed ? 3 : 0;
 }
 
 }  // namespace
-
 }  // namespace ultra::ofdmfer
 
 int main(int argc, char** argv) {
@@ -339,6 +392,9 @@ int main(int argc, char** argv) {
         return ultra::ofdmfer::run(*plan);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ofdm_fer: %s\n", error.what());
+        return 1;
+    } catch (...) {  // the handlers print with fprintf, which throws nothing
+        std::fputs("ofdm_fer: an unknown exception\n", stderr);
         return 1;
     }
 }

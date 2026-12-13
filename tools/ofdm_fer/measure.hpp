@@ -1,0 +1,38 @@
+#pragma once
+
+// A point's frames through FrameRunner on worker threads (docs/design/tools.md): frame f runs on
+// seed + f, whatever the number of threads, so a point's totals are the same for any --jobs.
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ofdm_fer/frame.hpp"
+
+namespace ultra::ofdmfer {
+
+struct Point {
+    std::uint64_t decoded = 0;
+    std::uint64_t iterations = 0;
+    std::uint64_t residual_read = 0;   // --noise residual: frames the residuals read
+    std::uint64_t partial = 0;         // of those, frames with a carrier they did not cover
+    double rise_db = 0.0;              // the residual reading's rise over the LTS's, summed
+    std::vector<std::uint8_t> frames;  // frame f (seed + f): kFrameDecoded | kFrameResidualRead
+};
+
+inline constexpr std::uint8_t kFrameDecoded = 1;
+inline constexpr std::uint8_t kFrameResidualRead = 2;
+
+// The point's totals over `frames` frames on `jobs` threads; a frame that throws stops the others
+// and is rethrown once every thread has joined.
+Point measure(const FrameSetup& setup, std::uint64_t frames, std::uint64_t seed,
+              std::uint64_t jobs);
+
+// The shortest text that reads back as the same double: a row's inputs given back exactly.
+std::string exact(double value);
+
+// The 95 % Wilson interval of k failures in n frames.
+std::pair<double, double> wilson(std::uint64_t k, std::uint64_t n);
+
+}  // namespace ultra::ofdmfer

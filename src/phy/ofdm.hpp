@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -59,8 +60,29 @@ struct OfdmShape {
 // A frame can be built: one of the two geometries (the LTS is a table for each), a coherent
 // modulation (QPSK, 8PSK, 16/32/64QAM: the robust waveform's are not OFDM's), a pilot spacing of
 // at least 2 (0 has no pilot grid, 1 makes every cell a pilot and leaves no room for data) and at
-// least one air bit.
+// least one air bit and at most kMaxOfdmAirBits.
 bool isValid(const OfdmShape& shape);
+
+// The pilot spacing of a rung's frame on a geometry: 8 wideband and 6 at 500 Hz, the same on
+// every rung. Measured on ITU Poor, and provisional until the finer measurement docs/design/phy.md
+// lists. At 500 Hz a symbol lasts twice as long, so a carrier's pilot comes back every 280 ms
+// at 6 against 187 ms wideband at 8; at 500 Hz 4 and 6 measure alike and 8 (373 ms) loses. The
+// receiver knows d from the rung and the geometry, so it is the wire's.
+constexpr std::size_t pilotSpacing(const OfdmGeometry& geometry,
+                                   [[maybe_unused]] const Rung& rung) {
+    return geometry == kNarrowOfdm ? 6 : 8;
+}
+
+// The most air bits one OFDM frame carries: 2^20. The largest frame a rung sends holds about
+// 15,552 (2592 cells of 64QAM); the bound keeps a frame's sample count under 2^31 on every
+// geometry and spacing (QPSK at 500 Hz and d = 2: ~50,000 symbols of 2240 samples).
+inline constexpr std::size_t kMaxOfdmAirBits = std::size_t{1} << 20U;
+
+// A rung's frame on a geometry, carrying `air_bits`: the one place link and phy take a frame's
+// shape from. Checked in every build: nullopt unless `code` is an OFDM rung of the catalog,
+// `geometry` is kWideOfdm or kNarrowOfdm exactly, and air_bits is 1..kMaxOfdmAirBits.
+std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
+                                   std::size_t air_bits);
 
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier);
 

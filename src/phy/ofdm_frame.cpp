@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -46,18 +47,31 @@ bool isValid(const OfdmShape& shape) {
         shape.modulation == Modulation::Qam16 || shape.modulation == Modulation::Qam32 ||
         shape.modulation == Modulation::Qam64;
     return (shape.geometry == kWideOfdm || shape.geometry == kNarrowOfdm) && coherent &&
-           shape.pilot_spacing >= 2 && shape.air_bits > 0;
+           shape.pilot_spacing >= 2 && shape.air_bits > 0 && shape.air_bits <= kMaxOfdmAirBits;
+}
+
+std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
+                                   std::size_t air_bits) {
+    const Rung* rung = rungOfCode(code);
+    if (rung == nullptr || rung->waveform != Waveform::Ofdm) return std::nullopt;
+    const OfdmShape shape{.geometry = geometry,
+                          .modulation = rung->modulation,
+                          .pilot_spacing = pilotSpacing(geometry, *rung),
+                          .air_bits = air_bits};
+    if (!isValid(shape)) return std::nullopt;
+    return shape;
 }
 
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier) {
+    // Carrier and symbol congruent mod d: no sum to wrap, whatever d.
     const std::size_t d = shape.pilot_spacing;
-    return (carrier + d - data_symbol % d) % d == 0;
+    return carrier % d == data_symbol % d;
 }
 
 std::size_t dataSymbols(const OfdmShape& shape) {
     assert(isValid(shape));
     const auto bits = static_cast<std::size_t>(bitsPerSymbol(shape.modulation));
-    const std::size_t cells = (shape.air_bits + bits - 1) / bits;
+    const std::size_t cells = shape.air_bits / bits + (shape.air_bits % bits != 0 ? 1 : 0);
     std::size_t symbols = 0;
     for (std::size_t held = 0; held < cells; ++symbols)
         held += dataCells(shape, symbols);

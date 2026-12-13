@@ -29,24 +29,101 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The OFDM data frame's FER through the modem's own OFDM receiver (the M4 gate's measurement).
-add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/main.cpp)
+add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
+                        ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim)
 ultra_apply_standards(ofdm_fer)
-# Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs, and a
-# rung that is not OFDM is refused (exit 2).
+# Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs.
 add_test(NAME ofdm_fer_smoke COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
                                      --jobs 2 --require-fer 0.01)
-add_test(NAME ofdm_fer_refuses_a_robust_rung COMMAND ofdm_fer --rung 1 --snr-db 12)
-# A pilot spacing of 1 is refused (every cell a pilot); 0 (v1's rule), 2 and 32 run.
-add_test(NAME ofdm_fer_refuses_pilot_spacing_1 COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
-                                               --pilot-spacing 1)
-# Both refusals are the command line's (exit 2, the usage line), not a failure inside a run.
-set_tests_properties(ofdm_fer_refuses_a_robust_rung ofdm_fer_refuses_pilot_spacing_1 PROPERTIES
-                     PASS_REGULAR_EXPRESSION "usage: ofdm_fer" TIMEOUT 10)
+# A command line's exit code and output together: a refusal is the command line's (exit 2 with
+# the usage line), never a failure inside a run; an accepted boundary runs (exit 0) and its row
+# gives the input back exactly.
+function(ofdm_fer_expect name exit pattern)
+  string(JOIN "|" args ${ARGN})
+  add_test(NAME ofdm_fer_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer> "-DARGS=${args}"
+                   -DEXIT=${exit} "-DPATTERN=${pattern}"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+  set_tests_properties(ofdm_fer_${name} PROPERTIES TIMEOUT 90)
+endfunction()
+# --noise residual reads every frame with the residuals behind a 2.4 kHz filter, and its reading
+# rises above the LTS pair's (the skirts' distortion): the row's last column says so.
+ofdm_fer_expect(reads_the_residuals 0 "read 4/4, partial 0, [+][0-9.]+ dB \\|" --rung 5 --snr-db 20
+                --fading good --frames 4 --noise residual --if-filter 300,2700)
+ofdm_fer_expect(prints_no_residuals_for_another_noise 0 "\\| 1 \\| - \\|" --rung 5 --snr-db 30
+                --frames 1 --noise read)
+add_test(NAME ofdm_fer_appends_its_outcomes
+         COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer>
+                 -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_outcomes.csv
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_outcomes.cmake)
+set_tests_properties(ofdm_fer_appends_its_outcomes PROPERTIES TIMEOUT 120)
+# The paired analysis of those outcomes (tools/ofdm_fer/paired_outcomes.py) on crafted files.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME ofdm_fer_pairs_its_outcomes
+         COMMAND ${CMAKE_COMMAND} -DPYTHON=${Python3_EXECUTABLE}
+                 -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
+                 -DDIR=${CMAKE_CURRENT_BINARY_DIR}/paired_outcomes
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_paired.cmake)
+set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 60)
+set(usage "usage: ofdm_fer")
+ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
+# A pilot spacing of 1 is refused (every cell a pilot); 0 (the geometry's own), 2 and 32 run.
+ofdm_fer_expect(refuses_pilot_spacing_1 2 ${usage} --rung 5 --snr-db 30 --frames 1
+                --pilot-spacing 1)
+ofdm_fer_expect(refuses_an_unknown_noise 2 ${usage} --rung 5 --snr-db 12 --noise measured)
+# The IF filter: -6 dB edges with a 100 Hz transition, its skirts inside 0 Hz .. Nyquist.
+ofdm_fer_expect(refuses_a_reversed_filter 2 ${usage} --rung 5 --snr-db 12 --if-filter 2700,300)
+ofdm_fer_expect(refuses_a_filter_to_0_hz 2 ${usage} --rung 5 --snr-db 12 --if-filter 0,2700)
+ofdm_fer_expect(refuses_a_skirt_reaching_0_hz 2 ${usage} --rung 5 --snr-db 12
+                --if-filter 50,2700)
+ofdm_fer_expect(accepts_a_skirt_above_0_hz 0 "\\| 50[.]5-2700 Hz \\|" --rung 5 --snr-db 30
+                --frames 1 --if-filter 50.5,2700)
+ofdm_fer_expect(refuses_a_filter_narrower_than_its_skirts 2 ${usage} --rung 5 --snr-db 12
+                --if-filter 1250,1300)
+ofdm_fer_expect(refuses_a_filter_past_nyquist 2 ${usage} --rung 5 --snr-db 12
+                --if-filter 300,23950)
+ofdm_fer_expect(accepts_a_filter_below_nyquist 0 "\\| 300-23949[.]5 Hz \\|" --rung 5 --snr-db 30
+                --frames 1 --if-filter 300,23949.5)
+ofdm_fer_expect(gives_fractional_edges_back 0 "\\| 300[.]25-2700[.]125 Hz \\|" --rung 5
+                --snr-db 30 --frames 1 --if-filter 300.25,2700.125)
+# The SNR within [-60, 120] dB, the dial within the chirp's +-100 Hz, both given back exactly;
+# a frame at either end of the dial decodes.
+ofdm_fer_expect(refuses_an_snr_past_its_range 2 ${usage} --rung 5 --snr-db 500)
+ofdm_fer_expect(refuses_an_snr_just_above_120 2 ${usage} --rung 5 --snr-db 120.000001)
+ofdm_fer_expect(refuses_an_snr_just_below_minus_60 2 ${usage} --rung 5 --snr-db -60.000001)
+ofdm_fer_expect(accepts_an_snr_of_120 0 "\\| 120 \\| 1/1 \\|" --rung 5 --snr-db 120 --frames 1)
+ofdm_fer_expect(accepts_an_snr_of_minus_60 0 "\\| -60 \\| 0/1 \\|" --rung 5 --snr-db -60
+                --frames 1)
+ofdm_fer_expect(refuses_a_dial_past_100_hz 2 ${usage} --rung 5 --snr-db 12 --dial-hz 100.001)
+ofdm_fer_expect(refuses_a_dial_of_1e308 2 ${usage} --rung 5 --snr-db 12 --dial-hz 1e308)
+ofdm_fer_expect(decodes_at_a_dial_of_minus_100_hz 0 "\\| 1/1 \\|.*\\| -100 \\| 1 \\|" --rung 5
+                --snr-db 30 --frames 1 --dial-hz -100)
+ofdm_fer_expect(decodes_at_a_dial_of_100_hz 0 "\\| 1/1 \\|.*\\| 100 \\| 1 \\|" --rung 5 --snr-db 30
+                --frames 1 --dial-hz 100)
+ofdm_fer_expect(gives_a_fractional_dial_back 0 "\\| 7[.]3 \\| 1 \\|" --rung 5 --snr-db 30
+                --frames 1 --dial-hz 7.3)
+# The frame's own LTS noise reading decodes the smoke's frames too.
+add_test(NAME ofdm_fer_read_noise COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
+                                          --jobs 2 --noise read --require-fer 0.01)
 foreach(d IN ITEMS 0 2 32)
   add_test(NAME ofdm_fer_pilot_spacing_${d} COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
                                                     --pilot-spacing ${d} --require-fer 0.5)
+endforeach()
+# The d a row reports: the geometry's own (phy::pilotSpacing) without --pilot-spacing, 8 wideband
+# (64QAM R3/4) and 6 at 500 Hz (QPSK R1/2), and an explicit 5 when given.
+foreach(case IN ITEMS wide:13:0:8 narrow:5:0:6 wide:5:5:5)
+  string(REPLACE ":" ";" fields ${case})
+  list(GET fields 0 geometry)
+  list(GET fields 1 rung)
+  list(GET fields 2 asked)
+  list(GET fields 3 d)
+  add_test(NAME ofdm_fer_reports_d_${geometry}_${rung}_${asked}
+           COMMAND ofdm_fer --rung ${rung} --snr-db 30 --frames 1 --geometry ${geometry}
+                    --pilot-spacing ${asked})
+  set_tests_properties(ofdm_fer_reports_d_${geometry}_${rung}_${asked} PROPERTIES
+                       PASS_REGULAR_EXPRESSION "\\| design \\| ${d} \\|")
 endforeach()
 
 # The tone ACK through the modem's own receiver: FER over the window, and noise's false acceptances.
