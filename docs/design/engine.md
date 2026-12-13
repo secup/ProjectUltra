@@ -188,8 +188,12 @@ progress never decides it. Both receivers' events are published before the progr
 
 **The receiver's turn** (the answerer):
 1. Events are grouped by call generation and chirp start into one burst, closed by the event rx
-   marks `last` for that burst's settled shape, or by a closure deadline per geometry (a missed
-   `last` must not hold the ACK past the answer envelope). A lone control frame is no burst.
+   marks `last` for that burst's settled shape. rx owns the closure (Codex on #141): only it
+   knows a burst was found and which geometry it settled on (on rung 1 the one member's event is
+   the only one), so every found burst of the call ends in exactly one `last` event, all members
+   failed included, within a decision bound per geometry that rx publishes, and that bound is
+   counted in `answerLateness`. The engine never infers a burst from elapsed time; late evidence
+   for a closed burst makes no second ACK or rate reading. A lone control frame is no burst.
 2. DATA members of the call (data key, this epoch) go to `ArqReceiver::receive`; a duplicate still
    proves the rung. `decoded_at` is the settled shape's rung if any DATA member decoded.
 3. Exactly once per closed burst: `e = RungCommander::burst(chirp_air, mark, decoded_at)`.
