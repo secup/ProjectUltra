@@ -238,9 +238,11 @@ void CallControl::sent(const Sent& sent) {
     if (taken.exchange != exchange_) return;  // an ended exchange's: only the order is kept
     if (taken.kind == JobKind::Connect && state_ == CallState::Calling) {
         // The peer waits for the deaf-after the Connect announced, which may exceed the actual.
-        // A crossed wait already set keeps the later of the two.
+        // Its reading of the Connect's end is off by up to the guard either way, so its answer
+        // starts by 2 G + slack past that. A crossed wait already set keeps the later of the two.
         const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced_);
-        deadline_ = std::max(deadline_.value_or(0), hears + kReplyGuard + settings_.reply_slack);
+        deadline_ =
+            std::max(deadline_.value_or(0), hears + 2 * kReplyGuard + settings_.reply_slack);
         connect_end_ = sent.frame_end;
     }
     if (taken.kind == JobKind::ConnectAck && state_ == CallState::Answered) {
