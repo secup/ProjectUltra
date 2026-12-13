@@ -41,7 +41,7 @@ void packData(const DataHeader& header, std::span<const std::uint8_t> payload,
     const bool partial = payload.size() < dataCapacityBytes(content.size());
     content[0] = static_cast<std::uint8_t>(
         (header.last_of_turn ? kLastOfTurn : 0U) | (header.epoch_rebase ? kEpochRebase : 0U) |
-        (partial ? kPartial : 0U) | (header.move_epoch << kEpochShift));
+        (partial ? kPartial : 0U) | (static_cast<unsigned>(header.move_epoch) << kEpochShift));
     content[1] = static_cast<std::uint8_t>(header.seq >> 8);
     content[2] = static_cast<std::uint8_t>(header.seq);
     content[3] = static_cast<std::uint8_t>((header.index << kNibbleBits) | (header.count - 1));
