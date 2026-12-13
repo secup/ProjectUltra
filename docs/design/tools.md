@@ -132,14 +132,19 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,residual_read`: run is
   the invocation's own id, every input as given; a header starts a new file), so arms run on the
   same seeds can be compared frame by frame, not only as totals. A file that cannot be opened,
-  or holds another header, exits 4 before any frame and is left as it was; a write, flush or
-  close that fails exits 4. `residual_read` is 1 when the residuals covered at least one carrier.
+  or holds another header, exits 4 before the table's header and any frame, and is left as it
+  was; a write, flush or close that fails exits 4. The header is read through one stream and
+  closed before another appends (a stream that reads then writes needs a reposition between, C11
+  7.21.5.3; MSVC's runtime dropped the rows without one), in binary, so every platform writes LF.
+  `residual_read` is 1 when the residuals covered at least one carrier.
 - `tools/ofdm_fer/paired_outcomes.py --arms A B FILE...`: two noise arms of those files paired
   frame by frame (a frame is its setting and its seed). Per setting: both, A only, B only,
   neither. Per pool (geometry, channel, IF filter, dial, prior): the difference in decode rate
   with a 95 % interval as independent pairs and one resampling whole seeds (a seed's frames share
   bits, channel and noise across a run's SNRs and rungs; 10000 resamples, a fixed generator).
-  Another header, a short line, a frame given twice for one arm or held by one arm only exit 1.
+  Another header, a short line, a `decoded` or `residual_read` other than 0 or 1 (never counted
+  as a loss), a frame given twice for one arm or held by one arm only exit 1, naming the file and
+  line where there is one.
 - The frame is v1's production size: 2592 data cells at every modulation (QPSK 8 x 648 air bits,
   8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole bytes.
 - `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading

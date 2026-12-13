@@ -951,9 +951,10 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
     200 seeds a pool: wide AWGN 6 against 1, wide Good 2 against 0, 500 Hz Good 2 against 4;
     wide Poor 0 against 5 (-0.28 points, by seeds -0.56 to -0.06) and 500 Hz Poor 2 against 9
     (-0.39, -0.78 to -0.06), the floor's motion term. Behind a 2.8 kHz filter (100-2900 Hz,
-    wideband Good, the 300-2700 Hz rows' points and seeds, an earlier build): 1148 and 1149 of
-    1600 decoded, residuals and LTS reading; the same frames behind 300-2700 Hz, 712 and 531.
-    At 2.8 kHz the residuals find nothing to price. An earlier build's
+    wideband Good, the 300-2700 Hz rows' points and seeds, an earlier build, totals and not
+    paired counts): 1148 and 1149 of 1600 decoded, residuals and LTS reading; the same frames
+    behind 300-2700 Hz in that build, 712 and 531. At 2.8 kHz the residuals find nothing to
+    price; the paired counts above are this build's. An earlier build's
     oracle (model noise plus measured distortion, the model at the nominal carrier frequency)
     read 4.3, 13.9 and 25.2 dB; another build and dial, so not an equivalence: the same-build
     oracle arms (the bin's measured noise, noise plus independently measured distortion, the
