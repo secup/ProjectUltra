@@ -25,8 +25,9 @@ struct BandFilterSpec {
 };
 
 // The longest filter designed: the length grows to at most twice the Kaiser estimate, within
-// this, so a skirt under ~5 Hz at 48 kHz (60 dB) is refused and the response check's FFT (8 times
-// the taps, a power of two) stays at 2^19 points.
+// this, so a skirt under ~5 Hz at 48 kHz (60 dB) is refused. The response check's grid is at
+// least 8 times the taps (2^19 points at this length), refined to at most 2^22 points (32 MiB of
+// spectrum): a design, done once per geometry and cached, never in the audio callback.
 inline constexpr std::size_t kMaxBandFilterTaps = 65535;
 
 // A filter the designer can try: finite edges; a positive rejection; the lower skirt above 0 Hz,
@@ -43,7 +44,10 @@ std::optional<std::vector<float>> designBandFilter(const BandFilterSpec& spec);
 
 // An upper bound on the worst deviation of odd symmetric taps' response from the promise over every
 // frequency, not only a grid's: |H| - 1 in the flat band, |H| in the stopbands, their edges
-// included. The grid's worst plus the bound between its points (the response's curvature).
+// included. The grid's worst plus the bound between its points (the response's curvature). The
+// grid's own values come from a float FFT, so the bound holds to that FFT's rounding (~1e-7 of
+// the taps' sum here, against a 1e-3 promise), not exactly. Taps of odd length, symmetric, at
+// most kMaxBandFilterTaps (asserted).
 double bandFilterWorstError(std::span<const float> taps, const BandFilterSpec& spec);
 
 }  // namespace ultra::dsp

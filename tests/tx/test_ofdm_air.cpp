@@ -3,12 +3,15 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "base/units.hpp"
 #include "check.hpp"
 #include "dsp/analytic.hpp"
+#include "ofdm_frames.hpp"
 #include "phy/ofdm.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
@@ -17,34 +20,6 @@
 #include "tx/ofdm_peak.hpp"
 
 namespace ultra::tx {
-
-namespace {
-
-constexpr OfdmPeakControl kClip{.clip_ratio = 1.4, .iterations = 4, .unit_data_gain = true};
-
-// A frame of `modulation` on `geometry`, its air bits a fixed pattern, as phy builds it.
-struct BuiltFrame {
-    phy::OfdmTables tables;
-    std::vector<std::uint8_t> air;
-    std::vector<float> samples;
-};
-
-BuiltFrame builtFrame(const phy::OfdmGeometry& geometry, Modulation modulation) {
-    constexpr std::size_t kAirBits = std::size_t{8} * 300;
-    BuiltFrame out{
-        .tables = phy::ofdmTables({.geometry = geometry,
-                                   .modulation = modulation,
-                                   .pilot_spacing = geometry == phy::kNarrowOfdm ? 6U : 8U,
-                                   .air_bits = kAirBits}),
-        .air = std::vector<std::uint8_t>(kAirBits / 8),
-        .samples = {}};
-    for (std::size_t i = 0; i < out.air.size(); ++i)
-        out.air[i] = static_cast<std::uint8_t>(i * 37U + 11U);
-    phy::ofdmModulate(out.tables, out.air, 0.1, out.samples);
-    return out;
-}
-
-}  // namespace
 
 // tx.md, built exactly before the filter: the LTS pair untouched, every data symbol's CP its
 // body's end, sample for sample, on both geometries.
@@ -174,6 +149,40 @@ Heard heard(const std::vector<float>& audio) {
     return out;
 }
 
+// The chirp as sync measures it, at its true place through rx's analytic filter, against the
+// plateau tx reports and against the PEP itself.
+void checkChirpLevel(const phy::OfdmGeometry& g, sync::ChirpOrder order,
+                     const OfdmKeyDown& key_down, const Heard& rx) {
+    constexpr double kPep = 0.5;
+    // Its power at
+    // the plateau the metadata reports, within the two filters' ripple (0.1 % each in
+    // amplitude: 0.4 % in power).
+    const double plateau = key_down.chirp_amplitude * kPep;
+    const double power =
+        sync::chirpPower(rx.analytic,
+                         {.start = static_cast<double>(key_down.chirp_start + rx.delay),
+                          .cfo_hz = 0.0,
+                          .order = order},
+                         ofdmChirp(g), 0.0);
+    CHECK_NEAR(power / (plateau * plateau), 1.0, 4e-3);
+    // Codex on 862073ab: the chirp's level against the PEP itself, not only against the reported
+    // plateau. The chirp sets the key-down's peak (its own filtered overshoot where each sweep
+    // ramps), so its plateau sits a per-geometry constant under the PEP, whatever the payload. In
+    // dB, TX alone (the reported plateau, from the 4x reading) and through rx's analytic filter
+    // (sync's meter) apart.
+    const double tx_db = 20.0 * std::log10(key_down.chirp_amplitude);
+    const double heard_db = 10.0 * std::log10(power / (kPep * kPep));
+    // The budget: sync's meter may itself bias its mean by 4 sigma / sqrt(200), 0.085 dB at 0 dB
+    // and above (test_chirp_level.cpp), and the chirp's level lands one for one on every channel
+    // SNR reading; tx stays inside it. Measured (deterministic, no noise): -0.0075 dB wideband,
+    // -0.026 dB at 500 Hz since the band covers the ramps' spread (it was -0.107).
+    constexpr double kBudgetDb = 0.085;
+    const double expected_db = g == phy::kNarrowOfdm ? -0.026 : -0.0075;
+    CHECK(std::abs(tx_db) <= kBudgetDb && std::abs(heard_db) <= kBudgetDb);
+    CHECK_NEAR(tx_db, expected_db, 0.005);
+    CHECK_NEAR(heard_db, expected_db, 0.005);
+}
+
 void checkLayout(const phy::OfdmGeometry& g, sync::ChirpOrder order,
                  const std::vector<float>& taps) {
     constexpr double kPep = 0.5;
@@ -199,18 +208,8 @@ void checkLayout(const phy::OfdmGeometry& g, sync::ChirpOrder order,
     CHECK(correlation(on_key_down, on_its_own, 0) > 0.99999);
     CHECK(correlation(on_key_down, on_its_own, -1) < 0.999);
     CHECK(correlation(on_key_down, on_its_own, 1) < 0.999);
-    // The chirp as sync measures it, at its true place through rx's analytic filter: its power at
-    // the plateau the metadata reports, within the two filters' ripple (0.1 % each in
-    // amplitude: 0.4 % in power).
     const Heard rx = heard(key_down.samples);
-    const double plateau = key_down.chirp_amplitude * kPep;
-    const double power =
-        sync::chirpPower(rx.analytic,
-                         {.start = static_cast<double>(key_down.chirp_start + rx.delay),
-                          .cfo_hz = 0.0,
-                          .order = order},
-                         ofdmChirp(g), 0.0);
-    CHECK_NEAR(power / (plateau * plateau), 1.0, 4e-3);
+    checkChirpLevel(g, order, key_down, rx);
     // The PEP read independently: rx's analytic envelope at the sample rate, never above the
     // 4-times-oversampled reading G was set from, and within the sample grid's loss of it.
     double largest = 0.0;

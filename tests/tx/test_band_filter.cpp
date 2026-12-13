@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -88,6 +89,9 @@ ULTRA_TEST(theBandFilterKeepsSixtyDbBetweenItsGridPoints) {
                           worstOver(*taps, band.flat_low_hz, band.flat_high_hz, 2.0, true),
                           worstOver(*taps, stop_high, nyquist, 2.0, false)});
         CHECK(worst <= limit);
+        // The checker's bound holds what it bounds: never under the sampled worst (Codex on
+        // 862073ab), the float FFT's rounding aside.
+        CHECK(worst <= bandFilterWorstError(*taps, band) + 1e-7);
     }
 }
 

@@ -130,8 +130,13 @@ which comes in its own tools PR; not yet on the air.
     calibration a remote peer cannot have.
 - **One in-band filter** over the whole key-down, LTS and chirp included, as a radio's own filter
   treats it (`tx/band_filter.hpp`): linear phase; flat within 10^(-60/20) over the chirp's band
-  joined to the frame's (the outer carriers' centres widened by half a spacing: bins 3..61
-  wideband, 54..74 at 500 Hz); 60 dB down beyond a 100 Hz transition, everywhere, not only on a
+  widened by its ramps' spread (1 / ramp_s, 100 Hz) joined to the frame's (the outer carriers'
+  centres widened by half a spacing: bins 3..61 wideband, 54..74 at 500 Hz): 117.2-2882.8 Hz
+  wideband, where the carriers set it, and 1150-1850 Hz at 500 Hz, where the chirp's ramps do.
+  Cut at the sweep's own ends (1250-1750), the filtered chirp overshot 1.2 % where each sweep
+  ramps and, setting the key-down's peak, put its plateau 0.107 dB under the PEP, beyond the
+  0.085 dB sync's meter allows itself (Codex on 862073ab); with the ramps inside, -0.026 dB
+  (wideband -0.0075 dB), pinned in `test_ofdm_air.cpp`. 60 dB down beyond a 100 Hz transition, everywhere, not only on a
   grid (dsp bounds the response between its points; Codex on e094c995). Its support (about ±890
   samples, against CPs of 96 and 192) is the key-down's precursor before the chirp and its tail
   after the last symbol, and counts against sync's chirp-gap guard budget (above). It reaches
@@ -198,9 +203,11 @@ which comes in its own tools PR; not yet on the air.
   made before the channel and depends on each symbol's crest; a flat fade scales signal and
   clipping error together and leaves their ratio alone, so what fading changes is what the
   decoder makes of a given ratio. To measure, not to assume (Codex on e094c995).
-- **The receiver does not see the clipping noise.** Pilots and the LTS are exact, so rx's noise
-  readings (the LTS pair's difference, the pilots' residuals) hold the channel's noise only, and
-  its LLRs are overconfident where the clip noise is comparable: the dense rungs near their
+- **The receiver does not see the clipping noise.** Pilots and the LTS are exact before the
+  filter, so rx's noise readings (the LTS pair's difference, the pilots' residuals) hold no clip
+  noise. They are not the channel's noise alone either (Codex on 862073ab): the filter mixes data
+  into them across the joins, and sync error and fading enter them too. Where the clip noise is
+  comparable, rx's LLRs are overconfident: the dense rungs near their
   operating SNR. The FER shifts include that loss without splitting it out; rx measures the split
   (an oracle-noise arm) and, if it matters, reads a decision-directed noise term on the data
   cells (also the honest form on air, where the PA adds its own distortion).

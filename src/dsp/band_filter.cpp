@@ -1,6 +1,7 @@
 #include "dsp/band_filter.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -71,6 +72,7 @@ constexpr std::size_t kMaxResponseGrid = std::size_t{1} << 22U;
 // two, at least 8 times the taps) until the margin is a tenth of the promise, up to
 // kMaxResponseGrid.
 double bandFilterWorstError(std::span<const float> taps, const BandFilterSpec& spec) {
+    assert(taps.size() % 2 == 1 && taps.size() <= kMaxBandFilterTaps);
     const double limit = std::pow(10.0, -spec.stopband_db / 20.0);
     const double curvature = curvatureBound(taps);
     const auto margin = [&](std::size_t points) {

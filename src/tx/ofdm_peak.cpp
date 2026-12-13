@@ -72,9 +72,11 @@ void clipAndProject(const Symbol& symbol, float level, bool unit_gain,
         power += static_cast<double>(std::norm(symbol.wanted[bin]));
     }
     if (unit_gain && power > 0.0) {
-        // A clip at a positive level keeps every sample's phase and some of its magnitude, so the
-        // data cells' projection on what was sent cannot vanish (Codex on e094c995: no silent
-        // skip).
+        // A diagnostic, not a proof (Codex on 862073ab): the clip keeps each sample's phase, so the
+        // clipped signal correlates positively with the whole symbol it clipped; the projection
+        // here is on the original data cells alone, after pilots are restored and over passes,
+        // which that identity does not cover. No supported payload has failed it; it is never
+        // skipped silently.
         assert(std::abs(cross) > 0.0);
         const auto inverse = static_cast<Complex>(power / cross);
         for (std::size_t c = 0; c < geometry.carriers; ++c) {
