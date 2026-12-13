@@ -147,9 +147,7 @@ std::vector<std::uint8_t> sealedData(std::uint16_t seq, std::span<const std::uin
                                      std::uint32_t key, const fec::Codec& codec,
                                      const fec::CodeSpec& spec) {
     std::vector<std::uint8_t> content(wire::contentBytes(spec.info_bits / 8));
-    wire::DataHeader header{};  // only the seq differs between the frames compared
-    header.seq = seq;
-    wire::packData(header, payload, content);
+    wire::packData({.seq = seq, .epoch_rebase = false, .move_epoch = 0}, payload, content);
     std::vector<std::uint8_t> block(spec.info_bits / 8);
     wire::sealInfoBlock(content, key, block);
     std::vector<std::uint8_t> air(spec.air_bits / 8);
