@@ -328,9 +328,15 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   a certain reception): a frame the link has acknowledged comes no more, and its readings would only
   push a lost member's out. Another frame's held reception stays, however much the two share.
 - **A held reception ages out** (Codex on #135, link's horizon from win dev).
-  - **After kMaxSends bursts.** It goes once `kMaxSends` (10, base/arq_limits.hpp) later bursts
-    of its shape have had their every event (`noteBurst`). While a frame is unacknowledged every
-    burst carries it, holes first, so by then the reception is at most the oldest of 11 copies.
+  - **After kMaxSends bursts.** It goes at the `kMaxSends`-th (10, base/arq_limits.hpp) closure
+    of a burst of its shape counted from its own burst's, inclusive (a hold is taken before its
+    burst closes; `noteBurst`). While a frame is unacknowledged every burst carries it, holes
+    first, so a frame sent kMaxSends times has had them all by then.
+  - **Only a burst proven its shape counts** (Codex on #140): one a frame of which decoded at that
+    shape. A chirp whose frame decoded as a control frame carried no copy of anything, and one
+    nothing decoded under may have been anything; counting them, nine control frames pushed a
+    lost member's copy out before its retry. A hold from a burst not proven ages from the next
+    proven one, one burst longer.
   - **Before the seq wraps.** It goes after half the data seq space of decoded frames (32,768,
     `noteDecoded`). Within a call the seq comes round only after every seq between has been
     acknowledged, so no hold survives the wrap to meet a later frame of its seq: under the head
@@ -524,7 +530,10 @@ through a card 200 ppm slow, under a window of four, with the new session starte
 member is reported (its fourth place still to be read): the new peer's three bursts through a
 card 200 ppm fast give the events and bytes a fresh receiver gives, and its ratio after each
 burst within 1e-7 (fails when the old line reaches the new model).
-`tests/rx/test_burst_joins.cpp`: a DQPSK burst of four sent twice at -5 dB, under an UpDown or a
+`tests/rx/test_burst_joins.cpp`: a data frame refused at -5.5 dB still joins its retry after nine
+decoded control frames or nine decoded one-member data bursts between them, and not after ten
+(the old count aged it on every chirp and failed the control frames' case); a DQPSK burst of four
+sent twice at -5 dB, under an UpDown or a
 DownUp chirp, alone or beside the other order's lone frame: every member the first burst lost
 joins its first copy and decodes, and only a frame decoded alone leaves its copy held (the
 members failed under 3 copies per shape);
@@ -564,8 +573,8 @@ frame agrees, at |t| 0.10, 0.05 or 0.01, are never released, and a copy at mean 
 is (200 trials).
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a held reception goes at the
-kMaxSends-th later burst of its shape and not before, bursts of another shape leave it, and one
-held later ages from then; none outlives 32,768 decodes; a join takes the matching held
+kMaxSends-th burst of its shape counted from its own and not before, bursts of another shape
+leave it, and one held later ages from its own burst; none outlives 32,768 decodes; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,
 whose capacity is its own (an epoch keeps the capacity it was given), and forgetEpochsBefore drops
 the earlier epochs; a decoded codeword releases its held copies and no other; a provisional hold

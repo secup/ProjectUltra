@@ -191,7 +191,10 @@ bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
     const bool done = advance(candidate, ended, events);
     if (done && events.size() > before) {
         events.back().last = true;
-        if (namedBurst(candidate)) combiner_.noteBurst(candidate.member_shape);
+        // Only a burst proven its shape ages that shape's holds (Codex on #140): a chirp whose
+        // frame decoded as a control frame, or that nothing decoded under, carried no copy anyone
+        // can count on.
+        if (candidate.burst_proven) combiner_.noteBurst(candidate.member_shape);
     }
     return done;
 }

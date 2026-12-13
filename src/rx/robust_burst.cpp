@@ -46,6 +46,7 @@ void RobustReceiver::openBurst(Candidate& candidate, const RxEvent* decoded) {
     if (decoded != nullptr &&
         !sameShape({.modulation = decoded->modulation, .code = decoded->code}, member))
         return;
+    candidate.burst_proven = decoded != nullptr && namedBurst(candidate).has_value();
     candidate.members = candidate.burst_members;
 }
 
@@ -113,6 +114,7 @@ std::optional<RxEvent> RobustReceiver::readMember(Candidate& candidate, bool end
     RxEvent event = attempt(candidate, candidate.member_shape, member);
     event.member = member;
     if (event.kind == RxEventKind::FrameDecoded) {
+        candidate.burst_proven = true;
         const auto start = history_start_ + static_cast<SampleTime>(std::floor(first)) -
                            static_cast<SampleTime>(analytic_.delaySamples());
         occupied_.push_back({.start = start, .end = start + memberSpan(candidate)});
