@@ -230,8 +230,13 @@ at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
   present Costas sync (29) or the least chirp-like of the other Welch cuts (18). A candidate
   test, level-free and from the sweep alone: a chirp's correlation comes from the whole sweep, so
   its pieces (the sweep cut in M) each carry about 1/M of it, coherently; a tone's comes from
-  one piece. The threshold on the largest piece's share would come from the pieces' noise law,
-  with the design channel's fading over 0.5 s; not yet measured.
+  one piece. Measured (8, 16 or 32 pieces, amplitude or energy; 100 chirps per case from AWGN
+  -18 to ITU Poor 30 dB at -90..+90 Hz, against the false ones of 300 ACK-like bursts at 5-30 dB):
+  it does not separate. Fading spreads a true sweep's correlation unevenly too, and the best cut
+  (8 pieces, energy) puts the largest true share at 0.49 with 44 of 83 false above it. The next
+  candidate is the window's own SNR: on a true chirp S * TB follows TB rho / (1 + rho) times the
+  share of the strongest path, so a window holding far more than the noise floor (measured, never
+  a level) whose chirp explains 2 % of it is something else on the air.
 
 ## Tests
 
