@@ -83,8 +83,9 @@ One object per received stream. Each `push`:
    chirp ends: two sweep spacings after the up sweep's start, plus the analytic filter's delay and
    the detection's fraction of a sample.
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
-   symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes its residual CFO
-   itself (docs/design/phy.md).
+   symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes the residual CFO
+   its symbols show when it stands out of its noise (`ResidualCfo::Significant`,
+   docs/design/phy.md).
 4. **Measure.** The carrier SNR is the frame's own (signal per used bin over its noise bins): its
    quality, the transmitter's distortion included. The channel SNR is the chirp's power
    (`sync::chirpPower`) over the channel's noise in 3 kHz, read in the chirp's silent gaps
@@ -94,8 +95,8 @@ One object per received stream. Each `push`:
    ends the candidate with `FrameDecoded`.
 6. **Recover.** Each hypothesis is bounded and stays only while its measured win rate pays its
    CPU (below), in this order:
-   1. a DPSK frame refused after removing a residual CFO is decoded once more at the chirp's own
-      CFO;
+   1. a refused DPSK frame is decoded once more at the other CFO: the chirp's own when the
+      residual was removed, the residual's when the frame showed one too weak to stand out;
    2. a refused frame is joined with the earlier refused receptions of the same shape it matches
       (`rx::CopyCombiner`), and held for the next ones at once when that fails too: provisionally,
       until every shape has refused the frame.
@@ -226,14 +227,22 @@ trimmed in amortised blocks, so it holds at most twice that: about 12 s with 3.5
 
 ## Recovery: the chirp's CFO
 
-DPSK removes the residual CFO its own symbols show (z^M, docs/design/phy.md): on multipath the
+DPSK reads the residual CFO its own symbols show (z^M, docs/design/phy.md): on multipath the
 chirp's CFO carries a phantom of up to 2.4 Hz (Moderate) or 4.8 Hz (Poor), which the residual
 takes out. At a low SNR the reading is noise anywhere in the unambiguous range (+-5.9 Hz for
 DQPSK) and turns every step by up to its decision margin; no gate on the reading alone serves
-both cases (phy.md's table). The CRC does: a refused frame is read once more at the chirp's CFO,
-and kept only if it decodes. One extra decode, on DPSK frames that failed and had a residual.
+both cases (phy.md's table). The first reading removes it only when it is significant; the CRC
+judges the rest: a refused frame is read once more at the other CFO (`ResidualCfo::Keep` after a
+removal, `ResidualCfo::Remove` after a residual the test doubted) and kept only if it decodes.
+One extra decode on every refused DPSK frame, as when the residual was always removed and the
+retry kept to the chirp. A refused frame is held as first read (Recovery: joined receptions).
 
-`frame_probe sim`, 20 frames per shape and point, seed 5, without and with the recovery:
+Single frames decode exactly as before (DQPSK R1/4 data, 90 frames per point, both ways):
+AWGN -4.5 / -4 / -3.5 dB 5 / 39 / 81, ITU Good -4 / -2 / 0 dB 43 / 61 / 74, Moderate
+-4 / -2 / 0 / 2 dB 20 / 50 / 74 / 87, Poor -4 / -2 / 0 / 2 dB 10 / 52 / 79 / 90.
+
+When the retry kept to the chirp after an always-removed residual (`frame_probe sim`, 20 frames
+per shape and point, seed 5, without and with it):
 
 | Channel | DQPSK | DBPSK fast connect | DBPSK control |
 | --- | --- | --- | --- |
@@ -253,33 +262,97 @@ tones', per DPSK carrier step the 2 or 4 steps'), and a new refused reception ad
 of the same shape that matches it: the receptions' noise is independent, so their likelihoods
 multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's four bits share.
 
-- **Match:** z = sum(t_a t_b) / sqrt(sum(t_a^2 t_b^2)), t = tanh(LLR / 2). Independent codewords
-  give z ~ N(0, 1); a match needs z > 3.72 (a 1e-4 tail). Two receptions each 3 dB under a
-  rate-1/4 code's threshold give z near 6.6 over 1296 bits.
-- **Frames that share structure match too.** Two Connects of one pair that differ only in seq
-  agree on 896 of 1296 air bits (the fixed fields, whitened the same, and the systematic bits'
-  repeats); a different caller, 885. Their z is about 0.38 of a true copy's: over 200 trials per
-  mean |LLR|, a seq-differing Connect matched 23 at 0.45 (two-copy threshold), 169 at 1 and all at
-  4. A match only proposes a join and the CRC judges it, but a foreign copy in a join dilutes it:
-  two true copies at 0.45 decoded 4 of 60, and 0 of 60 with a seq-differing third.
+- **Match** (`sameCodeword`): with t = tanh(LLR / 2), S = sum(t_a t_b) and M = sum(t_a^2 t_b^2),
+  two conditions. z = S / sqrt(M) > 3.72: independent codewords give z ~ N(0, 1), so a 1e-4 tail
+  (two receptions each 3 dB under a rate-1/4 code's threshold give z near 6.6 over 1296 bits). And
+  S >= f M, an identity test: calibrated soft bits agree with their codeword's bit with probability
+  (1 + |t|) / 2, so two receptions of one codeword give E[S] = M, and two of codewords sharing a
+  fraction f of their bits give (2f - 1) M; f M is the midpoint.
+- **Frames that share structure are not copies** (Codex on #133). Frames of one call with the same
+  payload differ in the seq (first) and the CRC (last): their codewords share every air bit that
+  carries an information bit and about half the parity, f = s + (1 - s) / 2 with s the code's
+  systematic share (`fec::Codec::systematicAirBits`, `relatedAgreement`): 0.747 for the R1/4 data
+  frame, 0.750 at R1/2. That holds only on average over differences. Whitening, CRC and code are
+  linear, so two such frames share a fraction set by their difference alone, whatever the payload;
+  measured through wire's packing and sealing (Codex on #133), seq a/a+1 for every carry length and
+  seqs 0-15 pairwise share 0.70-0.74 at both rates, but 63/64 and 16383/16384 share 0.83-0.85:
+  their 7 and 14 flipped bits are a pattern one constituent encoder absorbs. Two Connects of one
+  pair that differ only in seq agree on 896 of 1296 air bits (0.69). The z test
+  alone took them for copies: a seq-differing Connect matched 23 of 200 at mean |LLR| 0.45, 169 at
+  1 and all at 4, and the release dropped a same-payload frame's only held copy when its neighbour
+  decoded. A foreign copy in a join dilutes it: two true copies at 0.45 decoded 4 of 60, and 0 of
+  60 with a seq-differing third. A test of identity against the calibrated mean M alone (S within
+  3.72 spreads of M) cost joins on fading, where DPSK's soft bits are overconfident (phy.md,
+  Open): ITU Moderate -3 dB 32 -> 30, Poor -3 dB 38 -> 35 of 48; the midpoint passes a copy
+  overconfident by up to 1 / f.
+- **A join is tentative, a release is proven** (Codex on #133). Under the midpoint, weak
+  receptions pass on z alone (M under (3.72 / f)^2, about 25), where a related frame's cannot be
+  told from a copy: two Connects sharing 896 bits, read at |LLR| 0.77 and agreeing on 715 bits
+  (about 3 % of such pairs), pass both tests; and a 0.85 frame is no further than 2.7 spreads below
+  the midpoint at M = 400. A join's mistake costs dilution and the CRC judges it, so the join keeps
+  the midpoint. A release cannot be undone, so it takes only a reception proven to be the decoded
+  codeword (`provenSameCodeword`): S at least f M + 3.72 sqrt(M), 3.72 spreads past what a
+  codeword sharing (1 + f) / 2 of its bits gives, halfway to a copy (0.873; every measured
+  frame of one call shares less). The receptions a decoded join used go the same way, not all
+  at once: one too weak to prove itself (M under (3.72 / (1 - f))^2, about 216, more when its soft
+  bits are overconfident) stays held until its epoch's capacity pushes it out, and answers a later
+  copy (a resend for a lost ACK decodes again). On the join matrix below the release changes
+  nothing, kept or forgotten (no frame there comes a third time). The root fix is wire's: a
+  whitening that differs with the frame's head makes distinct frames' codewords independent.
 - **Held receptions join only within their acceptance.** Each `setAcceptance` opens an epoch, and
   a frame takes the epoch of the acceptance in force at its chirp. Its refused readings join, and
   count against the 3 per shape, only within that epoch: frames refused while the station expected
   something else (an ended call) only dilute the next exchange's. A frame refused late, after the
   acceptance changed, still holds under its own epoch (Codex found the call-time cut missed it).
-  An epoch no pending or future frame can belong to is forgotten. Open (Codex): a station that
-  stays idle keeps one acceptance, so a failed call's refused Connects can join the same caller's
-  next call (a new seq; the two agree on 896 of 1296 air bits). The CRC judges, but a joined decode
-  can return the OLD Connect, CRC and all. Only a caller is protected: it checks the seq of what
-  answers it. An idle answerer has no seq to compare, so it would answer the old call, and the
-  caller, now on the new seq, ignores that answer until the answerer hears the new Connect as a
-  renewed call. Measured with two real sealed Connects differing only in seq through the idle
-  acceptance (16-FSK long, copies at -16 to -14 dB, 108 pairs): no join decoded, to either seq
-  (under 2.8 % at 95 %); identical copies, the control, 28 of 108. Such a join is lost, not
-  wrong: its cost is the dilution above, and a retry that changes any byte gets no combining.
-- **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
-  after four Connects is the operator's to retry); one extra decode per refused shape, only when
-  something matches. The CRC judges every decode.
+  An epoch no pending or future frame can belong to is forgotten, and a new session
+  (`newSession`) opens one at its start whatever the acceptance: a call renewed by the same peer
+  under an unchanged acceptance joins nothing of the call before (Codex on #133). A station that
+  stays idle keeps one acceptance, so a failed call's refused Connects meet the same caller's next
+  call (a new seq): agreeing on 0.69 of their air bits, under the Connect code's midpoint 0.744,
+  they are no longer taken for copies. Measured before the identity test, with two real sealed
+  Connects differing only in seq through the idle acceptance (16-FSK long, copies at -16 to -14
+  dB, 108 pairs): no join decoded, to either seq (under 2.8 % at 95 %); identical copies, the
+  control, 28 of 108.
+- **Bounds:** 3 held receptions per shape and epoch (each further copy adds less, and a call not
+  through after four Connects is the operator's to retry); under a burst expectation, 3 per member
+  the burst may carry (`CopyCombiner::setCapacity`, kHeldCopies x W): a resent burst repeats every
+  member in one epoch, and with 3 the fourth member's reading pushed the first's out, so member 0
+  never joined. One extra decode per refused shape, only when something matches. The CRC judges
+  every decode.
+- **A decoded frame releases its copies.** A frame that decodes re-encodes its codeword and drops
+  every held reception proven to be it (`forgetCopiesOf`, the release above, with the codeword as
+  a certain reception): a frame the link has acknowledged comes no more, and its readings would only
+  push a lost member's out. Another frame's held reception stays, however much the two share.
+- **Held at the chirp's CFO unless the frame proves otherwise.** DPSK removes a residual CFO only
+  when it stands out of its noise (docs/design/phy.md), so a frame at the floor is held as read at
+  the chirp's CFO: held at a residual that was noise, a copy joined degraded (34 of 48 joined at
+  -5 dB with the capacity fix alone, 48 with both).
+
+A DQPSK R1/4 data burst of four sent twice bit for bit, the second burst's members decoded (of
+48, 12 seeds; the first burst's own decodes in brackets), v2 (3 copies per shape, residual always
+removed) against capacity, release and the significant residual (z match), and with the
+identity test (the midpoint), the release's protection for frames that share a payload:
+
+| Channel | v2 | z match | Identity |
+| --- | --- | --- | --- |
+| AWGN -5.5 dB (0) | 0 | 48 | 48 |
+| AWGN -5 dB (0) | 0 | 48 | 48 |
+| AWGN -4.5 dB (1) | 1 | 47 | 47 |
+| ITU Good -3 dB (31) | | 33 | 33 |
+| ITU Good -1 dB (43) | | 37 | 37 |
+| ITU Moderate -3 dB (16) | 26 | 32 | 31 |
+| ITU Moderate -1 dB (35) | 34 | 34 | 34 |
+| ITU Poor -3 dB (12) | 23 | 38 | 36 |
+| ITU Poor -1 dB (34) | 41 | 40 | 40 |
+
+Of the 36 at Poor -3 dB, 13 decoded alone and 23 joined (the 12 first-burst decodes are the
+first burst's own). Joining is not better everywhere: Poor -1 dB lost one against v2 (41 -> 40).
+
+Under 3 copies per shape every hold pushed out the copy the next member needed. A frame decoded
+alone has no copy to join: at -4.5 dB the 48th was decoded in the first burst. The two-copy floor
+on AWGN, 640 members per point: -7 / -6.5 / -6 / -5.5 / -5 dB joined and decoded 1 / 65 / 392 /
+624 / 639, none alone; half at -6.1 dB against one copy's -4.0, 2.1 dB of the 3 dB that coherent
+combining would give (differential detection's noisy reference loses the rest).
 - **Only refused frames stay held.** A frame that decodes as its longer shape was first misread as
   each shorter one, and a chirp found inside a decoded frame is its payload: kept, their readings
   would push real copies out (3 per shape). Measured: a DBPSK control frame at -8 dB, sent again
@@ -410,9 +483,10 @@ that span's end plus decisionLag() (deciding before the last shape fails it); tw
 the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
 A frame's event has come by its last symbol's end plus decisionLag(), for both shapes at two
 offsets within a step (removing the step from the lag fails it). One 16-FSK frame sent three
-times at -15 dB decodes at its second copy joined with the first; with a new acceptance from the
-second copy's chirp, set before the stream, while the first copy is pending or at the second's
-chirp, it decodes at the third, joined with the second only.
+times at -15 dB decodes at its second copy joined with the first, and at its third joined with
+the first again (too weak to be proven, it stayed held); with a new acceptance from the second
+copy's chirp, set before the stream, while the first copy is pending or at the second's chirp, it
+decodes at the third only, joined with the second only.
 Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
 already reported, it never decreases, and it passes every frame once the stream goes on.
 `tests/rx/test_ack_receiver.cpp`: an ACK at six places across its 1.5 s window decodes, timed
@@ -436,6 +510,12 @@ through a card 200 ppm slow, under a window of four, with the new session starte
 member is reported (its fourth place still to be read): the new peer's three bursts through a
 card 200 ppm fast give the events and bytes a fresh receiver gives, and its ratio after each
 burst within 1e-7 (fails when the old line reaches the new model).
+`tests/rx/test_burst_joins.cpp`: a DQPSK burst of four sent twice at -5 dB: every member the
+first burst lost joins its first copy and decodes, and only a frame decoded alone leaves its copy
+held (the members failed under 3 copies per shape);
+a first burst 14 dB under the second is refused and held, and the second's members, decoded
+alone, release it; with a new session between the two bursts (the acceptance unchanged), no member
+of the second joins the first's.
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
 decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose
@@ -460,8 +540,14 @@ its chirp's start within 1.5 samples (link's end of the burst is counted from it
 `tests/rx/test_data_shape.cpp`: every robust rung's data shape is a code fec builds, in whole
 symbols, at exactly the rung's rate, with the table's sizes and lengths.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
-and never match; receptions at the two-copy threshold always match; a join takes the matching held
+and never match; receptions at the two-copy threshold always match; real codewords of frames that
+share a payload, sealed by wire, never come halfway to a copy; a decoded frame releases every reading of itself at mean |LLR| 2 and 4
+and none of a frame sharing 60 % of its bits, by their ids, and a join takes the frame's own copies
+and not that frame's (200 trials each); two weak related receptions agreeing on 715 of 1296 bits
+pass the join's test and not the release's (714 pass neither), and such a held reception survives
+its neighbour's release while a strong copy goes; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,
-whose capacity is its own, and forgetEpochsBefore drops the earlier epochs; a provisional hold
+whose capacity is its own (an epoch keeps the capacity it was given), and forgetEpochsBefore drops
+the earlier epochs; a decoded codeword releases its held copies and no other; a provisional hold
 joins at once, pushes no confirmed copy out, joins no more once forgotten, and confirmed pushes the
 oldest out (confirm without the capacity rule fails it).

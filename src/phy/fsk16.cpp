@@ -91,7 +91,11 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
     }
     const auto count = static_cast<double>(heard);
     const double mean = heard > 0 ? sum / count : 0.0;
-    if (mean <= 0.0) return {.noise_per_bin = 0.0, .signal_per_bin = 0.0, .residual_cfo_hz = 0.0};
+    if (mean <= 0.0)
+        return {.noise_per_bin = 0.0,
+                .signal_per_bin = 0.0,
+                .residual_cfo_hz = 0.0,
+                .residual_estimate_hz = 0.0};
     // The FFT's own rounding is noise too: a noiseless frame still gives finite soft bits.
     const double eps = std::numeric_limits<float>::epsilon();
     noise =
@@ -107,8 +111,10 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
                       std::span(symbols_.metric).subspan(k * kFsk16Tones, kFsk16Tones));
     }
     softBits(symbols_, llrs);
-    return {
-        .noise_per_bin = noise, .signal_per_bin = law.a2 + law.v - noise, .residual_cfo_hz = 0.0};
+    return {.noise_per_bin = noise,
+            .signal_per_bin = law.a2 + law.v - noise,
+            .residual_cfo_hz = 0.0,
+            .residual_estimate_hz = 0.0};
 }
 
 // A symbol the span does not hold, or not heard, leaves its energies at 0: no evidence either way.

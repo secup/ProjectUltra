@@ -33,13 +33,13 @@ void robustModulate(Modulation modulation, std::span<const std::uint8_t> air, st
                     double amplitude, std::vector<float>& audio);
 
 // A robust frame to read: its modulation, its first symbol in the analytic span, the CFO to mix
-// it down by, whether DPSK also removes the residual its own symbols show (16-FSK has none), and
+// it down by, how DPSK treats the residual its own symbols show (16-FSK has none), and
 // the symbol stride in the receiver's samples: the sender's 1024 at the session's clock ratio.
 struct RobustRead {
     Modulation modulation;
     double first;
     double cfo_hz;
-    ResidualCfo residual = ResidualCfo::Remove;
+    ResidualCfo residual = ResidualCfo::Significant;
     double stride = static_cast<double>(kRobustSymbolSamples);
 };
 

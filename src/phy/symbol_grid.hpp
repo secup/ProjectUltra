@@ -32,15 +32,17 @@ inline bool heardSymbol(std::span<const dsp::Complex> samples) {
     return std::ranges::any_of(samples, [](dsp::Complex x) { return x != dsp::Complex{}; });
 }
 
-// Whether a demodulator removes the residual CFO the frame's own symbols show beyond the CFO it is
-// given (DPSK), or keeps to the given CFO.
-enum class ResidualCfo : std::uint8_t { Remove, Keep };
+// How a demodulator treats the residual CFO a frame's own symbols show beyond the CFO it is given
+// (DPSK; 16-FSK shows none): removed when it stands out of its noise (Significant), whenever it can
+// be read (Remove), or never (Keep).
+enum class ResidualCfo : std::uint8_t { Significant, Remove, Keep };
 
 // A frame's own measurement, before decoding.
 struct FrameQuality {
-    double noise_per_bin;    // sigma^2, from the noise bins
-    double signal_per_bin;   // mean signal energy on a used bin (W or E_c)
-    double residual_cfo_hz;  // what the demodulator removed beyond the CFO it was given
+    double noise_per_bin;         // sigma^2, from the noise bins
+    double signal_per_bin;        // mean signal energy on a used bin (W or E_c)
+    double residual_cfo_hz;       // what the demodulator removed beyond the CFO it was given
+    double residual_estimate_hz;  // what the symbols show, removed or not (0: none, 16-FSK)
 };
 
 }  // namespace ultra::phy

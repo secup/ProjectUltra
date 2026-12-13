@@ -175,9 +175,11 @@ ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
 }
 
 // A reception refused under one acceptance is never joined with a frame judged by the next. One
-// 16-FSK frame sent three times at -15 dB decodes at its second copy, joined with the first. With a
+// 16-FSK frame sent three times at -15 dB decodes at its second copy, joined with the first, and
+// again at its third, joined with the first once more: too weak to prove itself the decoded
+// codeword, the first stays held (a resend the sender made for a lost ACK is answered). With a
 // new acceptance from the second copy's chirp, the first belongs to the old one: the second is
-// refused alone and the frame decodes at its third copy, joined with the second only. That holds
+// refused alone and the frame decodes at its third copy only, joined with the second. That holds
 // whenever the acceptance is set: before the stream, while the first copy is still pending, or at
 // the second copy's chirp.
 ULTRA_TEST(aNewAcceptanceKeepsEarlierRefusalsApart) {
@@ -206,11 +208,15 @@ ULTRA_TEST(aNewAcceptanceKeepsEarlierRefusalsApart) {
         for (const RxEvent& event : events) {
             if (event.kind == RxEventKind::FrameDecoded) joined.push_back(&event);
         }
-        CHECK(joined.size() == 1);
-        if (joined.size() != 1) continue;
-        const auto expected = static_cast<double>(c.renew ? third : second);
-        CHECK(std::abs(static_cast<double>(joined[0]->evidence.start) - expected) < 100.0);
-        CHECK(joined[0]->copies == 2);
+        const std::vector<std::size_t> expected =
+            c.renew ? std::vector<std::size_t>{third} : std::vector<std::size_t>{second, third};
+        CHECK(joined.size() == expected.size());
+        if (joined.size() != expected.size()) continue;
+        for (std::size_t k = 0; k < joined.size(); ++k) {
+            CHECK(std::abs(static_cast<double>(joined[k]->evidence.start) -
+                           static_cast<double>(expected[k])) < 100.0);
+            CHECK(joined[k]->copies == 2);
+        }
     }
 }
 
