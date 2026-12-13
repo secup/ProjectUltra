@@ -66,6 +66,35 @@ struct CallEvent {
 // me)). Robust long control frames, 16-FSK and DBPSK, in every case.
 enum class Acceptance : std::uint8_t { None, FirstContact, FromPeer };
 
+enum class CallRole : std::uint8_t { Caller, Answerer };
+
+// The first data rung of every call until a connect-time pick exists: the ConnectAck's rung word
+// is kNoRung, so both ends start at the catalog's most robust rung (16-FSK R1/4).
+inline constexpr RungCode kFirstDataRung{1};
+
+// What the data path needs from the CONNECT exchange (docs/design/engine.md, The call's data
+// setup), published once per call before any DATA can come: by the answerer when it takes its
+// first ConnectAck (once on the air, the caller may key its first burst as soon as it ends: the
+// answerer's Connected, on that key-down's report, is a period or more later), by the caller when
+// it accepts the ConnectAck. A take is the irrevocable hand-off to the transmitter: exactly one
+// report follows it, in order (nothing revokes a taken job).
+struct DataSetup {
+    CallRole role;
+    wire::StationHash peer;
+    std::uint16_t seq;
+    // Changes with every exchange: a later setup, or an event of a later call, supersedes this.
+    std::uint32_t generation;
+    RungCode first_rung;
+    SampleTime deaf_after;       // this station's, as its frames announced it (whole 10 ms)
+    SampleTime peer_deaf_after;  // the peer's, as its latest frame announced it
+    // When the peer hears again after its latest frame heard (the caller's first burst keys no
+    // earlier), and that frame's chirp start (air time): the engine's CFO snapshot is that frame's
+    // - the accepted ConnectAck at the caller, at the answerer the Connect its first committed
+    // answer replied to (a later retry does not move it).
+    SampleTime peer_free_at;
+    SampleTime peer_frame_start;
+};
+
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
 // of a job from an earlier exchange (a call or an answer since ended) only keeps that order.
 class CallControl {
@@ -91,6 +120,13 @@ class CallControl {
     SampleTime peerFreeAt() const { return peer_free_at_; }
     std::optional<tx::TxJob> takeJob();
     std::optional<CallEvent> takeEvent();
+    std::optional<DataSetup> takeSetup();
+    // The generation of the setup this exchange published, while it stands: nullopt once the
+    // exchange ends (a hang-up, a failure, a Disconnect, a renewed call - which can end one without
+    // a Disconnected event while Answered) and until the next publication. The engine compares it
+    // after every step and drops a setup it installed that is no longer current, with its windows,
+    // jobs and expectation (Codex on #143).
+    std::optional<std::uint32_t> setupGeneration() const;
 
     CallState state() const { return state_; }
     Acceptance acceptance() const;
@@ -123,6 +159,7 @@ class CallControl {
     void notePeer(const Heard& heard, std::uint16_t deaf_after_ms);
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
+    void publishSetup(CallRole role);
     void queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before);
     bool ackWaiting() const;
     bool onAir(JobKind kind) const;  // a job of this exchange taken, not yet reported
@@ -143,10 +180,13 @@ class CallControl {
     std::optional<SampleTime> retry_at_;     // Calling: the back-off's retry, not yet queued
     SampleTime last_peer_start_ = -1;        // the latest frame heard from the peer this exchange
     SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
+    SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
+    bool setup_published_ = false;           // this exchange's DataSetup
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air
     std::deque<Queued> jobs_;                // to take
     std::deque<Taken> taken_;                // taken, awaiting their report
     std::deque<CallEvent> events_;
+    std::optional<DataSetup> setup_;  // published, not yet taken: a later one replaces it
 };
 
 }  // namespace ultra::session
