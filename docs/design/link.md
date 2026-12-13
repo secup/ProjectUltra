@@ -79,8 +79,9 @@ what the receiver and the sender know on the air (review on #120):
 - **When:** `e` = the burst's chirp start + tx's full air length for its rung's shape and `W`
   (peak control's tail included), the same number on both ends: the sender's is its own burst's
   end, the receiver's comes from its chirp's evidence (`link::RungCommander::burst`). A burst
-  whose rung is unproven (Rung changes) answers from the later of its two possible ends. The receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the
-  deaf-after the sender announced, within `kMaxAnswerLateness` after that.
+  whose rung is unproven (Rung changes) answers from the later of its two possible ends. The
+  receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the deaf-after the
+  sender announced, within `kMaxAnswerLateness` after that.
 - **The sender's window:** `link::replyWindow(e, d_me)` =
   `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
   the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
