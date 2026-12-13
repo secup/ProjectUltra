@@ -156,8 +156,8 @@ data burst's nominal air length; `link::WindowRule` (link.md, Window) is compute
 robust rung (wideband check values: W 1, 3, 6 for rungs 1, 2, 3; lengths 550,144, 795,904 and
 802,048 samples) and shared by `SenderTurns`, rx's `BurstExpectation`s and rate's `FullRate`.
 `RungCommander`'s `BurstLength` is that nominal length converted once into the receiver's samples
-with the clock ratio rx captured at the chirp, carried with the burst's evidence (never read live
-from rx on the control thread), rounded to the nearest sample.
+with the clock ratio rx captured at the chirp (`FrameEvidence::clock_ratio`, on every event of
+the burst; never read live from rx on the control thread), rounded to the nearest sample.
 
 **ACK times** (Codex on #141): link bounds when the rendered ACK audio starts; rx times its sync;
 the burst sender's report is in air time, rx's stream in capture positions (input latency I):
@@ -191,8 +191,9 @@ progress never decides it. Both receivers' events are published before the progr
    marks `last` for that burst's settled shape. rx owns the closure (Codex on #141): only it
    knows a burst was found and which geometry it settled on (on rung 1 the one member's event is
    the only one), so every found burst of the call ends in exactly one `last` event, all members
-   failed included, within a decision bound per geometry that rx publishes, and that bound is
-   counted in `answerLateness`. The engine never infers a burst from elapsed time; late evidence
+   failed included, within `RobustReceiver::closureLag(expectation)` past the burst's last place,
+   plus the engine's push cadence; that bound is counted in `answerLateness`. A chirp inside a
+   decoded frame (a 16-FSK phantom) ends with no event: no burst, no ACK. The engine never infers a burst from elapsed time; late evidence
    for a closed burst makes no second ACK or rate reading. A lone control frame is no burst.
 2. DATA members of the call (data key, this epoch) go to `ArqReceiver::receive`; a duplicate still
    proves the rung. `decoded_at` is the settled shape's rung if any DATA member decoded.
