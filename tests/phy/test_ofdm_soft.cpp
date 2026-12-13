@@ -67,9 +67,10 @@ BitTally tallyFrames(const OfdmGeometry& g, const Case& c, Modulation modulation
         const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
         const std::vector<double> noise(g.carriers, noiseReading(g, c, trial.noise_per_bin));
         ChannelEstimate estimate;
-        estimateChannel(
+        CHECK(estimateChannel(
             tables, read,
-            {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride}, estimate);
+            {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride},
+            estimate));
         OfdmSoftCells soft;
         ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
         ofdmLlrs(tables, soft, llrs);
@@ -155,10 +156,10 @@ void checkDecodesRight(const OfdmTables& tables, const OfdmCells& read, const Lt
     CHECK(std::all_of(noise.begin(), noise.end(),
                       [](double n) { return std::isfinite(n) && n >= 0.0; }));
     ChannelEstimate estimate;
-    estimateChannel(
+    CHECK(estimateChannel(
         tables, read,
         {.lts = &lts, .noise = noise, .prior = kOfdmCases[0].prior, .stride = trial.grid.stride},
-        estimate);
+        estimate));
     OfdmSoftCells soft;
     ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
     std::vector<float> llrs(tables.shape.air_bits);
@@ -266,8 +267,9 @@ ULTRA_TEST(aHeardCellWithNoChannelAndNoNoiseIsAnErasure) {
     }
 }
 
-// Digital silence where a frame was expected: no channel and no noise. Every cell is an erasure:
-// LLRs of exactly 0, never NaN.
+// Digital silence where a frame was expected: no channel and no noise. Its LTS pair is not heard,
+// so there is no estimate (estimateChannel refuses the frame, the estimate empty), and the soft
+// bits of no estimate are erasures: LLRs of exactly 0, never NaN.
 ULTRA_TEST(aSilentFrameGivesErasures) {
     const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
                                           .modulation = Modulation::Qpsk,
@@ -285,12 +287,15 @@ ULTRA_TEST(aSilentFrameGivesErasures) {
     const LtsReading lts = readLts(read, tables.lts, grid.stride);
     const std::vector<double> noise(kWideOfdm.carriers, 0.0);
     ChannelEstimate estimate;
-    estimateChannel(
+    CHECK(!lts.heard);
+    CHECK(!estimateChannel(
         tables, read,
         {.lts = &lts, .noise = noise, .prior = kOfdmCases[0].prior, .stride = grid.stride},
-        estimate);
+        estimate));
+    CHECK(estimate.h.empty() && estimate.error.empty());
     OfdmSoftCells soft;
     ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
+    CHECK(!soft.cells.empty());
     std::vector<float> llrs(tables.shape.air_bits, 1.0F);
     ofdmLlrs(tables, soft, llrs);
     std::size_t nonzero = 0;

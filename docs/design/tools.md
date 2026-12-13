@@ -116,14 +116,22 @@ fec's decode, judged against the sent information. Frame f of a point runs on se
 ```
 ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
-         [--noise truth|read|flat] [--if-filter LOW,HIGH]
+         [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
+         [--outcomes FILE]
 ```
 
 - One markdown row per rung and SNR (per-carrier Es/N0): frames decoded, the FER and its 95 %
   Wilson interval, the mean turbo iterations, v1's measured 50 % point on wideband ITU Good
-  where v1 has one (its in-band SNR + 0.35 dB), the dial and the first frame's seed. Every input
-  is printed as given (SNR, filter edges and dial unrounded), so a row can be run again.
+  where v1 has one (its in-band SNR + 0.35 dB), the dial and the first frame's seed, and with
+  `--noise residual` the frames the residuals read (the others took the LTS reading), the frames
+  with a carrier they did not cover (it keeps the LTS reading) and the reading's mean rise over
+  the LTS reading in dB ("-" for another noise). Every input is printed as given (SNR, filter
+  edges and dial unrounded), so a row can be run again.
+- `--outcomes FILE`: every frame's outcome appended to FILE as a CSV line (rung, geometry,
+  channel, IF filter, noise, SNR, seed, decoded, residuals read; a header starts a new file), so
+  arms run on the same seeds can be compared frame by frame and their difference resampled in
+  pairs, not only as totals. A file that cannot be opened exits 4 before any frame.
 - The frame is v1's production size: 2592 data cells at every modulation (QPSK 8 x 648 air bits,
   8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole bytes.
 - `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
@@ -136,7 +144,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   passband's noise leaks into a cut carrier's bin. `read`: the frame's own LTS reading
   (`phy::noisePerCarrier`); `flat`: the LTS difference's mean over the band, one noise for every
   carrier; `residual`: the pilots' leave-one-out residuals (`phy::residualNoise`, from the LTS
-  reading's estimate), then the frame estimated again with them. `truth` takes no value from the LTS difference, but its frame still needs a heard
+  reading's estimate), then the frame estimated again with them; a frame whose residuals give
+  no reading keeps the LTS reading and is counted (the row's last column), never relabelled.
+  `truth` takes no value from the LTS difference, but its frame still needs a heard
   pair (the estimate's residual CFO and channel reading): a frame whose LTS pair was not heard
   is lost in every mode, and in `read` and `flat` one whose difference gives no reading too.
 - `--if-filter LOW,HIGH`: the receiving radio's IF filter, its -6 dB edges in Hz

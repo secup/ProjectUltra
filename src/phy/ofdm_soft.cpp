@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cassert>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -40,7 +39,7 @@ void partialCellLlrs(const Constellation& constellation, const CellStatistic& ce
 }  // namespace
 
 void OfdmSoftCells::add(const OfdmSoftCells& other) {
-    assert(other.cells.size() == cells.size());
+    if (other.cells.size() != cells.size()) return;
     for (std::size_t i = 0; i < cells.size(); ++i) {
         cells[i].z += other.cells[i].z;
         cells[i].g += other.cells[i].g;
@@ -50,9 +49,16 @@ void OfdmSoftCells::add(const OfdmSoftCells& other) {
 void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
                    const ChannelEstimate& estimate, const CellNoise& noise, OfdmSoftCells& soft) {
     const std::size_t carriers = tables.shape.geometry.carriers;
-    const std::size_t symbols = cells.symbols() - kLtsSymbols;
-    assert(noise.per_carrier.size() == carriers && estimate.h.size() == symbols * carriers);
     soft.cells.assign(dataCellsOf(tables), CellStatistic{});
+    // Inputs that do not fit the tables (no estimate: estimateChannel refused the frame) leave
+    // every cell an erasure. Sizes are divided, not multiplied, so none can wrap.
+    if (carriers == 0 || cells.carriers != carriers || cells.symbols() < kLtsSymbols ||
+        cells.y.size() / carriers != cells.symbols() || noise.per_carrier.size() != carriers)
+        return;
+    const std::size_t symbols = cells.symbols() - kLtsSymbols;
+    if (tables.roles.size() / carriers < symbols || estimate.h.size() / carriers != symbols ||
+        estimate.h.size() % carriers != 0 || estimate.error.size() != estimate.h.size())
+        return;
     const double rounding = cellRounding(tables.shape.geometry);
     for (std::size_t i = 0; i < symbols * carriers; ++i) {
         const std::size_t s = i / carriers;
@@ -74,7 +80,8 @@ void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
 void ofdmLlrs(const OfdmTables& tables, const OfdmSoftCells& soft, std::span<float> llrs) {
     const Constellation& constellation = tables.constellation;
     const std::size_t bits = constellation.bits;
-    assert(llrs.size() == tables.shape.air_bits && soft.cells.size() == dataCellsOf(tables));
+    std::fill(llrs.begin(), llrs.end(), 0.0F);
+    if (llrs.size() != tables.shape.air_bits || soft.cells.size() != dataCellsOf(tables)) return;
     std::vector<double> metric(constellation.points.size());
     std::vector<float> cell_llrs(bits);
     for (std::size_t i = 0; i < soft.cells.size(); ++i) {

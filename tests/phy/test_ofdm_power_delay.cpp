@@ -63,12 +63,12 @@ Frame knownChannel(const OfdmTables& tables, double power, double delay_s,
 
 ChannelEstimate estimated(const OfdmTables& tables, const Frame& f, std::span<const double> noise) {
     ChannelEstimate estimate;
-    estimateChannel(tables, f.cells,
-                    {.lts = &f.lts,
-                     .noise = noise,
-                     .prior = {.doppler_hz = 0.1, .delay_rms_s = 0.00025},
-                     .stride = static_cast<double>(symbolSamples(tables.shape.geometry))},
-                    estimate);
+    CHECK(estimateChannel(tables, f.cells,
+                          {.lts = &f.lts,
+                           .noise = noise,
+                           .prior = {.doppler_hz = 0.1, .delay_rms_s = 0.00025},
+                           .stride = static_cast<double>(symbolSamples(tables.shape.geometry))},
+                          estimate));
     return estimate;
 }
 

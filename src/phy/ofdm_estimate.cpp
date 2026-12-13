@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -10,6 +9,7 @@
 #include <vector>
 
 #include "base/units.hpp"
+#include "dsp/cholesky.hpp"
 #include "phy/ofdm_rx.hpp"
 
 namespace ultra::phy {
@@ -60,38 +60,6 @@ Correlations correlationsFor(const ChannelPrior& prior, std::size_t half_symbols
         r.frequency.push_back(d == 0 || x == 0.0 ? 1.0 : std::sin(x) / x);
     }
     return r;
-}
-
-// Solves the symmetric positive-definite system a x = b in place (b becomes x) by Cholesky; a is
-// n x n, row-major, and is overwritten by its factor.
-void solveSpd(std::span<double> a, std::span<double> b) {
-    const std::size_t n = b.size();
-    for (std::size_t j = 0; j < n; ++j) {
-        double diagonal = a[j * n + j];
-        for (std::size_t k = 0; k < j; ++k)
-            diagonal -= a[j * n + k] * a[j * n + k];
-        // The noise on the diagonal keeps it positive; only rounding can take it to 0.
-        const double root = std::sqrt(std::max(diagonal, 1e-300));
-        a[j * n + j] = root;
-        for (std::size_t i = j + 1; i < n; ++i) {
-            double sum = a[i * n + j];
-            for (std::size_t k = 0; k < j; ++k)
-                sum -= a[i * n + k] * a[j * n + k];
-            a[i * n + j] = sum / root;
-        }
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-        double sum = b[i];
-        for (std::size_t k = 0; k < i; ++k)
-            sum -= a[i * n + k] * b[k];
-        b[i] = sum / a[i * n + i];
-    }
-    for (std::size_t i = n; i-- > 0;) {
-        double sum = b[i];
-        for (std::size_t k = i + 1; k < n; ++k)
-            sum -= a[k * n + i] * b[k];
-        b[i] = sum / a[i * n + i];
-    }
 }
 
 // The mean delay from the LTS channel's phase slope: H(f) turns by -2 pi df tau from one carrier
@@ -235,7 +203,7 @@ class CellEstimator {
             target_[i] = power_ * r_.between(a.half_symbol, a.carrier, half_symbol, carrier);
             weights_[i] = target_[i];
         }
-        solveSpd(matrix_, weights_);
+        dsp::solveSpd(matrix_, weights_);
         double explained = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
             value += weights_[i] * observations_[chosen_[i]].value;
@@ -311,10 +279,35 @@ Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const Channel
 
 }  // namespace
 
-std::vector<double> residualNoise(const OfdmTables& tables, const OfdmCells& cells,
-                                  const ChannelInputs& inputs) {
+bool channelInputsFit(const OfdmTables& tables, const OfdmCells& cells,
+                      const ChannelInputs& inputs) {
     const std::size_t carriers = tables.shape.geometry.carriers;
-    assert(cells.symbols() >= kLtsSymbols && inputs.noise.size() == carriers);
+    if (carriers == 0 || cells.carriers != carriers || cells.symbols() < kLtsSymbols) return false;
+    // Divided, not multiplied, so no size can wrap.
+    if (cells.y.size() % carriers != 0 || cells.y.size() / carriers != cells.symbols())
+        return false;
+    if (tables.roles.size() / carriers < cells.symbols() - kLtsSymbols) return false;
+    const LtsReading* lts = inputs.lts;
+    if (lts == nullptr || !lts->heard || lts->channel.size() != carriers) return false;
+    if (inputs.noise.size() != carriers) return false;
+    for (const double n : inputs.noise)
+        if (!std::isfinite(n) || n < 0.0) return false;
+    const ChannelPrior& p = inputs.prior;
+    return std::isfinite(p.doppler_hz) && p.doppler_hz >= 0.0 && std::isfinite(p.delay_rms_s) &&
+           p.delay_rms_s >= 0.0 && std::isfinite(inputs.stride) && inputs.stride > 0.0;
+}
+
+namespace {
+
+// One pass of the residual reading: the residuals with inputs.noise weighting the estimate's
+// observations, segmented, floored at `floor` (the LTS reading: what moves with the data only adds
+// to the noise, and the prediction's error, priced at the band's channel power, can exceed a cut
+// carrier's whole residual). A carrier with no residual (a frame shorter than its pilot period,
+// or its symbols not heard) keeps the floor, and the others are segmented as neighbours across
+// it. Empty when the segmentation gives no reading.
+ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
+                           const ChannelInputs& inputs, std::span<const double> floor) {
+    const std::size_t carriers = tables.shape.geometry.carriers;
     const Prepared prepared = prepare(tables, cells, inputs);
     CellEstimator cell(prepared.observations, prepared.r, prepared.power, inputs.observations);
     std::vector<double> sums(carriers, 0.0);
@@ -329,28 +322,56 @@ std::vector<double> residualNoise(const OfdmTables& tables, const OfdmCells& cel
         predicted[o.carrier] += error * o.known_power;
         ++counts[o.carrier];
     }
-    if (std::find(counts.begin(), counts.end(), std::size_t{0}) != counts.end()) return {};
-    std::vector<double> noise = segmentedNoise(sums, counts, predicted);
-    // Never below the LTS pair's reading: what moves with the data only adds to the noise, and
-    // the prediction's error, priced at the band's channel power, can exceed a cut carrier's
-    // whole residual.
-    for (std::size_t k = 0; k < noise.size(); ++k)
-        noise[k] = std::max(noise[k], inputs.noise[k]);
-    return noise;
+    ResidualNoise out{.noise = std::vector<double>(floor.begin(), floor.end())};
+    std::vector<std::size_t> covered;
+    for (std::size_t k = 0; k < carriers; ++k) {
+        if (counts[k] == 0) continue;
+        sums[covered.size()] = sums[k];
+        predicted[covered.size()] = predicted[k];
+        counts[covered.size()] = counts[k];
+        covered.push_back(k);
+    }
+    const std::size_t n = covered.size();
+    out.uncovered = carriers - n;
+    if (n == 0) return out;
+    const std::vector<double> read = segmentedNoise(
+        std::span(sums).first(n), std::span(counts).first(n), std::span(predicted).first(n));
+    if (read.size() != n) return {};
+    for (std::size_t i = 0; i < n; ++i)
+        out.noise[covered[i]] = std::max(read[i], floor[covered[i]]);
+    return out;
 }
 
-void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
+}  // namespace
+
+ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
+                            const ChannelInputs& inputs) {
+    if (!channelInputsFit(tables, cells, inputs)) return {};
+    ResidualNoise out = residualPass(tables, cells, inputs, inputs.noise);
+    for (int pass = 1; pass < kResidualPasses && !out.noise.empty(); ++pass) {
+        ChannelInputs again = inputs;
+        again.noise = out.noise;
+        ResidualNoise next = residualPass(tables, cells, again, inputs.noise);
+        const bool same = next.noise == out.noise;
+        out = std::move(next);
+        if (same) break;
+    }
+    return out;
+}
+
+bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
                      ChannelEstimate& estimate) {
-    const OfdmGeometry& g = tables.shape.geometry;
-    const std::size_t carriers = g.carriers;
-    assert(cells.symbols() >= kLtsSymbols && inputs.noise.size() == carriers);
+    if (!channelInputsFit(tables, cells, inputs)) {
+        estimate = {};
+        return false;
+    }
+    const std::size_t carriers = tables.shape.geometry.carriers;
     const std::size_t symbols = cells.symbols() - kLtsSymbols;
-    const double spacing_hz = carrierSpacingHz(g);
+    const double spacing_hz = carrierSpacingHz(tables.shape.geometry);
     const Prepared prepared = prepare(tables, cells, inputs);
     estimate.power = prepared.power;
     estimate.mean_delay_s = prepared.mean_delay_s;
     CellEstimator cell(prepared.observations, prepared.r, estimate.power, inputs.observations);
-
     estimate.h.assign(symbols * carriers, {});
     estimate.error.assign(symbols * carriers, estimate.power);
     for (std::size_t s = 0; s < symbols; ++s) {
@@ -361,6 +382,7 @@ void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const Cha
                 dsp::Complex(value * std::conj(centring(c, spacing_hz, estimate.mean_delay_s)));
         }
     }
+    return true;
 }
 
 }  // namespace ultra::phy

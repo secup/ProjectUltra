@@ -11,6 +11,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "dsp/analytic.hpp"
+#include "ofdm_estimate_fixture.hpp"
 #include "ofdm_trial.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
@@ -31,119 +32,16 @@ using test::Trial;
 
 constexpr int kFrames = 20;
 
-struct Score {
-    double true_error = 0.0;       // mean |H^ - K H|^2 over the noise per bin (K: readFactor)
-    double fitted_error = 0.0;     // the same with one complex gain per frame fitted instead of K
-    double predicted_error = 0.0;  // the mean of the estimate's own error, over the noise per bin
-    double cells = 0.0;
-    double reading = 1.0;  // the noise the soft bits use (noise and ICI), over the noise per bin
-};
-
-// One frame's errors added to `score`: against the absolute target K H, and against the target
-// fitted with one complex gain (which hides a common gain or phase error; printed alongside).
-// Carriers within one of `skip` (a QRM carrier) are left out of the errors.
-void addFrame(const ChannelEstimate& estimate, const Trial& trial,
-              std::span<const std::complex<double>> factor, Score& score,
-              std::optional<std::size_t> skip = std::nullopt) {
-    const std::size_t carriers = factor.size();
-    std::complex<double> cross = 0.0;
-    double truth_power = 0.0;
-    for (std::size_t i = 0; i < estimate.h.size(); ++i) {
-        cross += std::complex<double>(estimate.h[i]) * std::conj(trial.truth[i]);
-        truth_power += std::norm(trial.truth[i]);
-    }
-    const std::complex<double> common = cross / truth_power;
-    for (std::size_t i = 0; i < estimate.h.size(); ++i) {
-        const std::size_t carrier = i % carriers;
-        if (skip && carrier + 1 >= *skip && carrier <= *skip + 1) continue;
-        const std::complex<double> h(estimate.h[i]);
-        score.true_error +=
-            std::norm(h - factor[i % carriers] * trial.truth[i]) / trial.noise_per_bin;
-        score.fitted_error += std::norm(h - common * trial.truth[i]) / trial.noise_per_bin;
-        score.predicted_error += estimate.error[i] / trial.noise_per_bin;
-        score.cells += 1.0;
-    }
-}
-
-OfdmTables qpskTables(const OfdmGeometry& g) {
-    return ofdmTables({.geometry = g,
-                       .modulation = Modulation::Qpsk,
-                       .pilot_spacing = 8,
-                       .air_bits = std::size_t{648} * 4});
-}
-
-// The window at the centre of the CP the channel leaves free.
-double backoffFor(const OfdmGeometry& g, const Case& c) {
-    const double tau = c.fading ? c.fading->delay_s * kSampleRateHz : 0.0;
-    return std::floor((static_cast<double>(g.cp_samples) - tau) / 2.0);
-}
-
-// A narrowband interferer on one carrier: `power` more noise in every cell of it, LTS included,
-// and in that carrier's noise reading.
-// Where a QRM carrier is: every symbol, or the data symbols alone.
-enum class Span : std::uint8_t { Everywhere, AfterLts };
-
-struct Qrm {
-    std::size_t carrier;
-    double power;  // over the noise per bin
-    std::uint64_t seed;
-    Span span = Span::Everywhere;
-};
-
-// The noise the estimate is given: the model's (the true noise and ICI, plus a QRM carrier's
-// known power) or the frame's own LTS reading (noisePerCarrier), as a receiver has it.
-enum class NoiseSource : std::uint8_t { Model, Measured };
-
-// What a frame's estimate read, for the QRM tests.
-struct Read {
-    ChannelEstimate estimate;
-    LtsReading lts;
-};
-
-// The QRM carrier's draws added to its cells (drawn for every symbol, so each span's cells hold
-// the same draws) and its known power to the model's noise.
-void addQrm(const Qrm& qrm, double noise_per_bin, OfdmCells& cells, std::vector<double>& noise) {
-    sim::Random random(qrm.seed);
-    const double amplitude = std::sqrt(qrm.power * noise_per_bin);
-    for (std::size_t s = 0; s < cells.symbols(); ++s) {
-        const dsp::Complex draw(amplitude * random.complexGaussian());
-        if (qrm.span == Span::Everywhere || s >= kLtsSymbols)
-            cells.y[s * cells.carriers + qrm.carrier] += draw;
-    }
-    noise[qrm.carrier] += qrm.power * noise_per_bin;
-}
-
-// One arm of a QRM comparison: the QRM carrier, if any, and the noise the estimate is given.
-struct Arm {
-    std::optional<Qrm> qrm;
-    NoiseSource source = NoiseSource::Model;
-};
-
-// The frame's estimate and LTS reading for one arm.
-Read readOf(const OfdmTables& tables, const Case& c, const Trial& trial, OfdmFrontEnd& front_end,
-            const Arm& arm) {
-    const std::optional<Qrm>& qrm = arm.qrm;
-    const NoiseSource source = arm.source;
-    const OfdmGeometry& g = tables.shape.geometry;
-    OfdmCells cells;
-    front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), cells);
-    std::vector<double> noise(g.carriers, noiseReading(g, c, trial.noise_per_bin));
-    if (qrm) addQrm(*qrm, trial.noise_per_bin, cells, noise);
-    Read out;
-    out.lts = readLts(cells, tables.lts, trial.grid.stride);
-    if (source == NoiseSource::Measured) noise = noisePerCarrier(out.lts);
-    estimateChannel(
-        tables, cells,
-        {.lts = &out.lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride},
-        out.estimate);
-    return out;
-}
-
-// The frame's estimate, from the noise a receiver's reading would hold.
-ChannelEstimate estimateOf(const OfdmTables& tables, const Case& c, const Trial& trial,
-                           OfdmFrontEnd& front_end, std::optional<Qrm> qrm = std::nullopt) {
-    return readOf(tables, c, trial, front_end, {.qrm = qrm}).estimate;
-}
+using test::addFrame;
+using test::Arm;
+using test::backoffFor;
+using test::estimateOf;
+using test::NoiseSource;
+using test::qpskTables;
+using test::Qrm;
+using test::readOf;
+using test::Score;
+using test::Span;
 
 Score score(const OfdmGeometry& g, const Case& c, double snr_db) {
     const OfdmTables tables = qpskTables(g);
@@ -348,93 +246,6 @@ ULTRA_TEST(theChannelEstimateOnItuModerateIsWhatItSays) {
 // (docs/design/phy.md). A temporary 1.5 dB bound.
 ULTRA_TEST(theChannelEstimateOnItuPoorIsWhatItSays) {
     checkChannel(kOfdmCases[3], 1.5);
-}
-
-}  // namespace ultra::phy
-
-namespace ultra::phy {
-
-namespace {
-
-// Per carrier over kFrames frames at 15 dB: the mean over the true noise of the pilots' residual
-// reading and of the LTS pair's, with `extra` times the noise added to every data symbol's cell
-// on the band's first and last `edge` carriers (what moves with the data and not with the LTS:
-// an IF filter's skirt distortion).
-struct Readings {
-    std::vector<double> residual;
-    std::vector<double> lts;
-};
-
-Readings readingsOf(const OfdmGeometry& g, const Case& c, double extra, std::size_t edge) {
-    const OfdmTables tables = qpskTables(g);
-    const double backoff = backoffFor(g, c);
-    OfdmFrontEnd front_end(g);
-    Readings mean{std::vector<double>(g.carriers, 0.0), std::vector<double>(g.carriers, 0.0)};
-    for (int frame = 0; frame < kFrames; ++frame) {
-        const Trial trial =
-            runTrial(tables, c, 15.0, backoff, 900 + static_cast<std::uint64_t>(frame));
-        OfdmCells read;
-        front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), read);
-        sim::Random random(1900 + static_cast<std::uint64_t>(frame));
-        const double amplitude = std::sqrt(extra * trial.noise_per_bin);
-        for (std::size_t s = kLtsSymbols; s < read.symbols(); ++s)
-            for (std::size_t k = 0; k < g.carriers; ++k)
-                if (k < edge || k + edge >= g.carriers)
-                    read.y[s * g.carriers + k] +=
-                        dsp::Complex(amplitude * random.complexGaussian());
-        const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
-        const std::vector<double> noise = noisePerCarrier(lts);
-        const std::vector<double> residual = residualNoise(
-            tables, read,
-            {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride});
-        CHECK(residual.size() == g.carriers);
-        if (residual.size() != g.carriers) return mean;
-        for (std::size_t k = 0; k < g.carriers; ++k) {
-            mean.residual[k] += residual[k] / trial.noise_per_bin / kFrames;
-            mean.lts[k] += noise[k] / trial.noise_per_bin / kFrames;
-        }
-    }
-    return mean;
-}
-
-}  // namespace
-
-namespace {
-
-constexpr std::size_t kSkirt = 4;
-
-// The plain band's reading, and the skirt's against its 11 times the noise (the innermost skirt
-// carrier and its neighbour sit on the reading's step).
-void checkResiduals(const Readings& plain, const Readings& skirt, bool poor) {
-    const std::size_t carriers = plain.residual.size();
-    for (std::size_t k = 0; k < carriers; ++k) {
-        CHECK(plain.residual[k] >= 0.95 && plain.residual[k] <= (poor ? 1.35 : 1.12));
-        if (k + 1 < kSkirt || k + kSkirt > carriers) {
-            CHECK(skirt.residual[k] >= 0.9 * 11.0 &&
-                  skirt.residual[k] <= 11.0 * (poor ? 1.35 : 1.1));
-            CHECK(skirt.lts[k] < 1.5);
-        }
-        if (k >= kSkirt + 2 && k + kSkirt + 2 < carriers)
-            CHECK(skirt.residual[k] >= 0.95 && skirt.residual[k] <= (poor ? 1.5 : 1.15));
-    }
-}
-
-}  // namespace
-
-// Noise the LTS pair cannot see - 10 times the noise in every data symbol's cell on the band's
-// four outer carriers each side, as an IF filter's skirt distortion moves with the data - is read
-// by the pilots' residuals within 10 % (Poor 35 %: the reading holds the Doppler's motion term
-// too) of the 11 times the noise it makes, where the LTS pair reads under 1.5; and the plain
-// band reads its noise within 12 % (Poor 35 %), never under 0.95: the reading is floored at the
-// LTS pair's, so the soft bits are never more confident than with the pair alone (measured 1.05
-// to 1.08 on AWGN and Good). On both geometries, 20 frames at 15 dB.
-ULTRA_TEST(theResidualsReadWhatMovesWithTheData) {
-    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
-        for (const Case& c : {kOfdmCases[0], kOfdmCases[1], kOfdmCases[3]}) {
-            const bool poor = c.fading && c.prior.doppler_hz >= 1.0;
-            checkResiduals(readingsOf(g, c, 0.0, 0), readingsOf(g, c, 10.0, kSkirt), poor);
-        }
-    }
 }
 
 }  // namespace ultra::phy
