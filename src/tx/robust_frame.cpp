@@ -8,8 +8,6 @@
 
 namespace ultra::tx {
 
-namespace {
-
 // Peak control for each robust modulation. The band is the modem's specified passband (the
 // chirp's): the carriers' or tones' spectral tails inside it are ours, and keeping them lowers
 // what clipping has to remove. Each clip ratio clips as hard as keeps the in-band distortion about
@@ -24,9 +22,11 @@ namespace {
 // SNR -3.6 -> +0.4 dB); DQPSK at -2 dB, 40 -> 10. 16-FSK pays ~0.4 dB in the simulator, whose PA
 // soft-clips the raw spikes for free (at -12 dB 0 lost raw, 2 controlled); a real radio's PA
 // turns those spikes into splatter.
+namespace {
 constexpr int kPeakControlIterations = 4;
+}  // namespace
 
-PeakControl peakControlFor(Modulation modulation) {
+PeakControl robustPeakControl(Modulation modulation) {
     double clip_ratio = 1.0;
     if (modulation == Modulation::Dbpsk) clip_ratio = 1.1;
     if (modulation == Modulation::Dqpsk) clip_ratio = 1.3;
@@ -35,8 +35,6 @@ PeakControl peakControlFor(Modulation modulation) {
             .clip_ratio = clip_ratio,
             .iterations = kPeakControlIterations};
 }
-
-}  // namespace
 
 std::vector<float> robustFrame(Modulation modulation, std::span<const std::uint8_t> air,
                                std::size_t air_bits, double peak) {
@@ -52,7 +50,7 @@ std::vector<float> robustBurst(Modulation modulation,
     std::vector<float> payload;
     for (const std::vector<std::uint8_t>& air : members)
         phy::robustModulate(modulation, air, air_bits, 1.0, payload);
-    const Controlled controlled = controlPeak(payload, peakControlFor(modulation), peak);
+    const Controlled controlled = controlPeak(payload, robustPeakControl(modulation), peak);
     // The lead-in lies on the chirp's closing gap, so the first symbol starts where it did.
     assert(controlled.lead <= static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp) -
                                                        sync::sweepSamples(sync::kWideChirp)));
