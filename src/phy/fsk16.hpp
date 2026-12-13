@@ -22,8 +22,12 @@ inline constexpr int kFsk16SpacingBins = 3;
 // Tone i sits on bin 10 + 3i of the symbol's FFT: 468.75 + 140.625 i Hz.
 double fsk16ToneHz(int tone);
 
+// Appends one symbol of tone `tone` (0..15). Every tone completes whole cycles in a symbol, so the
+// phase is continuous from any symbol to the next.
+void fsk16AppendTone(int tone, double amplitude, std::vector<float>& audio);
+
 // Appends one symbol per 4 coded bits (one bit per element, MSB first, Gray-mapped onto the tone
-// index). Every tone completes whole cycles in a symbol, so the phase is continuous.
+// index).
 void fsk16Modulate(std::span<const std::uint8_t> bits, double amplitude, std::vector<float>& audio);
 
 class Fsk16Demodulator {
