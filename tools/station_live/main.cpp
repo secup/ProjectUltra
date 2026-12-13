@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -266,7 +267,10 @@ int main(int argc, char** argv) {
         if (plan->list) return ultra::live::list();
         return ultra::live::live(*plan);
     } catch (const std::exception& error) {  // a failed allocation
-        std::cerr << "station_live: " << error.what() << "\n";
+        std::fprintf(stderr, "station_live: %s\n", error.what());
+        return 2;
+    } catch (...) {  // the handlers print with fprintf, which throws nothing
+        std::fputs("station_live: an unknown exception\n", stderr);
         return 2;
     }
 }
