@@ -71,10 +71,13 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // A new epoch: a reception refused under the earlier acceptance belongs to an exchange that
     // ended, and joined with a frame of the next it adds only what their structure shares
     // (docs/design/rx.md). Receptions join only within an epoch.
+    // A burst keeps kHeldCopies per place of its window, under either chirp order (Codex on #133:
+    // a DownUp burst sized by the UpDown one pushed each member's copy out before its retry).
     const std::size_t epoch = next_epoch_++;
-    if (expected.burst)
-        combiner_.setCapacity(
-            epoch, CopyCombiner::kHeldCopies * std::max<std::size_t>(1, expected.burst->members));
+    std::size_t members = 1;
+    for (const std::optional<BurstExpectation>& burst : {expected.burst, expected.down_up_burst})
+        if (burst) members = std::max(members, burst->members);
+    if (members > 1) combiner_.setCapacity(epoch, CopyCombiner::kHeldCopies * members);
     std::erase_if(expected.known, [](const KnownBlock& known) {
         return std::ranges::all_of(known.mask, [](std::uint8_t byte) { return byte == 0xFF; });
     });
@@ -186,7 +189,10 @@ bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
                                     std::vector<RxEvent>& events) {
     const std::size_t before = events.size();
     const bool done = advance(candidate, ended, events);
-    if (done && events.size() > before) events.back().last = true;
+    if (done && events.size() > before) {
+        events.back().last = true;
+        if (namedBurst(candidate)) combiner_.noteBurst(candidate.member_shape);
+    }
     return done;
 }
 

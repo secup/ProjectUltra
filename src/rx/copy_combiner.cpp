@@ -1,8 +1,11 @@
 #include "rx/copy_combiner.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <utility>
+
+#include "base/arq_limits.hpp"
 
 namespace ultra::rx {
 
@@ -44,8 +47,11 @@ bool sameCodeword(std::span<const float> a, std::span<const float> b, double rel
 }
 
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    assert(related < 1.0);
     const Agreement sums = agreementOf(a, b);
-    return sums.m > 0.0 && sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);
+    const double least = std::pow(CopyCombiner::kMatchZ / (1.0 - related), 2);
+    return sums.m >= least &&
+           sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);
 }
 
 double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits) {
@@ -82,8 +88,28 @@ std::size_t CopyCombiner::hold(std::size_t shape, std::size_t epoch, phy::SoftSy
                      .epoch = epoch,
                      .symbols = std::move(symbols),
                      .llrs = std::move(llrs),
-                     .confirmed = false});
+                     .confirmed = false,
+                     .bursts_then = burstsOf(shape),
+                     .decoded_then = decoded_});
     return next_id_++;
+}
+
+std::size_t CopyCombiner::burstsOf(std::size_t shape) const {
+    return shape < bursts_.size() ? bursts_[shape] : 0;
+}
+
+void CopyCombiner::noteBurst(std::size_t shape) {
+    if (shape >= bursts_.size()) bursts_.resize(shape + 1, 0);
+    const std::size_t now = ++bursts_[shape];
+    std::erase_if(held_, [shape, now](const Held& held) {
+        return held.shape == shape && now - held.bursts_then >= static_cast<std::size_t>(kMaxSends);
+    });
+}
+
+void CopyCombiner::noteDecoded() {
+    const std::size_t now = ++decoded_;
+    std::erase_if(held_,
+                  [now](const Held& held) { return now - held.decoded_then >= kHoldDecodes; });
 }
 
 void CopyCombiner::confirm(std::span<const std::size_t> held_ids) {

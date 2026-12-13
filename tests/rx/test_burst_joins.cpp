@@ -27,19 +27,20 @@ RobustShape dqpskData() {
     return robustDataShape(*rungOfCode(RungCode{3}));
 }
 
-// The same four data frames as a burst, twice, a second apart; the first at `first_gain` of the
-// transmitter's level.
-Transmission sentTwice(double first_gain, std::uint64_t seed) {
+// The same four data frames as a burst under `order`'s chirp, twice, a second apart; the first at
+// `first_gain` of the transmitter's level.
+Transmission sentTwice(double first_gain, std::uint64_t seed,
+                       sync::ChirpOrder order = sync::ChirpOrder::UpDown) {
     const RobustShape shape = dqpskData();
     std::vector<std::vector<std::uint8_t>> infos;
     infos.reserve(kWindow);
     for (std::size_t k = 0; k < kWindow; ++k)
         infos.push_back(test::randomInfo(shape.code.info_bits / 8, seed + k));
     Transmission sent;
-    test::appendBurst(sent, shape.modulation, shape.code, 1.0, infos);
+    test::appendMarkedBurst(sent, shape, 1.0, infos, order);
     for (float& sample : sent.audio)
         sample *= static_cast<float>(first_gain);
-    test::appendBurst(sent, shape.modulation, shape.code, 1.0, infos);
+    test::appendMarkedBurst(sent, shape, 1.0, infos, order);
     sent.audio.resize(sent.audio.size() + 4 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     return sent;
 }
@@ -49,16 +50,28 @@ struct Received {
     std::size_t held = 0;  // receptions the receiver still holds at the end
 };
 
+// The burst named under `order`'s chirp; under the other order a lone frame when `other_lone`.
+struct Named {
+    sync::ChirpOrder order = sync::ChirpOrder::UpDown;
+    bool other_lone = false;
+};
+
 // `session_from`: a new session starts there (RobustReceiver::newSession), the acceptance
 // unchanged.
 Received receive(const Heard& heard, const Transmission& sent,
-                 std::optional<SampleTime> session_from = std::nullopt) {
+                 std::optional<SampleTime> session_from = std::nullopt, Named named = {}) {
     const RobustShape shape = dqpskData();
     const std::vector<RobustShape> shapes{shape};
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    const BurstExpectation burst{.member = shape, .members = kWindow};
+    const std::optional<BurstExpectation> other =
+        named.other_lone ? std::optional(BurstExpectation{.member = shape, .members = 1})
+                         : std::nullopt;
+    const bool up_down = named.order == sync::ChirpOrder::UpDown;
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
-                             .burst = BurstExpectation{.member = shape, .members = kWindow}},
+                             .burst = up_down ? burst : other,
+                             .down_up_burst = up_down ? other : burst},
                             0);
     if (session_from) receiver.newSession(*session_from);
     Received received;
@@ -73,18 +86,9 @@ bool decodedAs(const RxEvent& event, const Transmission& sent, std::size_t copie
            event.info == sent.infos[event.member];
 }
 
-}  // namespace
-
-// A burst of four DQPSK R1/4 data frames at -5 dB sent again bit for bit: every member the first
-// burst lost joins its first copy in the second and decodes. Measured over 640 members: 639
-// joined, none decoded alone (rare at -5 dB, it happens on this seed: that frame's copy has
-// nothing to join, and on the air would not be resent); the two-copy floor is -6.1 dB, the
-// single copy's -4.0 (docs/design/rx.md). Under the Connect's three copies per shape each hold
-// pushed out the copy the next member needed, and the members failed.
-ULTRA_TEST(aBurstSentAgainJoinsEveryMember) {
-    const Transmission sent = sentTwice(1.0, 100);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -5.0, .seed = 1});
-    const Received received = receive(heard, sent);
+// Each member the first burst lost joins its copy in the second and decodes as itself, with two
+// copies; only the copies of members decoded alone stay held.
+void checkEveryLostMemberJoins(const Received& received, const Transmission& sent) {
     CHECK(received.events.size() == 2 * kWindow);
     if (received.events.size() != 2 * kWindow) return;
     std::size_t alone = 0;
@@ -98,6 +102,29 @@ ULTRA_TEST(aBurstSentAgainJoinsEveryMember) {
     CHECK(alone < kWindow);
     // Only the copies of frames decoded alone stay held, with nothing to join.
     CHECK(received.held == alone);
+}
+
+}  // namespace
+
+// A burst of four DQPSK R1/4 data frames at -5 dB sent again bit for bit: every member the first
+// burst lost joins its first copy in the second and decodes. Measured over 640 members: 639
+// joined, none decoded alone (rare at -5 dB, it happens on this seed: that frame's copy has
+// nothing to join, and on the air would not be resent); the two-copy floor is -6.1 dB, the
+// single copy's -4.0 (docs/design/rx.md). Under the Connect's three copies per shape each hold
+// pushed out the copy the next member needed, and the members failed. The same under a DownUp
+// chirp, alone or beside a lone frame's UpDown (Codex on #133: such a burst was sized by the
+// UpDown expectation, three copies for its shape), and under an UpDown chirp beside a lone
+// DownUp.
+ULTRA_TEST(aBurstSentAgainJoinsEveryMember) {
+    const std::vector<Named> nameds{{.order = sync::ChirpOrder::UpDown, .other_lone = false},
+                                    {.order = sync::ChirpOrder::DownUp, .other_lone = false},
+                                    {.order = sync::ChirpOrder::DownUp, .other_lone = true},
+                                    {.order = sync::ChirpOrder::UpDown, .other_lone = true}};
+    for (const Named& named : nameds) {
+        const Transmission sent = sentTwice(1.0, 100, named.order);
+        const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -5.0, .seed = 1});
+        checkEveryLostMemberJoins(receive(heard, sent, std::nullopt, named), sent);
+    }
 }
 
 // The first burst 14 dB under the second (-6 dB against 8 dB): its members are refused and held;

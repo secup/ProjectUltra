@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/arq_limits.hpp"
 #include "check.hpp"
 #include "copy_receptions.hpp"
 #include "rx/copy_combiner.hpp"
@@ -186,6 +187,41 @@ ULTRA_TEST(aDecodedCodewordReleasesItsHeldCopies) {
     CHECK(!combiner.join(0, 0, symbolsOf(fresh), fresh).has_value());
     CHECK(combiner.join(1, 0, symbolsOf(fresh), fresh).has_value());
     CHECK(combiner.join(0, 1, symbolsOf(fresh), fresh).has_value());
+}
+
+// A held reception goes once kMaxSends later bursts of its shape have had their events (each
+// carried a copy of every frame it could be while unacknowledged); bursts of another shape do not
+// age it, and one held later ages from then.
+ULTRA_TEST(aHoldAgesOutAfterMaxSendsBurstsOfItsShape) {
+    sim::Random random(29);
+    CopyCombiner combiner;
+    const std::size_t first = keep(combiner, 0, 0, reception(randomBits(31), 0.5, random));
+    for (int burst = 0; burst < 3 * kMaxSends; ++burst)
+        combiner.noteBurst(1);
+    CHECK(combiner.holds(first));
+    for (int burst = 1; burst < kMaxSends; ++burst)
+        combiner.noteBurst(0);
+    const std::size_t later = keep(combiner, 0, 0, reception(randomBits(32), 0.5, random));
+    CHECK(combiner.holds(first));
+    combiner.noteBurst(0);
+    CHECK(!combiner.holds(first) && combiner.holds(later));
+    for (int burst = 1; burst < kMaxSends; ++burst)
+        combiner.noteBurst(0);
+    CHECK(!combiner.holds(later));
+}
+
+// No held reception outlives half the data seq space of decoded frames, so none survives the
+// seq's wrap to meet a later frame of its seq (Codex on #135).
+ULTRA_TEST(noHoldOutlivesTheSeqsWrap) {
+    CHECK(CopyCombiner::kHoldDecodes == 32768);
+    sim::Random random(37);
+    CopyCombiner combiner;
+    const std::size_t id = keep(combiner, 0, 0, reception(randomBits(41), 0.5, random));
+    for (std::size_t decoded = 1; decoded < CopyCombiner::kHoldDecodes; ++decoded)
+        combiner.noteDecoded();
+    CHECK(combiner.holds(id));
+    combiner.noteDecoded();
+    CHECK(!combiner.holds(id));
 }
 
 }  // namespace ultra::rx

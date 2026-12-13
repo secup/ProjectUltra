@@ -293,10 +293,13 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   the midpoint. A release cannot be undone, so it takes only a reception proven to be the decoded
   codeword (`provenSameCodeword`): S at least f M + 3.72 sqrt(M), 3.72 spreads past what a
   codeword sharing (1 + f) / 2 of its bits gives, halfway to a copy (0.873; every measured
-  frame of one call shares less). The receptions a decoded join used go the same way, not all
-  at once: one too weak to prove itself (M under (3.72 / (1 - f))^2, about 216, more when its soft
-  bits are overconfident) stays held until its epoch's capacity pushes it out, and answers a later
-  copy (a resend for a lost ACK decodes again). On the join matrix below the release changes
+  frame of one call shares less), and M at least (3.72 / (1 - f))^2 (about 216 at f 0.75), what
+  a copy needs to pass on its mean. Every product (t_a t_b)^2 is at most 1, so that much M is
+  spread over at least as many bits: a reception whose few informative bits fall where a related
+  frame agrees with the codeword passes S / sqrt(M) at any magnitude (Codex on #133: 16 such bits
+  at |t| 0.05 passed the S test), never the floor. The receptions a decoded join used go the
+  same way, not all at once: one too weak to prove itself stays held until its epoch's capacity
+  or its age pushes it out, and answers a later copy (a resend for a lost ACK decodes again). On the join matrix below the release changes
   nothing, kept or forgotten (no frame there comes a third time). The root fix is wire's: a
   whitening that differs with the frame's head makes distinct frames' codewords independent.
 - **Held receptions join only within their acceptance.** Each `setAcceptance` opens an epoch, and
@@ -315,14 +318,25 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   control, 28 of 108.
 - **Bounds:** 3 held receptions per shape and epoch (each further copy adds less, and a call not
   through after four Connects is the operator's to retry); under a burst expectation, 3 per member
-  the burst may carry (`CopyCombiner::setCapacity`, kHeldCopies x W): a resent burst repeats every
-  member in one epoch, and with 3 the fourth member's reading pushed the first's out, so member 0
-  never joined. One extra decode per refused shape, only when something matches. The CRC judges
+  the burst may carry under either chirp order (`CopyCombiner::setCapacity`, kHeldCopies x W, W
+  the larger of the UpDown and DownUp bursts'): a resent burst repeats every member in one epoch,
+  and with 3 the fourth member's reading pushed the first's out, so member 0 never joined (Codex
+  on #133: a DownUp burst was sized by the UpDown expectation alone). One extra decode per refused shape, only when something matches. The CRC judges
   every decode.
 - **A decoded frame releases its copies.** A frame that decodes re-encodes its codeword and drops
   every held reception proven to be it (`forgetCopiesOf`, the release above, with the codeword as
   a certain reception): a frame the link has acknowledged comes no more, and its readings would only
   push a lost member's out. Another frame's held reception stays, however much the two share.
+- **A held reception ages out** (Codex on #135, link's horizon from win dev).
+  - **After kMaxSends bursts.** It goes once `kMaxSends` (10, base/arq_limits.hpp) later bursts
+    of its shape have had their every event (`noteBurst`). While a frame is unacknowledged every
+    burst carries it, holes first, so by then the reception is at most the oldest of 11 copies.
+  - **Before the seq wraps.** It goes after half the data seq space of decoded frames (32,768,
+    `noteDecoded`). Within a call the seq comes round only after every seq between has been
+    acknowledged, so no hold survives the wrap to meet a later frame of its seq: under the head
+    whitening that frame shares the head, and a join could decode the old frame as the new.
+  - A reception of a shape no burst comes in (a control frame, another station's) is bounded by
+    capacity and its epoch alone, as before.
 - **Held at the chirp's CFO unless the frame proves otherwise.** DPSK removes a residual CFO only
   when it stands out of its noise (docs/design/phy.md), so a frame at the floor is held as read at
   the chirp's CFO: held at a residual that was noise, a copy joined degraded (34 of 48 joined at
@@ -510,9 +524,10 @@ through a card 200 ppm slow, under a window of four, with the new session starte
 member is reported (its fourth place still to be read): the new peer's three bursts through a
 card 200 ppm fast give the events and bytes a fresh receiver gives, and its ratio after each
 burst within 1e-7 (fails when the old line reaches the new model).
-`tests/rx/test_burst_joins.cpp`: a DQPSK burst of four sent twice at -5 dB: every member the
-first burst lost joins its first copy and decodes, and only a frame decoded alone leaves its copy
-held (the members failed under 3 copies per shape);
+`tests/rx/test_burst_joins.cpp`: a DQPSK burst of four sent twice at -5 dB, under an UpDown or a
+DownUp chirp, alone or beside the other order's lone frame: every member the first burst lost
+joins its first copy and decodes, and only a frame decoded alone leaves its copy held (the
+members failed under 3 copies per shape);
 a first burst 14 dB under the second is refused and held, and the second's members, decoded
 alone, release it; with a new session between the two bursts (the acceptance unchanged), no member
 of the second joins the first's.
@@ -539,13 +554,18 @@ expectation each frame alone. A burst of one whose member is lost: one failed ev
 its chirp's start within 1.5 samples (link's end of the burst is counted from it).
 `tests/rx/test_data_shape.cpp`: every robust rung's data shape is a code fec builds, in whole
 symbols, at exactly the rung's rate, with the table's sizes and lengths.
+`tests/rx/test_copy_identity.cpp`: real codewords of frames that share a payload, sealed by wire,
+never come halfway to a copy; a decoded frame releases every reading of itself at mean |LLR| 2
+and 4 and none of a frame sharing 60 % of its bits, by their ids, and a join takes the frame's own
+copies and not that frame's (200 trials each); two weak related receptions agreeing on 715 of 1296
+bits pass the join's test and not the release's (714 pass neither), and such a held reception
+survives its neighbour's release while a strong copy goes; 16 informative bits where a related
+frame agrees, at |t| 0.10, 0.05 or 0.01, are never released, and a copy at mean |LLR| 2 always
+is (200 trials).
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
-and never match; receptions at the two-copy threshold always match; real codewords of frames that
-share a payload, sealed by wire, never come halfway to a copy; a decoded frame releases every reading of itself at mean |LLR| 2 and 4
-and none of a frame sharing 60 % of its bits, by their ids, and a join takes the frame's own copies
-and not that frame's (200 trials each); two weak related receptions agreeing on 715 of 1296 bits
-pass the join's test and not the release's (714 pass neither), and such a held reception survives
-its neighbour's release while a strong copy goes; a join takes the matching held
+and never match; receptions at the two-copy threshold always match; a held reception goes at the
+kMaxSends-th later burst of its shape and not before, bursts of another shape leave it, and one
+held later ages from then; none outlives 32,768 decodes; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,
 whose capacity is its own (an epoch keeps the capacity it was given), and forgetEpochsBefore drops
 the earlier epochs; a decoded codeword releases its held copies and no other; a provisional hold

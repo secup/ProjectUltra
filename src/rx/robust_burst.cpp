@@ -16,14 +16,18 @@
 
 namespace ultra::rx {
 
+// The burst the candidate's expectation names for its chirp's order, if any.
+const std::optional<BurstExpectation>& RobustReceiver::namedBurst(const Candidate& candidate) {
+    return candidate.chirp.order == sync::ChirpOrder::DownUp ? candidate.expected.down_up_burst
+                                                             : candidate.expected.burst;
+}
+
 // The burst the candidate's expectation names, if any: its member shape in shapes_ and its most
 // members; a lone frame's defaults first, so an expectation set again re-derives them whole.
 void RobustReceiver::expectBurst(Candidate& candidate) const {
     candidate.member_shape = 0;
     candidate.burst_members = 1;
-    const std::optional<BurstExpectation>& burst = candidate.chirp.order == sync::ChirpOrder::DownUp
-                                                       ? candidate.expected.down_up_burst
-                                                       : candidate.expected.burst;
+    const std::optional<BurstExpectation>& burst = namedBurst(candidate);
     if (!burst) return;
     const auto found = std::ranges::find_if(
         shapes_, [&burst](const RobustShape& shape) { return sameShape(shape, burst->member); });
