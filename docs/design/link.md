@@ -134,10 +134,20 @@ whenever the chirp is found, at no air cost):
   changes rung on its own: a missed ACK resends with the same rung and mark. The chirp is the
   burst's most robust part, so a burst whose chirp is found and whose members all fail lets the
   receiver command the drop itself; one whose chirp is lost would gain nothing from a lower rung.
-- **One command outstanding.** The receiver holds {current, commanded} as {same mark, flipped
-  mark}, so each burst's mark names its likely rung before anything decodes. Every ACK repeats the
-  outstanding command until a member of this call decodes at the commanded rung; only then is it
-  settled and may the receiver command again.
+- **One command outstanding.** The receiver holds a rung for each mark: the current one for the
+  same mark, and for the flipped mark the command or, with none outstanding, the rung last left
+  (`RungCommander::rungFor`). Every ACK repeats the outstanding command until a member of this
+  call decodes at the commanded rung; only then is it settled and may the receiver command again.
+- **A decoded member is the sender's rung** (Codex on #137): the shape a DATA member of the call
+  decoded at names the sender's rung beyond doubt, whatever the mark said, and the receiver
+  follows it (DATA-proven). So rx tries every robust data shape on every chirp of the call, for
+  both orders: then the first decoded member re-synchronises the receiver after any run of
+  misread marks or lost commands. A model of the commander and a sender with random misreads (to
+  30 %), lost ACKs and a deep fade, 3,000 runs each, never left the sender unanswered once the
+  faults stopped; trying only the marks' rungs left 2-5 % at a 30 % misread rate. The cost is
+  rx's: Mac measured one member attempt at 10-20 ms on one Mac core (rungs 1-3), all three
+  shapes per chirp about 0.85 % of that core on top of the detector's 0.4 %; a Pi 5 (3-4 times
+  slower, an estimate until measured) about 3-4 %.
 - **The mark names the rung; e comes from it.** Mac measured the mark (#130, sync.md's per-cell
   table): of 4,200 chirps sent (AWGN, Good and Moderate, -14..-8 dB, both orders), 3,905 found,
   0 reversed and 0 extra: a one-sided 95 % bound of 0.077 % on a reversal, not a guarantee. A weak
@@ -153,17 +163,25 @@ whenever the chirp is found, at no air cost):
   settled, a new flip, so nothing deadlocks. Never a third rung: the mark's parity tells only two
   apart. A misread heals: a sender still at the old rung sends the old mark, which is that
   command applied.
-- **A down step nothing decoded at is adopted, then confirmed** (Codex on the robust rate
-  controller): rate steps down one rung at a time, and a fade can be deeper than that step. Kept
-  outstanding, the command blocked every lower one and repeated a dead rung until the frame's
-  sends ran out. Now a flipped mark with every member failed at a slower rung is taken on the
-  mark's word, with the old rung kept as what a flip back names; the command slot stays closed
-  until the next burst confirms that mark, so a flip still names one of two rungs. Then rate may
-  command lower: a real fade costs one more burst at the dead rung. A flip back instead was a
-  misread: the old rung is current again and the command stands.
+- **A down step nothing decoded at is adopted provisionally, then confirmed** (Codex on the
+  robust rate controller): rate steps down one rung at a time, and a fade can be deeper than that
+  step. Kept outstanding, the command blocked every lower one and repeated a dead rung until the
+  frame's sends ran out. Now a flipped mark with every member failed at a slower rung is taken on
+  the mark's word, with the old rung kept as what a flip back names; the command slot stays
+  closed until the next burst confirms that mark, so a flip still names one of two rungs. Then
+  rate may command lower: a real fade costs one more burst at the dead rung. Such a rung is
+  mark-confirmed, never DATA-proven (`provisional()` until confirmed). A flip back instead was a
+  misread: the old rung is current again and the command stands. A failed return from an up step
+  is a down step too.
 - **An obeyed command restarts the send count:** each unacknowledged frame gets a fresh 10 sends,
   so a fade at the step ends in a command back, not a failed transfer.
-- **A flipped mark with no command outstanding** (a misread, a stale sender) is not answered.
+- **A flipped mark with no command outstanding** names the rung last left: a misread costs one
+  ACK in the wrong place (the sender misses it and resends), and a sender left behind by two
+  misreads is still answered at its own end. At a call's start nothing is on the other mark, and
+  such a flip with nothing decoded is not answered.
+- **Exactly one reading per physical burst:** the engine gives the commander each found chirp of
+  the call once, with `decoded_at` only for a DATA member of the call; a duplicate event, a
+  control frame or a stale observation must not count as a second confirmation (Codex on #137).
 - **Each call starts at mark 0** and the call's first rung.
 
 ## Built (#123)
@@ -177,14 +195,16 @@ Pure, on seqs, words and sample times: no audio, no waveform.
 - `link::SenderTurns` / `planAck` (`link/turns.hpp`): each burst's plan (slots, not_before, rung,
   mark), its ACK window, its answer; the window per rung from the engine's `WindowRule`.
 - `link::RungCommander` (`link/rung_command.hpp`): one command outstanding, e from the mark,
-  settled by a decoded member, an up step nothing carried commanded back, a down step nothing
-  carried adopted and confirmed by the next burst's mark.
+  a rung per mark (`rungFor`), a decoded member followed whatever the mark said, an up step
+  nothing carried commanded back, a down step nothing carried adopted provisionally and confirmed
+  by the next burst's mark.
 
 ## Open
 
 - The engine's wiring: data frames sealed with `wire::packData` under the data key, the rung's
-  shape from `rx::robustDataShape`, the burst rendered by tx with the mark, rx's expectation per
-  mark, the ACK rendered by `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
+  shape from `rx::robustDataShape`, the burst rendered by tx with the mark, rx trying every
+  robust data shape on the call's chirps (the decoded shape is `decoded_at`), the ACK rendered
+  by `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
 - wire's data header without index, count and the turn flag: #129.
 - The PA duty bound (19 s key-down, from v1) measured on a radio.
 - rate's side of the fresh send count: a command restarts it, and the ACKs keep the link-lost

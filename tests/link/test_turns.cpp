@@ -35,15 +35,19 @@ link::WindowRule fixedWindow(std::size_t w) {
     return [w](RungCode) { return w; };
 }
 
-// Rung 1's bursts hold one slot, rung 2's three (the 19 s rule on the 16-FSK shapes).
+// Rung 1's bursts hold one slot, rung 2's three (the 19 s rule on the 16-FSK shapes), rung 3's
+// six (DQPSK's shorter members).
 std::size_t windowOf(RungCode rung) {
-    return rung == kRung1 ? 1 : 3;
+    if (rung == kRung1) return 1;
+    return rung == kRung2 ? 3 : 6;
 }
 
 // A burst's air length: its chirp, its slots (one 10.24 s rung 1 slot, or three 5.12 s rung 2
 // slots) and peak control's 1024-sample tail.
 SampleTime lengthOf(RungCode rung) {
-    return rung == kRung1 ? kChirp + 2 * kSlot + 1024 : kChirp + 3 * kSlot + 1024;
+    if (rung == kRung1) return kChirp + 2 * kSlot + 1024;
+    if (rung == kRung2) return kChirp + 3 * kSlot + 1024;
+    return kChirp + 6 * (kSlot / 2) + 7168;  // a length of its own, so a wrong rung shows
 }
 
 }  // namespace
@@ -146,7 +150,7 @@ ULTRA_TEST(aCommandedRungMovesTheNextBurstAndFlipsItsMark) {
     CHECK(plan.has_value());
     if (!plan) return;
     CHECK(plan->rung == kRung2 && !plan->mark && plan->seqs.size() == 3);
-    CHECK(commander.burst(0, plan->mark, true) == lengthOf(kRung2));
+    CHECK(commander.burst(0, plan->mark, kRung2) == lengthOf(kRung2));
     for (const std::uint16_t seq : plan->seqs)
         rx.receive(seq, arq.payload(seq));
     commander.want(kRung1);  // rate drops a rung
@@ -157,7 +161,7 @@ ULTRA_TEST(aCommandedRungMovesTheNextBurstAndFlipsItsMark) {
     if (!plan) return;
     CHECK(plan->rung == kRung1 && plan->mark && plan->seqs.size() == 1);
     // A member decoded at the rung the flipped mark names: the command is settled.
-    CHECK(commander.burst(2000000, plan->mark, true) == 2000000 + lengthOf(kRung1));
+    CHECK(commander.burst(2000000, plan->mark, kRung1) == 2000000 + lengthOf(kRung1));
     CHECK(commander.ackRung() == kNoRung && commander.current() == kRung1);
 }
 
@@ -169,7 +173,7 @@ ULTRA_TEST(aLostCommandKeepsTheRungAndIsRepeated) {
     link::RungCommander commander(kRung2, lengthOf);
     std::optional<link::BurstPlan> plan = turns.next(0);
     if (!plan) return;
-    commander.burst(0, plan->mark, true);
+    commander.burst(0, plan->mark, kRung2);
     commander.want(kRung1);
     turns.sent(lengthOf(kRung2));
     turns.missed(kAckSamples);  // the ACK carrying the command is lost
@@ -177,7 +181,7 @@ ULTRA_TEST(aLostCommandKeepsTheRungAndIsRepeated) {
     CHECK(plan.has_value());
     if (!plan) return;
     CHECK(plan->rung == kRung2 && !plan->mark);  // the sender never changes rung on its own
-    CHECK(commander.burst(0, plan->mark, true) == lengthOf(kRung2));
+    CHECK(commander.burst(0, plan->mark, kRung2) == lengthOf(kRung2));
     CHECK(commander.ackRung() == kRung1);  // still outstanding: the next ACK repeats it
     commander.want(kRung2);                // a second wish waits for the first to settle
     CHECK(commander.ackRung() == kRung1);
@@ -187,42 +191,54 @@ ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
     // Codex on the robust rate controller: rate steps down one rung at a time, and a fade can
     // be deeper than that step. Before, nothing decoding at the commanded rung kept it outstanding,
     // every lower wish was ignored, and the frame ran out of sends there. Now the down step is
-    // adopted on its mark, confirmed by the next burst at the same mark, and rate may go lower.
+    // adopted provisionally, confirmed by the next burst at its mark, and rate may go lower.
+    // Every turn on the air's clock: the receiver's end is the sender's, its ACK in the window.
     ArqSender arq(1);
-    arq.push(payloadOf(0));
+    arq.push(payloadOf(7));
     link::SenderTurns turns(arq, kA, kRung3, windowOf, 0);
     link::RungCommander commander(kRung3, lengthOf);
     ArqReceiver rx;
-    // Settled at 3; the fade comes. Its first burst fails and rate commands 2.
-    std::optional<link::BurstPlan> plan = turns.next(0);
-    if (!plan) return;
-    commander.burst(0, plan->mark, false);
-    commander.want(kRung2);
-    turns.sent(lengthOf(kRung3));
-    turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 1100000);
-    // Two bursts at 2, every member failed even combined: adopted, then confirmed.
-    for (int at2 = 0; at2 < 2; ++at2) {
-        plan = turns.next(0);
+    SampleTime now = 0;
+    // One turn: the burst, the receiver's reading (decoded at `decoded_at`, or nothing), rate's
+    // wish after it, and the ACK planned from the receiver's end.
+    const auto turn = [&](std::optional<RungCode> decoded_at, RungCode wish) {
+        const std::optional<link::BurstPlan> plan = turns.next(now);
         CHECK(plan.has_value());
-        if (!plan) return;
-        CHECK(plan->rung == kRung2 && plan->mark);
-        CHECK(commander.burst(0, plan->mark, false) == lengthOf(kRung2));
-        commander.want(kRung1);  // rate, now on rung 2's failures
-        turns.sent(lengthOf(kRung2));
-        turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 1100000);
-    }
-    CHECK(commander.current() == kRung2 && commander.ackRung() == kRung1);
+        if (!plan) return std::optional<link::BurstPlan>{};
+        const SampleTime end = plan->not_before + lengthOf(plan->rung);  // the sender's
+        const link::ReplyWindow window = turns.sent(end);
+        const std::optional<SampleTime> e =
+            commander.burst(plan->not_before, plan->mark, decoded_at);
+        CHECK(e == end);
+        if (decoded_at)
+            for (const std::uint16_t seq : plan->seqs)
+                rx.receive(seq, arq.payload(seq));
+        commander.want(wish);
+        const link::AckPlan ack =
+            link::planAck(rx, *e, kB, commander.ackRung(), wire::DriveAdvice::Hold);
+        CHECK(ack.not_before >= window.earliest && ack.not_before <= window.latest);
+        now = ack.not_before + kAckSamples;
+        turns.acked(ack.word, now);
+        return plan;
+    };
+    // Settled at 3; the fade comes: its burst fails and rate commands 2.
+    std::optional<link::BurstPlan> plan = turn(std::nullopt, kRung2);
+    CHECK(plan && plan->rung == kRung3 && !plan->mark && commander.ackRung() == kRung2);
+    // At 2, every member failed even combined: adopted provisionally, rate's 1 dropped.
+    plan = turn(std::nullopt, kRung1);
+    CHECK(plan && plan->rung == kRung2 && plan->mark);
+    CHECK(commander.provisional() && commander.ackRung() == kNoRung);
+    // The next burst at 2 confirms the mark: rate's 1 goes out.
+    plan = turn(std::nullopt, kRung1);
+    CHECK(plan && plan->rung == kRung2 && plan->mark);
+    CHECK(!commander.provisional() && commander.ackRung() == kRung1);
     // The sender obeys; its frame decodes at 1 and is delivered long before its sends run out.
-    plan = turns.next(0);
-    CHECK(plan.has_value());
-    if (!plan) return;
-    CHECK(plan->rung == kRung1 && !plan->mark);
-    CHECK(commander.burst(0, plan->mark, true) == lengthOf(kRung1));
-    rx.receive(plan->seqs.front(), arq.payload(plan->seqs.front()));
-    turns.sent(lengthOf(kRung1));
-    turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 1100000);
+    plan = turn(kRung1, kRung1);
+    CHECK(plan && plan->rung == kRung1 && !plan->mark);
     CHECK(commander.current() == kRung1 && commander.ackRung() == kNoRung);
-    CHECK(!arq.failed() && rx.takeDelivered().size() == 1);
+    CHECK(arq.done() && !arq.failed());
+    const std::vector<std::vector<std::uint8_t>> delivered = rx.takeDelivered();
+    CHECK(delivered.size() == 1 && delivered.front() == payloadOf(7));
 }
 
 ULTRA_TEST(aFadeAtTheStepDoesNotEndTheTransfer) {
@@ -255,7 +271,8 @@ ULTRA_TEST(aFailedBurstsAckWaitsForItsRenderedEnd) {
         return rung == kRung1 ? SampleTime{550144} : SampleTime{57600 + 240 * 1024 + 1024};
     };
     link::RungCommander commander(kRung1, rendered);
-    const std::optional<SampleTime> e = commander.burst(0, false, false);  // every member lost
+    const std::optional<SampleTime> e =
+        commander.burst(0, false, std::nullopt);  // every member lost
     CHECK(e == 550144);
     if (!e) return;
     CHECK(link::replyNotBefore(*e, 24000) == 574624);
