@@ -72,12 +72,15 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // A new epoch: a reception refused under the earlier acceptance belongs to an exchange that
     // ended, and joined with a frame of the next it adds only what their structure shares
     // (docs/design/rx.md). Receptions join only within an epoch.
-    // A burst keeps kHeldCopies per place of its window, under either chirp order (Codex on #133:
-    // a DownUp burst sized by the UpDown one pushed each member's copy out before its retry).
+    // A burst keeps kHeldCopies per place of its window, under either chirp order and at any shape
+    // it may come in (Codex on #133: a DownUp burst sized by the UpDown one pushed each member's
+    // copy out before its retry).
     const std::size_t epoch = next_epoch_++;
     std::size_t members = 1;
     for (const std::optional<BurstExpectation>& burst : {expected.burst, expected.down_up_burst})
         if (burst) members = std::max(members, burst->members);
+    for (const BurstExpectation& burst : expected.other_bursts)
+        members = std::max(members, burst.members);
     if (members > 1) combiner_.setCapacity(epoch, CopyCombiner::kHeldCopies * members);
     std::erase_if(expected.known, [](const KnownBlock& known) {
         return std::ranges::all_of(known.mask, [](std::uint8_t byte) { return byte == 0xFF; });

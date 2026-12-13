@@ -66,6 +66,11 @@ struct Expectation {
     // Headed by a DownUp chirp (link's mark: the sender's rung epoch); a DownUp chirp without one
     // is a lone frame.
     std::optional<BurstExpectation> down_up_burst{};
+    // Bursts a chirp of either order may head although its mark names another: the sender steps
+    // down on its own after unheard turns (docs/design/link.md). Each robust data shape the call
+    // may send, with the sender's window at that rung. A first frame decoded as one's shape opens
+    // that burst; one nothing decodes stays the named burst's.
+    std::vector<BurstExpectation> other_bursts{};
 };
 
 class RobustReceiver {
@@ -170,6 +175,8 @@ class RobustReceiver {
     static const std::optional<BurstExpectation>& namedBurst(const Candidate& candidate);
     void expectBurst(Candidate& candidate) const;
     void openBurst(Candidate& candidate, const RxEvent* decoded);
+    std::optional<BurstExpectation> burstShaped(const Candidate& candidate,
+                                                const RobustShape& shape) const;
     void timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member);
     void selectKnown(const Candidate& candidate, std::size_t shape);
     RxEvent attempt(Candidate& candidate, std::size_t shape, std::size_t member);

@@ -125,6 +125,21 @@ cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in th
   order's geometry: the mark was never misread in 3905 chirps found at -14 to -8 dB (sync.md), so a
   second read would cost CPU for nothing. Tests `aChirpsOrderPicksItsBurstsGeometry`,
   `aDownUpChirpWithoutItsExpectationIsALoneFrame`.
+- **The first frame's decode overrules the mark.** The sender steps down on its own after
+  unheard turns (docs/design/link.md), so a burst may come at a rung the mark does not name.
+  `Expectation::other_bursts` lists every robust data shape the call may send, each with the
+  sender's window at that rung. The chirp's first frame is tried at every shape the receiver
+  holds, so one decoded as a listed burst's shape opens that burst (`burstShaped`: the named one,
+  then `other_bursts`, then the other order's), its members at that shape's places and its events
+  at that shape: link takes the shape as the sender's rung (`decoded_at`). Members read ahead at
+  the named burst's places while the first frame waited for a longer shape are dropped with their
+  holds and read again. A first frame nothing decodes leaves the named burst: its members at its
+  places, every event at its shape, the end link keys its ACK from. Trying each listed shape's
+  places for the members too was weighed and left out: the burst's last event could then come
+  only after the longest layout (16-FSK R1/4, 10.5 s a member), long past the named burst's end
+  where link answers; on link's model (#137) the first decoded frame settling the shape kept every
+  run live. Tests `aBurstOpensAtTheShapeItsFirstFrameDecodes`,
+  `membersReadAheadAtTheNamedPlacesAreDroppedForTheDecodedShape`.
 
 - **Placed, never re-timed.** Member k's first symbol is the chirp's end plus k member lengths,
   and its symbols are strided by 1024, both on the sender's clock: times the session's clock ratio
@@ -536,6 +551,10 @@ through a card 200 ppm slow, under a window of four, with the new session starte
 member is reported (its fourth place still to be read): the new peer's three bursts through a
 card 200 ppm fast give the events and bytes a fresh receiver gives, and its ratio after each
 burst within 1e-7 (fails when the old line reaches the new model).
+`tests/rx/test_burst_shapes.cpp`: a DQPSK burst under a mark naming 16-FSK R1/2 decodes every
+member at DQPSK when other_bursts lists it, and only its first frame without; a 16-FSK R1/4 burst
+under a mark naming DQPSK decodes both members at R1/4 after the members read ahead at DQPSK's
+places are dropped, nothing left held.
 `tests/rx/test_burst_joins.cpp`: a data frame refused at -5.5 dB still joins its retry after nine
 decoded control frames or nine decoded one-member data bursts between them, and not after ten
 (the old count aged it on every chirp and failed the control frames' case); a DQPSK burst of four
