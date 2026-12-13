@@ -19,14 +19,22 @@ constexpr std::size_t kAckFields = 5;
 KnownBits knownBlock(std::span<const std::uint8_t> content,
                      std::span<const std::uint8_t> content_mask, std::uint32_t key) {
     assert(content_mask.size() == content.size());
+    const std::size_t head = std::min(content.size(), kHeadBytes);
+    // The body's whitening stream is keyed by the head: with any head bit unknown, so is every body
+    // bit. The head's own known bits ride the fixed stream and stay known.
+    const bool head_known =
+        std::all_of(content_mask.begin(), content_mask.begin() + static_cast<std::ptrdiff_t>(head),
+                    [](std::uint8_t byte) { return byte == 0xFF; });
     KnownBits known;
     known.values.resize(content.size() + kCrcBytes);
     known.mask.assign(content.size() + kCrcBytes, 0);
-    // Whitening XORs a fixed stream: each content bit lands whitened in its own place.
+    // With the head known, whitening XORs a known stream: each content bit lands whitened in its
+    // own place.
     sealInfoBlock(content, key, known.values);
     // The CRC is never pinned: it is the decode's own check. With every bit pinned, a decoder
     // could only return the template, and would accept it on any waveform with any evidence.
-    std::copy(content_mask.begin(), content_mask.end(), known.mask.begin());
+    const std::size_t known_through = head_known ? content.size() : head;
+    std::copy_n(content_mask.begin(), known_through, known.mask.begin());
     for (std::size_t i = 0; i < known.values.size(); ++i)
         known.values[i] &= known.mask[i];
     return known;
