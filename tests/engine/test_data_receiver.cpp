@@ -1,0 +1,195 @@
+// The answerer's side of a transfer (engine::DataReceiver): rx's events in, the burst's ACK, the
+// file and the expectation out.
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "check.hpp"
+#include "engine/data_geometry.hpp"
+#include "engine/data_receiver.hpp"
+#include "link/file_stream.hpp"
+#include "rx/data_shape.hpp"
+#include "tx/control_tx.hpp"
+#include "wire/ack_word.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
+#include "wire/reply_timing.hpp"
+
+using namespace ultra;
+
+namespace {
+
+constexpr wire::StationHash kA{0x1234};  // the caller, sending the file
+constexpr wire::StationHash kB{0x5678};  // the answerer
+constexpr std::uint16_t kSeq = 77;
+constexpr SampleTime kLatency = 300;
+
+session::DataSetup answererSetup() {
+    return session::DataSetup{.role = session::CallRole::Answerer,
+                              .peer = kA,
+                              .seq = kSeq,
+                              .generation = 1,
+                              .first_rung = session::kFirstDataRung,
+                              .deaf_after = 4800,
+                              .peer_deaf_after = 9600,
+                              .peer_free_at = 0,
+                              .peer_frame_start = 0};
+}
+
+std::vector<std::uint8_t> dataBlock(std::uint16_t seq, std::span<const std::uint8_t> payload,
+                                    std::uint8_t epoch = 0) {
+    std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
+    wire::packData({.seq = seq, .epoch_rebase = false, .move_epoch = epoch}, payload, content);
+    std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
+    wire::sealInfoBlock(content, wire::dataKey(wire::pairKey(kA, kB), kSeq), block);
+    return block;
+}
+
+// A burst's one event at `rung`'s shape (W 1 at rung 1: member 0 is its last), its chirp at
+// stream sample `start`.
+rx::RxEvent eventAt(RungCode rung, SampleTime start,
+                    std::optional<std::vector<std::uint8_t>> block) {
+    const rx::RobustShape shape = rx::robustDataShape(*rungOfCode(rung));
+    rx::RxEvent event{};
+    event.kind = block ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
+    event.modulation = shape.modulation;
+    event.code = shape.code;
+    if (block) event.info = *block;
+    event.evidence.start = start;
+    event.evidence.chirp_order = sync::ChirpOrder::UpDown;
+    event.evidence.bit_information = block ? 0.9 : 0.2;
+    event.evidence.carrier_snr_db = block ? 6.0 : -3.0;
+    event.evidence.clock_ratio = 1.0;  // equal clocks
+    event.last = true;
+    return event;
+}
+
+rx::RxEvent rung1Event(SampleTime start, std::optional<std::vector<std::uint8_t>> block) {
+    return eventAt(RungCode{1}, start, std::move(block));
+}
+
+}  // namespace
+
+ULTRA_TEST(aDecodedBurstIsAnsweredFromItsEnd) {
+    engine::DataReceiver receiver(answererSetup(), kB);
+    const std::vector<std::uint8_t> payload(53, 0x42);
+    constexpr SampleTime kStart = 1000000;
+    const engine::DataOutcome outcome =
+        receiver.event(rung1Event(kStart, dataBlock(0, payload)), kLatency);
+    CHECK(outcome.evidence && outcome.ack.has_value());
+    if (!outcome.ack) return;
+    CHECK(outcome.ack->word.group == 1 && outcome.ack->word.frame_mask == 0);
+    CHECK(outcome.ack->key == wire::ackKey(wire::pairKey(kB, kA), kSeq));
+    // From the burst's end on the air: its chirp's air time plus a full rung-1 burst, then A's
+    // deaf-after and the guard.
+    CHECK(outcome.ack->not_before ==
+          kStart - kLatency + engine::fullBurstSamples(RungCode{1}) + 9600 + wire::kReplyGuard);
+}
+
+ULTRA_TEST(theAnswerTimeConvertsTheBurstWithItsChirpsClockRatio) {
+    // Codex on f81feaf5 (engine.md, One length function): the full burst in this station's
+    // samples is its nominal length times the ratio rx captured at the chirp, rounded once: at
+    // +-200 ppm about 110 samples on this rung-1 burst, 160 on a full rung-3 one.
+    for (const double ratio : {1.0, 1.0002, 0.9998}) {
+        engine::DataReceiver receiver(answererSetup(), kB);
+        constexpr SampleTime kStart = 1000000;
+        rx::RxEvent event = rung1Event(kStart, std::nullopt);
+        event.evidence.clock_ratio = ratio;
+        const engine::DataOutcome outcome = receiver.event(event, kLatency);
+        CHECK(outcome.ack.has_value());
+        if (!outcome.ack) continue;
+        const auto heard = static_cast<SampleTime>(
+            std::llround(static_cast<double>(engine::fullBurstSamples(RungCode{1})) * ratio));
+        CHECK(outcome.ack->not_before == kStart - kLatency + heard + 9600 + wire::kReplyGuard);
+    }
+}
+
+ULTRA_TEST(aBurstNothingDecodedIsStillAnswered) {
+    engine::DataReceiver receiver(answererSetup(), kB);
+    const engine::DataOutcome outcome = receiver.event(rung1Event(1000000, std::nullopt), kLatency);
+    CHECK(!outcome.evidence && outcome.ack.has_value());
+    if (outcome.ack) CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
+}
+
+ULTRA_TEST(aFrameOfAnotherEpochIsNoEvidence) {
+    engine::DataReceiver receiver(answererSetup(), kB);
+    const std::vector<std::uint8_t> payload(53, 0x42);
+    const engine::DataOutcome outcome =
+        receiver.event(rung1Event(1000000, dataBlock(0, payload, 1)), kLatency);
+    CHECK(!outcome.evidence && outcome.ack.has_value());
+    if (outcome.ack) CHECK(outcome.ack->word.group == 0);
+}
+
+ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {
+    const engine::DataReceiver receiver(answererSetup(), kB);
+    const rx::Expectation expected = receiver.expectation();
+    const std::vector<std::uint8_t> payload(10, 1);
+    CHECK(expected.accepts(dataBlock(3, payload)));
+    // A data block under the control key, or a control block under the data key, fails.
+    std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
+    wire::packData({.seq = 3, .epoch_rebase = false, .move_epoch = 0}, payload, content);
+    std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
+    wire::sealInfoBlock(content, wire::pairKey(kA, kB), block);
+    CHECK(!expected.accepts(block));
+    const wire::ControlFrame disconnect{
+        .seq = kSeq, .from = kA, .to = kB, .body = wire::Disconnect{}};
+    std::vector<std::uint8_t> control(wire::controlContentBytes(disconnect.body));
+    wire::packControl(disconnect, control);
+    std::vector<std::uint8_t> control_block(control.size() + wire::kCrcBytes);
+    wire::sealInfoBlock(control, wire::pairKey(kA, kB), control_block);
+    CHECK(expected.accepts(control_block));
+    // Rung 1 on mark 0, nothing yet on mark 1, and every robust shape for a step-down.
+    CHECK(expected.burst.has_value() && expected.burst->members == 1);
+    CHECK(!expected.down_up_burst.has_value());
+    CHECK(expected.other_bursts.size() == 3);
+}
+
+ULTRA_TEST(theFileIsAssembledFromTheDeliveredFrames) {
+    engine::DataReceiver receiver(answererSetup(), kB);
+    std::vector<std::uint8_t> file(150);
+    for (std::size_t i = 0; i < file.size(); ++i)
+        file[i] = static_cast<std::uint8_t>(i);
+    const std::vector<std::vector<std::uint8_t>> payloads = link::cutFile(file, 53);
+    SampleTime start = 1000000;
+    for (std::size_t seq = payloads.size(); seq-- > 0;) {  // out of order: held, then delivered
+        (void)receiver.event(
+            rung1Event(start, dataBlock(static_cast<std::uint16_t>(seq), payloads[seq])), 0);
+        start += 2000000;
+    }
+    CHECK(receiver.status() == link::FileAssembler::Status::Complete);
+    CHECK(std::vector<std::uint8_t>(receiver.file().begin(), receiver.file().end()) == file);
+}
+
+ULTRA_TEST(aControlFrameIsNotData) {
+    rx::RxEvent control{};
+    control.code = tx::controlCode(Modulation::Fsk16, wire::kShortContentBytes);
+    CHECK(!engine::DataReceiver::isData(control));
+    CHECK(engine::DataReceiver::isData(rung1Event(0, std::nullopt)));
+}
+
+ULTRA_TEST(aFailedFrameNoMarkNamedTeachesNothing) {
+    // Codex on v2-engine-data: at rung 1 with nothing on the other mark, a DownUp chirp whose
+    // frame nothing decoded names no burst; rx reported it at its best guess, rung 3's shape. Fed
+    // to rate it read as a down step 3 -> 2, an up step 1 -> 2 to the commander, which the next
+    // real ACK then carried. It is no burst: no ACK, and nothing reaches rate or the commander.
+    engine::DataReceiver stray(answererSetup(), kB);
+    engine::DataReceiver clean(answererSetup(), kB);
+    rx::RxEvent lone = eventAt(RungCode{3}, 1000000, std::nullopt);
+    lone.evidence.chirp_order = sync::ChirpOrder::DownUp;
+    lone.evidence.bit_information = 0.10;
+    lone.evidence.carrier_snr_db = 0.0;
+    const engine::DataOutcome ignored = stray.event(lone, kLatency);
+    CHECK(!ignored.ack.has_value() && !ignored.evidence && !ignored.expectation_changed);
+    const engine::DataOutcome after = stray.event(rung1Event(3000000, std::nullopt), kLatency);
+    const engine::DataOutcome alone = clean.event(rung1Event(3000000, std::nullopt), kLatency);
+    CHECK(after.ack.has_value() && alone.ack.has_value());
+    if (!after.ack || !alone.ack) return;
+    CHECK(after.ack->word == alone.ack->word);
+    CHECK(after.ack->word.rung == kNoRung);  // no climb without a carried burst
+}

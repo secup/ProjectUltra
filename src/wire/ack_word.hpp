@@ -19,7 +19,10 @@ inline constexpr std::size_t kAckContentBytes = 4;
 inline constexpr std::size_t kAckCrcBytes = 3;
 inline constexpr std::size_t kAckBlockBytes = kAckContentBytes + kAckCrcBytes;
 
-enum class AckType : std::uint8_t { Ack, Nack };
+// Close: the receiver ended the call (its operator hung up): the sender's transfer ends and its
+// Disconnect confirms. A receiver is heard only in its ACK turn, so its teardown rides there,
+// timed as an ACK (docs/design/link.md, The tone ACK).
+enum class AckType : std::uint8_t { Ack, Close };
 
 // The receiver's level verdict on the burst it heard: the sender keeps, raises or lowers its
 // drive; SteadyHold also says the channel held steady, so the sender may omit its descriptor.

@@ -50,6 +50,18 @@ class SenderTurns {
     // The next burst to key, or nullopt while one awaits its answer, when nothing waits, or once
     // the transfer failed. It keys at `now`, or once the peer hears again if that is later.
     std::optional<BurstPlan> next(SampleTime now);
+    // When the next burst may key, if one is due (none awaits its answer, frames wait, the
+    // transfer has not failed): what next() would plan, without charging a send.
+    std::optional<SampleTime> readyAt() const;
+    // When the peer hears again after its last answer (or the call's ConnectAck), done or not.
+    SampleTime peerFreeAt() const { return free_at_; }
+    // The same, with a burst's answer still possible: its latest end (the window's latest start
+    // plus `ack_samples`) plus the peer's deaf-after and the guard. For a teardown that cannot
+    // wait for the window (Codex on 2af05a14).
+    SampleTime peerFreeBound(SampleTime ack_samples) const;
+    // A burst planned (next) whose end is not yet known (sent): no bound on its answer exists yet.
+    bool awaitingEnd() const { return arq_.awaitingAck() && !window_; }
+    const PeerTiming& timing() const { return timing_; }
 
     // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and W, peak
     // control's tail included, the same end the receiver keys from (RungCommander's BurstLength).
@@ -65,7 +77,9 @@ class SenderTurns {
     // its last flip), step the sender down one rung on its own, to rung 1 at the lowest
     // (kUnheardTurnsToStepDown): only a fault no command can reach. `missed`: none decoded
     // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
-    void acked(const wire::AckWord& word, SampleTime ack_end);
+    // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that
+    // shows the peer is in this call and heard it (the link-lost timer's evidence; Codex on #141).
+    bool acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
 
    private:

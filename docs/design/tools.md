@@ -262,6 +262,48 @@ Around the gate (5 seeds per cell, all connected): AWGN -14 dB needs 4.2 attempt
 (median 94 s); AWGN -10 to +10 and Good -10 to +10 connect at the first attempt or the second;
 Moderate and Poor at 0 and 10 dB at the first.
 
+## transfer_sweep
+
+The M3 gate (SPEC, M3): a 1 KB file at -10 dB AWGN on every seed, goodput within 10 % of v1 or
+better. The same two whole stations as connect_sweep (`tools/sweep_common`: one station builder
+for both sweeps, so their radios, cards and keying cannot drift apart): A has a file queued
+(`StationCore::sendFile`, random bytes from the seed) and calls B. A run counts **only when it is
+delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
+neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A run ends once both
+ends have their verdict (A's FileSent or failure, B's FileReceived or failure; A's call failing
+ends it, nothing having reached B; a transfer A gave up on runs on to B's own verdict, its
+link-lost timer), or at the timeout. Only StationCore's public API is used:
+`sendFile`, `takeFile`, `call`, `period` (through `sim::Air`) and `poll`.
+
+```
+transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
+               [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
+               [--timeout-s 1800] [--jobs 1] [--require N]
+```
+
+The command line is read as connect_sweep's: an unknown or repeated option, an empty SNR list, a
+value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exits 2.
+
+- **Goodput** is the file's bits over A's Connected to its FileSent, on the air: the sender's
+  whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
+  (the sender's transfer timer, start to done; the receiver's first-to-last decode over-reports).
+  Each end's events are on its own card's clock, converted to the air's (`airSeconds`).
+- **The output.** One markdown row per SNR: delivered seeds; goodput median, min and max and the
+  transfer's median and max seconds (delivered runs only); the connect time's median; A's
+  key-downs (mean over every run: CONNECTs, bursts); B's frames decoded of found per modulation
+  (16-FSK, DQPSK, DBPSK), every run; B's TransferFailed count; A's ACK windows (answered,
+  decoded, all), the share A heard no ACK in (unanswered windows) and the ACK faults (a window set
+  too late to search, a decoded word that answered nothing: the call's logic, not the channel);
+  and the seeds not delivered, each with its details on stderr. A failed seed's cause is the
+  engine's own: the handshake (A's CallFailed), else the `TransferEnd` of A's TransferFailed
+  (sends spent, no progress, link lost, peer closed), else B's (link lost, file corrupt), else the
+  timeout.
+  A row short of `--require N` delivered seeds exits 3.
+- **Seeds in parallel.** `--jobs N` runs N seeds at once on threads, each its own stations and
+  air; a run is a function of its seed alone (Inline stations), so the table is the same for any
+  N.
+- **In CI.** 150 bytes at 10 dB AWGN, one seed, delivered; and a misspelled option refused.
+
 ## station_live
 
 One `StationCore`, Threads, on a real sound card and a VOX-keyed radio: a v2 CONNECT on the air.
@@ -289,8 +331,9 @@ station_live --self-test
   and exits 1.
 - **The end.** It stops answering (`StationCore::takeCalls(false)`), hangs up, and waits up to
   20 s for the station to settle (`StationCore::settled()`): every command carried out, nothing
-  left to send (a call that was up has had its Disconnect), and the card past the radio's last
-  release plus the output latency, so the last frame has left the card before it stops. It
+  left to send that can still go on the air (a call that was up has had its Disconnect; an
+  answerer's hang-up holds one that never keys, link.md, Close), and the card past the radio's
+  last release plus the output latency, so the last frame has left the card before it stops. It
   reports whether it ended cleanly, the card's bad periods and the receiver's dropped samples,
   and exits 0 only when all three are clean.
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
