@@ -39,7 +39,7 @@ add_test(NAME ofdm_fer_smoke COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good
                                      --jobs 2 --require-fer 0.01)
 add_test(NAME ofdm_fer_refuses_a_robust_rung COMMAND ofdm_fer --rung 1 --snr-db 12)
 set_tests_properties(ofdm_fer_refuses_a_robust_rung PROPERTIES WILL_FAIL TRUE)
-# A pilot spacing of 1 is refused (every cell a pilot); 0 (v1's rule), 2 and 32 run.
+# A pilot spacing of 1 is refused (every cell a pilot); 0 (the geometry's own), 2 and 32 run.
 add_test(NAME ofdm_fer_refuses_pilot_spacing_1 COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
                                                --pilot-spacing 1)
 set_tests_properties(ofdm_fer_refuses_pilot_spacing_1 PROPERTIES WILL_FAIL TRUE)

@@ -9,10 +9,10 @@
 // mean turbo iterations, and v1's 50 %-FER point where v1 measured one (wideband, ITU Good, its
 // in-band SNR + 0.35 dB). SNR is per-carrier Es/N0. Frame f of a point is seed + f, so a row is
 // the same for any --jobs. --prior design: the estimate's prior is the design channel's (ITU Poor,
-// as before a reading resolves); channel: the profile's own. --pilot-spacing 0 is v1's rule (5 at
-// R1/4 and 32/64QAM R3/4, else 8). The noise the receiver uses is the true noise plus the
-// Doppler's ICI, as its reading would hold. --require-fer F exits 3 when a row's FER is F or more.
-// A malformed command line exits 2.
+// as before a reading resolves); channel: the profile's own. --pilot-spacing 0 is the
+// geometry's own (phy::pilotSpacing), 1 is refused. The noise the receiver uses is the true noise
+// plus the Doppler's ICI, as its reading would hold. --require-fer F exits 3 when a row's FER is F
+// or more. A malformed command line exits 2.
 
 #include <algorithm>
 #include <array>
@@ -117,7 +117,7 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return true;
     };
     if (key == "pilot-spacing") {
-        // 0 is v1's rule; 1 would make every cell a pilot.
+        // 0 is the geometry's own; 1 would make every cell a pilot.
         std::uint64_t d = 0;
         if (!count(0, 32, d) || d == 1) return false;
         plan.pilot_spacing = static_cast<std::size_t>(d);
@@ -153,19 +153,12 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     return readNumber(key, value, plan);
 }
 
-// v1's rule: 5 at R1/4 (and R1/3) and the dense R3/4s, else 8.
-std::size_t v1PilotSpacing(const Rung& rung) {
-    const bool low = rung.rate.value() < 0.34;
-    const bool dense_high = bitsPerSymbol(rung.modulation) >= 5 && rung.rate.value() > 0.7;
-    return low || dense_high ? 5 : 8;
-}
-
 phy::OfdmGeometry geometryOf(const Plan& plan) {
     return plan.narrow ? phy::kNarrowOfdm : phy::kWideOfdm;
 }
 
-std::size_t spacingOf(const Plan& plan, const Rung& rung) {
-    return plan.pilot_spacing == 0 ? v1PilotSpacing(rung) : plan.pilot_spacing;
+std::size_t spacingOf(const Plan& plan) {
+    return plan.pilot_spacing == 0 ? phy::pilotSpacing(geometryOf(plan)) : plan.pilot_spacing;
 }
 
 std::optional<Plan> planOf(int argc, char** argv) {
@@ -183,7 +176,7 @@ std::optional<Plan> planOf(int argc, char** argv) {
         const Rung& rung = *rungOfCode({code});
         if (!phy::isValid({.geometry = geometryOf(plan),
                            .modulation = rung.modulation,
-                           .pilot_spacing = spacingOf(plan, rung),
+                           .pilot_spacing = spacingOf(plan),
                            .air_bits = airBitsOf(rung)}))
             return std::nullopt;
     }
@@ -298,7 +291,7 @@ int run(const Plan& plan) {
         for (const double snr : plan.snrs) {
             const FrameSetup setup{.geometry = geometryOf(plan),
                                    .rung = rung,
-                                   .pilot_spacing = spacingOf(plan, rung),
+                                   .pilot_spacing = spacingOf(plan),
                                    .fading = profileOf(plan.fading),
                                    .snr_db = snr,
                                    .prior = priorOf(plan),

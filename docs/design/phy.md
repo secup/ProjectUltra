@@ -290,23 +290,40 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
   (mean power 20, against the 4 x 8 rectangle's 26, 1.1 dB) or the rectangle (exactly Gray). The
   one with the higher BICM mutual information at R2/3 is kept, computed in a test.
 
-### Pilot spacing d, derived per rung and geometry
+### Pilot spacing d: one per geometry, measured
 
-The spacing d maximises (1 - 1/d) I(eta / (1 + eta eps(d))):
+d = 8 wideband and 6 at 500 Hz, on every rung (`pilotSpacing(geometry)`). The receiver must know
+d from the frame, so d is wire-visible; a test pins both values, and the measurement below is
+their derivation.
 
-- I is the constellation's BICM mutual information per cell.
-- eta is the SNR at which I equals the rung's coded bits per cell, from the same function.
-- eps(d) is the Wiener error variance (below) on the design channel (2 ms, 1 Hz) at that noise.
+- **The analytic derivation is optimistic.** The design asked d to maximise
+  (1 - 1/d) I(eta / (1 + eta eps(d))), with I the constellation's BICM information per cell, eta
+  the SNR at which I equals the rung's coded bits per cell and eps(d) the Wiener error on the
+  design channel (2 ms, 1 Hz) at that noise and ICI. With the model's own eps it picks d = 11-15
+  wideband and 8-14 at 500 Hz. But the model under-reports its error on the two-path channel
+  (Channel estimate: 0.42 of the truth on Poor at 25 dB), and eta is the AWGN point, below a
+  fading channel's. Larger d also leaves less margin for a channel faster than the design's.
+- **Measured instead** (`ofdm_fer --pilot-spacing d`, 200 frames a point, ITU Poor, the design
+  prior). 50 % FER Es/N0 in dB, then goodput (1 - 1/d)(1 - FER) near it:
 
-The pilots' share is the cost; the estimate's error, which acts as noise, is the gain.
-- Low rates are noise-limited, so they want more pilots to average.
-- Dense rungs are interpolation-limited.
-- The 500 Hz symbol is twice as long, so its revisit is twice as far apart.
+  | geometry | rung | d = 4 | 5 | 6 | 8 | 10 | 11 | 15 |
+  | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | wide | QPSK R1/4 | -0.69 | -0.55 | -0.55 | -0.42 | | | |
+  | wide | QPSK R1/2 | | 3.52 | | 3.65 | | 3.81 | 3.97 |
+  | wide | 16QAM R2/3 | | 11.98 | | 12.15 | | 12.33 | 12.69 |
+  | wide | 64QAM R3/4 | | 19.36 | | 19.48 | | 19.91 | 21.56 |
+  | 500 Hz | QPSK R1/2 | 3.65 | 3.62 | 3.67 | 3.81 | 4.01 | | |
+  | 500 Hz | 16QAM R2/3 | 12.12 | 12.15 | 12.14 | 12.54 | 13.29 | | |
+  | 500 Hz | 64QAM R3/4 | 19.54 | 19.63 | 19.70 | 20.46 | — | | |
 
-v1 found d = 5 at R1/4 and dense R3/4 and 8 elsewhere by measurement. The derivation must explain
-that, or the measurement says why not. The receiver must know d from the rung, so d is
-wire-visible. The derived values are therefore frozen in phy's rung table, and a test pins them
-to the derivation: a change to the derivation cannot silently change the wire.
+  - Wideband, 5 against 8 costs 0.1-0.15 dB for 9 % more data cells: d = 8 has the higher
+    goodput at every rung, R1/4 included (v1's d = 5 there does not carry to this estimator).
+    11 and 15 lose on the dense rungs (64QAM R3/4: 0.43 and 2.1 dB) and gain nothing that
+    matters elsewhere. On ITU Good every d from 5 to 15 lies within 0.3 dB.
+  - At 500 Hz the symbol is twice as long: 8 costs 0.4-0.8 dB on the dense rungs, 6 none, and 6
+    has the best goodput near each rung's 50 % point (16QAM R2/3 at 12 dB: 0.375 against 0.280).
+    The two revisits are alike in time: 8 x 23.3 ms and 6 x 46.7 ms.
+  - One d per geometry: no rung gains more than ~0.2 dB from a d of its own.
 
 ### Demodulation
 
@@ -474,7 +491,8 @@ Per data cell: y, H^ and v = sigma^2 + delta |H^|^2 + eps, at unit mean cell pow
 ### Measured (FER, the decode chain)
 
 `tools/ofdm_fer` (docs/design/tools.md): v1's production frame (2592 data cells), fec's turbo
-code, the whole OFDM receiver; 100 frames a point, 2 dB steps, seed 1. Per-carrier Es/N0 at 50 %
+code, the whole OFDM receiver; 100 frames a point, 2 dB steps, seed 1; pilot spacing by v1's rule
+(5 at R1/4 and the dense R3/4, else 8), measured before d was frozen. Per-carrier Es/N0 at 50 %
 FER (logit-interpolated, about +-0.3 dB), with the design channel's prior (as before a reading
 resolves):
 

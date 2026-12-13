@@ -61,6 +61,11 @@ struct OfdmShape {
 // least one air bit.
 bool isValid(const OfdmShape& shape);
 
+// The pilot spacing every rung's frame uses on a geometry: 8 wideband, 6 at 500 Hz (a symbol
+// twice as long, revisited as often in time). Measured on ITU Poor, docs/design/phy.md. The
+// receiver knows it from the geometry, so it is the wire's.
+std::size_t pilotSpacing(const OfdmGeometry& geometry);
+
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier);
 
 // Data symbols after the LTS pair: the fewest whose data cells hold the air bits.

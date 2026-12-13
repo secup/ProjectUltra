@@ -45,6 +45,11 @@ bool isValid(const OfdmShape& shape) {
            shape.pilot_spacing >= 2 && shape.air_bits > 0;
 }
 
+std::size_t pilotSpacing(const OfdmGeometry& geometry) {
+    assert(geometry == kWideOfdm || geometry == kNarrowOfdm);
+    return geometry == kWideOfdm ? 8 : 6;
+}
+
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier) {
     const std::size_t d = shape.pilot_spacing;
     return (carrier + d - data_symbol % d) % d == 0;
