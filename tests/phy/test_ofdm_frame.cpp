@@ -81,6 +81,10 @@ ULTRA_TEST(aShapeNeedsAPilotSpacingOfTwoAndABit) {
     CHECK(!isValid(shape(2, 0)));
     CHECK(isValid(shape(2, 2592)));
     CHECK(isValid(shape(8, 1)));
+    // A geometry without an LTS table.
+    OfdmShape other = shape(8, 2592);
+    other.geometry.carriers = 41;
+    CHECK(!isValid(other));
 }
 
 ULTRA_TEST(everyCarrierHasOnePilotEveryDSymbols) {
@@ -144,9 +148,13 @@ dsp::Complex sentCell(const OfdmTables& tables, std::span<const std::uint8_t> ai
     const bool pilot = isPilot(tables.shape, s, c);
     if (pilot || next_bit >= tables.shape.air_bits)
         return knownCell(tables.constellation, s, c, pilot);
+    // A partial last cell's bits past the air bits are 0, and are not read.
     std::size_t label = 0;
-    for (std::size_t b = 0; b < tables.constellation.bits; ++b, ++next_bit)
-        label = (label << 1U) | ((air[next_bit / 8] >> (7 - next_bit % 8)) & 1U);
+    for (std::size_t b = 0; b < tables.constellation.bits; ++b, ++next_bit) {
+        const std::size_t bit =
+            next_bit < tables.shape.air_bits ? (air[next_bit / 8] >> (7 - next_bit % 8)) & 1U : 0;
+        label = (label << 1U) | bit;
+    }
     return tables.constellation.points[label];
 }
 

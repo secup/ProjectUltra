@@ -41,7 +41,8 @@ void appendSymbol(const OfdmGeometry& geometry, const dsp::Fft& fft,
 }  // namespace
 
 bool isValid(const OfdmShape& shape) {
-    return shape.pilot_spacing >= 2 && shape.air_bits > 0 && shape.geometry.carriers >= 2;
+    return (shape.geometry == kWideOfdm || shape.geometry == kNarrowOfdm) &&
+           shape.pilot_spacing >= 2 && shape.air_bits > 0;
 }
 
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier) {

@@ -22,6 +22,8 @@ struct OfdmGeometry {
     std::size_t fft_size;
     std::size_t cp_samples;
     std::size_t carriers;
+
+    friend constexpr bool operator==(const OfdmGeometry&, const OfdmGeometry&) = default;
 };
 
 inline constexpr OfdmGeometry kWideOfdm{.fft_size = 1024, .cp_samples = 96, .carriers = 59};
@@ -54,8 +56,9 @@ struct OfdmShape {
     std::size_t air_bits;
 };
 
-// A frame can be built: a pilot spacing of at least 2 (0 has no pilot grid, 1 makes every cell a
-// pilot and leaves no room for data) and at least one air bit.
+// A frame can be built: one of the two geometries (the LTS is a table for each), a pilot spacing of
+// at least 2 (0 has no pilot grid, 1 makes every cell a pilot and leaves no room for data) and at
+// least one air bit.
 bool isValid(const OfdmShape& shape);
 
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier);

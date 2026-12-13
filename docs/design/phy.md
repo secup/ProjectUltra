@@ -365,9 +365,10 @@ its true error on ITU Good at 25 dB.
   correlates most with it (ties to the earlier, summed in index order, so every platform picks
   and adds the same): a CPU budget, one 32 x 32 Cholesky per cell. 16 and 24 left 20-60 % more
   error at 25 dB on Moderate and Poor.
-- **Noise sigma_k^2, per carrier:** from the LTS pair, de-rotated by its own reading (the fit's
-  one lost degree of freedom of 2 N_c restored): E|y1 - y0|^2 / 2 = sigma^2 + (1 - Re R_t(T))
-  |H_k|^2. Only measured motion is subtracted, at the Doppler reading's lower bound, and none
+- **Noise sigma_k^2, per carrier** (to build: `readLts` returns the raw |y1 - y0|^2 / 2 per
+  carrier, and the tests and `ofdm_fer` give the estimate the true noise plus the ICI): from the
+  LTS pair, de-rotated by its own reading (the fit's one lost degree of freedom of 2 N_c
+  restored): E|y1 - y0|^2 / 2 = sigma^2 + (1 - Re R_t(T)) |H_k|^2. Only measured motion is subtracted, at the Doppler reading's lower bound, and none
   without a reading. The prior is never subtracted as if measured: on a still 500 Hz channel at
   20 dB the 1 Hz prior's term is 2.1 sigma^2, more than the noise itself. The noise is the noise;
   the fading is not noise (v1's in-frame noise counted multipath and Doppler and read up to 20 dB
@@ -419,18 +420,27 @@ its true error on ITU Good at 25 dB.
     both SNRs and on both geometries. eps at 10 dB is small against the noise: 0.04 AWGN,
     0.05 Good, 0.09-0.15 Moderate, 0.21 wideband and 0.26 at 500 Hz on Poor (every one under
     1 dB).
-  - On Poor at 25 dB it reports 0.42 of its true error wideband (-1.24 dB) and 0.69 at 500 Hz
-    (-0.82 dB). The RMS-matched uniform prior cannot follow the two paths' own frequency
-    correlation (the width comparison above, measured with the fitted target, read 1.0-1.4 there
-    for that reason). Measured harmless: with eps scaled 2.4 times, 16QAM R2/3 and 64QAM R2/3 and
-    R3/4 on Poor lost the same frames, 200 a point from 12 to 26 dB. The test holds Poor at 25 dB
-    to 1.5 dB and every other case to 1 dB. delta's leave-one-out residuals (below) measure the
-    interpolation's real error at the pilots and would absorb it.
+  - On Poor at 25 dB it reports 0.42 of its true error wideband (-3.8 dB on the error alone,
+    -1.15 dB on the soft bits' noise reading plus error, the ICI in it) and 0.69 at 500 Hz
+    (-0.67 dB). The RMS-matched uniform prior cannot follow the two paths' own frequency
+    correlation: two equal rays give cos(pi df tau), the prior sinc(df sqrt(3) tau), -0.195
+    against +0.026 six carriers apart (the width comparison above, measured with the fitted
+    target, read 1.0-1.4 there for that reason). The decode does not feel it: with eps scaled
+    2.4 times, 16QAM R2/3 and 64QAM R2/3 and R3/4 on Poor lost within 2 frames of the same count
+    at every point, 200 a point from 12 to 26 dB, in both directions (totals only; that the LLRs
+    are calibrated there is not shown). The test holds Poor at 25 dB to 1.5 dB, a temporary
+    bound, and every other case to 1 dB. Open: an oracle two-ray covariance on paired seeds, to
+    price the prior; delta's leave-one-out residuals (below) measure the interpolation's real
+    error at the pilots and would absorb it.
 - **No noise of 0.** Every noise the estimate and the soft bits use is at least the cells'
-  rounding, (FLT_EPSILON log2 N)^2 of the frame's power (`cellRounding`): a digital loopback's
-  identical LTS pair reads a noise of exactly 0, and the Wiener solve and v would divide by it.
-  A cell with neither channel nor noise is an erasure (z = g = 0). Tests: a noiseless 64QAM frame
-  gives finite LLRs, every one right; a silent frame gives LLRs of exactly 0.
+  rounding, (FLT_EPSILON log2 N)^2 of a power (`cellRounding`): a digital loopback's identical
+  LTS pair reads a noise of exactly 0, and the Wiener solve and v would divide by it. Two scales:
+  the estimate floors each observation's noise at the rounding of the frame's mean power (the
+  solve's conditioning), the soft bits floor v at the rounding of the cell's own |H^|^2. A cell
+  with neither channel nor noise is an erasure (z = g = 0). Tests: a noiseless 64QAM frame on
+  both geometries at RX gains of -40, 0 and +10 dB gives finite LLRs, every one right; a heard
+  frame whose estimate is no channel, no error and no noise gives LLRs of exactly 0, as does a
+  silent one.
 - **Distortion delta,** from leave-one-out residuals at the pilots: E|r|^2 = sigma^2 + delta P +
   eps_-p. It covers what the LTS cannot see, because the data is clipped and the LTS is not:
   tx's peak control, and a Doppler's inter-carrier leakage. It is kept when it stands out of its
@@ -484,15 +494,17 @@ resolves):
 - **v1's column** is its measured 50 % points plus 0.35 dB: QPSK and 8PSK on its LDPC frames
   (latent_rate_controller, 2026-11-08), 16QAM and up on its turbo frames, from two sweeps that
   disagree by 2.2 dB on 16QAM R2/3 (12.1 with 64QAM, 14.3 with 16QAM R3/4 and 32QAM). Its runs
-  carried its sync at a 7.3 Hz dial; these carry none. So the gap (1.4-6.0 dB) bounds the gain
+  carried its sync at a 7.3 Hz dial; these carry none (the grid and the dial are known exactly, the
+  noise is the true noise plus the ICI, and a frame decodes when its information is the sent
+  information, where rx will check a CRC). So the gap (1.4-6.0 dB) bounds the gain
   from above. Against v1's lowest reading every rung is lower, as the M4 gate asks; the like-for-like
   number waits for rx's sync and tx's peak control (M5).
 - **Without a scale:** against QPSK R1/2, v1's dense rungs sat further out on Moderate (8PSK R2/3
-  +9.5 dB, 16QAM R2/3 +14.0) with 17-31 % error floors; here +7.1 and +8.9, and no frame of 100
-  lost at 28 dB on any rung. At 500 Hz on Good, v1's spacing was +7.2 (8PSK R2/3), +10.8 (16QAM
+  +9.5 dB, 16QAM R2/3 +14.0) with 17-31 % error floors; here +7.1 and +8.9, and no floor
+  observed: 0 of 100 frames lost at 28 dB on every rung (each a 95 % upper bound of 3.7 %). At 500 Hz on Good, v1's spacing was +7.2 (8PSK R2/3), +10.8 (16QAM
   R2/3), +21.8 (64QAM R3/4); here +6.4, +8.3, +15.3.
 - **Poor** decodes every rung, 64QAM R3/4 at 19.3 dB; v1 ran QPSK R1/2 at 15 dB there. The CP
-  holds Poor's 2 ms.
+  holds Poor's 2 ms. 500 Hz on Poor is not measured yet.
 - **Tails:** a flat 500 Hz channel on Good is an outage (64QAM R3/4 still loses 5 % at 26 dB),
   and wideband Good, two paths 0.5 ms apart, fades nearly flat across the band too (a frame lost
   at 12 dB on QPSK R1/4 decodes at 16 dB: a fade, not a floor). Moderate's 1 ms paths give the

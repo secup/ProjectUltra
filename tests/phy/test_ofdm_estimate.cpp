@@ -36,6 +36,7 @@ struct Score {
     double fitted_error = 0.0;     // the same with one complex gain per frame fitted instead of K
     double predicted_error = 0.0;  // the mean of the estimate's own error, over the noise per bin
     double cells = 0.0;
+    double reading = 1.0;  // the noise the soft bits use (noise and ICI), over the noise per bin
 };
 
 // One frame's errors added to `score`: against the absolute target K H, and against the target
@@ -102,15 +103,18 @@ Score score(const OfdmGeometry& g, const Case& c, double snr_db) {
     total.true_error /= total.cells;
     total.fitted_error /= total.cells;
     total.predicted_error /= total.cells;
+    const double noise_per_bin = std::pow(cellScale(g), 2) / powerRatioFromDb(snr_db);
+    total.reading = noiseReading(g, c, noise_per_bin) / noise_per_bin;
     return total;
 }
 
 // One channel at one SNR: the estimate's error is what it says it is, on the scale the soft bits
-// use (noise plus channel error, within tolerance_db), and at the robust rungs' SNR small against
-// the noise (under 1 dB).
+// use (their noise reading, the Doppler's ICI in it, plus the channel error, within tolerance_db),
+// and at the robust rungs' SNR small against the noise (under 1 dB).
 void checkEstimate(const OfdmGeometry& g, const Case& c, double snr_db, double tolerance_db) {
     const Score s = score(g, c, snr_db);
-    const double scale_db = 10.0 * std::log10((1.0 + s.predicted_error) / (1.0 + s.true_error));
+    const double scale_db =
+        10.0 * std::log10((s.reading + s.predicted_error) / (s.reading + s.true_error));
     std::printf(
         "estimate %zu carriers %-8s %2.0f dB: true error %.3f (fitted %.3f), predicted %.3f of "
         "the noise; noise plus error %+.2f dB\n",

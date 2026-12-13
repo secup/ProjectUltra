@@ -117,8 +117,9 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return true;
     };
     if (key == "pilot-spacing") {
+        // 0 is v1's rule; 1 would make every cell a pilot.
         std::uint64_t d = 0;
-        if (!count(0, 32, d)) return false;
+        if (!count(0, 32, d) || d == 1) return false;
         plan.pilot_spacing = static_cast<std::size_t>(d);
         return true;
     }
@@ -152,6 +153,21 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     return readNumber(key, value, plan);
 }
 
+// v1's rule: 5 at R1/4 (and R1/3) and the dense R3/4s, else 8.
+std::size_t v1PilotSpacing(const Rung& rung) {
+    const bool low = rung.rate.value() < 0.34;
+    const bool dense_high = bitsPerSymbol(rung.modulation) >= 5 && rung.rate.value() > 0.7;
+    return low || dense_high ? 5 : 8;
+}
+
+phy::OfdmGeometry geometryOf(const Plan& plan) {
+    return plan.narrow ? phy::kNarrowOfdm : phy::kWideOfdm;
+}
+
+std::size_t spacingOf(const Plan& plan, const Rung& rung) {
+    return plan.pilot_spacing == 0 ? v1PilotSpacing(rung) : plan.pilot_spacing;
+}
+
 std::optional<Plan> planOf(int argc, char** argv) {
     Plan plan;
     std::set<std::string> seen;
@@ -162,14 +178,16 @@ std::optional<Plan> planOf(int argc, char** argv) {
         if (!readOption(flag.substr(2), argv[i + 1], plan)) return std::nullopt;
     }
     if (plan.rungs.empty() || plan.snrs.empty()) return std::nullopt;
+    // Every frame the plan asks for can be built, before any worker starts.
+    for (const std::uint8_t code : plan.rungs) {
+        const Rung& rung = *rungOfCode({code});
+        if (!phy::isValid({.geometry = geometryOf(plan),
+                           .modulation = rung.modulation,
+                           .pilot_spacing = spacingOf(plan, rung),
+                           .air_bits = airBitsOf(rung)}))
+            return std::nullopt;
+    }
     return plan;
-}
-
-// v1's rule: 5 at R1/4 (and R1/3) and the dense R3/4s, else 8.
-std::size_t v1PilotSpacing(const Rung& rung) {
-    const bool low = rung.rate.value() < 0.34;
-    const bool dense_high = bitsPerSymbol(rung.modulation) >= 5 && rung.rate.value() > 0.7;
-    return low || dense_high ? 5 : 8;
 }
 
 // v1's measured 50 %-FER points, wideband ITU Good, in its in-band SNR (latent_rate_controller.hpp:
@@ -278,10 +296,9 @@ int run(const Plan& plan) {
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
         for (const double snr : plan.snrs) {
-            const FrameSetup setup{.geometry = plan.narrow ? phy::kNarrowOfdm : phy::kWideOfdm,
+            const FrameSetup setup{.geometry = geometryOf(plan),
                                    .rung = rung,
-                                   .pilot_spacing = plan.pilot_spacing == 0 ? v1PilotSpacing(rung)
-                                                                            : plan.pilot_spacing,
+                                   .pilot_spacing = spacingOf(plan, rung),
                                    .fading = profileOf(plan.fading),
                                    .snr_db = snr,
                                    .prior = priorOf(plan),
