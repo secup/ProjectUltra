@@ -44,10 +44,11 @@ std::vector<dsp::Complex> chirpSweep(const ChirpGeometry& geometry, bool up) {
     return samples;
 }
 
-std::vector<float> dualChirp(const ChirpGeometry& geometry, double amplitude) {
+std::vector<float> dualChirp(const ChirpGeometry& geometry, double amplitude, ChirpOrder order) {
     const auto gap = static_cast<std::size_t>(samplesFromSeconds(geometry.gap_s));
+    const bool up_first = order == ChirpOrder::UpDown;
     std::vector<float> audio;
-    for (const bool up : {true, false}) {
+    for (const bool up : {up_first, !up_first}) {
         for (const dsp::Complex& sample : chirpSweep(geometry, up))
             audio.push_back(static_cast<float>(amplitude * static_cast<double>(sample.real())));
         audio.insert(audio.end(), gap, 0.0f);

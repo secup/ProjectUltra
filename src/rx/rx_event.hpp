@@ -10,12 +10,13 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
+#include "sync/chirp.hpp"
 
 namespace ultra::rx {
 
 // One frame's measurements, whether it decoded or not.
 struct FrameEvidence {
-    SampleTime start;  // the frame's chirp: its up sweep's first sample in the stream
+    SampleTime start;  // the frame's chirp: its first sweep's first sample in the stream
     // One past the frame's last symbol in the stream: a member's own place; a frame that failed,
     // as the shape its event reports. The frame's, not the burst's end on the air (no tail, and a
     // failed frame's shape is the best reading's): link computes that from `start`.
@@ -24,6 +25,7 @@ struct FrameEvidence {
     double channel_snr_db;  // the chirp's PEP over the noise in 3 kHz: the one SNR scale
     double carrier_snr_db;  // the frame's signal over its noise, per used FFT bin; -inf: none
     double chirp_strength;  // the detection's S * TB (its weaker sweep)
+    sync::ChirpOrder chirp_order;  // the chirp's sweep order: DownUp is link's mark
 };
 
 enum class RxEventKind : std::uint8_t {

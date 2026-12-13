@@ -10,11 +10,13 @@ robust receiver; OFDM members (M4) join the same steps.
 ## Interface (M2)
 
 - `rx/rx_event.hpp`:
-  - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength}`, one
+  - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
+    chirp_order}`, one
     per demodulated frame, decoded or not; `end` is one past the frame's last symbol in the
     stream (a member's own place; a failed frame as the shape its event reports), as the
     receiver's card heard it: the frame's, not the burst's end on the air (Bursts, below);
-    `carrier_snr_db` is -inf when no payload symbol was heard;
+    `carrier_snr_db` is -inf when no payload symbol was heard; `chirp_order` is the frame's
+    chirp's mark (`sync::ChirpOrder`), read on a failed frame too;
   - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
     burst's last place), the one link answers a burst on.
@@ -105,6 +107,15 @@ A data burst is one dual chirp, then up to the window's frames of one shape back
 with its own DPSK reference (`tx::robustBurst`), as v1 sent them: a chirp on every frame would
 cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in the expectation
 (`BurstExpectation`: the member shape, the most members its window allows).
+
+- **The chirp's mark picks the burst.** `Expectation::burst` is the burst under an `UpDown`
+  chirp, `Expectation::down_up_burst` the one under a `DownUp` chirp (the mark, docs/design/sync.md):
+  while a rung change is outstanding link names both, the old geometry and the new, and each
+  chirp's members are read as the one its order names. A chirp whose order has no burst heads a
+  lone frame (its first place, read as every expected shape). rx reads no member as the other
+  order's geometry: the mark was never misread in 4200 chirps at -14 to -8 dB (sync.md), so a
+  second read would cost CPU for nothing. Tests `aChirpsOrderPicksItsBurstsGeometry`,
+  `aDownUpChirpWithoutItsExpectationIsALoneFrame`.
 
 - **Placed, never re-timed.** Member k's first symbol is the chirp's end plus k member lengths,
   and its symbols are strided by 1024, both on the sender's clock: times the session's clock ratio
