@@ -117,8 +117,10 @@ what the receiver and the sender know on the air (review on #120):
   a working link step down one rung (rate's to win back; `aStaleCommandCanStepAWorkingLinkDown`).
   Counted as heard, those words held a sender at a rung that did not carry until its sends ran
   out.
-- **A frame fails** after 10 sends at one rung (v1's count; an obeyed rung command restarts it);
-  the transfer fails and the call ends with a Disconnect.
+- **A frame fails** after 10 sends at one rung (`kMaxSends`, base's; v1's count; an obeyed rung
+  command restarts it); the transfer fails and the call ends with a Disconnect. rx drops a held
+  data member once `kMaxSends` later bursts of its shape have passed: each carried a copy of every
+  frame it could have been while that frame was unacknowledged.
 - **Link lost:** nothing from the peer (no decoded frame, no ACK) for 180 s (v1's bound); the
   session ends.
 
