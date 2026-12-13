@@ -78,6 +78,15 @@ void checkNeverUnderRead(const Spread& spread) {
         CHECK(ratio > 0.75);
 }
 
+// Flat noise: every carrier's mean reading within 1.2 % of the truth, its dB error within 10 % of
+// the whole band's mean's.
+void checkReadsAsTheWholeBand(const Spread& flat) {
+    for (std::size_t k = 0; k < flat.mean_ratio.size(); ++k) {
+        CHECK(std::abs(flat.mean_ratio[k] - 1.0) < 0.012);
+        CHECK(flat.rms_db[k] < 1.1 * flat.oracle_rms_db[k]);
+    }
+}
+
 }  // namespace
 
 // The share law against closed forms: Beta(1, 1) is uniform, Beta(1, b) has CDF 1 - (1 - x)^b,
@@ -96,13 +105,8 @@ ULTRA_TEST(theShareLawIsBeta) {
 // frames, 0.12 % at 500 Hz). At any level.
 ULTRA_TEST(flatNoiseReadsAsTheWholeBand) {
     for (const std::size_t carriers : kBands) {
-        for (const double level : {1e-12, 1e6}) {
-            const Spread flat = spreadOver(std::vector<double>(carriers, level), kFrames, 7);
-            for (std::size_t k = 0; k < carriers; ++k) {
-                CHECK(std::abs(flat.mean_ratio[k] - 1.0) < 0.012);
-                CHECK(flat.rms_db[k] < 1.1 * flat.oracle_rms_db[k]);
-            }
-        }
+        for (const double level : {1e-12, 1e6})
+            checkReadsAsTheWholeBand(spreadOver(std::vector<double>(carriers, level), kFrames, 7));
     }
 }
 

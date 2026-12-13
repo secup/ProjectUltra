@@ -88,6 +88,18 @@ std::optional<std::uint64_t> whole(const std::string& text, std::uint64_t most) 
     return static_cast<std::uint64_t>(*value);
 }
 
+const char* noiseName(NoiseSource source) {
+    switch (source) {
+        case NoiseSource::Truth:
+            return "truth";
+        case NoiseSource::Read:
+            return "read";
+        case NoiseSource::Flat:
+            return "flat";
+    }
+    return "?";
+}
+
 std::optional<sim::FadingProfile> profileOf(const std::string& name) {
     if (name == "good") return sim::kItuGood;
     if (name == "moderate") return sim::kItuModerate;
@@ -152,13 +164,14 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         return value == "wide" || value == "narrow";
     }
     if (key == "noise") {
-        const std::map<std::string, NoiseSource> kSources{{"truth", NoiseSource::Truth},
-                                                          {"read", NoiseSource::Read},
-                                                          {"flat", NoiseSource::Flat}};
-        const auto found = kSources.find(value);
-        if (found == kSources.end()) return false;
-        plan.noise = found->second;
-        return true;
+        for (const NoiseSource source :
+             {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat}) {
+            if (value == noiseName(source)) {
+                plan.noise = source;
+                return true;
+            }
+        }
+        return false;
     }
     if (key == "if-filter") {
         const std::optional<std::vector<double>> edges = numbers(value);
@@ -311,8 +324,6 @@ int run(const Plan& plan) {
         plan.if_filter ? std::to_string(static_cast<long>(plan.if_filter->low_hz)) + "-" +
                              std::to_string(static_cast<long>(plan.if_filter->high_hz)) + " Hz"
                        : "none";
-    const std::map<NoiseSource, const char*> kNoiseNames{
-        {NoiseSource::Truth, "truth"}, {NoiseSource::Read, "read"}, {NoiseSource::Flat, "flat"}};
     bool failed = false;
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
@@ -335,7 +346,7 @@ int run(const Plan& plan) {
                 "%.3f-%.3f | %.1f | %s |\n",
                 code, modulationName(rung.modulation), rung.rate.numerator, rung.rate.denominator,
                 plan.narrow ? "500 Hz" : "wide", plan.fading.c_str(), filter.c_str(),
-                kNoiseNames.at(plan.noise), plan.channel_prior ? "channel" : "design",
+                noiseName(plan.noise), plan.channel_prior ? "channel" : "design",
                 setup.pilot_spacing, snr, static_cast<unsigned long long>(point.decoded),
                 static_cast<unsigned long long>(plan.frames), fer, low, high,
                 static_cast<double>(point.iterations) / static_cast<double>(plan.frames),

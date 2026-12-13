@@ -41,9 +41,17 @@ add_test(NAME ofdm_fer_refuses_a_robust_rung COMMAND ofdm_fer --rung 1 --snr-db 
 # A pilot spacing of 1 is refused (every cell a pilot); 0 (the geometry's own), 2 and 32 run.
 add_test(NAME ofdm_fer_refuses_pilot_spacing_1 COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
                                                --pilot-spacing 1)
-# Both refusals are the command line's (exit 2, the usage line), not a failure inside a run.
-set_tests_properties(ofdm_fer_refuses_a_robust_rung ofdm_fer_refuses_pilot_spacing_1 PROPERTIES
-                     PASS_REGULAR_EXPRESSION "usage: ofdm_fer" TIMEOUT 10)
+add_test(NAME ofdm_fer_refuses_an_unknown_noise COMMAND ofdm_fer --rung 5 --snr-db 12
+                                                   --noise measured)
+add_test(NAME ofdm_fer_refuses_a_reversed_filter COMMAND ofdm_fer --rung 5 --snr-db 12
+                                                     --if-filter 2700,300)
+# Every refusal is the command line's (exit 2, the usage line), not a failure inside a run.
+set_tests_properties(ofdm_fer_refuses_a_robust_rung ofdm_fer_refuses_pilot_spacing_1
+                     ofdm_fer_refuses_an_unknown_noise ofdm_fer_refuses_a_reversed_filter
+                     PROPERTIES PASS_REGULAR_EXPRESSION "usage: ofdm_fer" TIMEOUT 10)
+# The frame's own LTS noise reading decodes the smoke's frames too.
+add_test(NAME ofdm_fer_read_noise COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
+                                          --jobs 2 --noise read --require-fer 0.01)
 foreach(d IN ITEMS 0 2 32)
   add_test(NAME ofdm_fer_pilot_spacing_${d} COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
                                                     --pilot-spacing ${d} --require-fer 0.5)

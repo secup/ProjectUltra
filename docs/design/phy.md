@@ -402,9 +402,9 @@ its true error on ITU Good at 25 dB.
   correlates most with it (ties to the earlier, summed in index order, so every platform picks
   and adds the same): a CPU budget, one 32 x 32 Cholesky per cell. 16 and 24 left 20-60 % more
   error at 25 dB on Moderate and Poor.
-- **Noise sigma_k^2, per carrier** (to build: `readLts` returns the raw |y1 - y0|^2 / 2 per
-  carrier, and the tests and `ofdm_fer` give the estimate the true noise plus the ICI): from the
-  LTS pair, de-rotated by its own reading (the fit's one lost degree of freedom of 2 N_c
+- **Noise sigma_k^2, per carrier** (`noisePerCarrier`; the estimate tests and `ofdm_fer` by
+  default still give the estimate the true noise plus the ICI, `ofdm_fer --noise read` this
+  reading): from the LTS pair, de-rotated by its own reading (the fit's one lost degree of freedom of 2 N_c
   restored): E|y1 - y0|^2 / 2 = sigma^2 + (1 - Re R_t(T)) |H_k|^2. Only measured motion is subtracted, at the Doppler reading's lower bound, and none
   without a reading. The prior is never subtracted as if measured: on a still 500 Hz channel at
   20 dB the 1 Hz prior's term is 2.1 sigma^2, more than the noise itself. The noise is the noise;
@@ -413,9 +413,24 @@ its true error on ITU Good at 25 dB.
   - Per carrier, because behind a radio's IF filter the noise follows the filter's shape. One
     value per frame would average the band edges into the mid-band and make its soft bits
     overconfident.
-  - One frame gives each carrier two real degrees of freedom. The reading is therefore smoothed
-    across carriers: the filter's shape is smooth over a few carriers, and the window is sized
-    from the reading's own variance. rx may pool it across a session's frames (M5).
+  - One frame gives each carrier one exponential reading (two real degrees of freedom), so the
+    band is cut where its readings are significantly not flat and each carrier reads its
+    piece's mean: circular binary segmentation. In each piece, the run of carriers whose readings
+    best fit one noise inside and another outside (the likelihood ratio of two exponential means
+    against one) is cut out when flat noise would give its share of the piece's sum with
+    probability under 0.135 % each side: the share's law is exactly Beta(n_in, n - n_in), and
+    the allowance is split by a weighted Bonferroni between the n - 1 single splits (a noisy
+    stretch, one filter skirt) and the inner runs (a carrier of QRM, both of a filter's skirts),
+    so a step keeps a single split's power and a spike is cut out whole. Plain binary
+    segmentation lumped a QRM carrier's neighbour with it; fixed windows smeared a 10 dB step
+    over four carriers. On synthetic readings (`tests/phy/test_ofdm_meter.cpp`, 4000 frames):
+    flat noise reads as the whole band's mean (dB error within 10 % of it; false cuts 0.075 %
+    of wideband frames), a 10 dB step and a 40 dB stopband are followed, a 30 dB QRM carrier is
+    read on its own, and no carrier's mean reading falls below 0.75 of its truth. Through the
+    decode chain without an IF filter it costs at most 0.06 dB against the true noise
+    (Measured, below). rx may pool it across a session's frames (M5).
+  - It reads the noise, not what an IF filter's skirt does to the data symbols (Behind an IF
+    filter narrower than the band, below).
 - **Time correlation:** ITU-R F.1487's Gaussian Doppler spectrum, R_t(dt) =
   exp(-(pi s dt)^2 / 2), with s the two-sigma spread (Good 0.1, Moderate 0.5, Poor 1 Hz). v1
   used Jakes's J0, which is not the HF channel's spectrum. s comes per frame from the pilots'
@@ -551,6 +566,59 @@ resolves):
   band two fades' worth of diversity, and its tails end sooner.
 - **The design prior's cost** against the channel's own (`--prior channel`): 0.1-0.6 dB on Good,
   0.0-0.4 dB on Moderate. The Doppler and delay readings are worth that much: they wait.
+
+### Measured (the noise reading's cost)
+
+`ofdm_fer --noise read` against `--noise truth`, no IF filter, 200 frames a point, seed 1, the
+geometry's own d: the 50 % point moves by at most 0.05 dB (the turbo decoder's own spread at
+these counts is wider):
+
+| geometry, channel | QPSK R1/2 | 16QAM R2/3 | 64QAM R3/4 |
+| --- | ---: | ---: | ---: |
+| wide, Good | 3.00 -> 3.03 | 11.77 -> 11.82 | 18.68 -> 18.68 |
+| wide, Poor | 3.65 -> 3.62 | 12.15 -> 12.15 | 19.48 -> 19.48 |
+| 500 Hz, Good | 3.30 -> 3.33 | 11.55 -> 11.58 | 18.53 -> 18.52 |
+| 500 Hz, Poor | 3.67 -> 3.68 | 12.14 -> 12.16 | 19.70 -> 19.70 |
+
+The reading holds the motion term (1 - R_t(T)) |H_k|^2 too, unsubtracted until a Doppler reading
+exists: on Poor at 64QAM's SNRs it is several times the noise on the strong carriers, and it
+costs nothing measurable (it over-reads the noise where the cells are strongest).
+
+### Behind an IF filter narrower than the band (open)
+
+A radio's 2.4 kHz SSB filter (300-2700 Hz at -6 dB, 100 Hz skirts: `ofdm_fer --if-filter
+300,2700`) cuts the wideband frame's outer three or four carriers each side (140-2859 Hz). The
+decode chain fails there, measured on ITU Good, 100 frames a point:
+
+| rung | no filter, 50 % point | true noise per carrier | the LTS reading | one noise for the band |
+| --- | ---: | --- | --- | --- |
+| QPSK R1/2 | 3.0 dB | FER 1.00 at 0-8 dB | 5.6 dB | 3.8 dB |
+| 16QAM R2/3 | 11.8 dB | FER 1.00 at 8-18 dB | 14.7 dB | 13.8 dB |
+| 64QAM R3/4 | 18.7 dB | FER 1.00 at 16-28 dB | FER 0.51 at 28 dB | FER 0.61 at 28 dB |
+
+(The LTS reading column is the earlier binary-segmentation meter's.) The 500 Hz frame behind a
+500 Hz filter (1250-1750 Hz) loses 0.15-0.7 dB with any of the three noises.
+
+- **The mechanism is the filter's distortion, not its noise.** A noiseless frame read through
+  the filter against the same frame read without it, one complex gain fitted per carrier
+  (scratch probe): the cut carriers' signal-to-distortion is -30 to -10 dB (their own signal is
+  12-53 dB down, and the skirt's long impulse response, far beyond the CP, spreads the edge
+  carriers' energy into them), the three or four carriers inside each skirt 16-25 dB, ten
+  carriers in 30 dB, mid-band 38 dB. The distortion moves with the data, so the LTS pair (the
+  second symbol follows an identical one: periodic, no ISI) cannot see it.
+- **Why the true noise is worst:** the cut carriers' noise is 40 dB down with their signal, so
+  their pilots enter the estimate as near-perfect observations and their soft bits as
+  confident, while their cells are dominated by distortion. One noise for the band treats them
+  as erasures, which is right, but leaves the skirts' 16-25 dB distortion unpriced, which limits
+  the dense rungs.
+- **The fix, to build (M5):** the noise per carrier must be measured where the data is: the
+  leave-one-out residuals of the pilots and spare cells (they sit in data symbols, among random
+  neighbours), which see noise, distortion and the estimate's own error together (and are
+  delta's planned reading). The estimate then weights each observation by it, and the soft bits
+  scale by it. Rate's per-carrier selection, and a carrier mask the receiver sends, follow from
+  the same reading. A test first: an oracle arm in `ofdm_fer` with the measured distortion added
+  to each carrier's noise, to show how much of the loss a correct per-carrier noise recovers and
+  how much is the estimate's.
 
 ### Measurements
 

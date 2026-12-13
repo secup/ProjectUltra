@@ -116,6 +116,7 @@ fec's decode, judged against the sent information. Frame f of a point runs on se
 ```
 ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
+         [--noise truth|read|flat] [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 ```
 
@@ -127,13 +128,19 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 - `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
   resolves); `channel`: the profile's own. `--pilot-spacing 0` is the
   geometry's own (`phy::pilotSpacing(geometry, rung)`: 8 wideband, 6 at 500 Hz); 1 is refused.
+- `--noise`: what the estimate and the soft bits take as each carrier's noise. `truth` (the
+  default): the noise and the Doppler's ICI the channel put there, through the IF filter's
+  power response; `read`: the frame's own LTS reading (`phy::noisePerCarrier`); `flat`: the LTS
+  difference's mean over the band, one noise for every carrier.
+- `--if-filter LOW,HIGH`: the receiving radio's IF filter, its -6 dB edges in Hz
+  (`sim::IfFilterConfig`, 100 Hz skirts); the frame is read past its delay.
 - What it leaves out, so a row is the decode chain's ceiling, not the link's: sync (the dial is
   removed exactly and the frame's timing is known, the window at the centre of the CP the design
-  channel leaves free), tx's peak control, and rx's noise reading (the true noise plus the
-  Doppler's ICI stands in for it).
+  channel leaves free) and tx's peak control; with `--noise truth`, rx's noise reading too.
 - `--require-fer F` exits 3 when a row's FER is F or more; a malformed command line exits 2.
-- **In CI**: QPSK R1/2 at 12 dB on Good decodes all 8 frames over two jobs; a robust rung is
-  refused.
+- **In CI**: QPSK R1/2 at 12 dB on Good decodes all 8 frames over two jobs; a robust rung and a
+  pilot spacing of 1 are refused on the command line; spacings 0, 2 and 32 run; a row reports
+  the geometry's own d (8, 6) and an explicit one.
 
 ## connect_sweep
 
