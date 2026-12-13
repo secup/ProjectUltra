@@ -29,7 +29,8 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The tone ACK through the modem's own receiver: FER over the window, and noise's false acceptances.
-add_executable(ack_probe ack_probe/main.cpp ack_probe/options.cpp ack_probe/trial.cpp)
+add_executable(ack_probe ack_probe/main.cpp ack_probe/options.cpp ack_probe/self_test.cpp
+                         ack_probe/study.cpp ack_probe/trial.cpp)
 target_include_directories(ack_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ack_probe PRIVATE ultra_rx ultra_sim)
 ultra_apply_standards(ack_probe)
@@ -38,6 +39,7 @@ ultra_apply_standards(ack_probe)
 add_test(NAME ack_probe_fer COMMAND ack_probe fer --snr-db 0 --fading good --trials 4 --jobs 2
                                     --require-all 1)
 add_test(NAME ack_probe_noise COMMAND ack_probe noise --trials 4 --jobs 2)
+add_test(NAME ack_probe_self_test COMMAND ack_probe self-test)
 add_test(NAME ack_probe_rejects_unknown COMMAND ack_probe fer --snr-db 0 --trails 4)
 add_test(NAME ack_probe_rejects_noise_snr COMMAND ack_probe noise --snr-db 0)
 set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr PROPERTIES WILL_FAIL TRUE)

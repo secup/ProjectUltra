@@ -4,6 +4,8 @@
 #include <complex>
 #include <cstddef>
 #include <span>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "base/splitmix64.hpp"
@@ -63,7 +65,8 @@ std::vector<float> silence(const Channel& channel) {
                               0.0F);
 }
 
-rx::AckEvent listen(const Heard& heard, const Channel& channel, rx::Acceptance accepts) {
+std::vector<rx::AckEvent> listen(const Heard& heard, const Channel& channel,
+                                 rx::Acceptance accepts) {
     rx::AckReceiver receiver(kAckCode);
     const SampleTime from = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
     receiver.expect({.from = from,
@@ -72,7 +75,7 @@ rx::AckEvent listen(const Heard& heard, const Channel& channel, rx::Acceptance a
                      .accepts = std::move(accepts)});
     std::vector<rx::AckEvent> events;
     receiver.push(heard.audio, events);
-    return events.empty() ? rx::AckEvent{} : std::move(events.front());
+    return events;
 }
 
 }  // namespace
@@ -95,9 +98,14 @@ AckTrial ackTrial(const Channel& channel, std::uint64_t seed) {
     phy::ackModulate(bits, kPeak, audio);
     audio.resize(silence(channel).size(), 0.0F);
     const Heard heard = overTheAir(std::move(audio), channel, random);
-    const rx::AckEvent event = listen(heard, channel, [&info](std::span<const std::uint8_t> block) {
-        return std::equal(block.begin(), block.end(), info.begin(), info.end());
-    });
+    const std::vector<rx::AckEvent> events =
+        listen(heard, channel, [&info](std::span<const std::uint8_t> block) {
+            return std::equal(block.begin(), block.end(), info.begin(), info.end());
+        });
+    if (events.size() != 1)
+        throw std::runtime_error("trial " + std::to_string(seed) + ": " +
+                                 std::to_string(events.size()) + " events, not one");
+    const rx::AckEvent& event = events.front();
     return {.decoded = event.decoded && event.info == info,
             .start_error = event.start - static_cast<SampleTime>(kLead + offset + heard.delay)};
 }
@@ -105,10 +113,13 @@ AckTrial ackTrial(const Channel& channel, std::uint64_t seed) {
 NoiseTrial noiseTrial(const Channel& channel, std::uint64_t seed) {
     const Heard heard = overTheAir(silence(channel), channel, sim::Random(seed));
     NoiseTrial trial;
-    trial.sync = listen(heard, channel, [&trial](std::span<const std::uint8_t> block) {
-                     trial.offered.emplace_back(block.begin(), block.end());
-                     return false;
-                 }).sync;
+    const std::vector<rx::AckEvent> events =
+        listen(heard, channel, [&trial](std::span<const std::uint8_t> block) {
+            trial.offered.emplace_back(block.begin(), block.end());
+            return false;
+        });
+    trial.events = events.size();
+    if (!events.empty()) trial.sync = events.front().sync;
     return trial;
 }
 

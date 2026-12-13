@@ -123,19 +123,4 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     return plan;
 }
 
-bool checkPasses(std::span<const std::uint8_t> block, int bits) {
-    constexpr std::uint32_t kPoly = 0x864CFB;
-    std::uint32_t crc = 0xB704CE;  // CRC-24's usual initial register
-    for (std::size_t i = 0; i + 3 < block.size(); ++i) {
-        crc ^= static_cast<std::uint32_t>(block[i]) << 16;
-        for (int k = 0; k < 8; ++k)
-            crc = (crc & 0x800000U) != 0 ? (crc << 1) ^ kPoly : crc << 1;
-    }
-    const std::size_t n = block.size();
-    const std::uint32_t tail = (static_cast<std::uint32_t>(block[n - 3]) << 16) |
-                               (static_cast<std::uint32_t>(block[n - 2]) << 8) | block[n - 1];
-    const std::uint32_t mask = bits >= 24 ? 0xFFFFFFU : (1U << bits) - 1;
-    return ((crc ^ tail) & mask) == 0;
-}
-
 }  // namespace ultra::ackprobe

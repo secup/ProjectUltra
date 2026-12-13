@@ -3,6 +3,7 @@
 // One ack_probe trial: an ACK, or the channel's noise alone, through the simulated air (sim's
 // transmitter, path and receiver) into rx::AckReceiver, the modem's own (docs/design/tools.md).
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -26,12 +27,14 @@ struct AckTrial {
 };
 
 // One ACK at a start drawn uniformly over its window; its block and start from `seed`. The
-// acceptance is the genie's (the sent block): false acceptances are the noise trial's.
+// acceptance is the genie's (the sent block): false acceptances are the noise trial's. Throws
+// when the receiver gives the window other than one event.
 AckTrial ackTrial(const Channel& channel, std::uint64_t seed);
 
 struct NoiseTrial {
-    std::vector<std::vector<std::uint8_t>> offered;  // every block the decoder offered, in turn
-    double sync = 0.0;                               // the window's best sync statistic
+    std::size_t events = 0;  // the receiver's events for the window: one, or the study is void
+    std::vector<std::vector<std::uint8_t>> offered{};  // every block the decoder offered, in turn
+    double sync = 0.0;                                 // the window's best sync statistic
 };
 
 // The channel's noise alone over a window. The acceptance refuses every block, so the decode runs
