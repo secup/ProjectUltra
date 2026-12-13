@@ -164,8 +164,13 @@ construction.
    `ArqReceiver::receive(seq, payload)`; `decoded_at` is the events' shape's rung if any did.
 3. Exactly once per closed burst of the call: `e = RungCommander::burst(chirp_start, mark,
    decoded_at)`; nullopt: no ACK. A lone control frame under a chirp is no burst.
-4. rate weighs the burst's `FrameReading`s at the rung the commander now holds
-   (`RobustRate::burst`), and its answer goes to `RungCommander::want`.
+4. rate weighs the burst at the rung of the shape its events carry (rx reports a burst's
+   events at one shape: the decoded one, else the named one), not the rung the commander now
+   holds, which an adoption or a healed flip may have moved: `readingOf` gives readings only
+   under the rung the frames were read at (Mac on #141). Every event of the closed burst goes
+   through `readingOf` (a control frame or another shape drops out as nullopt); a member that
+   decoded but `wire` refused is passed as not decoded. Then `RobustRate::burst(rung,
+   readings)`, and its answer to `RungCommander::want`.
 5. `link::planAck(arq, e, timing, commander.ackRung(), drive)` gives the word and its not_before;
    `tx::renderAck` the job. Delivered payloads go to `link::FileAssembler`.
 
