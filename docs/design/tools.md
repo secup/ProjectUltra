@@ -17,12 +17,20 @@ the same plan, so the reader knows every frame that was sent.
   160/656). Each information block is drawn from its place in the plan; 2 s of silence lead and
   trail, 1 s between frames. Five rounds take about 2.5 minutes.
 - **`frame_probe make --out probe.wav`** writes it: 48 kHz, 16-bit, mono, every frame at `--peak`
-  (0.5 of full scale) through `tx::robustFrame`.
+  (0.5 of full scale) as a one-member `tx::robustBurst`, its chirp in `--order`: `up-down` (a
+  Connect's, the default: the same audio as before the option), `down-up` (link's mark on a data
+  burst) or `alternate` (UpDown first, each shape in both orders round by round). The blocks drawn
+  do not depend on the order.
 - **`frame_probe read --in capture.wav`** decodes a recording of it (48 kHz WAV, PCM or float,
   `--channel` of several; or a raw `.f32`, 48 kHz mono float32, as the Windows capture probe
   writes) with `rx::RobustReceiver`, and prints every frame found with its channel
-  SNR, carrier SNR, CFO and chirp strength, then per shape what decoded of what was sent. With
-  the channel's truth (`--snr-db`, `--dial-hz`) it prints each reading's error.
+  SNR, carrier SNR, CFO, chirp strength and chirp order, then per shape what decoded of what was
+  sent. With the channel's truth (`--snr-db`, `--dial-hz`) it prints each reading's error. A frame
+  no shape decoded also prints every shape's reading (`RxEvent::tried`: bit information and
+  carrier SNR). Each chirp found is matched to the frame played within 0.25 s of it (the recording
+  placed by the offset most decoded frames agree on; `sim` knows it), and the report counts each
+  order sent against the order read, of all chirps found and of those no shape decoded:
+  `--gap-s`, `--copies` and `--order` must be the player's.
 - **`frame_probe sim --snr-db S`** sends the plan through the channel server (`sim::Air`: a keyed
   radio, its ALC and PA, the path with `--fading`, `--dial-hz` and `--clock-ppm`, the receiving
   radio and card) and reads the recording: the prediction a real path is compared with. `--out`
