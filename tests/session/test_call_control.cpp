@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <variant>
 #include <vector>
 
@@ -35,6 +36,23 @@ ULTRA_TEST(aCallIsAnswered) {
     CHECK((eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::Connected}));
     CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));
     CHECK(a.control.peer() == b.hash && b.control.peer() == a.hash);
+}
+
+// A call's seq comes from the run's seed: the same seed replays it, as a simulated run must, and
+// other seeds draw others. A restart on the same seed repeats it, and with it the call's ACK key
+// (wire.md): a real station seeds from its clock.
+ULTRA_TEST(aCallsSeqComesFromTheRunsSeed) {
+    const wire::StationHash peer = wire::hashCallsign(callsignOf("W1AW"));
+    const auto first_seq = [peer](std::uint64_t seed) {
+        Station a = stationOf("VE2ABC", seed);
+        a.control.call(callsignOf("W1AW"));
+        return a.transmit(0, peer).value_or(OnAir{}).frame.seq;
+    };
+    CHECK(first_seq(1) == first_seq(1));
+    std::set<std::uint16_t> seqs;
+    for (std::uint64_t seed = 1; seed <= 16; ++seed)
+        seqs.insert(first_seq(seed));
+    CHECK(seqs.size() == 16);
 }
 
 ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
