@@ -51,6 +51,32 @@ ULTRA_TEST(aSealedBlockMatchesThePinnedVector) {
     CHECK(sealed(counting(16), keyOf("VE2ABC", "W1AW")) == expected);
 }
 
+ULTRA_TEST(theHeadsLastByteKeysTheBodyInTheSecondSeedRound) {
+    // Codex's vectors on #135, agreeing with the Python reference: a 10-byte content, the head's
+    // 9th byte its own seed word.
+    std::vector<std::uint8_t> content = counting(10);
+    const std::vector<std::uint8_t> counted = {0x53, 0xc3, 0xbc, 0x8f, 0x45, 0x45, 0x4a,
+                                               0xf3, 0xd5, 0x12, 0xe3, 0x14, 0xf7, 0xeb};
+    CHECK(sealed(content, 0) == counted);
+    content[8] = 9;
+    const std::vector<std::uint8_t> toggled = {0x53, 0xc3, 0xbc, 0x8f, 0x45, 0x45, 0x4a,
+                                               0xf3, 0xd4, 0xf0, 0xf2, 0xbd, 0xb7, 0x71};
+    CHECK(sealed(content, 0) == toggled);
+}
+
+ULTRA_TEST(everyLengthAroundTheHeadOpensToItsContent) {
+    // Shorter than the head (the fixed stream alone), the head exactly, one body byte, and the
+    // body's word boundaries.
+    const std::uint32_t key = keyOf("VE2ABC", "W1AW");
+    for (const std::size_t n : {1U, 4U, 8U, 9U, 10U, 17U, 18U}) {
+        const std::vector<std::uint8_t> block = sealed(counting(n), key);
+        CHECK(infoBlockAccepts(block, &key));
+        std::vector<std::uint8_t> content(n);
+        openInfoBlock(block, content);
+        CHECK(content == counting(n));
+    }
+}
+
 ULTRA_TEST(framesDifferingInTheirHeadAloneAreHalfApart) {
     // Mac and Codex on #133: equal payloads under seqs a and a+1 (or 63/64, 16383/16384) shared
     // 70-85 % of their air bits under one fixed stream; so would two callers' Connects at one seq.

@@ -196,23 +196,36 @@ pass rate).
   check for frames, 2^-24 for the ACK. Two sessions between the same pair of stations share a key:
   `session` tells them apart (seq). There are no magic bytes.
 - **The version rides every frame in its CRC seed.** A frame of another version fails like noise, so
-  no frame spends a field on it.
+  no frame spends a field on it. Until the first release a format change keeps version 1: no
+  station or recording outlives it, and the stations are replaced together. Then a block of the
+  old format under the same key still passes the CRC (the CRC is over the received whitened
+  content) and opens to wrong content, so from the first release every format change takes a new
+  version (SPEC: every v2 frame carries one), with a test that refuses an old sealed block.
 - **One information-block layout** for every coded frame, and one whitening rule.
 - **Distinct frames are far apart on the air.** Whitening, the CRC and the code are linear, so
   under one fixed stream two frames of equal payload differing in a few bits (seqs a and a+1, a
-  Connect and its retry, two callers' Connects) shared 70-85 % of their air bits (Mac, through
-  the real packer, seal and code), past the 0.747 rx's copy test takes for a copy. With the body
-  keyed by the head they share about half; a copy is still bit-identical. The key is the head, not
-  the CRC: a known head keeps the stream known, and a CRC is never known.
+  Connect and the next call's, two callers' Connects) shared 70-85 % of their air bits (Mac,
+  through the real packer, seal and code), past the 0.747 rx's copy test takes for a copy. With
+  the body keyed by the head they share about half: Codex computed the coded agreement through
+  the turbo code for seqs 0/1, 63/64, 255/256 and 16383/16384, 690-800 of 960 air bits before
+  and 503-527 after (994-1,056 of 1,920), and a Connect's seq 0x0102/0x0103, 942 to 726 of
+  1,296. A copy is still bit-identical. The head's own bits keep their old relation; the body's
+  independence is pseudo-random (72 head bits map to a 64-bit seed), not a guarantee. The key is
+  the head, not the CRC: a known head keeps the stream known, and a CRC is never known.
   - **The gap:** two frames with the same head and different bodies share one body stream, so
-    their air bits keep the old linear relation. Within a call a seq is one frame: a retry is the
-    identical frame, and a resent data seq carries the same payload. Across calls the same pair of
+    their air bits keep the old linear relation. Within a call's live window a seq is one frame:
+    a retry is the identical frame, and a resent data seq carries the same payload. The 16-bit
+    seq wraps in a long call (65,536 frames, about 3.4 MB), so rx must hold no reception of a seq
+    a whole wrap old. Across calls the same pair of
     stations restarts its seqs, but the data key (`dataKey`, by the call's seq) differs, and rx
     holds each call's receptions under its own session epoch, so they never meet in its copy test.
     One case to watch: every answer to one call is today the same ConnectAck (`queueAck`), but
     once each answer carries the SNR and rung read from the Connect copy it answers, two answers
     to one call share a head with different bodies. Before that lands, rx's release rule must hold
-    for them (a join stays tentative; the CRC judges), or the varying fields move into the head.
+    for them (a join stays tentative; the CRC judges), or the varying fields move into the head
+    (which would cost the ConnectAck's known body). Descriptors already have the property: a
+    window base 5000 and 5001 share 508 of 648 air bits (Codex), so rx must join descriptors only
+    within the group it expects (M5).
 - **Typed fields only.** `link` and `session` build and read structs; `wire` packs them and
   range-checks them. A parse rejects any field out of range and any nonzero unused byte.
 - **`wire` carries a rung only as a `RungCode`.** The catalog that gives it meaning is `base`'s.
@@ -243,7 +256,12 @@ pass rate).
 - **Round trips:** pack, parse and pack again for every kind and field range; rejection of each
   out-of-range field, of nonzero unused bytes, and of malformed padding.
 - **Pinned vectors:** the whitening streams, the CRC-32C check value, the pair key of known
-  callsigns, and one sealed block per frame shape, from an independent Python implementation.
+  callsigns, and one sealed block per frame shape, from an independent Python implementation
+  (`tests/wire/whitening_reference.py`, which first reproduces the fixed-stream vectors), two of
+  them also derived independently by Codex. Round trips at every length around the head (1, 4, 8,
+  9, 10, 17, 18 bytes).
+- **Known heads:** a descriptor's 72 head bits hold for every body; a mask with a head bit unknown
+  leaves the body unknown.
 - **Distinct heads, independent bodies:** equal payloads under seqs 0/1, 63/64, 255/256 and
   16383/16384, and under two `from` hashes, seal to bodies about half apart; a copy, identical.
 - **Seed separation:** a block sealed for (A to B) is refused for (B to A), for another pair, and
