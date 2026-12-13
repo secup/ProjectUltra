@@ -4,6 +4,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <vector>
@@ -27,6 +28,7 @@ struct Observation {
     std::size_t carrier;
     std::complex<double> value;
     double noise;
+    double known_power = 1.0;  // |known cell|^2: a pilot's noise in the cell is noise * this
 };
 
 std::size_t distance(std::size_t a, std::size_t b) {
@@ -139,7 +141,8 @@ std::vector<Observation> observationsOf(const OfdmTables& tables, const OfdmCell
                 {.half_symbol = 2 * (kLtsSymbols + s),
                  .carrier = c,
                  .value = std::complex<double>(cells.at(kLtsSymbols + s, c)) / known,
-                 .noise = inputs.noise[c] / std::norm(known)});
+                 .noise = inputs.noise[c] / std::norm(known),
+                 .known_power = std::norm(known)});
         }
     }
     return observations;
@@ -206,12 +209,15 @@ class CellEstimator {
           budget_(std::min(budget, observations.size())),
           ranked_(observations.size()) {}
 
-    // The estimate at (half_symbol, carrier) and its error variance, P - w^T P r.
-    double estimate(std::size_t half_symbol, std::size_t carrier, std::complex<double>& value) {
+    // The estimate at (half_symbol, carrier) and its error variance, P - w^T P r, from every
+    // observation but `left_out` (an index; none by default).
+    double estimate(std::size_t half_symbol, std::size_t carrier, std::complex<double>& value,
+                    std::size_t left_out = kNone) {
         value = 0.0;
-        if (budget_ == 0) return power_;
-        choose(half_symbol, carrier);
-        const std::size_t n = budget_;
+        const std::size_t n =
+            std::min(budget_, observations_.size() - (left_out < observations_.size() ? 1 : 0));
+        if (n == 0) return power_;
+        choose(half_symbol, carrier, left_out, n);
         matrix_.assign(n * n, 0.0);
         target_.resize(n);
         weights_.resize(n);
@@ -235,6 +241,8 @@ class CellEstimator {
         return std::max(0.0, power_ - explained);
     }
 
+    static constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+
    private:
     struct Ranked {
         double correlation;
@@ -243,19 +251,22 @@ class CellEstimator {
 
     // The budget's most correlated observations, ties to the earlier one so every platform
     // chooses the same set, in index order so every platform sums in the same order.
-    void choose(std::size_t half_symbol, std::size_t carrier) {
+    void choose(std::size_t half_symbol, std::size_t carrier, std::size_t left_out, std::size_t n) {
         for (std::size_t i = 0; i < observations_.size(); ++i) {
             const Observation& o = observations_[i];
-            ranked_[i] = {r_.between(o.half_symbol, o.carrier, half_symbol, carrier), i};
+            ranked_[i] = {i == left_out
+                              ? -std::numeric_limits<double>::infinity()
+                              : r_.between(o.half_symbol, o.carrier, half_symbol, carrier),
+                          i};
         }
         const auto before = [](const Ranked& a, const Ranked& b) {
             return a.correlation > b.correlation ||
                    (a.correlation == b.correlation && a.index < b.index);
         };
-        std::nth_element(ranked_.begin(), ranked_.begin() + static_cast<std::ptrdiff_t>(budget_),
+        std::nth_element(ranked_.begin(), ranked_.begin() + static_cast<std::ptrdiff_t>(n),
                          ranked_.end(), before);
         chosen_.clear();
-        for (std::size_t i = 0; i < budget_; ++i)
+        for (std::size_t i = 0; i < n; ++i)
             chosen_.push_back(ranked_[i].index);
         std::sort(chosen_.begin(), chosen_.end());
     }
@@ -271,7 +282,59 @@ class CellEstimator {
     std::vector<double> weights_;
 };
 
+// A frame's observations ready for the estimator: floored, centred on the mean delay, with the
+// prior's power and the model's correlations.
+struct Prepared {
+    std::vector<Observation> observations;
+    double power = 0.0;
+    double mean_delay_s = 0.0;
+    Correlations r;
+};
+
+Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs) {
+    const OfdmGeometry& g = tables.shape.geometry;
+    const double spacing_hz = carrierSpacingHz(g);
+    Prepared prepared;
+    prepared.observations = observationsOf(tables, cells, inputs);
+    floorNoise(cellRounding(g), prepared.observations);
+    prepared.power = meanPower(prepared.observations);
+    prepared.mean_delay_s =
+        inputs.lts->heard ? meanDelay(*inputs.lts, inputs.noise, prepared.power, spacing_hz) : 0.0;
+    centre(prepared.observations, spacing_hz, prepared.mean_delay_s);
+    prepared.r = correlationsFor(inputs.prior, 2 * cells.symbols(), g.carriers,
+                                 0.5 * inputs.stride / kSampleRateHz, spacing_hz);
+    return prepared;
+}
+
 }  // namespace
+
+std::vector<double> residualNoise(const OfdmTables& tables, const OfdmCells& cells,
+                                  const ChannelInputs& inputs) {
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    assert(cells.symbols() >= kLtsSymbols && inputs.noise.size() == carriers);
+    const Prepared prepared = prepare(tables, cells, inputs);
+    CellEstimator cell(prepared.observations, prepared.r, prepared.power, inputs.observations);
+    std::vector<double> sums(carriers, 0.0);
+    std::vector<double> predicted(carriers, 0.0);
+    std::vector<std::size_t> counts(carriers, 0);
+    for (std::size_t i = 0; i < prepared.observations.size(); ++i) {
+        const Observation& o = prepared.observations[i];
+        if (o.half_symbol < 2 * kLtsSymbols) continue;  // the LTS pair's mean: not a data symbol
+        std::complex<double> value;
+        const double error = cell.estimate(o.half_symbol, o.carrier, value, i);
+        sums[o.carrier] += std::norm(o.value - value) * o.known_power;
+        predicted[o.carrier] += error * o.known_power;
+        ++counts[o.carrier];
+    }
+    if (std::find(counts.begin(), counts.end(), std::size_t{0}) != counts.end()) return {};
+    std::vector<double> noise = segmentedNoise(sums, counts, predicted);
+    // Never below the LTS pair's reading: what moves with the data only adds to the noise, and
+    // the prediction's error, priced at the band's channel power, can exceed a cut carrier's
+    // whole residual.
+    for (std::size_t k = 0; k < noise.size(); ++k)
+        noise[k] = std::max(noise[k], inputs.noise[k]);
+    return noise;
+}
 
 void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
                      ChannelEstimate& estimate) {
@@ -280,15 +343,11 @@ void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const Cha
     assert(cells.symbols() >= kLtsSymbols && inputs.noise.size() == carriers);
     const std::size_t symbols = cells.symbols() - kLtsSymbols;
     const double spacing_hz = carrierSpacingHz(g);
-    std::vector<Observation> observations = observationsOf(tables, cells, inputs);
-    floorNoise(cellRounding(g), observations);
-    estimate.power = meanPower(observations);
-    estimate.mean_delay_s =
-        inputs.lts->heard ? meanDelay(*inputs.lts, inputs.noise, estimate.power, spacing_hz) : 0.0;
-    centre(observations, spacing_hz, estimate.mean_delay_s);
-    const Correlations r = correlationsFor(inputs.prior, 2 * cells.symbols(), carriers,
-                                           0.5 * inputs.stride / kSampleRateHz, spacing_hz);
-    CellEstimator cell(observations, r, estimate.power, inputs.observations);
+    const Prepared prepared = prepare(tables, cells, inputs);
+    estimate.power = prepared.power;
+    estimate.mean_delay_s = prepared.mean_delay_s;
+    CellEstimator cell(prepared.observations, prepared.r, estimate.power, inputs.observations);
+
     estimate.h.assign(symbols * carriers, {});
     estimate.error.assign(symbols * carriers, estimate.power);
     for (std::size_t s = 0; s < symbols; ++s) {

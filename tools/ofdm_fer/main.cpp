@@ -96,6 +96,8 @@ const char* noiseName(NoiseSource source) {
             return "read";
         case NoiseSource::Flat:
             return "flat";
+        case NoiseSource::Residual:
+            return "residual";
     }
     return "?";
 }
@@ -168,7 +170,7 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     }
     if (key == "noise") {
         for (const NoiseSource source :
-             {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat}) {
+             {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat, NoiseSource::Residual}) {
             if (value == noiseName(source)) {
                 plan.noise = source;
                 return true;

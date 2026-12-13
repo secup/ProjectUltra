@@ -91,6 +91,16 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
 // finite): the frame has no noise reading, which is not a reading of zero (digital silence is).
 std::vector<double> noisePerCarrier(const LtsReading& lts);
 
+// The same segmentation over several readings per carrier: sums[k] the sum of carrier k's
+// counts[k] exponential readings of its noise, the share's law Beta(K_in, K - K_in) over the
+// readings' counts. Each carrier reads its piece's mean per reading, less the piece's share of
+// `known` (per carrier, a part of the readings' sum that is not noise; none if empty), at least 0.
+// Empty when the spans differ in size or are empty, a sum or known part is not finite or is
+// negative, a count is 0, or the total is not finite.
+std::vector<double> segmentedNoise(std::span<const double> sums,
+                                   std::span<const std::size_t> counts,
+                                   std::span<const double> known = {});
+
 // Two-sided 0.27 % (kResidualSignificance's convention): a share of a part's noise sum this
 // improbable says the noise is not flat across it.
 inline constexpr double kNoiseTail = 0.00135;
@@ -145,6 +155,15 @@ struct ChannelEstimate {
 // they are not on a fading channel, and reported a fraction of its true error.
 void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
                      ChannelEstimate& estimate);
+
+// The noise per carrier where the data is: each pilot and spare cell of the data symbols
+// predicted by the estimate from every other observation (leave one out); its residual's power
+// less the prediction's own error variance reads the cell's noise and whatever else moves with the
+// data (an IF filter's skirt distortion) that the LTS pair cannot see, pooled across carriers
+// by segmentedNoise, and never below inputs.noise (the LTS reading, which also weights the
+// predictions). Empty when a carrier has no pilot or spare cell in the frame.
+std::vector<double> residualNoise(const OfdmTables& tables, const OfdmCells& cells,
+                                  const ChannelInputs& inputs);
 
 // A frame's evidence before its bits: each data cell's matched-filter statistic
 // (constellation.hpp), by data index. Receptions of one frame add theirs (maximum-ratio combining,

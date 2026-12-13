@@ -20,10 +20,11 @@ namespace ultra::ofdmfer {
 // What every frame of a measurement point shares.
 // The noise per carrier the receiver's estimate and soft bits use.
 enum class NoiseSource {
-    Truth,  // what the channel put on each carrier: the noise and the Doppler's ICI, through the
-            // IF filter's power response
-    Read,   // phy::noisePerCarrier, from the frame's LTS
-    Flat,   // the LTS difference's mean over the band: one noise for every carrier
+    Truth,     // what the channel put on each carrier: the noise and the Doppler's ICI, through the
+               // IF filter's power response
+    Read,      // phy::noisePerCarrier, from the frame's LTS
+    Flat,      // the LTS difference's mean over the band: one noise for every carrier
+    Residual,  // phy::residualNoise from the read noise's estimate, then the frame estimated again
 };
 
 struct FrameSetup {

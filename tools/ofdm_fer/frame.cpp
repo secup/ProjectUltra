@@ -8,6 +8,7 @@
 #include <memory>
 #include <numbers>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/units.hpp"
@@ -154,6 +155,7 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
                             const phy::LtsReading& lts, double noise_per_bin) {
     switch (setup.noise) {
         case NoiseSource::Read:
+        case NoiseSource::Residual:
             return phy::noisePerCarrier(lts);
         case NoiseSource::Flat: {
             double sum = 0.0;
@@ -194,9 +196,14 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     const phy::LtsReading lts = phy::readLts(cells, tables.lts, grid.stride);
     // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
     if (!lts.heard) return {.decoded = false, .iterations = 0};
-    const std::vector<double> noise =
-        noiseOf(setup_, state_->filter_power, lts, received.noise_per_bin);
+    std::vector<double> noise = noiseOf(setup_, state_->filter_power, lts, received.noise_per_bin);
     if (noise.size() != g.carriers) return {.decoded = false, .iterations = 0};
+    if (setup_.noise == NoiseSource::Residual) {
+        std::vector<double> where_the_data_is = phy::residualNoise(
+            tables, cells,
+            {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride});
+        if (where_the_data_is.size() == g.carriers) noise = std::move(where_the_data_is);
+    }
     phy::ChannelEstimate estimate;
     phy::estimateChannel(
         tables, cells, {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride},
