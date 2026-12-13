@@ -116,10 +116,13 @@ OfdmTables wideTables() {
 
 // A known single path (300 us) on flat noise, 40 frames at 20 and 30 dB. The mean delay is the
 // phase of sum_c w H_c conj(H_(c-1)) over the LTS means (noise N / 2 each, phase error variance
-// N / 4 at P = 1); at high SNR the steps' errors telescope to the two end carriers', so its
-// standard error is sqrt(2 N / 4) / 58 rad, over 2 pi df: 4.1 us at 20 dB, 1.3 at 30 (measured
-// 3.8 and 1.1). Read unbiased (mean within 3 standard errors) and within 1.5 times that. The
-// power, from 59 LTS means and the frame's pilots and spare cells, reads 1 unbiased.
+// N / 4 at P = 1); to first order (high SNR: the noise-times-noise products add 58 N^2 / 8 to the
+// summed imaginary part's variance) the steps' errors telescope to the two end carriers', so one
+// frame's delay error has standard deviation sqrt(2 N / 4) / 58 rad, over 2 pi df: 4.1 us at
+// 20 dB, 1.3 at 30 (the frames' RMS measured 3.8 and 1.1). Its mean over the 40 frames is within 3
+// standard errors of 0 (consistent with no bias on these seeds), and its RMS within 1.5 times the
+// derived deviation. The power, from 59 LTS means and the frame's pilots and spare cells, reads 1
+// unbiased.
 ULTRA_TEST(aKnownDelayAndPowerAreReadOnFlatNoise) {
     const OfdmTables tables = wideTables();
     const std::size_t n = kWideOfdm.carriers;
@@ -140,15 +143,20 @@ ULTRA_TEST(aKnownDelayAndPowerAreReadOnFlatNoise) {
     }
 }
 
-// One edge carrier 40 dB noisier, its noise stated: its step's weight P^2 / ((P + N_0 / 2)
-// (P + N_1 / 2)) times its noise, sqrt(x) / (1 + x) P with x = N_0 / (2 P), is at most half a
-// signal step's, so the delay moves by at most 0.5 / 58 rad RMS (29 us) and the power keeps its
-// flat-noise reading (measured 6.9 and 12.6 us at 20 and 30 dB). Not stated (the noise read flat),
-// the same carrier moves the power 2.7 times and the delay 233 us: why the reading matters.
-ULTRA_TEST(aNoisyEdgeStatedMovesTheDelayAtMostHalfAStep) {
+// One edge carrier 40 dB noisier, its noise stated. With P fixed, its step's edge-noise times
+// neighbour-signal term, weighted P^2 / ((P + N_0 / 2)(P + N_1 / 2)), is at most half a signal
+// step's (sqrt(x) / (1 + x) P with x = N_0 / (2 P)): 0.5 / 58 rad, 29 us, is the delay's
+// regression budget here, not a bound on its RMS (the phase is a weighted random sum's, P is
+// estimated and the other noise terms add). Linearised, with P = 1, u = N / 2, x = 10^4 u and the
+// edge step's weight a = (1 + u) / (1 + x), the phase's variance is
+// [x a^2 + u (1 - a)^2 + u + a^2 x u + 57 u^2] / 2 over the weights' sum 57 + a, squared: 7.4 us
+// at 20 dB and 15.7 at 30 (the higher SNR's edge weighs more), a comparison scale, printed
+// (measured 6.9 and 12.6 us). The power keeps its flat-noise reading. Not stated (the noise read
+// flat), the same carrier moves the power 2.7 times and the delay 233 us: why the reading matters.
+ULTRA_TEST(aNoisyEdgeStatedKeepsTheDelayWithinItsBudget) {
     const OfdmTables tables = wideTables();
     const std::size_t n = kWideOfdm.carriers;
-    const double bound =
+    const double budget =
         0.5 / static_cast<double>(n - 1) / (2.0 * std::numbers::pi * carrierSpacingHz(kWideOfdm));
     for (const double snr_db : {20.0, 30.0}) {
         const std::vector<double> flat(n, 1.0 / powerRatioFromDb(snr_db));
@@ -157,12 +165,20 @@ ULTRA_TEST(aNoisyEdgeStatedMovesTheDelayAtMostHalfAStep) {
         const Spread base = spreadOf(tables, 1.0, flat, flat);
         const Spread stated = spreadOf(tables, 1.0, edge, edge);
         const Spread unstated = spreadOf(tables, 1.0, edge, flat);
+        const double u = flat[0] / 2.0;
+        const double x = edge[0] / 2.0;
+        const double a = (1.0 + u) / (1.0 + x);
+        const double steps = static_cast<double>(n - 2);  // the flat steps; the edge's is a
+        const double variance =
+            (x * a * a + u * (1.0 - a) * (1.0 - a) + u + a * a * x * u + steps * u * u) / 2.0;
+        const double scale = std::sqrt(variance) / (steps + a) /
+                             (2.0 * std::numbers::pi * carrierSpacingHz(kWideOfdm));
         std::printf(
-            "a 40 dB edge at %.0f dB: delay rms %.2f us stated (bound %.1f), %.1f not; "
-            "power %.4f stated, %.3f not\n",
-            snr_db, stated.delay_rms_s * 1e6, bound * 1e6, unstated.delay_rms_s * 1e6,
+            "a 40 dB edge at %.0f dB: delay rms %.2f us stated (linearised %.2f, budget %.1f), "
+            "%.1f not; power %.4f stated, %.3f not\n",
+            snr_db, stated.delay_rms_s * 1e6, scale * 1e6, budget * 1e6, unstated.delay_rms_s * 1e6,
             stated.power_mean, unstated.power_mean);
-        CHECK(stated.finite && stated.delay_rms_s < bound);
+        CHECK(stated.finite && stated.delay_rms_s < budget);
         CHECK(std::abs(stated.power_mean - 1.0) < 3.0 * base.power_sd / std::sqrt(kSeeds) + 1e-3);
         CHECK(unstated.power_mean > 1.1);
     }

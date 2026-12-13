@@ -160,7 +160,7 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
     reading.heard = true;
     // The rotation's fit weights each carrier by 1 / its noise (the products' maximum-ratio weight
     // at high SNR), the noise read from the previous fit's difference: at most kLtsFits fits,
-    // ending early when the weights repeat; at the cap the last weights computed are not applied.
+    // ending early when the weights repeat; after the last fit no weights are computed.
     // The first fit bounds each carrier's say instead: its product over its pair's power,
     // |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2, at most one carrier's worth, so a carrier of QRM
     // cannot turn the first fit and hide itself in a difference its own error inflated. A flat
@@ -168,6 +168,7 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
     std::vector<double> weight = boundedWeights(cells);
     for (int pass = 0; pass < kLtsFits; ++pass) {
         fitPair(cells, lts, stride, weight, reading);
+        if (pass + 1 == kLtsFits) break;
         std::vector<double> next = weightsOf(cells, reading);
         if (next == weight) break;
         weight = std::move(next);

@@ -404,8 +404,9 @@ clock ratio) and the CFO.
     carrier by 1 / its noise (the products' maximum-ratio weight at high SNR: the product
     already carries |h|^2, so |h|^2 / N would count it twice), read from the previous fit's
     difference (`noisePerCarrier`). The iteration is bounded, not proven to converge: at most
-    `kLtsFits` (4) fits, ending early when the weights repeat; the reading is the last fit's, and
-    at the cap the weights computed after it are not applied. The first fit cannot use a noise
+    `kLtsFits` (4) fits, ending early when the weights repeat; the reading is the last fit's,
+    consistent with that fit, and after the last fit no weights are computed (applying them
+    would take a fifth fit, with no convergence promised either). The first fit cannot use a noise
     reading: one wrong fit inflates every carrier's difference until the QRM carrier no longer
     stands out. It bounds each carrier's say instead, its product over its pair's power,
     |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2: no carrier counts for more than one. A flat reading
@@ -416,16 +417,31 @@ clock ratio) and the CFO.
       (or QRM whose two LTS draws happen to agree) is coherent across the pair: it cancels in
       the difference, reads as a carrier with no noise, and pulls the fit with the plain
       weights a flat reading gives (21 carriers, 20 at y0 = 0.875, y1 = 1.125 and one at 18 and
-      18 e^(0.04 j): the second fit turns 0.0377 rad, nearly the tone's 0.04, and the tone's
-      carrier then reads as noise-free). Two cells cannot tell it from an unusual channel. A
+      18 e^(0.04 j): the second fit turns 0.0377 rad, nearly the tone's 0.04, and the small
+      residual left on the tone's carrier can pool into the background noise: the interferer is
+      missed, and gets no extra noise allowance). Two cells cannot tell it from an unusual channel. A
       bounded-influence fallback (one product dominating and disagreeing with the leave-one-out
       phase) is an experiment to weigh against genuine selective fading, not built.
     - Measured with the frame's own LTS reading as the estimate's noise, not the QRM's known
-      power: one frame of 20 (both geometries) whose QRM's two LTS draws agreed reads the
-      carrier noise-free, and the others' error is 4.1 times wideband and 8.8 at 500 Hz over the
-      20 frames; QRM that starts after the pair (which then reads exactly as without it,
-      `qrmAfterTheLtsLeavesTheLtsReadingAlone`) gives 37 and 216 times. Noise that moves within
-      the frame is the pilots' residuals' to read (Behind an IF filter, below).
+      power (ITU Good, 15 dB, QRM 40 dB over the noise; every frame's estimates checked full,
+      scored on the same cells, finite; `theLtsReadingMissesOnlyQrmItsPairCannotSee`). The
+      others' error against the same frames without QRM:
+
+      | QRM's two LTS draws | wideband | 500 Hz |
+      | --- | ---: | ---: |
+      | opposite (the difference doubles it) | x1.01, worst frame x1.06 | x1.16, worst x2.34 |
+      | independent, 100 frames | x1.60; one frame over 3x (x76.7) | x2.50; one (x199.7) |
+      | equal (it cancels in the difference) | x139, 19 of 20 frames over 3x | x386, 20 of 20 |
+
+      The weighting path works when the pair can see the QRM. With independent draws, every
+      frame but one of the 100 reads within 1.64. In that one frame the two draws nearly agreed:
+      the pair reads the carrier as clean (the blind spot above). The 4.1 and 8.8 reported
+      before were that frame inside a 20-frame aggregate, not maxima. The test holds the
+      independent case to at most 3 frames over 3x and an aggregate under 2.5 wideband, 4 at
+      500 Hz: regression budgets on these seeds, not rates. QRM that starts after the pair (which
+      then reads exactly as without it, `qrmAfterTheLtsLeavesTheLtsReadingAlone`) gives x36.9 and
+      x216, every frame over 3x. Noise that moves within the frame is the pilots' residuals' to
+      read (Behind an IF filter, below).
 
 ### Channel estimate
 
@@ -523,12 +539,17 @@ its true error on ITU Good at 25 dB.
   power-weighted mean delay) and each product read through noise by its LMMSE share of signal
   under the frame's prior, P^2 / ((P + N_c / 2)(P + N_(c-1) / 2)). Where the noise is flat that
   is one factor (P / (P + N / 2))^2 below 1 at every step, which leaves the phase (the delay)
-  as it was; at P = 0 no step counts and the delay reads 0. A step whose noise is stated adds
-  at most half a signal step's worth of error, sqrt(x) / (1 + x) P with x = N_c / (2 P); one
-  whose noise is not stated, any amount (`test_ofdm_power_delay.cpp`: a known 300 us path at 20
-  and 30 dB reads unbiased, its spread 3.8 and 1.1 us against a derived 4.1 and 1.3; a 40 dB
-  edge stated moves it 6.9 and 12.6 us RMS, under the half-step bound's 29; not stated, 233 and
-  73 us, the power 2.7 and 1.17 times).
+  as it was; at P = 0 no step counts and the delay reads 0. With P fixed, a stated noisy
+  carrier's edge-noise times neighbour-signal term is at most half a signal step's,
+  sqrt(x) / (1 + x) P with x = N_c / (2 P). That is not a bound on the delay's total RMS (its
+  phase is a weighted random sum's, P is estimated and the other noise terms add); an unstated
+  noisy carrier can move it any amount. Measured (`test_ofdm_power_delay.cpp`, a known 300 us
+  path, 40 frames):
+  - flat noise at 20 and 30 dB: the frames' RMS 3.8 and 1.1 us against a per-frame deviation
+    of 4.1 and 1.3 derived to first order (high SNR), their mean consistent with no bias;
+  - a 40 dB edge stated: 6.9 and 12.6 us RMS against a linearised 7.4 and 15.7 (the higher
+    SNR's edge weighs more), held to a 29 us regression budget (half a step, 0.5 / 58 rad);
+  - the same edge not stated: 233 and 73 us, the power 2.7 and 1.17 times.
 - **The prior's power P:** the frame's mean channel power per cell, from every observation's
   power less its noise. Each is an unbiased reading of P with spread P + noise (exponential), so
   they are weighted by 1 / (P + noise)^2 (the exponential likelihood's scoring step, iterated
