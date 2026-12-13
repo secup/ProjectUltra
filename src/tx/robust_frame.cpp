@@ -2,8 +2,6 @@
 
 #include <cassert>
 
-#include "phy/dpsk.hpp"
-#include "phy/fsk16.hpp"
 #include "phy/robust.hpp"
 #include "sync/chirp.hpp"
 #include "tx/peak_control.hpp"
@@ -11,13 +9,6 @@
 namespace ultra::tx {
 
 namespace {
-
-std::vector<std::uint8_t> unpack(std::span<const std::uint8_t> air, std::size_t air_bits) {
-    std::vector<std::uint8_t> bits(air_bits);
-    for (std::size_t i = 0; i < air_bits; ++i)
-        bits[i] = static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1U);
-    return bits;
-}
 
 // Peak control for each robust modulation. The band is the modem's specified passband (the
 // chirp's): the carriers' or tones' spectral tails inside it are ours, and keeping them lowers
@@ -59,15 +50,8 @@ std::vector<float> robustBurst(Modulation modulation,
     assert(air_bits % phy::robustBitsPerSymbol(modulation) == 0 && !members.empty());
     std::vector<float> audio = sync::dualChirp(sync::kWideChirp, peak);
     std::vector<float> payload;
-    for (const std::vector<std::uint8_t>& air : members) {
-        assert(air.size() * 8 >= air_bits);
-        const std::vector<std::uint8_t> bits = unpack(air, air_bits);
-        if (modulation == Modulation::Fsk16) {
-            phy::fsk16Modulate(bits, 1.0, payload);
-        } else {
-            phy::dpskModulate(modulation, bits, 1.0, payload);
-        }
-    }
+    for (const std::vector<std::uint8_t>& air : members)
+        phy::robustModulate(modulation, air, air_bits, 1.0, payload);
     const Controlled controlled = controlPeak(payload, peakControlFor(modulation), peak);
     // The lead-in lies on the chirp's closing gap, so the first symbol starts where it did.
     assert(controlled.lead <= static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp) -

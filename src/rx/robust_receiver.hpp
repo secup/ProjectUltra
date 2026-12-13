@@ -22,6 +22,7 @@
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
+#include "sync/clock_tracker.hpp"
 
 namespace ultra::rx {
 
@@ -56,14 +57,11 @@ struct BurstExpectation {
 };
 
 // What a station expects from a frame: the acceptance it must pass, what it knows of it (at most
-// one KnownBlock per block size), whether a chirp may head a burst, and the session's clock ratio.
+// one KnownBlock per block size), and whether a chirp may head a burst.
 struct Expectation {
     Acceptance accepts;
     std::vector<KnownBlock> known;
     std::optional<BurstExpectation> burst{};
-    // Receiver samples per sender sample: the session's drift model (sync). A frame's symbols are
-    // read at 1024 times it, and a burst's members are placed by it, never re-timed one by one.
-    double clock_ratio = 1.0;
 };
 
 class RobustReceiver {
@@ -104,6 +102,13 @@ class RobustReceiver {
     // symbols that did not counting as no evidence.
     void finish(std::vector<RxEvent>& events);
 
+    // A new session: its peer's sound card is another, so the drift model starts again.
+    void newSession() { clock_ = {}; }
+    // Receiver samples per sender sample, the session's drift model (sync::ClockTracker) as the
+    // decoded burst members taught it: a frame's symbols are read at 1024 times it, and a burst's
+    // members are placed by it, never re-timed one by one. 1 until it is significant.
+    double clockRatio() const { return clock_.ratio(); }
+
     // The analytic samples held: at most two of the longest chirp-and-frame (or burst) spans.
     std::size_t bufferedSamples() const { return history_.size(); }
     // Refused receptions held for later copies: every frame that decodes withdraws its own.
@@ -124,6 +129,8 @@ class RobustReceiver {
         std::size_t member_shape = 0;   // the burst's shape in shapes_, under a burst expectation
         std::vector<RxEvent> ahead{};   // members read while the first frame awaits a longer shape
         std::vector<std::size_t> member_held{};  // the refused member readings not yet final
+        double clock_ratio = 1.0;                // the drift model's when its chirp was found
+        std::vector<sync::ClockPoint> timed{};   // its decoded members' places
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
     struct Occupied {
@@ -148,6 +155,7 @@ class RobustReceiver {
     void releaseAhead(Candidate& candidate, std::vector<RxEvent>& events);
     void expectBurst(Candidate& candidate) const;
     void openBurst(Candidate& candidate, const RxEvent* decoded);
+    void timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member);
     void selectKnown(const Candidate& candidate, std::size_t shape);
     RxEvent attempt(Candidate& candidate, std::size_t shape, std::size_t member);
     RxEvent decodeAt(const Candidate& candidate, std::size_t shape, phy::ResidualCfo residual,
@@ -174,6 +182,8 @@ class RobustReceiver {
     dsp::AnalyticFilter analytic_;
     phy::RobustDemodulator demodulator_;
     CopyCombiner combiner_;
+    sync::ClockTracker clock_;
+    std::vector<float> reference_;       // a decoded member as phy modulates it, for its timing
     SampleTime keep_;                    // the history a new chirp may need
     SampleTime detection_span_;          // a chirp's start to its report, at most
     std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_

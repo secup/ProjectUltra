@@ -71,12 +71,9 @@ std::vector<RxEvent> receive(std::span<const float> audio, const Transmission& s
     return events;
 }
 
-Expectation burstExpected(std::size_t members, const RobustShape& shape = kMember,
-                          double clock_ratio = 1.0) {
-    return {.accepts = {},
-            .known = {},
-            .burst = BurstExpectation{.member = shape, .members = members},
-            .clock_ratio = clock_ratio};
+Expectation burstExpected(std::size_t members, const RobustShape& shape = kMember) {
+    return {
+        .accepts = {}, .known = {}, .burst = BurstExpectation{.member = shape, .members = members}};
 }
 
 bool decodedAs(const RxEvent& event, const Transmission& sent, std::size_t k) {
@@ -187,25 +184,6 @@ ULTRA_TEST(aControlFrameUnderABurstExpectationStandsAlone) {
     const std::vector<RxEvent> events = receive(heard.audio, sent, burstExpected(3));
     CHECK(events.size() == 1);
     if (events.size() == 1) CHECK(decodedAs(events[0], sent, 0));
-}
-
-// Members are placed, and their symbols strided, at the session's clock ratio. Heard through a
-// card 100 ppm fast and told so, every member decodes; told a ratio 0.4 % off the truth, the
-// later members are read off their symbols and fail.
-ULTRA_TEST(membersArePlacedAtTheSessionClockRatio) {
-    const Transmission sent = burstOf(3, 500);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 11});
-    const double ratio = 1.0 + 100e-6;
-    dsp::Resampler card({.passband_hz = 3000.0, .error_db = 60.0}, kSampleRateHz, 1.0 / ratio);
-    std::vector<float> fast;
-    card.process(heard.audio, fast);
-    const std::vector<RxEvent> told = receive(fast, sent, burstExpected(3, kMember, ratio));
-    CHECK(told.size() == 3);
-    for (std::size_t k = 0; k < std::min<std::size_t>(3, told.size()); ++k)
-        CHECK(decodedAs(told[k], sent, k));
-    const std::vector<RxEvent> wrong = receive(heard.audio, sent, burstExpected(3, kMember, 1.004));
-    CHECK(wrong.size() == 3);
-    if (wrong.size() == 3) CHECK(wrong[2].kind == RxEventKind::FrameFailed);
 }
 
 // 16-FSK members at 10 dB: a strong 16-FSK payload passes the chirp detector now and then, and a
