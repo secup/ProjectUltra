@@ -37,7 +37,7 @@ ULTRA_TEST(aCleanStreamIsDeliveredInOrderAndRetired) {
     int bursts = 0;
     while (!tx.done()) {
         const std::vector<std::uint16_t> burst = tx.nextBurst();
-        CHECK(burst.size() <= 3);
+        CHECK(burst.size() == 3);  // the last: 6 6 6
         carry(tx, rx, burst, {});
         CHECK(tx.onAck(ackOf(rx)));
         ++bursts;
@@ -60,8 +60,8 @@ ULTRA_TEST(aHoleGoesFirstInTheNextBurst) {
     CHECK(ack.group == 1 && ack.frame_mask == 0b10);  // expects 1, holds 2
     CHECK(tx.onAck(ack));
     CHECK(tx.base() == 1);
-    // The window runs from the hole: 1 again, 2 is retired, then 3.
-    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{1, 3}));
+    // The window runs from the hole: 1 again, 2 is retired, then 3; the third slot repeats 1.
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{1, 3, 1}));
 }
 
 ULTRA_TEST(aLostAckResendsTheSameFramesAndLosesNothing) {
@@ -132,6 +132,16 @@ ULTRA_TEST(aStaleAckIsHarmless) {
     CHECK(tx.onAck(ackOf(rx)));
     CHECK(!tx.onAck(old));  // arrives late: its group lies before the base
     CHECK(tx.done());
+}
+
+ULTRA_TEST(aRepeatInOneBurstIsOneSend) {
+    ArqSender tx(4);
+    tx.push(payloadOf(0));
+    for (int send = 0; send < link::kMaxSends; ++send) {
+        CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0, 0, 0, 0}));
+        tx.onNoAck();
+    }
+    CHECK(tx.nextBurst().empty() && tx.failed());
 }
 
 ULTRA_TEST(aFrameFailsAfterTenSends) {

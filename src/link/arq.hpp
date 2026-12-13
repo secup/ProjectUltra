@@ -4,7 +4,9 @@
 // clock. The receiver's ACK is cumulative (docs/design/link.md): `group` holds the low 6 bits of
 // the next seq it expects, and mask bit i says it holds seq next + i, so each ACK is its whole
 // state and a lost one costs nothing the next does not carry. The sender keeps every frame until an
-// ACK retires it; each burst carries the unretired frames among the window's oldest, holes first.
+// ACK retires it. Every burst has exactly `window` slots: the unretired frames among the window's
+// oldest, holes first, then repeats of them from the oldest, so a burst ends at the same place on
+// both ends and every copy of a seq is the same frame.
 
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +26,7 @@ inline constexpr int kMaxSends = 10;
 
 class ArqSender {
    public:
-    // `window`: 1..kMaxWindow, frames in flight from the oldest unretired one.
+    // `window`: 1..kMaxWindow, a burst's slots and its reach from the oldest unretired frame.
     explicit ArqSender(std::size_t window);
 
     // A new window applies from the next burst (a rung change). Frames already sent keep their
@@ -34,9 +36,9 @@ class ArqSender {
     // Queues a frame's payload; returns its seq (from 0, mod 2^16).
     std::uint16_t push(std::vector<std::uint8_t> payload);
 
-    // The seqs of the next burst, oldest first: every unretired frame within `window` of the
-    // oldest. Empty when nothing waits, or when one of them has had kMaxSends sends (then
-    // failed()).
+    // The next burst's `window` slots: every unretired frame within `window` of the oldest,
+    // oldest first, then repeats of them in the same order; a frame counts one send per burst.
+    // Empty when nothing waits, or when one of them has had kMaxSends sends (then failed()).
     std::vector<std::uint16_t> nextBurst();
 
     // Applies a peer ACK; false (and nothing changes) for one that cannot be about this stream: a

@@ -44,6 +44,8 @@ std::vector<std::uint16_t> ArqSender::nextBurst() {
     }
     for (const std::uint16_t seq : burst)
         ++frames_[offset(seq, base_)].sends;
+    for (std::size_t i = 0; !burst.empty() && burst.size() < window_; ++i)
+        burst.push_back(burst[i]);  // the leftover slots repeat the frames due, oldest first
     return burst;
 }
 
