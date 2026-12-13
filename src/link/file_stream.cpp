@@ -11,9 +11,11 @@ namespace {
 
 constexpr int kByteBits = 8;
 
-void putBigEndian(std::uint32_t value, std::vector<std::uint8_t>& out) {
-    for (int shift = 3 * kByteBits; shift >= 0; shift -= kByteBits)
-        out.push_back(static_cast<std::uint8_t>(value >> shift));
+// Into four bytes already in place: no push_back after a reserve, which GCC 14 at -O2 reports as
+// a free of a non-heap object (-Wfree-nonheap-object, a false positive on vector's growth path).
+void putBigEndian(std::uint32_t value, std::span<std::uint8_t> out) {
+    for (std::size_t i = 0; i < 4; ++i)
+        out[i] = static_cast<std::uint8_t>(value >> ((3 - i) * kByteBits));
 }
 
 std::uint32_t readBigEndian(std::span<const std::uint8_t> bytes) {
@@ -28,11 +30,12 @@ std::uint32_t readBigEndian(std::span<const std::uint8_t> bytes) {
 std::vector<std::vector<std::uint8_t>> cutFile(std::span<const std::uint8_t> file,
                                                std::size_t capacity) {
     assert(capacity > 0 && file.size() <= UINT32_MAX);
-    std::vector<std::uint8_t> stream;
-    stream.reserve(kFileHeaderBytes + file.size());
-    putBigEndian(static_cast<std::uint32_t>(file.size()), stream);
-    putBigEndian(wire::crc32c(file), stream);
-    stream.insert(stream.end(), file.begin(), file.end());
+    std::vector<std::uint8_t> stream(kFileHeaderBytes + file.size());
+    const std::span<std::uint8_t> header(stream.data(), kFileHeaderBytes);
+    putBigEndian(static_cast<std::uint32_t>(file.size()), header.first(4));
+    putBigEndian(wire::crc32c(file), header.subspan(4));
+    std::copy(file.begin(), file.end(),
+              stream.begin() + static_cast<std::ptrdiff_t>(kFileHeaderBytes));
     std::vector<std::vector<std::uint8_t>> payloads;
     for (std::size_t at = 0; at < stream.size(); at += capacity) {
         const std::size_t end = std::min(stream.size(), at + capacity);
