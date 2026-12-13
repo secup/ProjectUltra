@@ -38,8 +38,11 @@ class SenderTurns {
     // The burst's air ended at `end`: where its ACK may start (rx's AckWindow for this burst).
     ReplyWindow sent(SampleTime end);
 
-    // The burst's one answer: the ACK decoded in its window, whose air ended at `ack_end`; or none
-    // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
+    // The burst's one answer, which closes its window either way. `acked`: the window's decoded
+    // word, whose air ended at `ack_end`; a word that cannot answer the burst (ArqSender::onAck
+    // refuses it: an impossible group, another epoch) counts as a miss, its sender free past its
+    // end. `missed`: none decoded (`ack_samples`: an ACK's length, which one sent at the window's
+    // latest start would have).
     void acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
 

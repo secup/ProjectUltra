@@ -82,3 +82,32 @@ ULTRA_TEST(aBurstAwaitingItsAnswerHoldsTheNext) {
     CHECK(turns.next(0).has_value());
     CHECK(!turns.next(1000000).has_value());
 }
+
+ULTRA_TEST(anUnusableWordClosesTheWindowAsAMiss) {
+    // Codex on #123: a sealed word whose group the sender never sent, as its window's only event.
+    ArqSender arq(1);
+    ArqReceiver rx;
+    arq.push(payloadOf(0));
+    link::SenderTurns turns(arq, kA);
+    for (int window = 1; window <= 2; ++window) {
+        const std::optional<link::BurstPlan> plan = turns.next(0);
+        CHECK(plan.has_value());
+        if (!plan) return;
+        CHECK(arq.nextBurst().empty());  // polled while it waits: no send charged
+        const SampleTime end = plan->not_before + kChirp + kSlot;
+        turns.sent(end);
+        wire::AckWord impossible = rx.ack(kNoRung, wire::DriveAdvice::Hold);
+        impossible.group = 2;
+        turns.acked(impossible, end + 100000);
+        CHECK(arq.base() == 0 && arq.missedAcks() == window && !arq.awaitingAck());
+        turns.acked(impossible, end + 100000);  // a duplicate: no window, no second miss
+        CHECK(arq.missedAcks() == window);
+    }
+    const std::optional<link::BurstPlan> plan = turns.next(0);
+    CHECK(plan.has_value());
+    if (!plan) return;
+    rx.receive(0, arq.payload(0));
+    turns.sent(plan->not_before + kChirp + kSlot);
+    turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), plan->not_before + 2000000);
+    CHECK(arq.done() && arq.missedAcks() == 0);
+}

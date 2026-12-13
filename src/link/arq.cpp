@@ -32,7 +32,7 @@ std::uint16_t ArqSender::push(std::vector<std::uint8_t> payload) {
 
 std::vector<std::uint16_t> ArqSender::nextBurst() {
     std::vector<std::uint16_t> burst;
-    if (failed_) return burst;
+    if (failed_ || awaiting_) return burst;  // one burst at a time: no send charged while it waits
     const std::size_t reach = std::min(window_, frames_.size());
     for (std::size_t i = 0; i < reach; ++i) {
         if (frames_[i].acked) continue;

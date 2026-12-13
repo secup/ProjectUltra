@@ -38,7 +38,8 @@ class ArqSender {
 
     // The next burst's `window` slots: every unretired frame within `window` of the oldest,
     // oldest first, then repeats of them in the same order; a frame counts one send per burst.
-    // Empty when nothing waits, or when one of them has had kMaxSends sends (then failed()).
+    // Empty while the last burst awaits its answer (nothing is charged), when nothing waits, or
+    // when one of them has had kMaxSends sends (then failed()).
     std::vector<std::uint16_t> nextBurst();
 
     // Each burst is answered once: by the ACK its window decoded (onAck) or by its absence
