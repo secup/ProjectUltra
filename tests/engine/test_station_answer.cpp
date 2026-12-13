@@ -3,7 +3,10 @@
 // No two-station run makes a transmitter busy over a turn, so the rule is driven directly.
 
 #include <deque>
+#include <utility>
+#include <vector>
 
+#include "audio/playout.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/answer_turn.hpp"
@@ -52,6 +55,35 @@ void checkEdge(const audio::KeyingTiming& keying) {
     CHECK(late.empty());  // one sample later it is past
 }
 
+constexpr SampleTime kPeriod = 480;
+// One step whose first playable period starts at kFrom: Threads looks two periods ahead.
+constexpr AnswerClock kThreads{Threading::Threads, kFrom + 2 * kPeriod, kPeriod};
+constexpr AnswerClock kInline{Threading::Inline, kFrom + kPeriod, kPeriod};
+
+// Due so that its turn ends exactly at the soonest frame from kFrom.
+SampleTime dueAtTheCursor() {
+    return soonestFrameStart(ptt(), kFrom) - wire::kMaxAnswerLateness;
+}
+
+// A key-down waiting in Playout, far ahead: busy.
+void keyOneAhead(audio::Playout& playout) {
+    audio::KeyDown key_down{};
+    key_down.not_before = kFrom + 100 * kPeriod;
+    key_down.audio.assign(kPeriod, 0.1F);
+    CHECK(playout.submit(std::move(key_down)));
+}
+
+// A one-sample key-down played in the two periods before kFrom: PTT falls at kFrom.
+void releaseAt(audio::Playout& playout) {
+    audio::KeyDown key_down{};
+    key_down.audio.assign(1, 0.1F);
+    CHECK(playout.submit(std::move(key_down)));
+    std::vector<float> played(kPeriod);
+    (void)playout.period(kFrom - 2 * kPeriod, played);
+    (void)playout.period(kFrom - kPeriod, played);
+    CHECK(!playout.busy() && !playout.readyToKey(kFrom) && playout.readyToKey(kFrom + kPeriod));
+}
+
 }  // namespace
 
 ULTRA_TEST(theSoonestFrameFollowsTheKeyLeadInAndOutputLatency) {
@@ -82,42 +114,54 @@ ULTRA_TEST(lateAcksAheadOfOneInTimeGoAndTheRestStay) {
 ULTRA_TEST(theFirstPlayablePeriodIsTheCallbacksNotTheLookaheads) {
     // Codex on dc35f64b: Threads hands a job over two periods ahead of the card cursor its step
     // read, and the callback at that cursor may take it; Inline's step runs before its period.
-    constexpr SampleTime kPeriod = 480;
     CHECK(firstPlayableStart(Threading::Threads, kFrom + 2 * kPeriod, kPeriod) == kFrom);
     CHECK(firstPlayableStart(Threading::Inline, kFrom + kPeriod, kPeriod) == kFrom);
     // Codex's case: due 888720 on the PTT test radio (K = 720), its turn ends at 960720, which
     // the callback at the cursor 960000 still meets: kept. Judged from the lookahead's last
     // period (960480) it was dropped one period early.
-    const SampleTime due = kFrom + 720 - wire::kMaxAnswerLateness;
-    std::deque<AckJob> threaded{ackDue(due)};
-    CHECK(nextAnswer(threaded, ptt(), firstPlayableStart(Threading::Threads, kFrom + 960, 480),
-                     kFrom + 960, true) == AnswerStep::Key);
-    std::deque<AckJob> late{ackDue(due - 1)};
-    CHECK(nextAnswer(late, ptt(), kFrom, kFrom + 960, true) == AnswerStep::None && late.empty());
+    const audio::Playout playout(ptt(), 2);
+    std::deque<AckJob> threaded{ackDue(dueAtTheCursor())};
+    CHECK(nextAnswer(threaded, ptt(), playout, kThreads) == AnswerStep::Key);
+    std::deque<AckJob> late{ackDue(dueAtTheCursor() - 1)};
+    CHECK(nextAnswer(late, ptt(), playout, kThreads) == AnswerStep::None && late.empty());
+}
+
+ULTRA_TEST(aReleaseAtTheCursorPutsTheFirstKeyAPeriodLater) {
+    // Codex on f006fed6: PTT fell at the cursor, so it stays low through the period there.
+    // Playout is free within the horizon, but the head keys at the cursor + P at the soonest:
+    // the one whose turn ends at the cursor + K goes; one a period later keys.
+    audio::Playout playout(ptt(), 2);
+    releaseAt(playout);
+    std::deque<AckJob> acks{ackDue(dueAtTheCursor()), ackDue(dueAtTheCursor() + kPeriod)};
+    CHECK(nextAnswer(acks, ptt(), playout, kThreads) == AnswerStep::Key);
+    CHECK(acks.size() == 1 && acks.front().not_before == dueAtTheCursor() + kPeriod);
+    // With no release, the first stays.
+    audio::Playout fresh(ptt(), 2);
+    std::deque<AckJob> kept{ackDue(dueAtTheCursor())};
+    CHECK(nextAnswer(kept, ptt(), fresh, kThreads) == AnswerStep::Key && kept.size() == 1);
 }
 
 ULTRA_TEST(lateAnswersGoBeforePlayoutIsAskedAndTheNextWaitsForIt) {
     // An expired Close and an expired ACK ahead of a Close in time, the transmitter busy: the two
-    // go at once, the third waits; once Playout is free it keys, exactly once.
+    // go at once, the third waits; once Playout is free it keys.
     const SampleTime earliest = earliestDue(ptt());
     AckJob close = ackDue(earliest);
     close.word.type = wire::AckType::Close;
     AckJob stale_close = close;
     stale_close.not_before = earliest - 1;
+    audio::Playout busy(ptt(), 2);
+    keyOneAhead(busy);
     std::deque<AckJob> acks{stale_close, ackDue(earliest - 2), close};
-    CHECK(nextAnswer(acks, ptt(), kFrom, kFrom + 480, false) == AnswerStep::Wait);
+    CHECK(nextAnswer(acks, ptt(), busy, kInline) == AnswerStep::Wait);
     CHECK(acks.size() == 1 && acks.front().word.type == wire::AckType::Close);
-    CHECK(nextAnswer(acks, ptt(), kFrom, kFrom + 480, true) == AnswerStep::Key);
-    acks.pop_front();  // the caller keys the head it was told to
-    CHECK(nextAnswer(acks, ptt(), kFrom, kFrom + 480, true) == AnswerStep::None);
+    audio::Playout free(ptt(), 2);
+    CHECK(nextAnswer(acks, ptt(), free, kInline) == AnswerStep::Key && acks.size() == 1);
     // All expired and busy: the queue empties all the same.
     std::deque<AckJob> stale{ackDue(earliest - 1), stale_close};
-    CHECK(nextAnswer(stale, ptt(), kFrom, kFrom + 480, false) == AnswerStep::None);
-    CHECK(stale.empty());
+    CHECK(nextAnswer(stale, ptt(), busy, kInline) == AnswerStep::None && stale.empty());
     // A head in time but not due by this period's horizon waits.
-    std::deque<AckJob> early{ackDue(kFrom + SampleTime{100} * 480)};
-    CHECK(nextAnswer(early, ptt(), kFrom, kFrom + 480, true) == AnswerStep::Wait);
-    CHECK(early.size() == 1);
+    std::deque<AckJob> early{ackDue(kFrom + SampleTime{100} * kPeriod)};
+    CHECK(nextAnswer(early, ptt(), free, kInline) == AnswerStep::Wait && early.size() == 1);
 }
 
 }  // namespace ultra::engine

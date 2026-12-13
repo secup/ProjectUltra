@@ -323,17 +323,15 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
 // key it (nextJob charges sends, so it is planned only then).
 void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::size_t lead_in) {
     if (!data_generation) return;
-    const SampleTime first_playable =
-        firstPlayableStart(settings.threading, take_until, period_size);
     // The call's generation as the loop began: an iteration that ended the call (its sender's
     // limits spent) keys nothing more.
     const std::uint32_t generation = *data_generation;
     while (data_generation == generation) {
         // Late answers go first, ready or not: one held behind a busy transmitter is judged too.
-        const bool free = playout.readyToKey(take_until - period_size);
-        const AnswerStep answer =
-            nextAnswer(acks_due, settings.keying, first_playable, take_until, free);
-        if (answer == AnswerStep::Wait || !free) return;
+        const AnswerStep answer = nextAnswer(acks_due, settings.keying, playout,
+                                             {settings.threading, take_until, period_size});
+        if (answer == AnswerStep::Wait) return;
+        if (answer == AnswerStep::None && !playout.readyToKey(take_until - period_size)) return;
         audio::KeyDown key_down{};
         key_down.lead_in = lead_in;
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};

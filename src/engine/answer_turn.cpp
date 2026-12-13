@@ -36,10 +36,18 @@ void dropLateAcks(std::deque<AckJob>& acks, const audio::KeyingTiming& keying, S
 }
 
 AnswerStep nextAnswer(std::deque<AckJob>& acks, const audio::KeyingTiming& keying,
-                      SampleTime first_playable, SampleTime take_until, bool ready) {
-    dropLateAcks(acks, keying, first_playable);
+                      const audio::Playout& playout, const AnswerClock& clock) {
+    const SampleTime first = firstPlayableStart(clock.threading, clock.take_until, clock.period);
+    dropLateAcks(acks, keying, first);
     if (acks.empty()) return AnswerStep::None;
-    if (!ready || !keysBy(keying, acks.front().not_before, take_until)) return AnswerStep::Wait;
+    if (!playout.readyToKey(clock.take_until - clock.period)) return AnswerStep::Wait;
+    // Free within the horizon but not at its first period: a release there holds PTT low (Codex
+    // on f006fed6). Nothing else changes Playout's readiness while it is free.
+    if (!playout.readyToKey(first)) {
+        dropLateAcks(acks, keying, first + clock.period);
+        if (acks.empty()) return AnswerStep::None;
+    }
+    if (!keysBy(keying, acks.front().not_before, clock.take_until)) return AnswerStep::Wait;
     return AnswerStep::Key;
 }
 
