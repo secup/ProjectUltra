@@ -71,6 +71,11 @@ class Codec {
 
     const CodeSpec& spec() const;
 
+    // Air bits that carry an information bit, repeats included. Two blocks that differ in a few
+    // information bits share these and about half the rest (a recursive encoder's parity differs
+    // at random after the first difference): what rx's copy test must tell a copy from.
+    std::size_t systematicAirBits() const;
+
     // info: info_bits / 8 bytes, MSB-first. air: air_bits / 8 bytes, MSB-first, in air order.
     void encode(std::span<const std::uint8_t> info, std::span<std::uint8_t> air) const;
 

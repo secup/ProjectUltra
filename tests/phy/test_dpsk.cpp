@@ -56,7 +56,8 @@ struct Score {
     FrameQuality quality;   // the last frame's
 };
 
-Score score(Modulation modulation, double es_n0_db, int frames, double cfo_error_hz = 0.0) {
+Score score(Modulation modulation, double es_n0_db, int frames, double cfo_error_hz = 0.0,
+            ResidualCfo residual = ResidualCfo::Significant) {
     long errors = 0;
     long bits = 0;
     double predicted = 0.0;
@@ -65,7 +66,8 @@ Score score(Modulation modulation, double es_n0_db, int frames, double cfo_error
     for (int seed = 1; seed <= frames; ++seed) {
         const Frame frame = receive(modulation, es_n0_db, static_cast<std::uint64_t>(seed));
         std::vector<float> llrs(frame.bits.size());
-        quality = demodulator.demodulate(frame.analytic, frame.grid, 7.0 + cfo_error_hz, llrs);
+        quality =
+            demodulator.demodulate(frame.analytic, frame.grid, 7.0 + cfo_error_hz, llrs, residual);
         for (std::size_t n = 0; n < llrs.size(); ++n) {
             errors += (llrs[n] < 0.0f) != (frame.bits[n] == 1) ? 1 : 0;
             predicted += 1.0 / (1.0 + std::exp(std::abs(static_cast<double>(llrs[n]))));
@@ -108,8 +110,8 @@ ULTRA_TEST(dpskCarriersSitOnTheirBins) {
 }
 
 ULTRA_TEST(dbpskMeetsTheory) {
-    const Score result = score(Modulation::Dbpsk, 4.0, 10);
-    // 6480 bits: about 3 standard deviations of the measured rate.
+    const Score result = score(Modulation::Dbpsk, 4.0, 40);
+    // 25920 bits: about 3 standard deviations of the measured rate.
     CHECK_NEAR(result.error_rate, 0.5 * std::exp(-powerRatioFromDb(4.0)), 0.008);
     CHECK_NEAR(result.predicted_rate / result.error_rate, 1.0, 0.2);
     // The frame measures its own Es/N0.
@@ -131,6 +133,35 @@ ULTRA_TEST(dqpskRemovesTheResidualCfo) {
         CHECK_NEAR(result.quality.residual_cfo_hz, -error, 0.15);
         CHECK(result.error_rate < 0.01);
     }
+}
+
+// On a frame the chirp read exactly, the residual estimate is noise: applied, it turns every step
+// by its error (a held copy then joins degraded). Below its significance it is left alone.
+ULTRA_TEST(aResidualWithinItsNoiseIsLeftAlone) {
+    for (const double es_n0_db : {-2.0, 0.0, 2.0}) {
+        int applied = 0;
+        DpskDemodulator demodulator(Modulation::Dqpsk);
+        for (std::uint64_t seed = 1; seed <= 40; ++seed) {
+            const Frame frame = receive(Modulation::Dqpsk, es_n0_db, seed);
+            std::vector<float> llrs(frame.bits.size());
+            applied +=
+                demodulator.demodulate(frame.analytic, frame.grid, 7.0, llrs).residual_cfo_hz != 0.0
+                    ? 1
+                    : 0;
+        }
+        CHECK(applied <= 1);
+    }
+}
+
+// The chirp's phantom at a low SNR: a residual too weak to stand out of its noise is still read,
+// and removed when asked (the CRC's second reading, docs/design/rx.md) it beats keeping to the
+// chirp. Measured, 200 frames: DQPSK 3 dB 4 Hz off BER 0.227 significant, 0.202 removed.
+ULTRA_TEST(aWeakResidualIsReadAndRemovedWhenAsked) {
+    const Score gated = score(Modulation::Dqpsk, 3.0, 40, 4.0);
+    const Score removed = score(Modulation::Dqpsk, 3.0, 40, 4.0, ResidualCfo::Remove);
+    CHECK(removed.error_rate < gated.error_rate);
+    CHECK(removed.quality.residual_cfo_hz != 0.0);
+    CHECK(removed.quality.residual_estimate_hz == removed.quality.residual_cfo_hz);
 }
 
 ULTRA_TEST(dpskReadsNoAbsoluteLevel) {
