@@ -1,0 +1,237 @@
+#include <cstddef>
+#include <cstdint>
+#include <set>
+#include <vector>
+
+#include "check.hpp"
+#include "link/arq.hpp"
+
+using namespace ultra;
+using link::ArqReceiver;
+using link::ArqSender;
+
+namespace {
+
+std::vector<std::uint8_t> payloadOf(int n) {
+    return {static_cast<std::uint8_t>(n), 0xA5};
+}
+
+wire::AckWord ackOf(const ArqReceiver& rx) {
+    return rx.ack(kNoRung, wire::DriveAdvice::Hold);
+}
+
+// Delivers the burst's frames to `rx` except those in `lost`.
+void carry(ArqSender& tx, ArqReceiver& rx, const std::vector<std::uint16_t>& burst,
+           const std::set<std::uint16_t>& lost) {
+    for (const std::uint16_t seq : burst)
+        if (!lost.contains(seq)) rx.receive(seq, tx.payload(seq));
+}
+
+}  // namespace
+
+ULTRA_TEST(aCleanStreamIsDeliveredInOrderAndRetired) {
+    ArqSender tx(3);
+    ArqReceiver rx;
+    for (int n = 0; n < 7; ++n)
+        tx.push(payloadOf(n));
+    int bursts = 0;
+    while (!tx.done()) {
+        const std::vector<std::uint16_t> burst = tx.nextBurst();
+        CHECK(burst.size() == 3);  // the last: 6 6 6
+        carry(tx, rx, burst, {});
+        CHECK(tx.onAck(ackOf(rx)));
+        ++bursts;
+    }
+    CHECK(bursts == 3);  // 3 + 3 + 1
+    const std::vector<std::vector<std::uint8_t>> got = rx.takeDelivered();
+    CHECK(got.size() == 7);
+    for (std::size_t n = 0; n < got.size(); ++n)
+        CHECK(got[n] == payloadOf(static_cast<int>(n)));
+}
+
+ULTRA_TEST(aHoleGoesFirstInTheNextBurst) {
+    ArqSender tx(3);
+    ArqReceiver rx;
+    for (int n = 0; n < 6; ++n)
+        tx.push(payloadOf(n));
+    const std::vector<std::uint16_t> first = tx.nextBurst();  // 0 1 2
+    carry(tx, rx, first, {1});
+    const wire::AckWord ack = ackOf(rx);
+    CHECK(ack.group == 1 && ack.frame_mask == 0b10);  // expects 1, holds 2
+    CHECK(tx.onAck(ack));
+    CHECK(tx.base() == 1);
+    // The window runs from the hole: 1 again, 2 is retired, then 3; the third slot repeats 1.
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{1, 3, 1}));
+}
+
+ULTRA_TEST(aLostAckResendsTheSameFramesAndLosesNothing) {
+    ArqSender tx(3);
+    ArqReceiver rx;
+    for (int n = 0; n < 3; ++n)
+        tx.push(payloadOf(n));
+    const std::vector<std::uint16_t> burst = tx.nextBurst();
+    carry(tx, rx, burst, {});
+    tx.onNoAck();
+    CHECK(tx.missedAcks() == 1);
+    CHECK(tx.nextBurst() == burst);
+    carry(tx, rx, burst, {});  // duplicates: not stored again
+    CHECK(tx.onAck(ackOf(rx)));
+    CHECK(tx.done() && tx.missedAcks() == 0);
+    CHECK(rx.takeDelivered().size() == 3);
+}
+
+ULTRA_TEST(aDuplicateOrFarFrameIsNotStored) {
+    ArqReceiver rx;
+    CHECK(!rx.receive(16, payloadOf(16)));  // past the window 0..15
+    CHECK(rx.receive(15, payloadOf(15)));
+    CHECK(!rx.receive(15, payloadOf(15)));
+    CHECK(rx.receive(0, payloadOf(0)));
+    CHECK(!rx.receive(0, payloadOf(0)));  // delivered: below the window now
+    CHECK(rx.next() == 1);
+    CHECK(rx.receive(16, payloadOf(16)));  // the window is 1..16 now
+}
+
+ULTRA_TEST(anAckThatCannotBeAboutTheStreamChangesNothing) {
+    ArqSender tx(3);
+    for (int n = 0; n < 3; ++n)
+        tx.push(payloadOf(n));
+    tx.nextBurst();  // 0 1 2 sent
+    const wire::AckWord good{.type = wire::AckType::Ack,
+                             .group = 1,
+                             .frame_mask = 0b10,
+                             .rung = kNoRung,
+                             .drive = wire::DriveAdvice::Hold,
+                             .move_epoch = 0};
+    wire::AckWord nack = good;
+    nack.type = wire::AckType::Nack;
+    wire::AckWord epoch = good;
+    epoch.move_epoch = 1;
+    wire::AckWord beyond = good;
+    beyond.group = 4;  // expects a seq never sent
+    wire::AckWord unsent = good;
+    unsent.frame_mask = 0b100;  // holds seq 3, never sent
+    wire::AckWord expected = good;
+    expected.frame_mask = 0b11;  // holds the seq it says it expects
+    for (const wire::AckWord& bad : {nack, epoch, beyond, unsent, expected}) {
+        CHECK(!tx.onAck(bad));
+        CHECK(tx.base() == 0);
+    }
+    CHECK(tx.onAck(good));
+    CHECK(tx.base() == 1);
+}
+
+ULTRA_TEST(aStaleAckIsHarmless) {
+    ArqSender tx(3);
+    ArqReceiver rx;
+    for (int n = 0; n < 6; ++n)
+        tx.push(payloadOf(n));
+    carry(tx, rx, tx.nextBurst(), {});
+    const wire::AckWord old = ackOf(rx);  // expects 3
+    CHECK(tx.onAck(old));
+    carry(tx, rx, tx.nextBurst(), {});
+    CHECK(tx.onAck(ackOf(rx)));
+    CHECK(!tx.onAck(old));  // arrives late: its group lies before the base
+    CHECK(tx.done());
+}
+
+ULTRA_TEST(aRepeatInOneBurstIsOneSend) {
+    ArqSender tx(4);
+    tx.push(payloadOf(0));
+    for (int send = 0; send < link::kMaxSends; ++send) {
+        CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0, 0, 0, 0}));
+        tx.onNoAck();
+    }
+    CHECK(tx.nextBurst().empty() && tx.failed());
+}
+
+ULTRA_TEST(aFrameFailsAfterTenSends) {
+    ArqSender tx(1);
+    tx.push(payloadOf(0));
+    for (int send = 0; send < link::kMaxSends; ++send) {
+        CHECK(tx.nextBurst().size() == 1);
+        tx.onNoAck();
+    }
+    CHECK(tx.nextBurst().empty());
+    CHECK(tx.failed());
+}
+
+ULTRA_TEST(seqsWrapPastTheirSixteenBits) {
+    ArqSender tx(3);
+    ArqReceiver rx;
+    std::size_t delivered = 0;
+    for (int n = 0; n < 70000; ++n) {
+        tx.push(payloadOf(n));
+        if (tx.done()) continue;
+        const std::vector<std::uint16_t> burst = tx.nextBurst();
+        carry(tx, rx, burst,
+              n % 5 == 0 ? std::set<std::uint16_t>{burst.front()} : std::set<std::uint16_t>{});
+        CHECK(tx.onAck(ackOf(rx)));
+        delivered += rx.takeDelivered().size();
+    }
+    while (!tx.done()) {
+        carry(tx, rx, tx.nextBurst(), {});
+        CHECK(tx.onAck(ackOf(rx)));
+    }
+    delivered += rx.takeDelivered().size();
+    CHECK(delivered == 70000);
+    CHECK(!tx.failed());
+}
+
+ULTRA_TEST(anOldAckSixtyFourSeqsLaterAnswersNothing) {
+    // Codex on #123: the 6-bit group maps a word 64 seqs old into the current span. A word counts
+    // only as the answer to the burst in flight, and each burst is answered once.
+    ArqSender tx(1);
+    ArqReceiver rx;
+    for (int n = 0; n <= 64; ++n)
+        tx.push(payloadOf(n));
+    carry(tx, rx, tx.nextBurst(), {});
+    const wire::AckWord old = ackOf(rx);  // expects 1
+    CHECK(tx.onAck(old));
+    for (int n = 1; n < 64; ++n) {
+        carry(tx, rx, tx.nextBurst(), {});
+        CHECK(tx.onAck(ackOf(rx)));
+    }
+    CHECK(tx.nextBurst() == std::vector<std::uint16_t>{64});  // lost on the air
+    tx.onNoAck();                                             // its window decided: no ACK
+    CHECK(!tx.onAck(old));                                    // a late copy of the old word
+    CHECK(!tx.done() && tx.base() == 64);
+}
+
+ULTRA_TEST(anAckWithNoBurstInFlightIsRefused) {
+    ArqSender tx(2);
+    ArqReceiver rx;
+    CHECK(!tx.onAck(ackOf(rx)));  // nothing sent
+    tx.push(payloadOf(0));
+    CHECK(!tx.onAck(ackOf(rx)));  // queued, not sent
+    carry(tx, rx, tx.nextBurst(), {});
+    CHECK(tx.awaitingAck());
+    CHECK(tx.onAck(ackOf(rx)) && tx.done());
+    CHECK(!tx.awaitingAck());
+    CHECK(!tx.onAck(ackOf(rx)));  // after completion
+    tx.onNoAck();                 // no burst awaits: not a miss
+    CHECK(tx.missedAcks() == 0);
+}
+
+ULTRA_TEST(aLongQueueAndAShrinkingWindowKeepTheStream) {
+    // Codex on #123: a queue far past the window (the whole file at once), and a window shrunk
+    // from 3 to 1 with frames sent at 3 still unacknowledged.
+    ArqSender tx(3);
+    ArqReceiver rx;
+    for (int n = 0; n < 70000; ++n)
+        tx.push(payloadOf(n));
+    std::size_t delivered = 0;
+    carry(tx, rx, tx.nextBurst(), {0, 1, 2});
+    CHECK(tx.onAck(ackOf(rx)));  // nothing held: 0..2 stay in flight
+    tx.setWindow(1);
+    int bursts = 0;
+    while (!tx.done() && !tx.failed() && bursts < 200000) {
+        const std::vector<std::uint16_t> burst = tx.nextBurst();
+        carry(tx, rx, burst, {});
+        CHECK(tx.onAck(ackOf(rx)));
+        delivered += rx.takeDelivered().size();
+        if (bursts == 10) tx.setWindow(3);
+        ++bursts;
+    }
+    CHECK(tx.done() && !tx.failed());
+    CHECK(delivered == 70000);
+}

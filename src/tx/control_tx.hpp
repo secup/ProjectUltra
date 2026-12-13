@@ -33,6 +33,6 @@ SampleTime robustFrameSamples(Modulation modulation, std::size_t air_bits);
 // Samples a robust burst of `members` frames of `air_bits` each puts on the air: one dual chirp,
 // every member's symbols (each with its own reference), one tail. Equal to robustBurst(...).size();
 // link sizes its window with it.
-SampleTime burstSamples(Modulation modulation, std::size_t air_bits, std::size_t members);
+SampleTime robustBurstSamples(Modulation modulation, std::size_t air_bits, std::size_t members);
 
 }  // namespace ultra::tx
