@@ -32,42 +32,57 @@ ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_
       up_tracker_(threshold_, samplesFromSeconds(kMaxDelaySpreadS)),
       down_tracker_(threshold_, samplesFromSeconds(kMaxDelaySpreadS)) {}
 
+// Each sweep first closes the pair it ends (a down sweep an UpDown chirp, an up sweep a DownUp
+// one); a sweep that closes none waits for the other sweep of its own chirp.
 void ChirpDetector::push(std::span<const float> audio, std::vector<ChirpDetection>& found) {
-    const SampleTime spacing = sweepSpacingSamples(geometry_);
-    const SampleTime stale = spacing + cfo_window_ + 4 * samplesFromSeconds(kMaxDelaySpreadS);
     for (const float sample : audio) {
         const ChirpStatistic statistic = correlator_.step(sample);
         if (auto up = up_tracker_.step(statistic.position, statistic.up)) {
-            // An up sweep whose down sweep would have closed by now has none.
-            std::erase_if(
-                ups_, [&](const SweepPeak& old) { return old.position < up->position - stale; });
-            ups_.push_back(*up);
+            if (!pair(*up, ChirpOrder::DownUp, found)) wait(ups_, *up);
         }
-        if (auto down = down_tracker_.step(statistic.position, statistic.down)) pair(*down, found);
+        if (auto down = down_tracker_.step(statistic.position, statistic.down)) {
+            if (!pair(*down, ChirpOrder::UpDown, found)) wait(downs_, *down);
+        }
     }
 }
 
-// The strongest up sweep the CFO range puts in reach of this down sweep makes the pair. A CFO of
-// df moves the up sweep's peak by -df fs / k and the down sweep's by +df fs / k.
-void ChirpDetector::pair(const SweepPeak& down, std::vector<ChirpDetection>& found) {
+// A first sweep whose second would have closed by now has none.
+void ChirpDetector::wait(std::vector<SweepPeak>& firsts, const SweepPeak& peak) const {
+    const SampleTime stale =
+        sweepSpacingSamples(geometry_) + cfo_window_ + 4 * samplesFromSeconds(kMaxDelaySpreadS);
+    std::erase_if(firsts,
+                  [&](const SweepPeak& old) { return old.position < peak.position - stale; });
+    firsts.push_back(peak);
+}
+
+// The strongest first sweep the CFO range puts in reach of this second one makes the pair. A CFO
+// of df moves the up sweep's peak by -df fs / k and the down sweep's by +df fs / k, whichever
+// comes first: the pair's spacing moves by 2 df fs / k one way (UpDown) or the other (DownUp).
+bool ChirpDetector::pair(const SweepPeak& second, ChirpOrder order,
+                         std::vector<ChirpDetection>& found) {
+    std::vector<SweepPeak>& firsts = order == ChirpOrder::UpDown ? ups_ : downs_;
     const auto spacing = static_cast<double>(sweepSpacingSamples(geometry_));
-    const double down_at = static_cast<double>(down.position) + down.fraction;
-    auto best = ups_.end();
-    for (auto up = ups_.begin(); up != ups_.end(); ++up) {
-        const double moved = down_at - static_cast<double>(up->position) - up->fraction - spacing;
+    const double second_at = static_cast<double>(second.position) + second.fraction;
+    auto best = firsts.end();
+    for (auto first = firsts.begin(); first != firsts.end(); ++first) {
+        const double moved =
+            second_at - static_cast<double>(first->position) - first->fraction - spacing;
         if (std::abs(moved) > static_cast<double>(cfo_window_)) continue;
-        if (best == ups_.end() || up->strength > best->strength) best = up;
+        if (best == firsts.end() || first->strength > best->strength) best = first;
     }
-    if (best == ups_.end()) return;
-    const double up_at = static_cast<double>(best->position) + best->fraction;
-    const double start = (up_at + down_at - spacing) / 2.0;
+    if (best == firsts.end()) return false;
+    const double first_at = static_cast<double>(best->position) + best->fraction;
+    const double start = (first_at + second_at - spacing) / 2.0;
     const double whole = std::floor(start);
     const double hz_per_sample = geometry_.sweepRateHzPerS() / (2.0 * kSampleRateHz);
+    const double down_late = (second_at - first_at - spacing) * hz_per_sample;  // UpDown's sign
     found.push_back({.start = static_cast<SampleTime>(whole),
                      .start_fraction = start - whole,
-                     .cfo_hz = (down_at - up_at - spacing) * hz_per_sample,
-                     .strength = std::min(best->strength, down.strength)});
-    ups_.erase(best);
+                     .cfo_hz = order == ChirpOrder::UpDown ? down_late : -down_late,
+                     .strength = std::min(best->strength, second.strength),
+                     .order = order});
+    firsts.erase(best);
+    return true;
 }
 
 }  // namespace ultra::sync

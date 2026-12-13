@@ -46,9 +46,9 @@ std::vector<float> robustFrame(Modulation modulation, std::span<const std::uint8
 
 std::vector<float> robustBurst(Modulation modulation,
                                std::span<const std::vector<std::uint8_t>> members,
-                               std::size_t air_bits, double peak) {
+                               std::size_t air_bits, double peak, sync::ChirpOrder order) {
     assert(air_bits % phy::robustBitsPerSymbol(modulation) == 0 && !members.empty());
-    std::vector<float> audio = sync::dualChirp(sync::kWideChirp, peak);
+    std::vector<float> audio = sync::dualChirp(sync::kWideChirp, peak, order);
     std::vector<float> payload;
     for (const std::vector<std::uint8_t>& air : members)
         phy::robustModulate(modulation, air, air_bits, 1.0, payload);
