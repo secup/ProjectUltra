@@ -7,16 +7,13 @@
 #include <utility>
 
 #include "base/units.hpp"
+#include "phy/soft_bits.hpp"
 #include "rx/frame_span.hpp"
 #include "sync/chirp_level.hpp"
 
 namespace ultra::rx {
 
 namespace {
-
-// The receiver decides at the end of every step of the stream, counted from its first sample, so
-// its events do not depend on how the stream is cut into pushes.
-constexpr SampleTime kStepSamples = 1024;
 
 // Noise may pass for one chirp sweep an hour; a false chirp costs one decode attempt per shape,
 // never a false frame (the InfoCheck refuses it).
@@ -71,12 +68,15 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // A new epoch: a reception refused under the earlier acceptance belongs to an exchange that
     // ended, and joined with a frame of the next it adds only what their structure shares
     // (docs/design/rx.md). Receptions join only within an epoch.
-    // A burst keeps kHeldCopies per place of its window, under either chirp order (Codex on #133:
-    // a DownUp burst sized by the UpDown one pushed each member's copy out before its retry).
+    // A burst keeps kHeldCopies per place of its window, under either chirp order and at any shape
+    // it may come in (Codex on #133: a DownUp burst sized by the UpDown one pushed each member's
+    // copy out before its retry).
     const std::size_t epoch = next_epoch_++;
     std::size_t members = 1;
     for (const std::optional<BurstExpectation>& burst : {expected.burst, expected.down_up_burst})
         if (burst) members = std::max(members, burst->members);
+    for (const BurstExpectation& burst : expected.other_bursts)
+        members = std::max(members, burst.members);
     if (members > 1) combiner_.setCapacity(epoch, CopyCombiner::kHeldCopies * members);
     std::erase_if(expected.known, [](const KnownBlock& known) {
         return std::ranges::all_of(known.mask, [](std::uint8_t byte) { return byte == 0xFF; });
@@ -206,8 +206,13 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
 }
 
 // Tries each shape whose frame has arrived (every shape once the stream has ended); true once the
-// chirp's own frame has its event. A frame no shape decodes is reported as the shape whose used
-// bins stood highest over its noise bins: the modulation it most resembles.
+// chirp's own frame has its event. A frame no shape decodes is reported as the member shape of
+// the burst its chirp names, if any: link expects that shape there, and rate counts every refused
+// frame at the marked rung (Codex on the rate branch). The shape it most resembles tells
+// modulations apart (measured: DQPSK and 16-FSK each reported as itself down to -15 dB), but not
+// two rungs of one modulation: 16-FSK R1/4 and R1/2 read alike, so it named either, and rate,
+// reading only the marked shape, dropped a random share of the failures (an optimistic window).
+// Otherwise as the shape whose used bins stood highest over its noise bins.
 bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
     if (insideDecodedFrame(candidate.chirp.start)) {
         combiner_.forget(candidate.held);
@@ -223,7 +228,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         if (!ended && first + length + 1.0 > static_cast<double>(history_.size())) return false;
         selectKnown(candidate, candidate.next_shape);
         RxEvent event = attempt(candidate, candidate.next_shape, 0);
-        ++candidate.next_shape;
+        const std::size_t tried = candidate.next_shape++;
         if (event.kind == RxEventKind::FrameDecoded) {
             occupied_.push_back({.start = candidate.chirp.start,
                                  .end = candidate.chirp.start +
@@ -237,8 +242,9 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
             releaseAhead(candidate, events);
             return true;
         }
-        if (!candidate.best ||
-            event.evidence.carrier_snr_db > candidate.best->evidence.carrier_snr_db)
+        const bool resembles_more = !candidate.best || event.evidence.carrier_snr_db >
+                                                           candidate.best->evidence.carrier_snr_db;
+        if (namedBurst(candidate) ? tried == candidate.member_shape : resembles_more)
             candidate.best = std::move(event);
     }
     // Refused as every shape: its readings stay for later copies. A frame that decodes, or lies
@@ -288,6 +294,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
                                                  candidate.clock_ratio)},
                                 history_, llrs_);
     quality_ = quality;
+    const double information = phy::bitInformation(llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);
     const fec::DecodeOutcome outcome = decodeBlock(shape, info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
@@ -297,7 +304,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
             .modulation = expected.modulation,
             .code = expected.code,
             .info = std::move(info),
-            .evidence = measure(chirp, quality, end),
+            .evidence = measure(candidate, quality, end, information),
             .outcome = outcome};
 }
 
@@ -312,9 +319,10 @@ double carrierSnrDb(const phy::FrameQuality& quality) {
 
 }  // namespace
 
-// `end`: one past the frame's last symbol in history_.
-FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
-                                      const phy::FrameQuality& quality, double end) {
+// `end`: one past the frame's last symbol in history_; `information`: its soft bits' as read.
+FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::FrameQuality& quality,
+                                      double end, double information) {
+    const sync::ChirpDetection& chirp = candidate.chirp;
     // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
     // transmitter's own distortion (peak control, PA). An FFT bin of N samples holds N times the
     // noise variance of one sample.
@@ -335,7 +343,9 @@ FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
             .channel_snr_db = dbFromPowerRatio(power / noise_in_scale),
             .carrier_snr_db = carrierSnrDb(quality),
             .chirp_strength = chirp.strength,
-            .chirp_order = chirp.order};
+            .chirp_order = chirp.order,
+            .bit_information = information,
+            .clock_ratio = candidate.clock_ratio};
 }
 
 // The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after its
