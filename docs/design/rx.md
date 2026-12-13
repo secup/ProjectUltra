@@ -480,9 +480,10 @@ geometry into one validated `phy::OfdmShape` (`phy::ofdmShape(geometry, rung, ai
 same call link, tx and phy size and build with), so the pilot spacing comes from the rung, never
 from a reverse lookup of the modulation, the code or a length. One validation point refuses a
 rung, geometry and code that do not fit together: `phy::ofdmShape` checks the geometry, the rung
-and the air length (`ofdm_frame.cpp`), and rx's resolution checks the rest of the `CodeSpec`, the
-information length, against the rung's code. A test resolves all ten OFDM rungs on both
-geometries and pins each shape, and refuses a wrong information length with a valid air length.
+and that the air length lies in its range (`ofdm_frame.cpp`), and rx's resolution checks both
+lengths of the `CodeSpec` against the code the expectation names, exactly. A test resolves all ten
+OFDM rungs on both geometries and pins each shape, and refuses a wrong information length with
+the right air length, and the right information length with an air length in range but wrong.
 
 **The steps** (SPEC, The receiver pipeline), each one function:
 
@@ -568,25 +569,34 @@ geometries and pins each shape, and refuses a wrong information length with a va
    alternate is valid and distinct: r valid (3), and |r| above its standard error (closer, the
    two reads differ by less than the reading knows; with an error of 0 any nonzero r is
    distinct). A missing LTS, a cancelling sum or an r of 0 never run a second, identical decode.
-   Order and budget: every candidate is decoded at the primary CFO first, shortest on the air
-   first, each at its own end; only when all are refused is the alternate read, once (one more
-   front-end pass over the longest candidate's symbols), and every candidate decoded at it, in
-   the same order, until one is accepted. No candidate consumes the retry for another: a short
-   false candidate refused at both CFOs leaves a later one its alternate. For N candidates: at
-   most two front-end passes (FFTs over the longest candidate's symbols) and 2 N FEC attempts,
-   and one event. CPU budget (SPEC, step 6) is that, apart from the stream's latency, which the
-   alternate does not move (`decisionLag()`, `robust_receiver.hpp`: it decides after the longest
-   candidate's end, when every sample the alternate needs is there). The retry's win rate, its
-   wrong accepts (a CRC pass on wrong bits, scored by the truth) and its measured CPU are
-   reported with the sync cost. A failed retry changes nothing: the evidence stays the primary
-   decode's.
+   Order, deadlines and budget: the primaries are tried in increasing airtime order, each at its
+   own end, and a primary success is published by its own end plus `decisionLag()`
+   (`robust_receiver.hpp`): a short accepted shape is never held for a longer one. Only after
+   every primary has failed is the alternate read, and the candidates decoded at it in the same
+   order, stopping at the first acceptance. A retry success or a total failure is published by
+   the longest candidate's end plus `decisionLag()`: a short shape that fails its primary and
+   decodes at the alternate is reported later than its own end would allow, by the longest
+   candidate's end minus its own (at most a wideband frame's 10 symbols, 11,200 samples, 233 ms),
+   because the longer candidates' primaries come first; with one candidate the two coincide. A
+   retry success keeps the winning shape's own end and that decode's evidence. The alternate needs
+   no stream sample beyond the longest candidate's. No candidate consumes the retry for another: a
+   short false candidate refused at both CFOs leaves a later one its alternate. Budget, for N
+   candidates and M symbols (the LTS pair and the longest candidate's data): two grids at most,
+   at the chirp's CFO and at chirp + r; each is extended as samples arrive with one phase
+   reference and computes each symbol's FFT at most once; the LTS probe's two FFTs are the chirp
+   grid's and are reused; a candidate reads its own prefix of a grid. So at most 2 M symbol FFTs,
+   however the samples are pushed (`ofdm_front_end.cpp` today resets the cells and starts again
+   at symbol 0 on every read, which would recompute the probe and each prefix: M4's code makes
+   the grid incremental), and 2 N FEC attempts, and one event. These bounds are CPU's; the
+   deadlines above exclude CPU time. The retry's win rate, its wrong accepts (a CRC pass on wrong
+   bits, scored by the truth) and its measured CPU are reported with the sync cost. A failed
+   retry changes nothing: the evidence stays the primary decode's.
 7. **Settle.** The decoded frame's CFO goes with its event; nothing in rx moves on a refused frame.
-8. **Emit** one `RxEvent`. Shapes are tried shortest on the air first, and the first accepted ends
-   the frame, as for robust frames (an OFDM shape's frame decides at its own end, so a short
-   accepted shape is never held for a longer one); every shape is tried only when none accepts. On
-   total failure the event carries the OFDM shape the expectation names (link expects it there, as
-   a burst's member shape), else the attempt with the highest carrier SNR, as now. The decision
-   latency is the longest candidate's end plus `decisionLag()`.
+8. **Emit** one `RxEvent`, by the deadline step 6 gives it: a primary success by its own end plus
+   `decisionLag()`, a retry success or a total failure by the longest candidate's end plus
+   `decisionLag()`. On total failure the event carries the OFDM shape the expectation names (link
+   expects it there, as a burst's member shape), else the attempt with the highest carrier SNR,
+   as now.
 
 **Tests** (rx, tx's frames through `sim`):
 - Every rung on both geometries decodes at a high SNR (30 dB), through rx.
@@ -600,17 +610,25 @@ geometries and pins each shape, and refuses a wrong information length with a va
 - CFO: an LTS symbol unheard (no floor: refused before decoding) and a cancelling sum (invalid:
   no correction, no retry, the floor kept); a coherent 0 (valid, error 0: a measured 0, no
   retry); a coherent quarter turn (59 carriers, readings 1 and i: 10.714 Hz, error 0) and its
-  slightly perturbed twin, the same eligibility (beyond the wideband bound: no primary, a retry);
+  slightly perturbed twin, the same eligibility (beyond the wideband bound: the primary at the
+  chirp's CFO, no primary correction; a retry);
   a coherent rotation inside the bound (applied); a 7 Hz chirp read with a significant +2 Hz
   residual: a 9 Hz primary wideband, a 7 Hz primary and a 9 Hz retry at 500 Hz (B 0.5 Hz); a
-  6 Hz residual against the 4.8 Hz bound (no primary; the retry at chirp + 6 Hz decodes); r at
+  6 Hz residual against the 4.8 Hz bound (the primary at the chirp's CFO, no primary correction;
+  the retry at chirp + 6 Hz decodes); r at
   each bound and the next value above it; readings near the wrap; a CRC refusal and a failed
   retry (exactly one event, the evidence the primary's, nothing moved).
 - Noise: a missing LTS, too few pilots (the floor alone) and a successful retry (one decode's
   evidence), each apart.
 - Shapes: several candidates with one accepted, all refused, a spurious chirp, and two candidates
-  with only the second recoverable at the alternate (four FEC attempts, two front-end passes,
-  one event; all refused: the same counts, one event).
+  with only the second recoverable at the alternate (four FEC attempts, two grids, one event;
+  all refused: the same counts, one event). Deadlines, shapes S and L ending at eS < eL: pushed
+  past eS + lag but short of eL, no event (no premature failure); with only S recoverable at the
+  alternate, exactly S's primary, L's primary, S's alternate, then one event by eL + lag with S's
+  end and S's alternate decode's CFO, EVM and bit information; an L primary success preempts the
+  alternate; an S primary success is published by eS + lag.
+- FFTs: under staggered pushes (1 sample to a whole frame), the probe included, at most 2 M
+  symbol FFTs for M symbols.
 - Level and pushes: receive gain -40, 0 and +10 dB; push sizes down to 1 sample.
 
 **The sync cost** (tools, mine; a tool of its own, not `ofdm_fer`). One chirp + frame job per trial
