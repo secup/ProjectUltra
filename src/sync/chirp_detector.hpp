@@ -61,6 +61,11 @@ class ChirpDetector {
 
     void sweep(const SweepPeak& peak, ChirpOrder begins);
     void decide(SampleTime now, std::vector<ChirpDetection>& found);
+    bool takenAmongKnown(const Pairing& pairing) const;
+    static bool shares(const Pairing& a, const Pairing& b) {
+        return a.first == b.first || a.first == b.second || a.second == b.first ||
+               a.second == b.second;
+    }
     ChirpDetection detection(const SweepPeak& first, const SweepPeak& second,
                              ChirpOrder order) const;
 

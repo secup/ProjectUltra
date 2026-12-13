@@ -91,31 +91,50 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
     sweeps_.push_back({.peak = peak, .begins = begins, .id = id});
 }
 
-// Each pair whose competitors are all known and none stronger becomes a chirp; the pairs that
-// shared one of its sweeps are dropped. Equal strengths: the earlier pair.
+// Whether `pairing` is taken when the pairs known now are taken strongest first, each unless it
+// shares a sweep with one taken before it; equal strengths: the earlier pair.
+bool ChirpDetector::takenAmongKnown(const Pairing& pairing) const {
+    std::vector<const Pairing*> order;
+    order.reserve(pending_.size());
+    for (const Pairing& known : pending_)
+        order.push_back(&known);
+    std::ranges::stable_sort(order, [](const Pairing* a, const Pairing* b) {
+        return a->detection.strength > b->detection.strength;
+    });
+    std::vector<const Pairing*> taken;
+    for (const Pairing* candidate : order) {
+        if (std::ranges::any_of(taken,
+                                [candidate](const Pairing* t) { return shares(*t, *candidate); }))
+            continue;
+        if (candidate == &pairing) return true;
+        taken.push_back(candidate);
+    }
+    return false;
+}
+
+// Each pair due by `now` is settled for good on the pairs known then (takenAmongKnown): taken, it
+// becomes a chirp and the pairs sharing a sweep with it are dropped; not taken, it alone is
+// dropped. Every pair that shares a sweep with it is known by its due, but such a pair's own
+// rivals may not be (Codex on #130): waiting on them chained each decision to the next sweep's,
+// past reportLag(). A pair dropped for one that loses later is a chirp missed, which a retry
+// recovers; one reported late let rx judge a frame under the wrong acceptance.
 void ChirpDetector::decide(SampleTime now, std::vector<ChirpDetection>& found) {
-    const auto shares = [](const Pairing& a, const Pairing& b) {
-        return a.first == b.first || a.first == b.second || a.second == b.first ||
-               a.second == b.second;
-    };
-    for (bool emitted = true; emitted;) {
-        emitted = false;
-        for (const Pairing& pairing : pending_) {
-            if (pairing.due > now) continue;
-            const bool strongest = std::ranges::none_of(pending_, [&](const Pairing& other) {
-                return &other != &pairing && shares(other, pairing) &&
-                       other.detection.strength > pairing.detection.strength;
-            });
-            if (!strongest) continue;
-            const Pairing chosen = pairing;
-            found.push_back(chosen.detection);
-            std::erase_if(pending_, [&](const Pairing& p) { return shares(p, chosen); });
-            std::erase_if(sweeps_, [&](const Sweep& s) {
-                return s.id == chosen.first || s.id == chosen.second;
-            });
-            emitted = true;
-            break;
+    for (std::size_t n = 0; n < pending_.size();) {
+        if (pending_[n].due > now) {
+            ++n;
+            continue;
         }
+        const Pairing settled = pending_[n];
+        if (!takenAmongKnown(pending_[n])) {
+            pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(n));
+            continue;
+        }
+        found.push_back(settled.detection);
+        std::erase_if(pending_, [&](const Pairing& p) { return shares(p, settled); });
+        std::erase_if(sweeps_, [&](const Sweep& s) {
+            return s.id == settled.first || s.id == settled.second;
+        });
+        n = 0;
     }
 }
 

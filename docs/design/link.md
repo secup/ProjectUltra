@@ -91,7 +91,11 @@ what the receiver and the sender know on the air (review on #120):
 - **Once per burst:** the 6-bit group cannot tell a current word from one 64 seqs old, so a word
   counts only as the answer to the burst in flight: the engine gives each burst's ACK window to
   the sender once, and `link::ArqSender` takes one answer per burst (an ACK, or `onNoAck` when the
-  window decides none) and refuses any word with no burst awaiting one.
+  window decides none) and refuses any word with no burst awaiting one. A word still in the air
+  that is bit-identical to a valid answer for the current burst (an old ACK 64 seqs back, landing
+  in the new window) cannot be told apart: assumed not to happen. A late local event can be: the
+  engine tags each window with its call generation and turn, and drops an event of an older one
+  before it reaches link (Codex on #142).
 - **The sender reads it:** base = the seq in its outstanding span whose low 6 bits are `group`
   (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
   differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
@@ -100,10 +104,41 @@ what the receiver and the sender know on the air (review on #120):
 ## Timeouts and failure
 
 - **No ACK:** the burst goes again, the same frames (resends are bit-identical; the receiver
-  keeps one copy per seq). The sender never changes rung on its own (Rung changes): v1
-  dropped one after two missing ACKs, which gave the receiver a geometry it could not predict.
-- **A frame fails** after 10 sends at one rung (v1's count; an obeyed rung command restarts it);
-  the transfer fails and the call ends with a Disconnect.
+  keeps one copy per seq).
+- **Two windows in a row with no usable answer** step the sender down one rung on its own, to the
+  slowest at the lowest (`kUnheardTurnsToStepDown`, v1's two missing ACKs): its mark flips and
+  its sends restart, as for a command. This was refused before the mark (#130), because the
+  receiver could not predict the new geometry; now the flip tells it, and rx tries every robust
+  data shape. It is needed (Codex on #137): two marks tell only two rungs apart, so a receiver
+  whose rung is two changes from the sender's (a lost command, then misreads) keys every ACK from
+  the wrong end, and no command can reach the sender. One lost ACK is ARQ's; a word heard, even
+  one that carries nothing, restarts the count; an unusable word counts as unheard, and so does
+  a word commanding the sender's own rung: a receiver never commands the rung it holds the
+  sender at (Codex verified the invariant on #137), so the word says the two ends disagree about
+  the sender's rung, and that it was keyed from another rung's end, inside the window only by
+  the overlap of two rungs' windows (rungs 2 and 3 end 6,144 samples apart, the window is 72,960
+  wide). It does not say which reading was wrong: a lost up-command and then a misread mark make
+  a working link step down one rung (rate's to win back; `aStaleCommandCanStepAWorkingLinkDown`).
+  Counted as heard, those words held a sender at a rung that did not carry until its sends ran
+  out.
+- **A frame fails** after 10 sends at one rung (`kMaxSends`, base's; v1's count; an obeyed rung
+  command restarts it); the transfer fails and the call ends with a Disconnect. rx drops a held
+  data member once `kMaxSends` later bursts of its shape have passed: each carried a copy of every
+  frame it could have been while that frame was unacknowledged.
+- **No progress** (Codex on #141): 30 bursts in a row with no frame newly acknowledged
+  (`kMaxBurstsWithoutProgress`: a frame's 10 sends at each of the 3 robust rungs) fail the
+  transfer whatever the rung changes in between. A rung change restarts the sends, so a loss
+  pattern that keeps changing rungs (the chirp lost at one rung, the members at another) could
+  otherwise run on with nothing delivered while the ends still hear each other. Progress is a frame
+  acknowledged for the first time, cumulative or masked (a hole above the base bounds how often
+  that can happen: at most 15 others fill): a repeated word, a duplicate or an empty ACK is
+  activity, not progress. 30 is a policy bound, not a measured worst case (Codex on #142): nothing
+  makes the sender visit every rung, so a cycle between the upper two can spend it without trying
+  rung 1. In a timed call the link-lost timer usually ends a stalled transfer first (an answerer
+  decoding nothing hears no qualifying evidence; 30 turns at rung 1 last over 390 s); the bound is
+  protection beside it. Which ends first, and how often a working link is cut, is to measure
+  (abort reason, time and rungs visited on paired traces). The sender's Disconnect then ends the
+  call; if it is lost, the answerer ends on link lost, 180 s after its last qualifying evidence.
 - **Link lost:** nothing from the peer (no decoded frame, no ACK) for 180 s (v1's bound); the
   session ends.
 
@@ -129,15 +164,35 @@ slots: 245,760 samples between rung 1 (W 1) and rung 2 (W 3), against a reply wi
 (Codex on #120). Settled by a mark in the burst's chirp (rx: the chirp mark, its sweep order, read
 whenever the chirp is found, at no air cost):
 
-- **Only the receiver changes the rung.** The sender applies a commanded rung that differs from its
-  own at the next burst it builds, and flips its mark (the parity of its rung changes). It never
-  changes rung on its own: a missed ACK resends with the same rung and mark. The chirp is the
-  burst's most robust part, so a burst whose chirp is found and whose members all fail lets the
-  receiver command the drop itself; one whose chirp is lost would gain nothing from a lower rung.
-- **One command outstanding.** The receiver holds {current, commanded} as {same mark, flipped
-  mark}, so each burst's mark names its likely rung before anything decodes. Every ACK repeats the
-  outstanding command until a member of this call decodes at the commanded rung; only then is it
-  settled and may the receiver command again.
+- **The receiver chooses the rung.** The sender applies a commanded rung that differs from its
+  own at the next burst it builds, and flips its mark (the parity of its rung changes). A missed
+  ACK resends with the same rung and mark. The chirp is the burst's most robust part, so a burst
+  whose chirp is found and whose members all fail lets the receiver command the drop itself; one
+  whose chirp is lost gains nothing from a lower rung. The sender's one move of its own is the
+  step-down after two windows with no usable answer (Timeouts and failure): the backstop for a
+  receiver that misnames its rung, where no command can reach it. A drop the chirp's loss caused
+  costs a rung until rate commands it back up on decoded frames.
+- **One command outstanding.** The receiver holds a rung for each mark: the current one for the
+  same mark, and for the flipped mark the command or, with none outstanding, the rung last left
+  (`RungCommander::rungFor`). Every ACK repeats the outstanding command until a member of this
+  call decodes at the commanded rung; only then is it settled and may the receiver command again.
+- **A decoded member is the sender's rung** (Codex on #137): the shape a DATA member of the call
+  decoded at names the sender's rung beyond doubt, whatever the mark said, and the receiver
+  follows it (DATA-proven). So rx tries every robust data shape on every chirp of the call, for
+  both orders: then the first decoded member re-synchronises the receiver's rung after any run
+  of misread marks or lost commands; the mark it was read with is its parity, so a run of
+  correct marks re-aligns a parity faults inverted (a predicted parity would lock an inversion
+  in). What this cannot reach, a sender at a rung that does not carry, the sender's step-down
+  does (Timeouts and failure). `tests/link/rung_command_model.py` checks the states: 40 turns
+  of missed chirps (10 %), misread marks (1 % or 30 %) and lost ACKs (30 %), then 160 clean, on
+  a channel whose fastest carrying rung moves, every start, the draws paired across designs:
+  4,500 runs per cell, none stalled 30 bursts after the faults with the rules built, also with
+  wrong-end ACKs in the window; without the stale-command rule 27 at 30 % misreads, and the
+  previous rules (b0228a96) 3 and 33. A state check: no clock, send budget or link-lost timer.
+  The cost is
+  rx's: Mac measured one member attempt at 10-20 ms on one Mac core (rungs 1-3), all three
+  shapes per chirp about 0.85 % of that core on top of the detector's 0.4 %; a Pi 5 (3-4 times
+  slower, an estimate until measured) about 3-4 %.
 - **The mark names the rung; e comes from it.** Mac measured the mark (#130, sync.md's per-cell
   table): of 4,200 chirps sent (AWGN, Good and Moderate, -14..-8 dB, both orders), 3,905 found,
   0 reversed and 0 extra: a one-sided 95 % bound of 0.077 % on a reversal, not a guarantee. A weak
@@ -153,33 +208,76 @@ whenever the chirp is found, at no air cost):
   settled, a new flip, so nothing deadlocks. Never a third rung: the mark's parity tells only two
   apart. A misread heals: a sender still at the old rung sends the old mark, which is that
   command applied.
+- **A down step nothing decoded at is adopted provisionally, then confirmed** (Codex on the
+  robust rate controller): rate steps down one rung at a time, and a fade can be deeper than that
+  step. Kept outstanding, the command blocked every lower one and repeated a dead rung until the
+  frame's sends ran out. Now a flipped mark with every member failed at a slower rung is taken on
+  the mark's word, with the old rung kept as what a flip back names; the command slot stays
+  closed until the next burst confirms that mark, so a flip still names one of two rungs. Then
+  rate may command lower: a real fade costs one more burst at the dead rung. Such a rung is
+  mark-confirmed, never DATA-proven (`provisional()` until confirmed). A flip back instead was a
+  misread: the old rung is current again and the command stands. A failed return from an up step
+  is a down step too.
 - **An obeyed command restarts the send count:** each unacknowledged frame gets a fresh 10 sends,
   so a fade at the step ends in a command back, not a failed transfer.
-- **A flipped mark with no command outstanding** (a misread, a stale sender) is not answered.
+- **A flipped mark with no command outstanding** adopts the rung last left, provisionally, as an
+  uncarried down step is: the next burst at that mark confirms it, a flip back restores the old
+  rung with no command. A sender misreads left behind, or one whose parity the receiver holds
+  inverted, is then answered at its own end, and rate's next wish is about the rung it is really
+  at (Codex on #137: answered without moving, with the receiver's own rung commanded back, a
+  sender at a rung that did not carry heard usable empty words for good). A misread costs one
+  ACK in the wrong place and one burst before rate may command. At a call's start nothing is on
+  the other mark, and such a flip with nothing decoded is not answered.
+- **Exactly one reading per physical burst:** the engine gives the commander each found chirp of
+  the call once, with `decoded_at` only for a DATA member of the call; a duplicate event, a
+  control frame or a stale observation must not count as a second confirmation (Codex on #137).
 - **Each call starts at mark 0** and the call's first rung.
 
 ## Built (#123)
 
 Pure, on seqs, words and sample times: no audio, no waveform.
 
-- `link::ArqSender` / `ArqReceiver` (`link/arq.hpp`): W slots with repeats, the cumulative word,
+- `link::ArqSender` / `ArqReceiver` (`link/arq.hpp`): the no-progress bound
+  (`burstsWithoutProgress`, `kMaxBurstsWithoutProgress`), W slots with repeats, the cumulative word,
   one answer per burst.
 - `link::cutFile` / `FileAssembler` (`link/file_stream.hpp`).
 - `link::replyNotBefore` / `replyWindow` (`link/turn_timing.hpp`), on `wire/reply_timing.hpp`.
 - `link::SenderTurns` / `planAck` (`link/turns.hpp`): each burst's plan (slots, not_before, rung,
   mark), its ACK window, its answer; the window per rung from the engine's `WindowRule`.
 - `link::RungCommander` (`link/rung_command.hpp`): one command outstanding, e from the mark,
-  settled by a decoded member, an up step nothing carried commanded back.
+  a rung per mark (`rungFor`), a decoded member followed whatever the mark said, an up step
+  nothing carried commanded back, a down step nothing carried adopted provisionally and confirmed
+  by the next burst's mark, the rung left adopted the same way on a flip with no command.
+- `SenderTurns`' step-down after two windows with no usable answer, or with one commanding its
+  own rung (`kUnheardTurnsToStepDown`).
 
 ## Open
 
 - The engine's wiring: data frames sealed with `wire::packData` under the data key, the rung's
-  shape from `rx::robustDataShape`, the burst rendered by tx with the mark, rx's expectation per
-  mark, the ACK rendered by `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
+  shape from `rx::robustDataShape`, the burst rendered by tx with the mark, rx trying every
+  robust data shape on the call's chirps (the decoded shape is `decoded_at`), the ACK rendered
+  by `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
 - wire's data header without index, count and the turn flag: #129.
 - The PA duty bound (19 s key-down, from v1) measured on a radio.
-- rate's side of the fresh send count: a command restarts it, and the ACKs keep the link-lost
-  timer from firing, so only rate bounds a churn. It holds if rate commands up only on decoded
-  frames (progress) and down only toward the slowest rung (finite); not re-probing an up step at
-  once after one was commanded back is rate's to pin.
+- rate's side of the fresh send count: a command restarts it; link's no-progress bound ends a
+  churn (Timeouts and failure), and rate keeps it rare by commanding up only on decoded frames
+  (progress) and down only toward the slowest rung (finite); not re-probing an up step at once
+  after one was commanded back is rate's to pin.
 - Turn hand-over (TurnOver/TurnRequest) after a file: M3 sends in one direction.
+- The step-down's count, 2, measured (Codex on #137): on the reported ITU Good ACK FER (phy.md),
+  independent losses give a spurious drop within 20 turns 77 % of the time at -10 dB (30 % FER),
+  8 % at -6 dB and 1.4 % at -4 dB; at 3, 31 %, 0.6 % and 0.04 %. A spurious drop costs a rung
+  until rate commands it back (one burst plus a turn, Mac); a needed one costs one more turn per
+  extra count. To settle on the GUI gate, paired seeds and channel traces, 2 against 3: drops not
+  needed, time to recover, bytes per occupied second, exhaustion, timeout; and the measured
+  P(next ACK lost | this one lost), fading correlates them.
+- Progress across rung changes: each change (commanded or a step-down) restarts the sends, so a
+  loss pattern that repeats (chirps missed at the upper rung, DATA lost at the lower) can cycle
+  with no frame delivered; the bound is the link-lost timer (180 s of nothing from the peer) and
+  rate commanding up only on decoded frames. The fixtures do not run the timer: an engine test
+  must, across a burst, with which events refresh it on each end (an ACK sent is no evidence of
+  the peer's progress).
+- The engine test Codex asked for: rate, `RungCommander`, `SenderTurns` and `ArqSender` driven
+  together through a fade deeper than one step, the transmitted rung and mark fed back, delivery
+  required before the send limit; again with a lost command and a spurious flipped mark. rate
+  only gets the evidence `decoded` means here: DATA members of the call at the mark's shape.

@@ -8,12 +8,14 @@
 // oldest, holes first, then repeats of them from the oldest, so a burst ends at the same place on
 // both ends and every copy of a seq is the same frame.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <span>
 #include <vector>
 
+#include "base/arq_limits.hpp"
 #include "base/rung.hpp"
 #include "wire/ack_word.hpp"
 
@@ -21,8 +23,21 @@ namespace ultra::link {
 
 // The ACK's mask names 16 seqs from the receiver's next, so no window is wider.
 inline constexpr std::size_t kMaxWindow = 16;
-// Sends of one frame before the transfer fails (v1's MC-DPSK ARQ: 1 send and 9 resends).
-inline constexpr int kMaxSends = 10;
+// Sends of one frame before the transfer fails: base's, which rx bounds its held copies by.
+using ultra::kMaxSends;
+// The robust waveform's data rungs (the catalog's 16-FSK and DPSK entries).
+inline constexpr int kRobustDataRungs = static_cast<int>(std::count_if(
+    kRungs.begin(), kRungs.end(), [](const Rung& r) { return r.waveform != Waveform::Ofdm; }));
+// Bursts in a row, across rung changes, with no frame newly acknowledged before the transfer fails
+// (Codex on #141): each rung change restarts the frames' sends, so a loss pattern that keeps
+// changing rungs (the chirp lost at one rung, the members at the other) could otherwise run with
+// nothing delivered while both ends still hear each other. A policy bound, not a channel result
+// (Codex on #142): a frame's sends at every robust rung once, which no rung change forces to be
+// visited - a cycle between two upper rungs can spend it without trying rung 1, giving up on a
+// channel that would clear on the next turn. Independent protection beside the link-lost timer,
+// which in a timed call usually ends a stalled transfer first (30 turns of rung 1 alone last
+// over 390 s).
+inline constexpr int kMaxBurstsWithoutProgress = kMaxSends * kRobustDataRungs;
 
 class ArqSender {
    public:
@@ -57,6 +72,9 @@ class ArqSender {
     bool onAck(const wire::AckWord& word);
     // The burst's ACK did not come: counted, so two in a row can drop a rung.
     void onNoAck();
+    // Bursts answered in a row (onAck or onNoAck) with no frame newly acknowledged; the transfer
+    // fails at kMaxBurstsWithoutProgress, whatever the rung changes in between.
+    int burstsWithoutProgress() const { return without_progress_; }
     bool awaitingAck() const { return awaiting_; }
 
     const std::vector<std::uint8_t>& payload(std::uint16_t seq) const;
@@ -74,6 +92,8 @@ class ArqSender {
     };
     const Frame& frame(std::uint16_t seq) const;
     void retireFront();
+    // A burst answered: progress (a frame newly acknowledged) restarts the count.
+    void answered(bool progress);
 
     std::size_t window_;
     std::deque<Frame> frames_;  // seq base_ + i at i, unretired, sent or not
@@ -83,6 +103,7 @@ class ArqSender {
         0;  // the sent span: base_ .. base_ + sent_ have each gone out at least once
     bool awaiting_ = false;  // a burst went out and has had no answer yet
     int missed_acks_ = 0;
+    int without_progress_ = 0;
     bool failed_ = false;
 };
 

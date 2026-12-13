@@ -1,0 +1,62 @@
+#pragma once
+
+// rate's choice among the robust rungs in a call (docs/design/rate.md, The controller): each
+// burst's frames say how every neighbouring rung would have done, and the receiver commands the
+// rung with the most goodput, one step at a time. Up only on a burst that carried frames, and a
+// rung that was stepped up to and carried nothing waits 1, 2, 4 .. 16 bursts before the next try:
+// link's fresh send count after each obeyed command then cannot keep a transfer alive forever.
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "rate/decode_odds.hpp"
+
+namespace ultra::rate {
+
+// A rung's goodput when every frame decodes, in bits per second: its window's information over
+// one turn (the burst, the reply gap, the ACK and the turnarounds). The engine's to give, from
+// tx's lengths and link's window.
+using FullRate = std::function<double(RungCode)>;
+
+// The bursts whose frames rate weighs: one burst is one look at a fading channel (<= 19 s of
+// air), two give a second, later look while a change is still answered within two turns.
+inline constexpr std::size_t kWindowBursts = 2;
+
+// The longest wait, in bursts, before stepping up again to a rung that carried nothing: probes of
+// a rung the channel never carries then take about 2 bursts in 17 (a try lasts two: the window's
+// second look).
+inline constexpr int kMaxHoldBursts = 16;
+
+class RobustRate {
+   public:
+    RobustRate(RungCode first, FullRate full_rate);
+
+    // A burst's frames, read at `rung`, the rung its chirp's mark names (empty: nothing to
+    // weigh). Returns the rung to want next (link::RungCommander::want): the rung of the most
+    // expected goodput among `rung`, every rung below it, and the one above it when the burst
+    // carried a frame and that rung's wait is over. Down steps go as far as the readings say, up
+    // steps one rung.
+    RungCode burst(RungCode rung, std::span<const FrameReading> frames);
+
+    // The expected goodput of `rung` on the frames weighed, bits per second.
+    double goodput(RungCode rung) const;
+
+   private:
+    void noteStep(RungCode rung, bool carried);
+    bool mayStepUpTo(RungCode rung) const;
+
+    RungCode current_;
+    RungCode previous_;  // the rung of the burst before
+    FullRate full_rate_;
+    std::vector<std::vector<FrameReading>> window_;  // the last kWindowBursts bursts' frames
+    std::array<int, kMaxRungCode + 1> hold_{};       // the next wait before an up step, per rung
+    std::array<std::int64_t, kMaxRungCode + 1> held_until_{};  // the burst it may be tried at
+    std::int64_t bursts_ = 0;
+};
+
+}  // namespace ultra::rate
