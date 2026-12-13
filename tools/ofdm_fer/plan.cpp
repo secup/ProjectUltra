@@ -6,6 +6,10 @@
 #include <cstdlib>
 #include <set>
 
+#include "tx/band_filter.hpp"
+#include "tx/ofdm_air.hpp"
+#include "tx/ofdm_peak.hpp"
+
 namespace ultra::ofdmfer {
 
 std::optional<sim::FadingProfile> profileOf(const std::string& name) {
@@ -101,7 +105,26 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     return false;
 }
 
+// --tx-clip C: a clip ratio peak control supports (tx::isValid's range).
+bool readClip(const std::string& value, Plan& plan) {
+    const std::optional<double> clip = number(value);
+    if (!clip || !(*clip >= tx::kMinClipRatio && *clip <= tx::kMaxClipRatio)) return false;
+    plan.tx_clip = clip;
+    return true;
+}
+
+// With --tx-clip, the in-band filter both arms go through; false when the band is refused.
+bool readyTx(Plan& plan) {
+    if (!plan.tx_clip) return true;
+    const phy::OfdmGeometry geometry = geometryOf(plan);
+    const auto taps = tx::bandFilterTaps(tx::ofdmBand(geometry, tx::ofdmChirp(geometry)));
+    if (!taps) return false;
+    plan.tx_taps = *taps;
+    return true;
+}
+
 bool readOption(const std::string& key, const std::string& value, Plan& plan) {
+    if (key == "tx-clip") return readClip(value, plan);
     if (key == "rung") return readRungs(value, plan);
     if (key == "snr-db") {
         // Within [-60, 120] dB the noise and the signal stay far from underflow and overflow.
@@ -171,6 +194,7 @@ std::optional<Plan> planOf(int argc, char** argv) {
     const auto cp = static_cast<double>(geometryOf(plan).cp_samples);
     if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
     if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
+    if (!readyTx(plan)) return std::nullopt;
     // Every frame the plan asks for can be built, before any worker starts.
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});

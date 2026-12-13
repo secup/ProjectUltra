@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -15,8 +14,11 @@
 #include "dsp/analytic.hpp"
 #include "fec/codec.hpp"
 #include "phy/constellation.hpp"
+#include "sim/noise.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
+#include "tx/ofdm_air.hpp"
+#include "tx/ofdm_peak.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -115,8 +117,57 @@ struct Received {
     std::vector<std::uint8_t> info;
     std::vector<dsp::Complex> analytic;
     double noise_per_bin;
-    double first;  // the first LTS symbol's start in `analytic`
+    double first;           // the first LTS symbol's start in `analytic`
+    double cell_power;      // a data cell's mean power at the receiver's FFT (the ICI's scale)
+    double es_n0_db = 0.0;  // with tx: the data cells' coherent power over noise_per_bin
+    double evm_db = 0.0;    // with tx: their distortion over their coherent power
 };
+
+// The rendered frame's envelope peak: any level, the noise follows it.
+constexpr double kTxPeak = 0.2;
+
+// The audio a frame puts on the air from `lead` silent samples on, and where its first LTS symbol
+// starts; with tx, the receiver's noise is set from the rendered peak and the delivered Es/N0
+// read against phy's own frame.
+struct OnAir {
+    std::vector<float> audio;
+    std::size_t frame_at;
+    double sigma;
+    double cell_power;
+    double es_n0_db = 0.0;
+    double evm_db = 0.0;
+};
+
+OnAir onAir(const FrameSetup& setup, const phy::OfdmTables& tables,
+            std::span<const std::uint8_t> air, double noise_per_bin) {
+    const phy::OfdmGeometry& g = setup.geometry;
+    OnAir out{.audio = std::vector<float>(kLead, 0.0F),
+              .frame_at = kLead,
+              .sigma = 0.0,
+              .cell_power = std::pow(cellScale(g), 2)};
+    if (!setup.tx) {
+        phy::ofdmModulate(tables, air, kRms, out.audio);
+        out.sigma = std::sqrt(noise_per_bin / (4.0 * static_cast<double>(g.fft_size)));
+        return out;
+    }
+    const tx::OfdmFrameOnAir frame = tx::ofdmFrameOnAir(
+        tables, air, {.peak = kTxPeak, .control = setup.tx->control, .taps = setup.tx->taps});
+    out.audio.insert(out.audio.end(), frame.samples.begin(), frame.samples.end());
+    out.frame_at = kLead + frame.frame_start;
+    out.sigma = sim::noiseSigmaForSnr(setup.snr_db, kTxPeak);
+    std::vector<float> reference;
+    phy::ofdmModulate(tables, air, kRms, reference);
+    const tx::DataCellPowers cells = tx::dataCellPowers(
+        tables, std::span<const float>(frame.samples).subspan(frame.frame_start), reference);
+    // The ICI leaks every cell's power, the distortion's too.
+    out.cell_power = cells.total * std::pow(cellScale(g), 2);
+    const double delivered_noise = 4.0 * static_cast<double>(g.fft_size) * out.sigma * out.sigma;
+    out.es_n0_db = 10.0 * std::log10(cells.coherent * std::pow(cellScale(g), 2) / delivered_noise);
+    // At -120 dB at least: a frame without distortion rounds to 0, or just under it.
+    out.evm_db = 10.0 * std::log10(std::max(cells.total - cells.coherent, 1e-12 * cells.coherent) /
+                                   cells.coherent);
+    return out;
+}
 
 Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const fec::Codec& codec,
                   std::uint64_t seed) {
@@ -128,14 +179,17 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
         byte = static_cast<std::uint8_t>(random.uniform() * 256.0);
     std::vector<std::uint8_t> air(airBitsOf(setup.rung) / 8);
     codec.encode(out.info, air);
-    out.noise_per_bin = std::pow(cellScale(g), 2) / powerRatioFromDb(setup.snr_db);
+    OnAir on_air =
+        onAir(setup, tables, air, std::pow(cellScale(g), 2) / powerRatioFromDb(setup.snr_db));
+    out.noise_per_bin = 4.0 * static_cast<double>(g.fft_size) * on_air.sigma * on_air.sigma;
+    out.cell_power = on_air.cell_power;
+    out.es_n0_db = on_air.es_n0_db;
+    out.evm_db = on_air.evm_db;
     sim::ReceiverConfig receiver_config;
-    receiver_config.noise_sigma =
-        std::sqrt(out.noise_per_bin / (4.0 * static_cast<double>(g.fft_size)));
+    receiver_config.noise_sigma = on_air.sigma;
     receiver_config.if_filter = setup.if_filter;
     sim::Receiver receiver(receiver_config, random.child("noise"));
-    std::vector<float> audio(kLead, 0.0F);
-    phy::ofdmModulate(tables, air, kRms, audio);
+    std::vector<float> audio = std::move(on_air.audio);
     dsp::AnalyticFilter tx_analytic(kAnalytic, kSampleRateHz);
     const std::size_t delay = tx_analytic.delaySamples();
     // The tail holds the last symbol through both analytic filters and the IF filter.
@@ -150,23 +204,24 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     dsp::AnalyticFilter rx_analytic(kAnalytic, kSampleRateHz);
     out.analytic.resize(audio.size());
     rx_analytic.process(heard, out.analytic);
-    out.first =
-        static_cast<double>(kLead + delay + rx_analytic.delaySamples() + receiver.latencySamples());
+    out.first = static_cast<double>(on_air.frame_at + delay + rx_analytic.delaySamples() +
+                                    receiver.latencySamples());
     return out;
 }
 
 // The noise a receiver's reading would hold: the noise and the Doppler's ICI, (pi sigma_f T)^2 / 3
-// of a cell's power (until rx reads it: docs/design/phy.md, Channel estimate).
-double noiseReading(const FrameSetup& setup, double noise_per_bin) {
+// of a cell's power (until rx reads it: docs/design/phy.md, Channel estimate). The cell power is
+// the frame's own as it arrives (Codex on 2601e25b: with tx the rendered frame's, not phy's at
+// kRms), its mean over the data cells: the ICI's average over the carriers and symbols.
+double noiseReading(const FrameSetup& setup, double noise_per_bin, double cell_power) {
     const phy::OfdmGeometry& g = setup.geometry;
     const double sigma_f = setup.fading ? setup.fading->spread_hz / 2.0 : 0.0;
     const double window_s = static_cast<double>(g.fft_size) / kSampleRateHz;
-    return noise_per_bin +
-           std::pow(std::numbers::pi * sigma_f * window_s, 2) / 3.0 * std::pow(cellScale(g), 2);
+    return noise_per_bin + std::pow(std::numbers::pi * sigma_f * window_s, 2) / 3.0 * cell_power;
 }
 
 std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& filter_power,
-                            const phy::LtsReading& lts, double noise_per_bin) {
+                            const phy::LtsReading& lts, const Received& received) {
     switch (setup.noise) {
         case NoiseSource::Read:
         case NoiseSource::Residual:
@@ -186,7 +241,8 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
     }
     std::vector<double> noise(filter_power.size());
     for (std::size_t k = 0; k < noise.size(); ++k)
-        noise[k] = noiseReading(setup, noise_per_bin) * filter_power[k];
+        noise[k] =
+            noiseReading(setup, received.noise_per_bin, received.cell_power) * filter_power[k];
     return noise;
 }
 
@@ -204,6 +260,50 @@ double meanRiseDb(std::span<const double> read, std::span<const double> base) {
         ++n;
     }
     return n == 0 ? 0.0 : sum / static_cast<double>(n);
+}
+
+// What the front end heard of a frame: its cells, its LTS reading, the noise per carrier the
+// decoder will use and the grid's stride.
+struct Heard {
+    const phy::OfdmCells* cells;
+    const phy::LtsReading* lts;
+    std::vector<double> noise;
+    double stride;
+    phy::ChannelPrior prior;
+};
+
+// The residuals' noise where the data is, in place of the LTS's; a frame they cover nowhere is
+// read as with the LTS alone.
+void readResiduals(const phy::OfdmTables& tables, Heard& heard, FrameResult& result) {
+    phy::ResidualNoise where_the_data_is = phy::residualNoise(
+        tables, *heard.cells,
+        {.lts = heard.lts, .noise = heard.noise, .prior = heard.prior, .stride = heard.stride});
+    if (phy::coverageOf(where_the_data_is, tables.shape.geometry.carriers) ==
+        phy::ResidualCoverage::None)
+        return;
+    result.residual_read = true;
+    result.uncovered = where_the_data_is.uncovered;
+    result.residual_rise_db = meanRiseDb(where_the_data_is.noise, heard.noise);
+    heard.noise = std::move(where_the_data_is.noise);
+}
+
+// The channel estimate, the soft cells and the turbo decode, judged against the sent information.
+void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
+                 const Received& received, FrameResult& result) {
+    const phy::ChannelInputs inputs{
+        .lts = heard.lts, .noise = heard.noise, .prior = heard.prior, .stride = heard.stride};
+    phy::ChannelEstimate estimate;
+    if (!phy::estimateChannel(tables, *heard.cells, inputs, estimate)) return;
+    phy::OfdmSoftCells soft;
+    phy::ofdmSoftCells(tables, *heard.cells, estimate, {.per_carrier = heard.noise}, soft);
+    std::vector<float> llrs(tables.shape.air_bits);
+    phy::ofdmLlrs(tables, soft, llrs);
+    std::vector<std::uint8_t> decoded(received.info.size());
+    const Expected expected{&received.info};
+    const fec::DecodeOutcome outcome =
+        codec.decode(llrs, {.accepts = sameInfo, .context = &expected}, decoded);
+    result.decoded = outcome.stop == fec::DecodeStop::Accepted;
+    result.iterations = outcome.iterations;
 }
 
 }  // namespace
@@ -225,37 +325,23 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                            phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
     const phy::LtsReading lts = phy::readLts(cells, tables.lts, grid.stride);
     // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
-    if (!lts.heard) return {.decoded = false, .iterations = 0};
-    std::vector<double> noise = noiseOf(setup_, state_->filter_power, lts, received.noise_per_bin);
-    if (noise.size() != g.carriers) return {.decoded = false, .iterations = 0};
-    FrameResult result{.decoded = false, .iterations = 0};
-    if (setup_.noise == NoiseSource::Residual) {
-        phy::ResidualNoise where_the_data_is = phy::residualNoise(
-            tables, cells,
-            {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride});
-        // A frame the residuals cover nowhere is read as with the LTS alone.
-        if (phy::coverageOf(where_the_data_is, g.carriers) != phy::ResidualCoverage::None) {
-            result.residual_read = true;
-            result.uncovered = where_the_data_is.uncovered;
-            result.residual_rise_db = meanRiseDb(where_the_data_is.noise, noise);
-            noise = std::move(where_the_data_is.noise);
-        }
-    }
-    phy::ChannelEstimate estimate;
-    if (!phy::estimateChannel(
-            tables, cells,
-            {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride}, estimate))
-        return result;
-    phy::OfdmSoftCells soft;
-    phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = noise}, soft);
-    std::vector<float> llrs(tables.shape.air_bits);
-    phy::ofdmLlrs(tables, soft, llrs);
-    std::vector<std::uint8_t> decoded(received.info.size());
-    const Expected expected{&received.info};
-    const fec::DecodeOutcome outcome =
-        state_->codec.decode(llrs, {.accepts = sameInfo, .context = &expected}, decoded);
-    result.decoded = outcome.stop == fec::DecodeStop::Accepted;
-    result.iterations = outcome.iterations;
+    if (!lts.heard)
+        return {.decoded = false,
+                .iterations = 0,
+                .es_n0_db = received.es_n0_db,
+                .evm_db = received.evm_db};
+    FrameResult result{.decoded = false,
+                       .iterations = 0,
+                       .es_n0_db = received.es_n0_db,
+                       .evm_db = received.evm_db};
+    Heard heard{.cells = &cells,
+                .lts = &lts,
+                .noise = noiseOf(setup_, state_->filter_power, lts, received),
+                .stride = grid.stride,
+                .prior = setup_.prior};
+    if (heard.noise.size() != g.carriers) return result;
+    if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
+    decodeHeard(tables, state_->codec, heard, received, result);
     return result;
 }
 

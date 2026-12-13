@@ -8,12 +8,14 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "sim/if_filter.hpp"
 #include "sim/path.hpp"
+#include "tx/ofdm_peak.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -30,14 +32,23 @@ enum class NoiseSource {
 // The source's name on the command line and in the table.
 const char* noiseName(NoiseSource source);
 
+// --tx-clip: the frame as the transmitter renders it (tx::ofdmFrameOnAir): peak-controlled by
+// `control` (iterations 0: none), through the in-band filter `taps`. Its noise is then referenced
+// to the rendered envelope's peak, the channel SNR scale (sim/noise.hpp: PEP over the noise in
+// 3 kHz), and the receiver's grid takes the filter's delay, (taps - 1) / 2, exactly.
+struct TxRender {
+    tx::OfdmPeakControl control;
+    std::vector<float> taps;
+};
+
 struct FrameSetup {
     phy::OfdmGeometry geometry;
     Rung rung;
     std::size_t pilot_spacing;
     std::optional<sim::FadingProfile> fading;  // none: AWGN
-    double snr_db;                             // per-carrier Es/N0: a cell's power over its noise
-    phy::ChannelPrior prior;                   // the estimate's
-    double dial_hz;                            // removed exactly: sync is not measured here
+    double snr_db;  // per-carrier Es/N0, a cell's power over its noise; with tx, the channel SNR
+    phy::ChannelPrior prior;  // the estimate's
+    double dial_hz;           // removed exactly: sync is not measured here
     std::optional<sim::IfFilter> if_filter = std::nullopt;  // the receiver's (sim::Receiver)
     NoiseSource noise = NoiseSource::Truth;
     // The FFT window's advance before each symbol's body, in samples; none: the centre of the CP
@@ -45,6 +56,7 @@ struct FrameSetup {
     std::optional<double> advance = std::nullopt;
     // The receiver's grid placed this many samples late (negative: early) against the truth.
     double lock_error = 0.0;
+    std::optional<TxRender> tx = std::nullopt;  // none: phy's frame as modulated
 };
 
 // The frame's codeword: v1's production frames, 2592 data cells at every modulation (QPSK 8 x 648
@@ -63,6 +75,11 @@ struct FrameResult {
     bool residual_read = false;
     std::size_t uncovered = 0;
     double residual_rise_db = 0.0;
+    // With tx: the data cells' coherent power over the noise per bin as delivered, in dB (the
+    // clip's gain and the filter's response per carrier inside it), and their distortion (the
+    // rest of their power) over that coherent power, in dB: what decodes, and what is noise.
+    double es_n0_db = 0.0;
+    double evm_db = 0.0;
 };
 
 // Builds the setup's tables and codec once; run() is then a function of the seed alone.

@@ -165,7 +165,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
          [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
-         [--outcomes FILE] [--advance A] [--lock-error E]
+         [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
 ```
 
 - `--advance A`: the FFT window opens A samples (0 to the CP) before each symbol's body; by
@@ -185,16 +185,39 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   the LTS reading in dB ("-" for another noise). Every input is printed as given (SNR, filter
   edges and dial unrounded), so a row can be run again.
 - `--outcomes FILE`: every frame's outcome appended to FILE as a CSV line (`run,rung,geometry,
-  channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,residual_read`: run is
+  channel,if_filter,dial_hz,pilot_spacing,prior,noise,tx,snr_db,seed,decoded,residual_read`: run is
   the invocation's own id, every input as given; a header starts a new file), so arms run on the
   same seeds can be compared frame by frame, not only as totals. A file that cannot be opened,
   or holds another header, exits 4 before the table's header and any frame, and is left as it
   was; a write, flush or close that fails exits 4. The header is read through one stream and
   closed before another appends (a stream that reads then writes needs a reposition between, C11
   7.21.5.3; MSVC's runtime dropped the rows without one), in binary, so every platform writes LF.
-  `residual_read` is 1 when the residuals covered at least one carrier.
-- `tools/ofdm_fer/paired_outcomes.py --arms A B FILE...`: two noise arms of those files paired
-  frame by frame (a frame is its setting and its seed). Per setting: both, A only, B only,
+  `residual_read` is 1 when the residuals covered at least one carrier. `tx` is `phy` without
+  `--tx-clip`, else the arm (`plain`, `clipC`). A file of the header before `tx` is refused.
+- `--tx-clip C` (0.5..10, tx's supported clip range): the transmitter's frame instead of phy's
+  (`tx::ofdmFrameOnAir`: through the OFDM band's in-band filter, its envelope peak the PEP), every
+  point run twice on the same seeds, bits and noise: `plain` without peak control, `clipC`
+  clipped at C x the envelope RMS (4 passes, data scaled by 1/a). The SNR is then the channel
+  SNR, PEP over the noise in 3 kHz (sim.md), not per-carrier Es/N0: the two scales never pair.
+  Two more columns: the data cells' coherent Es/N0 as delivered (per carrier, the filter's
+  response inside it) and their distortion over it (data EVM), which decodes nothing. `--noise
+  truth` prices the Doppler's ICI on the rendered frame's own cell power.
+- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift] [--max-penalty L] FILE...`: two arms of those files
+  paired frame by frame, the arms values of the noise column (the default) or of tx (a frame is
+  its setting, the other of the two columns included, and its seed; a pool holds it fixed too).
+  `phy` against a rendered TX is a usage error (exit 2): their SNRs are on different scales.
+  `--shift` adds each curve's (a setting without its SNR) 50 % point per arm and B - A, the SNR
+  B needs beyond A, with a 95 % interval resampling whole seeds (one draw for both arms): the
+  first crossing from the low-SNR side, interpolated in logit(FER) between the grid points that
+  straddle it (FER held half a frame inside 0 and 1). A curve past the grid's edge is a range
+  there ([-inf, lowest] or [highest, +inf]: "below X", "above X"), and B - A the range its ends
+  allow; the interval takes the 2.5 % point of the draws' lower ends and the 97.5 % of their
+  upper ends, the draws past the grid counted (the last column), never dropped. It also prints
+  the one-sided 95 % upper bound on B - A, the bound tx.md's clip rule reads (A the best clip, B
+  a gentler one): the smallest of the draws' upper ends that 95 % of them lie at or below, +inf
+  when more than 5 % are open above. `--max-penalty L` (with `--shift`) adds whether that bound
+  is within L dB, compared unrounded. `--self-test` checks the bound's convention. An SNR has one
+  spelling (0 and -0, 10 and 10.0 are one point: a frame given twice). Per setting: both, A only, B only,
   neither. Per pool (geometry, channel, IF filter, dial, prior): the difference in decode rate
   with a 95 % interval as independent pairs and one resampling whole seeds (a seed's frames share
   bits, channel and noise across a run's SNRs and rungs; 10000 resamples, a fixed generator).

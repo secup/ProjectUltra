@@ -34,6 +34,11 @@ struct Plan {
     std::string outcomes;           // a CSV file each frame's outcome is appended to; none if empty
     std::optional<double> advance;  // none: the centre of the CP the design delay leaves free
     std::optional<double> lock_error;
+    // --tx-clip C: every point twice, the frame as the transmitter renders it (tx::ofdmFrameOnAir)
+    // without and with a clip at C x the envelope RMS; SNR is then the channel SNR (PEP over the
+    // noise in 3 kHz). tx_taps: the in-band filter both arms go through.
+    std::optional<double> tx_clip;
+    std::vector<float> tx_taps;
 };
 
 // The ITU profile of that name; none for awgn (or an unknown name).

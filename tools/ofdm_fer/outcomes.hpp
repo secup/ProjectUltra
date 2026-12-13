@@ -2,8 +2,9 @@
 
 // Each frame's outcome as one CSV line, appended to a file across runs, so that two runs' arms
 // can be paired frame by frame (tools/ofdm_fer/paired_outcomes.py): every input that makes a
-// frame (rung, geometry, channel, IF filter, dial, pilot spacing, prior, SNR, seed) is a column,
-// and each run's lines carry a run id. A file holding another header is refused, never mixed.
+// frame (rung, geometry, channel, IF filter, dial, pilot spacing, prior, TX, SNR, seed) is a
+// column, and each run's lines carry a run id. A file holding another header is refused, never
+// mixed.
 
 #include <cstdint>
 #include <fstream>
@@ -13,7 +14,7 @@
 namespace ultra::ofdmfer {
 
 inline constexpr const char* kOutcomesHeader =
-    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,"
+    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,tx,snr_db,seed,decoded,"
     "residual_read";
 
 // One point's columns before its frames: every input but the seed, as the row prints them.
@@ -26,6 +27,7 @@ struct OutcomePoint {
     std::size_t pilot_spacing;
     const char* prior;
     const char* noise;
+    const std::string& tx;  // the arm: phy, or with --tx-clip plain and clipC
     const std::string& snr_db;
 };
 
