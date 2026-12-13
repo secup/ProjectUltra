@@ -423,11 +423,15 @@ its true error on ITU Good at 25 dB.
     probability under 0.135 % each side: the share's law is exactly Beta(n_in, n - n_in), and
     the allowance is split by a weighted Bonferroni between the n - 1 single splits (a noisy
     stretch, one filter skirt) and the inner runs (a carrier of QRM, both of a filter's skirts),
-    so a step keeps a single split's power and a spike is cut out whole. Plain binary
+    so a step keeps a single split's power and a spike is cut out whole. Both tails are summed
+    in logs where they are small: a tail taken as 1 - CDF rounds to 0 under 1e-16, and a deep
+    step's two candidates were then told apart by rounding (a run one carrier short of a 40 dB
+    step's edge won, and read the edge on its own, 30 dB low). Plain binary
     segmentation lumped a QRM carrier's neighbour with it; fixed windows smeared a 10 dB step
     over four carriers. On synthetic readings (`tests/phy/test_ofdm_meter.cpp`, 4000 frames):
     flat noise reads as the whole band's mean (dB error within 10 % of it; false cuts 0.075 %
-    of wideband frames), a 10 dB step and a 40 dB stopband are followed, a 30 dB QRM carrier is
+    of wideband frames), a 10 dB step, a 30 dB step to the band's edge and a 40 dB stopband are
+    followed, a 30 dB QRM carrier is
     read on its own, and no carrier's mean reading falls below 0.75 of its truth. Through the
     decode chain without an IF filter it moved the 50 % point of the three rungs measured by at
     most 0.05 dB against the true noise, about what 200 frames a point resolve (Measured,
