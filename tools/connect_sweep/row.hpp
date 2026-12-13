@@ -4,7 +4,6 @@
 // reading of the command line (docs/design/tools.md, connect_sweep).
 
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -12,12 +11,10 @@
 
 #include "base/sample_time.hpp"
 #include "connect_sweep/run.hpp"
+#include "sweep_common/options.hpp"
+#include "sweep_common/stations.hpp"
 
 namespace ultra::sweep {
-
-// When a station's card position `at` was on the air, in seconds from the start: a card whose
-// clock runs `clock_ppm` fast plays position k at air sample k / (1 + clock_ppm * 1e-6).
-double airSeconds(SampleTime at, double clock_ppm);
 
 // The only success: both ends Connected at the end, each exactly once, by the timeout.
 bool passed(const RunResult& run, double timeout_s);
@@ -56,15 +53,8 @@ struct Gate {
 // covered; the truth valid and within its bounds; its SNR judged when the gate claims it.
 bool meets(const RowSummary& row, const Gate& gate);
 
-using Options = std::map<std::string, std::string>;
-
-// `--key value` pairs, each key one the tool knows, at most once; none if anything else.
+// `--key value` pairs, each key one connect_sweep knows, at most once; none if anything else.
 std::optional<Options> parseOptions(std::span<const std::string> args);
-// The whole text as a finite number, or an unsigned integer; none otherwise.
-std::optional<double> parseNumber(const std::string& text);
-std::optional<std::uint64_t> parseCount(const std::string& text);
-// A comma list of numbers, at least one; none if any item does not parse.
-std::optional<std::vector<double>> parseNumbers(const std::string& list);
 
 // The checks of the row logic and the parsing; failures to stderr. Returns how many failed.
 int selfTest();
