@@ -12,8 +12,13 @@
 
 #include "base/rung.hpp"
 #include "sync/chirp.hpp"
+#include "tx/peak_control.hpp"
 
 namespace ultra::tx {
+
+// Peak control for a robust modulation (Fsk16, Dbpsk, Dqpsk) on the chirp's band: every robust
+// signal of that modulation, the tone ACK's included, is controlled by this one rule.
+PeakControl robustPeakControl(Modulation modulation);
 
 // The frame's audio. `air` holds `air_bits` bits packed MSB-first, as fec::Codec::encode writes
 // them; air_bits must be a whole number of symbols (phy::robustAirBits). modulation: Fsk16, Dbpsk
