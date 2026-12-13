@@ -103,6 +103,14 @@ class RobustReceiver {
     // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
     // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
     SampleTime decisionLag() const;
+    // Every chirp found ends in exactly one event marked `last`, a burst nothing decoded included;
+    // a chirp inside a decoded frame (its own payload) ends in none. A burst of `burst`'s geometry
+    // whose chirp starts at stream sample s has its last place end at s + chirp + members x member
+    // span (heard on the burst's clock_ratio); its `last` event comes by the push that takes the
+    // stream to that end plus closureLag(burst). That covers the burst's first frame being tried
+    // as every shape, a longer one than the burst included, and the chirp's report; the
+    // decode's CPU time and the caller's push cadence are the caller's.
+    SampleTime closureLag(const BurstExpectation& burst) const;
 
     // The next received audio. Appends an event for each frame whose last shape has arrived.
     void push(std::span<const float> audio, std::vector<RxEvent>& events);
@@ -188,8 +196,8 @@ class RobustReceiver {
                                 const phy::SoftSymbols& symbols, std::span<const float> llrs,
                                 const RxEvent& refused);
     fec::DecodeOutcome decodeBlock(std::size_t shape, std::span<std::uint8_t> info);
-    FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality,
-                          double end, double information);
+    FrameEvidence measure(const Candidate& candidate, const phy::FrameQuality& quality, double end,
+                          double information);
     double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
     double memberFirst(const Candidate& candidate, std::size_t member) const;  // in history_
     SampleTime memberSpan(const Candidate& candidate) const;  // a member's samples, as heard

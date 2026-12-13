@@ -11,13 +11,16 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
-    chirp_order, bit_information}`, one per demodulated frame, decoded or not; `end` is one past
+    chirp_order, bit_information, clock_ratio}`, one per demodulated frame, decoded or not; `end` is one past
     the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
     event reports), as the receiver's card heard it: the frame's, not the burst's end on the air
     (Bursts, below); `carrier_snr_db` is -inf when no payload symbol was heard; `chirp_order` is
     the frame's chirp's mark (`sync::ChirpOrder`), read on a failed frame too; `bit_information`
     is its soft bits' mean information per coded bit as first read, before decoding
     (`phy::bitInformation`; rate reads its codes' thresholds in it, docs/design/rate.md);
+    `clock_ratio` is the drift model's ratio when rx found the frame's chirp, the one every place of
+    its burst was laid with: link converts the burst's nominal length with it, never with a later
+    `clockRatio()` the burst's own members may have moved (#141);
   - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
     burst's last place), the one link answers a burst on.
@@ -64,6 +67,17 @@ robust receiver; OFDM members (M4) join the same steps.
     82 symbols, waits for the long 16-FSK shape's 324: 247,808 samples, 5.2 s, more); and whether a frame is missing,
     which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
     bound.
+  - `closureLag(burst)` (M3): every chirp found ends in exactly one event marked `last`, a burst
+    nothing decoded included (a chirp inside a decoded frame, its own payload, ends in none). A
+    burst of that geometry whose chirp starts at stream sample s has its last place end at
+    s + (chirp + W member spans) x its `clock_ratio`; its `last` event comes by the push that
+    takes the stream to that end plus closureLag(burst). The lag is decisionLag() plus what can
+    come later than the last place: the first frame tried as a longer shape than the burst (it is
+    refused only once every shape has been), and the step that takes the chirp's report
+    (reportLag() after its start); both bounded over every ratio the drift model accepts
+    (500 ppm). The robust bursts link sends run past both (the shortest full one, rung 1's single
+    member, is the longest frame itself), so on them it is decisionLag(). Link adds it, and its
+    own push cadence, to its answer deadline.
   - `clockRatio()` (M3): receiver samples per sender sample, the session's drift model as the
     decoded burst members taught it (below, Drift); `newSession(from)`: a new peer, whose sound
     card is another, so the model starts again (the engine calls it when a session opens, `from`
@@ -550,8 +564,13 @@ it; four bursts on ITU Good at 15 dB through no drift leave it at exactly 1. An 
 through a card 200 ppm slow, under a window of four, with the new session started once its third
 member is reported (its fourth place still to be read): the new peer's three bursts through a
 card 200 ppm fast give the events and bytes a fresh receiver gives, and its ratio after each
-burst within 1e-7 (fails when the old line reaches the new model).
-`tests/rx/test_burst_shapes.cpp`: a DQPSK burst under a mark naming 16-FSK R1/2 decodes every
+burst within 1e-7 (fails when the old line reaches the new model). Four bursts through a card
+200 ppm fast, pushed 10 ms at a time: each burst's events carry the ratio read after the burst
+before it, though the last two bursts each move the model.
+`tests/rx/test_burst_shapes.cpp`: a one-member 16-FSK R1/4 and a DQPSK burst whose data never
+reached the air each end in one refused event marked `last`, at the named shape: not before the
+longest shape's frame has arrived, by the last place plus closureLag(), nothing after (R1/4's lag
+is decisionLag() alone). A DQPSK burst under a mark naming 16-FSK R1/2 decodes every
 member at DQPSK when other_bursts lists it, and only its first frame without; a 16-FSK R1/4 burst
 under a mark naming DQPSK decodes both members at R1/4 after the members read ahead at DQPSK's
 places are dropped, nothing left held.

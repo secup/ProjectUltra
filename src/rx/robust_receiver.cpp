@@ -107,6 +107,24 @@ SampleTime RobustReceiver::decisionLag() const {
     return static_cast<SampleTime>(analytic_.delaySamples()) + kStepSamples + 1;
 }
 
+// The burst's last event waits past its last place only for what comes later: its first frame's
+// longest shape (tried before the frame is refused), and the step that takes the chirp's report
+// (within detection_span_ of its start). Both bounded over every clock ratio the drift model
+// accepts, then decided within decisionLag().
+SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
+    const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry_);
+    const SampleTime span =
+        chirp + static_cast<SampleTime>(burst.members) * frameSamples(burst.member);
+    const SampleTime longest = frameSamples(shapes_.back());
+    constexpr double kSlope = sync::ClockTracker::kMaxPlausibleSlope;
+    const auto for_longest = static_cast<SampleTime>(
+        std::ceil(static_cast<double>(chirp + longest - span) * (1.0 + kSlope)));
+    const auto for_report =
+        detection_span_ + kStepSamples -
+        static_cast<SampleTime>(std::floor(static_cast<double>(span) * (1.0 - kSlope)));
+    return std::max({SampleTime{0}, for_longest, for_report}) + decisionLag();
+}
+
 const RobustReceiver::ScheduledAcceptance& RobustReceiver::acceptanceAt(SampleTime start) const {
     auto in_force = acceptances_.begin();
     for (auto it = acceptances_.begin(); it != acceptances_.end() && it->from <= start; ++it)
@@ -308,7 +326,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
             .modulation = expected.modulation,
             .code = expected.code,
             .info = std::move(info),
-            .evidence = measure(chirp, quality, end, information),
+            .evidence = measure(candidate, quality, end, information),
             .outcome = outcome};
 }
 
@@ -324,9 +342,9 @@ double carrierSnrDb(const phy::FrameQuality& quality) {
 }  // namespace
 
 // `end`: one past the frame's last symbol in history_; `information`: its soft bits' as read.
-FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
-                                      const phy::FrameQuality& quality, double end,
-                                      double information) {
+FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::FrameQuality& quality,
+                                      double end, double information) {
+    const sync::ChirpDetection& chirp = candidate.chirp;
     // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
     // transmitter's own distortion (peak control, PA). An FFT bin of N samples holds N times the
     // noise variance of one sample.
@@ -348,7 +366,8 @@ FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
             .carrier_snr_db = carrierSnrDb(quality),
             .chirp_strength = chirp.strength,
             .chirp_order = chirp.order,
-            .bit_information = information};
+            .bit_information = information,
+            .clock_ratio = candidate.clock_ratio};
 }
 
 // The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after its
