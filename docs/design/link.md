@@ -78,8 +78,9 @@ what the receiver and the sender know on the air (review on #120):
 - **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
 - **When:** `e` = the burst's chirp start + tx's full air length for its rung's shape and `W`
   (peak control's tail included), the same number on both ends: the sender's is its own burst's
-  end, the receiver's comes from its chirp's evidence (`link::RungCommander::burst`). A burst
-  whose rung is unproven (Rung changes) answers from the later of its two possible ends. The
+  end, the receiver's comes from its chirp's evidence (`link::RungCommander::burst`) with the
+  length in its own samples (rx's `heard()` through its clock ratio: 154 samples at 200 ppm over a
+  16 s burst). A burst whose rung is unproven follows Rung changes. The
   receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the deaf-after the
   sender announced, within `kMaxAnswerLateness` after that.
 - **The sender's window:** `link::replyWindow(e, d_me)` =
@@ -138,8 +139,14 @@ whenever the chirp is found, at no air cost):
 - **A mark alone settles nothing** (Codex on #123): while a command is outstanding both marks are
   legal, and one misread or foreign chirp (a bare chirp has no address) must not strand the
   sender's real retries at the old mark. A member's CRC is sealed with the call's key, so it is
-  the evidence; with none decoded while a command is outstanding the ACK keys from the later of
-  the two ends, never over data.
+  the evidence. With none decoded while a command is outstanding the rung is unproven: on a down
+  step the ACK keys from the current (old, later) rung's end; on an up step there is no answer,
+  since a sender that missed the command sent the shorter burst and is retrying by the commanded
+  rung's end (Mac). Both senders time out and resend without a collision; up steps are commanded
+  on clean channels, where the next burst's members settle it.
+- **The switched sender listens to the old end.** Until a word no longer carrying the rung it
+  switched to confirms the switch, the sender's ACK window also reaches the previous rung's end,
+  where a receiver that has not yet decoded the new rung answers a down step.
 - **A flipped mark with no command outstanding** (a misread, a stale sender) is not answered.
 - **Each call starts at mark 0** and the call's first rung.
 
@@ -162,4 +169,8 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   mark, the ACK rendered by `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
 - wire's data header without index, count and the turn flag (a follow-up to #118).
 - The PA duty bound (19 s key-down, from v1) measured on a radio.
+- An up step the channel cannot carry: the sender switched, nothing decodes at the new rung, the
+  receiver never answers (unproven up step) and the transfer fails after 10 sends. Withdrawing the
+  command would deadlock instead (the sender's mark has flipped). To measure on fading before
+  deciding: a command the receiver may retarget while unproven, keyed from the mark.
 - Turn hand-over (TurnOver/TurnRequest) after a file: M3 sends in one direction.
