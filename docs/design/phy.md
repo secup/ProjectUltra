@@ -473,7 +473,10 @@ its true error on ITU Good at 25 dB.
     CN(0, 1) noise, 2,000,000 frames a point, 95 % intervals within +-0.0003): 0.8925 and 0.8275
     at zero signal; at s = -3 dB 0.9914 (-0.037 dB) wideband and 0.9740 (-0.114 dB) at 500 Hz;
     at 0 dB 0.9958 (-0.018 dB) and 0.9878 (-0.053 dB); at 3 dB 0.9980 and 0.9941. An independent
-    numerical integration gives 0.9913 / 0.9738 at -3 dB and 0.9957 / 0.9877 at 0 dB.
+    numerical integration gives 0.9913 / 0.9738 at -3 dB and 0.9957 / 0.9877 at 0 dB. The
+    weighted fit (Residual CFO, above) reads the same on that flat channel, within the intervals
+    (0.8925 / 0.8278 at zero signal, 0.9914 / 0.9740 at -3 dB): its weights are equal on average
+    there.
   - It scales with the input (every rule is a ratio): the tests read the same at noise 1e-12 and
     1e6. Whole-chain gain invariance (the same samples at -40, 0 and +10 dB through rx) is rx's
     test (M5).
