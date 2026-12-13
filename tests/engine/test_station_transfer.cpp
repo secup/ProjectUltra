@@ -22,6 +22,7 @@ constexpr std::size_t kPeriod = 480;
 constexpr double kPathGain = 0.2;
 constexpr double kQuiet = 0.002;
 constexpr double kNoisy = 0.8;
+constexpr SampleTime kLinkLost = 180 * 48000;
 constexpr double kMonitorGain = 0.5;
 
 wire::Callsign callsignOf(const char* text) {
@@ -50,6 +51,8 @@ struct Station {
     std::vector<float> heard = std::vector<float>(kPeriod);
     std::vector<float> played = std::vector<float>(kPeriod);
     std::vector<StationEventKind> events;
+    std::vector<SampleTime> times;  // each event's `at`
+    bool deaf_to_peer = false;      // the path from the peer is cut
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {}
@@ -63,7 +66,8 @@ struct Station {
         for (std::size_t i = 0; i < kPeriod; ++i) {
             const SampleTime t = at + static_cast<SampleTime>(i) - keying.input_latency;
             const double r = static_cast<double>(splitmix64Next(noise) >> 11) * 0x1.0p-53 - 0.5;
-            heard[i] = static_cast<float>(kPathGain * peer.airAt(t) + kMonitorGain * airAt(t) +
+            const double path = deaf_to_peer ? 0.0 : kPathGain;
+            heard[i] = static_cast<float>(path * peer.airAt(t) + kMonitorGain * airAt(t) +
                                           level * std::sqrt(12.0) * r);
         }
     }
@@ -79,12 +83,24 @@ struct Station {
         const std::size_t n = core.poll(buffer);
         for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind != StationEventKind::FrameHeard &&
-                buffer[i].kind != StationEventKind::FrameSent)
+                buffer[i].kind != StationEventKind::FrameSent) {
                 events.push_back(buffer[i].kind);
+                times.push_back(buffer[i].at);
+            }
     }
 
     bool saw(StationEventKind kind) const {
         return std::find(events.begin(), events.end(), kind) != events.end();
+    }
+
+    // The first `kind` event's time, or -1.
+    SampleTime timeOf(StationEventKind kind) const {
+        const auto it = std::find(events.begin(), events.end(), kind);
+        return it == events.end() ? -1 : times[static_cast<std::size_t>(it - events.begin())];
+    }
+
+    std::ptrdiff_t count(StationEventKind kind) const {
+        return std::count(events.begin(), events.end(), kind);
     }
 };
 
@@ -95,27 +111,41 @@ std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
     return file;
 }
 
-// Runs both until each has seen its last event or `seconds` pass; returns the seconds run. `level`:
-// the noise's RMS at each capture, the peer heard at kPathGain.
-double run(Station& a, Station& b, double seconds, double level = kQuiet, std::uint64_t seed = 0) {
-    std::uint64_t noise_a = 11 + seed;
-    std::uint64_t noise_b = 22 + seed;
+// The shared air: both stations' clocks from 0, and each one's noise.
+struct Air {
+    SampleTime at = 0;
+    std::uint64_t noise_a;
+    std::uint64_t noise_b;
+};
+
+// Runs both from where `air` left them until `done` holds with both settled, or `seconds` pass;
+// returns the seconds this run took, or -1 if it never completed. `level`: the noise's RMS at each
+// capture, the peer heard at kPathGain.
+template <typename Done>
+double runUntil(Station& a, Station& b, Air& air, double seconds, double level, Done done) {
+    const SampleTime start = air.at;
     const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
-    for (std::size_t p = 0; p < periods; ++p) {
-        const auto at = static_cast<SampleTime>(p * kPeriod);
-        a.capture(b, at, noise_a, level);
-        b.capture(a, at, noise_b, level);
-        a.transmit(at, a.core.period(a.heard, a.played));
-        b.transmit(at, b.core.period(b.heard, b.played));
+    for (std::size_t p = 0; p < periods; ++p, air.at += static_cast<SampleTime>(kPeriod)) {
+        a.capture(b, air.at, air.noise_a, level);
+        b.capture(a, air.at, air.noise_b, level);
+        a.transmit(air.at, a.core.period(a.heard, a.played));
+        b.transmit(air.at, b.core.period(b.heard, b.played));
         a.poll();
         b.poll();
+        if (done() && a.core.settled() && b.core.settled())
+            return static_cast<double>(air.at - start) / 48000.0;
+    }
+    return -1.0;
+}
+
+// One transfer: until A's ends and B's call is down.
+double run(Station& a, Station& b, double seconds, double level = kQuiet, std::uint64_t seed = 0) {
+    Air air{0, 11 + seed, 22 + seed};
+    return runUntil(a, b, air, seconds, level, [&] {
         const bool a_done =
             a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);
-        const bool b_done = b.saw(StationEventKind::Disconnected);
-        if (a_done && b_done && a.core.settled() && b.core.settled())
-            return static_cast<double>(at) / 48000.0;
-    }
-    return seconds;
+        return a_done && b.saw(StationEventKind::Disconnected);
+    });
 }
 
 }  // namespace
@@ -132,26 +162,82 @@ ULTRA_TEST(aFileCrossesACleanChannel) {
     CHECK(a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::TransferFailed));
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
-    CHECK(b.saw(StationEventKind::Disconnected));  // A hung up once its file was acknowledged
-    CHECK(took < 400.0);
+    // A hung up once its file was acknowledged: B's call ends on A's Disconnect, well before its
+    // link-lost timer could (180 s), and a received file is never a failure.
+    CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
+    CHECK(took > 0.0 && took < 120.0);
 }
 
-ULTRA_TEST(aFileCrossesANoisyChannelOnTheBottomRung) {
-    // Noise that holds the rate on 16-FSK, small bursts (an occasional frame lost): the file goes
-    // over many turns and still arrives whole. Seeds 1-6 all pass at this level; at 1.5x
-    // it the handshake itself fails. Loss and resends have their own test.
+ULTRA_TEST(aFileCrossesANoisyChannel) {
+    // Delivery under noise (Codex on 0ae149fa: elapsed time is no proxy for the rung, so none is
+    // claimed here): at this level the rate stays on 16-FSK and an occasional frame is lost, the
+    // file goes over many turns, arrives whole, and both calls end cleanly. Seeds 1-6 passed at
+    // this level when it was chosen; at 1.5x it the handshake itself fails.
     for (std::uint64_t seed = 1; seed <= 3; ++seed) {
         Station a(settingsFor("VE2ABC", seed));
         Station b(settingsFor("W1AW", seed + 10));
         const std::vector<std::uint8_t> file = fileOf(400, seed);  // 8 frames
         CHECK(a.core.sendFile(file));
         CHECK(a.core.call(callsignOf("W1AW")));
-        const double took = run(a, b, 900.0, kNoisy, seed);
-        CHECK(took > 120.0);  // the clean channel's 8 frames take about a minute
-        CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
+        CHECK(run(a, b, 900.0, kNoisy, seed) > 0.0);  // both ended and settled
+        CHECK(a.count(StationEventKind::FileSent) == 1 && !a.saw(StationEventKind::TransferFailed));
+        CHECK(a.saw(StationEventKind::Disconnected));
+        CHECK(b.count(StationEventKind::FileReceived) == 1);
+        CHECK(!b.saw(StationEventKind::TransferFailed) && b.saw(StationEventKind::Disconnected));
         std::vector<std::uint8_t> received;
         CHECK(b.core.takeFile(received) && received == file);
     }
+}
+
+ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
+    // Codex on 90b2681a: five transfers to one station whose frontend takes nothing. Every file the
+    // sender saw acknowledged is kept: FileReceived only once takeFile() has it to give.
+    Station a(settingsFor("VE2ABC", 3));
+    Station b(settingsFor("W1AW", 4));
+    Air air{0, 31, 32};
+    std::vector<std::vector<std::uint8_t>> files;
+    for (std::ptrdiff_t k = 1; k <= 5; ++k) {
+        files.push_back(fileOf(40, static_cast<std::uint64_t>(k)));
+        CHECK(a.core.sendFile(files.back()));
+        CHECK(a.core.call(callsignOf("W1AW")));
+        (void)runUntil(a, b, air, 200.0, kQuiet, [&] {
+            return a.count(StationEventKind::FileSent) == k &&
+                   b.count(StationEventKind::Disconnected) == k;
+        });
+        CHECK(a.count(StationEventKind::FileSent) == k);
+    }
+    CHECK(b.count(StationEventKind::FileReceived) == 4);  // the queue holds four
+    std::vector<std::uint8_t> received;
+    for (std::size_t k = 0; k < 4; ++k)
+        CHECK(b.core.takeFile(received) && received == files[k]);
+    (void)runUntil(a, b, air, 1.0, kQuiet, [] { return false; });
+    CHECK(b.count(StationEventKind::FileReceived) == 5);
+    CHECK(b.core.takeFile(received) && received == files[4]);
+    CHECK(!b.core.takeFile(received));
+}
+
+ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
+    // Codex on 90b2681a: once the call is up, nothing from B reaches A. Every burst goes
+    // unanswered; the first frame's sends run out at the bottom rung, which planning finds: the
+    // transfer fails then, not 180 s later on link loss.
+    Station a(settingsFor("VE2ABC", 5));
+    Station b(settingsFor("W1AW", 6));
+    Air air{0, 41, 42};
+    CHECK(a.core.sendFile(fileOf(100, 9)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    (void)runUntil(a, b, air, 60.0, kQuiet, [&] { return a.saw(StationEventKind::Connected); });
+    CHECK(a.saw(StationEventKind::Connected));
+    a.deaf_to_peer = true;
+    (void)runUntil(a, b, air, 400.0, kQuiet, [&] {
+        return a.saw(StationEventKind::TransferFailed) && a.saw(StationEventKind::Disconnected);
+    });
+    const SampleTime failed = a.timeOf(StationEventKind::TransferFailed);
+    CHECK(failed > 0);
+    // Link loss cannot fire before 180 s of air past B's ConnectAck (A's last evidence); the
+    // spent sends end it near 164 s.
+    CHECK(failed < kLinkLost);
+    CHECK(!a.saw(StationEventKind::FileSent));
+    CHECK(a.saw(StationEventKind::Disconnected));
 }
 
 }  // namespace ultra::engine

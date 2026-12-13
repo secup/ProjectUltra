@@ -53,6 +53,8 @@ class SenderTurns {
     // When the next burst may key, if one is due (none awaits its answer, frames wait, the
     // transfer has not failed): what next() would plan, without charging a send.
     std::optional<SampleTime> readyAt() const;
+    // When the peer hears again after its last answer (or the call's ConnectAck), done or not.
+    SampleTime peerFreeAt() const { return free_at_; }
 
     // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and W, peak
     // control's tail included, the same end the receiver keys from (RungCommander's BurstLength).

@@ -4,6 +4,7 @@
 // clock of its own. The engine's control step feeds it what the station heard and sent and rx's
 // decidedThrough(), and carries out the key-downs it asks for.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -118,6 +119,12 @@ class CallControl {
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
     SampleTime peerFreeAt() const { return peer_free_at_; }
+    // The air start of the latest frame accepted from the peer this exchange (a Connect's retry
+    // included, ignored controls not); -1 before any.
+    SampleTime lastPeerStart() const { return last_peer_start_; }
+    // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
+    // announced deaf-after and the guard); a Disconnect waits for it (Codex on 90b2681a).
+    void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
     std::optional<tx::TxJob> takeJob();
     std::optional<CallEvent> takeEvent();
     std::optional<DataSetup> takeSetup();
