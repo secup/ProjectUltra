@@ -10,6 +10,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "sync/chirp.hpp"
 
 namespace ultra::tx {
 
@@ -38,6 +39,10 @@ struct TxJob {
     SampleTime not_before = 0;
     std::vector<TxFrame> frames;
     TxShape shape = TxShape::RobustFrames;
+    // A RobustBurst's chirp order: link's mark, the parity of the sender's rung changes (DownUp
+    // when odd; docs/design/link.md, Rung changes). Control frames are always UpDown: each is
+    // found alone, and its order means nothing.
+    sync::ChirpOrder order = sync::ChirpOrder::UpDown;
 };
 
 // What keys a VOX radio before the frames: a 1500 Hz tone at `peak`, `samples` long, with 5 ms

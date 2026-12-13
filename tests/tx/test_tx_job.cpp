@@ -60,6 +60,25 @@ ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
     CHECK(renderJob(job, 0.5, 0) == chirped);
 }
 
+ULTRA_TEST(aBurstJobCarriesItsChirpOrder) {
+    // Codex on #130: link's mark is the burst's chirp order, and renderJob is the station's only
+    // way to the air, so the order rides the job into robustBurst.
+    const std::size_t bits = phy::robustAirBits(Modulation::Dqpsk, 648);
+    TxJob job;
+    job.shape = TxShape::RobustBurst;
+    job.order = sync::ChirpOrder::DownUp;
+    std::vector<std::vector<std::uint8_t>> members(2, std::vector<std::uint8_t>(bits / 8, 0x5A));
+    for (const std::vector<std::uint8_t>& member : members)
+        job.frames.push_back({Modulation::Dqpsk, member, bits});
+    const std::vector<float> down_up =
+        robustBurst(Modulation::Dqpsk, members, bits, 0.5, sync::ChirpOrder::DownUp);
+    CHECK(renderJob(job, 0.5, 0) == down_up);
+    job.order = sync::ChirpOrder::UpDown;
+    const std::vector<float> up_down = renderJob(job, 0.5, 0);
+    CHECK(up_down == robustBurst(Modulation::Dqpsk, members, bits, 0.5));
+    CHECK(up_down.size() == down_up.size() && up_down != down_up);
+}
+
 ULTRA_TEST(theVoxLeadInIsARampedToneAtThePeak) {
     const std::vector<float> tone = voxLeadIn(1200, 0.5);
     CHECK(tone.size() == 1200);

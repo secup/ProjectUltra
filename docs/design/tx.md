@@ -23,7 +23,7 @@ that, and `tx` makes it audio.
   `renderJob(job, peak, lead_in)` (docs/design/engine.md): a control job's frames back to back,
   each a `robustFrame` with its own chirp, each found alone; a burst job
   (`TxShape::RobustBurst`, link's data: every frame one modulation and one `air_bits`) one
-  `robustBurst`, one chirp and the members at their places. A shape is one waveform's: the OFDM
+  `robustBurst`, one chirp in the job's `order` (link's mark) and the members at their places. A shape is one waveform's: the OFDM
   burst (M5) is a shape of its own. The station renders only through `renderJob`, so a test pins
   a burst job to `robustBurst` exactly: the audio rx's burst tests decode.
 - **`tx/peak_control.hpp`:** `controlPeak(audio, control, peak)` and `envelopePaprDb`.
