@@ -35,6 +35,16 @@ struct FrameEvidence {
     double clock_ratio;
 };
 
+// A chirp's own frame read as one of the receiver's shapes and refused: the measurements a
+// session weighs which frame it was (a Connect retry or a burst's first frame) by. Carrier SNRs of
+// two modulations are on their own scales (rate::carrierOverChannelDb converts them).
+struct ShapeReading {
+    Modulation modulation;
+    fec::CodeSpec code;
+    double carrier_snr_db;   // as FrameEvidence's: -inf, none
+    double bit_information;  // as FrameEvidence's
+};
+
 enum class RxEventKind : std::uint8_t {
     FrameDecoded,  // the InfoCheck accepted the frame's information block
     FrameFailed,   // a chirp was found and no expected frame decoded after it
@@ -49,6 +59,11 @@ struct RxEvent {
     fec::DecodeOutcome outcome;
     std::size_t copies = 1;  // decoded: the receptions joined to decode it (1: this one alone)
     std::size_t member = 0;  // its place in its burst: 0 is the chirp's own frame
+    // A chirp's own frame that failed: each shape it was read as before its verdict, in the order
+    // the receiver tries them, shortest on the air first (every shape, unless a later member
+    // decoded first and proved the burst). Empty for a decoded frame and for a member, read as its
+    // burst's shape alone.
+    std::vector<ShapeReading> tried{};
     // The chirp's last event: a lone frame's, or its burst's last place (decoded or not). link
     // answers a burst on it.
     bool last = false;

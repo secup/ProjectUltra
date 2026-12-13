@@ -41,7 +41,7 @@ std::span<const ProbeShape> probeShapes() {
     return kShapes;
 }
 
-std::vector<PlannedFrame> probePlan(std::size_t repeats) {
+std::vector<PlannedFrame> probePlan(std::size_t repeats, OrderPlan orders) {
     std::vector<PlannedFrame> plan;
     std::uint64_t state = kPlanSeed;
     for (std::size_t round = 0; round < repeats; ++round) {
@@ -51,6 +51,11 @@ std::vector<PlannedFrame> probePlan(std::size_t repeats) {
                 .info = std::vector<std::uint8_t>(kShapes[shape].shape.code.info_bits / 8)};
             for (std::uint8_t& byte : frame.info)
                 byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
+            // In turn frame by frame, and each round starting where the last left off: with an
+            // even number of shapes a frame-by-frame turn alone would give each shape one order.
+            const bool down_up = orders == OrderPlan::DownUp ||
+                                 (orders == OrderPlan::Alternate && (round + shape) % 2 == 1);
+            frame.order = down_up ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
             plan.push_back(std::move(frame));
         }
     }
@@ -69,8 +74,9 @@ ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double
         const rx::RobustShape& shape = kShapes[frame.shape].shape;
         std::vector<std::uint8_t> air(shape.code.air_bits / 8);
         codecs[frame.shape].encode(frame.info, air);
+        const std::vector<std::vector<std::uint8_t>> member{std::move(air)};
         const std::vector<float> samples =
-            tx::robustFrame(shape.modulation, air, shape.code.air_bits, peak);
+            tx::robustBurst(shape.modulation, member, shape.code.air_bits, peak, frame.order);
         for (std::size_t copy = 0; copy < copies; ++copy) {
             if (!audio.frame_starts.empty())
                 audio.samples.resize(audio.samples.size() +

@@ -20,8 +20,20 @@ struct Truth {
     std::optional<double> dial_offset_hz;
 };
 
+// Where the plan's frames lie, to match a chirp found (decoded or not) to the frame sent: each
+// frame's chirp in the played audio (`copies` in a row per planned frame), and where a played
+// sample k lands in the recording, clock_ratio * k + offset_samples, when the probe knows (a
+// simulation's truth). Otherwise the offset is the one the decoded frames agree on, at ratio 1.
+struct PlayedTimes {
+    std::vector<std::size_t> frame_starts;
+    std::size_t copies = 1;
+    std::optional<double> clock_ratio;
+    std::optional<double> offset_samples;
+};
+
 // Returns how many planned frames did not decode.
 std::size_t printReport(std::ostream& out, const std::vector<PlannedFrame>& plan,
-                        const std::vector<rx::RxEvent>& events, const Truth& truth);
+                        const std::vector<rx::RxEvent>& events, const Truth& truth,
+                        const PlayedTimes& played);
 
 }  // namespace ultra::probe

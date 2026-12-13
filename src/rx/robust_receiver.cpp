@@ -253,6 +253,10 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
             releaseAhead(candidate, events);
             return true;
         }
+        candidate.tried.push_back({.modulation = event.modulation,
+                                   .code = event.code,
+                                   .carrier_snr_db = event.evidence.carrier_snr_db,
+                                   .bit_information = event.evidence.bit_information});
         const bool resembles_more = !candidate.best || event.evidence.carrier_snr_db >
                                                            candidate.best->evidence.carrier_snr_db;
         if (namedBurst(candidate) ? tried == candidate.member_shape : resembles_more)
@@ -264,7 +268,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     combiner_.confirm(candidate.held);
     candidate.first_decided = true;
     openBurst(candidate, nullptr);
-    if (candidate.best) events.push_back(std::move(*candidate.best));
+    reportFirstFailed(candidate, events);
     releaseAhead(candidate, events);
     return true;
 }
