@@ -1,7 +1,9 @@
 #include "tx/tx_job.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 #include "base/units.hpp"
@@ -36,6 +38,19 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak) {
 
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in) {
     std::vector<float> audio = voxLeadIn(lead_in, peak);
+    if (job.burst && !job.frames.empty()) {
+        const TxFrame& first = job.frames.front();
+        std::vector<std::vector<std::uint8_t>> members;
+        members.reserve(job.frames.size());
+        for (const TxFrame& frame : job.frames) {
+            assert(frame.modulation == first.modulation && frame.air_bits == first.air_bits);
+            members.push_back(frame.air);
+        }
+        const std::vector<float> rendered =
+            robustBurst(first.modulation, members, first.air_bits, peak);
+        audio.insert(audio.end(), rendered.begin(), rendered.end());
+        return audio;
+    }
     for (const TxFrame& frame : job.frames) {
         const std::vector<float> rendered =
             robustFrame(frame.modulation, frame.air, frame.air_bits, peak);
