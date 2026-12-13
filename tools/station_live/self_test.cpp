@@ -39,7 +39,7 @@ void runs() {
     sender.sent = true;
     expect(!keepRunning(sender, false), "a sender ends at FileSent");
     expect(fileDelivered(sender), "FileSent is delivered");
-    Progress failed{.sends = true, .connected = true, .failed = true};
+    const Progress failed{.sends = true, .connected = true, .failed = true};
     expect(!keepRunning(failed, false), "a sender ends at TransferFailed");
     expect(!fileDelivered(failed), "TransferFailed is not delivered");
     const Progress unanswered{.sends = true, .failed = true};
@@ -74,7 +74,7 @@ void files() {
     const std::string nowhere = (dir / "no_such_dir" / "saved.bin").string();
     std::ofstream(sent, std::ios::binary) << "four";
     {
-        std::ofstream make_empty(empty, std::ios::binary);
+        const std::ofstream make_empty(empty, std::ios::binary);
     }
     std::string error;
     const auto sender = planOf({"--me", "VE2ABC", "--call", "W1AW", "--send-file", sent}, error);
@@ -99,11 +99,11 @@ void files() {
     expect(saveReceived(saved, first), "a received file saved");
     expect(!saveReceived(saved, second), "a second file refused at the first's path");
     expect(saveReceived(savedPathOf(saved, 2), second), "the second at its own path");
-    const auto bytesOf = [](const std::string& path) {
+    const auto bytes_of = [](const std::string& path) {
         std::ifstream in(path, std::ios::binary);
         return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), {});
     };
-    expect(bytesOf(saved) == first && bytesOf(savedPathOf(saved, 2)) == second,
+    expect(bytes_of(saved) == first && bytes_of(savedPathOf(saved, 2)) == second,
            "each file whole, binary bytes as received");
     expect(!saveReceived(nowhere, first) && !fs::exists(nowhere) && !fs::exists(nowhere + ".part"),
            "a failed write leaves nothing");
