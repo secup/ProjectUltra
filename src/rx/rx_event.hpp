@@ -15,7 +15,11 @@ namespace ultra::rx {
 
 // One frame's measurements, whether it decoded or not.
 struct FrameEvidence {
-    SampleTime start;       // the frame's chirp: its up sweep's first sample in the stream
+    SampleTime start;  // the frame's chirp: its up sweep's first sample in the stream
+    // One past the frame's last symbol in the stream: a member's own place; a frame that failed,
+    // as the shape its event reports. The frame's, not the burst's end on the air (no tail, and a
+    // failed frame's shape is the best reading's): link computes that from `start`.
+    SampleTime end;
     double cfo_hz;          // the chirp's reading plus what the demodulator removed beyond it
     double channel_snr_db;  // the chirp's PEP over the noise in 3 kHz: the one SNR scale
     double carrier_snr_db;  // the frame's signal over its noise, per used FFT bin; -inf: none
@@ -36,6 +40,9 @@ struct RxEvent {
     fec::DecodeOutcome outcome;
     std::size_t copies = 1;  // decoded: the receptions joined to decode it (1: this one alone)
     std::size_t member = 0;  // its place in its burst: 0 is the chirp's own frame
+    // The chirp's last event: a lone frame's, or its burst's last place (decoded or not). link
+    // answers a burst on it.
+    bool last = false;
 };
 
 }  // namespace ultra::rx
