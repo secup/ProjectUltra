@@ -1,5 +1,7 @@
 #include "link/rung_command.hpp"
 
+#include <cassert>
+
 namespace ultra::link {
 
 void RungCommander::want(RungCode rung) {
@@ -18,7 +20,8 @@ void RungCommander::flipBack(bool mark) {
     // A flip back from a provisional step: that one mark was misread, and the sender never left
     // the old rung. A command it never applied stands again; none was out for an adoption.
     outstanding_ = restore_;
-    std::swap(current_, *other_);
+    assert(other_.has_value());  // a provisional step keeps the rung it left
+    if (other_) std::swap(current_, *other_);
     mark_ = mark;
     provisional_ = false;
 }

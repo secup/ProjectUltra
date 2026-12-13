@@ -244,7 +244,7 @@ ULTRA_TEST(aStaleCommandCanStepAWorkingLinkDown) {
         const std::optional<link::BurstPlan> first = call.turn(kRung2, false, true, kRung3);
         const std::optional<link::BurstPlan> second = call.turn(kRung1, true, false, kNoRung);
         CHECK(first && second && first->rung == kRung2 && !first->mark);
-        CHECK(second->rung == kRung2 && !second->mark);
+        CHECK(second && second->rung == kRung2 && !second->mark);
         CHECK(call.commander.current() == kRung3 && call.commander.ackRung() == kRung2);
         const bool heard = call.heard;
         CHECK(heard == (lateness <= 66336));
