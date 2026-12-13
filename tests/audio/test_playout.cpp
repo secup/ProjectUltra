@@ -285,4 +285,37 @@ ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
     CHECK(deafAfterBound(vox, kPeriod) == 2400 + kCat.rx_recovery);
 }
 
+ULTRA_TEST(aKeyDownStartingByItsLatestStartKeysAtIt) {
+    // Due at once, but CAT needs 720 of lead: the frames start at 720, the latest it may.
+    Playout playout(kCat, 2);
+    KeyDown answer = ones(0, 500);
+    answer.latest_start = 720;
+    CHECK(playout.submit(std::move(answer)));
+    const Run run = play(playout, 6);
+    CHECK(run.ptt[0] && firstNonZero(run.air) == 720);
+    KeyDownReport report;
+    CHECK(playout.takeReport(report));
+    CHECK(!report.expired && report.frame_start == 720);
+}
+
+ULTRA_TEST(aKeyDownPastItsLatestStartExpiresUnkeyed) {
+    // Codex on dc35f64b: one sample later it never keys - no audio, no PTT, no deafness, no
+    // release - and comes back expired; the key-down after it goes as if it never was.
+    Playout playout(kCat, 2);
+    KeyDown answer = ones(0, 500);
+    answer.latest_start = 719;
+    CHECK(playout.submit(std::move(answer)));
+    CHECK(playout.submit(ones(3000, 500)));
+    const Run run = play(playout, 12);
+    CHECK(firstNonZero(run.air) == 3000);
+    CHECK(!run.ptt[0] && !run.ptt[1919] && run.ptt[1920]);  // keyed for 3000 only: 720 ahead
+    CHECK(!playout.deaf(240) && !playout.deaf(1999));
+    KeyDownReport report;
+    CHECK(playout.takeReport(report));
+    CHECK(report.expired && report.spent.size() == 500);
+    CHECK(playout.takeReport(report));
+    CHECK(!report.expired && report.frame_start == 3000 && report.frame_end == 3500);
+    CHECK(!playout.takeReport(report));
+}
+
 }  // namespace ultra::audio

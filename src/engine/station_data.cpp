@@ -16,6 +16,7 @@
 #include "link/turn_timing.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
@@ -177,6 +178,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         assert(!keyed.empty());
         const KeyedJob job = keyed.front();
         keyed.pop_front();
+        if (report.expired) continue;  // an answer past its turn: never on the air, no FrameSent
         if (job.kind == KeyedJob::Kind::Control)
             calls->sent(session::Sent{report.frame_end, report.hears_again});
         else {
@@ -340,6 +342,9 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
         if (answer == AnswerStep::Key) {
             const AckJob& ack = acks_due.front();
             key_down.not_before = ack.not_before;
+            // Playout checks the turn again where the start is known: control or the callback
+            // may lag the screen above.
+            key_down.latest_start = ack.not_before + wire::kMaxAnswerLateness;
             key_down.audio = tx::voxLeadIn(lead_in, settings.peak);
             const std::vector<float> audio = tx::renderAck(ack.word, ack.key, settings.peak);
             key_down.audio.insert(key_down.audio.end(), audio.begin(), audio.end());

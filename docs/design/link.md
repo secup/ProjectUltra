@@ -87,9 +87,9 @@ what the receiver and the sender know on the air (review on #120):
   playout whose frames could no longer start by then, from the first card period that could play
   it, is dropped: past it the answer has lost its guarantee of landing in the sender's window
   (`engine::nextAnswer`, judged before playout's readiness, so one held behind a busy transmitter
-  goes all the same). Known gap: the screen is before the handoff; an answer handed over in time
-  but keyed late because control or the callback lagged still keys (a final check in playout
-  at the actual start is to come).
+  goes all the same). Playout checks it again where the start is known: an answer handed over in
+  time that a lagging control step or callback would key late is never keyed
+  (`audio::KeyDown::latest_start`); its report comes back expired, and no FrameSent.
 - **The sender's window:** `link::replyWindow(e, d_me)` =
   `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
   the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its

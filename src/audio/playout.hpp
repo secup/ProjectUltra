@@ -46,21 +46,29 @@ struct KeyingTiming {
     SampleTime rx_recovery = 0;      // released -> the receiver hears again
 };
 
+// A key-down with no latest start.
+inline constexpr SampleTime kNoLatestStart = std::numeric_limits<SampleTime>::max();
+
 struct KeyDown {
     // The first sample of its frames on the air may not come before this.
     SampleTime not_before = 0;
+    // Nor after this: a key-down that would is never keyed (an answer past its turn, whose
+    // caller has stopped listening); its report says it expired.
+    SampleTime latest_start = kNoLatestStart;
     // VOX: the samples of `audio` before the frames, which key the radio (tx::voxLeadIn).
     std::size_t lead_in = 0;
     std::vector<float> audio;
 };
 
-// What happened to one key-down, in air time on the station's clock.
+// What happened to one key-down, in air time on the station's clock. An expired one was never on
+// the air: no key, no deafness, no release; only `expired` and `spent` mean anything.
 struct KeyDownReport {
     SampleTime frame_start;    // the frames' first sample on the air
     SampleTime frame_end;      // one past their last
     SampleTime released;       // the transmitter is off the air
     SampleTime hears_again;    // the receiver hears again: released + rx_recovery
     std::vector<float> spent;  // the key-down's buffer, to free off the callback
+    bool expired = false;      // it could not start by its latest start: not keyed
 };
 
 // The longest a key-down's report can put between its frames' end on the air and the receiver
@@ -115,6 +123,7 @@ class Playout {
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
     void finish(SampleTime released);
+    void expire();
     bool line(SampleTime now, std::span<float> played);  // period()'s work
     void goDeaf(SampleTime from);
 

@@ -50,6 +50,7 @@ void Playout::startNext(SampleTime now, SampleTime end) {
         if (pending_.tryPop(current_)) {
             keyed_ = false;
             played_ = 0;
+            report_ = KeyDownReport{};  // the last one's went out: none of its fields carry over
         } else {
             active_.store(false, std::memory_order_release);
         }
@@ -72,6 +73,10 @@ void Playout::startNext(SampleTime now, SampleTime end) {
               : 0;
     if (end + lead <= wanted) return;
     audio_start_ = std::max(wanted, now + lead);
+    if (audio_start_ + lead_in + timing_.output_latency > current_.latest_start) {
+        expire();
+        return;
+    }
     goDeaf(ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency);
     keyed_ = true;
 }
@@ -102,6 +107,15 @@ void Playout::finish(SampleTime released) {
     keyed_ = false;
     reporting_ = true;
     active_.store(false, std::memory_order_release);  // after released_at_: see readyToKey()
+}
+
+// The current key-down cannot start in time: it goes back unkeyed, the line, the deaf spans and
+// the release untouched.
+void Playout::expire() {
+    report_.expired = true;
+    report_.spent = std::move(current_.audio);
+    reporting_ = true;
+    active_.store(false, std::memory_order_release);
 }
 
 SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period) {

@@ -2,9 +2,9 @@
 
 // An answer past its turn (docs/design/link.md, ACK timing): an ACK not yet handed to Playout
 // whose frames could no longer reach the air within the protocol's answer envelope is dropped:
-// past it the answer has lost its guarantee of landing in the sender's window. Screened before
-// the handoff only: one handed over in time but keyed late by a lagging control thread or
-// callback is not caught (Playout knows only a job's earliest start).
+// past it the answer has lost its guarantee of landing in the sender's window. This screen is
+// before the handoff; one handed over in time that a lagging control thread or callback would
+// key late is caught by Playout at its actual start (KeyDown::latest_start), and never keyed.
 
 #include <cstdint>
 #include <deque>
