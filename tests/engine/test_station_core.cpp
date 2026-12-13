@@ -143,7 +143,7 @@ Outcome run(OnAir& a, OnAir& b, double seconds, Then then, SampleTime hang_at = 
     std::vector<StationEvent> events(16);
     const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
     for (std::size_t p = 0; p < periods; ++p) {
-        const auto at = static_cast<SampleTime>(p * kPeriod);
+        const auto at = static_cast<SampleTime>(p) * kPeriod;
         capture(a, b, at, noise);
         capture(b, a, at, noise);
         a.transmit(at, a.core.period(a.heard, a.played));
@@ -355,7 +355,7 @@ Redial redialThroughTheRelease(bool cancel) {
     Redial r;
     bool was = false;
     for (std::size_t p = 0; p < 1100; ++p) {
-        const auto at = static_cast<SampleTime>(p * kPeriod);
+        const auto at = static_cast<SampleTime>(p) * kPeriod;
         capture(a, b, at, noise);
         capture(b, a, at, noise);
         const bool ptt = a.core.period(a.heard, a.played);

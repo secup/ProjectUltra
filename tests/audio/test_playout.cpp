@@ -22,7 +22,7 @@ Run play(Playout& playout, std::size_t periods) {
     Run run;
     std::vector<float> played(kPeriod);
     for (std::size_t p = 0; p < periods; ++p) {
-        const bool ptt = playout.period(static_cast<SampleTime>(p * kPeriod), played);
+        const bool ptt = playout.period(static_cast<SampleTime>(p) * kPeriod, played);
         run.air.insert(run.air.end(), played.begin(), played.end());
         run.ptt.insert(run.ptt.end(), kPeriod, ptt);
     }
@@ -188,7 +188,7 @@ std::vector<bool> deafAsCaptured(Playout& playout, std::size_t periods, SampleTi
     std::vector<bool> deaf(periods * kPeriod, false);
     std::vector<float> played(kPeriod);
     for (std::size_t p = 0; p < periods; ++p) {
-        const auto now = static_cast<SampleTime>(p * kPeriod);
+        const auto now = static_cast<SampleTime>(p) * kPeriod;
         (void)playout.period(now, played);
         for (SampleTime t = now - delay; t < now - delay + static_cast<SampleTime>(kPeriod); ++t)
             if (t >= 0) deaf[static_cast<std::size_t>(t)] = playout.deaf(t);
