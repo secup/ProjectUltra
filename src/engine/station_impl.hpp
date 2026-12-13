@@ -17,6 +17,7 @@
 
 #include "audio/playout.hpp"
 #include "audio/spsc_queue.hpp"
+#include "engine/answer_turn.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
 #include "engine/station_core.hpp"
@@ -28,7 +29,6 @@ namespace ultra::engine {
 
 inline constexpr std::size_t kQueuedKeyDowns = 4;
 inline constexpr SampleTime kReceiverStep = 1024;
-inline constexpr SampleTime kVoxLeadInMargin = 480;  // 10 ms beyond the attack
 // A bound on the receiver's analytic filter delay, until rx publishes its decision lag as a
 // constant.
 inline constexpr SampleTime kAnalyticDelayBound = 2048;

@@ -323,6 +323,8 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
 // key it (nextJob charges sends, so it is planned only then).
 void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::size_t lead_in) {
     if (!data_generation) return;
+    // Before Playout is asked: an answer held behind a busy transmitter is judged all the same.
+    dropLateAcks(acks_due, settings.keying, from);
     // The call's generation as the loop began: an iteration that ended the call (its sender's
     // limits spent) keys nothing more.
     const std::uint32_t generation = *data_generation;

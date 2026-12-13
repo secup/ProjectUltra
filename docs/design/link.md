@@ -83,7 +83,10 @@ what the receiver and the sender know on the air (review on #120):
   length in its own samples (rx's `heard()` through its clock ratio: 154 samples at 200 ppm over a
   16 s burst). The rung is the one the burst's chirp mark names (Rung changes). The
   receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the deaf-after the
-  sender announced, within `kMaxAnswerLateness` after that.
+  sender announced, within `kMaxAnswerLateness` after that. An ACK (or Close) not yet handed to
+  playout whose frames could no longer start by then is dropped, never keyed late: the sender has
+  stopped listening, and the late answer would land on its next burst (`engine::dropLateAcks`,
+  judged before playout's readiness, so one held behind a busy transmitter goes all the same).
 - **The sender's window:** `link::replyWindow(e, d_me)` =
   `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
   the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
@@ -146,10 +149,9 @@ what the receiver and the sender know on the air (review on #120):
   (`CallControl::holdJobsUntil`). A call to another station also waits behind the held
   Disconnect, up to the closing's end (rx decided past the 237 s cutoff and every Close planned
   by then handed to playout, with the confirmation lost), then for playout to be free: the
-  channel is the closing call's until then. A Close is not expired once its turn has passed
-  (known gap: a reply delayed past `kMaxAnswerLateness` by a busy transmitter still keys, for
-  every ACK alike); nor does a station whose capture has stopped end its closing, as nothing
-  decides past the cutoff.
+  channel is the closing call's until then. A Close past its turn is dropped like any ACK (When,
+  above). A station whose capture has stopped never ends its closing, as nothing decides past
+  the cutoff: the frontend's fault policy, not a timer.
 - Close exists where the ACK is the sealed block; the bottom rung's tone ACK (rx, to come)
   reserves its own word for it.
 

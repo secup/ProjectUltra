@@ -233,10 +233,8 @@ bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     const audio::KeyingTiming& k = settings.keying;
     const bool vox = k.method == audio::KeyingMethod::Vox;
     const SampleTime lead_in = vox ? k.vox_attack + kVoxLeadInMargin : 0;
-    const SampleTime key_lead =
-        vox ? 0 : std::max<SampleTime>(0, k.command_latency + k.tx_delay - k.output_latency);
     const SampleTime wanted = not_before - k.output_latency - lead_in;
-    return end + key_lead > wanted;
+    return end + keyLead(k) > wanted;
 }
 
 void StationCore::Impl::submitJobs(SampleTime take_until) {
