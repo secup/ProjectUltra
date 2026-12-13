@@ -14,10 +14,11 @@
 namespace ultra::sync {
 
 struct ChirpDetection {
-    SampleTime start;       // the up sweep's first sample, the CFO's shift removed
+    SampleTime start;       // the first sweep's first sample, the CFO's shift removed
     double start_fraction;  // and the fraction of a sample after it, 0..1
     double cfo_hz;          // the sender's signal arrives this far up
     double strength;        // the weaker sweep's S * TB
+    ChirpOrder order;       // which sweep came first
 };
 
 class ChirpDetector {
@@ -34,7 +35,8 @@ class ChirpDetector {
     double threshold() const { return threshold_; }
 
    private:
-    void pair(const SweepPeak& down, std::vector<ChirpDetection>& found);
+    bool pair(const SweepPeak& second, ChirpOrder order, std::vector<ChirpDetection>& found);
+    void wait(std::vector<SweepPeak>& firsts, const SweepPeak& peak) const;
 
     ChirpGeometry geometry_;
     ChirpCorrelator correlator_;
@@ -42,7 +44,8 @@ class ChirpDetector {
     SampleTime cfo_window_;  // how far the CFO range moves one sweep's peak
     SweepTracker up_tracker_;
     SweepTracker down_tracker_;
-    std::vector<SweepPeak> ups_;  // up sweeps waiting for their down sweep
+    std::vector<SweepPeak> ups_;    // up sweeps waiting for their down sweep (UpDown)
+    std::vector<SweepPeak> downs_;  // down sweeps waiting for their up sweep (DownUp)
 };
 
 }  // namespace ultra::sync

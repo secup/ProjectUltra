@@ -78,6 +78,29 @@ ULTRA_TEST(aFrameIsTheChirpThenItsSymbols) {
     }
 }
 
+// A marked burst leads with the chirp the other way round (its sweeps and gaps exactly
+// dualChirp's DownUp) and is the UpDown burst from the second sweep's end on: same length, same
+// lead-in on the closing gap, same members.
+ULTRA_TEST(aMarkedBurstLeadsWithTheReversedChirp) {
+    const std::size_t air_bits = phy::robustAirBits(Modulation::Dqpsk, 648);
+    const std::vector<std::vector<std::uint8_t>> members(
+        3, std::vector<std::uint8_t>(air_bits / 8, 0x3A));
+    const std::vector<float> plain = robustBurst(Modulation::Dqpsk, members, air_bits, kPeak);
+    const std::vector<float> marked =
+        robustBurst(Modulation::Dqpsk, members, air_bits, kPeak, sync::ChirpOrder::DownUp);
+    const std::vector<float> chirp =
+        sync::dualChirp(sync::kWideChirp, kPeak, sync::ChirpOrder::DownUp);
+    CHECK(marked.size() == plain.size());
+    const auto sweeps = static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp) +
+                                                 sync::sweepSamples(sync::kWideChirp));
+    CHECK(std::equal(chirp.begin(), chirp.begin() + static_cast<std::ptrdiff_t>(sweeps),
+                     marked.begin()));
+    CHECK(std::equal(plain.begin() + static_cast<std::ptrdiff_t>(sweeps), plain.end(),
+                     marked.begin() + static_cast<std::ptrdiff_t>(sweeps)));
+    CHECK(!std::equal(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(sweeps),
+                      marked.begin()));
+}
+
 ULTRA_TEST(everyModulationLeavesAtThePeak) {
     // The radio's PEP is the analytic envelope's: the chirp's, 16-FSK's and DPSK's largest is the
     // peak, within the analytic filter's ripple.

@@ -337,12 +337,15 @@ FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
     // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
     // transmitter's own distortion (peak control, PA). An FFT bin of N samples holds N times the
     // noise variance of one sample.
-    const double up_start =
-        frameFirst(chirp) - 2.0 * static_cast<double>(sync::sweepSpacingSamples(geometry_));
-    double noise = sync::chirpGapNoise(history_, up_start, chirp.cfo_hz, geometry_);
+    const sync::ChirpPlace place{
+        .start =
+            frameFirst(chirp) - 2.0 * static_cast<double>(sync::sweepSpacingSamples(geometry_)),
+        .cfo_hz = chirp.cfo_hz,
+        .order = chirp.order};
+    double noise = sync::chirpGapNoise(history_, place, geometry_);
     if (noise <= 0.0)
         noise = quality.noise_per_bin / static_cast<double>(phy::kRobustSymbolSamples);
-    const double power = sync::chirpPower(history_, up_start, chirp.cfo_hz, geometry_, noise);
+    const double power = sync::chirpPower(history_, place, geometry_, noise);
     const double noise_in_scale = noise * kSnrNoiseBandwidthHz / kSampleRateHz;
     return {.start = chirp.start,
             .end = history_start_ + static_cast<SampleTime>(std::ceil(end)) -
@@ -350,11 +353,12 @@ FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
             .cfo_hz = chirp.cfo_hz + quality.residual_cfo_hz,
             .channel_snr_db = dbFromPowerRatio(power / noise_in_scale),
             .carrier_snr_db = carrierSnrDb(quality),
-            .chirp_strength = chirp.strength};
+            .chirp_strength = chirp.strength,
+            .chirp_order = chirp.order};
 }
 
-// The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after the
-// up sweep, delayed by the analytic filter.
+// The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after its
+// first sweep, delayed by the analytic filter.
 double RobustReceiver::frameFirst(const sync::ChirpDetection& chirp) const {
     const SampleTime start = chirp.start + 2 * sync::sweepSpacingSamples(geometry_) +
                              static_cast<SampleTime>(analytic_.delaySamples()) - history_start_;

@@ -11,7 +11,8 @@ that, and `tx` makes it audio.
 - **`tx/robust_frame.hpp`:**
   - `robustFrame(modulation, air, air_bits, peak)`: the dual chirp, then the air bits on 16-FSK or
     DPSK.
-  - `robustBurst(modulation, members, air_bits, peak)`: one dual chirp, then every member's air
+  - `robustBurst(modulation, members, air_bits, peak, order)`: one dual chirp in `order` (the
+    mark, `sync::ChirpOrder`, `UpDown` by default; link sets it, docs/design/sync.md), then every member's air
     bits back to back, each with its own DPSK reference, peak-controlled as one payload (one
     lead-in on the chirp's closing gap, one tail), so member k starts exactly k frames after the
     chirp. robustFrame is a burst of one. rx places members the same way (docs/design/rx.md,
