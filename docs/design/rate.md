@@ -14,13 +14,23 @@ to OFDM (M5) come later (Open).
   bits as first read, before decoding, decoded or not (a join's frame keeps its own reception's).
 - `rate/decode_odds.hpp`:
   - `FrameReading {rung, bit_information, carrier_snr_db, decoded}` and `readingOf(event, rung)`:
-    a reading only of an event read as the marked rung's data shape (rx reports a frame every
-    shape refused as the named burst's shape). Another shape's event, a control frame or a frame
+    a reading only of an event read as `rung`'s data shape. The engine passes the robust rung of
+    the burst's settled shape, the shape its events carry (`DataReceiver::close`, engine.md, the
+    receiver's turn), not the rung the chirp's mark names: a burst marked for 16-FSK whose members
+    decode as DQPSK is read, and weighed, at the DQPSK rung. The mark keeps its part in timing and
+    recovery (the burst's end, the ACK's place). Another shape's event, a control frame or a frame
     read at another modulation, gives none: its measurements are not the rung's, and its decode
-    carried nothing at the rung (Codex on this branch).
-  - `decodeOdds(frame, target)`: the chance the frame would have decoded at the robust rung
-    `target` (Prediction).
+    carried nothing at the rung (Codex on #144). rx reports a frame every shape refused as the
+    named burst's shape.
+  - `decodeOdds(frame, target)`: the chance the frame would have decoded at `target`
+    (Prediction). Both rungs must be robust: any other pair (an OFDM reading, an OFDM target, a
+    code no rung has) has odds 0 in every build (Codex on 8563f647: an OFDM QPSK reading carried
+    to 16-FSK through no offset read as all but certain).
   - `kRobustCurves`: each robust rung's decode curve in bit information and in carrier SNR.
+- The engine's receiver turn (engine.md) feeds each closed burst through `readingOf` once, at its
+  settled shape's rung, a member wire refused passed as not decoded, and gives `RobustRate`'s
+  answer to `RungCommander::want`; a burst with no end (no mark named one and no DATA decoded)
+  is not weighed.
 - `rate/robust_rate.hpp`: `RobustRate(first, full_rate)`.
   - `burst(rung, frames)` takes a burst's frames as read at `rung` and returns the rung to want
     next (`RungCommander::want`).
@@ -115,11 +125,6 @@ logistic fit, P = 1 / (1 + e^(-(x - x50) / width)).
 
 ## Open
 
-- **Not yet wired.** The engine must build `RobustRate` with `full_rate` from tx's lengths and
-  link's window. It feeds each physical burst's events through `readingOf` at the rung the
-  chirp's mark names (link's `rungFor(mark)`), once per burst, and passes the result to
-  `RungCommander::want`. A decode counts as carried only for a data member of the call (wire's
-  check; rx sees only the shape).
 - **The offsets from tx.** `carrierOverChannelDb` should come from tx's own levels (PEP, peak
   control, carriers) rather than a measurement at one TX model.
 - **The connect pick.** The rung a call starts at, from the Connect's own readings: the same

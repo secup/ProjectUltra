@@ -59,11 +59,12 @@ std::optional<RobustCurves> robustCurves(RungCode rung);
 // The carrier SNR a robust modulation's frames read at 0 dB channel SNR on AWGN (the chirp's PEP
 // over the noise in 3 kHz): 16-FSK keeps its whole peak power in one bin; DQPSK splits it over
 // 8 carriers (9.0 dB) and averages 2.6 dB under its peak after peak control. Measured, as the
-// curves (docs/design/rate.md).
+// curves (docs/design/rate.md). NaN for any other modulation.
 double carrierOverChannelDb(Modulation modulation);
 
-// The chance `frame` would have decoded at `target`, a robust rung: from its bit information on
-// a rung of its own modulation, from its carrier SNR on another (0 when it has none).
+// The chance `frame` would have decoded at `target`: from its bit information on a rung of its
+// own modulation, from its carrier SNR on another (0 when it has none). Both rungs must be robust
+// (robustCurves): any other pair, an OFDM reading or an OFDM target, has odds 0 in every build.
 double decodeOdds(const FrameReading& frame, RungCode target);
 
 }  // namespace ultra::rate
