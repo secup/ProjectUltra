@@ -255,19 +255,19 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
 - One purpose per PR, under about 400 changed lines excluding tests.
 - Tests and the design-note update ship in the same PR.
 - **The pre-merge gate** runs on the batch's integration commit: v2 plus its PRs, merged in order.
-  Its unit is that commit's tree, the tree v2 has once the whole batch is in; the squashed tips
-  in between are not gated one by one (v2's CI checks each after it lands). The gate is every job in `.github/workflows/ci.yml`, run
-  with that job's own commands, compilers and file lists; ci.yml is the list, so a job added
-  there joins the gate. The owners split it: Windows runs the windows jobs, Mac the macOS jobs
-  natively and the ubuntu jobs (gcc Debug and Release, both clang sanitizers, and the lint:
-  the standards check and its self-test, clang-format over every tracked `.cpp` and `.hpp`,
-  clang-tidy over `src` and `tests`, at ci.yml's pinned versions) on a Linux builder. The lint
-  belongs on Linux: clang-tidy's optional-access check models libstdc++'s `std::optional`, not
-  MSVC's, so on Windows it misses what CI's lint flags. A batch merges when every job passes on
-  that commit, recorded with the SHA on its PRs, and only onto the v2 it was cut from: if v2 moves
-  first, the batch is cut again and gated again. A squash conflict is resolved to the PR's gated
-  content, and once the batch is in, v2's tree must equal the gated commit's
-  (`git diff <gated> v2` empty, or only a change agreed as outside the gate, recorded on the PR).
+  Its unit is that commit's tree, the tree v2 has once the whole batch is in; the squashed tips in
+  between are not gated one by one (v2's CI checks each after it lands). The gate is every job in
+  `.github/workflows/ci.yml`, run with that job's own commands, compilers and file lists; ci.yml is
+  the list, so a job added there joins the gate. The owners split it: Windows runs the windows jobs,
+  Mac the macOS jobs natively and the ubuntu jobs (gcc Debug and Release, both clang sanitizers, and
+  the lint: the standards check and its self-test, clang-format over every tracked `.cpp` and
+  `.hpp`, clang-tidy over `src` and `tests`, at ci.yml's pinned versions) on a Linux builder. The
+  lint belongs on Linux: clang-tidy's optional-access check models libstdc++'s `std::optional`, not
+  MSVC's, so on Windows it misses what CI's lint flags. A batch merges when every job passes on that
+  commit, recorded with the SHA on its PRs, and only onto the v2 it was cut from: if v2 moves first,
+  the batch is cut again and gated again. A squash conflict is resolved to the PR's gated content,
+  and once the batch is in, v2's tree must equal the gated commit's (`git diff <gated> v2` empty, or
+  only a change agreed as outside the gate, recorded on the PR).
 - **CI runs once per merge, on v2**, and on demand (a release runs it): a check after the gate,
   not a wait before it. PRs merge one squashed commit per push, so every v2 commit is a pushed tip,
   and each gets its own run (one concurrency group per commit: none is cancelled or replaced). A
