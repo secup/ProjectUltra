@@ -72,6 +72,12 @@ StationCore::Impl::Impl(const StationSettings& s)
       shapes(controlShapes()),
       receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)) {}
 
+void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
+                     wire::StationHash me) {
+    receiver.setAcceptance(acceptanceFor(request.kind, me, request.peer), request.from);
+    if (request.kind == session::Acceptance::FromPeer) receiver.newSession(request.from);
+}
+
 SampleTime answerLateness(const StationSettings& settings, SampleTime period) {
     const audio::KeyingTiming& k = settings.keying;
     const bool vox = k.method == audio::KeyingMethod::Vox;
@@ -168,9 +174,10 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
     const session::Acceptance kind = calls->acceptance();
     const wire::StationHash peer = calls->peer();
     if (kind == acceptance && peer == acceptance_peer) return;
+    const AcceptanceRequest request{kind, peer, from};
     if (settings.threading == Threading::Inline) {
-        receiver.setAcceptance(acceptanceFor(kind, me, peer), from);
-    } else if (!acceptance_out.tryPush(AcceptanceRequest{kind, peer, from})) {
+        applyAcceptance(receiver, request, me);
+    } else if (!acceptance_out.tryPush(AcceptanceRequest{request})) {
         return;  // the receiver is behind: the next step tries again
     }
     acceptance = kind;

@@ -1,0 +1,87 @@
+// A session opened by the acceptance: the receiver's drift model starts again for a new peer.
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "base/splitmix64.hpp"
+#include "base/units.hpp"
+#include "check.hpp"
+#include "dsp/resampler.hpp"
+#include "engine/station_impl.hpp"
+#include "fec/codec.hpp"
+#include "rx/robust_receiver.hpp"
+#include "sync/chirp.hpp"
+#include "tx/robust_frame.hpp"
+
+namespace ultra::engine {
+
+namespace {
+
+constexpr rx::RobustShape kMember{.modulation = Modulation::Dqpsk,
+                                  .code = {.info_bits = 480, .air_bits = 1296}};
+constexpr wire::StationHash kMe{0x123456};
+constexpr wire::StationHash kPeer{0x654321};
+
+// Three bursts of three DQPSK members, a second apart, through a card 200 ppm fast; `infos` gets
+// every member's block.
+std::vector<float> driftedBursts(std::vector<std::vector<std::uint8_t>>& infos) {
+    const fec::Codec codec(kMember.code);
+    std::uint64_t state = 77;
+    std::vector<float> audio(static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    for (int burst = 0; burst < 3; ++burst) {
+        std::vector<std::vector<std::uint8_t>> airs;
+        for (int k = 0; k < 3; ++k) {
+            std::vector<std::uint8_t> info(kMember.code.info_bits / 8);
+            for (std::uint8_t& byte : info)
+                byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
+            std::vector<std::uint8_t> air(kMember.code.air_bits / 8);
+            codec.encode(info, air);
+            infos.push_back(std::move(info));
+            airs.push_back(std::move(air));
+        }
+        const std::vector<float> one =
+            tx::robustBurst(kMember.modulation, airs, kMember.code.air_bits, 0.5);
+        audio.insert(audio.end(), one.begin(), one.end());
+        audio.resize(audio.size() + static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    }
+    dsp::Resampler card({.passband_hz = 3000.0, .error_db = 60.0}, kSampleRateHz,
+                        1.0 / (1.0 + 200e-6));
+    std::vector<float> heard;
+    card.process(audio, heard);
+    return heard;
+}
+
+}  // namespace
+
+ULTRA_TEST(aNewPeersAcceptanceStartsTheDriftModelAgain) {
+    std::vector<std::vector<std::uint8_t>> infos;
+    const std::vector<float> heard = driftedBursts(infos);
+    const rx::Acceptance sent = [&infos](std::span<const std::uint8_t> info) {
+        for (const std::vector<std::uint8_t>& one : infos)
+            if (std::equal(info.begin(), info.end(), one.begin(), one.end())) return true;
+        return false;
+    };
+    rx::RobustReceiver receiver(sync::kWideChirp, std::span(&kMember, 1), sent);
+    receiver.setExpectation({.accepts = sent,
+                             .known = {},
+                             .burst = rx::BurstExpectation{.member = kMember, .members = 3}},
+                            0);
+    std::vector<rx::RxEvent> events;
+    receiver.push(heard, events);
+    receiver.finish(events);
+    CHECK(std::abs(receiver.clockRatio() - (1.0 + 200e-6)) < 3e-6);
+    const auto end = static_cast<SampleTime>(heard.size());
+    // Listening for first contact, or for nothing, keeps the model: no session opened.
+    applyAcceptance(receiver, {session::Acceptance::FirstContact, wire::kNoStation, end}, kMe);
+    applyAcceptance(receiver, {session::Acceptance::None, wire::kNoStation, end}, kMe);
+    CHECK(receiver.clockRatio() != 1.0);
+    // A call to (or from) a peer opens one: its sound card is another.
+    applyAcceptance(receiver, {session::Acceptance::FromPeer, kPeer, end}, kMe);
+    CHECK(receiver.clockRatio() == 1.0);
+}
+
+}  // namespace ultra::engine

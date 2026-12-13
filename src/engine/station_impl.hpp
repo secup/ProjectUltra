@@ -128,5 +128,11 @@ struct StationCore::Impl {
 std::vector<rx::RobustShape> controlShapes();
 rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
                              wire::StationHash peer);
+// Sets the request's acceptance on the receiver from its `from`. A FromPeer request opens a session
+// (control sends one only on a change: a call begun, a call answered, another peer), so the
+// receiver's drift model starts again there: the peer's sound card is another, and no burst whose
+// chirp starts before `from` (the previous acceptance's) teaches it (rx::newSession).
+void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
+                     wire::StationHash me);
 
 }  // namespace ultra::engine
