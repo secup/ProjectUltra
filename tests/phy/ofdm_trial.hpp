@@ -17,6 +17,7 @@
 #include "base/units.hpp"
 #include "channel.hpp"
 #include "dsp/analytic.hpp"
+#include "ofdm_sent.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "sim/path.hpp"
@@ -25,14 +26,9 @@
 
 namespace ultra::phy::test {
 
-inline constexpr double kOfdmRms = 0.05;
-inline constexpr std::size_t kOfdmLead = 3000;
+inline constexpr double kOfdmRms = kRms;
+inline constexpr std::size_t kOfdmLead = kLead;
 inline constexpr double kOfdmDialHz = 7.3;
-
-inline double cellScale(const OfdmGeometry& g) {
-    return kOfdmRms * static_cast<double>(g.fft_size) *
-           std::sqrt(2.0 / static_cast<double>(g.carriers));
-}
 
 struct Case {
     const char* name;
