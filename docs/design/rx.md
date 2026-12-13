@@ -453,7 +453,7 @@ mostly wins by landing in another fade and decoding alone; joins add 1-3 frames 
 (Good -8 dB DBPSK connect 3 / 6 / 8 with 3 joined; Good -12 dB 16-FSK control 3 / 8 / 8 with 1).
 CPU: the runs' time grows with the audio only (11.4, 21.6, 31.8 s for 1, 2, 3 copies).
 
-## OFDM frames (M4, proposed: to agree before it is built)
+## OFDM frames (M4, agreed on #160, 2026-12-13; tx.md's OFDM contract is still to agree)
 
 M4's gate is the PHY's frame error rate. phy.md measures it with the receiver handed the frame's
 start, stride and dial (`ofdm_fer`, a controlled decoder comparison); the gate counts only through
