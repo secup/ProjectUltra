@@ -387,4 +387,26 @@ ULTRA_TEST(aReleaseHoldsTheLineLowThroughThePeriodAtIt) {
     CHECK(!playout.readyToKey(960) && playout.readyToKey(1440));
 }
 
+ULTRA_TEST(aKeyDownWaitingToKeyIsBusyButHoldsNothingLow) {
+    // Codex on 5895e121: popped but not yet keyed, Playout is busy and not ready, but no release
+    // holds the line: busy and held low are different answers.
+    Playout playout(kCat, 2);
+    CHECK(playout.submit(ones(5000, 100)));
+    (void)play(playout, 1);
+    CHECK(playout.busy() && !playout.readyToKey(480));
+    CHECK(!playout.heldLowAt(0) && !playout.heldLowAt(480));
+}
+
+ULTRA_TEST(theLineIsHeldOnTheCardsClockNotTheRadios) {
+    // Codex on 5895e121: with the command a period or more late, the radio releases (lastReleased)
+    // after the period the line is held through; the hold is judged on the card's fall.
+    KeyingTiming slow = kCat;
+    slow.command_latency = 960;
+    Playout playout(slow, 2);
+    CHECK(playout.submit(ones(0, 1)));
+    (void)play(playout, 4);  // its sample at 1440; the line falls at 1920
+    CHECK(playout.heldLowAt(1920) && !playout.heldLowAt(2400));
+    CHECK(playout.lastReleased() >= 2400 && playout.lastReleased() == 1920 + 960);
+}
+
 }  // namespace ultra::audio
