@@ -11,23 +11,35 @@
 
 namespace ultra::phy {
 
-double shareCdf(std::size_t inside, std::size_t total, double share) {
+double logShareCdf(std::size_t inside, std::size_t total, double share) {
     assert(inside > 0 && inside < total);
-    if (!(share > 0.0)) return 0.0;
-    if (!(share < 1.0)) return 1.0;
-    // P(Beta(a, b) <= x) = P(Binomial(a + b - 1, x) >= a) for whole a and b.
+    if (!(share > 0.0)) return -std::numeric_limits<double>::infinity();
+    if (!(share < 1.0)) return 0.0;
+    // P(Beta(a, b) <= x) = P(Binomial(a + b - 1, x) >= a) for whole a and b, summed in logs (a
+    // tail of a deep step is far under the smallest double).
     const std::size_t trials = total - 1;
     const double log_x = std::log(share);
     const double log_rest = std::log1p(-share);
     const double log_all = std::lgamma(static_cast<double>(trials) + 1.0);
-    double tail = 0.0;
+    double peak = -std::numeric_limits<double>::infinity();
+    double sum = 0.0;  // of exp(term - peak)
     for (std::size_t j = inside; j <= trials; ++j) {
         const auto jd = static_cast<double>(j);
         const auto rest = static_cast<double>(trials - j);
-        tail += std::exp(log_all - std::lgamma(jd + 1.0) - std::lgamma(rest + 1.0) + jd * log_x +
-                         rest * log_rest);
+        const double term = log_all - std::lgamma(jd + 1.0) - std::lgamma(rest + 1.0) + jd * log_x +
+                            rest * log_rest;
+        if (term > peak) {
+            sum = sum * std::exp(peak - term) + 1.0;
+            peak = term;
+        } else {
+            sum += std::exp(term - peak);
+        }
     }
-    return std::min(tail, 1.0);
+    return std::min(peak + std::log(sum), 0.0);
+}
+
+double shareCdf(std::size_t inside, std::size_t total, double share) {
+    return std::exp(logShareCdf(inside, total, share));
 }
 
 namespace {
@@ -69,12 +81,21 @@ void consider(const Prefix& prefix, Segment part, Segment run, Candidate& best) 
     if (score > best.score) best = {run, score};
 }
 
-// How improbable the run's share of the part's sum is for flat noise, each side, as a multiple
-// of the family's allowance: under 1 is significant.
-double tailOverAllowance(const Prefix& prefix, Segment part, const Candidate& c, double allowance) {
-    const double share = prefix.sumOf(c.run) / prefix.sumOf(part);
-    const double cdf = shareCdf(prefix.countOf(c.run), prefix.countOf(part), share);
-    return std::min(cdf, 1.0 - cdf) / allowance;
+// The log of how improbable the run's share of the part's sum is for flat noise, the nearer tail,
+// over the family's allowance: under 0 is significant. Each tail is summed where it is small: a
+// tail taken as 1 - CDF rounds to 0 under 1e-16, and a deep step's two candidates would then be
+// told apart by rounding, not by their odds.
+double logTailOverAllowance(const Prefix& prefix, Segment part, const Candidate& c,
+                            double allowance) {
+    const double total = prefix.sumOf(part);
+    const double inside = prefix.sumOf(c.run);
+    const double outside =
+        prefix.sumOf({part.first, c.run.first}) + prefix.sumOf({c.run.last, part.last});
+    const std::size_t count = prefix.countOf(part);
+    const std::size_t in = prefix.countOf(c.run);
+    const double lower = logShareCdf(in, count, inside / total);
+    const double upper = logShareCdf(count - in, count, outside / total);
+    return std::min(lower, upper) - std::log(allowance);
 }
 
 // The run of carriers that best explains a part's readings as one flat noise inside and another
@@ -100,13 +121,14 @@ std::optional<Segment> significantRun(const Prefix& prefix, Segment part) {
     const auto found = [](const Candidate& c) { return c.run.last > c.run.first; };
     const auto count = static_cast<double>(n);
     const double split_tail =
-        found(split) ? tailOverAllowance(prefix, part, split, kNoiseTail / 2.0 / (count - 1.0))
+        found(split) ? logTailOverAllowance(prefix, part, split, kNoiseTail / 2.0 / (count - 1.0))
                      : std::numeric_limits<double>::infinity();
     const double inner_tail =
-        found(inner) ? tailOverAllowance(prefix, part, inner,
-                                         kNoiseTail / 2.0 / ((count - 1.0) * (count - 2.0) / 2.0))
-                     : std::numeric_limits<double>::infinity();
-    if (!(std::min(split_tail, inner_tail) < 1.0)) return std::nullopt;
+        found(inner)
+            ? logTailOverAllowance(prefix, part, inner,
+                                   kNoiseTail / 2.0 / ((count - 1.0) * (count - 2.0) / 2.0))
+            : std::numeric_limits<double>::infinity();
+    if (!(std::min(split_tail, inner_tail) < 0.0)) return std::nullopt;
     // A cut run is never empty nor the whole part, so every piece is smaller than its part and a
     // band of N carriers is read in at most 2N - 1 pieces.
     return split_tail <= inner_tail ? split.run : inner.run;

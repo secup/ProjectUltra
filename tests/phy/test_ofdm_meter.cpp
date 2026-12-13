@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -101,6 +100,11 @@ ULTRA_TEST(theShareLawIsBeta) {
         CHECK(std::abs(shareCdf(1, 59, x) - (1.0 - std::pow(1.0 - x, 58.0))) < 1e-12);
     CHECK(std::abs(shareCdf(10, 20, 0.5) - 0.5) < 1e-12);
     CHECK(std::abs(shareCdf(3, 21, 0.2) + shareCdf(18, 21, 0.8) - 1.0) < 1e-12);
+    // The log law far under the smallest double: Beta(a, 1) has CDF x^a.
+    for (const double x : {1e-3, 1e-10, 1e-100})
+        CHECK(std::abs(logShareCdf(58, 59, x) / (58.0 * std::log(x)) - 1.0) < 1e-12);
+    CHECK(logShareCdf(3, 21, 0.0) == -std::numeric_limits<double>::infinity());
+    CHECK(logShareCdf(3, 21, 1.0) == 0.0);
 }
 
 // Flat noise reads as the whole band's mean: unbiased, and within 10 % of that mean's dB error, so
@@ -165,6 +169,46 @@ ULTRA_TEST(aFiltersStopbandsAreReadOnTheirOwn) {
                 CHECK(std::abs(spread.mean_ratio[k] - 1.0) < 0.1);
         }
         checkNeverUnderRead(spread);
+    }
+}
+
+// A deep step at the top of the band (a quarter 30 dB up: a filter's skirt seen from its
+// passband, a noisy stretch): every carrier three or more from the step reads its noise within
+// 10 %, the band's edge too. (Its dB error is not the oracle's: in 0.3 % of frames the edge's one
+// reading is so low - 1 where the step reads 1000 - that the quiet side explains it better, which
+// no reading of one draw a carrier can tell; the residuals' several draws can.)
+ULTRA_TEST(aDeepStepIsFollowedToTheBandsEdge) {
+    for (const std::size_t carriers : kBands) {
+        const std::size_t step_at = carriers - carriers / 4;
+        std::vector<double> truth(carriers, 1.0);
+        std::fill(truth.begin() + static_cast<std::ptrdiff_t>(step_at), truth.end(), 1000.0);
+        const Spread spread = spreadOver(truth, kFrames, 15);
+        for (std::size_t k = 0; k < carriers; ++k)
+            if (k + 3 <= step_at || k >= step_at + 3)
+                CHECK(std::abs(spread.mean_ratio[k] - 1.0) < 0.1);
+        checkNeverUnderRead(spread);
+    }
+}
+
+// A 40 dB step at the top of the band whose edge carrier reads 9 to 15 (the band 1, the step
+// 1e4): the step explains that reading better than the band does, by more than an inner run's
+// smaller allowance, so the edge reads with the step. Both tails of the share are summed where
+// they are small: a tail taken as 1 - CDF rounds to 0 under 1e-16, and then the run ending one
+// carrier short of the edge won by rounding and read the edge on its own, 30 dB low.
+ULTRA_TEST(aDeepStepsEdgeStaysWithTheStep) {
+    for (const std::size_t carriers : kBands) {
+        const std::size_t step_at = carriers - carriers / 4;
+        for (const double edge : {9.0, 12.0, 15.0}) {
+            LtsReading lts;
+            lts.heard = true;
+            for (std::size_t k = 0; k < carriers; ++k)
+                lts.difference.push_back(k < step_at ? 1.0 : 1e4);
+            lts.difference.back() = edge;
+            const std::vector<double> noise = noisePerCarrier(lts);
+            CHECK(noise.size() == carriers);
+            CHECK(noise.back() > 1000.0);
+            CHECK(std::abs(noise.front() - 1.0) < 1e-12);
+        }
     }
 }
 
@@ -267,11 +311,8 @@ ULTRA_TEST(severalReadingsACarrierAreSegmentedByTheirCounts) {
         for (std::size_t k = 0; k < 59; ++k)
             ratio[k] += noise[k] / step[k] / static_cast<double>(kTrials);
     }
-    for (std::size_t k = 0; k < 59; ++k) {
-        std::printf("%.3f ", ratio[k]);
-        if (k + 3 <= 44 || k >= 47) CHECK(std::abs(ratio[k] - 1.0) < 0.1);
-    }
-    std::printf("\n");
+    for (std::size_t k = 0; k < 59; ++k)
+        if (k + 3 <= 44 || k >= 47) CHECK(std::abs(ratio[k] - 1.0) < 0.05);
     // The known part: 0.4 of each reading's mean known, the rest read; never below 0.
     const std::vector<double> known(59, 0.4 * kReadings);
     const std::vector<double> sums(59, 1.0 * kReadings);
