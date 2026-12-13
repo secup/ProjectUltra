@@ -237,3 +237,172 @@ the full PEP.
   windows under narrower checks give D / 2^b at b = 6, 8, 10 of 7.08, 7.60 and 7.76 seeds: seeds
   collide in a narrow check as random words do. A CRC-16 would give about 1.2e-4, against link's
   target of 1e-5.
+
+## OFDM (M4, proposed: to agree before it is built)
+
+The fast waveform: coherent OFDM, QPSK to 64QAM, one turbo codeword per frame. One code runs
+both geometries; every constant below is physical or derived where it is stated. v1 is the
+oracle for what it measured (its rung catalog's turbo anchors), not for its structure. Bursts,
+the descriptor, the group marker and structure acquisition are M5's.
+
+### Geometry
+
+| | Wideband | 500 Hz |
+| --- | --- | --- |
+| FFT / CP / symbol | 1024 / 96 / 1120 samples (23.3 ms) | 2048 / 192 / 2240 (46.7 ms) |
+| Carriers, spacing | 59 at 46.875 Hz | 21 at 23.4375 Hz |
+| Passband bins | 3..61 (140.6-2859.4 Hz) | 54..74 (1265.6-1734.4 Hz) |
+
+The CP is the design channel's delay (ITU Poor, 2 ms), and doubles with the FFT so the 500 Hz
+geometry is configuration only. The carriers are contiguous and centred on 1500 Hz: 1500 Hz is no
+DC in an audio passband. (v1 skipped it as a zero-IF radio would; its band sat off-centre and its
+top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
+
+### Frame
+
+[LTS][LTS][data symbols], each symbol CP + FFT, at the same per-carrier power throughout.
+
+- **LTS:** unit modulus on every carrier, phases computed at start-up for the lowest crest of
+  the real passband symbol: Newman's phases refined by alternating projections (clip in time,
+  restore unit modulus in frequency). Deterministic and derived. v1's hand-designed set reaches
+  1.3 dB; the test asserts 1.5 dB at most on both geometries. Sent twice, identical. The pair's
+  mean is the channel, their difference the noise, their rotation the residual CFO. tx never
+  clips it (SPEC: the reference is low-crest, unclipped and identical on every rung).
+- **Pilots:** BPSK +-1 at unit power from a fixed hash of (symbol, carrier). Carrier i of data
+  symbol s is a pilot when (i - s) mod d = 0, so every carrier carries one every d symbols. Its
+  regular revisit is the time interpolator's grid, without v1's wrap that gave five carriers two
+  pilots a cycle.
+- **Data cells:** the rest, in symbol-then-carrier order; the codeword's air bits fill them
+  MSB-first. The last symbol's spare cells carry known points from the pilot hash, so they are
+  pilots too. v1 sent them at zero power: the last symbol read low and its zeros entered the EVM.
+- **Constellations:** QPSK, 8PSK, 16QAM, 32QAM and 64QAM, unit mean power, Gray-labelled. One
+  table of points and labels each; no code knows which constellation it handles. 32QAM: cross
+  (mean power 20, against the 4 x 8 rectangle's 26, 1.1 dB) or the rectangle (exactly Gray). The
+  one with the higher BICM mutual information at R2/3 is kept, computed in a test.
+
+### Pilot spacing d, derived per rung and geometry
+
+The spacing d maximises (1 - 1/d) I(eta / (1 + eta eps(d))):
+
+- I is the constellation's BICM mutual information per cell.
+- eta is the SNR at which I equals the rung's coded bits per cell, from the same function.
+- eps(d) is the Wiener error variance (below) on the design channel (2 ms, 1 Hz) at that noise.
+
+The pilots' share is the cost; the estimate's error, which acts as noise, is the gain.
+- Low rates are noise-limited, so they want more pilots to average.
+- Dense rungs are interpolation-limited.
+- The 500 Hz symbol is twice as long, so its revisit is twice as far apart.
+
+v1 found d = 5 at R1/4 and dense R3/4 and 8 elsewhere by measurement. The derivation must explain
+that, or the measurement says why not.
+
+### Demodulation
+
+The input is the frame's analytic signal (`dsp::AnalyticFilter`, as for the robust waveform),
+its `SymbolGrid` (the first LTS window's fractional start; the stride (N + CP) times the session's
+clock ratio) and the CFO.
+
+- **Each symbol.** The FFT window opens 4 samples into the CP (SPEC: a late lock is
+  inter-symbol interference; an early one costs only CP the channel does not fill). The samples
+  are mixed by -CFO with the phase counted from the frame's first sample, never from an absolute
+  sample count, then read by one FFT. The window's fractional start and the advance are removed
+  as a phase ramp over the passband bins, so a drifting card's symbols stay aligned to a fraction
+  of a sample (100 ppm moves a 1.24 s frame by 6 samples).
+- **Unheard symbols** (`heardSymbol`) give erasures and enter no statistic.
+- **The image** is the analytic filter's stopband, tested at CFO +-100 Hz. v1 mixed the real
+  signal with no filter and leaked a mirror image at any CFO.
+- **Residual CFO.** Two readings: the LTS pair's rotation over one symbol, and the slope of the
+  pilots' common phase over the whole frame (least squares, weighted |H|^2 / sigma^2), each with
+  its standard error. They are removed by the `ResidualCfo` rule DPSK uses; the frame is then
+  demodulated again at the corrected CFO, so the inter-carrier interference goes too. Measured
+  per frame and reported; the tracker's certification rules are sync's.
+
+### Channel estimate
+
+Two-sided Wiener interpolation over the whole frame (SPEC, fading), separable: time on each
+carrier, then frequency across carriers.
+
+- **Observations:** the LTS mean, at the pair's centre with noise sigma^2 / 2; every pilot and
+  pad cell, with sigma^2 + delta |H|^2; each data cell from the nearest K_t in time on its
+  carrier (two-sided), then the nearest K_f carriers. K_t and K_f are a CPU budget, tested to
+  move the error variance by under 1 % against using every observation.
+- **Noise sigma^2,** one per frame: the LTS pair's difference less the channel's own change
+  between them, 2 (1 - R_t(T)) P, from the Doppler reading. The noise is the noise; the fading is
+  not noise (v1's in-frame noise counted multipath and Doppler and read up to 20 dB low).
+- **Time correlation:** ITU-R F.1487's Gaussian Doppler spectrum, R_t(dt) =
+  exp(-(pi s dt)^2 / 2), with s the two-sigma spread (Good 0.1, Moderate 0.5, Poor 1 Hz). v1
+  used Jakes's J0, which is not the HF channel's spectrum. s comes per frame from the pilots'
+  correlation at lag d on each carrier (a cross term, so free of noise), inverted in closed
+  form.
+- **Frequency correlation:** a uniform delay profile of width W, R_f(df) = sinc(df W), centred
+  on the frame's mean delay. The LTS's phase slope across carriers is removed before
+  interpolating and restored after. W comes per frame from the LTS's correlation across carriers
+  at lags of one or more (noise-free), at most the CP. A two-path channel tau apart reads W = 1.7
+  tau, the uniform width with the same delay spread.
+- **Priors narrow only on evidence:** each prior is its reading's upper 3-sigma bound, and is the
+  design channel's (1 Hz, 2 ms) until a reading resolves (v1: a prior narrower than the channel
+  cost ITU Poor half its frames).
+- **Estimate error** eps per cell is the Wiener formula's P (1 - w^T r). The LLRs use it, and a
+  test checks it against the true error.
+- **Distortion delta,** from leave-one-out residuals at the pilots: E|r|^2 = sigma^2 + delta P +
+  eps_-p. It covers what the LTS cannot see, because the data is clipped and the LTS is not:
+  tx's peak control, and a Doppler's inter-carrier leakage. It is kept when it stands out of its
+  noise (0.27 %, sync's convention), and the interpolation then runs once more with it. v1
+  thermal-only noise made its LLRs overconfident at high SNR, so its FER rose with SNR.
+
+### Soft bits
+
+Per data cell: y, H^ and v = sigma^2 + delta |H^|^2 + eps, at unit mean cell power.
+
+- **One statistic.** Each cell becomes a matched-filter output z = conj(H^) y / v and a gain
+  g = |H^|^2 / v. For each point s, log p = 2 Re(conj(s) z) - g |s|^2. Bit LLRs marginalise
+  every point (log-sum-exp), from the constellation's table.
+- **No special cases.** There are no per-modulation margins (v1 had five), no erasure gate (a
+  cell whose |H^|^2 is small next to v gives soft bits near zero by itself), and no clip beyond
+  fec's.
+- **Combining.** Receptions of one frame add their z and g (maximum-ratio combining): exact
+  for a known channel, so a lone reception is the one-copy sum. These are phy's `SoftSymbols`
+  for OFDM.
+
+### Measurements
+
+The frame's `FrameQuality` extends to OFDM:
+
+- the noise and signal per bin (LTS);
+- per carrier, the effective SNR |H^|^2 / (sigma^2 + delta |H^|^2 + eps) over the frame, for
+  rate's per-carrier selection;
+- the decision-directed EVM SNR over the code-carrying cells, on the decoded codeword's points
+  once its CRC passes and otherwise on hard decisions. It is an independent check of the
+  effective SNR, which comes from the model;
+- the residual CFO readings, the mean delay, and the Doppler and delay readings with their
+  standard errors.
+
+The channel SNR on the one scale is rx's: the LTS's power times the burst's peak-to-LTS ratio,
+which tx's peak control knows (M5).
+
+### Modulator
+
+`ofdmModulate(shape, air, amplitude, audio)` places the cells on their passband bins, runs one
+IFFT per symbol, prepends the CP and writes the real part. Every geometry leaves at the same mean
+power (v1's 500 Hz level once sat 9 dB off). tx sets the peak.
+
+### Tests (the M4 gate)
+
+- **Unit.**
+  - Each constellation: unit power and Gray labels.
+  - Bit errors against theory on AWGN with the true channel, within standard errors.
+  - Soft bits that predict their own error rate.
+  - The LTS crest. Image rejection at +-100 Hz.
+  - Every reading the same at RX gains of -40, 0 and +10 dB.
+- **Truth**, both geometries; AWGN, Good, Moderate and Poor; Es/N0 from -5 to 40 dB; CFO 0, 7.3
+  and 50 Hz; clocks +-200 ppm:
+  - sigma^2;
+  - residual CFO, and its standard error against its scatter;
+  - s and W against the simulator's profile;
+  - eps against the true estimate error;
+  - delta against tx's clipping.
+- **FER per rung**, at least 200 frames a point, through tx's peak control and sim's Watterson
+  paths, on Good, Moderate and Poor. Compared with v1's turbo anchors (rung catalog, theta)
+  converted to per-carrier Es/N0: v1's in-band average SNR + 10 log(3000 / (Nc df)), which is
+  +0.35 dB wideband and +7.85 dB at 500 Hz. Where an anchor is in doubt, v1 runs the same
+  channel.
