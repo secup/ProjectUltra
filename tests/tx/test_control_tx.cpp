@@ -65,7 +65,8 @@ ULTRA_TEST(aBurstsAirtimeIsItsRenderedLength) {
         for (std::size_t n = 1; n <= 3; ++n) {
             const std::vector<std::vector<std::uint8_t>> members(n, frame.air);
             const std::vector<float> audio = robustBurst(m, members, frame.air_bits, 0.5);
-            CHECK(static_cast<SampleTime>(audio.size()) == burstSamples(m, frame.air_bits, n));
+            CHECK(static_cast<SampleTime>(audio.size()) ==
+                  robustBurstSamples(m, frame.air_bits, n));
         }
     }
 }

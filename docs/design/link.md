@@ -1,0 +1,182 @@
+# link
+
+Selective-repeat ARQ on the robust waveform (M3): which frames go in each burst, what the tone ACK
+says, when either side keys, and the file transfer. Drafted before the code; nothing here is built
+yet. All times are sample counts on the acting station's clock (docs/design/engine.md).
+
+`link` depends on `base`, `wire`, `rx` and `tx` (cmake/modules.txt). It reads `rx`'s events and
+`decidedThrough()`, and gives the engine `tx::TxJob`s, as `session` does. It never reads samples.
+
+## What v1 did, and what changes
+
+v1 (main, `SelectiveRepeatARQ` and `Connection`; surveyed 2026-12-12) on MC-DPSK:
+
+- window `mcDpskWindowSizeForTiming`: the largest N in 1..3 whose burst stays within 19 s of air
+  (`kMcDpskMaxWindow` 3, `kTargetContinuousBurstMs` 19000); 16-FSK runs 1, 16-FSK-F and DQPSK 3.
+  Its burst formula counts one member's training and reference once for N members.
+- one chirp per burst, compact frames at fixed places, the last frame stamped PHYSICAL_BURST_END;
+  the receiver ACKs on that frame, so a lost last frame means no ACK and the sender's timeout.
+- the tone ACK is cumulative: group = (the receiver's next expected seq - 1) & 0x3F, mask bit i =
+  seq base + i received, an epoch echo, a rung word and a drive advisory.
+- a hole is resent only when its own retransmit timer fires: 18 s at the floor, 24-45 s at
+  window 3 (`computeMCDPSKAckTimeoutMs`: n frames' air and decode, the ACK, a hold, + 3 s). The
+  ACK frees slots for new frames and nothing more.
+- a rung drop on a retransmit timeout (into 16-FSK only on the second in a row); the receiver
+  commands rung changes in the ACK.
+- a frame fails after 10 sends; a failed file disconnects.
+
+v2 keeps the cumulative ACK, the epoch and the rung command, and changes four things, each from
+what the receiver and the sender know on the air (review on #120):
+
+1. **Every burst has exactly `W` slots.** The receiver needs no count and rx no `endBurst`: the
+   burst ends `W` frames after its chirp on both ends, so the ACK answers every burst whose chirp
+   was found, and a lost last frame no longer costs a timeout.
+2. **The sender knows when an ACK is missing.** The reply's start lies in a window fixed by the
+   burst's end (below), so the sender decides "no ACK" at that window's decision, not at a
+   timeout sized with margins. The retry keys at the next opportunity.
+3. **Holes go first in the next burst.** The ACK's mask names every lost member; the next burst
+   carries them, then new frames. v1 waited out each hole's timer (18-45 s) with the slot held.
+4. **A frame's content never depends on its slot,** so every copy of a seq is the same codeword
+   and rx joins the failed copies (rx.md, Held receptions): at -8 dB on ITU Good a 42 % FER frame
+   with its second copy reaches about rung 1's FER at rung 2's air time.
+
+## The burst
+
+- **Shape:** the rung's data shape (rx.md, Data shapes): a 480-bit information block on every
+  robust rung, so a rung change never re-cuts the stream and a hole resends at any rung as it is.
+- **Window** `W`: the largest N <= 16 (the ACK's mask) with `tx::burstSamples(modulation,
+  air_bits, N)` (one chirp, N members each with its own reference, the tail) at most 19 s
+  (912,000 samples): v1's continuous key-down bound, kept as the PA duty limit until measured.
+  v1 capped it at 3; the larger windows are measured against 3. A rung change recomputes it at the
+  next burst.
+- **Contents:** the unacknowledged frames among the `W` oldest (holes, then frames whose ACK was
+  missed), then new frames, so every seq in a burst lies within `W` of the oldest. Slots left over
+  repeat the oldest unacknowledged frames, oldest first: bit-identical copies, free diversity. A
+  burst with nothing due is not sent. One `TxJob{shape = RobustBurst}` (#128), every frame
+  `wire::packData`, then `sealInfoBlock` under `dataKey(pairKey(me, peer), the call's seq)`, then
+  fec-encoded for the rung.
+- **Header:** seq (16 bits, from 0 each call), the move epoch, `epoch_rebase` on a frame whose seq
+  is the sender's window base after an epoch change, `partial` on the stream's last frame. No
+  slot index, count or turn flag (wire's #118 header loses them in a follow-up).
+- **The first burst** keys no earlier than the peer hears again after its ConnectAck
+  (`session::CallControl::peerFreeAt`: its end, its announced deaf-after, the guard).
+- **not_before:** after an ACK, `link::replyNotBefore(ack_end, d_receiver)`. After a missing ACK,
+  the later of the window's decision and `replyNotBefore(window.latest + L_ack, d_receiver)`,
+  `L_ack` the ACK's length: an ACK sent at the latest start may have failed its check, and its
+  sender is deaf for its announced deaf-after past its end (CONNECT's retry waits the same way,
+  call_control.cpp's `timeOut`).
+- **rx's expectation:** set when the acceptance changes (Connected, a new call) and at a rung
+  change (the member shape and `W` live in it), never per burst, so rx's epoch holds across the
+  transfer and its copies join. A rung change's new epoch costs nothing: copies join only within
+  one shape.
+
+## The tone ACK
+
+- **Content** (`wire::AckWord`): `group` = the receiver's next expected seq & 0x3F; `frame_mask`
+  bit i = seq next + i held (i < 16); `type` Ack (Nack is reserved); `rung` = rate's command for
+  the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
+  The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
+- **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
+- **When:** `e` = the burst's chirp start + tx's full air length for its rung's shape and `W`
+  (peak control's tail included), the same number on both ends: the sender's is its own burst's
+  end, the receiver's comes from its chirp's evidence (`link::RungCommander::burst`) with the
+  length in its own samples (rx's `heard()` through its clock ratio: 154 samples at 200 ppm over a
+  16 s burst). The rung is the one the burst's chirp mark names (Rung changes). The
+  receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the deaf-after the
+  sender announced, within `kMaxAnswerLateness` after that.
+- **The sender's window:** `link::replyWindow(e, d_me)` =
+  `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
+  the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
+  latest end plus `decisionLag()`; an event with `decoded == false` is "no ACK".
+- **Once per burst:** the 6-bit group cannot tell a current word from one 64 seqs old, so a word
+  counts only as the answer to the burst in flight: the engine gives each burst's ACK window to
+  the sender once, and `link::ArqSender` takes one answer per burst (an ACK, or `onNoAck` when the
+  window decides none) and refuses any word with no burst awaiting one.
+- **The sender reads it:** base = the seq in its outstanding span whose low 6 bits are `group`
+  (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
+  differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
+  retires its frame.
+
+## Timeouts and failure
+
+- **No ACK:** the burst goes again, the same frames (resends are bit-identical; the receiver
+  keeps one copy per seq). The sender never changes rung on its own (Rung changes): v1
+  dropped one after two missing ACKs, which gave the receiver a geometry it could not predict.
+- **A frame fails** after 10 sends at one rung (v1's count; an obeyed rung command restarts it);
+  the transfer fails and the call ends with a Disconnect.
+- **Link lost:** nothing from the peer (no decoded frame, no ACK) for 180 s (v1's bound); the
+  session ends.
+
+## The receiver
+
+- Holds a window of 16 seqs from its next expected seq; delivers in order; a seq already held is
+  a duplicate and is not stored again; a seq below the base is acknowledged again, not delivered.
+- An epoch change from the sender: deliver what is held in order, then re-anchor on the frame
+  marked `epoch_rebase`, acknowledging nothing until it arrives.
+- **File transfer:** the stream's first 8 payload bytes are the file's length and CRC-32C
+  (big-endian); the transfer is complete when that many bytes are delivered and the CRC matches.
+  A name and a transfer id wait for a control frame (later milestone).
+
+## Rung changes
+
+`rate` decides the command from the burst's evidence, on goodput (fading floors are soft: at -8 dB
+on ITU Good rung 2 carries more than rung 1 at 42 % FER); `link` carries it in the ACK. Every
+robust rung's block is the same 480 bits, so a frame already sent resends as it is at the new rung,
+same seq: no epoch change.
+
+The two ends must agree which rung a burst used, or its end (and the ACK's `e`) differs by whole
+slots: 245,760 samples between rung 1 (W 1) and rung 2 (W 3), against a reply window of 72,960
+(Codex on #120). Settled by a mark in the burst's chirp (rx: the chirp mark, its sweep order, read
+whenever the chirp is found, at no air cost):
+
+- **Only the receiver changes the rung.** The sender applies a commanded rung that differs from its
+  own at the next burst it builds, and flips its mark (the parity of its rung changes). It never
+  changes rung on its own: a missed ACK resends with the same rung and mark. The chirp is the
+  burst's most robust part, so a burst whose chirp is found and whose members all fail lets the
+  receiver command the drop itself; one whose chirp is lost would gain nothing from a lower rung.
+- **One command outstanding.** The receiver holds {current, commanded} as {same mark, flipped
+  mark}, so each burst's mark names its likely rung before anything decodes. Every ACK repeats the
+  outstanding command until a member of this call decodes at the commanded rung; only then is it
+  settled and may the receiver command again.
+- **The mark names the rung; e comes from it.** Mac measured the mark (#130): 0 misreads in 4,200
+  found chirps, AWGN, Good and Moderate at -14..-8 dB, and 0 false chirps in 30 min of noise; a
+  weak chirp is missed, not misread. So the ACK keys from the end of the rung the mark names: the
+  sender's own end, whether it applied the command or missed it.
+- **A mark alone settles nothing** (Codex on #123): a command settles on a member of this call
+  decoded at the commanded rung (its CRC is sealed with the call's key). One misread flipped mark
+  then never strands the sender's real retries at the old mark.
+- **An up step nothing decoded at is commanded back** (Mac): a flipped mark with every member
+  failed at a faster rung is taken on the mark's word, and the receiver commands the rung it last
+  settled, a new flip, so nothing deadlocks. Never a third rung: the mark's parity tells only two
+  apart. A misread heals: a sender still at the old rung sends the old mark, which is that
+  command applied.
+- **An obeyed command restarts the send count:** each unacknowledged frame gets a fresh 10 sends,
+  so a fade at the step ends in a command back, not a failed transfer.
+- **A flipped mark with no command outstanding** (a misread, a stale sender) is not answered.
+- **Each call starts at mark 0** and the call's first rung.
+
+## Built (#123)
+
+Pure, on seqs, words and sample times: no audio, no waveform.
+
+- `link::ArqSender` / `ArqReceiver` (`link/arq.hpp`): W slots with repeats, the cumulative word,
+  one answer per burst.
+- `link::cutFile` / `FileAssembler` (`link/file_stream.hpp`).
+- `link::replyNotBefore` / `replyWindow` (`link/turn_timing.hpp`), on `wire/reply_timing.hpp`.
+- `link::SenderTurns` / `planAck` (`link/turns.hpp`): each burst's plan (slots, not_before, rung,
+  mark), its ACK window, its answer; the window per rung from the engine's `WindowRule`.
+- `link::RungCommander` (`link/rung_command.hpp`): one command outstanding, e from the mark,
+  settled by a decoded member, an up step nothing carried commanded back.
+
+## Open
+
+- The engine's wiring: data frames sealed with `wire::packData` under the data key, the rung's
+  shape from `rx::robustDataShape`, the burst rendered by tx with the mark, rx's expectation per
+  mark, the ACK rendered by `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
+- wire's data header without index, count and the turn flag: #129.
+- The PA duty bound (19 s key-down, from v1) measured on a radio.
+- rate's side of the fresh send count: a command restarts it, and the ACKs keep the link-lost
+  timer from firing, so only rate bounds a churn. It holds if rate commands up only on decoded
+  frames (progress) and down only toward the slowest rung (finite); not re-probing an up step at
+  once after one was commanded back is rate's to pin.
+- Turn hand-over (TurnOver/TurnRequest) after a file: M3 sends in one direction.

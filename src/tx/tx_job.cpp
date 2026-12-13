@@ -38,7 +38,7 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak) {
 
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in) {
     std::vector<float> audio = voxLeadIn(lead_in, peak);
-    if (job.burst && !job.frames.empty()) {
+    if (job.shape == TxShape::RobustBurst && !job.frames.empty()) {
         const TxFrame& first = job.frames.front();
         std::vector<std::vector<std::uint8_t>> members;
         members.reserve(job.frames.size());
