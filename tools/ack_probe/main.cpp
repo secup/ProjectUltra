@@ -17,12 +17,14 @@
 // exits 2.
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <exception>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -101,6 +103,17 @@ void printChecks(const NoiseStudy& study) {
                   << std::setprecision(2) << std::ldexp(check.per_window, check.bits) << " |\n";
 }
 
+// A block of at most 8 bytes as one number, first byte highest: two blocks of one size are equal
+// exactly when their numbers are. (Sorting the byte vectors themselves inlines a memcmp that gcc
+// 13 at -O2 flags as an overread, -Wstringop-overread, a known false positive.)
+std::uint64_t packed(std::span<const std::uint8_t> block) {
+    assert(block.size() <= sizeof(std::uint64_t));
+    std::uint64_t value = 0;
+    for (const std::uint8_t byte : block)
+        value = (value << 8U) | byte;
+    return value;
+}
+
 // The candidates per window, and the window's best sync statistic on noise (quantiles).
 void printCandidates(const std::vector<NoiseTrial>& windows) {
     std::uint64_t candidates = 0;
@@ -111,10 +124,13 @@ void printCandidates(const std::vector<NoiseTrial>& windows) {
     for (const NoiseTrial& window : windows) {
         candidates += window.offered.size();
         most = std::max(most, window.offered.size());
-        std::vector<std::vector<std::uint8_t>> unique = window.offered;
+        std::vector<std::uint64_t> unique;
+        unique.reserve(window.offered.size());
+        for (const std::vector<std::uint8_t>& block : window.offered)
+            unique.push_back(packed(block));
         std::ranges::sort(unique);
         distinct += static_cast<std::uint64_t>(
-            std::distance(unique.begin(), std::unique(unique.begin(), unique.end())));
+            std::distance(unique.begin(), std::ranges::unique(unique).begin()));
         syncs.push_back(window.sync);
     }
     const auto per = [&windows](std::uint64_t total) {
