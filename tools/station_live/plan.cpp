@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -171,9 +172,17 @@ bool filesOf(const Options& options, Plan& plan, bool take_calls, std::string& e
             error = "--save-file needs --take-calls 1: only the answerer receives";
             return false;
         }
-        // Opened to append, which truncates nothing: a new path is created empty, an existing
-        // file is left as it is until a file arrives.
-        if (!std::ofstream(save->second, std::ios::binary | std::ios::app)) {
+        // Never over an existing file (Codex on 0ae46f10); writable if its staging file can be
+        // made there, removed at once.
+        std::error_code failed;
+        if (std::filesystem::exists(save->second, failed) || failed) {
+            error = "--save-file: " + save->second + " exists; a received file never replaces one";
+            return false;
+        }
+        const std::string staging = save->second + ".part";
+        const bool writable = static_cast<bool>(std::ofstream(staging, std::ios::binary));
+        std::filesystem::remove(staging, failed);
+        if (!writable) {
             error = "--save-file: cannot write " + save->second;
             return false;
         }
@@ -183,6 +192,40 @@ bool filesOf(const Options& options, Plan& plan, bool take_calls, std::string& e
 }
 
 }  // namespace
+
+bool keepRunning(const Progress& progress, bool past_seconds) {
+    if (progress.sends && (progress.sent || progress.failed)) return false;
+    if (!past_seconds) return true;
+    return progress.connected && (progress.sends || progress.saves);
+}
+
+bool fileDelivered(const Progress& progress) {
+    return !progress.sends || progress.sent;
+}
+
+std::string savedPathOf(const std::string& path, int n) {
+    return n <= 1 ? path : path + "." + std::to_string(n);
+}
+
+bool saveReceived(const std::string& path, const std::vector<std::uint8_t>& bytes) {
+    std::error_code failed;
+    if (std::filesystem::exists(path, failed) || failed) return false;
+    const std::string staging = path + ".part";
+    {
+        std::ofstream out(staging, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        if (!out) {
+            std::filesystem::remove(staging, failed);
+            return false;
+        }
+    }
+    std::filesystem::rename(staging, path, failed);
+    if (!failed) return true;
+    std::filesystem::remove(staging, failed);
+    return false;
+}
 
 std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& error) {
     const std::optional<Options> options = optionsOf(args, error);

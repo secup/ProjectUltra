@@ -12,16 +12,16 @@
 // with --take-calls 1. Unset, each latency is the card's buffering, an estimate: the radio's own
 // (its IF filter, its USB codec) is unknown to the station, as on any rig, and the protocol's
 // guard absorbs it. At the end it stops answering, hangs up, and waits for the Disconnect.
-// A caller with --send-file sends it once connected and ends at its FileSent (printed with the
-// goodput over Connected -> FileSent on the card's clock, transfer_sweep's span) or TransferFailed,
-// not at --seconds; an answerer with --save-file writes each file it receives there.
+// A caller with --send-file sends it once connected and ends at its transfer's end: FileSent
+// (printed with the goodput over Connected -> FileSent on the card's clock, transfer_sweep's
+// span; the run's success), TransferFailed or CallFailed. An answerer with --save-file writes each
+// file it receives, never over another. A connected file run outlives --seconds (keepRunning).
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
-#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -111,11 +111,11 @@ const char* kindName(engine::StationEventKind kind) {
 
 // The events so far, printed; what they say of the call and of its file.
 struct Watch {
-    bool connected = false;
+    Progress progress;
     std::optional<SampleTime> connected_at;  // the first Connected, the goodput's start
     std::size_t file_bytes = 0;              // the file this station sends (0: none)
     const std::string* save_path = nullptr;  // where a received file goes (null: nowhere)
-    bool transfer_over = false;              // the sender's FileSent or TransferFailed
+    int saved = 0;                           // files received so far
     bool save_failed = false;
 
     void poll(engine::StationCore& core) {
@@ -131,8 +131,9 @@ struct Watch {
     void file(engine::StationCore& core, const engine::StationEvent& event) {
         using Kind = engine::StationEventKind;
         if (event.kind == Kind::Connected && !connected_at) connected_at = event.at;
-        if (file_bytes != 0 && (event.kind == Kind::FileSent || event.kind == Kind::TransferFailed))
-            transfer_over = true;
+        progress.sent = progress.sent || event.kind == Kind::FileSent;
+        progress.failed =
+            progress.failed || event.kind == Kind::TransferFailed || event.kind == Kind::CallFailed;
         if (event.kind == Kind::FileSent && connected_at && event.at > *connected_at) {
             const double span = static_cast<double>(event.at - *connected_at) / 48000.0;
             std::cout << "  sent " << file_bytes << " bytes in " << span
@@ -145,12 +146,10 @@ struct Watch {
         if (!core.takeFile(bytes)) return;
         std::cout << "  received " << bytes.size() << " bytes";
         if (save_path != nullptr) {
-            std::ofstream out(*save_path, std::ios::binary | std::ios::trunc);
-            out.write(reinterpret_cast<const char*>(bytes.data()),
-                      static_cast<std::streamsize>(bytes.size()));
-            out.close();
-            save_failed = save_failed || !out;
-            std::cout << (out ? ", saved to " : ", NOT saved to ") << *save_path;
+            const std::string path = savedPathOf(*save_path, ++saved);
+            const bool ok = saveReceived(path, bytes);
+            save_failed = save_failed || !ok;
+            std::cout << (ok ? ", saved to " : ", NOT saved to ") << path;
         }
         std::cout << "\n" << std::flush;
     }
@@ -167,8 +166,8 @@ struct Watch {
         if (event.kind == Kind::TransferFailed)
             std::cout << " (" << endName(event.transfer_end) << ")";
         std::cout << "\n" << std::flush;
-        connected =
-            event.kind == Kind::Connected || (connected && event.kind != Kind::Disconnected);
+        progress.connected = event.kind == Kind::Connected ||
+                             (progress.connected && event.kind != Kind::Disconnected);
     }
 };
 
@@ -241,11 +240,11 @@ class Ears {
     Clock::time_point started_;
 };
 
-// Runs for `seconds`, until the station goes deaf (said the moment it does), or until its own
-// transfer is over. True unless it went deaf.
+// Runs while keepRunning says so (--seconds, or a file run's connected call past it), or until
+// the station goes deaf, said the moment it does. True unless it went deaf.
 bool runFor(Ears& ears, engine::StationCore& core, Watch& watch, double seconds) {
     const auto until = Clock::now() + std::chrono::duration<double>(seconds);
-    while (Clock::now() < until && !watch.transfer_over) {
+    while (keepRunning(watch.progress, Clock::now() >= until)) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);
         const std::string why = ears.deafness();
@@ -294,12 +293,18 @@ int live(const Plan& plan) {
     }
     Ears ears(*card, station.core, plan.card.period_samples);  // its clock from the card's start
     Watch watch;
+    watch.progress.sends = plan.file.has_value();
+    watch.progress.saves = plan.save_path.has_value();
+    bool commanded = true;
     if (plan.file) {
         watch.file_bytes = plan.file->size();
-        (void)station.core.sendFile(*plan.file);  // before the call: sent once it connects
+        commanded = station.core.sendFile(*plan.file);  // before the call: sent once it connects
     }
     if (plan.save_path) watch.save_path = &*plan.save_path;
-    if (plan.call) (void)station.core.call(*plan.call);
+    if (plan.call) commanded = station.core.call(*plan.call) && commanded;
+    // A command the station refused (its queue full) is a run that cannot do what it was asked.
+    watch.progress.failed = watch.progress.failed || (plan.file && !commanded);
+    if (!commanded) std::cerr << "station_live: the station refused a command\n";
     const bool ran = runFor(ears, station.core, watch, plan.seconds);
     // A dropped sample leaves the card running: the drain still sends our Disconnect. A card that
     // stopped running the station's periods can put nothing more on the air.
@@ -312,7 +317,9 @@ int live(const Plan& plan) {
               << "; " << (why.empty() ? "the receiver heard throughout" : why) << "; bad periods "
               << card->badPeriods() << ", dropped samples " << station.core.droppedSamples()
               << "\n";
-    return ran && quiet && why.empty() && !watch.save_failed ? 0 : 1;
+    const bool delivered = fileDelivered(watch.progress);
+    if (!delivered) std::cout << "the file was not delivered (no FileSent)\n";
+    return ran && quiet && why.empty() && !watch.save_failed && delivered && commanded ? 0 : 1;
 }
 
 }  // namespace

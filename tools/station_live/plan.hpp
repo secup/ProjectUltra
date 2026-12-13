@@ -29,6 +29,35 @@ struct Plan {
     std::optional<std::string> save_path;
 };
 
+// A file run's progress, as its events tell it (main.cpp's Watch).
+struct Progress {
+    bool sends = false;      // --send-file
+    bool saves = false;      // --save-file
+    bool connected = false;  // a call is up
+    bool sent = false;       // FileSent
+    bool failed = false;     // the sender's TransferFailed or CallFailed
+};
+
+// Whether the run goes on, `past_seconds` once --seconds has run out. A sender ends at its
+// transfer's end (FileSent, TransferFailed, CallFailed). --seconds bounds the wait for a call; a
+// connected call of a file run outlives it (Codex on 0ae46f10: a 1 KB file at ~50 bps takes longer
+// than the default 120 s), bounded by the engine instead: nothing from the peer for 180 s ends the
+// call (kLinkLostSamples).
+bool keepRunning(const Progress& progress, bool past_seconds);
+
+// A sender's run succeeds only on FileSent (its file acknowledged whole by the peer's link, not a
+// proof of the peer's disk write); any other run as before, on the card and the drain alone.
+bool fileDelivered(const Progress& progress);
+
+// The n-th received file's path (n from 1): the first at `path`, later ones at path.n. A receipt
+// never overwrites: an existing path is refused before any device opens, and a later one that
+// exists at its turn is not written.
+std::string savedPathOf(const std::string& path, int n);
+
+// Writes a received file at `path`, whole or not at all and never over a file: written to
+// path.part, then renamed. False, and nothing left at `path`, when it cannot.
+bool saveReceived(const std::string& path, const std::vector<std::uint8_t>& bytes);
+
 // The largest file --send-file takes: 1 MiB, hours on the air at any rung (the wire's own bound is
 // 4 GiB, the file stream's 32-bit length); a larger one is a wrong path, not a test.
 inline constexpr std::size_t kMaxSendBytes = std::size_t{1} << 20U;

@@ -290,10 +290,15 @@ station_live --self-test
   file, read before any device opens (missing, empty or over 1 MiB exits 2), is handed to the
   station before the call and sent once it connects. Its `FileSent` prints the goodput on
   `transfer_sweep`'s span: the file's bits over `Connected` to `FileSent`, on the card's clock.
-  The run then ends at the transfer's end, `FileSent` or `TransferFailed`, not at `--seconds`.
-  `--save-file PATH`, with `--take-calls 1` only (the answerer receives): the path is opened to
-  append before any device opens (an unwritable one exits 2; a new one is created empty), and each
-  file received is written there whole, its size printed; a failed write exits 1.
+  The run ends at the transfer's end (`FileSent`, `TransferFailed` or `CallFailed`) and exits 0
+  only on `FileSent`: the file acknowledged whole by the peer's link, not a proof of its disk
+  write. `--save-file PATH`, with `--take-calls 1` only (the answerer receives): an existing PATH,
+  or one that cannot be written, exits 2 before any device opens. Each file received is written
+  whole or not at all (to `.part`, then renamed) and never over a file: the first at PATH, later
+  ones at PATH.2, PATH.3 and on; a failed write exits 1.
+- **`--seconds` bounds the wait for a call.** A connected call of a file run outlives it (a 1 KB
+  file at ~50 bps takes longer than the default 120 s): the engine ends a stalled transfer itself,
+  nothing from the peer for 180 s (link lost). A run without a file ends at `--seconds`.
 - **Latency.** Unset, each latency is the card's buffering (3 periods of 10 ms): an estimate.
   The radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and
   the protocol's guard absorbs it.
