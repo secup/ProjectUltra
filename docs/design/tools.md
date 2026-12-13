@@ -145,8 +145,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   the upper skirt below the Nyquist frequency, a length within `kMaxIfFilterTaps`; and taps that
   keep the promise at an odd length from the Kaiser estimate up to twice it). `--snr-db` takes
   -60 to 120 dB, `--dial-hz` -100 to 100 Hz: the SPEC's acquisition range, which is the bound's
-  reason. (Past it, at -1000 Hz, no wideband frame decodes: its band crosses 0 Hz; the 500 Hz
-  band, at 1266-1758 Hz, does not.) Each refusal exits 2 with the usage line, and CTest checks
+  reason. (Past it, at -1000 Hz, the wideband band crosses 0 Hz, and in the tool's wideband
+  fixture no frame decodes; the 500 Hz band, carrier centres 1265.6-1734.4 Hz, does not cross
+  it, a statement about the band only.) Each refusal exits 2 with the usage line, and CTest checks
   the exit code and the output together (`ofdm_fer/expect_exit.cmake`), with the accepted boundaries and
   fractional inputs given back exactly in the row.
 - What it leaves out, so a row is a controlled decoder comparison, the decode chain's ceiling,
