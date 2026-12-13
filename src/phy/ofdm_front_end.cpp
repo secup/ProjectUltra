@@ -142,9 +142,11 @@ void fitPair(const OfdmCells& cells, std::span<const dsp::Complex> lts, double s
         const double across = 0.5 * (weight2 - std::real(std::polar(1.0, -2.0 * angle) * double2));
         reading.residual_sigma_hz =
             std::sqrt(std::max(0.0, across)) / std::abs(sum) * hz_per_radian;
+        // Strictly beyond: significance is evidence of a residual, and a measured 0 is none, even
+        // at an error of 0 (a coherent pair's nonzero rotation is).
         reading.significant =
             std::norm(sum) > kResidualRayleigh * weight2 &&
-            std::abs(reading.residual_hz) >= kResidualSignificance * reading.residual_sigma_hz;
+            std::abs(reading.residual_hz) > kResidualSignificance * reading.residual_sigma_hz;
     } else {
         reading.residual_hz = std::numeric_limits<double>::quiet_NaN();
         reading.residual_sigma_hz = std::numeric_limits<double>::quiet_NaN();

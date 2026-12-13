@@ -66,8 +66,9 @@ std::optional<double> switchedCfo(const ChirpGeometry& geometry, ChirpOrder orde
 // The phantom bound is the CFO a dominant-path switch between the sweeps fakes at the design
 // delay, k tau / 2: 4.8 Hz wideband and 0.5 Hz at 500 Hz. Measured through the detector at 40 dB:
 // the second sweep alone 2 ms (96 samples) late, or early, in both orders and both geometries,
-// reads that far off, the two shifts in opposite senses, within two samples' worth of timing
-// (k / fs each, halved by the pair: 0.05 Hz wideband, 0.005 Hz at 500 Hz).
+// reads that far off, within two samples' worth of timing (k / fs each, halved by the pair:
+// 0.05 Hz wideband, 0.005 Hz at 500 Hz), signed by the order: a late down sweep (UpDown's second)
+// reads +bound, a late up sweep (DownUp's) -bound, and an early one the opposite.
 ULTRA_TEST(aPathSwitchAtTheDesignDelayReadsThePhantomBound) {
     CHECK_NEAR(phantomBoundHz(kWideChirp), 4.8, 1e-12);
     CHECK_NEAR(phantomBoundHz(kNarrowChirp), 0.5, 1e-12);
@@ -81,9 +82,9 @@ ULTRA_TEST(aPathSwitchAtTheDesignDelayReadsThePhantomBound) {
             const std::optional<double> early = switchedCfo(geometry, order, -tau);
             CHECK(late.has_value() && early.has_value());
             if (!late || !early) continue;
-            CHECK_NEAR(std::abs(*late), bound, 2.0 * sample_hz);
-            CHECK_NEAR(std::abs(*early), bound, 2.0 * sample_hz);
-            CHECK(*late * *early < 0.0);
+            const double sign = order == ChirpOrder::UpDown ? 1.0 : -1.0;
+            CHECK_NEAR(*late, sign * bound, 2.0 * sample_hz);
+            CHECK_NEAR(*early, -sign * bound, 2.0 * sample_hz);
         }
     }
 }

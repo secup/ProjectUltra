@@ -115,7 +115,9 @@ struct LtsReading {
     bool rotation_valid = false;
     double residual_hz = std::numeric_limits<double>::quiet_NaN();
     double residual_sigma_hz = std::numeric_limits<double>::quiet_NaN();  // delta method
-    bool significant = false;  // Rayleigh, then kResidualSignificance standard errors
+    // Rayleigh, then |residual| strictly beyond kResidualSignificance standard errors: a measured
+    // 0 is never significant, a coherent pair's nonzero rotation (error 0) always.
+    bool significant = false;
     // Per carrier, with the pair de-rotated by the reading: the mean over the LTS cell (the channel
     // at the pair's centre, noise sigma^2 / 2) and |y1 - y0|^2 / 2, whose mean is
     // sigma^2 + (1 - R_t(stride)) |H|^2 (the fit's lost degree of freedom restored).

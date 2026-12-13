@@ -306,7 +306,9 @@ OfdmCells ltsPair(std::span<const dsp::Complex> lts, std::span<const dsp::Comple
 // a quarter turn reading fs / (4 stride), 10.714 Hz wideband. Its slightly perturbed twin (every
 // carrier 0.01 rad off, alternately: one carrier alone would be weighted out by the refit, its
 // difference the only nonzero one) reads the same within the perturbation, with an error above
-// 0. A coherent 0 is a measured 0. An unheard symbol reads nothing.
+// 0. A coherent 0 is a measured 0, valid and not significant: significance is evidence of a
+// residual, so its test is strict and a 0 at an error of 0 is none. An unheard symbol reads
+// nothing.
 ULTRA_TEST(theLtsRotationsValidityIsApartFromItsError) {
     const double stride = static_cast<double>(symbolSamples(kWideOfdm));
     {
@@ -346,7 +348,7 @@ ULTRA_TEST(theLtsRotationsValidityIsApartFromItsError) {
     {
         const std::vector<dsp::Complex> still(kWideOfdm.carriers, dsp::Complex{1.0F, 0.0F});
         const LtsReading r = readLts(ltsPair(lts, still), lts, stride);
-        CHECK(r.heard && r.rotation_valid);
+        CHECK(r.heard && r.rotation_valid && !r.significant);
         CHECK(r.residual_hz == 0.0 && r.residual_sigma_hz == 0.0);
     }
     {
