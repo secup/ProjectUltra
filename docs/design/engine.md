@@ -94,8 +94,8 @@ then). Every period has the first one's size. One `period()`:
 - a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
   next unconsumed sample: `wire::firstContactAccepts` with the station's hash,
   `wire::infoBlockAccepts` with `pairKey(peer, me)`, or nothing. A chirp found before keeps the
-  acceptance it was found under. A change to a peer's frames (a call begun or answered) opens a
-  session: `RobustReceiver::newSession` from the same sample, so the drift model starts again for
+  acceptance it was found under. A change to a peer's frames (a call begun or answered, or a
+  renewed call: the same peer, another call seq, `CallControl::callSeq`) opens a session: `RobustReceiver::newSession` from the same sample, so the drift model starts again for
   the peer's sound card and no earlier burst teaches it (`engine::applyAcceptance`, on whichever
   thread owns the receiver);
 - a job is taken from session only in the period Playout keys it, so a hang-up or an answer still

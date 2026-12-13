@@ -84,4 +84,25 @@ ULTRA_TEST(aNewPeersAcceptanceStartsTheDriftModelAgain) {
     CHECK(receiver.clockRatio() == 1.0);
 }
 
+ULTRA_TEST(aRenewedCallWithTheSamePeerIsAnotherSession) {
+    // Codex on #133: the peer calls anew while connected; the acceptance stays FromPeer with the
+    // same peer, and only the call's seq tells the engine to open a session.
+    const AcceptanceRequest call{
+        .kind = session::Acceptance::FromPeer, .peer = kPeer, .from = 100, .call_seq = 0x1234};
+    AcceptanceRequest later = call;
+    later.from = 900;  // the same call, a later step
+    CHECK(sameAcceptance(call, later));
+    AcceptanceRequest renewed = later;
+    renewed.call_seq = 0x4321;
+    CHECK(!sameAcceptance(call, renewed));
+    AcceptanceRequest other = call;
+    other.peer = kMe;
+    CHECK(!sameAcceptance(call, other));
+    // Outside a call the seq is stale and means nothing.
+    const AcceptanceRequest idle{.kind = session::Acceptance::FirstContact, .call_seq = 1};
+    AcceptanceRequest idle_later = idle;
+    idle_later.call_seq = 2;
+    CHECK(sameAcceptance(idle, idle_later));
+}
+
 }  // namespace ultra::engine

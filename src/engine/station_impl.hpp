@@ -45,8 +45,13 @@ struct RxItem {
 struct AcceptanceRequest {
     session::Acceptance kind = session::Acceptance::None;
     wire::StationHash peer = wire::kNoStation;
-    SampleTime from = 0;  // the stream sample from which it holds
+    SampleTime from = 0;         // the stream sample from which it holds
+    std::uint16_t call_seq = 0;  // FromPeer: the call's seq, with the peer its identity
 };
+
+// Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
+// call's seq too (a renewed call keeps both of the others).
+bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
 
 // An operator command, carried out in the order given.
 struct Command {
@@ -87,9 +92,8 @@ struct StationCore::Impl {
     std::vector<rx::RobustShape> shapes;
     rx::RobustReceiver receiver;
     std::unique_ptr<session::CallControl> calls;  // built once the period size is known
-    session::Acceptance acceptance = session::Acceptance::None;
-    wire::StationHash acceptance_peer = wire::kNoStation;
-    SampleTime period_size = 0;  // the first period's; every period has it
+    AcceptanceRequest applied{};                  // the acceptance last handed to the receiver
+    SampleTime period_size = 0;                   // the first period's; every period has it
 
     audio::SpscQueue<Command> commands{64};           // frontend -> control
     audio::SpscQueue<StationEvent> events_out{4096};  // control -> frontend

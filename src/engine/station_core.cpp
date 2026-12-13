@@ -72,6 +72,11 @@ StationCore::Impl::Impl(const StationSettings& s)
       shapes(controlShapes()),
       receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)) {}
 
+bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
+    if (a.kind != b.kind || a.peer != b.peer) return false;
+    return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
+}
+
 void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
                      wire::StationHash me) {
     receiver.setAcceptance(acceptanceFor(request.kind, me, request.peer), request.from);
@@ -171,17 +176,17 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
 // hands it to the receiver thread, which applies it from its next push. Every chirp starting from
 // there is judged by the new acceptance, every earlier one by the acceptance it was found under.
 void StationCore::Impl::followAcceptance(SampleTime from) {
-    const session::Acceptance kind = calls->acceptance();
-    const wire::StationHash peer = calls->peer();
-    if (kind == acceptance && peer == acceptance_peer) return;
-    const AcceptanceRequest request{kind, peer, from};
+    const AcceptanceRequest request{.kind = calls->acceptance(),
+                                    .peer = calls->peer(),
+                                    .from = from,
+                                    .call_seq = calls->callSeq()};
+    if (sameAcceptance(request, applied)) return;
     if (settings.threading == Threading::Inline) {
         applyAcceptance(receiver, request, me);
     } else if (!acceptance_out.tryPush(AcceptanceRequest{request})) {
         return;  // the receiver is behind: the next step tries again
     }
-    acceptance = kind;
-    acceptance_peer = peer;
+    applied = request;
 }
 
 // Whether Playout, which keys in the last period that still lets the frames start on time, keys a
