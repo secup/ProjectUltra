@@ -6,12 +6,20 @@
 
 namespace ultra::link {
 
+SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for)
+    : arq_(arq), timing_(timing), rung_(first), window_for_(std::move(window_for)) {
+    arq_.setWindow(window_for_(rung_));
+}
+
 std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
     if (arq_.awaitingAck() || arq_.done() || arq_.failed()) return std::nullopt;
     std::vector<std::uint16_t> seqs = arq_.nextBurst();
     if (seqs.empty()) return std::nullopt;
     window_.reset();
-    return BurstPlan{.seqs = std::move(seqs), .not_before = std::max(now, free_at_)};
+    return BurstPlan{.seqs = std::move(seqs),
+                     .not_before = std::max(now, free_at_),
+                     .rung = rung_,
+                     .mark = mark_};
 }
 
 ReplyWindow SenderTurns::sent(SampleTime end) {
@@ -22,8 +30,16 @@ ReplyWindow SenderTurns::sent(SampleTime end) {
 
 void SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     if (!arq_.awaitingAck()) return;  // no window open: another window's event, or a duplicate
-    if (!arq_.onAck(word)) arq_.onNoAck();  // unusable: the window is closed all the same
     free_at_ = replyNotBefore(ack_end, timing_.peer_deaf_after);
+    if (!arq_.onAck(word)) {
+        arq_.onNoAck();  // unusable: the window is closed all the same
+        return;
+    }
+    if (word.rung != kNoRung && word.rung != rung_) {
+        rung_ = word.rung;
+        mark_ = !mark_;
+        arq_.setWindow(window_for_(rung_));
+    }
 }
 
 void SenderTurns::missed(SampleTime ack_samples) {
