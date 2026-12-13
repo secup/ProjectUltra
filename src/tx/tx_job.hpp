@@ -21,16 +21,23 @@ struct TxFrame {
     std::size_t air_bits;
 };
 
+// How a job's frames reach the air. Each shape is one waveform's: an OFDM burst (M5) is a shape
+// of its own, never a flag on these.
+enum class TxShape : std::uint8_t {
+    // Back to back, each a robust frame with its own chirp (control frames, each found alone).
+    RobustFrames,
+    // One robust burst: one chirp, then every frame as a member at its place (robustBurst), so
+    // every frame shares one modulation and one air_bits. Link's data.
+    RobustBurst,
+};
+
 struct TxJob {
     // The first sample of the frames may not reach the air before this, on the station's clock:
     // a reply waits for the peer to hear again, a retry for its back-off. 0: as soon as the
     // channel allows.
     SampleTime not_before = 0;
     std::vector<TxFrame> frames;
-    // false: the frames go back to back, each a robust frame with its own chirp (control frames,
-    // each found alone). true: one burst, one chirp then every frame as a member at its place
-    // (robustBurst), so every frame shares one modulation and one air_bits. Link sets it for data.
-    bool burst = false;
+    TxShape shape = TxShape::RobustFrames;
 };
 
 // What keys a VOX radio before the frames: a 1500 Hz tone at `peak`, `samples` long, with 5 ms

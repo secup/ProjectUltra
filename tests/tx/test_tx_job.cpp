@@ -37,7 +37,7 @@ ULTRA_TEST(aJobIsItsFramesBackToBack) {
 ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
     const std::size_t bits = phy::robustAirBits(Modulation::Dqpsk, 648);
     TxJob job;
-    job.burst = true;
+    job.shape = TxShape::RobustBurst;
     std::vector<std::vector<std::uint8_t>> members;
     for (const std::uint8_t fill : {std::uint8_t{0x3C}, std::uint8_t{0xA5}, std::uint8_t{0x0F}}) {
         members.emplace_back(bits / 8, fill);
@@ -51,7 +51,7 @@ ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
     const std::vector<float> with_lead_in = renderJob(job, 0.5, 960);
     CHECK(with_lead_in.size() == expected.size() + 960);
     CHECK(std::equal(expected.begin(), expected.end(), with_lead_in.begin() + 960));
-    job.burst = false;
+    job.shape = TxShape::RobustFrames;
     std::vector<float> chirped;
     for (const std::vector<std::uint8_t>& member : members) {
         const std::vector<float> one = robustFrame(Modulation::Dqpsk, member, bits, 0.5);

@@ -10,10 +10,16 @@ robust receiver; OFDM members (M4) join the same steps.
 ## Interface (M2)
 
 - `rx/rx_event.hpp`:
-  - `FrameEvidence {start, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength}`, one per
-    demodulated frame, decoded or not; `carrier_snr_db` is -inf when no payload symbol was heard;
-  - `RxEvent {kind, modulation, code, info, evidence, outcome}`, kind `FrameDecoded` or
-    `FrameFailed`.
+  - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength}`, one
+    per demodulated frame, decoded or not; `end` is one past the frame's last symbol in the
+    stream (a member's own place; a failed frame as the shape its event reports), as the
+    receiver's card heard it: the frame's, not the burst's end on the air (Bursts, below);
+    `carrier_snr_db` is -inf when no payload symbol was heard;
+  - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last}`, kind
+    `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
+    burst's last place), the one link answers a burst on.
+- `rx/data_shape.hpp`: `robustDataShape(rung)`, a data frame's shape on a robust rung
+  (`kDataInfoBits` = 480 at the rung's rate; Data shapes, below).
 - `rx/robust_receiver.hpp`: `RobustShape {modulation, code}`, a frame the receiver may meet after
   a chirp; `Acceptance`, what a decoded block must pass (a value: wire's key check, or the
   first-contact check, captured with its key); `RobustReceiver(geometry, shapes, accepts)`;
@@ -115,12 +121,44 @@ cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in th
   inside any longer frame's span: the first frame is reported lost at once and the members follow
   in order. Until one does they wait for the first frame's verdict: decoded as a longer frame,
   they lay inside it and are dropped with their held readings.
-- **One event per member, in order,** with its index (`RxEvent::member`) and the chirp's shared
-  evidence, the carrier SNR its own. rx reads every place up to the window: a burst shorter than
-  the window leaves places with no signal, reported `FrameFailed` with their carrier SNR, and link,
-  which knows the burst's count from any decoded member's header, judges them. A threshold on
-  energy would end a burst at a member lost in a fade.
+- **One event per member, in order,** with its index (`RxEvent::member`), the chirp's shared
+  evidence, the carrier SNR and end its own. rx reads every place up to the window and marks the
+  last place's event `last`: it closes the burst's evidence, and link answers the burst on it.
+  It is not the burst's end on the air: `evidence.end` is the reported shape's last symbol,
+  without the peak-control tail, and on a burst no member of which decoded that shape is the best
+  reading's (a rung-2 reading on a faded rung-1 burst of one ends 245,760 samples early: Codex).
+  link computes the end from the chirp, `evidence.start` plus `heard()` of
+  `tx::robustBurstSamples` for the rung the mark names, the length the sender rendered (link.md).
+  A sender fills
+  every place (link.md: places past its due frames repeat its oldest unacknowledged ones), so a
+  place with no signal is a lost frame, reported `FrameFailed` with its carrier SNR. A threshold
+  on energy would end a burst at a member lost in a fade.
 - **A member holds the channel** as a decoded frame does (below).
+
+## Data shapes (M3)
+
+One 480-bit information block (60 bytes, wire's data frame) on every robust rung, at the rung's
+code rate (`robustDataShape`), so a frame cut for one rung is resent at any other as it is:
+
+| Rung | Modulation, rate | Shape {info, air} | Symbols | Frame |
+| --- | --- | --- | --- | --- |
+| 1 | 16-FSK R1/4 | {480, 1920} | 480 | 10.24 s |
+| 2 | 16-FSK R1/2 | {480, 960} | 240 | 5.12 s |
+| 3 | DQPSK R1/4 | {480, 1920} | 121 (8 carriers x 2 bits, and the reference) | 2.58 s |
+
+Member FER through this receiver (bursts of three; rung 1 alone, one member fits 19 s), 30 to 60
+seeds per point, channel SNR, a 37 Hz dial, measured 2026-12-12 with a scratch probe over the
+tests' air (`tests/rx/air.hpp`):
+
+| Rung | AWGN | ITU Good |
+| --- | --- | --- |
+| 1 | 0 % at -12 and -11 dB; 98 % at -13 | 58 % at -12, 42 % at -11, 28 % at -10, 5 % at -8 |
+| 2 | 0 % at -10 and -9 dB; 13 % at -10.5, 76 % at -11, 100 % at -11.5 | 63 % at -10, 52 % at -9, 42 % at -8, 31 % at -7, 16 % at -6, 8 % at -4 |
+| 3 | 0 % at -3 dB; 57 % at -4, 100 % at -5 | 32 % at -2, 18 % at 0, 7 % at 2, 3 % at 4 |
+
+v1's -10 dB (its file-transfer bar, 41.8 bps) is -9.3 dB on this scale: rung 2 holds there on
+AWGN, three frames of 52 payload bytes a 19.6 s turn (about 64 bps). On fading the FER falls slowly with SNR,
+so rate chooses on goodput, joined copies included, never on an FER bar.
 
 ## Drift (M3)
 
@@ -399,6 +437,15 @@ shapes tried) gives the events, bytes and pushes of the same expectation set bef
 lone to three places, three to one, a burst to none, another member shape (four fail when a
 re-target keeps the burst's places from detection); set after the first shape was tried, it
 leaves the chirp alone.
+`tests/rx/test_receiver_ends.cpp`: a lone DBPSK frame, a DQPSK burst of three and one whose first
+member is silenced, under a window of four at 10 dB: every event's `end` is its frame's within 2
+samples (a member's own place, the empty fourth place, the lost first member as the shape it is
+reported as); each chirp's final event, and no other, is marked `last` (the lone frame's, each
+burst's fourth place, read ahead or not), whole and in 777-sample pushes, and with no burst
+expectation each frame alone. A burst of one whose member is lost: one failed event, `last`, with
+its chirp's start within 1.5 samples (link's end of the burst is counted from it).
+`tests/rx/test_data_shape.cpp`: every robust rung's data shape is a code fec builds, in whole
+symbols, at exactly the rung's rate, with the table's sizes and lengths.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,
