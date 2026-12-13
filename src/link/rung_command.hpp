@@ -56,7 +56,7 @@ class RungCommander {
                                     std::optional<RungCode> decoded_at);
 
     // The ACK's rung word: the outstanding command, or kNoRung. Never the rung the commander holds
-    // as the sender's: a sender hearing its own rung commanded knows its last flip went unseen.
+    // as the sender's: a sender hearing its own rung commanded knows the two ends disagree.
     RungCode ackRung() const { return outstanding_.value_or(kNoRung); }
     RungCode current() const { return current_; }
     bool mark() const { return mark_; }

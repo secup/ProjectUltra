@@ -109,12 +109,14 @@ what the receiver and the sender know on the air (review on #120):
   whose rung is two changes from the sender's (a lost command, then misreads) keys every ACK from
   the wrong end, and no command can reach the sender. One lost ACK is ARQ's; a word heard, even
   one that carries nothing, restarts the count; an unusable word counts as unheard, and so does
-  a word commanding the sender's own rung: a receiver that tracks the sender never sends one
-  (after a command it settles, commands back or adopts with none), so the word says the receiver
-  missed the sender's last flip and keyed it from another rung's end, inside the window only by
-  the overlap of two rungs' windows (Codex on #137: rungs 2 and 3 end 6,144 samples apart, the
-  window is 73,440 wide). Counted as heard, those words held a sender at a rung that did not
-  carry until its sends ran out.
+  a word commanding the sender's own rung: a receiver never commands the rung it holds the
+  sender at (Codex verified the invariant on #137), so the word says the two ends disagree about
+  the sender's rung, and that it was keyed from another rung's end, inside the window only by
+  the overlap of two rungs' windows (rungs 2 and 3 end 6,144 samples apart, the window is 72,960
+  wide). It does not say which reading was wrong: a lost up-command and then a misread mark make
+  a working link step down one rung (rate's to win back; `aStaleCommandCanStepAWorkingLinkDown`).
+  Counted as heard, those words held a sender at a rung that did not carry until its sends ran
+  out.
 - **A frame fails** after 10 sends at one rung (v1's count; an obeyed rung command restarts it);
   the transfer fails and the call ends with a Disconnect.
 - **Link lost:** nothing from the peer (no decoded frame, no ACK) for 180 s (v1's bound); the

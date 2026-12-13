@@ -211,6 +211,33 @@ ULTRA_TEST(anInvertedParityOnOneRungDoesNotHoldTheSender) {
     CHECK(commander.ackRung() == kRung1 && !commander.mark());
 }
 
+ULTRA_TEST(aRestoredRungCarriesNoStaleCommand) {
+    // Codex on #137: a commanded down step (its restore the command), confirmed; a flip with no
+    // command adopts 3 (its restore none); a flip back, decoded at 2 or not, ends at 2/1 with no
+    // command and 3 on the other mark: the command the first step restored never comes back.
+    for (const std::optional<RungCode> back : {std::optional{kRung2}, kNothing}) {
+        link::RungCommander commander(kRung3, lengthOf);
+        commander.want(kRung2);
+        commander.burst(0, true, kNothing);
+        commander.burst(0, true, kNothing);  // confirmed
+        CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung3));
+        CHECK(commander.current() == kRung3 && commander.provisional());
+        CHECK(commander.burst(0, true, back) == lengthOf(kRung2));
+        CHECK(commander.current() == kRung2 && commander.mark() && !commander.provisional());
+        CHECK(commander.ackRung() == kNoRung && commander.rungFor(false) == kRung3);
+    }
+}
+
+ULTRA_TEST(aDecodeElsewhereDropsAProvisionalStepsCommand) {
+    // A provisional 3 -> 2 and then a flipped decode at 1: the sender is at 1, and the step's
+    // command (2) is not restored.
+    link::RungCommander commander(kRung3, lengthOf);
+    commander.want(kRung2);
+    commander.burst(0, true, kNothing);
+    CHECK(commander.burst(0, false, kRung1) == lengthOf(kRung1));
+    CHECK(commander.current() == kRung1 && !commander.mark() && commander.ackRung() == kNoRung);
+}
+
 ULTRA_TEST(noRungIsNoEvidence) {
     link::RungCommander commander(kRung2, lengthOf);
     CHECK(commander.burst(0, false, kNoRung) == lengthOf(kRung2));

@@ -42,9 +42,10 @@ void SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         return;
     }
     if (word.rung == rung_) {
-        // Our own rung commanded: the receiver never saw our last flip, so it keys from another
-        // rung's end and this word landed in our window by the overlap of two rungs' windows
-        // (Codex on #137). No command will reach us: as unheard. Its mask still counted.
+        // Our own rung commanded: the receiver holds us at another rung (a tracking receiver never
+        // commands the sender's rung), keyed this word from that rung's end, and it landed in our
+        // window by the overlap of two rungs' windows (Codex on #137). As unheard; its mask still
+        // counted.
         unheard();
         return;
     }
