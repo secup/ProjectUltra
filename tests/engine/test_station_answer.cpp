@@ -136,7 +136,7 @@ ULTRA_TEST(aReleaseAtTheCursorPutsTheFirstKeyAPeriodLater) {
     CHECK(nextAnswer(acks, ptt(), playout, kThreads) == AnswerStep::Key);
     CHECK(acks.size() == 1 && acks.front().not_before == dueAtTheCursor() + kPeriod);
     // With no release, the first stays.
-    audio::Playout fresh(ptt(), 2);
+    const audio::Playout fresh(ptt(), 2);
     std::deque<AckJob> kept{ackDue(dueAtTheCursor())};
     CHECK(nextAnswer(kept, ptt(), fresh, kThreads) == AnswerStep::Key && kept.size() == 1);
 }
@@ -154,7 +154,7 @@ ULTRA_TEST(lateAnswersGoBeforePlayoutIsAskedAndTheNextWaitsForIt) {
     std::deque<AckJob> acks{stale_close, ackDue(earliest - 2), close};
     CHECK(nextAnswer(acks, ptt(), busy, kInline) == AnswerStep::Wait);
     CHECK(acks.size() == 1 && acks.front().word.type == wire::AckType::Close);
-    audio::Playout free(ptt(), 2);
+    const audio::Playout free(ptt(), 2);
     CHECK(nextAnswer(acks, ptt(), free, kInline) == AnswerStep::Key && acks.size() == 1);
     // All expired and busy: the queue empties all the same.
     std::deque<AckJob> stale{ackDue(earliest - 1), stale_close};
