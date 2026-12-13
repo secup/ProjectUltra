@@ -54,9 +54,13 @@ bool fileDelivered(const Progress& progress);
 // exists at its turn is not written.
 std::string savedPathOf(const std::string& path, int n);
 
-// Writes a received file at `path`, whole or not at all and never over a file: written to
-// path.part, then renamed. False, and nothing left at `path`, when it cannot.
-bool saveReceived(const std::string& path, const std::vector<std::uint8_t>& bytes);
+// Writes a received file at `path`, never over a file: created new at path.part (refused if
+// anything is there, and then nothing is touched), written whole, closed, then hard-linked to
+// `path`, which fails if anything is there, in the one step that would make it; the staging file
+// removed after. KeptStaged: written whole but not published (a file reached `path` meanwhile),
+// left at path.part rather than lost. NotWritten: nothing of it remains.
+enum class SaveResult : std::uint8_t { Saved, KeptStaged, NotWritten };
+SaveResult saveReceived(const std::string& path, const std::vector<std::uint8_t>& bytes);
 
 // The largest file --send-file takes: 1 MiB, hours on the air at any rung (the wire's own bound is
 // 4 GiB, the file stream's 32-bit length); a larger one is a wrong path, not a test.

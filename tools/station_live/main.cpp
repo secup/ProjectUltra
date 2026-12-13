@@ -147,9 +147,13 @@ struct Watch {
         std::cout << "  received " << bytes.size() << " bytes";
         if (save_path != nullptr) {
             const std::string path = savedPathOf(*save_path, ++saved);
-            const bool ok = saveReceived(path, bytes);
-            save_failed = save_failed || !ok;
-            std::cout << (ok ? ", saved to " : ", NOT saved to ") << path;
+            const SaveResult result = saveReceived(path, bytes);
+            save_failed = save_failed || result != SaveResult::Saved;
+            if (result == SaveResult::Saved) std::cout << ", saved to " << path;
+            if (result == SaveResult::KeptStaged)
+                std::cout << ", NOT saved to " << path << " (a file is there): kept at " << path
+                          << ".part";
+            if (result == SaveResult::NotWritten) std::cout << ", NOT saved to " << path;
         }
         std::cout << "\n" << std::flush;
     }

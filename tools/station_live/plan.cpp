@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -157,6 +158,50 @@ std::optional<std::vector<std::uint8_t>> fileOf(const std::string& path, std::st
     return bytes;
 }
 
+// Creates `path` to write, failing if anything is there: never opens, truncates or removes what
+// another made (fopen's "x", C11 and POSIX; MSVC's fopen_s takes it too).
+std::FILE* createNew(const std::string& path) {
+#ifdef _MSC_VER
+    std::FILE* file = nullptr;
+    return fopen_s(&file, path.c_str(), "wbx") == 0 ? file : nullptr;
+#else
+    return std::fopen(path.c_str(), "wbx");
+#endif
+}
+
+// Writes `bytes` to a file createNew made, and closes it; false if any of it failed.
+bool writeAndClose(std::FILE* file, const std::vector<std::uint8_t>& bytes) {
+    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    return std::fclose(file) == 0 && written;
+}
+
+// --save-file's path, tried as a receipt will use it: its staging file created new, then linked
+// to the path itself (which fails if anything is there), both removed again - they are this
+// probe's own. Refused: an existing path or staging file, an unwritable directory, or one whose
+// filesystem has no hard links (FAT): a receipt could not be published there.
+bool probeSave(const std::string& path, std::string& error) {
+    const std::string staging = path + ".part";
+    std::FILE* probe = createNew(staging);
+    if (probe == nullptr) {
+        error = "--save-file: cannot create " + staging +
+                " (it exists, or the directory is not writable)";
+        return false;
+    }
+    std::error_code failed;
+    const bool closed = std::fclose(probe) == 0;
+    std::filesystem::create_hard_link(staging, path, failed);
+    const bool linked = !failed;
+    if (linked) std::filesystem::remove(path, failed);
+    std::filesystem::remove(staging, failed);
+    if (!closed || !linked) {
+        error = "--save-file: " + path +
+                " exists, or its filesystem cannot publish a file without replacing one (no hard "
+                "links)";
+        return false;
+    }
+    return true;
+}
+
 // --send-file and --save-file, each with the role that uses it, checked before any device opens.
 bool filesOf(const Options& options, Plan& plan, bool take_calls, std::string& error) {
     if (const auto send = options.find("send-file"); send != options.end()) {
@@ -172,20 +217,9 @@ bool filesOf(const Options& options, Plan& plan, bool take_calls, std::string& e
             error = "--save-file needs --take-calls 1: only the answerer receives";
             return false;
         }
-        // Never over an existing file (Codex on 0ae46f10); writable if its staging file can be
-        // made there, removed at once.
-        std::error_code failed;
-        if (std::filesystem::exists(save->second, failed) || failed) {
-            error = "--save-file: " + save->second + " exists; a received file never replaces one";
-            return false;
-        }
-        const std::string staging = save->second + ".part";
-        const bool writable = static_cast<bool>(std::ofstream(staging, std::ios::binary));
-        std::filesystem::remove(staging, failed);
-        if (!writable) {
-            error = "--save-file: cannot write " + save->second;
-            return false;
-        }
+        // Never over a file, nor over its staging file (Codex on 0ae46f10 and 91f5e87c): the
+        // probe makes both the way a receipt will, and removes only what it made.
+        if (!probeSave(save->second, error)) return false;
         plan.save_path = save->second;
     }
     return true;
@@ -207,24 +241,21 @@ std::string savedPathOf(const std::string& path, int n) {
     return n <= 1 ? path : path + "." + std::to_string(n);
 }
 
-bool saveReceived(const std::string& path, const std::vector<std::uint8_t>& bytes) {
-    std::error_code failed;
-    if (std::filesystem::exists(path, failed) || failed) return false;
+SaveResult saveReceived(const std::string& path, const std::vector<std::uint8_t>& bytes) {
     const std::string staging = path + ".part";
-    {
-        std::ofstream out(staging, std::ios::binary | std::ios::trunc);
-        out.write(reinterpret_cast<const char*>(bytes.data()),
-                  static_cast<std::streamsize>(bytes.size()));
-        out.close();
-        if (!out) {
-            std::filesystem::remove(staging, failed);
-            return false;
-        }
+    std::FILE* file = createNew(staging);
+    if (file == nullptr) return SaveResult::NotWritten;  // nothing of ours to remove
+    std::error_code failed;
+    if (!writeAndClose(file, bytes)) {
+        std::filesystem::remove(staging, failed);  // ours, and incomplete
+        return SaveResult::NotWritten;
     }
-    std::filesystem::rename(staging, path, failed);
-    if (!failed) return true;
+    // A hard link fails if anything is at `path`, in the one step that would make it: a file
+    // created there meanwhile is never replaced, as a rename would.
+    std::filesystem::create_hard_link(staging, path, failed);
+    if (failed) return SaveResult::KeptStaged;  // whole, ours, left at path.part
     std::filesystem::remove(staging, failed);
-    return false;
+    return SaveResult::Saved;
 }
 
 std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& error) {

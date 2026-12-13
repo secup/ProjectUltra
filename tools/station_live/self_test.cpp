@@ -56,6 +56,58 @@ void runs() {
            "each received file its own path");
 }
 
+// Received files (saveReceived) in the test's directory: never over a file, nor over a staging
+// file another left (Codex on 91f5e87c).
+void saves(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    std::error_code failed;
+    const std::string saved = (dir / "saved.bin").string();
+    const std::string nowhere = (dir / "no_such_dir" / "saved.bin").string();
+    const auto bytes_of = [](const std::string& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), {});
+    };
+    const std::vector<std::uint8_t> first{0x00, 0xFF, 0x0A};
+    const std::vector<std::uint8_t> second{0x0D, 0x0A, 0x00, 0x80};
+    const std::vector<std::uint8_t> sentinel{'k', 'e', 'e', 'p'};
+    const auto seed = [&](const std::string& path) {
+        std::ofstream(path, std::ios::binary)
+            .write(reinterpret_cast<const char*>(sentinel.data()),
+                   static_cast<std::streamsize>(sentinel.size()));
+    };
+    seed(saved + ".part");
+    expect(refused({"--me", "W1AW", "--take-calls", "1", "--save-file", saved}),
+           "--save-file refused over another's staging file");
+    expect(saveReceived(saved, first) == SaveResult::NotWritten && !fs::exists(saved),
+           "a receipt refused over another's staging file");
+    expect(bytes_of(saved + ".part") == sentinel, "another's staging file survives both");
+    fs::remove(saved + ".part", failed);
+    seed(savedPathOf(saved, 2) + ".part");
+    expect(saveReceived(savedPathOf(saved, 2), second) == SaveResult::NotWritten &&
+               bytes_of(savedPathOf(saved, 2) + ".part") == sentinel,
+           "a numbered receipt refused over another's staging file, which survives");
+    fs::remove(savedPathOf(saved, 2) + ".part", failed);
+    fs::create_directory(saved + ".part", failed);
+    expect(
+        saveReceived(saved, first) == SaveResult::NotWritten && fs::is_directory(saved + ".part"),
+        "a directory at the staging name survives");
+    fs::remove(saved + ".part", failed);
+    expect(saveReceived(saved, first) == SaveResult::Saved && !fs::exists(saved + ".part"),
+           "a received file saved, its staging file gone");
+    // Published only where nothing is: a file at the path (as one made while this one was
+    // written) is never replaced, and this one is kept staged, whole.
+    expect(saveReceived(saved, second) == SaveResult::KeptStaged, "never over a file");
+    expect(bytes_of(saved) == first && bytes_of(saved + ".part") == second,
+           "the first intact, the second kept whole at .part");
+    fs::remove(saved + ".part", failed);
+    expect(saveReceived(savedPathOf(saved, 2), second) == SaveResult::Saved &&
+               bytes_of(savedPathOf(saved, 2)) == second,
+           "the second at its own path, binary bytes as received");
+    expect(saveReceived(nowhere, first) == SaveResult::NotWritten && !fs::exists(nowhere) &&
+               !fs::exists(nowhere + ".part"),
+           "an unwritable path leaves nothing");
+}
+
 // --send-file and --save-file, in a directory of the test's own (Codex on 0ae46f10: never on
 // shared names), removed with all it holds.
 void files() {
@@ -86,27 +138,13 @@ void files() {
            "--send-file of an empty file");
     const auto saver = planOf({"--me", "W1AW", "--take-calls", "1", "--save-file", saved}, error);
     expect(saver && saver->save_path == saved, "--save-file with --take-calls 1");
-    expect(!fs::exists(saved) && !fs::exists(saved + ".part"), "the check leaves no file behind");
     expect(refused({"--me", "W1AW", "--save-file", saved}), "--save-file without --take-calls 1");
     expect(refused({"--me", "W1AW", "--take-calls", "1", "--save-file", nowhere}),
            "--save-file to an unwritable path");
     expect(refused({"--me", "W1AW", "--take-calls", "1", "--save-file", sent}),
            "--save-file over an existing file");
-    // A received file never replaces one: the sentinel survives, and a failed write leaves
-    // nothing behind.
-    const std::vector<std::uint8_t> first{0x00, 0xFF, 0x0A};
-    const std::vector<std::uint8_t> second{0x0D, 0x0A, 0x00, 0x80};
-    expect(saveReceived(saved, first), "a received file saved");
-    expect(!saveReceived(saved, second), "a second file refused at the first's path");
-    expect(saveReceived(savedPathOf(saved, 2), second), "the second at its own path");
-    const auto bytes_of = [](const std::string& path) {
-        std::ifstream in(path, std::ios::binary);
-        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), {});
-    };
-    expect(bytes_of(saved) == first && bytes_of(savedPathOf(saved, 2)) == second,
-           "each file whole, binary bytes as received");
-    expect(!saveReceived(nowhere, first) && !fs::exists(nowhere) && !fs::exists(nowhere + ".part"),
-           "a failed write leaves nothing");
+    expect(!fs::exists(saved) && !fs::exists(saved + ".part"), "the probe leaves nothing behind");
+    saves(dir);
     fs::remove_all(dir, failed);
 }
 
