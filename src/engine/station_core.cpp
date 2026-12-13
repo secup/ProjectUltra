@@ -333,15 +333,16 @@ bool StationCore::Impl::command(const Command& given) {
 }
 
 bool StationCore::call(const wire::Callsign& to) {
-    return impl_->command(Command{Command::Kind::Call, to});
+    return impl_->command(Command{Command::Kind::Call, to, {}});
 }
 
 bool StationCore::hangUp() {
-    return impl_->command(Command{Command::Kind::HangUp, {}});
+    return impl_->command(Command{Command::Kind::HangUp, {}, {}});
 }
 
 bool StationCore::takeCalls(bool on) {
-    return impl_->command(Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}});
+    return impl_->command(
+        Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}, {}});
 }
 
 bool StationCore::sendFile(std::vector<std::uint8_t> file) {

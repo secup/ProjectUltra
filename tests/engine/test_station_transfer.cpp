@@ -20,7 +20,8 @@ namespace {
 
 constexpr std::size_t kPeriod = 480;
 constexpr double kPathGain = 0.2;
-constexpr double kNoise = 0.002;
+constexpr double kQuiet = 0.002;
+constexpr double kNoisy = 0.8;
 constexpr double kMonitorGain = 0.5;
 
 wire::Callsign callsignOf(const char* text) {
@@ -58,12 +59,12 @@ struct Station {
         return t >= 0 && u < air.size() ? air[u] : 0.0F;
     }
 
-    void capture(const Station& peer, SampleTime at, std::uint64_t& noise) {
+    void capture(const Station& peer, SampleTime at, std::uint64_t& noise, double level) {
         for (std::size_t i = 0; i < kPeriod; ++i) {
             const SampleTime t = at + static_cast<SampleTime>(i) - keying.input_latency;
             const double r = static_cast<double>(splitmix64Next(noise) >> 11) * 0x1.0p-53 - 0.5;
             heard[i] = static_cast<float>(kPathGain * peer.airAt(t) + kMonitorGain * airAt(t) +
-                                          kNoise * std::sqrt(12.0) * r);
+                                          level * std::sqrt(12.0) * r);
         }
     }
 
@@ -94,15 +95,16 @@ std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
     return file;
 }
 
-// Runs both until each has seen its last event or `seconds` pass; returns the seconds run.
-double run(Station& a, Station& b, double seconds) {
-    std::uint64_t noise_a = 11;
-    std::uint64_t noise_b = 22;
+// Runs both until each has seen its last event or `seconds` pass; returns the seconds run. `level`:
+// the noise's RMS at each capture, the peer heard at kPathGain.
+double run(Station& a, Station& b, double seconds, double level = kQuiet, std::uint64_t seed = 0) {
+    std::uint64_t noise_a = 11 + seed;
+    std::uint64_t noise_b = 22 + seed;
     const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
     for (std::size_t p = 0; p < periods; ++p) {
         const auto at = static_cast<SampleTime>(p * kPeriod);
-        a.capture(b, at, noise_a);
-        b.capture(a, at, noise_b);
+        a.capture(b, at, noise_a, level);
+        b.capture(a, at, noise_b, level);
         a.transmit(at, a.core.period(a.heard, a.played));
         b.transmit(at, b.core.period(b.heard, b.played));
         a.poll();
@@ -132,6 +134,24 @@ ULTRA_TEST(aFileCrossesACleanChannel) {
     CHECK(b.core.takeFile(received) && received == file);
     CHECK(b.saw(StationEventKind::Disconnected));  // A hung up once its file was acknowledged
     CHECK(took < 400.0);
+}
+
+ULTRA_TEST(aFileCrossesANoisyChannelOnTheBottomRung) {
+    // Noise that holds the rate on 16-FSK, small bursts (an occasional frame lost): the file goes
+    // over many turns and still arrives whole. Seeds 1-6 all pass at this level; at 1.5x
+    // it the handshake itself fails. Loss and resends have their own test.
+    for (std::uint64_t seed = 1; seed <= 3; ++seed) {
+        Station a(settingsFor("VE2ABC", seed));
+        Station b(settingsFor("W1AW", seed + 10));
+        const std::vector<std::uint8_t> file = fileOf(400, seed);  // 8 frames
+        CHECK(a.core.sendFile(file));
+        CHECK(a.core.call(callsignOf("W1AW")));
+        const double took = run(a, b, 900.0, kNoisy, seed);
+        CHECK(took > 120.0);  // the clean channel's 8 frames take about a minute
+        CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
+        std::vector<std::uint8_t> received;
+        CHECK(b.core.takeFile(received) && received == file);
+    }
 }
 
 }  // namespace ultra::engine
