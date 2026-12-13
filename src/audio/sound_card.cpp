@@ -1,7 +1,6 @@
 #include "audio/sound_card.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <span>
 #include <utility>
 
@@ -26,7 +25,9 @@ std::optional<ma_device_id> resolvedDefault(ma_context& context, ma_device_type 
     if (ma_context_get_device_info(&context, type, nullptr, &info) != MA_SUCCESS)
         return std::nullopt;
     const ma_device_id none{};
-    if (std::memcmp(&info.id, &none, sizeof none) == 0) return std::nullopt;
+    // Both zeroed before they were filled (miniaudio zeroes the info it returns), so equal bytes
+    // mean no id: miniaudio's own comparison.
+    if (ma_device_id_equal(&info.id, &none) != MA_FALSE) return std::nullopt;
     return info.id;
 }
 
