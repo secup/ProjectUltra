@@ -23,7 +23,8 @@ constexpr std::uint8_t kPartial = 0x04;
 constexpr std::uint8_t kReservedBits = 0x38;
 constexpr int kEpochShift = 6;
 constexpr std::uint8_t kPadMark = 0x80;
-constexpr int kMaxFrames = 16;
+constexpr int kNibbleBits = 4;
+constexpr std::uint8_t kCountMask = 0x0F;  // count - 1, the low nibble: 1..16 frames
 
 }  // namespace
 
@@ -35,7 +36,7 @@ void packData(const DataHeader& header, std::span<const std::uint8_t> payload,
               std::span<std::uint8_t> content) {
     assert(content.size() >= kDataHeaderBytes);
     assert(payload.size() <= dataCapacityBytes(content.size()));
-    assert(header.count >= 1 && header.count <= kMaxFrames && header.index < header.count);
+    assert(header.count >= 1 && header.count - 1 <= kCountMask && header.index < header.count);
     assert(header.move_epoch < 4);
     const bool partial = payload.size() < dataCapacityBytes(content.size());
     content[0] = static_cast<std::uint8_t>(
@@ -43,7 +44,7 @@ void packData(const DataHeader& header, std::span<const std::uint8_t> payload,
         (partial ? kPartial : 0U) | (header.move_epoch << kEpochShift));
     content[1] = static_cast<std::uint8_t>(header.seq >> 8);
     content[2] = static_cast<std::uint8_t>(header.seq);
-    content[3] = static_cast<std::uint8_t>((header.index << 4) | (header.count - 1));
+    content[3] = static_cast<std::uint8_t>((header.index << kNibbleBits) | (header.count - 1));
     const std::span<std::uint8_t> body = content.subspan(kDataHeaderBytes);
     std::copy(payload.begin(), payload.end(), body.begin());
     if (!partial) return;
@@ -57,8 +58,8 @@ std::optional<DataFrame> parseData(std::span<const std::uint8_t> content) {
     const std::uint8_t flags = content[0];
     if ((flags & kReservedBits) != 0) return std::nullopt;
     const DataHeader header{.seq = static_cast<std::uint16_t>((content[1] << 8) | content[2]),
-                            .index = static_cast<std::uint8_t>(content[3] >> 4),
-                            .count = static_cast<std::uint8_t>((content[3] & 0x0FU) + 1),
+                            .index = static_cast<std::uint8_t>(content[3] >> kNibbleBits),
+                            .count = static_cast<std::uint8_t>((content[3] & kCountMask) + 1),
                             .last_of_turn = (flags & kLastOfTurn) != 0,
                             .epoch_rebase = (flags & kEpochRebase) != 0,
                             .move_epoch = static_cast<std::uint8_t>(flags >> kEpochShift)};
