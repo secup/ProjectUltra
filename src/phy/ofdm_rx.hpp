@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -62,9 +63,15 @@ class OfdmFrontEnd {
 // plus the channel's own change over one stride.
 struct LtsReading {
     bool heard = false;  // both symbols heard; nothing else is read otherwise
-    double residual_hz = 0.0;
-    double residual_sigma_hz = 0.0;  // its standard error (delta method)
-    bool significant = false;        // Rayleigh, then kResidualSignificance standard errors
+    // The rotation has an angle: both symbols heard and the pair's resultant nonzero (a cancelling
+    // sum has none). Carried apart from its error, which may be 0 (a perfectly coherent pair has
+    // a well-defined angle and no scatter): validity never rests on the error's sign. Without it
+    // the residual and its error are NaN and nothing is significant; the channel and the
+    // difference below are still read (the noise floor needs no rotation).
+    bool rotation_valid = false;
+    double residual_hz = std::numeric_limits<double>::quiet_NaN();
+    double residual_sigma_hz = std::numeric_limits<double>::quiet_NaN();  // delta method
+    bool significant = false;  // Rayleigh, then kResidualSignificance standard errors
     // Per carrier, with the pair de-rotated by the reading: the mean over the LTS cell (the channel
     // at the pair's centre, noise sigma^2 / 2) and |y1 - y0|^2 / 2, whose mean is
     // sigma^2 + (1 - R_t(stride)) |H|^2 (the fit's lost degree of freedom restored).
@@ -138,7 +145,7 @@ struct ChannelPrior {
 };
 
 // ITU Poor: 1 Hz, two equal paths 2 ms apart.
-inline constexpr ChannelPrior kDesignChannel{.doppler_hz = 1.0, .delay_rms_s = 0.001};
+inline constexpr ChannelPrior kDesignChannel{.doppler_hz = 1.0, .delay_rms_s = kDesignDelayS / 2.0};
 
 // The observations each cell's estimate draws on, the ones the model correlates most with it: a
 // CPU budget, a Cholesky of this size per cell (6 ms a 653 ms wideband frame on an M-series Mac).

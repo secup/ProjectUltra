@@ -283,4 +283,79 @@ ULTRA_TEST(theLtsPairReadsTheResidualAndTheNoise) {
     }
 }
 
+namespace {
+
+// An LTS pair as read: the first symbol's cells the LTS's own, the second's turned by `turn`.
+OfdmCells ltsPair(std::span<const dsp::Complex> lts, std::span<const dsp::Complex> turn) {
+    OfdmCells cells;
+    cells.carriers = lts.size();
+    cells.heard = {1, 1};
+    cells.y.resize(2 * lts.size());
+    for (std::size_t c = 0; c < lts.size(); ++c) {
+        cells.y[c] = lts[c];
+        cells.y[lts.size() + c] = turn[c] * lts[c];
+    }
+    return cells;
+}
+
+}  // namespace
+
+// The rotation's validity is carried apart from its error (docs/design/rx.md, OFDM step 3). A
+// cancelling sum has no angle: invalid, its residual and error NaN, nothing significant, the
+// channel and the difference still read. A coherent pair has an angle and an error of 0: valid,
+// a quarter turn reading fs / (4 stride), 10.714 Hz wideband. Its slightly perturbed twin (every
+// carrier 0.01 rad off, alternately: one carrier alone would be weighted out by the refit, its
+// difference the only nonzero one) reads the same within the perturbation, with an error above
+// 0. A coherent 0 is a measured 0. An unheard symbol reads nothing.
+ULTRA_TEST(theLtsRotationsValidityIsApartFromItsError) {
+    const double stride = static_cast<double>(symbolSamples(kWideOfdm));
+    {
+        // Four carriers turned +i, -i, +i, -i: their differences alike, so every fit weighs them
+        // alike and the sum stays exactly 0.
+        const std::vector<dsp::Complex> lts(4, dsp::Complex{1.0F, 0.0F});
+        const std::vector<dsp::Complex> turn{
+            {0.0F, 1.0F}, {0.0F, -1.0F}, {0.0F, 1.0F}, {0.0F, -1.0F}};
+        const LtsReading r = readLts(ltsPair(lts, turn), lts, stride);
+        CHECK(r.heard && !r.rotation_valid && !r.significant);
+        CHECK(std::isnan(r.residual_hz) && std::isnan(r.residual_sigma_hz));
+        CHECK(r.channel.size() == 4 && r.difference.size() == 4);
+        for (const double d : r.difference)
+            CHECK(std::isfinite(d) && d > 0.0);
+    }
+    const std::vector<dsp::Complex> lts(kWideOfdm.carriers, dsp::Complex{1.0F, 0.0F});
+    const std::vector<dsp::Complex> turn(kWideOfdm.carriers, dsp::Complex{0.0F, 1.0F});
+    const double quarter_hz = kSampleRateHz / (4.0 * stride);
+    CHECK_NEAR(quarter_hz, 10.714285714, 1e-8);
+    {
+        const LtsReading r = readLts(ltsPair(lts, turn), lts, stride);
+        CHECK(r.heard && r.rotation_valid && r.significant);
+        CHECK_NEAR(r.residual_hz, quarter_hz, 1e-9);
+        CHECK(r.residual_sigma_hz >= 0.0 && r.residual_sigma_hz < 1e-6);
+    }
+    {
+        std::vector<dsp::Complex> twin(kWideOfdm.carriers);
+        for (std::size_t c = 0; c < twin.size(); ++c)
+            twin[c] = std::polar(
+                1.0F, static_cast<float>(std::numbers::pi / 2.0 + (c % 2 == 0 ? 0.01 : -0.01)));
+        const LtsReading r = readLts(ltsPair(lts, twin), lts, stride);
+        CHECK(r.heard && r.rotation_valid && r.significant);
+        CHECK_NEAR(r.residual_hz, quarter_hz,
+                   0.01 * kSampleRateHz / (2.0 * std::numbers::pi * stride));
+        CHECK(r.residual_sigma_hz > 0.0);
+    }
+    {
+        const std::vector<dsp::Complex> still(kWideOfdm.carriers, dsp::Complex{1.0F, 0.0F});
+        const LtsReading r = readLts(ltsPair(lts, still), lts, stride);
+        CHECK(r.heard && r.rotation_valid);
+        CHECK(r.residual_hz == 0.0 && r.residual_sigma_hz == 0.0);
+    }
+    {
+        OfdmCells cells = ltsPair(lts, turn);
+        cells.heard[1] = 0;
+        const LtsReading r = readLts(cells, lts, stride);
+        CHECK(!r.heard && !r.rotation_valid && !r.significant);
+        CHECK(std::isnan(r.residual_hz) && std::isnan(r.residual_sigma_hz));
+    }
+}
+
 }  // namespace ultra::phy

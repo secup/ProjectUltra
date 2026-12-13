@@ -467,6 +467,12 @@ clock ratio) and the CFO.
   wideband, +-10.7 Hz at 500 Hz, unwrapped against the coarse CFO; the pilots' slope refines it. They are removed by the `ResidualCfo` rule DPSK uses; the frame is then
   demodulated again at the corrected CFO, so the inter-carrier interference goes too. Measured
   per frame and reported; the tracker's certification rules are sync's.
+  - **The rotation's validity is apart from its error** (`LtsReading::rotation_valid`). The pair
+    has an angle when both symbols were heard and its weighted resultant is nonzero; a
+    cancelling sum has none, and its residual and error are NaN and nothing is significant (the
+    channel and the difference are still read, unrotated: the noise floor needs no rotation). A
+    perfectly coherent pair has an angle and an error of 0 (roundoff below 0 clamped to 0): a
+    measured value, valid, never mistaken for a missing one. Until M4 both read error 0.
   - **The pair's fit is weighted by each carrier's noise** (`readLts`). The plain sum of
     y1 conj(y0) is the maximum-ratio fit only where the noise is flat: a carrier of QRM 40 dB
     over the noise, redrawn independently in each symbol, has a product of the QRM's size and
