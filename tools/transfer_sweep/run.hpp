@@ -1,0 +1,55 @@
+#pragma once
+
+// One file transfer between two whole stations over the simulated air (docs/design/tools.md,
+// transfer_sweep): A has a file queued and calls B; the run ends once both ends have their
+// transfer's verdict, when A's call fails, or at the timeout.
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+#include "sim/path.hpp"
+#include "sweep_common/stations.hpp"
+
+namespace ultra::sweep {
+
+struct TransferCell {
+    double snr_db = -10.0;                     // each sender's PEP over the other's noise, 3 kHz
+    std::optional<sim::FadingProfile> fading;  // none: AWGN
+    Radios radios;
+    std::size_t file_bytes = 1024;
+    double timeout_s = 1800.0;
+};
+
+struct TransferResult {
+    // The only success: B took a file equal to A's, A had it acknowledged (FileSent), and neither
+    // end reported TransferFailed, by the timeout.
+    bool delivered = false;
+    bool a_sent = false;
+    bool b_received = false;
+    bool a_failed = false;  // TransferFailed or CallFailed at A
+    bool b_failed = false;
+    bool file_matches = false;  // what B took equals what A queued
+    // On the air, in seconds from the call: A's Connected, B's FileReceived, A's FileSent.
+    double connected_s = 0.0;
+    double received_s = 0.0;
+    double sent_s = 0.0;
+    int a_keydowns = 0;  // A's key-downs: CONNECTs, bursts, its Disconnect
+    int b_keydowns = 0;  // B's: CONNECT_ACKs and ACKs
+    // The frames B found and decoded, by modulation: 16-FSK and DQPSK carry data (16-FSK the ACKs'
+    // tones too, at A), DBPSK control.
+    int b_fsk_found = 0;
+    int b_fsk_decoded = 0;
+    int b_dqpsk_found = 0;
+    int b_dqpsk_decoded = 0;
+    int b_dbpsk_found = 0;
+    int b_dbpsk_decoded = 0;
+};
+
+// The file's bits over A's Connected to its FileSent: the sender's whole transfer, every resend
+// and turnaround in it (v1's gate reported the same span). 0 unless delivered.
+double goodputBps(const TransferResult& result, std::size_t file_bytes);
+
+TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed);
+
+}  // namespace ultra::sweep

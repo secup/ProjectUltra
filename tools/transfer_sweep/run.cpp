@@ -1,0 +1,143 @@
+#include "transfer_sweep/run.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "base/splitmix64.hpp"
+#include "engine/station_core.hpp"
+#include "rx/rx_event.hpp"
+#include "sim/air.hpp"
+#include "sim/card.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::sweep {
+
+namespace {
+
+constexpr SampleTime kChunk = 4800;  // the air runs this long between looks at the events
+
+std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
+    std::vector<std::uint8_t> file(bytes);
+    std::uint64_t state = 0xF11E ^ seed;
+    for (std::uint8_t& byte : file)
+        byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
+    return file;
+}
+
+// One end's view of the transfer, from its events, on its own card's clock.
+struct End {
+    SampleTime connected_at = -1;
+    SampleTime received_at = -1;
+    SampleTime sent_at = -1;
+    bool failed = false;
+    int keydowns = 0;
+    std::array<int, 3> found{};  // 16-FSK, DQPSK, DBPSK
+    std::array<int, 3> decoded{};
+
+    void take(engine::StationCore& core) {
+        std::array<engine::StationEvent, 16> events{};
+        while (const std::size_t n = core.poll(events)) {
+            for (const engine::StationEvent& event : std::span(events).first(n))
+                file(event);
+        }
+    }
+
+    void file(const engine::StationEvent& event) {
+        using Kind = engine::StationEventKind;
+        switch (event.kind) {
+            case Kind::Connected:
+                if (connected_at < 0) connected_at = event.at;
+                break;
+            case Kind::FileReceived:
+                received_at = event.at;
+                break;
+            case Kind::FileSent:
+                sent_at = event.at;
+                break;
+            case Kind::TransferFailed:
+            case Kind::CallFailed:
+                failed = true;
+                break;
+            case Kind::FrameSent:
+                ++keydowns;
+                break;
+            case Kind::FrameHeard:
+                count(event);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void count(const engine::StationEvent& event) {
+        std::size_t index = 2;
+        if (event.modulation == Modulation::Fsk16) index = 0;
+        if (event.modulation == Modulation::Dqpsk) index = 1;
+        ++found.at(index);
+        if (event.frame_kind == rx::RxEventKind::FrameDecoded) ++decoded.at(index);
+    }
+
+    bool done() const { return failed || received_at >= 0 || sent_at >= 0; }
+};
+
+}  // namespace
+
+double goodputBps(const TransferResult& result, std::size_t file_bytes) {
+    const double span = result.sent_s - result.connected_s;
+    if (!result.delivered || !(span > 0.0)) return 0.0;
+    return 8.0 * static_cast<double>(file_bytes) / span;
+}
+
+TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed) {
+    const std::array<sim::StationConfig, 2> configs{stationConfig(cell.radios, -1.0),
+                                                    stationConfig(cell.radios, 1.0)};
+    Station a(stationSettings("VE2ABC", configs[0], seed));
+    Station b(stationSettings("W1AW", configs[1], seed + 0x5EED));
+    const std::array<sim::PairConfig, 2> pairs{
+        {{.from = 0, .to = 1, .snr_db = cell.snr_db, .fading = cell.fading},
+         {.from = 1, .to = 0, .snr_db = cell.snr_db, .fading = cell.fading}}};
+    const std::array<sim::CardClient*, 2> clients{&a, &b};
+    sim::Air air(configs, pairs, clients, seed);
+    const std::vector<std::uint8_t> file = fileOf(cell.file_bytes, seed);
+    (void)a.core.sendFile(file);
+    (void)a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{}));
+    End end_a;
+    End end_b;
+    const SampleTime limit = samplesOf(cell.timeout_s);
+    // Until both ends have their verdict (A's call failing is B's too: nothing reached it).
+    while (air.now() < limit && !(end_a.done() && (end_b.done() || end_a.failed))) {
+        air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
+        end_a.take(a.core);
+        end_b.take(b.core);
+    }
+    TransferResult result;
+    std::vector<std::uint8_t> taken;
+    result.file_matches = b.core.takeFile(taken) && taken == file;
+    result.a_sent = end_a.sent_at >= 0;
+    result.b_received = end_b.received_at >= 0;
+    result.a_failed = end_a.failed;
+    result.b_failed = end_b.failed;
+    result.delivered = result.a_sent && result.b_received && result.file_matches &&
+                       !result.a_failed && !result.b_failed;
+    const double a_ppm = configs[0].card.clock_ppm;
+    const double b_ppm = configs[1].card.clock_ppm;
+    result.connected_s = end_a.connected_at < 0 ? 0.0 : airSeconds(end_a.connected_at, a_ppm);
+    result.received_s = end_b.received_at < 0 ? 0.0 : airSeconds(end_b.received_at, b_ppm);
+    result.sent_s = end_a.sent_at < 0 ? 0.0 : airSeconds(end_a.sent_at, a_ppm);
+    result.a_keydowns = end_a.keydowns;
+    result.b_keydowns = end_b.keydowns;
+    result.b_fsk_found = end_b.found[0];
+    result.b_fsk_decoded = end_b.decoded[0];
+    result.b_dqpsk_found = end_b.found[1];
+    result.b_dqpsk_decoded = end_b.decoded[1];
+    result.b_dbpsk_found = end_b.found[2];
+    result.b_dbpsk_decoded = end_b.decoded[2];
+    return result;
+}
+
+}  // namespace ultra::sweep

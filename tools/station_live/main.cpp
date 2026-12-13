@@ -63,6 +63,12 @@ const char* kindName(engine::StationEventKind kind) {
             return "FrameHeard";
         case engine::StationEventKind::FrameSent:
             return "FrameSent";
+        case engine::StationEventKind::FileSent:
+            return "FileSent";
+        case engine::StationEventKind::FileReceived:
+            return "FileReceived";
+        case engine::StationEventKind::TransferFailed:
+            return "TransferFailed";
     }
     return "?";
 }
