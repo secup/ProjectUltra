@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -90,6 +91,10 @@ struct Command {
     std::vector<std::uint8_t> file;  // SendFile's
 };
 
+// A held Disconnect's time until the engine sets it: never, in any call's span. Jobs queued
+// behind it wait too.
+inline constexpr SampleTime kHeldJob = std::numeric_limits<SampleTime>::max() / 4;
+
 struct StationCore::Impl {
     explicit Impl(const StationSettings& s);
 
@@ -119,6 +124,11 @@ struct StationCore::Impl {
     void hangUpCall(bool operator_command);
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void takeReports(SampleTime from);
+    // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
+    void enterClosing();
+    void endClosing();
+    bool closingHeard(const wire::ControlFrame& frame);
+    bool closingHolds(SampleTime decided_through);
     void takeCommands();
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
@@ -168,6 +178,10 @@ struct StationCore::Impl {
         link::PeerTiming timing;
     };
     std::optional<HeldTeardown> held_teardown;
+    // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
+    // stays, answering the call's bursts with Close until the sender's Disconnect (the held one
+    // goes) or silence (the held one keys).
+    bool closing = false;
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
     std::uint32_t ack_turn = 0;                             // ACK windows opened
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for

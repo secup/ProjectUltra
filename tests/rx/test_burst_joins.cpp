@@ -11,6 +11,7 @@
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
@@ -269,6 +270,70 @@ ULTRA_TEST(onlyBurstsProvenTheirShapeAgeAHold) {
     const auto sends = static_cast<std::size_t>(kMaxSends);
     CHECK(retryJoined(aAround({.frames = sends - 1, .data = true}), sends - 1));
     CHECK(!retryJoined(aAround({.frames = sends, .data = true}), sends));
+}
+
+namespace {
+
+// Two-member DQPSK bursts: [A, F0], `between` x [W_k, F_k], then [A, G]; each first member at
+// -5.5 dB (refused alone, held), each second clean (+5 dB), so every burst is proven by its second
+// member. With `long_shape` the receiver also reads a 16-FSK frame of 1296 bits (6.9 s, longer
+// than the two members): each first frame then waits for it, and the second member is read ahead
+// and decodes first. The DownUp burst of 8 only sizes the epoch (24 holds), so the refused first
+// members cannot push A out by capacity before age does. A's decode with two copies, if any.
+bool aJoinsAfterLostFirsts(std::size_t between, bool long_shape) {
+    const RobustShape shape = dqpskData();
+    const auto quiet = static_cast<float>(std::pow(10.0, -10.5 / 20.0));
+    const auto info = [&shape](std::uint64_t seed) {
+        return test::randomInfo(shape.code.info_bits / 8, seed);
+    };
+    const std::vector<std::uint8_t> a = info(900);
+    Transmission sent;
+    const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
+    const std::size_t member =
+        phy::robustSymbols(shape.modulation, shape.code.air_bits) * phy::kRobustSymbolSamples;
+    const auto append_burst = [&](const std::vector<std::uint8_t>& first, std::uint64_t seed) {
+        test::appendMarkedBurst(sent, shape, 1.0, {first, info(seed)}, sync::ChirpOrder::UpDown);
+        const std::size_t member0 = sent.frame_starts.back() + chirp;
+        for (std::size_t n = member0; n < member0 + member; ++n)
+            sent.audio[n] *= quiet;
+    };
+    append_burst(a, 1000);
+    for (std::size_t k = 0; k < between; ++k)
+        append_burst(info(2000 + k), 3000 + k);
+    append_burst(a, 4000);
+    sent.audio.resize(sent.audio.size() + 8 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 11});
+    std::vector<RobustShape> shapes{shape};
+    if (long_shape)
+        shapes.push_back(
+            {.modulation = Modulation::Fsk16, .code = {.info_bits = 320, .air_bits = 1296}});
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
+                             .known = {},
+                             .burst = BurstExpectation{.member = shape, .members = 2},
+                             .down_up_burst = BurstExpectation{.member = shape, .members = 8}},
+                            0);
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    receiver.finish(events);
+    return std::ranges::any_of(events, [&a](const RxEvent& event) {
+        return event.kind == RxEventKind::FrameDecoded && event.info == a && event.copies == 2;
+    });
+}
+
+}  // namespace
+
+// Codex on #140: a burst whose first member was refused while its second, read ahead, decoded
+// was proven by that member, but opening the burst on the refused first frame cleared the proof,
+// so it aged nothing. Proof is sticky now: whether the second member decoded in turn or ahead, A's
+// held copy joins its retry after its own burst and eight more, and is gone after nine (the count
+// is inclusive of the hold's own burst).
+ULTRA_TEST(aBurstProvenByAMemberReadAheadAgesHolds) {
+    const auto sends = static_cast<std::size_t>(kMaxSends);
+    for (const bool long_shape : {false, true}) {
+        CHECK(aJoinsAfterLostFirsts(sends - 2, long_shape));
+        CHECK(!aJoinsAfterLostFirsts(sends - 1, long_shape));
+    }
 }
 
 }  // namespace ultra::rx

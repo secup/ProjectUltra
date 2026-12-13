@@ -61,6 +61,8 @@ const char* endName(engine::TransferEnd end) {
             return "link lost";
         case engine::TransferEnd::FileCorrupt:
             return "file corrupt";
+        case engine::TransferEnd::PeerClosed:
+            return "peer closed";
     }
     return "?";
 }

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <span>
 #include <vector>
 
@@ -108,6 +109,58 @@ ULTRA_TEST(membersReadAheadAtTheNamedPlacesAreDroppedForTheDecodedShape) {
                 {{.member = quarter, .members = 2}, {.member = dqpsk, .members = 4}});
     checkDecodedAt(received, sent, quarter);
     CHECK(received.held == 0);
+}
+
+// Codex's gate on #141: a burst of one member whose data never reached the air, under a mark
+// naming it, ends in exactly one event, refused, reported at the named shape and marked last: not
+// before the longest shape's frame has arrived (its first frame is tried as every shape), and by
+// the burst's last place plus closureLag. Nothing follows it. For 16-FSK R1/4, the longest shape,
+// that is the decision lag plus the chirp's stretch (29) and the rounding (2); a DQPSK burst
+// waits for R1/4's length.
+ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
+    const RobustShape quarter = shapeOf(1);
+    const std::vector<RobustShape> shapes{quarter, shapeOf(2), shapeOf(3)};
+    const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
+    for (const RobustShape& sent_shape : {quarter, shapeOf(3)}) {
+        Transmission sent = burstOf(sent_shape, 1);
+        sent.audio.resize(  // past R1/4's length after the chirp, whatever was sent
+            sent.audio.size() + 10 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+        const auto member = static_cast<std::size_t>(frameSamples(sent_shape));
+        std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts[0] + chirp),
+                    member, 0.0F);
+        const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 5});
+        const BurstExpectation named{.member = sent_shape, .members = 1};
+        RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+        std::vector<BurstExpectation> others;
+        others.reserve(shapes.size());
+        for (const RobustShape& shape : shapes)
+            others.push_back({.member = shape, .members = 1});
+        receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
+                                 .known = {},
+                                 .burst = named,
+                                 .other_bursts = std::move(others)},
+                                0);
+        const std::size_t first = heard.delay + sent.frame_starts[0] + chirp;
+        const std::size_t longest_end = first + static_cast<std::size_t>(frameSamples(quarter));
+        const std::size_t bound =
+            first + member + static_cast<std::size_t>(receiver.closureLag(named));
+        const std::span<const float> audio(heard.audio);
+        std::vector<RxEvent> events;
+        receiver.push(audio.first(longest_end - 1), events);
+        CHECK(events.empty());
+        receiver.push(audio.subspan(longest_end - 1, bound - (longest_end - 1)), events);
+        CHECK(events.size() == 1);
+        if (events.size() == 1) {
+            CHECK(events[0].kind == RxEventKind::FrameFailed && events[0].last);
+            CHECK(sameShape({.modulation = events[0].modulation, .code = events[0].code},
+                            sent_shape));
+        }
+        receiver.push(audio.subspan(bound), events);
+        receiver.finish(events);
+        CHECK(events.size() == 1);
+        if (sameShape(sent_shape, quarter))
+            CHECK(receiver.closureLag(named) == receiver.decisionLag() + 31);
+    }
 }
 
 }  // namespace ultra::rx

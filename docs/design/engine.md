@@ -24,7 +24,8 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   `kMaxSends` times unacknowledged) and `NoProgress` (`kMaxBurstsWithoutProgress` answered bursts,
   no frame newly acknowledged) are the sender's. `LinkLost` (nothing from the peer for 180 s, by
   signal starts on the station's air clock) is either end's. `FileCorrupt` (the assembled file
-  failed its check) is the receiver's. A sweep classifies on it, not on event timings.
+  failed its check) is the receiver's. `PeerClosed` (the receiver answered with Close, link.md) is
+  the sender's. A sweep classifies on it, not on event timings.
 
 ## One step function, two threadings
 
@@ -136,6 +137,108 @@ One event loop: `session`, then `link` and `rate`. It takes:
 
 It produces `TxJob`s and `StationEvent`s. `session` is a pure state machine: events, reports and
 the time in; jobs and station events out. Its interface comes with its M2 PR.
+
+## The data path (M3, to agree before it is built)
+
+A call's transfer runs from caller to answerer (M3 sends in one direction; link.md, Open). Each
+module keeps its own rule; the engine moves evidence between them, converts clocks once at the
+boundary and gives every module the same lengths. Nothing here decides a rung, a window or a time.
+
+**The call's data setup, published before DATA can come** (Codex on #141). The answerer is
+Connected only on its ConnectAck's report, a period or more after the audio played, and a fast
+caller may start its first burst at the ConnectAck's end plus the announced deaf-after and the
+guard: under control's acceptance, that burst would be lost. So session publishes, when it commits
+the ConnectAck (the answerer) or accepts it (the caller), one `DataSetup`: the role, the call (its
+peer, seq and a local generation that changes on every new call), the first rung (robust rung 1
+until a connect-time pick exists: the ConnectAck's rung word is `kNoRung` today), both announced
+deaf-afters, the peer-free time and the peer's CFO from the accepted frame. The answerer installs
+its data expectation from it at once, effective at a stream position before the earliest legal
+first chirp; the caller builds `SenderTurns` with `peerFreeAt()` and mark 0. A changed
+expectation is installed only when its geometry changed (either mark's rung, or the window), and
+never reinstalled the same: each install opens a combining epoch (link.md). The drift model is
+reset only for a new call.
+
+**One length function, one window rule.** `tx::robustBurstSamples(modulation, air_bits, W)` is a
+data burst's nominal air length; `link::WindowRule` (link.md, Window) is computed once from it per
+robust rung (wideband check values: W 1, 3, 6 for rungs 1, 2, 3; lengths 550,144, 795,904 and
+802,048 samples) and shared by `SenderTurns`, rx's `BurstExpectation`s and rate's `FullRate`.
+`RungCommander`'s `BurstLength` is that nominal length converted once into the receiver's samples
+with the clock ratio rx captured at the chirp (`FrameEvidence::clock_ratio`, on every event of
+the burst; never read live from rx on the control thread), rounded to the nearest sample.
+
+**ACK times** (Codex on #141): link bounds when the rendered ACK audio starts; rx times its sync;
+the burst sender's report is in air time, rx's stream in capture positions (input latency I):
+```
+w         = turns.sent(report.frame_end)
+from, to  = tx::ackSyncOfAudioStart(w.earliest) + I, tx::ackSyncOfAudioStart(w.latest) + I
+ack_end   = tx::ackEndOfSync(event.start - I)
+missed    = turns.missed(tx::renderedAckSamples())
+chirp_air = evidence.start - I
+```
+Both receivers take the same deaf-masked stream from one origin, idle periods included.
+`AckReceiver::expect` must be applied before the stream passes `from` by `kIdleHistory`; later is
+a fault, reported, and the window closes once as a miss. The window's outcome is the event for
+`to` plus the ACK's length plus `decisionLag()` (and Inline's decode hold); a chirp receiver's
+progress never decides it. Both receivers' events are published before the progress item.
+
+**The sender's turn** (the caller), one job outstanding:
+1. `SenderTurns::next(now)` gives the `BurstPlan`; it charges sends, so the plan is kept until
+   Playout takes its job (or the transfer is cancelled).
+2. Each payload: `wire::packData`, sealed with `dataKey(pairKey(A, B), seq)`, coded at the rung's
+   shape; the job is `TxShape::RobustBurst` with `order` from the mark (#138). The file is cut once
+   (`link::cutFile`, 53 payload bytes a frame).
+3. Reports are tagged by job kind, call generation and turn: only control reports go to
+   `CallControl::sent`; a stale one drains without opening a window.
+4. The window's `AckEvent`: decoded and opened (`wire::openAck`, a rung outside the call's robust
+   set refused), `SenderTurns::acked`, which returns whether the word answered the burst; not
+   decoded or refused, `SenderTurns::missed`.
+
+**The receiver's turn** (the answerer):
+1. Events are grouped by call generation and chirp start into one burst, closed by the event rx
+   marks `last` for that burst's settled shape. rx owns the closure (Codex on #141): only it
+   knows a burst was found and which geometry it settled on (on rung 1 the one member's event is
+   the only one), so every found burst of the call ends in exactly one `last` event, all members
+   failed included, within `RobustReceiver::closureLag(expectation)` past the burst's last place,
+   plus the engine's push cadence; that bound is counted in `answerLateness`. A chirp inside a
+   decoded frame (a 16-FSK phantom) ends with no event: no burst, no ACK. The engine never infers a
+   burst from elapsed time; late evidence for a closed burst makes no second ACK or rate reading. A
+   lone control frame is no burst.
+2. DATA members of the call (data key, this epoch) go to `ArqReceiver::receive`; a duplicate still
+   proves the rung. `decoded_at` is the settled shape's rung if any DATA member decoded.
+3. Exactly once per closed burst: `e = RungCommander::burst(chirp_air, mark, decoded_at)`.
+4. rate weighs the burst at the rung of the shape its events carry, not the rung the commander now
+   holds (Mac on #141): every event through `readingOf`, a member `wire` refused passed as not
+   decoded; `RobustRate::burst(rung, readings)`, its answer to `want`. The next expectation is
+   snapshotted now.
+5. With an end: `link::planAck(arq, e, timing, commander.ackRung(), drive)`, sealed with
+   `ackKey(pairKey(B, A), seq)` and rendered once by `tx::renderAck` (with the VOX lead-in, as any
+   job). Delivered payloads, in order, go to `link::FileAssembler`; length and CRC decide Complete.
+
+**Activity is not progress** (Codex on #141). Link lost (180 s with nothing from the peer) ends a
+silent call. It counts, on the sample clock from the qualifying frame's air time, only this call's
+evidence in its own direction: at the caller an ACK that answered its burst (`acked` true), at the
+answerer a DATA member of the call and epoch or a control frame session accepted. Churn is not
+silence: a loss pattern that keeps changing rungs can keep both ends hearing each other with
+nothing new delivered, and then expire one end's timer and not the other's. That bound is link's,
+on progress: a limit on turns with no frame newly retired (the caller) or delivered (the
+answerer), across rung changes. To design in link before the engine relies on it.
+
+**Tests that gate it**:
+- the earliest legal first burst, asymmetric periods, no capture latency at the answerer: a
+  first-turn ACK; then a lost ACK, a combine across the unchanged retry, and a change of only the
+  other mark's rung;
+- real rendered ACKs at both window ends, unequal latencies, both drift signs, PTT and VOX; an
+  `expect` applied exactly `kIdleHistory` late and one sample more;
+- rate, `RungCommander`, `SenderTurns` and `ArqSender` over the simulated air through a fade
+  deeper than one rung, a lost command and a spurious flipped mark; a wrong mark both ways on
+  half-duplex audio: delivery in order before the send limit;
+- silence and one-way churn apart: the call ends on both ends, by link lost or by link's progress
+  limit; duplicate-only DATA and repeated unchanged ACKs;
+- completion: the file byte for byte with its CRC, the sender's queue empty, a lost final ACK, a
+  corrupt completion, send exhaustion, a hang-up and a redial with an old event queued;
+- the step-down's count, 2 against 3, on paired seeds (link.md, Open), apart from file correctness;
+- SPEC's M3 gate: a 1 KB file at -10 dB AWGN on a fixed seed list, goodput within 10 % of v1, on
+  the production two-engine path.
 
 ## Deafness
 

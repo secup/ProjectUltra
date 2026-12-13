@@ -144,6 +144,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const std::optional<wire::ControlFrame> frame = wire::parseControl(content);
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
+    if (closingHeard(*frame)) return;
     calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first.

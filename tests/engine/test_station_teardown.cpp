@@ -2,6 +2,7 @@
 // loss never key into the peer's answer or its recovery, and never reach the next call.
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 #include "audio/playout.hpp"
@@ -65,6 +66,7 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
         step(a, b, air, kQuiet);
     CHECK(air.at == decided && !a.saw(StationEventKind::FileSent));
     const int sent_before = a.sent;
+    const std::size_t events_before = a.events.size();
     CHECK(a.core.hangUp());
     CHECK(a.core.call(callsignOf("K1ABC")));
     (void)runUntil(a, b, air, 30.0, kQuiet, [] { return false; });
@@ -74,9 +76,10 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
     CHECK(a.count(StationEventKind::Calling) == 2 && a.count(StationEventKind::Disconnected) == 1);
     CHECK(a.events.back() == StationEventKind::Calling && a.peers.back() == c);
     CHECK(a.sent >= sent_before + 2);  // B's Disconnect, then C's Connect, on the air
-    // Nothing of B's transfer after the redial.
-    const auto redial = std::find(a.events.rbegin(), a.events.rend(), StationEventKind::Calling);
-    CHECK(std::none_of(a.events.rbegin(), redial, [](StationEventKind kind) {
+    // Nothing of B's transfer from the commands on, the same step's events included (Codex on
+    // bfeac66b: from the last Calling on, the range was empty).
+    const auto from = a.events.begin() + static_cast<std::ptrdiff_t>(events_before);
+    CHECK(std::none_of(from, a.events.end(), [](StationEventKind kind) {
         return kind == StationEventKind::FileSent || kind == StationEventKind::TransferFailed;
     }));
 }
@@ -132,6 +135,13 @@ ULTRA_TEST(aHangUpWhileABurstIsOnTheAirWaitsForItsAnswer) {
           }) > 0.0);
     (void)runUntil(a, b, air, 5.0, kQuiet, [] { return false; });
     checkDisconnectWaitsForB(a, b, audio::deafAfterBound(b.keying, kPeriod));
+    // Exactly the bound from the burst's report, not B's actual (fast) answer (Codex on
+    // bfeac66b): A's announced deaf-after 1,920, two guards, the ACK's latest-start allowance
+    // 72,000, the rendered ACK 75,776, B's announced deaf-after 96,960, a guard.
+    constexpr SampleTime kHeldBound = 1920 + 2 * 480 + 72000 + 75776 + 96960 + 480;
+    static_assert(kHeldBound == 248096);
+    CHECK(a.sent_at.size() > static_cast<std::size_t>(sent));
+    CHECK(transmissions(a).back().first >= a.sent_at[static_cast<std::size_t>(sent)] + kHeldBound);
     // B heard the Disconnect: its call ended long before its link-lost timer could end it.
     CHECK(b.timeOf(StationEventKind::Disconnected) <
           a.timeOf(StationEventKind::Connected) + kLinkLost);

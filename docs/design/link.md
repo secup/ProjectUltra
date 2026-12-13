@@ -73,7 +73,7 @@ what the receiver and the sender know on the air (review on #120):
 ## The tone ACK
 
 - **Content** (`wire::AckWord`): `group` = the receiver's next expected seq & 0x3F; `frame_mask`
-  bit i = seq next + i held (i < 16); `type` Ack (Nack is reserved); `rung` = rate's command for
+  bit i = seq next + i held (i < 16); `type` Ack, or Close (below); `rung` = rate's command for
   the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
   The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
 - **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
@@ -91,11 +91,26 @@ what the receiver and the sender know on the air (review on #120):
 - **Once per burst:** the 6-bit group cannot tell a current word from one 64 seqs old, so a word
   counts only as the answer to the burst in flight: the engine gives each burst's ACK window to
   the sender once, and `link::ArqSender` takes one answer per burst (an ACK, or `onNoAck` when the
-  window decides none) and refuses any word with no burst awaiting one.
+  window decides none) and refuses any word with no burst awaiting one. A word still in the air
+  that is bit-identical to a valid answer for the current burst (an old ACK 64 seqs back, landing
+  in the new window) cannot be told apart: assumed not to happen. A late local event can be: the
+  engine tags each window with its call generation and turn, and drops an event of an older one
+  before it reaches link (Codex on #142).
 - **The sender reads it:** base = the seq in its outstanding span whose low 6 bits are `group`
   (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
   differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
   retires its frame.
+- **Close: the receiver's hang-up** (Codex on v2-engine-data ce5382d8). A receiver is heard only in
+  its ACK turn: a Disconnect keyed on its own clock lands in the sender's retry. So a receiver that
+  hangs up after hearing DATA keys no Disconnect. Its operator sees the call end at once, but it
+  answers the call's next bursts with a word of type Close, sealed under the call's ACK key and
+  timed exactly as an ACK (VOX lead and release included), until the sender's Disconnect arrives or
+  `2 x kMaxBurstSamples` pass with no burst of the call. A Close counts only when it passes the
+  call's ACK-key CRC. The sender's transfer then fails (`TransferEnd::PeerClosed`), and its
+  Disconnect, timed after the receiver's recovery, confirms. A missed Close costs one burst: the
+  retry gets another. A receiver that hangs up before any DATA keys the ordinary Disconnect, which
+  may land in the first burst: that call ends on the sender's spent sends. Close exists where the
+  ACK is the sealed block; the bottom rung's tone ACK (rx, to come) reserves its own word for it.
 
 ## Timeouts and failure
 
@@ -124,11 +139,17 @@ what the receiver and the sender know on the air (review on #120):
 - **No progress** (Codex on #141): 30 bursts in a row with no frame newly acknowledged
   (`kMaxBurstsWithoutProgress`: a frame's 10 sends at each of the 3 robust rungs) fail the
   transfer whatever the rung changes in between. A rung change restarts the sends, so a loss
-  pattern that keeps changing rungs (the chirp lost at one rung, the members at another) would
-  otherwise run on with nothing delivered while both ends still hear each other, which the link-lost
-  timer never ends. Progress is a frame acknowledged for the first time: a repeated word, a
-  duplicate or an empty ACK is activity, not progress. The sender's Disconnect then ends the call;
-  if it is lost, the answerer, hearing nothing more, ends on link lost.
+  pattern that keeps changing rungs (the chirp lost at one rung, the members at another) could
+  otherwise run on with nothing delivered while the ends still hear each other. Progress is a frame
+  acknowledged for the first time, cumulative or masked (a hole above the base bounds how often
+  that can happen: at most 15 others fill): a repeated word, a duplicate or an empty ACK is
+  activity, not progress. 30 is a policy bound, not a measured worst case (Codex on #142): nothing
+  makes the sender visit every rung, so a cycle between the upper two can spend it without trying
+  rung 1. In a timed call the link-lost timer usually ends a stalled transfer first (an answerer
+  decoding nothing hears no qualifying evidence; 30 turns at rung 1 last over 390 s); the bound is
+  protection beside it. Which ends first, and how often a working link is cut, is to measure
+  (abort reason, time and rungs visited on paired traces). The sender's Disconnect then ends the
+  call; if it is lost, the answerer ends on link lost, 180 s after its last qualifying evidence.
 - **Link lost:** nothing from the peer (no decoded frame, no ACK) for 180 s (v1's bound); the
   session ends.
 
@@ -249,10 +270,10 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   by `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
 - wire's data header without index, count and the turn flag: #129.
 - The PA duty bound (19 s key-down, from v1) measured on a radio.
-- rate's side of the fresh send count: a command restarts it, and the ACKs keep the link-lost
-  timer from firing, so only rate bounds a churn. It holds if rate commands up only on decoded
-  frames (progress) and down only toward the slowest rung (finite); not re-probing an up step at
-  once after one was commanded back is rate's to pin.
+- rate's side of the fresh send count: a command restarts it; link's no-progress bound ends a
+  churn (Timeouts and failure), and rate keeps it rare by commanding up only on decoded frames
+  (progress) and down only toward the slowest rung (finite); not re-probing an up step at once
+  after one was commanded back is rate's to pin.
 - Turn hand-over (TurnOver/TurnRequest) after a file: M3 sends in one direction.
 - The step-down's count, 2, measured (Codex on #137): on the reported ITU Good ACK FER (phy.md),
   independent losses give a spurious drop within 20 turns 77 % of the time at -10 dB (30 % FER),

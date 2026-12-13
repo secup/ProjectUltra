@@ -112,6 +112,8 @@ class CallControl {
     // The engine holds it while a DATA burst it committed is on the air and its end unknown, then
     // sets the peer's latest possible answer's end (Codex on f6541dd6). Jobs behind it wait.
     void retimeDisconnect(SampleTime not_before);
+    // The queued Disconnect is not needed (the peer's own Disconnect ended its call): it goes.
+    void dropDisconnect();
 
     void heard(const Heard& heard);
     void sent(const Sent& sent);  // the report of the oldest job taken and not yet reported
