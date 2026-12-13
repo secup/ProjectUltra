@@ -11,6 +11,11 @@ spans and result types. `base` holds no state and depends on nothing.
   `powerRatioFromDb`, `dbFromAmplitudeRatio`, `amplitudeRatioFromDb`).
 - `base/sample_time.hpp`: `SampleTime`, a signed 64-bit count of samples since the engine
   started, and `samplesFromSeconds` / `secondsFromSamples`.
+- `base/arq_limits.hpp`: `kMaxSends` (10), the sends of one frame at one rung before a transfer
+  fails. `link` spends it; `rx` drops a held reception once that many later bursts of its shape
+  have passed. For a data member of the call, each of those bursts carried a copy of its frame
+  while it was unacknowledged. A refused control frame or another station's frame has no resend
+  guarantee, so capacity alone bounds its hold.
 
 ## Invariants
 
