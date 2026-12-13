@@ -42,6 +42,8 @@ ULTRA_TEST(aFileCrossesTheArqWithLosses) {
     int burst_count = 0;
     while (!tx.done()) {
         const std::vector<std::uint16_t> burst = tx.nextBurst();
+        CHECK(!burst.empty() && !tx.failed() && burst_count < 1000);
+        if (burst.empty() || burst_count >= 1000) break;
         for (std::size_t i = 0; i < burst.size(); ++i)
             if ((burst_count + static_cast<int>(i)) % 4 != 1)  // a loss in most bursts
                 rx.receive(burst[i], tx.payload(burst[i]));
@@ -85,4 +87,26 @@ ULTRA_TEST(aPayloadRunningPastTheLengthIsCorrupt) {
     FileAssembler assembler;
     assembler.add(stream);
     CHECK(assembler.status() == FileAssembler::Status::Corrupt);
+}
+
+ULTRA_TEST(aFrameLostOnEverySendFailsTheTransferInBoundedTime) {
+    link::ArqSender tx(3);
+    link::ArqReceiver rx;
+    for (auto& payload : link::cutFile(fileOf(1024), 52))
+        tx.push(std::move(payload));
+    FileAssembler assembler;
+    int bursts = 0;
+    while (!tx.done() && bursts < 1000) {
+        const std::vector<std::uint16_t> burst = tx.nextBurst();
+        if (burst.empty()) break;
+        for (const std::uint16_t seq : burst)
+            if (seq != 0) rx.receive(seq, tx.payload(seq));  // seq 0 never arrives
+        tx.onAck(rx.ack(kNoRung, wire::DriveAdvice::Hold));
+        for (const auto& payload : rx.takeDelivered())
+            assembler.add(payload);
+        ++bursts;
+    }
+    CHECK(tx.failed());
+    CHECK(bursts == link::kMaxSends);
+    CHECK(assembler.status() == FileAssembler::Status::Receiving);
 }

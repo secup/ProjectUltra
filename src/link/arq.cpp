@@ -42,21 +42,25 @@ std::vector<std::uint16_t> ArqSender::nextBurst() {
         }
         burst.push_back(static_cast<std::uint16_t>(base_ + i));
     }
-    for (const std::uint16_t seq : burst)
-        ++frames_[offset(seq, base_)].sends;
+    for (const std::uint16_t seq : burst) {
+        const std::size_t at = offset(seq, base_);
+        ++frames_[at].sends;
+        sent_ = std::max(sent_, at + 1);
+    }
     for (std::size_t i = 0; !burst.empty() && burst.size() < window_; ++i)
         burst.push_back(burst[i]);  // the leftover slots repeat the frames due, oldest first
+    awaiting_ = !burst.empty();
     return burst;
 }
 
 bool ArqSender::onAck(const wire::AckWord& word) {
-    if (word.type != wire::AckType::Ack || word.move_epoch != epoch_) return false;
-    // The receiver's next lies in base_ .. base_ + sentSpan(), a span under 64 wide: one candidate.
-    const std::size_t span = sentSpan();
+    if (!awaiting_ || word.type != wire::AckType::Ack || word.move_epoch != epoch_) return false;
+    // The receiver's next lies in base_ .. base_ + sent_, a span of at most kMaxWindow: one
+    // candidate for the group (sent_ keeps its reach when the window shrinks).
     const auto lead = static_cast<std::size_t>((word.group - base_) & kGroupMask);
-    if (lead > span) return false;
+    if (lead > sent_) return false;
     // Bit 0 is the expected seq, never held; bits past the sent span name frames never sent.
-    const std::size_t room = span - lead;
+    const std::size_t room = sent_ - lead;
     const std::uint32_t allowed = room >= kMaxWindow ? 0xFFFFU : (1U << room) - 1U;
     if ((word.frame_mask & 1U) != 0 || (word.frame_mask & ~allowed & 0xFFFEU) != 0) return false;
     for (std::size_t i = 0; i < lead; ++i)
@@ -64,11 +68,14 @@ bool ArqSender::onAck(const wire::AckWord& word) {
     for (std::size_t bit = 1; bit < kMaxWindow; ++bit)
         if ((word.frame_mask >> bit) & 1U) frames_[lead + bit].acked = true;
     retireFront();
+    awaiting_ = false;
     missed_acks_ = 0;
     return true;
 }
 
 void ArqSender::onNoAck() {
+    if (!awaiting_) return;
+    awaiting_ = false;
     ++missed_acks_;
 }
 
@@ -82,17 +89,11 @@ const ArqSender::Frame& ArqSender::frame(std::uint16_t seq) const {
     return frames_[i];
 }
 
-std::size_t ArqSender::sentSpan() const {
-    std::size_t span = 0;
-    for (std::size_t i = 0; i < frames_.size(); ++i)
-        if (frames_[i].sends > 0) span = i + 1;
-    return span;
-}
-
 void ArqSender::retireFront() {
     while (!frames_.empty() && frames_.front().acked) {
         frames_.pop_front();
         ++base_;
+        if (sent_ > 0) --sent_;
     }
 }
 

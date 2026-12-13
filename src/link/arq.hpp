@@ -41,12 +41,19 @@ class ArqSender {
     // Empty when nothing waits, or when one of them has had kMaxSends sends (then failed()).
     std::vector<std::uint16_t> nextBurst();
 
-    // Applies a peer ACK; false (and nothing changes) for one that cannot be about this stream: a
-    // Nack, another epoch, a group outside the sent span, a mask claiming an unsent or the expected
-    // seq. Every seq below the receiver's next, and every masked one, is retired.
+    // Each burst is answered once: by the ACK its window decoded (onAck) or by its absence
+    // (onNoAck). The 6-bit group alone cannot tell a current word from one 64 seqs old, so a word
+    // counts only as the answer to the burst in flight; the engine gives each burst's ACK window
+    // to this sender once (docs/design/link.md).
+    //
+    // Applies the burst's ACK; false (and nothing changes) for one that cannot answer it: no
+    // burst awaiting an answer, a Nack, another epoch, a group outside the sent span, a mask
+    // claiming an unsent or the expected seq. Every seq below the receiver's next, and every
+    // masked one, is retired.
     bool onAck(const wire::AckWord& word);
     // The burst's ACK did not come: counted, so two in a row can drop a rung.
     void onNoAck();
+    bool awaitingAck() const { return awaiting_; }
 
     const std::vector<std::uint8_t>& payload(std::uint16_t seq) const;
     std::uint16_t base() const { return base_; }
@@ -62,14 +69,15 @@ class ArqSender {
         bool acked = false;
     };
     const Frame& frame(std::uint16_t seq) const;
-    // Frames sent so far, counted from base_ (the sent span is base_ .. base_ + sentSpan()).
-    std::size_t sentSpan() const;
     void retireFront();
 
     std::size_t window_;
     std::deque<Frame> frames_;  // seq base_ + i at i, unretired, sent or not
     std::uint16_t base_ = 0;
     std::uint8_t epoch_ = 0;
+    std::size_t sent_ =
+        0;  // the sent span: base_ .. base_ + sent_ have each gone out at least once
+    bool awaiting_ = false;  // a burst went out and has had no answer yet
     int missed_acks_ = 0;
     bool failed_ = false;
 };

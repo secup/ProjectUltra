@@ -176,3 +176,62 @@ ULTRA_TEST(seqsWrapPastTheirSixteenBits) {
     CHECK(delivered == 70000);
     CHECK(!tx.failed());
 }
+
+ULTRA_TEST(anOldAckSixtyFourSeqsLaterAnswersNothing) {
+    // Codex on #123: the 6-bit group maps a word 64 seqs old into the current span. A word counts
+    // only as the answer to the burst in flight, and each burst is answered once.
+    ArqSender tx(1);
+    ArqReceiver rx;
+    for (int n = 0; n <= 64; ++n)
+        tx.push(payloadOf(n));
+    carry(tx, rx, tx.nextBurst(), {});
+    const wire::AckWord old = ackOf(rx);  // expects 1
+    CHECK(tx.onAck(old));
+    for (int n = 1; n < 64; ++n) {
+        carry(tx, rx, tx.nextBurst(), {});
+        CHECK(tx.onAck(ackOf(rx)));
+    }
+    CHECK(tx.nextBurst() == std::vector<std::uint16_t>{64});  // lost on the air
+    tx.onNoAck();                                             // its window decided: no ACK
+    CHECK(!tx.onAck(old));                                    // a late copy of the old word
+    CHECK(!tx.done() && tx.base() == 64);
+}
+
+ULTRA_TEST(anAckWithNoBurstInFlightIsRefused) {
+    ArqSender tx(2);
+    ArqReceiver rx;
+    CHECK(!tx.onAck(ackOf(rx)));  // nothing sent
+    tx.push(payloadOf(0));
+    CHECK(!tx.onAck(ackOf(rx)));  // queued, not sent
+    carry(tx, rx, tx.nextBurst(), {});
+    CHECK(tx.awaitingAck());
+    CHECK(tx.onAck(ackOf(rx)) && tx.done());
+    CHECK(!tx.awaitingAck());
+    CHECK(!tx.onAck(ackOf(rx)));  // after completion
+    tx.onNoAck();                 // no burst awaits: not a miss
+    CHECK(tx.missedAcks() == 0);
+}
+
+ULTRA_TEST(aLongQueueAndAShrinkingWindowKeepTheStream) {
+    // Codex on #123: a queue far past the window (the whole file at once), and a window shrunk
+    // from 3 to 1 with frames sent at 3 still unacknowledged.
+    ArqSender tx(3);
+    ArqReceiver rx;
+    for (int n = 0; n < 70000; ++n)
+        tx.push(payloadOf(n));
+    std::size_t delivered = 0;
+    carry(tx, rx, tx.nextBurst(), {0, 1, 2});
+    CHECK(tx.onAck(ackOf(rx)));  // nothing held: 0..2 stay in flight
+    tx.setWindow(1);
+    int bursts = 0;
+    while (!tx.done() && !tx.failed() && bursts < 200000) {
+        const std::vector<std::uint16_t> burst = tx.nextBurst();
+        carry(tx, rx, burst, {});
+        CHECK(tx.onAck(ackOf(rx)));
+        delivered += rx.takeDelivered().size();
+        if (bursts == 10) tx.setWindow(3);
+        ++bursts;
+    }
+    CHECK(tx.done() && !tx.failed());
+    CHECK(delivered == 70000);
+}
