@@ -65,6 +65,46 @@ waveform; `read` prints its readings against that. Then `frame_probe sim --snr-d
 SNR gives the simulator's prediction: the decoded counts, the SNR and the CFO should agree, and
 where they do not, the simulator (or the reading) is what is wrong.
 
+## ack_probe
+
+The tone ACK measured through the modem's own receiver (`tools/ack_probe`): phy's tones, sim's
+transmitter (peak-limited), path and receiver, and `rx::AckReceiver` under a window link would
+give. Trial t runs on seed + t, whatever `--jobs` (threads), so a cell is reproducible from its
+command line.
+
+```
+ack_probe fer --snr-db -13[,-12,...] [--fading awgn|good|moderate|poor] [--dial-hz 37]
+              [--cfo-error-hz 0] [--window-s 1.5] [--trials 400] [--seed 1] [--jobs 1]
+              [--require-all 0|1]
+ack_probe noise [--trials 20000] [same channel options] [--seed 1] [--jobs 1]
+ack_probe self-test
+```
+
+- **`fer`**: per SNR, ACKs at uniform starts over the window (after half a second of the channel's
+  noise), decoded under the genie acceptance (the sent block): one markdown row with the FER and
+  its 95 % Wilson interval, and the decoded ACKs' worst start error. The window is told the dial
+  plus `--cfo-error-hz` (link's tracking error). `--require-all 1` exits 3 when any trial failed.
+- **`noise`**: the channel's noise alone over the window. The acceptance refuses every block, so
+  the decoder offers each iteration's decisions, as it would against a check that never matches.
+  wire's check (`wire::ackAccepts`) accepts a block under key k exactly when `wire::crc24` of its
+  content XOR its stored CRC equals k's low 24 bits: that XOR is the block's accepting seed. A
+  window whose blocks have D distinct seeds is accepted under exactly D of the 2^b keys of a b-bit
+  check, so its false acceptance averaged over the keys is D / 2^b, with no independence assumed.
+  The table gives the windows' mean and standard error for b = 6, 8, 10 and 24, the last being
+  the false ACK per turn. Also the windows that offered a block, the candidates per window (mean,
+  distinct, most) and the window's best sync statistic on noise (median, p99, p99.9, max). A
+  window must give exactly one event, else the run stops.
+- **`self-test`**: the trial runner (a thread that fails to start leaves the others joined and is
+  reported; a trial's exception is reported; one job and two agree in order; workers that cannot
+  be stored are reported before any starts: room for them is taken first, since a joinable thread
+  destroyed while unwinding would end the process), the estimator
+  against wire (a block `wire::sealAck` sealed under a key gives that key's seed, and
+  `wire::ackAccepts` takes it under that seed alone), distinct seeds among repeated blocks, and D
+  seeds accepting under exactly D of the 2^8 keys, by brute force over 200 windows.
+- A malformed command line exits 2.
+- **In CI**: four ACKs at 0 dB on Good all decode over two jobs; the noise mode over four windows;
+  the self-test; a misspelled option and noise given an SNR, refused.
+
 ## connect_sweep
 
 The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`

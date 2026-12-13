@@ -154,4 +154,60 @@ Bit error rate against theory on AWGN for 16-FSK (noncoherent orthogonal) and DB
 (differential); LLR calibration (the mean of tanh(L/2) against the observed bit agreement); SNR
 truth from -12 to 30 dB; residual CFO within its bound; chunk-free (frame-level) determinism; a
 frame cut halfway by digital silence gives the whole frame's soft bits and carrier ratio on its
-heard half (within 10 %) and none after.
+heard half (within 10 %) and none after. The tone ACK (`tests/phy/test_ack_tone.cpp`): its sync is a
+Costas array (distinct tones, every displacement between two of its symbols distinct); an ACK is
+its sync's tones, then its bits exactly as `fsk16Modulate` sends them, `ackSamples` long.
+
+## Tone ACK (M3)
+
+The receiver's answer to a burst, `phy/ack_tone.hpp`. wire seals the ACK word into a 56-bit block
+(32 content bits and a CRC-24 under the call's ACK key, `wire::ackKey(pairKey(the ACK's sender, the
+burst's sender), the call's seq)`: under the bare pair key every ACK fails), fec turbo-codes it to
+240 bits (rate 7/30), and
+the ACK goes on the air as a 12-symbol sync, then 60 data symbols, all 16-FSK at the transmitter's
+peak: 72 symbols, 1.54 s. (v1's tone ACK took 6.8 s at -10 dB.) 16-FSK because an ACK must
+arrive whenever the data did: it is the robust waveform's bottom rung, at a constant envelope at
+the full PEP.
+
+- **No chirp.** The sender knows when the ACK may start (link: within 1.5 s after the burst's
+  end, the receiver's announced deaf-after and the guard) and the session's CFO, so the ACK needs
+  timing only. The sync is 12 tones on a Costas array: Welch's for the prime 17 and root 3 (tone
+  k = 3^(k+1) mod 17, less one), cut to 12 columns. Shifted by any number of symbols and tones, it
+  meets its own tones on at most one symbol, so neither a mistimed search nor the ACK's own data
+  can pass for it. The data symbols are `fsk16Modulate`'s; `fsk16AppendTone` writes one tone, so
+  the sync and the data share one modulator.
+- **Measured** with `tools/ack_probe` (docs/design/tools.md): phy's tones through sim's
+  peak-limited transmitter, path and receiver into `rx::AckReceiver`, each ACK at a uniform start
+  in its 1.5 s window, a 3 Hz dial, the window told the CFO 0.15 Hz off on AWGN and 0.8 Hz on ITU
+  Good; 400 ACKs per cell, seeds 1-400, Release, the revision this section was committed with
+  (#109). FER (95 % Wilson interval):
+
+| SNR dB (AWGN) | -14 | -13 | -12 | -11 | -10 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FER | 84 % (80-88) | 37 % (32-42) | 5.0 % (3.3-7.6) | 0 (0-1.0) | 0 (0-1.0) |
+
+| SNR dB (Good) | -10 | -8 | -6 | -4 | -2 | +2 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FER | 30 % (25-34) | 15 % (12-19) | 7.0 % (4.9-9.9) | 2.8 % (1.5-4.9) | 1.0 % (0.4-2.5) | 0.5 % (0.1-1.8) |
+
+  `ack_probe fer --snr-db -14,-13,-12,-11,-10 --dial-hz 3 --cfo-error-hz 0.15 --trials 400
+  --seed 1 --jobs 8`, and `--snr-db -10,-8,-6,-4,-2,2 --fading good --cfo-error-hz 0.8`. The
+  waterfall is steep: seeds 1001-1400 read 3.0 % (1.7-5.2) at -12 dB, and the CFO error does not
+  matter (none: 4.8 % at -12). On Good the remainder is fading outage: a Doppler of 0.1 Hz holds
+  the whole ACK inside one fade, sync and data alike, and only ARQ covers that.
+- **Why this size.** A scratch design study (not kept) compared shorter words: 12 + 56/192
+  (1.28 s) and 8 + 48/176 (1.11 s) lost about 10 % at -12 dB AWGN where 56/240 lost 2 %, and
+  four Hamming (15,11) copies of 60 bits, with the timing given, lost 15 % at -12 dB AWGN and kept
+  a floor on Good (2.7 % at +2 dB) where turbo has none.
+- **False ACKs: the CRC alone guards.** The search always decodes its best timing (rx), so every
+  turn decodes something, and a strong 16-FSK station on the frequency passes any threshold
+  (its sync statistic 600-1800, noise's at most 42 in 20,000 windows). The false ACK per turn is
+  measured directly, averaged over the keys (`ack_probe noise --trials 20000 --seed 1 --jobs 4`;
+  tools.md): a window whose candidate blocks have D distinct accepting seeds is accepted under
+  exactly D of the 2^24 keys. On noise the decoder offers 9.7 blocks per window (7.83 distinct
+  seeds, at most 16, its iteration limit). 37 % of windows offer none: the frame's fitted signal
+  power is 0, its soft bits are all 0, and the decoder has nothing to try. So the false ACK per
+  turn is 4.67e-7 (standard error 0.6 %), under the iteration bound 16 x 2^-24 = 9.5e-7. The same
+  windows under narrower checks give D / 2^b at b = 6, 8, 10 of 7.08, 7.60 and 7.76 seeds: seeds
+  collide in a narrow check as random words do. A CRC-16 would give about 1.2e-4, against link's
+  target of 1e-5.

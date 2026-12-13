@@ -44,6 +44,16 @@ double fsk16ToneHz(int tone) {
     return toneBin(tone) * kSampleRateHz / static_cast<double>(kRobustSymbolSamples);
 }
 
+void fsk16AppendTone(int tone, double amplitude, std::vector<float>& audio) {
+    assert(tone >= 0 && tone < kFsk16Tones);
+    const auto bin = static_cast<std::size_t>(toneBin(tone));
+    for (std::size_t n = 0; n < kRobustSymbolSamples; ++n) {
+        const double turns = static_cast<double>((bin * n) % kRobustSymbolSamples) /
+                             static_cast<double>(kRobustSymbolSamples);
+        audio.push_back(static_cast<float>(amplitude * std::cos(2.0 * std::numbers::pi * turns)));
+    }
+}
+
 void fsk16Modulate(std::span<const std::uint8_t> bits, double amplitude,
                    std::vector<float>& audio) {
     assert(bits.size() % kFsk16BitsPerSymbol == 0);
@@ -52,13 +62,7 @@ void fsk16Modulate(std::span<const std::uint8_t> bits, double amplitude,
         int value = 0;
         for (std::size_t b = 0; b < kFsk16BitsPerSymbol; ++b)
             value = (value << 1) | (bits[first + b] & 1);
-        const auto bin = static_cast<std::size_t>(toneBin(value ^ (value >> 1)));
-        for (std::size_t n = 0; n < kRobustSymbolSamples; ++n) {
-            const double turns = static_cast<double>((bin * n) % kRobustSymbolSamples) /
-                                 static_cast<double>(kRobustSymbolSamples);
-            audio.push_back(
-                static_cast<float>(amplitude * std::cos(2.0 * std::numbers::pi * turns)));
-        }
+        fsk16AppendTone(value ^ (value >> 1), amplitude, audio);
     }
 }
 
