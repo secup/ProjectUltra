@@ -306,6 +306,11 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     return std::move(queued.job);
 }
 
+std::optional<std::uint32_t> CallControl::setupGeneration() const {
+    if (!setup_published_ || state_ == CallState::Idle) return std::nullopt;
+    return exchange_;
+}
+
 std::optional<DataSetup> CallControl::takeSetup() {
     std::optional<DataSetup> setup = setup_;
     setup_.reset();
