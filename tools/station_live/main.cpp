@@ -5,18 +5,23 @@
 //   station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
 //                [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
 //                [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
+//                [--send-file PATH (with --call)] [--save-file PATH (with --take-calls 1)]
 //   station_live --self-test
 //
 // The command line is checked before any device opens (plan.hpp); the station answers calls only
 // with --take-calls 1. Unset, each latency is the card's buffering, an estimate: the radio's own
 // (its IF filter, its USB codec) is unknown to the station, as on any rig, and the protocol's
 // guard absorbs it. At the end it stops answering, hangs up, and waits for the Disconnect.
+// A caller with --send-file sends it once connected and ends at its FileSent (printed with the
+// goodput over Connected -> FileSent on the card's clock, transfer_sweep's span) or TransferFailed,
+// not at --seconds; an answerer with --save-file writes each file it receives there.
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -104,15 +109,50 @@ const char* kindName(engine::StationEventKind kind) {
     return "?";
 }
 
-// The events so far, printed; what they say of the call.
+// The events so far, printed; what they say of the call and of its file.
 struct Watch {
     bool connected = false;
+    std::optional<SampleTime> connected_at;  // the first Connected, the goodput's start
+    std::size_t file_bytes = 0;              // the file this station sends (0: none)
+    const std::string* save_path = nullptr;  // where a received file goes (null: nowhere)
+    bool transfer_over = false;              // the sender's FileSent or TransferFailed
+    bool save_failed = false;
 
     void poll(engine::StationCore& core) {
         std::vector<engine::StationEvent> events(64);
         while (const std::size_t n = core.poll(events))
-            for (const engine::StationEvent& event : std::span(events).first(n))
+            for (const engine::StationEvent& event : std::span(events).first(n)) {
                 take(event);
+                file(core, event);
+            }
+    }
+
+    // The transfer's ends: the sender's goodput, the receiver's file saved.
+    void file(engine::StationCore& core, const engine::StationEvent& event) {
+        using Kind = engine::StationEventKind;
+        if (event.kind == Kind::Connected && !connected_at) connected_at = event.at;
+        if (file_bytes != 0 && (event.kind == Kind::FileSent || event.kind == Kind::TransferFailed))
+            transfer_over = true;
+        if (event.kind == Kind::FileSent && connected_at && event.at > *connected_at) {
+            const double span = static_cast<double>(event.at - *connected_at) / 48000.0;
+            std::cout << "  sent " << file_bytes << " bytes in " << span
+                      << " s from Connected: " << 8.0 * static_cast<double>(file_bytes) / span
+                      << " bps\n"
+                      << std::flush;
+        }
+        if (event.kind != Kind::FileReceived) return;
+        std::vector<std::uint8_t> bytes;
+        if (!core.takeFile(bytes)) return;
+        std::cout << "  received " << bytes.size() << " bytes";
+        if (save_path != nullptr) {
+            std::ofstream out(*save_path, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(bytes.data()),
+                      static_cast<std::streamsize>(bytes.size()));
+            out.close();
+            save_failed = save_failed || !out;
+            std::cout << (out ? ", saved to " : ", NOT saved to ") << *save_path;
+        }
+        std::cout << "\n" << std::flush;
     }
 
     void take(const engine::StationEvent& event) {
@@ -201,10 +241,11 @@ class Ears {
     Clock::time_point started_;
 };
 
-// Runs for `seconds`, or until the station goes deaf, said the moment it does. True if it ran.
+// Runs for `seconds`, until the station goes deaf (said the moment it does), or until its own
+// transfer is over. True unless it went deaf.
 bool runFor(Ears& ears, engine::StationCore& core, Watch& watch, double seconds) {
     const auto until = Clock::now() + std::chrono::duration<double>(seconds);
-    while (Clock::now() < until) {
+    while (Clock::now() < until && !watch.transfer_over) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);
         const std::string why = ears.deafness();
@@ -252,8 +293,13 @@ int live(const Plan& plan) {
         return 1;
     }
     Ears ears(*card, station.core, plan.card.period_samples);  // its clock from the card's start
-    if (plan.call) (void)station.core.call(*plan.call);
     Watch watch;
+    if (plan.file) {
+        watch.file_bytes = plan.file->size();
+        (void)station.core.sendFile(*plan.file);  // before the call: sent once it connects
+    }
+    if (plan.save_path) watch.save_path = &*plan.save_path;
+    if (plan.call) (void)station.core.call(*plan.call);
     const bool ran = runFor(ears, station.core, watch, plan.seconds);
     // A dropped sample leaves the card running: the drain still sends our Disconnect. A card that
     // stopped running the station's periods can put nothing more on the air.
@@ -266,7 +312,7 @@ int live(const Plan& plan) {
               << "; " << (why.empty() ? "the receiver heard throughout" : why) << "; bad periods "
               << card->badPeriods() << ", dropped samples " << station.core.droppedSamples()
               << "\n";
-    return ran && quiet && why.empty() ? 0 : 1;
+    return ran && quiet && why.empty() && !watch.save_failed ? 0 : 1;
 }
 
 }  // namespace

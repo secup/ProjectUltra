@@ -1,5 +1,8 @@
 // station_live --self-test: the command line's checks, with no sound device.
 
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -21,6 +24,36 @@ void expect(bool ok, const char* what) {
 bool refused(const std::vector<std::string>& args) {
     std::string error;
     return !planOf(args, error) && !error.empty();
+}
+
+// --send-file and --save-file, on files of the system's temporary directory.
+void files() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path();
+    const std::string sent = (dir / "station_live_self_test_sent.bin").string();
+    const std::string empty = (dir / "station_live_self_test_empty.bin").string();
+    const std::string saved = (dir / "station_live_self_test_saved.bin").string();
+    const std::string nowhere = (dir / "station_live_no_such_dir" / "saved.bin").string();
+    std::ofstream(sent, std::ios::binary) << "four";
+    {
+        std::ofstream make_empty(empty, std::ios::binary);
+    }
+    std::string error;
+    const auto sender = planOf({"--me", "VE2ABC", "--call", "W1AW", "--send-file", sent}, error);
+    expect(sender && sender->file && sender->file->size() == 4, "--send-file reads the file");
+    expect(refused({"--me", "VE2ABC", "--send-file", sent}), "--send-file without --call");
+    expect(refused({"--me", "VE2ABC", "--call", "W1AW", "--send-file", nowhere}),
+           "--send-file of a missing file");
+    expect(refused({"--me", "VE2ABC", "--call", "W1AW", "--send-file", empty}),
+           "--send-file of an empty file");
+    const auto saver = planOf({"--me", "W1AW", "--take-calls", "1", "--save-file", saved}, error);
+    expect(saver && saver->save_path == saved, "--save-file with --take-calls 1");
+    expect(refused({"--me", "W1AW", "--save-file", saved}), "--save-file without --take-calls 1");
+    expect(refused({"--me", "W1AW", "--take-calls", "1", "--save-file", nowhere}),
+           "--save-file to an unwritable path");
+    std::error_code ignored;
+    for (const std::string& path : {sent, empty, saved})
+        fs::remove(path, ignored);
 }
 
 }  // namespace
@@ -54,6 +87,7 @@ int selfTest() {
     expect(refused({"--me", "VE2ABC", "--input-latency-ms", "900", "--output-latency-ms", "900"}),
            "latencies past the answer envelope");
     expect(refused({"--me", "VE2ABC", "--peak", "1.5"}), "a peak above full scale");
+    files();
     std::cout << (failures == 0 ? "self-test passed\n" : "self-test FAILED\n");
     return failures;
 }

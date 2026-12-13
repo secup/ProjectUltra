@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -41,7 +43,9 @@ std::optional<Options> optionsOf(const std::vector<std::string>& args, std::stri
                                               "vox-hang-ms",
                                               "rx-recovery-ms",
                                               "input-latency-ms",
-                                              "output-latency-ms"};
+                                              "output-latency-ms",
+                                              "send-file",
+                                              "save-file"};
     Options options;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string key = args[i].rfind("--", 0) == 0 ? args[i].substr(2) : "";
@@ -130,6 +134,54 @@ engine::StationSettings settingsOf(const wire::Callsign& me, const Timing& t, bo
     return s;
 }
 
+// --send-file's bytes: a readable, non-empty file within kMaxSendBytes.
+std::optional<std::vector<std::uint8_t>> fileOf(const std::string& path, std::string& error) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        error = "--send-file: cannot read " + path;
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> bytes;
+    char c = 0;
+    while (bytes.size() <= kMaxSendBytes && in.get(c))
+        bytes.push_back(static_cast<std::uint8_t>(c));
+    if (in.bad()) {
+        error = "--send-file: cannot read " + path;
+        return std::nullopt;
+    }
+    if (bytes.empty() || bytes.size() > kMaxSendBytes) {
+        error = "--send-file: " + path + (bytes.empty() ? " is empty" : " is larger than 1 MiB");
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+// --send-file and --save-file, each with the role that uses it, checked before any device opens.
+bool filesOf(const Options& options, Plan& plan, bool take_calls, std::string& error) {
+    if (const auto send = options.find("send-file"); send != options.end()) {
+        if (!plan.call) {
+            error = "--send-file needs --call: only the caller sends";
+            return false;
+        }
+        plan.file = fileOf(send->second, error);
+        if (!plan.file) return false;
+    }
+    if (const auto save = options.find("save-file"); save != options.end()) {
+        if (!take_calls) {
+            error = "--save-file needs --take-calls 1: only the answerer receives";
+            return false;
+        }
+        // Opened to append, which truncates nothing: a new path is created empty, an existing
+        // file is left as it is until a file arrives.
+        if (!std::ofstream(save->second, std::ios::binary | std::ios::app)) {
+            error = "--save-file: cannot write " + save->second;
+            return false;
+        }
+        plan.save_path = save->second;
+    }
+    return true;
+}
+
 }  // namespace
 
 std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& error) {
@@ -170,6 +222,7 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
     if (!reader.within("seconds", 1.0, 86400.0, plan.seconds) || !timingOf(reader, timing))
         return std::nullopt;
     const bool take_calls = take != options->end() && take->second == "1";
+    if (!filesOf(*options, plan, take_calls, error)) return std::nullopt;
     plan.settings = settingsOf(*callsign, timing, take_calls);
     const auto period = static_cast<SampleTime>(plan.card.period_samples);
     if (!engine::withinAnswerEnvelope(plan.settings, period)) {

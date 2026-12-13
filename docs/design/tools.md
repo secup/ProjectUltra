@@ -276,6 +276,7 @@ station_live --list
 station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
              [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
              [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
+             [--send-file PATH] [--save-file PATH]
 station_live --self-test
 ```
 
@@ -285,6 +286,14 @@ station_live --self-test
   (`engine::withinAnswerEnvelope`) exit 2. A device name must be exact or held by one device
   only.
 - **Answering is opt-in:** the station answers a call only with `--take-calls 1`.
+- **A file (M3 on the air).** `--send-file PATH`, with `--call` only (the caller sends): the
+  file, read before any device opens (missing, empty or over 1 MiB exits 2), is handed to the
+  station before the call and sent once it connects. Its `FileSent` prints the goodput on
+  `transfer_sweep`'s span: the file's bits over `Connected` to `FileSent`, on the card's clock.
+  The run then ends at the transfer's end, `FileSent` or `TransferFailed`, not at `--seconds`.
+  `--save-file PATH`, with `--take-calls 1` only (the answerer receives): the path is opened to
+  append before any device opens (an unwritable one exits 2; a new one is created empty), and each
+  file received is written there whole, its size printed; a failed write exits 1.
 - **Latency.** Unset, each latency is the card's buffering (3 periods of 10 ms): an estimate.
   The radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and
   the protocol's guard absorbs it.
@@ -300,4 +309,5 @@ station_live --self-test
   and exits 0 only when all three are clean.
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
-- **In CI** (no sound card): `--self-test`, the command line's checks.
+- **In CI** (no sound card): `--self-test`, the command line's checks, the file options' among
+  them (on files of the system's temporary directory).
