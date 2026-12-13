@@ -113,7 +113,7 @@ cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in th
   while a rung change is outstanding link names both, the old geometry and the new, and each
   chirp's members are read as the one its order names. A chirp whose order has no burst heads a
   lone frame (its first place, read as every expected shape). rx reads no member as the other
-  order's geometry: the mark was never misread in 4200 chirps at -14 to -8 dB (sync.md), so a
+  order's geometry: the mark was never misread in 3905 chirps found at -14 to -8 dB (sync.md), so a
   second read would cost CPU for nothing. Tests `aChirpsOrderPicksItsBurstsGeometry`,
   `aDownUpChirpWithoutItsExpectationIsALoneFrame`.
 

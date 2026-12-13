@@ -110,14 +110,18 @@ ULTRA_TEST(chirpGivesTimingAndCfoAcrossTheRange) {
     }
 }
 
-// Chirps of both orders in turn, 0 dB, a second of quiet between: each found once, in order, with
-// its own order, start and CFO.
+// Chirps of both orders in turn, every transition between them (UpDown after UpDown, DownUp after
+// UpDown, DownUp after DownUp, UpDown after DownUp), 0 dB, a second of quiet between: each found
+// once, in order, with its own order, start and CFO.
 ULTRA_TEST(chirpsOfBothOrdersInOneStreamEachReadTheirOwn) {
+    constexpr std::array<ChirpOrder, 6> kSequence{ChirpOrder::UpDown, ChirpOrder::UpDown,
+                                                  ChirpOrder::DownUp, ChirpOrder::DownUp,
+                                                  ChirpOrder::UpDown, ChirpOrder::DownUp};
     std::vector<float> stream;
     std::vector<double> starts;
     std::vector<ChirpOrder> orders;
-    for (std::uint64_t k = 0; k < 6; ++k) {
-        const ChirpOrder order = kOrders[(k * 7 / 3) % 2];  // UpDown DownUp UpDown UpDown DownUp ..
+    for (std::uint64_t k = 0; k < kSequence.size(); ++k) {
+        const ChirpOrder order = kSequence[k];
         const std::vector<float> one =
             received({.snr_db = 0.0, .cfo_hz = -15.0, .seed = 40 + k, .order = order});
         starts.push_back(static_cast<double>(stream.size()) + static_cast<double>(kLead));

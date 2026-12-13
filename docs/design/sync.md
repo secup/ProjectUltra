@@ -86,10 +86,18 @@ sets it to the sender's rung epoch, so a receiver knows which geometry a burst c
 member decodes (docs/design/link.md). A misread needs the first sweep missed and a false sweep
 of the other direction exactly where its pair would be (within the CFO range, at a false-alarm
 budget of one sweep an hour: about 10^-5); a chirp too weak to read is missed, not misread.
-Measured on the detector (100 chirps per order and point, CFO spread over +-50 Hz): at -14 to -8 dB in 1 dB steps, AWGN, ITU Good and ITU Moderate, 4200 chirps
-found, none in the wrong order; each order is found as often as the other (AWGN 100 %, Good -10 dB
-95/95 %, Moderate -10 dB 94/95 %, -14 dB 70-80 %); 30 minutes of noise: no chirp of either
-order. CTest: `chirpGivesTimingAndCfoAcrossTheRange`, `chirpIsFoundAtLowSnr`,
+Measured on the detector: 100 chirps per order and point (seeds 1-100), CFO -50 + 100 ((37 s) mod
+101) / 100 Hz for seed s; a detection within 200 samples of the chirp's start is that chirp's,
+any other an extra. 4200 chirps sent, 3905 found, none in the wrong order, no extra detection:
+
+| Found (UpDown / DownUp of 100) | -14 dB | -13 dB | -12 dB | -11 dB | -10 dB | -9 dB | -8 dB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| AWGN | 100 / 100 | 100 / 100 | 100 / 100 | 100 / 100 | 100 / 100 | 100 / 100 | 100 / 100 |
+| ITU Good | 79 / 80 | 82 / 85 | 88 / 89 | 91 / 93 | 95 / 95 | 95 / 96 | 97 / 97 |
+| ITU Moderate | 72 / 70 | 77 / 84 | 86 / 87 | 91 / 92 | 95 / 94 | 98 / 98 | 99 / 100 |
+
+Each order is found as often as the other. 30 minutes of noise: no chirp of either order.
+CTest: `chirpGivesTimingAndCfoAcrossTheRange`, `chirpIsFoundAtLowSnr`,
 `aSidelobeIsNotTakenForAnEarlierPath` and `chirpCfoStaysInsideThePhantomBound` run in both orders;
 `chirpsOfBothOrdersInOneStreamEachReadTheirOwn`.
 
