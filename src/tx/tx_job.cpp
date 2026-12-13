@@ -47,7 +47,7 @@ std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in)
             members.push_back(frame.air);
         }
         const std::vector<float> rendered =
-            robustBurst(first.modulation, members, first.air_bits, peak);
+            robustBurst(first.modulation, members, first.air_bits, peak, job.order);
         audio.insert(audio.end(), rendered.begin(), rendered.end());
         return audio;
     }
