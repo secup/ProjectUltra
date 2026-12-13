@@ -1,6 +1,8 @@
 # paired_outcomes.py on crafted outcomes: two arms over two seeds at two SNRs pair into their
-# settings and one pool; a frame given twice, a frame one arm lacks and another header are
-# refused (exit 1); a bad command line is a usage error (exit 2).
+# settings and one pool, each row checked whole and literally; the arms reversed swap the one-arm
+# columns and the sign; a frame given twice, a frame one arm lacks, another header and a binary
+# field other than 0 or 1 are refused (exit 1, naming the file and line); a bad command line is a
+# usage error (exit 2).
 #   cmake -DPYTHON=<python3> -DSCRIPT=<paired_outcomes.py> -DDIR=<scratch dir> -P this
 set(header
     "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,residual_read")
@@ -19,6 +21,17 @@ function(expect code name)
     message(FATAL_ERROR "${name}: exit ${result}, expected ${code}\n${out}${err}")
   endif()
   set(output "${out}" PARENT_SCOPE)
+  set(errors "${err}" PARENT_SCOPE)
+endfunction()
+# Each row must be a whole line of the output, character for character (no regex: a table's |
+# is an alternation to MATCHES).
+function(expect_rows name)
+  foreach(row IN LISTS ARGN)
+    string(FIND "\n${output}" "\n${row}\n" at)
+    if(at EQUAL -1)
+      message(FATAL_ERROR "${name}: no line '${row}' in\n${output}")
+    endif()
+  endforeach()
 endfunction()
 file(MAKE_DIRECTORY ${DIR})
 # a decodes all four frames; b loses seed 2 at 10 dB: one frame "a only".
@@ -26,13 +39,12 @@ lines(good "r1,${setting},a,10,1,1,0" "r1,${setting},a,10,2,1,0" "r1,${setting},
       "r1,${setting},a,12,2,1,0" "r2,${setting},b,10,1,1,0" "r2,${setting},b,10,2,0,0"
       "r2,${setting},b,12,1,1,0" "r2,${setting},b,12,2,1,0" "r3,${setting},c,10,1,0,0")
 expect(0 good --arms a b ${DIR}/good.csv)
-foreach(want "| 5 | wide | good | none | 7.3 | 8 | design | 10 | 2 | 1 | 1 | 0 | 0 |"
-             "| 5 | wide | good | none | 7.3 | 8 | design | 12 | 2 | 2 | 0 | 0 | 0 |"
-             "| wide | good | none | 7.3 | design | 4 | 2 | 1 | 0 | \\+25.00 pp |")
-  if(NOT output MATCHES "${want}")
-    message(FATAL_ERROR "good: no line '${want}' in\n${output}")
-  endif()
-endforeach()
+expect_rows(good "| 5 | wide | good | none | 7.3 | 8 | design | 10 | 2 | 1 | 1 | 0 | 0 |"
+            "| 5 | wide | good | none | 7.3 | 8 | design | 12 | 2 | 2 | 0 | 0 | 0 |"
+            "| wide | good | none | 7.3 | design | 4 | 2 | 1 | 0 | +25.00 pp | -17.44 to +67.44 | +0.00 to +50.00 |")
+expect(0 reversed --arms b a ${DIR}/good.csv)
+expect_rows(reversed "| 5 | wide | good | none | 7.3 | 8 | design | 10 | 2 | 1 | 0 | 1 | 0 |"
+            "| wide | good | none | 7.3 | design | 4 | 2 | 0 | 1 | -25.00 pp | -67.44 to +17.44 | -50.00 to +0.00 |")
 lines(twice "r1,${setting},a,10,1,1,0" "r1,${setting},a,10,1,1,0" "r2,${setting},b,10,1,1,0")
 expect(1 twice --arms a b ${DIR}/twice.csv)
 lines(unmatched "r1,${setting},a,10,1,1,0" "r1,${setting},a,10,2,1,0" "r2,${setting},b,10,1,1,0")
@@ -43,3 +55,11 @@ lines(short "r1,${setting},a,10,1,1")
 expect(1 short_line --arms a b ${DIR}/short.csv)
 expect(2 no_arms ${DIR}/good.csv)
 expect(2 same_arm --arms a a ${DIR}/good.csv)
+foreach(value "" "2")
+  lines(bad "r1,${setting},a,10,1,1,0" "r2,${setting},b,10,1,${value},0")
+  expect(1 "decoded '${value}'" --arms a b ${DIR}/bad.csv)
+  string(FIND "${errors}" "bad.csv:3: decoded '${value}'" at)
+  if(at EQUAL -1)
+    message(FATAL_ERROR "decoded '${value}': the error names no file and line: ${errors}")
+  endif()
+endforeach()
