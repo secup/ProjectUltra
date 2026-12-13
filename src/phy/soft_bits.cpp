@@ -77,4 +77,17 @@ void softBits(const SoftSymbols& symbols, std::span<float> llrs) {
     }
 }
 
+double bitInformation(std::span<const float> llrs) {
+    if (llrs.empty()) return 0.0;
+    double entropy = 0.0;  // nats
+    for (const float llr : llrs) {
+        // ln(1 / p) = ln(1 + e^a) and ln(1 / (1 - p)) = ln(1 + e^-a), each without overflow.
+        const double a = std::abs(static_cast<double>(llr));
+        const double tail = std::log1p(std::exp(-a));
+        const double p = std::exp(-(a + tail));
+        entropy += p * (a + tail) + (1.0 - p) * tail;
+    }
+    return 1.0 - entropy / (static_cast<double>(llrs.size()) * std::numbers::ln2);
+}
+
 }  // namespace ultra::phy

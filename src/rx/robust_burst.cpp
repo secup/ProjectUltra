@@ -12,18 +12,23 @@
 #include "rx/frame_span.hpp"
 #include "rx/member_timing.hpp"
 #include "rx/robust_receiver.hpp"
+#include "sync/chirp.hpp"
 #include "sync/clock_tracker.hpp"
 
 namespace ultra::rx {
+
+// The burst the candidate's expectation names for its chirp's order, if any.
+const std::optional<BurstExpectation>& RobustReceiver::namedBurst(const Candidate& candidate) {
+    return candidate.chirp.order == sync::ChirpOrder::DownUp ? candidate.expected.down_up_burst
+                                                             : candidate.expected.burst;
+}
 
 // The burst the candidate's expectation names, if any: its member shape in shapes_ and its most
 // members; a lone frame's defaults first, so an expectation set again re-derives them whole.
 void RobustReceiver::expectBurst(Candidate& candidate) const {
     candidate.member_shape = 0;
     candidate.burst_members = 1;
-    const std::optional<BurstExpectation>& burst = candidate.chirp.order == sync::ChirpOrder::DownUp
-                                                       ? candidate.expected.down_up_burst
-                                                       : candidate.expected.burst;
+    const std::optional<BurstExpectation>& burst = namedBurst(candidate);
     if (!burst) return;
     const auto found = std::ranges::find_if(
         shapes_, [&burst](const RobustShape& shape) { return sameShape(shape, burst->member); });
@@ -33,15 +38,75 @@ void RobustReceiver::expectBurst(Candidate& candidate) const {
     candidate.burst_members = burst->members;
 }
 
-// After the chirp's own frame: a burst's later members follow a first frame read as the burst's
-// shape, or as no shape (a lost first member, v1's continuation); a first frame decoded as another
-// shape (a control frame) stands alone.
+// The burst's last event waits past its last place only for what comes later: its first frame's
+// longest shape (tried before the frame is refused), and the step that takes the chirp's report
+// (within detection_span_ of its start). Both bounded over every clock ratio the drift model
+// accepts, plus the chirp's own stretch and the rounding of a place's span, then decided within
+// decisionLag().
+SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
+    const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry_);
+    const SampleTime span =
+        chirp + static_cast<SampleTime>(burst.members) * frameSamples(burst.member);
+    const SampleTime longest = frameSamples(shapes_.back());
+    constexpr double kSlope = sync::ClockTracker::kMaxPlausibleSlope;
+    const auto for_longest = static_cast<SampleTime>(
+        std::ceil(static_cast<double>(chirp + longest - span) * (1.0 + kSlope)));
+    const auto for_report =
+        detection_span_ + kStepSamples -
+        static_cast<SampleTime>(std::floor(static_cast<double>(span) * (1.0 - kSlope)));
+    // rx lays the members from the chirp's nominal span, so through a slow card they end up to
+    // C (1 - ratio) later than s + (C + W m) ratio (Codex on #144), and a place's last sample is
+    // needed up to 2 samples past its real end (its start's fraction, its span's ceiling).
+    const auto chirp_stretch =
+        static_cast<SampleTime>(std::ceil(static_cast<double>(chirp) * kSlope));
+    return std::max({SampleTime{0}, for_longest, for_report}) + chirp_stretch + 2 + decisionLag();
+}
+
+// The burst a first frame decoded as `shape` heads, if the expectation lists one of that shape:
+// the one its chirp's order names, one of other_bursts, or the other order's.
+std::optional<BurstExpectation> RobustReceiver::burstShaped(const Candidate& candidate,
+                                                            const RobustShape& shape) const {
+    const auto shaped = [&shape](const BurstExpectation& burst) {
+        return sameShape(burst.member, shape);
+    };
+    const std::optional<BurstExpectation>& named = namedBurst(candidate);
+    if (named && shaped(*named)) return named;
+    const auto other = std::ranges::find_if(candidate.expected.other_bursts, shaped);
+    if (other != candidate.expected.other_bursts.end()) return *other;
+    const std::optional<BurstExpectation>& other_order =
+        candidate.chirp.order == sync::ChirpOrder::DownUp ? candidate.expected.burst
+                                                          : candidate.expected.down_up_burst;
+    if (other_order && shaped(*other_order)) return other_order;
+    return std::nullopt;
+}
+
+// After the chirp's own frame: a burst's later members follow a first frame read as no shape (a
+// lost first member, v1's continuation), as the named burst's; or one decoded as the shape of a
+// burst the expectation lists (burstShaped), as that burst's, whatever the mark named: the sender
+// may have stepped without a command (docs/design/link.md). Members read ahead at the named
+// burst's places are then dropped with their holds, and read again at this burst's. A first
+// frame decoded as another shape (a control frame) stands alone.
 void RobustReceiver::openBurst(Candidate& candidate, const RxEvent* decoded) {
     candidate.held.clear();
-    const RobustShape& member = shapes_[candidate.member_shape];
-    if (decoded != nullptr &&
-        !sameShape({.modulation = decoded->modulation, .code = decoded->code}, member))
+    if (decoded == nullptr) {
+        candidate.members = candidate.burst_members;
         return;
+    }
+    const RobustShape shape{.modulation = decoded->modulation, .code = decoded->code};
+    const std::optional<BurstExpectation> burst = burstShaped(candidate, shape);
+    if (!burst) return;
+    const auto index = static_cast<std::size_t>(
+        std::ranges::find_if(shapes_, [&](const RobustShape& s) { return sameShape(s, shape); }) -
+        shapes_.begin());
+    if (index != candidate.member_shape) {
+        combiner_.forget(candidate.member_held);
+        candidate.member_held.clear();
+        candidate.ahead.clear();
+        candidate.next_member = 1;
+        candidate.member_shape = index;
+    }
+    candidate.burst_members = burst->members;
+    candidate.burst_proven = true;
     candidate.members = candidate.burst_members;
 }
 
@@ -109,6 +174,7 @@ std::optional<RxEvent> RobustReceiver::readMember(Candidate& candidate, bool end
     RxEvent event = attempt(candidate, candidate.member_shape, member);
     event.member = member;
     if (event.kind == RxEventKind::FrameDecoded) {
+        candidate.burst_proven = true;
         const auto start = history_start_ + static_cast<SampleTime>(std::floor(first)) -
                            static_cast<SampleTime>(analytic_.delaySamples());
         occupied_.push_back({.start = start, .end = start + memberSpan(candidate)});
