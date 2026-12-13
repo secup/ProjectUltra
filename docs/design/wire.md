@@ -161,8 +161,8 @@ makes it fail like noise, 2^-24 per check, whenever the two calls' seqs differ. 
 gives back the same key, so this rests on session's seq stream: drawn from the run's seed, never
 the station's previous call's seq, an earlier one with chance 2^-16 per call; across runs only as
 far as the seed differs, so a real station seeds from its clock (a simulated run replays its seqs
-exactly). An earlier call's ACK also reaches a window only from a peer still in that call, whose
-data frames, keyed by the pair alone, would pass too: ending a call on both sides is session's. fec's turbo code carries the block (56 -> 240),
+exactly). An earlier call's ACK also reaches a window only from a peer still in that call: ending a
+call on both sides is session's. fec's turbo code carries the block (56 -> 240),
 phy's ACK tones carry the coded bits. A CRC-valid word naming a rung the catalog does not hold is
 refused.
 
