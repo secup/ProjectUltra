@@ -135,7 +135,8 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   model reference, not the noise in the FFT bin: a bin integrates the filtered spectrum, so the
   passband's noise leaks into a cut carrier's bin. `read`: the frame's own LTS reading
   (`phy::noisePerCarrier`); `flat`: the LTS difference's mean over the band, one noise for every
-  carrier. `truth` takes no value from the LTS difference, but its frame still needs a heard
+  carrier; `residual`: the pilots' leave-one-out residuals (`phy::residualNoise`, from the LTS
+  reading's estimate), then the frame estimated again with them. `truth` takes no value from the LTS difference, but its frame still needs a heard
   pair (the estimate's residual CFO and channel reading): a frame whose LTS pair was not heard
   is lost in every mode, and in `read` and `flat` one whose difference gives no reading too.
 - `--if-filter LOW,HIGH`: the receiving radio's IF filter, its -6 dB edges in Hz

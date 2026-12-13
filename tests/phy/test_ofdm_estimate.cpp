@@ -246,3 +246,90 @@ ULTRA_TEST(theChannelEstimateOnItuPoorIsWhatItSays) {
 }
 
 }  // namespace ultra::phy
+
+namespace ultra::phy {
+
+namespace {
+
+// Per carrier over kFrames frames at 15 dB: the mean over the true noise of the pilots' residual
+// reading and of the LTS pair's, with `extra` times the noise added to every data symbol's cell
+// on the band's first and last `edge` carriers (what moves with the data and not with the LTS:
+// an IF filter's skirt distortion).
+struct Readings {
+    std::vector<double> residual;
+    std::vector<double> lts;
+};
+
+Readings readingsOf(const OfdmGeometry& g, const Case& c, double extra, std::size_t edge) {
+    const OfdmTables tables = qpskTables(g);
+    const double backoff = backoffFor(g, c);
+    OfdmFrontEnd front_end(g);
+    Readings mean{std::vector<double>(g.carriers, 0.0), std::vector<double>(g.carriers, 0.0)};
+    for (int frame = 0; frame < kFrames; ++frame) {
+        const Trial trial =
+            runTrial(tables, c, 15.0, backoff, 900 + static_cast<std::uint64_t>(frame));
+        OfdmCells read;
+        front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), read);
+        sim::Random random(1900 + static_cast<std::uint64_t>(frame));
+        const double amplitude = std::sqrt(extra * trial.noise_per_bin);
+        for (std::size_t s = kLtsSymbols; s < read.symbols(); ++s)
+            for (std::size_t k = 0; k < g.carriers; ++k)
+                if (k < edge || k + edge >= g.carriers)
+                    read.y[s * g.carriers + k] +=
+                        dsp::Complex(amplitude * random.complexGaussian());
+        const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
+        const std::vector<double> noise = noisePerCarrier(lts);
+        const std::vector<double> residual = residualNoise(
+            tables, read,
+            {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride});
+        CHECK(residual.size() == g.carriers);
+        if (residual.size() != g.carriers) return mean;
+        for (std::size_t k = 0; k < g.carriers; ++k) {
+            mean.residual[k] += residual[k] / trial.noise_per_bin / kFrames;
+            mean.lts[k] += noise[k] / trial.noise_per_bin / kFrames;
+        }
+    }
+    return mean;
+}
+
+}  // namespace
+
+namespace {
+
+constexpr std::size_t kSkirt = 4;
+
+// The plain band's reading, and the skirt's against its 11 times the noise (the innermost skirt
+// carrier and its neighbour sit on the reading's step).
+void checkResiduals(const Readings& plain, const Readings& skirt, bool poor) {
+    const std::size_t carriers = plain.residual.size();
+    for (std::size_t k = 0; k < carriers; ++k) {
+        CHECK(plain.residual[k] >= 0.95 && plain.residual[k] <= (poor ? 1.35 : 1.12));
+        if (k + 1 < kSkirt || k + kSkirt > carriers) {
+            CHECK(skirt.residual[k] >= 0.9 * 11.0 &&
+                  skirt.residual[k] <= 11.0 * (poor ? 1.35 : 1.1));
+            CHECK(skirt.lts[k] < 1.5);
+        }
+        if (k >= kSkirt + 2 && k + kSkirt + 2 < carriers)
+            CHECK(skirt.residual[k] >= 0.95 && skirt.residual[k] <= (poor ? 1.5 : 1.15));
+    }
+}
+
+}  // namespace
+
+// Noise the LTS pair cannot see - 10 times the noise in every data symbol's cell on the band's
+// four outer carriers each side, as an IF filter's skirt distortion moves with the data - is read
+// by the pilots' residuals within 10 % (Poor 35 %: the reading holds the Doppler's motion term
+// too) of the 11 times the noise it makes, where the LTS pair reads under 1.5; and the plain
+// band reads its noise within 12 % (Poor 35 %), never under 0.95: the reading is floored at the
+// LTS pair's, so the soft bits are never more confident than with the pair alone (measured 1.05
+// to 1.08 on AWGN and Good). On both geometries, 20 frames at 15 dB.
+ULTRA_TEST(theResidualsReadWhatMovesWithTheData) {
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+        for (const Case& c : {kOfdmCases[0], kOfdmCases[1], kOfdmCases[3]}) {
+            const bool poor = c.fading && c.prior.doppler_hz >= 1.0;
+            checkResiduals(readingsOf(g, c, 0.0, 0), readingsOf(g, c, 10.0, kSkirt), poor);
+        }
+    }
+}
+
+}  // namespace ultra::phy

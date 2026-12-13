@@ -13,7 +13,8 @@
 // as before a reading resolves); channel: the profile's own. --pilot-spacing 0 is the
 // geometry's own (phy::pilotSpacing), 1 is refused. --noise: what the receiver's estimate and soft
 // bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),
-// read (the frame's LTS, phy::noisePerCarrier) or flat (the LTS difference's mean over the band).
+// read (the frame's LTS, phy::noisePerCarrier), flat (the LTS difference's mean over the band) or
+// residual (the pilots' leave-one-out residuals, phy::residualNoise).
 // --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
 // --dial-hz within +-100 (the chirp's acquisition).
 // --require-fer F exits 3 when a row's FER is F or more. A malformed command line exits 2.
@@ -87,20 +88,6 @@ std::optional<std::uint64_t> whole(const std::string& text, std::uint64_t most) 
         std::floor(*value) != *value)
         return std::nullopt;
     return static_cast<std::uint64_t>(*value);
-}
-
-const char* noiseName(NoiseSource source) {
-    switch (source) {
-        case NoiseSource::Truth:
-            return "truth";
-        case NoiseSource::Read:
-            return "read";
-        case NoiseSource::Flat:
-            return "flat";
-        case NoiseSource::Residual:
-            return "residual";
-    }
-    return "?";
 }
 
 std::optional<sim::FadingProfile> profileOf(const std::string& name) {

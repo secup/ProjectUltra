@@ -20,6 +20,20 @@
 
 namespace ultra::ofdmfer {
 
+const char* noiseName(NoiseSource source) {
+    switch (source) {
+        case NoiseSource::Truth:
+            return "truth";
+        case NoiseSource::Read:
+            return "read";
+        case NoiseSource::Flat:
+            return "flat";
+        case NoiseSource::Residual:
+            return "residual";
+    }
+    return "?";
+}
+
 namespace {
 
 constexpr double kRms = 0.05;

@@ -27,6 +27,9 @@ enum class NoiseSource {
     Residual,  // phy::residualNoise from the read noise's estimate, then the frame estimated again
 };
 
+// The source's name on the command line and in the table.
+const char* noiseName(NoiseSource source);
+
 struct FrameSetup {
     phy::OfdmGeometry geometry;
     Rung rung;

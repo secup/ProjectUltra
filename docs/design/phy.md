@@ -450,7 +450,8 @@ its true error on ITU Good at 25 dB.
     read on its own, and no carrier's mean reading falls below 0.75 of its truth. Through the
     decode chain without an IF filter, the largest displayed shift of the 50 % point against the
     true noise, across the 12 comparisons listed, was 0.05 dB (Measured, below: a count of
-    frames, not a resolution). rx may pool it across a session's frames (M5).
+    frames, not a resolution). The pilots' residuals read it where the data is (below); rx may
+    pool it across a session's frames (M5).
   - What the cuts are not: the Beta law holds for independent exponential readings of one mean.
     The pair's fitted rotation couples the carriers, a filter and fading correlate them, and
     the runs are chosen from the same readings, so the tail is a cutting rule, not a per-carrier
@@ -701,15 +702,47 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
   skirts' 16-25 dB distortion unpriced, which limits the dense rungs. How the loss divides
   between distortion and noise the model misses is open: the noise-only, noise-plus-distortion
   and erased-carrier arms will separate them.
-- **The fix, to build (M5):** the noise per carrier must be measured where the data is: the
-  leave-one-out residuals of the pilots and spare cells (they sit in data symbols, among random
-  neighbours), which see noise, distortion and the estimate's own error together (and are
-  delta's planned reading). The estimate then weights each observation by it, and the soft bits
-  scale by it: a leave-one-out residual already holds the estimate's error at that cell, so the
-  soft bits' variance must not add the estimate's error a second time there. Rate's per-carrier selection, and a carrier mask the receiver sends, follow from
-  the same reading. A test first: an oracle arm in `ofdm_fer` with the measured distortion added
-  to each carrier's noise, to show how much of the loss a correct per-carrier noise recovers and
-  how much is the estimate's.
+- **The fix: the noise where the data is** (`phy::residualNoise`). Each pilot and spare cell of
+  the data symbols is predicted by the estimate from every other observation (leave one out:
+  the cell itself is never chosen), among random neighbours, so its residual holds the noise,
+  whatever moves with the data (the skirt's distortion) and the prediction's error. The
+  prediction's error variance (the Wiener formula's, at the band's power) is taken out, so the
+  soft bits do not add the estimate's error twice; each carrier's residuals (6-8 a frame
+  wideband) are pooled by the meter's segmentation over their counts (`segmentedNoise`: the
+  share's law is Beta over the readings, not the carriers, so a 5 dB step a quarter of the band
+  wide is followed from three carriers off it); and the result is floored at the LTS pair's own
+  reading, so the soft bits are never more confident than with the pair alone. A frame is then
+  estimated again with it.
+  - The floor's price: two noisy readings' maximum reads 5-8 % high on AWGN and Good (0.2-0.3 dB
+    under-confident) and inherits the pair's motion term on 500 Hz Poor (1.31 where the
+    residuals alone read 0.98). Without it, a carrier the filter cuts 40 dB down read 0: its
+    prediction error, priced at the band's power, exceeded its whole residual. Pricing each
+    prediction at each carrier's own power (the estimator's exact error under a gain profile,
+    the powers read from each carrier's observations) was measured and rejected: it read the
+    plain band 7 % low on AWGN and 26-32 % low on wideband Poor (over-confident), since a
+    carrier's few noisy observations, or a fading carrier's instantaneous power, are not a gain
+    profile.
+  - In `test_ofdm_estimate.cpp`: 10 times the noise in the data symbols alone on the band's four
+    outer carriers each side (what the LTS pair cannot see) is read within 10 % (Poor 35 %),
+    where the pair reads under 1.5; the plain band within 0.95-1.12 (Poor 1.35). It fails when
+    the residual reading is replaced by the pair's.
+  - Measured (`ofdm_fer --noise residual` against `read`, paired seeds, ITU Good, the 50 % point):
+
+    | rung | no filter | 300-2700 Hz, LTS reading | residuals | oracle (model noise + measured distortion; an earlier build, the model at the nominal carrier frequency) |
+    | --- | ---: | ---: | ---: | ---: |
+    | QPSK R1/2 | 3.3 dB | 6.3 dB | 3.9 dB | 4.3 dB |
+    | 16QAM R2/3 | 11.8 dB | 14.8 dB | 13.7 dB | 13.9 dB |
+    | 64QAM R3/4 | 18.8 dB | 27.7 dB | 25.3 dB | 25.2 dB |
+
+    Behind the filter, decoded frames 531 -> 712 of 1600. Without a filter, across wide and
+    500 Hz, AWGN, Good and Poor, the three rungs at three SNRs each (9,000 paired frames): 4,740
+    against 4,735, the largest shift 500 Hz Poor QPSK R1/2, 271 -> 263 of 600 (the floor's motion
+    term). 500 Hz behind a 500 Hz filter: unchanged (QPSK R1/2 167 = 167 of 300, 64QAM R3/4
+    174 -> 172).
+  - What remains behind the SSB filter (0.6 dB on QPSK R1/2 to 6.5 dB on 64QAM R3/4) is the lost
+    edge carriers themselves, not their pricing: the residuals reach the oracle's points. That
+    is rate's (a per-carrier selection and a carrier mask the receiver sends, from the same
+    reading, M5), as is wiring the reading into rx's OFDM receive path.
 
 ### Measurements
 
