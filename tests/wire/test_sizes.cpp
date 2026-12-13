@@ -21,10 +21,10 @@ static_assert(kLongContentBytes - 9 - kCallsignBytes == 17);
 // A callsign packs into its bytes: 6 bits per character, 4 for the SSID.
 static_assert(kMaxCallsignChars * 6 + 4 <= kCallsignBytes * 8);
 
-// A robust data frame of 60 information bytes (three 648-bit codewords' worth at R1/4) carries 52
-// payload bytes.
+// A robust data frame of 60 information bytes (three 648-bit codewords' worth at R1/4) carries 53
+// payload bytes: a 3-byte header (seq and flags, nothing of its slot).
 static_assert(contentBytes(60) == 56);
-static_assert(dataCapacityBytes(contentBytes(60)) == 52);
+static_assert(dataCapacityBytes(contentBytes(60)) == 53);
 
 // The ACK block: group 6 + mask 16 + type 1 + rung 5 + drive 2 + epoch 2 = 32 content bits, and a
 // CRC-24: the 56 information bits of phy's ACK code (56 -> 240); the rung code fills its 5 bits.

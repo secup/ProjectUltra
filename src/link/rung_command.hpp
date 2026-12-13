@@ -30,10 +30,12 @@ class RungCommander {
     // from the current rung; otherwise ignored (the outstanding one stands).
     void want(RungCode rung);
 
-    // A found burst: its chirp's start and mark, and whether a member of this call decoded at the
-    // rung the mark names. Returns the end its ACK keys from (link::replyNotBefore): the mark
-    // names the burst's rung, so its end (Mac measured 0 misreads in 4,200 chirps at -14..-8 dB
-    // on AWGN, Good and Moderate), or nullopt for a flipped mark with no command outstanding.
+    // A found burst: its chirp's start and mark, and `decoded`: whether a DATA member of this
+    // call (sealed with its data key) decoded at the shape of the rung the mark names. A control
+    // frame under the chirp is not one: it proves nothing about the rung (Codex on #130).
+    // Returns the end its ACK keys from (link::replyNotBefore): the mark names the burst's rung,
+    // so its end (0 reversals in 3,905 found chirps, link.md), or nullopt for a flipped mark with
+    // no command outstanding.
     // A decoded member at the commanded rung settles the command; a mark alone never does, except
     // an up step nothing decoded at, which is commanded back to the settled rung.
     std::optional<SampleTime> burst(SampleTime chirp_start, bool mark, bool decoded);
