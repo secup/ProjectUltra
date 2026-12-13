@@ -128,6 +128,24 @@ ULTRA_TEST(thirtyTwoQamTakesItsLabelsMsbFirst) {
     }
 }
 
+// The label cursor: 32QAM's 8 air bits fill two cells and leave the cursor at 10, the second
+// cell's last two bits pinned 0, so 8 bits 0xB3 and 10 bits 0xB3 00 make the same frame (the
+// third data cell a spare one in both).
+ULTRA_TEST(aPartialLabelEndsTheCursorAtItsCell) {
+    const auto frame = [](std::size_t air_bits, std::span<const std::uint8_t> air) {
+        const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
+                                              .modulation = Modulation::Qam32,
+                                              .pilot_spacing = 8,
+                                              .air_bits = air_bits});
+        std::vector<float> audio;
+        ofdmModulate(tables, air, 0.1, audio);
+        return audio;
+    };
+    const std::array<std::uint8_t, 1> eight{0xB3};
+    const std::array<std::uint8_t, 2> ten{0xB3, 0x00};
+    CHECK(frame(8, eight) == frame(10, ten));
+}
+
 // A modulated QPSK frame of 64 air bits (0x0123456789ABCDEF) at RMS 0.1: six samples each geometry,
 // within 1e-5 (a hundred-thousandth of the RMS; rounding differs across platforms' FFTs).
 ULTRA_TEST(aModulatedFrameIsPinned) {

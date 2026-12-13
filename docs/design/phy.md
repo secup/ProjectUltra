@@ -290,7 +290,7 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
   (mean power 20, against the 4 x 8 rectangle's 26, 1.1 dB) or the rectangle (exactly Gray). The
   one with the higher BICM mutual information at R2/3 is kept, computed in a test.
 
-### Pilot spacing d: one per geometry, measured
+### Pilot spacing d: one per geometry, measured, provisional
 
 d = 8 wideband and 6 at 500 Hz, on every rung: `pilotSpacing(geometry, rung)`, constexpr, and
 `ofdmShape(geometry, rung, air_bits)`, the one place link and phy build a frame's shape. The
@@ -325,6 +325,19 @@ measurement below is their derivation.
     has the best goodput near each rung's 50 % point (16QAM R2/3 at 12 dB: 0.375 against 0.280).
     The two revisits are alike in time: 8 x 23.3 ms and 6 x 46.7 ms.
   - One d per geometry: no rung gains more than ~0.2 dB from a d of its own.
+- **Provisional** (Codex, review of the measurement): the table resolves the large effects (d = 15
+  on 64QAM R3/4, d = 8 at 500 Hz on the dense rungs, both > 0.4 dB) but not the 0.1-0.2 dB
+  ones: at 200 frames a 50 % crossing's 95 % half-width is ~0.35 dB, ~0.5 dB between two curves.
+  Before d is frozen for the wire:
+  - score each d at common SNRs where the rung runs (its ~10 % FER region), as information
+    bits x P(decode) / the frame's exact duration: frame lengths are quantised (2592 cells
+    wideband: d = 5 57 symbols with the LTS, 8 53, 9 52, 10 and 11 51, 12 and 15 50), so 9,
+    10 and 12 are the candidates beside 8; where d = 8 runs at 10 % FER, 11 breaks even at
+    ~13.4 %;
+  - per-frame outcomes on paired seeds across d (discordant frames each way, resampled), held-out
+    seeds to confirm;
+  - Moderate and every rung, and the rule: Good and Moderate held, a floor on Poor, then the
+    throughput over a stated channel/SNR mix (and whether the winner changes with the mix).
 
 ### Demodulation
 
@@ -443,13 +456,13 @@ its true error on ITU Good at 25 dB.
     (-0.67 dB). The RMS-matched uniform prior cannot follow the two paths' own frequency
     correlation: two equal rays give cos(pi df tau), the prior sinc(df sqrt(3) tau), -0.195
     against +0.026 six carriers apart (the width comparison above, measured with the fitted
-    target, read 1.0-1.4 there for that reason). The decode does not feel it: with eps scaled
-    2.4 times, 16QAM R2/3 and 64QAM R2/3 and R3/4 on Poor lost within 2 frames of the same count
-    at every point, 200 a point from 12 to 26 dB, in both directions (totals only; that the LLRs
-    are calibrated there is not shown). The test holds Poor at 25 dB to 1.5 dB, a temporary
+    target, read 1.0-1.4 there for that reason). With eps scaled 2.4 times, 16QAM R2/3 and
+    64QAM R2/3 and R3/4 on Poor lost counts that differed by at most 2/200 per point (200 a
+    point, 12 to 26 dB, both directions); the effect on individual frames and the correction
+    from pilot residuals remain unmeasured. The test holds Poor at 25 dB to 1.5 dB, a temporary
     bound, and every other case to 1 dB. Open: an oracle two-ray covariance on paired seeds, to
-    price the prior; delta's leave-one-out residuals (below) measure the interpolation's real
-    error at the pilots and would absorb it.
+    price the prior; delta's leave-one-out residuals (below) would measure the interpolation's
+    real error at the pilots (not built).
 - **No noise of 0.** Every noise the estimate and the soft bits use is at least the cells'
   rounding, (FLT_EPSILON log2 N)^2 of a power (`cellRounding`): a digital loopback's identical
   LTS pair reads a noise of exactly 0, and the Wiener solve and v would divide by it. Two scales:

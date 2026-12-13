@@ -41,7 +41,11 @@ void appendSymbol(const OfdmGeometry& geometry, const dsp::Fft& fft,
 }  // namespace
 
 bool isValid(const OfdmShape& shape) {
-    return (shape.geometry == kWideOfdm || shape.geometry == kNarrowOfdm) &&
+    const bool coherent =
+        shape.modulation == Modulation::Qpsk || shape.modulation == Modulation::Psk8 ||
+        shape.modulation == Modulation::Qam16 || shape.modulation == Modulation::Qam32 ||
+        shape.modulation == Modulation::Qam64;
+    return (shape.geometry == kWideOfdm || shape.geometry == kNarrowOfdm) && coherent &&
            shape.pilot_spacing >= 2 && shape.air_bits > 0;
 }
 
