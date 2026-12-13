@@ -11,12 +11,16 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
-    chirp_order}`, one
-    per demodulated frame, decoded or not; `end` is one past the frame's last symbol in the
-    stream (a member's own place; a failed frame as the shape its event reports), as the
-    receiver's card heard it: the frame's, not the burst's end on the air (Bursts, below);
-    `carrier_snr_db` is -inf when no payload symbol was heard; `chirp_order` is the frame's
-    chirp's mark (`sync::ChirpOrder`), read on a failed frame too;
+    chirp_order, bit_information, clock_ratio}`, one per demodulated frame, decoded or not; `end` is one past
+    the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
+    event reports), as the receiver's card heard it: the frame's, not the burst's end on the air
+    (Bursts, below); `carrier_snr_db` is -inf when no payload symbol was heard; `chirp_order` is
+    the frame's chirp's mark (`sync::ChirpOrder`), read on a failed frame too; `bit_information`
+    is its soft bits' mean information per coded bit as first read, before decoding
+    (`phy::bitInformation`; rate reads its codes' thresholds in it, docs/design/rate.md);
+    `clock_ratio` is the drift model's ratio when rx found the frame's chirp, the one every place of
+    its burst was laid with: link converts the burst's nominal length with it, never with a later
+    `clockRatio()` the burst's own members may have moved (#141);
   - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
     burst's last place), the one link answers a burst on.
@@ -63,6 +67,20 @@ robust receiver; OFDM members (M4) join the same steps.
     82 symbols, waits for the long 16-FSK shape's 324: 247,808 samples, 5.2 s, more); and whether a frame is missing,
     which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
     bound.
+  - `closureLag(burst)` (M3): every chirp found ends in exactly one event marked `last`, a burst
+    nothing decoded included (a chirp inside a decoded frame, its own payload, ends in none). A
+    burst of that geometry whose chirp starts at stream sample s (`evidence.start`) has its last
+    place end at E = s + (chirp + W member spans) x its `clock_ratio`; its `last` event comes by
+    the push that takes the stream to E plus closureLag(burst). The lag is decisionLag() plus what
+    can come later than E: the first frame tried as a longer shape than the burst (it is refused
+    only once every shape has been), and the step that takes the chirp's report (reportLag() after
+    its start), both bounded over every ratio the drift model accepts (500 ppm); the chirp's own
+    stretch, since rx lays the members from the chirp's nominal span (C x 500 ppm, 29 samples on
+    the wide chirp: Codex on #144, a slow card's event came 9-10 samples past the bound without
+    it); and 2 samples for a place's fractional start and its span's ceiling. The robust bursts
+    link sends run past the first two (the shortest full one, rung 1's single member, is the
+    longest frame itself), so on them it is decisionLag() + 31. Link adds it, and its own push
+    cadence, to its answer deadline.
   - `clockRatio()` (M3): receiver samples per sender sample, the session's drift model as the
     decoded burst members taught it (below, Drift); `newSession(from)`: a new peer, whose sound
     card is another, so the model starts again (the engine calls it when a session opens, `from`
@@ -100,9 +118,14 @@ One object per received stream. Each `push`:
    2. a refused frame is joined with the earlier refused receptions of the same shape it matches
       (`rx::CopyCombiner`), and held for the next ones at once when that fails too: provisionally,
       until every shape has refused the frame.
-7. **Emit.** A candidate no shape decodes ends with `FrameFailed`, carrying the attempt whose
-   used bins stood highest over its noise bins: the modulation the frame most resembles. A false
-   chirp costs one decode per shape and never a false frame.
+7. **Emit.** A candidate no shape decodes ends with `FrameFailed`. Under a chirp that names a
+   burst it carries the attempt at the burst's member shape: link expects that shape there, and
+   rate counts every refused frame at the marked rung (Codex on the rate branch). The shape a
+   frame most resembles tells modulations apart (DQPSK and 16-FSK each reported as itself down to
+   -15 dB) but not two rungs of one modulation: 16-FSK R1/4 and R1/2 read alike, so it named
+   either, and rate dropped a random share of the failures. Otherwise it carries the attempt whose
+   used bins stood highest over its noise bins: the modulation the frame most resembles. A false chirp
+   costs one decode per shape and never a false frame.
 
 ## Bursts (M3)
 
@@ -119,6 +142,23 @@ cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in th
   order's geometry: the mark was never misread in 3905 chirps found at -14 to -8 dB (sync.md), so a
   second read would cost CPU for nothing. Tests `aChirpsOrderPicksItsBurstsGeometry`,
   `aDownUpChirpWithoutItsExpectationIsALoneFrame`.
+- **The first frame's decode overrules the mark.** The sender steps down on its own after
+  unheard turns (docs/design/link.md), so a burst may come at a rung the mark does not name.
+  `Expectation::other_bursts` lists every robust data shape the call may send, each with the
+  sender's window at that rung. Every burst named or listed must be of a shape the receiver
+  reads (asserted in `setExpectation`: a station built without the data shapes heard every data
+  chirp as a lone failed frame, engine #141). The chirp's first frame is tried at every shape
+  the receiver holds, so one decoded as a listed burst's shape opens that burst (`burstShaped`: the named one,
+  then `other_bursts`, then the other order's), its members at that shape's places and its events
+  at that shape: link takes the shape as the sender's rung (`decoded_at`). Members read ahead at
+  the named burst's places while the first frame waited for a longer shape are dropped with their
+  holds and read again. A first frame nothing decodes leaves the named burst: its members at its
+  places, every event at its shape, the end link keys its ACK from. Trying each listed shape's
+  places for the members too was weighed and left out: the burst's last event could then come
+  only after the longest layout (16-FSK R1/4, 10.5 s a member), long past the named burst's end
+  where link answers; on link's model (#137) the first decoded frame settling the shape kept every
+  run live. Tests `aBurstOpensAtTheShapeItsFirstFrameDecodes`,
+  `membersReadAheadAtTheNamedPlacesAreDroppedForTheDecodedShape`.
 
 - **Placed, never re-timed.** Member k's first symbol is the chirp's end plus k member lengths,
   and its symbols are strided by 1024, both on the sender's clock: times the session's clock ratio
@@ -293,10 +333,13 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   the midpoint. A release cannot be undone, so it takes only a reception proven to be the decoded
   codeword (`provenSameCodeword`): S at least f M + 3.72 sqrt(M), 3.72 spreads past what a
   codeword sharing (1 + f) / 2 of its bits gives, halfway to a copy (0.873; every measured
-  frame of one call shares less). The receptions a decoded join used go the same way, not all
-  at once: one too weak to prove itself (M under (3.72 / (1 - f))^2, about 216, more when its soft
-  bits are overconfident) stays held until its epoch's capacity pushes it out, and answers a later
-  copy (a resend for a lost ACK decodes again). On the join matrix below the release changes
+  frame of one call shares less), and M at least (3.72 / (1 - f))^2 (about 216 at f 0.75), what
+  a copy needs to pass on its mean. Every product (t_a t_b)^2 is at most 1, so that much M is
+  spread over at least as many bits: a reception whose few informative bits fall where a related
+  frame agrees with the codeword passes S / sqrt(M) at any magnitude (Codex on #133: 16 such bits
+  at |t| 0.05 passed the S test), never the floor. The receptions a decoded join used go the
+  same way, not all at once: one too weak to prove itself stays held until its epoch's capacity
+  or its age pushes it out, and answers a later copy (a resend for a lost ACK decodes again). On the join matrix below the release changes
   nothing, kept or forgotten (no frame there comes a third time). The root fix is wire's: a
   whitening that differs with the frame's head makes distinct frames' codewords independent.
 - **Held receptions join only within their acceptance.** Each `setAcceptance` opens an epoch, and
@@ -315,14 +358,33 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   control, 28 of 108.
 - **Bounds:** 3 held receptions per shape and epoch (each further copy adds less, and a call not
   through after four Connects is the operator's to retry); under a burst expectation, 3 per member
-  the burst may carry (`CopyCombiner::setCapacity`, kHeldCopies x W): a resent burst repeats every
-  member in one epoch, and with 3 the fourth member's reading pushed the first's out, so member 0
-  never joined. One extra decode per refused shape, only when something matches. The CRC judges
+  the burst may carry under either chirp order (`CopyCombiner::setCapacity`, kHeldCopies x W, W
+  the larger of the UpDown and DownUp bursts'): a resent burst repeats every member in one epoch,
+  and with 3 the fourth member's reading pushed the first's out, so member 0 never joined (Codex
+  on #133: a DownUp burst was sized by the UpDown expectation alone). One extra decode per refused shape, only when something matches. The CRC judges
   every decode.
 - **A decoded frame releases its copies.** A frame that decodes re-encodes its codeword and drops
   every held reception proven to be it (`forgetCopiesOf`, the release above, with the codeword as
   a certain reception): a frame the link has acknowledged comes no more, and its readings would only
   push a lost member's out. Another frame's held reception stays, however much the two share.
+- **A held reception ages out** (Codex on #135, link's horizon from win dev).
+  - **After kMaxSends bursts.** It goes at the `kMaxSends`-th (10, base/arq_limits.hpp) closure
+    of a burst of its shape counted from its own burst's, inclusive (a hold is taken before its
+    burst closes; `noteBurst`). While a frame is unacknowledged every burst carries it, holes
+    first, so a frame sent kMaxSends times has had them all by then.
+  - **Only a burst proven its shape counts** (Codex on #140): one a frame of which decoded at that
+    shape. A chirp whose frame decoded as a control frame carried no copy of anything, and one
+    nothing decoded under may have been anything; counting them, nine control frames pushed a
+    lost member's copy out before its retry. A hold from a burst not proven ages from the next
+    proven one, one burst longer. Proof is sticky: a burst whose first frame was refused while a
+    later member, read ahead of it, decoded stays proven when the refused first frame opens it
+    (Codex on #140: opening it cleared the proof, so such a burst aged nothing).
+  - **Before the seq wraps.** It goes after half the data seq space of decoded frames (32,768,
+    `noteDecoded`). Within a call the seq comes round only after every seq between has been
+    acknowledged, so no hold survives the wrap to meet a later frame of its seq: under the head
+    whitening that frame shares the head, and a join could decode the old frame as the new.
+  - A reception of a shape no burst comes in (a control frame, another station's) is bounded by
+    capacity and its epoch alone, as before.
 - **Held at the chirp's CFO unless the frame proves otherwise.** DPSK removes a residual CFO only
   when it stands out of its noise (docs/design/phy.md), so a frame at the floor is held as read at
   the chirp's CFO: held at a residual that was noise, a copy joined degraded (34 of 48 joined at
@@ -509,10 +571,32 @@ it; four bursts on ITU Good at 15 dB through no drift leave it at exactly 1. An 
 through a card 200 ppm slow, under a window of four, with the new session started once its third
 member is reported (its fourth place still to be read): the new peer's three bursts through a
 card 200 ppm fast give the events and bytes a fresh receiver gives, and its ratio after each
-burst within 1e-7 (fails when the old line reaches the new model).
-`tests/rx/test_burst_joins.cpp`: a DQPSK burst of four sent twice at -5 dB: every member the
-first burst lost joins its first copy and decodes, and only a frame decoded alone leaves its copy
-held (the members failed under 3 copies per shape);
+burst within 1e-7 (fails when the old line reaches the new model). Four bursts through a card
+200 ppm fast, pushed 10 ms at a time: each burst's events carry the ratio read after the burst
+before it, though the last two bursts each move the model.
+`tests/rx/test_burst_closure.cpp`: the receiver taught a card 200 ppm slow or fast by three
+bursts; an erased rung-1 burst of one member (and, slow, rung 2 of three) placed so the last
+sample its last place needs falls 4 samples past a decision step, its event then a whole step
+later: one refused event marked `last`, decided by E + closureLag, nothing after (the slow card
+failed by 9-10 samples before the chirp's stretch was in the lag).
+`tests/rx/test_burst_shapes.cpp`: a one-member 16-FSK R1/4 and a DQPSK burst whose data never
+reached the air each end in one refused event marked `last`, at the named shape: not before the
+longest shape's frame has arrived, by the last place plus closureLag(), nothing after (R1/4's lag
+is decisionLag() + 31: the chirp's stretch and the rounding). A DQPSK burst under a mark naming 16-FSK R1/2 decodes every
+member at DQPSK when other_bursts lists it, and only its first frame without; a 16-FSK R1/4 burst
+under a mark naming DQPSK decodes both members at R1/4 after the members read ahead at DQPSK's
+places are dropped, nothing left held.
+`tests/rx/test_burst_joins.cpp`: a data frame refused at -5.5 dB still joins its retry after nine
+decoded control frames or nine decoded one-member data bursts between them, and not after ten
+(the old count aged it on every chirp and failed the control frames' case); two-member DQPSK
+bursts whose first member is refused at -5.5 dB and second decodes: A's copy joins its retry
+after its own burst and eight more, and not after nine, whether the second member was read in
+turn or, with a 6.9 s 16-FSK shape also held, ahead of the first's verdict (the proof cleared on
+opening failed the read-ahead case); a DQPSK burst of four
+sent twice at -5 dB, under an UpDown or a
+DownUp chirp, alone or beside the other order's lone frame: every member the first burst lost
+joins its first copy and decodes, and only a frame decoded alone leaves its copy held (the
+members failed under 3 copies per shape);
 a first burst 14 dB under the second is refused and held, and the second's members, decoded
 alone, release it; with a new session between the two bursts (the acceptance unchanged), no member
 of the second joins the first's.
@@ -539,13 +623,18 @@ expectation each frame alone. A burst of one whose member is lost: one failed ev
 its chirp's start within 1.5 samples (link's end of the burst is counted from it).
 `tests/rx/test_data_shape.cpp`: every robust rung's data shape is a code fec builds, in whole
 symbols, at exactly the rung's rate, with the table's sizes and lengths.
+`tests/rx/test_copy_identity.cpp`: real codewords of frames that share a payload, sealed by wire,
+never come halfway to a copy; a decoded frame releases every reading of itself at mean |LLR| 2
+and 4 and none of a frame sharing 60 % of its bits, by their ids, and a join takes the frame's own
+copies and not that frame's (200 trials each); two weak related receptions agreeing on 715 of 1296
+bits pass the join's test and not the release's (714 pass neither), and such a held reception
+survives its neighbour's release while a strong copy goes; 16 informative bits where a related
+frame agrees, at |t| 0.10, 0.05 or 0.01, are never released, and a copy at mean |LLR| 2 always
+is (200 trials).
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
-and never match; receptions at the two-copy threshold always match; real codewords of frames that
-share a payload, sealed by wire, never come halfway to a copy; a decoded frame releases every reading of itself at mean |LLR| 2 and 4
-and none of a frame sharing 60 % of its bits, by their ids, and a join takes the frame's own copies
-and not that frame's (200 trials each); two weak related receptions agreeing on 715 of 1296 bits
-pass the join's test and not the release's (714 pass neither), and such a held reception survives
-its neighbour's release while a strong copy goes; a join takes the matching held
+and never match; receptions at the two-copy threshold always match; a held reception goes at the
+kMaxSends-th burst of its shape counted from its own and not before, bursts of another shape
+leave it, and one held later ages from its own burst; none outlives 32,768 decodes; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,
 whose capacity is its own (an epoch keeps the capacity it was given), and forgetEpochsBefore drops
 the earlier epochs; a decoded codeword releases its held copies and no other; a provisional hold

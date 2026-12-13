@@ -116,6 +116,27 @@ ULTRA_TEST(aWeakRelatedReceptionMayJoinButIsNeverReleased) {
     CHECK(!combiner.holds(copy));
 }
 
+// Codex on #133: a reception whose only informative bits are 16 where a related frame agrees
+// with the decoded codeword has S / sqrt(M) = 4 at any magnitude, past kMatchZ, and at |t| 0.05
+// (M 0.04) it passed the release's S test. Under the evidence floor no such reception is
+// released, at |t| 0.10, 0.05 or 0.01; a copy at mean |LLR| 2 still is (200 trials).
+ULTRA_TEST(aReleaseNeedsTheEvidenceToProveACopy) {
+    const double f = dataRelated();
+    const std::vector<float> codeword = agreeingOn(kBits, std::tanh(16.0));
+    for (const double t : {0.10, 0.05, 0.01}) {
+        std::vector<float> few(kBits, 0.0F);
+        std::fill_n(few.begin(), 16, static_cast<float>(2.0 * std::atanh(t)));
+        CHECK(!provenSameCodeword(codeword, few, f));
+    }
+    sim::Random random(43);
+    std::size_t kept = 0;
+    for (std::uint64_t trial = 0; trial < 200; ++trial) {
+        const std::vector<std::uint8_t> bits = randomBits(900 + trial);
+        kept += provenSameCodeword(certain(bits), reception(bits, 2.0, random), f) ? 0 : 1;
+    }
+    CHECK(kept == 0);
+}
+
 // A new reception of B joins B's held copy and not a related frame A's, which only dilutes
 // (docs/design/rx.md: two true copies at the two-copy threshold decoded 4 of 60, and 0 of 60
 // with a seq-differing third): 200 trials at mean |LLR| 1.

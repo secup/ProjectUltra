@@ -1,0 +1,58 @@
+#include "rate/decode_odds.hpp"
+
+#include <cassert>
+#include <cmath>
+
+#include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
+
+namespace ultra::rate {
+
+std::optional<FrameReading> readingOf(const rx::RxEvent& event, RungCode rung) {
+    const Rung* marked = rungOfCode(rung);
+    assert(marked != nullptr);
+    if (marked == nullptr || !rx::sameShape({.modulation = event.modulation, .code = event.code},
+                                            rx::robustDataShape(*marked)))
+        return std::nullopt;
+    return FrameReading{.rung = rung,
+                        .bit_information = event.evidence.bit_information,
+                        .carrier_snr_db = event.evidence.carrier_snr_db,
+                        .decoded = event.kind == rx::RxEventKind::FrameDecoded};
+}
+
+double DecodeCurve::at(double x) const {
+    return 1.0 / (1.0 + std::exp(-(x - x50) / width));
+}
+
+std::optional<RobustCurves> robustCurves(RungCode rung) {
+    for (const RobustCurves& curves : kRobustCurves) {
+        if (curves.rung == rung) return curves;
+    }
+    return std::nullopt;
+}
+
+double carrierOverChannelDb(Modulation modulation) {
+    switch (modulation) {
+        case Modulation::Fsk16:
+            return 17.2;
+        case Modulation::Dqpsk:
+            return 5.56;
+        default:
+            assert(false && "no robust data modulation");
+            return 0.0;
+    }
+}
+
+double decodeOdds(const FrameReading& frame, RungCode target) {
+    const Rung* source = rungOfCode(frame.rung);
+    const Rung* aim = rungOfCode(target);
+    const std::optional<RobustCurves> curves = robustCurves(target);
+    assert(source != nullptr && aim != nullptr && curves);
+    if (source->modulation == aim->modulation) return curves->information.at(frame.bit_information);
+    if (!std::isfinite(frame.carrier_snr_db)) return 0.0;
+    const double carrier = frame.carrier_snr_db - carrierOverChannelDb(source->modulation) +
+                           carrierOverChannelDb(aim->modulation);
+    return curves->carrier_snr_db.at(carrier);
+}
+
+}  // namespace ultra::rate
