@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -97,6 +98,22 @@ ULTRA_TEST(aShapeNeedsACoherentModulationAPilotSpacingOfTwoAndABit) {
         coherent.modulation = m;
         CHECK(isValid(coherent));
     }
+}
+
+// The largest spacing a shape accepts: data symbol 0's one pilot is carrier 0, carrier 1 is data
+// (a rule summing carrier + d wrapped there and made carrier 1 a second pilot), so a wideband
+// QPSK frame of 116 bits - 58 cells - fills one data symbol: 3 symbols with the LTS pair, not 4.
+ULTRA_TEST(theLargestPilotSpacingDoesNotWrap) {
+    const OfdmShape shape{.geometry = kWideOfdm,
+                          .modulation = Modulation::Qpsk,
+                          .pilot_spacing = std::numeric_limits<std::size_t>::max(),
+                          .air_bits = 116};
+    CHECK(isValid(shape));
+    CHECK(isPilot(shape, 0, 0));
+    CHECK(!isPilot(shape, 0, 1));
+    CHECK(!isPilot(shape, 0, kWideOfdm.carriers - 1));
+    CHECK(dataSymbols(shape) == 1);
+    CHECK(frameSamples(shape) == 3 * symbolSamples(kWideOfdm));
 }
 
 ULTRA_TEST(everyCarrierHasOnePilotEveryDSymbols) {
