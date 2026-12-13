@@ -58,6 +58,7 @@ ULTRA_TEST(aShortPeriodEndsReceptionInsteadOfBridgingTheGap) {
     played.fill(1.0F);
     CHECK(!periods.run(heard, played));
     CHECK(station.samples == 480 && periods.badPeriods() == 2);
+    CHECK(periods.delivered() == 3);  // every period counts as delivered, good or bad
     CHECK(std::all_of(played.begin(), played.end(), [](float x) { return x == 0.0F; }));
 }
 

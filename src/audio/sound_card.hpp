@@ -38,13 +38,21 @@ class CardPeriods {
 
     // Any thread: the malformed periods, counting every one after the first fault.
     std::uint64_t badPeriods() const { return bad_.load(std::memory_order_relaxed); }
+    // Any thread: every period the card delivered, good or bad (CardWatchdog's progress).
+    std::uint64_t delivered() const { return delivered_.load(std::memory_order_relaxed); }
 
    private:
     CardCallback& callback_;
     std::size_t period_samples_;
     bool faulted_ = false;  // the audio thread's
     std::atomic<std::uint64_t> bad_{0};
+    std::atomic<std::uint64_t> delivered_{0};
 };
+
+// Why the card is gone, as its backend said: it stopped the device without our asking (a device
+// unplugged or invalidated), or moved it to another device (the system default changed). Either
+// breaks the station's sample clock: terminal, like a bad period.
+enum class CardLoss : std::uint8_t { None, Stopped, Rerouted };
 
 struct CardDevices {
     std::vector<std::string> capture;  // names, the system default first
@@ -89,6 +97,11 @@ class SoundCard {
     SampleTime bufferedSamples() const;
     // Periods the station never got (CardPeriods): from the first delivered at another size, all.
     std::uint64_t badPeriods() const;
+    // Every period delivered, for a CardWatchdog: a card that stops calling counts nothing bad.
+    std::uint64_t periodsDelivered() const;
+    // Any thread: the backend's own word that the card is gone (the first one said), the moment it
+    // says it; None while it has said nothing. A stop() of ours is no loss.
+    CardLoss loss() const;
     // The PTT line the station last returned (for a keying backend to follow).
     bool ptt() const;
 

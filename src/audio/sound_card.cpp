@@ -65,8 +65,22 @@ struct SoundCard::Impl {
                   std::memory_order_relaxed);
     }
 
+    // miniaudio's notification, on any of its threads: a stop or reroute we did not ask for.
+    void notified(ma_device_notification_type type) {
+        CardLoss lost = CardLoss::None;
+        if (type == ma_device_notification_type_stopped &&
+            !stopping.load(std::memory_order_acquire))
+            lost = CardLoss::Stopped;
+        if (type == ma_device_notification_type_rerouted) lost = CardLoss::Rerouted;
+        CardLoss none = CardLoss::None;
+        if (lost != CardLoss::None)
+            (void)loss.compare_exchange_strong(none, lost, std::memory_order_acq_rel);
+    }
+
     CardPeriods periods;
     std::size_t period_samples;
+    std::atomic<bool> stopping{false};  // set before our own stop: its notification is no loss
+    std::atomic<CardLoss> loss{CardLoss::None};
     SampleTime buffered = 0;
     ma_context context{};
     // Filled by ma_device_init, which every use follows.
@@ -83,9 +97,15 @@ void onPeriod(ma_device* device, void* out, const void* in, ma_uint32 frames) {
     impl->run(static_cast<float*>(out), static_cast<const float*>(in), frames);
 }
 
+void onNotification(const ma_device_notification* notification) {
+    auto* impl = static_cast<SoundCard::Impl*>(notification->pDevice->pUserData);
+    impl->notified(notification->type);
+}
+
 }  // namespace
 
 bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
+    delivered_.fetch_add(1, std::memory_order_relaxed);
     faulted_ = faulted_ || heard.size() != period_samples_ || played.size() != period_samples_;
     if (!faulted_) return callback_.period(heard, played);
     std::fill(played.begin(), played.end(), 0.0F);
@@ -156,6 +176,7 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     device.periodSizeInFrames = static_cast<ma_uint32>(config.period_samples);
     device.periods = config.periods;
     device.dataCallback = onPeriod;
+    device.notificationCallback = onNotification;
     device.pUserData = impl.get();
     if (ma_device_init(&impl->context, &device, impl->device.get()) != MA_SUCCESS) {
         error = "cannot open the sound devices at 48 kHz mono";
@@ -173,12 +194,14 @@ SoundCard::~SoundCard() {
 }
 
 bool SoundCard::start(std::string& error) {
+    impl_->stopping.store(false, std::memory_order_release);
     if (ma_device_start(impl_->device.get()) == MA_SUCCESS) return true;
     error = "cannot start the sound devices";
     return false;
 }
 
 void SoundCard::stop() {
+    impl_->stopping.store(true, std::memory_order_release);
     if (ma_device_is_started(impl_->device.get()) != 0) (void)ma_device_stop(impl_->device.get());
 }
 
@@ -196,6 +219,14 @@ SampleTime SoundCard::bufferedSamples() const {
 
 std::uint64_t SoundCard::badPeriods() const {
     return impl_->periods.badPeriods();
+}
+
+std::uint64_t SoundCard::periodsDelivered() const {
+    return impl_->periods.delivered();
+}
+
+CardLoss SoundCard::loss() const {
+    return impl_->loss.load(std::memory_order_acquire);
 }
 
 bool SoundCard::ptt() const {
