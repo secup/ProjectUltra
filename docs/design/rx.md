@@ -526,9 +526,10 @@ the right air length, and the right information length with an air length in ran
    is a hypothesis for the retry (6) alone. B is sync's, derived once for both geometries
    (`sync::phantomBoundHz(geometry)`, added with M4's code): tau k / 2 at the design delay
    (2 ms) and the chirp's sweep rate k, 4.8 Hz wideband (2400 Hz in 0.5 s) and 0.5 Hz at 500 Hz
-   (500 Hz in 1 s). SPEC's 4.9 Hz is v1's reading of the term from the chirp's autocorrelation;
-   sync's PR records what reconciles it with 4.8 (the ramps, the autocorrelation's own width) and
-   its tests pin each bound with r equal to it (applied) and the next value above (not).
+   (500 Hz in 1 s). SPEC's 4.9 Hz had no derivation behind it; sync's PR (v2-m4-cfo-bound) sets SPEC
+   to this bound and measures the phantom through the detector, and rx's tests pin each bound
+   with r equal to it (applied) and the next value above (not). The bound is a hypothesis with a
+   derivation: how often it lets a wrong r through on fading is the sync cost's to measure.
    sync.md's 5.8 Hz is a different quantity, the chirp CFO's error on fading (the phantom plus
    the paths' Doppler) that the detector's test allows, and sync's PR states both from the one
    derivation. The 3 sigma test's 0.27 % is its nominal Gaussian tail; how often
