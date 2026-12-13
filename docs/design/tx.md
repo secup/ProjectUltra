@@ -51,7 +51,12 @@ that, and `tx` makes it audio.
     of link's window into rx's; `ackEndOfSync(sync)` is the ACK's end on the air (sync + 74,752),
     not the sync plus the whole rendered length.
 
-The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.
+The OFDM frame on the air (M4, proposed: to agree before it is built; the Windows dev's to build,
+rx.md, OFDM frames): `ofdmFrame(tables, air, order, peak)`, one dual chirp in `order`, then
+`phy::ofdmModulate`'s frame with its first LTS symbol where the chirp ends, one PEP for the
+key-down: the LTS pair unclipped, the data peak-controlled. `ofdmFrameSamples(shape)` is its
+length on the air, as `robustFrameSamples` is a robust frame's; a `TxShape` of its own in the TX
+job. The burst, the descriptor and the in-band filter follow with M5.
 
 ## Invariants
 
