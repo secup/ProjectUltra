@@ -59,6 +59,8 @@ void CallControl::endExchange() {
     retry_at_.reset();
     connect_end_.reset();
     last_peer_start_ = -1;
+    setup_published_ = false;
+    setup_.reset();  // a setup not yet taken belongs to the exchange that ended
 }
 
 void CallControl::call(const wire::Callsign& peer) {
@@ -122,8 +124,9 @@ void CallControl::heard(const Heard& heard) {
 
 void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {
     last_peer_start_ = std::max(last_peer_start_, heard.start);
-    peer_free_at_ = heard.start + longFrameSamples(heard.modulation) +
-                    SampleTime{deaf_after_ms} * kSamplesPerMs + kReplyGuard;
+    peer_deaf_after_ = SampleTime{deaf_after_ms} * kSamplesPerMs;
+    peer_free_at_ =
+        heard.start + longFrameSamples(heard.modulation) + peer_deaf_after_ + kReplyGuard;
 }
 
 void CallControl::onConnect(const Heard& heard) {
@@ -220,6 +223,7 @@ void CallControl::onConnectAck(const Heard& heard) {
     endExchange();
     notePeer(heard, std::get<wire::ConnectAck>(frame.body).deaf_after_ms);
     state_ = CallState::Connected;
+    publishSetup(CallRole::Caller);
     emit(CallEventKind::Connected);
 }
 
@@ -296,7 +300,30 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     Queued queued = std::move(jobs_.front());
     jobs_.pop_front();
     taken_.push_back(Taken{queued.kind, queued.exchange});
+    // Taken is on the air: the caller may key DATA as soon as it ends.
+    if (queued.kind == JobKind::ConnectAck && queued.exchange == exchange_)
+        publishSetup(CallRole::Answerer);
     return std::move(queued.job);
+}
+
+std::optional<DataSetup> CallControl::takeSetup() {
+    std::optional<DataSetup> setup = setup_;
+    setup_.reset();
+    return setup;
+}
+
+void CallControl::publishSetup(CallRole role) {
+    if (setup_published_) return;  // a repeated answer, same call
+    setup_published_ = true;
+    setup_ = DataSetup{.role = role,
+                       .peer = peer_,
+                       .seq = seq_,
+                       .generation = exchange_,
+                       .first_rung = kFirstDataRung,
+                       .deaf_after = announced_,
+                       .peer_deaf_after = peer_deaf_after_,
+                       .peer_free_at = peer_free_at_,
+                       .peer_frame_start = last_peer_start_};
 }
 
 std::optional<CallEvent> CallControl::takeEvent() {

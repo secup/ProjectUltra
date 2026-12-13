@@ -191,6 +191,17 @@ The answerer reports Connected once its ConnectAck is on the air: A may not have
 retry (answered again) or A's first session frame settles that. A session that hears nothing from
 its peer within the link timeout ends (M3).
 
+**The call's data setup** (`DataSetup`, `takeSetup()`; engine.md, The data path). The data path
+needs the call before DATA can come, and the answerer's Connected is too late for that: it comes on
+the ConnectAck's report, a period or more after the audio, while A may key its first burst as soon
+as the ConnectAck ends and B hears again. So the setup is published once per call: by the answerer
+when it takes its first ConnectAck (taken is on the air; a repeated answer publishes nothing new),
+by the caller when it accepts the ConnectAck. It carries the role, the peer, the seq and the
+exchange's generation (a renewed call has a new one), the first data rung (`kFirstDataRung`, 16-FSK
+R1/4, until a connect-time pick: the ConnectAck's rung word is `kNoRung`), both announced
+deaf-afters, `peerFreeAt()` and the chirp start of the peer frame it rests on (the engine attaches
+the CFO it measured on that frame). A setup not yet taken ends with its exchange.
+
 ## Open
 
 - `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
