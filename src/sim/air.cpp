@@ -128,19 +128,22 @@ LinkTruth Air::truth(std::size_t from, std::size_t to) const {
     assert(found != nullptr);
     const Station& sender = *stations_[from];
     const Station& receiver = *stations_[to];
-    // Card position k leaves on the air at k / (1 + e_s), the transmitter and the receiver's IF
-    // filter delay it, and the receiving card reads air position a at a (1 + e_r), behind its
-    // input buffer.
+    // The sender's k-th output sample plays at card position k + L (its output buffer), which
+    // leaves on the air at (k + L) / (1 + e_s); the transmitter and the receiver's IF filter delay
+    // it, and the receiving card reads air position a at a (1 + e_r), behind its input buffer. The
+    // receiver's own output buffer moves nothing it hears.
     const double sender_rate = 1.0 + sender.card.clockPpm() * 1e-6;
     const double receiver_rate = 1.0 + receiver.card.clockPpm() * 1e-6;
     const auto air_delay = static_cast<double>(sender.transmitter.latencySamples() +
                                                receiver.receiver.latencySamples());
-    return {.snr_db = found->pair.snr_db,
-            .dial_offset_hz = sender.dial_error_hz - receiver.dial_error_hz,
-            .clock_ratio = receiver_rate / sender_rate,
-            .offset_samples = air_delay * receiver_rate +
-                              static_cast<double>(receiver.card.inputLatencySamples()),
-            .fading = found->pair.fading};
+    return {
+        .snr_db = found->pair.snr_db,
+        .dial_offset_hz = sender.dial_error_hz - receiver.dial_error_hz,
+        .clock_ratio = receiver_rate / sender_rate,
+        .offset_samples =
+            static_cast<double>(sender.card.outputLatencySamples()) * receiver_rate / sender_rate +
+            air_delay * receiver_rate + static_cast<double>(receiver.card.inputLatencySamples()),
+        .fading = found->pair.fading};
 }
 
 const VirtualCard& Air::card(std::size_t station) const {

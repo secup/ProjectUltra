@@ -6,12 +6,13 @@
 // two the card resamples: a card whose clock runs clock_ppm fast takes 1 + clock_ppm * 1e-6 of
 // its samples per air sample.
 //
-// The card buffers its input like a real one: the first periods hear zeros while the air fills
-// the buffer, about two periods of latency in all. Its output is buffered too: what the client
-// writes at card position p leaves for the radio output_latency_samples later (a real card's output
-// buffer and its driver, 5-200 ms), silence with PTT off before the client's first period. PTT
-// switches at period boundaries, as a PTT issued from a callback does, and stays with the audio of
-// its period through the buffer and the resampler.
+// The card runs period n's callback when its clock reaches card position n * period, and buffers
+// its input like a real one: the first periods hear zeros while the air fills the buffer, about
+// two periods of latency in all. Its output is buffered too: the audio period n's callback writes
+// plays from n * period + output_latency_samples (a real card's output buffer and its driver,
+// 5-200 ms), silence before. The PTT is not audio: a callback's PTT (a CAT command, an RTS line)
+// leaves when the callback runs, so the line switches at n * period whatever the buffer holds,
+// ahead of its audio by the buffer, and the radio adds its own command delay (sim/keying.hpp).
 
 #include <cstddef>
 #include <deque>
@@ -41,7 +42,7 @@ struct PlayedSample {
 struct CardConfig {
     double clock_ppm = 0.0;
     std::size_t period_samples = 480;        // 10 ms: real callbacks run 5-20 ms
-    std::size_t output_latency_samples = 0;  // card position -> the radio's input, card clock
+    std::size_t output_latency_samples = 0;  // the audio's buffer, card clock; not the PTT's
 };
 
 class VirtualCard {
@@ -61,32 +62,33 @@ class VirtualCard {
     // the card's clock.
     std::size_t inputLatencySamples() const { return input_latency_; }
 
-    // The output buffer's depth: the client's sample at card position p reaches the air at
-    // p + outputLatencySamples() on the card's clock.
+    // The output buffer's depth: the client's k-th output sample plays at card position
+    // k + outputLatencySamples(); its period's PTT switched outputLatencySamples() before.
     std::size_t outputLatencySamples() const { return config_.output_latency_samples; }
 
     double clockPpm() const { return config_.clock_ppm; }
 
    private:
     void runPeriod();
-    void emit(std::span<const float> card_audio);
+    void resample(std::span<const float> card_audio);
+    void stamp();
 
     CardConfig config_;
     CardClient& client_;
     dsp::Resampler to_air_;
     dsp::Resampler from_air_;
     std::deque<float> heard_;          // card samples recorded, not yet given to the client
+    std::deque<float> unkeyed_;        // air samples resampled, their period's PTT not yet issued
     std::deque<PlayedSample> played_;  // air samples played, not yet taken by the air
     std::vector<float> period_in_;
     std::vector<float> period_out_;
     std::vector<float> resampled_;
     std::size_t input_latency_;
     std::size_t periods_ = 0;
-    // The PTT of each period whose audio the resampler has not finished, the first being period
-    // first_open_period_; and the air samples it has played (the output buffer's silence first).
-    std::deque<bool> open_ptt_;
-    std::size_t first_open_period_ = 0;
-    std::size_t air_played_ = 0;
+    // The PTT each callback issued from first_ptt_period_ on, and the air samples stamped with it.
+    std::deque<bool> ptt_;
+    std::size_t first_ptt_period_ = 0;
+    std::size_t air_stamped_ = 0;
 };
 
 // The resampler both directions of every card use: flat to 60 dB up to 4 kHz, above every band a

@@ -115,15 +115,23 @@ its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
 - The card buffers its input: its first periods hear zeros. The buffer is one period, plus the
   air's block with its clock's share, plus both resamplers' look-ahead, so a period never waits
   for the air (asserted). Card latency is about two periods, as on a real card.
-- The card buffers its output too: `output_latency_samples` (card clock, default 0) of silence
-  with the key up leave ahead of the client's first period, so what the client writes at position
-  p reaches the air at p + the latency, its PTT with it. Real cards and drivers hold 5-200 ms; a
-  station told the wrong figure answers late, which the protocol's answer envelope must absorb
-  (docs/design/session.md).
+- Period n's callback runs when the card's clock reaches position n * period, whatever its
+  output holds: a real card's callbacks keep its clock.
+- The card buffers its output audio, not its PTT: `output_latency_samples` (card clock, default
+  0). The audio callback n writes plays from n * period + the latency, silence before the first;
+  real cards and drivers hold 5-200 ms. The PTT callback n issues (a CAT command, an RTS line)
+  leaves when the callback runs, so the line switches at n * period, ahead of its audio by the
+  buffer, and the radio's command delay and T/R time come on top (keying). That is the contract
+  the engine's playout keys by (docs/design/audio.md): it starts the key the buffer's depth
+  earlier than an unbuffered card would need. Until the Codex review of #94 the card delayed the
+  PTT with the audio: a 100 ms buffer, 50 ms CAT and 15 ms T/R opened the radio 165 ms after the
+  callback where the playout expected 65 ms, cutting the chirp. A station told the wrong figure
+  keys late or early by the error.
 - PTT switches at period boundaries, as a PTT issued from a callback does. On the air each sample
-  carries the PTT of the period its audio came from: the resampler emits a period's last samples
-  only during the next call (its look-ahead), and stamping them with the next period's line would
-  move every edge early and could mute the end of a transmission.
+  carries the PTT of the callback that ran at its card position: the resampler emits a period's
+  last samples only during the next call (its look-ahead), and stamping them with the next
+  period's line would move every edge early and could mute the end of a transmission. With no
+  output buffer each edge lies on its audio's crossing.
 - `Air` steps every station in blocks of the shortest card period: cards play, keying decides
   what reaches the air and who is deaf, each transmitter makes its analytic signal once, each
   receiver sums the paths into it (a path per listed pair, its gain from the pair's SNR over the
@@ -141,14 +149,17 @@ against (SPEC, Truth tests):
 
 - `snr_db`: the sender's output PEP over the receiver's noise in 3 kHz.
 - `dial_offset_hz`: the sender's dial error minus the receiver's.
-- Timing and drift: the sample the sender's software plays at card position k is heard by the
-  receiver's software at `clock_ratio * k + offset_samples`, where clock_ratio =
-  (1 + e_r) / (1 + e_s) and offset_samples = (transmitter delay + IF filter delay) (1 + e_r) + the
-  receiving card's input buffer.
+- Timing and drift: the sender's software's k-th output sample is heard by the receiver's
+  software at `clock_ratio * k + offset_samples`, where clock_ratio = (1 + e_r) / (1 + e_s) and
+  offset_samples = the sending card's output buffer * clock_ratio + (transmitter delay + IF filter
+  delay) (1 + e_r) + the receiving card's input buffer. The receiver's own output buffer moves
+  nothing it hears (Codex found the sender's buffer missing).
 - `fading`: the pair's profile; `Air::path(from, to)->frequencyResponse(f)` its current response.
 
-The truth tests measure each from the receiving software's audio: a pulse's position on cards
-30 ppm fast and 50 ppm slow, 1 s and 4 s in (within 0.02 samples; at 80 dB the noise's
+The truth tests measure each from the receiving software's audio: a pulse's position on equal
+cards and on cards 30 ppm fast and 50 ppm slow, the sender's output buffer 0, 1237 and 9600
+samples and the receiver's 4800, 1 s and 4 s in (within 0.02 samples; without the sender's buffer
+in the truth it fails; at 80 dB the noise's
 Cramer-Rao timing error is ~5e-4 samples and the resamplers' phase error 0.005), and a full-PEP
 tone's SNR and dial offset at 0 and 20 dB (within 0.25 dB, four standard errors of the noise
 periodograms).
@@ -184,6 +195,10 @@ command latency and the relay, VOX's lost attack and its hang, a gap inside the 
 transmission; through the channel server, a tone at its SNR and its dial offset, a keyed
 station hearing nothing, a fast card running more periods, every PTT edge within a sample of
 its audio's crossing in the same direction at 0 and +-100 ppm (the check refuses silent,
-shifted and reversed audio), the output buffer delaying the first edge by its latency
-(scaled by the clock, within a sample) with the audio still on its key, a monitor hearing two senders on
-independent paths, and the same seed giving the same air; the truth tests (Truth).
+shifted and reversed audio), an output buffer of 1237 and 9600 samples leaving the PTT line the
+unbuffered card's sample for sample and the buffer silent while each edge's audio crossing comes
+the buffer later (scaled by the clock, within 1.5 samples), as many callbacks run as unbuffered
+(within one; delaying the PTT with the audio fails it), a one-sample period at +-100 ppm whose
+every air sample carries the PTT of the callback at its card position through three skipped
+periods, buffered or not (retiring an unissued period fails its assert), a monitor hearing two
+senders on independent paths, and the same seed giving the same air; the truth tests (Truth).
