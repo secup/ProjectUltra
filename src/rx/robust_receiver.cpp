@@ -122,7 +122,7 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
         detector_.push(piece, found_);
         if (historyEnd() % kStepSamples != 0) continue;
         takeChirps();
-        std::erase_if(candidates_, [&](Candidate& c) { return advance(c, false, events); });
+        std::erase_if(candidates_, [&](Candidate& c) { return advanceClosing(c, false, events); });
         trimHistory();
     }
 }
@@ -130,7 +130,7 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
 void RobustReceiver::finish(std::vector<RxEvent>& events) {
     takeChirps();
     for (Candidate& candidate : candidates_)
-        advance(candidate, true, events);
+        advanceClosing(candidate, true, events);
     candidates_.clear();
 }
 
@@ -165,6 +165,16 @@ bool RobustReceiver::insideDecodedFrame(SampleTime start) const {
 }
 
 // The candidate's frames in turn: true once every one has had its event.
+// advance, marking the chirp's last event: the call that completes the candidate gives it (every
+// path that completes one reports its final event in the same call).
+bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
+                                    std::vector<RxEvent>& events) {
+    const std::size_t before = events.size();
+    const bool done = advance(candidate, ended, events);
+    if (done && events.size() > before) events.back().last = true;
+    return done;
+}
+
 bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
     if (!candidate.first_decided && !advanceFirst(candidate, ended, events))
         return readAhead(candidate, ended, events);
@@ -301,11 +311,12 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
     const fec::DecodeOutcome outcome = decodeBlock(shape, info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
     if (!decoded) info.clear();
+    const double end = first + heard(frameSamples(expected), candidate.clock_ratio);
     return {.kind = decoded ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
             .modulation = expected.modulation,
             .code = expected.code,
             .info = std::move(info),
-            .evidence = measure(chirp, quality),
+            .evidence = measure(chirp, quality, end),
             .outcome = outcome};
 }
 
@@ -320,8 +331,9 @@ double carrierSnrDb(const phy::FrameQuality& quality) {
 
 }  // namespace
 
+// `end`: one past the frame's last symbol in history_.
 FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
-                                      const phy::FrameQuality& quality) {
+                                      const phy::FrameQuality& quality, double end) {
     // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
     // transmitter's own distortion (peak control, PA). An FFT bin of N samples holds N times the
     // noise variance of one sample.
@@ -333,6 +345,8 @@ FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
     const double power = sync::chirpPower(history_, up_start, chirp.cfo_hz, geometry_, noise);
     const double noise_in_scale = noise * kSnrNoiseBandwidthHz / kSampleRateHz;
     return {.start = chirp.start,
+            .end = history_start_ + static_cast<SampleTime>(std::ceil(end)) -
+                   static_cast<SampleTime>(analytic_.delaySamples()),
             .cfo_hz = chirp.cfo_hz + quality.residual_cfo_hz,
             .channel_snr_db = dbFromPowerRatio(power / noise_in_scale),
             .carrier_snr_db = carrierSnrDb(quality),
