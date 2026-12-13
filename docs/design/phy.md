@@ -442,6 +442,23 @@ clock ratio) and the CFO.
       then reads exactly as without it, `qrmAfterTheLtsLeavesTheLtsReadingAlone`) gives x36.9 and
       x216, every frame over 3x. Noise that moves within the frame is the pilots' residuals' to
       read (Behind an IF filter, below).
+    - Those frames are 1296 cells at d = 8 on both geometries. On the production frame (2592 QPSK
+      cells, d = 8 wideband and 51 data symbols, d = 6 at 500 Hz and 149;
+      `theProductionFrameKeepsTheQrmFromTheSoftBits`), scored by what the soft bits see, the
+      worst frame's rise of noise plus error on the other carriers:
+
+      | the estimate's noise | wideband | 500 Hz |
+      | --- | ---: | ---: |
+      | the model's (the QRM's power known) | +0.01 dB | +0.55 dB (seed 520; x1.19 aggregate) |
+      | the LTS reading, opposite draws | +0.01 dB | +0.47 dB |
+      | the LTS reading, independent draws | +5.3 dB (one frame) | +9.0 dB (two frames) |
+      | the LTS reading, QRM after the pair | +7.5 dB (every frame) | +11.8 dB |
+
+      At 500 Hz a carrier of QRM costs its neighbours' interpolation even when its power is
+      known: 21 carriers lose more to one carrier's missing observations than 59 do. The test
+      holds the first two rows to 0.1 dB wideband and 1 dB at 500 Hz, regression budgets over
+      these seeds. The ratio of errors alone (x3.3 on seed 520) says less: it does not weigh the
+      error against the noise.
 
 ### Channel estimate
 

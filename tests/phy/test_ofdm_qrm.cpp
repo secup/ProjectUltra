@@ -51,6 +51,7 @@ struct Paired {
     double worst = 0.0;
     std::uint64_t worst_seed = 0;
     int outliers = 0;
+    double worst_db = 0.0;  // the worst frame's rise of noise plus error, the soft bits' scale
     bool valid = true;
     double aggregate() const { return loud.true_error / clean.true_error; }
 };
@@ -79,6 +80,11 @@ void addPair(const ChannelEstimate& clean, const ChannelEstimate& loud, const Pa
         out.worst_seed = f.seed;
     }
     out.outliers += ratio > 3.0 ? 1 : 0;
+    // Errors are over the noise: (1 + loud) / (1 + clean) is what the soft bits' noise plus error
+    // rises by, which a small clean error does not inflate as the ratio does.
+    out.worst_db =
+        std::max(out.worst_db, 10.0 * std::log10((1.0 + one_loud.true_error / one_loud.cells) /
+                                                 (1.0 + one_clean.true_error / one_clean.cells)));
     addFrame(clean, f.trial, f.factor, out.clean, f.carrier);
     addFrame(loud, f.trial, f.factor, out.loud, f.carrier);
 }
@@ -99,8 +105,8 @@ struct QrmScores {
     Paired measured;
 };
 
-QrmScores qrmScores(const OfdmGeometry& g, const Case& c, const QrmRun& run) {
-    const OfdmTables tables = qpskTables(g);
+QrmScores qrmScores(const OfdmTables& tables, const Case& c, const QrmRun& run) {
+    const OfdmGeometry& g = tables.shape.geometry;
     const double backoff = backoffFor(g, c);
     const std::vector<std::complex<double>> factor = test::readFactor(tables, backoff);
     const std::size_t cells = dataSymbols(tables.shape) * g.carriers;
@@ -129,9 +135,9 @@ QrmScores qrmScores(const OfdmGeometry& g, const Case& c, const QrmRun& run) {
 void printPaired(const char* label, const OfdmGeometry& g, const Paired& p) {
     std::printf(
         "%s, %zu carriers: x%.2f aggregate, worst frame x%.2f (seed %llu), %d frames over "
-        "3x%s\n",
+        "3x, noise plus error up to %+.2f dB%s\n",
         label, g.carriers, p.aggregate(), p.worst, static_cast<unsigned long long>(p.worst_seed),
-        p.outliers, p.valid ? "" : ", NOT VALID");
+        p.outliers, p.worst_db, p.valid ? "" : ", NOT VALID");
 }
 
 }  // namespace
@@ -149,7 +155,7 @@ ULTRA_TEST(aCarrierOfQrmLeavesTheOthersEstimated) {
     const Case& c = kOfdmCases[1];
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
         const std::size_t carrier = g.carriers / 3;
-        const QrmScores s = qrmScores(g, c, {.carrier = carrier});
+        const QrmScores s = qrmScores(qpskTables(g), c, {.carrier = carrier});
         const Paired& m = s.model;
         const double reading = noiseReading(g, c, 1.0);
         const double scale_db =
@@ -186,16 +192,17 @@ ULTRA_TEST(theLtsReadingMissesOnlyQrmItsPairCannotSee) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
         const std::size_t carrier = g.carriers / 3;
         const Paired opposite =
-            qrmScores(g, c, {.carrier = carrier, .pair = LtsDraws::Opposite}).measured;
+            qrmScores(qpskTables(g), c, {.carrier = carrier, .pair = LtsDraws::Opposite}).measured;
         printPaired("opposite LTS draws, the LTS reading as the noise", g, opposite);
         CHECK(opposite.valid && opposite.aggregate() < 1.25 && opposite.worst < 3.0);
         const Paired equal =
-            qrmScores(g, c, {.carrier = carrier, .pair = LtsDraws::Equal}).measured;
+            qrmScores(qpskTables(g), c, {.carrier = carrier, .pair = LtsDraws::Equal}).measured;
         printPaired("equal LTS draws (the blind spot), the LTS reading as the noise", g, equal);
         CHECK(equal.valid);
         Paired all;
         for (const std::uint64_t first : {500ULL, 900ULL, 1300ULL, 1700ULL, 2100ULL}) {
-            const Paired one = qrmScores(g, c, {.carrier = carrier, .first_seed = first}).measured;
+            const Paired one =
+                qrmScores(qpskTables(g), c, {.carrier = carrier, .first_seed = first}).measured;
             all.valid = all.valid && one.valid;
             all.clean.true_error += one.clean.true_error;
             all.loud.true_error += one.loud.true_error;
@@ -237,10 +244,43 @@ ULTRA_TEST(qrmAfterTheLtsLeavesTheLtsReadingAlone) {
                   a.significant == b.significant);
             CHECK(a.channel == b.channel && a.difference == b.difference);
         }
-        const QrmScores late = qrmScores(g, c, {.carrier = g.carriers / 3, .span = Span::AfterLts});
+        const QrmScores late =
+            qrmScores(qpskTables(g), c, {.carrier = g.carriers / 3, .span = Span::AfterLts});
         printPaired("QRM after the LTS, the model's noise", g, late.model);
         printPaired("QRM after the LTS, the LTS reading as the noise", g, late.measured);
         CHECK(late.model.valid && late.measured.valid);
+    }
+}
+
+// The same on the production frame (2592 QPSK cells, the geometry's own pilot spacing: 8 and 51
+// data symbols wideband, 6 and 149 at 500 Hz), scored by what the soft bits see: the worst
+// frame's rise of noise plus error on the other carriers. Wideband, with the model's noise and
+// with opposite LTS draws, no frame's over 0.01 dB. At 500 Hz one frame of 20 (seed 520) pays
+// 0.55 dB with the model's noise and 0.47 with opposite draws (its error 3.3 and 3.0 times the
+// clean frame's): with 21 carriers, losing one carrier's observations costs its neighbours'
+// interpolation more than with 59, the QRM's power known or not. Held to 0.1 dB wideband and
+// 1 dB at 500 Hz: regression budgets over these seeds, not a rate. The blind spot's frames are
+// printed on the same scale (independent draws: wideband 5.3 dB and 500 Hz 9.0 dB on one or two
+// frames; QRM after the LTS, every frame, up to 7.5 and 11.8 dB).
+ULTRA_TEST(theProductionFrameKeepsTheQrmFromTheSoftBits) {
+    const Case& c = kOfdmCases[1];
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+        const OfdmTables tables = ofdmTables({.geometry = g,
+                                              .modulation = Modulation::Qpsk,
+                                              .pilot_spacing = pilotSpacing(g, *rungOfCode({5})),
+                                              .air_bits = std::size_t{648} * 8});
+        const std::size_t carrier = g.carriers / 3;
+        const QrmScores every = qrmScores(tables, c, {.carrier = carrier});
+        const Paired opposite =
+            qrmScores(tables, c, {.carrier = carrier, .pair = LtsDraws::Opposite}).measured;
+        const QrmScores late = qrmScores(tables, c, {.carrier = carrier, .span = Span::AfterLts});
+        printPaired("production frame, the model's noise", g, every.model);
+        printPaired("production frame, opposite LTS draws", g, opposite);
+        printPaired("production frame, independent LTS draws", g, every.measured);
+        printPaired("production frame, QRM after the LTS", g, late.measured);
+        CHECK(every.model.valid && opposite.valid && every.measured.valid && late.measured.valid);
+        const double budget_db = g == kWideOfdm ? 0.1 : 1.0;
+        CHECK(every.model.worst_db < budget_db && opposite.worst_db < budget_db);
     }
 }
 
