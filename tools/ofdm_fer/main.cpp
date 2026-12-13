@@ -3,6 +3,7 @@
 //
 //   ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //            [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
+//            [--noise truth|read|flat] [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //
 // One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson interval, the
@@ -10,20 +11,23 @@
 // in-band SNR + 0.35 dB). SNR is per-carrier Es/N0. Frame f of a point is seed + f, so a row is
 // the same for any --jobs. --prior design: the estimate's prior is the design channel's (ITU Poor,
 // as before a reading resolves); channel: the profile's own. --pilot-spacing 0 is the
-// geometry's own (phy::pilotSpacing), 1 is refused. The noise the receiver uses is the true noise
-// plus the Doppler's ICI, as its reading would hold. --require-fer F exits 3 when a row's FER is F
-// or more. A malformed command line exits 2.
+// geometry's own (phy::pilotSpacing), 1 is refused. --noise: what the receiver's estimate and soft
+// bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),
+// read (the frame's LTS, phy::noisePerCarrier) or flat (the LTS difference's mean over the band).
+// --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
+// --dial-hz within +-100 (the chirp's acquisition).
+// --require-fer F exits 3 when a row's FER is F or more. A malformed command line exits 2.
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -44,6 +48,8 @@ struct Plan {
     std::string fading = "good";
     bool narrow = false;
     bool channel_prior = false;
+    NoiseSource noise = NoiseSource::Truth;
+    std::optional<sim::IfFilter> if_filter;
     std::size_t pilot_spacing = 0;
     std::uint64_t frames = 200;
     std::uint64_t seed = 1;
@@ -81,6 +87,18 @@ std::optional<std::uint64_t> whole(const std::string& text, std::uint64_t most) 
         std::floor(*value) != *value)
         return std::nullopt;
     return static_cast<std::uint64_t>(*value);
+}
+
+const char* noiseName(NoiseSource source) {
+    switch (source) {
+        case NoiseSource::Truth:
+            return "truth";
+        case NoiseSource::Read:
+            return "read";
+        case NoiseSource::Flat:
+            return "flat";
+    }
+    return "?";
 }
 
 std::optional<sim::FadingProfile> profileOf(const std::string& name) {
@@ -126,7 +144,13 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "frames") return count(1, 1000000, plan.frames);
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
-    if (key == "dial-hz") return real(plan.dial_hz);
+    if (key == "dial-hz") {
+        // The tool limits the sweep to the specified acquisition range, +-100 Hz (SPEC: the
+        // chirp's CFO, and the truth tests' CFO range); the path's and the front end's phases stay
+        // exact over any run. (At -1000 Hz the wideband band's low carriers pass 0 Hz: in the
+        // tool's wideband fixture no frame decodes there.)
+        return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
+    }
     if (key == "require-fer") return real(plan.require_fer);
     return false;
 }
@@ -134,9 +158,12 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
 bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "rung") return readRungs(value, plan);
     if (key == "snr-db") {
+        // Within [-60, 120] dB the noise and the signal stay far from underflow and overflow.
         const auto list = numbers(value);
         plan.snrs = list.value_or(std::vector<double>{});
-        return list.has_value();
+        return list.has_value() && std::all_of(plan.snrs.begin(), plan.snrs.end(), [](double snr) {
+                   return snr >= -60.0 && snr <= 120.0;
+               });
     }
     if (key == "fading") {
         plan.fading = value;
@@ -145,6 +172,24 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "geometry") {
         plan.narrow = value == "narrow";
         return value == "wide" || value == "narrow";
+    }
+    if (key == "noise") {
+        for (const NoiseSource source :
+             {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat}) {
+            if (value == noiseName(source)) {
+                plan.noise = source;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (key == "if-filter") {
+        // Designed once, before any worker starts: a filter that cannot keep its promise is
+        // refused here.
+        const std::optional<std::vector<double>> edges = numbers(value);
+        if (!edges || edges->size() != 2) return false;
+        plan.if_filter = sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]});
+        return plan.if_filter.has_value();
     }
     if (key == "prior") {
         plan.channel_prior = value == "channel";
@@ -270,6 +315,13 @@ Point measure(const Plan& plan, const FrameSetup& setup) {
     return point;
 }
 
+// The shortest text that reads back as the same double.
+std::string exact(double value) {
+    std::array<char, 32> text{};
+    const auto result = std::to_chars(text.data(), text.data() + text.size(), value);
+    return {text.data(), result.ptr};
+}
+
 std::pair<double, double> wilson(std::uint64_t k, std::uint64_t n) {
     constexpr double kZ = 1.959964;
     const double nn = static_cast<double>(n);
@@ -282,9 +334,15 @@ std::pair<double, double> wilson(std::uint64_t k, std::uint64_t n) {
 
 int run(const Plan& plan) {
     std::printf(
-        "| rung | geometry | channel | prior | d | Es/N0 dB | decoded | FER | FER 95 %% | "
-        "iterations | v1 50 %% point |\n| --- | --- | --- | --- | ---: | ---: | ---: | ---: | "
-        "--- | ---: | ---: |\n");
+        "| rung | geometry | channel | IF filter | noise | prior | d | Es/N0 dB | decoded | FER | "
+        "FER 95 %% | iterations | v1 50 %% point | dial Hz | first seed |\n| --- | --- | --- | --- "
+        "| "
+        "--- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |\n");
+    // Every input as given, so a row can be run again.
+    const std::string filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
+                                                    exact(plan.if_filter->config().high_hz) + " Hz"
+                                              : "none";
+    const std::string dial = exact(plan.dial_hz);
     bool failed = false;
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
@@ -295,21 +353,25 @@ int run(const Plan& plan) {
                                    .fading = profileOf(plan.fading),
                                    .snr_db = snr,
                                    .prior = priorOf(plan),
-                                   .dial_hz = plan.dial_hz};
+                                   .dial_hz = plan.dial_hz,
+                                   .if_filter = plan.if_filter,
+                                   .noise = plan.noise};
             const Point point = measure(plan, setup);
             const std::uint64_t failures = plan.frames - point.decoded;
             const double fer = static_cast<double>(failures) / static_cast<double>(plan.frames);
             const auto [low, high] = wilson(failures, plan.frames);
             std::printf(
-                "| %u %s R%u/%u | %s | %s | %s | %zu | %.1f | %llu/%llu | %.3f | %.3f-%.3f | "
-                "%.1f | %s |\n",
+                "| %u %s R%u/%u | %s | %s | %s | %s | %s | %zu | %s | %llu/%llu | %.3f | "
+                "%.3f-%.3f | %.1f | %s | %s | %llu |\n",
                 code, modulationName(rung.modulation), rung.rate.numerator, rung.rate.denominator,
-                plan.narrow ? "500 Hz" : "wide", plan.fading.c_str(),
-                plan.channel_prior ? "channel" : "design", setup.pilot_spacing, snr,
+                plan.narrow ? "500 Hz" : "wide", plan.fading.c_str(), filter.c_str(),
+                noiseName(plan.noise), plan.channel_prior ? "channel" : "design",
+                setup.pilot_spacing, exact(snr).c_str(),
                 static_cast<unsigned long long>(point.decoded),
                 static_cast<unsigned long long>(plan.frames), fer, low, high,
                 static_cast<double>(point.iterations) / static_cast<double>(plan.frames),
-                v1Column(code, plan.narrow).c_str());
+                v1Column(code, plan.narrow).c_str(), dial.c_str(),
+                static_cast<unsigned long long>(plan.seed));
             std::fflush(stdout);
             failed = failed || fer >= plan.require_fer;
         }

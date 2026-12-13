@@ -20,6 +20,8 @@ function(ultra_module_tests module)
     target_link_libraries(test_${module} PRIVATE ultra_${source})
   endforeach()
   ultra_apply_standards(test_${module})
+  # The regular tests: as shards, or as one job (--shard 0/1); the bare executable runs every test,
+  # the isolated ones too, so no ctest job runs it.
   if(DEFINED ULTRA_TEST_SHARDS_${module})
     math(EXPR last "${ULTRA_TEST_SHARDS_${module}} - 1")
     foreach(shard RANGE ${last})
@@ -27,8 +29,14 @@ function(ultra_module_tests module)
                                                 ${shard}/${ULTRA_TEST_SHARDS_${module}})
     endforeach()
   else()
-    add_test(NAME ${module} COMMAND test_${module})
+    add_test(NAME ${module} COMMAND test_${module} --shard 0/1)
   endif()
+  # The module's isolated tests (ULTRA_ISOLATED_TEST), never in a shard: a hang fails within the
+  # job's minute (all of the module's isolated tests together), not at ctest's default while
+  # holding a shard. The job is given the module's list below, and fails unless the module
+  # registers exactly those as isolated (none: the module has none).
+  add_test(NAME ${module}_isolated COMMAND test_${module} --isolated ${ULTRA_ISOLATED_TESTS_${module}})
+  set_tests_properties(${module}_isolated PROPERTIES TIMEOUT 60)
 endfunction()
 
 # The slowest modules run as shards, test i in shard i mod N, so ctest runs them in parallel: their
@@ -36,6 +44,12 @@ endfunction()
 set(ULTRA_TEST_SHARDS_rx 8)
 set(ULTRA_TEST_SHARDS_engine 4)
 set(ULTRA_TEST_SHARDS_phy 8)
+
+# Each module's isolated tests, by name; a module not listed has none. Named here, not scanned from
+# the sources: a scan of the sources misses a test registered from a header, an indented one or one
+# through another macro, counts one in a comment or a disabled #if, and goes stale until cmake
+# re-runs. An edit here re-runs cmake.
+set(ULTRA_ISOLATED_TESTS_phy aMalformedDifferenceGivesNoReading)
 
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)
@@ -45,6 +59,17 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
     ultra_module_tests(${module})
   endif()
 endforeach()
+
+# The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,
+# and that a misspelt --only name, a malformed shard or a wrong isolated list fails.
+add_executable(test_runner_fixture ${CMAKE_CURRENT_SOURCE_DIR}/test_main.cpp
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/runner/fixture.cpp)
+target_include_directories(test_runner_fixture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+ultra_apply_standards(test_runner_fixture)
+add_test(NAME test_runner_selects
+         COMMAND ${CMAKE_COMMAND} -DFIXTURE=$<TARGET_FILE:test_runner_fixture> -P
+                 ${CMAKE_CURRENT_SOURCE_DIR}/runner/check_runner.cmake)
+set_tests_properties(test_runner_selects PROPERTIES TIMEOUT 60)
 
 add_test(NAME standards
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py

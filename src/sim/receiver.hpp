@@ -15,8 +15,8 @@
 namespace ultra::sim {
 
 struct ReceiverConfig {
-    double noise_sigma = 0.0;  // real white noise at 48 kHz; see noise.hpp
-    std::optional<IfFilterConfig> if_filter = std::nullopt;  // none: the audio passes as it arrives
+    double noise_sigma = 0.0;                          // real white noise at 48 kHz; see noise.hpp
+    std::optional<IfFilter> if_filter = std::nullopt;  // none: the audio passes as it arrives
     double rx_gain_db = 0.0;  // AF, line and card gain, anywhere over tens of dB
 };
 
