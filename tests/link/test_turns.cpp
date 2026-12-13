@@ -51,7 +51,7 @@ ULTRA_TEST(aTransferAlternatesBurstsAndAcksInTheirWindows) {
     ArqReceiver rx;
     for (int n = 0; n < 7; ++n)
         arq.push(payloadOf(n));
-    link::SenderTurns turns(arq, kA, kRung2, fixedWindow(3), 0);
+    link::SenderTurns turns(arq, kA, kRung2, {fixedWindow(3), lengthOf}, 0);
     SampleTime now = 0;
     std::optional<SampleTime> last_ack_end;
     int bursts = 0;
@@ -79,7 +79,7 @@ ULTRA_TEST(aTransferAlternatesBurstsAndAcksInTheirWindows) {
 ULTRA_TEST(aRetryAfterAMissingAckWaitsOutTheLatestAck) {
     ArqSender arq(1);
     arq.push(payloadOf(0));
-    link::SenderTurns turns(arq, kA, kRung2, fixedWindow(1), 0);
+    link::SenderTurns turns(arq, kA, kRung2, {fixedWindow(1), lengthOf}, 0);
     const std::optional<link::BurstPlan> first = turns.next(0);
     CHECK(first.has_value());
     if (!first) return;
@@ -99,7 +99,7 @@ ULTRA_TEST(aBurstAwaitingItsAnswerHoldsTheNext) {
     ArqSender arq(2);
     for (int n = 0; n < 4; ++n)
         arq.push(payloadOf(n));
-    link::SenderTurns turns(arq, kA, kRung2, fixedWindow(2), 0);
+    link::SenderTurns turns(arq, kA, kRung2, {fixedWindow(2), lengthOf}, 0);
     CHECK(turns.next(0).has_value());
     CHECK(!turns.next(1000000).has_value());
 }
@@ -109,7 +109,7 @@ ULTRA_TEST(anUnusableWordClosesTheWindowAsAMiss) {
     ArqSender arq(1);
     ArqReceiver rx;
     arq.push(payloadOf(0));
-    link::SenderTurns turns(arq, kA, kRung2, fixedWindow(1), 0);
+    link::SenderTurns turns(arq, kA, kRung2, {fixedWindow(1), lengthOf}, 0);
     for (int window = 1; window <= 2; ++window) {
         const std::optional<link::BurstPlan> plan = turns.next(0);
         CHECK(plan.has_value());
@@ -138,7 +138,7 @@ ULTRA_TEST(aCommandedRungMovesTheNextBurstAndFlipsItsMark) {
     ArqReceiver rx;
     for (int n = 0; n < 6; ++n)
         arq.push(payloadOf(n));
-    link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    link::SenderTurns turns(arq, kA, kRung2, {windowOf, lengthOf}, 0);
     link::RungCommander commander(kRung2, lengthOf);
     std::optional<link::BurstPlan> plan = turns.next(0);
     CHECK(plan.has_value());
@@ -163,7 +163,7 @@ ULTRA_TEST(aLostCommandKeepsTheRungAndIsRepeated) {
     ArqSender arq(1);
     for (int n = 0; n < 6; ++n)
         arq.push(payloadOf(n));
-    link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    link::SenderTurns turns(arq, kA, kRung2, {windowOf, lengthOf}, 0);
     link::RungCommander commander(kRung2, lengthOf);
     std::optional<link::BurstPlan> plan = turns.next(0);
     if (!plan) return;
@@ -200,13 +200,58 @@ ULTRA_TEST(oneMisreadMarkNeverStrandsTheOldRung) {
     CHECK(commander.current() == kRung1 && commander.ackRung() == kNoRung);
 }
 
-ULTRA_TEST(anUpStepIsSettledTheSameWay) {
+ULTRA_TEST(anUnprovenUpStepIsNotAnswered) {
+    // Mac on #123: the later end is the commanded rung's, and a sender that missed the command
+    // sent the shorter burst and is retrying by then; answering there would key into its retry.
     link::RungCommander commander(kRung1, lengthOf);
     commander.want(kRung2);
-    const SampleTime later = std::max(lengthOf(kRung1), lengthOf(kRung2));
-    CHECK(commander.burst(0, false, false) == later);  // the old mark, nothing decoded
-    CHECK(commander.burst(0, true, true) == lengthOf(kRung2));
-    CHECK(commander.current() == kRung2 && commander.mark());
+    CHECK(!commander.burst(0, false, false).has_value());
+    CHECK(!commander.burst(0, true, false).has_value());
+    CHECK(commander.burst(0, false, true) == lengthOf(kRung1));  // missed: the old rung, proven
+    CHECK(commander.burst(0, true, true) == lengthOf(kRung2));   // applied and decoded: settled
+    CHECK(commander.current() == kRung2 && commander.mark() && commander.ackRung() == kNoRung);
+}
+
+ULTRA_TEST(aSwitchedSenderHearsTheUnprovenDownStepsAck) {
+    // The sender applied rung 2 -> 1; the receiver decoded nothing of its first rung 1 burst and
+    // answers from rung 2's later end: the sender's window reaches it until the switch is
+    // confirmed.
+    ArqSender arq(1);
+    ArqReceiver rx;
+    for (int n = 0; n < 6; ++n)
+        arq.push(payloadOf(n));
+    link::SenderTurns turns(arq, kA, kRung2, {windowOf, lengthOf}, 0);
+    link::RungCommander commander(kRung2, lengthOf);
+    std::optional<link::BurstPlan> plan = turns.next(0);
+    if (!plan) return;
+    for (const std::uint16_t seq : plan->seqs)
+        rx.receive(seq, arq.payload(seq));
+    commander.burst(0, plan->mark, true);
+    commander.want(kRung1);
+    turns.sent(lengthOf(kRung2));
+    turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 1100000);
+    plan = turns.next(0);
+    CHECK(plan.has_value());
+    if (!plan) return;
+    CHECK(plan->rung == kRung1 && plan->mark);
+    const SampleTime start = 2000000;
+    const link::ReplyWindow window = turns.sent(start + lengthOf(kRung1));
+    const std::optional<SampleTime> e = commander.burst(start, plan->mark, false);
+    CHECK(e == start + lengthOf(kRung2));
+    if (!e) return;
+    const SampleTime ack = link::replyNotBefore(*e, kA.my_deaf_after);
+    CHECK(ack >= window.earliest && ack + wire::kMaxAnswerLateness <= window.latest);
+    // The receiver still repeats the command; a later word without it confirms the switch.
+    turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), ack + kAckSamples);
+    plan = turns.next(0);
+    if (!plan) return;
+    CHECK(turns.sent(3000000 + lengthOf(kRung1)).latest > 3000000 + lengthOf(kRung1) + 100000);
+    commander.burst(3000000, plan->mark, true);
+    turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 4000000);
+    plan = turns.next(0);
+    if (!plan) return;
+    const link::ReplyWindow settled = turns.sent(5000000 + lengthOf(kRung1));
+    CHECK(settled.latest == link::replyWindow(5000000 + lengthOf(kRung1), kA.my_deaf_after).latest);
 }
 
 ULTRA_TEST(anUnexpectedMarkIsNotAnswered) {
@@ -223,7 +268,7 @@ ULTRA_TEST(theFirstBurstWaitsForThePeerToHearAgain) {
         arq.push(payloadOf(0));
         const SampleTime ack_end = 5000000;
         const SampleTime free_at = ack_end + deaf + wire::kReplyGuard;  // session's peerFreeAt
-        link::SenderTurns turns(arq, kA, kRung2, windowOf, free_at);
+        link::SenderTurns turns(arq, kA, kRung2, {windowOf, lengthOf}, free_at);
         const std::optional<link::BurstPlan> plan = turns.next(ack_end + 4800);
         CHECK(plan.has_value());
         if (!plan) return;
@@ -231,7 +276,7 @@ ULTRA_TEST(theFirstBurstWaitsForThePeerToHearAgain) {
     }
     ArqSender arq(1);
     arq.push(payloadOf(0));
-    link::SenderTurns turns(arq, kA, kRung2, windowOf, 1000);
+    link::SenderTurns turns(arq, kA, kRung2, {windowOf, lengthOf}, 1000);
     const std::optional<link::BurstPlan> late = turns.next(9000000);  // data queued long after
     CHECK(late.has_value() && late->not_before == 9000000);
 }
@@ -240,7 +285,7 @@ ULTRA_TEST(anUnusableWordsCommandIsNotObeyed) {
     ArqSender arq(1);
     ArqReceiver rx;
     arq.push(payloadOf(0));
-    link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    link::SenderTurns turns(arq, kA, kRung2, {windowOf, lengthOf}, 0);
     std::optional<link::BurstPlan> plan = turns.next(0);
     if (!plan) return;
     turns.sent(1000000);

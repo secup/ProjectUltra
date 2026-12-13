@@ -16,7 +16,8 @@
 namespace ultra::link {
 
 // A burst's air length at a rung, from its chirp's start to the end of its audio (tx's length
-// function for the rung's shape and W, peak control's tail included): the same on both ends.
+// function for the rung's shape and W, peak control's tail included), in the counting
+// station's samples: the sender's own, the receiver's through its clock ratio (rx's heard()).
 using BurstLength = std::function<SampleTime(RungCode)>;
 
 class RungCommander {
@@ -33,7 +34,9 @@ class RungCommander {
     // rung the mark names. Returns the end its ACK keys from (link::replyNotBefore), or nullopt
     // when it is not answered (a mark no rung of this call can carry). A decoded member at the
     // commanded rung settles the command. With no member decoded while a command is outstanding,
-    // the geometry is unproven: the ACK keys from the later of the two ends, never over data.
+    // the geometry is unproven: the ACK keys from the current rung's end when that is the later
+    // one (a down step); on an up step there is no answer, since a sender that missed the command
+    // is already retrying by the commanded rung's end.
     std::optional<SampleTime> burst(SampleTime chirp_start, bool mark, bool decoded);
 
     // The ACK's rung word: the outstanding command, or kNoRung.

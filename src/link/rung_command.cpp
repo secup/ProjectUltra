@@ -13,7 +13,13 @@ std::optional<SampleTime> RungCommander::burst(SampleTime chirp_start, bool mark
     if (flipped && !outstanding_) return std::nullopt;
     if (!outstanding_) return chirp_start + length_(current_);
     const RungCode named = flipped ? *outstanding_ : current_;
-    if (!decoded) return chirp_start + std::max(length_(current_), length_(*outstanding_));
+    if (!decoded) {
+        // Unproven: answer from the current rung's end only when it is the later one (a down
+        // step). On an up step that end is the commanded rung's: a sender that missed the command
+        // sent the shorter burst and is already retrying by then, so no answer (Mac on #123).
+        if (length_(*outstanding_) > length_(current_)) return std::nullopt;
+        return chirp_start + length_(current_);
+    }
     if (flipped) {  // a member of this call at the commanded rung: the sender applied it
         current_ = named;
         mark_ = mark;

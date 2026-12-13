@@ -14,6 +14,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/arq.hpp"
+#include "link/rung_command.hpp"
 #include "link/turn_timing.hpp"
 #include "wire/ack_word.hpp"
 
@@ -29,6 +30,12 @@ struct BurstPlan {
 // A rung's window W, from its burst's length (the engine's, from tx's length function).
 using WindowRule = std::function<std::size_t(RungCode)>;
 
+// Per rung: its window, and its burst's air length in this station's samples.
+struct RungShapes {
+    WindowRule window;
+    BurstLength length;
+};
+
 struct PeerTiming {
     SampleTime my_deaf_after;    // what this station announced
     SampleTime peer_deaf_after;  // what the peer announced
@@ -39,7 +46,7 @@ class SenderTurns {
     // A call's first burst goes at `first` with mark 0, no earlier than `peer_free_at`: when the
     // peer hears again after its last frame (session's CallControl::peerFreeAt, its ConnectAck's
     // end plus its announced deaf-after and the guard).
-    SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for,
+    SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, RungShapes shapes,
                 SampleTime peer_free_at);
 
     // The next burst to key, or nullopt while one awaits its answer, when nothing waits, or once
@@ -48,7 +55,9 @@ class SenderTurns {
 
     // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and W, peak
     // control's tail included, the same end the receiver keys from (RungCommander's BurstLength).
-    // Returns where its ACK may start (rx's AckWindow for this burst).
+    // Returns where its ACK may start (rx's AckWindow for this burst). While a switch is
+    // unconfirmed the window also reaches the previous rung's end: a receiver that has not yet
+    // decoded a member at the new rung answers a down step from the old, later end.
     ReplyWindow sent(SampleTime end);
 
     // The burst's one answer, which closes its window either way. `acked`: the window's decoded
@@ -66,9 +75,10 @@ class SenderTurns {
     PeerTiming timing_;
     RungCode rung_;
     bool mark_ = false;
-    WindowRule window_for_;
-    std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
-    SampleTime free_at_ = 0;             // when the peer hears again
+    RungShapes shapes_;
+    std::optional<RungCode> unconfirmed_from_;  // the rung before an unconfirmed switch
+    std::optional<ReplyWindow> window_;         // the burst on the air's, once its end is known
+    SampleTime free_at_ = 0;                    // when the peer hears again
 };
 
 struct AckPlan {
