@@ -135,21 +135,20 @@ exits 2.
 The gate, seeds 1-20 per cell, each row one command:
 `connect_sweep --seeds 20 --seed 1 --require 20 --require-judged 1` with `--snr-db -12`; `--snr-db -12 --dial-hz 7.3
 --clock-ppm 100 --vox 1`; `--snr-db -8 --fading good`; `--snr-db -8 --fading good --dial-hz -50
---clock-ppm -100 --vox 1`. Measured (Release) with the sync fix of #105 and session's VOX retry fix
-of #106:
+--clock-ppm -100 --vox 1`. The M2 sign-off, measured (Release, macOS) on v2 at d2ffe542, with the
+truth of #107, the sync fix of #105 and session's VOX retry fix of #106; every row exits 0:
 
 | SNR dB | channel | dial Hz | ppm | keying | connected | connect s (median / max) | attempts (mean / max) | frames | SNR worst / mean error | CFO worst |
 | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | -12 | AWGN | 0 | 0 | PTT | 20/20 | 16.7 / 16.7 | 1.0 / 1 | 40 | 2.30 sigma / +0.09 +- 0.09 dB | 0.14 Hz |
-| -12 | AWGN | 7.3 | 100 | VOX 500 ms | 20/20 | 17.0 / 68.2 | 1.1 / 3 | 45 | 2.22 sigma / +0.03 +- 0.09 dB | 0.18 Hz |
-| -8 | Good | 0 | 0 | PTT | 20/20 | 16.7 / 63.8 | 1.2 / 3 | 49 | (fading) / -0.14 +- 0.37 dB | 1.46 Hz |
-| -8 | Good | -50 | -100 | VOX 500 ms | 20/20 | 17.0 / 61.3 | 1.4 / 3 | 52 | (fading) / -0.22 +- 0.35 dB | 0.41 Hz |
+| -12 | AWGN | 7.3 | 100 | VOX 500 ms | 20/20 | 17.0 / 59.3 | 1.1 / 2 | 43 | 2.22 sigma / +0.03 +- 0.08 dB | 0.18 Hz |
+| -8 | Good | 0 | 0 | PTT | 20/20 | 16.7 / 98.6 | 1.2 / 3 | 48 | (fading) / -0.36 +- 0.38 dB | 1.46 Hz |
+| -8 | Good | -50 | -100 | VOX 500 ms | 20/20 | 17.0 / 59.3 | 1.3 / 2 | 50 | (fading) / -0.47 +- 0.35 dB | 0.41 Hz |
 
 The truth found two bugs on its first run. Sync's earliest path took the first sidelobe plus noise
 for a path on ~4 % of chirps at -8 dB (a 1.37 Hz CFO error at -12 dB, fixed in #105). A Connect
 retry keyed inside the answerer's VOX hang after an answer that failed to decode (seeds 2 and 6:
-half the chirp unheard, the SNR 2.5-3.5 dB low, fixed in #106). The Good rows were measured
-before #106: it moves only retries after an undecoded answer.
+half the chirp unheard, the SNR 2.5-3.5 dB low, fixed in #106).
 
 Around the gate (5 seeds per cell, all connected): AWGN -14 dB needs 4.2 attempts on average
 (median 94 s); AWGN -10 to +10 and Good -10 to +10 connect at the first attempt or the second;
