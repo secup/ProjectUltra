@@ -16,23 +16,29 @@
 
 namespace ultra::rx {
 
-// After the chirp's own frame: a burst's later members follow a first frame read as the burst's
-// shape, or as no shape (a lost first member, v1's continuation); a first frame decoded as another
-// shape (a control frame) stands alone.
-void RobustReceiver::openBurst(Candidate& candidate, const RxEvent* decoded) {
-    candidate.held.clear();
-    candidate.next_member = 1;
+// The burst the candidate's expectation names, if any: its member shape in shapes_ and its most
+// members.
+void RobustReceiver::expectBurst(Candidate& candidate) const {
     const std::optional<BurstExpectation>& burst = candidate.expected.burst;
     if (!burst) return;
-    if (decoded != nullptr &&
-        !sameShape({.modulation = decoded->modulation, .code = decoded->code}, burst->member))
-        return;
     const auto found = std::ranges::find_if(
         shapes_, [&burst](const RobustShape& shape) { return sameShape(shape, burst->member); });
     assert(found != shapes_.end());  // link names a burst in a shape the receiver was built with
     if (found == shapes_.end()) return;
     candidate.member_shape = static_cast<std::size_t>(found - shapes_.begin());
-    candidate.members = burst->members;
+    candidate.burst_members = burst->members;
+}
+
+// After the chirp's own frame: a burst's later members follow a first frame read as the burst's
+// shape, or as no shape (a lost first member, v1's continuation); a first frame decoded as another
+// shape (a control frame) stands alone.
+void RobustReceiver::openBurst(Candidate& candidate, const RxEvent* decoded) {
+    candidate.held.clear();
+    const RobustShape& member = shapes_[candidate.member_shape];
+    if (decoded != nullptr &&
+        !sameShape({.modulation = decoded->modulation, .code = decoded->code}, member))
+        return;
+    candidate.members = candidate.burst_members;
 }
 
 // Each later member once it has arrived, as the burst's shape at its place: the chirp's end plus
@@ -41,25 +47,70 @@ void RobustReceiver::openBurst(Candidate& candidate, const RxEvent* decoded) {
 bool RobustReceiver::advanceMembers(Candidate& candidate, bool ended,
                                     std::vector<RxEvent>& events) {
     while (candidate.next_member < candidate.members) {
-        const double first = memberFirst(candidate);
-        const auto span = static_cast<double>(memberSpan(candidate));
-        if (!ended && first + span + 1.0 > static_cast<double>(history_.size())) return false;
-        selectKnown(candidate, candidate.member_shape);
-        RxEvent event = attempt(candidate, candidate.member_shape);
-        event.member = candidate.next_member;
-        if (event.kind == RxEventKind::FrameDecoded) {
-            const auto start = history_start_ + static_cast<SampleTime>(std::floor(first)) -
-                               static_cast<SampleTime>(analytic_.delaySamples());
-            occupied_.push_back({.start = start, .end = start + memberSpan(candidate)});
-            timeMember(candidate, event, candidate.next_member);
-        }
-        combiner_.confirm(candidate.held);  // a member has one shape: its hold is final
-        candidate.held.clear();
-        ++candidate.next_member;
-        events.push_back(std::move(event));
+        std::optional<RxEvent> event = readMember(candidate, ended);
+        if (!event) return false;
+        combiner_.confirm(candidate.member_held);  // a member has one shape: its hold is final
+        candidate.member_held.clear();
+        events.push_back(std::move(*event));
     }
     if (candidate.members > 1) clock_.addBurst(candidate.timed);
     return true;
+}
+
+// While the chirp's own frame, refused as the burst's shape, waits for a longer shape (a long
+// control frame: 324 16-FSK symbols, where two DQPSK members end at 164), the later members are
+// read as they arrive. One that decodes shows the burst on the air, inside any longer frame's
+// span: the first frame is reported lost at once, and the members follow it. Until one does,
+// they wait for the first frame's verdict.
+bool RobustReceiver::readAhead(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
+    if (candidate.burst_members < 2 || candidate.next_shape <= candidate.member_shape) return false;
+    while (candidate.next_member < candidate.burst_members) {
+        std::optional<RxEvent> event = readMember(candidate, ended);
+        if (!event) return false;
+        const bool decoded = event->kind == RxEventKind::FrameDecoded;
+        candidate.ahead.push_back(std::move(*event));
+        if (!decoded) continue;
+        combiner_.confirm(candidate.held);
+        candidate.first_decided = true;
+        openBurst(candidate, nullptr);
+        if (candidate.best) events.push_back(std::move(*candidate.best));
+        releaseAhead(candidate, events);
+        return advanceMembers(candidate, ended, events);
+    }
+    return false;
+}
+
+// The members read ahead, once the first frame has had its event: they follow it in the burst,
+// or, when it decoded as a frame of another shape, they lay inside it and go with their holds.
+void RobustReceiver::releaseAhead(Candidate& candidate, std::vector<RxEvent>& events) {
+    if (candidate.members > 1) {
+        combiner_.confirm(candidate.member_held);
+        for (RxEvent& event : candidate.ahead)
+            events.push_back(std::move(event));
+    } else {
+        combiner_.forget(candidate.member_held);
+    }
+    candidate.member_held.clear();
+    candidate.ahead.clear();
+}
+
+// The candidate's next member, once it has arrived (any time once the stream has ended).
+std::optional<RxEvent> RobustReceiver::readMember(Candidate& candidate, bool ended) {
+    const std::size_t member = candidate.next_member;
+    const double first = memberFirst(candidate, member);
+    const auto span = static_cast<double>(memberSpan(candidate));
+    if (!ended && first + span + 1.0 > static_cast<double>(history_.size())) return std::nullopt;
+    selectKnown(candidate, candidate.member_shape);
+    RxEvent event = attempt(candidate, candidate.member_shape, member);
+    event.member = member;
+    if (event.kind == RxEventKind::FrameDecoded) {
+        const auto start = history_start_ + static_cast<SampleTime>(std::floor(first)) -
+                           static_cast<SampleTime>(analytic_.delaySamples());
+        occupied_.push_back({.start = start, .end = start + memberSpan(candidate)});
+        timeMember(candidate, event, member);
+    }
+    ++candidate.next_member;
+    return event;
 }
 
 // A decoded member's place, for the drift model: its decoded bits modulated again and found in
@@ -74,9 +125,8 @@ void RobustReceiver::timeMember(Candidate& candidate, const RxEvent& decoded, st
     reference_.clear();
     phy::robustModulate(shape.modulation, air, shape.code.air_bits, 1.0, reference_);
     const SampleTime before = static_cast<SampleTime>(member) * frameSamples(shape);
-    const double reach =
-        kDelaySpreadSamples + sync::ClockTracker::kMaxPlausibleSlope *
-                                  static_cast<double>(before + frameSamples(shape));
+    const double reach = kDelaySpreadSamples + sync::ClockTracker::kMaxPlausibleSlope *
+                                                   static_cast<double>(before + frameSamples(shape));
     const std::optional<FrameTiming> timing = measureFrame(
         history_, reference_,
         {.first = frameFirst(candidate.chirp) + heard(before, candidate.clock_ratio),
@@ -89,11 +139,11 @@ void RobustReceiver::timeMember(Candidate& candidate, const RxEvent& decoded, st
         {.nominal = nominal, .offset = (candidate.clock_ratio - 1.0) * nominal + timing->lag});
 }
 
-// The next member's first symbol in history_: the chirp's end plus the members before it, each a
-// burst frame long on the sender's clock.
-double RobustReceiver::memberFirst(const Candidate& candidate) const {
-    const SampleTime before = static_cast<SampleTime>(candidate.next_member) *
-                              frameSamples(shapes_[candidate.member_shape]);
+// Member k's first symbol in history_: the chirp's end plus the k members before it, each a burst
+// frame long on the sender's clock.
+double RobustReceiver::memberFirst(const Candidate& candidate, std::size_t member) const {
+    const SampleTime before =
+        static_cast<SampleTime>(member) * frameSamples(shapes_[candidate.member_shape]);
     return frameFirst(candidate.chirp) + heard(before, candidate.clock_ratio);
 }
 

@@ -143,6 +143,7 @@ void RobustReceiver::takeChirps() {
                                .best = {},
                                .held = {},
                                .clock_ratio = clock_.ratio()});
+        expectBurst(candidates_.back());
     }
     found_.clear();
     // Acceptances no future frame can start under: all but the last one in force by then.
@@ -164,7 +165,8 @@ bool RobustReceiver::insideDecodedFrame(SampleTime start) const {
 
 // The candidate's frames in turn: true once every one has had its event.
 bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
-    if (candidate.next_member == 0 && !advanceFirst(candidate, ended, events)) return false;
+    if (!candidate.first_decided && !advanceFirst(candidate, ended, events))
+        return readAhead(candidate, ended, events);
     return advanceMembers(candidate, ended, events);
 }
 
@@ -175,7 +177,8 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     if (insideDecodedFrame(candidate.chirp.start)) {
         combiner_.forget(candidate.held);
         candidate.held.clear();
-        candidate.next_member = 1;
+        candidate.first_decided = true;
+        releaseAhead(candidate, events);  // a frame of one shape: its members are dropped
         return true;
     }
     const double first = frameFirst(candidate.chirp);
@@ -184,7 +187,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         const double length = heard(frameSamples(shape), candidate.clock_ratio);
         if (!ended && first + length + 1.0 > static_cast<double>(history_.size())) return false;
         selectKnown(candidate, candidate.next_shape);
-        RxEvent event = attempt(candidate, candidate.next_shape);
+        RxEvent event = attempt(candidate, candidate.next_shape, 0);
         ++candidate.next_shape;
         if (event.kind == RxEventKind::FrameDecoded) {
             occupied_.push_back({.start = candidate.chirp.start,
@@ -192,9 +195,11 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
                                         2 * sync::sweepSpacingSamples(geometry_) +
                                         static_cast<SampleTime>(std::ceil(length))});
             combiner_.forget(candidate.held);
+            candidate.first_decided = true;
             openBurst(candidate, &event);
             if (candidate.members > 1) timeMember(candidate, event, 0);
             events.push_back(std::move(event));
+            releaseAhead(candidate, events);
             return true;
         }
         if (!candidate.best ||
@@ -205,8 +210,10 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     // inside one that did, withdraws them (above): they are another shape's misreadings, and kept
     // they would push real copies out of the combiner.
     combiner_.confirm(candidate.held);
+    candidate.first_decided = true;
     openBurst(candidate, nullptr);
     if (candidate.best) events.push_back(std::move(*candidate.best));
+    releaseAhead(candidate, events);
     return true;
 }
 
@@ -227,19 +234,19 @@ void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) 
 //    (a retried Connect), and held for the next ones at once: a copy may follow before the
 //    longest shape has arrived (a short frame's retry). The hold is provisional until every
 //    shape has refused the frame.
-RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape) {
-    RxEvent event = decodeAt(candidate, shape, phy::ResidualCfo::Remove);
+RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::size_t member) {
+    RxEvent event = decodeAt(candidate, shape, phy::ResidualCfo::Remove, member);
     if (event.kind == RxEventKind::FrameDecoded) return event;
     phy::SoftSymbols symbols = demodulator_.symbols();
     std::vector<float> llrs = llrs_;
     if (event.evidence.cfo_hz != candidate.chirp.cfo_hz) {
-        RxEvent kept = decodeAt(candidate, shape, phy::ResidualCfo::Keep);
+        RxEvent kept = decodeAt(candidate, shape, phy::ResidualCfo::Keep, member);
         if (kept.kind == RxEventKind::FrameDecoded) return kept;
     }
     if (std::optional<RxEvent> joined = join(candidate, shape, symbols, llrs, event))
         return *joined;
-    candidate.held.push_back(
-        combiner_.hold(shape, candidate.epoch, std::move(symbols), std::move(llrs)));
+    (member == 0 ? candidate.held : candidate.member_held)
+        .push_back(combiner_.hold(shape, candidate.epoch, std::move(symbols), std::move(llrs)));
     return event;
 }
 
@@ -274,13 +281,13 @@ fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, std::span<std:
     return codecs_[shape].decode(llrs_, check_, info);
 }
 
-// The candidate's current frame (its chirp's own, or its next member) as one shape.
+// One of the candidate's frames (0: its chirp's own; k: its member k) as one shape.
 RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
-                                 phy::ResidualCfo residual) {
+                                 phy::ResidualCfo residual, std::size_t member) {
     const sync::ChirpDetection& chirp = candidate.chirp;
     const RobustShape& expected = shapes_[shape];
     llrs_.assign(expected.code.air_bits, 0.0F);
-    const double first = candidate.next_member == 0 ? frameFirst(chirp) : memberFirst(candidate);
+    const double first = member == 0 ? frameFirst(chirp) : memberFirst(candidate, member);
     const phy::FrameQuality quality =
         demodulator_.demodulate({.modulation = expected.modulation,
                                  .first = first,

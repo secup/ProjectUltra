@@ -119,6 +119,52 @@ ULTRA_TEST(aLostMemberDoesNotEndTheBurst) {
     }
 }
 
+// A lost first member behind a long control shape (Codex's case): two DQPSK members end 164
+// symbols after the chirp, a long 16-FSK control frame 324. Member 1 decodes ahead of the long
+// hypothesis, so by its last symbol plus the receiver's lags the first's hole and member 1 are
+// out, in order, and nothing follows. A real long control frame under the same expectation still
+// decodes alone, the members read inside it dropped with their holds.
+ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
+    constexpr RobustShape kLong{.modulation = Modulation::Fsk16,
+                                .code = {.info_bits = 320, .air_bits = 1296}};
+    const std::array<RobustShape, 4> shapes{{kShapes[0], kShapes[1], kMember, kLong}};
+    const Expectation two = burstExpected(2);
+    Transmission sent = burstOf(2, 800);
+    std::ranges::fill(member(sent, 0, kMember), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 13});
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    receiver.setExpectation(
+        {.accepts = test::sentBlocks(sent.infos), .known = {}, .burst = two.burst}, 0);
+    const std::span<const float> audio(heard.audio);
+    const std::span<float> last = member(sent, 1, kMember);
+    const auto through = static_cast<std::size_t>(last.data() + last.size() - sent.audio.data()) +
+                         heard.delay + static_cast<std::size_t>(receiver.decisionLag());
+    std::vector<RxEvent> events;
+    receiver.push(audio.first(through), events);
+    CHECK(events.size() == 2);
+    if (events.size() == 2) {
+        CHECK(events[0].kind == RxEventKind::FrameFailed && events[0].member == 0);
+        CHECK(decodedAs(events[1], sent, 1));
+    }
+    receiver.push(audio.subspan(through), events);
+    receiver.finish(events);
+    CHECK(events.size() == 2);
+
+    Transmission control;
+    test::appendFrame(control, Modulation::Fsk16, kLong.code, 1.0, 801);
+    control.audio.resize(control.audio.size() + 8 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    const Heard long_heard = test::overTheAir(control.audio, Air{.snr_db = 10.0, .seed = 14});
+    RobustReceiver alone(sync::kWideChirp, shapes, test::sentBlocks(control.infos));
+    alone.setExpectation(
+        {.accepts = test::sentBlocks(control.infos), .known = {}, .burst = two.burst}, 0);
+    std::vector<RxEvent> control_events;
+    alone.push(long_heard.audio, control_events);
+    alone.finish(control_events);
+    CHECK(control_events.size() == 1);
+    if (control_events.size() == 1) CHECK(decodedAs(control_events[0], control, 0));
+    CHECK(alone.heldReceptions() == 0);
+}
+
 // A burst shorter than the window: its members decode, and the empty place after them is
 // reported failed with no carrier to speak of, for link to judge.
 ULTRA_TEST(aShortBurstReportsItsEmptyPlace) {
