@@ -163,6 +163,7 @@ class RobustReceiver {
     bool readAhead(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     std::optional<RxEvent> readMember(Candidate& candidate, bool ended);
     void releaseAhead(Candidate& candidate, std::vector<RxEvent>& events);
+    static const std::optional<BurstExpectation>& namedBurst(const Candidate& candidate);
     void expectBurst(Candidate& candidate) const;
     void openBurst(Candidate& candidate, const RxEvent* decoded);
     void timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member);
