@@ -385,19 +385,78 @@ clock ratio) and the CFO.
 - **Unheard symbols** (`heardSymbol`) give erasures and enter no statistic.
 - **The image** is the analytic filter's stopband, tested at CFO +-100 Hz. v1 mixed the real
   signal with no filter and leaked a mirror image at any CFO.
-  - Measured (`aDialsImageAndFoldAreBounded`, noiseless frames through a flat path at the dial,
-    each carrier's error over its own fixed factor): from 0 to +100 Hz every wideband carrier
-    reads within 1 dB of 0 Hz (mean -39.4 dB, the lowest carrier -29 dB: the Hilbert tails
-    above). A negative dial moves the band toward 0 Hz: at -50 Hz the mean is -37.3 dB, the
-    lowest carrier -24.5; at -100 Hz (the lowest carrier at 41 Hz in the audio) -28.3 and -14.5,
-    and every carrier, the top one too, about 5 dB above its 0 Hz error. 500 Hz, far from DC:
-    every carrier under -65 dB at every dial.
-  - That is the received audio's own fold, not the filter's image: every carrier's sidelobes
-    below 0 Hz come back mirrored in a real signal, and a 20 Hz transition instead of 100 changes
-    the lowest carrier's error at -100 Hz by under 4 dB (-13 -> -17 dB) and the mean by under
-    2 dB. The receiver cannot remove it; a TX symbol-edge window, which shrinks the sidelobes at
-    their source, would. On a radio, carriers pushed below the passband's edge are lost at any
-    dial anyway, so this is a ceiling only for the lowest few carriers at a large negative dial.
+  - **The filter alone** (`theReceiversImageOfASteadyToneIsItsTaps`): a 2 s steady tone, its
+    transients dropped, fitted jointly at +f and -f. Every image equals the one the filter's taps
+    give, and from 100 Hz up (the design's promise) it is under -60 dB:
+
+    | tone (Hz) | 40.625 | 90.625 | 140.625 | 240.625 | 1165.625 | 1834.375 | 3006.25 |
+    | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+    | image (dB) | -14.0 | -44.2 | -64.4 | -66.9 | -80.9 | -88.1 | -100.3 |
+
+    These are the band edges at a dial of -100 to +100 Hz. A frame test cannot replace this
+    one: at 0 Hz CFO a periodic OFDM window can put the image exactly on the orthogonal bins
+    below 0 Hz, which no frame reads.
+  - **A frame at a dial** (`aDialsErrorIsBounded`): noiseless 16QAM frames through the
+    receiver's two-filter path, each carrier's error over its own fixed factor, 8 frames:
+
+    | dial | wideband mean | lowest carrier | upper half (k = +1..+30) |
+    | --- | ---: | ---: | ---: |
+    | 0 Hz | -39.8 dB | -28.7 dB | -45.5 dB |
+    | +7.3 to +100 Hz | within 1 dB of 0 Hz, every carrier | | |
+    | -50 Hz | -37.3 dB | -24.2 dB | |
+    | -100 Hz | -28.9 dB | -14.8 dB | -39.5 dB |
+
+    At 500 Hz, at the geometry's pilot spacing of 6, the worst carrier is -69.3 dB at 0 Hz and
+    -63.4 dB at -100 Hz. The test's limits are regression margins over these levels, not
+    acceptance thresholds. The test now has an absolute ceiling at 0 Hz as well: a front end
+    whose window reads 4 samples into the next symbol passed the old test, which compared each
+    dial only to the same build's 0 Hz.
+  - **At 0 Hz the error is the transmitted audio's own.** The modulator's symbols spread below
+    0 Hz, and a real signal carries that part mirrored onto the lowest carriers (the Hilbert
+    tails above). The complex path, which never makes real audio, reads the same.
+  - **At -100 Hz** the lowest wide carrier remains at 40.625 Hz. Some of the shifted signal's
+    spectral energy can cross DC and fold when the path takes the real part. The lowest carrier
+    is also in the RX analytic filter's transition. The regression bounds their combined effect
+    with the rest of the path.
+  - **Which part is which** (`aNegativeDialsErrorIsTheRealAudiosFold`). The test builds four
+    arms from the same shifted complex frames:
+    - A: the frames as they are;
+    - B: their real part through the ideal analytic signal (an FFT over the padded block);
+    - C: their real part through the receiver's filter;
+    - D: their real part through a filter of a 20 Hz transition.
+
+    Rise of the lowest carrier's error at -100 Hz, 4 frames:
+
+    | transmitter | A (complex) | B - A (the fold) | C - B (receiver's filter) | D - B |
+    | --- | ---: | ---: | ---: | ---: |
+    | its analytic filter | 0.0 dB | +13.5 dB | +0.4 dB | +0.3 dB |
+    | ideal | 0.0 dB | +14.8 dB | +1.5 dB | +0.3 dB |
+
+    So the fold is most of the error. The receiver's filter adds 0.4 to 1.5 dB, and a filter
+    five times sharper takes that part away and leaves the fold. With an ideal transmitter the
+    filter's part is larger: it keeps more of the spectrum near 0 Hz.
+  - The test checks:
+    - A reads every carrier within 0.2 dB of 0 Hz;
+    - B raises the lowest carrier at least 10 dB;
+    - C adds under 2 dB on any carrier;
+    - D is within 0.5 dB of B.
+
+    It also checks that arm C is the chain the other tests use, sample for sample. A front end
+    that restarted its CFO phase every symbol fails A's check.
+  - **As SNR loss.** An added error e is noise, so at an operating SNR S it costs
+    10 log10(1 + e S). At 19 dB (the top wideband rung's 50 % point on ITU Good) that is:
+
+    | dial | mean | lowest carrier |
+    | --- | ---: | ---: |
+    | 0 Hz | 0.04 dB | 0.4 dB |
+    | -50 Hz | 0.06 dB | 1.2 dB |
+    | -100 Hz | 0.4 dB | 5.6 dB |
+
+    That covers additive, uncorrelated error only. The receiver cannot remove the fold, but its
+    measured-noise reading counts it on the carriers it hurts. A TX symbol-edge window, which
+    shrinks the sidelobes at their source, would remove it. On a radio, carriers pushed below
+    the passband's edge are lost at any dial anyway, so this is a ceiling only for the lowest
+    few carriers at a large negative dial.
   - The test fails (every dial) on v1's mistake: the real audio read with no analytic filter.
 - **Residual CFO.** Two readings: the LTS pair's rotation over one symbol, and the slope of the
   pilots' common phase over the whole frame (least squares, weighted |H|^2 / sigma^2), each with
