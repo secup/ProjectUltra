@@ -41,10 +41,19 @@ bool keysBy(const audio::KeyingTiming& keying, SampleTime not_before, SampleTime
 // still in time stays, and those behind it.
 void dropLateAcks(std::deque<AckJob>& acks, const audio::KeyingTiming& keying, SampleTime from);
 
-// The answerer's next step, the late heads dropped first, `ready` or not (Playout is free); then
-// `Key` the head, `Wait` (not ready, or the head not due by `take_until`), or `None` to answer.
+// A control step's horizon: a key-down handed over may key in a period ending by `take_until`.
+struct AnswerClock {
+    Threading threading = Threading::Inline;
+    SampleTime take_until = 0;
+    SampleTime period = 0;
+};
+
+// The answerer's next step. The late heads go first, whether Playout is free or not; then `Wait`
+// (Playout busy, or the head not due by the horizon), `Key` the head, or `None` to answer. A
+// release just before the first playable period keeps PTT low through it (Playout): the heads
+// are judged again from the period after, the first the head could key in.
 enum class AnswerStep : std::uint8_t { None, Wait, Key };
 AnswerStep nextAnswer(std::deque<AckJob>& acks, const audio::KeyingTiming& keying,
-                      SampleTime first_playable, SampleTime take_until, bool ready);
+                      const audio::Playout& playout, const AnswerClock& clock);
 
 }  // namespace ultra::engine
