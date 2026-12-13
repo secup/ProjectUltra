@@ -33,8 +33,10 @@ RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::si
     return event;
 }
 
-// The decoded frame's earlier copies held in its shape and epoch (its joined ones are gone
-// already; a copy too weak to have matched the reception may still match the codeword itself).
+// The decoded frame's earlier copies held in its shape and epoch, the ones it joined included:
+// those proven to be its codeword (provenSameCodeword). A join's test is tentative, so a
+// reception it took may be a related frame's; that one, and a copy too weak to prove itself,
+// stay held until the epoch's capacity pushes them out.
 void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
                                    std::span<const std::uint8_t> info) {
     const fec::CodeSpec& code = shapes_[shape].code;
@@ -82,7 +84,6 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
     std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
     const fec::DecodeOutcome outcome = decodeBlock(shape, info);
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
-    combiner_.forget(joined->held_ids);
     RxEvent event = refused;
     event.kind = RxEventKind::FrameDecoded;
     event.info = std::move(info);

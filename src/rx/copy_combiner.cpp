@@ -17,16 +17,35 @@ double copyMatchZ(std::span<const float> a, std::span<const float> b) {
     return spread > 0.0 ? agreement / std::sqrt(spread) : 0.0;
 }
 
-bool sameCodeword(std::span<const float> a, std::span<const float> b, double related) {
-    double agreement = 0.0;  // S
-    double expected = 0.0;   // M: S's mean for one codeword
+namespace {
+
+// S = sum(t_a t_b) and M = sum((t_a t_b)^2), t = tanh(LLR / 2).
+struct Agreement {
+    double s = 0.0;
+    double m = 0.0;
+};
+
+Agreement agreementOf(std::span<const float> a, std::span<const float> b) {
+    Agreement sums;
     for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
         const double product = std::tanh(0.5 * a[i]) * std::tanh(0.5 * b[i]);
-        agreement += product;
-        expected += product * product;
+        sums.s += product;
+        sums.m += product * product;
     }
-    return expected > 0.0 && agreement >= CopyCombiner::kMatchZ * std::sqrt(expected) &&
-           agreement >= related * expected;
+    return sums;
+}
+
+}  // namespace
+
+bool sameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    const Agreement sums = agreementOf(a, b);
+    return sums.m > 0.0 && sums.s >= CopyCombiner::kMatchZ * std::sqrt(sums.m) &&
+           sums.s >= related * sums.m;
+}
+
+bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    const Agreement sums = agreementOf(a, b);
+    return sums.m > 0.0 && sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);
 }
 
 double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits) {
@@ -80,6 +99,10 @@ void CopyCombiner::confirm(std::span<const std::size_t> held_ids) {
     }
 }
 
+bool CopyCombiner::holds(std::size_t id) const {
+    return std::ranges::find(held_, id, &Held::id) != held_.end();
+}
+
 void CopyCombiner::forget(std::span<const std::size_t> held_ids) {
     std::erase_if(held_, [held_ids](const Held& held) {
         return std::ranges::find(held_ids, held.id) != held_ids.end();
@@ -90,7 +113,7 @@ void CopyCombiner::forgetCopiesOf(std::size_t shape, std::size_t epoch,
                                   std::span<const float> codeword) {
     std::erase_if(held_, [&](const Held& held) {
         return held.shape == shape && held.epoch == epoch &&
-               sameCodeword(codeword, held.llrs, relatedOf(shape));
+               provenSameCodeword(codeword, held.llrs, relatedOf(shape));
     });
 }
 

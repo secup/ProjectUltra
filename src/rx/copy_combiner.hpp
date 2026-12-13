@@ -30,8 +30,20 @@ double copyMatchZ(std::span<const float> a, std::span<const float> b);
 // two-copy threshold (M about 100), the typical one 4.
 // Frames of one call with the same payload come that close (Codex on #133); a copy whose soft
 // bits are overconfident by up to 1 / related (DPSK on fading, docs/design/phy.md) still passes.
-// A codeword known for sure is a reception with |t| = 1.
+// A codeword known for sure is a reception with |t| = 1. A join's test: tentative, the CRC judges
+// what it decodes. Weak receptions (M under (kMatchZ / related)^2, about 25) pass on the z test
+// alone and cannot tell a related frame from a copy (Codex on #133): two seq-differing Connects at
+// mean |LLR| 0.77 join about 3 % of the time.
 bool sameCodeword(std::span<const float> a, std::span<const float> b, double related);
+
+// Whether `b` is proven a reception of `a`'s codeword: S stands kMatchZ spreads (S's spread is at
+// most sqrt(M) under any codeword) above f M, the mean S of a codeword sharing (1 + f) / 2 of its
+// bits, halfway to a copy. Real frames of one call share up to 0.85 (seq 63/64 and 16383/16384,
+// whose 7 and 14 flipped bits one constituent encoder absorbs; most 0.70-0.74), past f, so the
+// midpoint alone is no proof. A release's test: what it drops is gone, so a reception too weak to
+// prove itself (M under (kMatchZ / (1 - f))^2, about 216; more if its soft bits are
+// overconfident) stays held until its epoch's capacity pushes it out.
+bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related);
 
 // What a codeword shares on average with another of its code whose information block differs in
 // a few bits, the seq first: every air bit carrying an information bit, and half the parity.
@@ -64,18 +76,21 @@ class CopyCombiner {
     // kHeldCopies of their shape and epoch dropped. A misreading held provisionally never pushes
     // a real copy out.
     void confirm(std::span<const std::size_t> held_ids);
-    // Forgets held receptions: the ones a decoded join used, or a decoded frame's misreadings.
-    // Ids already gone are ignored.
+    // Forgets held receptions: a decoded frame's misreadings. Ids already gone are ignored. The
+    // receptions a decoded join used are not forgotten for it: the release decides
+    // (forgetCopiesOf), so one that only resembled the frame survives.
     void forget(std::span<const std::size_t> held_ids);
-    // Forgets the receptions of `shape` in `epoch` that read as `codeword` (sameCodeword), a
-    // decoded frame's air bits as certain soft bits: copies of a frame already decoded would push
-    // live ones out. Another frame's held reception stays, however much the two share.
+    // Forgets the receptions of `shape` in `epoch` proven to be `codeword` (provenSameCodeword),
+    // a decoded frame's air bits as certain soft bits: copies of a frame already decoded would
+    // push live ones out. Another frame's held reception stays, however much the two share.
     void forgetCopiesOf(std::size_t shape, std::size_t epoch, std::span<const float> codeword);
     // Confirmed receptions `epoch` keeps per shape: kHeldCopies unless set. A burst's epoch keeps
     // kHeldCopies per place of its window: every frame in flight may need its copies.
     void setCapacity(std::size_t epoch, std::size_t copies);
     // Receptions held, provisional or confirmed.
     std::size_t size() const { return held_.size(); }
+    // Whether the reception `id` is still held.
+    bool holds(std::size_t id) const;
     // Forgets the receptions of epochs before `epoch`.
     void forgetEpochsBefore(std::size_t epoch);
     // Confirmed receptions kept per shape and epoch. Each further copy adds less (two give up to 3

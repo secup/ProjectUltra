@@ -259,9 +259,12 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   payload differ in the seq (first) and the CRC (last): their codewords share every air bit that
   carries an information bit and about half the parity, f = s + (1 - s) / 2 with s the code's
   systematic share (`fec::Codec::systematicAirBits`, `relatedAgreement`): 0.747 for the R1/4 data
-  frame, 0.750 at R1/2. Measured over 400 real pairs: mean 0.726 / 0.731, the most 0.78 / 0.80
-  (2f - 1 = 0.6, about 2 spreads under the midpoint at the two-copy threshold, M about 100). Two
-  Connects of one pair that differ only in seq agree on 896 of 1296 air bits (0.69). The z test
+  frame, 0.750 at R1/2. That holds only on average over differences. Whitening, CRC and code are
+  linear, so two such frames share a fraction set by their difference alone, whatever the payload;
+  measured through wire's packing and sealing (Codex on #133), seq a/a+1 for every carry length and
+  seqs 0-15 pairwise share 0.70-0.74 at both rates, but 63/64 and 16383/16384 share 0.83-0.85:
+  their 7 and 14 flipped bits are a pattern one constituent encoder absorbs. Two Connects of one
+  pair that differ only in seq agree on 896 of 1296 air bits (0.69). The z test
   alone took them for copies: a seq-differing Connect matched 23 of 200 at mean |LLR| 0.45, 169 at
   1 and all at 4, and the release dropped a same-payload frame's only held copy when its neighbour
   decoded. A foreign copy in a join dilutes it: two true copies at 0.45 decoded 4 of 60, and 0 of
@@ -269,6 +272,20 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   3.72 spreads of M) cost joins on fading, where DPSK's soft bits are overconfident (phy.md,
   Open): ITU Moderate -3 dB 32 -> 30, Poor -3 dB 38 -> 35 of 48; the midpoint passes a copy
   overconfident by up to 1 / f.
+- **A join is tentative, a release is proven** (Codex on #133). Under the midpoint, weak
+  receptions pass on z alone (M under (3.72 / f)^2, about 25), where a related frame's cannot be
+  told from a copy: two Connects sharing 896 bits, read at |LLR| 0.77 and agreeing on 715 bits
+  (about 3 % of such pairs), pass both tests; and a 0.85 frame is no further than 2.7 spreads below
+  the midpoint at M = 400. A join's mistake costs dilution and the CRC judges it, so the join keeps
+  the midpoint. A release cannot be undone, so it takes only a reception proven to be the decoded
+  codeword (`provenSameCodeword`): S at least f M + 3.72 sqrt(M), 3.72 spreads past what a
+  codeword sharing (1 + f) / 2 of its bits gives, halfway to a copy (0.873; every measured
+  frame of one call shares less). The receptions a decoded join used go the same way, not all
+  at once: one too weak to prove itself (M under (3.72 / (1 - f))^2, about 216, more when its soft
+  bits are overconfident) stays held until its epoch's capacity pushes it out, and answers a later
+  copy (a resend for a lost ACK decodes again). On the join matrix below the release changes
+  nothing, kept or forgotten (no frame there comes a third time). The root fix is wire's: a
+  whitening that differs with the frame's head makes distinct frames' codewords independent.
 - **Held receptions join only within their acceptance.** Each `setAcceptance` opens an epoch, and
   a frame takes the epoch of the acceptance in force at its chirp. Its refused readings join, and
   count against the 3 per shape, only within that epoch: frames refused while the station expected
@@ -290,8 +307,8 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   never joined. One extra decode per refused shape, only when something matches. The CRC judges
   every decode.
 - **A decoded frame releases its copies.** A frame that decodes re-encodes its codeword and drops
-  every held reception that reads as it (`forgetCopiesOf`, the match above with the codeword as a
-  certain reception): a frame the link has acknowledged comes no more, and its readings would only
+  every held reception proven to be it (`forgetCopiesOf`, the release above, with the codeword as
+  a certain reception): a frame the link has acknowledged comes no more, and its readings would only
   push a lost member's out. Another frame's held reception stays, however much the two share.
 - **Held at the chirp's CFO unless the frame proves otherwise.** DPSK removes a residual CFO only
   when it stands out of its noise (docs/design/phy.md), so a frame at the floor is held as read at
@@ -453,9 +470,10 @@ that span's end plus decisionLag() (deciding before the last shape fails it); tw
 the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
 A frame's event has come by its last symbol's end plus decisionLag(), for both shapes at two
 offsets within a step (removing the step from the lag fails it). One 16-FSK frame sent three
-times at -15 dB decodes at its second copy joined with the first; with a new acceptance from the
-second copy's chirp, set before the stream, while the first copy is pending or at the second's
-chirp, it decodes at the third, joined with the second only.
+times at -15 dB decodes at its second copy joined with the first, and at its third joined with
+the first again (too weak to be proven, it stayed held); with a new acceptance from the second
+copy's chirp, set before the stream, while the first copy is pending or at the second's chirp, it
+decodes at the third only, joined with the second only.
 Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
 already reported, it never decreases, and it passes every frame once the stream goes on.
 `tests/rx/test_ack_receiver.cpp`: an ACK at six places across its 1.5 s window decodes, timed
@@ -510,9 +528,12 @@ its chirp's start within 1.5 samples (link's end of the burst is counted from it
 symbols, at exactly the rung's rate, with the table's sizes and lengths.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; real codewords of frames that
-share a payload share relatedAgreement on average and none halfway to a copy; a decoded frame
-releases every reading of itself and none of a frame sharing 60 % of its bits, and a join takes the
-frame's own copies and not that frame's (200 trials each); a join takes the matching held
+share a payload, sealed by wire, share less than halfway to a copy and more than unrelated ones,
+the same for any payload; a decoded frame releases every reading of itself at mean |LLR| 2 and 4
+and none of a frame sharing 60 % of its bits, by their ids, and a join takes the frame's own copies
+and not that frame's (200 trials each); two weak related receptions agreeing on 715 of 1296 bits
+pass the join's test and not the release's (714 pass neither), and such a held reception survives
+its neighbour's release while a strong copy goes; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,
 whose capacity is its own (an epoch keeps the capacity it was given), and forgetEpochsBefore drops
 the earlier epochs; a decoded codeword releases its held copies and no other; a provisional hold
