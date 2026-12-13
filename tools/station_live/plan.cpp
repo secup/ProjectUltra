@@ -206,8 +206,12 @@ bool removeFile(const std::string& path) {
 bool probeSave(const std::string& path, std::string& error, RemoveFile remove) {
     std::error_code failed;
     for (const std::string& taken : {path, path + ".part"}) {
-        if (std::filesystem::exists(taken, failed) || failed) {
-            error = "--save-file: " + taken + " exists; a received file never replaces one";
+        // The entry itself, never what a link points to: a dangling link is taken (Codex on
+        // c742461c). Only a lookup that finds nothing passes; any other failure refuses.
+        const auto entry = std::filesystem::symlink_status(taken, failed);
+        if (entry.type() != std::filesystem::file_type::not_found) {
+            error = "--save-file: " + taken + (failed ? " cannot be checked" : " exists") +
+                    "; a received file never replaces one";
             return false;
         }
     }

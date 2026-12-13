@@ -78,23 +78,47 @@ void probes(const std::filesystem::path& dir) {
     std::string error;
     removals.clear();
     failing = 0;
-    expect(probeSave(saved, error, recordedRemove), "the check passes in a writable directory");
+    const bool passed = probeSave(saved, error, recordedRemove);
+    expect(passed, "the check passes in a writable directory");
     expect(
         removals.size() == 2 && removals[0] != saved && removals[1] != saved && !fs::exists(saved),
         "the check makes and removes two files of its own, never the path");
     expect(count() == before, "the check leaves the directory as it was");
+    // A directory where the check cannot make and link its files has failed above; the injected
+    // removal failures need both files (Codex on c742461c: never index a missing record).
+    if (!passed || removals.size() != 2) return;
     for (const std::size_t stuck : {std::size_t{1}, std::size_t{2}}) {
         removals.clear();
         failing = stuck;
         error.clear();
-        const bool passed = probeSave(saved, error, recordedRemove);
-        expect(!passed && removals.size() == 2, "a removal that fails refuses, both attempted");
+        const bool refused = !probeSave(saved, error, recordedRemove);
+        expect(refused && removals.size() == 2, "a removal that fails refuses, both attempted");
+        if (removals.size() != 2) continue;
         expect(error.find(removals[stuck - 1]) != std::string::npos, "the leftover is named");
         std::error_code failed;
         fs::remove(removals[stuck - 1], failed);
         expect(count() == before && !fs::exists(saved), "only the named file was left");
     }
     failing = 0;
+}
+
+// A dangling symbolic link at PATH or PATH.part is taken (Codex on c742461c): refused before any
+// device opens, the link unchanged, its target never made. Where links cannot be made (Windows
+// without the privilege) there is nothing to check.
+void danglingLinks(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    const fs::path saved = dir / "linked.bin";
+    const fs::path target = dir / "nowhere.bin";
+    for (const fs::path& link : {saved, fs::path(saved.string() + ".part")}) {
+        std::error_code failed;
+        fs::create_symlink(target, link, failed);
+        if (failed) return;
+        std::string error;
+        expect(!probeSave(saved.string(), error) && !error.empty(), "a dangling link is refused");
+        expect(fs::is_symlink(fs::symlink_status(link)) && !fs::exists(target),
+               "the link is unchanged and its target never made");
+        fs::remove(link, failed);
+    }
 }
 
 // Received files (saveReceived) in the test's directory: never over a file, nor over a staging
@@ -187,6 +211,7 @@ void files() {
     expect(!fs::exists(saved) && !fs::exists(saved + ".part"), "the probe leaves nothing behind");
     saves(dir);
     probes(dir);
+    danglingLinks(dir);
     fs::remove_all(dir, failed);
 }
 
