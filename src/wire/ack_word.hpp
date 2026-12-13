@@ -31,7 +31,7 @@ struct AckWord {
     // bit i: it holds seq next + i (bit 0 never set). The word is the receiver's whole state.
     std::uint8_t group;
     std::uint16_t frame_mask;
-    RungCode rung;             // the rung the receiver commands; kNoRung keeps the current one
+    RungCode rung;  // the rung the receiver commands; kNoRung keeps the current one
     DriveAdvice drive;
     std::uint8_t move_epoch;  // 0..3
     friend constexpr bool operator==(const AckWord&, const AckWord&) = default;
