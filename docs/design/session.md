@@ -199,10 +199,22 @@ when it takes its first ConnectAck (taken is on the air; a repeated answer publi
 by the caller when it accepts the ConnectAck. It carries the role, the peer, the seq and the
 exchange's generation (a renewed call has a new one), the first data rung (`kFirstDataRung`, 16-FSK
 R1/4, until a connect-time pick: the ConnectAck's rung word is `kNoRung`), both announced
-deaf-afters, `peerFreeAt()` and the chirp start of the peer frame it rests on (the engine attaches
-the CFO it measured on that frame). A setup not yet taken ends with its exchange.
+deaf-afters, `peerFreeAt()` and the air start of the peer frame it rests on (the engine attaches
+the CFO rx measured on that frame, `evidence.cfo_hz`): the accepted ConnectAck at the caller, at
+the answerer the Connect its first committed answer replied to (a later retry does not move it). A
+setup not yet taken ends with its exchange. `setupGeneration()` is the published setup's generation
+while its exchange stands: a renewed call while Answered ends the exchange with no Disconnected
+event, so the engine compares the generation after every step and drops what it installed for an
+older one (Codex on #143). A take is the irrevocable hand-off to the transmitter: exactly one
+report follows it, in order; nothing revokes a taken job.
 
 ## Open
+
+- A hang-up while the answer is on the air (Codex on #143): the Disconnect waits only for the peer's
+  last Connect to end, so it may key while the caller, now connected, keys its first burst, and
+  neither hears the other. The caller ends on link lost; a protected slot or an acknowledged
+  Disconnect (with link) would end it sooner. To settle with the M3 engine test that queues data
+  before the ConnectAck and hangs up after the answer is taken.
 
 - `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
 - The VOX attack bound in `K_max`.

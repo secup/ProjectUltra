@@ -76,7 +76,8 @@ inline constexpr RungCode kFirstDataRung{1};
 // setup), published once per call before any DATA can come: by the answerer when it takes its
 // first ConnectAck (once on the air, the caller may key its first burst as soon as it ends: the
 // answerer's Connected, on that key-down's report, is a period or more later), by the caller when
-// it accepts the ConnectAck.
+// it accepts the ConnectAck. A take is the irrevocable hand-off to the transmitter: exactly one
+// report follows it, in order (nothing revokes a taken job).
 struct DataSetup {
     CallRole role;
     wire::StationHash peer;
@@ -87,7 +88,9 @@ struct DataSetup {
     SampleTime deaf_after;       // this station's, as its frames announced it (whole 10 ms)
     SampleTime peer_deaf_after;  // the peer's, as its latest frame announced it
     // When the peer hears again after its latest frame heard (the caller's first burst keys no
-    // earlier), and that frame's chirp start: the engine's CFO snapshot is that frame's.
+    // earlier), and that frame's chirp start (air time): the engine's CFO snapshot is that frame's
+    // - the accepted ConnectAck at the caller, at the answerer the Connect its first committed
+    // answer replied to (a later retry does not move it).
     SampleTime peer_free_at;
     SampleTime peer_frame_start;
 };
@@ -118,6 +121,12 @@ class CallControl {
     std::optional<tx::TxJob> takeJob();
     std::optional<CallEvent> takeEvent();
     std::optional<DataSetup> takeSetup();
+    // The generation of the setup this exchange published, while it stands: nullopt once the
+    // exchange ends (a hang-up, a failure, a Disconnect, a renewed call - which can end one without
+    // a Disconnected event while Answered) and until the next publication. The engine compares it
+    // after every step and drops a setup it installed that is no longer current, with its windows,
+    // jobs and expectation (Codex on #143).
+    std::optional<std::uint32_t> setupGeneration() const;
 
     CallState state() const { return state_; }
     Acceptance acceptance() const;
