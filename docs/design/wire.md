@@ -29,7 +29,7 @@ outside `wire` reads or writes frame bytes.
   - `controlContentBytes`, `packControl`, `parseControl`.
 - **`wire/known_block.hpp`:** `KnownBits {values, mask}`, `knownBlock(content, content_mask, key)`
   and `knownConnectAck(seq, answerer, caller)` (see Known bits).
-- **`wire/data_frame.hpp`:** `DataHeader`, `dataCapacityBytes`, `packData`, `parseData`.
+- **`wire/data_frame.hpp`:** `DataHeader`, `dataKey`, `dataCapacityBytes`, `packData`, `parseData`.
 - **`wire/ack_word.hpp`:** `AckWord`, `ackKey(pair_key, call_seq)`, `sealAck(word, key)` (the 7-byte
   block), `ackAccepts` (fec's InfoCheck) and `openAck(block)`.
 
@@ -136,8 +136,14 @@ waveform with any evidence.
 | 3 | index (high nibble), count - 1 (low nibble) |
 | 4.. | payload |
 
-A partial frame's payload ends with 0x80 and zeros. A frame of 60 information bytes carries 52
-payload bytes.
+Bits 3-5 of byte 0 are zero, and index < count. A partial frame's payload ends with 0x80 and
+zeros: its last nonzero byte is the mark. A frame of 60 information bytes carries 52 payload bytes.
+
+Its block is sealed with the call's key, not the pair's: `dataKey(pairKey(the frame's sender, its
+receiver), the call's seq)` = `callKey(pair key, seq, 0x444B "DK")`, so a frame of an earlier call
+between the same stations fails like noise when the seqs differ (the seq stream's terms: Tone ACK
+block). `callKey(pair, seq, domain)` is SplitMix64 of domain << 48 | pair key << 16 | seq, the low
+32 bits; the ACK's is the same mixing under 0x414B "AK".
 
 **Tone ACK block** (7 bytes: 56 information bits). Its content is a 32-bit word, LSB-first, stored
 big-endian and whitened like every block's content:
@@ -174,7 +180,8 @@ pass rate).
 
 ## Invariants
 
-- **Every CRC is seeded with the pair key:** control and data frames, the descriptor and the tone ACK.
+- **Every CRC is seeded with the pair key:** control frames and the descriptor with the pair key
+  itself, data frames and the tone ACK with their call's key, the pair key mixed with the call's seq.
   `pairKey(from, to)` mixes both hashes, the direction and `kWireVersion` through the SplitMix64
   finaliser. A frame of another pair of hashes, direction or version fails like noise: 2^-32 per
   check for frames, 2^-24 for the ACK. Two sessions between the same pair of stations share a key:

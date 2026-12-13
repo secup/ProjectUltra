@@ -2,7 +2,9 @@
 
 // A data frame's content: a 4-byte header, then the payload. A frame whose payload is shorter than
 // its capacity is marked partial and its payload ends with one 0x80 byte and zeros (ISO/IEC 7816-4
-// padding), so no frame spends bytes on a length.
+// padding), so no frame spends bytes on a length. Its block is sealed with its call's dataKey
+// (wire/info_block.hpp's seal and acceptance), so a frame of an earlier call between the same
+// stations fails like noise.
 
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +23,10 @@ struct DataHeader {
     bool epoch_rebase;        // the sender restarted its sequence window
     std::uint8_t move_epoch;  // 0..3
 };
+
+// The key that seals a call's data frames: callKey(pairKey(the frame's sender, its receiver), the
+// call's seq, "DK").
+std::uint32_t dataKey(std::uint32_t pair_key, std::uint16_t call_seq);
 
 // The payload bytes a data frame of `content_bytes` holds.
 constexpr std::size_t dataCapacityBytes(std::size_t content_bytes) {
