@@ -15,10 +15,6 @@ namespace ultra::rx {
 
 namespace {
 
-// The receiver decides at the end of every step of the stream, counted from its first sample, so
-// its events do not depend on how the stream is cut into pushes.
-constexpr SampleTime kStepSamples = 1024;
-
 // Noise may pass for one chirp sweep an hour; a false chirp costs one decode attempt per shape,
 // never a false frame (the InfoCheck refuses it).
 constexpr double kFalseSweepsPerHour = 1.0;
@@ -105,24 +101,6 @@ void RobustReceiver::newSession(SampleTime from) {
 
 SampleTime RobustReceiver::decisionLag() const {
     return static_cast<SampleTime>(analytic_.delaySamples()) + kStepSamples + 1;
-}
-
-// The burst's last event waits past its last place only for what comes later: its first frame's
-// longest shape (tried before the frame is refused), and the step that takes the chirp's report
-// (within detection_span_ of its start). Both bounded over every clock ratio the drift model
-// accepts, then decided within decisionLag().
-SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
-    const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry_);
-    const SampleTime span =
-        chirp + static_cast<SampleTime>(burst.members) * frameSamples(burst.member);
-    const SampleTime longest = frameSamples(shapes_.back());
-    constexpr double kSlope = sync::ClockTracker::kMaxPlausibleSlope;
-    const auto for_longest = static_cast<SampleTime>(
-        std::ceil(static_cast<double>(chirp + longest - span) * (1.0 + kSlope)));
-    const auto for_report =
-        detection_span_ + kStepSamples -
-        static_cast<SampleTime>(std::floor(static_cast<double>(span) * (1.0 - kSlope)));
-    return std::max({SampleTime{0}, for_longest, for_report}) + decisionLag();
 }
 
 const RobustReceiver::ScheduledAcceptance& RobustReceiver::acceptanceAt(SampleTime start) const {

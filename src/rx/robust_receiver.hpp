@@ -137,6 +137,10 @@ class RobustReceiver {
     std::size_t heldReceptions() const { return combiner_.size(); }
 
    private:
+    // The receiver decides at the end of every step of the stream, counted from its first sample,
+    // so its events do not depend on how the stream is cut into pushes.
+    static constexpr SampleTime kStepSamples = 1024;
+
     struct Candidate {
         sync::ChirpDetection chirp;
         Expectation expected;
