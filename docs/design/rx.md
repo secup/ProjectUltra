@@ -499,11 +499,13 @@ geometries and pins each shape.
    `stride` is the symbol times the clock ratio. The window's advance is SPEC's rule (FFT
    window), a few samples (4) into the CP, never past half of what the design delay (2 ms, 96
    samples) leaves free, min(4, max(0, (CP - 96) / 2)): 0 wideband, 4 at 500 Hz, on every read.
-   It never moves `first`, the event's end or a member's place. phy's reader today centres the
-   window on an LTS delay reading, (CP - tau_ext) / 2 (phy.md, the window's place; `ofdm_rx.hpp`);
-   M4's first code PR replaces that with SPEC's rule, aligns phy.md and the header, and
-   re-measures phy.md's 500 Hz FER tables (taken at an advance of 48). The centre returns only as
-   a SPEC change, if it measures a win. Never re-sliced (SPEC, Sound-card drift).
+   It never moves `first`, the event's end or a member's place. phy's reader takes the advance
+   from its caller: `ofdm_fer` passes the centre of the CP the design delay leaves free,
+   (CP - 96) / 2 (48 at 500 Hz), and phy.md (the window's place) and `ofdm_rx.hpp` describe a
+   centre on an LTS delay reading, (CP - tau_ext) / 2, that no caller computes. M4's first code
+   PR makes every caller pass SPEC's rule, aligns phy.md and the header, and re-measures phy.md's
+   500 Hz FER tables (taken at 48). A centre returns only as a SPEC change, if it measures a win.
+   Never re-sliced (SPEC, Sound-card drift).
 3. **Demodulate** at the chirp's CFO: `OfdmFrontEnd::read`, then `readLts` (the LTS probe). The
    residual r is usable only when both LTS symbols were heard and r and its standard error are
    finite with the error above 0 (a zero phasor sum reads a finite 0 with nothing behind it); it
