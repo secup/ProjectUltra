@@ -27,10 +27,19 @@ the same plan, so the reader knows every frame that was sent.
   SNR, carrier SNR, CFO, chirp strength and chirp order, then per shape what decoded of what was
   sent. With the channel's truth (`--snr-db`, `--dial-hz`) it prints each reading's error. A frame
   no shape decoded also prints every shape's reading (`RxEvent::tried`: bit information and
-  carrier SNR). Each chirp found is matched to the frame played within 0.25 s of it (the recording
-  placed by the offset most decoded frames agree on; `sim` knows it), and the report counts each
-  order sent against the order read, of all chirps found and of those no shape decoded:
-  `--gap-s`, `--copies` and `--order` must be the player's.
+  carrier SNR). Each chirp found is matched one to one to a frame played (`match.hpp`): the
+  recording is placed by the offset most decoded frames agree on (`sim` knows it), each decoded
+  frame voting once per copy of its planned frame; when another offset has as many votes
+  (identical copies, one decoded of each) the place is ambiguous, said so, and no chirp is
+  placed. A chirp within 0.25 s of a frame's place claims the nearest, and of two at one frame the
+  nearer keeps it. The report counts every chirp once (placed, near no frame, or second at a
+  frame) and every played frame no chirp took, then each order sent against the order read, of all
+  chirps placed and of those no shape decoded: `--gap-s`, `--copies` and `--order` must be the
+  player's.
+- **`frame_probe self-test`** (CTest `frame_probe_self_test`): two chirps near one frame and none
+  near another give one placed, one second and one miss, and a chirp near no frame is counted;
+  identical copies with one decoded leave the place ambiguous, both decoded agree on the truth,
+  and a known offset is taken as it is.
 - **`frame_probe sim --snr-db S`** sends the plan through the channel server (`sim::Air`: a keyed
   radio, its ALC and PA, the path with `--fading`, `--dial-hz` and `--clock-ppm`, the receiving
   radio and card) and reads the recording: the prediction a real path is compared with. `--out`
@@ -97,20 +106,28 @@ no serial control, so the level, not the dial, set the SNR):
   | -16.8 dB | 0 (1) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
 
   The test: each cell's simulator rate p = (decoded + 0.5) / 41 (so a 0/40 or 40/40 cell is no
-  certainty), the hardware's 36 cells' binomial deviance under those rates, -2 sum (k ln p +
-  (5 - k) ln(1 - p)) = 78.3, against 20,000 draws of 5 frames a cell from the same rates: 84 %
-  of them deviate as much or more (p = 0.84). Each frame type's total over the six levels is
-  within 1.6 frames of the simulator's expectation. What this resolves: these six frame types, at
-  these six levels, on this one IONOS setting (CCIR Good); 5 frames a cell resolve about 2 dB of a
-  waterfall, not less.
+  certainty); the statistic is -2 times the hardware's Bernoulli log likelihood under those rates
+  (a log score), -2 sum over the 36 cells of (k ln p + (5 - k) ln(1 - p)) = 78.281, against
+  20,000 draws of 5 frames a cell from the same rates (Python's `random`, seed 1): 84 % of them
+  score as high or higher (p = 0.84). It is not the grouped binomial deviance, which subtracts
+  each cell's saturated likelihood (19.610 here, p about 0.80, a different test; at one cell of
+  2/5 against p = 0.4 the deviance is 0 and this score is positive). Per frame type over the six
+  levels, the hardware's count against the simulator's expectation (raw rates; smoothed in
+  brackets): 16-FSK connect 21 against 20.4 (20.2), 16-FSK control 20 / 20.5 (20.4), DBPSK
+  connect 13 / 13.4 (13.4), DBPSK fast 8 / 9.5 (9.6), DBPSK control 14 / 13.4 (13.4), DQPSK
+  control 8 / 9.6 (9.8), the largest gap 1.6 frames. What this resolves: the hardware is
+  consistent with the simulator for these six frame types, at these six levels, on this one
+  IONOS setting (CCIR Good); a large p is no equivalence margin, and 5 frames a cell resolve
+  about 2 dB of a waterfall, not less.
 - The readings (`read`, against the truth), at the five levels where a frame decoded (at -16.8 dB
   none did, so there is no reading there): channel SNR -1.33, +0.06, +0.15, -0.67 and -0.36 dB off
   from +5.2 down; the dial -0.036, -0.010, +0.029, +0.257 and +0.020 Hz off 0.
 - A connect ladder over the same channel (`station_live`, both ends' levels stepped together)
   connected at -11.6 dB and failed at -17, where `connect_sweep --fading good` gives 10/10 at -11
   and 0/10 at -17.
-- So on this channel the simulator is the IONOS, faster and repeatable; the analog rig's remaining
-  value is what no channel model holds (sound cards, the OS's audio, clocks, real radios).
+- So on this channel the measurements find no difference between the simulator and the IONOS at
+  this resolution, and the simulator is faster and repeatable; the analog rig's remaining value is
+  what no channel model holds (sound cards, the OS's audio, clocks, real radios).
 
 ## ack_probe
 
@@ -364,7 +381,14 @@ value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exit
   N.
 - **In CI.** 150 bytes at 10 dB AWGN, one seed, delivered; and a misspelled option refused.
 
-Measured (2026-12-13, v2 at 9ac48ebf, macOS; seeds 1-20 per row, 1024 bytes, `--jobs 6`):
+Measured (2026-12-13, v2 at 9ac48ebf, macOS, Release; seeds 1-20 per row, 1024 bytes). The rows,
+in order, are these invocations:
+
+```
+transfer_sweep --snr-db -10 --seeds 20 --seed 1 --jobs 6 --file-bytes 1024
+transfer_sweep --snr-db -10,-12 --fading awgn --dial-hz 7.3 --clock-ppm 100 --vox 1 --seeds 20 --seed 1 --jobs 6 --file-bytes 1024
+transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 1 --seeds 20 --seed 1 --jobs 6 --file-bytes 1024
+```
 
 | row | delivered | goodput bps median / min / max | transfer s median / max | A key-downs | unanswered ACK windows |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -374,12 +398,24 @@ Measured (2026-12-13, v2 at 9ac48ebf, macOS; seeds 1-20 per row, 1024 bytes, `--
 | ITU Good -6 dB, same | 20/20 | 38.2 / 29.1 / 47.2 | 215 / 282 | 12.1 | 9.0 % |
 | ITU Good -8 dB, same | 20/20 | 30.2 / 21.6 / 35.6 | 276 / 380 | 16.3 | 16.0 % |
 
-v1's GUI gate on the same span (the sender's transfer), 1 KB at 7.3 Hz on its peak-limited TX
-model: about 20 bps at -10 dB AWGN (6 seeds), one run at -12 dB (604 s), about 10 bps at -8 dB
-on ITU Good (2 seeds, 700-800 s). v1's scale put the burst peak 0.7 dB above its dial, so each v2
-row is 0.7 dB harder than v1's of the same number. The gate's 10 % holds with a wide margin
-(about 2.6 times v1 at -10 dB). At -12 dB the tone ACK is the limit: one ACK window in ten goes
-unanswered, and the sender's key-downs rise from 9 to 24.
+- **The medians** are each column's upper middle of 20 (the 11th smallest), sorted on its own: the
+  goodput's and the seconds' medians can come from different seeds (Good -8 dB: 8192 bits over
+  276 s is 29.7 bps, not the 30.2 shown).
+- **Ceilings** (SPEC): the raw information rate of the robust data rungs, 4 bits per 1024-sample
+  16-FSK symbol (187.5 bps coded), is 46.9 bps at R1/4 (rung 1) and 93.75 bps at R1/2 (rung 2);
+  a row above 46.9 bps ran rung 2 for part of its transfer. Shannon's limit in 3 kHz at the
+  channel SNR (peak over noise, which a constant envelope's average power equals): 412 bps at
+  -10 dB, 265 at -12, 970 at -6 and 637 at -8.
+- **v1** (its GUI gate, 2026-11-22, the same span: the sender's transfer; 1 KB at 7.3 Hz on its
+  peak-limited TX model; v1's CLAUDE.md floors table, `main`): about 20 bps at -10 dB AWGN (6
+  seeds), one run at -12 dB (604 s), about 10 bps at -8 dB on ITU Good (2 seeds, 700-800 s). v1's
+  scale put the burst peak 0.7 dB above its dial, so each v2 row is 0.7 dB harder than v1's of
+  the same number. The gate's 10 % holds with a wide margin (about 2.6 times v1 at -10 dB).
+- **Unanswered ACK windows** (1 - answered / windows) rise at -12 dB AWGN and on Good, and the
+  sender's key-downs with them (9 to 24 at -12 dB). The count does not say why: a window goes
+  unanswered when B missed the burst's chirp (no ACK sent), lost its members, searched late, or
+  sent an ACK that A lost. Which of these dominates needs a matched comparison (the same seeds
+  with a clean reverse path, then a clean forward one); none is claimed here.
 
 ## station_live
 

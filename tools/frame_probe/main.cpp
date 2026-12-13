@@ -7,6 +7,7 @@
 //   frame_probe sim  --snr-db S [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
 //                    [--clock-ppm 0] [--drive-db 0] [--seed 1] [--repeats 5] [--copies 1]
 //                    [--order up-down] [--out capture.wav|.f32]
+//   frame_probe self-test
 //
 // make writes the transmission for a player; read decodes a recording of it; sim sends it through
 // the simulated air and reads that, the prediction to compare a real path with. A capture is a WAV
@@ -15,7 +16,8 @@
 // order: a Connect's UpDown, link's DownUp mark, or the two in turn) must match on both ends. read
 // and sim report each chirp's order as read against the one sent, and a frame no shape decoded
 // with every shape's reading. read and sim with --require-all 1 exit 3 when a planned frame did
-// not decode.
+// not decode. self-test: the placing of chirps against the frames played, on events built by
+// hand.
 
 #include <cstdint>
 #include <cstdio>
@@ -32,6 +34,7 @@
 #include "frame_probe/capture.hpp"
 #include "frame_probe/plan.hpp"
 #include "frame_probe/report.hpp"
+#include "frame_probe/self_test.hpp"
 #include "frame_probe/simulate.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
@@ -201,6 +204,7 @@ int main(int argc, char** argv) {
         if (command == "make") result = make(*options);
         if (command == "read") result = read(*options);
         if (command == "sim") result = simulate(*options);
+        if (command == "self-test") result = selfTest();
         return result == 2 ? usage() : result;
     } catch (const std::exception& error) {  // a number that does not parse, a failed allocation
         std::fprintf(stderr, "frame_probe: %s\n", error.what());

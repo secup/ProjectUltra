@@ -116,10 +116,16 @@ any other an extra. 4200 chirps sent, 3905 found, none in the wrong order, no ex
 | ITU Moderate | 72 / 70 | 77 / 84 | 86 / 87 | 91 / 92 | 95 / 94 | 98 / 98 | 99 / 100 |
 
 Each order is found as often as the other. 30 minutes of noise: no chirp of either order.
-Through the whole path (`frame_probe sim --fading good --order alternate`: tx's frames, the
-simulated radios and air, rx's receiver), where a session asks which frame a FAILED one was (a
-Connect retry is UpDown; a first burst, DownUp): -4 to -16 dB, 2589 chirps found, every one in its
-sent order, 1637 of them frames no shape decoded (no misread in 1637: under 0.2 % at 95 %). With
+Through the whole path (tx's frames, the simulated radios and air, rx's receiver), where a session
+asks which frame a FAILED one was (a Connect retry is UpDown; a first burst, DownUp): `frame_probe
+sim --fading good --order alternate --snr-db S --seed K` at the default 7.3 Hz dial, `--repeats 5`
+at S = -6 to -16 dB (step 2) with K = 21-28, and `--repeats 6` at S = -4 to -12 dB with K = 31-38
+(2880 frames played). Each chirp found is matched one to one to the frame played there: 2610
+placed, none near no frame, none second at a frame, 270 played frames with no chirp found. Every
+one of the 2610 was read in its sent order, 1729 of them frames no shape decoded. No misread in
+1729 bounds the misread rate under 0.17 % (one-sided 95 %, 1 - 0.05^(1/1729)) if the frames are
+independent; within a sweep each seed's channel and noise repeat across the levels, so they are
+not quite. With
 each shape sent in both orders, the orders decode alike (of 144 a point, UpDown / DownUp: -4 dB
 99 / 107, -8 dB 50 / 51, -12 dB 19 / 21).
 CTest: `chirpGivesTimingAndCfoAcrossTheRange`, `chirpIsFoundAtLowSnr`,

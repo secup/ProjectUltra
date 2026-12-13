@@ -9,6 +9,7 @@
 #include <string>
 
 #include "base/units.hpp"
+#include "frame_probe/match.hpp"
 
 namespace ultra::probe {
 
@@ -42,12 +43,6 @@ struct ShapeTally {
     Stats cfo;
 };
 
-// A chirp found is the played frame within this of it: a chirp's start reads within milliseconds,
-// and the plan's frames lie a gap of at least a second apart.
-constexpr double kMatchToleranceS = 0.25;
-// Decoded frames agree on the recording's offset within this (a sound card's drift over a probe).
-constexpr double kOffsetAgreementS = 0.1;
-
 const char* modulationName(Modulation modulation) {
     switch (modulation) {
         case Modulation::Fsk16:
@@ -73,62 +68,6 @@ struct OrderTally {
     std::size_t failed_right = 0;
 };
 
-// The plan's frame that a decoded block is, or the plan's size if none.
-std::size_t planIndex(const std::vector<PlannedFrame>& plan, const rx::RxEvent& event) {
-    const auto found = std::find_if(plan.begin(), plan.end(), [&](const PlannedFrame& frame) {
-        return frame.info == event.info;
-    });
-    return static_cast<std::size_t>(found - plan.begin());
-}
-
-// The recording's offset from the played audio: the truth's, else the one most decoded frames
-// agree on (each decoded frame offers one per copy of its planned frame); none with none decoded.
-std::optional<double> offsetOf(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
-                               const std::vector<rx::RxEvent>& events) {
-    if (played.offset_samples) return played.offset_samples;
-    std::vector<double> offsets;
-    for (const rx::RxEvent& event : events) {
-        const std::size_t index = planIndex(plan, event);
-        if (event.kind != rx::RxEventKind::FrameDecoded || index >= plan.size()) continue;
-        for (std::size_t copy = 0; copy < played.copies; ++copy) {
-            const std::size_t frame = index * played.copies + copy;
-            if (frame < played.frame_starts.size())
-                offsets.push_back(static_cast<double>(event.evidence.start) -
-                                  static_cast<double>(played.frame_starts[frame]));
-        }
-    }
-    std::optional<double> best;
-    std::size_t best_votes = 0;
-    for (const double offset : offsets) {
-        const auto votes =
-            static_cast<std::size_t>(std::count_if(offsets.begin(), offsets.end(), [&](double o) {
-                return std::abs(o - offset) <= kOffsetAgreementS * kSampleRateHz;
-            }));
-        if (votes > best_votes) {
-            best_votes = votes;
-            best = offset;
-        }
-    }
-    return best;
-}
-
-// The played frame a chirp found is, if one lies within kMatchToleranceS.
-std::optional<std::size_t> playedFrameOf(const rx::RxEvent& event, const PlayedTimes& played,
-                                         double offset) {
-    const double ratio = played.clock_ratio.value_or(1.0);
-    std::optional<std::size_t> nearest;
-    double distance = kMatchToleranceS * kSampleRateHz;
-    for (std::size_t frame = 0; frame < played.frame_starts.size(); ++frame) {
-        const double expected = ratio * static_cast<double>(played.frame_starts[frame]) + offset;
-        const double d = std::abs(static_cast<double>(event.evidence.start) - expected);
-        if (d <= distance) {
-            distance = d;
-            nearest = frame;
-        }
-    }
-    return nearest;
-}
-
 void printEvent(std::ostream& out, const rx::RxEvent& event, std::size_t index,
                 const std::vector<PlannedFrame>& plan, std::optional<sync::ChirpOrder> sent) {
     const rx::FrameEvidence& e = event.evidence;
@@ -149,11 +88,21 @@ void printEvent(std::ostream& out, const rx::RxEvent& event, std::size_t index,
                            reading.bit_information, reading.carrier_snr_db);
 }
 
-void printOrders(std::ostream& out, const std::array<OrderTally, 2>& orders, bool aligned) {
-    if (!aligned) {
-        out << "chirp order: no decoded frame to place the recording's frames by\n";
+// Each chirp found against the frame played there, and how its order read; or why no chirp
+// could be placed.
+void printOrders(std::ostream& out, const std::array<OrderTally, 2>& orders,
+                 const Alignment& alignment, const Matches& matches, std::size_t played) {
+    if (!alignment.offset) {
+        out << (alignment.ambiguous
+                    ? "chirp order: the recording's place is ambiguous (two offsets tie: copies "
+                      "decoded once each), no chirp placed\n"
+                    : "chirp order: no decoded frame to place the recording's frames by\n");
         return;
     }
+    out << std::format(
+        "chirps placed: {} at a played frame, {} near none, {} second at one; played frames "
+        "with no chirp: {} of {}\n",
+        played - matches.missed, matches.outside, matches.second, matches.missed, played);
     for (const sync::ChirpOrder order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
         const OrderTally& t = orders[order == sync::ChirpOrder::DownUp ? 1 : 0];
         if (t.found == 0) continue;
@@ -227,12 +176,15 @@ std::size_t printReport(std::ostream& out, const std::vector<PlannedFrame>& plan
         ++tallies[frame.shape].sent;
     std::size_t failed = 0;
     std::vector<bool> seen(plan.size(), false);
-    const std::optional<double> offset = offsetOf(played, plan, events);
+    const Alignment alignment = alignmentOf(played, plan, events);
+    const Matches matches =
+        alignment.offset ? matchEvents(events, played, *alignment.offset) : Matches{};
     std::array<OrderTally, 2> orders{};
-    for (const rx::RxEvent& event : events) {
+    for (std::size_t e = 0; e < events.size(); ++e) {
+        const rx::RxEvent& event = events[e];
         const std::size_t index = planIndex(plan, event);
         const std::optional<std::size_t> frame =
-            offset ? playedFrameOf(event, played, *offset) : std::nullopt;
+            alignment.offset ? matches.frame_of_event[e] : std::nullopt;
         std::optional<sync::ChirpOrder> sent;
         if (frame && *frame / played.copies < plan.size()) {
             sent = plan[*frame / played.copies].order;
@@ -260,7 +212,7 @@ std::size_t printReport(std::ostream& out, const std::vector<PlannedFrame>& plan
         t.cfo.add(event.evidence.cfo_hz);
     }
     printSummary(out, tallies, failed, truth);
-    printOrders(out, orders, offset.has_value());
+    printOrders(out, orders, alignment, matches, played.frame_starts.size());
     std::size_t decoded = 0;
     for (const ShapeTally& t : tallies)
         decoded += t.decoded;
