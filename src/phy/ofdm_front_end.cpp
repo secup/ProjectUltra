@@ -82,10 +82,12 @@ OfdmGridReader::OfdmGridReader(OfdmFrontEnd& front_end, const OfdmGridRead& grid
     cells_.y.assign(symbols * cells_.carriers, dsp::Complex{});
 }
 
-void OfdmGridReader::extend(std::span<const dsp::Complex> stream, std::size_t offset) {
+void OfdmGridReader::extend(std::span<const dsp::Complex> stream, std::size_t offset,
+                            std::size_t through) {
     const std::size_t n = front_end_->geometry().fft_size;
     const double end = static_cast<double>(offset) + static_cast<double>(stream.size());
-    while (decided_ < cells_.heard.size()) {
+    const std::size_t last = std::min(through, cells_.heard.size());
+    while (decided_ < last) {
         const double start = front_end_->windowStart(grid_, decided_);
         if (start >= 0.0 && start >= static_cast<double>(offset)) {
             if (start + static_cast<double>(n) > end) return;  // not all here yet

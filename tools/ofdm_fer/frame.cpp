@@ -308,18 +308,21 @@ void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& 
 
 }  // namespace
 
+double windowAdvance(const FrameSetup& setup) {
+    const double design_delay = phy::kDesignDelayS * kSampleRateHz;
+    const double centre = std::max(
+        0.0, std::floor((static_cast<double>(setup.geometry.cp_samples) - design_delay) / 2.0));
+    return setup.advance.value_or(centre);
+}
+
 FrameResult FrameRunner::run(std::uint64_t seed) {
     const phy::OfdmGeometry& g = setup_.geometry;
     const phy::OfdmTables& tables = state_->tables;
     const Received received = transmit(setup_, tables, state_->codec, seed);
-    // By default the window at the centre of the CP the design channel (2 ms) leaves free.
-    const double design_delay = phy::kDesignDelayS * kSampleRateHz;
-    const double centre =
-        std::max(0.0, std::floor((static_cast<double>(g.cp_samples) - design_delay) / 2.0));
     const phy::OfdmGridRead grid{.first = received.first + setup_.lock_error,
                                  .stride = static_cast<double>(phy::symbolSamples(g)),
                                  .cfo_hz = setup_.dial_hz,
-                                 .backoff = setup_.advance.value_or(centre)};
+                                 .backoff = windowAdvance(setup_)};
     phy::OfdmCells cells;
     state_->front_end.read(grid, received.analytic,
                            phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);

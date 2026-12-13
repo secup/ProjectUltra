@@ -5,8 +5,8 @@
 # usage error (exit 2).
 #   cmake -DPYTHON=<python3> -DSCRIPT=<paired_outcomes.py> -DDIR=<scratch dir> -P this
 set(header
-    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,tx,snr_db,seed,decoded,residual_read")
-set(setting "5,wide,good,none,7.3,8,design")
+    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,residual_read")
+set(setting "5,wide,good,none,7.3,8,0,0,design")
 function(lines out)
   set(text "${header}\n")
   foreach(line IN LISTS ARGN)
@@ -48,12 +48,25 @@ lines(good "r1,${setting},a,phy,10,1,1,0" "r1,${setting},a,phy,10,2,1,0" "r1,${s
       "r1,${setting},a,phy,12,2,1,0" "r2,${setting},b,phy,10,1,1,0" "r2,${setting},b,phy,10,2,0,0"
       "r2,${setting},b,phy,12,1,1,0" "r2,${setting},b,phy,12,2,1,0" "r3,${setting},c,phy,10,1,0,0")
 expect(0 good --arms a b ${DIR}/good.csv)
-expect_rows(good "| 5 | wide | good | none | 7.3 | 8 | design | phy | 10 | 2 | 1 | 1 | 0 | 0 |"
-            "| 5 | wide | good | none | 7.3 | 8 | design | phy | 12 | 2 | 2 | 0 | 0 | 0 |"
-            "| wide | good | none | 7.3 | design | phy | 4 | 2 | 1 | 0 | +25.00 pp | -17.44 to +67.44 | +0.00 to +50.00 |")
+expect_rows(good "| 5 | wide | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 1 | 0 | 0 |"
+            "| 5 | wide | good | none | 7.3 | 8 | 0 | 0 | design | phy | 12 | 2 | 2 | 0 | 0 | 0 |"
+            "| wide | good | none | 7.3 | 0 | 0 | design | phy | 4 | 2 | 1 | 0 | +25.00 pp | -17.44 to +67.44 | +0.00 to +50.00 |")
 expect(0 reversed --arms b a ${DIR}/good.csv)
-expect_rows(reversed "| 5 | wide | good | none | 7.3 | 8 | design | phy | 10 | 2 | 1 | 0 | 1 | 0 |"
-            "| wide | good | none | 7.3 | design | phy | 4 | 2 | 0 | 1 | -25.00 pp | -67.44 to +17.44 | -50.00 to +0.00 |")
+expect_rows(reversed "| 5 | wide | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 0 | 1 | 0 |"
+            "| wide | good | none | 7.3 | 0 | 0 | design | phy | 4 | 2 | 0 | 1 | -25.00 pp | -67.44 to +17.44 | -50.00 to +0.00 |")
+# Arms read at another timing are other frames, never paired (Codex: a truth arm at the default
+# advance 48 and a residual arm at 4, both 8 samples late, booked a timing effect as the noise
+# estimator's): another advance, or another lock error alone, leaves each arm's frame unmatched.
+# The same timing pairs.
+lines(other_advance "r1,5,narrow,good,none,7.3,6,48,8,design,a,phy,10,1,1,0"
+      "r2,5,narrow,good,none,7.3,6,4,8,design,b,phy,10,1,1,0")
+expect(1 other_advance --arms a b ${DIR}/other_advance.csv)
+lines(other_lock "r1,5,wide,good,none,7.3,8,0,8,design,a,phy,10,1,1,0"
+      "r2,5,wide,good,none,7.3,8,0,16,design,b,phy,10,1,1,0")
+expect(1 other_lock --arms a b ${DIR}/other_lock.csv)
+lines(same_timing "r1,5,narrow,good,none,7.3,6,48,8,design,a,phy,10,1,1,0"
+      "r2,5,narrow,good,none,7.3,6,48,8,design,b,phy,10,1,0,0")
+expect(0 same_timing --arms a b ${DIR}/same_timing.csv)
 lines(twice "r1,${setting},a,phy,10,1,1,0" "r1,${setting},a,phy,10,1,1,0" "r2,${setting},b,phy,10,1,1,0")
 expect(1 twice --arms a b ${DIR}/twice.csv)
 lines(unmatched "r1,${setting},a,phy,10,1,1,0" "r1,${setting},a,phy,10,2,1,0" "r2,${setting},b,phy,10,1,1,0")
@@ -74,15 +87,15 @@ foreach(value "" "2")
 endforeach()
 # --by tx: the arms are TX values; each noise is its own setting and pool, never mixed. plain loses
 # seed 2 at 10 dB under residual, clip1.3 decodes all; under truth both decode all.
-set(tx_setting "5,wide,awgn,none,7.3,8,design")
+set(tx_setting "5,wide,awgn,none,7.3,8,0,0,design")
 lines(tx "r1,${tx_setting},residual,plain,10,1,1,0" "r1,${tx_setting},residual,plain,10,2,0,0"
       "r1,${tx_setting},residual,clip1.3,10,1,1,0" "r1,${tx_setting},residual,clip1.3,10,2,1,0"
       "r2,${tx_setting},truth,plain,10,1,1,0" "r2,${tx_setting},truth,plain,10,2,1,0"
       "r2,${tx_setting},truth,clip1.3,10,1,1,0" "r2,${tx_setting},truth,clip1.3,10,2,1,0")
 expect(0 by_tx --arms clip1.3 plain --by tx ${DIR}/tx.csv)
-expect_rows(by_tx "| 5 | wide | awgn | none | 7.3 | 8 | design | residual | 10 | 2 | 1 | 1 | 0 | 0 |"
-            "| 5 | wide | awgn | none | 7.3 | 8 | design | truth | 10 | 2 | 2 | 0 | 0 | 0 |"
-            "| wide | awgn | none | 7.3 | design | residual | 2 | 2 | 1 | 0 | +50.00 pp | -19.30 to +119.30 | +0.00 to +100.00 |")
+expect_rows(by_tx "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 10 | 2 | 1 | 1 | 0 | 0 |"
+            "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | truth | 10 | 2 | 2 | 0 | 0 | 0 |"
+            "| wide | awgn | none | 7.3 | 0 | 0 | design | residual | 2 | 2 | 1 | 0 | +50.00 pp | -19.30 to +119.30 | +0.00 to +100.00 |")
 expect(2 by_another_column --arms clip1.3 plain --by snr_db ${DIR}/tx.csv)
 expect(2 by_nothing --arms clip1.3 plain --by)
 # phy's SNR (per-carrier Es/N0) and a rendered TX's (PEP over the noise in 3 kHz) never pair, in
@@ -95,35 +108,35 @@ expect(2 clip_against_phy --arms clip1.3 phy --by tx ${DIR}/tx.csv)
 # is above 10, so B - A is below 7 - 10 = -3 (Codex on b47adbbc: one side only). Rung 7: plain
 # 3/4, 1/4, 3/4 crosses first between 6 and 8 (7.00), as clip: +0.00.
 lines(shift
-      "r1,5,wide,awgn,none,7.3,8,design,residual,plain,6,1,0,0" "r1,5,wide,awgn,none,7.3,8,design,residual,plain,6,2,0,0" "r1,5,wide,awgn,none,7.3,8,design,residual,plain,6,3,0,0"
-      "r1,5,wide,awgn,none,7.3,8,design,residual,plain,6,4,0,0" "r1,5,wide,awgn,none,7.3,8,design,residual,plain,8,1,1,0" "r1,5,wide,awgn,none,7.3,8,design,residual,plain,8,2,0,0"
-      "r1,5,wide,awgn,none,7.3,8,design,residual,plain,8,3,0,0" "r1,5,wide,awgn,none,7.3,8,design,residual,plain,8,4,0,0" "r1,5,wide,awgn,none,7.3,8,design,residual,plain,10,1,1,0"
-      "r1,5,wide,awgn,none,7.3,8,design,residual,plain,10,2,1,0" "r1,5,wide,awgn,none,7.3,8,design,residual,plain,10,3,1,0" "r1,5,wide,awgn,none,7.3,8,design,residual,plain,10,4,0,0"
-      "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,6,1,1,0" "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,6,2,0,0" "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,6,3,0,0"
-      "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,6,4,0,0" "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,8,1,1,0" "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,8,2,1,0"
-      "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,8,3,1,0" "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,8,4,0,0" "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,10,1,1,0"
-      "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,10,2,1,0" "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,10,3,1,0" "r1,5,wide,awgn,none,7.3,8,design,residual,clip1.3,10,4,1,0"
-      "r1,6,wide,awgn,none,7.3,8,design,residual,plain,6,1,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,plain,6,2,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,plain,6,3,0,0"
-      "r1,6,wide,awgn,none,7.3,8,design,residual,plain,6,4,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,plain,8,1,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,plain,8,2,0,0"
-      "r1,6,wide,awgn,none,7.3,8,design,residual,plain,8,3,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,plain,8,4,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,plain,10,1,1,0"
-      "r1,6,wide,awgn,none,7.3,8,design,residual,plain,10,2,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,plain,10,3,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,plain,10,4,0,0"
-      "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,6,1,1,0" "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,6,2,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,6,3,0,0"
-      "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,6,4,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,8,1,1,0" "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,8,2,1,0"
-      "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,8,3,1,0" "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,8,4,0,0" "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,10,1,1,0"
-      "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,10,2,1,0" "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,10,3,1,0" "r1,6,wide,awgn,none,7.3,8,design,residual,clip1.3,10,4,1,0"
-      "r1,7,wide,awgn,none,7.3,8,design,residual,plain,6,1,1,0" "r1,7,wide,awgn,none,7.3,8,design,residual,plain,6,2,0,0" "r1,7,wide,awgn,none,7.3,8,design,residual,plain,6,3,0,0"
-      "r1,7,wide,awgn,none,7.3,8,design,residual,plain,6,4,0,0" "r1,7,wide,awgn,none,7.3,8,design,residual,plain,8,1,1,0" "r1,7,wide,awgn,none,7.3,8,design,residual,plain,8,2,1,0"
-      "r1,7,wide,awgn,none,7.3,8,design,residual,plain,8,3,1,0" "r1,7,wide,awgn,none,7.3,8,design,residual,plain,8,4,0,0" "r1,7,wide,awgn,none,7.3,8,design,residual,plain,10,1,1,0"
-      "r1,7,wide,awgn,none,7.3,8,design,residual,plain,10,2,0,0" "r1,7,wide,awgn,none,7.3,8,design,residual,plain,10,3,0,0" "r1,7,wide,awgn,none,7.3,8,design,residual,plain,10,4,0,0"
-      "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,6,1,1,0" "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,6,2,0,0" "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,6,3,0,0"
-      "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,6,4,0,0" "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,8,1,1,0" "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,8,2,1,0"
-      "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,8,3,1,0" "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,8,4,0,0" "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,10,1,1,0"
-      "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,10,2,1,0" "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,10,3,1,0" "r1,7,wide,awgn,none,7.3,8,design,residual,clip1.3,10,4,1,0")
+      "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,1,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,2,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,3,0,0"
+      "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,4,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,1,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,2,0,0"
+      "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,3,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,4,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,1,1,0"
+      "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,2,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,3,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,4,0,0"
+      "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,1,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,2,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,3,0,0"
+      "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,4,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,1,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,2,1,0"
+      "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,3,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,4,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,1,1,0"
+      "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,2,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,3,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,4,1,0"
+      "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,1,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,2,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,3,0,0"
+      "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,4,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,1,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,2,0,0"
+      "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,3,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,4,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,1,1,0"
+      "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,2,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,3,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,4,0,0"
+      "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,1,1,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,2,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,3,0,0"
+      "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,4,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,1,1,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,2,1,0"
+      "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,3,1,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,4,0,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,1,1,0"
+      "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,2,1,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,3,1,0" "r1,6,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,4,1,0"
+      "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,1,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,2,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,3,0,0"
+      "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,4,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,1,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,2,1,0"
+      "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,3,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,4,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,1,1,0"
+      "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,2,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,3,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,4,0,0"
+      "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,1,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,2,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,3,0,0"
+      "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,4,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,1,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,2,1,0"
+      "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,3,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,4,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,1,1,0"
+      "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,2,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,3,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,4,1,0")
 expect(0 shift --arms plain clip1.3 --by tx --shift ${DIR}/shift.csv)
 # The interval is the resample's (a fixed generator): only what the grid forces is pinned.
-expect_prefixes(shift "| 5 | wide | awgn | none | 7.3 | 8 | design | residual | 9.00 | 7.00 | -2.00 | "
-                "| 6 | wide | awgn | none | 7.3 | 8 | design | residual | above 10.00 | 7.00 | below -3.00 | -inf to "
-                "| 7 | wide | awgn | none | 7.3 | 8 | design | residual | 7.00 | 7.00 | +0.00 | ")
+expect_prefixes(shift "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 9.00 | 7.00 | -2.00 | "
+                "| 6 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | above 10.00 | 7.00 | below -3.00 | -inf to "
+                "| 7 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 7.00 | 7.00 | +0.00 | ")
 # --max-penalty L (Codex on 5e1aca5b): a column "within L" of yes or no; a number, with --shift only.
 expect(0 within --arms plain clip1.3 --by tx --shift --max-penalty 0.5 ${DIR}/shift.csv)
 string(REGEX MATCH "one-sided 95 % upper \\| within 0.5 \\|" within_column "${output}")
@@ -148,7 +161,7 @@ foreach(seed RANGE 1 10)
     else()
       set(ok 0)
     endif()
-    list(APPEND rows "r1,8,wide,awgn,none,7.3,8,design,truth,${arm},${snr},${seed},${ok},0")
+    list(APPEND rows "r1,8,wide,awgn,none,7.3,8,0,0,design,truth,${arm},${snr},${seed},${ok},0")
   endforeach()
 endforeach()
 lines(censored ${rows})
@@ -186,7 +199,7 @@ lines(one_seed "r1,${tx_setting},residual,plain,6,1,0,0" "r1,${tx_setting},resid
       "r1,${tx_setting},residual,plain,11,1,1,0" "r1,${tx_setting},residual,clip1.3,6,1,0,0"
       "r1,${tx_setting},residual,clip1.3,10,1,0,0" "r1,${tx_setting},residual,clip1.3,11,1,1,0")
 expect(0 one_seed --arms plain clip1.3 --by tx --shift ${DIR}/one_seed.csv)
-expect_prefixes(one_seed "| 5 | wide | awgn | none | 7.3 | 8 | design | residual | one seed: none | ")
+expect_prefixes(one_seed "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | one seed: none | ")
 # Its pooled row too (Codex on 79a7413d): one plain-only win in three frames, no seed-block interval.
 string(FIND "${output}" "| 3 | 1 | 1 | 0 | +33.33 pp | " pooled)
 string(FIND "${output}" " | one seed: none |\n" blocked)

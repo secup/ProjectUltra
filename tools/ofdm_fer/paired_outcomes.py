@@ -6,10 +6,11 @@ Usage: paired_outcomes.py --arms A B [--by noise|tx] [--shift] [--max-penalty L]
 
 The arms are two values of one column: the noise (the default) or the TX (ofdm_fer --tx-clip's
 plain and clipC). A frame is its setting (rung, geometry, channel, IF filter, dial, pilot spacing,
-prior, the other of noise and TX, SNR) and its seed. For each setting: the frames, and how many
-both arms decode, A alone, B alone, neither.
-For each pool (geometry, channel, IF filter, dial, prior, the other of noise and TX: its rungs,
-spacings and SNRs together):
+the window's advance and lock error, prior, the other of noise and TX, SNR) and its seed: arms read
+at another advance or lock error are other frames, never paired. For each setting: the frames, and
+how many both arms decode, A alone, B alone, neither.
+For each pool (geometry, channel, IF filter, dial, advance, lock error, prior, the other of noise
+and TX: its rungs, spacings and SNRs together):
 the difference in decode rate, A - B, with two 95 % intervals:
 - independent pairs, as if every frame were its own draw;
 - seed blocks: ofdm_fer runs every point of a run on the same seeds, so a seed's frames share
@@ -41,21 +42,21 @@ import math
 import random
 import sys
 
-HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,tx,snr_db,seed,"
-          "decoded,residual_read").split(",")
+HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
+          "noise,tx,snr_db,seed,decoded,residual_read").split(",")
 ARM_COLUMNS = ("noise", "tx")
 
 
 def setting_of(by):
     """The columns that make a frame's setting when the arms are values of `by`."""
     other = [c for c in ARM_COLUMNS if c != by]
-    return ["rung", "geometry", "channel", "if_filter", "dial_hz", "pilot_spacing", "prior"] + \
-        other + ["snr_db"]
+    return ["rung", "geometry", "channel", "if_filter", "dial_hz", "pilot_spacing", "advance",
+            "lock_error", "prior"] + other + ["snr_db"]
 
 
 def pool_of(by):
     """The columns that make a pool when the arms are values of `by`."""
-    return ["geometry", "channel", "if_filter", "dial_hz", "prior"] + \
+    return ["geometry", "channel", "if_filter", "dial_hz", "advance", "lock_error", "prior"] + \
         [c for c in ARM_COLUMNS if c != by]
 RESAMPLES = 10000
 

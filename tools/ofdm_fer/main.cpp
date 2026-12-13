@@ -29,8 +29,8 @@
 // OFDM band's in-band filter, its envelope's peak the PEP): "plain" without peak control, "clipC"
 // clipped at C x the envelope RMS (kTxPasses passes, the data scaled by 1/a). The SNR is then the
 // channel SNR, PEP over the noise in 3 kHz (docs/design/sim.md), so the arms compare at equal PEP;
-// each row gives the per-carrier Es/N0 its data cells delivered coherently and their distortion
-// (data EVM). The two SNR scales never pair (paired_outcomes.py refuses phy against a rendered TX).
+// each row gives the per-carrier Es/N0 its data cells delivered coherently and their coherent power
+// over their distortion (data SDR: the clip's noise, which rx's LTS and pilot readings do not see). The two SNR scales never pair (paired_outcomes.py refuses phy against a rendered TX).
 
 #include <algorithm>
 #include <array>
@@ -115,7 +115,7 @@ void printHeader(const Plan& plan) {
     std::printf(
         "| rung | geometry | channel | IF filter | noise | prior | d | %s | decoded | FER | "
         "FER 95 %% | iterations | v1 50 %% point | dial Hz | first seed | residuals | TX | "
-        "delivered coherent Es/N0 dB | data EVM dB |\n| --- | --- | --- | --- | --- | --- | ---: | "
+        "delivered coherent Es/N0 dB | data SDR dB |\n| --- | --- | --- | --- | --- | --- | ---: | "
         "---: | ---: | ---: | "
         "--- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: |\n",
         plan.tx_clip ? "channel SNR dB" : "Es/N0 dB");
@@ -193,7 +193,7 @@ double printRow(const Plan& plan, const FrameSetup& setup, const Point& point, c
         v1Column(rung.code.value, plan.narrow).c_str(), labels.dial.c_str(),
         static_cast<unsigned long long>(plan.seed), residualColumn(plan, point).c_str(),
         arm.name.c_str(), arm.tx ? exact(std::round(point.es_n0_db * 100.0) / 100.0).c_str() : "-",
-        arm.tx ? exact(std::round(point.evm_db * 10.0) / 10.0).c_str() : "-");
+        arm.tx ? exact(std::round(-point.evm_db * 10.0) / 10.0).c_str() : "-");
     std::fflush(stdout);
     return fer;
 }
@@ -205,12 +205,16 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
     const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
     const double fer = printRow(plan, setup, point, labels, arm);
     const std::string snr_text = exact(setup.snr_db);
+    const std::string advance_text = exact(windowAdvance(setup));
+    const std::string lock_text = exact(setup.lock_error);
     outcomes.write({.rung = setup.rung.code.value,
                     .geometry = plan.narrow ? "narrow" : "wide",
                     .channel = plan.fading,
                     .if_filter = labels.filter,
                     .dial_hz = labels.dial,
                     .pilot_spacing = setup.pilot_spacing,
+                    .advance = advance_text,
+                    .lock_error = lock_text,
                     .prior = plan.channel_prior ? "channel" : "design",
                     .noise = noiseName(plan.noise),
                     .tx = arm.name,
