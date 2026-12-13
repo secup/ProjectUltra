@@ -1,5 +1,7 @@
 // Vectors pinned from an independent Python implementation of the whitening and the CRC.
 
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -37,15 +39,50 @@ ULTRA_TEST(crc32cHasItsCheckValue) {
 }
 
 ULTRA_TEST(aSealedBlockMatchesThePinnedVector) {
-    // Zero content shows the whitening stream itself; counting content, the whole block.
+    // Zero content shows the streams themselves (the head's fixed one, then the body's keyed by a
+    // zero head); counting content, the whole block.
     const std::vector<std::uint8_t> zeros = sealed(std::vector<std::uint8_t>(16, 0), 0);
     const std::vector<std::uint8_t> stream = {0x53, 0xc2, 0xbe, 0x8c, 0x41, 0x40, 0x4c, 0xf4,
-                                              0xdd, 0x28, 0xb5, 0x9d, 0x35, 0xac, 0xe0, 0x24};
+                                              0xdd, 0xc4, 0xa5, 0x3e, 0x1c, 0x09, 0xb7, 0x99};
     CHECK(std::vector<std::uint8_t>(zeros.begin(), zeros.begin() + 16) == stream);
     const std::vector<std::uint8_t> expected = {0x53, 0xc3, 0xbc, 0x8f, 0x45, 0x45, 0x4a,
-                                                0xf3, 0xd5, 0x21, 0xbf, 0x96, 0x39, 0xa1,
-                                                0xee, 0x2b, 0x1c, 0xc9, 0xb2, 0x29};
+                                                0xf3, 0xd5, 0x12, 0x11, 0x2c, 0x50, 0x6a,
+                                                0x73, 0xf4, 0x9a, 0x67, 0x22, 0x71};
     CHECK(sealed(counting(16), keyOf("VE2ABC", "W1AW")) == expected);
+}
+
+ULTRA_TEST(framesDifferingInTheirHeadAloneAreHalfApart) {
+    // Mac and Codex on #133: equal payloads under seqs a and a+1 (or 63/64, 16383/16384) shared
+    // 70-85 % of their air bits under one fixed stream; so would two callers' Connects at one seq.
+    // Keyed by the head, their bodies are about half apart, and a copy is still bit-identical.
+    const std::uint32_t key = keyOf("VE2ABC", "W1AW");
+    // Head byte 5 is a control frame's low byte of `from`.
+    const auto frame = [&key](unsigned seq, std::uint8_t from_low) {
+        std::vector<std::uint8_t> content(56, 0x5A);
+        content[0] = 0;
+        content[1] = static_cast<std::uint8_t>(seq >> 8);
+        content[2] = static_cast<std::uint8_t>(seq);
+        content[5] = from_low;
+        return sealed(content, key);
+    };
+    struct Pair {
+        unsigned seq_a, seq_b;
+        std::uint8_t from_a, from_b;
+    };
+    for (const Pair& p : {Pair{0, 1, 0, 0}, Pair{63, 64, 0, 0}, Pair{255, 256, 0, 0},
+                          Pair{16383, 16384, 0, 0}, Pair{0, 0, 0x10, 0x11}, Pair{7, 7, 3, 3}}) {
+        const std::vector<std::uint8_t> x = frame(p.seq_a, p.from_a);
+        const std::vector<std::uint8_t> y = frame(p.seq_b, p.from_b);
+        std::size_t differ = 0;
+        for (std::size_t i = kHeadBytes; i < 56; ++i)
+            differ += static_cast<std::size_t>(std::popcount(static_cast<unsigned>(x[i] ^ y[i])));
+        const std::size_t bits = (56 - kHeadBytes) * 8;  // 376: half is 188, sigma ~9.7
+        if (p.seq_a == p.seq_b && p.from_a == p.from_b) {
+            CHECK(x == y);
+        } else {
+            CHECK(differ > bits / 2 - 50 && differ < bits / 2 + 50);
+        }
+    }
 }
 
 ULTRA_TEST(aBlockOpensToItsContent) {

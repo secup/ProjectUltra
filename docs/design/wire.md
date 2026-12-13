@@ -38,8 +38,13 @@ outside `wire` reads or writes frame bytes.
 Multi-byte fields are big-endian. A frame's content is whitened, then followed by
 `CRC-32C(whitened content) XOR key`, big-endian.
 
-- **Whitening:** XOR with a byte stream: successive `splitmix64Next` outputs from the seed
-  0x57484954454E3031 ("WHITEN01"), each giving 8 bytes, least significant first.
+- **Whitening:** XOR with byte streams of successive `splitmix64Next` outputs, each giving 8 bytes,
+  least significant first. The content's first 9 bytes (its head: a control frame's kind, seq
+  and both stations; a data frame's flags, seq and first 6 payload bytes) take the stream from
+  the seed 0x57484954454E3031 ("WHITEN01"). The rest takes a stream keyed by the head's plain
+  bytes: from that seed, for each 8 head bytes (big-endian, the last word shorter), the seed
+  becomes the `splitmix64Next` output of seed XOR word. The tone ACK's 4 content bytes take the
+  fixed stream alone.
 - **CRC-32C:** Castagnoli, reflected (polynomial 0x82F63B78), initial and final value
   0xFFFFFFFF; "123456789" gives 0xE3069283.
 - **Callsign:** a base of 3-11 characters of A-Z, 0-9 and '/', and an SSID 0-15 ("K1ABC-10";
@@ -115,10 +120,10 @@ learns the stations from the Connect, or recovers the key with `keyOfBlock`.
 **Known bits.** A station often knows much of the next block before decoding it, and a decoder
 that pins those bits gains margin. `KnownBits` is laid out as the sealed block fec decodes - the
 whitened content, then the CRC, bit i at `(byte[i / 8] >> (7 - i % 8)) & 1` - with `mask` 1 where
-known and `values` 0 where not. Whitening XORs a fixed stream, so each known content bit stays a
-known block bit. **The CRC is never known**, even when every content bit is: it is the decode's own
-check, and a decoder pinning a whole block could only return the template, accepted on any
-waveform with any evidence.
+known and `values` 0 where not. With the head known, whitening XORs a known stream, so each known
+content bit stays a known block bit; a mask must cover the head. **The CRC is never known**,
+even when every content bit is: it is the decode's own check, and a decoder pinning a whole block
+could only return the template, accepted on any waveform with any evidence.
 - **The answer to a call** (`knownConnectAck`): its kind, seq, both stations, the answerer's
   callsign and the zero padding, 31 of the 36 content bytes, **248 bits**. The five fields (rung,
   codewords, SNR, verdict, deaf-after) and so the CRC are not. Tests seal 2000 answers with random
@@ -188,7 +193,22 @@ pass rate).
   `session` tells them apart (seq). There are no magic bytes.
 - **The version rides every frame in its CRC seed.** A frame of another version fails like noise, so
   no frame spends a field on it.
-- **One information-block layout** for every coded frame, and one whitening sequence.
+- **One information-block layout** for every coded frame, and one whitening rule.
+- **Distinct frames are far apart on the air.** Whitening, the CRC and the code are linear, so
+  under one fixed stream two frames of equal payload differing in a few bits (seqs a and a+1, a
+  Connect and its retry, two callers' Connects) shared 70-85 % of their air bits (Mac, through
+  the real packer, seal and code), past the 0.747 rx's copy test takes for a copy. With the body
+  keyed by the head they share about half; a copy is still bit-identical. The key is the head, not
+  the CRC: a known head keeps the stream known, and a CRC is never known.
+  - **The gap:** two frames with the same head and different bodies share one body stream, so
+    their air bits keep the old linear relation. Within a call a seq is one frame: a retry is the
+    identical frame, and a resent data seq carries the same payload. Across calls the same pair of
+    stations restarts its seqs, but the data key (`dataKey`, by the call's seq) differs, and rx
+    holds each call's receptions under its own session epoch, so they never meet in its copy test.
+    One case to watch: every answer to one call is today the same ConnectAck (`queueAck`), but
+    once each answer carries the SNR and rung read from the Connect copy it answers, two answers
+    to one call share a head with different bodies. Before that lands, rx's release rule must hold
+    for them (a join stays tentative; the CRC judges), or the varying fields move into the head.
 - **Typed fields only.** `link` and `session` build and read structs; `wire` packs them and
   range-checks them. A parse rejects any field out of range and any nonzero unused byte.
 - **`wire` carries a rung only as a `RungCode`.** The catalog that gives it meaning is `base`'s.
@@ -218,8 +238,10 @@ pass rate).
 
 - **Round trips:** pack, parse and pack again for every kind and field range; rejection of each
   out-of-range field, of nonzero unused bytes, and of malformed padding.
-- **Pinned vectors:** the whitening stream, the CRC-32C check value, the pair key of known callsigns,
-  and one sealed block per frame shape.
+- **Pinned vectors:** the whitening streams, the CRC-32C check value, the pair key of known
+  callsigns, and one sealed block per frame shape, from an independent Python implementation.
+- **Distinct heads, independent bodies:** equal payloads under seqs 0/1, 63/64, 255/256 and
+  16383/16384, and under two `from` hashes, seal to bodies about half apart; a copy, identical.
 - **Seed separation:** a block sealed for (A to B) is refused for (B to A), for another pair, and
   under another version; the same holds for the ACK word; `keyOfBlock` recovers the key of a sealed
   block.
