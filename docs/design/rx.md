@@ -136,9 +136,11 @@ did; DQPSK at -2 dB, 46 of 60 against 55 (20 seeds each). So the receiver learns
   DQPSK -2 dB 0.07; on ITU Good (16-FSK -6 dB, DQPSK +2 dB) the lag sits +11 samples on average
   past the earliest path, half its 24-sample second path, rms 15: the paths' mean delay, which
   wanders from burst to burst and which the model weighs by its spread.
-- **sync's `ClockTracker` is the model** (docs/design/sync.md, Sound-card drift): a Theil-Sen line
-  through each burst's timed members, the mean over the last 8 bursts, applied only past
-  Student's t at a two-sided 0.27 %. The receiver owns it; a candidate takes the ratio in force
+- **sync's `ClockTracker` is the model** (docs/design/sync.md, Sound-card drift): a line through
+  each burst's timed members, its residual kept (a switched path moves one member off it), the
+  mean over the last 8 bursts, applied only past Student's t at a two-sided 0.27 % against the
+  larger of the bursts' spread and the members' pooled timing noise. A burst of two members
+  teaches nothing alone. The receiver owns it; a candidate takes the ratio in force
   when its chirp is found, so a burst's members are read at one ratio. It never re-slices: a
   member's timing only teaches the next bursts.
 

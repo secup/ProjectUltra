@@ -112,20 +112,33 @@ re-slicing lost about 50 % of bursts on fading). Uncorrected, it costs: three 16
 they decoded 60 of 60; DQPSK at -2 dB, 46 of 60 against 55.
 
 - **A line per burst.** rx times each decoded member; its offsets lie on offset = c + s *
-  nominal, s the clocks' rate difference, c the chirp's own timing error. The slope is
-  Theil-Sen's (the median pairwise slope), so a middle member misread in a fade does not tilt it.
-  A line steeper than 500 ppm, which no pair of cards reaches, is a misreading.
+  nominal, s the clocks' rate difference, c the chirp's own timing error. Each burst keeps its
+  least-squares slope and its residual: how far its members lie off the line. A multipath path
+  switch moves one member, and a last member 32 samples late is a 96 ppm slope to a line through
+  three evenly spaced members (their median pairwise slope is the same; Theil-Sen, the first
+  design, took it for drift whenever two bursts were misread alike, which left their spread 0),
+  but it leaves the middle member 10.7 samples off the line, which drift never does. A line
+  steeper than 500 ppm, which no pair of cards reaches, is a misreading.
 - **The session's slope is the mean over the last 8 bursts**, applied only once it differs from
-  0 beyond Student's t at the bursts' degrees of freedom for a two-sided 0.27 % (a 3-sigma normal
-  tail: 236 standard errors at 2 bursts, 19.2 at 3, 4.53 at 8). On a multipath channel the paths'
-  mean delay wanders within a burst and looks like a slope, but that trend changes from burst to
-  burst while a clock offset does not: its spread is what the test weighs. One burst is never
-  trusted. On AWGN (members timed to about half a sample, a burst's slope to about 3 ppm) 100
-  ppm is applied from the third burst.
-- **Measured** (`tests/sync/test_clock_tracker.cpp`'s model: three members 166k samples apart,
-  each misread by Gaussian noise; 20,000 sessions of 8 bursts): with fading-size misreadings
-  (8 samples), 0 ppm is corrected on 0.28 % of decisions, by under 200 ppm; at 100 ppm the
-  99.73 % interval misses the truth in 0.29 % of sessions.
+  0 beyond Student's t for a two-sided 0.27 % (a 3-sigma normal tail: 236 standard errors at 1
+  degree of freedom, 19.2 at 2, 4.53 at 7). The standard error is the larger of two: the bursts'
+  spread (a fading channel's mean delay wanders within a burst like a slope, but unlike a clock
+  not alike from burst to burst), and the members' timing noise, pooled from the bursts'
+  residuals (floored at the timing's precision, 0.3 samples), carried through each line. The t
+  is taken at the fewer of the two estimates' degrees of freedom. Until the residuals have two
+  degrees of freedom (two bursts of three members) nothing is applied: bursts of two members
+  alone never correct, since one cannot tell a switched path from drift. On AWGN 100 ppm is
+  applied from the third burst.
+- **The error model** is noise per member, zero-mean and independent from burst to burst. A
+  misreading tied to a member's place in the burst breaks it: a last member on a path 32 samples
+  late in half the bursts is taken for drift at the eighth burst in 3.7 % of sessions.
+- **Measured** (three members 166k samples apart; 20,000 sessions of 8 bursts, every decision
+  from the second burst on): no drift is corrected on 0.006 % of decisions under Gaussian
+  misreadings of 8 samples, 0.004 % under misreadings of +-8 samples equally likely and under two
+  paths 32 samples apart equally likely (by at most 61, 42 and 84 ppm), and 0.2 % under a
+  per-burst wander of 40 ppm. 100 ppm is applied from the third burst on AWGN (0.3 samples), and
+  by the eighth in 98.7 % of sessions under 8-sample misreadings (10 samples, ITU Good's: 87.9 %;
+  200 ppm: 91.6 % by the fifth).
 
 ## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 
@@ -153,4 +166,6 @@ Doppler; the earliest-path level on synthetic clusters, every chirp at -8 dB wit
 never trusted); 0 ppm under 8-sample misreadings significant on under 0.5 % of 14,000 decisions,
 by under 200 ppm; 100 ppm under them significant in 95 % or more of 2000 sessions, its interval
 missing in under 0.6 %; a lone member, a 603 ppm line and a middle member 200 samples off move
-nothing; the model follows eight bursts at -50 ppm after eight at +100.
+nothing; a last (or first) member 32 samples late in two or three bursts misread alike is not
+drift, while a ramp with the same ends is from its third burst; eight bursts of two members
+never correct; the model follows eight bursts at -50 ppm after eight at +100.
