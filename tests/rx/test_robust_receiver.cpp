@@ -2,6 +2,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -227,6 +229,45 @@ ULTRA_TEST(refusedReceptionsOfOneFrameJoin) {
     }
     CHECK(alone == 0);
     CHECK(joined >= 1);
+}
+
+// A chirp's own frame that no shape decodes reports each shape's reading, once each. A DQPSK frame
+// at 10 dB, which the acceptance refuses, so every shape is tried on a clean reading: its own
+// shape's soft bits carry nearly a bit each, the others' far less (measured 0.997, against 0.60 as
+// DBPSK, whose carrier SNR reads as high on the same carriers, and 0.27 as 16-FSK). A decoded
+// frame reports none.
+ULTRA_TEST(aFailedFrameCarriesEveryShapesReading) {
+    Transmission sent;
+    test::appendFrame(sent, Modulation::Dqpsk, kShortDqpsk, 1.0, 41);
+    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 42);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 3});
+    const std::vector<std::vector<std::uint8_t>> accepted{sent.infos[1]};
+    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(accepted));
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    receiver.finish(events);
+    CHECK(events.size() == 2);
+    if (events.size() != 2) return;
+    const RxEvent& failed = events[0];
+    CHECK(failed.kind == RxEventKind::FrameFailed && failed.modulation == Modulation::Dqpsk);
+    CHECK(failed.tried.size() == kShapes.size());
+    for (const RobustShape& shape : kShapes) {
+        const auto read =
+            std::count_if(failed.tried.begin(), failed.tried.end(), [&](const auto& r) {
+                return r.modulation == shape.modulation && r.code.air_bits == shape.code.air_bits;
+            });
+        CHECK(read == 1);
+    }
+    for (const ShapeReading& reading : failed.tried) {
+        if (reading.modulation == Modulation::Dqpsk) {
+            CHECK(reading.carrier_snr_db == failed.evidence.carrier_snr_db);
+            CHECK(reading.bit_information == failed.evidence.bit_information);
+            CHECK(reading.bit_information > 0.95);
+        } else {
+            CHECK(reading.bit_information < 0.75);
+        }
+    }
+    CHECK(events[1].kind == RxEventKind::FrameDecoded && events[1].tried.empty());
 }
 
 // A frame that decodes leaves none of its other shapes' misreadings among the held receptions. A

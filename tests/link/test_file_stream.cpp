@@ -32,6 +32,15 @@ ULTRA_TEST(aFileIsCutIntoFullPayloadsAndOneShortOne) {
           payloads.front()[3] == 0);  // 1024, big-endian
 }
 
+ULTRA_TEST(theHeaderIsTheLengthThenTheCrcBigEndianThenTheFile) {
+    // CRC-32C's check value: "123456789" is 0xE3069283.
+    const std::vector<std::uint8_t> file{'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    const auto payloads = link::cutFile(file, 64);
+    const std::vector<std::uint8_t> stream{0,   0,   0,   9,   0xE3, 0x06, 0x92, 0x83, '1',
+                                           '2', '3', '4', '5', '6',  '7',  '8',  '9'};
+    CHECK(payloads.size() == 1 && payloads.front() == stream);
+}
+
 ULTRA_TEST(aFileCrossesTheArqWithLosses) {
     const std::vector<std::uint8_t> file = fileOf(1024);
     link::ArqSender tx(3);

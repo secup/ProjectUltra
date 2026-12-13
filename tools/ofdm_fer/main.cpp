@@ -338,7 +338,6 @@ double printRow(const Plan& plan, const FrameSetup& setup, const Point& point,
 }
 
 int run(const Plan& plan) {
-    printHeader();
     const Labels labels = labelsOf(plan);
     Outcomes outcomes(plan.outcomes);
     if (!outcomes.ok()) {
@@ -346,6 +345,7 @@ int run(const Plan& plan) {
                      plan.outcomes.c_str());
         return 4;
     }
+    printHeader();
     bool failed = false;
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});

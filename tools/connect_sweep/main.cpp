@@ -13,6 +13,7 @@
 // unjudged. A malformed command line exits 2.
 
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <iomanip>
 #include <iostream>
@@ -178,7 +179,10 @@ int main(int argc, char** argv) {
         const std::vector<std::string> args(argv + 1, argv + argc);
         return ultra::sweep::run(args);
     } catch (const std::exception& error) {  // a failed allocation
-        std::cerr << "connect_sweep: " << error.what() << "\n";
+        std::fprintf(stderr, "connect_sweep: %s\n", error.what());
+        return 2;
+    } catch (...) {  // the handlers print with fprintf, which throws nothing
+        std::fputs("connect_sweep: an unknown exception\n", stderr);
         return 2;
     }
 }

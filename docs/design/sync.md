@@ -116,6 +116,12 @@ any other an extra. 4200 chirps sent, 3905 found, none in the wrong order, no ex
 | ITU Moderate | 72 / 70 | 77 / 84 | 86 / 87 | 91 / 92 | 95 / 94 | 98 / 98 | 99 / 100 |
 
 Each order is found as often as the other. 30 minutes of noise: no chirp of either order.
+Through the whole path (`frame_probe sim --fading good --order alternate`: tx's frames, the
+simulated radios and air, rx's receiver), where a session asks which frame a FAILED one was (a
+Connect retry is UpDown; a first burst, DownUp): -4 to -16 dB, 2589 chirps found, every one in its
+sent order, 1637 of them frames no shape decoded (no misread in 1637: under 0.2 % at 95 %). With
+each shape sent in both orders, the orders decode alike (of 144 a point, UpDown / DownUp: -4 dB
+99 / 107, -8 dB 50 / 51, -12 dB 19 / 21).
 CTest: `chirpGivesTimingAndCfoAcrossTheRange`, `chirpIsFoundAtLowSnr`,
 `aSidelobeIsNotTakenForAnEarlierPath` and `chirpCfoStaysInsideThePhantomBound` run in both orders;
 `chirpsOfBothOrdersInOneStreamEachReadTheirOwn`.
@@ -212,6 +218,25 @@ at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
   found inside it as its payload; one refused reports a frame or burst that was never sent, and
   link judges it. The physical test is open: a station sends one thing at a time, so a chirp that
   explains under 2 % of the power in its window, far above the noise floor, is a misreading.
+  Tone ACKs too (2026-12-13; the data sender hears every one, a monitor all): 100 ACKs 2.5 s
+  apart through rx's receiver with every robust shape, 25 false chirps at 30 dB AWGN, 10 at 10 dB
+  on ITU Good, none at -5 dB, each reported as a frame that failed (S * TB 16-24). Most start
+  0.2-0.3 s before an ACK: the first sweep's window holds silence and the ACK's first symbols,
+  where one tone on the sweep's path explains a large share of a window that holds little else
+  (one 21 ms symbol alone reads S * TB about 24, Cauchy-Schwarz over the 14 ms the sweep spends
+  near its tone); the second sweep falls in the 16-FSK, whose tail is heavier than noise's (a
+  minute of random 16-FSK at 40 dB peaks at S * TB 27, a minute of noise at 14). The sync is
+  not the cause: ACK-like bursts with no sync make more (39 of 300, 5 CFOs) than with the
+  present Costas sync (29) or the least chirp-like of the other Welch cuts (18). A candidate
+  test, level-free and from the sweep alone: a chirp's correlation comes from the whole sweep, so
+  its pieces (the sweep cut in M) each carry about 1/M of it, coherently; a tone's comes from
+  one piece. Measured (8, 16 or 32 pieces, amplitude or energy; 100 chirps per case from AWGN
+  -18 to ITU Poor 30 dB at -90..+90 Hz, against the false ones of 300 ACK-like bursts at 5-30 dB):
+  it does not separate. Fading spreads a true sweep's correlation unevenly too, and the best cut
+  (8 pieces, energy) puts the largest true share at 0.49 with 44 of 83 false above it. The next
+  candidate is the window's own SNR: on a true chirp S * TB follows TB rho / (1 + rho) times the
+  share of the strongest path, so a window holding far more than the noise floor (measured, never
+  a level) whose chirp explains 2 % of it is something else on the air.
 
 ## Tests
 

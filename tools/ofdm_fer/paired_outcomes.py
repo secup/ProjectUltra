@@ -45,6 +45,9 @@ def read(paths, arms):
                 if len(row) != len(HEADER):
                     fail(f"{path}:{number}: {len(row)} fields, expected {len(HEADER)}")
                 line = dict(zip(HEADER, row))
+                for field in ("decoded", "residual_read"):
+                    if line[field] not in ("0", "1"):
+                        fail(f"{path}:{number}: {field} '{line[field]}', expected 0 or 1")
                 if line["noise"] not in frames:
                     continue
                 key = tuple(line[c] for c in SETTING) + (line["seed"],)

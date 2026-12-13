@@ -21,9 +21,10 @@ robust receiver; OFDM members (M4) join the same steps.
     `clock_ratio` is the drift model's ratio when rx found the frame's chirp, the one every place of
     its burst was laid with: link converts the burst's nominal length with it, never with a later
     `clockRatio()` the burst's own members may have moved (#141);
-  - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last}`, kind
+  - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last, tried}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
-    burst's last place), the one link answers a burst on.
+    burst's last place), the one link answers a burst on; `tried`, a chirp's own failed frame's
+    `ShapeReading {modulation, code, carrier_snr_db, bit_information}` at each shape (Emit).
 - `rx/data_shape.hpp`: `robustDataShape(rung)`, a data frame's shape on a robust rung
   (`kDataInfoBits` = 480 at the rung's rate; Data shapes, below).
 - `rx/robust_receiver.hpp`: `RobustShape {modulation, code}`, a frame the receiver may meet after
@@ -125,7 +126,12 @@ One object per received stream. Each `push`:
    -15 dB) but not two rungs of one modulation: 16-FSK R1/4 and R1/2 read alike, so it named
    either, and rate dropped a random share of the failures. Otherwise it carries the attempt whose
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false chirp
-   costs one decode per shape and never a false frame.
+   costs one decode per shape and never a false frame. A chirp's own failed frame also carries
+   every shape's reading (`tried`, shortest on the air first; only those tried before its verdict
+   when a later member decoded first): a session weighs which frame it was by them, not by the one
+   shape reported. Bit information tells the shapes apart where carrier SNR cannot: DBPSK and DQPSK
+   use the same carriers, so a DQPSK frame at 10 dB reads 15.4 dB as itself and 12.6 dB as DBPSK,
+   but 0.997 and 0.60 bits per coded bit (0.27 as 16-FSK).
 
 ## Bursts (M3)
 
