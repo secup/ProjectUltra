@@ -112,13 +112,20 @@ what the receiver and the sender know on the air (review on #120):
 - **A closing call never keys its Disconnect on silence.** No silence proves the sender stopped: a
   fade can hide any number of retries, and a lost first burst looks like a caller with nothing to
   send. Silence is judged on rx's decided progress, never the input cursor (a burst still open may
-  yet be answered), and any DATA event of the call, decoded or not, renews it. The call ends
+  yet be answered), and any DATA event of the call, decoded or not, renews it (one past the live
+  call's 180 s evidence bound too: a closing call has no transfer to revive, and the event is
+  answered with Close). The call ends
   locally, no Disconnect sent, 180 s plus `2 x kMaxBurstSamples` past the last burst heard: by then
   the sender's own link-lost timer has surely ended its side (a caller with nothing to send ends
-  on it too). A station whose only job is that held Disconnect is settled (`StationCore::settled`).
+  on it too). A station whose only job is that held Disconnect is settled (`StationCore::settled`);
+  a job queued behind it, or an answer planned, is not.
 - **A new call ends the closing one.** A Connect from the peer under a new seq ends the closing at
   once and is answered as any call. A redial queued while closing waits behind the held
-  Disconnect, then, on the confirming Disconnect, until the peer hears again after it.
+  Disconnect. On the confirming Disconnect, every job to that peer, queued or issued later, keys
+  no earlier than its end plus the peer's announced deaf time and the guard
+  (`CallControl::holdJobsUntil`). A call to another station also waits behind the held
+  Disconnect, up to the closing's end (218 s with the confirmation lost): the channel is the
+  closing call's until then.
 - Close exists where the ACK is the sealed block; the bottom rung's tone ACK (rx, to come)
   reserves its own word for it.
 

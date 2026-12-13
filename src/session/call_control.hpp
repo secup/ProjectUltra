@@ -114,9 +114,11 @@ class CallControl {
     void retimeDisconnect(SampleTime not_before);
     // The queued Disconnect is not needed (the peer's own Disconnect ended its call): it goes.
     void dropDisconnect();
-    // Every queued job keys no earlier than `free_at` (the peer just transmitted: it is deaf until
-    // then).
-    void holdJobsUntil(SampleTime free_at);
+    // `peer` just transmitted and is deaf until `free_at`: every job to it, queued now or later,
+    // keys no earlier (a redial one control step after its Disconnect too; Codex on 0794985f).
+    void holdJobsUntil(wire::StationHash peer, SampleTime free_at);
+    // Whether a queued job other than a Disconnect waits (a held teardown aside, work remains).
+    bool jobsBesidesDisconnect() const;
 
     void heard(const Heard& heard);
     void sent(const Sent& sent);  // the report of the oldest job taken and not yet reported
@@ -158,6 +160,7 @@ class CallControl {
         JobKind kind;
         std::uint32_t exchange;
         tx::TxJob job;
+        wire::StationHash to;
     };
     struct Taken {
         JobKind kind;
@@ -192,10 +195,13 @@ class CallControl {
     std::uint16_t seq_ = 0;
     Modulation modulation_ = Modulation::Fsk16;
     int attempt_ = 0;
-    std::optional<SampleTime> deadline_;     // Calling: the ConnectAck's chirp starts by then
-    std::optional<SampleTime> retry_at_;     // Calling: the back-off's retry, not yet queued
-    SampleTime last_peer_start_ = -1;        // the latest frame heard from the peer this exchange
-    SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
+    std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
+    std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
+    SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
+    SampleTime peer_free_at_ = 0;         // the peer hears again (its last frame + deaf-after)
+    // A station deaf after a frame outside any exchange (holdJobsUntil): jobs to it wait.
+    wire::StationHash deaf_peer_{};
+    SampleTime deaf_peer_until_ = 0;
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
     bool setup_published_ = false;           // this exchange's DataSetup
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air

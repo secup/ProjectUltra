@@ -71,10 +71,13 @@ bool StationCore::Impl::closingHeard(const wire::ControlFrame& frame, SampleTime
     }
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
-    const SampleTime heard_end =
-        air_start + tx::robustFrameSamples(modulation, tx::kLongControlAirBits);
+    // Its air bits as sent: a short frame, coded for the modulation it came on.
+    const std::size_t air_bits =
+        tx::controlCode(modulation, wire::controlContentBytes(frame.body)).air_bits;
+    const SampleTime heard_end = air_start + tx::robustFrameSamples(modulation, air_bits);
     calls->dropDisconnect();
-    calls->holdJobsUntil(link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));
+    calls->holdJobsUntil(data_peer,
+                         link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));
     endClosing();
     return true;
 }
@@ -90,11 +93,12 @@ bool StationCore::Impl::closingHolds(SampleTime decided_through) {
     return true;
 }
 
-// Whether session holds a job that can still go on the air. A closing call's held Disconnect never
-// does (closingHolds and closingHeard drop it): a station with only that left is settled.
+// Whether work can still go on the air: an answer planned (an ACK or a Close), or a session job. A
+// closing call's held Disconnect never keys (closingHolds and closingHeard drop it), but a job
+// queued behind it (a redial) does (Codex on 0794985f).
 bool StationCore::Impl::jobsLeft() const {
-    const std::optional<SampleTime> next = calls->nextJobAt();
-    return next.has_value() && !(closing && *next >= kHeldJob);
+    if (!acks_due.empty()) return true;
+    return closing ? calls->jobsBesidesDisconnect() : calls->nextJobAt().has_value();
 }
 
 }  // namespace ultra::engine

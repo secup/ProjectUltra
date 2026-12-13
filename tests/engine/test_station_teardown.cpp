@@ -32,10 +32,10 @@ ULTRA_TEST(anOperatorHangUpMidTransferWaitsForTheAckersRecovery) {
     CHECK(a.core.sendFile(fileOf(400, 3)));
     CHECK(a.core.call(callsignOf("W1AW")));
     // B keys its ConnectAck, then its first ACK.
-    CHECK(runUntil(a, b, air, 200.0, kQuiet, [&] { return b.sent >= 2; }) > 0.0);
+    CHECK(runUntil(a, b, air, 200.0, [&] { return b.sent >= 2; }) > 0.0);
     CHECK(a.core.hangUp());
-    (void)runUntil(a, b, air, 200.0, kQuiet, [&] { return a.saw(StationEventKind::Disconnected); });
-    (void)runUntil(a, b, air, 10.0, kQuiet, [] { return false; });  // the Disconnect on the air
+    (void)runUntil(a, b, air, 200.0, [&] { return a.saw(StationEventKind::Disconnected); });
+    (void)runUntil(a, b, air, 10.0, [] { return false; });  // the Disconnect on the air
     CHECK(!a.saw(StationEventKind::FileSent));
     checkDisconnectWaitsForB(a, b, audio::deafAfterBound(b.keying, kPeriod));
 }
@@ -69,7 +69,7 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
     const std::size_t events_before = a.events.size();
     CHECK(a.core.hangUp());
     CHECK(a.core.call(callsignOf("K1ABC")));
-    (void)runUntil(a, b, air, 30.0, kQuiet, [] { return false; });
+    (void)runUntil(a, b, air, 30.0, [] { return false; });
     const wire::StationHash c = wire::hashCallsign(callsignOf("K1ABC"));
     for (std::size_t i = 0; i < a.events.size(); ++i)
         CHECK(a.peers[i] != c || a.events[i] == StationEventKind::Calling);
@@ -93,7 +93,7 @@ ULTRA_TEST(anAnswerersLinkTimerRunsFromTheLatestAcceptedConnect) {
     Air air{0, 61, 62};
     a.deaf_to_peer = true;
     CHECK(a.core.call(callsignOf("W1AW")));
-    (void)runUntil(a, b, air, 900.0, kQuiet, [&] {
+    (void)runUntil(a, b, air, 900.0, [&] {
         return a.saw(StationEventKind::CallFailed) && b.saw(StationEventKind::Disconnected);
     });
     CHECK(a.saw(StationEventKind::CallFailed) && b.saw(StationEventKind::Disconnected));
@@ -119,8 +119,7 @@ ULTRA_TEST(aHangUpWhileABurstIsOnTheAirWaitsForItsAnswer) {
     Air air{0, 71, 72};
     CHECK(a.core.sendFile(fileOf(400, 3)));
     CHECK(a.core.call(callsignOf("W1AW")));
-    CHECK(runUntil(a, b, air, 60.0, kQuiet, [&] { return a.saw(StationEventKind::Connected); }) >
-          0.0);
+    CHECK(runUntil(a, b, air, 60.0, [&] { return a.saw(StationEventKind::Connected); }) > 0.0);
     const int sent = a.sent;
     // Halfway into the burst: A's transmitter has carried it for a second, unreported.
     SampleTime keyed = 0;
@@ -130,10 +129,10 @@ ULTRA_TEST(aHangUpWhileABurstIsOnTheAirWaitsForItsAnswer) {
     }
     CHECK(keyed >= 48000 && a.sent == sent);
     CHECK(a.core.hangUp());
-    CHECK(runUntil(a, b, air, 120.0, kQuiet, [&] {
+    CHECK(runUntil(a, b, air, 120.0, [&] {
               return a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected);
           }) > 0.0);
-    (void)runUntil(a, b, air, 5.0, kQuiet, [] { return false; });
+    (void)runUntil(a, b, air, 5.0, [] { return false; });
     checkDisconnectWaitsForB(a, b, audio::deafAfterBound(b.keying, kPeriod));
     // Exactly the bound from the burst's report, not B's actual (fast) answer (Codex on
     // bfeac66b): A's announced deaf-after 1,920, two guards, the ACK's latest-start allowance

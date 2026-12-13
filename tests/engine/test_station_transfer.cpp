@@ -76,7 +76,7 @@ ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
         files.push_back(fileOf(40, static_cast<std::uint64_t>(k)));
         CHECK(a.core.sendFile(files.back()));
         CHECK(a.core.call(callsignOf("W1AW")));
-        CHECK(runUntil(a, b, air, 200.0, kQuiet, [&] {
+        CHECK(runUntil(a, b, air, 200.0, [&] {
                   return a.count(StationEventKind::FileSent) == k &&
                          b.count(StationEventKind::Disconnected) == k;
               }) > 0.0);
@@ -86,7 +86,7 @@ ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
     std::vector<std::uint8_t> received;
     for (std::size_t k = 0; k < 4; ++k)
         CHECK(b.core.takeFile(received) && received == files[k]);
-    (void)runUntil(a, b, air, 1.0, kQuiet, [] { return false; });
+    (void)runUntil(a, b, air, 1.0, [] { return false; });
     CHECK(b.count(StationEventKind::FileReceived) == 5);
     CHECK(b.core.takeFile(received) && received == files[4]);
     CHECK(!b.core.takeFile(received));
@@ -101,10 +101,9 @@ ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
     Air air{0, 41, 42};
     CHECK(a.core.sendFile(fileOf(100, 9)));
     CHECK(a.core.call(callsignOf("W1AW")));
-    CHECK(runUntil(a, b, air, 60.0, kQuiet, [&] { return a.saw(StationEventKind::Connected); }) >
-          0.0);
+    CHECK(runUntil(a, b, air, 60.0, [&] { return a.saw(StationEventKind::Connected); }) > 0.0);
     a.deaf_to_peer = true;
-    CHECK(runUntil(a, b, air, 400.0, kQuiet, [&] {
+    CHECK(runUntil(a, b, air, 400.0, [&] {
               return a.saw(StationEventKind::TransferFailed) &&
                      a.saw(StationEventKind::Disconnected);
           }) > 0.0);
@@ -132,9 +131,9 @@ ULTRA_TEST(aReceiverCutOffMidFileFailsOnLinkLost) {
     Air air{0, 51, 52};
     CHECK(a.core.sendFile(fileOf(1500, 4)));
     CHECK(a.core.call(callsignOf("W1AW")));
-    CHECK(runUntil(a, b, air, 120.0, kQuiet, [&] { return a.answered >= 1; }) > 0.0);
+    CHECK(runUntil(a, b, air, 120.0, [&] { return a.answered >= 1; }) > 0.0);
     b.deaf_to_peer = true;
-    CHECK(runUntil(a, b, air, 600.0, kQuiet, [&] {
+    CHECK(runUntil(a, b, air, 600.0, [&] {
               return b.saw(StationEventKind::TransferFailed) &&
                      a.saw(StationEventKind::TransferFailed) &&
                      a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected);

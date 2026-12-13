@@ -153,6 +153,7 @@ struct Air {
     SampleTime at = 0;
     std::uint64_t noise_a;
     std::uint64_t noise_b;
+    double level = kQuiet;  // runUntil's noise RMS at each capture, the peer heard at kPathGain
 };
 
 // One period on both stations.
@@ -168,15 +169,14 @@ inline void step(Station& a, Station& b, Air& air, double level) {
     CHECK(air.at == a.core.now() && air.at == b.core.now());
 }
 
-// Runs both from where `air` left them until `done` holds with both settled, or `seconds` pass;
-// returns the seconds this run took, or -1 if it never completed. `level`: the noise's RMS at each
-// capture, the peer heard at kPathGain.
+// Runs both from where `air` left them, at `air.level`, until `done` holds with both settled, or
+// `seconds` pass; returns the seconds this run took, or -1 if it never completed.
 template <typename Done>
-inline double runUntil(Station& a, Station& b, Air& air, double seconds, double level, Done done) {
+inline double runUntil(Station& a, Station& b, Air& air, double seconds, Done done) {
     const SampleTime start = air.at;
     const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
     for (std::size_t p = 0; p < periods; ++p) {
-        step(a, b, air, level);
+        step(a, b, air, air.level);
         if (done() && a.core.settled() && b.core.settled())
             return static_cast<double>(air.at - start) / 48000.0;
     }
@@ -186,8 +186,8 @@ inline double runUntil(Station& a, Station& b, Air& air, double seconds, double 
 // One transfer: until A's ends and B's call is down.
 inline double run(Station& a, Station& b, double seconds, double level = kQuiet,
                   std::uint64_t seed = 0) {
-    Air air{0, 11 + seed, 22 + seed};
-    return runUntil(a, b, air, seconds, level, [&] {
+    Air air{0, 11 + seed, 22 + seed, level};
+    return runUntil(a, b, air, seconds, [&] {
         const bool a_done =
             a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);
         return a_done && b.saw(StationEventKind::Disconnected);

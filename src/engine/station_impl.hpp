@@ -33,7 +33,7 @@ inline constexpr SampleTime kVoxLeadInMargin = 480;  // 10 ms beyond the attack
 // constant.
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
 // Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
-inline constexpr SampleTime kLinkLostSamples = 180 * 48000;
+inline constexpr SampleTime kLinkLostSamples = SampleTime{180} * 48000;
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
 // time) and the stream it has consumed. `at` is when control may see it: Inline, the decode bound
@@ -181,8 +181,8 @@ struct StationCore::Impl {
     };
     std::optional<HeldTeardown> held_teardown;
     // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
-    // stays, answering the call's bursts with Close until the sender's Disconnect (the held one
-    // goes) or silence (the held one keys).
+    // stays, answering the call's bursts with Close until the sender's Disconnect or the sender
+    // surely gave up; the held one never keys (station_close.cpp).
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     SampleTime closing_heard = 0;   // the call's latest DATA event, decoded or not

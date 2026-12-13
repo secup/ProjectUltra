@@ -60,8 +60,8 @@ std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& re
 // Inline applies it now; Threads queues it, in order, for the receiver's next push.
 void StationCore::Impl::request(ReceiverRequest&& next) {
     if (settings.threading == Threading::Inline) {
-        if (const std::optional<RxItem> miss = receiverApply(next))
-            deliverAck(*miss->ack, miss->ack_turn, step_from);
+        const std::optional<RxItem> miss = receiverApply(next);
+        if (miss && miss->ack) deliverAck(*miss->ack, miss->ack_turn, step_from);
         return;
     }
     requests_waiting.push_back(std::move(next));
@@ -218,7 +218,9 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // Past the deadline it is no evidence and has no effect: an earlier burst rx has not yet
     // decided may still refresh the timer, so only decided progress ends the call (Codex on
     // f6541dd6: a failed late chirp tore it down while that burst was open).
-    if (pastLinkLost(airOf(event.evidence.start))) return;
+    // A closing call has no live transfer to revive: its every DATA event renews the closing and is
+    // answered with Close (Codex on 0794985f).
+    if (!closing && pastLinkLost(airOf(event.evidence.start))) return;
     noteClosingHeard(airOf(event.evidence.start));
     const link::FileAssembler::Status before = data_rx->status();
     const DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
@@ -322,10 +324,13 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
 // key it (nextJob charges sends, so it is planned only then).
 void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::size_t lead_in) {
     if (!data_generation) return;
-    while (playout.readyToKey(take_until - period_size)) {
+    // The call's generation as the loop began: an iteration that ended the call (its sender's
+    // limits spent) keys nothing more.
+    const std::uint32_t generation = *data_generation;
+    while (data_generation == generation && playout.readyToKey(take_until - period_size)) {
         audio::KeyDown key_down{};
         key_down.lead_in = lead_in;
-        KeyedJob keyed_job{KeyedJob::Kind::Ack, *data_generation};
+        KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};
         if (!acks_due.empty()) {
             const AckJob& ack = acks_due.front();
             if (!keysNow(ack.not_before, take_until)) return;
