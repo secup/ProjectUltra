@@ -57,8 +57,11 @@ what the receiver and the sender know on the air (review on #120):
 - **Header:** seq (16 bits, from 0 each call), the move epoch, `epoch_rebase` on a frame whose seq
   is the sender's window base after an epoch change, `partial` on the stream's last frame. No
   slot index, count or turn flag (wire's #118 header loses them in a follow-up).
-- **not_before:** after an ACK, `link::replyNotBefore(ack_end, d_receiver)`; after a missing ACK,
-  the ACK window's decision, since by then nothing of the receiver's can still be on the air.
+- **not_before:** after an ACK, `link::replyNotBefore(ack_end, d_receiver)`. After a missing ACK,
+  the later of the window's decision and `replyNotBefore(window.latest + L_ack, d_receiver)`,
+  `L_ack` the ACK's length: an ACK sent at the latest start may have failed its check, and its
+  sender is deaf for its announced deaf-after past its end (CONNECT's retry waits the same way,
+  call_control.cpp's `timeOut`).
 - **rx's expectation:** set when the acceptance changes (Connected, a new call) and at a rung
   change (the member shape and `W` live in it), never per burst, so rx's epoch holds across the
   transfer and its copies join. A rung change's new epoch costs nothing: copies join only within
@@ -79,6 +82,10 @@ what the receiver and the sender know on the air (review on #120):
   `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
   the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
   latest end plus `decisionLag()`; an event with `decoded == false` is "no ACK".
+- **Once per burst:** the 6-bit group cannot tell a current word from one 64 seqs old, so a word
+  counts only as the answer to the burst in flight: the engine gives each burst's ACK window to
+  the sender once, and `link::ArqSender` takes one answer per burst (an ACK, or `onNoAck` when the
+  window decides none) and refuses any word with no burst awaiting one.
 - **The sender reads it:** base = the seq in its outstanding span whose low 6 bits are `group`
   (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
   differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
