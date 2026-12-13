@@ -147,13 +147,9 @@ std::vector<std::uint8_t> sealedData(std::uint16_t seq, std::span<const std::uin
                                      std::uint32_t key, const fec::Codec& codec,
                                      const fec::CodeSpec& spec) {
     std::vector<std::uint8_t> content(wire::contentBytes(spec.info_bits / 8));
-    wire::packData({.seq = seq,
-                    .index = 0,
-                    .count = 1,
-                    .last_of_turn = false,
-                    .epoch_rebase = false,
-                    .move_epoch = 0},
-                   payload, content);
+    wire::DataHeader header{};  // only the seq differs between the frames compared
+    header.seq = seq;
+    wire::packData(header, payload, content);
     std::vector<std::uint8_t> block(spec.info_bits / 8);
     wire::sealInfoBlock(content, key, block);
     std::vector<std::uint8_t> air(spec.air_bits / 8);
@@ -170,13 +166,12 @@ double shareOf(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b)
 
 }  // namespace
 
-// Two data frames of one call with the same payload, sealed and encoded as sent, share a fraction
-// set by their difference alone (whitening, CRC and code are linear): the same for any payload.
-// Over seq a/a+1 for every carry length (k trailing ones) and seqs 0-15 pairwise, at rate 1/4
-// and 1/2: every share past the half unrelated codewords share, and short of halfway to a copy
-// ((1 + f) / 2, the release's bound). Measured under wire's fixed whitening: most near f
-// (0.70-0.74), but 7 and 14 flipped seq bits (63/64, 16383/16384) reach 0.83-0.85, past the
-// join's midpoint (docs/design/rx.md).
+// Two data frames of one call with the same payload, sealed and encoded as sent, never come
+// halfway to a copy ((1 + f) / 2, the release's bound). Over seq a/a+1 for every carry length (k
+// trailing ones) and seqs 0-15 pairwise, two payloads, at rate 1/4 and 1/2. Measured under v2's
+// fixed whitening, where the chain was linear and a pair's share set by its difference alone:
+// most 0.70-0.74, but 7 and 14 flipped seq bits (63/64, 16383/16384) reached 0.83-0.85, past the
+// join's midpoint (docs/design/rx.md). wire's head whitening (#135) brings them to about 0.5.
 ULTRA_TEST(framesOfOneCallShareLessThanHalfwayToACopy) {
     sim::Random random(23);
     const std::uint32_t key = wire::dataKey(0x1234'5678U, 7);
@@ -196,17 +191,16 @@ ULTRA_TEST(framesOfOneCallShareLessThanHalfwayToACopy) {
                            sealedData(b, payloads[payload], key, codec, spec));
         };
         double most = 0.0;
-        for (unsigned k = 0; k < 16; ++k) {
-            const auto seq = static_cast<std::uint16_t>((1U << k) - 1U);
-            const double first = share(seq, static_cast<std::uint16_t>(seq + 1), 0);
-            CHECK(first == share(seq, static_cast<std::uint16_t>(seq + 1), 1));
-            most = std::max(most, first);
+        for (std::size_t payload = 0; payload < payloads.size(); ++payload) {
+            for (unsigned k = 0; k < 16; ++k) {
+                const auto seq = static_cast<std::uint16_t>((1U << k) - 1U);
+                most = std::max(most, share(seq, static_cast<std::uint16_t>(seq + 1), payload));
+            }
+            for (std::uint16_t a = 0; a < 16; ++a)
+                for (std::uint16_t b = a + 1; b < 16; ++b)
+                    most = std::max(most, share(a, b, payload));
         }
-        for (std::uint16_t a = 0; a < 16; ++a)
-            for (std::uint16_t b = a + 1; b < 16; ++b)
-                most = std::max(most, share(a, b, 0));
         CHECK(most < halfway);
-        CHECK(share(0, 1, 0) > CopyCombiner::kUnrelated);
     }
 }
 

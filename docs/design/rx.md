@@ -541,8 +541,7 @@ its chirp's start within 1.5 samples (link's end of the burst is counted from it
 symbols, at exactly the rung's rate, with the table's sizes and lengths.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; real codewords of frames that
-share a payload, sealed by wire, share less than halfway to a copy and more than unrelated ones,
-the same for any payload; a decoded frame releases every reading of itself at mean |LLR| 2 and 4
+share a payload, sealed by wire, never come halfway to a copy; a decoded frame releases every reading of itself at mean |LLR| 2 and 4
 and none of a frame sharing 60 % of its bits, by their ids, and a join takes the frame's own copies
 and not that frame's (200 trials each); two weak related receptions agreeing on 715 of 1296 bits
 pass the join's test and not the release's (714 pass neither), and such a held reception survives
