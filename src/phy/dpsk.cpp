@@ -213,13 +213,6 @@ void DpskDemodulator::measure(std::span<const dsp::Complex> analytic, const Symb
                       eps * eps * std::log2(static_cast<double>(kRobustSymbolSamples)) * per_bin);
 }
 
-// Two-sided 0.27 %: the significance a residual CFO must reach before it moves the frame off the
-// chirp's reading (the convention sync::ClockTracker uses for its drift).
-constexpr double kResidualSignificance = 3.0;
-// The same 0.27 % for the phasor itself, -ln(0.0027): the normal law of its angle holds only for
-// a phasor well above its noise.
-constexpr double kResidualRayleigh = 5.91;
-
 // Every step is a multiple of 2 pi / M from the first, so z^M = (y_now conj(y_prev))^M turns by M
 // times the residual CFO's rotation per symbol whatever was sent (Viterbi and Viterbi; |z| weights
 // each carrier by its strength). Unambiguous within pi / M per symbol: 11.7 Hz DBPSK, 5.9 Hz DQPSK.
