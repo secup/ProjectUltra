@@ -40,10 +40,10 @@ TxFrame controlTxFrame(const wire::ControlFrame& frame, Modulation modulation) {
 }
 
 SampleTime robustFrameSamples(Modulation modulation, std::size_t air_bits) {
-    return burstSamples(modulation, air_bits, 1);
+    return robustBurstSamples(modulation, air_bits, 1);
 }
 
-SampleTime burstSamples(Modulation modulation, std::size_t air_bits, std::size_t members) {
+SampleTime robustBurstSamples(Modulation modulation, std::size_t air_bits, std::size_t members) {
     const SampleTime chirp = 2 * sync::sweepSpacingSamples(sync::kWideChirp);
     const auto symbols = static_cast<SampleTime>(phy::robustSymbols(modulation, air_bits));
     return chirp +

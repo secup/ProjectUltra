@@ -18,12 +18,13 @@ that, and `tx` makes it audio.
     Bursts).
   - A frame's size in whole symbols is phy's (`phy::robustAirBits`, `phy::robustSymbols`), shared
     with rx.
-- **`tx/tx_job.hpp`:** `TxFrame`, `TxJob` (one key-down: its frames, `not_before` and `burst`), and
+- **`tx/tx_job.hpp`:** `TxFrame`, `TxJob` (one key-down: its frames, `not_before` and `shape`), and
   `renderJob(job, peak, lead_in)` (docs/design/engine.md): a control job's frames back to back,
-  each a `robustFrame` with its own chirp, each found alone; a burst job (`burst`, link's data:
-  every frame one modulation and one `air_bits`) one `robustBurst`, one chirp and the members at
-  their places. The station renders only through `renderJob`, so a test pins a burst job to
-  `robustBurst` exactly: the audio rx's burst tests decode.
+  each a `robustFrame` with its own chirp, each found alone; a burst job
+  (`TxShape::RobustBurst`, link's data: every frame one modulation and one `air_bits`) one
+  `robustBurst`, one chirp and the members at their places. A shape is one waveform's: the OFDM
+  burst (M5) is a shape of its own. The station renders only through `renderJob`, so a test pins
+  a burst job to `robustBurst` exactly: the audio rx's burst tests decode.
 - **`tx/peak_control.hpp`:** `controlPeak(audio, control, peak)` and `envelopePaprDb`.
 - **`tx/control_tx.hpp`:** the one place that says how a control frame goes on the air.
   - `controlCode(modulation, content_bytes)`: a short frame's 160-bit block in 648 air bits, a long
@@ -31,7 +32,7 @@ that, and `tx` makes it audio.
   - `controlTxFrame(frame, modulation)`: packed, sealed with `wire::pairKey(from, to)`, encoded.
   - `robustFrameSamples(modulation, air_bits)`: the frame's length on the air (chirp, symbols,
     peak control's tail), equal to `robustFrame`'s size. session times exchanges with it.
-  - `burstSamples(modulation, air_bits, members)`: a robust burst's length (one chirp, every
+  - `robustBurstSamples(modulation, air_bits, members)`: a robust burst's length (one chirp, every
     member's symbols with its own reference, one tail), equal to `robustBurst`'s size. link sizes
     its window with it.
 
