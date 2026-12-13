@@ -1,6 +1,7 @@
 #pragma once
 
-// The channel-estimate tests' shared pieces (test_ofdm_estimate.cpp, test_ofdm_qrm.cpp): a
+// The channel-estimate tests' shared pieces (test_ofdm_estimate.cpp, test_ofdm_qrm.cpp,
+// test_ofdm_residual.cpp): a
 // frame's estimate scored against the truth, the tables and the window, and a QRM carrier's arms.
 
 #include <cmath>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/units.hpp"
@@ -85,8 +87,9 @@ struct Qrm {
 };
 
 // The noise the estimate is given: the model's (the true noise and ICI, plus a QRM carrier's
-// known power) or the frame's own LTS reading (noisePerCarrier), as a receiver has it.
-enum class NoiseSource : std::uint8_t { Model, Measured };
+// known power), the frame's own LTS reading (noisePerCarrier), as a receiver has it, or the
+// pilots' residuals read from that (residualNoise).
+enum class NoiseSource : std::uint8_t { Model, Measured, Residual };
 
 // What a frame's estimate read, for the QRM tests.
 struct Read {
@@ -130,11 +133,18 @@ inline Read readOf(const OfdmTables& tables, const Case& c, const Trial& trial,
     if (qrm) addQrm(*qrm, trial.noise_per_bin, cells, noise);
     Read out;
     out.lts = readLts(cells, tables.lts, trial.grid.stride);
-    if (source == NoiseSource::Measured) noise = noisePerCarrier(out.lts);
-    estimateChannel(
+    if (source != NoiseSource::Model) noise = noisePerCarrier(out.lts);
+    if (source == NoiseSource::Residual) {
+        ResidualNoise residual = residualNoise(
+            tables, cells,
+            {.lts = &out.lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride});
+        CHECK(residual.noise.size() == g.carriers);
+        if (residual.noise.size() == g.carriers) noise = std::move(residual.noise);
+    }
+    CHECK(estimateChannel(
         tables, cells,
         {.lts = &out.lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride},
-        out.estimate);
+        out.estimate));
     return out;
 }
 
