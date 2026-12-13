@@ -16,14 +16,18 @@
 
 namespace ultra::rx {
 
+// The burst the candidate's expectation names for its chirp's order, if any.
+const std::optional<BurstExpectation>& RobustReceiver::namedBurst(const Candidate& candidate) {
+    return candidate.chirp.order == sync::ChirpOrder::DownUp ? candidate.expected.down_up_burst
+                                                             : candidate.expected.burst;
+}
+
 // The burst the candidate's expectation names, if any: its member shape in shapes_ and its most
 // members; a lone frame's defaults first, so an expectation set again re-derives them whole.
 void RobustReceiver::expectBurst(Candidate& candidate) const {
     candidate.member_shape = 0;
     candidate.burst_members = 1;
-    const std::optional<BurstExpectation>& burst = candidate.chirp.order == sync::ChirpOrder::DownUp
-                                                       ? candidate.expected.down_up_burst
-                                                       : candidate.expected.burst;
+    const std::optional<BurstExpectation>& burst = namedBurst(candidate);
     if (!burst) return;
     const auto found = std::ranges::find_if(
         shapes_, [&burst](const RobustShape& shape) { return sameShape(shape, burst->member); });
@@ -42,6 +46,8 @@ void RobustReceiver::openBurst(Candidate& candidate, const RxEvent* decoded) {
     if (decoded != nullptr &&
         !sameShape({.modulation = decoded->modulation, .code = decoded->code}, member))
         return;
+    // Proof is sticky: a member read ahead may have proven the burst already (Codex on #140).
+    if (decoded != nullptr && namedBurst(candidate)) candidate.burst_proven = true;
     candidate.members = candidate.burst_members;
 }
 
@@ -109,6 +115,7 @@ std::optional<RxEvent> RobustReceiver::readMember(Candidate& candidate, bool end
     RxEvent event = attempt(candidate, candidate.member_shape, member);
     event.member = member;
     if (event.kind == RxEventKind::FrameDecoded) {
+        candidate.burst_proven = true;
         const auto start = history_start_ + static_cast<SampleTime>(std::floor(first)) -
                            static_cast<SampleTime>(analytic_.delaySamples());
         occupied_.push_back({.start = start, .end = start + memberSpan(candidate)});
