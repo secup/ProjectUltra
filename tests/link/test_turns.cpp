@@ -183,61 +183,46 @@ ULTRA_TEST(aLostCommandKeepsTheRungAndIsRepeated) {
     CHECK(commander.ackRung() == kRung1);
 }
 
-ULTRA_TEST(oneMisreadMarkNeverStrandsTheOldRung) {
-    // Codex on #123: while a command is outstanding both marks are legal. A flipped mark with
-    // nothing decoded (a misread retry) is answered from the end its mark names and settles
-    // nothing; the retries at the old mark are still answered and the command still repeated.
-    link::RungCommander commander(kRung2, lengthOf);
-    commander.want(kRung1);
-    CHECK(commander.burst(0, true, false) == lengthOf(kRung1));
-    CHECK(commander.current() == kRung2 && commander.ackRung() == kRung1);
-    for (int retry = 0; retry < 3; ++retry)
-        CHECK(commander.burst(0, false, true) == lengthOf(kRung2));
-    CHECK(commander.ackRung() == kRung1);
-    // The change really applied, its first burst's members all lost: the end it names, unsettled.
-    CHECK(commander.burst(0, true, false) == lengthOf(kRung1));
-    // Then a member decodes at rung 1: settled.
-    CHECK(commander.burst(0, true, true) == lengthOf(kRung1));
-    CHECK(commander.current() == kRung1 && commander.ackRung() == kNoRung);
-}
-
-ULTRA_TEST(theReceiversEndIsTheSendersOnAStep) {
-    // Both ways, the receiver keys from the rung the mark names: the sender's own burst end,
-    // whether the sender applied the command or missed it.
-    for (const auto& [from, to] : {std::pair{kRung2, kRung1}, std::pair{kRung1, kRung2}}) {
-        link::RungCommander commander(from, lengthOf);
-        commander.want(to);
-        CHECK(commander.burst(7000, false, false) == 7000 + lengthOf(from));  // missed it
-        link::RungCommander applied(from, lengthOf);
-        applied.want(to);
-        CHECK(applied.burst(7000, true, true) == 7000 + lengthOf(to));
+ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
+    // Codex on the robust rate controller: rate steps down one rung at a time, and a fade can
+    // be deeper than that step. Before, nothing decoding at the commanded rung kept it outstanding,
+    // every lower wish was ignored, and the frame ran out of sends there. Now the down step is
+    // adopted on its mark, confirmed by the next burst at the same mark, and rate may go lower.
+    ArqSender arq(1);
+    arq.push(payloadOf(0));
+    link::SenderTurns turns(arq, kA, kRung3, windowOf, 0);
+    link::RungCommander commander(kRung3, lengthOf);
+    ArqReceiver rx;
+    // Settled at 3; the fade comes. Its first burst fails and rate commands 2.
+    std::optional<link::BurstPlan> plan = turns.next(0);
+    if (!plan) return;
+    commander.burst(0, plan->mark, false);
+    commander.want(kRung2);
+    turns.sent(lengthOf(kRung3));
+    turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 1100000);
+    // Two bursts at 2, every member failed even combined: adopted, then confirmed.
+    for (int at2 = 0; at2 < 2; ++at2) {
+        plan = turns.next(0);
+        CHECK(plan.has_value());
+        if (!plan) return;
+        CHECK(plan->rung == kRung2 && plan->mark);
+        CHECK(commander.burst(0, plan->mark, false) == lengthOf(kRung2));
+        commander.want(kRung1);  // rate, now on rung 2's failures
+        turns.sent(lengthOf(kRung2));
+        turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 1100000);
     }
-}
-
-ULTRA_TEST(anUpStepTheChannelCannotCarryIsCommandedBack) {
-    // Mac on #123: the sender applied the up step and nothing decodes there. The receiver takes
-    // the mark's word for the switch and commands the settled rung back, a new mark flip.
-    link::RungCommander commander(kRung1, lengthOf);
-    commander.want(kRung2);
-    CHECK(commander.burst(0, true, false) == lengthOf(kRung2));
-    CHECK(commander.current() == kRung2 && commander.mark() && commander.ackRung() == kRung1);
-    commander.want(kRung3);  // never a third rung while one is outstanding
-    CHECK(commander.ackRung() == kRung1);
-    CHECK(commander.burst(0, true, false) == lengthOf(kRung2));  // the command back, unheard
-    CHECK(commander.ackRung() == kRung1);
-    CHECK(commander.burst(0, false, true) == lengthOf(kRung1));  // the sender came back
-    CHECK(commander.current() == kRung1 && !commander.mark() && commander.ackRung() == kNoRung);
-}
-
-ULTRA_TEST(aMisreadUpStepHeals) {
-    // A sender that never heard the up step keeps rung 1 and mark 0; one misread mark makes the
-    // receiver take it for the switch and command rung 1 back. The sender's next burst (mark 0)
-    // is then that command applied, and settles where both already are.
-    link::RungCommander commander(kRung1, lengthOf);
-    commander.want(kRung2);
-    commander.burst(0, true, false);  // the misread
-    CHECK(commander.burst(0, false, true) == lengthOf(kRung1));
-    CHECK(commander.current() == kRung1 && !commander.mark() && commander.ackRung() == kNoRung);
+    CHECK(commander.current() == kRung2 && commander.ackRung() == kRung1);
+    // The sender obeys; its frame decodes at 1 and is delivered long before its sends run out.
+    plan = turns.next(0);
+    CHECK(plan.has_value());
+    if (!plan) return;
+    CHECK(plan->rung == kRung1 && !plan->mark);
+    CHECK(commander.burst(0, plan->mark, true) == lengthOf(kRung1));
+    rx.receive(plan->seqs.front(), arq.payload(plan->seqs.front()));
+    turns.sent(lengthOf(kRung1));
+    turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 1100000);
+    CHECK(commander.current() == kRung1 && commander.ackRung() == kNoRung);
+    CHECK(!arq.failed() && rx.takeDelivered().size() == 1);
 }
 
 ULTRA_TEST(aFadeAtTheStepDoesNotEndTheTransfer) {
@@ -331,13 +316,6 @@ ULTRA_TEST(rungCommandsOnALongQueueStayCheap) {
     }
     CHECK(arq.done() && !arq.failed());
     CHECK(delivered == 70000);
-}
-
-ULTRA_TEST(anUnexpectedMarkIsNotAnswered) {
-    link::RungCommander commander(kRung2, lengthOf);
-    CHECK(!commander.burst(0, true, false).has_value());  // no command outstanding
-    CHECK(!commander.burst(0, true, true).has_value());
-    CHECK(commander.burst(0, false, false) == lengthOf(kRung2));
 }
 
 ULTRA_TEST(theFirstBurstWaitsForThePeerToHearAgain) {

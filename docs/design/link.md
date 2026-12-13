@@ -153,6 +153,14 @@ whenever the chirp is found, at no air cost):
   settled, a new flip, so nothing deadlocks. Never a third rung: the mark's parity tells only two
   apart. A misread heals: a sender still at the old rung sends the old mark, which is that
   command applied.
+- **A down step nothing decoded at is adopted, then confirmed** (Codex on the robust rate
+  controller): rate steps down one rung at a time, and a fade can be deeper than that step. Kept
+  outstanding, the command blocked every lower one and repeated a dead rung until the frame's
+  sends ran out. Now a flipped mark with every member failed at a slower rung is taken on the
+  mark's word, with the old rung kept as what a flip back names; the command slot stays closed
+  until the next burst confirms that mark, so a flip still names one of two rungs. Then rate may
+  command lower: a real fade costs one more burst at the dead rung. A flip back instead was a
+  misread: the old rung is current again and the command stands.
 - **An obeyed command restarts the send count:** each unacknowledged frame gets a fresh 10 sends,
   so a fade at the step ends in a command back, not a failed transfer.
 - **A flipped mark with no command outstanding** (a misread, a stale sender) is not answered.
@@ -169,7 +177,8 @@ Pure, on seqs, words and sample times: no audio, no waveform.
 - `link::SenderTurns` / `planAck` (`link/turns.hpp`): each burst's plan (slots, not_before, rung,
   mark), its ACK window, its answer; the window per rung from the engine's `WindowRule`.
 - `link::RungCommander` (`link/rung_command.hpp`): one command outstanding, e from the mark,
-  settled by a decoded member, an up step nothing carried commanded back.
+  settled by a decoded member, an up step nothing carried commanded back, a down step nothing
+  carried adopted and confirmed by the next burst's mark.
 
 ## Open
 
@@ -183,3 +192,7 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   frames (progress) and down only toward the slowest rung (finite); not re-probing an up step at
   once after one was commanded back is rate's to pin.
 - Turn hand-over (TurnOver/TurnRequest) after a file: M3 sends in one direction.
+- The engine test Codex asked for: rate, `RungCommander`, `SenderTurns` and `ArqSender` driven
+  together through a fade deeper than one step, the transmitted rung and mark fed back, delivery
+  required before the send limit; again with a lost command and a spurious flipped mark. rate
+  only gets the evidence `decoded` means here: DATA members of the call at the mark's shape.

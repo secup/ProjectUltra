@@ -26,8 +26,9 @@ class RungCommander {
     RungCommander(RungCode first, BurstLength length)
         : current_(first), length_(std::move(length)) {}
 
-    // rate's choice for the next burst. Taken only when no command is outstanding and it differs
-    // from the current rung; otherwise ignored (the outstanding one stands).
+    // rate's choice for the next burst. Taken only when no command is outstanding, no adopted
+    // down step awaits its confirming burst, and it differs from the current rung; otherwise
+    // ignored (the outstanding one stands).
     void want(RungCode rung);
 
     // A found burst: its chirp's start and mark, and `decoded`: whether a DATA member of this
@@ -37,7 +38,11 @@ class RungCommander {
     // so its end (0 reversals in 3,905 found chirps, link.md), or nullopt for a flipped mark with
     // no command outstanding.
     // A decoded member at the commanded rung settles the command; a mark alone never does, except
-    // an up step nothing decoded at, which is commanded back to the settled rung.
+    // a step nothing decoded at. An up step is commanded back to the settled rung. A down step is
+    // adopted on the mark's word, the old rung kept as what a flip back names: the next burst at
+    // the same mark confirms it and frees the command for a lower rung (Codex on the robust rate
+    // controller: a fade past the commanded rung otherwise repeated it until the frame's sends ran
+    // out); a flip back heals a misread and restores the command.
     std::optional<SampleTime> burst(SampleTime chirp_start, bool mark, bool decoded);
 
     // The ACK's rung word: the outstanding command, or kNoRung.
@@ -48,6 +53,8 @@ class RungCommander {
    private:
     RungCode current_;
     bool mark_ = false;
+    // An adopted down step's old rung, until a second burst at its mark confirms the switch.
+    std::optional<RungCode> unconfirmed_from_;
     std::optional<RungCode> outstanding_;
     BurstLength length_;
 };
