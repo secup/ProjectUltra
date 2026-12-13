@@ -336,7 +336,9 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
     shape. A chirp whose frame decoded as a control frame carried no copy of anything, and one
     nothing decoded under may have been anything; counting them, nine control frames pushed a
     lost member's copy out before its retry. A hold from a burst not proven ages from the next
-    proven one, one burst longer.
+    proven one, one burst longer. Proof is sticky: a burst whose first frame was refused while a
+    later member, read ahead of it, decoded stays proven when the refused first frame opens it
+    (Codex on #140: opening it cleared the proof, so such a burst aged nothing).
   - **Before the seq wraps.** It goes after half the data seq space of decoded frames (32,768,
     `noteDecoded`). Within a call the seq comes round only after every seq between has been
     acknowledged, so no hold survives the wrap to meet a later frame of its seq: under the head
@@ -532,7 +534,11 @@ card 200 ppm fast give the events and bytes a fresh receiver gives, and its rati
 burst within 1e-7 (fails when the old line reaches the new model).
 `tests/rx/test_burst_joins.cpp`: a data frame refused at -5.5 dB still joins its retry after nine
 decoded control frames or nine decoded one-member data bursts between them, and not after ten
-(the old count aged it on every chirp and failed the control frames' case); a DQPSK burst of four
+(the old count aged it on every chirp and failed the control frames' case); two-member DQPSK
+bursts whose first member is refused at -5.5 dB and second decodes: A's copy joins its retry
+after its own burst and eight more, and not after nine, whether the second member was read in
+turn or, with a 6.9 s 16-FSK shape also held, ahead of the first's verdict (the proof cleared on
+opening failed the read-ahead case); a DQPSK burst of four
 sent twice at -5 dB, under an UpDown or a
 DownUp chirp, alone or beside the other order's lone frame: every member the first burst lost
 joins its first copy and decodes, and only a frame decoded alone leaves its copy held (the

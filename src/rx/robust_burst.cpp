@@ -46,7 +46,8 @@ void RobustReceiver::openBurst(Candidate& candidate, const RxEvent* decoded) {
     if (decoded != nullptr &&
         !sameShape({.modulation = decoded->modulation, .code = decoded->code}, member))
         return;
-    candidate.burst_proven = decoded != nullptr && namedBurst(candidate).has_value();
+    // Proof is sticky: a member read ahead may have proven the burst already (Codex on #140).
+    if (decoded != nullptr && namedBurst(candidate)) candidate.burst_proven = true;
     candidate.members = candidate.burst_members;
 }
 
