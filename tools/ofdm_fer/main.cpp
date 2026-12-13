@@ -186,12 +186,16 @@ int run(const Plan& plan) {
             const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
             failed = printRow(plan, setup, point, labels) >= plan.require_fer || failed;
             const std::string snr_text = exact(snr);
+            const std::string advance_text = exact(windowAdvance(setup));
+            const std::string lock_text = exact(setup.lock_error);
             outcomes.write({.rung = code,
                             .geometry = plan.narrow ? "narrow" : "wide",
                             .channel = plan.fading,
                             .if_filter = labels.filter,
                             .dial_hz = labels.dial,
                             .pilot_spacing = setup.pilot_spacing,
+                            .advance = advance_text,
+                            .lock_error = lock_text,
                             .prior = plan.channel_prior ? "channel" : "design",
                             .noise = noiseName(plan.noise),
                             .snr_db = snr_text},

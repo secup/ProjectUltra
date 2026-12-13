@@ -174,8 +174,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   late (negative: early) against the truth, |E| up to the CP. Together they measure the timing
   margin an advance buys: a lock E late is free of the next symbol while E <= A, and of the
   previous symbol's echo while -E <= CP - tau - A. Either given, the geometry column says so
-  ("500 Hz, advance 4, lock 8"); the `--outcomes` columns do not, so give each arm its own file.
-  Parsed in `ofdm_fer/plan.cpp`.
+  ("500 Hz, advance 4, lock 8"), and the `--outcomes` columns always carry both as read (the
+  default advance resolved, by the one resolver the grid uses), so arms read at another timing
+  never pair. Parsed in `ofdm_fer/plan.cpp`.
 
 - One markdown row per rung and SNR (per-carrier Es/N0): frames decoded, the FER and its 95 %
   Wilson interval, the mean turbo iterations, v1's measured 50 % point on wideband ITU Good
@@ -185,8 +186,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   the LTS reading in dB ("-" for another noise). Every input is printed as given (SNR, filter
   edges and dial unrounded), so a row can be run again.
 - `--outcomes FILE`: every frame's outcome appended to FILE as a CSV line (`run,rung,geometry,
-  channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,residual_read`: run is
-  the invocation's own id, every input as given; a header starts a new file), so arms run on the
+  channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,snr_db,seed,decoded,
+  residual_read`: run is the invocation's own id, every input as given, the advance as the grid
+  read it; a header starts a new file), so arms run on the
   same seeds can be compared frame by frame, not only as totals. A file that cannot be opened,
   or holds another header, exits 4 before the table's header and any frame, and is left as it
   was; a write, flush or close that fails exits 4. The header is read through one stream and
@@ -194,8 +196,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   7.21.5.3; MSVC's runtime dropped the rows without one), in binary, so every platform writes LF.
   `residual_read` is 1 when the residuals covered at least one carrier.
 - `tools/ofdm_fer/paired_outcomes.py --arms A B FILE...`: two noise arms of those files paired
-  frame by frame (a frame is its setting and its seed). Per setting: both, A only, B only,
-  neither. Per pool (geometry, channel, IF filter, dial, prior): the difference in decode rate
+  frame by frame (a frame is its setting, the advance and lock error included, and its seed).
+  Per setting: both, A only, B only, neither. Per pool (geometry, channel, IF filter, dial,
+  advance, lock error, prior): the difference in decode rate
   with a 95 % interval as independent pairs and one resampling whole seeds (a seed's frames share
   bits, channel and noise across a run's SNRs and rungs; 10000 resamples, a fixed generator).
   Another header, a short line, a `decoded` or `residual_read` other than 0 or 1 (never counted

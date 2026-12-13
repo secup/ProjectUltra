@@ -47,6 +47,11 @@ struct FrameSetup {
     double lock_error = 0.0;
 };
 
+// The FFT window's advance a setup reads with: its own, else the centre of the CP the design delay
+// (2 ms) leaves free, floored (0 wideband, 48 at 500 Hz). The one resolver: the grid and the
+// outcomes' advance column both take it.
+double windowAdvance(const FrameSetup& setup);
+
 // The frame's codeword: v1's production frames, 2592 data cells at every modulation (QPSK 8 x 648
 // air bits, 8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole
 // bytes.
