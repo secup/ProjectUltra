@@ -62,7 +62,7 @@ class ArqSender {
     // to this sender once (docs/design/link.md).
     //
     // Applies the burst's ACK; false (and nothing changes) for one that cannot answer it: no
-    // burst awaiting an answer, a Nack, another epoch, a group outside the sent span, a mask
+    // burst awaiting an answer, a Close, another epoch, a group outside the sent span, a mask
     // claiming an unsent or the expected seq. Every seq below the receiver's next, and every
     // masked one, is retired.
     bool onAck(const wire::AckWord& word);

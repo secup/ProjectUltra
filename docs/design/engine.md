@@ -24,7 +24,8 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   `kMaxSends` times unacknowledged) and `NoProgress` (`kMaxBurstsWithoutProgress` answered bursts,
   no frame newly acknowledged) are the sender's. `LinkLost` (nothing from the peer for 180 s, by
   signal starts on the station's air clock) is either end's. `FileCorrupt` (the assembled file
-  failed its check) is the receiver's. A sweep classifies on it, not on event timings.
+  failed its check) is the receiver's. `PeerClosed` (the receiver answered with Close, link.md) is
+  the sender's. A sweep classifies on it, not on event timings.
 
 ## One step function, two threadings
 

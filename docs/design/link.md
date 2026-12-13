@@ -73,7 +73,7 @@ what the receiver and the sender know on the air (review on #120):
 ## The tone ACK
 
 - **Content** (`wire::AckWord`): `group` = the receiver's next expected seq & 0x3F; `frame_mask`
-  bit i = seq next + i held (i < 16); `type` Ack (Nack is reserved); `rung` = rate's command for
+  bit i = seq next + i held (i < 16); `type` Ack, or Close (below); `rung` = rate's command for
   the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
   The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
 - **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
@@ -96,6 +96,17 @@ what the receiver and the sender know on the air (review on #120):
   (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
   differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
   retires its frame.
+- **Close: the receiver's hang-up** (Codex on v2-engine-data ce5382d8). A receiver is heard only in
+  its ACK turn: a Disconnect keyed on its own clock lands in the sender's retry. So a receiver that
+  hangs up after hearing DATA keys no Disconnect. Its operator sees the call end at once, but it
+  answers the call's next bursts with a word of type Close, sealed under the call's ACK key and
+  timed exactly as an ACK (VOX lead and release included), until the sender's Disconnect arrives or
+  `2 x kMaxBurstSamples` pass with no burst of the call. A Close counts only when it passes the
+  call's ACK-key CRC. The sender's transfer then fails (`TransferEnd::PeerClosed`), and its
+  Disconnect, timed after the receiver's recovery, confirms. A missed Close costs one burst: the
+  retry gets another. A receiver that hangs up before any DATA keys the ordinary Disconnect, which
+  may land in the first burst: that call ends on the sender's spent sends. Close exists where the
+  ACK is the sealed block; the bottom rung's tone ACK (rx, to come) reserves its own word for it.
 
 ## Timeouts and failure
 

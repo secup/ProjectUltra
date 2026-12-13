@@ -50,6 +50,10 @@ class DataSender {
     // and the call's ACK key. rx times the ACK's sync, which follows peak control's lead-in.
     rx::AckWindow sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz);
 
+    // Whether the window's word is the receiver's Close (it passed the call's ACK-key CRC, as rx
+    // decodes only under that key): the receiver ended the call (docs/design/link.md, Close).
+    static bool closedBy(const rx::AckEvent& event);
+
     // The window's outcome. Returns whether an ACK answered the burst: only that is the peer's
     // evidence for the link-lost timer. A word wire refuses, or one commanding a rung outside the
     // call's robust set, is a miss.

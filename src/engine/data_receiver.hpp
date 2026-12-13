@@ -61,6 +61,10 @@ class DataReceiver {
     // hang-up that cannot wait for the burst to close (Codex on f6541dd6).
     SampleTime openBurstAnswerBound(SampleTime input_latency) const;
 
+    // The call is ended here (the operator hung up): every later burst's answer is a Close, timed
+    // as its ACK would be (docs/design/link.md, Close).
+    void closeCall() { closing_ = true; }
+
     link::FileAssembler::Status status() const { return file_.status(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
 
@@ -76,6 +80,7 @@ class DataReceiver {
     link::FileAssembler file_;
     link::RungCommander commander_;
     rate::RobustRate rate_;
+    bool closing_ = false;
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a
     // member decoded but wire refused it (rate then counts it as not decoded).
     std::vector<rx::RxEvent> burst_;

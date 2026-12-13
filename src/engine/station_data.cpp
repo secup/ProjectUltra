@@ -22,8 +22,6 @@ namespace ultra::engine {
 namespace {
 
 constexpr std::size_t kControlCfoKept = 8;
-// A held Disconnect's time until its burst reports: never, in any call's span.
-constexpr SampleTime kHeld = std::numeric_limits<SampleTime>::max() / 4;
 
 }  // namespace
 
@@ -87,6 +85,7 @@ void StationCore::Impl::noteControlCfo(SampleTime air_start, double cfo_hz) {
 // unconsumed sample: its ConnectAck was just taken, so no DATA can have started yet.
 void StationCore::Impl::installSetups(SampleTime from) {
     while (std::optional<session::DataSetup> setup = calls->takeSetup()) {
+        if (closing) endClosing();  // a new call: the closing one is over
         data_tx.reset();
         data_rx.reset();
         acks_due.clear();
@@ -121,7 +120,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
 // The call's setup no longer stands (session ended or renewed its exchange): its data state goes
 // before any later result is read, and the receiver goes back to session's acceptance.
 void StationCore::Impl::dropStaleData() {
-    if (!data_generation || calls->setupGeneration() == data_generation) return;
+    if (closing || !data_generation || calls->setupGeneration() == data_generation) return;
     reapply_acceptance = reapply_acceptance || data_rx != nullptr;
     data_tx.reset();
     data_rx.reset();
@@ -146,7 +145,16 @@ void StationCore::Impl::endTransfer(StationEventKind kind, SampleTime at, Transf
 // the peer surely hears again, an answer still on its way included (Codex on 2af05a14). A
 // transfer's end hangs up only its own call; the operator's ends whatever call session holds.
 void StationCore::Impl::hangUpCall(bool operator_command) {
+    if (closing) {
+        if (operator_command) calls->hangUp();  // a call begun since; the closing one is over
+        return;
+    }
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
+    // A receiver is heard only in its ACK turn: its teardown rides there (link.md, Close).
+    if (operator_command && own_call && data_rx) {
+        enterClosing();
+        return;
+    }
     const bool hold = own_call && data_tx && data_tx->awaitingEnd();
     if (own_call) {
         SampleTime ready = peer_ready;
@@ -158,7 +166,7 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
     if (hold) held_teardown = HeldTeardown{*data_generation, data_tx->timing()};
     if (own_call || operator_command) calls->hangUp();
     // The burst on the air ends we know not when: its report sets the Disconnect's time.
-    if (hold) calls->retimeDisconnect(kHeld);
+    if (hold) calls->retimeDisconnect(kHeldJob);
     dropStaleData();
 }
 
@@ -228,7 +236,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         request(std::move(next));
     }
     const link::FileAssembler::Status status = data_rx->status();
-    if (status == before) return;
+    if (status == before || closing) return;  // a closed call delivers and fails nothing
     if (status == link::FileAssembler::Status::Complete) {
         // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
         const std::span<const std::uint8_t> file = data_rx->file();
@@ -268,6 +276,12 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     if (event.decoded && pastLinkLost(airOf(event.start))) {
         emit(heard);
         linkLost(at);
+        return;
+    }
+    if (DataSender::closedBy(event)) {
+        emit(heard);
+        noteEvidence(airOf(event.start));
+        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::PeerClosed);
         return;
     }
     heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
@@ -344,7 +358,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
 // judged once no ACK window is still to decide (its sync may sit just before the deadline; one
 // after it is link loss all the same, deliverAck).
 void StationCore::Impl::checkLinkLost(SampleTime decided_through) {
-    if (!data_generation || open_turn) return;
+    if (!data_generation || open_turn || closingHolds(decided_through)) return;
     if (pastLinkLost(decided_through)) linkLost(decided_through);
 }
 

@@ -80,6 +80,14 @@ rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, d
                          }};
 }
 
+bool DataSender::closedBy(const rx::AckEvent& event) {
+    if (!event.decoded || event.info.size() != wire::kAckBlockBytes) return false;
+    const std::optional<wire::AckWord> word =
+        wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(event.info.data(),
+                                                                          wire::kAckBlockBytes));
+    return word && word->type == wire::AckType::Close;
+}
+
 bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
     std::optional<wire::AckWord> word;
     if (event.decoded && event.info.size() == wire::kAckBlockBytes)

@@ -59,6 +59,7 @@ struct Station {
     int answered = 0;                      // AckHeard events whose word answered the burst
     bool deaf_to_peer = false;             // the path from the peer is cut
     std::vector<TransferEnd> failed_why;   // each TransferFailed's reason
+    int decoded = 0;                       // frames heard and decoded (FrameHeard)
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {}
@@ -96,6 +97,8 @@ struct Station {
             answered += buffer[i].kind == StationEventKind::AckHeard && buffer[i].ack_answered;
             if (buffer[i].kind == StationEventKind::TransferFailed)
                 failed_why.push_back(buffer[i].transfer_end);
+            decoded += buffer[i].kind == StationEventKind::FrameHeard &&
+                       buffer[i].frame_kind == rx::RxEventKind::FrameDecoded;
         }
         for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind != StationEventKind::FrameHeard &&

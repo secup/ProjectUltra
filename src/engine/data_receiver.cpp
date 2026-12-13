@@ -106,8 +106,9 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
         readings.push_back(*reading);
     }
     commander_.want(rate_.burst(*read_at, readings));
-    const link::AckPlan plan =
+    link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
+    if (closing_) plan.word.type = wire::AckType::Close;
     return AckJob{.word = plan.word, .key = ack_key_, .not_before = plan.not_before};
 }
 

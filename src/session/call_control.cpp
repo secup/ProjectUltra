@@ -298,6 +298,10 @@ void CallControl::retimeDisconnect(SampleTime not_before) {
         }
 }
 
+void CallControl::dropDisconnect() {
+    std::erase_if(jobs_, [](const Queued& q) { return q.kind == JobKind::Disconnect; });
+}
+
 std::optional<SampleTime> CallControl::nextJobAt() const {
     if (jobs_.empty()) return std::nullopt;
     return jobs_.front().job.not_before;
