@@ -299,7 +299,7 @@ ULTRA_TEST(aRecordingThatStopsDecidesItsLastFrame) {
 
 ULTRA_TEST(noiseAloneGivesNoEvent) {
     const Transmission silence{
-        .audio = std::vector<float>(samples(20.0)), .frame_starts = {}, .infos = {}};
+        .audio = std::vector<float>(samples(20.0)), .frame_starts = {}, .infos = {}, .shapes = {}};
     const Heard heard = test::overTheAir(silence.audio, Air{});
     CHECK(receive(silence, heard, 4096).empty());
 }

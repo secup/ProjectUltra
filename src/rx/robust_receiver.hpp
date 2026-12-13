@@ -10,6 +10,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -28,6 +29,25 @@ namespace ultra::rx {
 // value: each frame keeps the one it was judged by, whatever is set later.
 using Acceptance = std::function<bool(std::span<const std::uint8_t> info)>;
 
+// Bits a station knows of an expected frame before decoding it, for one block size: the block as
+// fec decodes it (whitened content, then the CRC), MSB-first; a mask bit of 1 marks a known bit.
+// A caller awaiting its ConnectAck knows 248 of its 320 bits. Pinned bits are certain, so the
+// acceptance tests only the free ones: its check (wire's CRC) must lie among them. A block known
+// in full leaves it nothing to refuse, and would pass any frame of its size, of either modulation
+// or a stale one: the receiver drops it, and decodes such a frame free.
+struct KnownBlock {
+    std::size_t info_bits = 0;
+    std::vector<std::uint8_t> values;  // info_bits / 8 bytes
+    std::vector<std::uint8_t> mask;    // info_bits / 8 bytes
+};
+
+// What a station expects from a frame: the acceptance it must pass, and what it knows of it (at
+// most one KnownBlock per block size).
+struct Expectation {
+    Acceptance accepts;
+    std::vector<KnownBlock> known;
+};
+
 // A frame the receiver may meet after a chirp: its modulation and code.
 struct RobustShape {
     Modulation modulation;
@@ -41,10 +61,16 @@ class RobustReceiver {
     RobustReceiver(const sync::ChirpGeometry& geometry, std::span<const RobustShape> shapes,
                    Acceptance accepts);
 
-    // Frames whose chirp starts at or after stream sample `from` are judged by `accepts`. A frame
-    // whose first shape was already tried keeps the acceptance it was tried with: set it before
-    // the frame can arrive (a station sets its reply's when it sends).
-    void setAcceptance(Acceptance accepts, SampleTime from);
+    // Frames whose chirp starts at or after stream sample `from` are judged by `expected`. A frame
+    // whose first shape was already tried keeps the expectation it was tried with: set it before
+    // the frame can arrive (a station sets its reply's when it sends). A shape of a known block's
+    // size is decoded with those bits pinned first, then free: the frame may be another one of
+    // that size (a crossed Connect where a ConnectAck is awaited).
+    void setExpectation(Expectation expected, SampleTime from);
+    // setExpectation with nothing known.
+    void setAcceptance(Acceptance accepts, SampleTime from) {
+        setExpectation({.accepts = std::move(accepts), .known = {}}, from);
+    }
 
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
     // to start by then with no event is missing, not late. Never decreases.
@@ -71,8 +97,8 @@ class RobustReceiver {
    private:
     struct Candidate {
         sync::ChirpDetection chirp;
-        Acceptance accepts;
-        std::size_t epoch = 0;          // which acceptance: refused readings join only within one
+        Expectation expected;
+        std::size_t epoch = 0;          // which expectation: refused readings join only within one
         std::size_t next_shape = 0;     // shapes before it were tried and refused
         std::optional<RxEvent> best;    // the refused attempt the frame most resembles
         std::vector<std::size_t> held;  // its refused readings, held provisionally
@@ -84,8 +110,8 @@ class RobustReceiver {
     };
     struct ScheduledAcceptance {
         SampleTime from;
-        Acceptance accepts;
-        std::size_t epoch;  // counts setAcceptance calls
+        Expectation expected;
+        std::size_t epoch;  // counts setExpectation calls
     };
 
     void takeChirps();
@@ -99,6 +125,7 @@ class RobustReceiver {
     std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
                                 const phy::SoftSymbols& symbols, std::span<const float> llrs,
                                 const RxEvent& refused);
+    fec::DecodeOutcome decodeBlock(std::size_t shape, std::span<std::uint8_t> info);
     FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality);
     double frameFirst(const sync::ChirpDetection& chirp) const;  // in history_
     SampleTime historyEnd() const;
@@ -108,6 +135,7 @@ class RobustReceiver {
     std::vector<RobustShape> shapes_;               // shortest on the air first
     std::vector<fec::Codec> codecs_;                // one per shape
     fec::InfoCheck check_;                          // the candidate being tried's acceptance
+    const KnownBlock* known_ = nullptr;             // and what it knows of the shape tried
     std::vector<ScheduledAcceptance> acceptances_;  // ascending from, the first from the start
     std::size_t next_epoch_ = 1;
     sync::ChirpDetector detector_;
