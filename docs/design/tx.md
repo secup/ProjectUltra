@@ -27,6 +27,9 @@ that, and `tx` makes it audio.
   - `controlTxFrame(frame, modulation)`: packed, sealed with `wire::pairKey(from, to)`, encoded.
   - `robustFrameSamples(modulation, air_bits)`: the frame's length on the air (chirp, symbols,
     peak control's tail), equal to `robustFrame`'s size. session times exchanges with it.
+  - `burstSamples(modulation, air_bits, members)`: a robust burst's length (one chirp, every
+    member's symbols with its own reference, one tail), equal to `robustBurst`'s size. link sizes
+    its window with it.
 
 The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.
 
