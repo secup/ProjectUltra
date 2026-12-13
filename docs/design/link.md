@@ -74,10 +74,10 @@ what the receiver and the sender know on the air (review on #120):
   the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
   The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
 - **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
-- **When:** `e` = the burst's chirp end + `W` frames, the same number on both ends (the receiver
-  from its chirp's evidence, the sender from its own burst). The receiver keys its ACK at
-  `link::replyNotBefore(e, d_sender)`, `d_sender` the deaf-after the sender announced, within
-  `kMaxAnswerLateness` after that.
+- **When:** `e` = the burst's chirp end + `W` frames of the rung its chirp's mark names, the
+  same number on both ends (the receiver from its chirp's evidence, the sender from its own
+  burst). The receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the
+  deaf-after the sender announced, within `kMaxAnswerLateness` after that.
 - **The sender's window:** `link::replyWindow(e, d_me)` =
   `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
   the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
@@ -94,8 +94,8 @@ what the receiver and the sender know on the air (review on #120):
 ## Timeouts and failure
 
 - **No ACK:** the burst goes again, the same frames (resends are bit-identical; the receiver
-  keeps one copy per seq). Two missing ACKs in a row drop one rung (v1's rule: into 16-FSK only
-  on the second); an ACK resets the count.
+  keeps one copy per seq). The sender never changes rung on its own (Rung changes): v1
+  dropped one after two missing ACKs, which gave the receiver a geometry it could not predict.
 - **A frame fails** after 10 sends (v1); the transfer fails and the call ends with a Disconnect.
 - **Link lost:** nothing from the peer (no decoded frame, no ACK) for 180 s (v1's bound); the
   session ends.
@@ -113,9 +113,25 @@ what the receiver and the sender know on the air (review on #120):
 ## Rung changes
 
 `rate` decides the command from the burst's evidence, on goodput (fading floors are soft: at -8 dB
-on ITU Good rung 2 carries more than rung 1 at 42 % FER); `link` carries it in the ACK, and the
-sender applies it to the next burst it builds. Every robust rung's block is the same 480 bits, so a
-frame already sent resends as it is at the new rung, same seq: no epoch change.
+on ITU Good rung 2 carries more than rung 1 at 42 % FER); `link` carries it in the ACK. Every
+robust rung's block is the same 480 bits, so a frame already sent resends as it is at the new rung,
+same seq: no epoch change.
+
+The two ends must agree which rung a burst used, or its end (and the ACK's `e`) differs by whole
+slots: 245,760 samples between rung 1 (W 1) and rung 2 (W 3), against a reply window of 72,960
+(Codex on #120). Settled by a mark in the burst's chirp (rx: the chirp mark, its sweep order, read
+whenever the chirp is found, at no air cost):
+
+- **Only the receiver changes the rung.** The sender applies a commanded rung that differs from its
+  own at the next burst it builds, and flips its mark (the parity of its rung changes). It never
+  changes rung on its own: a missed ACK resends with the same rung and mark. The chirp is the
+  burst's most robust part, so a burst whose chirp is found and whose members all fail lets the
+  receiver command the drop itself; one whose chirp is lost would gain nothing from a lower rung.
+- **One command outstanding.** The receiver holds {current, commanded} as {same mark, flipped
+  mark}, so each burst's mark names its geometry before anything decodes. Every ACK repeats the
+  outstanding command until a mark shows it applied; only then may the receiver command again.
+- **A mark it does not expect** (a misread, a stale sender) is not answered.
+- **Each call starts at mark 0** and the call's first rung.
 
 ## Open
 
