@@ -110,4 +110,51 @@ ULTRA_TEST(theCrcIsNeverPinned) {
                       [](std::uint8_t m) { return m == 0; }));
 }
 
+ULTRA_TEST(aKnownHeadKeepsItsBitsWhateverTheBody) {
+    // A descriptor whose receiver knows both stations knows its head (kind, seq 0, both hashes):
+    // 72 bits, true of every descriptor body (Codex on #135).
+    std::uint64_t rng = 0x5EED;
+    const StationHash from = hashCallsign(callsignOf("VE2ABC"));
+    const StationHash to = hashCallsign(callsignOf("W1AW"));
+    const auto descriptor = [&](std::uint64_t& r) {
+        const Descriptor d{static_cast<std::uint8_t>(1 + splitmix64Next(r) % 16),
+                           static_cast<std::uint8_t>(1 + splitmix64Next(r) % 8),
+                           RungCode{static_cast<std::uint8_t>(splitmix64Next(r) % 13)},
+                           splitmix64Next(r) % 2 == 0,
+                           static_cast<std::uint16_t>(splitmix64Next(r) % 8192),
+                           static_cast<std::uint8_t>(splitmix64Next(r) % 4)};
+        return ControlFrame{0, from, to, d};
+    };
+    const ControlFrame first = descriptor(rng);
+    std::vector<std::uint8_t> content(controlContentBytes(first.body));
+    packControl(first, content);
+    std::vector<std::uint8_t> mask(content.size(), 0);
+    std::fill_n(mask.begin(), kHeadBytes, std::uint8_t{0xFF});
+    const KnownBits known = knownBlock(content, mask, pairKey(from, to));
+    CHECK(knownCount(known) == static_cast<int>(8 * kHeadBytes));
+    bool all_agree = true;
+    for (int i = 0; i < 500; ++i)
+        all_agree = all_agree && agrees(sealedFrame(descriptor(rng)), known);
+    CHECK(all_agree);
+}
+
+ULTRA_TEST(anUnknownHeadBitLeavesTheBodyUnknown) {
+    // The body's whitening is keyed by the head: with one head bit unknown, a body bit pinned
+    // under the template's head would pin the wrong value on every other head. Only the head's
+    // other known bits stay.
+    std::uint64_t rng = 0xBEEF;
+    const ControlFrame answer = randomAnswer(77, rng);
+    std::vector<std::uint8_t> content(kLongContentBytes);
+    packControl(answer, content);
+    std::vector<std::uint8_t> mask(content.size(), 0xFF);
+    mask[2] = 0xFE;  // the seq's lowest bit
+    const KnownBits known = knownBlock(content, mask, pairKey(answer.from, answer.to));
+    CHECK(knownCount(known) == static_cast<int>(8 * kHeadBytes) - 1);
+    // Both seqs the template allows agree with it.
+    CHECK(agrees(sealedFrame(answer), known));
+    ControlFrame other = answer;
+    other.seq = 76;
+    CHECK(agrees(sealedFrame(other), known));
+}
+
 }  // namespace ultra::wire
