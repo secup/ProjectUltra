@@ -7,6 +7,7 @@
 
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "link/link_fixture.hpp"
 #include "link/rung_command.hpp"
 #include "link/turns.hpp"
 
@@ -14,43 +15,7 @@ using namespace ultra;
 using link::ArqReceiver;
 using link::ArqSender;
 
-namespace {
-
-// Both stations on one clock (the air's), deaf-afters announced: A sends, B acknowledges.
-constexpr link::PeerTiming kA{.my_deaf_after = 4800, .peer_deaf_after = 9600};
-constexpr link::PeerTiming kB{.my_deaf_after = 9600, .peer_deaf_after = 4800};
-constexpr SampleTime kSlot = 245760;       // one member (a 5.12 s frame)
-constexpr SampleTime kChirp = 57600;       // the burst's chirp
-constexpr SampleTime kAckSamples = 99840;  // a fixture: the rendered ACK's length is tx's
-
-std::vector<std::uint8_t> payloadOf(int n) {
-    return {static_cast<std::uint8_t>(n)};
-}
-
-constexpr RungCode kRung1{1};
-constexpr RungCode kRung2{2};
-constexpr RungCode kRung3{3};
-
-link::WindowRule fixedWindow(std::size_t w) {
-    return [w](RungCode) { return w; };
-}
-
-// Rung 1's bursts hold one slot, rung 2's three (the 19 s rule on the 16-FSK shapes), rung 3's
-// six (DQPSK's shorter members).
-std::size_t windowOf(RungCode rung) {
-    if (rung == kRung1) return 1;
-    return rung == kRung2 ? 3 : 6;
-}
-
-// A burst's air length: its chirp, its slots (one 10.24 s rung 1 slot, or three 5.12 s rung 2
-// slots) and peak control's 1024-sample tail.
-SampleTime lengthOf(RungCode rung) {
-    if (rung == kRung1) return kChirp + 2 * kSlot + 1024;
-    if (rung == kRung2) return kChirp + 3 * kSlot + 1024;
-    return kChirp + 6 * (kSlot / 2) + 7168;  // a length of its own, so a wrong rung shows
-}
-
-}  // namespace
+using namespace link_fixture;
 
 ULTRA_TEST(aTransferAlternatesBurstsAndAcksInTheirWindows) {
     ArqSender arq(3);
@@ -210,6 +175,7 @@ ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
         const std::optional<SampleTime> e =
             commander.burst(plan->not_before, plan->mark, decoded_at);
         CHECK(e == end);
+        if (!e) return plan;
         if (decoded_at)
             for (const std::uint16_t seq : plan->seqs)
                 rx.receive(seq, arq.payload(seq));
@@ -247,14 +213,14 @@ ULTRA_TEST(aFadeAtTheStepDoesNotEndTheTransfer) {
     ArqSender arq(1);
     arq.push(payloadOf(0));
     link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    ArqReceiver rx;  // nothing decoded: each word heard, carrying no frame (and no step-down)
     for (int send = 0; send < link::kMaxSends; ++send) {
         const bool keyed = turns.next(0).has_value();
         CHECK(keyed);
         if (!keyed) return;
         turns.sent(lengthOf(kRung2));
-        if (send + 1 < link::kMaxSends) turns.missed(kAckSamples);
+        if (send + 1 < link::kMaxSends) turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), 0);
     }
-    ArqReceiver rx;  // nothing decoded: the word carries the command and no frame
     turns.acked(rx.ack(kRung1, wire::DriveAdvice::Hold), 3000000);
     const std::optional<link::BurstPlan> plan = turns.next(0);
     CHECK(plan.has_value() && !arq.failed());
@@ -289,12 +255,12 @@ ULTRA_TEST(aShrinkingCommandRefreshesFramesBeyondTheNewWindow) {
     for (int n = 0; n < 3; ++n)
         arq.push(payloadOf(n));
     link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
-    for (int send = 0; send < 9; ++send) {
+    for (int send = 0; send < 9; ++send) {  // heard, nothing decoded: no step-down
         const bool keyed = turns.next(0).has_value();
         CHECK(keyed);
         if (!keyed) return;
         turns.sent(lengthOf(kRung2));
-        if (send < 8) turns.missed(kAckSamples);
+        if (send < 8) turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), 0);
     }
     turns.acked(rx.ack(kRung1, wire::DriveAdvice::Hold), 3000000);  // nothing held, rung 1
     std::optional<link::BurstPlan> plan = turns.next(0);

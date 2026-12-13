@@ -34,6 +34,11 @@ struct PeerTiming {
     SampleTime peer_deaf_after;  // what the peer announced
 };
 
+// Windows in a row with no usable answer before a sender steps down on its own (v1's two missed
+// ACKs). One lost ACK is ARQ's to absorb; a second means the loop between the stations is broken
+// at this rung (Codex on #137: a receiver that misnames the rung never reaches the sender).
+inline constexpr int kUnheardTurnsToStepDown = 2;
+
 class SenderTurns {
    public:
     // A call's first burst goes at `first` with mark 0, no earlier than `peer_free_at`: when the
@@ -55,17 +60,22 @@ class SenderTurns {
     // word, whose air ended at `ack_end`; a word that cannot answer the burst (ArqSender::onAck
     // refuses it: an impossible group, another epoch) counts as a miss, its sender free past its
     // end, and its command is not obeyed. An applied word's command that differs from the rung
-    // moves the next burst to it, flips the mark and resizes the window. The sender never changes
-    // rung on its own. `missed`: none decoded (`ack_samples`: an ACK's length, which one sent at
-    // the window's latest start would have).
+    // moves the next burst to it, flips the mark and resizes the window. Two windows in a row
+    // with no usable word step the sender down one rung on its own, to rung 1 at the lowest
+    // (kUnheardTurnsToStepDown): only a fault no command can reach. `missed`: none decoded
+    // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
     void acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
 
    private:
+    void changeRung(RungCode rung);
+    void unheard();
+
     ArqSender& arq_;
     PeerTiming timing_;
     RungCode rung_;
     bool mark_ = false;
+    int unheard_ = 0;  // windows in a row with no usable answer
     WindowRule window_for_;
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
     SampleTime free_at_ = 0;             // when the peer hears again

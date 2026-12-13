@@ -7,30 +7,12 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "link/link_fixture.hpp"
 #include "link/rung_command.hpp"
 
 using namespace ultra;
 
-namespace {
-
-constexpr SampleTime kSlot = 245760;  // one member (a 5.12 s frame)
-constexpr SampleTime kChirp = 57600;  // the burst's chirp
-
-constexpr RungCode kRung1{1};
-constexpr RungCode kRung2{2};
-constexpr RungCode kRung3{3};
-
-// A burst's air length: its chirp, its slots (one 10.24 s rung 1 slot, or three 5.12 s slots)
-// and peak control's 1024-sample tail.
-SampleTime lengthOf(RungCode rung) {
-    if (rung == kRung1) return kChirp + 2 * kSlot + 1024;
-    if (rung == kRung2) return kChirp + 3 * kSlot + 1024;
-    return kChirp + 6 * (kSlot / 2) + 7168;  // rung 3: six shorter members, a distinct length
-}
-
-constexpr std::optional<RungCode> kNothing = std::nullopt;  // no DATA member decoded
-
-}  // namespace
+using namespace link_fixture;
 
 ULTRA_TEST(oneMisreadMarkNeverStrandsTheOldRung) {
     // Codex on #123: while a command is outstanding both marks are legal. A flipped mark with
@@ -167,4 +149,42 @@ ULTRA_TEST(aFlippedMarkNamingNothingIsNotAnswered) {
     CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung2));
     CHECK(commander.burst(0, true, kRung1) == lengthOf(kRung1));
     CHECK(commander.current() == kRung1 && commander.rungFor(false) == kRung2);
+}
+
+ULTRA_TEST(aDecodedMemberTakesTheMarkItWasReadWith) {
+    // The decoded shape names the rung, the mark as read its parity. A misread there inverts the
+    // receiver's parity (the sender's step-down after two unheard windows ends what follows,
+    // test_step_down.cpp); the next correctly read decode re-aligns it. A predicted parity would
+    // keep the inversion for good (Codex on #137).
+    link::RungCommander commander(kRung1, lengthOf);
+    CHECK(commander.burst(0, true, kRung1) == lengthOf(kRung1));  // the sender's 0, read as 1
+    CHECK(commander.current() == kRung1 && commander.mark());
+    CHECK(commander.burst(0, false, kRung1) == lengthOf(kRung1));  // read right: re-aligned
+    CHECK(commander.current() == kRung1 && !commander.mark());
+    commander.want(kRung2);
+    CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung1));
+    CHECK(commander.ackRung() == kRung2);
+}
+
+ULTRA_TEST(aSenderLeftAtADeadRungIsRecalled) {
+    // Codex on #137: the sender missed 2 -> 1 and two misreads left the receiver at 1. Its
+    // bursts at 2 are answered at 2's end, and rate's wish (1, the receiver's current rung) would
+    // be no command at all: the sender would spend its sends at a dead rung. The answer recalls
+    // it to the current rung instead; its switch flips its mark onto the receiver's.
+    link::RungCommander commander(kRung2, lengthOf);
+    commander.want(kRung1);
+    commander.burst(0, true, kNothing);
+    commander.burst(0, true, kNothing);
+    CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung2));
+    CHECK(commander.ackRung() == kRung1);
+    commander.want(kRung3);  // nothing else while the recall is out
+    CHECK(commander.ackRung() == kRung1);
+    CHECK(commander.burst(0, true, kNothing) == lengthOf(kRung1));  // obeyed: on our mark
+    CHECK(commander.current() == kRung1 && commander.ackRung() == kNoRung);
+}
+
+ULTRA_TEST(noRungIsNoEvidence) {
+    link::RungCommander commander(kRung2, lengthOf);
+    CHECK(commander.burst(0, false, kNoRung) == lengthOf(kRung2));
+    CHECK(commander.current() == kRung2);
 }

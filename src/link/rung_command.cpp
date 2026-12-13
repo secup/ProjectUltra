@@ -3,7 +3,13 @@
 namespace ultra::link {
 
 void RungCommander::want(RungCode rung) {
-    if (!outstanding_ && !provisional_ && rung != kNoRung && rung != current_) outstanding_ = rung;
+    if (!outstanding_ && !provisional_ && !recall_ && rung != kNoRung && rung != current_)
+        outstanding_ = rung;
+}
+
+RungCode RungCommander::ackRung() const {
+    if (outstanding_) return *outstanding_;
+    return recall_ ? current_ : kNoRung;
 }
 
 std::optional<RungCode> RungCommander::rungFor(bool mark) const {
@@ -12,6 +18,9 @@ std::optional<RungCode> RungCommander::rungFor(bool mark) const {
 }
 
 void RungCommander::follow(bool mark, RungCode rung) {
+    // The decoded shape names the rung, the observed mark its parity: kept as read, so a run of
+    // correct marks re-aligns a parity earlier faults inverted. A predicted parity would lock an
+    // inversion in (Codex on #137); one misread here costs at most the sender's step-down.
     const bool flipped = mark != mark_;
     if (flipped && provisional_ && other_ == rung) {
         // The provisional down step was a misread: the sender never left. Its command stands.
@@ -23,17 +32,19 @@ void RungCommander::follow(bool mark, RungCode rung) {
     current_ = rung;
     mark_ = mark;
     provisional_ = false;
+    recall_ = false;
 }
 
 std::optional<SampleTime> RungCommander::burst(SampleTime chirp_start, bool mark,
                                                std::optional<RungCode> decoded_at) {
-    if (decoded_at) {
+    if (decoded_at && *decoded_at != kNoRung) {
         follow(mark, *decoded_at);
         return chirp_start + length_(current_);
     }
     const bool flipped = mark != mark_;
     if (!flipped) {
         provisional_ = false;  // a second burst at a provisional step's mark confirms it
+        recall_ = false;       // and a recalled sender is back on the current rung
         return chirp_start + length_(current_);
     }
     if (provisional_) {
@@ -47,7 +58,10 @@ std::optional<SampleTime> RungCommander::burst(SampleTime chirp_start, bool mark
     }
     if (!outstanding_) {
         // Nothing commanded: the rung last left (a misread, or a sender left behind), or nothing.
+        // A sender left there is recalled to the current rung, whose mark its switch will give;
+        // after a misread, the sender already there ignores the command.
         if (!other_) return std::nullopt;
+        recall_ = true;
         return chirp_start + length_(*other_);
     }
     const RungCode named = *outstanding_;

@@ -38,22 +38,36 @@ void SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     free_at_ = replyNotBefore(ack_end, timing_.peer_deaf_after);
     if (!arq_.onAck(word)) {
         arq_.onNoAck();  // unusable: the window is closed all the same
+        unheard();
         return;
     }
-    if (word.rung != kNoRung && word.rung != rung_) {
-        rung_ = word.rung;
-        mark_ = !mark_;
-        arq_.setWindow(window_for_(rung_));
-        // The peer heard us and moved the call: the frames' sends at the old rung say nothing
-        // about the new one (a fade at an up step ends in a command back, not a failed call).
-        arq_.freshSends();
-    }
+    unheard_ = 0;
+    // The peer heard us and moved the call (a fade at an up step ends in a command back).
+    if (word.rung != kNoRung && word.rung != rung_) changeRung(word.rung);
+}
+
+void SenderTurns::changeRung(RungCode rung) {
+    rung_ = rung;
+    mark_ = !mark_;
+    unheard_ = 0;
+    arq_.setWindow(window_for_(rung_));
+    // The frames' sends at the old rung say nothing about the new one.
+    arq_.freshSends();
+}
+
+void SenderTurns::unheard() {
+    // No usable answer twice in a row: no command can reach this sender, so it steps down one
+    // rung on its own (link.md, Timeouts and failure). Its flipped mark tells the receiver, which
+    // tries every robust data shape; the slowest rung is the floor.
+    if (++unheard_ < kUnheardTurnsToStepDown || rung_.value <= 1) return;
+    changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)});
 }
 
 void SenderTurns::missed(SampleTime ack_samples) {
     assert(window_.has_value());  // sent() reported the burst's end first
     if (!window_ || !arq_.awaitingAck()) return;
     arq_.onNoAck();
+    unheard();
     // An ACK keyed at the window's latest start may have failed its check: its sender is deaf
     // until its announced deaf-after past that ACK's end.
     free_at_ = replyNotBefore(window_->latest + ack_samples, timing_.peer_deaf_after);

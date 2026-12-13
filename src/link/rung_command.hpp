@@ -4,8 +4,9 @@
 // outstanding, repeated in every ACK until a DATA member of this call decodes at the commanded
 // rung. A decoded member's shape is the sender's rung, beyond doubt; a burst's chirp mark (the
 // parity of the sender's rung changes) only names its likely rung, for the ACK's timing, and
-// moves the commander only on a step nothing decoded at. Each mark keeps a rung, so no run of
-// misreads leaves the sender unanswered for good (Codex on #123 and #137).
+// moves the commander only on a step nothing decoded at. Each mark keeps a rung; what two marks
+// cannot tell apart (rungs 1 and 3, two changes apart) the sender's own step-down after two
+// unheard windows ends (SenderTurns; Codex on #123 and #137).
 
 #include <functional>
 #include <optional>
@@ -28,8 +29,8 @@ class RungCommander {
         : current_(first), length_(std::move(length)) {}
 
     // rate's choice for the next burst. Taken only when no command is outstanding, the current
-    // rung is not provisional, and it differs from the current rung; otherwise ignored (rate asks
-    // again after the next burst).
+    // rung is not provisional, no recall is out, and it differs from the current rung; otherwise
+    // ignored (rate asks again after the next burst).
     void want(RungCode rung);
 
     // A found burst: its chirp's start and mark, and `decoded_at`: the rung at whose shape a DATA
@@ -45,13 +46,17 @@ class RungCommander {
     //   than rate's one step otherwise repeated a dead rung), confirmed by the next burst at its
     //   mark (mark-confirmed, never DATA-proven), healed by a flip back.
     // - The rung last left stays what the other mark names while no command is outstanding, so
-    //   a sender two misreads left behind is still answered and its first decoded member brings
-    //   the commander back (Codex on #137).
+    //   a sender two misreads left behind is still answered, and that answer recalls it to the
+    //   current rung (Codex on #137: left at a dead rung, it would otherwise run out of sends).
+    // - The decoded rung's parity is the observed mark's: a misread there can leave the commander
+    //   naming the wrong end, which the sender ends by stepping down after two unheard windows
+    //   (SenderTurns); a predicted parity would instead lock in an inversion (Codex on #137).
     std::optional<SampleTime> burst(SampleTime chirp_start, bool mark,
                                     std::optional<RungCode> decoded_at);
 
-    // The ACK's rung word: the outstanding command, or kNoRung.
-    RungCode ackRung() const { return outstanding_.value_or(kNoRung); }
+    // The ACK's rung word: the outstanding command, the current rung while a recall is out, or
+    // kNoRung.
+    RungCode ackRung() const;
     RungCode current() const { return current_; }
     bool mark() const { return mark_; }
     // Whether the current rung is a down step adopted on one mark, its confirmation still to come.
@@ -67,6 +72,7 @@ class RungCommander {
     RungCode current_;
     bool mark_ = false;
     bool provisional_ = false;
+    bool recall_ = false;  // a burst on the other mark was answered at the rung left
     std::optional<RungCode> outstanding_;
     std::optional<RungCode> other_;  // the rung last left: the other mark's, with no command
     BurstLength length_;
