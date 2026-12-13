@@ -11,6 +11,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "dsp/analytic.hpp"
+#include "ofdm_estimate_fixture.hpp"
 #include "ofdm_trial.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
@@ -31,63 +32,11 @@ using test::Trial;
 
 constexpr int kFrames = 20;
 
-struct Score {
-    double true_error = 0.0;       // mean |H^ - K H|^2 over the noise per bin (K: readFactor)
-    double fitted_error = 0.0;     // the same with one complex gain per frame fitted instead of K
-    double predicted_error = 0.0;  // the mean of the estimate's own error, over the noise per bin
-    double cells = 0.0;
-    double reading = 1.0;  // the noise the soft bits use (noise and ICI), over the noise per bin
-};
-
-// One frame's errors added to `score`: against the absolute target K H, and against the target
-// fitted with one complex gain (which hides a common gain or phase error; printed alongside).
-void addFrame(const ChannelEstimate& estimate, const Trial& trial,
-              std::span<const std::complex<double>> factor, Score& score) {
-    const std::size_t carriers = factor.size();
-    std::complex<double> cross = 0.0;
-    double truth_power = 0.0;
-    for (std::size_t i = 0; i < estimate.h.size(); ++i) {
-        cross += std::complex<double>(estimate.h[i]) * std::conj(trial.truth[i]);
-        truth_power += std::norm(trial.truth[i]);
-    }
-    const std::complex<double> common = cross / truth_power;
-    for (std::size_t i = 0; i < estimate.h.size(); ++i) {
-        const std::complex<double> h(estimate.h[i]);
-        score.true_error +=
-            std::norm(h - factor[i % carriers] * trial.truth[i]) / trial.noise_per_bin;
-        score.fitted_error += std::norm(h - common * trial.truth[i]) / trial.noise_per_bin;
-        score.predicted_error += estimate.error[i] / trial.noise_per_bin;
-        score.cells += 1.0;
-    }
-}
-
-OfdmTables qpskTables(const OfdmGeometry& g) {
-    return ofdmTables({.geometry = g,
-                       .modulation = Modulation::Qpsk,
-                       .pilot_spacing = 8,
-                       .air_bits = std::size_t{648} * 4});
-}
-
-// The window at the centre of the CP the channel leaves free.
-double backoffFor(const OfdmGeometry& g, const Case& c) {
-    const double tau = c.fading ? c.fading->delay_s * kSampleRateHz : 0.0;
-    return std::floor((static_cast<double>(g.cp_samples) - tau) / 2.0);
-}
-
-// The frame's estimate, from the noise a receiver's reading would hold.
-ChannelEstimate estimateOf(const OfdmTables& tables, const Case& c, const Trial& trial,
-                           OfdmFrontEnd& front_end) {
-    const OfdmGeometry& g = tables.shape.geometry;
-    OfdmCells read;
-    front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), read);
-    const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
-    const std::vector<double> noise(g.carriers, noiseReading(g, c, trial.noise_per_bin));
-    ChannelEstimate estimate;
-    estimateChannel(tables, read,
-                    {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride},
-                    estimate);
-    return estimate;
-}
+using test::addFrame;
+using test::backoffFor;
+using test::estimateOf;
+using test::qpskTables;
+using test::Score;
 
 Score score(const OfdmGeometry& g, const Case& c, double snr_db) {
     const OfdmTables tables = qpskTables(g);
