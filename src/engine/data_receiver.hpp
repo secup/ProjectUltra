@@ -1,0 +1,80 @@
+#pragma once
+
+// The answerer's side of a transfer (docs/design/engine.md, The receiver's turn): one burst at a
+// time from rx's events, its DATA members into link's ArqReceiver and FileAssembler, link's
+// RungCommander and rate's RobustRate once per closed burst, then the ACK's word and its time. No
+// audio and no threads: the engine's control step drives it.
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "base/sample_time.hpp"
+#include "link/arq.hpp"
+#include "link/file_stream.hpp"
+#include "link/rung_command.hpp"
+#include "link/turns.hpp"
+#include "rate/decode_odds.hpp"
+#include "rate/robust_rate.hpp"
+#include "rx/robust_receiver.hpp"
+#include "rx/rx_event.hpp"
+#include "session/call_control.hpp"
+#include "wire/ack_word.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::engine {
+
+// A closed burst's answer: the word and when it may start on the air, sealed with `key`.
+struct AckJob {
+    wire::AckWord word;
+    std::uint32_t key;
+    SampleTime not_before;
+};
+
+// What one event did.
+struct DataOutcome {
+    // A DATA member of this call and epoch decoded: the link-lost timer's evidence.
+    bool evidence = false;
+    std::optional<AckJob> ack;  // the burst closed with an end to answer from
+    // Which rung each mark names changed: the engine installs the new expectation.
+    bool expectation_changed = false;
+};
+
+class DataReceiver {
+   public:
+    // `setup`: the answerer's DataSetup; `me`: this station.
+    DataReceiver(const session::DataSetup& setup, wire::StationHash me);
+
+    // Whether rx's event is a data frame of this call (a data block, decoded or not): a control
+    // frame is session's.
+    static bool isData(const rx::RxEvent& event);
+    // One data event of the call, in rx's order; `input_latency` converts its stream positions to
+    // the air.
+    DataOutcome event(const rx::RxEvent& event, SampleTime input_latency);
+
+    // What rx should expect now: the call's control frames and its data frames (each under its
+    // key), the burst each mark names, and every robust shape for a sender that stepped down.
+    rx::Expectation expectation() const;
+
+    link::FileAssembler::Status status() const { return file_.status(); }
+    std::span<const std::uint8_t> file() const { return file_.file(); }
+
+   private:
+    std::optional<AckJob> close(SampleTime input_latency);
+    std::pair<std::optional<RungCode>, std::optional<RungCode>> marks() const;
+
+    std::uint32_t control_key_;
+    std::uint32_t data_key_;
+    std::uint32_t ack_key_;
+    link::PeerTiming timing_;
+    link::ArqReceiver arq_;
+    link::FileAssembler file_;
+    link::RungCommander commander_;
+    rate::RobustRate rate_;
+    // The burst being read: its events (rx reports them in order, all at one shape), and whether a
+    // member decoded but wire refused it (rate then counts it as not decoded).
+    std::vector<rx::RxEvent> burst_;
+    std::vector<bool> refused_;
+};
+
+}  // namespace ultra::engine

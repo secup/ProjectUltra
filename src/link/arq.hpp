@@ -115,6 +115,8 @@ class ArqReceiver {
     std::vector<std::vector<std::uint8_t>> takeDelivered();
 
     std::uint16_t next() const { return next_; }
+    // The sequence window's epoch: a data frame of another is not this window's.
+    std::uint8_t epoch() const { return epoch_; }
 
    private:
     std::uint16_t next_ = 0;
