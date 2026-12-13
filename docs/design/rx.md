@@ -186,8 +186,10 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   can return the OLD Connect, CRC and all. Only a caller is protected: it checks the seq of what
   answers it. An idle answerer has no seq to compare, so it would answer the old call, and the
   caller, now on the new seq, ignores that answer until the answerer hears the new Connect as a
-  renewed call. Not yet measured: how often a join of an old and a new Connect returns the old
-  one, against identical retries as the control; the fix depends on it.
+  renewed call. Measured with two real sealed Connects differing only in seq through the idle
+  acceptance (16-FSK long, copies at -16 to -14 dB, 108 pairs): no join decoded, to either seq
+  (under 2.8 % at 95 %); identical copies, the control, 28 of 108. Such a join is lost, not
+  wrong: its cost is the dilution above, and a retry that changes any byte gets no combining.
 - **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
   after four Connects is the operator's to retry); one extra decode per refused shape, only when
   something matches. The CRC judges every decode.
@@ -265,8 +267,8 @@ inside it, leave nothing held (withdrawing neither on decode nor inside a decode
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
 three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB, sent again after three long 16-FSK
 frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
-4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
-scale errors of several dB.
+1.2 dB, against scale errors of several dB: 4 standard deviations of the reading from 0 dB up,
+2.5 at -10 dB (`sync::chirpSnrReadingSigma`, docs/design/sync.md).
 `tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
 decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
 fails); two frames of the known size whose known bits are neither's both decode (without the free
