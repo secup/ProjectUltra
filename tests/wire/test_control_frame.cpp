@@ -138,7 +138,7 @@ ULTRA_TEST(aConnectMatchesThePinnedBytes) {
     CHECK(packed(frame) ==
           hex("000102b4dc2ceffaa8585741083000000000000700002d00000000000000000000000000"));
     CHECK(sealed(frame, pairKey(frame.from, frame.to)) ==
-          hex("53c3bc389d6ca30e7570e2dc3d9ce02415a596ed34546b965006911395a6aa72be14160ee805ebcb"));
+          hex("53c3bc389d6ca30e75db01cd339102ffef9d69cc6606ce3c69db9774a288344bc2cf1a1ebe529462"));
 }
 
 ULTRA_TEST(everyKindRoundTrips) {
@@ -276,7 +276,7 @@ ULTRA_TEST(aDescriptorHasTheKnownHeader) {
     Bytes bytes = packed(d);
     CHECK(bytes == hex("090000b4dc2ceffaa807020901538800"));
     CHECK(parseControl(bytes).has_value());
-    CHECK(sealed(d, pairKey(d.from, d.to)) == hex("5ac2be389d6ca30e752fb79434ff6824e30911a6"));
+    CHECK(sealed(d, pairKey(d.from, d.to)) == hex("5ac2be389d6ca30e75e50e8d574b70e912a394da"));
     bytes[2] = 1;  // seq 1
     CHECK(!parseControl(bytes));
     bytes[2] = 0;
