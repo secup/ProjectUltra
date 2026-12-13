@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -16,7 +17,10 @@
 
 #include "audio/playout.hpp"
 #include "audio/spsc_queue.hpp"
+#include "engine/data_receiver.hpp"
+#include "engine/data_sender.hpp"
 #include "engine/station_core.hpp"
+#include "rx/ack_receiver.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
 
@@ -28,17 +32,23 @@ inline constexpr SampleTime kVoxLeadInMargin = 480;  // 10 ms beyond the attack
 // A bound on the receiver's analytic filter delay, until rx publishes its decision lag as a
 // constant.
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
+// Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
+inline constexpr SampleTime kLinkLostSamples = SampleTime{180} * 48000;
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
 // time) and the stream it has consumed. `at` is when control may see it: Inline, the decode bound
 // after the period.
 struct RxItem {
     std::optional<rx::RxEvent> event;
+    std::optional<rx::AckEvent> ack;  // an ACK window's outcome
     SampleTime decided_through = 0;
     SampleTime at = 0;
     // The progress item's alone: queued after its push's events, it proves they all reached
     // control.
     SampleTime consumed = 0;
+    // The ACK event's: the turn of the window it answers (the window the receiver side held when
+    // it came, or a window installed too late, as a miss).
+    std::uint32_t ack_turn = 0;
 };
 
 // What session accepts now, for the receiver thread to apply at its next push.
@@ -49,16 +59,41 @@ struct AcceptanceRequest {
     std::uint16_t call_seq = 0;  // FromPeer: the call's seq, with the peer its identity
 };
 
+// Anything else control asks of the receiver side, applied in order before its next push: a call's
+// data expectation (from a stream sample) or an ACK window.
+struct ReceiverRequest {
+    enum class Kind : std::uint8_t { Acceptance, Expectation, AckWindow };
+    Kind kind = Kind::Acceptance;
+    AcceptanceRequest acceptance{};
+    rx::Expectation expectation{};
+    SampleTime from = 0;
+    rx::AckWindow window{};
+    std::uint32_t turn = 0;  // the window's: its one event answers this turn alone
+};
+
+// A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another
+// generation than the call's drains without effect.
+struct KeyedJob {
+    enum class Kind : std::uint8_t { Control, Data, Ack };
+    Kind kind = Kind::Control;
+    std::uint32_t generation = 0;
+};
+
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
 // call's seq too (a renewed call keeps both of the others).
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
 
 // An operator command, carried out in the order given.
 struct Command {
-    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls };
+    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls, SendFile };
     Kind kind = Kind::HangUp;
-    wire::Callsign to{};  // Call's
+    wire::Callsign to{};             // Call's
+    std::vector<std::uint8_t> file;  // SendFile's
 };
+
+// A held Disconnect's time until the engine sets it: never, in any call's span. Jobs queued
+// behind it wait too.
+inline constexpr SampleTime kHeldJob = std::numeric_limits<SampleTime>::max() / 4;
 
 struct StationCore::Impl {
     explicit Impl(const StationSettings& s);
@@ -68,6 +103,36 @@ struct StationCore::Impl {
     void controlStep(std::span<RxItem> items, SampleTime from, SampleTime take_until);
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
+    void request(ReceiverRequest&& request);
+
+    // The data path (station_data.cpp).
+    void installSetups(SampleTime from);
+    void dropStaleData();
+    void endTransfer(StationEventKind kind, SampleTime at, TransferEnd why = TransferEnd::None);
+    void deliverData(const rx::RxEvent& event, SampleTime at);
+    void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
+    bool senderEnded(SampleTime at);
+    void flushFiles(SampleTime at);
+    void flushRequests();
+    std::optional<RxItem> receiverApply(const ReceiverRequest& request);
+    void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
+    void submitData(SampleTime from, SampleTime take_until, std::size_t lead_in);
+    void checkLinkLost(SampleTime decided_through);
+    void linkLost(SampleTime at);
+    bool pastLinkLost(SampleTime air) const;
+    void noteEvidence(SampleTime air);
+    void hangUpCall(bool operator_command);
+    void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
+    void takeReports(SampleTime from);
+    // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
+    void enterClosing();
+    void endClosing();
+    bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start, Modulation modulation);
+    bool closingHolds(SampleTime decided_through);
+    bool jobsLeft() const;
+    void noteClosingHeard(SampleTime air);
+    void takeCommands();
+    void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     void emit(const StationEvent& event);
@@ -92,8 +157,46 @@ struct StationCore::Impl {
     std::vector<rx::RobustShape> shapes;
     rx::RobustReceiver receiver;
     std::unique_ptr<session::CallControl> calls;  // built once the period size is known
-    AcceptanceRequest applied{};                  // the acceptance last handed to the receiver
-    SampleTime period_size = 0;                   // the first period's; every period has it
+    rx::AckReceiver acks;                         // the receiver side's, beside `receiver`
+    std::deque<KeyedJob> keyed;                   // handed to Playout, not yet reported
+    // The data path: the call's generation and its one side (M3 sends one way), the CFO of the
+    // peer frame its setup rests on, the file queued for the next call, the ACKs to key, and the
+    // air time of the peer's latest qualifying evidence.
+    std::optional<std::uint32_t> data_generation;
+    std::unique_ptr<DataSender> data_tx;
+    std::unique_ptr<DataReceiver> data_rx;
+    double data_cfo_hz = 0.0;
+    std::optional<std::vector<std::uint8_t>> file_to_send;
+    std::deque<AckJob> acks_due;
+    SampleTime last_evidence = 0;
+    wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
+    bool file_received = false;  // the receiver's file arrived: no later failure
+    bool data_heard = false;     // the receiver heard DATA of the call: a transfer is under way
+    SampleTime peer_ready = 0;   // when the peer hears again, for the call's Disconnect
+    // A hang-up while the call's DATA burst was committed and its end unreported: the Disconnect
+    // waits for that burst's report (its generation and the call's announced deaf-afters).
+    struct HeldTeardown {
+        std::uint32_t generation;
+        link::PeerTiming timing;
+    };
+    std::optional<HeldTeardown> held_teardown;
+    // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
+    // stays, answering the call's bursts with Close until the sender's Disconnect or the sender
+    // surely gave up; the held one never keys (station_close.cpp).
+    bool closing = false;
+    std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
+    SampleTime closing_heard = 0;   // the call's latest DATA event, decoded or not
+    std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
+    std::uint32_t ack_turn = 0;                             // ACK windows opened
+    std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
+    std::uint32_t rx_ack_turn = 0;           // the receiver side's: the window it holds
+    bool reapply_acceptance = false;  // the receiver holds a data expectation control dropped
+    SampleTime step_from = 0;         // the control step's `from`
+    // Received files, kept until the frontend's queue takes them (FileReceived then).
+    std::deque<std::pair<wire::StationHash, std::vector<std::uint8_t>>> files_waiting;
+    audio::SpscQueue<std::vector<std::uint8_t>> files_out{4};  // control -> frontend
+    AcceptanceRequest applied{};  // the acceptance last handed to the receiver
+    SampleTime period_size = 0;   // the first period's; every period has it
 
     audio::SpscQueue<Command> commands{64};           // frontend -> control
     audio::SpscQueue<StationEvent> events_out{4096};  // control -> frontend
@@ -103,14 +206,16 @@ struct StationCore::Impl {
     // Inline.
     std::vector<float> masked;
     std::vector<rx::RxEvent> fresh;
+    std::vector<rx::AckEvent> fresh_acks;
     std::deque<RxItem> held;  // waiting for their `at`
 
     // Threads.
-    audio::SpscQueue<float> heard_ring{480000};              // callback -> receiver: 10 s
-    audio::SpscQueue<RxItem> rx_out{1024};                   // receiver -> control
-    audio::SpscQueue<AcceptanceRequest> acceptance_out{64};  // control -> receiver
-    std::atomic<SampleTime> first_period{0};                 // set by the first callback
-    std::atomic<SampleTime> heard_written{0};                // samples into heard_ring
+    audio::SpscQueue<float> heard_ring{480000};          // callback -> receiver: 10 s
+    audio::SpscQueue<RxItem> rx_out{1024};               // receiver -> control
+    audio::SpscQueue<ReceiverRequest> requests_out{64};  // control -> receiver
+    std::deque<ReceiverRequest> requests_waiting;        // control's, while requests_out is full
+    std::atomic<SampleTime> first_period{0};             // set by the first callback
+    std::atomic<SampleTime> heard_written{0};            // samples into heard_ring
     // After a sample heard_ring had no room for, nothing more goes in: the receiver never sees a
     // gap inside its stream. A fault the frontend shows (droppedSamples).
     bool overflowed = false;                // the callback's
@@ -130,6 +235,7 @@ struct StationCore::Impl {
 };
 
 std::vector<rx::RobustShape> controlShapes();
+std::vector<rx::RobustShape> stationShapes();
 rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
                              wire::StationHash peer);
 // Sets the request's acceptance on the receiver from its `from`. A FromPeer request opens a session
@@ -138,5 +244,10 @@ rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
 // chirp starts before `from` (the previous acceptance's) teaches it (rx::newSession).
 void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
                      wire::StationHash me);
+// Applies `request` on the receiver side, whose stream has reached `consumed`. Returns false for an
+// ACK window the stream already passed by more than AckReceiver::kIdleHistory, which is not set:
+// it could not be searched whole, and its burst's answer is a miss (Codex on 90b2681a).
+bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
+                  const ReceiverRequest& request, wire::StationHash me, SampleTime consumed);
 
 }  // namespace ultra::engine
