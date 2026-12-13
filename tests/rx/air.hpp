@@ -24,6 +24,7 @@
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "sim/transmitter.hpp"
+#include "sync/chirp.hpp"
 #include "tx/robust_frame.hpp"
 
 namespace ultra::rx::test {
@@ -63,10 +64,14 @@ inline void appendBlock(Transmission& transmission, Modulation modulation, fec::
     transmission.audio.insert(transmission.audio.end(), frame.begin(), frame.end());
 }
 
-// A burst after gap_s seconds, as tx sends it (tx::robustBurst): one dual chirp, then every
-// block's frame back to back. Every member's start is the burst's chirp.
-inline void appendBurst(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
-                        double gap_s, std::vector<std::vector<std::uint8_t>> infos) {
+// A burst of `shape` after gap_s seconds, as tx sends it (tx::robustBurst): one dual chirp in
+// `order` (its mark), then every block's frame back to back. Every member's start is the burst's
+// chirp.
+inline void appendMarkedBurst(Transmission& transmission, const rx::RobustShape& shape,
+                              double gap_s, std::vector<std::vector<std::uint8_t>> infos,
+                              sync::ChirpOrder order) {
+    const Modulation modulation = shape.modulation;
+    const fec::CodeSpec code = shape.code;
     const fec::Codec codec(code);
     transmission.audio.resize(transmission.audio.size() +
                               static_cast<std::size_t>(gap_s * kSampleRateHz));
@@ -79,8 +84,15 @@ inline void appendBurst(Transmission& transmission, Modulation modulation, fec::
         transmission.shapes.push_back({.modulation = modulation, .code = code});
         transmission.infos.push_back(std::move(info));
     }
-    const std::vector<float> burst = tx::robustBurst(modulation, airs, code.air_bits, kPeak);
+    const std::vector<float> burst = tx::robustBurst(modulation, airs, code.air_bits, kPeak, order);
     transmission.audio.insert(transmission.audio.end(), burst.begin(), burst.end());
+}
+
+// The same burst under the plain chirp (UpDown).
+inline void appendBurst(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
+                        double gap_s, std::vector<std::vector<std::uint8_t>> infos) {
+    appendMarkedBurst(transmission, {.modulation = modulation, .code = code}, gap_s,
+                      std::move(infos), sync::ChirpOrder::UpDown);
 }
 
 inline void appendFrame(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
