@@ -72,9 +72,10 @@ struct SoundCard::Impl {
             !stopping.load(std::memory_order_acquire))
             lost = CardLoss::Stopped;
         if (type == ma_device_notification_type_rerouted) lost = CardLoss::Rerouted;
+        if (lost == CardLoss::None) return;
+        periods.lose();  // before anyone can read the loss: no period reaches the station after
         CardLoss none = CardLoss::None;
-        if (lost != CardLoss::None)
-            (void)loss.compare_exchange_strong(none, lost, std::memory_order_acq_rel);
+        (void)loss.compare_exchange_strong(none, lost, std::memory_order_acq_rel);
     }
 
     CardPeriods periods;
@@ -106,6 +107,10 @@ void onNotification(const ma_device_notification* notification) {
 
 bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
     delivered_.fetch_add(1, std::memory_order_relaxed);
+    if (lost_.load(std::memory_order_acquire)) {
+        std::fill(played.begin(), played.end(), 0.0F);
+        return false;
+    }
     faulted_ = faulted_ || heard.size() != period_samples_ || played.size() != period_samples_;
     if (!faulted_) return callback_.period(heard, played);
     std::fill(played.begin(), played.end(), 0.0F);
@@ -153,8 +158,13 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     impl->context_open = true;
     Listed listed;
     if (!listOn(impl->context, listed, error)) return nullptr;
-    const ma_device_info* capture = nullptr;
-    const ma_device_info* playback = nullptr;
+    // The system default by its id when none is named: the station's sample clock is one device's,
+    // so the backend must never move it to another (it stops instead, a loss the station sees).
+    const auto defaultOf = [](const std::vector<ma_device_info>& infos) {
+        return !infos.empty() && infos.front().isDefault != 0 ? &infos.front() : nullptr;
+    };
+    const ma_device_info* capture = defaultOf(listed.capture);
+    const ma_device_info* playback = defaultOf(listed.playback);
     if (!config.capture.empty()) {
         const auto at = pickCardDevice(namesOf(listed.capture), config.capture, error);
         if (!at) return nullptr;
@@ -177,6 +187,7 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     device.periods = config.periods;
     device.dataCallback = onPeriod;
     device.notificationCallback = onNotification;
+    device.wasapi.noAutoStreamRouting = MA_TRUE;
     device.pUserData = impl.get();
     if (ma_device_init(&impl->context, &device, impl->device.get()) != MA_SUCCESS) {
         error = "cannot open the sound devices at 48 kHz mono";

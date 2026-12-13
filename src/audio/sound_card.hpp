@@ -41,17 +41,25 @@ class CardPeriods {
     // Any thread: every period the card delivered, good or bad (CardWatchdog's progress).
     std::uint64_t delivered() const { return delivered_.load(std::memory_order_relaxed); }
 
+    // Any thread: the card is gone (its backend said so, SoundCard::loss). From the next period on
+    // the station is never called again: every period plays silence with the PTT low, so nothing
+    // reaches a device the station did not open, even before the control thread looks.
+    void lose() { lost_.store(true, std::memory_order_release); }
+
    private:
     CardCallback& callback_;
     std::size_t period_samples_;
     bool faulted_ = false;  // the audio thread's
     std::atomic<std::uint64_t> bad_{0};
     std::atomic<std::uint64_t> delivered_{0};
+    std::atomic<bool> lost_{false};
 };
 
 // Why the card is gone, as its backend said: it stopped the device without our asking (a device
-// unplugged or invalidated), or moved it to another device (the system default changed). Either
-// breaks the station's sample clock: terminal, like a bad period.
+// unplugged or invalidated), or moved it to another device. Either breaks the station's sample
+// clock: terminal, like a bad period. (SoundCard opens the devices by id, the system default
+// included, and turns automatic routing off where the backend has it, so a reroute is not
+// expected; were one reported, the station is cut off from the new device at once.)
 enum class CardLoss : std::uint8_t { None, Stopped, Rerouted };
 
 struct CardDevices {

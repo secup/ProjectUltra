@@ -151,8 +151,9 @@ class Ears {
                     audio::cardStallBound(period_samples, card.bufferedSamples(), kPollSamples)),
           started_(Clock::now()) {}
 
-    // Empty while the station can hear; else why it cannot.
-    std::string deafness() {
+    // Empty while the card runs the station's periods; else why it does not (lost, stalled, a bad
+    // period). Independent of the receiver: a dropped sample leaves the card running.
+    std::string cardFault() {
         const auto elapsed = std::chrono::duration<double>(Clock::now() - started_).count();
         const bool stalled =
             watchdog_.stalled(card_.periodsDelivered(), static_cast<SampleTime>(elapsed * 48000.0));
@@ -163,16 +164,15 @@ class Ears {
         if (stalled) return "the sound card stopped delivering periods";
         if (card_.badPeriods() != 0)
             return "bad card periods " + std::to_string(card_.badPeriods());
-        if (core_.droppedSamples() != 0)
-            return "dropped samples " + std::to_string(core_.droppedSamples());
         return {};
     }
 
-    // Whether the card still runs the station's periods: what a drain needs to put anything on
-    // the air (a dropped sample leaves it running).
-    bool cardRunning() {
-        const std::string why = deafness();
-        return why.empty() || core_.droppedSamples() != 0;
+    // Empty while the station can hear; else why it cannot: a card fault, or a dropped sample.
+    std::string deafness() {
+        std::string why = cardFault();
+        if (why.empty() && core_.droppedSamples() != 0)
+            why = "dropped samples " + std::to_string(core_.droppedSamples());
+        return why;
     }
 
    private:
@@ -199,14 +199,15 @@ bool runFor(Ears& ears, engine::StationCore& core, Watch& watch, double seconds)
 
 // Stops answering and hangs up; a call that was up gets its Disconnect on the air. True when the
 // station settled - the hang-up carried out, its Disconnect played out, the radio released -
-// within 20 s.
-bool drain(engine::StationCore& core, Watch& watch) {
+// within 20 s; false at once when the card stops running the station's periods.
+bool drain(engine::StationCore& core, Watch& watch, Ears& ears) {
     (void)core.takeCalls(false);
     (void)core.hangUp();
     const auto until = Clock::now() + std::chrono::seconds(20);
     while (Clock::now() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         watch.poll(core);
+        if (!ears.cardFault().empty()) return false;
         if (core.settled()) return true;
     }
     return false;
@@ -237,7 +238,7 @@ int live(const Plan& plan) {
     const bool ran = runFor(ears, station.core, watch, plan.seconds);
     // A dropped sample leaves the card running: the drain still sends our Disconnect. A card that
     // stopped running the station's periods can put nothing more on the air.
-    const bool quiet = ears.cardRunning() && drain(station.core, watch);
+    const bool quiet = ears.cardFault().empty() && drain(station.core, watch, ears);
     const std::string why = ears.deafness();
     card->stop();
     station.core.stop();

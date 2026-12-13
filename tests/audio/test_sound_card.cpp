@@ -62,4 +62,22 @@ ULTRA_TEST(aShortPeriodEndsReceptionInsteadOfBridgingTheGap) {
     CHECK(std::all_of(played.begin(), played.end(), [](float x) { return x == 0.0F; }));
 }
 
+ULTRA_TEST(aLostCardNeverReachesTheStationAgain) {
+    // Codex on b6cbdfe6: a backend that reroutes keeps calling with full periods after it says
+    // the card is lost. From the loss on, the station is never called and nothing is played or
+    // keyed, before any control-thread poll.
+    Station station;
+    CardPeriods periods(station, 480);
+    std::array<float, 480> heard{};
+    std::array<float, 480> played{};
+    CHECK(periods.run(heard, played) && played[0] == 0.5F);
+    periods.lose();
+    for (int p = 0; p < 3; ++p) {
+        played.fill(1.0F);
+        CHECK(!periods.run(heard, played));
+        CHECK(std::all_of(played.begin(), played.end(), [](float x) { return x == 0.0F; }));
+    }
+    CHECK(station.samples == 480 && periods.delivered() == 4 && periods.badPeriods() == 0);
+}
+
 }  // namespace ultra::audio
