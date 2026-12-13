@@ -193,8 +193,9 @@ progress never decides it. Both receivers' events are published before the progr
    the only one), so every found burst of the call ends in exactly one `last` event, all members
    failed included, within `RobustReceiver::closureLag(expectation)` past the burst's last place,
    plus the engine's push cadence; that bound is counted in `answerLateness`. A chirp inside a
-   decoded frame (a 16-FSK phantom) ends with no event: no burst, no ACK. The engine never infers a burst from elapsed time; late evidence
-   for a closed burst makes no second ACK or rate reading. A lone control frame is no burst.
+   decoded frame (a 16-FSK phantom) ends with no event: no burst, no ACK. The engine never infers a
+   burst from elapsed time; late evidence for a closed burst makes no second ACK or rate reading. A
+   lone control frame is no burst.
 2. DATA members of the call (data key, this epoch) go to `ArqReceiver::receive`; a duplicate still
    proves the rung. `decoded_at` is the settled shape's rung if any DATA member decoded.
 3. Exactly once per closed burst: `e = RungCommander::burst(chirp_air, mark, decoded_at)`.
