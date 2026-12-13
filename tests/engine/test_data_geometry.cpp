@@ -60,7 +60,7 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
     constexpr SampleTime kSender = 4800;
     constexpr SampleTime kAcker = 9600;
     const SampleTime ready = kSender + 480 + tx::renderedAckSamples() + kAcker + 480;
-    const SampleTime decided = kSender + 2 * 480 + 72000 +
+    const SampleTime decided = kSender + SampleTime{2} * 480 + 72000 +
                                static_cast<SampleTime>(tx::kAckLeadSamples) + (tx::ackEndOfSync(0));
     CHECK(ready == 91136 && decided == 153536);
     CHECK(engine::turnSamples(kRung1, kSender, kAcker) == 550144 + decided);

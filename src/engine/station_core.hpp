@@ -58,10 +58,21 @@ enum class StationEventKind : std::uint8_t {
     TransferFailed,
     // The sender's verdict on each ACK window of its transfer (monitoring, sweeps: the ACK's loss
     // rate). frame_kind: a word decoded in the window or not; ack_answered: it answered the burst
-    // (decoded, accepted under the call's key, usable by ARQ). evidence: start (the ACK's start as
-    // timed; 0 with nothing decoded in a window set too late to search, a fault), carrier_snr_db
-    // and chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
+    // (decoded, accepted under the call's key, usable by ARQ). evidence: start (the ACK's timed
+    // sync start in the capture stream, not the rendered audio's; 0 with carrier_snr_db -inf for a
+    // window set too late to search, a local fault, no RF reading), carrier_snr_db and
+    // chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
     AckHeard,
+};
+
+// Why a transfer failed (TransferFailed's transfer_end; None on every other event), each end its
+// own: a sweep classifies on it rather than on event timings.
+enum class TransferEnd : std::uint8_t {
+    None,
+    SendsSpent,  // the sender: a frame went kMaxSends times unacknowledged (link's ArqSender)
+    NoProgress,  // the sender: kMaxBurstsWithoutProgress answered bursts, no frame newly acked
+    LinkLost,    // either end: nothing from the peer for kLinkLostSamples (signal starts, strict >)
+    FileCorrupt,  // the receiver: the assembled file failed its check
 };
 
 struct StationEvent {
@@ -73,7 +84,8 @@ struct StationEvent {
     rx::RxEventKind frame_kind;
     Modulation modulation;
     rx::FrameEvidence evidence;
-    bool ack_answered;  // AckHeard's
+    bool ack_answered;         // AckHeard's
+    TransferEnd transfer_end;  // TransferFailed's
 };
 
 // How late after its not_before this station's answer can start its chirp on the air, at worst,

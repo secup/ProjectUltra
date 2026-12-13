@@ -24,8 +24,8 @@ using namespace ultra;
 
 namespace {
 
-const wire::StationHash kA{0x1234};  // the caller, sending the file
-const wire::StationHash kB{0x5678};  // the answerer
+constexpr wire::StationHash kA{0x1234};  // the caller, sending the file
+constexpr wire::StationHash kB{0x5678};  // the answerer
 constexpr std::uint16_t kSeq = 77;
 constexpr SampleTime kLatency = 300;
 
@@ -107,7 +107,7 @@ ULTRA_TEST(aFrameOfAnotherEpochIsNoEvidence) {
 }
 
 ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {
-    engine::DataReceiver receiver(answererSetup(), kB);
+    const engine::DataReceiver receiver(answererSetup(), kB);
     const rx::Expectation expected = receiver.expectation();
     const std::vector<std::uint8_t> payload(10, 1);
     CHECK(expected.accepts(dataBlock(3, payload)));

@@ -56,6 +56,11 @@ class DataReceiver {
     // key), the burst each mark names, and every robust shape for a sender that stepped down.
     rx::Expectation expectation() const;
 
+    // A burst being read (its chirp heard, not yet closed): when its sender surely hears again,
+    // from its start plus the longest robust burst, its deaf-after and the guard; else 0. For a
+    // hang-up that cannot wait for the burst to close (Codex on f6541dd6).
+    SampleTime openBurstAnswerBound(SampleTime input_latency) const;
+
     link::FileAssembler::Status status() const { return file_.status(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
 

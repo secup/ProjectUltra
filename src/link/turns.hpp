@@ -59,6 +59,9 @@ class SenderTurns {
     // plus `ack_samples`) plus the peer's deaf-after and the guard. For a teardown that cannot
     // wait for the window (Codex on 2af05a14).
     SampleTime peerFreeBound(SampleTime ack_samples) const;
+    // A burst planned (next) whose end is not yet known (sent): no bound on its answer exists yet.
+    bool awaitingEnd() const { return arq_.awaitingAck() && !window_; }
+    const PeerTiming& timing() const { return timing_; }
 
     // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and W, peak
     // control's tail included, the same end the receiver keys from (RungCommander's BurstLength).

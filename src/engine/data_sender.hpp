@@ -42,6 +42,8 @@ class DataSender {
     SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }
     // When the peer surely hears again, an answer still on its way included.
     SampleTime peerFreeBound() const;
+    bool awaitingEnd() const { return turns_->awaitingEnd(); }
+    const link::PeerTiming& timing() const { return turns_->timing(); }
 
     // The burst's key-down report (its frames' end on the air): the window rx's AckReceiver
     // searches, in stream positions (`input_latency` later than the air), with the peer's CFO
@@ -55,6 +57,11 @@ class DataSender {
 
     bool done() const { return arq_.done(); }
     bool failed() const { return arq_.failed(); }
+    // Failed on no progress (rather than a frame's sends spent): ArqSender fails on it the moment
+    // the count reaches its bound, and on spent sends only at a later plan.
+    bool withoutProgress() const {
+        return arq_.burstsWithoutProgress() >= link::kMaxBurstsWithoutProgress;
+    }
     std::uint16_t base() const { return arq_.base(); }
 
    private:

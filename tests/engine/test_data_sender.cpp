@@ -25,8 +25,8 @@ using namespace ultra;
 
 namespace {
 
-const wire::StationHash kA{0x1234};
-const wire::StationHash kB{0x5678};
+constexpr wire::StationHash kA{0x1234};
+constexpr wire::StationHash kB{0x5678};
 constexpr std::uint16_t kSeq = 77;
 constexpr SampleTime kFreeAt = 600000;
 
