@@ -57,6 +57,8 @@ what the receiver and the sender know on the air (review on #120):
 - **Header:** seq (16 bits, from 0 each call), the move epoch, `epoch_rebase` on a frame whose seq
   is the sender's window base after an epoch change, `partial` on the stream's last frame. No
   slot index, count or turn flag (wire's #118 header loses them in a follow-up).
+- **The first burst** keys no earlier than the peer hears again after its ConnectAck
+  (`session::CallControl::peerFreeAt`: its end, its announced deaf-after, the guard).
 - **not_before:** after an ACK, `link::replyNotBefore(ack_end, d_receiver)`. After a missing ACK,
   the later of the window's decision and `replyNotBefore(window.latest + L_ack, d_receiver)`,
   `L_ack` the ACK's length: an ACK sent at the latest start may have failed its check, and its
@@ -74,9 +76,10 @@ what the receiver and the sender know on the air (review on #120):
   the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
   The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
 - **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
-- **When:** `e` = the burst's chirp end + `W` frames of the rung its chirp's mark names, the
-  same number on both ends (the receiver from its chirp's evidence, the sender from its own
-  burst). The receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the
+- **When:** `e` = the burst's chirp start + tx's full air length for its rung's shape and `W`
+  (peak control's tail included), the same number on both ends: the sender's is its own burst's
+  end, the receiver's comes from its chirp's evidence (`link::RungCommander::burst`). A burst
+  whose rung is unproven (Rung changes) answers from the later of its two possible ends. The receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the
   deaf-after the sender announced, within `kMaxAnswerLateness` after that.
 - **The sender's window:** `link::replyWindow(e, d_me)` =
   `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
@@ -128,9 +131,15 @@ whenever the chirp is found, at no air cost):
   burst's most robust part, so a burst whose chirp is found and whose members all fail lets the
   receiver command the drop itself; one whose chirp is lost would gain nothing from a lower rung.
 - **One command outstanding.** The receiver holds {current, commanded} as {same mark, flipped
-  mark}, so each burst's mark names its geometry before anything decodes. Every ACK repeats the
-  outstanding command until a mark shows it applied; only then may the receiver command again.
-- **A mark it does not expect** (a misread, a stale sender) is not answered.
+  mark}, so each burst's mark names its likely rung before anything decodes. Every ACK repeats the
+  outstanding command until a member of this call decodes at the commanded rung; only then is it
+  settled and may the receiver command again.
+- **A mark alone settles nothing** (Codex on #123): while a command is outstanding both marks are
+  legal, and one misread or foreign chirp (a bare chirp has no address) must not strand the
+  sender's real retries at the old mark. A member's CRC is sealed with the call's key, so it is
+  the evidence; with none decoded while a command is outstanding the ACK keys from the later of
+  the two ends, never over data.
+- **A flipped mark with no command outstanding** (a misread, a stale sender) is not answered.
 - **Each call starts at mark 0** and the call's first rung.
 
 ## Built (#123)
