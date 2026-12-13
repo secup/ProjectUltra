@@ -388,6 +388,18 @@ clock ratio) and the CFO.
   wideband, +-10.7 Hz at 500 Hz, unwrapped against the coarse CFO; the pilots' slope refines it. They are removed by the `ResidualCfo` rule DPSK uses; the frame is then
   demodulated again at the corrected CFO, so the inter-carrier interference goes too. Measured
   per frame and reported; the tracker's certification rules are sync's.
+  - **The pair's fit is weighted by each carrier's noise** (`readLts`). The plain sum of
+    y1 conj(y0) is the maximum-ratio fit only where the noise is flat: a carrier of QRM 40 dB
+    over the noise has a product of the QRM's size and random phase, which outweighs the whole
+    band's coherent sum, and the de-rotation then cancels every carrier's channel reading (its
+    estimate's error rose 130 times wideband, 290 times at 500 Hz, ITU Good at 15 dB). The fit
+    weights each carrier by 1 / its noise (the products' maximum-ratio weight at high SNR),
+    read from the previous fit's difference (`noisePerCarrier`), until the weights repeat (at
+    most `kLtsFits`, 4). The first fit cannot use a noise reading: one wrong fit inflates every
+    carrier's difference until the QRM carrier no longer stands out. It bounds each carrier's
+    say instead, its product over its pair's power, |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2: no
+    carrier counts for more than one. A flat reading then gives equal weights and the plain fit,
+    as before.
 
 ### Channel estimate
 
@@ -459,7 +471,24 @@ its true error on ITU Good at 25 dB.
   symbols) has no reading, and the prior stands.
 - **Frequency correlation:** a uniform delay profile with the channel's RMS delay spread,
   width W = sqrt(12) sigma_tau, R_f(df) = sinc(df W), centred on the frame's mean delay. The
-  LTS's phase slope across carriers is removed before interpolating and restored after. The RMS
+  LTS's phase slope across carriers is removed before interpolating and restored after. The
+  slope's sum of H_c conj(H_(c-1)) weights each step by the channel's power there (the
+  power-weighted mean delay) and each product read through noise by its LMMSE share of signal
+  under the frame's prior, P^2 / ((P + N_c / 2)(P + N_(c-1) / 2)): 1 where the noise is flat,
+  and a carrier of QRM turns the slope no more than its signal does.
+- **The prior's power P:** the frame's mean channel power per cell, from every observation's
+  power less its noise. Each is an unbiased reading of P with spread P + noise (exponential), so
+  they are weighted by 1 / (P + noise)^2 (the exponential likelihood's scoring step, iterated
+  from the plain mean): equal weights where the noise is flat. In the plain mean one carrier of
+  QRM made P 0 in some frames, and an estimate of no channel.
+  - Test (`tests/phy/test_ofdm_estimate.cpp`, aCarrierOfQrmLeavesTheOthersEstimated): a carrier
+    of QRM 40 dB over the noise, on ITU Good at 15 dB, 20 frames, both geometries; the other
+    carriers' estimate error (the QRM carrier and its neighbours not scored) is 1.01 times
+    wideband and 1.14 times at 500 Hz the same frames' without it, and is what it says (-0.01,
+    -0.06 dB on the soft bits' scale). Each part is needed (wideband, 500 Hz): with none of them
+    131 and 288 times; the weighted power and slope alone 8.6 and 44; with the noise-weighted fit
+    but no bounded first fit 4.7 and 5.9; the whole fit with the plain power and slope 168 and
+    160. The RMS
   spread comes per frame from the LTS's correlation across carriers at lags of one or more
   (noise-free: 1 - R_f(df) = 2 pi^2 sigma_tau^2 df^2 for small df). W is a correlation width, not
   a delay limit, and is not capped at the CP. Two equal paths tau apart (ITU's channels) have

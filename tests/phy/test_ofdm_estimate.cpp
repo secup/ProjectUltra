@@ -41,8 +41,10 @@ struct Score {
 
 // One frame's errors added to `score`: against the absolute target K H, and against the target
 // fitted with one complex gain (which hides a common gain or phase error; printed alongside).
+// Carriers within one of `skip` (a QRM carrier) are left out of the errors.
 void addFrame(const ChannelEstimate& estimate, const Trial& trial,
-              std::span<const std::complex<double>> factor, Score& score) {
+              std::span<const std::complex<double>> factor, Score& score,
+              std::optional<std::size_t> skip = std::nullopt) {
     const std::size_t carriers = factor.size();
     std::complex<double> cross = 0.0;
     double truth_power = 0.0;
@@ -52,6 +54,8 @@ void addFrame(const ChannelEstimate& estimate, const Trial& trial,
     }
     const std::complex<double> common = cross / truth_power;
     for (std::size_t i = 0; i < estimate.h.size(); ++i) {
+        const std::size_t carrier = i % carriers;
+        if (skip && carrier + 1 >= *skip && carrier <= *skip + 1) continue;
         const std::complex<double> h(estimate.h[i]);
         score.true_error +=
             std::norm(h - factor[i % carriers] * trial.truth[i]) / trial.noise_per_bin;
@@ -74,14 +78,31 @@ double backoffFor(const OfdmGeometry& g, const Case& c) {
     return std::floor((static_cast<double>(g.cp_samples) - tau) / 2.0);
 }
 
+// A narrowband interferer on one carrier: `power` more noise in every cell of it, LTS included,
+// and in that carrier's noise reading.
+struct Qrm {
+    std::size_t carrier;
+    double power;  // over the noise per bin
+    std::uint64_t seed;
+};
+
 // The frame's estimate, from the noise a receiver's reading would hold.
 ChannelEstimate estimateOf(const OfdmTables& tables, const Case& c, const Trial& trial,
-                           OfdmFrontEnd& front_end) {
+                           OfdmFrontEnd& front_end, std::optional<Qrm> qrm = std::nullopt) {
     const OfdmGeometry& g = tables.shape.geometry;
     OfdmCells read;
     front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), read);
+    std::vector<double> noise(g.carriers, noiseReading(g, c, trial.noise_per_bin));
+    if (qrm) {
+        sim::Random random(qrm->seed);
+        const double amplitude = std::sqrt(qrm->power * trial.noise_per_bin);
+        for (std::size_t s = 0; s < read.symbols(); ++s) {
+            dsp::Complex& cell = read.y[s * g.carriers + qrm->carrier];
+            cell += dsp::Complex(amplitude * random.complexGaussian());
+        }
+        noise[qrm->carrier] += qrm->power * trial.noise_per_bin;
+    }
     const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
-    const std::vector<double> noise(g.carriers, noiseReading(g, c, trial.noise_per_bin));
     ChannelEstimate estimate;
     estimateChannel(tables, read,
                     {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride},
@@ -166,6 +187,43 @@ ULTRA_TEST(theTargetSeesAnEstimatesCommonGainAndPhase) {
         "(expected %.2f), the fitted %.3f\n",
         rise, expected, (turned.fitted_error - plain.fitted_error) / plain.cells);
     CHECK(std::abs(rise / expected - 1.0) < 0.1);
+}
+
+// A carrier of QRM 40 dB over the noise (a strong carrier inside the band, its noise read on its
+// own: noisePerCarrier) costs the other carriers' estimates little: on ITU Good at 15 dB their
+// error stays within 25 % of the same frames' without it and is what it says (within 1 dB on the
+// soft bits' scale). The QRM carrier and its neighbours are not scored.
+ULTRA_TEST(aCarrierOfQrmLeavesTheOthersEstimated) {
+    const Case& c = kOfdmCases[1];
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+        const OfdmTables tables = qpskTables(g);
+        const double backoff = backoffFor(g, c);
+        const std::vector<std::complex<double>> factor = test::readFactor(tables, backoff);
+        OfdmFrontEnd front_end(g);
+        const std::size_t carrier = g.carriers / 3;
+        Score clean;
+        Score loud;
+        for (int frame = 1; frame <= kFrames; ++frame) {
+            const Trial trial =
+                runTrial(tables, c, 15.0, backoff, 500 + static_cast<std::uint64_t>(frame));
+            const Qrm qrm{.carrier = carrier,
+                          .power = powerRatioFromDb(40.0),
+                          .seed = 700 + static_cast<std::uint64_t>(frame)};
+            addFrame(estimateOf(tables, c, trial, front_end), trial, factor, clean, carrier);
+            addFrame(estimateOf(tables, c, trial, front_end, qrm), trial, factor, loud, carrier);
+        }
+        const double reading = noiseReading(g, c, 1.0);
+        const double rise = loud.true_error / clean.true_error;
+        const double scale_db = 10.0 * std::log10((reading + loud.predicted_error / loud.cells) /
+                                                  (reading + loud.true_error / loud.cells));
+        std::printf(
+            "QRM 40 dB on carrier %zu of %zu: the others' true error %.3f -> %.3f of the noise "
+            "(x%.2f), predicted %.3f, noise plus error %+.2f dB\n",
+            carrier, g.carriers, clean.true_error / clean.cells, loud.true_error / loud.cells, rise,
+            loud.predicted_error / loud.cells, scale_db);
+        CHECK(rise < 1.25);
+        CHECK(std::abs(scale_db) < 1.0);
+    }
 }
 
 ULTRA_TEST(theChannelEstimateOnAwgnIsWhatItSays) {
