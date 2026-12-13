@@ -79,12 +79,20 @@ std::vector<dsp::Complex> ltsCells(const OfdmGeometry& geometry);
 // LTS's phases minimise.
 double envelopeCrest(const OfdmGeometry& geometry, std::span<const dsp::Complex> cells);
 
+// Each data symbol's cells by role, symbol-major: a pilot, a spare cell (known, after the air
+// bits) or the index of the data cell, in air-bit order.
+inline constexpr std::int32_t kPilotCell = -1;
+inline constexpr std::int32_t kSpareCell = -2;
+
+std::vector<std::int32_t> cellRoles(const OfdmShape& shape);
+
 // A frame's tables, built once per session configuration: its shape, its data cells'
-// constellation and its LTS cells.
+// constellation, its LTS cells and its cells' roles.
 struct OfdmTables {
     OfdmShape shape;
     Constellation constellation;
     std::vector<dsp::Complex> lts;
+    std::vector<std::int32_t> roles;
 };
 
 OfdmTables ofdmTables(const OfdmShape& shape);

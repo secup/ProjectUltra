@@ -74,4 +74,51 @@ struct LtsReading {
 
 LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride);
 
+// The channel model the interpolation assumes: ITU-R F.1487's Gaussian Doppler spectrum of two-
+// sigma spread doppler_hz, R_t(dt) = exp(-(pi s dt)^2 / 2), and about the frame's mean delay a
+// uniform delay profile of the channel's RMS delay spread, width W = sqrt(12) delay_rms_s,
+// R_f(df) = sinc(df W). Each is its reading's upper bound, or the design channel's before a
+// reading resolves. The RMS, not the paths' span: two equal paths tau apart (ITU's channels) need
+// W = sqrt(3) tau, and W = tau left the estimate 2-10 times its own error figure
+// (docs/design/phy.md).
+struct ChannelPrior {
+    double doppler_hz;
+    double delay_rms_s;
+};
+
+// ITU Poor: 1 Hz, two equal paths 2 ms apart.
+inline constexpr ChannelPrior kDesignChannel{.doppler_hz = 1.0, .delay_rms_s = 0.001};
+
+// The observations each cell's estimate draws on, the ones the model correlates most with it: a
+// CPU budget, a Cholesky of this size per cell (6 ms a 653 ms wideband frame on an M-series Mac).
+// 16 and 24 left 20-60 % more error at 25 dB on ITU Moderate and Poor; 32 is within 10 % of 24
+// on every channel at 10 dB.
+inline constexpr std::size_t kEstimateObservations = 32;
+
+// What the estimate needs besides the frame's cells: the LTS reading, each carrier's noise per
+// bin, the prior and the stride in samples.
+struct ChannelInputs {
+    const LtsReading* lts;
+    std::span<const double> noise;
+    ChannelPrior prior;
+    double stride;
+    std::size_t observations = kEstimateObservations;
+};
+
+// The channel at every cell of the data symbols (symbol-major, one per carrier) and the error
+// variance of each estimate, the Wiener formula's P - w^T r, for the soft bits.
+struct ChannelEstimate {
+    std::vector<dsp::Complex> h;
+    std::vector<double> error;
+    double power = 0.0;         // the frame's mean channel power per cell, the prior's P
+    double mean_delay_s = 0.0;  // removed before the interpolation and restored after
+};
+
+// Two-sided Wiener interpolation over the frame, time and frequency together, from the LTS pair's
+// mean and every heard pilot and spare cell. Joint, not one axis after the other: a separable
+// estimate's second stage takes the first stage's errors as independent across carriers, which
+// they are not on a fading channel, and reported a fraction of its true error.
+void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
+                     ChannelEstimate& estimate);
+
 }  // namespace ultra::phy

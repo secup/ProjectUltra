@@ -83,10 +83,31 @@ double envelopeCrest(const OfdmGeometry& geometry, std::span<const dsp::Complex>
     return peak / (power / static_cast<double>(length));
 }
 
+std::vector<std::int32_t> cellRoles(const OfdmShape& shape) {
+    const auto bits = static_cast<std::size_t>(bitsPerSymbol(shape.modulation));
+    const std::size_t symbols = dataSymbols(shape);
+    std::vector<std::int32_t> roles(symbols * shape.geometry.carriers);
+    std::size_t next = 0;
+    for (std::size_t s = 0; s < symbols; ++s) {
+        for (std::size_t c = 0; c < shape.geometry.carriers; ++c) {
+            std::int32_t& role = roles[s * shape.geometry.carriers + c];
+            if (isPilot(shape, s, c)) {
+                role = kPilotCell;
+            } else if (next * bits >= shape.air_bits) {
+                role = kSpareCell;
+            } else {
+                role = static_cast<std::int32_t>(next++);
+            }
+        }
+    }
+    return roles;
+}
+
 OfdmTables ofdmTables(const OfdmShape& shape) {
     return {.shape = shape,
             .constellation = constellationOf(shape.modulation),
-            .lts = ltsCells(shape.geometry)};
+            .lts = ltsCells(shape.geometry),
+            .roles = cellRoles(shape)};
 }
 
 void ofdmModulate(const OfdmTables& tables, std::span<const std::uint8_t> air, double rms,
