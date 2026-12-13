@@ -59,8 +59,10 @@ what the receiver and the sender know on the air (review on #120):
   slot index, count or turn flag (wire's #118 header loses them in a follow-up).
 - **not_before:** after an ACK, `link::replyNotBefore(ack_end, d_receiver)`; after a missing ACK,
   the ACK window's decision, since by then nothing of the receiver's can still be on the air.
-- **rx's expectation:** set when the acceptance changes (Connected, a new call), never per burst,
-  so rx's epoch holds across the transfer and its copies join.
+- **rx's expectation:** set when the acceptance changes (Connected, a new call) and at a rung
+  change (the member shape and `W` live in it), never per burst, so rx's epoch holds across the
+  transfer and its copies join. A rung change's new epoch costs nothing: copies join only within
+  one shape.
 
 ## The tone ACK
 
