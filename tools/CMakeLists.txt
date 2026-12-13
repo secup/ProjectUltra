@@ -38,7 +38,7 @@ ultra_apply_standards(ofdm_fer)
 add_test(NAME ofdm_fer_smoke COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
                                      --jobs 2 --require-fer 0.01)
 add_test(NAME ofdm_fer_refuses_a_robust_rung COMMAND ofdm_fer --rung 1 --snr-db 12)
-# A pilot spacing of 1 is refused (every cell a pilot); 0 (v1's rule), 2 and 32 run.
+# A pilot spacing of 1 is refused (every cell a pilot); 0 (the geometry's own), 2 and 32 run.
 add_test(NAME ofdm_fer_refuses_pilot_spacing_1 COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
                                                --pilot-spacing 1)
 # Both refusals are the command line's (exit 2, the usage line), not a failure inside a run.
@@ -47,6 +47,20 @@ set_tests_properties(ofdm_fer_refuses_a_robust_rung ofdm_fer_refuses_pilot_spaci
 foreach(d IN ITEMS 0 2 32)
   add_test(NAME ofdm_fer_pilot_spacing_${d} COMMAND ofdm_fer --rung 5 --snr-db 30 --frames 1
                                                     --pilot-spacing ${d} --require-fer 0.5)
+endforeach()
+# The d a row reports: the geometry's own (phy::pilotSpacing) without --pilot-spacing, 8 wideband
+# (64QAM R3/4) and 6 at 500 Hz (QPSK R1/2), and an explicit 5 when given.
+foreach(case IN ITEMS wide:13:0:8 narrow:5:0:6 wide:5:5:5)
+  string(REPLACE ":" ";" fields ${case})
+  list(GET fields 0 geometry)
+  list(GET fields 1 rung)
+  list(GET fields 2 asked)
+  list(GET fields 3 d)
+  add_test(NAME ofdm_fer_reports_d_${geometry}_${rung}_${asked}
+           COMMAND ofdm_fer --rung ${rung} --snr-db 30 --frames 1 --geometry ${geometry}
+                    --pilot-spacing ${asked})
+  set_tests_properties(ofdm_fer_reports_d_${geometry}_${rung}_${asked} PROPERTIES
+                       PASS_REGULAR_EXPRESSION "\\| design \\| ${d} \\|")
 endforeach()
 
 # The tone ACK through the modem's own receiver: FER over the window, and noise's false acceptances.

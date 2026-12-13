@@ -290,23 +290,66 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
   (mean power 20, against the 4 x 8 rectangle's 26, 1.1 dB) or the rectangle (exactly Gray). The
   one with the higher BICM mutual information at R2/3 is kept, computed in a test.
 
-### Pilot spacing d, derived per rung and geometry
+### Pilot spacing d: one per geometry, measured, provisional
 
-The spacing d maximises (1 - 1/d) I(eta / (1 + eta eps(d))):
+d = 8 wideband and 6 at 500 Hz, on every rung: `pilotSpacing(geometry, rung)`, constexpr, and
+`ofdmShape(geometry, rung, air_bits)`, the one place link and phy build a frame's shape. The
+receiver must know d from the frame, so d is wire-visible; a test pins both values, and the
+measurement below is their derivation.
 
-- I is the constellation's BICM mutual information per cell.
-- eta is the SNR at which I equals the rung's coded bits per cell, from the same function.
-- eps(d) is the Wiener error variance (below) on the design channel (2 ms, 1 Hz) at that noise.
+- **The analytic derivation is optimistic.** The design asked d to maximise
+  (1 - 1/d) I(eta / (1 + eta eps(d))), with I the constellation's BICM information per cell, eta
+  the SNR at which I equals the rung's coded bits per cell and eps(d) the Wiener error on the
+  design channel (2 ms, 1 Hz) at that noise and ICI. With the model's own eps it picks d = 11-15
+  wideband and 8-14 at 500 Hz. But the model under-reports its error on the two-path channel
+  (Channel estimate: 0.42 of the truth on Poor at 25 dB), and eta is the AWGN point, below a
+  fading channel's. Larger d also leaves less margin for a channel faster than the design's.
+- **Measured instead** (`ofdm_fer --pilot-spacing d`, 200 frames a point, ITU Poor, the design
+  prior). 50 % FER Es/N0 in dB, then goodput (1 - 1/d)(1 - FER) near it:
 
-The pilots' share is the cost; the estimate's error, which acts as noise, is the gain.
-- Low rates are noise-limited, so they want more pilots to average.
-- Dense rungs are interpolation-limited.
-- The 500 Hz symbol is twice as long, so its revisit is twice as far apart.
+  | geometry | rung | d = 4 | 5 | 6 | 8 | 10 | 11 | 15 |
+  | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | wide | QPSK R1/4 | -0.69 | -0.55 | -0.55 | -0.42 | | | |
+  | wide | QPSK R1/2 | | 3.52 | | 3.65 | | 3.81 | 3.97 |
+  | wide | 16QAM R2/3 | | 11.98 | | 12.15 | | 12.33 | 12.69 |
+  | wide | 64QAM R3/4 | | 19.36 | | 19.48 | | 19.91 | 21.56 |
+  | 500 Hz | QPSK R1/2 | 3.65 | 3.62 | 3.67 | 3.81 | 4.01 | | |
+  | 500 Hz | 16QAM R2/3 | 12.12 | 12.15 | 12.14 | 12.54 | 13.29 | | |
+  | 500 Hz | 64QAM R3/4 | 19.54 | 19.63 | 19.70 | 20.46 | — | | |
 
-v1 found d = 5 at R1/4 and dense R3/4 and 8 elsewhere by measurement. The derivation must explain
-that, or the measurement says why not. The receiver must know d from the rung, so d is
-wire-visible. The derived values are therefore frozen in phy's rung table, and a test pins them
-to the derivation: a change to the derivation cannot silently change the wire.
+  - Wideband, 5 against 8 costs 0.1-0.15 dB, and 8 sends the 2592 cells in 53 symbols with the
+    LTS against 57 (7.55 % more error-free rate, not the pilot share's 9.375 %): 8 had the higher
+    goodput at the SNRs measured, R1/4 included (v1's d = 5 there does not carry to this
+    estimator, though R1/4 moves 0.27 dB from 4 to 8). 11 and 15 lose on the dense rungs (64QAM
+    R3/4: 0.43 and 2.1 dB). On ITU Good every d from 5 to 15 lies within 0.3 dB.
+  - At 500 Hz a symbol lasts twice as long, so the same d revisits a carrier half as often:
+    wideband d = 8 every 187 ms, 500 Hz 4 every 187 ms, 6 every 280 ms, 8 every 373 ms. 8 costs
+    0.4-0.8 dB on the dense rungs; 4, 5 and 6 measure alike. 6 sends the cells in 151 symbols
+    against 8's 144: where 6 runs at 10 % FER, 8 breaks even at 14.2 %. The goodput at 16QAM
+    R2/3, 12 dB (0.375 against 0.280) is a local win on the steep part of the curve, not
+    evidence about the reliable side. The dash: 64QAM R3/4 at d = 10 never fell to 50 % up to
+    24 dB, the top of that sweep.
+  - One d per geometry: no rung gains more than ~0.2 dB from a d of its own; 500 Hz R1/4 is not
+    measured.
+- **Provisional**: the displayed shifts are 2.08 dB on wide 64QAM R3/4 for d = 15 against 8,
+  and 0.40 and 0.76 dB on 500 Hz 16QAM R2/3 and 64QAM R3/4 for d = 8 against 6; the 0.1-0.2 dB ones
+  are not resolved. Their uncertainty depends on each curve's local slope and on the paired
+  outcomes. Illustratively, for independent arms of 200 frames and a curve falling 0.20 of FER a
+  dB at its crossing (one-point linearisation), a 50 % crossing's 95 % half-width is ~0.35 dB,
+  ~0.5 dB between two curves; at 0.10 a dB, twice that. Pairing (the same seeds) can improve on
+  that when the arms' outcomes are positively correlated: seeds that decode alike in both add
+  nothing to the difference at that common SNR, though the crossings can still move where the
+  curves' local slopes differ.
+  Before d is frozen for the wire:
+  - score each d at common SNRs where the rung runs (its ~10 % FER region), as information
+    bits x P(decode) / the frame's exact duration: frame lengths are quantised (2592 cells
+    wideband: d = 5 57 symbols with the LTS, 8 53, 9 52, 10 and 11 51, 12 and 15 50), so 9,
+    10 and 12 are the candidates beside 8; where d = 8 runs at 10 % FER, 11 breaks even at
+    ~13.4 %;
+  - per-frame outcomes on paired seeds across d (discordant frames each way, resampled), held-out
+    seeds to confirm;
+  - Moderate and every rung, and the rule: Good and Moderate held, a floor on Poor, then the
+    throughput over a stated channel/SNR mix (and whether the winner changes with the mix).
 
 ### Demodulation
 
@@ -474,7 +517,8 @@ Per data cell: y, H^ and v = sigma^2 + delta |H^|^2 + eps, at unit mean cell pow
 ### Measured (FER, the decode chain)
 
 `tools/ofdm_fer` (docs/design/tools.md): v1's production frame (2592 data cells), fec's turbo
-code, the whole OFDM receiver; 100 frames a point, 2 dB steps, seed 1. Per-carrier Es/N0 at 50 %
+code, the whole OFDM receiver; 100 frames a point, 2 dB steps, seed 1; pilot spacing by v1's rule
+(5 at R1/4 and the dense R3/4, else 8), measured before d was frozen. Per-carrier Es/N0 at 50 %
 FER (logit-interpolated, about +-0.3 dB), with the design channel's prior (as before a reading
 resolves):
 
@@ -504,7 +548,9 @@ resolves):
   observed: 0 of 100 frames lost at 28 dB on every rung (each a 95 % upper bound of 3.7 %). At 500 Hz on Good, v1's spacing was +7.2 (8PSK R2/3), +10.8 (16QAM
   R2/3), +21.8 (64QAM R3/4); here +6.4, +8.3, +15.3.
 - **Poor** decodes every rung, 64QAM R3/4 at 19.3 dB; v1 ran QPSK R1/2 at 15 dB there. The CP
-  holds Poor's 2 ms. 500 Hz on Poor is not measured yet.
+  holds Poor's 2 ms. This sweep omitted 500 Hz on Poor; the pilot-spacing measurement (Pilot
+  spacing d, 200 frames a point) has it at d = 6: QPSK R1/2 3.7, 16QAM R2/3 12.1, 64QAM R3/4
+  19.7 dB.
 - **Tails:** a flat 500 Hz channel on Good is an outage (64QAM R3/4 still loses 5 % at 26 dB),
   and wideband Good, two paths 0.5 ms apart, fades nearly flat across the band too (a frame lost
   at 12 dB on QPSK R1/4 decodes at 16 dB: a fade, not a floor). Moderate's 1 ms paths give the
