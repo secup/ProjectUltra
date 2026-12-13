@@ -54,8 +54,11 @@ robust receiver; OFDM members (M4) join the same steps.
     which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
     bound.
   - `clockRatio()` (M3): receiver samples per sender sample, the session's drift model as the
-    decoded burst members taught it (below, Drift); `newSession()`: a new peer, whose sound card
-    is another, so the model starts again (the engine calls it when a session opens).
+    decoded burst members taught it (below, Drift); `newSession(from)`: a new peer, whose sound
+    card is another, so the model starts again (the engine calls it when a session opens, `from`
+    the chirp of the frame that opened it). A burst whose chirp starts before `from` never teaches
+    the new model, wherever it is when the call comes: still being read (a window's empty last
+    place), or found later (Codex found an old burst's line committed after the reset).
 - `rx/member_timing.hpp` (M3): `measureFrame(analytic, reference, {first, stride, cfo_hz,
   reach})`, a decoded frame's place against its own bits modulated again: `FrameTiming {at,
   lag}`, its sender sample `at` heard `lag` samples after where it was read.
@@ -326,8 +329,12 @@ already reported, it never decreases, and it passes every frame once the stream 
 under 0.5, rms under 1) at the floors, 16-FSK -10 dB and DQPSK -2 dB, 8 seeds each; a span that
 holds no block over the search gives none.
 `tests/rx/test_receiver_drift.cpp`: through a card 200 ppm fast, one burst of three DQPSK members
-leaves the ratio at 1 and three give it within 3 ppm, every member decoded; `newSession()` forgets
-it; four bursts on ITU Good at 15 dB through no drift leave it at exactly 1.
+leaves the ratio at 1 and three give it within 3 ppm, every member decoded; `newSession` forgets
+it; four bursts on ITU Good at 15 dB through no drift leave it at exactly 1. An old peer's burst
+through a card 200 ppm slow, under a window of four, with the new session started once its third
+member is reported (its fourth place still to be read): the new peer's three bursts through a
+card 200 ppm fast give the events and bytes a fresh receiver gives, and its ratio after each
+burst within 1e-7 (fails when the old line reaches the new model).
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
 decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose
