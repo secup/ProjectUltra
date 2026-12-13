@@ -127,6 +127,15 @@ bool RobustReceiver::advanceMembers(Candidate& candidate, bool ended,
     return true;
 }
 
+// The chirp's own frame, refused: its reported attempt, carrying every shape's reading.
+void RobustReceiver::reportFirstFailed(Candidate& candidate, std::vector<RxEvent>& events) {
+    if (!candidate.best) return;
+    candidate.best->tried = std::move(candidate.tried);
+    candidate.tried.clear();
+    events.push_back(std::move(*candidate.best));
+    candidate.best.reset();
+}
+
 // While the chirp's own frame, refused as the burst's shape, waits for a longer shape (a long
 // control frame: 324 16-FSK symbols, where two DQPSK members end at 164), the later members are
 // read as they arrive. One that decodes shows the burst on the air, inside any longer frame's

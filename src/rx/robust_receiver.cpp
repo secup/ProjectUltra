@@ -273,15 +273,6 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     return true;
 }
 
-// The chirp's own frame, refused: its reported attempt, carrying every shape's reading.
-void RobustReceiver::reportFirstFailed(Candidate& candidate, std::vector<RxEvent>& events) {
-    if (!candidate.best) return;
-    candidate.best->tried = std::move(candidate.tried);
-    candidate.tried.clear();
-    events.push_back(std::move(*candidate.best));
-    candidate.best.reset();
-}
-
 void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) {
     check_.context = &candidate.expected.accepts;
     known_ = nullptr;
