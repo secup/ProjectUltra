@@ -65,6 +65,34 @@ waveform; `read` prints its readings against that. Then `frame_probe sim --snr-d
 SNR gives the simulator's prediction: the decoded counts, the SNR and the CFO should agree, and
 where they do not, the simulator (or the reading) is what is wrong.
 
+Measured (2026-12-13, the IONOS on firmware it set itself: MPG 20, CCIR Good, two paths 0.5 ms apart;
+no serial control, so the level, not the dial, set the SNR):
+
+- The truth: a 16-tone multitone at peak 0.38 played for 4 minutes before the frames, its received
+  power over the noise of the pre-roll, on our scale (PEP = peak^2 / 2, its PEP 6.77 dB over its
+  average): 26.67 dB at 0.38, so the six `frame_probe` levels (peaks 0.38 x 10^((S - 27.5) / 20))
+  sat at +5.2, -0.8, -4.8, -8.8, -12.8 and -16.8 dB. Per tone the level's std over the 4 minutes
+  was 5.54 dB (Rayleigh: 5.57).
+- Played by a Windows laptop, recorded by the Pi5, cut per level, `read` with the truth; then
+  `sim --fading good --dial-hz 0` at the same SNRs, 8 seeds (40 of each frame a level):
+
+  | frame | hardware, of 30 | simulator's expectation |
+  | --- | ---: | ---: |
+  | 16-FSK connect | 21 | 20.4 |
+  | 16-FSK control | 20 | 20.5 |
+  | DBPSK connect | 13 | 13.4 |
+  | DBPSK fast connect | 8 | 9.5 |
+  | DBPSK control | 14 | 13.4 |
+  | DQPSK control | 8 | 9.6 |
+
+  The hardware's 36 cells under the simulator's rates: deviance 78.3, Monte Carlo p = 0.84 (no
+  difference this resolves; 5 frames a cell resolve about 2 dB of a waterfall). The readings: SNR
+  within 0.1-1.3 dB of the truth, the dial within 0.26 Hz of 0. A connect ladder over the same
+  channel (`station_live`, both ends' levels stepped together) connected at -11.6 dB and failed at
+  -17, where `connect_sweep --fading good` gives 10/10 at -11 and 0/10 at -17.
+- So on this channel the simulator is the IONOS, faster and repeatable; the analog rig's remaining
+  value is what no channel model holds (sound cards, the OS's audio, clocks, real radios).
+
 ## ack_probe
 
 The tone ACK measured through the modem's own receiver (`tools/ack_probe`): phy's tones, sim's
