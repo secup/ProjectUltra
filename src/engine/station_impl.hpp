@@ -113,6 +113,10 @@ struct StationCore::Impl {
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
     void submitData(SampleTime from, SampleTime take_until, std::size_t lead_in);
     void checkLinkLost(SampleTime decided_through);
+    void linkLost(SampleTime at);
+    bool pastLinkLost(SampleTime air) const;
+    void noteEvidence(SampleTime air);
+    void hangUpCall(bool operator_command);
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
@@ -152,6 +156,7 @@ struct StationCore::Impl {
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // the receiver's file arrived: no later failure
+    bool data_heard = false;     // the receiver heard DATA of the call: a transfer is under way
     SampleTime peer_ready = 0;   // when the peer hears again, for the call's Disconnect
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
     std::uint32_t ack_turn = 0;                             // ACK windows opened

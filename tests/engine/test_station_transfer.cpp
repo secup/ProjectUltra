@@ -7,8 +7,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
+#include "audio/playout.hpp"
 #include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
@@ -51,8 +53,11 @@ struct Station {
     std::vector<float> heard = std::vector<float>(kPeriod);
     std::vector<float> played = std::vector<float>(kPeriod);
     std::vector<StationEventKind> events;
-    std::vector<SampleTime> times;  // each event's `at`
-    bool deaf_to_peer = false;      // the path from the peer is cut
+    std::vector<SampleTime> times;         // each event's `at`
+    std::vector<wire::StationHash> peers;  // each event's peer
+    int sent = 0;                          // key-downs that left the air (FrameSent)
+    int answered = 0;                      // AckHeard events whose word answered the burst
+    bool deaf_to_peer = false;             // the path from the peer is cut
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {}
@@ -82,10 +87,15 @@ struct Station {
     void poll() {
         const std::size_t n = core.poll(buffer);
         for (std::size_t i = 0; i < n; ++i)
+            sent += buffer[i].kind == StationEventKind::FrameSent ? 1 : 0;
+        for (std::size_t i = 0; i < n; ++i)
+            answered += buffer[i].kind == StationEventKind::AckHeard && buffer[i].ack_answered;
+        for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind != StationEventKind::FrameHeard &&
                 buffer[i].kind != StationEventKind::FrameSent) {
                 events.push_back(buffer[i].kind);
                 times.push_back(buffer[i].at);
+                peers.push_back(buffer[i].peer);
             }
     }
 
@@ -104,6 +114,21 @@ struct Station {
     }
 };
 
+// The keyed transmissions in a station's air: [first, last] audible samples of each.
+std::vector<std::pair<SampleTime, SampleTime>> transmissions(const Station& station) {
+    std::vector<std::pair<SampleTime, SampleTime>> spans;
+    constexpr SampleTime kGap = 4800;  // silence longer than this separates two key-downs
+    for (std::size_t i = 0; i < station.air.size(); ++i) {
+        if (station.air[i] == 0.0F) continue;
+        const auto t = static_cast<SampleTime>(i);
+        if (spans.empty() || t - spans.back().second > kGap)
+            spans.emplace_back(t, t);
+        else
+            spans.back().second = t;
+    }
+    return spans;
+}
+
 std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
     std::vector<std::uint8_t> file(bytes);
     for (std::uint8_t& byte : file)
@@ -118,6 +143,18 @@ struct Air {
     std::uint64_t noise_b;
 };
 
+// One period on both stations.
+void step(Station& a, Station& b, Air& air, double level) {
+    a.capture(b, air.at, air.noise_a, level);
+    b.capture(a, air.at, air.noise_b, level);
+    a.transmit(air.at, a.core.period(a.heard, a.played));
+    b.transmit(air.at, b.core.period(b.heard, b.played));
+    // Both cores took this period: the air moves on before any return (Codex on 2af05a14).
+    air.at += static_cast<SampleTime>(kPeriod);
+    a.poll();
+    b.poll();
+}
+
 // Runs both from where `air` left them until `done` holds with both settled, or `seconds` pass;
 // returns the seconds this run took, or -1 if it never completed. `level`: the noise's RMS at each
 // capture, the peer heard at kPathGain.
@@ -125,13 +162,9 @@ template <typename Done>
 double runUntil(Station& a, Station& b, Air& air, double seconds, double level, Done done) {
     const SampleTime start = air.at;
     const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
-    for (std::size_t p = 0; p < periods; ++p, air.at += static_cast<SampleTime>(kPeriod)) {
-        a.capture(b, air.at, air.noise_a, level);
-        b.capture(a, air.at, air.noise_b, level);
-        a.transmit(air.at, a.core.period(a.heard, a.played));
-        b.transmit(air.at, b.core.period(b.heard, b.played));
-        a.poll();
-        b.poll();
+    for (std::size_t p = 0; p < periods; ++p) {
+        step(a, b, air, level);
+        CHECK(air.at == a.core.now() && air.at == b.core.now());
         if (done() && a.core.settled() && b.core.settled())
             return static_cast<double>(air.at - start) / 48000.0;
     }
@@ -162,6 +195,10 @@ ULTRA_TEST(aFileCrossesACleanChannel) {
     CHECK(a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::TransferFailed));
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
+    // One verdict per ACK window, each answering: A keyed its bursts and its Disconnect beside the
+    // call's Connect, and B keyed its ConnectAck and one ACK a burst.
+    const std::ptrdiff_t acks = a.count(StationEventKind::AckHeard);
+    CHECK(acks >= 1 && acks == a.answered && acks == b.sent - 1);
     // A hung up once its file was acknowledged: B's call ends on A's Disconnect, well before its
     // link-lost timer could (180 s), and a received file is never a failure.
     CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
@@ -238,6 +275,115 @@ ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
     CHECK(failed < kLinkLost);
     CHECK(!a.saw(StationEventKind::FileSent));
     CHECK(a.saw(StationEventKind::Disconnected));
+}
+
+// A's Disconnect (its last transmission) must not start while B is deaf after its last one: B
+// announced a 2 s recovery (Codex on 90b2681a, 2af05a14).
+void checkDisconnectWaitsForB(const Station& a, const Station& b, SampleTime b_deaf) {
+    const std::vector<std::pair<SampleTime, SampleTime>> mine = transmissions(a);
+    const std::vector<std::pair<SampleTime, SampleTime>> theirs = transmissions(b);
+    CHECK(!mine.empty() && !theirs.empty());
+    if (mine.empty() || theirs.empty()) return;
+    const SampleTime disconnect = mine.back().first;
+    SampleTime b_last = -1;
+    for (const auto& span : theirs)
+        if (span.second < disconnect) b_last = span.second;
+    CHECK(b_last > 0 && disconnect > b_last + b_deaf);
+}
+
+StationSettings slowToHear(const char* callsign, std::uint64_t seed) {
+    StationSettings settings = settingsFor(callsign, seed);
+    settings.keying.rx_recovery = 96000;  // 2 s: a radio slow back to receive
+    return settings;
+}
+
+ULTRA_TEST(theFinalDisconnectWaitsForTheAckersRecovery) {
+    Station a(settingsFor("VE2ABC", 7));
+    Station b(slowToHear("W1AW", 8));
+    CHECK(a.core.sendFile(fileOf(150, 3)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(run(a, b, 400.0) > 0.0);
+    CHECK(a.saw(StationEventKind::FileSent) && b.saw(StationEventKind::FileReceived));
+    checkDisconnectWaitsForB(a, b, audio::deafAfterBound(b.keying, kPeriod));
+}
+
+ULTRA_TEST(anOperatorHangUpMidTransferWaitsForTheAckersRecovery) {
+    // The hang-up comes as B's first ACK leaves the air, its window still open at A.
+    Station a(settingsFor("VE2ABC", 7));
+    Station b(slowToHear("W1AW", 8));
+    Air air{0, 11, 22};
+    CHECK(a.core.sendFile(fileOf(400, 3)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    // B keys its ConnectAck, then its first ACK.
+    CHECK(runUntil(a, b, air, 200.0, kQuiet, [&] { return b.sent >= 2; }) > 0.0);
+    CHECK(a.core.hangUp());
+    (void)runUntil(a, b, air, 200.0, kQuiet, [&] { return a.saw(StationEventKind::Disconnected); });
+    (void)runUntil(a, b, air, 10.0, kQuiet, [] { return false; });  // the Disconnect on the air
+    CHECK(!a.saw(StationEventKind::FileSent));
+    checkDisconnectWaitsForB(a, b, audio::deafAfterBound(b.keying, kPeriod));
+}
+
+ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
+    // Codex on 90b2681a: the final ACK's result is due in the step that also carries a hang-up and
+    // a call to C. The same transfer run twice, identically: the first finds the period.
+    const auto transfer = [](Station& a) {
+        CHECK(a.core.sendFile(fileOf(150, 4)));
+        CHECK(a.core.call(callsignOf("W1AW")));
+    };
+    SampleTime decided = -1;
+    {
+        Station a(settingsFor("VE2ABC", 9));
+        Station b(settingsFor("W1AW", 10));
+        Air air{0, 51, 52};
+        transfer(a);
+        while (!a.saw(StationEventKind::FileSent) && air.at < 200 * 48000)
+            step(a, b, air, kQuiet);
+        CHECK(a.saw(StationEventKind::FileSent));
+        decided = air.at - static_cast<SampleTime>(kPeriod);  // the period that reported it
+    }
+    Station a(settingsFor("VE2ABC", 9));
+    Station b(settingsFor("W1AW", 10));
+    Air air{0, 51, 52};
+    transfer(a);
+    while (air.at < decided)
+        step(a, b, air, kQuiet);
+    CHECK(air.at == decided && !a.saw(StationEventKind::FileSent));
+    const int sent_before = a.sent;
+    CHECK(a.core.hangUp());
+    CHECK(a.core.call(callsignOf("K1ABC")));
+    (void)runUntil(a, b, air, 30.0, kQuiet, [] { return false; });
+    const wire::StationHash c = wire::hashCallsign(callsignOf("K1ABC"));
+    for (std::size_t i = 0; i < a.events.size(); ++i)
+        CHECK(a.peers[i] != c || a.events[i] == StationEventKind::Calling);
+    CHECK(a.count(StationEventKind::Calling) == 2 && a.count(StationEventKind::Disconnected) == 1);
+    CHECK(a.events.back() == StationEventKind::Calling && a.peers.back() == c);
+    CHECK(a.sent >= sent_before + 2);  // B's Disconnect, then C's Connect, on the air
+}
+
+ULTRA_TEST(anAnswerersLinkTimerRunsFromTheLatestAcceptedConnect) {
+    // Codex on 90b2681a: A never hears B's ConnectAck and keeps calling; B answers each retry of
+    // the call. B's call ends 180 s after the latest retry, not the first, and as no DATA came it
+    // reports no failed transfer.
+    Station a(settingsFor("VE2ABC", 11));
+    Station b(settingsFor("W1AW", 12));
+    Air air{0, 61, 62};
+    a.deaf_to_peer = true;
+    CHECK(a.core.call(callsignOf("W1AW")));
+    (void)runUntil(a, b, air, 900.0, kQuiet, [&] {
+        return a.saw(StationEventKind::CallFailed) && b.saw(StationEventKind::Disconnected);
+    });
+    CHECK(a.saw(StationEventKind::CallFailed) && b.saw(StationEventKind::Disconnected));
+    const std::vector<std::pair<SampleTime, SampleTime>> calls = transmissions(a);
+    CHECK(calls.size() >= 3);
+    if (calls.size() < 3) return;
+    // The last retry B heard before its call ended.
+    const SampleTime ended = b.timeOf(StationEventKind::Disconnected);
+    SampleTime latest = -1;
+    for (const auto& span : calls)
+        if (span.first < ended) latest = span.first;
+    CHECK(ended > calls[1].first + kLinkLost);  // the first's timer would have ended it earlier
+    CHECK(ended > latest + kLinkLost && ended < latest + kLinkLost + 5 * 48000);
+    CHECK(!b.saw(StationEventKind::TransferFailed));
 }
 
 }  // namespace ultra::engine

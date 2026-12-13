@@ -56,6 +56,12 @@ enum class StationEventKind : std::uint8_t {
     FileSent,
     FileReceived,
     TransferFailed,
+    // The sender's verdict on each ACK window of its transfer (monitoring, sweeps: the ACK's loss
+    // rate). frame_kind: a word decoded in the window or not; ack_answered: it answered the burst
+    // (decoded, accepted under the call's key, usable by ARQ). evidence: start (the ACK's start as
+    // timed; 0 with nothing decoded in a window set too late to search, a fault), carrier_snr_db
+    // and chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
+    AckHeard,
 };
 
 struct StationEvent {
@@ -67,6 +73,7 @@ struct StationEvent {
     rx::RxEventKind frame_kind;
     Modulation modulation;
     rx::FrameEvidence evidence;
+    bool ack_answered;  // AckHeard's
 };
 
 // How late after its not_before this station's answer can start its chirp on the air, at worst,

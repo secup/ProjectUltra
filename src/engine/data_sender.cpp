@@ -92,4 +92,8 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
     return turns_->acked(*word, tx::ackEndOfSync(event.start - input_latency));
 }
 
+SampleTime DataSender::peerFreeBound() const {
+    return turns_->peerFreeBound(tx::renderedAckSamples());
+}
+
 }  // namespace ultra::engine

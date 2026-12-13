@@ -148,7 +148,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first.
     dropStaleData();
-    if (data_generation) last_evidence = std::max(last_evidence, calls->lastPeerStart());
+    if (data_generation) noteEvidence(calls->lastPeerStart());
 }
 
 // One control step: key-down reports, commands, the receiver's results in their order (an event
@@ -178,7 +178,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
                 calls->call(command.to);
                 break;
             case Command::Kind::HangUp:
-                calls->hangUp();
+                hangUpCall(true);
                 break;
             case Command::Kind::TakeCalls:
             case Command::Kind::RefuseCalls:
