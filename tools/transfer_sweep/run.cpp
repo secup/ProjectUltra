@@ -141,8 +141,8 @@ TransferResult resultOf(const End& end_a, const End& end_b, const std::array<dou
     result.connected_s = end_a.connected_at < 0 ? 0.0 : airSeconds(end_a.connected_at, a_ppm);
     result.received_s = end_b.received_at < 0 ? 0.0 : airSeconds(end_b.received_at, b_ppm);
     result.sent_s = end_a.sent_at < 0 ? 0.0 : airSeconds(end_a.sent_at, a_ppm);
-    const auto seconds = [](SampleTime at, double ppm) {
-        return at < 0 ? -1.0 : airSeconds(at, ppm);
+    const auto seconds = [](SampleTime at, double card_ppm) {
+        return at < 0 ? -1.0 : airSeconds(at, card_ppm);
     };
     result.a_failed_s = seconds(end_a.failed_at, a_ppm);
     result.b_failed_s = seconds(end_b.failed_at, b_ppm);
