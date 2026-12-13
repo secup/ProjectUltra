@@ -35,6 +35,7 @@ endfunction()
 # tests run whole air sessions through the simulator, minutes each under the thread sanitizer.
 set(ULTRA_TEST_SHARDS_rx 8)
 set(ULTRA_TEST_SHARDS_engine 4)
+set(ULTRA_TEST_SHARDS_phy 8)
 
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)

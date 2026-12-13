@@ -105,6 +105,36 @@ ack_probe self-test
 - **In CI**: four ACKs at 0 dB on Good all decode over two jobs; the noise mode over four windows;
   the self-test; a misspelled option and noise given an SNR, refused.
 
+## ofdm_fer
+
+The OFDM data frame's frame error rate through the modem's own OFDM receiver (`tools/ofdm_fer`),
+the M4 gate's measurement (SPEC, M4): random information, fec's turbo encode, phy's modulator,
+sim's path and receiver, then phy's front end, LTS reading, channel estimate and soft bits into
+fec's decode, judged against the sent information. Frame f of a point runs on seed + f, whatever
+`--jobs` (threads).
+
+```
+ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
+         [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
+         [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
+```
+
+- One markdown row per rung and SNR (per-carrier Es/N0): frames decoded, the FER and its 95 %
+  Wilson interval, the mean turbo iterations, and v1's measured 50 % point on wideband ITU Good
+  where v1 has one (its in-band SNR + 0.35 dB).
+- The frame is v1's production size: 2592 data cells at every modulation (QPSK 8 x 648 air bits,
+  8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole bytes.
+- `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
+  resolves); `channel`: the profile's own. `--pilot-spacing 0` is v1's rule (5 at R1/4 and the
+  dense R3/4, else 8) until the derivation is built.
+- What it leaves out, so a row is the decode chain's ceiling, not the link's: sync (the dial is
+  removed exactly and the frame's timing is known, the window at the centre of the CP the design
+  channel leaves free), tx's peak control, and rx's noise reading (the true noise plus the
+  Doppler's ICI stands in for it).
+- `--require-fer F` exits 3 when a row's FER is F or more; a malformed command line exits 2.
+- **In CI**: QPSK R1/2 at 12 dB on Good decodes all 8 frames over two jobs; a robust rung is
+  refused.
+
 ## connect_sweep
 
 The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
@@ -193,6 +223,48 @@ half the chirp unheard, the SNR 2.5-3.5 dB low, fixed in #106).
 Around the gate (5 seeds per cell, all connected): AWGN -14 dB needs 4.2 attempts on average
 (median 94 s); AWGN -10 to +10 and Good -10 to +10 connect at the first attempt or the second;
 Moderate and Poor at 0 and 10 dB at the first.
+
+## transfer_sweep
+
+The M3 gate (SPEC, M3): a 1 KB file at -10 dB AWGN on every seed, goodput within 10 % of v1 or
+better. The same two whole stations as connect_sweep (`tools/sweep_common`: one station builder
+for both sweeps, so their radios, cards and keying cannot drift apart): A has a file queued
+(`StationCore::sendFile`, random bytes from the seed) and calls B. A run counts **only when it is
+delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
+neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A run ends once both
+ends have their verdict (A's FileSent or failure, B's FileReceived or failure; A's call failing
+ends it, nothing having reached B; a transfer A gave up on runs on to B's own verdict, its
+link-lost timer), or at the timeout. Only StationCore's public API is used:
+`sendFile`, `takeFile`, `call`, `period` (through `sim::Air`) and `poll`.
+
+```
+transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
+               [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
+               [--timeout-s 1800] [--jobs 1] [--require N]
+```
+
+The command line is read as connect_sweep's: an unknown or repeated option, an empty SNR list, a
+value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exits 2.
+
+- **Goodput** is the file's bits over A's Connected to its FileSent, on the air: the sender's
+  whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
+  (the sender's transfer timer, start to done; the receiver's first-to-last decode over-reports).
+  Each end's events are on its own card's clock, converted to the air's (`airSeconds`).
+- **The output.** One markdown row per SNR: delivered seeds; goodput median, min and max and the
+  transfer's median and max seconds (delivered runs only); the connect time's median; A's
+  key-downs (mean over every run: CONNECTs, bursts); B's frames decoded of found per modulation
+  (16-FSK, DQPSK, DBPSK), every run; B's TransferFailed count; A's ACK windows (answered,
+  decoded, all), the share A heard no ACK in (unanswered windows) and the ACK faults (a window set
+  too late to search, a decoded word that answered nothing: the call's logic, not the channel);
+  and the seeds not delivered, each with its details on stderr. A failed seed's cause is the
+  engine's own: the handshake (A's CallFailed), else the `TransferEnd` of A's TransferFailed
+  (sends spent, no progress, link lost, peer closed), else B's (link lost, file corrupt), else the
+  timeout.
+  A row short of `--require N` delivered seeds exits 3.
+- **Seeds in parallel.** `--jobs N` runs N seeds at once on threads, each its own stations and
+  air; a run is a function of its seed alone (Inline stations), so the table is the same for any
+  N.
+- **In CI.** 150 bytes at 10 dB AWGN, one seed, delivered; and a misspelled option refused.
 
 ## station_live
 

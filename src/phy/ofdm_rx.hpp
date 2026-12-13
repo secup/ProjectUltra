@@ -1,0 +1,157 @@
+#pragma once
+
+// The fast waveform's receiver (docs/design/phy.md, OFDM: Demodulation, Channel estimate, Soft
+// bits): a frame's cells read from the analytic signal, what its LTS pair says, the channel
+// estimate and the soft symbols.
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "dsp/fft.hpp"
+#include "phy/ofdm.hpp"
+
+namespace ultra::phy {
+
+// Where a frame's symbols sit in the analytic span: symbol s (the LTS pair first) starts, CP
+// included, at first + s * stride, the stride being symbolSamples at the session's clock ratio;
+// the CFO to mix them down by; and how many samples before each symbol's body its FFT window
+// opens. The window belongs in the CP the channel leaves free, at its centre:
+// backoff = (CP - tau_ext) / 2, and 0 before any delay reading (docs/design/phy.md, the
+// window's place).
+struct OfdmGridRead {
+    double first;
+    double stride;
+    double cfo_hz;
+    double backoff = 0.0;
+};
+
+// A frame's received cells, symbol-major (the LTS pair, then the data symbols), one per carrier:
+// each symbol's FFT with its window's start removed as a phase ramp, so a cell is the sent one
+// times the channel at a common phase for the whole frame. A symbol the span does not hold, or
+// whose samples are all zero (heardSymbol), is unheard and its cells are 0.
+struct OfdmCells {
+    std::size_t carriers = 0;
+    std::vector<dsp::Complex> y;
+    std::vector<std::uint8_t> heard;  // per symbol
+
+    std::size_t symbols() const { return heard.size(); }
+    dsp::Complex at(std::size_t symbol, std::size_t carrier) const {
+        return y[symbol * carriers + carrier];
+    }
+};
+
+// One geometry's FFT and window, built once and reused frame after frame.
+class OfdmFrontEnd {
+   public:
+    explicit OfdmFrontEnd(const OfdmGeometry& geometry);
+
+    // The cells of `symbols` symbols. The CFO's phase is counted from the frame's first sample.
+    void read(const OfdmGridRead& grid, std::span<const dsp::Complex> analytic, std::size_t symbols,
+              OfdmCells& cells);
+
+   private:
+    OfdmGeometry geometry_;
+    dsp::Fft fft_;
+    std::vector<dsp::Complex> work_;
+};
+
+// What the LTS pair says. Its two symbols, a stride apart, carry the same cells: their rotation
+// is the residual CFO, their mean the channel at the pair's centre, their difference the noise
+// plus the channel's own change over one stride.
+struct LtsReading {
+    bool heard = false;  // both symbols heard; nothing else is read otherwise
+    double residual_hz = 0.0;
+    double residual_sigma_hz = 0.0;  // its standard error (delta method)
+    bool significant = false;        // Rayleigh, then kResidualSignificance standard errors
+    // Per carrier, with the pair de-rotated by the reading: the mean over the LTS cell (the channel
+    // at the pair's centre, noise sigma^2 / 2) and |y1 - y0|^2 / 2, whose mean is
+    // sigma^2 + (1 - R_t(stride)) |H|^2 (the fit's lost degree of freedom restored).
+    std::vector<dsp::Complex> channel;
+    std::vector<double> difference;
+};
+
+LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride);
+
+// The channel model the interpolation assumes: ITU-R F.1487's Gaussian Doppler spectrum of two-
+// sigma spread doppler_hz, R_t(dt) = exp(-(pi s dt)^2 / 2), and about the frame's mean delay a
+// uniform delay profile of the channel's RMS delay spread, width W = sqrt(12) delay_rms_s,
+// R_f(df) = sinc(df W). Each is its reading's upper bound, or the design channel's before a
+// reading resolves. The RMS, not the paths' span: two equal paths tau apart (ITU's channels) need
+// W = sqrt(3) tau, and W = tau left the estimate 2-10 times its own error figure
+// (docs/design/phy.md).
+struct ChannelPrior {
+    double doppler_hz;
+    double delay_rms_s;
+};
+
+// ITU Poor: 1 Hz, two equal paths 2 ms apart.
+inline constexpr ChannelPrior kDesignChannel{.doppler_hz = 1.0, .delay_rms_s = 0.001};
+
+// The observations each cell's estimate draws on, the ones the model correlates most with it: a
+// CPU budget, a Cholesky of this size per cell (6 ms a 653 ms wideband frame on an M-series Mac).
+// 16 and 24 left 20-60 % more error at 25 dB on ITU Moderate and Poor; 32 is within 10 % of 24
+// on every channel at 10 dB.
+inline constexpr std::size_t kEstimateObservations = 32;
+
+// What the estimate needs besides the frame's cells: the LTS reading, each carrier's noise per
+// bin, the prior and the stride in samples.
+struct ChannelInputs {
+    const LtsReading* lts;
+    std::span<const double> noise;
+    ChannelPrior prior;
+    double stride;
+    std::size_t observations = kEstimateObservations;
+};
+
+// The channel at every cell of the data symbols (symbol-major, one per carrier) and the error
+// variance of each estimate, the Wiener formula's P - w^T r, for the soft bits.
+struct ChannelEstimate {
+    std::vector<dsp::Complex> h;
+    std::vector<double> error;
+    double power = 0.0;         // the frame's mean channel power per cell, the prior's P
+    double mean_delay_s = 0.0;  // removed before the interpolation and restored after
+};
+
+// Two-sided Wiener interpolation over the frame, time and frequency together, from the LTS pair's
+// mean and every heard pilot and spare cell. Joint, not one axis after the other: a separable
+// estimate's second stage takes the first stage's errors as independent across carriers, which
+// they are not on a fading channel, and reported a fraction of its true error.
+void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
+                     ChannelEstimate& estimate);
+
+// A frame's evidence before its bits: each data cell's matched-filter statistic
+// (constellation.hpp), by data index. Receptions of one frame add theirs (maximum-ratio combining,
+// exact for a known channel), which needs a resend to carry bit-identical cells. A cell of an
+// unheard symbol holds none (z = g = 0).
+struct OfdmSoftCells {
+    std::vector<CellStatistic> cells;
+
+    void add(const OfdmSoftCells& other);
+};
+
+// A cell's rounding, relative to its power: the receiver's float arithmetic rounds at FLT_EPSILON
+// and an FFT's error grows with log2 N, so no noise reading below this share of the power can be
+// told from arithmetic. It floors every noise the estimate and the soft bits use: a digital
+// loopback's identical LTS pair reads a noise of exactly 0, and the Wiener solve and v would
+// divide by it.
+double cellRounding(const OfdmGeometry& geometry);
+
+// What each cell's noise is made of: its carrier's noise per bin and the distortion delta, a
+// share of the cell's own power (phy.md, Channel estimate).
+struct CellNoise {
+    std::span<const double> per_carrier;
+    double distortion = 0.0;
+};
+
+// The data cells' statistics from one read: v = noise_k + delta |H^|^2 + eps per cell, at least
+// cellRounding |H^|^2; a cell with neither channel nor noise (v = 0) is an erasure (z = g = 0).
+void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
+                   const ChannelEstimate& estimate, const CellNoise& noise, OfdmSoftCells& soft);
+
+// The frame's air-bit LLRs (llrs.size() == air_bits; positive: 0). The last data cell's bits past
+// the air bits are sent as 0: its points carrying a 1 there are left out, not marginalised.
+void ofdmLlrs(const OfdmTables& tables, const OfdmSoftCells& soft, std::span<float> llrs);
+
+}  // namespace ultra::phy

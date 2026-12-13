@@ -37,6 +37,13 @@ inline bool heardSymbol(std::span<const dsp::Complex> samples) {
 // be read (Remove), or never (Keep).
 enum class ResidualCfo : std::uint8_t { Significant, Remove, Keep };
 
+// Two-sided 0.27 %: the significance a residual CFO must reach before it moves the frame off the
+// chirp's reading (the convention sync::ClockTracker uses for its drift).
+inline constexpr double kResidualSignificance = 3.0;
+// The same 0.27 % for the phasor itself, -ln(0.0027): the normal law of its angle holds only for
+// a phasor well above its noise.
+inline constexpr double kResidualRayleigh = 5.91;
+
 // A frame's own measurement, before decoding.
 struct FrameQuality {
     double noise_per_bin;         // sigma^2, from the noise bins
