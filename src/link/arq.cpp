@@ -70,13 +70,19 @@ bool ArqSender::onAck(const wire::AckWord& word) {
     const std::size_t room = sent_ - lead;
     const std::uint32_t allowed = room >= kMaxWindow ? 0xFFFFU : (1U << room) - 1U;
     if ((word.frame_mask & 1U) != 0 || (word.frame_mask & ~allowed & 0xFFFEU) != 0) return false;
+    bool progress = false;
+    const auto acknowledge = [&](Frame& frame) {
+        progress = progress || !frame.acked;
+        frame.acked = true;
+    };
     for (std::size_t i = 0; i < lead; ++i)
-        frames_[i].acked = true;
+        acknowledge(frames_[i]);
     for (std::size_t bit = 1; bit < kMaxWindow; ++bit)
-        if ((word.frame_mask >> bit) & 1U) frames_[lead + bit].acked = true;
+        if ((word.frame_mask >> bit) & 1U) acknowledge(frames_[lead + bit]);
     retireFront();
     awaiting_ = false;
     missed_acks_ = 0;
+    answered(progress);
     return true;
 }
 
@@ -84,6 +90,12 @@ void ArqSender::onNoAck() {
     if (!awaiting_) return;
     awaiting_ = false;
     ++missed_acks_;
+    answered(false);
+}
+
+void ArqSender::answered(bool progress) {
+    without_progress_ = progress ? 0 : without_progress_ + 1;
+    if (without_progress_ >= kMaxBurstsWithoutProgress) failed_ = true;
 }
 
 const std::vector<std::uint8_t>& ArqSender::payload(std::uint16_t seq) const {
