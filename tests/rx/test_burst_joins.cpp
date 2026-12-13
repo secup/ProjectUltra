@@ -13,6 +13,7 @@
 #include "check.hpp"
 #include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
 
@@ -159,6 +160,44 @@ ULTRA_TEST(aNewSessionsFramesJoinNoEarlierReception) {
         CHECK(event.copies == 1);
 }
 
+// A 16-FSK R1/4 burst every shape refuses (-17 dB) under a receiver that also reads 16-FSK R1/2:
+// each member, the chirp's own frame too, is reported as the named burst's R1/4 shape. Reported as
+// the shape it most resembled, the chirp's own frame named either rung of the one modulation, and
+// rate dropped those named R1/2 (Codex on the rate branch).
+ULTRA_TEST(aRefusedMemberIsReportedAsTheNamedBurstsShape) {
+    const RobustShape quarter = robustDataShape(*rungOfCode(RungCode{1}));
+    const RobustShape half = robustDataShape(*rungOfCode(RungCode{2}));
+    const std::vector<RobustShape> shapes{quarter, half};
+    std::size_t reported = 0;
+    for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+        Transmission sent;
+        for (std::size_t burst = 0; burst < 2; ++burst) {
+            std::vector<std::vector<std::uint8_t>> infos;
+            infos.reserve(2);
+            for (std::size_t k = 0; k < 2; ++k)
+                infos.push_back(
+                    test::randomInfo(quarter.code.info_bits / 8, 10 * seed + 2 * burst + k));
+            test::appendMarkedBurst(sent, quarter, 1.0, infos, sync::ChirpOrder::UpDown);
+        }
+        sent.audio.resize(sent.audio.size() + 12 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+        const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -17.0, .seed = seed});
+        RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+        receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
+                                 .known = {},
+                                 .burst = BurstExpectation{.member = quarter, .members = 2}},
+                                0);
+        std::vector<RxEvent> events;
+        receiver.push(heard.audio, events);
+        receiver.finish(events);
+        for (const RxEvent& event : events) {
+            if (event.kind != RxEventKind::FrameFailed) continue;
+            ++reported;
+            CHECK(sameShape({.modulation = event.modulation, .code = event.code}, quarter));
+        }
+    }
+    CHECK(reported >= 12);
+}
+
 namespace {
 
 constexpr fec::CodeSpec kControl{.info_bits = 160, .air_bits = 648};
@@ -170,8 +209,8 @@ struct Between {
     bool data = false;
 };
 
-// A at -5.5 dB (refused alone, held), `between` at +5 dB, then A again at -5.5 dB: the events, A's
-// two last and first.
+// A at -5.5 dB (refused alone, held), `between` at +5 dB, then A again at -5.5 dB: the events,
+// A's two last and first.
 std::vector<RxEvent> aAround(Between between) {
     const RobustShape shape = dqpskData();
     const auto quiet = static_cast<float>(std::pow(10.0, -10.5 / 20.0));
@@ -220,11 +259,12 @@ bool retryJoined(const std::vector<RxEvent>& events, std::size_t between) {
 
 }  // namespace
 
-// Codex on #140: a hold aged on every chirp under a burst expectation, a decoded control frame's
-// too, which carried no copy of anything; nine of them pushed a lost member's copy out before its
-// retry. Only a burst proven its shape (a frame of it decoded at that shape) ages that shape's
-// holds: after nine control frames A's retry still joins its copy, as after nine data bursts;
-// after kMaxSends data bursts the copy is gone (a frame is sent at most kMaxSends times).
+// Codex on #140: a hold aged on every chirp under a burst expectation, a decoded control
+// frame's too, which carried no copy of anything; nine of them pushed a lost member's copy out
+// before its retry. Only a burst proven its shape (a frame of it decoded at that shape) ages
+// that shape's holds: after nine control frames A's retry still joins its copy, as after nine
+// data bursts; after kMaxSends data bursts the copy is gone (a frame is sent at most kMaxSends
+// times).
 ULTRA_TEST(onlyBurstsProvenTheirShapeAgeAHold) {
     CHECK(retryJoined(aAround({.frames = 9, .data = false}), 9));
     const auto sends = static_cast<std::size_t>(kMaxSends);
