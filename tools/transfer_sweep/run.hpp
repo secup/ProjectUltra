@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "sim/path.hpp"
 #include "sweep_common/stations.hpp"
@@ -35,13 +36,24 @@ struct TransferResult {
     double connected_s = 0.0;
     double received_s = 0.0;
     double sent_s = 0.0;
-    // Why a run failed, roughly (TransferFailed carries no cause yet): when each end failed, and
-    // when it last decoded a frame of its peer (a gap of link::kLinkLostSamples between them is
-    // the link-lost timer; a shorter one, the sends running out or no progress). -1: never.
+    // Why a run failed (TransferFailed carries no cause yet): when each end failed, and when it
+    // last heard its peer: A an answered ACK, B a decoded frame (a gap of link::kLinkLostSamples
+    // between them is the link-lost timer; a shorter one, the sends running out or no progress).
+    // -1: never.
     double a_failed_s = -1.0;
     double b_failed_s = -1.0;
     double a_last_decoded_s = -1.0;
     double b_last_decoded_s = -1.0;
+    double a_last_answered_s = -1.0;
+    // A's ACK windows (AckHeard): all, with a word decoded, answered; set too late to search (a
+    // fault); A's key-downs since its last answered ACK; and the starts of decoded words that
+    // answered nothing (a fault of the call's logic, not the channel).
+    int a_ack_windows = 0;
+    int a_ack_decoded = 0;
+    int a_ack_answered = 0;
+    int a_ack_late = 0;
+    int a_keydowns_since_answered = 0;
+    std::vector<double> a_unanswered_s;
     int a_keydowns = 0;  // A's key-downs: CONNECTs, bursts, its Disconnect
     int b_keydowns = 0;  // B's: CONNECT_ACKs and ACKs
     // The frames B found and decoded, by modulation: 16-FSK and DQPSK carry data (16-FSK the ACKs'

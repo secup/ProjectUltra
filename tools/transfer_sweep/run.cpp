@@ -41,6 +41,14 @@ struct End {
     int keydowns = 0;
     std::array<int, 3> found{};  // 16-FSK, DQPSK, DBPSK
     std::array<int, 3> decoded{};
+    // The sender's ACK windows (AckHeard): every one, those with a word decoded, those answered.
+    int ack_windows = 0;
+    int ack_decoded = 0;
+    int ack_answered = 0;
+    int ack_late = 0;  // nothing decoded in a window set too late to search (start 0): a fault
+    SampleTime last_answered_at = -1;
+    int keydowns_since_answered = 0;
+    std::vector<SampleTime> unanswered;  // decoded words that answered nothing: their starts
 
     void take(engine::StationCore& core) {
         std::array<engine::StationEvent, 16> events{};
@@ -71,6 +79,10 @@ struct End {
                 break;
             case Kind::FrameSent:
                 ++keydowns;
+                ++keydowns_since_answered;
+                break;
+            case Kind::AckHeard:
+                ack(event);
                 break;
             case Kind::FrameHeard:
                 count(event);
@@ -88,6 +100,21 @@ struct End {
         if (event.frame_kind != rx::RxEventKind::FrameDecoded) return;
         ++decoded.at(index);
         last_decoded_at = event.at;
+    }
+
+    void ack(const engine::StationEvent& event) {
+        ++ack_windows;
+        const bool decoded_word = event.frame_kind == rx::RxEventKind::FrameDecoded;
+        ack_decoded += decoded_word ? 1 : 0;
+        if (event.ack_answered) {
+            ++ack_answered;
+            last_answered_at = event.at;
+            keydowns_since_answered = 0;
+        } else if (decoded_word) {
+            unanswered.push_back(event.evidence.start);
+        } else if (event.evidence.start == 0) {
+            ++ack_late;
+        }
     }
 
     bool done() const { return failed || received_at >= 0 || sent_at >= 0; }
@@ -117,6 +144,14 @@ TransferResult resultOf(const End& end_a, const End& end_b, const std::array<dou
     result.b_failed_s = seconds(end_b.failed_at, b_ppm);
     result.a_last_decoded_s = seconds(end_a.last_decoded_at, a_ppm);
     result.b_last_decoded_s = seconds(end_b.last_decoded_at, b_ppm);
+    result.a_last_answered_s = seconds(end_a.last_answered_at, a_ppm);
+    result.a_ack_windows = end_a.ack_windows;
+    result.a_ack_decoded = end_a.ack_decoded;
+    result.a_ack_answered = end_a.ack_answered;
+    result.a_ack_late = end_a.ack_late;
+    result.a_keydowns_since_answered = end_a.keydowns_since_answered;
+    for (const SampleTime start : end_a.unanswered)
+        result.a_unanswered_s.push_back(airSeconds(start, a_ppm));
     result.a_keydowns = end_a.keydowns;
     result.b_keydowns = end_b.keydowns;
     result.b_fsk_found = end_b.found[0];

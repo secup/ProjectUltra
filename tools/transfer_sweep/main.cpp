@@ -113,13 +113,15 @@ std::vector<TransferResult> runAll(const TransferCell& cell, const Plan& plan) {
 }
 
 // A failed run's cause, as far as the events tell it (TransferFailed carries none yet): the
-// handshake, the link-lost timer (the failure 180 s or more after the last frame decoded from the
-// peer), or the sends: a frame's ten sends spent, or no progress over 30 bursts.
+// handshake, the link-lost timer (the failure 180 s or more of air after the end last heard its
+// peer: A an answered ACK, or its Connected before any; B a decoded frame), or the sends: a
+// frame's ten sends spent, or no progress over 30 bursts.
 const char* causeOf(const TransferResult& run) {
     if (run.a_call_failed) return "handshake";
     if (!run.a_failed && !run.b_failed) return "timeout";
     const double failed_s = run.a_failed ? run.a_failed_s : run.b_failed_s;
-    const double heard_s = run.a_failed ? run.a_last_decoded_s : run.b_last_decoded_s;
+    const double heard_s =
+        run.a_failed ? std::max(run.a_last_answered_s, run.connected_s) : run.b_last_decoded_s;
     if (heard_s < 0.0 || failed_s - heard_s >= kLinkLostSeconds) return "link lost";
     return "sends spent or no progress";
 }
@@ -134,9 +136,10 @@ void printHeader() {
     std::cout << "| SNR dB | channel | dial Hz | ppm | keying | bytes | delivered | goodput bps "
                  "(median / min / max) | transfer s (median / max) | connect s (median) "
                  "| A key-downs (mean) | B 16-FSK / DQPSK / DBPSK decoded of found "
-                 "| B TransferFailed | failed seeds |\n"
+                 "| B TransferFailed | A ACKs answered / decoded / windows | ACK FER % "
+                 "| ACK faults | failed seeds |\n"
               << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | "
-                 "---: | ---: | --- |\n";
+                 "---: | ---: | ---: | ---: | ---: | --- |\n";
 }
 
 // One row; each failed seed's details go to stderr, for the bug report. Returns the delivered.
@@ -149,7 +152,21 @@ void reportFailure(std::uint64_t seed, double snr, const TransferResult& run) {
               << " s), file matches " << run.file_matches << ", connected at " << run.connected_s
               << " s, A key-downs " << run.a_keydowns << ", B decoded/found 16-FSK "
               << run.b_fsk_decoded << "/" << run.b_fsk_found << " DQPSK " << run.b_dqpsk_decoded
-              << "/" << run.b_dqpsk_found << "\n";
+              << "/" << run.b_dqpsk_found << ", A ACKs answered/decoded/windows "
+              << run.a_ack_answered << "/" << run.a_ack_decoded << "/" << run.a_ack_windows
+              << " (last answered " << run.a_last_answered_s << " s, key-downs since "
+              << run.a_keydowns_since_answered << ")\n";
+}
+
+// Every ACK fault in a run, delivered or not: a decoded word that answered nothing, or a window
+// set too late to search. Each is a bug report for the engine.
+void reportAckFaults(std::uint64_t seed, double snr, const TransferResult& run) {
+    for (const double start_s : run.a_unanswered_s)
+        std::cerr << "ACK FAULT seed " << seed << " at " << snr
+                  << " dB: a decoded word answered nothing, window start " << start_s << " s\n";
+    if (run.a_ack_late > 0)
+        std::cerr << "ACK FAULT seed " << seed << " at " << snr << " dB: " << run.a_ack_late
+                  << " windows set too late to search\n";
 }
 
 // One row's runs, tallied: the delivered runs' times, every run's key-downs and frames.
@@ -160,10 +177,16 @@ struct Tally {
     double keydowns = 0.0;
     std::array<int, 6> b_frames{};  // 16-FSK, DQPSK, DBPSK: decoded, found
     int b_failures = 0;
+    std::array<int, 4> acks{};  // A's ACK windows: answered, decoded, all, faults
     std::ostringstream failed;
 
     void add(const Plan& plan, double snr, std::uint64_t seed, const TransferResult& run) {
         keydowns += run.a_keydowns;
+        acks[0] += run.a_ack_answered;
+        acks[1] += run.a_ack_decoded;
+        acks[2] += run.a_ack_windows;
+        acks[3] += run.a_ack_late + static_cast<int>(run.a_unanswered_s.size());
+        reportAckFaults(seed, snr, run);
         const std::array<int, 6> frames{run.b_fsk_decoded, run.b_fsk_found,     run.b_dqpsk_decoded,
                                         run.b_dqpsk_found, run.b_dbpsk_decoded, run.b_dbpsk_found};
         for (std::size_t k = 0; k < frames.size(); ++k)
@@ -202,7 +225,11 @@ std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferR
     const std::array<int, 6>& f = tally.b_frames;
     line << tally.keydowns / static_cast<double>(runs.size()) << " | " << f[0] << "/" << f[1]
          << " / " << f[2] << "/" << f[3] << " / " << f[4] << "/" << f[5] << " | "
-         << tally.b_failures << " | " << tally.failed.str() << "|\n";
+         << tally.b_failures << " | ";
+    const std::array<int, 4>& a = tally.acks;
+    const double fer = a[2] > 0 ? 100.0 * (1.0 - static_cast<double>(a[0]) / a[2]) : 0.0;
+    line << a[0] << "/" << a[1] << "/" << a[2] << " | " << fer << " | " << a[3] << " | "
+         << tally.failed.str() << "|\n";
     std::cout << line.str() << std::flush;  // a long sweep shows each row as it ends
     return tally.goodput.size();
 }
