@@ -27,8 +27,8 @@ std::array<ClockPoint, 3> burst(double ppm, double sigma, sim::Random& random) {
 }  // namespace
 
 // On AWGN a member is timed to about half a sample, a burst's slope to about 3 ppm. One burst is
-// never trusted, and two rarely (Student's t at one degree of freedom is 236); the third burst at
-// 100 ppm gives the ratio within 2 ppm.
+// never trusted, nor two (Student's t at one degree of freedom is 236); the third burst at 100 ppm
+// gives the ratio within 2 ppm.
 ULTRA_TEST(aSteadyClockOffsetIsFoundFromThreeBursts) {
     sim::Random random(1);
     ClockTracker tracker;
@@ -41,7 +41,8 @@ ULTRA_TEST(aSteadyClockOffsetIsFoundFromThreeBursts) {
 }
 
 // No drift, members misread by 8 samples (fading): over 2000 sessions of 8 bursts, a decision is
-// significant at about the test's 0.27 %, and then by about a burst's slope noise (OLS: 8 samples
+// rarely significant (0.006 % over 20,000 sessions: the test takes the larger of two error
+// estimates at the fewer degrees of freedom), and then by about a burst's slope noise (8 samples
 // over 166k by root 2, 34 ppm): under 200 ppm.
 ULTRA_TEST(noDriftOnFadingIsRarelyCorrected) {
     sim::Random random(2);
@@ -63,8 +64,8 @@ ULTRA_TEST(noDriftOnFadingIsRarelyCorrected) {
 }
 
 // 100 ppm under the same fading misreadings: after 8 bursts it is significant in nearly every
-// session, and its 99.73 % interval (Student's t at 7 degrees, 4.53 standard errors) holds the
-// truth in all but about 0.27 % (measured 0.29 % over 20,000).
+// session (98.7 % over 20,000; 35 % by the fifth burst), and its 99.73 % interval (Student's t at
+// 7 degrees, 4.53 standard errors) holds the truth in all but a few tenths of a percent.
 ULTRA_TEST(aRealOffsetUnderFadingBecomesSignificant) {
     sim::Random random(3);
     int found = 0;
@@ -82,7 +83,8 @@ ULTRA_TEST(aRealOffsetUnderFadingBecomesSignificant) {
 }
 
 // A burst with one timed member gives no line; a line steeper than any card pair is a misreading;
-// a middle member misread by 200 samples does not tilt its burst's line (the median slope).
+// a middle member misread by 200 samples does not tilt its burst's line (it has no leverage on a
+// line through three members evenly spaced; its residual is what the model weighs).
 ULTRA_TEST(misreadingsDoNotMoveTheModel) {
     ClockTracker tracker;
     const std::array<ClockPoint, 1> lone{{{.nominal = 0.0, .offset = 3.0}}};
@@ -99,6 +101,48 @@ ULTRA_TEST(misreadingsDoNotMoveTheModel) {
         tracker.addBurst(points);
     }
     CHECK(tracker.bursts() == 2 && std::abs(tracker.slope() - 50e-6) < 1e-9);
+}
+
+// A path switch moves one member: a last member 32 samples late is a 96 ppm slope to a 3-point
+// line, and two bursts misread alike agree exactly (Codex's case). Their residuals (the middle
+// member 10.7 samples off the line) keep them from being taken for drift, at two bursts or
+// three, late last or late first; a true ramp with the same ends is drift from its third burst.
+ULTRA_TEST(anEndpointOnALatePathIsNotDrift) {
+    const auto line = [](std::array<double, 3> offsets) {
+        std::array<ClockPoint, 3> points{};
+        for (std::size_t k = 0; k < 3; ++k)
+            points[k] = {.nominal = kNominal[k], .offset = offsets[k]};
+        return points;
+    };
+    ClockTracker last;
+    last.addBurst(line({0.0, 0.0, 32.0}));
+    last.addBurst(line({3.0, 3.0, 35.0}));
+    CHECK(!last.significant() && last.ratio() == 1.0);
+    last.addBurst(line({1.0, 1.0, 33.0}));
+    CHECK(!last.significant());
+    ClockTracker first;
+    first.addBurst(line({32.0, 0.0, 0.0}));
+    first.addBurst(line({35.0, 3.0, 3.0}));
+    first.addBurst(line({33.0, 1.0, 1.0}));
+    CHECK(!first.significant());
+    ClockTracker ramp;
+    ramp.addBurst(line({0.0, 16.0, 32.0}));
+    ramp.addBurst(line({3.0, 19.0, 35.0}));
+    CHECK(!ramp.significant());
+    ramp.addBurst(line({1.0, 17.0, 33.0}));
+    CHECK(ramp.significant() && std::abs(ramp.slope() - 32.0 / kNominal[2]) < 1e-12);
+}
+
+// Bursts of two members have no residual: one cannot tell a switched path from drift, so they
+// never correct, however many agree.
+ULTRA_TEST(twoMemberBurstsNeverCorrect) {
+    ClockTracker tracker;
+    for (std::size_t b = 0; b < ClockTracker::kWindowBursts; ++b) {
+        const std::array<ClockPoint, 2> pair{
+            {{.nominal = 0.0, .offset = 0.0}, {.nominal = kNominal[1], .offset = 16.6}}};
+        tracker.addBurst(pair);
+    }
+    CHECK(tracker.bursts() == ClockTracker::kWindowBursts && !tracker.significant());
 }
 
 // The model follows a session's recent bursts: eight at +100 ppm, then eight at -50 ppm.

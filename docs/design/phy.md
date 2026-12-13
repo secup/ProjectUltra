@@ -34,6 +34,9 @@ Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of 
   reference symbol carries Newman's phases pi c^2 / 8, a low crest. The carriers sum, so the peak
   is set by `tx`'s peak control, not here. There is no guard interval: ITU Poor's 2 ms is 9 % of a
   symbol, measured below.
+- `robustModulate(modulation, air, air_bits, amplitude, audio)` (`phy/robust.hpp`) is either, on
+  fec's codeword bytes: `tx`'s frame before its peak control, and `rx`'s copy of a decoded frame,
+  which times it for the drift model (docs/design/rx.md, Drift).
 
 ### Demodulators
 

@@ -50,6 +50,12 @@ robust receiver; OFDM members (M4) join the same steps.
     82 symbols, waits for the long 16-FSK shape's 324: 247,808 samples, 5.2 s, more); and whether a frame is missing,
     which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
     bound.
+  - `clockRatio()` (M3): receiver samples per sender sample, the session's drift model as the
+    decoded burst members taught it (below, Drift); `newSession()`: a new peer, whose sound card
+    is another, so the model starts again (the engine calls it when a session opens).
+- `rx/member_timing.hpp` (M3): `measureFrame(analytic, reference, {first, stride, cfo_hz,
+  reach})`, a decoded frame's place against its own bits modulated again: `FrameTiming {at,
+  lag}`, its sender sample `at` heard `lag` samples after where it was read.
 
 ## The robust receiver
 
@@ -86,13 +92,12 @@ One object per received stream. Each `push`:
 A data burst is one dual chirp, then up to the window's frames of one shape back to back, each
 with its own DPSK reference (`tx::robustBurst`), as v1 sent them: a chirp on every frame would
 cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in the expectation
-(`BurstExpectation`: the member shape, the most members its window allows) with the session's
-clock ratio.
+(`BurstExpectation`: the member shape, the most members its window allows).
 
 - **Placed, never re-timed.** Member k's first symbol is the chirp's end plus k member lengths,
   and its symbols are strided by 1024, both on the sender's clock: times the session's clock ratio
-  (`Expectation::clock_ratio`, receiver samples per sender sample). A member is never re-sliced
-  from its own timing (SPEC: per-member re-slicing lost about 50 % of bursts on fading).
+  (`clockRatio()`, below), taken when the chirp is found. A member is never re-sliced from its own
+  timing (SPEC: per-member re-slicing lost about 50 % of bursts on fading).
 - **A member that fails does not end the burst.** The next is read at its place all the same, so
   the end-of-turn member still arrives and the sender gets a selective ACK with the hole (v1's
   fixed-length frames). A first member no shape decodes still opens the burst (v1's lost first
@@ -111,8 +116,33 @@ clock ratio.
   energy would end a burst at a member lost in a fade.
 - **A member holds the channel** as a decoded frame does (below).
 
-The clock ratio comes from the session's drift model (sync); until it exists link passes 1.0: at
-100 ppm, a burst of three 16-FSK members drifts about 55 samples by its end, 5 % of a symbol.
+## Drift (M3)
+
+Two sound cards never share a clock (20-50 ppm apart is common, cheap USB cards 100-200), and one
+dual chirp cannot tell the clocks from the CFO. Read at ratio 1 through a card 200 ppm fast, three
+16-FSK members at -10 dB decoded 47 of 60 (the third 9 of 20) where read at the true ratio all 60
+did; DQPSK at -2 dB, 46 of 60 against 55 (20 seeds each). So the receiver learns the ratio:
+
+- **Each decoded member is timed on its own bits.** rx encodes its block again (fec), modulates it
+  (`phy::robustModulate`, the transmitter's frame before peak control) and correlates it with the
+  history around where it was read: block by block, four symbols each, coherently within a block
+  and in power across blocks, so a residual CFO or a fade's phase does not decorrelate it (four
+  symbols turn 0.13 cycle at 1.5 Hz: the chirp's CFO error on fading plus ITU Moderate's Doppler).
+  One FFT per block gives every lag; the lag is the power-weighted centre of the main lobe (above
+  half its peak), so paths closer than the lobe (about 24 samples: the robust waveforms fill about
+  2 kHz) give their mean delay. The search reaches 3 ms (the longest delay spread the earliest-path
+  chirp timing leaves) plus 500 ppm of the burst up to the member's end. Measured (a frame read 40
+  samples early, 37 Hz dial, 20 seeds): on AWGN at the floors, 16-FSK -10 dB rms 0.30 samples and
+  DQPSK -2 dB 0.07; on ITU Good (16-FSK -6 dB, DQPSK +2 dB) the lag sits +11 samples on average
+  past the earliest path, half its 24-sample second path, rms 15: the paths' mean delay, which
+  wanders from burst to burst and which the model weighs by its spread.
+- **sync's `ClockTracker` is the model** (docs/design/sync.md, Sound-card drift): a line through
+  each burst's timed members, its residual kept (a switched path moves one member off it), the
+  mean over the last 8 bursts, applied only past Student's t at a two-sided 0.27 % against the
+  larger of the bursts' spread and the members' pooled timing noise. A burst of two members
+  teaches nothing alone. The receiver owns it; a candidate takes the ratio in force
+  when its chirp is found, so a burst's members are read at one ratio. It never re-slices: a
+  member's timing only teaches the next bursts.
 
 **A decoded frame holds the channel.** A chirp found inside a decoded frame's span (its chirp's
 start to its last symbol) is that frame's payload, not a frame, and ends without an event. A strong
@@ -186,8 +216,10 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   can return the OLD Connect, CRC and all. Only a caller is protected: it checks the seq of what
   answers it. An idle answerer has no seq to compare, so it would answer the old call, and the
   caller, now on the new seq, ignores that answer until the answerer hears the new Connect as a
-  renewed call. Not yet measured: how often a join of an old and a new Connect returns the old
-  one, against identical retries as the control; the fix depends on it.
+  renewed call. Measured with two real sealed Connects differing only in seq through the idle
+  acceptance (16-FSK long, copies at -16 to -14 dB, 108 pairs): no join decoded, to either seq
+  (under 2.8 % at 95 %); identical copies, the control, 28 of 108. Such a join is lost, not
+  wrong: its cost is the dilution above, and a retry that changes any byte gets no combining.
 - **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
   after four Connects is the operator's to retry); one extra decode per refused shape, only when
   something matches. The CRC judges every decode.
@@ -304,8 +336,8 @@ inside it, leave nothing held (withdrawing neither on decode nor inside a decode
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
 three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB, sent again after three long 16-FSK
 frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
-4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
-scale errors of several dB.
+1.2 dB, against scale errors of several dB: 4 standard deviations of the reading from 0 dB up,
+2.5 at -10 dB (`sync::chirpSnrReadingSigma`, docs/design/sync.md).
 `tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
 decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
 fails); two frames of the known size whose known bits are neither's both decode (without the free
@@ -337,7 +369,12 @@ pushes of 1, 480 and 4801 samples, and comes in the push that reaches the latest
 decisionLag(), not one sample before. wire to air and back: an ACK word sealed under the call's
 ACK key (`wire::ackKey`), coded, modulated and heard at 0 dB decodes under that key to the same
 word, and is refused under the bare pair key and under the next call's seq.
-
+`tests/rx/test_member_timing.cpp`: a frame read 40 samples early is found within a sample (mean
+under 0.5, rms under 1) at the floors, 16-FSK -10 dB and DQPSK -2 dB, 8 seeds each; a span that
+holds no block over the search gives none.
+`tests/rx/test_receiver_drift.cpp`: through a card 200 ppm fast, one burst of three DQPSK members
+leaves the ratio at 1 and three give it within 3 ppm, every member decoded; `newSession()` forgets
+it; four bursts on ITU Good at 15 dB through no drift leave it at exactly 1.
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
 decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose
@@ -345,8 +382,7 @@ first member is lost has both events (the hole, then member 1) by member 1's end
 receiver's lags, and nothing more, while a real long control frame under the same expectation
 decodes alone with nothing held (fails with the members waiting for the longest shape); a burst of two under a window of three reports its empty third place
 failed, its carrier SNR more than 10 dB under the members'; a control frame under a burst
-expectation stands alone; through a card 100 ppm fast and told so, every member decodes, while
-told a ratio 0.4 % off, the last fails; 16-FSK bursts at 10 dB give exactly their members over
+expectation stands alone; 16-FSK bursts at 10 dB give exactly their members over
 two seeds, and a real chirp 10 dB under member 1 gives no event (both fail when a decoded member
 does not mark its span).
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
