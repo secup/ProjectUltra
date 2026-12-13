@@ -46,7 +46,7 @@ std::vector<double> filterPower(const FrameSetup& setup) {
     const phy::OfdmGeometry& g = setup.geometry;
     std::vector<double> power(g.carriers, 1.0);
     if (!setup.if_filter) return power;
-    const std::vector<dsp::Complex> taps = sim::ifFilterTaps(*setup.if_filter, kSampleRateHz);
+    const std::span<const dsp::Complex> taps = setup.if_filter->taps();
     for (std::size_t k = 0; k < g.carriers; ++k) {
         // The carrier reaches the IF filter at its frequency plus the dial offset.
         const double f =

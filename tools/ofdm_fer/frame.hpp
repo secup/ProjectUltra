@@ -34,7 +34,7 @@ struct FrameSetup {
     double snr_db;                             // per-carrier Es/N0: a cell's power over its noise
     phy::ChannelPrior prior;                   // the estimate's
     double dial_hz;                            // removed exactly: sync is not measured here
-    std::optional<sim::IfFilterConfig> if_filter = std::nullopt;  // the receiver's (sim::Receiver)
+    std::optional<sim::IfFilter> if_filter = std::nullopt;  // the receiver's (sim::Receiver)
     NoiseSource noise = NoiseSource::Truth;
 };
 

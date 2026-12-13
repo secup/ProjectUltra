@@ -14,7 +14,8 @@
 // geometry's own (phy::pilotSpacing), 1 is refused. --noise: what the receiver's estimate and soft
 // bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),
 // read (the frame's LTS, phy::noisePerCarrier) or flat (the LTS difference's mean over the band).
-// --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilterConfig).
+// --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
+// --dial-hz within +-100 (the chirp's acquisition).
 // --require-fer F exits 3 when a row's FER is F or more. A malformed command line exits 2.
 
 #include <algorithm>
@@ -48,7 +49,7 @@ struct Plan {
     bool narrow = false;
     bool channel_prior = false;
     NoiseSource noise = NoiseSource::Truth;
-    std::optional<sim::IfFilterConfig> if_filter;
+    std::optional<sim::IfFilter> if_filter;
     std::size_t pilot_spacing = 0;
     std::uint64_t frames = 200;
     std::uint64_t seed = 1;
@@ -143,7 +144,12 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "frames") return count(1, 1000000, plan.frames);
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
-    if (key == "dial-hz") return real(plan.dial_hz);
+    if (key == "dial-hz") {
+        // Within the chirp's +-100 Hz acquisition (SPEC): a frame a receiver would read (at
+        // -1000 Hz the band's low carriers pass 0 Hz and no frame decodes), and the path's and
+        // the front end's phases stay exact over any run.
+        return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
+    }
     if (key == "require-fer") return real(plan.require_fer);
     return false;
 }
@@ -177,16 +183,13 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         return false;
     }
     if (key == "if-filter") {
-        // The designer's own check, and the design keeping its promise, before any worker starts.
+        // Designed once, before any worker starts: a filter that cannot keep its promise is
+        // refused here.
         const std::optional<std::vector<double>> edges = numbers(value);
         if (!edges || edges->size() != 2) return false;
-        const sim::IfFilterConfig filter{.low_hz = (*edges)[0], .high_hz = (*edges)[1]};
-        if (!sim::isValid(filter, kSampleRateHz) ||
-            !sim::ifFilterKeepsItsPromise(sim::ifFilterTaps(filter, kSampleRateHz), filter,
-                                          kSampleRateHz))
-            return false;
-        plan.if_filter = filter;
-        return true;
+        plan.if_filter =
+            sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]}, kSampleRateHz);
+        return plan.if_filter.has_value();
     }
     if (key == "prior") {
         plan.channel_prior = value == "channel";
@@ -336,8 +339,8 @@ int run(const Plan& plan) {
         "| "
         "--- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |\n");
     // Every input as given, so a row can be run again.
-    const std::string filter = plan.if_filter ? exact(plan.if_filter->low_hz) + "-" +
-                                                    exact(plan.if_filter->high_hz) + " Hz"
+    const std::string filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
+                                                    exact(plan.if_filter->config().high_hz) + " Hz"
                                               : "none";
     const std::string dial = exact(plan.dial_hz);
     bool failed = false;
