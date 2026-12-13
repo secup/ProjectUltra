@@ -136,13 +136,17 @@ could only return the template, accepted on any waveform with any evidence.
 
 | Bytes | Field |
 | --- | --- |
-| 0 | bit 0 last of turn, bit 1 epoch rebase, bit 2 partial, bits 6-7 move epoch |
+| 0 | bit 1 epoch rebase, bit 2 partial, bits 6-7 move epoch |
 | 1-2 | seq |
-| 3 | index (high nibble), count - 1 (low nibble) |
-| 4.. | payload |
+| 3.. | payload |
 
-Bits 3-5 of byte 0 are zero, and index < count. A partial frame's payload ends with 0x80 and
-zeros: its last nonzero byte is the mark. A frame of 60 information bytes carries 52 payload bytes.
+Bits 0 and 3-5 of byte 0 are zero. A partial frame's payload ends with 0x80 and zeros: its last
+nonzero byte is the mark. A frame of 60 information bytes carries 53 payload bytes.
+
+Nothing in the header depends on the frame's slot in its burst: no index, count or turn flag (they
+were in the first layout, #118). A frame repeated in a later slot or burst is bit-identical, so
+the receiver soft-combines its copies (docs/design/link.md, W slots); every robust burst has W
+slots, so the receiver knows the count and the turn's end from the rung.
 
 Its block is sealed with the call's key, not the pair's: `dataKey(pairKey(the frame's sender, its
 receiver), the call's seq)` = `callKey(pair key, seq, 0x444B "DK")`, so a frame of an earlier call
