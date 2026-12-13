@@ -83,8 +83,10 @@ its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
 - The IF filter is stated by its -6 dB edges, as radios state theirs. It is a Kaiser-windowed
   ideal band filter, flat within 60 dB (`kIfStopbandDb`, a radio's ultimate rejection) from half
   a transition inside each edge, and that far down from half a transition outside. Its length
-  grows until the measured response keeps the promise (1250-1750 Hz with a 100 Hz transition:
-  ~1700 taps, 18 ms of delay; `latencySamples()` carries it).
+  grows from the Kaiser estimate until the measured response keeps the promise (1250-1750 Hz
+  with a 100 Hz transition: ~1700 taps, 18 ms of delay; `latencySamples()` carries it). It is
+  designed at the receiver's 48 kHz only: the rate is no parameter, since a filter designed at
+  another rate would put its edges elsewhere on the receiver's samples.
 - While keyed, the antenna is disconnected (the filter sees zeros) and the audio is muted
   (the card hears exact zeros). The noise is drawn on every sample anyway, so its realisation
   depends on the sample index alone, never on when the station transmits.
@@ -188,8 +190,8 @@ the noise level in 3 kHz against the SNR formula; tap power, Rayleigh envelope a
 autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) within standard-error bounds; a path's tone
 response against `frequencyResponse` (exact on analytic input); chunk invariance; the
 transmitter's quiet pass-through, overdrive held at the output PEP, and its ALC attack and release
-time constants; the IF filter's promise (and the shortest length keeping it), its -6 dB edges
-and its stopbands through the receiver; the noise floor at the RX gain; the gain and the card's
+time constants; the IF filter's promise (and that two taps fewer miss it), its -6 dB edges
+and its stopbands through the receiver (750 Hz too, where a design at twice the rate would pass); the noise floor at the RX gain; the gain and the card's
 clip; zeros while keyed; the noise realisation independent of keying; PTT keying after the
 command latency and the relay, VOX's lost attack and its hang, a gap inside the hang kept as one
 transmission; through the channel server, a tone at its SNR and its dial offset, a keyed

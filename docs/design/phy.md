@@ -437,20 +437,23 @@ its true error on ITU Good at 25 dB.
     followed, a 30 dB QRM carrier is
     read on its own, and no carrier's mean reading falls below 0.75 of its truth. Through the
     decode chain without an IF filter, the largest displayed shift of the 50 % point against the
-    true noise, across the 12 comparisons listed, was 0.05 dB (Measured, below: a count of
-    frames, not a resolution). rx may pool it across a session's frames (M5).
+    true noise, across the 12 comparisons listed, was 0.05 dB (Measured, below: a displayed
+    shift, not a resolution). rx may pool it across a session's frames (M5).
   - What the cuts are not: the Beta law holds for independent exponential readings of one mean.
     The pair's fitted rotation couples the carriers, a filter and fading correlate them, and
     the runs are chosen from the same readings, so the tail is a cutting rule, not a per-carrier
     confidence interval. Its resolution, at 59 carriers on exact readings (pinned by
-    `oneCarriersResolution`): one carrier inside the band is cut out above 16.75 times the rest
-    (12.2 dB; its allowance is 0.00135 / (58 x 57) = 4.08e-7), one at the band's edge above 12.56
-    (11.0 dB; a split's 1.16e-5). Below that it is pooled, and the signs differ: a carrier at
-    10 dB is read as 1.15, its soft bits over-confident by 9.4 dB, the rest 0.6 dB
-    under-confident. A notch is cut when its one reading falls under the allowance times the
-    rest's mean: a 40 dB notch's exponential draw under 4.08e-3 of its mean inside the band
-    (0.4 % of frames), under 0.116 at the edge (11 %); pooled, the notch is read high
-    (under-confident) and the rest 1.7 % low (over-confident by 0.07 dB). The pilots' residuals,
+    `oneCarriersResolution`, each cutoff bracketed at both edges): one carrier inside the band
+    is cut out above 58 (a^(-1/58) - 1) = 16.745 times the rest (12.24 dB; its allowance a is
+    0.00135 / (58 x 57) = 4.08e-7), one at either edge above 12.550 (10.99 dB; a split's
+    1.16e-5). Below that it is pooled, and the signs differ. In the inverse noise alone (the soft
+    bits' real denominator also holds distortion, the estimate's error and the floor): a carrier
+    at 10 dB is read as 1.15, its confidence overstated by 9.38 dB, the rest's understated by
+    0.62 dB. A notch is cut when its one reading falls under the allowance times the rest's
+    mean: a 40 dB notch's exponential draw under 4.08e-3 of its mean inside the band (0.408 % of
+    frames), under 0.116 at an edge (10.99 %), one candidate with fixed neighbours; pooled, the
+    notch's own confidence is understated and the rest's overstated by 0.074 dB (read 1.7 %
+    low). The pilots' residuals,
     several readings a carrier, resolve far less (M5). A channel null is not a noise notch: there
     the motion term vanishes and the reading is the noise.
   - The fitted rotation's bias: the fit takes the pair's sum's own phase, which on noise alone
@@ -608,8 +611,8 @@ resolves):
 `ofdm_fer --noise read` against `--noise truth`, no IF filter, 200 frames a point, seed 1, the
 geometry's own d, the 50 % point interpolated. Both arms decode the same frames (frame f of a
 point is seed + f: the same bits, channel and noise), so the comparison is paired, but the tool
-keeps only totals. The largest displayed shift across the 12 comparisons is 0.05 dB: a count,
-not a resolution. Even 0 disagreeing frames in 200 paired trials leaves a one-sided 95 % upper
+keeps only totals. The largest displayed absolute shift across the 12 comparisons is 0.05 dB
+(wide Good 16QAM R2/3, 11.77 -> 11.82 dB), a displayed shift, not a resolution. Even 0 disagreeing frames in 200 paired trials leaves a one-sided 95 % upper
 bound of 1.49 % on the disagreement rate, and that is not an interval on the crossing. A
 per-frame record (seed, SNR, outcome) for each arm, resampled jointly, would give one:
 

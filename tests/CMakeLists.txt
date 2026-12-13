@@ -29,6 +29,10 @@ function(ultra_module_tests module)
   else()
     add_test(NAME ${module} COMMAND test_${module})
   endif()
+  # The module's isolated tests (ULTRA_ISOLATED_TEST), never in a shard: a hang fails in a minute
+  # here, not at ctest's default while holding a shard.
+  add_test(NAME ${module}_isolated COMMAND test_${module} --isolated)
+  set_tests_properties(${module}_isolated PROPERTIES TIMEOUT 60)
 endfunction()
 
 # The slowest modules run as shards, test i in shard i mod N, so ctest runs them in parallel: their
@@ -46,12 +50,8 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
   endif()
 endforeach()
 
-# The meter's malformed readings once hung a Release build (a reading that could not end): run on
-# their own, a hang fails in a minute, not at ctest's default.
+# A misspelt --only name fails, so a test registered by name cannot pass by running nothing.
 if(TARGET test_phy)
-  add_test(NAME phy_malformed_noise_reading COMMAND test_phy --only
-                                                    aMalformedDifferenceGivesNoReading)
-  set_tests_properties(phy_malformed_noise_reading PROPERTIES TIMEOUT 60)
   add_test(NAME test_runner_refuses_an_unknown_test COMMAND test_phy --only noSuchTest)
   set_tests_properties(test_runner_refuses_an_unknown_test PROPERTIES WILL_FAIL TRUE TIMEOUT 60)
 endif()
