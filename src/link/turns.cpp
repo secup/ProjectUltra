@@ -1,0 +1,42 @@
+#include "link/turns.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <utility>
+
+namespace ultra::link {
+
+std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
+    if (arq_.awaitingAck() || arq_.done() || arq_.failed()) return std::nullopt;
+    std::vector<std::uint16_t> seqs = arq_.nextBurst();
+    if (seqs.empty()) return std::nullopt;
+    window_.reset();
+    return BurstPlan{.seqs = std::move(seqs), .not_before = std::max(now, free_at_)};
+}
+
+ReplyWindow SenderTurns::sent(SampleTime end) {
+    assert(arq_.awaitingAck());
+    window_ = replyWindow(end, timing_.my_deaf_after);
+    return *window_;
+}
+
+void SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
+    if (arq_.onAck(word)) free_at_ = replyNotBefore(ack_end, timing_.peer_deaf_after);
+}
+
+void SenderTurns::missed(SampleTime ack_samples) {
+    assert(window_.has_value());  // sent() reported the burst's end first
+    if (!window_) return;
+    arq_.onNoAck();
+    // An ACK keyed at the window's latest start may have failed its check: its sender is deaf
+    // until its announced deaf-after past that ACK's end.
+    free_at_ = replyNotBefore(window_->latest + ack_samples, timing_.peer_deaf_after);
+}
+
+AckPlan planAck(const ArqReceiver& arq, SampleTime burst_end, const PeerTiming& timing,
+                RungCode rung, wire::DriveAdvice drive) {
+    return AckPlan{.word = arq.ack(rung, drive),
+                   .not_before = replyNotBefore(burst_end, timing.peer_deaf_after)};
+}
+
+}  // namespace ultra::link
