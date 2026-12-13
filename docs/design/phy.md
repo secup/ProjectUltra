@@ -276,8 +276,13 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
   regular revisit is the time interpolator's grid, without v1's wrap that gave five carriers two
   pilots a cycle.
 - **Data cells:** the rest, in symbol-then-carrier order; the codeword's air bits fill them
-  MSB-first. The last symbol's spare cells carry known points from the pilot hash, so they are
-  pilots too. v1 sent them at zero power: the last symbol read low and its zeros entered the EVM.
+  MSB-first. When a cell's bits do not divide the air bits (32QAM, or 64QAM at 640 bits), the
+  last data cell's spare bits are 0, and the receiver pins their LLRs. The last symbol's spare
+  cells carry known points from the pilot hash, so they are pilots too. v1 sent them at zero
+  power: the last symbol read low and its zeros entered the EVM.
+- **Golden vectors:** both ends must build identical frames on every platform. Tests pin the
+  LTS table, the pilot and spare-cell draws, the frame lengths of every rung and geometry and the
+  32QAM label table exactly, and a modulated frame's samples within a float tolerance.
 - **Constellations:** QPSK, 8PSK, 16QAM, 32QAM and 64QAM, unit mean power, Gray-labelled. One
   table of points and labels each; no code knows which constellation it handles. 32QAM: cross
   (mean power 20, against the 4 x 8 rectangle's 26, 1.1 dB) or the rectangle (exactly Gray). The
@@ -307,18 +312,36 @@ The input is the frame's analytic signal (`dsp::AnalyticFilter`, as for the robu
 its `SymbolGrid` (the first LTS window's fractional start; the stride (N + CP) times the session's
 clock ratio) and the CFO.
 
-- **Each symbol.** The FFT window opens 4 samples into the CP (SPEC: a late lock is
-  inter-symbol interference; an early one costs only CP the channel does not fill). The samples
-  are mixed by -CFO with the phase counted from the frame's first sample, never from an absolute
-  sample count, then read by one FFT. The window's fractional start and the advance are removed
-  as a phase ramp over the passband bins, so a drifting card's symbols stay aligned to a fraction
-  of a sample (100 ppm moves a 1.24 s frame by 6 samples).
+- **Each symbol.** The samples are mixed by -CFO with the phase counted from the frame's first
+  sample, never from an absolute sample count, then read by one FFT. The window's fractional
+  start and the advance are removed as a phase ramp over the passband bins, so a drifting card's
+  symbols stay aligned to a fraction of a sample (100 ppm moves a 1.24 s frame by 6 samples).
+- **The window's place.** The window opens a samples before the symbol's body, in the part of
+  the CP the channel leaves free: a <= CP - tau_ext avoids the previous symbol's echo, and
+  a >= 0 the next symbol's start. a is placed at the free part's centre, (CP - tau_ext) / 2,
+  with tau_ext the LTS delay reading's upper bound.
+  - The first read (the LTS alone, before any reading) takes the design channel, tau_ext = CP,
+    so a = 0. The frame is read again at the derived a in the second read the residual CFO
+    costs anyway.
+  - Why the centre: the analytic signal of a real CP-OFDM stream carries the Hilbert transform's
+    1/t tails from every symbol boundary, because the low carriers' sidelobes cross DC. They are
+    physical (an SSB link's offset and phase act on the analytic signal), not a receiver
+    artifact, and they fall off with the distance to the boundary. Measured on a clean channel
+    with the ideal analytic signal, the wideband read's error is -33 dB mean, -25 dB on the
+    lowest carrier at a = 4, and -40 / -30 dB at a = 48. At 500 Hz, far from DC, it is -50 dB
+    at a = 4 and -66 dB at the centre.
+  - ITU Poor (2 ms, the whole CP) leaves a = 0 and no timing margin: a measured loss, not a
+    design flaw to hide. The first regression places taps at 0 and 96 samples and sweeps a over
+    -1, 0, 1, 4 and CP - 4. The CP grows only if that loss is measured large; a TX symbol-edge
+    window, which would shrink the transients at their source, is a candidate on the same
+    terms.
 - **Unheard symbols** (`heardSymbol`) give erasures and enter no statistic.
 - **The image** is the analytic filter's stopband, tested at CFO +-100 Hz. v1 mixed the real
   signal with no filter and leaked a mirror image at any CFO.
 - **Residual CFO.** Two readings: the LTS pair's rotation over one symbol, and the slope of the
   pilots' common phase over the whole frame (least squares, weighted |H|^2 / sigma^2), each with
-  its standard error. They are removed by the `ResidualCfo` rule DPSK uses; the frame is then
+  its standard error. The pair's rotation is unambiguous within fs / (2 stride): +-21.4 Hz
+  wideband, +-10.7 Hz at 500 Hz, unwrapped against the coarse CFO; the pilots' slope refines it. They are removed by the `ResidualCfo` rule DPSK uses; the frame is then
   demodulated again at the corrected CFO, so the inter-carrier interference goes too. Measured
   per frame and reported; the tracker's certification rules are sync's.
 
@@ -331,10 +354,13 @@ carrier, then frequency across carriers.
   pad cell, with sigma^2 + delta |H|^2; each data cell from the nearest K_t in time on its
   carrier (two-sided), then the nearest K_f carriers. K_t and K_f are a CPU budget, tested to
   move the error variance by under 1 % against using every observation.
-- **Noise sigma_k^2, per carrier:** the LTS pair's difference less the channel's own change
-  between the two symbols, 2 (1 - R_t(T)) |H_k|^2, from the Doppler reading. The noise is the
-  noise; the fading is not noise (v1's in-frame noise counted multipath and Doppler and read up to
-  20 dB low).
+- **Noise sigma_k^2, per carrier:** from the LTS pair, de-rotated by its own reading (the fit's
+  one lost degree of freedom of 2 N_c restored): E|y1 - y0|^2 / 2 = sigma^2 + (1 - Re R_t(T))
+  |H_k|^2. Only measured motion is subtracted, at the Doppler reading's lower bound, and none
+  without a reading. The prior is never subtracted as if measured: on a still 500 Hz channel at
+  20 dB the 1 Hz prior's term is 2.1 sigma^2, more than the noise itself. The noise is the noise;
+  the fading is not noise (v1's in-frame noise counted multipath and Doppler and read up to 20 dB
+  low).
   - Per carrier, because behind a radio's IF filter the noise follows the filter's shape. One
     value per frame would average the band edges into the mid-band and make its soft bits
     overconfident.
@@ -345,12 +371,20 @@ carrier, then frequency across carriers.
   exp(-(pi s dt)^2 / 2), with s the two-sigma spread (Good 0.1, Moderate 0.5, Poor 1 Hz). v1
   used Jakes's J0, which is not the HF channel's spectrum. s comes per frame from the pilots'
   correlation at lag d on each carrier (a cross term, so free of noise), inverted in closed
-  form.
+  form. A frame too short for a pilot pair d apart (480 info bits on a dense rung: 4 data
+  symbols) has no reading, and the prior stands.
 - **Frequency correlation:** a uniform delay profile of width W, R_f(df) = sinc(df W), centred
   on the frame's mean delay. The LTS's phase slope across carriers is removed before
   interpolating and restored after. W comes per frame from the LTS's correlation across carriers
-  at lags of one or more (noise-free), at most the CP. A two-path channel tau apart reads W = 1.7
-  tau, the uniform width with the same delay spread.
+  at lags of one or more (noise-free). It is not capped at the CP: W is a correlation width, not
+  a delay limit. A two-path channel tau apart reads W = 1.7 tau, the uniform width with the same
+  delay spread (3.46 ms on Poor).
+  - Which width a two-path channel needs is measured, not argued. The robust Wiener argument
+    (with the mean delay removed, a uniform prior covering the channel's support, W = tau, bounds
+    the error) and the matched spread (W = sqrt(3) tau, which v1 measured helping, perhaps without
+    removing the mean delay) are both run in the estimator's true-error test on two-ray Poor;
+    the winner sets the reading's mapping. At six carriers a W of 2 ms gives R_f = +0.555 where
+    the two-ray truth is -0.195 (Codex).
   - Each carrier's reading is weighted by its SNR, so a filtered-out band edge weighs nothing.
     An SSB filter's group delay near its edges would otherwise read as delay spread.
 - **Priors narrow only on evidence:** each prior is its reading's upper 3-sigma bound, and is the
