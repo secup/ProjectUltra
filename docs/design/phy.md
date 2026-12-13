@@ -317,14 +317,20 @@ measurement below is their derivation.
   | 500 Hz | 16QAM R2/3 | 12.12 | 12.15 | 12.14 | 12.54 | 13.29 | | |
   | 500 Hz | 64QAM R3/4 | 19.54 | 19.63 | 19.70 | 20.46 | — | | |
 
-  - Wideband, 5 against 8 costs 0.1-0.15 dB for 9 % more data cells: d = 8 has the higher
-    goodput at every rung, R1/4 included (v1's d = 5 there does not carry to this estimator).
-    11 and 15 lose on the dense rungs (64QAM R3/4: 0.43 and 2.1 dB) and gain nothing that
-    matters elsewhere. On ITU Good every d from 5 to 15 lies within 0.3 dB.
-  - At 500 Hz the symbol is twice as long: 8 costs 0.4-0.8 dB on the dense rungs, 6 none, and 6
-    has the best goodput near each rung's 50 % point (16QAM R2/3 at 12 dB: 0.375 against 0.280).
-    The two revisits are alike in time: 8 x 23.3 ms and 6 x 46.7 ms.
-  - One d per geometry: no rung gains more than ~0.2 dB from a d of its own.
+  - Wideband, 5 against 8 costs 0.1-0.15 dB, and 8 sends the 2592 cells in 53 symbols with the
+    LTS against 57 (7.55 % more error-free rate, not the pilot share's 9.375 %): 8 had the higher
+    goodput at the SNRs measured, R1/4 included (v1's d = 5 there does not carry to this
+    estimator, though R1/4 moves 0.27 dB from 4 to 8). 11 and 15 lose on the dense rungs (64QAM
+    R3/4: 0.43 and 2.1 dB). On ITU Good every d from 5 to 15 lies within 0.3 dB.
+  - At 500 Hz a symbol lasts twice as long, so the same d revisits a carrier half as often:
+    wideband d = 8 every 187 ms, 500 Hz 4 every 187 ms, 6 every 280 ms, 8 every 373 ms. 8 costs
+    0.4-0.8 dB on the dense rungs; 4, 5 and 6 measure alike. 6 sends the cells in 151 symbols
+    against 8's 144: where 6 runs at 10 % FER, 8 breaks even at 14.2 %. The goodput at 16QAM
+    R2/3, 12 dB (0.375 against 0.280) is a local win on the steep part of the curve, not
+    evidence about the reliable side. The dash: 64QAM R3/4 at d = 10 never fell to 50 % up to
+    24 dB, the top of that sweep.
+  - One d per geometry: no rung gains more than ~0.2 dB from a d of its own; 500 Hz R1/4 is not
+    measured.
 - **Provisional** (Codex, review of the measurement): the table resolves the large effects (d = 15
   on 64QAM R3/4, d = 8 at 500 Hz on the dense rungs, both > 0.4 dB) but not the 0.1-0.2 dB
   ones: at 200 frames a 50 % crossing's 95 % half-width is ~0.35 dB, ~0.5 dB between two curves.
@@ -536,7 +542,9 @@ resolves):
   observed: 0 of 100 frames lost at 28 dB on every rung (each a 95 % upper bound of 3.7 %). At 500 Hz on Good, v1's spacing was +7.2 (8PSK R2/3), +10.8 (16QAM
   R2/3), +21.8 (64QAM R3/4); here +6.4, +8.3, +15.3.
 - **Poor** decodes every rung, 64QAM R3/4 at 19.3 dB; v1 ran QPSK R1/2 at 15 dB there. The CP
-  holds Poor's 2 ms. 500 Hz on Poor is not measured yet.
+  holds Poor's 2 ms. This sweep omitted 500 Hz on Poor; the pilot-spacing measurement (Pilot
+  spacing d, 200 frames a point) has it at d = 6: QPSK R1/2 3.7, 16QAM R2/3 12.1, 64QAM R3/4
+  19.7 dB.
 - **Tails:** a flat 500 Hz channel on Good is an outage (64QAM R3/4 still loses 5 % at 26 dB),
   and wideband Good, two paths 0.5 ms apart, fades nearly flat across the band too (a frame lost
   at 12 dB on QPSK R1/4 decodes at 16 dB: a fade, not a floor). Moderate's 1 ms paths give the
