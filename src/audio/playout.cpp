@@ -29,6 +29,10 @@ bool Playout::readyToKey(SampleTime period_start) const {
     return !busy() && period_start > released_at_.load(std::memory_order_acquire);
 }
 
+bool Playout::heldLowAt(SampleTime period_start) const {
+    return period_start <= released_at_.load(std::memory_order_acquire);
+}
+
 bool Playout::deaf(SampleTime t) const {
     return std::any_of(deaf_.begin(), deaf_.end(),
                        [t](const DeafSpan& span) { return t >= span.from && t < span.until; });

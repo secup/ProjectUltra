@@ -81,7 +81,7 @@ void releaseAt(audio::Playout& playout) {
     std::vector<float> played(kPeriod);
     (void)playout.period(kFrom - 2 * kPeriod, played);
     (void)playout.period(kFrom - kPeriod, played);
-    CHECK(!playout.busy() && !playout.readyToKey(kFrom) && playout.readyToKey(kFrom + kPeriod));
+    CHECK(!playout.busy() && playout.heldLowAt(kFrom) && !playout.heldLowAt(kFrom + kPeriod));
 }
 
 }  // namespace

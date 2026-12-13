@@ -108,6 +108,10 @@ class Playout {
     // last release - provided the report queue has room: a completion still waiting to be
     // published holds the next pop back until control takes a report.
     bool readyToKey(SampleTime period_start) const;
+    // Control thread: whether the last release's low period still covers the period starting
+    // at `period_start` (released_at_ alone: busy() may flicker while the callback looks at an
+    // empty queue, a release only moves while a key-down is active).
+    bool heldLowAt(SampleTime period_start) const;
     // Any thread: the air time the radio last released (KeyDownReport::released); -1 before any.
     // Set before busy() turns false.
     SampleTime lastReleased() const { return last_released_.load(std::memory_order_acquire); }
