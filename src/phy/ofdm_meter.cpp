@@ -140,19 +140,30 @@ std::optional<Segment> significantRun(const Prefix& prefix, Segment part) {
 
 }  // namespace
 
+namespace {
+
+// None, or one finite part at least 0 per carrier whose total is finite (so it bounds every
+// piece's sum).
+bool knownFits(std::span<const double> known, std::size_t carriers) {
+    if (known.empty()) return true;
+    if (known.size() != carriers) return false;
+    double total = 0.0;
+    for (const double part : known) {
+        if (!std::isfinite(part) || part < 0.0) return false;
+        total += part;
+    }
+    return std::isfinite(total);
+}
+
+}  // namespace
+
 std::vector<double> segmentedNoise(std::span<const double> sums,
                                    std::span<const std::size_t> counts,
                                    std::span<const double> known) {
     const std::size_t carriers = sums.size();
-    if (carriers == 0 || counts.size() != carriers || (!known.empty() && known.size() != carriers))
+    if (carriers == 0 || carriers > kMaxNoiseCarriers || counts.size() != carriers ||
+        !knownFits(known, carriers))
         return {};
-    // Every part at least 0, so a finite total bounds every piece's sum.
-    double known_total = 0.0;
-    for (const double part : known) {
-        if (!std::isfinite(part) || part < 0.0) return {};
-        known_total += part;
-    }
-    if (!std::isfinite(known_total)) return {};
     Prefix prefix{.sum = std::vector<double>(carriers + 1, 0.0),
                   .count = std::vector<std::size_t>(carriers + 1, 0)};
     for (std::size_t k = 0; k < carriers; ++k) {

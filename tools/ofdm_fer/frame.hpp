@@ -51,9 +51,10 @@ std::size_t infoBitsOf(const Rung& rung);
 struct FrameResult {
     bool decoded;
     int iterations;
-    // --noise residual: whether the residuals gave a reading (otherwise the LTS reading was
-    // used), the carriers that had no residual (they keep the LTS reading) and the reading's
-    // mean over the carriers of its rise above the LTS reading, in dB.
+    // --noise residual: whether the residuals gave a reading covering at least one carrier
+    // (otherwise the frame was read with the LTS reading alone), the carriers that had no residual
+    // (they keep the LTS reading) and the reading's mean over the carriers of its rise above the
+    // LTS reading, in dB.
     bool residual_read = false;
     std::size_t uncovered = 0;
     double residual_rise_db = 0.0;

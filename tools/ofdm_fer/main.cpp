@@ -37,6 +37,7 @@
 #include "base/rung.hpp"
 #include "ofdm_fer/frame.hpp"
 #include "ofdm_fer/measure.hpp"
+#include "ofdm_fer/outcomes.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -134,10 +135,10 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
     if (key == "dial-hz") {
-        // Within the chirp's +-100 Hz acquisition (SPEC): a receiver acquires no frame past it, so
-        // the tool measures none; and the path's and the front end's phases stay exact over any
-        // run. (At -1000 Hz the wideband band's low carriers pass 0 Hz: in the tool's wideband
-        // fixture no frame decodes there.)
+        // The tool limits the sweep to the specified acquisition range, +-100 Hz (SPEC: the
+        // chirp's CFO, and the truth tests' CFO range); the path's and the front end's phases stay
+        // exact over any run. (At -1000 Hz the wideband band's low carriers pass 0 Hz: in the
+        // tool's wideband fixture no frame decodes there.)
         return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
     }
     if (key == "require-fer") return real(plan.require_fer);
@@ -266,41 +267,6 @@ phy::ChannelPrior priorOf(const Plan& plan) {
 
 // --outcomes: every frame's outcome appended as a CSV line, so arms run on the same seeds can be
 // compared frame by frame (paired) and resampled; a header starts a new file.
-class Outcomes {
-   public:
-    explicit Outcomes(const std::string& path)
-        : file_(path.empty() ? nullptr : std::fopen(path.c_str(), "a")), wanted_(!path.empty()) {
-        if (file_ != nullptr && std::ftell(file_) == 0)
-            std::fprintf(file_,
-                         "rung,geometry,channel,if_filter,noise,snr_db,seed,decoded,"
-                         "residual_read\n");
-    }
-    ~Outcomes() {
-        if (file_ != nullptr) std::fclose(file_);
-    }
-    Outcomes(const Outcomes&) = delete;
-    Outcomes& operator=(const Outcomes&) = delete;
-
-    bool ok() const { return !wanted_ || file_ != nullptr; }
-
-    void write(const Plan& plan, std::uint8_t code, double snr, const std::string& filter,
-               const Point& point) {
-        if (file_ == nullptr) return;
-        for (std::uint64_t f = 0; f < point.frames.size(); ++f)
-            std::fprintf(file_, "%u,%s,%s,%s,%s,%s,%llu,%d,%d\n", code,
-                         plan.narrow ? "narrow" : "wide", plan.fading.c_str(), filter.c_str(),
-                         noiseName(plan.noise), exact(snr).c_str(),
-                         static_cast<unsigned long long>(plan.seed + f),
-                         (point.frames[f] & kFrameDecoded) != 0 ? 1 : 0,
-                         (point.frames[f] & kFrameResidualRead) != 0 ? 1 : 0);
-        std::fflush(file_);
-    }
-
-   private:
-    std::FILE* file_;
-    bool wanted_;
-};
-
 // --noise residual: the frames the residuals read of those measured, the frames with a carrier
 // they did not cover, and the reading's mean rise over the LTS reading; "-" for another noise.
 std::string residualColumn(const Plan& plan, const Point& point) {
@@ -335,16 +301,49 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung, double snr) {
             .noise = plan.noise};
 }
 
+// Every input as given, so a row can be run again.
+struct Labels {
+    std::string filter;
+    std::string dial;
+};
+
+Labels labelsOf(const Plan& plan) {
+    return {.filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
+                                           exact(plan.if_filter->config().high_hz) + " Hz"
+                                     : "none",
+            .dial = exact(plan.dial_hz)};
+}
+
+// One point's row; its FER.
+double printRow(const Plan& plan, const FrameSetup& setup, const Point& point,
+                const Labels& labels) {
+    const Rung& rung = setup.rung;
+    const std::uint64_t failures = plan.frames - point.decoded;
+    const double fer = static_cast<double>(failures) / static_cast<double>(plan.frames);
+    const auto [low, high] = wilson(failures, plan.frames);
+    std::printf(
+        "| %u %s R%u/%u | %s | %s | %s | %s | %s | %zu | %s | %llu/%llu | %.3f | "
+        "%.3f-%.3f | %.1f | %s | %s | %llu | %s |\n",
+        rung.code.value, modulationName(rung.modulation), rung.rate.numerator,
+        rung.rate.denominator, plan.narrow ? "500 Hz" : "wide", plan.fading.c_str(),
+        labels.filter.c_str(), noiseName(plan.noise), plan.channel_prior ? "channel" : "design",
+        setup.pilot_spacing, exact(setup.snr_db).c_str(),
+        static_cast<unsigned long long>(point.decoded),
+        static_cast<unsigned long long>(plan.frames), fer, low, high,
+        static_cast<double>(point.iterations) / static_cast<double>(plan.frames),
+        v1Column(rung.code.value, plan.narrow).c_str(), labels.dial.c_str(),
+        static_cast<unsigned long long>(plan.seed), residualColumn(plan, point).c_str());
+    std::fflush(stdout);
+    return fer;
+}
+
 int run(const Plan& plan) {
     printHeader();
-    // Every input as given, so a row can be run again.
-    const std::string filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
-                                                    exact(plan.if_filter->config().high_hz) + " Hz"
-                                              : "none";
-    const std::string dial = exact(plan.dial_hz);
+    const Labels labels = labelsOf(plan);
     Outcomes outcomes(plan.outcomes);
     if (!outcomes.ok()) {
-        std::fprintf(stderr, "ofdm_fer: cannot append to %s\n", plan.outcomes.c_str());
+        std::fprintf(stderr, "ofdm_fer: cannot append to %s (or it holds another header)\n",
+                     plan.outcomes.c_str());
         return 4;
     }
     bool failed = false;
@@ -353,25 +352,28 @@ int run(const Plan& plan) {
         for (const double snr : plan.snrs) {
             const FrameSetup setup = setupOf(plan, rung, snr);
             const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
-            const std::uint64_t failures = plan.frames - point.decoded;
-            const double fer = static_cast<double>(failures) / static_cast<double>(plan.frames);
-            const auto [low, high] = wilson(failures, plan.frames);
-            std::printf(
-                "| %u %s R%u/%u | %s | %s | %s | %s | %s | %zu | %s | %llu/%llu | %.3f | "
-                "%.3f-%.3f | %.1f | %s | %s | %llu | %s |\n",
-                code, modulationName(rung.modulation), rung.rate.numerator, rung.rate.denominator,
-                plan.narrow ? "500 Hz" : "wide", plan.fading.c_str(), filter.c_str(),
-                noiseName(plan.noise), plan.channel_prior ? "channel" : "design",
-                setup.pilot_spacing, exact(snr).c_str(),
-                static_cast<unsigned long long>(point.decoded),
-                static_cast<unsigned long long>(plan.frames), fer, low, high,
-                static_cast<double>(point.iterations) / static_cast<double>(plan.frames),
-                v1Column(code, plan.narrow).c_str(), dial.c_str(),
-                static_cast<unsigned long long>(plan.seed), residualColumn(plan, point).c_str());
-            std::fflush(stdout);
-            outcomes.write(plan, code, snr, filter, point);
-            failed = failed || fer >= plan.require_fer;
+            failed = printRow(plan, setup, point, labels) >= plan.require_fer || failed;
+            const std::string snr_text = exact(snr);
+            outcomes.write({.rung = code,
+                            .geometry = plan.narrow ? "narrow" : "wide",
+                            .channel = plan.fading,
+                            .if_filter = labels.filter,
+                            .dial_hz = labels.dial,
+                            .pilot_spacing = setup.pilot_spacing,
+                            .prior = plan.channel_prior ? "channel" : "design",
+                            .noise = noiseName(plan.noise),
+                            .snr_db = snr_text},
+                           point.frames, plan.seed);
+            if (!outcomes.ok()) {
+                std::fprintf(stderr, "ofdm_fer: writing to %s failed\n", plan.outcomes.c_str());
+                return 4;
+            }
         }
+    }
+    outcomes.close();
+    if (!outcomes.ok()) {
+        std::fprintf(stderr, "ofdm_fer: closing %s failed\n", plan.outcomes.c_str());
+        return 4;
     }
     return failed ? 3 : 0;
 }

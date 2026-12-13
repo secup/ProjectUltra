@@ -29,7 +29,8 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The OFDM data frame's FER through the modem's own OFDM receiver (the M4 gate's measurement).
-add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/measure.cpp ofdm_fer/main.cpp)
+add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
+                        ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim)
 ultra_apply_standards(ofdm_fer)
@@ -58,6 +59,14 @@ add_test(NAME ofdm_fer_appends_its_outcomes
                  -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_outcomes.csv
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_outcomes.cmake)
 set_tests_properties(ofdm_fer_appends_its_outcomes PROPERTIES TIMEOUT 120)
+# The paired analysis of those outcomes (tools/ofdm_fer/paired_outcomes.py) on crafted files.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME ofdm_fer_pairs_its_outcomes
+         COMMAND ${CMAKE_COMMAND} -DPYTHON=${Python3_EXECUTABLE}
+                 -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
+                 -DDIR=${CMAKE_CURRENT_BINARY_DIR}/paired_outcomes
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_paired.cmake)
+set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 60)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 # A pilot spacing of 1 is refused (every cell a pilot); 0 (the geometry's own), 2 and 32 run.

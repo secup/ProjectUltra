@@ -1,6 +1,7 @@
 #pragma once
 
-// The channel-estimate tests' shared pieces (test_ofdm_estimate.cpp, test_ofdm_residual.cpp): a
+// The channel-estimate tests' shared pieces (test_ofdm_estimate.cpp, test_ofdm_qrm.cpp,
+// test_ofdm_residual.cpp): a
 // frame's estimate scored against the truth, the tables and the window, and a QRM carrier's arms.
 
 #include <cmath>
@@ -72,11 +73,17 @@ inline double backoffFor(const OfdmGeometry& g, const Case& c) {
 // in every symbol; where it is: every symbol, or the data symbols alone.
 enum class Span : std::uint8_t { Everywhere, AfterLts };
 
+// The QRM's second draw over the LTS pair: independent (as in every other symbol), equal to the
+// first (coherent across the pair: it cancels in the pair's difference, the reading's blind spot)
+// or its opposite (the difference doubles it).
+enum class LtsDraws : std::uint8_t { Independent, Equal, Opposite };
+
 struct Qrm {
     std::size_t carrier;
     double power;  // over the noise per bin
     std::uint64_t seed;
     Span span = Span::Everywhere;
+    LtsDraws pair = LtsDraws::Independent;
 };
 
 // The noise the estimate is given: the model's (the true noise and ICI, plus a QRM carrier's
@@ -96,8 +103,12 @@ inline void addQrm(const Qrm& qrm, double noise_per_bin, OfdmCells& cells,
                    std::vector<double>& noise) {
     sim::Random random(qrm.seed);
     const double amplitude = std::sqrt(qrm.power * noise_per_bin);
+    dsp::Complex first{};
     for (std::size_t s = 0; s < cells.symbols(); ++s) {
-        const dsp::Complex draw(amplitude * random.complexGaussian());
+        dsp::Complex draw(amplitude * random.complexGaussian());  // drawn in every symbol
+        if (s == 0) first = draw;
+        if (s == 1 && qrm.pair != LtsDraws::Independent)
+            draw = qrm.pair == LtsDraws::Equal ? first : -first;
         if (qrm.span == Span::Everywhere || s >= kLtsSymbols)
             cells.y[s * cells.carriers + qrm.carrier] += draw;
     }

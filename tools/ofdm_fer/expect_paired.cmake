@@ -1,0 +1,45 @@
+# paired_outcomes.py on crafted outcomes: two arms over two seeds at two SNRs pair into their
+# settings and one pool; a frame given twice, a frame one arm lacks and another header are
+# refused (exit 1); a bad command line is a usage error (exit 2).
+#   cmake -DPYTHON=<python3> -DSCRIPT=<paired_outcomes.py> -DDIR=<scratch dir> -P this
+set(header
+    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,residual_read")
+set(setting "5,wide,good,none,7.3,8,design")
+function(lines out)
+  set(text "${header}\n")
+  foreach(line IN LISTS ARGN)
+    string(APPEND text "${line}\n")
+  endforeach()
+  file(WRITE ${DIR}/${out}.csv "${text}")
+endfunction()
+function(expect code name)
+  execute_process(COMMAND ${PYTHON} -I ${SCRIPT} ${ARGN} RESULT_VARIABLE result
+                  OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  if(NOT result EQUAL code)
+    message(FATAL_ERROR "${name}: exit ${result}, expected ${code}\n${out}${err}")
+  endif()
+  set(output "${out}" PARENT_SCOPE)
+endfunction()
+file(MAKE_DIRECTORY ${DIR})
+# a decodes all four frames; b loses seed 2 at 10 dB: one frame "a only".
+lines(good "r1,${setting},a,10,1,1,0" "r1,${setting},a,10,2,1,0" "r1,${setting},a,12,1,1,0"
+      "r1,${setting},a,12,2,1,0" "r2,${setting},b,10,1,1,0" "r2,${setting},b,10,2,0,0"
+      "r2,${setting},b,12,1,1,0" "r2,${setting},b,12,2,1,0" "r3,${setting},c,10,1,0,0")
+expect(0 good --arms a b ${DIR}/good.csv)
+foreach(want "| 5 | wide | good | none | 7.3 | 8 | design | 10 | 2 | 1 | 1 | 0 | 0 |"
+             "| 5 | wide | good | none | 7.3 | 8 | design | 12 | 2 | 2 | 0 | 0 | 0 |"
+             "| wide | good | none | 7.3 | design | 4 | 2 | 1 | 0 | \\+25.00 pp |")
+  if(NOT output MATCHES "${want}")
+    message(FATAL_ERROR "good: no line '${want}' in\n${output}")
+  endif()
+endforeach()
+lines(twice "r1,${setting},a,10,1,1,0" "r1,${setting},a,10,1,1,0" "r2,${setting},b,10,1,1,0")
+expect(1 twice --arms a b ${DIR}/twice.csv)
+lines(unmatched "r1,${setting},a,10,1,1,0" "r1,${setting},a,10,2,1,0" "r2,${setting},b,10,1,1,0")
+expect(1 unmatched --arms a b ${DIR}/unmatched.csv)
+file(WRITE ${DIR}/old.csv "rung,geometry,channel,if_filter,noise,snr_db,seed,decoded\n")
+expect(1 old_header --arms a b ${DIR}/old.csv)
+lines(short "r1,${setting},a,10,1,1")
+expect(1 short_line --arms a b ${DIR}/short.csv)
+expect(2 no_arms ${DIR}/good.csv)
+expect(2 same_arm --arms a a ${DIR}/good.csv)

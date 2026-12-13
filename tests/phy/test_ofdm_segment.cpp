@@ -153,4 +153,15 @@ ULTRA_TEST(unequalCountsAndPartsOnFlatNoiseReadFlat) {
     CHECK(cut < 3 * kTrials / 100);
 }
 
+// More carriers than kMaxNoiseCarriers (the search over pieces is quadratic in them) give no
+// reading; exactly that many read.
+ULTRA_TEST(moreCarriersThanTheBudgetGiveNoReading) {
+    std::vector<double> sums(kMaxNoiseCarriers + 1, 1.0);
+    std::vector<std::size_t> counts(kMaxNoiseCarriers + 1, 1);
+    CHECK(segmentedNoise(sums, counts).empty());
+    sums.pop_back();
+    counts.pop_back();
+    CHECK(segmentedNoise(sums, counts).size() == kMaxNoiseCarriers);
+}
+
 }  // namespace ultra::phy

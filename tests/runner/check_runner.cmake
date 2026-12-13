@@ -1,7 +1,8 @@
 # The test runner's selection (tests/check.hpp, tests/test_main.cpp) on its fixture: two regular
 # tests and an isolated one between them. Bare, every test runs once; --shard runs the regular
-# tests only, each in exactly one of a run's shards; --isolated N runs the isolated test only and
-# fails unless it ran N; --only runs a named test, isolated or not, and fails on an unknown name.
+# tests only, each in exactly one of a run's shards; --isolated NAME... runs the isolated test only
+# and fails unless the names are exactly the isolated tests registered; --only runs a named test,
+# isolated or not, and fails on an unknown name; a malformed shard is a usage error.
 
 # Runs the fixture with ARGN, requires exit code `code` and appends its output to `out_var`.
 function(run code out_var)
@@ -35,12 +36,20 @@ run(0 halves --shard 1/2)
 expect("--shard 0/2 and 1/2" "${halves}" 1 0 1)
 run(0 first_half --shard 0/2)
 expect("--shard 0/2" "${first_half}" 1 0 0)
-run(0 isolated --isolated 1)
-expect("--isolated 1" "${isolated}" 0 1 0)
-run(1 missing --isolated 2)
-run(1 stale --isolated 0)
+run(0 isolated --isolated isolatedBetween)
+expect("--isolated isolatedBetween" "${isolated}" 0 1 0)
+# The isolated test unlisted (or a module whose list is empty gaining one): fails.
+run(1 unlisted --isolated)
+# Listed but registered regular (a reclassified marker), or not registered at all: fails.
+run(1 regular --isolated isolatedBetween regularFirst)
+# The same count, another name (a swapped test): fails.
+run(1 swapped --isolated noSuchTest)
+# Listed twice: fails.
+run(1 twice --isolated isolatedBetween isolatedBetween)
 run(0 named --only isolatedBetween)
 expect("--only isolatedBetween" "${named}" 0 1 0)
 run(1 unknown --only noSuchTest)
-run(2 malformed --isolated)
-run(2 negative --isolated -1)
+foreach(shard "-0/1" "0/1x" "1/1" "0/0" "0/10000" "+0/1" "0" "/1")
+  run(2 malformed --shard ${shard})
+endforeach()
+run(2 bare_only --only)

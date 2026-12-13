@@ -477,8 +477,9 @@ clock ratio) and the CFO.
     carrier by 1 / its noise (the products' maximum-ratio weight at high SNR: the product
     already carries |h|^2, so |h|^2 / N would count it twice), read from the previous fit's
     difference (`noisePerCarrier`). The iteration is bounded, not proven to converge: at most
-    `kLtsFits` (4) fits, ending early when the weights repeat; the reading is the last fit's, and
-    at the cap the weights computed after it are not applied. The first fit cannot use a noise
+    `kLtsFits` (4) fits, ending early when the weights repeat; the reading is the last fit's,
+    consistent with that fit, and after the last fit no weights are computed (applying them
+    would take a fifth fit, with no convergence promised either). The first fit cannot use a noise
     reading: one wrong fit inflates every carrier's difference until the QRM carrier no longer
     stands out. It bounds each carrier's say instead, its product over its pair's power,
     |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2: no carrier counts for more than one. A flat reading
@@ -489,16 +490,48 @@ clock ratio) and the CFO.
       (or QRM whose two LTS draws happen to agree) is coherent across the pair: it cancels in
       the difference, reads as a carrier with no noise, and pulls the fit with the plain
       weights a flat reading gives (21 carriers, 20 at y0 = 0.875, y1 = 1.125 and one at 18 and
-      18 e^(0.04 j): the second fit turns 0.0377 rad, nearly the tone's 0.04, and the tone's
-      carrier then reads as noise-free). Two cells cannot tell it from an unusual channel. A
+      18 e^(0.04 j): the second fit turns 0.0377 rad, nearly the tone's 0.04, and the small
+      residual left on the tone's carrier can pool into the background noise: the interferer is
+      missed, and gets no extra noise allowance). Two cells cannot tell it from an unusual channel. A
       bounded-influence fallback (one product dominating and disagreeing with the leave-one-out
       phase) is an experiment to weigh against genuine selective fading, not built.
     - Measured with the frame's own LTS reading as the estimate's noise, not the QRM's known
-      power: one frame of 20 (both geometries) whose QRM's two LTS draws agreed reads the
-      carrier noise-free, and the others' error is 4.1 times wideband and 8.8 at 500 Hz over the
-      20 frames; QRM that starts after the pair (which then reads exactly as without it,
-      `qrmAfterTheLtsLeavesTheLtsReadingAlone`) gives 37 and 216 times. Noise that moves within
-      the frame is the pilots' residuals' to read (Behind an IF filter, below).
+      power (ITU Good, 15 dB, QRM 40 dB over the noise; every frame's estimates checked full,
+      scored on the same cells, finite; `theLtsReadingMissesOnlyQrmItsPairCannotSee`). The
+      others' error against the same frames without QRM:
+
+      | QRM's two LTS draws | wideband | 500 Hz |
+      | --- | ---: | ---: |
+      | opposite (the difference doubles it) | x1.01, worst frame x1.06 | x1.16, worst x2.34 |
+      | independent, 100 frames | x1.60; one frame over 3x (x76.7) | x2.50; one (x199.7) |
+      | equal (it cancels in the difference) | x139, 19 of 20 frames over 3x | x386, 20 of 20 |
+
+      The weighting path works when the pair can see the QRM. With independent draws, every
+      frame but one of the 100 reads within 1.64. In that one frame the two draws nearly agreed:
+      the pair reads the carrier as clean (the blind spot above). The 4.1 and 8.8 reported
+      before were that frame inside a 20-frame aggregate, not maxima. The test holds the
+      independent case to at most 3 frames over 3x and an aggregate under 2.5 wideband, 4 at
+      500 Hz: regression budgets on these seeds, not rates. QRM that starts after the pair (which
+      then reads exactly as without it, `qrmAfterTheLtsLeavesTheLtsReadingAlone`) gives x36.9 and
+      x216, every frame over 3x. Noise that moves within the frame is the pilots' residuals' to
+      read (Behind an IF filter, below).
+    - Those frames are 1296 cells at d = 8 on both geometries. On the production frame (2592 QPSK
+      cells, d = 8 wideband and 51 data symbols, d = 6 at 500 Hz and 149;
+      `theProductionFrameKeepsTheQrmFromTheSoftBits`), scored by what the soft bits see, the
+      worst frame's rise of noise plus error on the other carriers:
+
+      | the estimate's noise | wideband | 500 Hz |
+      | --- | ---: | ---: |
+      | the model's (the QRM's power known) | +0.01 dB | +0.55 dB (seed 520; x1.19 aggregate) |
+      | the LTS reading, opposite draws | +0.01 dB | +0.47 dB |
+      | the LTS reading, independent draws | +5.3 dB (one frame) | +9.0 dB (two frames) |
+      | the LTS reading, QRM after the pair | +7.5 dB (every frame) | +11.8 dB |
+
+      At 500 Hz a carrier of QRM costs its neighbours' interpolation even when its power is
+      known: 21 carriers lose more to one carrier's missing observations than 59 do. The test
+      holds the first two rows to 0.1 dB wideband and 1 dB at 500 Hz, regression budgets over
+      these seeds. The ratio of errors alone (x3.3 on seed 520) says less: it does not weigh the
+      error against the noise.
 
 ### Channel estimate
 
@@ -597,12 +630,17 @@ its true error on ITU Good at 25 dB.
   power-weighted mean delay) and each product read through noise by its LMMSE share of signal
   under the frame's prior, P^2 / ((P + N_c / 2)(P + N_(c-1) / 2)). Where the noise is flat that
   is one factor (P / (P + N / 2))^2 below 1 at every step, which leaves the phase (the delay)
-  as it was; at P = 0 no step counts and the delay reads 0. A step whose noise is stated adds
-  at most half a signal step's worth of error, sqrt(x) / (1 + x) P with x = N_c / (2 P); one
-  whose noise is not stated, any amount (`test_ofdm_power_delay.cpp`: a known 300 us path at 20
-  and 30 dB reads unbiased, its spread 3.8 and 1.1 us against a derived 4.1 and 1.3; a 40 dB
-  edge stated moves it 6.9 and 12.6 us RMS, under the half-step bound's 29; not stated, 233 and
-  73 us, the power 2.7 and 1.17 times).
+  as it was; at P = 0 no step counts and the delay reads 0. With P fixed, a stated noisy
+  carrier's edge-noise times neighbour-signal term is at most half a signal step's,
+  sqrt(x) / (1 + x) P with x = N_c / (2 P). That is not a bound on the delay's total RMS (its
+  phase is a weighted random sum's, P is estimated and the other noise terms add); an unstated
+  noisy carrier can move it any amount. Measured (`test_ofdm_power_delay.cpp`, a known 300 us
+  path, 40 frames):
+  - flat noise at 20 and 30 dB: the frames' RMS 3.8 and 1.1 us against a per-frame deviation
+    of 4.1 and 1.3 derived to first order (high SNR), their mean consistent with no bias;
+  - a 40 dB edge stated: 6.9 and 12.6 us RMS against a linearised 7.4 and 15.7 (the higher
+    SNR's edge weighs more), held to a 29 us regression budget (half a step, 0.5 / 58 rad);
+  - the same edge not stated: 233 and 73 us, the power 2.7 and 1.17 times.
 - **The prior's power P:** the frame's mean channel power per cell, from every observation's
   power less its noise. Each is an unbiased reading of P with spread P + noise (exponential), so
   they are weighted by 1 / (P + noise)^2 (the exponential likelihood's scoring step, iterated
@@ -834,8 +872,27 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
     longer leans on it. QRM 40 dB after the pair, ITU Good 15 dB, the other carriers' estimate
     error over 20 frames: one pass 1.31 times wideband and 7.6 at 500 Hz (7 frames of 20 over
     3 times), two 1.01 and 1.35, three 1.01 and 1.14 (none over 3), six as three; the LTS
-    reading alone, 37 and 216 times (`theResidualsReadACarrierOfQrm`). Bounded, not proven to
-    converge: it ends early only when a pass repeats the last exactly.
+    reading alone, 37 and 216 times (`theResidualsReadACarrierOfQrm`). Bounded, not convergent:
+    it ends early only when a pass repeats the last exactly, and it can alternate between two
+    readings for good. Codex's constructed frame (wideband QPSK, one data symbol, the LTS reading
+    a channel of 2 on the pilot carriers and the pilots received as 0, observations 1) reads the
+    pilot carriers 3.96 and 0.01 on alternate passes: weighted as clean every pilot contradicts
+    its neighbours; weighted as noisy the prediction's own error variance absorbs the residual.
+    On real frames it is the segmentation: the carrier beside a noisy piece is lumped with it in
+    one pass and not in the next, and the piece's reading moves with it (`residualTrace`, every
+    pass kept: wideband 2592-cell frames, 20 a point, ITU Poor at 5 and 15 dB, 1-2 frames of 20
+    alternate, by up to 2.4 in ln; AWGN and Good, and 500 Hz, none by more than 0.06). The
+    reading is the last pass, whichever side of a cycle it falls on
+    (`aConstructedFrameAlternatesForGood`, `anOrdinaryFrameAlternatesOnTheSkirtsStep`: Poor 5 dB,
+    10 times the noise on the skirt, read 7.3 times on the last pass, 8.2 on the one before,
+    where it holds 11). Taking each carrier's larger of the last two was measured and rejected:
+    against the last pass, the residual arm, one seed set (wide and 500 Hz Poor, three rungs at
+    three SNRs, 200 frames; wide Good and Poor behind 300-2700 Hz, 100 frames; 4500 frames an
+    arm), 5 frames differed, 4 decoded by the larger and 1 by the last; but a carrier of QRM
+    keyed after the LTS pair at 500 Hz then cost the others 1.36 times their error (worst frame
+    4.88) where the last pass leaves 1.14 (2.26): where the passes are still settling, the
+    earlier pass's high reading is the artifact the passes exist to remove.
+    Damping the weights between passes was not tried.
   - The statistics: one complex residual is one exponential draw of its cell's noise plus its
     prediction's error. The Beta law of the share is exact only for independent readings of
     one scale; here the predictions overlap and each carrier's prediction error differs, so the
@@ -847,9 +904,18 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
     `ResidualNoise::uncovered`, the tool's "partial"), and the rest are segmented as neighbours
     across it. Known cells a carrier: 6-8 a 2592-cell wideband frame at d = 8, 25-26 at 500 Hz
     and d = 6; 1-3 wideband and 4-5 at 500 Hz at d = 32. Inputs that do not fit
-    (`channelInputsFit`: an LTS reading not heard or short, a noise not finite or negative,
-    cells or roles of another size, a prior or stride not finite) give no estimate and no
-    reading in every build; the soft bits of no estimate are erasures.
+    (`channelInputsFit`: an LTS reading not heard or short, an LTS channel or a heard symbol's
+    cell not finite, a noise not finite or negative, cells or roles of another size, a prior
+    beyond 50 Hz or 50 ms, a stride more than 1 % off the symbol) give no estimate and no
+    reading in every build; the soft bits of no estimate are erasures. The bounds are the
+    physical domain: ITU-R F.1487's worst conditions are 7 ms and 30 Hz, a sound card's clock is
+    within 200 ppm, and a delay of 1e308 s no longer overflows the prior's correlation. The LTS
+    pair is not read from cells of another shape, and the meter's segmentation reads at most 256
+    carriers (its search is quadratic in them; 21 and 59 here). Not tested: segmentation across a gap
+    of uncovered carriers (a step across the gap, interference inside it alone, floors that
+    differ on its two sides) against splitting at the gap. Production frames (2592 cells, d = 8
+    wideband and 6 at 500 Hz) are fully covered; a partial frame comes only from shorter frames
+    or sparser pilots.
   - The floor's price: two noisy readings' maximum reads 4-8 % high on AWGN and Good (0.2-0.3 dB
     under-confident) and inherits the pair's motion term on 500 Hz Poor (1.31). Without it, a
     carrier the filter cuts 40 dB down read 0: its prediction error, priced at the band's
@@ -873,12 +939,21 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
     | 16QAM R2/3 | 11.8 dB | 14.8 dB | 13.7 dB | FER 1.00 at 10-18 dB |
     | 64QAM R3/4 | 18.8 dB | 27.7 dB | 25.3 dB | FER 1.00 at 18-28 dB |
 
-    Paired frame by frame behind the filter: the residuals decode 171 frames the LTS reading
-    loses and lose 1 (+7.7 percentage points of 2200, 95 % interval +6.6 to +8.9; QPSK R1/2
-    73 to 0, 16QAM R2/3 37 to 0, 64QAM R3/4 61 to 0). Without a filter, across wide and 500 Hz,
-    AWGN, Good and Poor, three rungs at three SNRs each (9,000 frames): 12 frames against 19,
-    -0.08 points (95 % interval -0.20 to +0.04); the most, 500 Hz Poor QPSK R1/2, 0 against 5
-    (the floor's motion term). 500 Hz behind a 500 Hz filter: 0 against 1. An earlier build's
+    Paired frame by frame (`tools/ofdm_fer/paired_outcomes.py` over the `--outcomes` files: a
+    frame is its setting and its seed; a frame given twice or held by one arm only is refused).
+    A seed's frames share their bits, channel and noise across a run's SNRs and rungs, so the
+    intervals resample whole seeds, across a pool's settings together; the independent-pairs
+    interval is shown beside it. Wideband behind 300-2700 Hz: the residuals decode 171 frames
+    the LTS reading loses and lose none (QPSK R1/2 73 to 0, 16QAM R2/3 37 to 0, 64QAM R3/4 61 to
+    0; +10.7 points of 1600 frames, 100 seeds, 95 % +8.6 to +12.9 by seeds, +9.2 to +12.2 as
+    independent pairs). 500 Hz behind 1250-1750 Hz: 0 against 1 of 600 (an earlier version of
+    this section pooled the two as 171 against 1 of 2200). Without a filter, 1800 frames and
+    200 seeds a pool: wide AWGN 6 against 1, wide Good 2 against 0, 500 Hz Good 2 against 4;
+    wide Poor 0 against 5 (-0.28 points, by seeds -0.56 to -0.06) and 500 Hz Poor 2 against 9
+    (-0.39, -0.78 to -0.06), the floor's motion term. Behind a 2.8 kHz filter (100-2900 Hz,
+    wideband Good, the 300-2700 Hz rows' points and seeds, an earlier build): 1148 and 1149 of
+    1600 decoded, residuals and LTS reading; the same frames behind 300-2700 Hz, 712 and 531.
+    At 2.8 kHz the residuals find nothing to price. An earlier build's
     oracle (model noise plus measured distortion, the model at the nominal carrier frequency)
     read 4.3, 13.9 and 25.2 dB; another build and dial, so not an equivalence: the same-build
     oracle arms (the bin's measured noise, noise plus independently measured distortion, the
