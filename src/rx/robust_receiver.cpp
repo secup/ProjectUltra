@@ -75,6 +75,7 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
         if (candidate.chirp.start >= from && candidate.next_shape == 0) {
             candidate.expected = expected;
             candidate.epoch = epoch;
+            expectBurst(candidate);  // link names the burst after its chirp was found (Codex P1)
         }
     }
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
