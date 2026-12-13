@@ -1,0 +1,257 @@
+// The sender's own step-down (docs/design/link.md, Timeouts and failure): two windows in a row
+// with no usable answer move it one rung down, flip its mark and restart its sends. And Codex's
+// traces on #137 end to end: a commander that misnames the sender's rung never reaches it, and
+// the step-down is what ends that.
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "check.hpp"
+#include "link/link_fixture.hpp"
+#include "link/rung_command.hpp"
+#include "link/turns.hpp"
+
+using namespace ultra;
+using namespace link_fixture;
+using link::ArqReceiver;
+using link::ArqSender;
+
+namespace {
+
+// One burst of `turns`, sent at its plan and missed: no usable word in its window.
+std::optional<link::BurstPlan> unheardTurn(link::SenderTurns& turns) {
+    std::optional<link::BurstPlan> plan = turns.next(0);
+    if (!plan) return plan;
+    turns.sent(plan->not_before + lengthOf(plan->rung));
+    turns.missed(kAckSamples);
+    return plan;
+}
+
+}  // namespace
+
+ULTRA_TEST(twoUnheardWindowsStepTheSenderDown) {
+    ArqSender arq(1);
+    for (int n = 0; n < 8; ++n)
+        arq.push(payloadOf(n));
+    link::SenderTurns turns(arq, kA, kRung3, windowOf, 0);
+    std::optional<link::BurstPlan> plan = unheardTurn(turns);
+    CHECK(plan && plan->rung == kRung3 && !plan->mark && plan->seqs.size() == 6);
+    plan = unheardTurn(turns);  // the second in a row
+    CHECK(plan && plan->rung == kRung3);
+    plan = unheardTurn(turns);
+    CHECK(plan && plan->rung == kRung2 && plan->mark && plan->seqs.size() == 3);
+    unheardTurn(turns);
+    plan = unheardTurn(turns);
+    CHECK(plan && plan->rung == kRung1 && !plan->mark && plan->seqs.size() == 1);
+    for (int n = 0; n < 4; ++n) {  // the slowest rung is the floor
+        plan = unheardTurn(turns);
+        CHECK(plan && plan->rung == kRung1 && !plan->mark);
+    }
+}
+
+ULTRA_TEST(aHeardWordBetweenMissesKeepsTheRung) {
+    // One lost ACK is ARQ's: a usable word (even one that carries nothing) restarts the count. An
+    // unusable word counts as unheard.
+    ArqSender arq(1);
+    ArqReceiver rx;
+    arq.push(payloadOf(0));
+    link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    for (int n = 0; n < 3; ++n) {
+        unheardTurn(turns);
+        const std::optional<link::BurstPlan> plan = turns.next(0);
+        CHECK(plan && plan->rung == kRung2);
+        if (!plan) return;
+        turns.sent(lengthOf(kRung2));
+        turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), 0);
+    }
+    unheardTurn(turns);
+    std::optional<link::BurstPlan> plan = turns.next(0);
+    CHECK(plan && plan->rung == kRung2);
+    if (!plan) return;
+    turns.sent(lengthOf(kRung2));
+    wire::AckWord impossible = rx.ack(kNoRung, wire::DriveAdvice::Hold);
+    impossible.group = 5;
+    turns.acked(impossible, 0);
+    plan = turns.next(0);
+    CHECK(plan && plan->rung == kRung1 && plan->mark);
+}
+
+ULTRA_TEST(aStepDownRestartsTheSends) {
+    // Eight sends heard at rung 2, then two unheard: the frame's sends at rung 2 say nothing about
+    // rung 1, so it gets a fresh budget there instead of failing on its 11th send.
+    ArqSender arq(1);
+    ArqReceiver rx;
+    arq.push(payloadOf(0));
+    link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    for (int send = 0; send < 8; ++send) {
+        CHECK(turns.next(0).has_value());
+        turns.sent(lengthOf(kRung2));
+        turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), 0);
+    }
+    unheardTurn(turns);
+    unheardTurn(turns);
+    for (int send = 0; send < link::kMaxSends - 1; ++send) {
+        const std::optional<link::BurstPlan> plan = unheardTurn(turns);
+        CHECK(plan && plan->rung == kRung1 && !arq.failed());
+    }
+}
+
+namespace {
+
+// Two stations on one clock: A's turns and arq, B's commander and arq. A burst's members decode
+// at B only if its rung is at most `carries` (a channel that carries a rung carries every slower
+// one; kNoRung: none); its mark is read inverted if `misread`. B keys its ACK from the end its
+// commander names, `lateness` past its not_before (inside the answer envelope); A takes it if it
+// starts inside A's window from A's true end, which an end two rungs apart can (Codex on #137),
+// and not if `lost`.
+struct Call {
+    ArqSender arq{1};
+    ArqReceiver rx;
+    link::SenderTurns turns;
+    link::RungCommander commander;
+    SampleTime now = 0;
+    SampleTime lateness = 0;
+    bool heard = false;  // the last turn's ACK reached A inside its window
+
+    Call(RungCode first, int frames)
+        : turns(arq, kA, first, windowOf, 0), commander(first, lengthOf) {
+        for (int n = 0; n < frames; ++n)
+            arq.push(payloadOf(n));
+    }
+
+    // The plan A keyed, for the test to check.
+    std::optional<link::BurstPlan> turn(RungCode carries, bool misread, bool lost, RungCode wish) {
+        const std::optional<link::BurstPlan> plan = turns.next(now);
+        if (!plan) return plan;
+        const SampleTime end = plan->not_before + lengthOf(plan->rung);
+        const link::ReplyWindow window = turns.sent(end);
+        const std::optional<RungCode> decoded =
+            plan->rung.value <= carries.value ? std::optional{plan->rung} : kNothing;
+        const std::optional<SampleTime> e =
+            commander.burst(plan->not_before, plan->mark != misread, decoded);
+        if (decoded)
+            for (const std::uint16_t seq : plan->seqs)
+                rx.receive(seq, arq.payload(seq));
+        commander.want(wish);
+        now = window.latest + 2 * kAckSamples;
+        heard = false;
+        if (!e || lost) {
+            turns.missed(kAckSamples);
+            return plan;
+        }
+        const link::AckPlan ack =
+            link::planAck(rx, *e, kB, commander.ackRung(), wire::DriveAdvice::Hold);
+        const SampleTime start = ack.not_before + lateness;
+        heard = start >= window.earliest && start <= window.latest;
+        if (heard)
+            turns.acked(ack.word, start + kAckSamples);
+        else
+            turns.missed(kAckSamples);  // outside A's window: never decoded there
+        return plan;
+    }
+
+    // Fault-free turns on a channel that carries rungs up to `carries`, rate wishing for it,
+    // until the transfer ends.
+    void runOut(RungCode carries) {
+        for (int n = 0; n < 60 && !arq.done() && !arq.failed(); ++n)
+            turn(carries, false, false, carries);
+    }
+
+    bool deliveredInOrder(int frames) {
+        const std::vector<std::vector<std::uint8_t>> delivered = rx.takeDelivered();
+        bool in_order = static_cast<int>(delivered.size()) == frames;
+        for (std::size_t n = 0; in_order && n < delivered.size(); ++n)
+            in_order = delivered[n] == payloadOf(static_cast<int>(n));
+        return arq.done() && !arq.failed() && in_order;
+    }
+};
+
+}  // namespace
+
+ULTRA_TEST(aMisreadUnderADecodeThenADeadUpStepRecovers) {
+    // Codex on #137: a decode at 1 under a misread mark inverts B's parity; B commands 2, which A
+    // obeys; 2 is dead, and A's correctly read mark equals B's stored one, so B keys every ACK
+    // from 1's end, far outside A's window. Two unheard windows step A down to 1, where its
+    // decode resynchronises B.
+    Call call(kRung1, 6);
+    call.turn(kRung1, true, false, kRung2);
+    CHECK(call.commander.current() == kRung1 && call.commander.mark());  // inverted
+    const std::optional<link::BurstPlan> up = call.turn(kRung1, false, false, kRung1);
+    CHECK(up && up->rung == kRung2 && up->mark);
+    call.runOut(kRung1);
+    CHECK(call.deliveredInOrder(6));
+}
+
+ULTRA_TEST(aSenderTwoChangesAwayRecovers) {
+    // Codex on #137: A at 3, B's command to 2 lost, then two failed bursts at 3 read with the
+    // wrong mark, on a channel that carries only rung 1. Whatever B makes of them, A's step-down
+    // and its first decoded member at 1 end it.
+    Call call(kRung3, 6);
+    const std::optional<link::BurstPlan> first = call.turn(kRung1, false, true, kRung2);
+    const std::optional<link::BurstPlan> second = call.turn(kRung1, true, false, kRung1);
+    CHECK(first && second && first->rung == kRung3 && second->rung == kRung3 && !second->mark);
+    CHECK(!call.heard);  // B adopted 2 on the misread: keyed from 2's end, 5,664 samples early
+    // Two windows unheard: A is already at 2 for the third burst.
+    const std::optional<link::BurstPlan> third = call.turn(kRung1, true, false, kRung1);
+    CHECK(third && third->rung == kRung2 && third->mark);
+    call.runOut(kRung1);
+    CHECK(call.deliveredInOrder(6));
+}
+
+ULTRA_TEST(anInvertedParityOnOneRungStillStepsDown) {
+    // Codex on #137: both at 2; a decode at 2 under a misread mark; then 2 stops carrying and
+    // only 1 works. B's ACKs, correctly timed, used to recall A to 2, its own rung, and A heard
+    // usable words for ever. Now B adopts 2 at A's mark and commands 1.
+    Call call(kRung2, 9);
+    call.turn(kRung2, true, false, kNoRung);
+    call.runOut(kRung1);
+    CHECK(call.deliveredInOrder(9));
+}
+
+ULTRA_TEST(aCommandForTheSendersOwnRungIsUnheard) {
+    // Codex on #137: both at 2; a decode at 2 under a misread mark; B commands 3, A obeys (3/1,
+    // B's stored mark). 3 does not carry. B keys from 2's end: from 5,664 samples of answer
+    // lateness its ACK, repeating 3, lands inside A's window from 3's end. Usable words for ever,
+    // none of them progress: as unheard, two of them step A down to 2. Below 5,664 the same
+    // words miss the window; both ways A steps down.
+    for (const SampleTime lateness : {SampleTime{5663}, SampleTime{5664}, SampleTime{7200}}) {
+        Call call(kRung2, 12);
+        call.lateness = lateness;
+        call.turn(kRung2, true, false, kRung3);
+        CHECK(call.commander.ackRung() == kRung3);
+        const std::optional<link::BurstPlan> up = call.turn(kRung2, false, false, kRung2);
+        CHECK(up && up->rung == kRung3 && up->mark);
+        CHECK(call.heard == (lateness >= 5664));
+        call.runOut(kRung2);
+        CHECK(call.deliveredInOrder(12));
+    }
+}
+
+ULTRA_TEST(aStaleCommandCanStepAWorkingLinkDown) {
+    // Codex on #137: a word commanding the sender's own rung shows the two ends disagree, not
+    // that the sender flipped. Both at 2: B decodes and asks for 3, the ACK is lost; A's next
+    // burst at 2 is undecoded and its mark misread, so B takes it for an uncarried up step and
+    // commands 2 back, from 3's end, which lands in 2's window (up to 66,336 samples late). The
+    // cumulative word still retires the three frames delivered; as the second unheard window it
+    // steps A to 1, where a decode brings B back: one rung lost, rate's to win back.
+    for (const SampleTime lateness : {SampleTime{0}, SampleTime{66336}, SampleTime{66337}}) {
+        Call call(kRung2, 9);
+        call.lateness = lateness;
+        const std::optional<link::BurstPlan> first = call.turn(kRung2, false, true, kRung3);
+        const std::optional<link::BurstPlan> second = call.turn(kRung1, true, false, kNoRung);
+        CHECK(first && second && first->rung == kRung2 && !first->mark);
+        CHECK(second->rung == kRung2 && !second->mark);
+        CHECK(call.commander.current() == kRung3 && call.commander.ackRung() == kRung2);
+        const bool heard = call.heard;
+        CHECK(heard == (lateness <= 66336));
+        const std::optional<link::BurstPlan> third = call.turn(kRung1, false, false, kRung1);
+        CHECK(third && third->rung == kRung1 && third->mark);
+        CHECK(third && third->seqs.front() == (heard ? 3 : 0));  // retired only by a word heard
+        call.runOut(kRung1);
+        CHECK(call.deliveredInOrder(9));
+    }
+}
