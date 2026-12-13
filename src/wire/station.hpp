@@ -59,4 +59,10 @@ StationHash hashCallsign(const Callsign& callsign);
 // direction (a station never accepts its own frames as its peer's) and on kWireVersion.
 std::uint32_t pairKey(StationHash from, StationHash to);
 
+// A call's key for one kind of block: the pair key mixed with the call's seq (its Connect's, which
+// the ConnectAck echoes) under a 16-bit domain tag. Two calls between the same stations share a
+// pair key; a block sealed with its call's key fails like noise in a call of another seq. ackKey
+// and dataKey are its two uses.
+std::uint32_t callKey(std::uint32_t pair_key, std::uint16_t call_seq, std::uint16_t domain);
+
 }  // namespace ultra::wire

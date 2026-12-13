@@ -132,6 +132,12 @@ StationHash hashCallsign(const Callsign& callsign) {
     return {hash};
 }
 
+std::uint32_t callKey(std::uint32_t pair_key, std::uint16_t call_seq, std::uint16_t domain) {
+    std::uint64_t state =
+        (std::uint64_t{domain} << 48) | (std::uint64_t{pair_key} << 16) | std::uint64_t{call_seq};
+    return static_cast<std::uint32_t>(splitmix64Next(state));
+}
+
 std::uint32_t pairKey(StationHash from, StationHash to) {
     std::uint64_t state = (std::uint64_t{kWireVersion} << 48) | (std::uint64_t{from.value} << 24) |
                           std::uint64_t{to.value};

@@ -36,7 +36,9 @@ struct StationSettings {
     // timed too tightly for a real station's threads fails in the simulator too.
     SampleTime decode_bound = 0;
     bool take_calls = true;  // answer a Connect addressed to this station
-    std::uint64_t seed = 0;  // the session's back-off draws: a simulated run replays exactly
+    // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
+    // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
+    std::uint64_t seed = 0;
 };
 
 enum class StationEventKind : std::uint8_t {
