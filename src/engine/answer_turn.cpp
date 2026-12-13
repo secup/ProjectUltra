@@ -41,9 +41,11 @@ AnswerStep nextAnswer(std::deque<AckJob>& acks, const audio::KeyingTiming& keyin
     dropLateAcks(acks, keying, first);
     if (acks.empty()) return AnswerStep::None;
     if (!playout.readyToKey(clock.take_until - clock.period)) return AnswerStep::Wait;
-    // Free within the horizon but not at its first period: a release there holds PTT low (Codex
-    // on f006fed6). Nothing else changes Playout's readiness while it is free.
-    if (!playout.readyToKey(first)) {
+    // Free within the horizon, but a release at its first period holds PTT low through it (Codex
+    // on f006fed6): judged on the release alone, never on a second busy() read, which can see
+    // the callback look at an empty queue and drop an answer for a release that never was
+    // (Codex on 787957b9).
+    if (playout.heldLowAt(first)) {
         dropLateAcks(acks, keying, first + clock.period);
         if (acks.empty()) return AnswerStep::None;
     }

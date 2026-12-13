@@ -285,4 +285,15 @@ ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
     CHECK(deafAfterBound(vox, kPeriod) == 2400 + kCat.rx_recovery);
 }
 
+ULTRA_TEST(aReleaseHoldsTheLineLowThroughThePeriodAtIt) {
+    // Never keyed: nothing holds it. A one-sample key-down on the CAT radio falls at 960, so the
+    // period there is held low and the next is not.
+    Playout playout(kCat, 2);
+    CHECK(!playout.heldLowAt(0) && !playout.heldLowAt(960));
+    CHECK(playout.submit(ones(0, 1)));
+    (void)play(playout, 2);
+    CHECK(playout.heldLowAt(960) && !playout.heldLowAt(1440));
+    CHECK(!playout.readyToKey(960) && playout.readyToKey(1440));
+}
+
 }  // namespace ultra::audio
