@@ -127,7 +127,7 @@ ULTRA_TEST(theFrontEndReadsTheSentCellsAtAnyFractionWindowAndClock) {
         const std::size_t symbols = kLtsSymbols + dataSymbols(tables.shape);
         OfdmFrontEnd front_end(g);
         for (const double fraction : {0.0, 0.37, 0.81}) {
-            for (const double ppm : {0.0, 100.0, -100.0}) {
+            for (const double ppm : {0.0, 100.0, -100.0, 200.0, -200.0}) {
                 const OfdmGridRead grid{
                     .first = static_cast<double>(kLead) + fraction,
                     .stride = static_cast<double>(symbolSamples(g)) * (1.0 + ppm * 1e-6),
