@@ -90,14 +90,19 @@ DefaultOpen defaultOpen(bool resolved_id, bool lone_flag, bool null_follows_defa
 
 // The backend's answer for a direction's default: whether it named one by id (`named`; ALSA names
 // none, and a direction the operator named is never asked) and, if so, where it is listed (`at`;
-// none when the list, taken before the question, lacks it: a device changed in between).
+// none when the list, taken before the question, lacks it: a device changed in between), and
+// whether the enumerator's flags speak for this direction at all (`flags_trusted`; CoreAudio's do
+// not: one record serves both directions of a duplex device, so its output default arrives
+// flagged as an input too, miniaudio 34852-34880; Codex on 436d74e6).
 struct ResolvedDefault {
     bool named = false;
     std::optional<std::size_t> at;
+    bool flags_trusted = true;
 };
 
 // Which listed device is a direction's default: the one the backend named, if listed; else, when
-// the backend named none, the one the enumerator flags if it flags one alone. Nothing when it is
+// the backend named none, the one the enumerator flags if it flags one alone and its flags are
+// trusted. Nothing when it is
 // unlisted, ambiguous or unknown (Codex on 4d0751f6: never a stale flag against a newer answer).
 // It orders the listing; the device opens as defaultOpen says.
 std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,

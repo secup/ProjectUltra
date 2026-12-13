@@ -47,8 +47,9 @@ int list() {
     const auto heading = [](const char* direction, bool known) {
         std::cout << direction
                   << (known ? " (the default first):\n"
-                            : " (the system default unknown here: opened with no name, it is "
-                              "the backend's own):\n");
+                            : " (the system default unknown here: name one; unnamed, the "
+                              "backend picks at open where it then holds still, and refuses "
+                              "where it would follow the system's):\n");
     };
     heading("capture", devices->capture_default);
     for (const std::string& name : devices->capture)

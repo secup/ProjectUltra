@@ -29,7 +29,8 @@ the radio. It makes no DSP or protocol decision.
     VOX radio playing to the wrong device transmits; empty for the system default), `period_samples` and the buffering `periods`.
     A direction the operator did not name opens by an id: the backend's default by its id,
     listed or not (the backends find a device by id at open), else the enumerator's lone flag
-    (ALSA's `default` PCM; ALSA is never queried, nor is a named direction). With neither it opens
+    where its flags speak for the direction (ALSA's `default` PCM; ALSA is never queried, nor is a
+    named direction; never on CoreAudio, which flags a duplex output default as an input too). With neither it opens
     with no id only where nothing moves it afterwards (WASAPI, its automatic routing off; ALSA),
     and is refused where a null id follows the system default (CoreAudio tracks the whole duplex
     device if either id is null; PulseAudio moves an unpinned stream): the operator names it

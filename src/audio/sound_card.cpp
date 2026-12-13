@@ -37,10 +37,12 @@ std::optional<ma_device_id> resolvedDefault(ma_context& context, ma_device_type 
 }
 
 // The default's place in `infos` (soleDefault).
-std::optional<std::size_t> defaultIn(const std::vector<ma_device_info>& infos,
+std::optional<std::size_t> defaultIn(ma_backend backend, const std::vector<ma_device_info>& infos,
                                      const std::optional<ma_device_id>& resolved) {
     std::vector<bool> flagged(infos.size());
-    ResolvedDefault answer{.named = resolved.has_value(), .at = std::nullopt};
+    ResolvedDefault answer{.named = resolved.has_value(),
+                           .at = std::nullopt,
+                           .flags_trusted = backend != ma_backend_coreaudio};
     for (std::size_t i = 0; i < infos.size(); ++i) {
         flagged[i] = infos[i].isDefault != 0;
         if (resolved && ma_device_id_equal(&infos[i].id, &*resolved)) answer.at = i;
@@ -65,10 +67,10 @@ bool listOn(ma_context& context, Listed& listed, std::string& error, Ask ask = {
         error = "cannot list the sound devices";
         return false;
     }
-    const auto sorted = [](ma_device_info* first, ma_uint32 count,
-                           const std::optional<ma_device_id>& resolved) {
+    const auto sorted = [backend = context.backend](ma_device_info* first, ma_uint32 count,
+                                                    const std::optional<ma_device_id>& resolved) {
         std::vector<ma_device_info> infos(first, first + count);
-        const std::optional<std::size_t> at = defaultIn(infos, resolved);
+        const std::optional<std::size_t> at = defaultIn(backend, infos, resolved);
         for (std::size_t i = 0; i < infos.size(); ++i)
             infos[i].isDefault = at == i ? MA_TRUE : MA_FALSE;
         std::stable_partition(infos.begin(), infos.end(),
@@ -94,11 +96,11 @@ std::vector<std::string> namesOf(const std::vector<ma_device_info>& infos) {
 }
 
 // The id a direction opens with: the operator's device, else the backend's default by its id
-// (listed or not: the backends find a device by id at open), else the lone flagged one (ALSA's
-// "default" PCM), else no id where the backend then pins its choice at open (WASAPI, routing
-// off; ALSA) - refused where a null id follows the system default afterwards (Codex on 18163a15:
-// CoreAudio tracks the whole duplex device if either id is null; PulseAudio moves an unpinned
-// stream). `id` stays empty for the no-id open.
+// (listed or not: the backends find a device by id at open), else the lone flagged one where the
+// flags are trusted (listOn keeps only those; ALSA's "default" PCM), else no id where the backend
+// then pins its choice at open (WASAPI, routing off; ALSA) - refused where a null id follows the
+// system default afterwards (Codex on 18163a15: CoreAudio tracks the whole duplex device if either
+// id is null; PulseAudio moves an unpinned stream). `id` stays empty for the no-id open.
 struct Direction {
     const std::vector<ma_device_info>* infos;
     const std::optional<ma_device_id>* resolved;
@@ -198,6 +200,7 @@ DefaultOpen defaultOpen(bool resolved_id, bool lone_flag, bool null_follows_defa
 std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
                                        const ResolvedDefault& resolved) {
     if (resolved.named) return resolved.at;  // unlisted: unresolved, never a stale flag
+    if (!resolved.flags_trusted) return std::nullopt;
     std::optional<std::size_t> at;
     for (std::size_t i = 0; i < flagged.size(); ++i) {
         if (!flagged[i]) continue;

@@ -51,6 +51,14 @@ ULTRA_TEST(theDefaultIsTheBackendsNotTheFirstFlagged) {
     CHECK(!soleDefault({true, true}, ResolvedDefault{}));
     CHECK(!soleDefault({false, false}, ResolvedDefault{}));
     CHECK(!soleDefault({}, ResolvedDefault{}));
+    // Codex on 436d74e6: CoreAudio's flags do not speak for a direction (a duplex output default
+    // arrives flagged as an input), so a lone flag there marks nothing, and the unnamed direction
+    // opens by the backend's id or is refused (defaultOpen with no lone flag).
+    const ResolvedDefault untrusted{.named = false, .at = std::nullopt, .flags_trusted = false};
+    CHECK(!soleDefault({false, true}, untrusted));
+    CHECK(soleDefault({false, true},
+                      ResolvedDefault{.named = true, .at = 0U, .flags_trusted = false}) ==
+          0U);  // a resolved id still wins
 }
 
 // Codex on 18163a15: a direction the operator did not name opens by an id whenever the backend
@@ -59,7 +67,8 @@ ULTRA_TEST(theDefaultIsTheBackendsNotTheFirstFlagged) {
 ULTRA_TEST(anUnnamedDirectionOpensByAnIdOrIsRefused) {
     CHECK(defaultOpen(true, false, true) == DefaultOpen::ById);  // B resolved, unlisted
     CHECK(defaultOpen(true, true, true) == DefaultOpen::ById);
-    CHECK(defaultOpen(false, true, true) == DefaultOpen::ById);              // ALSA's "default" PCM
+    CHECK(defaultOpen(false, true, false) == DefaultOpen::ById);  // ALSA's "default" PCM
+    CHECK(defaultOpen(false, true, true) == DefaultOpen::ById);   // Pulse, its flags per direction
     CHECK(defaultOpen(false, false, false) == DefaultOpen::BackendDefault);  // WASAPI, ALSA
     CHECK(defaultOpen(false, false, true) == DefaultOpen::Refused);  // CoreAudio, PulseAudio
 }
