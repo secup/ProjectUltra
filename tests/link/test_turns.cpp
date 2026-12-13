@@ -279,6 +279,60 @@ ULTRA_TEST(aFailedBurstsAckWaitsForItsRenderedEnd) {
     CHECK(link::replyNotBefore(*e, 24000) >= link::replyWindow(550144, 24000).earliest);
 }
 
+ULTRA_TEST(aShrinkingCommandRefreshesFramesBeyondTheNewWindow) {
+    // Codex on #123: three frames sent 9 times at rung 2 (W 3), then a command to rung 1 (W 1).
+    // The frames outside the new window still had their sends: they get the fresh budget too.
+    ArqSender arq(1);
+    ArqReceiver rx;
+    for (int n = 0; n < 3; ++n)
+        arq.push(payloadOf(n));
+    link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    for (int send = 0; send < 9; ++send) {
+        const bool keyed = turns.next(0).has_value();
+        CHECK(keyed);
+        if (!keyed) return;
+        turns.sent(lengthOf(kRung2));
+        if (send < 8) turns.missed(kAckSamples);
+    }
+    turns.acked(rx.ack(kRung1, wire::DriveAdvice::Hold), 3000000);  // nothing held, rung 1
+    std::optional<link::BurstPlan> plan = turns.next(0);
+    if (!plan) return;
+    CHECK(plan->seqs.size() == 1 && plan->seqs[0] == 0);
+    rx.receive(0, arq.payload(0));
+    turns.sent(lengthOf(kRung1));
+    turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), 4000000);
+    for (int send = 0; send < 9; ++send) {  // frame 1 at rung 1: a whole budget left
+        plan = turns.next(0);
+        CHECK(plan.has_value() && !arq.failed());
+        if (!plan) return;
+        CHECK(plan->seqs[0] == 1);
+        turns.sent(lengthOf(kRung1));
+        turns.missed(kAckSamples);
+    }
+}
+
+ULTRA_TEST(rungCommandsOnALongQueueStayCheap) {
+    // Codex on #123: a whole file queued and the rung alternating every burst. A refresh that
+    // walked the queue visited ~1.2e9 frames here; the sent span keeps it to W each.
+    ArqSender arq(1);
+    ArqReceiver rx;
+    for (int n = 0; n < 70000; ++n)
+        arq.push(payloadOf(n));
+    link::SenderTurns turns(arq, kA, kRung1, windowOf, 0);
+    std::size_t delivered = 0;
+    for (int burst = 0; burst < 100000 && !arq.done(); ++burst) {
+        const std::optional<link::BurstPlan> plan = turns.next(0);
+        if (!plan) break;
+        for (const std::uint16_t seq : plan->seqs)
+            rx.receive(seq, arq.payload(seq));
+        turns.sent(lengthOf(plan->rung));
+        turns.acked(rx.ack(plan->rung == kRung1 ? kRung2 : kRung1, wire::DriveAdvice::Hold), 0);
+        delivered += rx.takeDelivered().size();
+    }
+    CHECK(arq.done() && !arq.failed());
+    CHECK(delivered == 70000);
+}
+
 ULTRA_TEST(anUnexpectedMarkIsNotAnswered) {
     link::RungCommander commander(kRung2, lengthOf);
     CHECK(!commander.burst(0, true, false).has_value());  // no command outstanding

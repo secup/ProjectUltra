@@ -31,8 +31,10 @@ std::uint16_t ArqSender::push(std::vector<std::uint8_t> payload) {
 }
 
 void ArqSender::freshSends() {
-    for (Frame& frame : frames_)
-        frame.sends = 0;
+    // Only the sent span holds sends (at most kMaxWindow frames, kept through a window shrink):
+    // never the whole queued file (Codex on #123).
+    for (std::size_t i = 0; i < sent_; ++i)
+        frames_[i].sends = 0;
 }
 
 std::vector<std::uint16_t> ArqSender::nextBurst() {
