@@ -1,10 +1,12 @@
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
 
 #include "air.hpp"
+#include "base/arq_limits.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
@@ -192,6 +194,80 @@ ULTRA_TEST(aRefusedMemberIsReportedAsTheNamedBurstsShape) {
         }
     }
     CHECK(reported >= 12);
+}
+
+namespace {
+
+constexpr fec::CodeSpec kControl{.info_bits = 160, .air_bits = 648};
+
+// What comes between a data frame A and its retry: `frames` DBPSK control frames, or one-member
+// bursts of other data blocks (`data`), all decoded.
+struct Between {
+    std::size_t frames = 0;
+    bool data = false;
+};
+
+// A at -5.5 dB (refused alone, held), `between` at +5 dB, then A again at -5.5 dB: the events,
+// A's two last and first.
+std::vector<RxEvent> aAround(Between between) {
+    const RobustShape shape = dqpskData();
+    const auto quiet = static_cast<float>(std::pow(10.0, -10.5 / 20.0));
+    const std::vector<std::uint8_t> a = test::randomInfo(shape.code.info_bits / 8, 900);
+    Transmission sent;
+    const auto append_a = [&] {
+        const std::size_t from = sent.audio.size();
+        test::appendMarkedBurst(sent, shape, 1.0, {a}, sync::ChirpOrder::UpDown);
+        for (std::size_t n = from; n < sent.audio.size(); ++n)
+            sent.audio[n] *= quiet;
+    };
+    append_a();
+    for (std::size_t k = 0; k < between.frames; ++k) {
+        if (between.data)
+            test::appendMarkedBurst(sent, shape, 1.0,
+                                    {test::randomInfo(shape.code.info_bits / 8, 1000 + k)},
+                                    sync::ChirpOrder::UpDown);
+        else
+            test::appendFrame(sent, Modulation::Dbpsk, kControl, 1.0, 1000 + k);
+    }
+    append_a();
+    sent.audio.resize(sent.audio.size() + 4 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 9});
+    const std::vector<RobustShape> shapes{shape,
+                                          {.modulation = Modulation::Dbpsk, .code = kControl}};
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
+                             .known = {},
+                             .burst = BurstExpectation{.member = shape, .members = 1}},
+                            0);
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    receiver.finish(events);
+    return events;
+}
+
+// A's retry joined A's held copy and decoded: every frame between decoded, A first refused.
+bool retryJoined(const std::vector<RxEvent>& events, std::size_t between) {
+    CHECK(events.size() == between + 2);
+    if (events.size() != between + 2) return false;
+    CHECK(events.front().kind == RxEventKind::FrameFailed);
+    for (std::size_t k = 1; k <= between; ++k)
+        CHECK(events[k].kind == RxEventKind::FrameDecoded && events[k].copies == 1);
+    return events.back().kind == RxEventKind::FrameDecoded && events.back().copies == 2;
+}
+
+}  // namespace
+
+// Codex on #140: a hold aged on every chirp under a burst expectation, a decoded control
+// frame's too, which carried no copy of anything; nine of them pushed a lost member's copy out
+// before its retry. Only a burst proven its shape (a frame of it decoded at that shape) ages
+// that shape's holds: after nine control frames A's retry still joins its copy, as after nine
+// data bursts; after kMaxSends data bursts the copy is gone (a frame is sent at most kMaxSends
+// times).
+ULTRA_TEST(onlyBurstsProvenTheirShapeAgeAHold) {
+    CHECK(retryJoined(aAround({.frames = 9, .data = false}), 9));
+    const auto sends = static_cast<std::size_t>(kMaxSends);
+    CHECK(retryJoined(aAround({.frames = sends - 1, .data = true}), sends - 1));
+    CHECK(!retryJoined(aAround({.frames = sends, .data = true}), sends));
 }
 
 }  // namespace ultra::rx

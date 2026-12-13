@@ -189,9 +189,9 @@ ULTRA_TEST(aDecodedCodewordReleasesItsHeldCopies) {
     CHECK(combiner.join(0, 1, symbolsOf(fresh), fresh).has_value());
 }
 
-// A held reception goes once kMaxSends later bursts of its shape have had their events (each
-// carried a copy of every frame it could be while unacknowledged); bursts of another shape do not
-// age it, and one held later ages from then.
+// A held reception goes at the kMaxSends-th closure of a burst of its shape counted from its own
+// burst's (a hold is taken before its burst closes: the count is inclusive, Codex on #140); bursts
+// of another shape do not age it, and one held later ages from its own burst.
 ULTRA_TEST(aHoldAgesOutAfterMaxSendsBurstsOfItsShape) {
     sim::Random random(29);
     CopyCombiner combiner;

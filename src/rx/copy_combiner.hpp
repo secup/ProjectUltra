@@ -97,10 +97,13 @@ class CopyCombiner {
     bool holds(std::size_t id) const;
     // Forgets the receptions of epochs before `epoch`.
     void forgetEpochsBefore(std::size_t epoch);
-    // A burst of `shape` has had its every member's event: a reception of that shape held
-    // kMaxSends such bursts ago is forgotten. Each of them carried a copy of every frame of the
-    // call the reception could have been while that frame was unacknowledged (holes go first,
-    // docs/design/link.md), so it is at most the oldest of kMaxSends + 1 copies.
+    // A burst proven to be `shape` (a frame of it decoded at that shape) has had its every
+    // member's event. A reception of that shape is forgotten at the kMaxSends-th such closure
+    // counted from its own burst's, inclusive: a hold is taken before its burst closes. Every
+    // burst carries every frame of the call still unacknowledged, holes first
+    // (docs/design/link.md), so a frame sent kMaxSends times has had them all by then, its last
+    // copy's join done at that closure's events. A hold from a burst not proven ages from the
+    // next proven one: one burst longer.
     void noteBurst(std::size_t shape);
     // A frame has decoded: a reception held kHoldDecodes decodes ago is forgotten, so none
     // outlives the data seq's wrap (a later frame of the same seq is another frame).

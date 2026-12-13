@@ -134,6 +134,8 @@ class RobustReceiver {
         std::optional<RxEvent> best;
         std::vector<std::size_t> held;  // its refused readings, held provisionally
         bool first_decided = false;     // the chirp's own frame has had its event
+        // A frame decoded at the named burst's member shape: the burst was that shape on the air.
+        bool burst_proven = false;
         std::size_t next_member = 1;    // later members before it have been read
         std::size_t members = 1;        // its frames: more once its first reads as a burst's
         std::size_t burst_members = 1;  // the most its expectation allows (1: no burst)
