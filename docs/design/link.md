@@ -117,9 +117,10 @@ what the receiver and the sender know on the air (review on #120):
   this station sends is Close, and a Close the sender hears ends its transfer, so only an answer
   from before the hang-up can have restarted that timer. Such an answer starts within one burst of
   the hang-up; the timer then runs 180 s, and the last burst begun before it ran out ends within
-  the longest burst after it. So the closing call ends locally, no Disconnect sent, once rx's
-  decided progress passes the hang-up + 180 s + `3 x kMaxBurstSamples` (never the input cursor:
-  a burst still open may yet be answered). A caller with nothing to send ends on its own timer
+  the longest burst after it. So 237 s after the hang-up's step (180 s + `3 x kMaxBurstSamples`)
+  is the inclusive cutoff on a burst's chirp start: the closing call ends locally, no Disconnect
+  sent, once rx's decided progress passes it (never the input cursor: a burst still open may yet
+  be answered) and every Close planned for a burst begun by then has been handed to playout. A caller with nothing to send ends on its own timer
   too. Until then any DATA event of the call is answered with Close, one past the live call's
   180 s evidence bound included; none past the lifetime is.
 - **A marked burst that fails to decode still gets its Close inside the lifetime** (settled with
@@ -143,8 +144,12 @@ what the receiver and the sender know on the air (review on #120):
   Disconnect. On the confirming Disconnect, every job to that peer, queued or issued later, keys
   no earlier than its end plus the peer's announced deaf time and the guard
   (`CallControl::holdJobsUntil`). A call to another station also waits behind the held
-  Disconnect, up to the closing's end (237 s after the hang-up with the confirmation lost): the
-  channel is the closing call's until then.
+  Disconnect, up to the closing's end (rx decided past the 237 s cutoff and every Close planned
+  by then handed to playout, with the confirmation lost), then for playout to be free: the
+  channel is the closing call's until then. A Close is not expired once its turn has passed
+  (known gap: a reply delayed past `kMaxAnswerLateness` by a busy transmitter still keys, for
+  every ACK alike); nor does a station whose capture has stopped end its closing, as nothing
+  decides past the cutoff.
 - Close exists where the ACK is the sealed block; the bottom rung's tone ACK (rx, to come)
   reserves its own word for it.
 

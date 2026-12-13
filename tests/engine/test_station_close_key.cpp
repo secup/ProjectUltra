@@ -26,6 +26,8 @@ namespace {
 constexpr SampleTime kSecond = 48000;
 constexpr std::uint64_t kSeedA = 43;
 constexpr std::uint64_t kSeedB = 44;
+// B's output latency: non-zero, so an origin that counted it twice would miss (Codex on ba5be347).
+constexpr SampleTime kOutputLatencyB = 960;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;  // session's seq stream (call_control)
 
 // The seq of A's first call: session draws it from its stream, seeded from the station's seed
@@ -37,6 +39,12 @@ std::uint16_t firstCallSeq(const wire::StationHash& me) {
         seq = static_cast<std::uint16_t>(splitmix64Next(rng));
     } while (seq == 0);
     return seq;
+}
+
+StationSettings settingsB() {
+    StationSettings settings = settingsFor("W1AW", kSeedB);
+    settings.keying.output_latency = kOutputLatencyB;
+    return settings;
 }
 
 // One period, A hearing `inject` (by air time) where it would hear B, while it is deaf to B.
@@ -67,11 +75,12 @@ SampleTime runToHangUp(Station& a, Station& b, Air& air) {
 }
 
 // Where B's first Close after the hang-up starts its rendered audio on the air: a reference pass
-// with the same seeds, its FrameSent's end less the rendered length (Codex on 2bbb91b5: the first
-// audible sample sits inside peak control's lead, not at its start).
+// with the same seeds, its FrameSent's end (on the air: Playout adds the output latency) less the
+// rendered length (Codex on 2bbb91b5: the first audible sample sits inside peak control's lead,
+// not at its start).
 SampleTime firstCloseOrigin() {
     Station a(settingsFor("VE2ABC", kSeedA));
-    Station b(settingsFor("W1AW", kSeedB));
+    Station b(settingsB());
     Air air{0, 99, 100};
     const SampleTime hung = runToHangUp(a, b, air);
     const int sent = b.sent;
@@ -79,7 +88,7 @@ SampleTime firstCloseOrigin() {
         step(a, b, air, kQuiet);
     CHECK(b.sent > sent);
     if (b.sent == sent) return 0;
-    return b.sent_at.back() - tx::renderedAckSamples() + b.keying.output_latency;
+    return b.sent_at.back() - tx::renderedAckSamples();
 }
 
 struct Outcome {
@@ -91,7 +100,7 @@ struct Outcome {
 // call's own key when none) rendered from `origin`, then on until A's transfer ends.
 Outcome closeHeardUnder(SampleTime origin, std::optional<std::uint32_t> key_override) {
     Station a(settingsFor("VE2ABC", kSeedA));
-    Station b(settingsFor("W1AW", kSeedB));
+    Station b(settingsB());
     Air air{0, 99, 100};
     const SampleTime hung = runToHangUp(a, b, air);
     const wire::StationHash ha = wire::hashCallsign(callsignOf("VE2ABC"));
@@ -102,14 +111,15 @@ Outcome closeHeardUnder(SampleTime origin, std::optional<std::uint32_t> key_over
     const std::vector<float> audio = tx::renderAck(close, key, settingsFor("W1AW", kSeedB).peak);
     std::vector<float> inject(static_cast<std::size_t>(origin), 0.0F);
     inject.insert(inject.end(), audio.begin(), audio.end());
-    // A hears only the injection until B's first Close is over.
+    // A hears only the injection until B's first Close has passed A's input.
     a.deaf_to_peer = true;
     const int sent_b = b.sent;
-    while (b.sent == sent_b && air.at < hung + 120 * kSecond)
+    const auto end = static_cast<SampleTime>(inject.size());
+    while ((b.sent == sent_b || air.at - a.keying.input_latency < end) &&
+           air.at < hung + 120 * kSecond)
         stepHearing(a, b, air, inject);
     // That Close is B's, where the reference pass put it: its sync matches the injection's.
-    CHECK(b.sent > sent_b &&
-          b.sent_at.back() + b.keying.output_latency == origin + tx::renderedAckSamples());
+    CHECK(b.sent == sent_b + 1 && b.sent_at.back() == end);
     const int sent = a.sent;
     Outcome outcome;
     a.deaf_to_peer = false;
