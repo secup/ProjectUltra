@@ -44,6 +44,10 @@ that, and `tx` makes it audio.
     the audio: keyed at its not_before, nothing reaches the air earlier.
   - `renderedAckSamples()`: lead-in, 72 symbols, tail (75,776). The ACK sender's key-down and the
     burst sender's wait after a missed ACK use it.
+  - Two start samples (Codex on #131): link bounds the audio's start, rx's `AckReceiver` times the
+    sync and refines only a quarter symbol past its window. `ackSyncOfAudioStart` moves both ends
+    of link's window into rx's; `ackEndOfSync(sync)` is the ACK's end on the air (sync + 74,752),
+    not the sync plus the whole rendered length.
 
 The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.
 

@@ -26,6 +26,10 @@ std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, doubl
     return controlPeak(tones, robustPeakControl(Modulation::Fsk16), peak).samples;
 }
 
+SampleTime ackEndOfSync(SampleTime sync_start) {
+    return sync_start + renderedAckSamples() - static_cast<SampleTime>(kAckLeadSamples);
+}
+
 SampleTime renderedAckSamples() {
     return static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits)) +
            2 * static_cast<SampleTime>(kPeakControlTailSamples);

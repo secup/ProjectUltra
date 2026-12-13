@@ -68,6 +68,26 @@ ULTRA_TEST(anAcksLengthIsItsLeadInSymbolsAndTail) {
     CHECK(kAckCode.info_bits == 56 && kAckCode.air_bits == 240);
 }
 
+ULTRA_TEST(theSyncAndTheEndFollowFromTheAudiosStart) {
+    // Codex on #131: rx times the sync, link bounds the audio. Audio keyed at a sample s puts its
+    // sync at s + the lead and its end at s + the rendered length.
+    const SampleTime audio_start = 72960;  // the latest a link window [0, 72,960] allows
+    const SampleTime sync = ackSyncOfAudioStart(audio_start);
+    CHECK(sync == 73984);
+    CHECK(ackEndOfSync(sync) == audio_start + renderedAckSamples());
+    CHECK(ackEndOfSync(sync) - sync == 74752);
+    // The rendered audio's sync really starts there: its first lead-in samples are quieter than
+    // its sync's first symbol.
+    const std::vector<float> audio = renderAck(kWord, kKey, kPeak);
+    double lead = 0.0;
+    double first = 0.0;
+    for (std::size_t n = 0; n < kAckLeadSamples / 2; ++n)
+        lead = std::max(lead, std::abs(static_cast<double>(audio[n])));
+    for (std::size_t n = kAckLeadSamples; n < kAckLeadSamples + 1024; ++n)
+        first = std::max(first, std::abs(static_cast<double>(audio[n])));
+    CHECK(lead < 0.1 * first);
+}
+
 ULTRA_TEST(anAckLeavesAtThePeak) {
     std::size_t delay = 0;
     double largest = 0.0;
