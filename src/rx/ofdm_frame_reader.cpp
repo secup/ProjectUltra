@@ -1,0 +1,227 @@
+#include "rx/ofdm_frame_reader.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <utility>
+
+#include "phy/soft_bits.hpp"
+
+namespace ultra::rx {
+
+namespace {
+
+bool acceptsBlock(std::span<const std::uint8_t> info, const void* context) {
+    return (*static_cast<const Acceptance*>(context))(info);
+}
+
+// The candidates' indices, shortest first (ties in the caller's order): the airtime order.
+std::vector<std::size_t> airtimeOrder(std::span<const OfdmCandidate> candidates) {
+    std::vector<std::size_t> order(candidates.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return phy::dataSymbols(candidates[a].tables->shape) <
+               phy::dataSymbols(candidates[b].tables->shape);
+    });
+    return order;
+}
+
+std::vector<OfdmCandidate> inOrder(std::span<const OfdmCandidate> candidates,
+                                   std::span<const std::size_t> order) {
+    std::vector<OfdmCandidate> out;
+    out.reserve(order.size());
+    for (const std::size_t i : order)
+        out.push_back(candidates[i]);
+    return out;
+}
+
+// The LTS meter (rx.md, OFDM step 4): the band's signal per bin over its noise per bin. A
+// carrier's pair mean holds its channel and half its noise (LtsReading), so its signal reads
+// |mean|^2 - noise / 2; the band's is the ratio of the sums.
+double carrierSnrDb(const phy::LtsReading& lts, std::span<const double> noise) {
+    constexpr double kNone = -std::numeric_limits<double>::infinity();
+    if (!lts.heard || noise.empty() || noise.size() != lts.channel.size()) return kNone;
+    double signal = 0.0;
+    double floor = 0.0;
+    for (std::size_t c = 0; c < noise.size(); ++c) {
+        signal += static_cast<double>(std::norm(lts.channel[c])) - noise[c] / 2.0;
+        floor += noise[c];
+    }
+    if (!(signal > 0.0)) return kNone;
+    if (floor == 0.0) return std::numeric_limits<double>::infinity();  // digital silence beneath
+    return 10.0 * std::log10(signal / floor);
+}
+
+}  // namespace
+
+OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
+                                 std::span<const OfdmCandidate> candidates,
+                                 const OfdmOrigin& origin, Acceptance accepts,
+                                 std::optional<std::size_t> named)
+    : front_end_(&front_end),
+      index_(airtimeOrder(candidates)),
+      candidates_(inOrder(candidates, index_)),
+      origin_(origin),
+      accepts_(std::move(accepts)),
+      named_(candidates.empty() ? 0 : candidates.size() - 1),
+      transforms_at_start_(front_end.transforms()),
+      chirp_(makeGrid(origin.chirp_cfo_hz)),
+      primary_bits_(candidates.size(), kOfdmNaN) {
+    if (named && *named < candidates.size())
+        named_ = static_cast<std::size_t>(std::find(index_.begin(), index_.end(), *named) -
+                                          index_.begin());
+    decision_.chirp_cfo_hz = origin.chirp_cfo_hz;
+}
+
+std::size_t OfdmFrameReader::symbolsOf(std::size_t candidate) const {
+    return phy::kLtsSymbols + phy::dataSymbols(candidates_[candidate].tables->shape);
+}
+
+double OfdmFrameReader::endOf(std::size_t candidate) const {
+    return origin_.first + static_cast<double>(symbolsOf(candidate)) * origin_.stride;
+}
+
+OfdmFrameReader::Grid OfdmFrameReader::makeGrid(double cfo_hz) {
+    const std::size_t longest =
+        candidates_.empty() ? phy::kLtsSymbols : symbolsOf(candidates_.size() - 1);
+    return {.cfo_hz = cfo_hz,
+            .reader = phy::OfdmGridReader(*front_end_,
+                                          {.first = origin_.first,
+                                           .stride = origin_.stride,
+                                           .cfo_hz = cfo_hz,
+                                           .backoff = origin_.advance},
+                                          longest)};
+}
+
+// The grid at the chirp's CFO plus r, made when a read first needs it (r is valid then).
+OfdmFrameReader::Grid& OfdmFrameReader::otherGrid() {
+    if (!other_) return other_.emplace(makeGrid(origin_.chirp_cfo_hz + decision_.lts_residual_hz));
+    return *other_;
+}
+
+bool OfdmFrameReader::readThrough(Grid& grid, std::span<const dsp::Complex> stream,
+                                  std::size_t offset, std::size_t symbols) {
+    grid.reader.extend(stream, offset, symbols);
+    if (grid.reader.decided() < symbols && finishing_) grid.reader.finish();
+    return grid.reader.decided() >= symbols;
+}
+
+void OfdmFrameReader::probe() {
+    const phy::LtsReading lts = phy::readLts(chirp_.reader.prefix(phy::kLtsSymbols),
+                                             candidates_.front().tables->lts, origin_.stride);
+    lts_heard_ = lts.heard;
+    decision_.carrier_snr_db = carrierSnrDb(lts, phy::noisePerCarrier(lts));
+    if (lts.rotation_valid) {
+        decision_.lts_residual_hz = lts.residual_hz;
+        decision_.lts_residual_sigma_hz = lts.residual_sigma_hz;
+    }
+    // SPEC, CFO tracking: r is applied when significant and within the phantom bound; the other
+    // CFO is a retry's when r is valid and the reading can tell it from 0 (an error of 0 tells
+    // any nonzero r).
+    const double r = lts.residual_hz;
+    primary_is_other_ =
+        lts.rotation_valid && lts.significant && std::abs(r) <= origin_.phantom_bound_hz;
+    alternate_ = lts.rotation_valid && std::abs(r) > lts.residual_sigma_hz;
+    phase_ = Phase::Primary;
+}
+
+bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which) {
+    const phy::OfdmTables& tables = *candidates_[candidate].tables;
+    const phy::OfdmCells cells = grid.reader.prefix(symbolsOf(candidate));
+    const phy::LtsReading lts = phy::readLts(cells, tables.lts, origin_.stride);
+    std::vector<double> noise = phy::noisePerCarrier(lts);
+    // No floor (an LTS symbol unheard, or no reading): no LLR can be scaled.
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    if (!lts.heard || noise.size() != carriers) return false;
+    const auto inputs = [&] {
+        return phy::ChannelInputs{
+            .lts = &lts, .noise = noise, .prior = phy::kDesignChannel, .stride = origin_.stride};
+    };
+    phy::ResidualNoise residual = phy::residualNoise(tables, cells, inputs());
+    if (phy::coverageOf(residual, carriers) != phy::ResidualCoverage::None)
+        noise = std::move(residual.noise);
+    phy::ChannelEstimate estimate;
+    if (!phy::estimateChannel(tables, cells, inputs(), estimate)) return false;
+    phy::OfdmSoftCells soft;
+    phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = noise}, soft);
+    std::vector<float> llrs(tables.shape.air_bits);
+    phy::ofdmLlrs(tables, soft, llrs);
+    fec::Codec& codec = *candidates_[candidate].codec;
+    std::vector<std::uint8_t> info(codec.spec().info_bits / 8);
+    ++decision_.fec_attempts;
+    const fec::DecodeOutcome outcome =
+        codec.decode(llrs, {.accepts = acceptsBlock, .context = &accepts_}, info);
+    const double bits = phy::bitInformation(llrs);
+    if (which == OfdmDecode::Primary) primary_bits_[candidate] = bits;
+    if (outcome.stop != fec::DecodeStop::Accepted) return false;
+    decision_.accepted = index_[candidate];
+    decision_.reported = index_[candidate];
+    decision_.info = std::move(info);
+    decision_.decode = which;
+    decision_.end = endOf(candidate);
+    decision_.read_cfo_hz = grid.cfo_hz;
+    decision_.bit_information = bits;
+    return true;
+}
+
+OfdmDecision OfdmFrameReader::conclude(bool accepted) {
+    phase_ = Phase::Done;
+    decision_.ffts = front_end_->transforms() - transforms_at_start_;
+    if (!accepted && !candidates_.empty()) {
+        // The named candidate's primary decode, if it had one.
+        decision_.reported = index_[named_];
+        decision_.end = endOf(named_);
+        decision_.bit_information = primary_bits_[named_];
+        if (!std::isnan(decision_.bit_information)) {
+            decision_.decode = OfdmDecode::Primary;
+            decision_.read_cfo_hz = primary_is_other_ ? otherGrid().cfo_hz : chirp_.cfo_hz;
+        }
+    }
+    return decision_;
+}
+
+std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> stream,
+                                                  std::size_t offset) {
+    if (phase_ == Phase::Done) return std::nullopt;
+    if (candidates_.empty()) return conclude(false);
+    if (phase_ == Phase::Probe) {
+        if (!readThrough(chirp_, stream, offset, phy::kLtsSymbols)) return std::nullopt;
+        probe();
+    }
+    const std::size_t last = candidates_.size() - 1;
+    if (phase_ == Phase::Primary) {
+        if (!lts_heard_) {
+            // Refused before decoding, decided when the longest candidate would have been.
+            const double have = static_cast<double>(offset + stream.size());
+            if (!finishing_ && have < endOf(last)) return std::nullopt;
+            return conclude(false);
+        }
+        Grid& grid = primary_is_other_ ? otherGrid() : chirp_;
+        for (; next_ < candidates_.size(); ++next_) {
+            if (!readThrough(grid, stream, offset, symbolsOf(next_))) return std::nullopt;
+            if (decodeAt(grid, next_, OfdmDecode::Primary)) return conclude(true);
+        }
+        phase_ = Phase::Alternate;
+        next_ = 0;
+    }
+    if (!alternate_) return conclude(false);
+    Grid& grid = primary_is_other_ ? chirp_ : otherGrid();
+    for (; next_ < candidates_.size(); ++next_) {
+        if (!readThrough(grid, stream, offset, symbolsOf(next_))) return std::nullopt;
+        if (decodeAt(grid, next_, OfdmDecode::Alternate)) return conclude(true);
+    }
+    return conclude(false);
+}
+
+std::optional<OfdmDecision> OfdmFrameReader::advance(std::span<const dsp::Complex> stream,
+                                                     std::size_t offset) {
+    return step(stream, offset);
+}
+
+OfdmDecision OfdmFrameReader::finish(std::span<const dsp::Complex> stream, std::size_t offset) {
+    finishing_ = true;
+    const std::optional<OfdmDecision> decision = step(stream, offset);
+    return decision ? *decision : decision_;
+}
+
+}  // namespace ultra::rx

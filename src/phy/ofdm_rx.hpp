@@ -83,9 +83,11 @@ class OfdmGridReader {
     OfdmGridReader(OfdmFrontEnd& front_end, const OfdmGridRead& grid, std::size_t symbols);
 
     // `stream` holds the grid's samples [offset, offset + stream.size()), everything the caller
-    // keeps so far. Every next symbol whose window now lies wholly in it is read; one whose
-    // window opened before 0 or before `offset` (samples no longer kept) is unheard.
-    void extend(std::span<const dsp::Complex> stream, std::size_t offset);
+    // keeps so far. Every next symbol before `through` whose window now lies wholly in it is read;
+    // one whose window opened before 0 or before `offset` (samples no longer kept) is unheard.
+    // `through` lets a probe read the LTS pair alone and the rest later, each FFT still once.
+    void extend(std::span<const dsp::Complex> stream, std::size_t offset,
+                std::size_t through = std::numeric_limits<std::size_t>::max());
     // No more samples come: every symbol not yet decided is unheard.
     void finish();
 
@@ -94,6 +96,8 @@ class OfdmGridReader {
     const OfdmGridRead& grid() const { return grid_; }
     // The first `symbols` symbols' cells (at most decided()), for a candidate of that length.
     OfdmCells prefix(std::size_t symbols) const;
+    // The symbols the grid was made for.
+    std::size_t symbols() const { return cells_.heard.size(); }
 
    private:
     OfdmFrontEnd* front_end_;

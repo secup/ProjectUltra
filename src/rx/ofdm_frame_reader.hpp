@@ -1,0 +1,125 @@
+#pragma once
+
+// One OFDM frame read from its origin (docs/design/rx.md, OFDM frames, steps 3-6): the LTS probe
+// at the chirp's CFO, the primary CFO its reading allows, each candidate decoded in airtime order
+// as soon as its last symbol has arrived, then, every candidate refused, each once more at the
+// other CFO. Acquisition and slicing (steps 1-2) are the caller's: the reader takes the origin, so
+// a burst's members (M5) and the sync cost's handed arm read frames alike. It keeps no stream:
+// each call is handed the samples the caller keeps, in the stream's coordinates.
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "dsp/fft.hpp"
+#include "fec/codec.hpp"
+#include "phy/ofdm.hpp"
+#include "phy/ofdm_rx.hpp"
+#include "rx/acceptance.hpp"
+
+namespace ultra::rx {
+
+// A frame the reader may meet: its tables (phy::ofdmTables of a validated shape) and its code
+// (air bits the shape's), both the caller's, built once per session configuration. The codec's
+// workspace is used by one decode at a time.
+struct OfdmCandidate {
+    const phy::OfdmTables* tables;
+    fec::Codec* codec;
+};
+
+// Where the frame lies and what it was acquired at.
+struct OfdmOrigin {
+    double first;         // the first LTS symbol's CP start, in stream samples
+    double stride;        // the symbol, CP included, at the clock ratio
+    double chirp_cfo_hz;  // the chirp's reading: a fresh, uncertified prior
+    // sync::phantomBoundHz of the chirp that found the frame: how far its reading can stray.
+    double phantom_bound_hz;
+    double advance;  // the FFT window opens this many samples before each body
+};
+
+// Which decode a decision reports: the accepted one, else the primary.
+enum class OfdmDecode : std::uint8_t { None, Primary, Alternate };
+
+inline constexpr double kOfdmNaN = std::numeric_limits<double>::quiet_NaN();
+
+// The frame's outcome and its measurements (rx.md, OFDM step 4). A value that cannot exist is NaN,
+// or -inf for an SNR with nothing heard, never 0. The CFO readings, the carrier SNR and the
+// decode's are one decode's: the accepted one, else the reported candidate's primary.
+struct OfdmDecision {
+    std::optional<std::size_t> accepted;  // the candidate decoded (the reader's index), if any
+    std::size_t reported = 0;             // the candidate the evidence is of
+    std::vector<std::uint8_t> info;       // the accepted block
+    OfdmDecode decode = OfdmDecode::None;
+    double end = 0.0;  // one past the reported candidate's last symbol, in stream samples
+    double chirp_cfo_hz = kOfdmNaN;
+    double lts_residual_hz = kOfdmNaN;  // the probe's r: NaN without a valid rotation
+    double lts_residual_sigma_hz = kOfdmNaN;
+    double read_cfo_hz = kOfdmNaN;  // the reported decode's CFO: NaN when nothing was decoded
+    // The LTS meter: the band's signal per bin over its noise per bin; -inf with an LTS symbol
+    // unheard or nothing above the noise.
+    double carrier_snr_db = -std::numeric_limits<double>::infinity();
+    double bit_information = kOfdmNaN;  // the reported decode's LLRs (phy::bitInformation)
+    std::size_t fec_attempts = 0;
+    std::size_t ffts = 0;  // the reader's symbol FFTs
+};
+
+class OfdmFrameReader {
+   public:
+    // candidates: any order (they are read in airtime order); each of `front_end`'s geometry.
+    // named: the candidate the caller expects there (link's member shape), reported when all are
+    // refused; none: the longest. The front end is borrowed and must outlive the reader.
+    OfdmFrameReader(phy::OfdmFrontEnd& front_end, std::span<const OfdmCandidate> candidates,
+                    const OfdmOrigin& origin, Acceptance accepts,
+                    std::optional<std::size_t> named = std::nullopt);
+
+    // `stream` holds stream samples [offset, offset + stream.size()), what the caller keeps so
+    // far. Reads and decodes as far as they allow: the decision once every candidate it needs has
+    // arrived (a primary success by its own end, a retry or a refusal by the longest's), once.
+    std::optional<OfdmDecision> advance(std::span<const dsp::Complex> stream, std::size_t offset);
+    // No more samples come: decides on what arrived (every symbol not yet read unheard).
+    OfdmDecision finish(std::span<const dsp::Complex> stream, std::size_t offset);
+
+    bool decided() const { return phase_ == Phase::Done; }
+
+   private:
+    enum class Phase : std::uint8_t { Probe, Primary, Alternate, Done };
+
+    struct Grid {
+        double cfo_hz;
+        phy::OfdmGridReader reader;
+    };
+
+    std::size_t symbolsOf(std::size_t candidate) const;
+    double endOf(std::size_t candidate) const;
+    Grid makeGrid(double cfo_hz);
+    Grid& otherGrid();
+    bool readThrough(Grid& grid, std::span<const dsp::Complex> stream, std::size_t offset,
+                     std::size_t symbols);
+    void probe();
+    bool decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which);
+    OfdmDecision conclude(bool accepted);
+    std::optional<OfdmDecision> step(std::span<const dsp::Complex> stream, std::size_t offset);
+
+    phy::OfdmFrontEnd* front_end_;
+    std::vector<std::size_t> index_;         // in airtime order, each one's index as given
+    std::vector<OfdmCandidate> candidates_;  // in airtime order
+    OfdmOrigin origin_;
+    Acceptance accepts_;
+    std::size_t named_;  // the reader's index of the candidate reported on refusal
+    std::size_t transforms_at_start_;
+    Grid chirp_;
+    std::optional<Grid> other_;  // at chirp + r, made when a read needs it
+    bool lts_heard_ = false;     // the probe's pair: without it no floor, nothing decoded
+    bool primary_is_other_ = false;
+    bool alternate_ = false;  // r valid and distinct: the other CFO is worth a read
+    bool finishing_ = false;
+    Phase phase_ = Phase::Probe;
+    std::size_t next_ = 0;
+    OfdmDecision decision_;
+    std::vector<double> primary_bits_;  // each candidate's primary bit information
+};
+
+}  // namespace ultra::rx

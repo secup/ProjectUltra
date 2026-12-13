@@ -44,23 +44,26 @@ bool sameCells(const OfdmCells& a, const OfdmCells& b) {
     return a.carriers == b.carriers && a.heard == b.heard && a.y == b.y;
 }
 
+// The one-shot read of the whole stream: every symbol heard, each FFT once.
+OfdmCells readOnce(const OfdmGeometry& g, const Stream& st) {
+    OfdmFrontEnd once(g);
+    OfdmCells all;
+    once.read(st.grid, st.analytic, st.symbols, all);
+    CHECK(static_cast<std::size_t>(std::count(all.heard.begin(), all.heard.end(), 1)) ==
+              st.symbols &&
+          once.transforms() == st.symbols);
+    return all;
+}
+
 }  // namespace
 
 // The grid read as the stream arrives (docs/design/rx.md, OFDM step 6's budget): pushed a sample
 // at a time and in pieces of up to 6000, the reader reads the cells the one-shot read reads, bit
-// for bit, each symbol's FFT once (as many FFTs as heard symbols, however the stream comes). A
-// stream kept from a later sample still reads every symbol whose window it holds, the earlier
-// ones unheard; after the LTS pair's last window alone two symbols are decided and their prefix
-// is the one-shot read's.
+// for bit, each symbol's FFT once (as many FFTs as heard symbols, however the stream comes).
 ULTRA_TEST(theGridReaderReadsTheStreamInAnyPiecesWithEachFftOnce) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
         const Stream st = streamOf(g);
-        OfdmFrontEnd once(g);
-        OfdmCells all;
-        once.read(st.grid, st.analytic, st.symbols, all);
-        const auto heard =
-            static_cast<std::size_t>(std::count(all.heard.begin(), all.heard.end(), 1));
-        CHECK(heard == st.symbols && once.transforms() == heard);
+        const OfdmCells all = readOnce(g, st);
         for (const std::size_t max_piece : {std::size_t{1}, std::size_t{6000}}) {
             OfdmFrontEnd front_end(g);
             OfdmGridReader reader(front_end, st.grid, st.symbols);
@@ -75,8 +78,18 @@ ULTRA_TEST(theGridReaderReadsTheStreamInAnyPiecesWithEachFftOnce) {
             CHECK(reader.decided() == st.symbols);
             reader.finish();
             CHECK(sameCells(reader.prefix(st.symbols), all));
-            CHECK(front_end.transforms() == heard);
+            CHECK(front_end.transforms() == st.symbols);
         }
+    }
+}
+
+// A stream kept from a later sample still reads every symbol whose window it holds, the earlier
+// ones unheard; read through the LTS pair alone, two symbols are decided, with two FFTs, and
+// their prefix is the one-shot read's; the rest read after, each FFT still once.
+ULTRA_TEST(theGridReaderReadsALateStreamAndTheLtsPairAlone) {
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+        const Stream st = streamOf(g);
+        const OfdmCells all = readOnce(g, st);
         // The stream kept from the third symbol's window on: the first two unheard, the rest read.
         const auto keep = static_cast<std::size_t>(OfdmFrontEnd(g).windowStart(st.grid, 2));
         OfdmFrontEnd late_end(g);
@@ -88,7 +101,8 @@ ULTRA_TEST(theGridReaderReadsTheStreamInAnyPiecesWithEachFftOnce) {
             CHECK(tail.heard[s] == 1);
         CHECK(std::equal(tail.y.begin() + static_cast<std::ptrdiff_t>(2 * g.carriers), tail.y.end(),
                          all.y.begin() + static_cast<std::ptrdiff_t>(2 * g.carriers)));
-        // The LTS pair alone: up to its second window's end.
+        // The LTS pair alone: up to its second window's end, or the whole stream read through
+        // the pair; then the rest, each FFT still once.
         OfdmFrontEnd lts_end(g);
         OfdmGridReader lts(lts_end, st.grid, st.symbols);
         const auto pair_end =
@@ -98,6 +112,13 @@ ULTRA_TEST(theGridReaderReadsTheStreamInAnyPiecesWithEachFftOnce) {
         const OfdmCells pair = lts.prefix(kLtsSymbols);
         CHECK(pair.heard == std::vector<std::uint8_t>(kLtsSymbols, 1));
         CHECK(std::equal(pair.y.begin(), pair.y.end(), all.y.begin()));
+        OfdmFrontEnd probe_end(g);
+        OfdmGridReader probe(probe_end, st.grid, st.symbols);
+        probe.extend(st.analytic, 0, kLtsSymbols);
+        CHECK(probe.decided() == kLtsSymbols && probe_end.transforms() == kLtsSymbols);
+        probe.extend(st.analytic, 0);
+        CHECK(probe.symbols() == st.symbols && probe_end.transforms() == st.symbols);
+        CHECK(sameCells(probe.prefix(st.symbols), all));
     }
 }
 
