@@ -52,8 +52,9 @@ what the receiver and the sender know on the air (review on #120):
 - **Contents:** the unacknowledged frames among the `W` oldest (holes, then frames whose ACK was
   missed), then new frames, so every seq in a burst lies within `W` of the oldest. Slots left over
   repeat the oldest unacknowledged frames, oldest first: bit-identical copies, free diversity. A
-  burst with nothing due is not sent. One `TxJob{shape = RobustBurst}` (#128), every frame `wire::packData`, then
-  `sealInfoBlock` under `dataKey(pairKey(me, peer), the call's seq)`, then fec-encoded for the rung.
+  burst with nothing due is not sent. One `TxJob{shape = RobustBurst}` (#128), every frame
+  `wire::packData`, then `sealInfoBlock` under `dataKey(pairKey(me, peer), the call's seq)`, then
+  fec-encoded for the rung.
 - **Header:** seq (16 bits, from 0 each call), the move epoch, `epoch_rebase` on a frame whose seq
   is the sender's window base after an epoch change, `partial` on the stream's last frame. No
   slot index, count or turn flag (wire's #118 header loses them in a follow-up).
