@@ -6,7 +6,7 @@
 // and each run's lines carry a run id. A file holding another header is refused, never mixed.
 
 #include <cstdint>
-#include <cstdio>
+#include <fstream>
 #include <span>
 #include <string>
 
@@ -49,7 +49,7 @@ class Outcomes {
     void close();
 
    private:
-    std::FILE* file_ = nullptr;
+    std::ofstream file_;
     bool failed_ = false;  // a file was asked for and could not be opened, or a write failed
     std::string run_;
 };
