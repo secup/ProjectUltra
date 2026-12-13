@@ -305,4 +305,61 @@ ULTRA_TEST(aChirpAtTheCfoRangesEdgeSurvivesAPathSwitch) {
     }
 }
 
+namespace {
+
+// The detector fed a sample at a time and never finished; every chirp must come out within
+// reportLag() of its start.
+std::vector<ChirpDetection> detectOnTime(const std::vector<float>& audio) {
+    ChirpDetector detector(kWideChirp, 1.0);
+    std::vector<ChirpDetection> found;
+    for (std::size_t at = 0; at < audio.size(); ++at) {
+        const std::size_t before = found.size();
+        detector.push(std::span(audio).subspan(at, 1), found);
+        for (std::size_t n = before; n < found.size(); ++n)
+            CHECK(static_cast<SampleTime>(at) <= found[n].start + detector.reportLag());
+    }
+    return found;
+}
+
+// Sweeps one spacing apart at `levels`, alternating from `order`'s first sweep, and the slots
+// the pairs found start at.
+struct Chain {
+    std::vector<double> levels;
+    std::vector<std::size_t> pairs;
+};
+
+// The chain received at 20 dB and fed a sample at a time: its pairs, in `order`, at their starts.
+void checkChain(const Chain& chain, ChirpOrder order) {
+    std::vector<Slot> slots;
+    slots.reserve(chain.levels.size());
+    for (std::size_t n = 0; n < chain.levels.size(); ++n)
+        slots.push_back(
+            {.up = (n % 2 == 0) == (order == ChirpOrder::UpDown), .level = chain.levels[n]});
+    const std::vector<ChirpDetection> found = detectOnTime(slotsReceived(slots, {.snr_db = 20.0}));
+    CHECK(found.size() == chain.pairs.size());
+    const auto spacing = static_cast<double>(sweepSpacingSamples(kWideChirp));
+    for (std::size_t n = 0; n < std::min(found.size(), chain.pairs.size()); ++n) {
+        CHECK(found[n].order == order);
+        CHECK_NEAR(startOf(found[n]),
+                   static_cast<double>(kLead) + static_cast<double>(chain.pairs[n]) * spacing, 2.0);
+    }
+}
+
+}  // namespace
+
+// Codex on #130: in a chain of sweeps one spacing apart, alternating up and down and growing
+// stronger, each pair has a stronger rival in the next, and a pair that waited on its rivals'
+// rivals came out after reportLag() (the first of four 55,345 samples late). Fed a sample at a
+// time and never finished, every chirp is reported within reportLag() of its start: rising chains
+// of 4 and 6 sweeps keep their last (strongest) pair, a falling chain of 4 its two pairs, for
+// both orders.
+ULTRA_TEST(everyChirpIsReportedWithinItsLagWhateverItsRivals) {
+    const std::vector<Chain> chains{{.levels = {0.4, 0.6, 0.8, 1.0}, .pairs = {2}},
+                                    {.levels = {0.3, 0.45, 0.6, 0.75, 0.9, 1.0}, .pairs = {4}},
+                                    {.levels = {1.0, 0.8, 0.6, 0.4}, .pairs = {0, 2}}};
+    for (const ChirpOrder order : kOrders)
+        for (const Chain& chain : chains)
+            checkChain(chain, order);
+}
+
 }  // namespace ultra::sync
