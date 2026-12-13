@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace ultra::rx {
 
@@ -16,12 +17,37 @@ double copyMatchZ(std::span<const float> a, std::span<const float> b) {
     return spread > 0.0 ? agreement / std::sqrt(spread) : 0.0;
 }
 
+bool sameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    double agreement = 0.0;  // S
+    double expected = 0.0;   // M: S's mean for one codeword
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        const double product = std::tanh(0.5 * a[i]) * std::tanh(0.5 * b[i]);
+        agreement += product;
+        expected += product * product;
+    }
+    return expected > 0.0 && agreement >= CopyCombiner::kMatchZ * std::sqrt(expected) &&
+           agreement >= related * expected;
+}
+
+double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits) {
+    const double systematic =
+        static_cast<double>(systematic_air_bits) / static_cast<double>(air_bits);
+    return systematic + 0.5 * (1.0 - systematic);
+}
+
+CopyCombiner::CopyCombiner(std::vector<double> related) : related_(std::move(related)) {}
+
+double CopyCombiner::relatedOf(std::size_t shape) const {
+    return shape < related_.size() ? related_[shape] : kUnrelated;
+}
+
 std::optional<JoinedCopies> CopyCombiner::join(std::size_t shape, std::size_t epoch,
                                                const phy::SoftSymbols& symbols,
                                                std::span<const float> llrs) const {
     JoinedCopies joined{.symbols = symbols, .held_ids = {}};
     for (const Held& held : held_) {
-        if (held.shape != shape || held.epoch != epoch || copyMatchZ(llrs, held.llrs) < kMatchZ)
+        if (held.shape != shape || held.epoch != epoch ||
+            !sameCodeword(llrs, held.llrs, relatedOf(shape)))
             continue;
         joined.symbols.add(held.symbols);
         joined.held_ids.push_back(held.id);
@@ -64,7 +90,7 @@ void CopyCombiner::forgetCopiesOf(std::size_t shape, std::size_t epoch,
                                   std::span<const float> codeword) {
     std::erase_if(held_, [&](const Held& held) {
         return held.shape == shape && held.epoch == epoch &&
-               copyMatchZ(codeword, held.llrs) >= kMatchZ;
+               sameCodeword(codeword, held.llrs, relatedOf(shape));
     });
 }
 

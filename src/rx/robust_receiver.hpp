@@ -106,11 +106,10 @@ class RobustReceiver {
     // A new session, whose peer's frames start at or after stream sample `from` (the chirp of the
     // frame that made it): its peer's sound card is another, so the drift model starts again, and
     // no burst whose chirp starts before `from` teaches it, wherever that burst is when the call
-    // comes (still being read, or found later).
-    void newSession(SampleTime from) {
-        clock_ = {};
-        session_from_ = from;
-    }
+    // comes (still being read, or found later). Its frames join no reception refused before it:
+    // the acceptance in force opens a fresh epoch at `from` (Codex on #133), so a call renewed
+    // under an unchanged acceptance starts clean too.
+    void newSession(SampleTime from);
     // Receiver samples per sender sample, the session's drift model (sync::ClockTracker) as the
     // decoded burst members taught it: a frame's symbols are read at 1024 times it, and a burst's
     // members are placed by it, never re-timed one by one. 1 until it is significant.

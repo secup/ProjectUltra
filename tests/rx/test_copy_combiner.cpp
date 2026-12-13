@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -9,6 +10,7 @@
 
 #include "base/splitmix64.hpp"
 #include "check.hpp"
+#include "fec/codec.hpp"
 #include "rx/copy_combiner.hpp"
 #include "sim/random.hpp"
 
@@ -96,6 +98,118 @@ ULTRA_TEST(receptionsOfOneFrameMatch) {
                           copyMatchZ(reception(bits, 0.45, random), reception(bits, 0.45, random)));
     }
     CHECK(lowest > CopyCombiner::kMatchZ);
+}
+
+namespace {
+
+// `bits` with every bit flipped at random with probability `flip`: a codeword sharing about
+// 1 - flip of its bits with them, as two frames of one call with the same payload do.
+std::vector<std::uint8_t> related(const std::vector<std::uint8_t>& bits, double flip,
+                                  sim::Random& random) {
+    std::vector<std::uint8_t> out = bits;
+    for (std::uint8_t& bit : out)
+        bit = random.uniform() < flip ? static_cast<std::uint8_t>(1U - bit) : bit;
+    return out;
+}
+
+// A robust data frame's code (480 information bits at R1/4): the most another frame's codeword
+// shares with one of its own (relatedAgreement).
+double dataRelated() {
+    const fec::Codec codec({.info_bits = 480, .air_bits = 1920});
+    return relatedAgreement(codec.systematicAirBits(), 1920);
+}
+
+std::vector<float> certain(const std::vector<std::uint8_t>& bits) {
+    std::vector<float> llrs(bits.size());
+    for (std::size_t i = 0; i < bits.size(); ++i)
+        llrs[i] = bits[i] == 0 ? 32.0F : -32.0F;
+    return llrs;
+}
+
+}  // namespace
+
+// Codex on #133: a frame that decodes releases its own held copies and no other frame's, however
+// much the two share. B shares 60 % of its bits with A (a same-payload frame of the call; z
+// against A about 0.2 sqrt(M), past kMatchZ from mean |LLR| 1): over 200 trials at mean |LLR| 1
+// and 4, A's decode releases every reading of A and none of B.
+ULTRA_TEST(aDecodedFrameReleasesItsCopiesAndNoRelatedFramesOnes) {
+    sim::Random random(17);
+    for (const double strength : {1.0, 4.0}) {
+        std::size_t a_kept = 0;
+        std::size_t b_lost = 0;
+        for (std::uint64_t trial = 0; trial < 200; ++trial) {
+            const std::vector<std::uint8_t> a = randomBits(100 + trial);
+            const std::vector<std::uint8_t> b = related(a, 0.4, random);
+            CopyCombiner combiner({dataRelated()});
+            keep(combiner, 0, 0, reception(b, strength, random));
+            keep(combiner, 0, 0, reception(a, strength, random));
+            combiner.forgetCopiesOf(0, 0, certain(a));
+            b_lost += combiner.size() == 0 ? 1 : 0;
+            a_kept += combiner.size() == 2 ? 1 : 0;
+        }
+        CHECK(b_lost == 0);
+        CHECK(a_kept == 0);
+    }
+}
+
+// A new reception of B joins B's held copy and not a related frame A's, which only dilutes
+// (docs/design/rx.md: two true copies at the two-copy threshold decoded 4 of 60, and 0 of 60
+// with a seq-differing third): 200 trials at mean |LLR| 1.
+ULTRA_TEST(aJoinTakesTheFramesOwnCopiesNotARelatedFrames) {
+    sim::Random random(19);
+    std::size_t wrong = 0;
+    std::size_t missed = 0;
+    for (std::uint64_t trial = 0; trial < 200; ++trial) {
+        const std::vector<std::uint8_t> a = randomBits(500 + trial);
+        const std::vector<std::uint8_t> b = related(a, 0.4, random);
+        CopyCombiner combiner({dataRelated()});
+        keep(combiner, 0, 0, reception(a, 1.0, random));
+        keep(combiner, 0, 0, reception(b, 1.0, random));  // id 1
+        const std::vector<float> fresh = reception(b, 1.0, random);
+        const std::optional<JoinedCopies> joined = combiner.join(0, 0, symbolsOf(fresh), fresh);
+        missed +=
+            joined && std::ranges::find(joined->held_ids, 1U) != joined->held_ids.end() ? 0 : 1;
+        wrong +=
+            joined && std::ranges::find(joined->held_ids, 0U) != joined->held_ids.end() ? 1 : 0;
+    }
+    CHECK(wrong == 0);
+    CHECK(missed == 0);
+}
+
+// relatedAgreement is what two real codewords of a frame shape share on average when their blocks
+// differ as two frames of one call with the same payload do: the seq first (16 bits) and the CRC
+// last (24). Over 40 block pairs per shape, rate 1/4 and 1/2: the mean at or under it (measured
+// over 400: 0.726 and 0.731 against 0.747 and 0.750), no pair halfway to a copy's 1 (the most
+// measured: 0.78 and 0.80), and every pair over the half unrelated codewords share.
+ULTRA_TEST(framesOfOneCallShareNoMoreThanTheirCodesBound) {
+    sim::Random random(23);
+    for (const fec::CodeSpec spec : {fec::CodeSpec{480, 1920}, fec::CodeSpec{480, 960}}) {
+        const fec::Codec codec(spec);
+        const double bound = relatedAgreement(codec.systematicAirBits(), spec.air_bits);
+        double mean = 0.0;
+        for (std::uint64_t pair = 0; pair < 40; ++pair) {
+            std::vector<std::uint8_t> a(spec.info_bits / 8);
+            for (std::uint8_t& byte : a)
+                byte = static_cast<std::uint8_t>(random.uniform() * 256.0);
+            std::vector<std::uint8_t> b = a;
+            b[1] ^= 0x01;  // the next seq
+            for (std::size_t i = b.size() - 3; i < b.size(); ++i)
+                b[i] = static_cast<std::uint8_t>(random.uniform() * 256.0);
+            std::vector<std::uint8_t> air_a(spec.air_bits / 8);
+            std::vector<std::uint8_t> air_b(spec.air_bits / 8);
+            codec.encode(a, air_a);
+            codec.encode(b, air_b);
+            std::size_t same = 0;
+            for (std::size_t i = 0; i < air_a.size(); ++i)
+                same += 8 - static_cast<std::size_t>(
+                                std::popcount(static_cast<unsigned>(air_a[i] ^ air_b[i])));
+            const double share = static_cast<double>(same) / static_cast<double>(spec.air_bits);
+            mean += share / 40.0;
+            CHECK(share < 0.5 * (1.0 + bound));
+            CHECK(share > CopyCombiner::kUnrelated);
+        }
+        CHECK(mean <= bound);
+    }
 }
 
 // A join adds every matching held reception of the same shape, newest kHeldCopies only; others

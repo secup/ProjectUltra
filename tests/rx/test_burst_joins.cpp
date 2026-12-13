@@ -1,10 +1,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "air.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
@@ -46,7 +49,10 @@ struct Received {
     std::size_t held = 0;  // receptions the receiver still holds at the end
 };
 
-Received receive(const Heard& heard, const Transmission& sent) {
+// `session_from`: a new session starts there (RobustReceiver::newSession), the acceptance
+// unchanged.
+Received receive(const Heard& heard, const Transmission& sent,
+                 std::optional<SampleTime> session_from = std::nullopt) {
     const RobustShape shape = dqpskData();
     const std::vector<RobustShape> shapes{shape};
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
@@ -54,6 +60,7 @@ Received receive(const Heard& heard, const Transmission& sent) {
                              .known = {},
                              .burst = BurstExpectation{.member = shape, .members = kWindow}},
                             0);
+    if (session_from) receiver.newSession(*session_from);
     Received received;
     receiver.push(heard.audio, received.events);
     receiver.finish(received.events);
@@ -106,6 +113,20 @@ ULTRA_TEST(framesDecodedAloneReleaseTheirHeldCopies) {
         CHECK(decodedAs(received.events[kWindow + k], sent, 1));
     }
     CHECK(received.held == 0);
+}
+
+// The same two bursts with a new session between them, the acceptance unchanged (a call renewed by
+// the same peer, Codex on #133): the second burst's members join nothing of the first's, so at
+// -5 dB none decodes with a second copy, where without the new session every lost member did.
+ULTRA_TEST(aNewSessionsFramesJoinNoEarlierReception) {
+    const Transmission sent = sentTwice(1.0, 100);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -5.0, .seed = 1});
+    const auto between = static_cast<SampleTime>(sent.frame_starts[kWindow] + heard.delay) -
+                         static_cast<SampleTime>(kSampleRateHz / 2.0);
+    const Received received = receive(heard, sent, between);
+    CHECK(received.events.size() == 2 * kWindow);
+    for (const RxEvent& event : received.events)
+        CHECK(event.copies == 1);
 }
 
 }  // namespace ultra::rx

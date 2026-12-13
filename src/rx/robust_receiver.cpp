@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #include "base/units.hpp"
 #include "rx/frame_span.hpp"
@@ -51,11 +52,15 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
                          return frameSamples(a) < frameSamples(b);
                      });
     SampleTime longest = 0;
+    std::vector<double> related;
     for (const RobustShape& shape : shapes_) {
         assert(fec::isValid(shape.code));
         codecs_.emplace_back(shape.code);
+        related.push_back(
+            relatedAgreement(codecs_.back().systematicAirBits(), shape.code.air_bits));
         longest = std::max(longest, frameSamples(shape));
     }
+    combiner_ = CopyCombiner(std::move(related));
     // A chirp is reported within one dual chirp of its end (the correlator's FFT block and the
     // sweep tracker's spread), and its frame follows it.
     const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry);
@@ -83,6 +88,13 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     }
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
     acceptances_.push_back({.from = from, .expected = std::move(expected), .epoch = epoch});
+}
+
+void RobustReceiver::newSession(SampleTime from) {
+    clock_ = {};
+    session_from_ = from;
+    Expectation in_force = acceptanceAt(from).expected;  // a copy: setExpectation replaces it
+    setExpectation(std::move(in_force), from);
 }
 
 SampleTime RobustReceiver::decisionLag() const {
