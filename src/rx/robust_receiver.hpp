@@ -103,6 +103,16 @@ class RobustReceiver {
     // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
     // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
     SampleTime decisionLag() const;
+    // Every chirp found ends in exactly one event marked `last`, a burst nothing decoded included;
+    // a chirp inside a decoded frame (its own payload) ends in none. A burst of `burst`'s geometry
+    // whose chirp starts at stream sample s (its evidence.start) ends its last place at
+    // E = s + (chirp + members x member span) x its evidence.clock_ratio; its `last` event comes
+    // by the push that takes the stream to E + closureLag(burst). That covers the first frame
+    // tried as every shape (a longer one than the burst included), the chirp's report, the chirp's
+    // own stretch on the card's clock (rx lays members from its nominal span: up to 29 samples on
+    // the wide chirp at 500 ppm) and the rounding of a place; the decode's CPU time and the
+    // caller's push cadence are the caller's.
+    SampleTime closureLag(const BurstExpectation& burst) const;
 
     // The next received audio. Appends an event for each frame whose last shape has arrived.
     void push(std::span<const float> audio, std::vector<RxEvent>& events);
@@ -129,6 +139,10 @@ class RobustReceiver {
     std::size_t heldReceptions() const { return combiner_.size(); }
 
    private:
+    // The receiver decides at the end of every step of the stream, counted from its first sample,
+    // so its events do not depend on how the stream is cut into pushes.
+    static constexpr SampleTime kStepSamples = 1024;
+
     struct Candidate {
         sync::ChirpDetection chirp;
         Expectation expected;
@@ -175,6 +189,9 @@ class RobustReceiver {
     static const std::optional<BurstExpectation>& namedBurst(const Candidate& candidate);
     void expectBurst(Candidate& candidate) const;
     void openBurst(Candidate& candidate, const RxEvent* decoded);
+    // Every burst the expectation names or lists is of a shape this receiver reads (engine #141:
+    // a station built without the data shapes heard every data chirp as a lone failed frame).
+    bool burstsAreShapes(const Expectation& expected) const;
     std::optional<BurstExpectation> burstShaped(const Candidate& candidate,
                                                 const RobustShape& shape) const;
     void timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member);
@@ -188,8 +205,8 @@ class RobustReceiver {
                                 const phy::SoftSymbols& symbols, std::span<const float> llrs,
                                 const RxEvent& refused);
     fec::DecodeOutcome decodeBlock(std::size_t shape, std::span<std::uint8_t> info);
-    FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality,
-                          double end, double information);
+    FrameEvidence measure(const Candidate& candidate, const phy::FrameQuality& quality, double end,
+                          double information);
     double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
     double memberFirst(const Candidate& candidate, std::size_t member) const;  // in history_
     SampleTime memberSpan(const Candidate& candidate) const;  // a member's samples, as heard

@@ -69,7 +69,13 @@ decodes bits. M2 builds the dual chirp.
   pairs with the chirp's first sweep, and the true pair shares that sweep. A pair is decided only
   once every pair that could share a sweep with it is known: one spacing, the window and twice
   the spread after its second sweep. Of pairs sharing a sweep the stronger (the weaker of its two
-  sweeps) is taken and the others dropped; a tie goes to the earlier. Before, the first pair found
+  sweeps) is taken and the others dropped; a tie goes to the earlier. A pair is settled for good
+  at its due, on the pairs known then taken strongest first: taken, it is a chirp; not, it alone is
+  dropped, even for a rival that later loses to a pair not known yet (Codex on #130: in a chain
+  of sweeps one spacing apart growing stronger, waiting on rivals' rivals chained each decision to
+  the next and reported the first of four 55,345 samples past `reportLag()`; such a chain now
+  keeps its strongest pair, on time, and a falling one both). A chirp missed is a retry; one
+  reported late let rx judge a frame under the wrong acceptance. Before, the first pair found
   was taken: such a stray turned the chirp into one of the other order, a spacing early (measured
   with a stray at a tenth of the chirp's power, 10 dB, both orders: the wrong order 28,800 samples
   early; now the chirp, in its order, within 0.1 sample). `reportLag()` bounds how long after a chirp's start
@@ -216,7 +222,9 @@ digital silence; on Moderate and Poor every chirp found with its CFO within tau 
 Doppler; a stray sweep at a tenth of a chirp's power one spacing before it, of either kind, leaves
 the chirp alone in its order and at its start (whole or pushed in pieces), and a lone sweep is no
 chirp; a chirp at +-100 Hz whose second sweep comes 48 samples early or late is found in its
-order; the earliest-path level on synthetic clusters, every chirp at -8 dB within 3 samples and
+order; chains of 4 and 6 sweeps one spacing apart, rising or falling, pushed a sample at a time
+and never finished, report every chirp within `reportLag()` of its start (the old wait on rivals'
+rivals failed 11 of these checks), rising chains keeping their last pair and a falling one both; the earliest-path level on synthetic clusters, every chirp at -8 dB within 3 samples and
 0.3 Hz, and both sweeps' highest sidelobe at most 0.05; the SNR reading's spread its law at -12,
 0 and 20 dB. `test_clock_tracker.cpp`: 100 ppm from the third burst within 2 ppm (one burst
 never trusted); 0 ppm under 8-sample misreadings significant on under 0.5 % of 14,000 decisions,

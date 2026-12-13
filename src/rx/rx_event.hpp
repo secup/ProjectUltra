@@ -29,6 +29,10 @@ struct FrameEvidence {
     // The frame's soft bits as read, before decoding: their mean information per coded bit
     // (phy::bitInformation), rate's decision statistic.
     double bit_information;
+    // The session's clock ratio (receiver samples per sender sample) when rx found the frame's
+    // chirp: the one every place of its burst was laid with, so link converts the burst's nominal
+    // length with it rather than a later estimate (#141).
+    double clock_ratio;
 };
 
 enum class RxEventKind : std::uint8_t {

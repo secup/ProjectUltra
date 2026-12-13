@@ -15,10 +15,6 @@ namespace ultra::rx {
 
 namespace {
 
-// The receiver decides at the end of every step of the stream, counted from its first sample, so
-// its events do not depend on how the stream is cut into pushes.
-constexpr SampleTime kStepSamples = 1024;
-
 // Noise may pass for one chirp sweep an hour; a false chirp costs one decode attempt per shape,
 // never a false frame (the InfoCheck refuses it).
 constexpr double kFalseSweepsPerHour = 1.0;
@@ -75,6 +71,7 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // A burst keeps kHeldCopies per place of its window, under either chirp order and at any shape
     // it may come in (Codex on #133: a DownUp burst sized by the UpDown one pushed each member's
     // copy out before its retry).
+    assert(burstsAreShapes(expected));  // a burst of no shape the receiver reads is never read
     const std::size_t epoch = next_epoch_++;
     std::size_t members = 1;
     for (const std::optional<BurstExpectation>& burst : {expected.burst, expected.down_up_burst})
@@ -105,6 +102,16 @@ void RobustReceiver::newSession(SampleTime from) {
 
 SampleTime RobustReceiver::decisionLag() const {
     return static_cast<SampleTime>(analytic_.delaySamples()) + kStepSamples + 1;
+}
+
+bool RobustReceiver::burstsAreShapes(const Expectation& expected) const {
+    const auto known = [this](const BurstExpectation& burst) {
+        return std::ranges::any_of(
+            shapes_, [&burst](const RobustShape& shape) { return sameShape(shape, burst.member); });
+    };
+    return (!expected.burst || known(*expected.burst)) &&
+           (!expected.down_up_burst || known(*expected.down_up_burst)) &&
+           std::ranges::all_of(expected.other_bursts, known);
 }
 
 const RobustReceiver::ScheduledAcceptance& RobustReceiver::acceptanceAt(SampleTime start) const {
@@ -308,7 +315,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
             .modulation = expected.modulation,
             .code = expected.code,
             .info = std::move(info),
-            .evidence = measure(chirp, quality, end, information),
+            .evidence = measure(candidate, quality, end, information),
             .outcome = outcome};
 }
 
@@ -324,9 +331,9 @@ double carrierSnrDb(const phy::FrameQuality& quality) {
 }  // namespace
 
 // `end`: one past the frame's last symbol in history_; `information`: its soft bits' as read.
-FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
-                                      const phy::FrameQuality& quality, double end,
-                                      double information) {
+FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::FrameQuality& quality,
+                                      double end, double information) {
+    const sync::ChirpDetection& chirp = candidate.chirp;
     // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
     // transmitter's own distortion (peak control, PA). An FFT bin of N samples holds N times the
     // noise variance of one sample.
@@ -348,7 +355,8 @@ FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
             .carrier_snr_db = carrierSnrDb(quality),
             .chirp_strength = chirp.strength,
             .chirp_order = chirp.order,
-            .bit_information = information};
+            .bit_information = information,
+            .clock_ratio = candidate.clock_ratio};
 }
 
 // The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after its
