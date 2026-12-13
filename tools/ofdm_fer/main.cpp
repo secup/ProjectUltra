@@ -394,5 +394,8 @@ int main(int argc, char** argv) {
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ofdm_fer: %s\n", error.what());
         return 1;
+    } catch (...) {  // the handlers print with fprintf, which throws nothing
+        std::fputs("ofdm_fer: an unknown exception\n", stderr);
+        return 1;
     }
 }
