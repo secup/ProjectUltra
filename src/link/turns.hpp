@@ -65,7 +65,9 @@ class SenderTurns {
     // its last flip), step the sender down one rung on its own, to rung 1 at the lowest
     // (kUnheardTurnsToStepDown): only a fault no command can reach. `missed`: none decoded
     // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
-    void acked(const wire::AckWord& word, SampleTime ack_end);
+    // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that
+    // shows the peer is in this call and heard it (the link-lost timer's evidence; Codex on #141).
+    bool acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
 
    private:

@@ -1,0 +1,55 @@
+#pragma once
+
+// The caller's side of a transfer (docs/design/engine.md, The sender's turn): link's SenderTurns
+// over an ArqSender, the file cut once, each burst packed, sealed under the call's data key and
+// coded at its rung's shape, and each ACK window and outcome converted between rx's stream and
+// the air. No audio and no threads: the engine's control step drives it.
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+
+#include "base/sample_time.hpp"
+#include "link/arq.hpp"
+#include "link/turns.hpp"
+#include "rx/ack_receiver.hpp"
+#include "session/call_control.hpp"
+#include "tx/tx_job.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::engine {
+
+class DataSender {
+   public:
+    // `setup`: the caller's DataSetup; `me`: this station. The file goes in one transfer.
+    DataSender(const session::DataSetup& setup, wire::StationHash me,
+               std::span<const std::uint8_t> file);
+
+    // The next burst's job, keyed no earlier than `now` nor before the peer hears again; nullopt
+    // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'
+    // sends, so the engine asks only when it will submit the job.
+    std::optional<tx::TxJob> nextJob(SampleTime now);
+
+    // The burst's key-down report (its frames' end on the air): the window rx's AckReceiver
+    // searches, in stream positions (`input_latency` later than the air), with the peer's CFO
+    // and the call's ACK key. rx times the ACK's sync, which follows peak control's lead-in.
+    rx::AckWindow sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz);
+
+    // The window's outcome. Returns whether an ACK answered the burst: only that is the peer's
+    // evidence for the link-lost timer. A word wire refuses, or one commanding a rung outside the
+    // call's robust set, is a miss.
+    bool answered(const rx::AckEvent& event, SampleTime input_latency);
+
+    bool done() const { return arq_.done(); }
+    bool failed() const { return arq_.failed(); }
+    std::uint16_t base() const { return arq_.base(); }
+
+   private:
+    link::ArqSender arq_;
+    std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
+    std::uint32_t data_key_;
+    std::uint32_t ack_key_;
+};
+
+}  // namespace ultra::engine

@@ -33,13 +33,14 @@ ReplyWindow SenderTurns::sent(SampleTime end) {
     return *window_;
 }
 
-void SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
-    if (!arq_.awaitingAck()) return;  // no window open: another window's event, or a duplicate
+bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
+    if (!arq_.awaitingAck())
+        return false;  // no window open: another window's event, or a duplicate
     free_at_ = replyNotBefore(ack_end, timing_.peer_deaf_after);
     if (!arq_.onAck(word)) {
         arq_.onNoAck();  // unusable: the window is closed all the same
         unheard();
-        return;
+        return false;
     }
     if (word.rung == rung_) {
         // Our own rung commanded: the receiver holds us at another rung (a tracking receiver never
@@ -47,11 +48,12 @@ void SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         // window by the overlap of two rungs' windows (Codex on #137). As unheard; its mask still
         // counted.
         unheard();
-        return;
+        return true;
     }
     unheard_ = 0;
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
     if (word.rung != kNoRung) changeRung(word.rung);
+    return true;
 }
 
 void SenderTurns::changeRung(RungCode rung) {

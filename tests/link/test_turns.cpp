@@ -90,9 +90,9 @@ ULTRA_TEST(anUnusableWordClosesTheWindowAsAMiss) {
         turns.sent(end);
         wire::AckWord impossible = rx.ack(kNoRung, wire::DriveAdvice::Hold);
         impossible.group = 2;
-        turns.acked(impossible, end + 100000);
+        CHECK(!turns.acked(impossible, end + 100000));  // answers nothing
         CHECK(arq.base() == 0 && arq.missedAcks() == window && !arq.awaitingAck());
-        turns.acked(impossible, end + 100000);  // a duplicate: no window, no second miss
+        CHECK(!turns.acked(impossible, end + 100000));  // a duplicate: no window, no second miss
         CHECK(arq.missedAcks() == window);
     }
     const std::optional<link::BurstPlan> plan = turns.next(0);
@@ -100,7 +100,7 @@ ULTRA_TEST(anUnusableWordClosesTheWindowAsAMiss) {
     if (!plan) return;
     rx.receive(0, arq.payload(0));
     turns.sent(plan->not_before + kChirp + kSlot);
-    turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), plan->not_before + 2000000);
+    CHECK(turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), plan->not_before + 2000000));
     CHECK(arq.done() && arq.missedAcks() == 0);
 }
 
