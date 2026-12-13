@@ -52,10 +52,54 @@ class OfdmFrontEnd {
     void read(const OfdmGridRead& grid, std::span<const dsp::Complex> analytic, std::size_t symbols,
               OfdmCells& cells);
 
+    // Symbol s's cells into `cells` (sized for it) from its FFT window, which opens at sample
+    // `start` of the grid's coordinates (`window` its fft_size samples): what read and
+    // OfdmGridReader both do, so a symbol reads alike whichever reads it. An all-zero window is
+    // unheard and runs no FFT.
+    void readSymbol(const OfdmGridRead& grid, std::size_t s, std::size_t start,
+                    std::span<const dsp::Complex> window, OfdmCells& cells);
+
+    // Where symbol s's FFT window opens in the grid's coordinates (it may be negative).
+    double windowStart(const OfdmGridRead& grid, std::size_t s) const;
+
+    const OfdmGeometry& geometry() const { return geometry_; }
+    // FFTs run since construction: the budget's count (docs/design/rx.md, OFDM step 6).
+    std::size_t transforms() const { return transforms_; }
+
    private:
     OfdmGeometry geometry_;
     dsp::Fft fft_;
     std::vector<dsp::Complex> work_;
+    std::size_t transforms_ = 0;
+};
+
+// One frame's grid read as its stream arrives: each symbol's FFT once, as soon as its whole
+// window has arrived, all at the grid's one phase reference, so a stream pushed in any pieces
+// reads the cells OfdmFrontEnd::read reads at once (docs/design/rx.md, OFDM step 6: two grids at
+// most, each symbol's FFT once). Symbols are decided in order; a candidate reads its own prefix.
+// The front end is borrowed: it must outlive the reader, and serve one reader at a time.
+class OfdmGridReader {
+   public:
+    OfdmGridReader(OfdmFrontEnd& front_end, const OfdmGridRead& grid, std::size_t symbols);
+
+    // `stream` holds the grid's samples [offset, offset + stream.size()), everything the caller
+    // keeps so far. Every next symbol whose window now lies wholly in it is read; one whose
+    // window opened before 0 or before `offset` (samples no longer kept) is unheard.
+    void extend(std::span<const dsp::Complex> stream, std::size_t offset);
+    // No more samples come: every symbol not yet decided is unheard.
+    void finish();
+
+    // Symbols decided so far (read, or unheard), in order from the first LTS symbol.
+    std::size_t decided() const { return decided_; }
+    const OfdmGridRead& grid() const { return grid_; }
+    // The first `symbols` symbols' cells (at most decided()), for a candidate of that length.
+    OfdmCells prefix(std::size_t symbols) const;
+
+   private:
+    OfdmFrontEnd* front_end_;
+    OfdmGridRead grid_;
+    OfdmCells cells_;
+    std::size_t decided_ = 0;
 };
 
 // What the LTS pair says. Its two symbols, a stride apart, carry the same cells: their rotation

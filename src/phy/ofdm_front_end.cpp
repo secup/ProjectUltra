@@ -27,39 +27,89 @@ dsp::Complex unit(double angle) {
 OfdmFrontEnd::OfdmFrontEnd(const OfdmGeometry& geometry)
     : geometry_(geometry), fft_(geometry.fft_size), work_(geometry.fft_size) {}
 
+double OfdmFrontEnd::windowStart(const OfdmGridRead& grid, std::size_t s) const {
+    // The symbol's body starts `body` samples in; the window opens `backoff` earlier, on a whole
+    // sample, and the difference comes off as a phase ramp (readSymbol).
+    const double body = grid.first + static_cast<double>(s) * grid.stride +
+                        static_cast<double>(geometry_.cp_samples);
+    return std::floor(body - grid.backoff);
+}
+
+void OfdmFrontEnd::readSymbol(const OfdmGridRead& grid, std::size_t s, std::size_t start,
+                              std::span<const dsp::Complex> window, OfdmCells& cells) {
+    const std::size_t n = geometry_.fft_size;
+    if (!heardSymbol(window)) return;
+    cells.heard[s] = 1;
+    const double origin = std::floor(grid.first);
+    for (std::size_t m = 0; m < n; ++m) {
+        const double turns =
+            std::fmod(grid.cfo_hz * (static_cast<double>(start + m) - origin) / kSampleRateHz, 1.0);
+        work_[m] = window[m] * unit(-kTwoPi * turns);
+    }
+    fft_.forward(work_);
+    ++transforms_;
+    // Bin b of a window opened `lead` samples before the body reads X_b e^(-2 pi j b lead / N).
+    const double body = grid.first + static_cast<double>(s) * grid.stride +
+                        static_cast<double>(geometry_.cp_samples);
+    const double lead = body - static_cast<double>(start);
+    for (std::size_t c = 0; c < geometry_.carriers; ++c) {
+        const std::size_t bin = carrierBin(geometry_, c);
+        const double ramp = kTwoPi * static_cast<double>(bin) * lead / static_cast<double>(n);
+        cells.y[s * geometry_.carriers + c] = work_[bin] * unit(ramp);
+    }
+}
+
 void OfdmFrontEnd::read(const OfdmGridRead& grid, std::span<const dsp::Complex> analytic,
                         std::size_t symbols, OfdmCells& cells) {
     const std::size_t n = geometry_.fft_size;
     cells.carriers = geometry_.carriers;
     cells.y.assign(symbols * geometry_.carriers, dsp::Complex{});
     cells.heard.assign(symbols, 0);
-    const double origin = std::floor(grid.first);
     for (std::size_t s = 0; s < symbols; ++s) {
-        // The symbol's body starts `body` samples in; the window opens `backoff` earlier, on a
-        // whole sample, and the difference comes off as a phase ramp below.
-        const double body = grid.first + static_cast<double>(s) * grid.stride +
-                            static_cast<double>(geometry_.cp_samples);
-        const double start = std::floor(body - grid.backoff);
+        const double start = windowStart(grid, s);
         if (start < 0.0 || start + static_cast<double>(n) > static_cast<double>(analytic.size()))
             continue;
         const auto first = static_cast<std::size_t>(start);
-        const std::span<const dsp::Complex> window = analytic.subspan(first, n);
-        if (!heardSymbol(window)) continue;
-        cells.heard[s] = 1;
-        for (std::size_t m = 0; m < n; ++m) {
-            const double turns = std::fmod(
-                grid.cfo_hz * (static_cast<double>(first + m) - origin) / kSampleRateHz, 1.0);
-            work_[m] = window[m] * unit(-kTwoPi * turns);
-        }
-        fft_.forward(work_);
-        // Bin b of a window opened `lead` samples before the body reads X_b e^(-2 pi j b lead / N).
-        const double lead = body - start;
-        for (std::size_t c = 0; c < geometry_.carriers; ++c) {
-            const std::size_t bin = carrierBin(geometry_, c);
-            const double ramp = kTwoPi * static_cast<double>(bin) * lead / static_cast<double>(n);
-            cells.y[s * geometry_.carriers + c] = work_[bin] * unit(ramp);
-        }
+        readSymbol(grid, s, first, analytic.subspan(first, n), cells);
     }
+}
+
+OfdmGridReader::OfdmGridReader(OfdmFrontEnd& front_end, const OfdmGridRead& grid,
+                               std::size_t symbols)
+    : front_end_(&front_end), grid_(grid) {
+    cells_.carriers = front_end.geometry().carriers;
+    cells_.heard.assign(symbols, 0);
+    cells_.y.assign(symbols * cells_.carriers, dsp::Complex{});
+}
+
+void OfdmGridReader::extend(std::span<const dsp::Complex> stream, std::size_t offset) {
+    const std::size_t n = front_end_->geometry().fft_size;
+    const double end = static_cast<double>(offset) + static_cast<double>(stream.size());
+    while (decided_ < cells_.heard.size()) {
+        const double start = front_end_->windowStart(grid_, decided_);
+        if (start >= 0.0 && start >= static_cast<double>(offset)) {
+            if (start + static_cast<double>(n) > end) return;  // not all here yet
+            const auto first = static_cast<std::size_t>(start);
+            front_end_->readSymbol(grid_, decided_, first, stream.subspan(first - offset, n),
+                                   cells_);
+        }
+        ++decided_;  // read, or unheard: its window opened before the samples kept
+    }
+}
+
+void OfdmGridReader::finish() {
+    decided_ = cells_.heard.size();
+}
+
+OfdmCells OfdmGridReader::prefix(std::size_t symbols) const {
+    const std::size_t kept = std::min(symbols, decided_);
+    const std::size_t carriers = cells_.carriers;
+    OfdmCells out;
+    out.carriers = carriers;
+    out.heard.assign(cells_.heard.begin(),
+                     cells_.heard.begin() + static_cast<std::ptrdiff_t>(kept));
+    out.y.assign(cells_.y.begin(), cells_.y.begin() + static_cast<std::ptrdiff_t>(kept * carriers));
+    return out;
 }
 
 namespace {

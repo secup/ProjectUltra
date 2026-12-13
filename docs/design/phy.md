@@ -361,6 +361,16 @@ clock ratio) and the CFO.
   sample, never from an absolute sample count, then read by one FFT. The window's fractional
   start and the advance are removed as a phase ramp over the passband bins, so a drifting card's
   symbols stay aligned to a fraction of a sample (100 ppm moves a 1.24 s frame by 6 samples).
+- **Read as the stream arrives** (`OfdmGridReader`). A frame's grid is read symbol by symbol as
+  each window arrives whole in the samples the caller keeps: each symbol's FFT runs once, at the
+  grid's one phase reference, by the same routine the one-shot `OfdmFrontEnd::read` uses
+  (`readSymbol`), so a stream pushed in any pieces reads the same cells bit for bit. A candidate
+  reads its own prefix; a second CFO is a second grid (rx's budget: two grids, each symbol's FFT
+  at most once per grid, docs/design/rx.md, OFDM step 6). A window that opened before the samples
+  kept is unheard, never read from samples that are gone. Tested: a sample at a time and in
+  pieces up to 6000, both geometries, at 7.3 Hz and 150 ppm, the cells the one-shot read's and
+  the FFT count the heard symbols' (`theGridReaderReadsTheStreamInAnyPiecesWithEachFftOnce`; a
+  reader recomputing from symbol 0 on each push fails it).
 - **Drift within a window** is not removed: a carrier at bin b slides by b (ratio - 1) bins over
   the window, which leaks (pi b (ratio - 1))^2 / 3 of its power to its neighbours (-39 dB on the
   top wideband carrier at 100 ppm) and turns it by a fixed pi b (ratio - 1), which the channel
