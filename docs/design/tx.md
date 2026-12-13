@@ -51,16 +51,24 @@ that, and `tx` makes it audio.
     of link's window into rx's; `ackEndOfSync(sync)` is the ACK's end on the air (sync + 74,752),
     not the sync plus the whole rendered length.
 
-The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.
+The OFDM frame on the air is proposed below (M4); the burst and the TX job follow with their
+milestones.
+
+The in-band filter's support (about ±880 samples at the 100 Hz transition, ±4,350 at 20 Hz) adds
+to sync's chirp-gap guard budget (1,024 samples at each gap edge, `chirp_level.cpp`), together
+with the receiver's analytic filter and the channel's delay spread. Sync's noiseless key-down test
+pins whether the guard holds; until then the transition is not narrowed below 100 Hz.
 
 ## Invariants
 
 - **Every frame leaves at the same peak: the analytic envelope's.** The radio's RF envelope is
   the audio's analytic envelope, held at PEP by its ALC, so that is the peak `tx` controls; the
   real samples' peak sits below it.
-- **Every payload is peak-controlled** (`tx/peak_control.hpp`): clip the analytic envelope at a
-  multiple of its RMS, take the result back to the modem's passband (300-2700 Hz, the chirp's),
-  four times, then scale the envelope's largest value to the peak.
+- **Every robust payload is peak-controlled** (`tx/peak_control.hpp`): clip the analytic
+  envelope at a multiple of its RMS, take the result back to the modem's passband (300-2700 Hz,
+  the chirp's), four times, then scale the envelope's largest value to the peak. An OFDM frame is
+  peak-controlled its own way (The OFDM frame on the air, below): its carriers reach past
+  300-2700 Hz, and no 1024-sample lead or tail can sit between its LTS pair and its data.
   - DPSK (eight carriers) gains the average power its crest factor wasted: PAPR 10.8 -> 3.1 dB
     (DBPSK), 9.3 -> 3.8 dB (DQPSK).
   - 16-FSK needs it too. Its tone jumps are not narrowband, so its analytic envelope overshoots
@@ -85,6 +93,93 @@ The OFDM frame, the burst, the in-band filter and the TX job follow with their m
   the modulators.
 - **`tx` runs off the audio callback.** It builds a job's samples on the control thread, so it may
   allocate.
+
+## The OFDM frame on the air (proposed, M4)
+
+The contract between `tx` and an OFDM receiver (rx.md's M4 design relies on it). Prototyped in
+`tx/ofdm_peak.hpp`, `tx/ofdm_air.hpp` and `tx/band_filter.hpp` (the exact, pre-filter properties
+and the key-down's peak tested in `tests/tx/test_ofdm_air.cpp`); measured with `ofdm_fer --tx-clip`,
+which comes in its own tools PR; not yet on the air.
+
+- **The key-down.** One dual chirp of the frame's geometry (`sync::kWideChirp` or
+  `kNarrowChirp`), then phy's frame: the first LTS symbol's CP starts where the chirp's job ends,
+  then the LTS pair, then the data symbols, as `phy::ofdmModulate` builds them. No gap, lead or
+  tail is inserted at any join; every symbol keeps phy's timing, so rx's origin (the chirp
+  midpoint plus 1.5 rho D, rx.md) holds for the payload.
+- **Built exactly, before the in-band filter** (`controlOfdmPeaks`' output; tested sample for
+  sample):
+  - The LTS pair is untouched: peak control never processes it.
+  - Peak control is per data symbol and cyclic. Each pass clips the symbol's analytic envelope at
+    `clip_ratio` times its unclipped envelope RMS, then keeps only that symbol's own carriers (an
+    FFT of its body), resets its pilots and spare cells to their exact values, and rebuilds its CP
+    from the processed body: the CP equals the body's end, and nothing reaches across a symbol.
+    The clipping noise stays on the symbol's carriers.
+  - One coherent gain per symbol: after each projection the symbol's data cells are rescaled by
+    1/a, a = sum(conj(X) Y) / sum(|X|^2) over its data cells, so their projection on what was
+    sent is 1, the pilots' and the LTS's gain. It is one fit over the symbol (Codex on 1bf48fd4):
+    each carrier's own gain still scatters around 1 (X = (1, 1), Y = (0.9, 1.1) fits a = 1), and
+    that scatter is part of the distortion, measured, not guaranteed away. Computed at the
+    transmitter and never signalled: a payload-dependent a that rx had to know would be a
+    calibration a remote peer cannot have.
+- **One in-band filter** over the whole key-down, LTS and chirp included, as a radio's own filter
+  treats it (`tx/band_filter.hpp`): linear phase; flat within 10^(-60/20) over the chirp's band
+  joined to the frame's (the outer carriers' centres widened by half a spacing: bins 3..61
+  wideband, 54..74 at 500 Hz); 60 dB down beyond a 100 Hz transition. Its support (about ±880
+  samples, against CPs of 96 and 192) is the key-down's precursor before the chirp and its tail
+  after the last symbol, and counts against sync's chirp-gap guard budget (above). It reaches
+  across every join (Codex on 1bf48fd4): after it, the LTS pair's samples depend on the data
+  symbol that follows LTS2, a CP no longer equals its body's end sample for sample, and a pilot is
+  no longer exact. Flatness at the carriers' centres speaks of sustained tones, not of these
+  samples. So on the air these are measured quantities, not equalities (below).
+- **One gain G, the PEP at the analytic peak.** The chirp's plateau is set at the filtered frame's
+  envelope peak, then one G scales the whole filtered key-down so its largest analytic envelope
+  value (read 4 times oversampled) is the PEP. So the chirp sits at PEP, as sync.md asks, within
+  the filter's ripple on its plateau; `OfdmKeyDown::chirp_amplitude` reports it.
+- **On the air, measured** (on the assembled key-down, aligned at `frame_start`, G undone in the
+  test only, against the same job with the filter bypassed; both chirp orders, both geometries,
+  payloads that differ right after LTS2, rx's windows at advance 0 and 4 samples): the LTS pair's
+  difference and the CFO and noise floor rx would read from it with no channel; each CP's mismatch
+  against its body; the pilots' and the data's EVM, apart. Each has a limit set from what rx can
+  bear: the LTS reading's bias within its CFO and noise budgets (rx.md), the EVM within the FER
+  loss the clip's choice already allows.
+- **What a remote receiver may rely on:** the chirp's level as the channel scale (it is at PEP);
+  the pilots and LTS at the data's coherent gain, within the measured limits above; phy's symbol
+  timing from the chirp on. What it may not: any transmitter-side ratio (the frame's PAPR after
+  control, its data EVM, G itself, a per-symbol a). These are the transmitter's own, never on the
+  wire.
+- **The clip ratio is per rung and geometry** (`ofdm_fer --tx-clip`, AWGN, 200 frames, seed
+  1001). Provisional picks, by the first rule (the gentlest clip whose shift lies within the best
+  clip's 95 % seed-block interval against the unclipped frame):
+
+  | rung | wideband pick | shift vs unclipped | 500 Hz pick | shift vs unclipped |
+  | --- | --- | --- | --- | --- |
+  | 4 QPSK R1/4 | 1.4 (1.6: -3.39, 1.8: -3.08) | -3.60 dB | 1.5 (1.3 alike) | -3.02 dB |
+  | 5 QPSK R1/2 | 1.6 (1.8: -3.03) | -3.34 dB | 1.5 (1.7: -2.93) | -3.09 dB |
+  | 9 16QAM R2/3 | 1.9 | -2.34 dB | 1.8 (2.0: -1.64) | -2.03 dB |
+  | 13 | 2.1 | -1.71 dB | 2.1 (2.3: -0.84) | -1.20 dB |
+
+  That rule compares a point against an interval dominated by the unclipped arm's own
+  uncertainty (Codex on 1bf48fd4: a best shift of -2.0 dB in [-2.5, -1.5] admits -1.6 even when
+  the paired penalty is a tight +0.4 dB). The final rule: declare the acceptable loss first (L
+  dB), estimate each gentler clip against the best on the same seeds (gentler minus best, the
+  two-arm `--shift`), and take the gentlest whose one-sided 95 % upper bound on that penalty is
+  within L, confirmed on independent seeds after the choice. Each pick records its bracket,
+  interval, seeds and the measuring binary's SHA.
+- **The shifts are a frame's alone.** `ofdm_fer --tx-clip` puts the filtered frame's own peak at
+  the PEP; a key-down's peak is the assembled job's, the chirp included, and may differ. Before
+  M4 uses these shifts, the received chirp's scale is checked against the assembled peak with
+  sync's meter (sync.md). The 500 Hz column is measured with the tool's 48-sample window advance;
+  rx's rule is now 4 (rx.md), so it is remeasured at 4 before it counts. Fading (Good, Moderate)
+  is still to measure: clipping noise is a fixed fraction of each symbol, so it costs most on the
+  faded carriers that a rung's code leans on least, but this is to measure, not to assume.
+
+Tests (with M4's code): before the filter, sample for sample, the LTS pair equals phy's, every
+CP equals its body's end, pilots and spare cells are exact, and each symbol's data projection is
+1. On the assembled key-down, its analytic peak equals the PEP across both joins and nowhere
+exceeds it; its spectrum beyond the filter's transition is at least 60 dB down; and the measured
+quantities above (LTS difference, CFO and noise floor, CP mismatch, pilot and data EVM apart, and
+the per-carrier gain against the LTS over many payloads, edge bins and a part-filled last symbol
+included) stay within their limits.
 
 ## Physics relied on
 
