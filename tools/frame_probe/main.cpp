@@ -178,7 +178,10 @@ int main(int argc, char** argv) {
         if (command == "sim") result = simulate(*options);
         return result == 2 ? usage() : result;
     } catch (const std::exception& error) {  // a number that does not parse, a failed allocation
-        std::cerr << "frame_probe: " << error.what() << "\n";
+        std::fprintf(stderr, "frame_probe: %s\n", error.what());
+        return 2;
+    } catch (...) {  // the handlers print with fprintf, which throws nothing
+        std::fputs("frame_probe: an unknown exception\n", stderr);
         return 2;
     }
 }
