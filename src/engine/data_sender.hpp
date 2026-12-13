@@ -42,6 +42,8 @@ class DataSender {
     SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }
     // When the peer surely hears again, an answer still on its way included.
     SampleTime peerFreeBound() const;
+    bool awaitingEnd() const { return turns_->awaitingEnd(); }
+    const link::PeerTiming& timing() const { return turns_->timing(); }
 
     // The burst's key-down report (its frames' end on the air): the window rx's AckReceiver
     // searches, in stream positions (`input_latency` later than the air), with the peer's CFO

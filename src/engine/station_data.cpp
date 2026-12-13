@@ -6,12 +6,14 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "engine/station_impl.hpp"
+#include "link/turn_timing.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/tx_job.hpp"
 
@@ -20,6 +22,8 @@ namespace ultra::engine {
 namespace {
 
 constexpr std::size_t kControlCfoKept = 8;
+// A held Disconnect's time until its burst reports: never, in any call's span.
+constexpr SampleTime kHeld = std::numeric_limits<SampleTime>::max() / 4;
 
 }  // namespace
 
@@ -50,6 +54,7 @@ std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& re
         return std::nullopt;
     }
     RxItem miss{std::nullopt, rx::AckEvent{}, 0, 0, 0};
+    miss.ack->carrier_snr_db = -std::numeric_limits<double>::infinity();  // no reading
     miss.ack_turn = request.turn;
     return miss;
 }
@@ -141,13 +146,32 @@ void StationCore::Impl::endTransfer(StationEventKind kind, SampleTime at) {
 // transfer's end hangs up only its own call; the operator's ends whatever call session holds.
 void StationCore::Impl::hangUpCall(bool operator_command) {
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
+    const bool hold = own_call && data_tx && data_tx->awaitingEnd();
     if (own_call) {
         SampleTime ready = peer_ready;
         if (data_tx) ready = std::max(ready, data_tx->peerFreeBound());
+        if (data_rx)
+            ready = std::max(ready, data_rx->openBurstAnswerBound(settings.keying.input_latency));
         calls->peerBusyUntil(ready);
     }
+    if (hold) held_teardown = HeldTeardown{*data_generation, data_tx->timing()};
     if (own_call || operator_command) calls->hangUp();
+    // The burst on the air ends we know not when: its report sets the Disconnect's time.
+    if (hold) calls->retimeDisconnect(kHeld);
     dropStaleData();
+}
+
+// The held burst's report: the Disconnect waits for its latest possible answer's end, plus the
+// peer's deaf-after and the guard (as SenderTurns::peerFreeBound, from the report's end).
+void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report) {
+    if (!held_teardown || job.kind != KeyedJob::Kind::Data ||
+        job.generation != held_teardown->generation)
+        return;
+    const link::ReplyWindow window =
+        link::replyWindow(report.frame_end, held_teardown->timing.my_deaf_after);
+    calls->retimeDisconnect(link::replyNotBefore(window.latest + tx::renderedAckSamples(),
+                                                 held_teardown->timing.peer_deaf_after));
+    held_teardown.reset();
 }
 
 // Link lost at `air` (docs/design/link.md: 180 s with nothing qualifying from the peer): evidence
@@ -161,10 +185,10 @@ void StationCore::Impl::noteEvidence(SampleTime air) {
 }
 
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
-    if (pastLinkLost(airOf(event.evidence.start))) {
-        linkLost(at);
-        return;
-    }
+    // Past the deadline it is no evidence and has no effect: an earlier burst rx has not yet
+    // decided may still refresh the timer, so only decided progress ends the call (Codex on
+    // f6541dd6: a failed late chirp tore it down while that burst was open).
+    if (pastLinkLost(airOf(event.evidence.start))) return;
     const link::FileAssembler::Status before = data_rx->status();
     const DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
     if (outcome.evidence) {

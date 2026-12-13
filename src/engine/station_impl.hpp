@@ -117,6 +117,7 @@ struct StationCore::Impl {
     bool pastLinkLost(SampleTime air) const;
     void noteEvidence(SampleTime air);
     void hangUpCall(bool operator_command);
+    void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
@@ -158,6 +159,13 @@ struct StationCore::Impl {
     bool file_received = false;  // the receiver's file arrived: no later failure
     bool data_heard = false;     // the receiver heard DATA of the call: a transfer is under way
     SampleTime peer_ready = 0;   // when the peer hears again, for the call's Disconnect
+    // A hang-up while the call's DATA burst was committed and its end unreported: the Disconnect
+    // waits for that burst's report (its generation and the call's announced deaf-afters).
+    struct HeldTeardown {
+        std::uint32_t generation;
+        link::PeerTiming timing;
+    };
+    std::optional<HeldTeardown> held_teardown;
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
     std::uint32_t ack_turn = 0;                             // ACK windows opened
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for

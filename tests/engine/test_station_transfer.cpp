@@ -122,7 +122,9 @@ struct Station {
 // The keyed transmissions in a station's air: [first, last] audible samples of each.
 std::vector<std::pair<SampleTime, SampleTime>> transmissions(const Station& station) {
     std::vector<std::pair<SampleTime, SampleTime>> spans;
-    constexpr SampleTime kGap = 4800;  // silence longer than this separates two key-downs
+    // Silence longer than this separates two key-downs: within one, the longest is the chirp's
+    // 4,800-sample gap between its sweeps (Codex on f6541dd6: 4,800 split a chirp in two).
+    constexpr SampleTime kGap = 24000;
     for (std::size_t i = 0; i < station.air.size(); ++i) {
         if (station.air[i] == 0.0F) continue;
         const auto t = static_cast<SampleTime>(i);
@@ -242,10 +244,10 @@ ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
         files.push_back(fileOf(40, static_cast<std::uint64_t>(k)));
         CHECK(a.core.sendFile(files.back()));
         CHECK(a.core.call(callsignOf("W1AW")));
-        (void)runUntil(a, b, air, 200.0, kQuiet, [&] {
-            return a.count(StationEventKind::FileSent) == k &&
-                   b.count(StationEventKind::Disconnected) == k;
-        });
+        CHECK(runUntil(a, b, air, 200.0, kQuiet, [&] {
+                  return a.count(StationEventKind::FileSent) == k &&
+                         b.count(StationEventKind::Disconnected) == k;
+              }) > 0.0);
         CHECK(a.count(StationEventKind::FileSent) == k);
     }
     CHECK(b.count(StationEventKind::FileReceived) == 4);  // the queue holds four
@@ -281,6 +283,7 @@ ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
         return end > connected && end <= failed;
     });
     CHECK(bursts == kMaxSends);
+    CHECK(a.count(StationEventKind::AckHeard) == kMaxSends && a.answered == 0);
     CHECK(a.count(StationEventKind::TransferFailed) == 1);
     CHECK(a.count(StationEventKind::Disconnected) == 1 && !a.saw(StationEventKind::FileSent));
     // Link loss cannot fire before 180 s of air past B's ConnectAck (A's last evidence).
@@ -295,10 +298,15 @@ void checkDisconnectWaitsForB(const Station& a, const Station& b, SampleTime b_d
     CHECK(!mine.empty() && !theirs.empty());
     if (mine.empty() || theirs.empty()) return;
     const SampleTime disconnect = mine.back().first;
+    // B's last transmission begun before it, overlapping or not.
     SampleTime b_last = -1;
     for (const auto& span : theirs)
-        if (span.second < disconnect) b_last = span.second;
+        if (span.first < disconnect) b_last = span.second;
     CHECK(b_last > 0 && disconnect > b_last + b_deaf);
+    // Nor did B key into it: an answer A did not wait for lands on its Disconnect.
+    CHECK(std::none_of(theirs.begin(), theirs.end(), [&](const auto& span) {
+        return span.first <= mine.back().second && span.second >= disconnect;
+    }));
 }
 
 StationSettings slowToHear(const char* callsign, std::uint64_t seed) {
@@ -368,6 +376,11 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
     CHECK(a.count(StationEventKind::Calling) == 2 && a.count(StationEventKind::Disconnected) == 1);
     CHECK(a.events.back() == StationEventKind::Calling && a.peers.back() == c);
     CHECK(a.sent >= sent_before + 2);  // B's Disconnect, then C's Connect, on the air
+    // Nothing of B's transfer after the redial.
+    const auto redial = std::find(a.events.rbegin(), a.events.rend(), StationEventKind::Calling);
+    CHECK(std::none_of(a.events.rbegin(), redial, [](StationEventKind kind) {
+        return kind == StationEventKind::FileSent || kind == StationEventKind::TransferFailed;
+    }));
 }
 
 ULTRA_TEST(anAnswerersLinkTimerRunsFromTheLatestAcceptedConnect) {
@@ -394,6 +407,36 @@ ULTRA_TEST(anAnswerersLinkTimerRunsFromTheLatestAcceptedConnect) {
     CHECK(ended > calls[1].first + kLinkLost);  // the first's timer would have ended it earlier
     CHECK(ended > latest + kLinkLost && ended < latest + kLinkLost + 5 * 48000);
     CHECK(!b.saw(StationEventKind::TransferFailed));
+}
+
+ULTRA_TEST(aHangUpWhileABurstIsOnTheAirWaitsForItsAnswer) {
+    // Codex on f6541dd6: the operator hangs up while A's first DATA burst is on the air, its end
+    // not yet reported. The Disconnect is held for that report, then waits for B's latest possible
+    // ACK and its 2 s recovery: it never keys into B's answer.
+    Station a(settingsFor("VE2ABC", 7));
+    Station b(slowToHear("W1AW", 8));
+    Air air{0, 71, 72};
+    CHECK(a.core.sendFile(fileOf(400, 3)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 60.0, kQuiet, [&] { return a.saw(StationEventKind::Connected); }) >
+          0.0);
+    const int sent = a.sent;
+    // Halfway into the burst: A's transmitter has carried it for a second, unreported.
+    SampleTime keyed = 0;
+    while (keyed < 48000 && air.at < 120 * 48000) {
+        step(a, b, air, kQuiet);
+        keyed = a.airAt(air.at - 1) != 0.0F ? keyed + static_cast<SampleTime>(kPeriod) : keyed;
+    }
+    CHECK(keyed >= 48000 && a.sent == sent);
+    CHECK(a.core.hangUp());
+    CHECK(runUntil(a, b, air, 120.0, kQuiet, [&] {
+              return a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected);
+          }) > 0.0);
+    (void)runUntil(a, b, air, 5.0, kQuiet, [] { return false; });
+    checkDisconnectWaitsForB(a, b, audio::deafAfterBound(b.keying, kPeriod));
+    // B heard the Disconnect: its call ended long before its link-lost timer could end it.
+    CHECK(b.timeOf(StationEventKind::Disconnected) <
+          a.timeOf(StationEventKind::Connected) + kLinkLost);
 }
 
 }  // namespace ultra::engine

@@ -164,8 +164,10 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         keyed.pop_front();
         if (job.kind == KeyedJob::Kind::Control)
             calls->sent(session::Sent{report.frame_end, report.hears_again});
-        else
+        else {
+            releaseTeardown(job, report);
             reportData(job, report, from);
+        }
         StationEvent sent_event{};
         sent_event.kind = StationEventKind::FrameSent;
         sent_event.at = report.frame_end;

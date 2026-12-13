@@ -91,7 +91,9 @@ struct End {
     int files_sent = 0;
     int files_received = 0;
     int transfers_failed = 0;
-    int acks_answered = 0;  // AckHeard events whose word answered the burst
+    int acks_answered = 0;         // AckHeard events whose word answered the burst
+    SampleTime file_sent_at = -1;  // the FileSent's time
+    SampleTime down_at = -1;       // the last Disconnected's time
 
     void take(StationCore& core) {
         std::array<StationEvent, 16> events{};
@@ -103,6 +105,8 @@ struct End {
                 failed = failed || event.kind == StationEventKind::CallFailed;
                 if (event.kind == StationEventKind::FrameSent) last_sent = event.at;
                 files_sent += event.kind == StationEventKind::FileSent ? 1 : 0;
+                if (event.kind == StationEventKind::FileSent) file_sent_at = event.at;
+                if (event.kind == StationEventKind::Disconnected) down_at = event.at;
                 files_received += event.kind == StationEventKind::FileReceived ? 1 : 0;
                 transfers_failed += event.kind == StationEventKind::TransferFailed ? 1 : 0;
                 acks_answered +=
@@ -234,7 +238,10 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
     End end_a;
     End end_b;
-    const auto over = [&] { return end_a.files_sent == 1 && end_b.connects == 1 && !end_b.up; };
+    const auto over = [&] {
+        return end_a.files_sent == 1 && end_b.connects == 1 && !end_b.up && a.core.settled() &&
+               b.core.settled();
+    };
     while (air.now() < SampleTime{300} * 48000 && !over() && !a.stuck && !b.stuck) {
         air.run(4800);
         end_a.take(a.core);
@@ -244,6 +251,9 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     CHECK(over());
     CHECK(end_b.files_received == 1 && end_a.transfers_failed == 0 && end_b.transfers_failed == 0);
     CHECK(end_a.acks_answered >= 1);
+    // B's call ended on A's Disconnect, not its own link-lost timer (Codex on 17eab98a): within
+    // seconds of the FileSent (the cards run one clock), far inside the 180 s of silence.
+    CHECK(end_b.down_at > end_a.file_sent_at && end_b.down_at < end_a.file_sent_at + 20 * 48000);
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
     CHECK(a.core.droppedSamples() == 0 && b.core.droppedSamples() == 0);

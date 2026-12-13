@@ -108,6 +108,10 @@ class CallControl {
     // Ends the call: a Disconnect once the peer hears again if it was connected; work not yet
     // taken is dropped.
     void hangUp();
+    // The queued Disconnect (one a hang-up left, not yet taken) keys no earlier than `not_before`.
+    // The engine holds it while a DATA burst it committed is on the air and its end unknown, then
+    // sets the peer's latest possible answer's end (Codex on f6541dd6). Jobs behind it wait.
+    void retimeDisconnect(SampleTime not_before);
 
     void heard(const Heard& heard);
     void sent(const Sent& sent);  // the report of the oldest job taken and not yet reported

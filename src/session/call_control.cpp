@@ -290,6 +290,14 @@ SampleTime CallControl::exchangeSamples() const {
            settings_.reply_slack;
 }
 
+void CallControl::retimeDisconnect(SampleTime not_before) {
+    for (Queued& queued : jobs_)
+        if (queued.kind == JobKind::Disconnect) {
+            queued.job.not_before = not_before;
+            return;
+        }
+}
+
 std::optional<SampleTime> CallControl::nextJobAt() const {
     if (jobs_.empty()) return std::nullopt;
     return jobs_.front().job.not_before;

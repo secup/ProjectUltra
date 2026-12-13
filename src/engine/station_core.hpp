@@ -58,9 +58,10 @@ enum class StationEventKind : std::uint8_t {
     TransferFailed,
     // The sender's verdict on each ACK window of its transfer (monitoring, sweeps: the ACK's loss
     // rate). frame_kind: a word decoded in the window or not; ack_answered: it answered the burst
-    // (decoded, accepted under the call's key, usable by ARQ). evidence: start (the ACK's start as
-    // timed; 0 with nothing decoded in a window set too late to search, a fault), carrier_snr_db
-    // and chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
+    // (decoded, accepted under the call's key, usable by ARQ). evidence: start (the ACK's timed
+    // sync start in the capture stream, not the rendered audio's; 0 with carrier_snr_db -inf for a
+    // window set too late to search, a local fault, no RF reading), carrier_snr_db and
+    // chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
     AckHeard,
 };
 

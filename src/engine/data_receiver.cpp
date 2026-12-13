@@ -132,4 +132,10 @@ rx::Expectation DataReceiver::expectation() const {
     return expected;
 }
 
+SampleTime DataReceiver::openBurstAnswerBound(SampleTime input_latency) const {
+    if (burst_.empty()) return 0;
+    const SampleTime start = burst_.front().evidence.start - input_latency;
+    return link::replyNotBefore(start + kMaxBurstSamples, timing_.peer_deaf_after);
+}
+
 }  // namespace ultra::engine
