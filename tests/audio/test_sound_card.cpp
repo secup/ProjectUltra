@@ -32,17 +32,25 @@ ULTRA_TEST(aDeviceNameMustMeanOneDevice) {
 }
 
 // Codex on fe666cc9: CoreAudio flags a duplex output default as a default input too, so A (duplex,
-// the output default) and B (the input default) can both be flagged. The backend's resolution
-// decides, in either order; a lone flag is enough; two flags and no resolution pin nothing (the
-// backend's own default at open), as does no default at all.
+// the output default) and B (the input default) can both be flagged. The backend's answer decides,
+// in either order; with no answer a lone flag is enough; two flags, or none, pin nothing (the
+// backend's own default at open).
 ULTRA_TEST(theDefaultIsTheBackendsNotTheFirstFlagged) {
-    CHECK(soleDefault({true, true}, 1U) == 1U);  // A then B, B resolved
-    CHECK(soleDefault({true, true}, 0U) == 0U);  // B then A, B resolved
-    CHECK(soleDefault({false, true, false}, std::nullopt) == 1U);
-    CHECK(!soleDefault({true, true}, std::nullopt));
-    CHECK(!soleDefault({false, false}, std::nullopt));
-    CHECK(!soleDefault({}, std::nullopt));
-    CHECK(soleDefault({false, false}, 1U) == 1U);  // resolved but unflagged: resolution wins
+    const auto named = [](std::optional<std::size_t> at) {
+        return ResolvedDefault{.named = true, .at = at};
+    };
+    CHECK(soleDefault({true, true}, named(1U)) == 1U);    // A then B, B resolved
+    CHECK(soleDefault({true, true}, named(0U)) == 0U);    // B then A, B resolved
+    CHECK(soleDefault({false, false}, named(1U)) == 1U);  // resolved but unflagged: resolution wins
+    CHECK(soleDefault({true, false}, named(0U)) == 0U);   // the first entry resolved
+    // Codex on 4d0751f6: [A flagged, C], B resolved but not listed (it became the default between
+    // the list and the question): unresolved, never A's stale flag.
+    CHECK(!soleDefault({true, false}, named(std::nullopt)));
+    // The backend named none (ALSA, or a direction the operator named): a lone flag decides.
+    CHECK(soleDefault({false, true, false}, ResolvedDefault{}) == 1U);
+    CHECK(!soleDefault({true, true}, ResolvedDefault{}));
+    CHECK(!soleDefault({false, false}, ResolvedDefault{}));
+    CHECK(!soleDefault({}, ResolvedDefault{}));
 }
 
 namespace {

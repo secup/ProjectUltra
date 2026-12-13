@@ -67,8 +67,10 @@ class CardPeriods {
 enum class CardLoss : std::uint8_t { None, Stopped, Rerouted };
 
 struct CardDevices {
-    std::vector<std::string> capture;  // names, the system default first
+    std::vector<std::string> capture;  // names, the system default first when it is known
     std::vector<std::string> playback;
+    bool capture_default = false;  // the first capture name is the system default
+    bool playback_default = false;
 };
 
 // Which of `names` the operator meant by `wanted` (not empty): the one name equal to it, else the
@@ -77,11 +79,20 @@ struct CardDevices {
 std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
                                           const std::string& wanted, std::string& error);
 
-// Which listed device is a direction's default: the one the backend resolves (`resolved`), else
-// the one the enumerator flags if it flags one alone; nothing when it is ambiguous or unknown,
-// and the device then opens with no id (the backend's own default at open, as before pinning).
+// The backend's answer for a direction's default: whether it named one by id (`named`; ALSA names
+// none, and a direction the operator named is never asked) and, if so, where it is listed (`at`;
+// none when the list, taken before the question, lacks it: a device changed in between).
+struct ResolvedDefault {
+    bool named = false;
+    std::optional<std::size_t> at;
+};
+
+// Which listed device is a direction's default: the one the backend named, if listed; else, when
+// the backend named none, the one the enumerator flags if it flags one alone. Nothing when it is
+// unlisted, ambiguous or unknown (Codex on 4d0751f6: never a stale flag against a newer answer):
+// the device then opens with no id, the backend's own default at open.
 std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
-                                       std::optional<std::size_t> resolved);
+                                       const ResolvedDefault& resolved);
 
 // The devices the system offers; none, and `error`, when it cannot list them.
 std::optional<CardDevices> listCardDevices(std::string& error);

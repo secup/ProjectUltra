@@ -44,10 +44,16 @@ int list() {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
-    std::cout << "capture (the default first):\n";
+    const auto heading = [](const char* direction, bool known) {
+        std::cout << direction
+                  << (known ? " (the default first):\n"
+                            : " (the system default unknown here: opened with no name, it is "
+                              "the backend's own):\n");
+    };
+    heading("capture", devices->capture_default);
     for (const std::string& name : devices->capture)
         std::cout << "  " << name << "\n";
-    std::cout << "playback (the default first):\n";
+    heading("playback", devices->playback_default);
     for (const std::string& name : devices->playback)
         std::cout << "  " << name << "\n";
     return 0;

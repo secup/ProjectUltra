@@ -19,8 +19,10 @@ struct Listed {
 
 // Each direction's default as the backend resolves it at open (a null id), when it names one: the
 // enumerator's flags can be wrong (Codex on fe666cc9: CoreAudio leaves a duplex output default
-// flagged as a default input too). ALSA names none (its "default" PCM is flagged by name).
+// flagged as a default input too). ALSA names none, and its query opens and probes a PCM (Codex
+// on 4d0751f6): never asked there.
 std::optional<ma_device_id> resolvedDefault(ma_context& context, ma_device_type type) {
+    if (context.backend == ma_backend_alsa) return std::nullopt;
     ma_device_info info{};
     if (ma_context_get_device_info(&context, type, nullptr, &info) != MA_SUCCESS)
         return std::nullopt;
@@ -31,20 +33,26 @@ std::optional<ma_device_id> resolvedDefault(ma_context& context, ma_device_type 
     return info.id;
 }
 
-// The default's place in `infos`: the resolved one, else the one flagged, if one alone is.
+// The default's place in `infos` (soleDefault).
 std::optional<std::size_t> defaultIn(const std::vector<ma_device_info>& infos,
                                      const std::optional<ma_device_id>& resolved) {
     std::vector<bool> flagged(infos.size());
-    std::optional<std::size_t> at;
+    ResolvedDefault answer{.named = resolved.has_value(), .at = std::nullopt};
     for (std::size_t i = 0; i < infos.size(); ++i) {
         flagged[i] = infos[i].isDefault != 0;
-        if (resolved && ma_device_id_equal(&infos[i].id, &*resolved)) at = i;
+        if (resolved && ma_device_id_equal(&infos[i].id, &*resolved)) answer.at = i;
     }
-    return soleDefault(flagged, at);
+    return soleDefault(flagged, answer);
 }
 
+// Which directions to ask the backend for its default: those the operator did not name.
+struct Ask {
+    bool capture = true;
+    bool playback = true;
+};
+
 // The context's devices, the default first in each direction, flagged alone.
-bool listOn(ma_context& context, Listed& listed, std::string& error) {
+bool listOn(ma_context& context, Listed& listed, std::string& error, Ask ask = {}) {
     ma_device_info* playback = nullptr;
     ma_device_info* capture = nullptr;
     ma_uint32 playbacks = 0;
@@ -54,17 +62,20 @@ bool listOn(ma_context& context, Listed& listed, std::string& error) {
         error = "cannot list the sound devices";
         return false;
     }
-    const auto sorted = [&context](ma_device_info* first, ma_uint32 count, ma_device_type type) {
+    const auto sorted = [&context](ma_device_info* first, ma_uint32 count, ma_device_type type,
+                                   bool asked) {
         std::vector<ma_device_info> infos(first, first + count);
-        const std::optional<std::size_t> at = defaultIn(infos, resolvedDefault(context, type));
+        const std::optional<std::size_t> at =
+            defaultIn(infos, asked ? resolvedDefault(context, type) : std::nullopt);
         for (std::size_t i = 0; i < infos.size(); ++i)
             infos[i].isDefault = at == i ? MA_TRUE : MA_FALSE;
         std::stable_partition(infos.begin(), infos.end(),
                               [](const ma_device_info& info) { return info.isDefault != 0; });
         return infos;
     };
-    listed.capture = sorted(capture, captures, ma_device_type_capture);
-    listed.playback = sorted(playback, playbacks, ma_device_type_playback);
+    // Copied before the questions: another enumeration would invalidate miniaudio's lists.
+    listed.capture = sorted(capture, captures, ma_device_type_capture, ask.capture);
+    listed.playback = sorted(playback, playbacks, ma_device_type_playback, ask.playback);
     return true;
 }
 
@@ -135,8 +146,8 @@ void onNotification(const ma_device_notification* notification) {
 }  // namespace
 
 std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
-                                       std::optional<std::size_t> resolved) {
-    if (resolved) return resolved;
+                                       const ResolvedDefault& resolved) {
+    if (resolved.named) return resolved.at;  // unlisted: unresolved, never a stale flag
     std::optional<std::size_t> at;
     for (std::size_t i = 0; i < flagged.size(); ++i) {
         if (!flagged[i]) continue;
@@ -193,7 +204,13 @@ std::optional<CardDevices> listCardDevices(std::string& error) {
     const bool ok = listOn(context, listed, error);
     ma_context_uninit(&context);
     if (!ok) return std::nullopt;
-    return CardDevices{namesOf(listed.capture), namesOf(listed.playback)};
+    const auto first_is_default = [](const std::vector<ma_device_info>& infos) {
+        return !infos.empty() && infos.front().isDefault != 0;
+    };
+    return CardDevices{.capture = namesOf(listed.capture),
+                       .playback = namesOf(listed.playback),
+                       .capture_default = first_is_default(listed.capture),
+                       .playback_default = first_is_default(listed.playback)};
 }
 
 std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCallback& callback,
@@ -205,7 +222,9 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     }
     impl->context_open = true;
     Listed listed;
-    if (!listOn(impl->context, listed, error)) return nullptr;
+    if (!listOn(impl->context, listed, error,
+                {.capture = config.capture.empty(), .playback = config.playback.empty()}))
+        return nullptr;
     // The system default by its id when none is named: the station's sample clock is one device's,
     // so the backend must never move it to another (it stops instead, a loss the station sees).
     const auto default_of = [](const std::vector<ma_device_info>& infos) {
