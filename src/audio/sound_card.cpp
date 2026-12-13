@@ -99,9 +99,17 @@ std::vector<std::string> namesOf(const std::vector<ma_device_info>& infos) {
 // off; ALSA) - refused where a null id follows the system default afterwards (Codex on 18163a15:
 // CoreAudio tracks the whole duplex device if either id is null; PulseAudio moves an unpinned
 // stream). `id` stays empty for the no-id open.
-bool idOf(ma_backend backend, const std::vector<ma_device_info>& infos,
-          const std::optional<ma_device_id>& resolved, const std::string& named,
-          const char* direction, std::optional<ma_device_id>& id, std::string& error) {
+struct Direction {
+    const std::vector<ma_device_info>* infos;
+    const std::optional<ma_device_id>* resolved;
+    const std::string* named;
+    const char* name;
+};
+bool idOf(ma_backend backend, const Direction& direction, std::optional<ma_device_id>& id,
+          std::string& error) {
+    const std::vector<ma_device_info>& infos = *direction.infos;
+    const std::optional<ma_device_id>& resolved = *direction.resolved;
+    const std::string& named = *direction.named;
     if (!named.empty()) {
         const auto at = pickCardDevice(namesOf(infos), named, error);
         if (!at) return false;
@@ -119,7 +127,7 @@ bool idOf(ma_backend backend, const std::vector<ma_device_info>& infos,
         case DefaultOpen::Refused:
             break;
     }
-    error = std::string("the system's default ") + direction +
+    error = std::string("the system's default ") + direction.name +
             " device cannot be told: name it (--list shows the names)";
     return false;
 }
@@ -271,10 +279,19 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     // backend must never move it to another (it stops instead, a loss the station sees).
     std::optional<ma_device_id> capture;
     std::optional<ma_device_id> playback;
-    if (!idOf(impl->context.backend, listed.capture, listed.capture_default, config.capture,
-              "capture", capture, error) ||
-        !idOf(impl->context.backend, listed.playback, listed.playback_default, config.playback,
-              "playback", playback, error))
+    const ma_backend backend = impl->context.backend;
+    if (!idOf(backend,
+              {.infos = &listed.capture,
+               .resolved = &listed.capture_default,
+               .named = &config.capture,
+               .name = "capture"},
+              capture, error) ||
+        !idOf(backend,
+              {.infos = &listed.playback,
+               .resolved = &listed.playback_default,
+               .named = &config.playback,
+               .name = "playback"},
+              playback, error))
         return nullptr;
     ma_device_config device = ma_device_config_init(ma_device_type_duplex);
     device.capture.pDeviceID = capture ? &*capture : nullptr;
