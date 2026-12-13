@@ -187,8 +187,10 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed) {
     End end_a;
     End end_b;
     const SampleTime limit = samplesOf(cell.timeout_s);
-    // Until both ends have their verdict (A's call failing is B's too: nothing reached it).
-    while (air.now() < limit && !(end_a.done() && (end_b.done() || end_a.failed))) {
+    // Until both ends have their verdict. A's call failing is B's too (nothing reached it); a
+    // transfer A gave up on still runs until B gives its own (its link-lost timer), so B's
+    // TransferFailed is counted.
+    while (air.now() < limit && !(end_a.done() && (end_b.done() || end_a.call_failed))) {
         air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
         end_a.take(a.core);
         end_b.take(b.core);

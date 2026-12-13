@@ -17,6 +17,8 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -88,8 +90,10 @@ std::optional<Plan> planOf(const Options& options) {
     count("require", plan.required);
     plan.cell.radios.vox = vox == 1;
     plan.cell.file_bytes = bytes;
-    if (!ok || vox > 1 || bytes == 0 || plan.seeds == 0 || plan.jobs == 0 || plan.jobs > kMaxJobs ||
-        plan.cell.timeout_s <= 0.0 || !clockFits(plan.cell.radios.clock_ppm))
+    // link's file stream carries the length in 32 bits.
+    if (!ok || vox > 1 || bytes == 0 || bytes > std::numeric_limits<std::uint32_t>::max() ||
+        plan.seeds == 0 || plan.jobs == 0 || plan.jobs > kMaxJobs || plan.cell.timeout_s <= 0.0 ||
+        !clockFits(plan.cell.radios.clock_ppm))
         return std::nullopt;
     return plan;
 }
@@ -98,9 +102,19 @@ std::optional<Plan> planOf(const Options& options) {
 std::vector<TransferResult> runAll(const TransferCell& cell, const Plan& plan) {
     std::vector<TransferResult> runs(plan.seeds);
     std::atomic<std::uint64_t> next{0};
+    // A worker's exception (a failed allocation) ends its work and is rethrown here after the
+    // join, so main reports it and returns 2 instead of the thread terminating the process.
+    std::mutex failure_mutex;
+    std::exception_ptr failure;
     const auto work = [&] {
-        for (std::uint64_t i = next++; i < plan.seeds; i = next++)
-            runs[i] = runTransfer(cell, plan.first_seed + i);
+        try {
+            for (std::uint64_t i = next++; i < plan.seeds; i = next++)
+                runs[i] = runTransfer(cell, plan.first_seed + i);
+        } catch (...) {
+            next = plan.seeds;  // the others stop at their next seed
+            const std::scoped_lock lock(failure_mutex);
+            if (!failure) failure = std::current_exception();
+        }
     };
     std::vector<std::thread> threads;
     const std::uint64_t workers = std::min(plan.jobs, plan.seeds);
@@ -109,6 +123,7 @@ std::vector<TransferResult> runAll(const TransferCell& cell, const Plan& plan) {
         threads.emplace_back(work);
     for (std::thread& thread : threads)
         thread.join();
+    if (failure) std::rethrow_exception(failure);
     return runs;
 }
 
@@ -136,7 +151,7 @@ void printHeader() {
     std::cout << "| SNR dB | channel | dial Hz | ppm | keying | bytes | delivered | goodput bps "
                  "(median / min / max) | transfer s (median / max) | connect s (median) "
                  "| A key-downs (mean) | B 16-FSK / DQPSK / DBPSK decoded of found "
-                 "| B TransferFailed | A ACKs answered / decoded / windows | ACK FER % "
+                 "| B TransferFailed | A ACKs answered / decoded / windows | unanswered windows % "
                  "| ACK faults | failed seeds |\n"
               << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | "
                  "---: | ---: | ---: | ---: | ---: | --- |\n";
@@ -227,8 +242,8 @@ std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferR
          << " / " << f[2] << "/" << f[3] << " / " << f[4] << "/" << f[5] << " | "
          << tally.b_failures << " | ";
     const std::array<int, 4>& a = tally.acks;
-    const double fer = a[2] > 0 ? 100.0 * (1.0 - static_cast<double>(a[0]) / a[2]) : 0.0;
-    line << a[0] << "/" << a[1] << "/" << a[2] << " | " << fer << " | " << a[3] << " | "
+    const double unanswered = a[2] > 0 ? 100.0 * (1.0 - static_cast<double>(a[0]) / a[2]) : 0.0;
+    line << a[0] << "/" << a[1] << "/" << a[2] << " | " << unanswered << " | " << a[3] << " | "
          << tally.failed.str() << "|\n";
     std::cout << line.str() << std::flush;  // a long sweep shows each row as it ends
     return tally.goodput.size();
