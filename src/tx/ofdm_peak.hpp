@@ -18,7 +18,7 @@ namespace ultra::tx {
 
 struct OfdmPeakControl {
     double clip_ratio;  // the clipping level over the symbol's envelope RMS (amplitude)
-    int iterations;     // clip-and-project passes; 0 leaves the frame as phy built it
+    int iterations;     // clip-and-project passes; 0 returns the frame as phy built it, exactly
     // After each projection the data cells are scaled by 1/a, a = sum(conj(X) Y) / sum(|X|^2)
     // over the symbol's data cells: their coherent gain is the LTS's and the pilots' (1), and
     // only the distortion is left, as noise. Computed at the transmitter, never signalled.

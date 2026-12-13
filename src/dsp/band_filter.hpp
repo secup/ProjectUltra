@@ -3,8 +3,8 @@
 // A linear-phase band filter, stated the way a radio states one: by its -6 dB edges. The response
 // is flat within 10^(-stopband_db / 20) from low_hz + transition_hz / 2 to high_hz -
 // transition_hz / 2, and that far down below low_hz - transition_hz / 2 and above high_hz +
-// transition_hz / 2. The one design for the simulated receiver's IF filter (sim/if_filter.hpp)
-// and the transmitter's band filter (tx/band_filter.hpp).
+// transition_hz / 2. The transmitter's band filter (tx/band_filter.hpp); the simulated receiver's
+// IF filter (sim/if_filter.hpp) still has its own copy and moves onto this one next.
 //
 // Every filter is designed at kSampleRateHz (base/units.hpp), the rate the modem runs at: a
 // filter designed at another rate puts its edges elsewhere (1250-1750 Hz designed at 96 kHz passes
@@ -35,13 +35,15 @@ inline constexpr std::size_t kMaxBandFilterTaps = 65535;
 // Allocates nothing.
 bool isValid(const BandFilterSpec& spec);
 
-// Odd length, symmetric (real) Kaiser-windowed taps whose response keeps the promise: the first odd
-// length from the Kaiser estimate up that does (not a proven global minimum). Nothing when the spec
-// is not valid or no length up to twice the estimate keeps it.
+// Odd length, symmetric (real) Kaiser-windowed taps whose response keeps the promise over the whole
+// continuum (bandFilterWorstError's bound): the first odd length from the Kaiser estimate up that
+// does, with the window built for the promise or 1 or 2 dB more (not a proven global minimum).
+// Nothing when the spec is not valid or no length up to twice the estimate keeps it.
 std::optional<std::vector<float>> designBandFilter(const BandFilterSpec& spec);
 
-// The worst deviation of real taps' response from the promise: |H| - 1 in the flat band, |H| in the
-// stopbands.
+// An upper bound on the worst deviation of odd symmetric taps' response from the promise over every
+// frequency, not only a grid's: |H| - 1 in the flat band, |H| in the stopbands, their edges
+// included. The grid's worst plus the bound between its points (the response's curvature).
 double bandFilterWorstError(std::span<const float> taps, const BandFilterSpec& spec);
 
 }  // namespace ultra::dsp

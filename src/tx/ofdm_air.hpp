@@ -28,7 +28,9 @@ struct OfdmKeyDown {
 // The chirp of a frame's geometry: the wideband one, or the 500 Hz one.
 const sync::ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry);
 
-// The analytic envelope's largest value of real audio, read 4 times oversampled.
+// The analytic envelope's largest value of real audio, read 4 times oversampled. Of filtered audio
+// (bandFilterTaps): unfiltered, a hard-edged frame's first and last samples are steps whose
+// analytic signal overshoots, and the edges may set the peak.
 double envelopePeak(std::span<const float> audio);
 
 // phy's frame alone as the key-down carries it: peak-controlled, through the in-band filter, its
@@ -43,6 +45,7 @@ struct OfdmFrameOnAir {
 
 // How a frame goes on the air: the PEP its analytic envelope's largest value is scaled to, its data
 // symbols' peak control and the in-band filter's taps (bandFilterTaps; none passes it as it is).
+// The peak is finite and positive, and the audio not silent (asserted): G divides by its peak.
 struct OfdmAirSettings {
     double peak;
     OfdmPeakControl control;

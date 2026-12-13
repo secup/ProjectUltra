@@ -54,10 +54,17 @@ that, and `tx` makes it audio.
 The OFDM frame on the air is proposed below (M4); the burst and the TX job follow with their
 milestones.
 
-The in-band filter's support (about ±880 samples at the 100 Hz transition, ±4,350 at 20 Hz) adds
-to sync's chirp-gap guard budget (1,024 samples at each gap edge, `chirp_level.cpp`), together
-with the receiver's analytic filter and the channel's delay spread. Sync's noiseless key-down test
-pins whether the guard holds; until then the transition is not narrowed below 100 Hz.
+The in-band filter's support (about ±890 samples at the 100 Hz transition: 1773 taps wideband,
+1803 at 500 Hz) adds to sync's chirp-gap guard budget (1,024 samples at each gap edge,
+`chirp_level.cpp`), together with the receiver's analytic filter and the channel's delay spread.
+By support alone that budget is exceeded (Codex on e094c995): the TX filter's ~890, rx's analytic
+filter's 435 and a 96-sample late path reach ~1,420 samples past a sweep's end, against the 1,024
+guard. Support is not leakage: what the meter reads there is the filters' tails, ~60 dB down and
+below. Open, and sync's (the gap guard is its contract; it measures after this lands, with
+`ofdmKeyDown` as the source): both gaps of a noiseless complete key-down, through the real
+analytic filter, with a direct and a delayed path, the first gap block in particular, passed by
+the bias that leaves on the noise reading at the highest SNR it must serve. Until then the
+transition is not narrowed below 100 Hz.
 
 ## Invariants
 
@@ -124,7 +131,8 @@ which comes in its own tools PR; not yet on the air.
 - **One in-band filter** over the whole key-down, LTS and chirp included, as a radio's own filter
   treats it (`tx/band_filter.hpp`): linear phase; flat within 10^(-60/20) over the chirp's band
   joined to the frame's (the outer carriers' centres widened by half a spacing: bins 3..61
-  wideband, 54..74 at 500 Hz); 60 dB down beyond a 100 Hz transition. Its support (about ±880
+  wideband, 54..74 at 500 Hz); 60 dB down beyond a 100 Hz transition, everywhere, not only on a
+  grid (dsp bounds the response between its points; Codex on e094c995). Its support (about ±890
   samples, against CPs of 96 and 192) is the key-down's precursor before the chirp and its tail
   after the last symbol, and counts against sync's chirp-gap guard budget (above). It reaches
   across every join (Codex on 1bf48fd4): after it, the LTS pair's samples depend on the data
@@ -134,7 +142,19 @@ which comes in its own tools PR; not yet on the air.
 - **One gain G, the PEP at the analytic peak.** The chirp's plateau is set at the filtered frame's
   envelope peak, then one G scales the whole filtered key-down so its largest analytic envelope
   value (read 4 times oversampled) is the PEP. So the chirp sits at PEP, as sync.md asks, within
-  the filter's ripple on its plateau; `OfdmKeyDown::chirp_amplitude` reports it.
+  the filter's ripple on its plateau; `OfdmKeyDown::chirp_amplitude` reports it. Tested on the
+  waveform, not only the metadata (Codex on e094c995; both geometries and orders): the precursor
+  is the filter's half length, the chirp 1.2 s (2.2 s at 500 Hz) with its gap after each sweep,
+  the frame then its tail, exactly; the key-down's frame correlates with the frame alone on the
+  air at lag 0 and not at a sample either side; `sync::chirpPower` through rx's analytic filter
+  at the chirp's true place reads the reported plateau within 0.4 % in power; rx's envelope at the
+  sample rate stays at or under the PEP. A frame one sample late, a muted sweep, a chirp one sample
+  long and a bypassed filter each fail. G is asserted finite: the PEP positive, the audio not
+  silent.
+- **No pass is no change.** Zero iterations returns phy's frame bit for bit (no FFT round trip),
+  so a test that sees the clip act sees the clip, not float noise. A zero coherent projection
+  under unit gain is asserted impossible (a clip at a positive level keeps every sample's phase),
+  never skipped silently.
 - **On the air, measured** (on the assembled key-down, aligned at `frame_start`, G undone in the
   test only, against the same job with the filter bypassed; both chirp orders, both geometries,
   payloads that differ right after LTS2, rx's windows at advance 0 and 4 samples): the LTS pair's
@@ -165,13 +185,25 @@ which comes in its own tools PR; not yet on the air.
   two-arm `--shift`), and take the gentlest whose one-sided 95 % upper bound on that penalty is
   within L, confirmed on independent seeds after the choice. Each pick records its bracket,
   interval, seeds and the measuring binary's SHA.
+- **The data-cell powers** (`dataCellPowers`) are tested on a real distortion, not only scaled
+  copies (Codex on e094c995): opposite errors on two cells of one carrier carrying one point leave
+  the coherent power and raise the total by 2|e|^2 / M; a spare cell changes neither.
 - **The shifts are a frame's alone.** `ofdm_fer --tx-clip` puts the filtered frame's own peak at
   the PEP; a key-down's peak is the assembled job's, the chirp included, and may differ. Before
   M4 uses these shifts, the received chirp's scale is checked against the assembled peak with
   sync's meter (sync.md). The 500 Hz column is measured with the tool's 48-sample window advance;
-  rx's rule is now 4 (rx.md), so it is remeasured at 4 before it counts. Fading (Good, Moderate)
-  is still to measure: clipping noise is a fixed fraction of each symbol, so it costs most on the
-  faded carriers that a rung's code leans on least, but this is to measure, not to assume.
+  rx's window advance is being decided (rx.md: its measurement favours the CP's centre, which is
+  48 at 500 Hz), and the column is remeasured at the rule rx settles on before it counts. Fading
+  (Good, Moderate, and through the acquired receiver) is still to measure. The clipping error is
+  made before the channel and depends on each symbol's crest; a flat fade scales signal and
+  clipping error together and leaves their ratio alone, so what fading changes is what the
+  decoder makes of a given ratio. To measure, not to assume (Codex on e094c995).
+- **The receiver does not see the clipping noise.** Pilots and the LTS are exact, so rx's noise
+  readings (the LTS pair's difference, the pilots' residuals) hold the channel's noise only, and
+  its LLRs are overconfident where the clip noise is comparable: the dense rungs near their
+  operating SNR. The FER shifts include that loss without splitting it out; rx measures the split
+  (an oracle-noise arm) and, if it matters, reads a decision-directed noise term on the data
+  cells (also the honest form on air, where the PA adds its own distortion).
 
 Tests (with M4's code): before the filter, sample for sample, the LTS pair equals phy's, every
 CP equals its body's end, pilots and spare cells are exact, and each symbol's data projection is

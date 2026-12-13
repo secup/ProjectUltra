@@ -71,7 +71,11 @@ void clipAndProject(const Symbol& symbol, float level, bool unit_gain,
                  std::complex<double>(spectrum[bin]);
         power += static_cast<double>(std::norm(symbol.wanted[bin]));
     }
-    if (unit_gain && power > 0.0 && std::abs(cross) > 0.0) {
+    if (unit_gain && power > 0.0) {
+        // A clip at a positive level keeps every sample's phase and some of its magnitude, so the
+        // data cells' projection on what was sent cannot vanish (Codex on e094c995: no silent
+        // skip).
+        assert(std::abs(cross) > 0.0);
         const auto inverse = static_cast<Complex>(power / cross);
         for (std::size_t c = 0; c < geometry.carriers; ++c) {
             if (symbol.tables.roles[symbol.index * geometry.carriers + c] < 0) continue;
@@ -103,6 +107,8 @@ std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<con
     assert(frame.size() == phy::frameSamples(tables.shape));
     assert(isValid(control));
     std::vector<float> out(frame.begin(), frame.end());
+    // No pass is no change, bit for bit (Codex on e094c995: an FFT round trip is not a bypass).
+    if (control.iterations == 0) return out;
     const dsp::Fft fft(geometry.fft_size);
     for (std::size_t s = 0, symbols = phy::dataSymbols(tables.shape); s < symbols; ++s) {
         const std::size_t start = symbolStart(geometry, s);
