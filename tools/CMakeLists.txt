@@ -28,6 +28,22 @@ add_test(NAME frame_probe_read_f32 COMMAND frame_probe read --repeats 1 --requir
 set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_capture_f32)
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
+# The tone ACK through the modem's own receiver: FER over the window, and noise's false acceptances.
+add_executable(ack_probe ack_probe/main.cpp ack_probe/options.cpp ack_probe/self_test.cpp
+                         ack_probe/study.cpp ack_probe/trial.cpp)
+target_include_directories(ack_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ack_probe PRIVATE ultra_rx ultra_sim ultra_wire)
+ultra_apply_standards(ack_probe)
+# Smoke: four ACKs at 0 dB on Good all decode, over two jobs; the noise mode runs; and a misspelled
+# option and noise given an SNR are refused (exit 2).
+add_test(NAME ack_probe_fer COMMAND ack_probe fer --snr-db 0 --fading good --trials 4 --jobs 2
+                                    --require-all 1)
+add_test(NAME ack_probe_noise COMMAND ack_probe noise --trials 4 --jobs 2)
+add_test(NAME ack_probe_self_test COMMAND ack_probe self-test)
+add_test(NAME ack_probe_rejects_unknown COMMAND ack_probe fer --snr-db 0 --trails 4)
+add_test(NAME ack_probe_rejects_noise_snr COMMAND ack_probe noise --snr-db 0)
+set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr PROPERTIES WILL_FAIL TRUE)
+
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
 add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/row.cpp connect_sweep/truth.cpp
                              connect_sweep/row_self_test.cpp connect_sweep/run.cpp)

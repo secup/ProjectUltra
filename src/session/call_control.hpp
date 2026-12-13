@@ -21,7 +21,9 @@ namespace ultra::session {
 struct CallSettings {
     wire::Callsign me;
     // The run's seed; each station's back-off and seq stream mixes in its own hash, so stations
-    // given one seed still draw apart, and a simulated run replays exactly.
+    // given one seed still draw apart, and a simulated run replays exactly. A real station seeds
+    // from its clock: a call's ACK key holds its seq (wire.md), so a restart on the same seed
+    // would give its first call the last run's first key.
     std::uint64_t seed = 0;
     int attempts = 6;  // Connects per call, the first included: at least 1
     // How long after its frames end on the air this station hears again (audio's deafAfterBound):

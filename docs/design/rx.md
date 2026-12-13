@@ -20,8 +20,11 @@ robust receiver; OFDM members (M4) join the same steps.
   `push(audio, events)`; `finish(events)` when a recording ends; `bufferedSamples()`;
   - `setAcceptance(accepts, from)`: frames whose chirp starts at or after stream sample `from` are
     judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when
-    detected, and a pending one is re-targeted until its first shape is tried. Re-trying a tried
-    one would join its held reception with itself, so set it before the frame can arrive: a
+    detected, and a pending one is re-targeted until its first shape is tried, its burst
+    included: a burst named after its chirp was found (link sets it when its ACK leaves, and the
+    peer's chirp may be found first) reads every member, and a burst withdrawn reads none (Codex
+    found the burst's places kept from detection). Re-trying a tried one would join its held
+    reception with itself, so set it before the frame can arrive: a
     station sets its reply's acceptance when it sends. Each call opens an epoch: refused
     receptions join only within theirs (below).
   - `setExpectation({accepts, known}, from)`: `setAcceptance` with what the station knows of the
@@ -51,8 +54,11 @@ robust receiver; OFDM members (M4) join the same steps.
     which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
     bound.
   - `clockRatio()` (M3): receiver samples per sender sample, the session's drift model as the
-    decoded burst members taught it (below, Drift); `newSession()`: a new peer, whose sound card
-    is another, so the model starts again (the engine calls it when a session opens).
+    decoded burst members taught it (below, Drift); `newSession(from)`: a new peer, whose sound
+    card is another, so the model starts again (the engine calls it when a session opens, `from`
+    the chirp of the frame that opened it). A burst whose chirp starts before `from` never teaches
+    the new model, wherever it is when the call comes: still being read (a window's empty last
+    place), or found later (Codex found an old burst's line committed after the reset).
 - `rx/member_timing.hpp` (M3): `measureFrame(analytic, reference, {first, stride, cfo_hz,
   reach})`, a decoded frame's place against its own bits modulated again: `FrameTiming {at,
   lag}`, its sender sample `at` heard `lag` samples after where it was read.
@@ -261,6 +267,45 @@ mostly wins by landing in another fade and decoding alone; joins add 1-3 frames 
 (Good -8 dB DBPSK connect 3 / 6 / 8 with 3 joined; Good -12 dB 16-FSK control 3 / 8 / 8 with 1).
 CPU: the runs' time grows with the audio only (11.4, 21.6, 31.8 s for 1, 2, 3 copies).
 
+## The tone ACK receiver (M3)
+
+`rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
+the window (`AckWindow`: the first and last sample the ACK may start at, 1.5 s apart; the
+session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window
+and decides once the latest ACK the window allows has ended, plus `decisionLag()`.
+
+- **The sync search.** Every eighth of a symbol (128 samples) across the window, one FFT mixed by
+  -CFO reads the 16 tones. The best start is the one with the most Costas tones' energy summed
+  over the 12 sync symbols. Its statistic is that energy over the noise per bin, the median of the
+  bins between the tones read over the window, over ln 2 (the median of an exponential law), so a
+  strong ACK in the window doesn't raise it. The start does not depend on the noise (one scale for
+  the window), so a noise estimate that is unavailable never hides an ACK. Positions in digital
+  silence (every sample exactly zero: a muted input, the peer keyed late) are not noise samples
+  and leave the median, which over a mostly silent window was 0 and called a clean late ACK
+  silence (Codex, #109). A noiseless ACK's statistic is infinite. On noise alone the statistic is
+  Gamma(12, 1), and a 1.5 s window's maximum behaves as that of about 212 independent hypotheses
+  a second (`ack_probe noise --trials 20000 --seed 1`: median
+  24.5, p99 31.5, p99.9 35.1, max 42.1; the model's p99.9, about 35).
+- **No threshold.** The receiver always decodes its best timing and lets the block's check
+  decide (docs/design/phy.md, Tone ACK). A threshold would only add misses: a strong interferer
+  passes any threshold, and noise alone is refused by the CRC.
+- **Word timing.** The sync is 12 symbols of 72, and alone it timed the ACK poorly near the floor
+  (at -12 dB, 20 of 31 failures were mistimed by more than 16 samples). From the sync's best, the
+  timing that holds the most of the whole word's energy wins (each sync symbol's own tone, each
+  data symbol's strongest), searched ±256 samples in 16-sample steps.
+- **Decode.** `Fsk16Demodulator` reads the 60 data symbols at that timing, and fec decodes under
+  the window's acceptance. The event carries the block, the timing, the sync statistic and the
+  word's carrier SNR. A window whose every position is digital silence is empty: sync 0 and no
+  decode.
+- **History.** Idle, the receiver keeps `kIdleHistory` (2 s) plus the word timing's reach before
+  it, so a window opened up to 2 s back is searched whole, the same whenever `expect` was called.
+  Kept to exactly 2 s, the start's first two search steps fell out of a window opened at the
+  limit (Codex, #109).
+
+Cost: a 1.5 s window is about 650 FFTs for the search and 2,400 for the word timing. Measured in
+Release on an Apple M-series, 13 ms per window (median of 32; 6 s of audio's analytic filter
+included).
+
 ## Measured (sim, Release, Apple M-series)
 
 One frame of each robust modulation (160 information bits; 648 air bits, 656 for DQPSK) at a
@@ -319,12 +364,27 @@ second copy's chirp, set before the stream, while the first copy is pending or a
 chirp, it decodes at the third, joined with the second only.
 Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
 already reported, it never decreases, and it passes every frame once the stream goes on.
+`tests/rx/test_ack_receiver.cpp`: an ACK at six places across its 1.5 s window decodes, timed
+within 16 samples; 20 ACKs at random places at -11 dB (AWGN, a 37 Hz dial) all decode; a window
+of noise decodes nothing, and one of digital silence gives no sync; a strong ACK the acceptance
+refuses (another pair's) is found and not decoded; a clean ACK at the window's last start after
+1.5 s of digital silence (no noise, no CFO) decodes, and zeros in its place give no sync, whole
+and in 480-sample pushes; a window set 2 s back, wide and narrow, gives the same sync, start and
+block as set before the stream (both fail on the receiver before #109's fixes); the event is the same for
+pushes of 1, 480 and 4801 samples, and comes in the push that reaches the latest ACK's end plus
+decisionLag(), not one sample before. wire to air and back: an ACK word sealed under the call's
+ACK key (`wire::ackKey`), coded, modulated and heard at 0 dB decodes under that key to the same
+word, and is refused under the bare pair key and under the next call's seq.
 `tests/rx/test_member_timing.cpp`: a frame read 40 samples early is found within a sample (mean
 under 0.5, rms under 1) at the floors, 16-FSK -10 dB and DQPSK -2 dB, 8 seeds each; a span that
 holds no block over the search gives none.
 `tests/rx/test_receiver_drift.cpp`: through a card 200 ppm fast, one burst of three DQPSK members
-leaves the ratio at 1 and three give it within 3 ppm, every member decoded; `newSession()` forgets
-it; four bursts on ITU Good at 15 dB through no drift leave it at exactly 1.
+leaves the ratio at 1 and three give it within 3 ppm, every member decoded; `newSession` forgets
+it; four bursts on ITU Good at 15 dB through no drift leave it at exactly 1. An old peer's burst
+through a card 200 ppm slow, under a window of four, with the new session started once its third
+member is reported (its fourth place still to be read): the new peer's three bursts through a
+card 200 ppm fast give the events and bytes a fresh receiver gives, and its ratio after each
+burst within 1e-7 (fails when the old line reaches the new model).
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
 decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose
@@ -334,7 +394,11 @@ decodes alone with nothing held (fails with the members waiting for the longest 
 failed, its carrier SNR more than 10 dB under the members'; a control frame under a burst
 expectation stands alone; 16-FSK bursts at 10 dB give exactly their members over
 two seeds, and a real chirp 10 dB under member 1 gives no event (both fail when a decoded member
-does not mark its span).
+does not mark its span). An expectation set a second after a burst's chirp was found (none of its
+shapes tried) gives the events, bytes and pushes of the same expectation set before the stream:
+lone to three places, three to one, a burst to none, another member shape (four fail when a
+re-target keeps the burst's places from detection); set after the first shape was tried, it
+leaves the chirp alone.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,

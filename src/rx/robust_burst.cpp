@@ -17,8 +17,10 @@
 namespace ultra::rx {
 
 // The burst the candidate's expectation names, if any: its member shape in shapes_ and its most
-// members.
+// members; a lone frame's defaults first, so an expectation set again re-derives them whole.
 void RobustReceiver::expectBurst(Candidate& candidate) const {
+    candidate.member_shape = 0;
+    candidate.burst_members = 1;
     const std::optional<BurstExpectation>& burst = candidate.expected.burst;
     if (!burst) return;
     const auto found = std::ranges::find_if(
@@ -53,7 +55,8 @@ bool RobustReceiver::advanceMembers(Candidate& candidate, bool ended,
         candidate.member_held.clear();
         events.push_back(std::move(*event));
     }
-    if (candidate.members > 1) clock_.addBurst(candidate.timed);
+    if (candidate.members > 1 && candidate.chirp.start >= session_from_)
+        clock_.addBurst(candidate.timed);  // an earlier session's peer teaches this one nothing
     return true;
 }
 

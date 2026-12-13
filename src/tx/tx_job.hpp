@@ -26,7 +26,11 @@ struct TxJob {
     // a reply waits for the peer to hear again, a retry for its back-off. 0: as soon as the
     // channel allows.
     SampleTime not_before = 0;
-    std::vector<TxFrame> frames;  // sent back to back, each a robust frame (its own chirp)
+    std::vector<TxFrame> frames;
+    // false: the frames go back to back, each a robust frame with its own chirp (control frames,
+    // each found alone). true: one burst, one chirp then every frame as a member at its place
+    // (robustBurst), so every frame shares one modulation and one air_bits. Link sets it for data.
+    bool burst = false;
 };
 
 // What keys a VOX radio before the frames: a 1500 Hz tone at `peak`, `samples` long, with 5 ms
@@ -36,7 +40,7 @@ struct TxJob {
 std::vector<float> voxLeadIn(std::size_t samples, double peak);
 
 // The job's audio at `peak` (the analytic envelope's largest value): `lead_in` samples of
-// voxLeadIn (0 under PTT), then every frame rendered by robustFrame, in order.
+// voxLeadIn (0 under PTT), then the frames: each by robustFrame, in order, or as one robustBurst.
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in);
 
 }  // namespace ultra::tx
