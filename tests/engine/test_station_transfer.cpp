@@ -22,6 +22,7 @@ constexpr std::size_t kPeriod = 480;
 constexpr double kPathGain = 0.2;
 constexpr double kQuiet = 0.002;
 constexpr double kNoisy = 0.8;
+constexpr SampleTime kLinkLost = 180 * 48000;
 constexpr double kMonitorGain = 0.5;
 
 wire::Callsign callsignOf(const char* text) {
@@ -50,6 +51,8 @@ struct Station {
     std::vector<float> heard = std::vector<float>(kPeriod);
     std::vector<float> played = std::vector<float>(kPeriod);
     std::vector<StationEventKind> events;
+    std::vector<SampleTime> times;  // each event's `at`
+    bool deaf_to_peer = false;      // the path from the peer is cut
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {}
@@ -63,7 +66,8 @@ struct Station {
         for (std::size_t i = 0; i < kPeriod; ++i) {
             const SampleTime t = at + static_cast<SampleTime>(i) - keying.input_latency;
             const double r = static_cast<double>(splitmix64Next(noise) >> 11) * 0x1.0p-53 - 0.5;
-            heard[i] = static_cast<float>(kPathGain * peer.airAt(t) + kMonitorGain * airAt(t) +
+            const double path = deaf_to_peer ? 0.0 : kPathGain;
+            heard[i] = static_cast<float>(path * peer.airAt(t) + kMonitorGain * airAt(t) +
                                           level * std::sqrt(12.0) * r);
         }
     }
@@ -79,12 +83,20 @@ struct Station {
         const std::size_t n = core.poll(buffer);
         for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind != StationEventKind::FrameHeard &&
-                buffer[i].kind != StationEventKind::FrameSent)
+                buffer[i].kind != StationEventKind::FrameSent) {
                 events.push_back(buffer[i].kind);
+                times.push_back(buffer[i].at);
+            }
     }
 
     bool saw(StationEventKind kind) const {
         return std::find(events.begin(), events.end(), kind) != events.end();
+    }
+
+    // The first `kind` event's time, or -1.
+    SampleTime timeOf(StationEventKind kind) const {
+        const auto it = std::find(events.begin(), events.end(), kind);
+        return it == events.end() ? -1 : times[static_cast<std::size_t>(it - events.begin())];
     }
 
     std::ptrdiff_t count(StationEventKind kind) const {
@@ -200,6 +212,30 @@ ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
     CHECK(b.count(StationEventKind::FileReceived) == 5);
     CHECK(b.core.takeFile(received) && received == files[4]);
     CHECK(!b.core.takeFile(received));
+}
+
+ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
+    // Codex on 90b2681a: once the call is up, nothing from B reaches A. Every burst goes
+    // unanswered; the first frame's sends run out at the bottom rung, which planning finds: the
+    // transfer fails then, not 180 s later on link loss.
+    Station a(settingsFor("VE2ABC", 5));
+    Station b(settingsFor("W1AW", 6));
+    Air air{0, 41, 42};
+    CHECK(a.core.sendFile(fileOf(100, 9)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    (void)runUntil(a, b, air, 60.0, kQuiet, [&] { return a.saw(StationEventKind::Connected); });
+    CHECK(a.saw(StationEventKind::Connected));
+    a.deaf_to_peer = true;
+    (void)runUntil(a, b, air, 400.0, kQuiet, [&] {
+        return a.saw(StationEventKind::TransferFailed) && a.saw(StationEventKind::Disconnected);
+    });
+    const SampleTime failed = a.timeOf(StationEventKind::TransferFailed);
+    CHECK(failed > 0);
+    // Link loss cannot fire before 180 s of air past B's ConnectAck (A's last evidence); the
+    // spent sends end it near 164 s.
+    CHECK(failed < kLinkLost);
+    CHECK(!a.saw(StationEventKind::FileSent));
+    CHECK(a.saw(StationEventKind::Disconnected));
 }
 
 }  // namespace ultra::engine
