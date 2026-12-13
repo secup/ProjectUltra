@@ -76,7 +76,7 @@ These rules are not guidelines. A PR that breaks one is not merged, and CI check
 ### Language and tooling
 
 16. C++20 with clang-format and clang-tidy. Builds use `-Wall -Wextra -Werror` on clang, gcc and MSVC. CI runs ASan/UBSan and TSan builds.
-17. Allowed dependencies: PocketFFT, Dear ImGui (GUI only) and one portable audio library. Anything else needs the owner's approval.
+17. Allowed dependencies: PocketFFT, Dear ImGui (GUI only) and one portable audio library, miniaudio (the owner's choice). Anything else needs the owner's approval.
 18. The real-time path does no allocation and no logging, and holds no lock across DSP. Logs go to a lock-free queue drained elsewhere.
 19. Errors are values (`expected`-style results). A fallback that hides a failure is a defect.
 
@@ -171,6 +171,7 @@ Each row below cost v1 days or weeks to find, usually as a session-killing bug. 
 | Complex baseband | Demodulate an analytic signal with a tested image rejection. | v1 leaked a mirror image at any CFO: its lowest carrier sat only 21 dB above the image at 7 Hz. |
 | Own transmission | While keyed, the receiver gets zeros. Silence is never decoded as bits. | MC-DPSK read its own key-down silence as confident bits. |
 | VOX | Model attack and hang. Announce the release delay. Never reply inside the peer's hang. | Every file transfer failed with 500 ms VOX radios. |
+| Answer timing | A reply's chirp starts on the air no earlier than the peer hears again (its frame's end plus its announced deaf-after plus G = 10 ms) and no later than L = 1.5 s after that. Each station checks its own worst case against L when its settings are chosen; a caller waits exactly L. G and L are wire-level constants. | The caller cannot know the answerer's latencies. A deadline from its own timing missed an answerer with a 200 ms output buffer. |
 | Carrier sense | Use a per-bin CFAR plus a whole-band test, both from the noise law. | A per-bin test alone misses flat OFDM below about +9 dB. |
 | Per-path channel | Each sender-receiver pair has its own fade, CFO and clock offset in the simulator. | Needed for a correct third station (monitor). |
 
@@ -253,7 +254,20 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
 
 - One purpose per PR, under about 400 changed lines excluding tests.
 - Tests and the design-note update ship in the same PR.
-- CI must be green on all three OSes before review.
+- **The pre-merge gate** runs on the exact commit that merges: one integration branch per batch
+  (v2 plus its PRs, merged in order). The gate is every job in `.github/workflows/ci.yml`, run
+  with that job's own commands, compilers and file lists; ci.yml is the list, so a job added
+  there joins the gate. The owners split it: Windows runs the windows jobs, Mac the macOS jobs
+  natively and the ubuntu jobs (gcc Debug and Release, both clang sanitizers, and the lint:
+  the standards check and its self-test, clang-format over every tracked `.cpp` and `.hpp`,
+  clang-tidy over `src` and `tests`, at ci.yml's pinned versions) on a Linux builder. The lint
+  belongs on Linux: clang-tidy's optional-access check models libstdc++'s `std::optional`, not
+  MSVC's, so on Windows it misses what CI's lint flags. A batch merges when every job passes on
+  that commit, recorded with the SHA on its PRs.
+- **CI runs once per merge, on v2**, and on demand (a release runs it): a check after the gate,
+  not a wait before it. PRs merge one squashed commit per push, so every v2 commit is a pushed tip,
+  and each gets its own run (one concurrency group per commit: none is cancelled or replaced). A
+  red v2 is fixed before the next merge.
 - The PR description states the claim, the measurement (numbers, seeds, SHA, command) and the v1 file the algorithm came from. That v1 reference never goes in the code.
 
 ### Port, never copy

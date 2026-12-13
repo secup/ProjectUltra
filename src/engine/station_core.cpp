@@ -4,15 +4,12 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
-#include "audio/playout.hpp"
-#include "rx/robust_receiver.hpp"
-#include "session/call_control.hpp"
+#include "engine/station_impl.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/tx_job.hpp"
@@ -20,14 +17,6 @@
 #include "wire/info_block.hpp"
 
 namespace ultra::engine {
-
-namespace {
-
-constexpr std::size_t kQueuedKeyDowns = 4;
-constexpr SampleTime kReceiverStep = 1024;
-constexpr SampleTime kVoxLeadInMargin = 480;  // 10 ms beyond the attack
-// A bound on the receiver's analytic filter delay, until rx publishes its own.
-constexpr SampleTime kAnalyticDelayBound = 2048;
 
 // Every frame a station may hear from a robust chirp: the long and short control frames on 16-FSK
 // and DBPSK. The acceptance picks what counts in each call state.
@@ -58,6 +47,8 @@ rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
     return [](std::span<const std::uint8_t> /*info*/) { return false; };
 }
 
+namespace {
+
 StationEventKind stationEventOf(session::CallEventKind kind) {
     switch (kind) {
         case session::CallEventKind::Calling:
@@ -72,45 +63,7 @@ StationEventKind stationEventOf(session::CallEventKind kind) {
     return StationEventKind::Disconnected;
 }
 
-// A receiver event control may see once the decode bound has passed, with the receiver's progress
-// at the moment it was emitted.
-struct HeldEvent {
-    SampleTime release;
-    rx::RxEvent event;
-};
-
 }  // namespace
-
-struct StationCore::Impl {
-    explicit Impl(const StationSettings& s);
-
-    void receive(SampleTime now, std::span<const float> heard);
-    void control(SampleTime end);
-    void deliver(const rx::RxEvent& event, SampleTime at);
-    void submitJobs(SampleTime end);
-    bool keysNow(SampleTime not_before, SampleTime end) const;
-    SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
-    void followAcceptance(SampleTime from);
-    void startSession(SampleTime period);
-
-    StationSettings settings;
-    wire::StationHash me;
-    audio::Playout playout;
-    std::vector<rx::RobustShape> shapes;
-    rx::RobustReceiver receiver;
-    std::unique_ptr<session::CallControl> calls;  // built at the first period, which sets its size
-    session::Acceptance acceptance = session::Acceptance::None;
-    wire::StationHash acceptance_peer = wire::kNoStation;
-    std::vector<float> masked;
-    std::vector<rx::RxEvent> fresh;
-    std::deque<HeldEvent> held;
-    std::deque<std::pair<SampleTime, SampleTime>> progress;  // (release, decided through)
-    // Operator commands in the order given: a callsign to call, or none to hang up.
-    std::deque<std::optional<wire::Callsign>> commands;
-    std::deque<StationEvent> events;
-    SampleTime now = 0;
-    SampleTime period_size = 0;  // the first period's; every period has it
-};
 
 StationCore::Impl::Impl(const StationSettings& s)
     : settings(s),
@@ -130,6 +83,7 @@ SampleTime answerLateness(const StationSettings& settings, SampleTime period) {
 }
 
 void StationCore::Impl::startSession(SampleTime period) {
+    period_size = period;
     session::CallSettings call{};
     call.me = settings.callsign;
     call.seed = settings.seed;
@@ -142,18 +96,9 @@ void StationCore::Impl::startSession(SampleTime period) {
     followAcceptance(0);
 }
 
-void StationCore::Impl::receive(SampleTime at, std::span<const float> heard) {
-    // A half-duplex radio hears nothing from its key until it hears again. Capture sample j left
-    // the air at airOf(j); rx keeps stream positions, session and Playout read air times.
-    masked.assign(heard.begin(), heard.end());
-    for (std::size_t i = 0; i < masked.size(); ++i)
-        if (playout.deaf(airOf(at + static_cast<SampleTime>(i)))) masked[i] = 0.0F;
-    fresh.clear();
-    receiver.push(masked, fresh);
-    const SampleTime release = at + static_cast<SampleTime>(heard.size()) + settings.decode_bound;
-    for (rx::RxEvent& event : fresh)
-        held.push_back(HeldEvent{release, std::move(event)});
-    progress.emplace_back(release, airOf(receiver.decidedThrough()));
+void StationCore::Impl::emit(const StationEvent& event) {
+    // A frontend that never polls loses the newest.
+    (void)events_out.pushSome(std::span<const StationEvent>(&event, 1));
 }
 
 void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
@@ -163,7 +108,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     heard_event.frame_kind = event.kind;
     heard_event.modulation = event.modulation;
     heard_event.evidence = event.evidence;
-    events.push_back(heard_event);
+    emit(heard_event);
     if (event.kind != rx::RxEventKind::FrameDecoded) return;
     // The block passed the acceptance: open and parse it.
     std::vector<std::uint8_t> content(wire::contentBytes(event.info.size()));
@@ -173,50 +118,68 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
 }
 
-void StationCore::Impl::control(SampleTime end) {
-    while (!held.empty() && held.front().release <= end) {
-        deliver(held.front().event, held.front().release);
-        held.pop_front();
-    }
+// One control step: key-down reports, commands, the receiver's results in their order (an event
+// before the progress that covers it), then the acceptance from `from` and the jobs due to key by
+// `take_until`.
+void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
+                                    SampleTime take_until) {
     audio::KeyDownReport report{};
-    while (playout.takeReport(report))
+    while (playout.takeReport(report)) {
         calls->sent(session::Sent{report.frame_end, report.hears_again});
-    for (const std::optional<wire::Callsign>& command : commands) {
-        if (command) calls->call(*command);
-        if (!command) calls->hangUp();
+        StationEvent sent_event{};
+        sent_event.kind = StationEventKind::FrameSent;
+        sent_event.at = report.frame_end;
+        emit(sent_event);
     }
-    commands.clear();
-    // Decisions control may act on are those of the events it has seen.
-    while (!progress.empty() && progress.front().first <= end) {
-        calls->advance(progress.front().second);
-        progress.pop_front();
+    Command command;
+    while (commands.tryPop(command)) {
+        switch (command.kind) {
+            case Command::Kind::Call:
+                calls->call(command.to);
+                break;
+            case Command::Kind::HangUp:
+                calls->hangUp();
+                break;
+            case Command::Kind::TakeCalls:
+            case Command::Kind::RefuseCalls:
+                calls->takeCalls(command.kind == Command::Kind::TakeCalls);
+                break;
+        }
     }
-    // Effective for the stream from the next unconsumed sample: every chirp starting there is
-    // judged by the new acceptance, every earlier one by the acceptance it was found under.
-    followAcceptance(end);
-    submitJobs(end);
+    for (const RxItem& item : batch) {
+        if (item.event) deliver(*item.event, item.at);
+        if (!item.event) calls->advance(item.decided_through);
+    }
+    followAcceptance(from);
+    submitJobs(take_until);
     while (const std::optional<session::CallEvent> call_event = calls->takeEvent()) {
         StationEvent event{};
         event.kind = stationEventOf(call_event->kind);
-        event.at = end;
+        event.at = from;
         event.peer = call_event->peer;
-        events.push_back(event);
+        emit(event);
     }
 }
 
+// Inline sets it on the receiver for the stream from `from`, the next unconsumed sample; Threads
+// hands it to the receiver thread, which applies it from its next push. Every chirp starting from
+// there is judged by the new acceptance, every earlier one by the acceptance it was found under.
 void StationCore::Impl::followAcceptance(SampleTime from) {
     const session::Acceptance kind = calls->acceptance();
     const wire::StationHash peer = calls->peer();
     if (kind == acceptance && peer == acceptance_peer) return;
+    if (settings.threading == Threading::Inline) {
+        receiver.setAcceptance(acceptanceFor(kind, me, peer), from);
+    } else if (!acceptance_out.tryPush(AcceptanceRequest{kind, peer, from})) {
+        return;  // the receiver is behind: the next step tries again
+    }
     acceptance = kind;
     acceptance_peer = peer;
-    receiver.setAcceptance(acceptanceFor(kind, me, peer), from);
 }
 
 // Whether Playout, which keys in the last period that still lets the frames start on time, keys a
-// job due at `not_before` in this period (its period() runs right after control, to `end`). Until
-// then the job stays in session, where a hang-up or an answer still revokes it: the cutoff is the
-// key edge, not an earlier hand-off.
+// job due at `not_before` by the period ending at `end`. Until then the job stays in session,
+// where a hang-up or an answer still revokes it.
 bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     const audio::KeyingTiming& k = settings.keying;
     const bool vox = k.method == audio::KeyingMethod::Vox;
@@ -227,14 +190,14 @@ bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     return end + key_lead > wanted;
 }
 
-void StationCore::Impl::submitJobs(SampleTime end) {
+void StationCore::Impl::submitJobs(SampleTime take_until) {
     const bool vox = settings.keying.method == audio::KeyingMethod::Vox;
     const auto lead_in =
         vox ? static_cast<std::size_t>(settings.keying.vox_attack + kVoxLeadInMargin) : 0U;
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
-    while (playout.readyToKey(end - period_size)) {
+    while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
-        if (!due || !keysNow(*due, end)) return;
+        if (!due || !keysNow(*due, take_until)) return;
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) return;
         audio::KeyDown key_down{};
@@ -247,55 +210,112 @@ void StationCore::Impl::submitJobs(SampleTime end) {
     }
 }
 
-StationCore::StationCore(const StationSettings& settings)
-    : impl_(std::make_unique<Impl>(settings)) {
-    // The threaded mode comes with the real-card engine; every caller so far runs Inline.
-    assert(settings.threading == Threading::Inline);
+void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> heard) {
+    // A half-duplex radio hears nothing from its key until it hears again. Capture sample j left
+    // the air at airOf(j); rx keeps stream positions, session and Playout read air times.
+    masked.assign(heard.begin(), heard.end());
+    for (std::size_t i = 0; i < masked.size(); ++i)
+        if (playout.deaf(airOf(at + static_cast<SampleTime>(i)))) masked[i] = 0.0F;
+    fresh.clear();
+    receiver.push(masked, fresh);
+    // Control sees them the decode bound after the period, as a threaded receiver's would come.
+    const SampleTime release = at + static_cast<SampleTime>(heard.size()) + settings.decode_bound;
+    for (rx::RxEvent& event : fresh)
+        held.push_back(RxItem{std::move(event), 0, release});
+    held.push_back(RxItem{std::nullopt, airOf(receiver.decidedThrough()), release});
 }
 
-StationCore::~StationCore() = default;
-
-bool StationCore::period(std::span<const float> heard, std::span<float> played) {
-    Impl& s = *impl_;
-    if (!s.calls) {
-        s.period_size = static_cast<SampleTime>(heard.size());
-        s.startSession(s.period_size);
-    }
-    // The announced deaf-after holds for this period size only.
-    assert(static_cast<SampleTime>(heard.size()) == s.period_size && played.size() == heard.size());
-    const SampleTime start = s.now;
+bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<float> played) {
+    if (!calls) startSession(static_cast<SampleTime>(heard.size()));
+    const SampleTime start = card_now.load(std::memory_order_relaxed);
     const SampleTime end = start + static_cast<SampleTime>(heard.size());
-    s.receive(start, heard);
-    s.control(end);
-    const bool ptt = s.playout.period(start, played);
-    s.now = end;
+    receiveInline(start, heard);
+    const std::uint64_t sent_commands = commands_sent.load(std::memory_order_acquire);
+    items.clear();
+    while (!held.empty() && held.front().at <= end) {
+        items.push_back(std::move(held.front()));
+        held.pop_front();
+    }
+    controlStep(items, end, end);
+    jobs_left.store(calls->nextJobAt().has_value(), std::memory_order_release);
+    commands_done.store(sent_commands, std::memory_order_release);
+    const bool ptt = playout.period(start, played);
+    card_now.store(end, std::memory_order_release);
     return ptt;
 }
 
-void StationCore::start() {}
-void StationCore::stop() {}
+StationCore::StationCore(const StationSettings& settings)
+    : impl_(std::make_unique<Impl>(settings)) {}
+
+StationCore::~StationCore() {
+    stop();
+}
+
+bool StationCore::period(std::span<const float> heard, std::span<float> played) {
+    Impl& s = *impl_;
+    // The announced deaf-after holds for one period size only.
+    assert(played.size() == heard.size());
+    if (s.settings.threading == Threading::Threads) return s.periodThreads(heard, played);
+    assert(s.period_size == 0 || static_cast<SampleTime>(heard.size()) == s.period_size);
+    return s.periodInline(heard, played);
+}
+
+bool StationCore::Impl::command(const Command& given) {
+    const bool queued = commands.pushSome(std::span<const Command>(&given, 1)) == 1;
+    if (queued) commands_sent.fetch_add(1, std::memory_order_release);
+    wakeControl();
+    return queued;
+}
 
 bool StationCore::call(const wire::Callsign& to) {
-    impl_->commands.emplace_back(to);
-    return true;
+    return impl_->command(Command{Command::Kind::Call, to});
 }
 
 bool StationCore::hangUp() {
-    impl_->commands.emplace_back(std::nullopt);
-    return true;
+    return impl_->command(Command{Command::Kind::HangUp, {}});
+}
+
+bool StationCore::takeCalls(bool on) {
+    return impl_->command(Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}});
+}
+
+bool StationCore::transmitting() const {
+    return impl_->playout.busy();
+}
+
+bool StationCore::settled() const {
+    const Impl& s = *impl_;
+    // In this order: a job leaves session for Playout before control publishes jobs_left.
+    if (s.commands_done.load(std::memory_order_acquire) !=
+        s.commands_sent.load(std::memory_order_acquire))
+        return false;
+    if (s.jobs_left.load(std::memory_order_acquire) || s.playout.busy() || s.playout.lineUp())
+        return false;
+    // A sample handed to the card at position p is on the air by p + output latency; the card
+    // reaching the release that much later has played every sample before it.
+    const SampleTime released = s.playout.lastReleased();
+    return released < 0 || s.card_now.load(std::memory_order_acquire) >=
+                               released + s.settings.keying.output_latency;
+}
+
+bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period) {
+    return answerLateness(settings, period) <= session::kMaxAnswerLateness;
 }
 
 std::size_t StationCore::poll(std::span<StationEvent> events) {
-    std::size_t n = 0;
-    while (n < events.size() && !impl_->events.empty()) {
-        events[n++] = impl_->events.front();
-        impl_->events.pop_front();
-    }
-    return n;
+    return impl_->events_out.popSome(events);
 }
 
 SampleTime StationCore::now() const {
-    return impl_->now;
+    return impl_->card_now.load(std::memory_order_acquire);
+}
+
+bool StationCore::caughtUp() const {
+    return impl_->settings.threading == Threading::Inline || impl_->caughtUp();
+}
+
+std::uint64_t StationCore::droppedSamples() const {
+    return impl_->dropped.load(std::memory_order_relaxed);
 }
 
 }  // namespace ultra::engine

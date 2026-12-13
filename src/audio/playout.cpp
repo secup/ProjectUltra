@@ -19,11 +19,13 @@ bool Playout::takeReport(KeyDownReport& report) {
 }
 
 bool Playout::busy() const {
-    return active_ || pending_.size() > 0;
+    // The queue first: a key-down the callback popped is already active.
+    if (pending_.size() > 0) return true;
+    return active_.load(std::memory_order_acquire);
 }
 
 bool Playout::readyToKey(SampleTime period_start) const {
-    return !busy() && period_start > released_at_;
+    return !busy() && period_start > released_at_.load(std::memory_order_acquire);
 }
 
 bool Playout::deaf(SampleTime t) const {
@@ -43,14 +45,20 @@ void Playout::goDeaf(SampleTime from) {
 }
 
 void Playout::startNext(SampleTime now, SampleTime end) {
-    if (!active_ && !reporting_ && pending_.tryPop(current_)) {
-        active_ = true;
-        keyed_ = false;
-        played_ = 0;
+    if (!active_.load(std::memory_order_relaxed) && !reporting_) {
+        active_.store(true, std::memory_order_release);  // before the pop: see busy()
+        if (pending_.tryPop(current_)) {
+            keyed_ = false;
+            played_ = 0;
+        } else {
+            active_.store(false, std::memory_order_release);
+        }
     }
     // After a release PTT stays down for at least the period that starts at it: every reported
     // release is a falling edge the radio sees.
-    if (!active_ || keyed_ || now <= released_at_) return;
+    if (!active_.load(std::memory_order_relaxed) || keyed_ ||
+        now <= released_at_.load(std::memory_order_relaxed))
+        return;
     // Card position of the first frame sample if nothing else held it back.
     const auto lead_in = static_cast<SampleTime>(current_.lead_in);
     const SampleTime wanted = current_.not_before - timing_.output_latency - lead_in;
@@ -87,12 +95,13 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
 
 void Playout::finish(SampleTime released) {
     report_.released = released;
+    last_released_.store(released, std::memory_order_release);
     report_.hears_again = released + timing_.rx_recovery;
     report_.spent = std::move(current_.audio);
     deaf_[deaf_last_].until = report_.hears_again;
-    active_ = false;
     keyed_ = false;
     reporting_ = true;
+    active_.store(false, std::memory_order_release);  // after released_at_: see readyToKey()
 }
 
 SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period) {
@@ -105,6 +114,12 @@ SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period) {
 }
 
 bool Playout::period(SampleTime now, std::span<float> played) {
+    const bool up = line(now, played);
+    line_up_.store(up, std::memory_order_release);
+    return up;
+}
+
+bool Playout::line(SampleTime now, std::span<float> played) {
     std::fill(played.begin(), played.end(), 0.0F);
     if (reporting_ && reports_.tryPush(std::move(report_))) reporting_ = false;
     const auto end = now + static_cast<SampleTime>(played.size());
@@ -119,7 +134,7 @@ bool Playout::period(SampleTime now, std::span<float> played) {
     // PTT falls at the first period start at or after the tail's end; the radio follows when
     // the command reaches it.
     if (end >= ptt_until_) {
-        released_at_ = end;
+        released_at_.store(end, std::memory_order_release);
         finish(end + timing_.command_latency);
     }
     return true;

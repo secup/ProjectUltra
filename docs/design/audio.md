@@ -22,13 +22,27 @@ the radio. It makes no DSP or protocol decision.
     latency, T/R delay and tail, VOX attack and hang, receiver recovery.
 - **`audio/wav_file.hpp`:** WAV in and out, for recordings and the rig probe.
 
-The device backend (one portable audio library, SPEC 17) and CAT/RTS/DTR PTT follow in M8; the
-simulator stands in for both until then.
+- **`audio/sound_card.hpp`:** a real card, duplex at 48 kHz mono float, on miniaudio (SPEC 17;
+  `thirdparty/miniaudio`, device I/O only, no other part of it compiled in).
+  - `SoundCard::open(config, callback)`: capture and playback by name (`pickCardDevice`: the exact
+    name, else the one name holding it; several (two devices may share a name) or none refuse, naming the candidates, since on a
+    VOX radio playing to the wrong device transmits; empty for the system default), `period_samples` and the buffering `periods`.
+    The callback (`CardCallback::period`, the station's) runs on miniaudio's audio thread with
+    exactly `period_samples` each way; a period of another size is zero-filled, counted
+    (`badPeriods`) and never reaches the station.
+  - `bufferedSamples()`: the card's buffering each way, a lower bound on the station's latency;
+    the driver's and the radio's own (its IF filter, its USB codec) are unknown, as on any rig,
+    and the protocol's guard absorbs them.
+  - `listCardDevices()`: the names, the default first.
+
+CAT and RTS/DTR PTT follow in M8; until then a real station keys by VOX.
 
 ## Playout
 
 - **Air time.** A sample written at card position p reaches the radio at p + output latency.
   Every time Playout reports is an air time on the station's clock, and `not_before` is one too.
+  `period(now, ...)` handles the card positions from `now`: the callback for period p runs at card
+  time p, whatever the wall clock says.
 - **PTT.** The command reaches the radio `command_latency` after it is asserted, and the relay and
   PA take `tx_delay` more before audio reaches the air. PTT rises at a period's start: the last
   one that still lets the frames start at `not_before`, or at once when none does. It falls at
@@ -46,7 +60,9 @@ simulator stands in for both until then.
   hears_again - frame_end any report can give (PTT: `max(ptt_tail, command_latency - output_latency)
   + period - 1`; VOX: `vox_hang`; plus `rx_recovery`). A station announces it before its first
   report; a test sweeps latencies, tails and frame lengths against it.
-- **Deafness** runs from the radio keying until it hears again.
+- **Deafness** runs from the radio keying until it hears again. With VOX it starts at the
+  lead-in's first sample on the air, before the radio keys: conservative by up to `vox_attack`,
+  which costs nothing, since a station hears nothing of its own while it is transmitting.
 - **One key-down at a time, in submission order.** A station is half-duplex.
 
 ## Invariants
