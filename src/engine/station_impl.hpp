@@ -130,7 +130,6 @@ struct StationCore::Impl {
     bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start, Modulation modulation);
     bool closingHolds(SampleTime decided_through);
     bool jobsLeft() const;
-    void noteClosingHeard(SampleTime air);
     void takeCommands();
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
@@ -185,7 +184,7 @@ struct StationCore::Impl {
     // surely gave up; the held one never keys (station_close.cpp).
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
-    SampleTime closing_heard = 0;   // the call's latest DATA event, decoded or not
+    SampleTime closing_until = 0;   // the sender surely gave up (air time; fixed at the hang-up)
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
     std::uint32_t ack_turn = 0;                             // ACK windows opened
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
