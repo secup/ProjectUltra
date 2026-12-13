@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rx/robust_receiver.hpp"
+#include "sync/chirp.hpp"
 
 namespace ultra::probe {
 
@@ -24,10 +25,17 @@ std::span<const ProbeShape> probeShapes();
 struct PlannedFrame {
     std::size_t shape;               // into probeShapes()
     std::vector<std::uint8_t> info;  // its information block, drawn from its place in the plan
+    sync::ChirpOrder order = sync::ChirpOrder::UpDown;
 };
 
+// The order each frame's chirp sweeps in: every frame UpDown (a Connect's; the default, so a
+// recording made before the option reads as before), every frame DownUp (link's mark on a data
+// burst), or the two in turn, UpDown first, each shape in both orders round by round. The blocks
+// drawn do not depend on it.
+enum class OrderPlan : std::uint8_t { UpDown, DownUp, Alternate };
+
 // `repeats` rounds of every shape.
-std::vector<PlannedFrame> probePlan(std::size_t repeats);
+std::vector<PlannedFrame> probePlan(std::size_t repeats, OrderPlan orders = OrderPlan::UpDown);
 
 struct ProbeAudio {
     std::vector<float> samples;

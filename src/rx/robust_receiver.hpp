@@ -151,8 +151,9 @@ class RobustReceiver {
         // The refused attempt the frame is reported as: the named burst's member shape, else the
         // one it most resembles.
         std::optional<RxEvent> best;
-        std::vector<std::size_t> held;  // its refused readings, held provisionally
-        bool first_decided = false;     // the chirp's own frame has had its event
+        std::vector<ShapeReading> tried{};  // the readings of every shape refused so far
+        std::vector<std::size_t> held;      // its refused readings, held provisionally
+        bool first_decided = false;         // the chirp's own frame has had its event
         // A frame decoded at the named burst's member shape: the burst was that shape on the air.
         bool burst_proven = false;
         std::size_t next_member = 1;    // later members before it have been read
@@ -186,6 +187,7 @@ class RobustReceiver {
     bool readAhead(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     std::optional<RxEvent> readMember(Candidate& candidate, bool ended);
     void releaseAhead(Candidate& candidate, std::vector<RxEvent>& events);
+    static void reportFirstFailed(Candidate& candidate, std::vector<RxEvent>& events);
     static const std::optional<BurstExpectation>& namedBurst(const Candidate& candidate);
     void expectBurst(Candidate& candidate) const;
     void openBurst(Candidate& candidate, const RxEvent* decoded);
