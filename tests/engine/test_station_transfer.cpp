@@ -1,0 +1,137 @@
+// M3's data path end to end (docs/design/engine.md, The data path): two StationCores, Inline, over
+// one simulated air, as test_station_core.cpp runs a call. A calls B with a file queued; B receives
+// it whole and checked, A has it acknowledged, and the call ends.
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "base/splitmix64.hpp"
+#include "check.hpp"
+#include "engine/station_core.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::engine {
+
+namespace {
+
+constexpr std::size_t kPeriod = 480;
+constexpr double kPathGain = 0.2;
+constexpr double kNoise = 0.002;
+constexpr double kMonitorGain = 0.5;
+
+wire::Callsign callsignOf(const char* text) {
+    return wire::makeCallsign(text).value_or(wire::Callsign{});
+}
+
+StationSettings settingsFor(const char* callsign, std::uint64_t seed) {
+    StationSettings settings{};
+    settings.callsign = callsignOf(callsign);
+    settings.keying.method = audio::KeyingMethod::Ptt;
+    settings.keying.input_latency = kPeriod;
+    settings.keying.command_latency = 240;
+    settings.keying.tx_delay = 480;
+    settings.keying.ptt_tail = 100;
+    settings.keying.rx_recovery = 960;
+    settings.decode_bound = 4800;
+    settings.seed = seed;
+    return settings;
+}
+
+// One station: its core and the air it keyed, by air time.
+struct Station {
+    StationCore core;
+    audio::KeyingTiming keying;
+    std::vector<float> air;
+    std::vector<float> heard = std::vector<float>(kPeriod);
+    std::vector<float> played = std::vector<float>(kPeriod);
+    std::vector<StationEventKind> events;
+    std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
+
+    explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {}
+
+    float airAt(SampleTime t) const {
+        const auto u = static_cast<std::size_t>(t);
+        return t >= 0 && u < air.size() ? air[u] : 0.0F;
+    }
+
+    void capture(const Station& peer, SampleTime at, std::uint64_t& noise) {
+        for (std::size_t i = 0; i < kPeriod; ++i) {
+            const SampleTime t = at + static_cast<SampleTime>(i) - keying.input_latency;
+            const double r = static_cast<double>(splitmix64Next(noise) >> 11) * 0x1.0p-53 - 0.5;
+            heard[i] = static_cast<float>(kPathGain * peer.airAt(t) + kMonitorGain * airAt(t) +
+                                          kNoise * std::sqrt(12.0) * r);
+        }
+    }
+
+    void transmit(SampleTime at, bool ptt) {
+        const auto from = static_cast<std::size_t>(at + keying.output_latency);
+        air.resize(std::max(air.size(), from + kPeriod), 0.0F);
+        for (std::size_t i = 0; i < kPeriod; ++i)
+            air[from + i] = ptt ? played[i] : 0.0F;
+    }
+
+    void poll() {
+        const std::size_t n = core.poll(buffer);
+        for (std::size_t i = 0; i < n; ++i)
+            if (buffer[i].kind != StationEventKind::FrameHeard &&
+                buffer[i].kind != StationEventKind::FrameSent)
+                events.push_back(buffer[i].kind);
+    }
+
+    bool saw(StationEventKind kind) const {
+        return std::find(events.begin(), events.end(), kind) != events.end();
+    }
+};
+
+std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
+    std::vector<std::uint8_t> file(bytes);
+    for (std::uint8_t& byte : file)
+        byte = static_cast<std::uint8_t>(splitmix64Next(seed) >> 56);
+    return file;
+}
+
+// Runs both until each has seen its last event or `seconds` pass; returns the seconds run.
+double run(Station& a, Station& b, double seconds) {
+    std::uint64_t noise_a = 11;
+    std::uint64_t noise_b = 22;
+    const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
+    for (std::size_t p = 0; p < periods; ++p) {
+        const auto at = static_cast<SampleTime>(p * kPeriod);
+        a.capture(b, at, noise_a);
+        b.capture(a, at, noise_b);
+        a.transmit(at, a.core.period(a.heard, a.played));
+        b.transmit(at, b.core.period(b.heard, b.played));
+        a.poll();
+        b.poll();
+        const bool a_done =
+            a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);
+        const bool b_done = b.saw(StationEventKind::Disconnected);
+        if (a_done && b_done && a.core.settled() && b.core.settled())
+            return static_cast<double>(at) / 48000.0;
+    }
+    return seconds;
+}
+
+}  // namespace
+
+ULTRA_TEST(aFileCrossesACleanChannel) {
+    Station a(settingsFor("VE2ABC", 1));
+    Station b(settingsFor("W1AW", 2));
+    const std::vector<std::uint8_t> file = fileOf(150, 5);  // 3 frames
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const double took = run(a, b, 400.0);
+    CHECK(a.saw(StationEventKind::Connected) && b.saw(StationEventKind::Connected));
+    CHECK(b.saw(StationEventKind::FileReceived));
+    CHECK(a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::TransferFailed));
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file);
+    CHECK(b.saw(StationEventKind::Disconnected));  // A hung up once its file was acknowledged
+    CHECK(took < 400.0);
+}
+
+}  // namespace ultra::engine

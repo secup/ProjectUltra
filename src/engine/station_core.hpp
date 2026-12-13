@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
@@ -48,6 +49,13 @@ enum class StationEventKind : std::uint8_t {
     Disconnected,  // the call ended
     FrameHeard,    // any frame the receiver demodulated, decoded or not (monitoring, tests)
     FrameSent,     // a key-down left the air: `at` is its frames' end on the air
+    // A transfer (M3: the caller sends, the answerer receives; docs/design/engine.md, The data
+    // path). The sender's file was acknowledged whole; the receiver's arrived whole and checked
+    // (takeFile); either end's failed: its send limits ran out, the file did not check, or nothing
+    // came from the peer for kLinkLostSamples. The call ends after each.
+    FileSent,
+    FileReceived,
+    TransferFailed,
 };
 
 struct StationEvent {
@@ -98,6 +106,11 @@ class StationCore {
     bool hangUp();
     // Whether an incoming call is answered (StationSettings::take_calls, until changed).
     bool takeCalls(bool on);
+    // The file this station sends once its next call (as the caller) connects.
+    bool sendFile(std::vector<std::uint8_t> file);
+
+    // Frontend: the oldest file received whole and not yet taken (after FileReceived).
+    bool takeFile(std::vector<std::uint8_t>& file);
 
     // Any thread: a key-down is on the air or waiting in the playout.
     bool transmitting() const;

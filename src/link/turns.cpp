@@ -27,6 +27,11 @@ std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
                      .mark = mark_};
 }
 
+std::optional<SampleTime> SenderTurns::readyAt() const {
+    if (arq_.awaitingAck() || arq_.done() || arq_.failed()) return std::nullopt;
+    return free_at_;
+}
+
 ReplyWindow SenderTurns::sent(SampleTime end) {
     assert(arq_.awaitingAck());
     window_ = replyWindow(end, timing_.my_deaf_after);

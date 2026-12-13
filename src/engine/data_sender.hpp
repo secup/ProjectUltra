@@ -37,6 +37,8 @@ class DataSender {
     // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'
     // sends, so the engine asks only when it will submit the job.
     std::optional<tx::TxJob> nextJob(SampleTime now);
+    // When the next burst may key, if one is due; asking charges nothing.
+    std::optional<SampleTime> readyAt() const { return turns_->readyAt(); }
 
     // The burst's key-down report (its frames' end on the air): the window rx's AckReceiver
     // searches, in stream positions (`input_latency` later than the air), with the peer's CFO
