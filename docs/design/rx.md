@@ -20,8 +20,11 @@ robust receiver; OFDM members (M4) join the same steps.
   `push(audio, events)`; `finish(events)` when a recording ends; `bufferedSamples()`;
   - `setAcceptance(accepts, from)`: frames whose chirp starts at or after stream sample `from` are
     judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when
-    detected, and a pending one is re-targeted until its first shape is tried. Re-trying a tried
-    one would join its held reception with itself, so set it before the frame can arrive: a
+    detected, and a pending one is re-targeted until its first shape is tried, its burst
+    included: a burst named after its chirp was found (link sets it when its ACK leaves, and the
+    peer's chirp may be found first) reads every member, and a burst withdrawn reads none (Codex
+    found the burst's places kept from detection). Re-trying a tried one would join its held
+    reception with itself, so set it before the frame can arrive: a
     station sets its reply's acceptance when it sends. Each call opens an epoch: refused
     receptions join only within theirs (below).
   - `setExpectation({accepts, known}, from)`: `setAcceptance` with what the station knows of the
@@ -334,7 +337,11 @@ decodes alone with nothing held (fails with the members waiting for the longest 
 failed, its carrier SNR more than 10 dB under the members'; a control frame under a burst
 expectation stands alone; 16-FSK bursts at 10 dB give exactly their members over
 two seeds, and a real chirp 10 dB under member 1 gives no event (both fail when a decoded member
-does not mark its span).
+does not mark its span). An expectation set a second after a burst's chirp was found (none of its
+shapes tried) gives the events, bytes and pushes of the same expectation set before the stream:
+lone to three places, three to one, a burst to none, another member shape (four fail when a
+re-target keeps the burst's places from detection); set after the first shape was tried, it
+leaves the chirp alone.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -74,6 +75,47 @@ std::vector<RxEvent> receive(std::span<const float> audio, const Transmission& s
 Expectation burstExpected(std::size_t members, const RobustShape& shape = kMember) {
     return {
         .accepts = {}, .known = {}, .burst = BurstExpectation{.member = shape, .members = members}};
+}
+
+// An event and the stream samples pushed when it came.
+struct Timed {
+    RxEvent event;
+    std::size_t at;
+};
+
+// The burst heard in 480-sample pushes under `initial`, and `later` set from 100 samples before
+// its chirp once `at` samples are in (never, when `at` is past the end).
+std::vector<Timed> retargeted(const Heard& heard, const Transmission& sent,
+                              const Expectation& initial, const Expectation& later,
+                              std::size_t at) {
+    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+    Expectation first = initial;
+    first.accepts = test::sentBlocks(sent.infos);
+    receiver.setExpectation(std::move(first), 0);
+    const auto chirp =
+        static_cast<SampleTime>(sent.frame_starts[0]) + static_cast<SampleTime>(heard.delay);
+    std::vector<Timed> out;
+    std::vector<RxEvent> events;
+    for (std::size_t pos = 0; pos < heard.audio.size(); pos += 480) {
+        if (pos == at) {
+            Expectation next = later;
+            next.accepts = test::sentBlocks(sent.infos);
+            receiver.setExpectation(std::move(next), chirp - 100);
+        }
+        const std::size_t take = std::min<std::size_t>(480, heard.audio.size() - pos);
+        receiver.push(std::span(heard.audio).subspan(pos, take), events);
+        for (RxEvent& event : events)
+            out.push_back({.event = std::move(event), .at = pos + take});
+        events.clear();
+    }
+    return out;
+}
+
+bool sameEvents(const std::vector<Timed>& a, const std::vector<Timed>& b) {
+    return std::ranges::equal(a, b, [](const Timed& x, const Timed& y) {
+        return x.at == y.at && x.event.kind == y.event.kind && x.event.member == y.event.member &&
+               x.event.info == y.event.info;
+    });
 }
 
 bool decodedAs(const RxEvent& event, const Transmission& sent, std::size_t k) {
@@ -160,6 +202,51 @@ ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
     CHECK(control_events.size() == 1);
     if (control_events.size() == 1) CHECK(decodedAs(control_events[0], control, 0));
     CHECK(alone.heldReceptions() == 0);
+}
+
+// An expectation set after its chirp was found and before any shape was tried judges the chirp
+// whole, burst included (Codex P1: link names a burst when its ACK leaves, and the peer's chirp
+// may be found first): the events, their bytes and the pushes they come in are those of the same
+// expectation set before the stream. Lone to three places, three to one, a burst to none, and
+// another member shape. Set once the first shape has been tried, it leaves the chirp alone.
+ULTRA_TEST(anExpectationSetAfterItsChirpWasFoundJudgesItWhole) {
+    const Transmission sent = burstOf(3, 900);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 15});
+    const std::size_t chirp_end =
+        sent.frame_starts[0] + heard.delay +
+        static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
+    const std::size_t found = (chirp_end / 480 + 100) * 480;  // a second on: found, none tried
+    const std::size_t tried = (chirp_end / 480 + 500) * 480;  // a 16-FSK control frame later
+    const Expectation lone = burstExpected(1);
+    const Expectation other = burstExpected(3, kShapes[1]);
+    const std::size_t never = heard.audio.size();
+    struct Case {
+        Expectation initial;
+        Expectation later;
+        std::size_t at;
+        Expectation reference;
+        std::size_t events;
+    };
+    const std::array<Case, 5> cases{{
+        {.initial = lone,
+         .later = burstExpected(3),
+         .at = found,
+         .reference = burstExpected(3),
+         .events = 3},
+        {.initial = burstExpected(3), .later = lone, .at = found, .reference = lone, .events = 1},
+        {.initial = burstExpected(3), .later = {}, .at = found, .reference = {}, .events = 1},
+        {.initial = other,
+         .later = burstExpected(3),
+         .at = found,
+         .reference = burstExpected(3),
+         .events = 3},
+        {.initial = lone, .later = burstExpected(3), .at = tried, .reference = lone, .events = 1},
+    }};
+    for (const Case& c : cases) {
+        const std::vector<Timed> late = retargeted(heard, sent, c.initial, c.later, c.at);
+        const std::vector<Timed> early = retargeted(heard, sent, c.reference, {}, never);
+        CHECK(late.size() == c.events && sameEvents(late, early));
+    }
 }
 
 // A burst shorter than the window: its members decode, and the empty place after them is
