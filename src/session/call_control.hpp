@@ -13,6 +13,7 @@
 #include "base/sample_time.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/reply_timing.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::session {
@@ -33,17 +34,9 @@ struct CallSettings {
     SampleTime reply_slack = 0;
 };
 
-// The guard G on a reply's start: the receiver's error on a frame's end, and the clock offset.
-inline constexpr SampleTime kReplyGuard = 480;
-
-// The protocol's answer envelope, a wire-level constant like kReplyGuard: every station starts a
-// reply's chirp on the air no later than this after the reply's not_before, so every caller waits
-// this long past it. A station's own lateness - capture latency, the receiver's decision lag, its
-// decode bound, its control and output periods, key-up (PTT command and T/R, or the VOX lead-in)
-// and output latency - is its own to keep within it (engine::answerLateness); the caller cannot
-// know the peer's. 1.5 s: the slowest supported station (500 ms CAT, 200 ms card buffers each
-// way) needs about 1.2 s; one such wait per failed attempt, against a 17 s exchange.
-inline constexpr SampleTime kMaxAnswerLateness = 72000;
+// The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
+inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
+inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
 
 // A control frame the station decoded, parsed: its chirp's start on this station's clock.
 struct Heard {
@@ -93,6 +86,9 @@ class CallControl {
     // The next job's not_before, if one waits. A job stays revocable (hang-up, an answer, a new
     // exchange) until taken, so the engine takes it only when its transmitter would key it.
     std::optional<SampleTime> nextJobAt() const;
+    // When the peer hears again after the latest frame heard from it (its end, its announced
+    // deaf-after, the guard): link's first data burst after Connected keys no earlier.
+    SampleTime peerFreeAt() const { return peer_free_at_; }
     std::optional<tx::TxJob> takeJob();
     std::optional<CallEvent> takeEvent();
 
