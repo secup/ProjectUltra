@@ -1,11 +1,12 @@
 #pragma once
 
-// The tone ACK's content: 44 information bits, a 12-bit CRC among them, coded as four (15, 11)
-// Hamming blocks into 60 bits (30 symbols of 4-FSK; the tones are phy's). It is the receiver's
-// whole reply to a burst: which frames arrived, and the rung and drive level it commands next.
-// Its CRC is seeded with the pair key, so an ACK of another session fails like noise.
+// The tone ACK's block: the receiver's whole reply to a burst (which frames arrived, and the rung
+// and drive level it commands next) in 32 content bits, whitened, then a CRC-24 seeded with the
+// call's ACK key: 7 bytes, 56 information bits, which fec's turbo code and phy's 16-FSK ACK carry.
+// An ACK of another call (even between the same stations), direction or version fails like noise.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -14,8 +15,9 @@
 
 namespace ultra::wire {
 
-inline constexpr int kAckInfoBits = 44;
-inline constexpr int kAckCodedBits = 60;
+inline constexpr std::size_t kAckContentBytes = 4;
+inline constexpr std::size_t kAckCrcBytes = 3;
+inline constexpr std::size_t kAckBlockBytes = kAckContentBytes + kAckCrcBytes;
 
 enum class AckType : std::uint8_t { Ack, Nack };
 
@@ -30,14 +32,28 @@ struct AckWord {
     RungCode rung;             // the rung the receiver commands; kNoRung keeps the current one
     DriveAdvice drive;
     std::uint8_t move_epoch;  // 0..3
+    friend constexpr bool operator==(const AckWord&, const AckWord&) = default;
 };
 
-// The 60 coded bits of a word (one bit per element, air order). `key` is pairKey(the ACK's sender,
-// the burst's sender).
-std::array<std::uint8_t, kAckCodedBits> encodeAck(const AckWord& word, std::uint32_t key);
+// CRC-24 (polynomial 0x864CFB, initial value 0xB704CE, not reflected, no final XOR): "123456789"
+// gives 0x21CF02.
+std::uint32_t crc24(std::span<const std::uint8_t> bytes);
 
-// A word from 60 soft bits (log-likelihood ratios, positive = 0, any uniform scale). Each Hamming
-// block is decoded by maximum likelihood over its 2048 codewords; then the CRC must hold for `key`.
-std::optional<AckWord> decodeAck(std::span<const float, kAckCodedBits> llrs, std::uint32_t key);
+// The key that seeds a call's ACKs: pairKey(the ACK's sender, the burst's sender) mixed with the
+// call's seq (its Connect's, which the ConnectAck echoes and a new call renews). Two calls between
+// the same stations share a pair key, so the pair key alone would let an earlier call's ACK pass
+// in a later one with no chance collision at all; group and epoch restart. With the call in the
+// key, that ACK fails like noise (2^-24). A domain tag keeps it apart from every frame's key.
+std::uint32_t ackKey(std::uint32_t pair_key, std::uint16_t call_seq);
+
+// The block of a word. `key` is the call's ackKey; its low 24 bits seed the CRC.
+std::array<std::uint8_t, kAckBlockBytes> sealAck(const AckWord& word, std::uint32_t key);
+
+// Whether a candidate block is an ACK sealed with `key`. Its signature fits fec's InfoCheck, with
+// `key` (a const std::uint32_t*) as the context.
+bool ackAccepts(std::span<const std::uint8_t> block, const void* key);
+
+// The word of an accepted block; nullopt when it commands a rung the catalog does not hold.
+std::optional<AckWord> openAck(std::span<const std::uint8_t, kAckBlockBytes> block);
 
 }  // namespace ultra::wire
