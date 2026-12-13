@@ -14,6 +14,7 @@
 #include <span>
 #include <vector>
 
+#include "base/arq_limits.hpp"
 #include "base/rung.hpp"
 #include "wire/ack_word.hpp"
 
@@ -21,8 +22,8 @@ namespace ultra::link {
 
 // The ACK's mask names 16 seqs from the receiver's next, so no window is wider.
 inline constexpr std::size_t kMaxWindow = 16;
-// Sends of one frame before the transfer fails (v1's MC-DPSK ARQ: 1 send and 9 resends).
-inline constexpr int kMaxSends = 10;
+// Sends of one frame before the transfer fails: base's, which rx bounds its held copies by.
+using ultra::kMaxSends;
 
 class ArqSender {
    public:
