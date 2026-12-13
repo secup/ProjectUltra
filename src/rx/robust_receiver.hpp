@@ -169,6 +169,8 @@ class RobustReceiver {
     void timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member);
     void selectKnown(const Candidate& candidate, std::size_t shape);
     RxEvent attempt(Candidate& candidate, std::size_t shape, std::size_t member);
+    RxEvent tryShape(Candidate& candidate, std::size_t shape, std::size_t member);
+    void releaseCopies(std::size_t epoch, std::size_t shape, std::span<const std::uint8_t> info);
     RxEvent decodeAt(const Candidate& candidate, std::size_t shape, phy::ResidualCfo residual,
                      std::size_t member);
     std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
@@ -206,6 +208,7 @@ class RobustReceiver {
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;
+    phy::FrameQuality quality_{};  // the last frame demodulated (decodeAt)
 };
 
 }  // namespace ultra::rx

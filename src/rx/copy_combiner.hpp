@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "phy/soft_bits.hpp"
@@ -42,6 +43,12 @@ class CopyCombiner {
     // Forgets held receptions: the ones a decoded join used, or a decoded frame's misreadings.
     // Ids already gone are ignored.
     void forget(std::span<const std::size_t> held_ids);
+    // Forgets the receptions of `shape` in `epoch` that match `codeword`, a decoded frame's air
+    // bits as certain soft bits: copies of a frame already decoded would push live ones out.
+    void forgetCopiesOf(std::size_t shape, std::size_t epoch, std::span<const float> codeword);
+    // Confirmed receptions `epoch` keeps per shape: kHeldCopies unless set. A burst's epoch keeps
+    // kHeldCopies per place of its window: every frame in flight may need its copies.
+    void setCapacity(std::size_t epoch, std::size_t copies);
     // Receptions held, provisional or confirmed.
     std::size_t size() const { return held_.size(); }
     // Forgets the receptions of epochs before `epoch`.
@@ -66,7 +73,9 @@ class CopyCombiner {
         std::vector<float> llrs;
         bool confirmed = false;
     };
-    std::vector<Held> held_;  // oldest first
+    std::size_t capacityOf(std::size_t epoch) const;
+    std::vector<Held> held_;                                       // oldest first
+    std::vector<std::pair<std::size_t, std::size_t>> capacities_;  // epoch, copies: those set
     std::size_t next_id_ = 0;
 };
 
