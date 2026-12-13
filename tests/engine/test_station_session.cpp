@@ -13,8 +13,10 @@
 #include "dsp/resampler.hpp"
 #include "engine/station_impl.hpp"
 #include "fec/codec.hpp"
+#include "rx/ack_receiver.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ack_tx.hpp"
 #include "tx/robust_frame.hpp"
 
 namespace ultra::engine {
@@ -103,6 +105,28 @@ ULTRA_TEST(aRenewedCallWithTheSamePeerIsAnotherSession) {
     AcceptanceRequest idle_later = idle;
     idle_later.call_seq = 2;
     CHECK(sameAcceptance(idle, idle_later));
+}
+
+ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
+    // Codex on 90b2681a: judged where the receiver applies it, on its own stream position. A window
+    // the stream passed by kIdleHistory exactly is still searched whole; one sample more is not
+    // set, and its burst's answer is a miss.
+    rx::RobustReceiver receiver(sync::kWideChirp, std::span(&kMember, 1),
+                                [](std::span<const std::uint8_t>) { return false; });
+    rx::AckReceiver acks(tx::kAckCode);
+    ReceiverRequest window{};
+    window.kind = ReceiverRequest::Kind::AckWindow;
+    window.window = {
+        .from = 1000, .to = 2000, .cfo_hz = 0.0, .accepts = [](std::span<const std::uint8_t>) {
+            return false;
+        }};
+    const SampleTime last = 1000 + rx::AckReceiver::kIdleHistory;
+    CHECK(applyRequest(receiver, acks, window, kMe, last));
+    CHECK(!applyRequest(receiver, acks, window, kMe, last + 1));
+    // Every other request holds whenever it comes.
+    ReceiverRequest acceptance{};
+    acceptance.acceptance = {session::Acceptance::FirstContact, wire::kNoStation, last + 1};
+    CHECK(applyRequest(receiver, acks, acceptance, kMe, last + 1));
 }
 
 }  // namespace ultra::engine

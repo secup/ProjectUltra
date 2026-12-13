@@ -9,8 +9,11 @@
 #include <utility>
 #include <vector>
 
+#include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
+#include "rx/data_shape.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
@@ -25,6 +28,15 @@ std::vector<rx::RobustShape> controlShapes() {
     for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk})
         for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
             shapes.push_back(rx::RobustShape{m, tx::controlCode(m, bytes)});
+    return shapes;
+}
+
+// Those, then a call's data frame on every robust rung (a burst expectation's member is one of
+// the receiver's shapes).
+std::vector<rx::RobustShape> stationShapes() {
+    std::vector<rx::RobustShape> shapes = controlShapes();
+    for (const RungCode rung : robustDataRungs())
+        shapes.push_back(rx::robustDataShape(*rungOfCode(rung)));
     return shapes;
 }
 
@@ -69,8 +81,9 @@ StationCore::Impl::Impl(const StationSettings& s)
     : settings(s),
       me(wire::hashCallsign(s.callsign)),
       playout(s.keying, kQueuedKeyDowns),
-      shapes(controlShapes()),
-      receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)) {}
+      shapes(stationShapes()),
+      receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)),
+      acks(tx::kAckCode) {}
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer) return false;
@@ -120,28 +133,27 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     heard_event.modulation = event.modulation;
     heard_event.evidence = event.evidence;
     emit(heard_event);
+    if (data_rx && DataReceiver::isData(event)) {
+        deliverData(event, at);
+        return;
+    }
     if (event.kind != rx::RxEventKind::FrameDecoded) return;
     // The block passed the acceptance: open and parse it.
     std::vector<std::uint8_t> content(wire::contentBytes(event.info.size()));
     wire::openInfoBlock(event.info, content);
     const std::optional<wire::ControlFrame> frame = wire::parseControl(content);
     if (!frame) return;
+    noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
+    if (closingHeard(*frame, airOf(event.evidence.start), event.modulation)) return;
     calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
+    // A control session accepted from the peer (a Connect's retry the answer did not reach) is
+    // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first.
+    dropStaleData();
+    if (data_generation) noteEvidence(calls->lastPeerStart());
 }
 
-// One control step: key-down reports, commands, the receiver's results in their order (an event
-// before the progress that covers it), then the acceptance from `from` and the jobs due to key by
-// `take_until`.
-void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
-                                    SampleTime take_until) {
-    audio::KeyDownReport report{};
-    while (playout.takeReport(report)) {
-        calls->sent(session::Sent{report.frame_end, report.hears_again});
-        StationEvent sent_event{};
-        sent_event.kind = StationEventKind::FrameSent;
-        sent_event.at = report.frame_end;
-        emit(sent_event);
-    }
+// The operator's commands, in their order.
+void StationCore::Impl::takeCommands() {
     Command command;
     while (commands.tryPop(command)) {
         switch (command.kind) {
@@ -149,20 +161,44 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
                 calls->call(command.to);
                 break;
             case Command::Kind::HangUp:
-                calls->hangUp();
+                hangUpCall(true);
                 break;
             case Command::Kind::TakeCalls:
             case Command::Kind::RefuseCalls:
                 calls->takeCalls(command.kind == Command::Kind::TakeCalls);
                 break;
+            case Command::Kind::SendFile:
+                file_to_send = std::move(command.file);
+                break;
         }
     }
+}
+
+// One control step: key-down reports, commands, the receiver's results in their order (an event
+// before the progress that covers it), then the acceptance from `from` and the jobs due to key by
+// `take_until`.
+void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
+                                    SampleTime take_until) {
+    step_from = from;
+    takeReports(from);
+    takeCommands();
+    // A hang-up or call just carried out ends the exchange: nothing after it reaches its data.
+    dropStaleData();
     for (const RxItem& item : batch) {
+        dropStaleData();  // a frame heard just before may have ended or renewed the exchange
         if (item.event) deliver(*item.event, item.at);
-        if (!item.event) calls->advance(item.decided_through);
+        if (item.ack) deliverAck(*item.ack, item.ack_turn, item.at);
+        if (!item.event && !item.ack) {
+            calls->advance(item.decided_through);
+            checkLinkLost(item.decided_through);
+        }
     }
+    dropStaleData();
+    installSetups(from);
     followAcceptance(from);
     submitJobs(take_until);
+    installSetups(from);  // the answerer's, published as its ConnectAck was taken
+    flushFiles(from);
     while (const std::optional<session::CallEvent> call_event = calls->takeEvent()) {
         StationEvent event{};
         event.kind = stationEventOf(call_event->kind);
@@ -176,17 +212,18 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
 // hands it to the receiver thread, which applies it from its next push. Every chirp starting from
 // there is judged by the new acceptance, every earlier one by the acceptance it was found under.
 void StationCore::Impl::followAcceptance(SampleTime from) {
-    const AcceptanceRequest request{.kind = calls->acceptance(),
-                                    .peer = calls->peer(),
-                                    .from = from,
-                                    .call_seq = calls->callSeq()};
-    if (sameAcceptance(request, applied)) return;
-    if (settings.threading == Threading::Inline) {
-        applyAcceptance(receiver, request, me);
-    } else if (!acceptance_out.tryPush(AcceptanceRequest{request})) {
-        return;  // the receiver is behind: the next step tries again
-    }
-    applied = request;
+    if (data_rx) return;  // the call's data expectation holds its control frames' acceptance too
+    const AcceptanceRequest acceptance{.kind = calls->acceptance(),
+                                       .peer = calls->peer(),
+                                       .from = from,
+                                       .call_seq = calls->callSeq()};
+    if (sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
+    ReceiverRequest next{};
+    next.kind = ReceiverRequest::Kind::Acceptance;
+    next.acceptance = acceptance;
+    request(std::move(next));
+    applied = acceptance;
+    reapply_acceptance = false;
 }
 
 // Whether Playout, which keys in the last period that still lets the frames start on time, keys a
@@ -209,9 +246,9 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
     while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
-        if (!due || !keysNow(*due, take_until)) return;
+        if (!due || !keysNow(*due, take_until)) break;
         std::optional<tx::TxJob> job = calls->takeJob();
-        if (!job) return;
+        if (!job) break;
         audio::KeyDown key_down{};
         key_down.not_before = job->not_before;
         key_down.lead_in = lead_in;
@@ -219,7 +256,9 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
         const bool queued = playout.submit(std::move(key_down));
         assert(queued);
         (void)queued;
+        keyed.push_back(KeyedJob{KeyedJob::Kind::Control, 0});
     }
+    submitData(take_until - period_size, take_until, lead_in);
 }
 
 void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> heard) {
@@ -230,11 +269,18 @@ void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> hear
         if (playout.deaf(airOf(at + static_cast<SampleTime>(i)))) masked[i] = 0.0F;
     fresh.clear();
     receiver.push(masked, fresh);
+    fresh_acks.clear();
+    acks.push(masked, fresh_acks);
     // Control sees them the decode bound after the period, as a threaded receiver's would come.
     const SampleTime release = at + static_cast<SampleTime>(heard.size()) + settings.decode_bound;
     for (rx::RxEvent& event : fresh)
-        held.push_back(RxItem{std::move(event), 0, release});
-    held.push_back(RxItem{std::nullopt, airOf(receiver.decidedThrough()), release});
+        held.push_back(RxItem{std::move(event), std::nullopt, 0, release});
+    rx_consumed = at + static_cast<SampleTime>(heard.size());
+    for (rx::AckEvent& event : fresh_acks) {
+        held.push_back(RxItem{std::nullopt, std::move(event), 0, release});
+        held.back().ack_turn = rx_ack_turn;
+    }
+    held.push_back(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), release});
 }
 
 bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<float> played) {
@@ -249,7 +295,7 @@ bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<flo
         held.pop_front();
     }
     controlStep(items, end, end);
-    jobs_left.store(calls->nextJobAt().has_value(), std::memory_order_release);
+    jobs_left.store(jobsLeft(), std::memory_order_release);
     commands_done.store(sent_commands, std::memory_order_release);
     const bool ptt = playout.period(start, played);
     card_now.store(end, std::memory_order_release);
@@ -280,15 +326,24 @@ bool StationCore::Impl::command(const Command& given) {
 }
 
 bool StationCore::call(const wire::Callsign& to) {
-    return impl_->command(Command{Command::Kind::Call, to});
+    return impl_->command(Command{Command::Kind::Call, to, {}});
 }
 
 bool StationCore::hangUp() {
-    return impl_->command(Command{Command::Kind::HangUp, {}});
+    return impl_->command(Command{Command::Kind::HangUp, {}, {}});
 }
 
 bool StationCore::takeCalls(bool on) {
-    return impl_->command(Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}});
+    return impl_->command(
+        Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}, {}});
+}
+
+bool StationCore::sendFile(std::vector<std::uint8_t> file) {
+    return impl_->command(Command{Command::Kind::SendFile, {}, std::move(file)});
+}
+
+bool StationCore::takeFile(std::vector<std::uint8_t>& file) {
+    return impl_->files_out.tryPop(file);
 }
 
 bool StationCore::transmitting() const {

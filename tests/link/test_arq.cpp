@@ -102,8 +102,8 @@ ULTRA_TEST(anAckThatCannotBeAboutTheStreamChangesNothing) {
                              .rung = kNoRung,
                              .drive = wire::DriveAdvice::Hold,
                              .move_epoch = 0};
-    wire::AckWord nack = good;
-    nack.type = wire::AckType::Nack;
+    wire::AckWord close = good;
+    close.type = wire::AckType::Close;
     wire::AckWord epoch = good;
     epoch.move_epoch = 1;
     wire::AckWord beyond = good;
@@ -112,7 +112,7 @@ ULTRA_TEST(anAckThatCannotBeAboutTheStreamChangesNothing) {
     unsent.frame_mask = 0b100;  // holds seq 3, never sent
     wire::AckWord expected = good;
     expected.frame_mask = 0b11;  // holds the seq it says it expects
-    for (const wire::AckWord& bad : {nack, epoch, beyond, unsent, expected}) {
+    for (const wire::AckWord& bad : {close, epoch, beyond, unsent, expected}) {
         CHECK(!tx.onAck(bad));
         CHECK(tx.base() == 0);
     }

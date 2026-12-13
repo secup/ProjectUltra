@@ -16,9 +16,16 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `now()`.
 - **`StationSettings`:** callsign, transmit peak, keying (`audio::KeyingTiming`), threading, and
   the decode bound `C_max`.
-- **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `FrameHeard`, each
+- **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `FrameHeard`,
+  `FrameSent`, and for a transfer `FileSent`, `FileReceived`, `TransferFailed` and `AckHeard`, each
   with its sample time, peer, and the frame's kind (decoded or failed), modulation and
   `rx::FrameEvidence`.
+- **`TransferEnd`:** `TransferFailed` says why, for its own end. `SendsSpent` (a frame sent
+  `kMaxSends` times unacknowledged) and `NoProgress` (`kMaxBurstsWithoutProgress` answered bursts,
+  no frame newly acknowledged) are the sender's. `LinkLost` (nothing from the peer for 180 s, by
+  signal starts on the station's air clock) is either end's. `FileCorrupt` (the assembled file
+  failed its check) is the receiver's. `PeerClosed` (the receiver answered with Close, link.md) is
+  the sender's. A sweep classifies on it, not on event timings.
 
 ## One step function, two threadings
 
