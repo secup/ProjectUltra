@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 
 #include "base/units.hpp"
 #include "phy/soft_bits.hpp"
@@ -91,6 +92,33 @@ void dpskModulate(Modulation modulation, std::span<const std::uint8_t> bits, dou
     }
 }
 
+namespace {
+
+// Each carrier's energy moments over the frame's measured symbols; none when a carrier has none.
+std::optional<std::array<EnergyMoments, kDpskCarriers>> carrierMoments(
+    std::span<const std::complex<double>> bins, std::size_t symbols) {
+    std::array<EnergyMoments, kDpskCarriers> moments{};
+    for (std::size_t c = 0; c < kDpskCarriers; ++c) {
+        double sum = 0.0;
+        double sum_squares = 0.0;
+        std::size_t count = 0;
+        for (std::size_t k = 0; k < symbols; ++k) {
+            const double energy = std::norm(bins[k * kDpskCarriers + c]);
+            if (energy == 0.0) continue;
+            sum += energy;
+            sum_squares += energy * energy;
+            ++count;
+        }
+        if (count == 0) return std::nullopt;
+        const double mean = sum / static_cast<double>(count);
+        moments[c] = {.mean = mean,
+                      .variance = sum_squares / static_cast<double>(count) - mean * mean};
+    }
+    return moments;
+}
+
+}  // namespace
+
 DpskDemodulator::DpskDemodulator(Modulation modulation)
     : modulation_(modulation), fft_(kRobustSymbolSamples), work_(kRobustSymbolSamples) {}
 
@@ -104,29 +132,21 @@ FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
     symbols_.reset(std::span(kStepLabels).first(steps.size()), per_carrier,
                    (grid.count - 1) * kDpskCarriers);
     measure(analytic, grid, cfo_hz);
-    const double residual_hz = residual == ResidualCfo::Remove ? residualCfoHz(grid) : 0.0;
+    const ResidualReading reading = residualCfo(grid);
+    const bool remove = residual == ResidualCfo::Remove ||
+                        (residual == ResidualCfo::Significant && reading.significant);
+    const double residual_hz = remove ? reading.hz : 0.0;
     if (residual_hz != 0.0) measure(analytic, grid, cfo_hz + residual_hz);
     // Each carrier's law over the frame: a carrier in a fade weighs less.
-    std::array<EnergyMoments, kDpskCarriers> moments{};
-    for (std::size_t c = 0; c < kDpskCarriers; ++c) {
-        double sum = 0.0;
-        double sum_squares = 0.0;
-        std::size_t count = 0;
-        for (std::size_t k = 0; k < grid.count; ++k) {
-            const double energy = std::norm(bins_[k * kDpskCarriers + c]);
-            if (energy == 0.0) continue;
-            sum += energy;
-            sum_squares += energy * energy;
-            ++count;
-        }
-        if (count == 0)
-            return {.noise_per_bin = 0.0, .signal_per_bin = 0.0, .residual_cfo_hz = 0.0};
-        const double mean = sum / static_cast<double>(count);
-        moments[c] = {.mean = mean,
-                      .variance = sum_squares / static_cast<double>(count) - mean * mean};
-    }
+    const std::optional<std::array<EnergyMoments, kDpskCarriers>> moments =
+        carrierMoments(bins_, grid.count);
+    if (!moments)
+        return {.noise_per_bin = 0.0,
+                .signal_per_bin = 0.0,
+                .residual_cfo_hz = 0.0,
+                .residual_estimate_hz = 0.0};
     std::array<RicianLaw, kDpskCarriers> laws{};
-    ricianLaws(moments, noise_, laws);
+    ricianLaws(*moments, noise_, laws);
     double signal = 0.0;
     for (const RicianLaw& law : laws)
         signal += (law.a2 + law.v - noise_) / kDpskCarriers;
@@ -143,7 +163,10 @@ FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
         }
     }
     softBits(symbols_, llrs);
-    return {.noise_per_bin = noise_, .signal_per_bin = signal, .residual_cfo_hz = residual_hz};
+    return {.noise_per_bin = noise_,
+            .signal_per_bin = signal,
+            .residual_cfo_hz = residual_hz,
+            .residual_estimate_hz = reading.hz};
 }
 
 // A symbol the span does not hold leaves its bins at 0: no evidence either way. Mixing runs on the
@@ -190,24 +213,51 @@ void DpskDemodulator::measure(std::span<const dsp::Complex> analytic, const Symb
                       eps * eps * std::log2(static_cast<double>(kRobustSymbolSamples)) * per_bin);
 }
 
+// Two-sided 0.27 %: the significance a residual CFO must reach before it moves the frame off the
+// chirp's reading (the convention sync::ClockTracker uses for its drift).
+constexpr double kResidualSignificance = 3.0;
+// The same 0.27 % for the phasor itself, -ln(0.0027): the normal law of its angle holds only for
+// a phasor well above its noise.
+constexpr double kResidualRayleigh = 5.91;
+
 // Every step is a multiple of 2 pi / M from the first, so z^M = (y_now conj(y_prev))^M turns by M
 // times the residual CFO's rotation per symbol whatever was sent (Viterbi and Viterbi; |z| weights
 // each carrier by its strength). Unambiguous within pi / M per symbol: 11.7 Hz DBPSK, 5.9 Hz DQPSK.
-double DpskDemodulator::residualCfoHz(const SymbolGrid& grid) const {
+DpskDemodulator::ResidualReading DpskDemodulator::residualCfo(const SymbolGrid& grid) const {
     const std::span<const double> steps = stepsOf(modulation_);
     const auto order = static_cast<double>(steps.size());
     std::complex<double> sum = 0.0;
+    double weight2 = 0.0;              // sum of w^2
+    std::complex<double> double2 = 0;  // sum of w^2 e^(2ja)
     for (std::size_t k = 1; k < grid.count; ++k) {
         for (std::size_t c = 0; c < kDpskCarriers; ++c) {
             const std::complex<double> z =
                 bins_[k * kDpskCarriers + c] * std::conj(bins_[(k - 1) * kDpskCarriers + c]);
             if (z == 0.0) continue;
-            sum += std::abs(z) * std::polar(1.0, order * (std::arg(z) - steps[0]));
+            const double w = std::abs(z);
+            const double a = order * (std::arg(z) - steps[0]);
+            sum += w * std::polar(1.0, a);
+            weight2 += w * w;
+            double2 += w * w * std::polar(1.0, 2.0 * a);
         }
     }
-    if (sum == 0.0) return 0.0;
-    const double turn_per_symbol = std::arg(sum) / order;
-    return turn_per_symbol * kSampleRateHz / (2.0 * kPi * grid.stride);
+    if (sum == 0.0) return {};
+    const double angle = std::arg(sum);
+    const double turn_per_symbol = angle / order;
+    const double residual_hz = turn_per_symbol * kSampleRateHz / (2.0 * kPi * grid.stride);
+    // The angle's standard error (delta method): each term's spread across the mean direction,
+    // sum w^2 sin^2(a - angle) = (sum w^2 - Re(e^(-2j angle) sum w^2 e^(2ja))) / 2, over |sum|^2.
+    const double across = 0.5 * (weight2 - std::real(std::polar(1.0, -2.0 * angle) * double2));
+    const double sigma_hz = std::sqrt(std::max(0.0, across)) / std::abs(sum) / order *
+                            kSampleRateHz / (2.0 * kPi * grid.stride);
+    // Significant when the phasor stands out of noise's (|sum|^2 / sum w^2 is Exp(1) when the
+    // angles are random, the Rayleigh test: below it the normal law of the angle does not hold) and
+    // the residual stands kResidualSignificance standard errors from the chirp's reading. At the
+    // floor the reading is noise anywhere in its range; a weak reading is still the CRC's to judge
+    // (docs/design/phy.md).
+    const bool phased = std::norm(sum) > kResidualRayleigh * weight2;
+    return {.hz = residual_hz,
+            .significant = phased && std::abs(residual_hz) >= kResidualSignificance * sigma_hz};
 }
 
 }  // namespace ultra::phy
