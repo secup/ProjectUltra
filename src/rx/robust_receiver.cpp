@@ -141,7 +141,8 @@ void RobustReceiver::takeChirps() {
                                .epoch = in_force.epoch,
                                .next_shape = 0,
                                .best = {},
-                               .held = {}});
+                               .held = {},
+                               .clock_ratio = clock_.ratio()});
     }
     found_.clear();
     // Acceptances no future frame can start under: all but the last one in force by then.
@@ -180,7 +181,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     const double first = frameFirst(candidate.chirp);
     while (candidate.next_shape < shapes_.size()) {
         const RobustShape& shape = shapes_[candidate.next_shape];
-        const double length = heard(frameSamples(shape), candidate.expected.clock_ratio);
+        const double length = heard(frameSamples(shape), candidate.clock_ratio);
         if (!ended && first + length + 1.0 > static_cast<double>(history_.size())) return false;
         selectKnown(candidate, candidate.next_shape);
         RxEvent event = attempt(candidate, candidate.next_shape);
@@ -192,6 +193,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
                                         static_cast<SampleTime>(std::ceil(length))});
             combiner_.forget(candidate.held);
             openBurst(candidate, &event);
+            if (candidate.members > 1) timeMember(candidate, event, 0);
             events.push_back(std::move(event));
             return true;
         }
@@ -285,7 +287,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
                                  .cfo_hz = chirp.cfo_hz,
                                  .residual = residual,
                                  .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples),
-                                                 candidate.expected.clock_ratio)},
+                                                 candidate.clock_ratio)},
                                 history_, llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);
     const fec::DecodeOutcome outcome = decodeBlock(shape, info);

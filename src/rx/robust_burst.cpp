@@ -3,12 +3,16 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <vector>
 
+#include "base/units.hpp"
 #include "rx/frame_span.hpp"
+#include "rx/member_timing.hpp"
 #include "rx/robust_receiver.hpp"
+#include "sync/clock_tracker.hpp"
 
 namespace ultra::rx {
 
@@ -47,13 +51,42 @@ bool RobustReceiver::advanceMembers(Candidate& candidate, bool ended,
             const auto start = history_start_ + static_cast<SampleTime>(std::floor(first)) -
                                static_cast<SampleTime>(analytic_.delaySamples());
             occupied_.push_back({.start = start, .end = start + memberSpan(candidate)});
+            timeMember(candidate, event, candidate.next_member);
         }
         combiner_.confirm(candidate.held);  // a member has one shape: its hold is final
         candidate.held.clear();
         ++candidate.next_member;
         events.push_back(std::move(event));
     }
+    if (candidate.members > 1) clock_.addBurst(candidate.timed);
     return true;
+}
+
+// A decoded member's place, for the drift model: its decoded bits modulated again and found in
+// the history (docs/design/rx.md, Drift). The search reaches past where it was read by the longest
+// delay spread the earliest-path chirp timing may leave (3 ms) and by the drift of the steepest
+// clock pair (sync::ClockTracker::kMaxPlausibleSlope) over the burst up to its end.
+void RobustReceiver::timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member) {
+    constexpr double kDelaySpreadSamples = 0.003 * kSampleRateHz;
+    const RobustShape& shape = shapes_[candidate.member_shape];
+    std::vector<std::uint8_t> air((shape.code.air_bits + 7) / 8);
+    codecs_[candidate.member_shape].encode(decoded.info, air);
+    reference_.clear();
+    phy::robustModulate(shape.modulation, air, shape.code.air_bits, 1.0, reference_);
+    const SampleTime before = static_cast<SampleTime>(member) * frameSamples(shape);
+    const double reach =
+        kDelaySpreadSamples + sync::ClockTracker::kMaxPlausibleSlope *
+                                  static_cast<double>(before + frameSamples(shape));
+    const std::optional<FrameTiming> timing = measureFrame(
+        history_, reference_,
+        {.first = frameFirst(candidate.chirp) + heard(before, candidate.clock_ratio),
+         .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples), candidate.clock_ratio),
+         .cfo_hz = candidate.chirp.cfo_hz,
+         .reach = reach});
+    if (!timing) return;
+    const double nominal = static_cast<double>(before) + timing->at;
+    candidate.timed.push_back(
+        {.nominal = nominal, .offset = (candidate.clock_ratio - 1.0) * nominal + timing->lag});
 }
 
 // The next member's first symbol in history_: the chirp's end plus the members before it, each a
@@ -61,12 +94,12 @@ bool RobustReceiver::advanceMembers(Candidate& candidate, bool ended,
 double RobustReceiver::memberFirst(const Candidate& candidate) const {
     const SampleTime before = static_cast<SampleTime>(candidate.next_member) *
                               frameSamples(shapes_[candidate.member_shape]);
-    return frameFirst(candidate.chirp) + heard(before, candidate.expected.clock_ratio);
+    return frameFirst(candidate.chirp) + heard(before, candidate.clock_ratio);
 }
 
 SampleTime RobustReceiver::memberSpan(const Candidate& candidate) const {
     return static_cast<SampleTime>(std::ceil(
-        heard(frameSamples(shapes_[candidate.member_shape]), candidate.expected.clock_ratio)));
+        heard(frameSamples(shapes_[candidate.member_shape]), candidate.clock_ratio)));
 }
 
 }  // namespace ultra::rx
