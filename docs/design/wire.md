@@ -150,8 +150,8 @@ big-endian and whitened like every block's content:
 
 | Bits | Field |
 | --- | --- |
-| 0-5 | group |
-| 6-21 | frame mask |
+| 0-5 | group: the low 6 bits of the receiver's next expected seq |
+| 6-21 | frame mask: bit i, it holds seq next + i |
 | 22 | type |
 | 23-27 | rung |
 | 28-29 | drive |
