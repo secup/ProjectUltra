@@ -77,6 +77,7 @@ ack_probe fer --snr-db -13[,-12,...] [--fading awgn|good|moderate|poor] [--dial-
               [--cfo-error-hz 0] [--window-s 1.5] [--trials 400] [--seed 1] [--jobs 1]
               [--require-all 0|1]
 ack_probe noise [--trials 20000] [same channel options] [--seed 1] [--jobs 1]
+ack_probe self-test
 ```
 
 - **`fer`**: per SNR, ACKs at uniform starts over the window (after half a second of the channel's
@@ -84,12 +85,145 @@ ack_probe noise [--trials 20000] [same channel options] [--seed 1] [--jobs 1]
   its 95 % Wilson interval, and the decoded ACKs' worst start error. The window is told the dial
   plus `--cfo-error-hz` (link's tracking error). `--require-all 1` exits 3 when any trial failed.
 - **`noise`**: the channel's noise alone over the window. The acceptance refuses every block, so
-  the decoder offers each iteration's decisions, as it would against a check that never matches;
-  each is checked against a b-bit CRC-24 check (0x864CFB, initial register 0xB704CE, over the
-  first 4 bytes against the last 3: wire's ACK seal with key 0), b = 6, 8, 10, 24. The rate a
-  window passes, times 2^b, is the decoder's effective number of independent candidates, and
-  bounds the false ACK per turn of the full 24 bits. Also the candidates per window (mean,
-  distinct, most) and the window's best sync statistic on noise (median, p99, p99.9, max).
+  the decoder offers each iteration's decisions, as it would against a check that never matches.
+  wire's check (`wire::ackAccepts`) accepts a block under key k exactly when `wire::crc24` of its
+  content XOR its stored CRC equals k's low 24 bits: that XOR is the block's accepting seed. A
+  window whose blocks have D distinct seeds is accepted under exactly D of the 2^b keys of a b-bit
+  check, so its false acceptance averaged over the keys is D / 2^b, with no independence assumed.
+  The table gives the windows' mean and standard error for b = 6, 8, 10 and 24, the last being
+  the false ACK per turn. Also the windows that offered a block, the candidates per window (mean,
+  distinct, most) and the window's best sync statistic on noise (median, p99, p99.9, max). A
+  window must give exactly one event, else the run stops.
+- **`self-test`**: the trial runner (a thread that fails to start leaves the others joined and is
+  reported; a trial's exception is reported; one job and two agree in order), the estimator
+  against wire (a block `wire::sealAck` sealed under a key gives that key's seed, and
+  `wire::ackAccepts` takes it under that seed alone), distinct seeds among repeated blocks, and D
+  seeds accepting under exactly D of the 2^8 keys, by brute force over 200 windows.
 - A malformed command line exits 2.
 - **In CI**: four ACKs at 0 dB on Good all decode over two jobs; the noise mode over four windows;
-  a misspelled option and noise given an SNR, refused.
+  the self-test; a misspelled option and noise given an SNR, refused.
+
+## connect_sweep
+
+The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
+and radio on `sim::Air`: A calls B, and a call counts **only when both ends are Connected**, each
+exactly once, by the timeout. That one predicate (`passed`) makes the count, the connect times,
+the failed seeds and `--require`. A run ends when both are connected, when A gives up after its
+attempts, or at the timeout; the air never runs past the timeout.
+
+```
+connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
+              [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300] [--require N]
+              [--require-judged 0|1]
+connect_sweep --self-test
+```
+
+The command line is read strictly: an unknown or repeated option, an empty SNR list, or a value
+that does not parse whole (a non-finite number, a seed or count that is not an unsigned integer)
+exits 2.
+
+- **The stations.** The SNR is each sender's PEP over the other's noise in 3 kHz, both ways. Each
+  radio's dial is off by half of `--dial-hz` and each card's clock by half of `--clock-ppm`, in
+  opposite directions. Keying is PTT by CAT (50 ms command, 15 ms T/R, 20 ms recovery) or VOX
+  (30 ms attack, 500 ms hang). Each station is told its radio's keying in samples and its card's
+  input latency (`VirtualCard::inputLatencySamples`); the card plays position k at air sample k. The
+  decode bound is 100 ms until C_max is measured.
+- **The truth** (SPEC's "SNR and CFO truth tests inside their bounds"). Every frame either end
+  heard, decoded or not, has its `FrameEvidence` read against its path's truth (`sim::Air::truth`):
+  the channel SNR against the pair's SNR, the CFO against the dials' difference (the cards' clock
+  offset is the timing's, which the dual chirp's two sweeps cancel: 0.01 Hz at 100 ppm). On AWGN
+  each frame's SNR reading lies within 4 standard deviations of its law at the true SNR
+  (`sync::chirpSnrReadingSigma`, 0.14 relative at -12 dB) and its CFO within 0.3 Hz. On fading a
+  frame reads its own fade, so the row's mean power ratio lies within 4 standard errors of the
+  truth (judged from 20 frames), and each CFO within the multipath phantom tau k / 2 plus the
+  Doppler plus 0.3 Hz (1.6 Hz on Good). A reading outside its bound goes to stderr with its seed,
+  its frame and how long before it the hearer's own key-down ended, both on the hearer's input
+  stream: the key-down's end on the air plus its card's input latency (a chirp inside its own VOX
+  hang is partly unheard).
+- **The truth is complete or the gate fails.** A missing reading must fail the gate, never pass
+  for lack of anything to compare. Each seed is checked before the pool: one reading per frame
+  each end found, and on a passed run at least one per end (a call connects only on frames both
+  ends heard). A reading with a non-finite error or a sigma not finite and positive is invalid
+  and fails the row (a NaN fails every comparison, so a max ignores it). An empty pool is not
+  within its bounds.
+- **The SNR claim is the sign-off's.** A fading row's SNR is judged from 20 frames, and one
+  seed's call gives each end 1-3. So the judged SNR is the command's requirement
+  (`--require-judged 1`, every sign-off row), not every row's: a smoke check proves the call
+  connects with both ends' readings present, valid and within the CFO bound, and the sign-off
+  adds the SNR. A row's SNR unjudged under `--require-judged 1` fails it.
+- **The output.** One markdown row per SNR: passed seeds, connect time (the later end's
+  Connected, median and max, passed runs only), A's key-downs (until connected, or in all; every
+  run counts), the seeds that failed, and the truth: frames heard, the worst SNR reading in its
+  law's sigmas, the mean SNR error with its standard error, the worst CFO error, within or
+  OUTSIDE, and what kept it from the gate (SNR not judged, invalid readings, uncovered seeds).
+  Each failure's details (connects per end, frames found and decoded per end, whether A gave up)
+  go to stderr, for the bug report. A row short of its gate exits 3: fewer than `--require N`
+  seeds passed, a seed's truth short, the truth invalid or outside its bounds, or under
+  `--require-judged 1` its SNR unjudged.
+- **In CI.** Two cells, one seed each (smoke checks, not the gate): -12 dB AWGN with PTT, and
+  -8 dB Good with a 7.3 Hz dial offset, 100 ppm and VOX. Also `--self-test` (the row logic, the
+  truth's bounds, its coverage and validity: an end's readings dropped, a seed dropped, NaN SNR
+  and CFO errors, a bad sigma; a 10-frame fading row meeting a smoke check but not the sign-off,
+  a 20-frame one meeting both; the one-seed smoke verdicts: a clean call passes, a failed call, a
+  missing direction, a frame without its reading, an invalid or out-of-bound CFO fail; and the
+  parsing), three command lines that must be refused, the AWGN cell with its timeout set just
+  before its connection (16.7 s), which must not count, and the Good cell under
+  `--require-judged 1`, which one seed cannot meet.
+
+The gate, seeds 1-20 per cell, each row one command:
+`connect_sweep --seeds 20 --seed 1 --require 20 --require-judged 1` with `--snr-db -12`; `--snr-db -12 --dial-hz 7.3
+--clock-ppm 100 --vox 1`; `--snr-db -8 --fading good`; `--snr-db -8 --fading good --dial-hz -50
+--clock-ppm -100 --vox 1`. Measured (Release) with the sync fix of #105 and session's VOX retry fix
+of #106:
+
+| SNR dB | channel | dial Hz | ppm | keying | connected | connect s (median / max) | attempts (mean / max) | frames | SNR worst / mean error | CFO worst |
+| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| -12 | AWGN | 0 | 0 | PTT | 20/20 | 16.7 / 16.7 | 1.0 / 1 | 40 | 2.30 sigma / +0.09 +- 0.09 dB | 0.14 Hz |
+| -12 | AWGN | 7.3 | 100 | VOX 500 ms | 20/20 | 17.0 / 68.2 | 1.1 / 3 | 45 | 2.22 sigma / +0.03 +- 0.09 dB | 0.18 Hz |
+| -8 | Good | 0 | 0 | PTT | 20/20 | 16.7 / 63.8 | 1.2 / 3 | 49 | (fading) / -0.14 +- 0.37 dB | 1.46 Hz |
+| -8 | Good | -50 | -100 | VOX 500 ms | 20/20 | 17.0 / 61.3 | 1.4 / 3 | 52 | (fading) / -0.22 +- 0.35 dB | 0.41 Hz |
+
+The truth found two bugs on its first run. Sync's earliest path took the first sidelobe plus noise
+for a path on ~4 % of chirps at -8 dB (a 1.37 Hz CFO error at -12 dB, fixed in #105). A Connect
+retry keyed inside the answerer's VOX hang after an answer that failed to decode (seeds 2 and 6:
+half the chirp unheard, the SNR 2.5-3.5 dB low, fixed in #106). The Good rows were measured
+before #106: it moves only retries after an undecoded answer.
+
+Around the gate (5 seeds per cell, all connected): AWGN -14 dB needs 4.2 attempts on average
+(median 94 s); AWGN -10 to +10 and Good -10 to +10 connect at the first attempt or the second;
+Moderate and Poor at 0 and 10 dB at the first.
+
+## station_live
+
+One `StationCore`, Threads, on a real sound card and a VOX-keyed radio: a v2 CONNECT on the air.
+It prints the station's events (with each frame's SNR and CFO readings) as they come.
+
+```
+station_live --list
+station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
+             [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
+             [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
+station_live --self-test
+```
+
+- **Checked before any device opens.** An unknown, repeated or valueless option, a number that
+  does not parse whole or lies outside its range, a VOX hang plus recovery past the wire's
+  2550 ms, or latencies that would answer later than the protocol's envelope
+  (`engine::withinAnswerEnvelope`) exit 2. A device name must be exact or held by one device
+  only.
+- **Answering is opt-in:** the station answers a call only with `--take-calls 1`.
+- **Latency.** Unset, each latency is the card's buffering (3 periods of 10 ms): an estimate.
+  The radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and
+  the protocol's guard absorbs it.
+- **A deaf receiver ends the run.** A lost card period or a dropped sample is terminal (the
+  receiver never hears again): the tool says so the moment its poll sees it, then ends as below
+  and exits 1.
+- **The end.** It stops answering (`StationCore::takeCalls(false)`), hangs up, and waits up to
+  20 s for the station to settle (`StationCore::settled()`): every command carried out, nothing
+  left to send (a call that was up has had its Disconnect), and the card past the radio's last
+  release plus the output latency, so the last frame has left the card before it stops. It
+  reports whether it ended cleanly, the card's bad periods and the receiver's dropped samples,
+  and exits 0 only when all three are clean.
+- **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
+  sum to 2550 ms can round to one sample over.
+- **In CI** (no sound card): `--self-test`, the command line's checks.

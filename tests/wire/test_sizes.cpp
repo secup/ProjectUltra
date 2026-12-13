@@ -26,11 +26,10 @@ static_assert(kMaxCallsignChars * 6 + 4 <= kCallsignBytes * 8);
 static_assert(contentBytes(60) == 56);
 static_assert(dataCapacityBytes(contentBytes(60)) == 52);
 
-// The ACK word: group 6 + mask 16 + type 1 + CRC 12 + rung 5 + drive 2 + epoch 2 = 44 bits, four
-// 11-bit Hamming blocks coded to 15 bits each; the rung code fills its 5 bits.
-static_assert(6 + 16 + 1 + 12 + 5 + 2 + 2 == kAckInfoBits);
-static_assert(kAckInfoBits == 4 * 11);
-static_assert(kAckCodedBits == 4 * 15);
+// The ACK block: group 6 + mask 16 + type 1 + rung 5 + drive 2 + epoch 2 = 32 content bits, and a
+// CRC-24: the 56 information bits of phy's ACK code (56 -> 240); the rung code fills its 5 bits.
+static_assert(6 + 16 + 1 + 5 + 2 + 2 == kAckContentBytes * 8);
+static_assert(kAckBlockBytes * 8 == 56);
 static_assert(kMaxRungCode == (1 << 5) - 1);
 
 }  // namespace ultra::wire

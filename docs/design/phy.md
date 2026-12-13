@@ -38,7 +38,8 @@ Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of 
 ### Demodulators
 
 Input: the frame's analytic signal (`dsp::AnalyticFilter`), the symbol grid (first sample and
-stride: the stride carries the sound-card drift from `ClockTracker`) and the CFO. Each symbol is
+stride: the stride carries the sound-card drift, `RobustRead::stride`, 1024 at the session's clock
+ratio) and the CFO. Each symbol is
 mixed by -CFO and read by one FFT.
 
 - **Noise.** sigma^2 per bin is the mean energy of the noise bins (between tones or carriers, in
@@ -195,10 +196,13 @@ the full PEP.
   a floor on Good (2.7 % at +2 dB) where turbo has none.
 - **False ACKs: the CRC alone guards.** The search always decodes its best timing (rx), so every
   turn decodes something, and a strong 16-FSK station on the frequency passes any threshold
-  (its sync statistic 600-1800, noise's under 37). On noise, `ack_probe noise --trials 20000
-  --seed 1 --jobs 8`: the decoder offers 9.7 blocks per window (7.8 distinct, at most 16, its
-  iteration limit), and a b-bit CRC-24 check passes a window at 6.9, 7.1 and 8.2 times 2^-b for
-  b = 6, 8, 10 (2162, 552 and 160 windows of 20,000): each distinct candidate passes about
-  2^-b, as a check on a random word does. So the full 24 bits give about 7.8 x 2^-24 = 4.7e-7
-  false ACKs per turn, under the iteration bound 16 x 2^-24 = 9.5e-7 (none in the 20,000). A
-  CRC-16 would give about 1.2e-4, against link's target of 1e-5.
+  (its sync statistic 600-1800, noise's at most 42 in 20,000 windows). The false ACK per turn is
+  measured directly, averaged over the keys (`ack_probe noise --trials 20000 --seed 1 --jobs 4`;
+  tools.md): a window whose candidate blocks have D distinct accepting seeds is accepted under
+  exactly D of the 2^24 keys. On noise the decoder offers 9.7 blocks per window (7.83 distinct
+  seeds, at most 16, its iteration limit). 37 % of windows offer none: the frame's fitted signal
+  power is 0, its soft bits are all 0, and the decoder has nothing to try. So the false ACK per
+  turn is 4.67e-7 (standard error 0.6 %), under the iteration bound 16 x 2^-24 = 9.5e-7. The same
+  windows under narrower checks give D / 2^b at b = 6, 8, 10 of 7.08, 7.60 and 7.76 seeds: seeds
+  collide in a narrow check as random words do. A CRC-16 would give about 1.2e-4, against link's
+  target of 1e-5.

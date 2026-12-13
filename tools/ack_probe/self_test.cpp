@@ -13,7 +13,9 @@
 
 #include "ack_probe/options.hpp"
 #include "ack_probe/study.hpp"
+#include "base/rung.hpp"
 #include "base/splitmix64.hpp"
+#include "wire/ack_word.hpp"
 
 namespace ultra::ackprobe {
 
@@ -65,17 +67,38 @@ void runnerChecks() {
 // A 7-byte block whose content is `content` and which wire's check accepts under `seed`.
 std::vector<std::uint8_t> sealed(std::array<std::uint8_t, 4> content, std::uint32_t seed) {
     std::vector<std::uint8_t> block(content.begin(), content.end());
-    const std::uint32_t crc = crc24(block) ^ seed;
+    const std::uint32_t crc = wire::crc24(block) ^ seed;
     block.push_back(static_cast<std::uint8_t>(crc >> 16));
     block.push_back(static_cast<std::uint8_t>(crc >> 8));
     block.push_back(static_cast<std::uint8_t>(crc));
     return block;
 }
 
+// The estimator's seed is wire's own check: a block wire seals under a key gives that key's seed,
+// and wire accepts a block under exactly its seed.
+void wireChecks() {
+    const wire::AckWord word{.type = wire::AckType::Ack,
+                             .group = 5,
+                             .frame_mask = 0x0007,
+                             .rung = kNoRung,
+                             .drive = wire::DriveAdvice::Hold,
+                             .move_epoch = 1};
+    std::uint64_t state = 11;
+    bool all = true;
+    for (int trial = 0; trial < 100; ++trial) {
+        const auto key = static_cast<std::uint32_t>(splitmix64Next(state));
+        const std::array<std::uint8_t, wire::kAckBlockBytes> block = wire::sealAck(word, key);
+        const std::uint32_t seed = acceptingSeed(block);
+        const std::uint32_t other = seed ^ (1U << (trial % 24));
+        all = all && seed == (key & 0xFFFFFFU) && wire::ackAccepts(block, &seed) &&
+              !wire::ackAccepts(block, &other);
+    }
+    check(all,
+          "the seed of a block wire sealed is its key's, and wire accepts it under that alone");
+}
+
 // Distinct seeds counted against every key of an 8-bit space.
 void seedChecks() {
-    const std::array<std::uint8_t, 9> digits{'1', '2', '3', '4', '5', '6', '7', '8', '9'};
-    check(crc24(digits) == 0x21CF02, "CRC-24 of \"123456789\" is 0x21CF02");
     const std::vector<std::vector<std::uint8_t>> blocks{
         sealed({1, 2, 3, 4}, 0xABCDEF), sealed({5, 6, 7, 8}, 0xABCDEF),
         sealed({1, 2, 3, 4}, 0xABCDEF), sealed({9, 9, 9, 9}, 0x123456)};
@@ -123,6 +146,7 @@ void studyChecks() {
 
 int selfTest() {
     runnerChecks();
+    wireChecks();
     seedChecks();
     studyChecks();
     std::cout << (failures == 0 ? "self-test passed\n" : "self-test FAILED\n");

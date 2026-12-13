@@ -21,6 +21,10 @@ decodes bits. M2 builds the dual chirp.
 - `sync/chirp_level.hpp`: `chirpPower(analytic, up_start, cfo_hz, geometry, noise_per_sample)`,
   the received chirp's squared envelope, and `chirpGapNoise(analytic, up_start, cfo_hz,
   geometry)`, the channel's noise in its gaps: together the channel SNR on the one scale (below).
+- `sync/clock_tracker.hpp` (M3): `ClockTracker`, the session's drift model. `addBurst(points)`
+  takes one burst's timed members (`ClockPoint {nominal, offset}`: sender samples after the
+  chirp's end, and how many receiver samples later than that the member was heard); `ratio()` is
+  the receiver's samples per sender sample, for rx's `Expectation::clock_ratio` (below).
 
 ## The detector
 
@@ -54,15 +58,19 @@ decodes bits. M2 builds the dual chirp.
   sweep pairs with the next down sweep within the CFO range (+-100 Hz); the strongest such up
   sweep wins. The detector reports the pair about 0.9 s after the down sweep ends (the FFT
   convolution's block), well inside the frame the chirp anchors.
-- **Multipath: time the earliest path.** Each sweep is timed on its earliest path within 10 dB
-  of its strongest (above a linear sweep's -13 dB sidelobes). When the strongest path is used
-  instead, paths tau apart that trade strength between the sweeps read a phantom CFO of
-  tau k / 2: measured on 20 seeds each at 20 dB, 45 % of chirps on ITU Moderate (2.4 Hz) and on
-  Poor (4.8 Hz). Timed on the earliest path, the phantom remains only when that path fades below
-  a tenth of the strongest in one sweep and not the other: 3 of 40. The bound is tau k / 2 plus
-  the paths' Doppler (5.8 Hz on Poor); the estimators after the chirp (the LTS at M4, DPSK's
-  residual CFO, `docs/design/phy.md`) cover it. The earliest path is also the timing the OFDM
-  cyclic prefix needs.
+- **Multipath: time the earliest path.** Each sweep is timed on its earliest path within 10 dB of
+  its strongest and above what the strongest's own sidelobe (-13 dB) plus the noise can reach:
+  (sqrt(0.05 S) + z)^2 with exp(-z^2) = 1e-4 (`pathLevel`), which binds below about 5 dB. With the
+  tenth alone, noise lifted the first sidelobe (29 samples early) over it on 3.6 % of chirps at
+  -10 dB and 4.6 % at -8 dB: 1.5 Hz of CFO. Now none of 500 from -14 to 0 dB (CFO rms at -8 dB
+  0.32 -> 0.04 Hz); on Good at -8 dB 27 -> 18 of 200 beyond 0.3 Hz, at 20 dB the same. When the
+  strongest path is used instead, paths tau apart that trade strength between the sweeps read a
+  phantom CFO of tau k / 2: measured on 20 seeds each at 20 dB, 45 % of chirps on ITU Moderate
+  (2.4 Hz) and on Poor (4.8 Hz). Timed on the earliest path, the phantom remains only when that
+  path fades below a tenth of the strongest in one sweep and not the other: 3 of 40. The bound is
+  tau k / 2 plus the paths' Doppler (5.8 Hz on Poor); the estimators after the chirp (the LTS at
+  M4, DPSK's residual CFO, `docs/design/phy.md`) cover it. The earliest path is also the timing
+  the OFDM cyclic prefix needs.
 
 ## The chirp's level
 
@@ -84,8 +92,39 @@ blocks from 1024 samples after the sweep ends (multipath and the analytic filter
 1024 before the gap ends (a payload's faded lead-in may start there), on the bins of the chirp's
 band as received. The frame's own noise bins would not do: they also hold the transmitter's
 distortion (peak control clips DPSK 10-14 dB under its signal), which would cap a clean
-channel's reading near 12 dB. Four blocks of 51 bins read the noise within about 0.3 dB (one
-standard deviation) on the wideband chirp.
+channel's reading near 12 dB.
+
+The reading's relative spread (`chirpSnrReadingSigma`) follows from both: with q = |A|^2 / sigma^2,
+the projection adds sum_b (2 E_b^3 / q + E_b^2 / q^2) / (sum_b E_b^2)^2, and the noise read on D
+bins (204 wideband: four blocks of 51) adds (1 + g)^2 / D, g = sum_b E_b / (q sum_b E_b^2) the
+share removed. It is 0.141 at -12 dB, 0.076 at 0 dB and 0.070 (0.3 dB) above; 200 chirps each
+measured 0.141, 0.075 and 0.070.
+
+## Sound-card drift (M3)
+
+Two sound cards never share a clock: 20-50 ppm apart is common, cheap USB cards reach 100-200.
+One dual chirp cannot tell the clocks apart from the CFO (its two sweeps cancel the timing's
+share of the offset, 0.01 Hz at 100 ppm), so a burst is synchronized by its chirp and its members
+read at the stride times the session's ratio, never re-timed on their own (SPEC: per-member
+re-slicing lost about 50 % of bursts on fading). Uncorrected, it costs: three 16-FSK members at
+-10 dB through a card 200 ppm off decoded 47 of 60 (the third 9 of 20) where told the ratio
+they decoded 60 of 60; DQPSK at -2 dB, 46 of 60 against 55.
+
+- **A line per burst.** rx times each decoded member; its offsets lie on offset = c + s *
+  nominal, s the clocks' rate difference, c the chirp's own timing error. The slope is
+  Theil-Sen's (the median pairwise slope), so a middle member misread in a fade does not tilt it.
+  A line steeper than 500 ppm, which no pair of cards reaches, is a misreading.
+- **The session's slope is the mean over the last 8 bursts**, applied only once it differs from
+  0 beyond Student's t at the bursts' degrees of freedom for a two-sided 0.27 % (a 3-sigma normal
+  tail: 236 standard errors at 2 bursts, 19.2 at 3, 4.53 at 8). On a multipath channel the paths'
+  mean delay wanders within a burst and looks like a slope, but that trend changes from burst to
+  burst while a clock offset does not: its spread is what the test weighs. One burst is never
+  trusted. On AWGN (members timed to about half a sample, a burst's slope to about 3 ppm) 100
+  ppm is applied from the third burst.
+- **Measured** (`tests/sync/test_clock_tracker.cpp`'s model: three members 166k samples apart,
+  each misread by Gaussian noise; 20,000 sessions of 8 bursts): with fading-size misreadings
+  (8 samples), 0 ppm is corrected on 0.28 % of decisions, by under 200 ppm; at 100 ppm the
+  99.73 % interval misses the truth in 0.29 % of sessions.
 
 ## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 
@@ -107,4 +146,10 @@ at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
 independence of level; the threshold against the budget; timing and CFO across +-100 Hz; every
 chirp at -12 dB within 3 samples and 0.3 Hz; no detection in a minute of noise, nor beside
 digital silence; on Moderate and Poor every chirp found with its CFO within tau k / 2 plus the
-Doppler.
+Doppler; the earliest-path level on synthetic clusters, every chirp at -8 dB within 3 samples and
+0.3 Hz, and both sweeps' highest sidelobe at most 0.05; the SNR reading's spread its law at -12,
+0 and 20 dB. `test_clock_tracker.cpp`: 100 ppm from the third burst within 2 ppm (one burst
+never trusted); 0 ppm under 8-sample misreadings significant on under 0.5 % of 14,000 decisions,
+by under 200 ppm; 100 ppm under them significant in 95 % or more of 2000 sessions, its interval
+missing in under 0.6 %; a lone member, a 603 ppm line and a middle member 200 samples off move
+nothing; the model follows eight bursts at -50 ppm after eight at +100.

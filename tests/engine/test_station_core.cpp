@@ -119,6 +119,7 @@ void file(std::span<const StationEvent> events, std::vector<StationEventKind>& k
             decoded += event.frame_kind == rx::RxEventKind::FrameDecoded ? 1 : 0;
             continue;
         }
+        if (event.kind == StationEventKind::FrameSent) continue;  // connect_sweep counts these
         kinds.push_back(event.kind);
         if (event.kind == StationEventKind::Connected) connected = event.at;
     }

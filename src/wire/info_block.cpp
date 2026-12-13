@@ -31,7 +31,14 @@ constexpr std::array<std::uint32_t, 256> crcTable() {
 
 constexpr std::array<std::uint32_t, 256> kCrcTable = crcTable();
 
-// XORs the whitening stream onto `bytes`: whitening and de-whitening are the same operation.
+std::uint32_t readCrc(std::span<const std::uint8_t> block) {
+    const std::size_t at = block.size() - kCrcBytes;
+    return (std::uint32_t{block[at]} << 24) | (std::uint32_t{block[at + 1]} << 16) |
+           (std::uint32_t{block[at + 2]} << 8) | std::uint32_t{block[at + 3]};
+}
+
+}  // namespace
+
 void whiten(std::span<std::uint8_t> bytes) {
     std::uint64_t state = kWhiteningSeed;
     std::uint64_t word = 0;
@@ -40,14 +47,6 @@ void whiten(std::span<std::uint8_t> bytes) {
         bytes[i] ^= static_cast<std::uint8_t>(word >> (8 * (i % 8)));
     }
 }
-
-std::uint32_t readCrc(std::span<const std::uint8_t> block) {
-    const std::size_t at = block.size() - kCrcBytes;
-    return (std::uint32_t{block[at]} << 24) | (std::uint32_t{block[at + 1]} << 16) |
-           (std::uint32_t{block[at + 2]} << 8) | std::uint32_t{block[at + 3]};
-}
-
-}  // namespace
 
 std::uint32_t crc32c(std::span<const std::uint8_t> bytes) {
     std::uint32_t crc = 0xFFFFFFFFU;

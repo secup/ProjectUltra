@@ -5,30 +5,17 @@
 #include <stdexcept>
 #include <string>
 
+#include "wire/ack_word.hpp"
+
 namespace ultra::ackprobe {
 
-std::uint32_t crc24(std::span<const std::uint8_t> bytes) {
-    std::uint32_t crc = 0xB704CE;
-    for (const std::uint8_t b : bytes) {
-        crc ^= std::uint32_t{b} << 16;
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc & 0x800000U) != 0 ? (crc << 1) ^ 0x864CFBU : crc << 1;
-    }
-    return crc & 0xFFFFFFU;
-}
-
-namespace {
-
-constexpr std::size_t kContentBytes = 4;
-constexpr std::size_t kBlockBytes = 7;
-
-}  // namespace
-
 std::uint32_t acceptingSeed(std::span<const std::uint8_t> block) {
-    if (block.size() != kBlockBytes) throw std::invalid_argument("an ACK block is 7 bytes");
+    if (block.size() != wire::kAckBlockBytes)
+        throw std::invalid_argument("an ACK block is 7 bytes");
+    const std::span<const std::uint8_t> crc = block.subspan(wire::kAckContentBytes);
     const std::uint32_t stored =
-        (std::uint32_t{block[4]} << 16) | (std::uint32_t{block[5]} << 8) | std::uint32_t{block[6]};
-    return crc24(block.first(kContentBytes)) ^ stored;
+        (std::uint32_t{crc[0]} << 16) | (std::uint32_t{crc[1]} << 8) | std::uint32_t{crc[2]};
+    return wire::crc24(block.first(wire::kAckContentBytes)) ^ stored;
 }
 
 std::size_t distinctSeeds(std::span<const std::vector<std::uint8_t>> blocks, int bits) {

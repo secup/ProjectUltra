@@ -49,14 +49,24 @@ PeakControl peakControlFor(Modulation modulation) {
 
 std::vector<float> robustFrame(Modulation modulation, std::span<const std::uint8_t> air,
                                std::size_t air_bits, double peak) {
-    assert(air_bits % phy::robustBitsPerSymbol(modulation) == 0 && air.size() * 8 >= air_bits);
+    const std::vector<std::vector<std::uint8_t>> one{{air.begin(), air.end()}};
+    return robustBurst(modulation, one, air_bits, peak);
+}
+
+std::vector<float> robustBurst(Modulation modulation,
+                               std::span<const std::vector<std::uint8_t>> members,
+                               std::size_t air_bits, double peak) {
+    assert(air_bits % phy::robustBitsPerSymbol(modulation) == 0 && !members.empty());
     std::vector<float> audio = sync::dualChirp(sync::kWideChirp, peak);
-    const std::vector<std::uint8_t> bits = unpack(air, air_bits);
     std::vector<float> payload;
-    if (modulation == Modulation::Fsk16) {
-        phy::fsk16Modulate(bits, 1.0, payload);
-    } else {
-        phy::dpskModulate(modulation, bits, 1.0, payload);
+    for (const std::vector<std::uint8_t>& air : members) {
+        assert(air.size() * 8 >= air_bits);
+        const std::vector<std::uint8_t> bits = unpack(air, air_bits);
+        if (modulation == Modulation::Fsk16) {
+            phy::fsk16Modulate(bits, 1.0, payload);
+        } else {
+            phy::dpskModulate(modulation, bits, 1.0, payload);
+        }
     }
     const Controlled controlled = controlPeak(payload, peakControlFor(modulation), peak);
     // The lead-in lies on the chirp's closing gap, so the first symbol starts where it did.

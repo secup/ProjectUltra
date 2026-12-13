@@ -24,6 +24,20 @@ robust receiver; OFDM members (M4) join the same steps.
     one would join its held reception with itself, so set it before the frame can arrive: a
     station sets its reply's acceptance when it sends. Each call opens an epoch: refused
     receptions join only within theirs (below).
+  - `setExpectation({accepts, known}, from)`: `setAcceptance` with what the station knows of the
+    frame it awaits: `KnownBlock {info_bits, values, mask}` per block size, the block as fec
+    decodes it (whitened content, then the CRC; MSB-first; mask 1 = known), built by
+    `wire::knownBlock`. A shape of a known block's size is decoded with those bits pinned first,
+    then free, so another frame of that size (a crossed Connect where a ConnectAck is awaited)
+    still decodes; a joined decode is tried the same way. Pinned bits are certain, so the
+    acceptance tests only the free ones and its check (wire's CRC) must lie among them; a block
+    known in full would pass any frame of its size (the long DBPSK attempt took a long 16-FSK
+    frame's template at -12 dB, and a stale template's bytes won over the frame sent), so
+    `setExpectation` drops it. A caller awaiting its ConnectAck knows 248 of 320 bits. Half of 20
+    such 16-FSK frames decode at -12.7 dB free and -14.1 dB with them: 1.4 dB, 1.2 to 1.5 over
+    seeds 1-6 (interpolated between the 0.5 dB points bracketing 10 of 20, every decode matched to
+    its frame; no join). fec alone gains 2.6 dB (docs/design/fec.md): the chirp's detection runs
+    out near -15 dB. `rx` stays plain bytes: neither session nor engine sees fec.
   - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
     event, so a frame expected by then with no event is missing, not late. It is the earliest
     pending chirp, or the last decided step less the detection span (a chirp is reported within
@@ -32,8 +46,8 @@ robust receiver; OFDM members (M4) join the same steps.
     its event by the push that takes the stream to e + decisionLag(): the analytic filter's delay,
     one 1024-sample decision step, and a sample for the frame's fractional start (about 1.7k
     samples). Three different promises: an accepted frame's event by its end + decisionLag(); a
-    refused frame's `FrameFailed` only once its longest shape has been tried (a short DBPSK frame
-    waits for the long 16-FSK shape's span, 81,920 samples more); and whether a frame is missing,
+    refused frame's `FrameFailed` only once its longest shape has been tried (a short DBPSK frame,
+    82 symbols, waits for the long 16-FSK shape's 324: 247,808 samples, 5.2 s, more); and whether a frame is missing,
     which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
     bound.
 
@@ -67,6 +81,39 @@ One object per received stream. Each `push`:
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false
    chirp costs one decode per shape and never a false frame.
 
+## Bursts (M3)
+
+A data burst is one dual chirp, then up to the window's frames of one shape back to back, each
+with its own DPSK reference (`tx::robustBurst`), as v1 sent them: a chirp on every frame would
+cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in the expectation
+(`BurstExpectation`: the member shape, the most members its window allows) with the session's
+clock ratio.
+
+- **Placed, never re-timed.** Member k's first symbol is the chirp's end plus k member lengths,
+  and its symbols are strided by 1024, both on the sender's clock: times the session's clock ratio
+  (`Expectation::clock_ratio`, receiver samples per sender sample). A member is never re-sliced
+  from its own timing (SPEC: per-member re-slicing lost about 50 % of bursts on fading).
+- **A member that fails does not end the burst.** The next is read at its place all the same, so
+  the end-of-turn member still arrives and the sender gets a selective ACK with the hole (v1's
+  fixed-length frames). A first member no shape decodes still opens the burst (v1's lost first
+  frame); a first frame decoded as another shape (a control frame) stands alone.
+- **A lost first member does not wait for a longer shape.** Once the first frame has been refused
+  as the burst's shape, the later members are read as they arrive, even while it waits for a
+  longer shape (the engine's long 16-FSK control frame is 324 symbols; two DQPSK members end at
+  164, 3.4 s sooner, past a reply's allowance). A member that decodes shows the burst on the air,
+  inside any longer frame's span: the first frame is reported lost at once and the members follow
+  in order. Until one does they wait for the first frame's verdict: decoded as a longer frame,
+  they lay inside it and are dropped with their held readings.
+- **One event per member, in order,** with its index (`RxEvent::member`) and the chirp's shared
+  evidence, the carrier SNR its own. rx reads every place up to the window: a burst shorter than
+  the window leaves places with no signal, reported `FrameFailed` with their carrier SNR, and link,
+  which knows the burst's count from any decoded member's header, judges them. A threshold on
+  energy would end a burst at a member lost in a fade.
+- **A member holds the channel** as a decoded frame does (below).
+
+The clock ratio comes from the session's drift model (sync); until it exists link passes 1.0: at
+100 ppm, a burst of three 16-FSK members drifts about 55 samples by its end, 5 % of a symbol.
+
 **A decoded frame holds the channel.** A chirp found inside a decoded frame's span (its chirp's
 start to its last symbol) is that frame's payload, not a frame, and ends without an event. A strong
 16-FSK payload passes the detector's noise-calibrated threshold now and then (its statistic is not
@@ -74,6 +121,9 @@ noise's): at 10 dB, three chirps in a 140 s `frame_probe sim` plan, with S·TB 1
 for real chirps. Each cost a decode per shape, a `FrameFailed`, and a held reception that pushes a
 real one out of the combiner. The span's end gives way by `kGapGuardSamples` (the paths' spread and
 filter tails), so a job's next frame, whose chirp starts where this frame ends, is never dropped.
+A decoded burst member holds its own span the same way. A chirp inside a member not yet read waits
+for it without a rule of its own: its candidate decides only once its longest shape has arrived,
+and the burst's shape is one of the shapes.
 
 **Decisions on a fixed step.** The receiver advances its candidates only when the stream reaches a
 multiple of 1024 samples, counted from its first sample. The detector and the history have then
@@ -130,9 +180,14 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   count against the 3 per shape, only within that epoch: frames refused while the station expected
   something else (an ended call) only dilute the next exchange's. A frame refused late, after the
   acceptance changed, still holds under its own epoch (Codex found the call-time cut missed it).
-  An epoch no pending or future frame can belong to is forgotten. Open: a station that stays idle
-  keeps one acceptance, so a failed call's copies can meet the same caller's next call (a new
-  seq); the CRC still judges, and session's seq rule refuses a decode of the old one.
+  An epoch no pending or future frame can belong to is forgotten. Open (Codex): a station that
+  stays idle keeps one acceptance, so a failed call's refused Connects can join the same caller's
+  next call (a new seq; the two agree on 896 of 1296 air bits). The CRC judges, but a joined decode
+  can return the OLD Connect, CRC and all. Only a caller is protected: it checks the seq of what
+  answers it. An idle answerer has no seq to compare, so it would answer the old call, and the
+  caller, now on the new seq, ignores that answer until the answerer hears the new Connect as a
+  renewed call. Not yet measured: how often a join of an old and a new Connect returns the old
+  one, against identical retries as the control; the fix depends on it.
 - **Bounds:** 3 held receptions per shape (each further copy adds less, and a call not through
   after four Connects is the operator's to retry); one extra decode per refused shape, only when
   something matches. The CRC judges every decode.
@@ -242,15 +297,27 @@ and a payload of zeros reads none (-inf, not 0 / 0); noise alone gives no event;
 over 40 s; two 16-FSK frames at 10 dB whose first holds a false chirp give exactly their two events,
 and two frames sent back to back both decode;
 `tests/rx/test_receiver_joins.cpp`: DBPSK 160/648 copies 1 s apart (two at -8 dB, three at -9 dB
-where only the third joins) give the same events, joins included, under every shape as under DBPSK
-alone (both fail without the at-once hold); four frames that all decode, one with a false chirp
+where only the third joins) give the same events, joins included, under the engine's four shapes
+and the probe's six as under DBPSK alone (both fail without the at-once hold), and the join has
+come by the last copy's end plus decisionLag() (a shorter lag fails it); four frames that all decode, one with a false chirp
 inside it, leave nothing held (withdrawing neither on decode nor inside a decoded frame fails it);
 ten DQPSK frames at 0 dB decode 8 or more only with the recovery (4 without); one 16-FSK frame sent
 three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB, sent again after three long 16-FSK
 frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
 4 standard deviations of its noise reading (0.3 dB each, docs/design/sync.md): 1.2 dB, against
 scale errors of several dB.
-`tests/rx/test_receiver_progress.cpp`: two frames, B's acceptance set at B's chirp start, before
+`tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
+decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
+fails); two frames of the known size whose known bits are neither's both decode (without the free
+decode after the pinned one it fails); a long 16-FSK frame expected with a template known in full,
+equal or one byte off, decodes nothing by the long DBPSK frame's decision and then once, as
+itself, at -12 and 10 dB (keeping the full template fails it). Each decode counts for one frame
+only, at its chirp, as its shape, with its bytes (`test::score`; `tests/rx/test_air_score.cpp`
+checks it refuses a repeat, a misplaced or swapped frame, another modulation, and counts joins
+apart).
+`tests/rx/test_receiver_progress.cpp`: a short DBPSK frame that the engine's four shapes all
+refuse has no event while the stream lacks the long 16-FSK shape's span, and its `FrameFailed` by
+that span's end plus decisionLag() (deciding before the last shape fails it); two frames, B's acceptance set at B's chirp start, before
 the stream and again after B's chirp is detected: both decode; set just after it, B is refused.
 A frame's event has come by its last symbol's end plus decisionLag(), for both shapes at two
 offsets within a step (removing the step from the lag fails it). One 16-FSK frame sent three
@@ -268,6 +335,18 @@ and in 480-sample pushes; a window set 2 s back, wide and narrow, gives the same
 block as set before the stream (both fail on the receiver before #109's fixes); the event is the same for
 pushes of 1, 480 and 4801 samples, and comes in the push that reaches the latest ACK's end plus
 decisionLag(), not one sample before.
+
+`tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
+the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
+decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose
+first member is lost has both events (the hole, then member 1) by member 1's end plus the
+receiver's lags, and nothing more, while a real long control frame under the same expectation
+decodes alone with nothing held (fails with the members waiting for the longest shape); a burst of two under a window of three reports its empty third place
+failed, its carrier SNR more than 10 dB under the members'; a control frame under a burst
+expectation stands alone; through a card 100 ppm fast and told so, every member decodes, while
+told a ratio 0.4 % off, the last fails; 16-FSK bursts at 10 dB give exactly their members over
+two seeds, and a real chirp 10 dB under member 1 gives no event (both fail when a decoded member
+does not mark its span).
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,
