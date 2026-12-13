@@ -61,7 +61,8 @@ class SenderTurns {
     // refuses it: an impossible group, another epoch) counts as a miss, its sender free past its
     // end, and its command is not obeyed. An applied word's command that differs from the rung
     // moves the next burst to it, flips the mark and resizes the window. Two windows in a row
-    // with no usable word step the sender down one rung on its own, to rung 1 at the lowest
+    // with no usable word, or with one commanding the sender's own rung (the receiver never saw
+    // its last flip), step the sender down one rung on its own, to rung 1 at the lowest
     // (kUnheardTurnsToStepDown): only a fault no command can reach. `missed`: none decoded
     // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
     void acked(const wire::AckWord& word, SampleTime ack_end);

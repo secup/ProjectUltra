@@ -166,21 +166,49 @@ ULTRA_TEST(aDecodedMemberTakesTheMarkItWasReadWith) {
     CHECK(commander.ackRung() == kRung2);
 }
 
-ULTRA_TEST(aSenderLeftAtADeadRungIsRecalled) {
-    // Codex on #137: the sender missed 2 -> 1 and two misreads left the receiver at 1. Its
-    // bursts at 2 are answered at 2's end, and rate's wish (1, the receiver's current rung) would
-    // be no command at all: the sender would spend its sends at a dead rung. The answer recalls
-    // it to the current rung instead; its switch flips its mark onto the receiver's.
+ULTRA_TEST(aSenderLeftBehindIsAdoptedAndThenCommanded) {
+    // Codex on #137: the sender missed 2 -> 1 and two misreads left the receiver at 1. The
+    // sender's bursts at 2 flip the mark with no command out: the receiver adopts 2 on the mark's
+    // word, provisionally, as it does a down step. Then rate's wish for 1 is a command to a
+    // sender really at 2, not the receiver's own rung (which went out as no command at all).
     link::RungCommander commander(kRung2, lengthOf);
     commander.want(kRung1);
     commander.burst(0, true, kNothing);
     commander.burst(0, true, kNothing);
+    CHECK(commander.current() == kRung1 && !commander.provisional());
     CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung2));
+    CHECK(commander.current() == kRung2 && commander.provisional());
+    commander.want(kRung1);  // one burst to confirm first
+    CHECK(commander.ackRung() == kNoRung);
+    CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung2));
+    commander.want(kRung1);
     CHECK(commander.ackRung() == kRung1);
-    commander.want(kRung3);  // nothing else while the recall is out
-    CHECK(commander.ackRung() == kRung1);
-    CHECK(commander.burst(0, true, kNothing) == lengthOf(kRung1));  // obeyed: on our mark
-    CHECK(commander.current() == kRung1 && commander.ackRung() == kNoRung);
+}
+
+ULTRA_TEST(anAdoptionFlippedBackRestoresNoCommand) {
+    // A misread that flips a free receiver onto the rung it left is healed by the sender's next
+    // burst: the old rung is current again, and nothing is commanded that rate did not ask for.
+    link::RungCommander commander(kRung1, lengthOf);
+    commander.want(kRung2);
+    commander.burst(0, true, kRung2);  // the step, decoded: 2 current, 1 left
+    CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung1));  // a misread: 1 adopted
+    CHECK(commander.burst(0, true, kNothing) == lengthOf(kRung2));   // flipped back
+    CHECK(commander.current() == kRung2 && commander.ackRung() == kNoRung);
+    CHECK(!commander.provisional());
+}
+
+ULTRA_TEST(anInvertedParityOnOneRungDoesNotHoldTheSender) {
+    // Codex on #137: a decode at 2 under a misread mark leaves 2 current and 2 left, mark 1; the
+    // sender is at 2, mark 0. Then 2 stops carrying. Its correctly read bursts flip the mark: 2
+    // is adopted at mark 0 (one rung either way, so its end was never in doubt), and rate's 1
+    // goes out once the next burst confirms it.
+    link::RungCommander commander(kRung2, lengthOf);
+    CHECK(commander.burst(0, true, kRung2) == lengthOf(kRung2));
+    CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung2));
+    commander.want(kRung1);
+    CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung2));
+    commander.want(kRung1);
+    CHECK(commander.ackRung() == kRung1 && !commander.mark());
 }
 
 ULTRA_TEST(noRungIsNoEvidence) {

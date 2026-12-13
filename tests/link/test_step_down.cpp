@@ -104,14 +104,17 @@ namespace {
 
 // Two stations on one clock: A's turns and arq, B's commander and arq. A burst's members decode
 // at B only if its rung is at most `carries` (a channel that carries a rung carries every slower
-// one; kNoRung: none); its mark is read inverted if `misread`; its ACK reaches A only at the
-// window B's commander keys from A's true end, and not if `lost`.
+// one; kNoRung: none); its mark is read inverted if `misread`. B keys its ACK from the end its
+// commander names, `lateness` past its not_before (inside the answer envelope); A takes it if it
+// starts inside A's window from A's true end, which an end two rungs apart can (Codex on #137),
+// and not if `lost`.
 struct Call {
     ArqSender arq{1};
     ArqReceiver rx;
     link::SenderTurns turns;
     link::RungCommander commander;
     SampleTime now = 0;
+    SampleTime lateness = 0;
 
     Call(RungCode first, int frames)
         : turns(arq, kA, first, windowOf, 0), commander(first, lengthOf) {
@@ -119,11 +122,12 @@ struct Call {
             arq.push(payloadOf(n));
     }
 
-    void turn(RungCode carries, bool misread, bool lost, RungCode wish) {
+    // The plan A keyed, for the test to check.
+    std::optional<link::BurstPlan> turn(RungCode carries, bool misread, bool lost, RungCode wish) {
         const std::optional<link::BurstPlan> plan = turns.next(now);
-        if (!plan) return;
+        if (!plan) return plan;
         const SampleTime end = plan->not_before + lengthOf(plan->rung);
-        turns.sent(end);
+        const link::ReplyWindow window = turns.sent(end);
         const std::optional<RungCode> decoded =
             plan->rung.value <= carries.value ? std::optional{plan->rung} : kNothing;
         const std::optional<SampleTime> e =
@@ -132,45 +136,86 @@ struct Call {
             for (const std::uint16_t seq : plan->seqs)
                 rx.receive(seq, arq.payload(seq));
         commander.want(wish);
-        now = end + 2 * kAckSamples;
-        if (!e || *e != end || lost) {
-            turns.missed(kAckSamples);  // keyed from another end: outside A's window
-            return;
+        now = window.latest + 2 * kAckSamples;
+        if (!e || lost) {
+            turns.missed(kAckSamples);
+            return plan;
         }
         const link::AckPlan ack =
             link::planAck(rx, *e, kB, commander.ackRung(), wire::DriveAdvice::Hold);
-        turns.acked(ack.word, ack.not_before + kAckSamples);
+        const SampleTime start = ack.not_before + lateness;
+        if (start < window.earliest || start > window.latest)
+            turns.missed(kAckSamples);  // outside A's window: never decoded there
+        else
+            turns.acked(ack.word, start + kAckSamples);
+        return plan;
     }
 
-    // Fault-free turns at a channel that carries only rung 1, until the transfer ends.
-    void runOutAtRung1() {
-        for (int n = 0; n < 40 && !arq.done() && !arq.failed(); ++n)
-            turn(kRung1, false, false, kRung1);
+    // Fault-free turns on a channel that carries rungs up to `carries`, rate wishing for it,
+    // until the transfer ends.
+    void runOut(RungCode carries) {
+        for (int n = 0; n < 60 && !arq.done() && !arq.failed(); ++n)
+            turn(carries, false, false, carries);
+    }
+
+    bool deliveredInOrder(int frames) {
+        const std::vector<std::vector<std::uint8_t>> delivered = rx.takeDelivered();
+        bool in_order = static_cast<int>(delivered.size()) == frames;
+        for (std::size_t n = 0; in_order && n < delivered.size(); ++n)
+            in_order = delivered[n] == payloadOf(static_cast<int>(n));
+        return arq.done() && !arq.failed() && in_order;
     }
 };
 
 }  // namespace
 
 ULTRA_TEST(aMisreadUnderADecodeThenADeadUpStepRecovers) {
-    // Codex on #137, P1 1: a decode at 1 under a misread mark inverts B's parity; B commands 2,
-    // which A obeys; 2 is dead, and A's correctly read mark equals B's stored one, so B keys every
-    // ACK from 1's end. Two unheard windows step A down to 1, where its decode resynchronises B.
+    // Codex on #137: a decode at 1 under a misread mark inverts B's parity; B commands 2, which A
+    // obeys; 2 is dead, and A's correctly read mark equals B's stored one, so B keys every ACK
+    // from 1's end, far outside A's window. Two unheard windows step A down to 1, where its
+    // decode resynchronises B.
     Call call(kRung1, 6);
     call.turn(kRung1, true, false, kRung2);
     CHECK(call.commander.current() == kRung1 && call.commander.mark());  // inverted
-    call.runOutAtRung1();
-    CHECK(call.arq.done() && !call.arq.failed());
-    CHECK(call.rx.takeDelivered().size() == 6);
+    const std::optional<link::BurstPlan> up = call.turn(kRung1, false, false, kRung1);
+    CHECK(up && up->rung == kRung2 && up->mark);
+    call.runOut(kRung1);
+    CHECK(call.deliveredInOrder(6));
 }
 
 ULTRA_TEST(aSenderTwoChangesAwayRecovers) {
-    // Codex on #137: A at 3 misses B's command to 2; two misread failures at 3 leave B naming 1
-    // on A's own parity. No mark can tell 1 from 3 then; A's step-down does.
+    // Codex on #137: A at 3, B's command to 2 lost, then two failed bursts at 3 read with the
+    // wrong mark, on a channel that carries only rung 1. Whatever B makes of them, A's step-down
+    // and its first decoded member at 1 end it.
     Call call(kRung3, 6);
-    call.turn(kRung1, false, true, kRung2);  // B commands 2, the ACK lost
-    call.turn(kRung1, true, false, kRung1);  // misread: B adopts 2 provisionally
-    call.turn(kRung1, true, false, kRung1);  // misread again: confirmed; B commands 1
-    call.runOutAtRung1();
-    CHECK(call.arq.done() && !call.arq.failed());
-    CHECK(call.rx.takeDelivered().size() == 6);
+    call.turn(kRung1, false, true, kRung2);
+    call.turn(kRung1, true, false, kRung1);
+    call.turn(kRung1, true, false, kRung1);
+    call.runOut(kRung1);
+    CHECK(call.deliveredInOrder(6));
+}
+
+ULTRA_TEST(anInvertedParityOnOneRungStillStepsDown) {
+    // Codex on #137: both at 2; a decode at 2 under a misread mark; then 2 stops carrying and
+    // only 1 works. B's ACKs, correctly timed, used to recall A to 2, its own rung, and A heard
+    // usable words for ever. Now B adopts 2 at A's mark and commands 1.
+    Call call(kRung2, 9);
+    call.turn(kRung2, true, false, kNoRung);
+    call.runOut(kRung1);
+    CHECK(call.deliveredInOrder(9));
+}
+
+ULTRA_TEST(aCommandForTheSendersOwnRungIsUnheard) {
+    // Codex on #137: both at 2; a decode at 2 under a misread mark; B commands 3, A obeys (3/1,
+    // B's stored mark). 3 does not carry. B keys from 2's end, and 150 ms of answer lateness puts
+    // its ACK, repeating 3, inside A's window from 3's end. Usable words for ever, none of them
+    // progress: as unheard, two of them step A down to 2.
+    for (const SampleTime lateness : {SampleTime{5663}, SampleTime{5664}, SampleTime{7200}}) {
+        Call call(kRung2, 12);
+        call.lateness = lateness;
+        call.turn(kRung2, true, false, kRung3);
+        CHECK(call.commander.ackRung() == kRung3);
+        call.runOut(kRung2);
+        CHECK(call.deliveredInOrder(12));
+    }
 }
