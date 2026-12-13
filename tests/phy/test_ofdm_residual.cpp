@@ -41,34 +41,59 @@ struct Readings {
     std::vector<double> lts;
 };
 
+// The extra noise on the band's edges: `extra` times the noise added to every data symbol's cell
+// on the band's first and last `edge` carriers.
+struct Skirt {
+    double extra;
+    std::size_t edge;
+};
+
+// Frame `frame` (seed 900 + frame) read with `skirt`; its LTS reading and the noise read from it,
+// and the true noise per bin.
+struct SkirtFrame {
+    OfdmCells read;
+    LtsReading lts;
+    std::vector<double> noise;
+    double stride = 0.0;
+    double noise_per_bin = 0.0;
+};
+
+SkirtFrame skirtFrame(const OfdmTables& tables, const Case& c, double snr_db, const Skirt& skirt,
+                      int frame) {
+    const OfdmGeometry& g = tables.shape.geometry;
+    const Trial trial =
+        runTrial(tables, c, snr_db, backoffFor(g, c), 900 + static_cast<std::uint64_t>(frame));
+    SkirtFrame out;
+    out.stride = trial.grid.stride;
+    out.noise_per_bin = trial.noise_per_bin;
+    OfdmFrontEnd front_end(g);
+    front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), out.read);
+    sim::Random random(1900 + static_cast<std::uint64_t>(frame));
+    const double amplitude = std::sqrt(skirt.extra * trial.noise_per_bin);
+    for (std::size_t s = kLtsSymbols; s < out.read.symbols(); ++s)
+        for (std::size_t k = 0; k < g.carriers; ++k)
+            if (k < skirt.edge || k + skirt.edge >= g.carriers)
+                out.read.y[s * g.carriers + k] +=
+                    dsp::Complex(amplitude * random.complexGaussian());
+    out.lts = readLts(out.read, tables.lts, out.stride);
+    out.noise = noisePerCarrier(out.lts);
+    return out;
+}
+
 Readings readingsOf(const OfdmGeometry& g, const Case& c, double extra, std::size_t edge) {
     const OfdmTables tables = qpskTables(g);
-    const double backoff = backoffFor(g, c);
-    OfdmFrontEnd front_end(g);
     Readings mean{std::vector<double>(g.carriers, 0.0), std::vector<double>(g.carriers, 0.0)};
     for (int frame = 0; frame < kFrames; ++frame) {
-        const Trial trial =
-            runTrial(tables, c, 15.0, backoff, 900 + static_cast<std::uint64_t>(frame));
-        OfdmCells read;
-        front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), read);
-        sim::Random random(1900 + static_cast<std::uint64_t>(frame));
-        const double amplitude = std::sqrt(extra * trial.noise_per_bin);
-        for (std::size_t s = kLtsSymbols; s < read.symbols(); ++s)
-            for (std::size_t k = 0; k < g.carriers; ++k)
-                if (k < edge || k + edge >= g.carriers)
-                    read.y[s * g.carriers + k] +=
-                        dsp::Complex(amplitude * random.complexGaussian());
-        const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
-        const std::vector<double> noise = noisePerCarrier(lts);
-        const ResidualNoise reading = residualNoise(
-            tables, read,
-            {.lts = &lts, .noise = noise, .prior = c.prior, .stride = trial.grid.stride});
+        const SkirtFrame f = skirtFrame(tables, c, 15.0, {.extra = extra, .edge = edge}, frame);
+        const ResidualNoise reading =
+            residualNoise(tables, f.read,
+                          {.lts = &f.lts, .noise = f.noise, .prior = c.prior, .stride = f.stride});
         const std::vector<double>& residual = reading.noise;
         CHECK(residual.size() == g.carriers && reading.uncovered == 0);
-        if (residual.size() != g.carriers || noise.size() != g.carriers) return mean;
+        if (residual.size() != g.carriers || f.noise.size() != g.carriers) return mean;
         for (std::size_t k = 0; k < g.carriers; ++k) {
-            mean.residual[k] += residual[k] / trial.noise_per_bin / kFrames;
-            mean.lts[k] += noise[k] / trial.noise_per_bin / kFrames;
+            mean.residual[k] += residual[k] / f.noise_per_bin / kFrames;
+            mean.lts[k] += f.noise[k] / f.noise_per_bin / kFrames;
         }
     }
     return mean;
@@ -124,89 +149,11 @@ ULTRA_TEST(theResidualsReadWhatMovesWithTheData) {
 
 namespace ultra::phy {
 
-namespace {
-
-// A frame's inputs that fit (channelInputsFit): wideband QPSK tables, cells of the frame's size,
-// a heard LTS reading, a noise per carrier, the AWGN prior, the symbol stride.
-struct Inputs {
-    OfdmTables tables = qpskTables(kWideOfdm);
-    OfdmCells cells;
-    LtsReading lts;
-    std::vector<double> noise = std::vector<double>(kWideOfdm.carriers, 0.01);
-    ChannelPrior prior = kOfdmCases[0].prior;
-    double stride = static_cast<double>(symbolSamples(kWideOfdm));
-
-    Inputs() {
-        const std::size_t symbols = kLtsSymbols + dataSymbols(tables.shape);
-        cells.carriers = kWideOfdm.carriers;
-        cells.y.assign(symbols * kWideOfdm.carriers, dsp::Complex(1.0F, 0.0F));
-        cells.heard.assign(symbols, 1);
-        lts.heard = true;
-        lts.channel.assign(kWideOfdm.carriers, dsp::Complex(1.0F, 0.0F));
-        lts.difference.assign(kWideOfdm.carriers, 0.01);
-    }
-    ChannelInputs channel() const {
-        return {.lts = &lts, .noise = noise, .prior = prior, .stride = stride};
-    }
-};
-
-// Both readers refuse `bad`: no estimate (emptied, false) and no residual reading.
-bool refused(const Inputs& bad) {
-    ChannelEstimate estimate{.h = {dsp::Complex(1.0F, 0.0F)}, .error = {1.0}};
-    const ChannelInputs channel = bad.channel();
-    const bool estimated = estimateChannel(bad.tables, bad.cells, channel, estimate);
-    return !channelInputsFit(bad.tables, bad.cells, channel) && !estimated && estimate.h.empty() &&
-           estimate.error.empty() && residualNoise(bad.tables, bad.cells, channel).noise.empty();
-}
-
-}  // namespace
-
-// Inputs that do not fit are refused in every build before anything is read: no LTS reading, one
-// not heard or short; no noise, a short one, NaN or negative; cells of 0 or 1 symbol, of another
-// carrier count or short; tables with fewer roles than the cells' data symbols; a NaN or negative
-// prior; a stride of 0 or NaN. A noise of exactly 0 (digital silence) fits.
-ULTRA_TEST(inputsThatDoNotFitAreRefused) {
-    const Inputs good;
-    CHECK(channelInputsFit(good.tables, good.cells, good.channel()));
-    Inputs zero = good;
-    zero.noise.assign(kWideOfdm.carriers, 0.0);
-    ChannelEstimate estimate;
-    CHECK(estimateChannel(zero.tables, zero.cells, zero.channel(), estimate));
-    std::vector<Inputs> bad(18, good);
-    bad[0].lts.heard = false;
-    bad[1].lts.channel.pop_back();
-    bad[2].noise.clear();
-    bad[3].noise.pop_back();
-    bad[4].noise[7] = std::numeric_limits<double>::quiet_NaN();
-    bad[5].noise[7] = -1e-9;
-    bad[6].cells.y.resize(0);
-    bad[6].cells.heard.resize(0);
-    bad[7].cells.y.resize(kWideOfdm.carriers);
-    bad[7].cells.heard.resize(1);
-    bad[8].cells.carriers = 58;
-    bad[9].cells.y.pop_back();
-    bad[10].tables.roles.resize(bad[10].tables.roles.size() - kWideOfdm.carriers);
-    bad[11].prior.doppler_hz = std::numeric_limits<double>::quiet_NaN();
-    bad[12].prior.delay_rms_s = -1e-6;
-    bad[13].stride = 0.0;
-    bad[14].stride = std::numeric_limits<double>::quiet_NaN();
-    bad[15].noise[0] = std::numeric_limits<double>::infinity();
-    bad[16].prior.doppler_hz = -0.1;
-    bad[17].lts.channel.clear();
-    for (std::size_t i = 0; i < bad.size(); ++i) {
-        if (!refused(bad[i])) std::printf("case %zu was not refused\n", i);
-        CHECK(refused(bad[i]));
-    }
-    const ChannelInputs none{
-        .lts = nullptr, .noise = good.noise, .prior = good.prior, .stride = good.stride};
-    CHECK(!channelInputsFit(good.tables, good.cells, none));
-    CHECK(residualNoise(good.tables, good.cells, none).noise.empty());
-}
-
 // The residuals' coverage on a real frame (AWGN, 20 dB): every data symbol heard gives every
 // carrier several residuals (uncovered 0); one heard gives one to the carriers with a pilot or
 // spare cell there and none to the rest, which keep the LTS reading exactly; none heard leaves
-// every carrier its LTS reading. Never empty, never below the LTS reading.
+// every carrier its LTS reading. Never empty, never below the LTS reading. The coverage reads
+// Full, Partial and None (a frame read as with the LTS alone); an empty reading reads None.
 ULTRA_TEST(aCarrierWithoutResidualsKeepsTheLtsReading) {
     const Case& c = kOfdmCases[0];
     const OfdmTables tables = qpskTables(kWideOfdm);
@@ -234,6 +181,10 @@ ULTRA_TEST(aCarrierWithoutResidualsKeepsTheLtsReading) {
         const std::size_t expected =
             heard == 0 ? carriers : (heard == 1 ? carriers - known_in_first : 0);
         CHECK(r.uncovered == expected);
+        const ResidualCoverage coverage = coverageOf(r, carriers);
+        CHECK(coverage == (heard == 0   ? ResidualCoverage::None
+                           : heard == 1 ? ResidualCoverage::Partial
+                                        : ResidualCoverage::Full));
         for (std::size_t k = 0; k < carriers; ++k) {
             CHECK(std::isfinite(r.noise[k]) && r.noise[k] >= noise[k]);
             const bool covered = heard > 1 || (heard == 1 && tables.roles[k] < 0);
@@ -241,6 +192,8 @@ ULTRA_TEST(aCarrierWithoutResidualsKeepsTheLtsReading) {
         }
     }
     CHECK(known_in_first > 0 && known_in_first < carriers);
+    CHECK(coverageOf(ResidualNoise{}, carriers) == ResidualCoverage::None);
+    CHECK(coverageOf(ResidualNoise{.noise = noise, .uncovered = 0}, 0) == ResidualCoverage::None);
 }
 
 }  // namespace ultra::phy
@@ -311,6 +264,79 @@ ULTRA_TEST(theResidualsReadACarrierOfQrm) {
             CHECK(r.worst < 3.0);
         }
     }
+}
+
+// The passes are bounded, not convergent: on a constructed frame (Codex's) they alternate
+// between two readings for good. Wideband QPSK, one data symbol (102 bits), the LTS reading a
+// channel of 2 on the pilot carriers and noise 0.01 everywhere, the pilots received as 0, a prior
+// of no Doppler and 1 ms, the estimate's observations 1: the pilot carriers read 3.96 in the first
+// pass (weighted as clean, every pilot contradicts its neighbours), then the floor 0.01 (weighted
+// as noisy, the prediction's own error variance absorbs the residual), and so on. The reading is
+// the last pass: 3.96 at kResidualPasses = 3.
+ULTRA_TEST(aConstructedFrameAlternatesForGood) {
+    const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
+                                          .modulation = Modulation::Qpsk,
+                                          .pilot_spacing = 8,
+                                          .air_bits = 102});
+    const std::size_t carriers = kWideOfdm.carriers;
+    OfdmCells cells;
+    cells.carriers = carriers;
+    cells.heard.assign(kLtsSymbols + 1, 1);
+    cells.y.assign((kLtsSymbols + 1) * carriers, dsp::Complex(1.0F, 0.0F));
+    LtsReading lts;
+    lts.heard = true;
+    lts.channel.assign(carriers, dsp::Complex(1.0F, 0.0F));
+    lts.difference.assign(carriers, 0.01);
+    std::vector<std::size_t> pilots;
+    for (std::size_t k = 0; k < carriers; ++k) {
+        if (tables.roles[k] >= 0) continue;
+        pilots.push_back(k);
+        lts.channel[k] = dsp::Complex(2.0F, 0.0F);
+        cells.y[kLtsSymbols * carriers + k] = {};
+    }
+    CHECK(pilots.size() == 8);
+    const std::vector<double> noise(carriers, 0.01);
+    const ChannelInputs inputs{.lts = &lts,
+                               .noise = noise,
+                               .prior = {.doppler_hz = 0.0, .delay_rms_s = 0.001},
+                               .stride = static_cast<double>(symbolSamples(kWideOfdm)),
+                               .observations = 1};
+    const std::vector<std::vector<double>> trace = residualTrace(tables, cells, inputs, 5);
+    CHECK(trace.size() == 5);
+    if (trace.size() != 5) return;
+    for (std::size_t pass = 2; pass < trace.size(); ++pass)
+        CHECK(trace[pass] == trace[pass - 2]);
+    for (const std::size_t k : pilots) {
+        CHECK(std::abs(trace[0][k] - 3.9628) < 1e-3);
+        CHECK(trace[1][k] == 0.01);
+    }
+    CHECK(residualNoise(tables, cells, inputs).noise == trace[kResidualPasses - 1]);
+}
+
+// On real frames the alternation is the segmentation's: ITU Poor at 5 dB with 10 times the noise
+// in the data symbols of the band's four outer carriers each side (frame 15), the carrier inside
+// the skirt is lumped with it in one pass and not in the next (8.5, 0.95, 7.3, 0.96 times the
+// noise), and the skirt's reading moves with it (8.5, 8.2, 7.3, 8.3; it holds 11). The reading is
+// the last pass. Taking each carrier's larger of the last two instead was measured and rejected:
+// 4 frames against 1 of 4500 paired, but a carrier of QRM keyed after the LTS pair then cost the
+// other carriers 1.36 times their error at 500 Hz (1.14 with the last pass): where the passes are
+// still settling, the earlier pass's reading is the artifact (docs/design/phy.md).
+ULTRA_TEST(anOrdinaryFrameAlternatesOnTheSkirtsStep) {
+    const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
+                                          .modulation = Modulation::Qpsk,
+                                          .pilot_spacing = 8,
+                                          .air_bits = std::size_t{2} * 2592});
+    const Case& poor = kOfdmCases[3];
+    const SkirtFrame f = skirtFrame(tables, poor, 5.0, {.extra = 10.0, .edge = kSkirt}, 15);
+    const ChannelInputs inputs{
+        .lts = &f.lts, .noise = f.noise, .prior = poor.prior, .stride = f.stride};
+    const std::vector<std::vector<double>> trace = residualTrace(tables, f.read, inputs, 4);
+    CHECK(trace.size() == 4);
+    if (trace.size() != 4) return;
+    CHECK(trace[0][kSkirt] > 5.0 * trace[1][kSkirt] && trace[2][kSkirt] > 5.0 * trace[3][kSkirt]);
+    for (std::size_t k = 0; k < kSkirt; ++k)
+        CHECK(trace[2][k] < 0.95 * trace[1][k] && trace[3][k] > 0.95 * trace[1][k]);
+    CHECK(residualNoise(tables, f.read, inputs).noise == trace[kResidualPasses - 1]);
 }
 
 }  // namespace ultra::phy

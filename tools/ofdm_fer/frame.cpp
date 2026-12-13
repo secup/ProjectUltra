@@ -233,7 +233,8 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
         phy::ResidualNoise where_the_data_is = phy::residualNoise(
             tables, cells,
             {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride});
-        if (where_the_data_is.noise.size() == g.carriers) {
+        // A frame the residuals cover nowhere is read as with the LTS alone.
+        if (phy::coverageOf(where_the_data_is, g.carriers) != phy::ResidualCoverage::None) {
             result.residual_read = true;
             result.uncovered = where_the_data_is.uncovered;
             result.residual_rise_db = meanRiseDb(where_the_data_is.noise, noise);

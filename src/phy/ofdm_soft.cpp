@@ -53,7 +53,8 @@ void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
     // Inputs that do not fit the tables (no estimate: estimateChannel refused the frame) leave
     // every cell an erasure. Sizes are divided, not multiplied, so none can wrap.
     if (carriers == 0 || cells.carriers != carriers || cells.symbols() < kLtsSymbols ||
-        cells.y.size() / carriers != cells.symbols() || noise.per_carrier.size() != carriers)
+        cells.y.size() % carriers != 0 || cells.y.size() / carriers != cells.symbols() ||
+        noise.per_carrier.size() != carriers)
         return;
     const std::size_t symbols = cells.symbols() - kLtsSymbols;
     if (tables.roles.size() / carriers < symbols || estimate.h.size() / carriers != symbols ||

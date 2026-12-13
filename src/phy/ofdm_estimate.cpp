@@ -282,24 +282,6 @@ Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const Channel
 
 }  // namespace
 
-bool channelInputsFit(const OfdmTables& tables, const OfdmCells& cells,
-                      const ChannelInputs& inputs) {
-    const std::size_t carriers = tables.shape.geometry.carriers;
-    if (carriers == 0 || cells.carriers != carriers || cells.symbols() < kLtsSymbols) return false;
-    // Divided, not multiplied, so no size can wrap.
-    if (cells.y.size() % carriers != 0 || cells.y.size() / carriers != cells.symbols())
-        return false;
-    if (tables.roles.size() / carriers < cells.symbols() - kLtsSymbols) return false;
-    const LtsReading* lts = inputs.lts;
-    if (lts == nullptr || !lts->heard || lts->channel.size() != carriers) return false;
-    if (inputs.noise.size() != carriers) return false;
-    for (const double n : inputs.noise)
-        if (!std::isfinite(n) || n < 0.0) return false;
-    const ChannelPrior& p = inputs.prior;
-    return std::isfinite(p.doppler_hz) && p.doppler_hz >= 0.0 && std::isfinite(p.delay_rms_s) &&
-           p.delay_rms_s >= 0.0 && std::isfinite(inputs.stride) && inputs.stride > 0.0;
-}
-
 namespace {
 
 // One pass of the residual reading: the residuals with inputs.noise weighting the estimate's
@@ -360,6 +342,23 @@ ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
         if (same) break;
     }
     return out;
+}
+
+std::vector<std::vector<double>> residualTrace(const OfdmTables& tables, const OfdmCells& cells,
+                                               const ChannelInputs& inputs, int passes) {
+    std::vector<std::vector<double>> trace;
+    if (!channelInputsFit(tables, cells, inputs) || passes < 1) return trace;
+    trace.reserve(static_cast<std::size_t>(passes));  // weights views the last: no reallocation
+    std::span<const double> weights = inputs.noise;
+    for (int pass = 0; pass < passes; ++pass) {
+        ChannelInputs again = inputs;
+        again.noise = weights;
+        ResidualNoise next = residualPass(tables, cells, again, inputs.noise);
+        if (next.noise.empty()) return {};
+        trace.push_back(std::move(next.noise));
+        weights = trace.back();
+    }
+    return trace;
 }
 
 bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
