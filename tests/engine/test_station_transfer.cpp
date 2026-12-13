@@ -119,8 +119,8 @@ struct Air {
 };
 
 // Runs both from where `air` left them until `done` holds with both settled, or `seconds` pass;
-// returns the seconds this run took. `level`: the noise's RMS at each capture, the peer heard at
-// kPathGain.
+// returns the seconds this run took, or -1 if it never completed. `level`: the noise's RMS at each
+// capture, the peer heard at kPathGain.
 template <typename Done>
 double runUntil(Station& a, Station& b, Air& air, double seconds, double level, Done done) {
     const SampleTime start = air.at;
@@ -135,7 +135,7 @@ double runUntil(Station& a, Station& b, Air& air, double seconds, double level, 
         if (done() && a.core.settled() && b.core.settled())
             return static_cast<double>(air.at - start) / 48000.0;
     }
-    return seconds;
+    return -1.0;
 }
 
 // One transfer: until A's ends and B's call is down.
@@ -165,23 +165,25 @@ ULTRA_TEST(aFileCrossesACleanChannel) {
     // A hung up once its file was acknowledged: B's call ends on A's Disconnect, well before its
     // link-lost timer could (180 s), and a received file is never a failure.
     CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
-    CHECK(took < 120.0);
+    CHECK(took > 0.0 && took < 120.0);
 }
 
-ULTRA_TEST(aFileCrossesANoisyChannelOnTheBottomRung) {
-    // Noise that holds the rate on 16-FSK, small bursts (an occasional frame lost): the file goes
-    // over many turns and still arrives whole. Seeds 1-6 all pass at this level; at 1.5x
-    // it the handshake itself fails. Loss and resends have their own test.
+ULTRA_TEST(aFileCrossesANoisyChannel) {
+    // Delivery under noise (Codex on 0ae149fa: elapsed time is no proxy for the rung, so none is
+    // claimed here): at this level the rate stays on 16-FSK and an occasional frame is lost, the
+    // file goes over many turns, arrives whole, and both calls end cleanly. Seeds 1-6 passed at
+    // this level when it was chosen; at 1.5x it the handshake itself fails.
     for (std::uint64_t seed = 1; seed <= 3; ++seed) {
         Station a(settingsFor("VE2ABC", seed));
         Station b(settingsFor("W1AW", seed + 10));
         const std::vector<std::uint8_t> file = fileOf(400, seed);  // 8 frames
         CHECK(a.core.sendFile(file));
         CHECK(a.core.call(callsignOf("W1AW")));
-        const double took = run(a, b, 900.0, kNoisy, seed);
-        CHECK(took > 120.0);  // the clean channel's 8 frames take about a minute
-        CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
-        CHECK(!b.saw(StationEventKind::TransferFailed));
+        CHECK(run(a, b, 900.0, kNoisy, seed) > 0.0);  // both ended and settled
+        CHECK(a.count(StationEventKind::FileSent) == 1 && !a.saw(StationEventKind::TransferFailed));
+        CHECK(a.saw(StationEventKind::Disconnected));
+        CHECK(b.count(StationEventKind::FileReceived) == 1);
+        CHECK(!b.saw(StationEventKind::TransferFailed) && b.saw(StationEventKind::Disconnected));
         std::vector<std::uint8_t> received;
         CHECK(b.core.takeFile(received) && received == file);
     }
