@@ -556,8 +556,10 @@ Equal seeds alone do not align the fade and the noise. The filter, peak control,
 estimate, window rule, code and CRC are the same in both. Every transmission is counted once:
 misses, wrong locks, decode failures and wrong accepts (scored by the true bits); false events (an
 event where nothing was sent) are reported apart. 200 frames a point at least, refined near the
-crossing; no pass by extrapolation; the intervals resample whole seeds' histories across the sweep
-(`tools/ofdm_fer/paired_outcomes.py`). The budget, an engineering target: the 50 % FER point's
+crossing; no pass by extrapolation. The gate is in dB: each resample of whole seeds' histories
+across the sweep refits both arms' 50 % crossings, and the bound is taken on their difference
+(`paired_outcomes.py`'s decode-rate interval, in points, cannot carry a dB gate; the crossing fit
+is a tool of its own, built with the gate). The budget, an engineering target: the 50 % FER point's
 paired shift has a one-sided 95 % upper bound of +0.5 dB per rung and geometry on Good and
 Moderate; AWGN, Poor and a low-FER point are reported. M4 must still meet v1's anchors through rx,
 each with its provenance and its scale: v1's in-band average SNR to per-carrier Es/N0 is
