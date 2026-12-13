@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <limits>
 
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
@@ -38,23 +39,25 @@ double carrierOverChannelDb(Modulation modulation) {
         case Modulation::Dqpsk:
             return 5.56;
         default:
-            assert(false && "no robust data modulation");
-            return 0.0;
+            return std::numeric_limits<double>::quiet_NaN();
     }
 }
 
 double decodeOdds(const FrameReading& frame, RungCode target) {
+    // Both rungs robust, in every build: an OFDM reading carried to a robust rung would read its
+    // carrier SNR through no offset (Codex on 8563f647), and the other way has no curve.
+    if (!robustCurves(frame.rung)) return 0.0;
+    const std::optional<RobustCurves> curves = robustCurves(target);
+    if (!curves) return 0.0;
     const Rung* source = rungOfCode(frame.rung);
     const Rung* aim = rungOfCode(target);
-    const std::optional<RobustCurves> curves = robustCurves(target);
-    assert(source != nullptr && aim != nullptr && curves);
-    // A release build keeps no assert: a rung or curve missing gives no odds, never a read
-    // through null.
-    if (source == nullptr || aim == nullptr || !curves) return 0.0;
+    assert(source != nullptr && aim != nullptr);  // every robust rung is in the catalog
+    if (source == nullptr || aim == nullptr) return 0.0;
     if (source->modulation == aim->modulation) return curves->information.at(frame.bit_information);
-    if (!std::isfinite(frame.carrier_snr_db)) return 0.0;
     const double carrier = frame.carrier_snr_db - carrierOverChannelDb(source->modulation) +
                            carrierOverChannelDb(aim->modulation);
+    // No carrier SNR (no payload symbol heard), or a modulation with no offset: no odds.
+    if (!std::isfinite(carrier)) return 0.0;
     return curves->carrier_snr_db.at(carrier);
 }
 

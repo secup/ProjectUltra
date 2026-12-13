@@ -68,6 +68,21 @@ ULTRA_TEST(anotherModulationReadsTheCarrierSnrThroughBothOffsets) {
     CHECK(decodeOdds(readAt(2, 0.9, kNone), RungCode{3}) == 0.0);
 }
 
+// Only a pair of robust rungs has odds, in every build: a reading or a target off the robust
+// ladder (an OFDM rung, a code no rung has) gives 0, however good the reading. An OFDM QPSK
+// reading at 0 dB carried to 16-FSK through no offset would read 17.2 dB there, all but certain.
+ULTRA_TEST(onlyARobustPairHasOdds) {
+    const FrameReading good = readAt(1, 0.9, 20.0);
+    CHECK(decodeOdds(good, RungCode{2}) > 0.99);
+    for (const std::uint8_t code :
+         {std::uint8_t{4}, std::uint8_t{13}, std::uint8_t{0}, std::uint8_t{200}}) {
+        CHECK(decodeOdds(readAt(code, 0.9, 0.0), RungCode{1}) == 0.0);
+        CHECK(decodeOdds(readAt(code, 0.9, 30.0), RungCode{3}) == 0.0);
+        CHECK(decodeOdds(good, RungCode{code}) == 0.0);
+    }
+    CHECK(std::isnan(carrierOverChannelDb(Modulation::Qpsk)));
+}
+
 // Each curve rises from nothing to certain within 5 widths of its x50, and every code's
 // threshold in bit information lies above its rate (the channel coding theorem); only the robust
 // rungs have curves.
