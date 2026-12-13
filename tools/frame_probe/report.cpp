@@ -99,10 +99,21 @@ void printOrders(std::ostream& out, const std::array<OrderTally, 2>& orders,
                     : "chirp order: no decoded frame to place the recording's frames by\n");
         return;
     }
+    if (alignment.fitted > 0)
+        out << std::format(
+            "recording clock: {:+.1f} ppm against the player's, fitted to {} "
+            "decoded frames\n",
+            (alignment.ratio - 1.0) * 1e6, alignment.fitted);
     out << std::format(
         "chirps placed: {} at a played frame, {} near none, {} second at one; played frames "
         "with no chirp: {} of {}\n",
         played - matches.missed, matches.outside, matches.second, matches.missed, played);
+    if (matches.decoded_outside > 0)
+        out << std::format(
+            "ALIGNMENT-LIMITED: {} decoded frames lie near no played frame's place (too few "
+            "decoded to fit the recording's clock, or a slope beyond {:.0f} ppm): the counts "
+            "above are the alignment's, not the receiver's\n",
+            matches.decoded_outside, kMaxClockOffsetPpm);
     for (const sync::ChirpOrder order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
         const OrderTally& t = orders[order == sync::ChirpOrder::DownUp ? 1 : 0];
         if (t.found == 0) continue;
@@ -177,8 +188,7 @@ std::size_t printReport(std::ostream& out, const std::vector<PlannedFrame>& plan
     std::size_t failed = 0;
     std::vector<bool> seen(plan.size(), false);
     const Alignment alignment = alignmentOf(played, plan, events);
-    const Matches matches =
-        alignment.offset ? matchEvents(events, played, *alignment.offset) : Matches{};
+    const Matches matches = alignment.offset ? matchEvents(events, played, alignment) : Matches{};
     std::array<OrderTally, 2> orders{};
     for (std::size_t e = 0; e < events.size(); ++e) {
         const rx::RxEvent& event = events[e];

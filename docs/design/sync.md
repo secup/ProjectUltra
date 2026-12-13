@@ -123,7 +123,7 @@ at S = -6 to -16 dB (step 2) with K = 21-28, and `--repeats 6` at S = -4 to -12 
 (2880 frames played). Each chirp found is matched one to one to the frame played there: 2610
 placed, none near no frame, none second at a frame, 270 played frames with no chirp found. Every
 one of the 2610 was read in its sent order, 1729 of them frames no shape decoded. No misread in
-1729 bounds the misread rate under 0.17 % (one-sided 95 %, 1 - 0.05^(1/1729)) if the frames are
+1729 bounds the misread rate below 0.18 % (one-sided 95 %, 1 - 0.05^(1/1729)) if the frames are
 independent; within a sweep each seed's channel and noise repeat across the levels, so they are
 not quite. With
 each shape sent in both orders, the orders decode alike (of 144 a point, UpDown / DownUp: -4 dB

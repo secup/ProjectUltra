@@ -31,15 +31,20 @@ the same plan, so the reader knows every frame that was sent.
   recording is placed by the offset most decoded frames agree on (`sim` knows it), each decoded
   frame voting once per copy of its planned frame; when another offset has as many votes
   (identical copies, one decoded of each) the place is ambiguous, said so, and no chirp is
-  placed. A chirp within 0.25 s of a frame's place claims the nearest, and of two at one frame the
-  nearer keeps it. The report counts every chirp once (placed, near no frame, or second at a
-  frame) and every played frame no chirp took, then each order sent against the order read, of all
-  chirps placed and of those no shape decoded: `--gap-s`, `--copies` and `--order` must be the
-  player's.
+  placed. A recording's clock is not the player's (at 200 ppm a frame 25 minutes in lies 300 ms
+  from its place at ratio 1), so from the vote the line is fitted (least squares) to the decoded
+  frames within 0.25 s of it, again while that takes in more, a slope beyond 1000 ppm refused; the
+  report prints the fitted clock. A chirp within 0.25 s of a frame's place on that line claims the
+  nearest, and of two at one frame the nearer keeps it. The report counts every chirp once
+  (placed, near no frame, or second at a frame) and every played frame no chirp took, says
+  ALIGNMENT-LIMITED when a decoded frame lies near no place (the alignment's failure, not the
+  receiver's), then each order sent against the order read, of all chirps placed and of those no
+  shape decoded: `--gap-s`, `--copies` and `--order` must be the player's.
 - **`frame_probe self-test`** (CTest `frame_probe_self_test`): two chirps near one frame and none
   near another give one placed, one second and one miss, and a chirp near no frame is counted;
   identical copies with one decoded leave the place ambiguous, both decoded agree on the truth,
-  and a known offset is taken as it is.
+  and a known offset is taken as it is; a 200 ppm recording with frames at 2, 8, 14 and 1502 s is
+  fitted and all four placed, and a 1 % slope is refused, its far frame counted the alignment's.
 - **`frame_probe sim --snr-db S`** sends the plan through the channel server (`sim::Air`: a keyed
   radio, its ALC and PA, the path with `--fading`, `--dial-hz` and `--clock-ppm`, the receiving
   radio and card) and reads the recording: the prediction a real path is compared with. `--out`

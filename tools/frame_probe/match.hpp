@@ -18,32 +18,44 @@ namespace ultra::probe {
 inline constexpr double kMatchToleranceS = 0.25;
 // Decoded frames agree on the recording's offset within this (a sound card's drift over a probe).
 inline constexpr double kOffsetAgreementS = 0.1;
+// A sound card's clock is within this of its nominal rate (cards run within tens of ppm): a line
+// through the decoded frames steeper than this is a mismatch, never a clock.
+inline constexpr double kMaxClockOffsetPpm = 1000.0;
 
 // The plan's frame a decoded block is, or the plan's size if none.
 std::size_t planIndex(const std::vector<PlannedFrame>& plan, const rx::RxEvent& event);
 
-// The recording's offset from the played audio: the truth's when the probe knows it, else the one
-// most decoded frames agree on, each decoded frame voting once for each copy of its planned frame.
-// When another offset has as many votes (identical copies, one decoded of each), the recording's
-// place is ambiguous and no offset is taken: a tie is never broken by the order of the votes.
+// Where played sample k lands in the recording, ratio * k + offset: the truth's when the probe
+// knows it. Else the offset most decoded frames agree on at ratio 1, each decoded frame voting once
+// for each copy of its planned frame; when another offset has as many votes (identical copies, one
+// decoded of each), the recording's place is ambiguous and no offset is taken: a tie is never
+// broken by the order of the votes. From the vote on, the line is fitted (least squares) to the
+// decoded frames within kMatchToleranceS of it, again while that takes in more of them, a slope
+// beyond kMaxClockOffsetPpm refused: a recording's clock is not the player's, and at 200 ppm a
+// frame 25 minutes in lies 300 ms from its place at ratio 1.
 struct Alignment {
     std::optional<double> offset;
+    double ratio = 1.0;
     bool ambiguous = false;
+    std::size_t fitted = 0;  // the decoded frames the line was fitted to (0: the truth's, or none)
 };
 Alignment alignmentOf(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
                       const std::vector<rx::RxEvent>& events);
 
-// Each event's played frame, one to one: an event within kMatchToleranceS of a frame's expected
-// place claims the nearest such frame, and of two events at one frame the nearer keeps it. Every
-// event is counted once: matched, near no frame, or second at a frame; every played frame no event
-// took is a miss.
+// Each event's played frame, one to one: an event within kMatchToleranceS of a frame's place on
+// the alignment's line claims the nearest such frame, and of two events at one frame the nearer
+// keeps it. Every event is counted once: matched, near no frame, or second at a frame; every played
+// frame no event took is a miss. A decoded frame is a frame that was played, so one near none is
+// the alignment's failure, not the receiver's: counted apart, and the report says its counts are
+// limited by the alignment.
 struct Matches {
     std::vector<std::optional<std::size_t>> frame_of_event;
-    std::size_t outside = 0;  // events near no played frame
-    std::size_t second = 0;   // events at a frame a nearer event took
-    std::size_t missed = 0;   // played frames no event took
+    std::size_t outside = 0;          // events near no played frame
+    std::size_t decoded_outside = 0;  // of those, decoded frames: the alignment's limit
+    std::size_t second = 0;           // events at a frame a nearer event took
+    std::size_t missed = 0;           // played frames no event took
 };
 Matches matchEvents(const std::vector<rx::RxEvent>& events, const PlayedTimes& played,
-                    double offset);
+                    const Alignment& alignment);
 
 }  // namespace ultra::probe
