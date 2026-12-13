@@ -160,11 +160,11 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     if (!listOn(impl->context, listed, error)) return nullptr;
     // The system default by its id when none is named: the station's sample clock is one device's,
     // so the backend must never move it to another (it stops instead, a loss the station sees).
-    const auto defaultOf = [](const std::vector<ma_device_info>& infos) {
+    const auto default_of = [](const std::vector<ma_device_info>& infos) {
         return !infos.empty() && infos.front().isDefault != 0 ? &infos.front() : nullptr;
     };
-    const ma_device_info* capture = defaultOf(listed.capture);
-    const ma_device_info* playback = defaultOf(listed.playback);
+    const ma_device_info* capture = default_of(listed.capture);
+    const ma_device_info* playback = default_of(listed.playback);
     if (!config.capture.empty()) {
         const auto at = pickCardDevice(namesOf(listed.capture), config.capture, error);
         if (!at) return nullptr;
