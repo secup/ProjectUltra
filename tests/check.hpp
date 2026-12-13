@@ -47,10 +47,15 @@ inline void fail(const char* file, int line, const std::string& what) {
     std::fprintf(stderr, "%s:%d: FAILED: %s\n", file, line, what.c_str());
 }
 
-inline int runAll() {
+// Runs the registered tests whose index is `shard` modulo `shards` (all of them by default):
+// ctest runs a slow module's shards in parallel (tests/CMakeLists.txt).
+inline int runAll(int shard = 0, int shards = 1) {
     const Registry& all = registry();
     int count = 0;
-    for (const Case* c = all.first; c != nullptr; c = c->next, ++count) {
+    int index = 0;
+    for (const Case* c = all.first; c != nullptr; c = c->next) {
+        if (index++ % shards != shard) continue;
+        ++count;
         const int before = all.failures;
         c->run();
         std::printf("%s %s\n", all.failures == before ? "PASS" : "FAIL", c->name);
