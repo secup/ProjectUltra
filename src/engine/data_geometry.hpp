@@ -35,8 +35,13 @@ SampleTime fullBurstSamples(RungCode rung);
 // The receiver's expectation of a burst at `rung`: its data shape and window.
 rx::BurstExpectation burstExpectation(RungCode rung);
 
-// rate's FullRate: a full burst's payload bits over one turn (the burst, the ACK's reply gap, the
-// ACK, the next burst's reply gap), in bits per second, with the call's announced deaf-afters.
-double fullRateBps(RungCode rung, const link::PeerTiming& timing);
+// rate's FullRate: a full burst's payload bits over one turn, in bits per second. A turn is the
+// burst, then the later of two waits that overlap (Codex on v2-engine-data): the ACK sender ready
+// for the next burst (the data sender's deaf-after and the guard, the rendered ACK, its own
+// deaf-after and the guard), and the data sender's decision (an ACK's sync may start anywhere in
+// its window, so the decision waits for the latest one's end; rx's decision lag, a few ms, is
+// left out). Deaf-afters as announced: `sender` the data sender's, `acker` the ACK sender's.
+SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after);
+double fullRateBps(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after);
 
 }  // namespace ultra::engine

@@ -37,7 +37,10 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       // equal, an error of about 160 samples at 200 ppm, inside the reply guard).
       commander_(setup.first_rung, [](RungCode rung) { return fullBurstSamples(rung); }),
       rate_(setup.first_rung,
-            [timing = timing_](RungCode rung) { return fullRateBps(rung, timing); }) {
+            // rate runs here, at the ACK sender: the peer sends the data.
+            [timing = timing_](RungCode rung) {
+                return fullRateBps(rung, timing.peer_deaf_after, timing.my_deaf_after);
+            }) {
     assert(setup.role == session::CallRole::Answerer);
 }
 
@@ -90,6 +93,10 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
     const std::optional<SampleTime> end =
         commander_.burst(chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp,
                          decoded ? read_at : std::nullopt);
+    // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of
+    // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
+    // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
+    if (!end) return std::nullopt;
     // rate weighs the burst at the rung its events were read at, not the commander's (Mac on #141).
     std::vector<rate::FrameReading> readings;
     for (std::size_t i = 0; i < events.size(); ++i) {
@@ -99,7 +106,6 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
         readings.push_back(*reading);
     }
     commander_.want(rate_.burst(*read_at, readings));
-    if (!end) return std::nullopt;
     const link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
     return AckJob{.word = plan.word, .key = ack_key_, .not_before = plan.not_before};

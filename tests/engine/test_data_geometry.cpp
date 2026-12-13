@@ -54,13 +54,21 @@ ULTRA_TEST(theLengthIsTheRenderedBurstsLength) {
     }
 }
 
-ULTRA_TEST(theFullRateIsTheWindowsPayloadOverOneTurn) {
-    const link::PeerTiming timing{.my_deaf_after = 4800, .peer_deaf_after = 9600};
-    // Rung 1: 53 payload bytes over its burst, two reply gaps (deaf-after + the 480 guard) and the
-    // ACK.
-    const double turn = 550144.0 + 4800 + 9600 + 2 * 480.0 + tx::renderedAckSamples();
-    CHECK(engine::fullRateBps(kRung1, timing) > 0.0);
-    CHECK(std::abs(engine::fullRateBps(kRung1, timing) - 53 * 8 * 48000.0 / turn) < 1e-9);
-    CHECK(engine::fullRateBps(kRung3, timing) > engine::fullRateBps(kRung2, timing));
-    CHECK(engine::fullRateBps(kRung2, timing) > engine::fullRateBps(kRung1, timing));
+ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
+    // Codex on v2-engine-data: the sender cannot key its next burst before it has decided the ACK,
+    // and an ACK's sync may start as late as its window allows. The two waits overlap.
+    constexpr SampleTime kSender = 4800;
+    constexpr SampleTime kAcker = 9600;
+    const SampleTime ready = kSender + 480 + tx::renderedAckSamples() + kAcker + 480;
+    const SampleTime decided = kSender + 2 * 480 + 72000 +
+                               static_cast<SampleTime>(tx::kAckLeadSamples) + (tx::ackEndOfSync(0));
+    CHECK(ready == 91136 && decided == 153536);
+    CHECK(engine::turnSamples(kRung1, kSender, kAcker) == 550144 + decided);
+    // Reversed, the sender's longer deaf-after delays both.
+    CHECK(engine::turnSamples(kRung1, kAcker, kSender) == 550144 + decided + kAcker - kSender);
+    const double rate = engine::fullRateBps(kRung1, kSender, kAcker);
+    CHECK(std::abs(rate - 53 * 8 * 48000.0 / static_cast<double>(550144 + decided)) < 1e-9);
+    CHECK(engine::fullRateBps(kRung3, kSender, kAcker) >
+          engine::fullRateBps(kRung2, kSender, kAcker));
+    CHECK(engine::fullRateBps(kRung2, kSender, kAcker) > rate);
 }

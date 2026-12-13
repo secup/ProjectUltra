@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include "check.hpp"
@@ -74,6 +75,10 @@ rx::AckEvent ackEventOf(const wire::AckWord& word, SampleTime sync_start) {
     event.start = sync_start;
     return event;
 }
+
+// SenderTurns holds a reference into the sender: it is built in place, never moved.
+static_assert(!std::is_move_constructible_v<engine::DataSender> &&
+              !std::is_move_assignable_v<engine::DataSender>);
 
 }  // namespace
 

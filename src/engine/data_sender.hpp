@@ -25,6 +25,13 @@ class DataSender {
     // `setup`: the caller's DataSetup; `me`: this station. The file goes in one transfer.
     DataSender(const session::DataSetup& setup, wire::StationHash me,
                std::span<const std::uint8_t> file);
+    // SenderTurns holds a reference to arq_: a moved sender would plan against the source's
+    // queue (Codex on v2-engine-data). Built in place.
+    DataSender(const DataSender&) = delete;
+    DataSender& operator=(const DataSender&) = delete;
+    DataSender(DataSender&&) = delete;
+    DataSender& operator=(DataSender&&) = delete;
+    ~DataSender() = default;
 
     // The next burst's job, keyed no earlier than `now` nor before the peer hears again; nullopt
     // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'

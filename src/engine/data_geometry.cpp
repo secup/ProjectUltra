@@ -1,9 +1,11 @@
 #include "engine/data_geometry.hpp"
 
+#include <algorithm>
 #include <cassert>
 
 #include "base/units.hpp"
 #include "link/arq.hpp"
+#include "link/turn_timing.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
@@ -50,13 +52,20 @@ rx::BurstExpectation burstExpectation(RungCode rung) {
     return {.member = rx::robustDataShape(robustRung(rung)), .members = dataWindow(rung)};
 }
 
-double fullRateBps(RungCode rung, const link::PeerTiming& timing) {
+SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
+    const SampleTime acker_ready = sender_deaf_after + wire::kReplyGuard +
+                                   tx::renderedAckSamples() + acker_deaf_after + wire::kReplyGuard;
+    const link::ReplyWindow window = link::replyWindow(0, sender_deaf_after);
+    const SampleTime decided = tx::ackEndOfSync(tx::ackSyncOfAudioStart(window.latest));
+    return fullBurstSamples(rung) + std::max(acker_ready, decided);
+}
+
+double fullRateBps(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
     constexpr std::size_t kPayloadBits =
         wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)) * 8;
-    const SampleTime turn = fullBurstSamples(rung) + timing.my_deaf_after + wire::kReplyGuard +
-                            tx::renderedAckSamples() + timing.peer_deaf_after + wire::kReplyGuard;
     const double bits = static_cast<double>(dataWindow(rung) * kPayloadBits);
-    return bits * kSampleRateHz / static_cast<double>(turn);
+    return bits * kSampleRateHz /
+           static_cast<double>(turnSamples(rung, sender_deaf_after, acker_deaf_after));
 }
 
 }  // namespace ultra::engine

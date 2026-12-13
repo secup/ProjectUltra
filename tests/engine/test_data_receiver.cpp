@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "check.hpp"
@@ -49,9 +50,11 @@ std::vector<std::uint8_t> dataBlock(std::uint16_t seq, std::span<const std::uint
     return block;
 }
 
-// A rung-1 burst's one event (W 1: member 0 is its last), its chirp at stream sample `start`.
-rx::RxEvent rung1Event(SampleTime start, std::optional<std::vector<std::uint8_t>> block) {
-    const rx::RobustShape shape = rx::robustDataShape(*rungOfCode(RungCode{1}));
+// A burst's one event at `rung`'s shape (W 1 at rung 1: member 0 is its last), its chirp at
+// stream sample `start`.
+rx::RxEvent eventAt(RungCode rung, SampleTime start,
+                    std::optional<std::vector<std::uint8_t>> block) {
+    const rx::RobustShape shape = rx::robustDataShape(*rungOfCode(rung));
     rx::RxEvent event{};
     event.kind = block ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
     event.modulation = shape.modulation;
@@ -63,6 +66,10 @@ rx::RxEvent rung1Event(SampleTime start, std::optional<std::vector<std::uint8_t>
     event.evidence.carrier_snr_db = block ? 6.0 : -3.0;
     event.last = true;
     return event;
+}
+
+rx::RxEvent rung1Event(SampleTime start, std::optional<std::vector<std::uint8_t>> block) {
+    return eventAt(RungCode{1}, start, std::move(block));
 }
 
 }  // namespace
@@ -144,4 +151,25 @@ ULTRA_TEST(aControlFrameIsNotData) {
     control.code = tx::controlCode(Modulation::Fsk16, wire::kShortContentBytes);
     CHECK(!engine::DataReceiver::isData(control));
     CHECK(engine::DataReceiver::isData(rung1Event(0, std::nullopt)));
+}
+
+ULTRA_TEST(aFailedFrameNoMarkNamedTeachesNothing) {
+    // Codex on v2-engine-data: at rung 1 with nothing on the other mark, a DownUp chirp whose
+    // frame nothing decoded names no burst; rx reported it at its best guess, rung 3's shape. Fed
+    // to rate it read as a down step 3 -> 2, an up step 1 -> 2 to the commander, which the next
+    // real ACK then carried. It is no burst: no ACK, and nothing reaches rate or the commander.
+    engine::DataReceiver stray(answererSetup(), kB);
+    engine::DataReceiver clean(answererSetup(), kB);
+    rx::RxEvent lone = eventAt(RungCode{3}, 1000000, std::nullopt);
+    lone.evidence.chirp_order = sync::ChirpOrder::DownUp;
+    lone.evidence.bit_information = 0.10;
+    lone.evidence.carrier_snr_db = 0.0;
+    const engine::DataOutcome ignored = stray.event(lone, kLatency);
+    CHECK(!ignored.ack.has_value() && !ignored.evidence && !ignored.expectation_changed);
+    const engine::DataOutcome after = stray.event(rung1Event(3000000, std::nullopt), kLatency);
+    const engine::DataOutcome alone = clean.event(rung1Event(3000000, std::nullopt), kLatency);
+    CHECK(after.ack.has_value() && alone.ack.has_value());
+    if (!after.ack || !alone.ack) return;
+    CHECK(after.ack->word == alone.ack->word);
+    CHECK(after.ack->word.rung == kNoRung);  // no climb without a carried burst
 }
