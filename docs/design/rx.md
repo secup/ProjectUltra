@@ -479,10 +479,10 @@ SNR), and phy.md's TX-side ratio of data to LTS power is not available to a remo
 geometry into one validated `phy::OfdmShape` (`phy::ofdmShape(geometry, rung, air_bits)`, the
 same call link, tx and phy size and build with), so the pilot spacing comes from the rung, never
 from a reverse lookup of the modulation, the code or a length. One validation point refuses a
-rung, geometry and code that do not fit together, and it checks the whole `CodeSpec` (information
-and coded lengths) against the rung's code, not only the frame's physical size
-(`ofdm_frame.cpp` today checks the size alone). A test resolves all ten OFDM rungs on both
-geometries and pins each shape.
+rung, geometry and code that do not fit together: `phy::ofdmShape` checks the geometry, the rung
+and the air length (`ofdm_frame.cpp`), and rx's resolution checks the rest of the `CodeSpec`, the
+information length, against the rung's code. A test resolves all ten OFDM rungs on both
+geometries and pins each shape, and refuses a wrong information length with a valid air length.
 
 **The steps** (SPEC, The receiver pipeline), each one function:
 
@@ -495,8 +495,12 @@ geometries and pins each shape.
    detection's fraction. The start plus 2 D alone misses it by -1.5 D (rho - 1): -8.64 samples
    wideband and -15.84 at 500 Hz at +200 ppm, which no stride scaling removes. With the ratio
    known the origin is exact; cold (rho taken as 1) that bias remains, and its test states it
-   against the CP. The robust frames' `frameFirst` (`robust_receiver.cpp`) takes the same term.
-   `stride` is the symbol times the clock ratio. The window's advance is SPEC's rule (FFT
+   against the CP. Two coordinates stay apart: the chirp's (its start, where the chirp's meter
+   reads) and the payload's origin. The robust frames' `frameFirst` (`robust_receiver.cpp`) takes
+   no ratio today, and its caller finds the chirp's meter by subtracting two nominal spacings from
+   it; it will take the same payload term, with the chirp's coordinate passed explicitly, so the
+   meter does not move (adding the term to the payload's origin alone would move it 8.64 samples
+   wideband at +200 ppm). `stride` is the symbol times the clock ratio. The window's advance is SPEC's rule (FFT
    window), a few samples (4) into the CP, never past half of what the design delay (2 ms, 96
    samples) leaves free, min(4, max(0, (CP - 96) / 2)): 0 wideband, 4 at 500 Hz, on every read.
    It never moves `first`, the event's end or a member's place. phy's reader takes the advance
@@ -507,9 +511,12 @@ geometries and pins each shape.
    500 Hz FER tables (taken at 48). A centre returns only as a SPEC change, if it measures a win.
    Never re-sliced (SPEC, Sound-card drift).
 3. **Demodulate** at the chirp's CFO: `OfdmFrontEnd::read`, then `readLts` (the LTS probe). The
-   residual r is usable only when both LTS symbols were heard and r and its standard error are
-   finite with the error above 0 (a zero phasor sum reads a finite 0 with nothing behind it); it
-   is unambiguous within +-1/(2 T) (21.4 Hz wideband, 10.7 Hz at 500 Hz) at the nominal stride,
+   rotation's validity is carried apart from its uncertainty (`LtsReading`, `ofdm_rx.hpp`): r is
+   valid when both LTS symbols were heard and the pair's resultant is nonzero (a cancelling sum
+   has no angle); its standard error is finite and may be 0 (a perfectly coherent pair, or
+   roundoff clamped to 0, has a well-defined angle and no scatter). Today `ofdm_front_end.cpp`
+   returns error 0 for both a cancelling sum and a coherent pair; M4's code separates them, and
+   validity never rests on the error's sign. r is unambiguous within +-1/(2 T) (21.4 Hz wideband, 10.7 Hz at 500 Hz) at the nominal stride,
    which bounds the residual's wrap, not a false lock (a wrong chirp is counted as a wrong lock by
    the sync cost). The chirp's CFO is a fresh, uncertified prior (M4 has no certified one:
    certified steps are M5's tracker). SPEC's rule (CFO tracking) holds as written: r is applied
@@ -518,10 +525,12 @@ geometries and pins each shape.
    is a hypothesis for the retry (6) alone. B is sync's, derived once for both geometries
    (`sync::phantomBoundHz(geometry)`, added with M4's code): tau k / 2 at the design delay
    (2 ms) and the chirp's sweep rate k, 4.8 Hz wideband (2400 Hz in 0.5 s) and 0.5 Hz at 500 Hz
-   (500 Hz in 1 s). SPEC's 4.9 Hz is the same term as v1 read it from the chirp's
-   autocorrelation; sync.md's 5.8 Hz is a different quantity, the chirp CFO's error on fading
-   (the phantom plus the paths' Doppler) that the detector's test allows, and sync's PR states
-   both from the one derivation. The 3 sigma test's 0.27 % is its rate on AWGN alone; how often
+   (500 Hz in 1 s). SPEC's 4.9 Hz is v1's reading of the term from the chirp's autocorrelation;
+   sync's PR records what reconciles it with 4.8 (the ramps, the autocorrelation's own width) and
+   its tests pin each bound with r equal to it (applied) and the next value above (not).
+   sync.md's 5.8 Hz is a different quantity, the chirp CFO's error on fading (the phantom plus
+   the paths' Doppler) that the detector's test allows, and sync's PR states both from the one
+   derivation. The 3 sigma test's 0.27 % is its nominal Gaussian tail; how often
    the rule applies a wrong r on fading is measured (Good, Moderate, Poor, at the sync cost's
    points), not claimed. The frame is read again at the applied CFO (the primary decode). The
    pilots' CFO slope (the common-phase trajectory) is M5's. Every CFO decision tests a state,
@@ -543,22 +552,34 @@ geometries and pins each shape.
      Doppler reading as evidence are M5's).
    Which measurement may move what is decided apart from which exists: at M4 nothing in rx moves
    on any measurement; rate and the clock model take theirs at M5 (rate counts a refused frame at
-   the named rung, as for robust bursts). The estimate's noise per carrier is the pilots'
-   residuals (`residualNoise`), and the LTS reading when the residuals are empty (too few pilots
-   heard); its prior the design channel's. With neither (the residuals empty and the LTS
-   unusable), no LLR can be scaled: the frame is refused before decoding, its event a failure
-   with the bit information NaN, and nothing reaches code that needs a full noise vector
-   (`ofdm_estimate.cpp`).
+   the named rung, as for robust bursts). The estimate's noise per carrier, in dependency order:
+   the LTS pair's floor first (it needs both LTS symbols heard), then the pilots' residuals
+   (`residualNoise`, which needs that full floor vector, `ofdm_rx.hpp`, `ofdm_estimate.cpp`)
+   where enough pilots were heard, the floor kept as it is when the residuals are empty; its
+   prior the design channel's. Without a heard LTS pair there is no floor: no LLR can be scaled,
+   the frame is refused before decoding, its event a failure with the bit information NaN. An
+   invalid rotation alone (a cancelling sum) leaves the floor usable: it costs the correction and
+   the retry, not the frame.
 5. **Decode.** `fec` at the shape's code with the frame's acceptance (the CRC).
-6. **Recover.** One hypothesis, as DPSK's: a refused frame is read once more at the other
-   absolute CFO, chirp + r after a primary at the chirp's, the chirp's after a primary at
-   chirp + r, and kept only if the CRC passes. It runs only when the alternate is usable and
-   distinct: r usable (3), and |r| above its own standard error (closer, the two reads differ by
-   less than the reading knows). A missing LTS, a zero phasor sum or a negligible r never run a
-   second, identical decode. CPU budget (SPEC, step 6): one extra demodulation and decode of the
-   refused shape, at most once per frame; the retry's win rate, its wrong accepts (a CRC pass on
-   wrong bits, scored by the truth) and its measured CPU are reported with the sync cost. A
-   failed retry changes nothing: the evidence stays the primary decode's.
+6. **Recover.** One hypothesis, as DPSK's: the frame is read once more at the other absolute
+   CFO, chirp + r after a primary at the chirp's, the chirp's after a primary at chirp + r, and
+   a decode there is kept only if the CRC passes. The alternate is the chirp's, one per chirp: the
+   LTS pair, and so r, is common to every OFDM candidate of the geometry. It runs only when the
+   alternate is valid and distinct: r valid (3), and |r| above its standard error (closer, the
+   two reads differ by less than the reading knows; with an error of 0 any nonzero r is
+   distinct). A missing LTS, a cancelling sum or an r of 0 never run a second, identical decode.
+   Order and budget: every candidate is decoded at the primary CFO first, shortest on the air
+   first, each at its own end; only when all are refused is the alternate read, once (one more
+   front-end pass over the longest candidate's symbols), and every candidate decoded at it, in
+   the same order, until one is accepted. No candidate consumes the retry for another: a short
+   false candidate refused at both CFOs leaves a later one its alternate. For N candidates: at
+   most two front-end passes (FFTs over the longest candidate's symbols) and 2 N FEC attempts,
+   and one event. CPU budget (SPEC, step 6) is that, apart from the stream's latency, which the
+   alternate does not move (`decisionLag()`, `robust_receiver.hpp`: it decides after the longest
+   candidate's end, when every sample the alternate needs is there). The retry's win rate, its
+   wrong accepts (a CRC pass on wrong bits, scored by the truth) and its measured CPU are
+   reported with the sync cost. A failed retry changes nothing: the evidence stays the primary
+   decode's.
 7. **Settle.** The decoded frame's CFO goes with its event; nothing in rx moves on a refused frame.
 8. **Emit** one `RxEvent`. Shapes are tried shortest on the air first, and the first accepted ends
    the frame, as for robust frames (an OFDM shape's frame decides at its own end, so a short
@@ -569,17 +590,27 @@ geometries and pins each shape.
 
 **Tests** (rx, tx's frames through `sim`):
 - Every rung on both geometries decodes at a high SNR (30 dB), through rx.
-- Coordinates: the first and last symbol bodies' error against the truth, both orders, both
-  geometries, fractional starts, taps at 0 and 96 samples; at +-200 ppm with the ratio known (the
-  origin exact), and cold (ratio 1, the -1.5 D (rho - 1) bias measured and stated against the
-  CP), each apart from the correlation's own bias and the window's rounding.
+- Coordinates, both of them (the chirp's, where its meter reads, and the payload's origin): the
+  first and last symbol bodies' error against the truth, both orders, both geometries,
+  fractional starts, taps at 0 and 96 samples; at +200 and -200 ppm with the ratio known (the
+  origin exact, the chirp's meter unmoved), and cold (ratio 1, the -1.5 D (rho - 1) bias measured
+  and stated against the CP), each apart from the correlation's own bias and the window's
+  rounding; robust frames the same.
 - Acquisition across the dial, -100 to +100 Hz.
-- CFO: an LTS symbol unheard and a zero phasor sum (no correction, no retry); a measured 0 (a
-  measured state, no retry); a 7 Hz chirp error read with a +2 Hz residual (applied: 9 Hz); a
-  6 Hz residual against the 4.8 Hz bound (not applied; the retry at chirp + 6 Hz decodes);
-  readings near the wrap; a CRC refusal and a failed retry (exactly one event, the evidence the
-  primary's, nothing moved).
-- Shapes: several candidates with one accepted, all refused, and a spurious chirp.
+- CFO: an LTS symbol unheard (no floor: refused before decoding) and a cancelling sum (invalid:
+  no correction, no retry, the floor kept); a coherent 0 (valid, error 0: a measured 0, no
+  retry); a coherent quarter turn (59 carriers, readings 1 and i: 10.714 Hz, error 0) and its
+  slightly perturbed twin, the same eligibility (beyond the wideband bound: no primary, a retry);
+  a coherent rotation inside the bound (applied); a 7 Hz chirp read with a significant +2 Hz
+  residual: a 9 Hz primary wideband, a 7 Hz primary and a 9 Hz retry at 500 Hz (B 0.5 Hz); a
+  6 Hz residual against the 4.8 Hz bound (no primary; the retry at chirp + 6 Hz decodes); r at
+  each bound and the next value above it; readings near the wrap; a CRC refusal and a failed
+  retry (exactly one event, the evidence the primary's, nothing moved).
+- Noise: a missing LTS, too few pilots (the floor alone) and a successful retry (one decode's
+  evidence), each apart.
+- Shapes: several candidates with one accepted, all refused, a spurious chirp, and two candidates
+  with only the second recoverable at the alternate (four FEC attempts, two front-end passes,
+  one event; all refused: the same counts, one event).
 - Level and pushes: receive gain -40, 0 and +10 dB; push sizes down to 1 sample.
 
 **The sync cost** (tools, mine; a tool of its own, not `ofdm_fer`). One chirp + frame job per trial
