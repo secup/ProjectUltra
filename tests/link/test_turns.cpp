@@ -152,11 +152,11 @@ ULTRA_TEST(aLostCommandKeepsTheRungAndIsRepeated) {
     CHECK(commander.ackRung() == kRung1);
 }
 
+// Codex on the robust rate controller: rate steps down one rung at a time, and a fade can be
+// deeper than that step. Before, nothing decoding at the commanded rung kept it outstanding, every
+// lower wish was ignored, and the frame ran out of sends there. Now the down step is adopted
+// provisionally, confirmed by the next burst at its mark, and rate may go lower.
 ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
-    // Codex on the robust rate controller: rate steps down one rung at a time, and a fade can
-    // be deeper than that step. Before, nothing decoding at the commanded rung kept it outstanding,
-    // every lower wish was ignored, and the frame ran out of sends there. Now the down step is
-    // adopted provisionally, confirmed by the next burst at its mark, and rate may go lower.
     // Every turn on the air's clock: the receiver's end is the sender's, its ACK in the window.
     ArqSender arq(1);
     arq.push(payloadOf(7));
@@ -167,7 +167,7 @@ ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
     // One turn: the burst, the receiver's reading (decoded at `decoded_at`, or nothing), rate's
     // wish after it, and the ACK planned from the receiver's end.
     const auto turn = [&](std::optional<RungCode> decoded_at, RungCode wish) {
-        const std::optional<link::BurstPlan> plan = turns.next(now);
+        std::optional<link::BurstPlan> plan = turns.next(now);
         CHECK(plan.has_value());
         if (!plan) return std::optional<link::BurstPlan>{};
         const SampleTime end = plan->not_before + lengthOf(plan->rung);  // the sender's
@@ -192,17 +192,16 @@ ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
     CHECK(plan && plan->rung == kRung3 && !plan->mark && commander.ackRung() == kRung2);
     // At 2, every member failed even combined: adopted provisionally, rate's 1 dropped.
     plan = turn(std::nullopt, kRung1);
-    CHECK(plan && plan->rung == kRung2 && plan->mark);
-    CHECK(commander.provisional() && commander.ackRung() == kNoRung);
+    CHECK(plan && plan->rung == kRung2 && plan->mark && commander.provisional() &&
+          commander.ackRung() == kNoRung);
     // The next burst at 2 confirms the mark: rate's 1 goes out.
     plan = turn(std::nullopt, kRung1);
-    CHECK(plan && plan->rung == kRung2 && plan->mark);
-    CHECK(!commander.provisional() && commander.ackRung() == kRung1);
+    CHECK(plan && plan->rung == kRung2 && plan->mark && !commander.provisional() &&
+          commander.ackRung() == kRung1);
     // The sender obeys; its frame decodes at 1 and is delivered long before its sends run out.
     plan = turn(kRung1, kRung1);
-    CHECK(plan && plan->rung == kRung1 && !plan->mark);
-    CHECK(commander.current() == kRung1 && commander.ackRung() == kNoRung);
-    CHECK(arq.done() && !arq.failed());
+    CHECK(plan && plan->rung == kRung1 && !plan->mark && commander.current() == kRung1);
+    CHECK(commander.ackRung() == kNoRung && arq.done() && !arq.failed());
     const std::vector<std::vector<std::uint8_t>> delivered = rx.takeDelivered();
     CHECK(delivered.size() == 1 && delivered.front() == payloadOf(7));
 }
