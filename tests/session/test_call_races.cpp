@@ -139,10 +139,15 @@ ULTRA_TEST(anOlderConnectCannotReopenTheCall) {
     older.start = newer.start - 500000;
     b.control.heard(heardOf(older));
     CHECK(b.control.state() == CallState::Connected && !b.control.takeJob());
+    CHECK(b.control.callSeq() == newer.frame.seq);
     OnAir renewed = older;  // the same, after the newest: the peer called anew
     renewed.start = newer.end + 1000000;
     b.control.heard(heardOf(renewed));
     CHECK(b.control.state() == CallState::Answered && b.control.takeJob().has_value());
+    // Another call with the same peer and acceptance: only its seq says so (the engine's session
+    // boundary, Codex on #133).
+    CHECK(b.control.acceptance() == Acceptance::FromPeer && b.control.peer() == a.hash);
+    CHECK(b.control.callSeq() == renewed.frame.seq);
 }
 
 ULTRA_TEST(stationsGivenOneSeedDrawApart) {

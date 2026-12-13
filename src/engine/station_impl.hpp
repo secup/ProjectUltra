@@ -45,8 +45,13 @@ struct RxItem {
 struct AcceptanceRequest {
     session::Acceptance kind = session::Acceptance::None;
     wire::StationHash peer = wire::kNoStation;
-    SampleTime from = 0;  // the stream sample from which it holds
+    SampleTime from = 0;         // the stream sample from which it holds
+    std::uint16_t call_seq = 0;  // FromPeer: the call's seq, with the peer its identity
 };
+
+// Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
+// call's seq too (a renewed call keeps both of the others).
+bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
 
 // An operator command, carried out in the order given.
 struct Command {
@@ -87,9 +92,8 @@ struct StationCore::Impl {
     std::vector<rx::RobustShape> shapes;
     rx::RobustReceiver receiver;
     std::unique_ptr<session::CallControl> calls;  // built once the period size is known
-    session::Acceptance acceptance = session::Acceptance::None;
-    wire::StationHash acceptance_peer = wire::kNoStation;
-    SampleTime period_size = 0;  // the first period's; every period has it
+    AcceptanceRequest applied{};                  // the acceptance last handed to the receiver
+    SampleTime period_size = 0;                   // the first period's; every period has it
 
     audio::SpscQueue<Command> commands{64};           // frontend -> control
     audio::SpscQueue<StationEvent> events_out{4096};  // control -> frontend
@@ -128,5 +132,11 @@ struct StationCore::Impl {
 std::vector<rx::RobustShape> controlShapes();
 rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
                              wire::StationHash peer);
+// Sets the request's acceptance on the receiver from its `from`. A FromPeer request opens a session
+// (control sends one only on a change: a call begun, a call answered, another peer), so the
+// receiver's drift model starts again there: the peer's sound card is another, and no burst whose
+// chirp starts before `from` (the previous acceptance's) teaches it (rx::newSession).
+void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
+                     wire::StationHash me);
 
 }  // namespace ultra::engine
