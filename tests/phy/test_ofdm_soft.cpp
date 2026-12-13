@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 #include "check.hpp"
@@ -53,6 +54,7 @@ BitTally tallyFrames(const OfdmGeometry& g, const Case& c, Modulation modulation
                                           .air_bits = std::size_t{648} * 4});
     const double tau = c.fading ? c.fading->delay_s * kSampleRateHz : 0.0;
     const double backoff = std::floor((static_cast<double>(g.cp_samples) - tau) / 2.0);
+    const std::vector<std::complex<double>> factor = test::readFactor(tables, backoff);
     OfdmFrontEnd front_end(g);
     BitTally tally;
     std::vector<float> llrs(tables.shape.air_bits);
@@ -71,16 +73,10 @@ BitTally tallyFrames(const OfdmGeometry& g, const Case& c, Modulation modulation
         ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
         ofdmLlrs(tables, soft, llrs);
         tallyLlrs(llrs, trial.air, tally.errors, &tally.expected);
-        // The reference: the true response, scaled and turned as the estimate reads it.
-        std::complex<double> cross = 0.0;
-        double power = 0.0;
-        for (std::size_t i = 0; i < estimate.h.size(); ++i) {
-            cross += std::complex<double>(estimate.h[i]) * std::conj(trial.truth[i]);
-            power += std::norm(trial.truth[i]);
-        }
+        // The reference: the true response times the read's own factor (no fit).
         ChannelEstimate truth = estimate;
         for (std::size_t i = 0; i < truth.h.size(); ++i) {
-            truth.h[i] = dsp::Complex(cross / power * trial.truth[i]);
+            truth.h[i] = dsp::Complex(factor[i % g.carriers] * trial.truth[i]);
             truth.error[i] = 0.0;
         }
         ofdmSoftCells(tables, read, truth, {.per_carrier = noise}, soft);
@@ -148,6 +144,72 @@ ULTRA_TEST(thePartialCellLeavesOutThePointsItCannotCarry) {
 // Through the whole receiver (front end, LTS, channel estimate, soft bits) on every ITU channel
 // and both geometries, 16QAM at 12 dB: the soft bits expect the bit errors they make. One channel
 // per test, so their shards run them in parallel.
+// A digital loopback: no noise at all, and a noise reading of exactly 0 (an identical LTS pair).
+// The estimate and the soft bits floor it at the cells' rounding: every LLR finite and right.
+ULTRA_TEST(aNoiselessFrameGivesFiniteSoftBitsThatAreRight) {
+    const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
+                                          .modulation = Modulation::Qam64,
+                                          .pilot_spacing = 8,
+                                          .air_bits = std::size_t{648} * 4});
+    const Trial trial = runTrial(tables, kOfdmCases[0], std::numeric_limits<double>::infinity(),
+                                 std::floor(static_cast<double>(kWideOfdm.cp_samples) / 2.0), 7);
+    OfdmFrontEnd front_end(kWideOfdm);
+    OfdmCells read;
+    front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), read);
+    const LtsReading lts = readLts(read, tables.lts, trial.grid.stride);
+    const std::vector<double> noise(kWideOfdm.carriers, 0.0);
+    ChannelEstimate estimate;
+    estimateChannel(
+        tables, read,
+        {.lts = &lts, .noise = noise, .prior = kOfdmCases[0].prior, .stride = trial.grid.stride},
+        estimate);
+    OfdmSoftCells soft;
+    ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
+    std::vector<float> llrs(tables.shape.air_bits);
+    ofdmLlrs(tables, soft, llrs);
+    std::size_t wrong = 0;
+    std::size_t unusable = 0;
+    for (std::size_t i = 0; i < llrs.size(); ++i) {
+        unusable += std::isfinite(llrs[i]) && llrs[i] != 0.0F ? 0 : 1;
+        wrong += (llrs[i] < 0.0F) != airBit(trial.air, i) ? 1 : 0;
+    }
+    CHECK(unusable == 0);
+    CHECK(wrong == 0);
+}
+
+// Digital silence where a frame was expected: no channel and no noise. Every cell is an erasure:
+// LLRs of exactly 0, never NaN.
+ULTRA_TEST(aSilentFrameGivesErasures) {
+    const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
+                                          .modulation = Modulation::Qpsk,
+                                          .pilot_spacing = 8,
+                                          .air_bits = std::size_t{648} * 4});
+    const std::size_t symbols = kLtsSymbols + dataSymbols(tables.shape);
+    const std::vector<dsp::Complex> silence(symbols * symbolSamples(kWideOfdm) + 4096);
+    const OfdmGridRead grid{.first = 1000.0,
+                            .stride = static_cast<double>(symbolSamples(kWideOfdm)),
+                            .cfo_hz = 0.0,
+                            .backoff = 0.0};
+    OfdmFrontEnd front_end(kWideOfdm);
+    OfdmCells read;
+    front_end.read(grid, silence, symbols, read);
+    const LtsReading lts = readLts(read, tables.lts, grid.stride);
+    const std::vector<double> noise(kWideOfdm.carriers, 0.0);
+    ChannelEstimate estimate;
+    estimateChannel(
+        tables, read,
+        {.lts = &lts, .noise = noise, .prior = kOfdmCases[0].prior, .stride = grid.stride},
+        estimate);
+    OfdmSoftCells soft;
+    ofdmSoftCells(tables, read, estimate, {.per_carrier = noise}, soft);
+    std::vector<float> llrs(tables.shape.air_bits, 1.0F);
+    ofdmLlrs(tables, soft, llrs);
+    std::size_t nonzero = 0;
+    for (const float llr : llrs)
+        nonzero += llr == 0.0F ? 0 : 1;
+    CHECK(nonzero == 0);
+}
+
 ULTRA_TEST(theSoftBitsPredictTheirErrorsOnAwgn) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
         checkSoftBits(g, kOfdmCases[0], Modulation::Qam16, 12.0);

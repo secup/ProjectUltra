@@ -53,13 +53,17 @@ void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
     const std::size_t symbols = cells.symbols() - kLtsSymbols;
     assert(noise.per_carrier.size() == carriers && estimate.h.size() == symbols * carriers);
     soft.cells.assign(dataCellsOf(tables), CellStatistic{});
+    const double rounding = cellRounding(tables.shape.geometry);
     for (std::size_t i = 0; i < symbols * carriers; ++i) {
         const std::size_t s = i / carriers;
         const std::size_t c = i % carriers;
         const std::int32_t role = tables.roles[i];
         if (role < 0 || cells.heard[kLtsSymbols + s] == 0) continue;
         const std::complex<double> h(estimate.h[i]);
-        const double v = noise.per_carrier[c] + noise.distortion * std::norm(h) + estimate.error[i];
+        const double v =
+            std::max(noise.per_carrier[c] + noise.distortion * std::norm(h) + estimate.error[i],
+                     rounding * std::norm(h));
+        if (!(v > 0.0)) continue;
         soft.cells[static_cast<std::size_t>(role)] = {
             .z =
                 dsp::Complex(std::conj(h) * std::complex<double>(cells.at(kLtsSymbols + s, c)) / v),

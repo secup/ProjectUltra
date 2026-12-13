@@ -139,6 +139,18 @@ std::vector<Observation> observationsOf(const OfdmTables& tables, const OfdmCell
     return observations;
 }
 
+// Every observation's noise at least the cells' rounding of the frame's mean power: a noise
+// reading of 0 would leave the solve only the channel's correlation, singular to rounding.
+void floorNoise(double rounding, std::vector<Observation>& observations) {
+    double power = 0.0;
+    for (const Observation& o : observations)
+        power += std::norm(o.value);
+    const double floor =
+        observations.empty() ? 0.0 : rounding * power / static_cast<double>(observations.size());
+    for (Observation& o : observations)
+        o.noise = std::max(o.noise, floor);
+}
+
 // The frame's mean channel power per cell, each observation's power less its noise: the prior's
 // P, the same at every carrier (a WSSUS channel's).
 double meanPower(std::span<const Observation> observations) {
@@ -235,8 +247,9 @@ void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const Cha
     const std::size_t symbols = cells.symbols() - kLtsSymbols;
     const double spacing_hz = carrierSpacingHz(g);
     estimate.mean_delay_s = inputs.lts->heard ? meanDelay(*inputs.lts, spacing_hz) : 0.0;
-    const std::vector<Observation> observations =
+    std::vector<Observation> observations =
         observationsOf(tables, cells, inputs, spacing_hz, estimate.mean_delay_s);
+    floorNoise(cellRounding(g), observations);
     estimate.power = meanPower(observations);
     const Correlations r = correlationsFor(inputs.prior, 2 * cells.symbols(), carriers,
                                            0.5 * inputs.stride / kSampleRateHz, spacing_hz);

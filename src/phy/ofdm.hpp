@@ -54,6 +54,10 @@ struct OfdmShape {
     std::size_t air_bits;
 };
 
+// A frame can be built: a pilot spacing of at least 2 (0 has no pilot grid, 1 makes every cell a
+// pilot and leaves no room for data) and at least one air bit.
+bool isValid(const OfdmShape& shape);
+
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier);
 
 // Data symbols after the LTS pair: the fewest whose data cells hold the air bits.

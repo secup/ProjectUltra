@@ -9,6 +9,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -105,6 +106,21 @@ inline Trial runTrial(const OfdmTables& tables, const Case& c, double snr_db, do
                   .cfo_hz = kOfdmDialHz,
                   .backoff = backoff};
     return trial;
+}
+
+// The read's own factor on each carrier: the cell scale, the filters' response and the phase the
+// dial and the window leave, from a noiseless frame on a flat path (its LTS pair's mean: no
+// estimate is involved). The estimate's absolute target is this times the path's true response,
+// so nothing is fitted from the estimate itself: a fitted common gain would hide the estimate's
+// own common gain or phase error.
+inline std::vector<std::complex<double>> readFactor(const OfdmTables& tables, double backoff) {
+    const Trial flat =
+        runTrial(tables, kOfdmCases[0], std::numeric_limits<double>::infinity(), backoff, 1);
+    OfdmFrontEnd front_end(tables.shape.geometry);
+    OfdmCells cells;
+    front_end.read(flat.grid, flat.analytic, kLtsSymbols, cells);
+    const LtsReading lts = readLts(cells, tables.lts, flat.grid.stride);
+    return {lts.channel.begin(), lts.channel.end()};
 }
 
 // What the receiver's noise reading holds: the noise and the Doppler's ICI, the share of a cell's

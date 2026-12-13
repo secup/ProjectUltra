@@ -105,6 +105,36 @@ ack_probe self-test
 - **In CI**: four ACKs at 0 dB on Good all decode over two jobs; the noise mode over four windows;
   the self-test; a misspelled option and noise given an SNR, refused.
 
+## ofdm_fer
+
+The OFDM data frame's frame error rate through the modem's own OFDM receiver (`tools/ofdm_fer`),
+the M4 gate's measurement (SPEC, M4): random information, fec's turbo encode, phy's modulator,
+sim's path and receiver, then phy's front end, LTS reading, channel estimate and soft bits into
+fec's decode, judged against the sent information. Frame f of a point runs on seed + f, whatever
+`--jobs` (threads).
+
+```
+ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
+         [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
+         [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
+```
+
+- One markdown row per rung and SNR (per-carrier Es/N0): frames decoded, the FER and its 95 %
+  Wilson interval, the mean turbo iterations, and v1's measured 50 % point on wideband ITU Good
+  where v1 has one (its in-band SNR + 0.35 dB).
+- The frame is v1's production size: 2592 data cells at every modulation (QPSK 8 x 648 air bits,
+  8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole bytes.
+- `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
+  resolves); `channel`: the profile's own. `--pilot-spacing 0` is v1's rule (5 at R1/4 and the
+  dense R3/4, else 8) until the derivation is built.
+- What it leaves out, so a row is the decode chain's ceiling, not the link's: sync (the dial is
+  removed exactly and the frame's timing is known, the window at the centre of the CP the design
+  channel leaves free), tx's peak control, and rx's noise reading (the true noise plus the
+  Doppler's ICI stands in for it).
+- `--require-fer F` exits 3 when a row's FER is F or more; a malformed command line exits 2.
+- **In CI**: QPSK R1/2 at 12 dB on Good decodes all 8 frames over two jobs; a robust rung is
+  refused.
+
 ## connect_sweep
 
 The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`

@@ -131,6 +131,13 @@ struct OfdmSoftCells {
     void add(const OfdmSoftCells& other);
 };
 
+// A cell's rounding, relative to its power: the receiver's float arithmetic rounds at FLT_EPSILON
+// and an FFT's error grows with log2 N, so no noise reading below this share of the power can be
+// told from arithmetic. It floors every noise the estimate and the soft bits use: a digital
+// loopback's identical LTS pair reads a noise of exactly 0, and the Wiener solve and v would
+// divide by it.
+double cellRounding(const OfdmGeometry& geometry);
+
 // What each cell's noise is made of: its carrier's noise per bin and the distortion delta, a
 // share of the cell's own power (phy.md, Channel estimate).
 struct CellNoise {
@@ -138,7 +145,8 @@ struct CellNoise {
     double distortion = 0.0;
 };
 
-// The data cells' statistics from one read: v = noise_k + delta |H^|^2 + eps per cell.
+// The data cells' statistics from one read: v = noise_k + delta |H^|^2 + eps per cell, at least
+// cellRounding |H^|^2; a cell with neither channel nor noise (v = 0) is an erasure (z = g = 0).
 void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
                    const ChannelEstimate& estimate, const CellNoise& noise, OfdmSoftCells& soft);
 

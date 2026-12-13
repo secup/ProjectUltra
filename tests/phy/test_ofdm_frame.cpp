@@ -68,6 +68,21 @@ std::size_t dataCellsIn(const OfdmShape& shape, std::size_t symbols) {
 }  // namespace
 
 // Every carrier carries exactly one pilot in any d consecutive data symbols.
+// A pilot spacing of 0 has no grid and 1 leaves no data cell; a frame carries at least one bit.
+ULTRA_TEST(aShapeNeedsAPilotSpacingOfTwoAndABit) {
+    const auto shape = [](std::size_t d, std::size_t bits) {
+        return OfdmShape{.geometry = kWideOfdm,
+                         .modulation = Modulation::Qpsk,
+                         .pilot_spacing = d,
+                         .air_bits = bits};
+    };
+    CHECK(!isValid(shape(0, 2592)));
+    CHECK(!isValid(shape(1, 2592)));
+    CHECK(!isValid(shape(2, 0)));
+    CHECK(isValid(shape(2, 2592)));
+    CHECK(isValid(shape(8, 1)));
+}
+
 ULTRA_TEST(everyCarrierHasOnePilotEveryDSymbols) {
     for (const std::size_t d : {std::size_t{5}, std::size_t{8}}) {
         const OfdmShape shape{.geometry = kWideOfdm,

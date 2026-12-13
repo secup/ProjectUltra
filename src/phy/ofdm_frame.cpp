@@ -40,12 +40,17 @@ void appendSymbol(const OfdmGeometry& geometry, const dsp::Fft& fft,
 
 }  // namespace
 
+bool isValid(const OfdmShape& shape) {
+    return shape.pilot_spacing >= 2 && shape.air_bits > 0 && shape.geometry.carriers >= 2;
+}
+
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier) {
     const std::size_t d = shape.pilot_spacing;
     return (carrier + d - data_symbol % d) % d == 0;
 }
 
 std::size_t dataSymbols(const OfdmShape& shape) {
+    assert(isValid(shape));
     const auto bits = static_cast<std::size_t>(bitsPerSymbol(shape.modulation));
     const std::size_t cells = (shape.air_bits + bits - 1) / bits;
     std::size_t symbols = 0;
@@ -104,6 +109,7 @@ std::vector<std::int32_t> cellRoles(const OfdmShape& shape) {
 }
 
 OfdmTables ofdmTables(const OfdmShape& shape) {
+    assert(isValid(shape));
     return {.shape = shape,
             .constellation = constellationOf(shape.modulation),
             .lts = ltsCells(shape.geometry),

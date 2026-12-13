@@ -2,6 +2,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <vector>
@@ -101,6 +102,12 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
         reading.difference[c] = restored * 0.5 * static_cast<double>(std::norm(y1 - y0));
     }
     return reading;
+}
+
+double cellRounding(const OfdmGeometry& geometry) {
+    const double per_cell = static_cast<double>(std::numeric_limits<float>::epsilon()) *
+                            std::log2(static_cast<double>(geometry.fft_size));
+    return per_cell * per_cell;
 }
 
 }  // namespace ultra::phy
