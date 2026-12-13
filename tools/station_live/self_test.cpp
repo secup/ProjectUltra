@@ -56,6 +56,47 @@ void runs() {
            "each received file its own path");
 }
 
+// probeSave's removals, recorded; the `failing`-th (from 1) refused, leaving its file.
+std::vector<std::string> removals;
+std::size_t failing = 0;
+
+bool recordedRemove(const std::string& path) {
+    removals.push_back(path);
+    return removals.size() != failing && removeFile(path);
+}
+
+// The --save-file check in the test's directory (Codex on 18ee4e2b): it never makes a file at the
+// path itself, removes both of its own files, each checked, and refuses the plan, naming it, when
+// one stays; the directory is as it was after every outcome.
+void probes(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    const std::string saved = (dir / "probed.bin").string();
+    const auto count = [&dir] {
+        return static_cast<std::size_t>(std::distance(fs::directory_iterator(dir), {}));
+    };
+    const std::size_t before = count();
+    std::string error;
+    removals.clear();
+    failing = 0;
+    expect(probeSave(saved, error, recordedRemove), "the check passes in a writable directory");
+    expect(
+        removals.size() == 2 && removals[0] != saved && removals[1] != saved && !fs::exists(saved),
+        "the check makes and removes two files of its own, never the path");
+    expect(count() == before, "the check leaves the directory as it was");
+    for (const std::size_t stuck : {std::size_t{1}, std::size_t{2}}) {
+        removals.clear();
+        failing = stuck;
+        error.clear();
+        const bool passed = probeSave(saved, error, recordedRemove);
+        expect(!passed && removals.size() == 2, "a removal that fails refuses, both attempted");
+        expect(error.find(removals[stuck - 1]) != std::string::npos, "the leftover is named");
+        std::error_code failed;
+        fs::remove(removals[stuck - 1], failed);
+        expect(count() == before && !fs::exists(saved), "only the named file was left");
+    }
+    failing = 0;
+}
+
 // Received files (saveReceived) in the test's directory: never over a file, nor over a staging
 // file another left (Codex on 91f5e87c).
 void saves(const std::filesystem::path& dir) {
@@ -145,6 +186,7 @@ void files() {
            "--save-file over an existing file");
     expect(!fs::exists(saved) && !fs::exists(saved + ".part"), "the probe leaves nothing behind");
     saves(dir);
+    probes(dir);
     fs::remove_all(dir, failed);
 }
 

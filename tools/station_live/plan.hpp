@@ -54,6 +54,17 @@ bool fileDelivered(const Progress& progress);
 // exists at its turn is not written.
 std::string savedPathOf(const std::string& path, int n);
 
+// Removes a file a check made; false if it is still there (the self-test's seam).
+using RemoveFile = bool (*)(const std::string& path);
+bool removeFile(const std::string& path);
+
+// --save-file's check before any device opens (Codex on 0ae46f10, 91f5e87c, 18ee4e2b): refused if
+// `path` or path.part exists, or its directory cannot make a new file and hard-link it the way a
+// receipt will. The check's own two files have private names, never `path` (nothing appears there
+// before a whole file does); each is removed and checked on its own, and one that stays refuses
+// the plan, named, rather than blocking the receipt later.
+bool probeSave(const std::string& path, std::string& error, RemoveFile remove = removeFile);
+
 // Writes a received file at `path`, never over a file: created new at path.part (refused if
 // anything is there, and then nothing is touched), written whole, closed, then hard-linked to
 // `path`, which fails if anything is there, in the one step that would make it; the staging file

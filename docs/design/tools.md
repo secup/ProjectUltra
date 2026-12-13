@@ -294,8 +294,9 @@ station_live --self-test
   only on `FileSent`: the file acknowledged whole by the peer's link, not a proof of its disk
   write. `--save-file PATH`, with `--take-calls 1` only (the answerer receives): an existing PATH or
   PATH.part, an unwritable directory, or a filesystem without hard links exits 2 before any
-  device opens (the check creates and links the staging file the way a receipt will, and removes
-  only what it made). Each file received is created new at `.part` (never opening, truncating or
+  device opens. The check creates a new file and hard-links it beside PATH under private names,
+  never PATH itself (nothing appears there before a whole file does), and removes both, each
+  checked; one it cannot remove exits 2, named, rather than block a receipt later. Each file received is created new at `.part` (never opening, truncating or
   removing a file it did not make), written whole, then hard-linked to its path, which fails if
   anything is there: never over a file, even one made meanwhile. The first goes to PATH, later
   ones to PATH.2, PATH.3 and on. One written whole but not published stays at its `.part`; any

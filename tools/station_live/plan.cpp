@@ -175,33 +175,6 @@ bool writeAndClose(std::FILE* file, const std::vector<std::uint8_t>& bytes) {
     return std::fclose(file) == 0 && written;
 }
 
-// --save-file's path, tried as a receipt will use it: its staging file created new, then linked
-// to the path itself (which fails if anything is there), both removed again - they are this
-// probe's own. Refused: an existing path or staging file, an unwritable directory, or one whose
-// filesystem has no hard links (FAT): a receipt could not be published there.
-bool probeSave(const std::string& path, std::string& error) {
-    const std::string staging = path + ".part";
-    std::FILE* probe = createNew(staging);
-    if (probe == nullptr) {
-        error = "--save-file: cannot create " + staging +
-                " (it exists, or the directory is not writable)";
-        return false;
-    }
-    std::error_code failed;
-    const bool closed = std::fclose(probe) == 0;
-    std::filesystem::create_hard_link(staging, path, failed);
-    const bool linked = !failed;
-    if (linked) std::filesystem::remove(path, failed);
-    std::filesystem::remove(staging, failed);
-    if (!closed || !linked) {
-        error = "--save-file: " + path +
-                " exists, or its filesystem cannot publish a file without replacing one (no hard "
-                "links)";
-        return false;
-    }
-    return true;
-}
-
 // --send-file and --save-file, each with the role that uses it, checked before any device opens.
 bool filesOf(const Options& options, Plan& plan, bool take_calls, std::string& error) {
     if (const auto send = options.find("send-file"); send != options.end()) {
@@ -217,8 +190,6 @@ bool filesOf(const Options& options, Plan& plan, bool take_calls, std::string& e
             error = "--save-file needs --take-calls 1: only the answerer receives";
             return false;
         }
-        // Never over a file, nor over its staging file (Codex on 0ae46f10 and 91f5e87c): the
-        // probe makes both the way a receipt will, and removes only what it made.
         if (!probeSave(save->second, error)) return false;
         plan.save_path = save->second;
     }
@@ -226,6 +197,55 @@ bool filesOf(const Options& options, Plan& plan, bool take_calls, std::string& e
 }
 
 }  // namespace
+
+bool removeFile(const std::string& path) {
+    std::error_code failed;
+    return std::filesystem::remove(path, failed) && !failed;
+}
+
+bool probeSave(const std::string& path, std::string& error, RemoveFile remove) {
+    std::error_code failed;
+    for (const std::string& taken : {path, path + ".part"}) {
+        if (std::filesystem::exists(taken, failed) || failed) {
+            error = "--save-file: " + taken + " exists; a received file never replaces one";
+            return false;
+        }
+    }
+    // Private names, never the final one: nothing appears at `path` before a whole file does.
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::string probe = path + ".probe-" + std::to_string(stamp);
+    const std::string link = probe + ".link";
+    std::FILE* file = createNew(probe);
+    if (file == nullptr) {
+        error = "--save-file: cannot create a file beside " + path;
+        return false;
+    }
+    const bool closed = std::fclose(file) == 0;
+    std::filesystem::create_hard_link(probe, link, failed);
+    const bool linked = !failed;
+    const std::string why = failed.message();
+    // Both removed, each checked on its own: a leftover is said, never left silently.
+    const bool link_gone = !linked || remove(link);
+    const bool probe_gone = remove(probe);
+    if (!link_gone || !probe_gone) {
+        error = "--save-file: cannot remove its own check file " +
+                (probe_gone  ? link
+                 : link_gone ? probe
+                             : probe + " and " + link) +
+                "; remove it by hand";
+        return false;
+    }
+    if (!closed) {
+        error = "--save-file: cannot write beside " + path;
+        return false;
+    }
+    if (!linked) {
+        error = "--save-file: cannot hard-link beside " + path + " (" + why +
+                "): a received file could not be published without risk of replacing one";
+        return false;
+    }
+    return true;
+}
 
 bool keepRunning(const Progress& progress, bool past_seconds) {
     if (progress.sends && (progress.sent || progress.failed)) return false;
