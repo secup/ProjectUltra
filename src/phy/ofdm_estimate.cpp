@@ -96,8 +96,9 @@ void solveSpd(std::span<double> a, std::span<double> b) {
 // to the next. The sum of H_c H*_(c-1) weights each step by the channel's power there, the
 // power-weighted mean delay the window is centred on; each product read through noise counts for
 // its LMMSE share of signal under the frame's prior, P^2 / ((P + N_c / 2)(P + N_(c-1) / 2)) (the
-// LTS mean's noise is half a cell's): 1 where the noise is flat, and a carrier of QRM 40 dB over
-// the noise turns the slope no more than its signal does.
+// LTS mean's noise is half a cell's). Flat noise gives every step one factor below 1, which
+// leaves the phase as it was; at P = 0 no step counts and the delay reads 0. A step whose noise
+// is stated adds at most half a signal step's error, sqrt(x) / (1 + x) P with x = N / (2 P).
 double meanDelay(const LtsReading& lts, std::span<const double> noise, double power,
                  double spacing_hz) {
     std::complex<double> sum = 0.0;
@@ -166,9 +167,11 @@ void centre(std::vector<Observation>& observations, double spacing_hz, double me
 // The frame's mean channel power per cell: the prior's P, the same at every carrier (a WSSUS
 // channel's). Each observation's power less its noise reads P unbiased, with a spread P + noise
 // (|o|^2 is exponential with mean P + noise), so the readings are weighted by 1 / (P + noise)^2:
-// the exponential likelihood's scoring step, iterated from the plain mean. Where the noise is
-// flat the weights are equal and the plain mean stands; a carrier of QRM 40 dB over the noise
-// counts for what it says, where in the plain mean its spread alone made P 0 in some frames.
+// the exponential likelihood's scoring step, iterated from the plain mean. Where every
+// observation's noise is the same the weights are equal and the plain mean stands (flat bin
+// noise is not that: an LTS mean carries half of it); a carrier of QRM 40 dB over the noise,
+// stated, counts for what it says, where in the plain mean its spread alone made P 0 in some
+// frames.
 double meanPower(std::span<const Observation> observations) {
     constexpr int kSteps = 16;           // converges in a few; bounded
     constexpr double kConverged = 1e-9;  // relative change
