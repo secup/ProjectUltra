@@ -58,4 +58,11 @@ struct SoftSymbols {
 // Every group's bit LLRs through marginalise: llrs.size() is groups * bits_per_group.
 void softBits(const SoftSymbols& symbols, std::span<float> llrs);
 
+// The soft bits' mean information per coded bit, in bits: 1 - H_b(p) for each bit, p = 1 / (1 +
+// e^|L|) the chance its sign is wrong when L is its log posterior odds. A code of rate R decodes
+// only where this exceeds R (the channel coding theorem), at the same value on every channel
+// when the LLRs are calibrated: rate reads its codes' thresholds in it (docs/design/rate.md).
+// 0 for no bits.
+double bitInformation(std::span<const float> llrs);
+
 }  // namespace ultra::phy

@@ -11,12 +11,13 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
-    chirp_order}`, one
-    per demodulated frame, decoded or not; `end` is one past the frame's last symbol in the
-    stream (a member's own place; a failed frame as the shape its event reports), as the
-    receiver's card heard it: the frame's, not the burst's end on the air (Bursts, below);
-    `carrier_snr_db` is -inf when no payload symbol was heard; `chirp_order` is the frame's
-    chirp's mark (`sync::ChirpOrder`), read on a failed frame too;
+    chirp_order, bit_information}`, one per demodulated frame, decoded or not; `end` is one past
+    the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
+    event reports), as the receiver's card heard it: the frame's, not the burst's end on the air
+    (Bursts, below); `carrier_snr_db` is -inf when no payload symbol was heard; `chirp_order` is
+    the frame's chirp's mark (`sync::ChirpOrder`), read on a failed frame too; `bit_information`
+    is its soft bits' mean information per coded bit as first read, before decoding
+    (`phy::bitInformation`; rate reads its codes' thresholds in it, docs/design/rate.md);
   - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
     burst's last place), the one link answers a burst on.

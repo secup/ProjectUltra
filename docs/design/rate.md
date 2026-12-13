@@ -1,0 +1,126 @@
+# rate
+
+## Purpose
+
+The rate controller (SPEC, Rate control): the receiver picks the rung from its own frames and
+commands it in its ACK (link's `RungCommander`). This first part covers the robust rungs inside a
+call: 16-FSK R1/4 (code 1), 16-FSK R1/2 (2) and DQPSK R1/4 (3). The connect pick and the crossing
+to OFDM (M5) come later (Open).
+
+## Interface
+
+- `phy::bitInformation(llrs)` (phy/soft_bits.hpp): the soft bits' mean information per coded bit,
+  1 - H_b(1 / (1 + e^|L|)), in bits. rx fills `FrameEvidence::bit_information` from a frame's soft
+  bits as first read, before decoding, decoded or not (a join's frame keeps its own reception's).
+- `rate/decode_odds.hpp`:
+  - `FrameReading {rung, bit_information, carrier_snr_db, decoded}` and `readingOf(event, rung)`.
+  - `decodeOdds(frame, target)`: the chance the frame would have decoded at the robust rung
+    `target` (Prediction).
+  - `kRobustCurves`: each robust rung's decode curve in bit information and in carrier SNR.
+- `rate/robust_rate.hpp`: `RobustRate(first, full_rate)`.
+  - `burst(rung, frames)` takes a burst's frames as read at `rung` and returns the rung to want
+    next (`RungCommander::want`).
+  - `goodput(rung)` is the expected goodput over the window.
+  - `full_rate(rung)` is the engine's: a rung's goodput when every frame decodes (its window's
+    information over one turn).
+
+## Prediction
+
+A code of rate R decodes only where its soft bits carry more than R bits of information per coded
+bit (the channel coding theorem). With calibrated soft bits a decoder's threshold sits at one
+value of their mean information whatever the channel: the information folds the SNR, the fading
+and the modulation's detection loss into the one quantity the code sees. So a frame read at one
+rung tells, from its bit information, whether it would have decoded at any rung of its own
+modulation. Across modulations, the soft bits of one say nothing about the other's detector. The
+frame's carrier SNR (rx's, per used FFT bin) carries it over through both waveforms' carrier SNR
+at one channel SNR.
+
+Each frame counts once for each rung. A burst is one look at a fading channel, so the controller
+weighs the last two bursts' frames (`kWindowBursts`).
+
+## The curves
+
+Measured through `rx::RobustReceiver` (a scratch probe, to become a tool: Open). Data frames
+(480 information bits) were sent on `sim::Air` with peak control, 90 frames per point on AWGN and
+ITU Good, Moderate and Poor, from below each rung's floor to all-decoded. Each curve is a
+logistic fit, P = 1 / (1 + e^(-(x - x50) / width)).
+
+| Rung | Bit information x50 / width (pooled) | Per channel x50 | Carrier SNR x50 / width (worst channel) |
+| --- | --- | --- | --- |
+| 1, 16-FSK R1/4 | 0.304 / 0.014 | 0.300-0.307 | 5.48 / 0.30 dB |
+| 2, 16-FSK R1/2 | 0.545 / 0.024 | 0.532-0.565 | 8.85 / 0.50 dB |
+| 3, DQPSK R1/4 | 0.332 / 0.014 | 0.328-0.336 | 2.65 / 0.25 dB |
+
+- **Bit information collapses the channels.** The four channels agree to within 0.03 of each
+  rung's x50, and each x50 lies above the code's rate, as it must. In carrier SNR they do not:
+  fading moves a frame's threshold by dB. So a carrier SNR reading takes the worst channel's
+  curve, which is safe for every channel.
+- **Predicted 1 to 2 from rung-1 frames' bit information**, against rung-2 frames sent on the same
+  channels: within 0.1 of the measured decode rate at every point on every channel.
+- **Carrier over channel SNR, AWGN** (`carrierOverChannelDb`):
+  - 16-FSK: 17.2 dB. One tone holds the whole peak power in one bin.
+  - DQPSK: 5.56 dB. Its peak is split over 8 carriers, and its average sits under the peak after
+    peak control.
+  - These hold at one TX model (`sim::Air`'s peak control). A different peak control moves them,
+    so tx should derive them from its own levels (Open).
+
+## The controller
+
+- **Up one rung, down as far as the readings say.** The receiver wants the rung with the most
+  expected goodput (full rate times the mean decode odds over the window) among its own rung,
+  every rung below, and the one above. Up never skips, so each climb is checked by the frames it
+  brings before the next. Down goes straight to the best rung below (Codex on this branch): a fade
+  that leaves only the bottom rung usable would otherwise cost a dead burst per rung on the way.
+- **Up only on a burst that carried.** A step up needs a decoded frame at the burst's own rung.
+  Readings from a burst that carried nothing may be misreadings: a lost chirp, or a frame read as
+  the wrong shape.
+- **A failed up step waits longer each time.** An up step whose burst carried nothing makes that
+  rung wait 1, 2, 4 .. 16 bursts (`kMaxHoldBursts`) before the next try. A burst that carries at
+  the rung clears its wait.
+  - A rung the readings overrate is tried at most about 2 bursts in 17, since a try lasts two
+    bursts (the window's second look). Measured in `anOverratedRungIsTriedLessAndLessOften`: under
+    1 in 7 over 400 bursts.
+  - link commands an up step that nothing decoded at back to the settled rung itself
+    (`RungCommander::burst`). Rate's wait then keeps it from asking again at once.
+- **Down on two looks.** One dead burst after a good one is a draw (the window holds both). The
+  second sends the receiver down, to the best rung below. A deep fade shorter than a burst costs
+  no rung.
+
+## Tests
+
+- `tests/phy/test_bit_information.cpp`: certain bits read 1 bit, erased bits 0, and huge LLRs do
+  not overflow. For calibrated BPSK LLRs at -3, 0 and 3 dB, the information read from |L| alone
+  equals the information about the bits sent, within 0.005. Overconfident LLRs (times 3) read
+  more than they carry.
+- `tests/rate/test_decode_odds.cpp`:
+  - A reading is its event's evidence.
+  - Same modulation reads the information curve, whatever the carrier SNR. Another modulation
+    reads the carrier SNR through both offsets, both ways, and none without a carrier reading.
+  - Every curve rises from under 1 % to over 99 % within 5 widths. Every information threshold
+    lies above its code rate. Only the robust rungs have curves.
+- `tests/rate/test_robust_rate.cpp`:
+  - Goodput is the full rate times the mean odds.
+  - A strong channel climbs one rung a burst and stays on top.
+  - No up step without a carried frame. An empty burst keeps the rung.
+  - A failing channel goes down on its second look.
+  - A deep fade that leaves only rung 1 usable (DQPSK frames at -4.64 dB carrier: 16-FSK R1/4
+    0.99, R1/2 0.02) goes from rung 3 to rung 1 at once.
+  - An overrated rung is tried less and less often: under 1 in 7 of 400 bursts, with the gaps
+    between tries never shrinking until the wait is 16.
+
+## Open
+
+- **Not yet wired.** The engine must build `RobustRate` with `full_rate` from tx's lengths and
+  link's window. It feeds each burst's events through `readingOf` at the rung the chirp's mark
+  names, and passes the result to `RungCommander::want`.
+- **The offsets from tx.** `carrierOverChannelDb` should come from tx's own levels (PEP, peak
+  control, carriers) rather than a measurement at one TX model.
+- **The connect pick.** The rung a call starts at, from the Connect's own readings: the same
+  curves read at the Connect's modulation.
+- **The probe as a tool.** The curves' measurement belongs in `tools/` so anyone can reproduce
+  it, on every channel and after any phy change.
+- **Calibration on fading.** DPSK's soft bits are overconfident on fading (phy.md, Open), so
+  their bit information over-reads there. The per-channel x50s still agree within 0.03, but a
+  calibrated LLR would let the curves be derived rather than fitted.
+- **M5:** the crossing to OFDM, with per-carrier information (each carrier's SNR through its
+  constellation's capacity) on the same principle.

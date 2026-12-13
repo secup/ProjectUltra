@@ -177,7 +177,7 @@ class RobustReceiver {
                                 const RxEvent& refused);
     fec::DecodeOutcome decodeBlock(std::size_t shape, std::span<std::uint8_t> info);
     FrameEvidence measure(const sync::ChirpDetection& chirp, const phy::FrameQuality& quality,
-                          double end);
+                          double end, double information);
     double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
     double memberFirst(const Candidate& candidate, std::size_t member) const;  // in history_
     SampleTime memberSpan(const Candidate& candidate) const;  // a member's samples, as heard

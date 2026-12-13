@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "base/units.hpp"
+#include "phy/soft_bits.hpp"
 #include "rx/frame_span.hpp"
 #include "sync/chirp_level.hpp"
 
@@ -279,6 +280,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
                                                  candidate.clock_ratio)},
                                 history_, llrs_);
     quality_ = quality;
+    const double information = phy::bitInformation(llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);
     const fec::DecodeOutcome outcome = decodeBlock(shape, info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
@@ -288,7 +290,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
             .modulation = expected.modulation,
             .code = expected.code,
             .info = std::move(info),
-            .evidence = measure(chirp, quality, end),
+            .evidence = measure(chirp, quality, end, information),
             .outcome = outcome};
 }
 
@@ -303,9 +305,10 @@ double carrierSnrDb(const phy::FrameQuality& quality) {
 
 }  // namespace
 
-// `end`: one past the frame's last symbol in history_.
+// `end`: one past the frame's last symbol in history_; `information`: its soft bits' as read.
 FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
-                                      const phy::FrameQuality& quality, double end) {
+                                      const phy::FrameQuality& quality, double end,
+                                      double information) {
     // The channel's noise, from the chirp's silent gaps: the frame's noise bins also hold the
     // transmitter's own distortion (peak control, PA). An FFT bin of N samples holds N times the
     // noise variance of one sample.
@@ -326,7 +329,8 @@ FrameEvidence RobustReceiver::measure(const sync::ChirpDetection& chirp,
             .channel_snr_db = dbFromPowerRatio(power / noise_in_scale),
             .carrier_snr_db = carrierSnrDb(quality),
             .chirp_strength = chirp.strength,
-            .chirp_order = chirp.order};
+            .chirp_order = chirp.order,
+            .bit_information = information};
 }
 
 // The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after its
