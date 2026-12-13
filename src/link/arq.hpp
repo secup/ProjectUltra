@@ -66,7 +66,7 @@ class ArqSender {
     // to this sender once (docs/design/link.md).
     //
     // Applies the burst's ACK; false (and nothing changes) for one that cannot answer it: no
-    // burst awaiting an answer, a Nack, another epoch, a group outside the sent span, a mask
+    // burst awaiting an answer, a Close, another epoch, a group outside the sent span, a mask
     // claiming an unsent or the expected seq. Every seq below the receiver's next, and every
     // masked one, is retired.
     bool onAck(const wire::AckWord& word);
@@ -119,6 +119,8 @@ class ArqReceiver {
     std::vector<std::vector<std::uint8_t>> takeDelivered();
 
     std::uint16_t next() const { return next_; }
+    // The sequence window's epoch: a data frame of another is not this window's.
+    std::uint8_t epoch() const { return epoch_; }
 
    private:
     std::uint16_t next_ = 0;

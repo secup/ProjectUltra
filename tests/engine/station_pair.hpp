@@ -1,0 +1,222 @@
+#pragma once
+
+// Two StationCores, Inline, over one simulated air (docs/design/engine.md, The data path): the
+// fixture of the M3 transfer and teardown tests.
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "audio/playout.hpp"
+#include "base/splitmix64.hpp"
+#include "check.hpp"
+#include "engine/station_core.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::engine::station_pair {
+
+constexpr std::size_t kPeriod = 480;
+constexpr double kPathGain = 0.2;
+constexpr double kQuiet = 0.002;
+constexpr double kNoisy = 0.8;
+constexpr SampleTime kLinkLost = SampleTime{180} * 48000;
+constexpr double kMonitorGain = 0.5;
+
+inline wire::Callsign callsignOf(const char* text) {
+    return wire::makeCallsign(text).value_or(wire::Callsign{});
+}
+
+inline StationSettings settingsFor(const char* callsign, std::uint64_t seed) {
+    StationSettings settings{};
+    settings.callsign = callsignOf(callsign);
+    settings.keying.method = audio::KeyingMethod::Ptt;
+    settings.keying.input_latency = kPeriod;
+    settings.keying.command_latency = 240;
+    settings.keying.tx_delay = 480;
+    settings.keying.ptt_tail = 100;
+    settings.keying.rx_recovery = 960;
+    settings.decode_bound = 4800;
+    settings.seed = seed;
+    return settings;
+}
+
+// One station: its core and the air it keyed, by air time.
+struct Station {
+    StationCore core;
+    audio::KeyingTiming keying;
+    std::vector<float> air;
+    std::vector<float> heard = std::vector<float>(kPeriod);
+    std::vector<float> played = std::vector<float>(kPeriod);
+    std::vector<StationEventKind> events;
+    std::vector<SampleTime> times;         // each event's `at`
+    std::vector<wire::StationHash> peers;  // each event's peer
+    int sent = 0;                          // key-downs that left the air (FrameSent)
+    std::vector<SampleTime> sent_at;       // each one's frames' end
+    int answered = 0;                      // AckHeard events whose word answered the burst
+    bool deaf_to_peer = false;             // the path from the peer is cut
+    std::vector<TransferEnd> failed_why;   // each TransferFailed's reason
+    int decoded = 0;                       // frames heard and decoded (FrameHeard)
+    std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
+
+    explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {}
+
+    float airAt(SampleTime t) const {
+        const auto u = static_cast<std::size_t>(t);
+        return t >= 0 && u < air.size() ? air[u] : 0.0F;
+    }
+
+    void capture(const Station& peer, SampleTime at, std::uint64_t& noise, double level) {
+        for (std::size_t i = 0; i < kPeriod; ++i) {
+            const SampleTime t = at + static_cast<SampleTime>(i) - keying.input_latency;
+            const double r = static_cast<double>(splitmix64Next(noise) >> 11) * 0x1.0p-53 - 0.5;
+            const double path = deaf_to_peer ? 0.0 : kPathGain;
+            heard[i] = static_cast<float>(path * peer.airAt(t) + kMonitorGain * airAt(t) +
+                                          level * std::sqrt(12.0) * r);
+        }
+    }
+
+    void transmit(SampleTime at, bool ptt) {
+        const auto from = static_cast<std::size_t>(at + keying.output_latency);
+        air.resize(std::max(air.size(), from + kPeriod), 0.0F);
+        for (std::size_t i = 0; i < kPeriod; ++i)
+            air[from + i] = ptt ? played[i] : 0.0F;
+    }
+
+    void poll() {
+        const std::size_t n = core.poll(buffer);
+        for (std::size_t i = 0; i < n; ++i)
+            if (buffer[i].kind == StationEventKind::FrameSent) {
+                ++sent;
+                sent_at.push_back(buffer[i].at);
+            }
+        for (std::size_t i = 0; i < n; ++i) {
+            answered += buffer[i].kind == StationEventKind::AckHeard && buffer[i].ack_answered;
+            if (buffer[i].kind == StationEventKind::TransferFailed)
+                failed_why.push_back(buffer[i].transfer_end);
+            decoded += buffer[i].kind == StationEventKind::FrameHeard &&
+                       buffer[i].frame_kind == rx::RxEventKind::FrameDecoded;
+        }
+        for (std::size_t i = 0; i < n; ++i)
+            if (buffer[i].kind != StationEventKind::FrameHeard &&
+                buffer[i].kind != StationEventKind::FrameSent) {
+                events.push_back(buffer[i].kind);
+                times.push_back(buffer[i].at);
+                peers.push_back(buffer[i].peer);
+            }
+    }
+
+    bool saw(StationEventKind kind) const {
+        return std::find(events.begin(), events.end(), kind) != events.end();
+    }
+
+    // The first `kind` event's time, or -1.
+    SampleTime timeOf(StationEventKind kind) const {
+        const auto it = std::find(events.begin(), events.end(), kind);
+        return it == events.end() ? -1 : times[static_cast<std::size_t>(it - events.begin())];
+    }
+
+    std::ptrdiff_t count(StationEventKind kind) const {
+        return std::count(events.begin(), events.end(), kind);
+    }
+};
+
+// The keyed transmissions in a station's air: [first, last] audible samples of each.
+inline std::vector<std::pair<SampleTime, SampleTime>> transmissions(const Station& station) {
+    std::vector<std::pair<SampleTime, SampleTime>> spans;
+    // Silence longer than this separates two key-downs: within one, the longest is the chirp's
+    // 4,800-sample gap between its sweeps (Codex on f6541dd6: 4,800 split a chirp in two).
+    constexpr SampleTime kGap = 24000;
+    for (std::size_t i = 0; i < station.air.size(); ++i) {
+        if (station.air[i] == 0.0F) continue;
+        const auto t = static_cast<SampleTime>(i);
+        if (spans.empty() || t - spans.back().second > kGap)
+            spans.emplace_back(t, t);
+        else
+            spans.back().second = t;
+    }
+    return spans;
+}
+
+inline std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
+    std::vector<std::uint8_t> file(bytes);
+    for (std::uint8_t& byte : file)
+        byte = static_cast<std::uint8_t>(splitmix64Next(seed) >> 56);
+    return file;
+}
+
+// The shared air: both stations' clocks from 0, and each one's noise.
+struct Air {
+    SampleTime at = 0;
+    std::uint64_t noise_a;
+    std::uint64_t noise_b;
+    double level = kQuiet;  // runUntil's noise RMS at each capture, the peer heard at kPathGain
+};
+
+// One period on both stations.
+inline void step(Station& a, Station& b, Air& air, double level) {
+    a.capture(b, air.at, air.noise_a, level);
+    b.capture(a, air.at, air.noise_b, level);
+    a.transmit(air.at, a.core.period(a.heard, a.played));
+    b.transmit(air.at, b.core.period(b.heard, b.played));
+    // Both cores took this period: the air moves on before any return (Codex on 2af05a14).
+    air.at += static_cast<SampleTime>(kPeriod);
+    a.poll();
+    b.poll();
+    CHECK(air.at == a.core.now() && air.at == b.core.now());
+}
+
+// Runs both from where `air` left them, at `air.level`, until `done` holds with both settled, or
+// `seconds` pass; returns the seconds this run took, or -1 if it never completed.
+template <typename Done>
+inline double runUntil(Station& a, Station& b, Air& air, double seconds, Done done) {
+    const SampleTime start = air.at;
+    const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
+    for (std::size_t p = 0; p < periods; ++p) {
+        step(a, b, air, air.level);
+        if (done() && a.core.settled() && b.core.settled())
+            return static_cast<double>(air.at - start) / 48000.0;
+    }
+    return -1.0;
+}
+
+// One transfer: until A's ends and B's call is down.
+inline double run(Station& a, Station& b, double seconds, double level = kQuiet,
+                  std::uint64_t seed = 0) {
+    Air air{0, 11 + seed, 22 + seed, level};
+    return runUntil(a, b, air, seconds, [&] {
+        const bool a_done =
+            a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);
+        return a_done && b.saw(StationEventKind::Disconnected);
+    });
+}
+
+// A's Disconnect (its last transmission) must not start while B is deaf after its last one: B
+// announced a 2 s recovery (Codex on 90b2681a, 2af05a14).
+inline void checkDisconnectWaitsForB(const Station& a, const Station& b, SampleTime b_deaf) {
+    const std::vector<std::pair<SampleTime, SampleTime>> mine = transmissions(a);
+    const std::vector<std::pair<SampleTime, SampleTime>> theirs = transmissions(b);
+    CHECK(!mine.empty() && !theirs.empty());
+    if (mine.empty() || theirs.empty()) return;
+    const SampleTime disconnect = mine.back().first;
+    // B's last transmission begun before it, overlapping or not.
+    SampleTime b_last = -1;
+    for (const auto& span : theirs)
+        if (span.first < disconnect) b_last = span.second;
+    CHECK(b_last > 0 && disconnect > b_last + b_deaf);
+    // Nor did B key into it: an answer A did not wait for lands on its Disconnect.
+    CHECK(std::none_of(theirs.begin(), theirs.end(), [&](const auto& span) {
+        return span.first <= mine.back().second && span.second >= disconnect;
+    }));
+}
+
+inline StationSettings slowToHear(const char* callsign, std::uint64_t seed) {
+    StationSettings settings = settingsFor(callsign, seed);
+    settings.keying.rx_recovery = 96000;  // 2 s: a radio slow back to receive
+    return settings;
+}
+
+}  // namespace ultra::engine::station_pair
