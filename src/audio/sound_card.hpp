@@ -38,17 +38,39 @@ class CardPeriods {
 
     // Any thread: the malformed periods, counting every one after the first fault.
     std::uint64_t badPeriods() const { return bad_.load(std::memory_order_relaxed); }
+    // Any thread: every period the card delivered, good or bad (CardWatchdog's progress).
+    std::uint64_t delivered() const { return delivered_.load(std::memory_order_relaxed); }
+
+    // Any thread: the card is gone (its backend said so, SoundCard::loss). A period that sees it,
+    // before or after the station renders, is silence with the PTT low, and the station is never
+    // called again, even before the control thread looks.
+    // The limits (Codex on fe666cc9): a loss notified after a period's last check leaves that
+    // period's audio; what the backend already queued or replays without calling us (a fixed-
+    // period adapter), the output latency and a VOX hang are not ours to recall; and a backend
+    // may report a reroute after it, or never. A loss ends the run: its sample clock is not reused.
+    void lose() { lost_.store(true, std::memory_order_release); }
 
    private:
     CardCallback& callback_;
     std::size_t period_samples_;
     bool faulted_ = false;  // the audio thread's
     std::atomic<std::uint64_t> bad_{0};
+    std::atomic<std::uint64_t> delivered_{0};
+    std::atomic<bool> lost_{false};
 };
 
+// Why the card is gone, as its backend said: it stopped the device without our asking (a device
+// unplugged or invalidated), or moved it to another device. Either breaks the station's sample
+// clock: terminal, like a bad period. (SoundCard opens the devices by id, the system default
+// included, and turns automatic routing off where the backend has it, so a reroute is not
+// expected; were one reported, the station is cut off from the new device at once.)
+enum class CardLoss : std::uint8_t { None, Stopped, Rerouted };
+
 struct CardDevices {
-    std::vector<std::string> capture;  // names, the system default first
+    std::vector<std::string> capture;  // names, the system default first when it is known
     std::vector<std::string> playback;
+    bool capture_default = false;  // the first capture name is the system default
+    bool playback_default = false;
 };
 
 // Which of `names` the operator meant by `wanted` (not empty): the one name equal to it, else the
@@ -56,6 +78,35 @@ struct CardDevices {
 // devices may share a name).
 std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
                                           const std::string& wanted, std::string& error);
+
+// How a direction the operator did not name opens (SoundCard::open): by an id - the backend's
+// default by id (`resolved_id`, listed or not), else the enumerator's lone flag (`lone_flag`) -;
+// else with no id, the backend's default at open, where nothing then moves it
+// (`null_follows_default` false: WASAPI with its routing off, ALSA); else refused, where a null id
+// would follow the system default afterwards (CoreAudio tracks the whole duplex device if either
+// id is null; PulseAudio moves an unpinned stream): the operator names the device.
+enum class DefaultOpen : std::uint8_t { ById, BackendDefault, Refused };
+DefaultOpen defaultOpen(bool resolved_id, bool lone_flag, bool null_follows_default);
+
+// The backend's answer for a direction's default: whether it named one by id (`named`; ALSA names
+// none, and a direction the operator named is never asked) and, if so, where it is listed (`at`;
+// none when the list, taken before the question, lacks it: a device changed in between), and
+// whether the enumerator's flags speak for this direction at all (`flags_trusted`; CoreAudio's do
+// not: one record serves both directions of a duplex device, so its output default arrives
+// flagged as an input too, miniaudio 34852-34880; Codex on 436d74e6).
+struct ResolvedDefault {
+    bool named = false;
+    std::optional<std::size_t> at;
+    bool flags_trusted = true;
+};
+
+// Which listed device is a direction's default: the one the backend named, if listed; else, when
+// the backend named none, the one the enumerator flags if it flags one alone and its flags are
+// trusted. Nothing when it is
+// unlisted, ambiguous or unknown (Codex on 4d0751f6: never a stale flag against a newer answer).
+// It orders the listing; the device opens as defaultOpen says.
+std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
+                                       const ResolvedDefault& resolved);
 
 // The devices the system offers; none, and `error`, when it cannot list them.
 std::optional<CardDevices> listCardDevices(std::string& error);
@@ -89,6 +140,11 @@ class SoundCard {
     SampleTime bufferedSamples() const;
     // Periods the station never got (CardPeriods): from the first delivered at another size, all.
     std::uint64_t badPeriods() const;
+    // Every period delivered, for a CardWatchdog: a card that stops calling counts nothing bad.
+    std::uint64_t periodsDelivered() const;
+    // Any thread: the backend's own word that the card is gone (the first one said), the moment it
+    // says it; None while it has said nothing. A stop() of ours is no loss.
+    CardLoss loss() const;
     // The PTT line the station last returned (for a keying backend to follow).
     bool ptt() const;
 
