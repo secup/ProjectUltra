@@ -425,13 +425,13 @@ its true error on ITU Good at 25 dB.
     (-0.67 dB). The RMS-matched uniform prior cannot follow the two paths' own frequency
     correlation: two equal rays give cos(pi df tau), the prior sinc(df sqrt(3) tau), -0.195
     against +0.026 six carriers apart (the width comparison above, measured with the fitted
-    target, read 1.0-1.4 there for that reason). The decode does not feel it: with eps scaled
-    2.4 times, 16QAM R2/3 and 64QAM R2/3 and R3/4 on Poor lost within 2 frames of the same count
-    at every point, 200 a point from 12 to 26 dB, in both directions (totals only; that the LLRs
-    are calibrated there is not shown). The test holds Poor at 25 dB to 1.5 dB, a temporary
+    target, read 1.0-1.4 there for that reason). With eps scaled 2.4 times, 16QAM R2/3 and
+    64QAM R2/3 and R3/4 on Poor lost counts that differed by at most 2/200 per point (200 a
+    point, 12 to 26 dB, both directions); the effect on individual frames and the correction
+    from pilot residuals remain unmeasured. The test holds Poor at 25 dB to 1.5 dB, a temporary
     bound, and every other case to 1 dB. Open: an oracle two-ray covariance on paired seeds, to
-    price the prior; delta's leave-one-out residuals (below) measure the interpolation's real
-    error at the pilots and would absorb it.
+    price the prior; delta's leave-one-out residuals (below) would measure the interpolation's
+    real error at the pilots (not built).
 - **No noise of 0.** Every noise the estimate and the soft bits use is at least the cells'
   rounding, (FLT_EPSILON log2 N)^2 of a power (`cellRounding`): a digital loopback's identical
   LTS pair reads a noise of exactly 0, and the Wiener solve and v would divide by it. Two scales:

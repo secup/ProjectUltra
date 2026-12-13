@@ -69,7 +69,7 @@ std::size_t dataCellsIn(const OfdmShape& shape, std::size_t symbols) {
 
 // Every carrier carries exactly one pilot in any d consecutive data symbols.
 // A pilot spacing of 0 has no grid and 1 leaves no data cell; a frame carries at least one bit.
-ULTRA_TEST(aShapeNeedsAPilotSpacingOfTwoAndABit) {
+ULTRA_TEST(aShapeNeedsACoherentModulationAPilotSpacingOfTwoAndABit) {
     const auto shape = [](std::size_t d, std::size_t bits) {
         return OfdmShape{.geometry = kWideOfdm,
                          .modulation = Modulation::Qpsk,
@@ -85,6 +85,18 @@ ULTRA_TEST(aShapeNeedsAPilotSpacingOfTwoAndABit) {
     OfdmShape other = shape(8, 2592);
     other.geometry.carriers = 41;
     CHECK(!isValid(other));
+    // The robust waveform's modulations are not OFDM's; every coherent one is.
+    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk}) {
+        OfdmShape robust = shape(8, 2592);
+        robust.modulation = m;
+        CHECK(!isValid(robust));
+    }
+    for (const Modulation m : {Modulation::Qpsk, Modulation::Psk8, Modulation::Qam16,
+                               Modulation::Qam32, Modulation::Qam64}) {
+        OfdmShape coherent = shape(8, 2592);
+        coherent.modulation = m;
+        CHECK(isValid(coherent));
+    }
 }
 
 ULTRA_TEST(everyCarrierHasOnePilotEveryDSymbols) {

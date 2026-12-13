@@ -56,7 +56,8 @@ struct OfdmShape {
     std::size_t air_bits;
 };
 
-// A frame can be built: one of the two geometries (the LTS is a table for each), a pilot spacing of
+// A frame can be built: one of the two geometries (the LTS is a table for each), a coherent
+// modulation (QPSK, 8PSK, 16/32/64QAM: the robust waveform's are not OFDM's), a pilot spacing of
 // at least 2 (0 has no pilot grid, 1 makes every cell a pilot and leaves no room for data) and at
 // least one air bit.
 bool isValid(const OfdmShape& shape);
