@@ -6,8 +6,13 @@
 
 namespace ultra::link {
 
-SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for)
-    : arq_(arq), timing_(timing), rung_(first), window_for_(std::move(window_for)) {
+SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for,
+                         SampleTime peer_free_at)
+    : arq_(arq),
+      timing_(timing),
+      rung_(first),
+      window_for_(std::move(window_for)),
+      free_at_(peer_free_at) {
     arq_.setWindow(window_for_(rung_));
 }
 

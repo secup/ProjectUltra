@@ -36,14 +36,19 @@ struct PeerTiming {
 
 class SenderTurns {
    public:
-    // A call's first burst goes at `first` with mark 0.
-    SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for);
+    // A call's first burst goes at `first` with mark 0, no earlier than `peer_free_at`: when the
+    // peer hears again after its last frame (session's CallControl::peerFreeAt, its ConnectAck's
+    // end plus its announced deaf-after and the guard).
+    SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for,
+                SampleTime peer_free_at);
 
     // The next burst to key, or nullopt while one awaits its answer, when nothing waits, or once
-    // the transfer failed. The first keys at once (`now`).
+    // the transfer failed. It keys at `now`, or once the peer hears again if that is later.
     std::optional<BurstPlan> next(SampleTime now);
 
-    // The burst's air ended at `end`: where its ACK may start (rx's AckWindow for this burst).
+    // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and W, peak
+    // control's tail included, the same end the receiver keys from (RungCommander's BurstLength).
+    // Returns where its ACK may start (rx's AckWindow for this burst).
     ReplyWindow sent(SampleTime end);
 
     // The burst's one answer, which closes its window either way. `acked`: the window's decoded
@@ -71,8 +76,9 @@ struct AckPlan {
     SampleTime not_before;
 };
 
-// The receiver's ACK for a burst whose slots end at `burst_end` (the chirp's end plus its W slots,
-// the same number the sender keys from), with rate's command and drive verdict.
+// The receiver's ACK for a burst whose reference end is `burst_end` (RungCommander::burst: its
+// chirp's start plus its full air length, the end the sender's window opens from), with rate's
+// command and drive verdict.
 AckPlan planAck(const ArqReceiver& arq, SampleTime burst_end, const PeerTiming& timing,
                 RungCode rung, wire::DriveAdvice drive);
 

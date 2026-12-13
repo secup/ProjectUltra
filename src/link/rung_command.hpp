@@ -1,29 +1,40 @@
 #pragma once
 
 // The receiver's side of a rung change (docs/design/link.md, Rung changes): at most one command
-// outstanding, repeated in every ACK until a burst's chirp mark shows the sender applied it. The
-// mark names a burst's geometry before anything decodes: the current rung's (same mark) or the
-// commanded one's (flipped).
+// outstanding, repeated in every ACK until a member of this call decodes at the commanded rung.
+// A burst's chirp mark (the parity of the sender's rung changes) names its likely rung before
+// anything decodes, but a mark alone never retires the old rung: one misread or foreign chirp
+// would otherwise leave every later retry, still at the old mark, unanswered (Codex on #123).
 
+#include <functional>
 #include <optional>
+#include <utility>
 
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 
 namespace ultra::link {
+
+// A burst's air length at a rung, from its chirp's start to the end of its audio (tx's length
+// function for the rung's shape and W, peak control's tail included): the same on both ends.
+using BurstLength = std::function<SampleTime(RungCode)>;
 
 class RungCommander {
    public:
     // A call starts at `first` with mark 0.
-    explicit RungCommander(RungCode first) : current_(first) {}
+    RungCommander(RungCode first, BurstLength length)
+        : current_(first), length_(std::move(length)) {}
 
     // rate's choice for the next burst. Taken only when no command is outstanding and it differs
     // from the current rung; otherwise ignored (the outstanding one stands).
     void want(RungCode rung);
 
-    // The rung a found burst's chirp `mark` says it used: the current rung, or the commanded one
-    // (which then becomes current, and the command is settled). nullopt for a mark no rung of this
-    // call can carry: a misread or a stale sender, not answered.
-    std::optional<RungCode> burst(bool mark);
+    // A found burst: its chirp's start and mark, and whether a member of this call decoded at the
+    // rung the mark names. Returns the end its ACK keys from (link::replyNotBefore), or nullopt
+    // when it is not answered (a mark no rung of this call can carry). A decoded member at the
+    // commanded rung settles the command. With no member decoded while a command is outstanding,
+    // the geometry is unproven: the ACK keys from the later of the two ends, never over data.
+    std::optional<SampleTime> burst(SampleTime chirp_start, bool mark, bool decoded);
 
     // The ACK's rung word: the outstanding command, or kNoRung.
     RungCode ackRung() const { return outstanding_.value_or(kNoRung); }
@@ -34,6 +45,7 @@ class RungCommander {
     RungCode current_;
     bool mark_ = false;
     std::optional<RungCode> outstanding_;
+    BurstLength length_;
 };
 
 }  // namespace ultra::link

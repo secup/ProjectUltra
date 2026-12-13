@@ -84,6 +84,9 @@ class CallControl {
     // The next job's not_before, if one waits. A job stays revocable (hang-up, an answer, a new
     // exchange) until taken, so the engine takes it only when its transmitter would key it.
     std::optional<SampleTime> nextJobAt() const;
+    // When the peer hears again after the latest frame heard from it (its end, its announced
+    // deaf-after, the guard): link's first data burst after Connected keys no earlier.
+    SampleTime peerFreeAt() const { return peer_free_at_; }
     std::optional<tx::TxJob> takeJob();
     std::optional<CallEvent> takeEvent();
 
