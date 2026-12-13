@@ -13,7 +13,11 @@ to OFDM (M5) come later (Open).
   1 - H_b(1 / (1 + e^|L|)), in bits. rx fills `FrameEvidence::bit_information` from a frame's soft
   bits as first read, before decoding, decoded or not (a join's frame keeps its own reception's).
 - `rate/decode_odds.hpp`:
-  - `FrameReading {rung, bit_information, carrier_snr_db, decoded}` and `readingOf(event, rung)`.
+  - `FrameReading {rung, bit_information, carrier_snr_db, decoded}` and `readingOf(event, rung)`:
+    a reading only of an event read as the marked rung's data shape (rx reports a frame every
+    shape refused as the named burst's shape). Another shape's event, a control frame or a frame
+    read at another modulation, gives none: its measurements are not the rung's, and its decode
+    carried nothing at the rung (Codex on this branch).
   - `decodeOdds(frame, target)`: the chance the frame would have decoded at the robust rung
     `target` (Prediction).
   - `kRobustCurves`: each robust rung's decode curve in bit information and in carrier SNR.
@@ -93,7 +97,8 @@ logistic fit, P = 1 / (1 + e^(-(x - x50) / width)).
   equals the information about the bits sent, within 0.005. Overconfident LLRs (times 3) read
   more than they carry.
 - `tests/rate/test_decode_odds.cpp`:
-  - A reading is its event's evidence.
+  - A reading is its event's evidence at the marked shape, decoded or not; another rung's shape
+    or a control code gives none.
   - Same modulation reads the information curve, whatever the carrier SNR. Another modulation
     reads the carrier SNR through both offsets, both ways, and none without a carrier reading.
   - Every curve rises from under 1 % to over 99 % within 5 widths. Every information threshold
@@ -111,8 +116,10 @@ logistic fit, P = 1 / (1 + e^(-(x - x50) / width)).
 ## Open
 
 - **Not yet wired.** The engine must build `RobustRate` with `full_rate` from tx's lengths and
-  link's window. It feeds each burst's events through `readingOf` at the rung the chirp's mark
-  names, and passes the result to `RungCommander::want`.
+  link's window. It feeds each physical burst's events through `readingOf` at the rung the
+  chirp's mark names (link's `rungFor(mark)`), once per burst, and passes the result to
+  `RungCommander::want`. A decode counts as carried only for a data member of the call (wire's
+  check; rx sees only the shape).
 - **The offsets from tx.** `carrierOverChannelDb` should come from tx's own levels (PEP, peak
   control, carriers) rather than a measurement at one TX model.
 - **The connect pick.** The rung a call starts at, from the Connect's own readings: the same

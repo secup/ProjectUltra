@@ -23,8 +23,12 @@ struct FrameReading {
     bool decoded;
 };
 
-// The reading of one of rx's frame events, read at `rung`.
-FrameReading readingOf(const rx::RxEvent& event, RungCode rung);
+// The reading of one of rx's frame events under a chirp whose mark names `rung`: only an event
+// read as that rung's data shape (a data frame decoded at it, or one every shape refused, which
+// rx reports as the named burst's shape). Another shape's event (a control frame, or a frame read
+// at another modulation, whose carrier SNR is on another scale) gives nullopt: its measurements
+// are not the rung's, and its decode carried nothing at the rung (Codex on the rate branch).
+std::optional<FrameReading> readingOf(const rx::RxEvent& event, RungCode rung);
 
 // A decode probability that rises through x50 over `width`: 1 / (1 + e^(-(x - x50) / width)).
 struct DecodeCurve {

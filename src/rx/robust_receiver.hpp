@@ -127,9 +127,11 @@ class RobustReceiver {
     struct Candidate {
         sync::ChirpDetection chirp;
         Expectation expected;
-        std::size_t epoch = 0;          // which expectation: refused readings join only within one
-        std::size_t next_shape = 0;     // shapes before it were tried and refused
-        std::optional<RxEvent> best;    // the refused attempt the frame most resembles
+        std::size_t epoch = 0;       // which expectation: refused readings join only within one
+        std::size_t next_shape = 0;  // shapes before it were tried and refused
+        // The refused attempt the frame is reported as: the named burst's member shape, else the
+        // one it most resembles.
+        std::optional<RxEvent> best;
         std::vector<std::size_t> held;  // its refused readings, held provisionally
         bool first_decided = false;     // the chirp's own frame has had its event
         std::size_t next_member = 1;    // later members before it have been read

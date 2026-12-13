@@ -5,6 +5,7 @@
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "rate/decode_odds.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
 
 namespace ultra::rate {
@@ -22,17 +23,26 @@ FrameReading readAt(std::uint8_t rung, double information, double carrier_snr_db
 
 }  // namespace
 
-// A frame's reading is its event's evidence at the rung its chirp named, decoded or not.
-ULTRA_TEST(aReadingIsItsEventsEvidence) {
+// A frame's reading is its event's evidence at the rung its chirp named, decoded or not, when the
+// event was read as that rung's data shape; another shape's event (a control frame, or a 16-FSK
+// reading under a DQPSK rung) gives none.
+ULTRA_TEST(aReadingIsItsEventsEvidenceAtTheMarkedShape) {
+    const rx::RobustShape fsk = rx::robustDataShape(*rungOfCode(RungCode{2}));
     rx::RxEvent event{};
     event.kind = rx::RxEventKind::FrameDecoded;
+    event.modulation = fsk.modulation;
+    event.code = fsk.code;
     event.evidence.bit_information = 0.42;
     event.evidence.carrier_snr_db = 7.5;
-    const FrameReading reading = readingOf(event, RungCode{2});
-    CHECK(reading.rung == RungCode{2} && reading.decoded);
-    CHECK(reading.bit_information == 0.42 && reading.carrier_snr_db == 7.5);
+    const std::optional<FrameReading> reading = readingOf(event, RungCode{2});
+    CHECK(reading && reading->rung == RungCode{2} && reading->decoded);
+    CHECK(reading && reading->bit_information == 0.42 && reading->carrier_snr_db == 7.5);
     event.kind = rx::RxEventKind::FrameFailed;
-    CHECK(!readingOf(event, RungCode{2}).decoded);
+    CHECK(readingOf(event, RungCode{2}) && !readingOf(event, RungCode{2})->decoded);
+    CHECK(!readingOf(event, RungCode{3}));
+    CHECK(!readingOf(event, RungCode{1}));
+    event.code = {.info_bits = 160, .air_bits = 648};
+    CHECK(!readingOf(event, RungCode{2}));
 }
 
 // On a rung of its own modulation a frame's odds come from its bit information alone: a 16-FSK

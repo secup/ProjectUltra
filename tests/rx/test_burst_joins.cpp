@@ -10,6 +10,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
 
@@ -154,6 +155,43 @@ ULTRA_TEST(aNewSessionsFramesJoinNoEarlierReception) {
     CHECK(received.events.size() == 2 * kWindow);
     for (const RxEvent& event : received.events)
         CHECK(event.copies == 1);
+}
+
+// A 16-FSK R1/4 burst every shape refuses (-17 dB) under a receiver that also reads 16-FSK R1/2:
+// each member, the chirp's own frame too, is reported as the named burst's R1/4 shape. Reported as
+// the shape it most resembled, the chirp's own frame named either rung of the one modulation, and
+// rate dropped those named R1/2 (Codex on the rate branch).
+ULTRA_TEST(aRefusedMemberIsReportedAsTheNamedBurstsShape) {
+    const RobustShape quarter = robustDataShape(*rungOfCode(RungCode{1}));
+    const RobustShape half = robustDataShape(*rungOfCode(RungCode{2}));
+    const std::vector<RobustShape> shapes{quarter, half};
+    std::size_t reported = 0;
+    for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+        Transmission sent;
+        for (std::size_t burst = 0; burst < 2; ++burst) {
+            std::vector<std::vector<std::uint8_t>> infos;
+            for (std::size_t k = 0; k < 2; ++k)
+                infos.push_back(
+                    test::randomInfo(quarter.code.info_bits / 8, 10 * seed + 2 * burst + k));
+            test::appendMarkedBurst(sent, quarter, 1.0, infos, sync::ChirpOrder::UpDown);
+        }
+        sent.audio.resize(sent.audio.size() + 12 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+        const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -17.0, .seed = seed});
+        RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+        receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
+                                 .known = {},
+                                 .burst = BurstExpectation{.member = quarter, .members = 2}},
+                                0);
+        std::vector<RxEvent> events;
+        receiver.push(heard.audio, events);
+        receiver.finish(events);
+        for (const RxEvent& event : events) {
+            if (event.kind != RxEventKind::FrameFailed) continue;
+            ++reported;
+            CHECK(sameShape({.modulation = event.modulation, .code = event.code}, quarter));
+        }
+    }
+    CHECK(reported >= 12);
 }
 
 }  // namespace ultra::rx

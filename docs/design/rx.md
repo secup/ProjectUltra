@@ -101,9 +101,14 @@ One object per received stream. Each `push`:
    2. a refused frame is joined with the earlier refused receptions of the same shape it matches
       (`rx::CopyCombiner`), and held for the next ones at once when that fails too: provisionally,
       until every shape has refused the frame.
-7. **Emit.** A candidate no shape decodes ends with `FrameFailed`, carrying the attempt whose
-   used bins stood highest over its noise bins: the modulation the frame most resembles. A false
-   chirp costs one decode per shape and never a false frame.
+7. **Emit.** A candidate no shape decodes ends with `FrameFailed`. Under a chirp that names a
+   burst it carries the attempt at the burst's member shape: link expects that shape there, and
+   rate counts every refused frame at the marked rung (Codex on the rate branch). The shape a
+   frame most resembles tells modulations apart (DQPSK and 16-FSK each reported as itself down to
+   -15 dB) but not two rungs of one modulation: 16-FSK R1/4 and R1/2 read alike, so it named
+   either, and rate dropped a random share of the failures. Otherwise it carries the attempt whose
+   used bins stood highest over its noise bins: the modulation the frame most resembles. A false chirp
+   costs one decode per shape and never a false frame.
 
 ## Bursts (M3)
 

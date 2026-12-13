@@ -204,8 +204,13 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
 }
 
 // Tries each shape whose frame has arrived (every shape once the stream has ended); true once the
-// chirp's own frame has its event. A frame no shape decodes is reported as the shape whose used
-// bins stood highest over its noise bins: the modulation it most resembles.
+// chirp's own frame has its event. A frame no shape decodes is reported as the member shape of
+// the burst its chirp names, if any: link expects that shape there, and rate counts every refused
+// frame at the marked rung (Codex on the rate branch). The shape it most resembles tells
+// modulations apart (measured: DQPSK and 16-FSK each reported as itself down to -15 dB), but not
+// two rungs of one modulation: 16-FSK R1/4 and R1/2 read alike, so it named either, and rate,
+// reading only the marked shape, dropped a random share of the failures (an optimistic window).
+// Otherwise as the shape whose used bins stood highest over its noise bins.
 bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
     if (insideDecodedFrame(candidate.chirp.start)) {
         combiner_.forget(candidate.held);
@@ -221,7 +226,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         if (!ended && first + length + 1.0 > static_cast<double>(history_.size())) return false;
         selectKnown(candidate, candidate.next_shape);
         RxEvent event = attempt(candidate, candidate.next_shape, 0);
-        ++candidate.next_shape;
+        const std::size_t tried = candidate.next_shape++;
         if (event.kind == RxEventKind::FrameDecoded) {
             occupied_.push_back({.start = candidate.chirp.start,
                                  .end = candidate.chirp.start +
@@ -235,8 +240,9 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
             releaseAhead(candidate, events);
             return true;
         }
-        if (!candidate.best ||
-            event.evidence.carrier_snr_db > candidate.best->evidence.carrier_snr_db)
+        const bool resembles_more = !candidate.best || event.evidence.carrier_snr_db >
+                                                           candidate.best->evidence.carrier_snr_db;
+        if (namedBurst(candidate) ? tried == candidate.member_shape : resembles_more)
             candidate.best = std::move(event);
     }
     // Refused as every shape: its readings stay for later copies. A frame that decodes, or lies

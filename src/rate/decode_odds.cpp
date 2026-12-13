@@ -3,13 +3,21 @@
 #include <cassert>
 #include <cmath>
 
+#include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
+
 namespace ultra::rate {
 
-FrameReading readingOf(const rx::RxEvent& event, RungCode rung) {
-    return {.rung = rung,
-            .bit_information = event.evidence.bit_information,
-            .carrier_snr_db = event.evidence.carrier_snr_db,
-            .decoded = event.kind == rx::RxEventKind::FrameDecoded};
+std::optional<FrameReading> readingOf(const rx::RxEvent& event, RungCode rung) {
+    const Rung* marked = rungOfCode(rung);
+    assert(marked != nullptr);
+    if (marked == nullptr || !rx::sameShape({.modulation = event.modulation, .code = event.code},
+                                            rx::robustDataShape(*marked)))
+        return std::nullopt;
+    return FrameReading{.rung = rung,
+                        .bit_information = event.evidence.bit_information,
+                        .carrier_snr_db = event.evidence.carrier_snr_db,
+                        .decoded = event.kind == rx::RxEventKind::FrameDecoded};
 }
 
 double DecodeCurve::at(double x) const {
