@@ -58,15 +58,15 @@ ofdm_fer_expect(refuses_a_reversed_filter 2 ${usage} --rung 5 --snr-db 12 --if-f
 ofdm_fer_expect(refuses_a_filter_to_0_hz 2 ${usage} --rung 5 --snr-db 12 --if-filter 0,2700)
 ofdm_fer_expect(refuses_a_skirt_reaching_0_hz 2 ${usage} --rung 5 --snr-db 12
                 --if-filter 50,2700)
-ofdm_fer_expect(accepts_a_skirt_above_0_hz 0 "\\| 50.5-2700 Hz \\|" --rung 5 --snr-db 30
+ofdm_fer_expect(accepts_a_skirt_above_0_hz 0 "\\| 50[.]5-2700 Hz \\|" --rung 5 --snr-db 30
                 --frames 1 --if-filter 50.5,2700)
 ofdm_fer_expect(refuses_a_filter_narrower_than_its_skirts 2 ${usage} --rung 5 --snr-db 12
                 --if-filter 1250,1300)
 ofdm_fer_expect(refuses_a_filter_past_nyquist 2 ${usage} --rung 5 --snr-db 12
                 --if-filter 300,23950)
-ofdm_fer_expect(accepts_a_filter_below_nyquist 0 "\\| 300-23949.5 Hz \\|" --rung 5 --snr-db 30
+ofdm_fer_expect(accepts_a_filter_below_nyquist 0 "\\| 300-23949[.]5 Hz \\|" --rung 5 --snr-db 30
                 --frames 1 --if-filter 300,23949.5)
-ofdm_fer_expect(gives_fractional_edges_back 0 "\\| 300.25-2700.125 Hz \\|" --rung 5
+ofdm_fer_expect(gives_fractional_edges_back 0 "\\| 300[.]25-2700[.]125 Hz \\|" --rung 5
                 --snr-db 30 --frames 1 --if-filter 300.25,2700.125)
 # The SNR within [-60, 120] dB, the dial within the chirp's +-100 Hz, both given back exactly;
 # a frame at either end of the dial decodes.
@@ -82,7 +82,7 @@ ofdm_fer_expect(decodes_at_a_dial_of_minus_100_hz 0 "\\| 1/1 \\|.*\\| -100 \\| 1
                 --snr-db 30 --frames 1 --dial-hz -100)
 ofdm_fer_expect(decodes_at_a_dial_of_100_hz 0 "\\| 1/1 \\|.*\\| 100 \\| 1 \\|" --rung 5 --snr-db 30
                 --frames 1 --dial-hz 100)
-ofdm_fer_expect(gives_a_fractional_dial_back 0 "\\| 7.3 \\| 1 \\|" --rung 5 --snr-db 30
+ofdm_fer_expect(gives_a_fractional_dial_back 0 "\\| 7[.]3 \\| 1 \\|" --rung 5 --snr-db 30
                 --frames 1 --dial-hz 7.3)
 # The frame's own LTS noise reading decodes the smoke's frames too.
 add_test(NAME ofdm_fer_read_noise COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8

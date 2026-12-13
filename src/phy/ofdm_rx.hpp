@@ -73,9 +73,11 @@ struct LtsReading {
 };
 
 // The pair's rotation is fitted with each carrier weighted by 1 / its noise read from the fit
-// before (noisePerCarrier), the first fit bounding each carrier's say to one carrier's worth, at
-// most kLtsFits fits: a flat reading ends on the plain unweighted fit; a carrier of QRM no longer
-// turns the whole band's reading.
+// before (noisePerCarrier), the first fit bounding each carrier's say to one carrier's worth: a
+// bounded iteration of at most kLtsFits fits, ending early when the weights repeat (the reading
+// is the last fit's; no convergence is promised). A flat reading gives the plain unweighted fit;
+// a carrier of independently redrawn QRM no longer turns the whole band's reading. A steady
+// tone, coherent across the pair, is not covered (docs/design/phy.md).
 inline constexpr int kLtsFits = 4;
 LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride);
 

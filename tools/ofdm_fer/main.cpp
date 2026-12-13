@@ -134,9 +134,10 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
     if (key == "dial-hz") {
-        // Within the chirp's +-100 Hz acquisition (SPEC): a frame a receiver would read (at
-        // -1000 Hz the band's low carriers pass 0 Hz and no frame decodes), and the path's and
-        // the front end's phases stay exact over any run.
+        // Within the chirp's +-100 Hz acquisition (SPEC): a receiver acquires no frame past it, so
+        // the tool measures none; and the path's and the front end's phases stay exact over any
+        // run. (At -1000 Hz the wideband band's low carriers pass 0 Hz: in the tool's wideband
+        // fixture no frame decodes there.)
         return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
     }
     if (key == "require-fer") return real(plan.require_fer);
@@ -176,8 +177,7 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         // refused here.
         const std::optional<std::vector<double>> edges = numbers(value);
         if (!edges || edges->size() != 2) return false;
-        plan.if_filter =
-            sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]}, kSampleRateHz);
+        plan.if_filter = sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]});
         return plan.if_filter.has_value();
     }
     if (key == "prior") {

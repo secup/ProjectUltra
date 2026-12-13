@@ -16,6 +16,7 @@ struct Case {
     const char* name;
     void (*run)();
     Case* next;
+    bool isolated;  // ULTRA_ISOLATED_TEST: in the bare run and the isolated job, never a shard
 };
 
 struct Registry {
@@ -31,7 +32,8 @@ inline Registry& registry() {
 
 class Registration {
    public:
-    Registration(const char* name, void (*run)()) noexcept : entry_{name, run, nullptr} {
+    Registration(const char* name, void (*run)(), bool isolated = false) noexcept
+        : entry_{name, run, nullptr, isolated} {
         Registry& all = registry();
         (all.last != nullptr ? all.last->next : all.first) = &entry_;
         all.last = &entry_;
@@ -48,13 +50,24 @@ inline void fail(const char* file, int line, const std::string& what) {
     std::fprintf(stderr, "%s:%d: FAILED: %s\n", file, line, what.c_str());
 }
 
-// Runs the registered tests whose index is `shard` modulo `shards` (all of them by default):
-// ctest runs a slow module's shards in parallel (tests/CMakeLists.txt).
-inline int runAll(int shard = 0, int shards = 1) {
+// Which registered tests a run takes: all of them (the bare executable), the regular ones (ctest's
+// module jobs, sharded or not) or the isolated ones (the module's isolated job).
+enum class Select : unsigned char { All, Regular, Isolated };
+
+// The tests `which` takes whose index among them is `shard` modulo `shards`: ctest runs a slow
+// module's regular tests as shards in parallel (tests/CMakeLists.txt). The isolated tests are in
+// no shard: each module's `<module>_isolated` job runs them alone with a bounded timeout, so a test
+// that could hang (a reading that cannot end) fails in a minute and never holds a shard. `expected`
+// is the count the run must make, or -1 for any: the isolated job is given its sources' count, so
+// an isolated test cannot go missing and pass by running nothing.
+inline int run(Select which, int shard = 0, int shards = 1, int expected = -1) {
     const Registry& all = registry();
     int count = 0;
     int index = 0;
     for (const Case* c = all.first; c != nullptr; c = c->next) {
+        if ((which == Select::Regular && c->isolated) ||
+            (which == Select::Isolated && !c->isolated))
+            continue;
         if (index++ % shards != shard) continue;
         ++count;
         const int before = all.failures;
@@ -62,11 +75,17 @@ inline int runAll(int shard = 0, int shards = 1) {
         std::printf("%s %s\n", all.failures == before ? "PASS" : "FAIL", c->name);
     }
     std::printf("%d tests, %d failures\n", count, all.failures);
+    if (expected >= 0 && count != expected) {
+        std::fprintf(stderr,
+                     "ran %d tests, expected %d (re-run cmake after adding or removing one)\n",
+                     count, expected);
+        return 1;
+    }
     return all.failures == 0 ? 0 : 1;
 }
 
-// The tests named `name` alone (a test of its own with a bounded timeout); none found fails, so a
-// misspelt name cannot pass.
+// The tests named `name` alone, isolated or not; none found fails, so a misspelt name cannot
+// pass.
 inline int runNamed(std::string_view name) {
     const Registry& all = registry();
     int count = 0;
@@ -86,6 +105,13 @@ inline int runNamed(std::string_view name) {
 #define ULTRA_TEST(name)                                                       \
     static void name();                                                        \
     static const ::ultra::test::Registration name##_registration(#name, name); \
+    static void name()
+
+// A test that runs in its module's isolated job (Select::Isolated) and the bare run, never in a
+// shard.
+#define ULTRA_ISOLATED_TEST(name)                                                    \
+    static void name();                                                              \
+    static const ::ultra::test::Registration name##_registration(#name, name, true); \
     static void name()
 
 #define CHECK(condition)                                                       \

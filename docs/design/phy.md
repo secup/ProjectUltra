@@ -393,16 +393,36 @@ clock ratio) and the CFO.
   per frame and reported; the tracker's certification rules are sync's.
   - **The pair's fit is weighted by each carrier's noise** (`readLts`). The plain sum of
     y1 conj(y0) is the maximum-ratio fit only where the noise is flat: a carrier of QRM 40 dB
-    over the noise has a product of the QRM's size and random phase, which outweighs the whole
-    band's coherent sum, and the de-rotation then cancels every carrier's channel reading (its
-    estimate's error rose 130 times wideband, 290 times at 500 Hz, ITU Good at 15 dB). The fit
-    weights each carrier by 1 / its noise (the products' maximum-ratio weight at high SNR),
-    read from the previous fit's difference (`noisePerCarrier`), until the weights repeat (at
-    most `kLtsFits`, 4). The first fit cannot use a noise reading: one wrong fit inflates every
-    carrier's difference until the QRM carrier no longer stands out. It bounds each carrier's
-    say instead, its product over its pair's power, |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2: no
-    carrier counts for more than one. A flat reading then gives equal weights and the plain fit,
-    as before.
+    over the noise, redrawn independently in each symbol, has a product of the QRM's size and
+    random phase, which outweighs the whole band's coherent sum, and the de-rotation then
+    cancels every carrier's channel reading (with the old chain the other carriers' estimate
+    error, over the QRM test's 20 frames on ITU Good at 15 dB, rose 131 times wideband and 288
+    at 500 Hz: aggregate figures, not per-carrier or rotation-only ones). The fit weights each
+    carrier by 1 / its noise (the products' maximum-ratio weight at high SNR: the product
+    already carries |h|^2, so |h|^2 / N would count it twice), read from the previous fit's
+    difference (`noisePerCarrier`). The iteration is bounded, not proven to converge: at most
+    `kLtsFits` (4) fits, ending early when the weights repeat; the reading is the last fit's, and
+    at the cap the weights computed after it are not applied. The first fit cannot use a noise
+    reading: one wrong fit inflates every carrier's difference until the QRM carrier no longer
+    stands out. It bounds each carrier's say instead, its product over its pair's power,
+    |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2: no carrier counts for more than one. A flat reading
+    then gives equal weights and the plain fit, as before. Each noise and power is floored at
+    the cells' rounding (eps^2 of the mean power), a numerical guard against a zero divisor, not
+    a cap on one carrier's leverage.
+    - What it covers: a single carrier of independently redrawn interference. A steady tone
+      (or QRM whose two LTS draws happen to agree) is coherent across the pair: it cancels in
+      the difference, reads as a carrier with no noise, and pulls the fit with the plain
+      weights a flat reading gives (21 carriers, 20 at y0 = 0.875, y1 = 1.125 and one at 18 and
+      18 e^(0.04 j): the second fit turns 0.0377 rad, nearly the tone's 0.04, and the tone's
+      carrier then reads as noise-free). Two cells cannot tell it from an unusual channel. A
+      bounded-influence fallback (one product dominating and disagreeing with the leave-one-out
+      phase) is an experiment to weigh against genuine selective fading, not built.
+    - Measured with the frame's own LTS reading as the estimate's noise, not the QRM's known
+      power: one frame of 20 (both geometries) whose QRM's two LTS draws agreed reads the
+      carrier noise-free, and the others' error is 4.1 times wideband and 8.8 at 500 Hz over the
+      20 frames; QRM that starts after the pair (which then reads exactly as without it,
+      `qrmAfterTheLtsLeavesTheLtsReadingAlone`) gives 37 and 216 times. Noise that moves within
+      the frame is the pilots' residuals' to read (Behind an IF filter, below).
 
 ### Channel estimate
 
@@ -449,21 +469,24 @@ its true error on ITU Good at 25 dB.
     followed, a 30 dB QRM carrier is
     read on its own, and no carrier's mean reading falls below 0.75 of its truth. Through the
     decode chain without an IF filter, the largest displayed shift of the 50 % point against the
-    true noise, across the 12 comparisons listed, was 0.05 dB (Measured, below: a count of
-    frames, not a resolution). The pilots' residuals read it where the data is (below); rx may
+    true noise, across the 12 comparisons listed, was 0.05 dB (Measured, below: a displayed
+    shift, not a resolution). The pilots' residuals read it where the data is (below); rx may
     pool it across a session's frames (M5).
   - What the cuts are not: the Beta law holds for independent exponential readings of one mean.
     The pair's fitted rotation couples the carriers, a filter and fading correlate them, and
     the runs are chosen from the same readings, so the tail is a cutting rule, not a per-carrier
     confidence interval. Its resolution, at 59 carriers on exact readings (pinned by
-    `oneCarriersResolution`): one carrier inside the band is cut out above 16.75 times the rest
-    (12.2 dB; its allowance is 0.00135 / (58 x 57) = 4.08e-7), one at the band's edge above 12.56
-    (11.0 dB; a split's 1.16e-5). Below that it is pooled, and the signs differ: a carrier at
-    10 dB is read as 1.15, its soft bits over-confident by 9.4 dB, the rest 0.6 dB
-    under-confident. A notch is cut when its one reading falls under the allowance times the
-    rest's mean: a 40 dB notch's exponential draw under 4.08e-3 of its mean inside the band
-    (0.4 % of frames), under 0.116 at the edge (11 %); pooled, the notch is read high
-    (under-confident) and the rest 1.7 % low (over-confident by 0.07 dB). The pilots' residuals,
+    `oneCarriersResolution`, each cutoff bracketed at both edges): one carrier inside the band
+    is cut out above 58 (a^(-1/58) - 1) = 16.745 times the rest (12.24 dB; its allowance a is
+    0.00135 / (58 x 57) = 4.08e-7), one at either edge above 12.550 (10.99 dB; a split's
+    1.16e-5). Below that it is pooled, and the signs differ. In the inverse noise alone (the soft
+    bits' real denominator also holds distortion, the estimate's error and the floor): a carrier
+    at 10 dB is read as 1.15, its confidence overstated by 9.38 dB, the rest's understated by
+    0.62 dB. A notch is cut when its one reading falls under the allowance times the rest's
+    mean: a 40 dB notch's exponential draw under 4.08e-3 of its mean inside the band (0.408 % of
+    frames), under 0.116 at an edge (10.99 %), one candidate with fixed neighbours; pooled, the
+    notch's own confidence is understated and the rest's overstated by 0.074 dB (read 1.7 %
+    low). The pilots' residuals,
     several readings a carrier, resolve far less (M5). A channel null is not a noise notch: there
     the motion term vanishes and the reading is the noise.
   - The fitted rotation's bias: the fit takes the pair's sum's own phase, which on noise alone
@@ -476,8 +499,10 @@ its true error on ITU Good at 25 dB.
     at 0 dB 0.9958 (-0.018 dB) and 0.9878 (-0.053 dB); at 3 dB 0.9980 and 0.9941. An independent
     numerical integration gives 0.9913 / 0.9738 at -3 dB and 0.9957 / 0.9877 at 0 dB. The
     weighted fit (Residual CFO, above) reads the same on that flat channel, within the intervals
-    (0.8925 / 0.8278 at zero signal, 0.9914 / 0.9740 at -3 dB): its weights are equal on average
-    there.
+    (0.8925 / 0.8278 at zero signal, 0.9914 / 0.9740 at -3 dB), in independent runs. That is not
+    a paired interval on the difference (the weights depend on the data, so equal mean weights
+    do not make the errors equal); false significance at zero residual and the bias under
+    coloured noise are not measured.
   - It scales with the input (every rule is a ratio): the tests read the same at noise 1e-12 and
     1e6. Whole-chain gain invariance (the same samples at -40, 0 and +10 dB through rx) is rx's
     test (M5).
@@ -494,19 +519,30 @@ its true error on ITU Good at 25 dB.
   LTS's phase slope across carriers is removed before interpolating and restored after. The
   slope's sum of H_c conj(H_(c-1)) weights each step by the channel's power there (the
   power-weighted mean delay) and each product read through noise by its LMMSE share of signal
-  under the frame's prior, P^2 / ((P + N_c / 2)(P + N_(c-1) / 2)): 1 where the noise is flat,
-  and a carrier of QRM turns the slope no more than its signal does.
+  under the frame's prior, P^2 / ((P + N_c / 2)(P + N_(c-1) / 2)). Where the noise is flat that
+  is one factor (P / (P + N / 2))^2 below 1 at every step, which leaves the phase (the delay)
+  as it was; at P = 0 no step counts and the delay reads 0. A step whose noise is stated adds
+  at most half a signal step's worth of error, sqrt(x) / (1 + x) P with x = N_c / (2 P); one
+  whose noise is not stated, any amount (`test_ofdm_power_delay.cpp`: a known 300 us path at 20
+  and 30 dB reads unbiased, its spread 3.8 and 1.1 us against a derived 4.1 and 1.3; a 40 dB
+  edge stated moves it 6.9 and 12.6 us RMS, under the half-step bound's 29; not stated, 233 and
+  73 us, the power 2.7 and 1.17 times).
 - **The prior's power P:** the frame's mean channel power per cell, from every observation's
   power less its noise. Each is an unbiased reading of P with spread P + noise (exponential), so
   they are weighted by 1 / (P + noise)^2 (the exponential likelihood's scoring step, iterated
-  from the plain mean): equal weights where the noise is flat. In the plain mean one carrier of
-  QRM made P 0 in some frames, and an estimate of no channel.
+  from the plain mean): equal weights where every observation's noise is the same. Flat bin
+  noise is not that: an LTS mean carries half of it, so the LTS observations weigh a little
+  more than the pilots. In the plain mean one carrier of QRM made P 0 in some frames, and an
+  estimate of no channel. With no channel the reading stays under the noise per bin (clamped
+  at 0, so a little above it on average); a frame of exact zeros reads 0.
   - Test (`tests/phy/test_ofdm_estimate.cpp`, aCarrierOfQrmLeavesTheOthersEstimated): a carrier
-    of QRM 40 dB over the noise, on ITU Good at 15 dB, 20 frames, both geometries; the other
+    of QRM 40 dB over the noise, its known power given to the estimate (the estimate's part
+    alone; the frame's own reading, above, is the residuals'), on ITU Good at 15 dB, 20 frames,
+    both geometries, no frame's error more than 3 times its clean frame's; the other
     carriers' estimate error (the QRM carrier and its neighbours not scored) is 1.01 times
     wideband and 1.14 times at 500 Hz the same frames' without it, and is what it says (-0.01,
-    -0.06 dB on the soft bits' scale). Each part is needed (wideband, 500 Hz): with none of them
-    131 and 288 times; the weighted power and slope alone 8.6 and 44; with the noise-weighted fit
+    -0.06 dB on the soft bits' scale). Each part is needed (wideband, 500 Hz, aggregate over the
+    20 frames): with none of them 131 and 288 times; the weighted power and slope alone 8.6 and 44; with the noise-weighted fit
     but no bounded first fit 4.7 and 5.9; the whole fit with the plain power and slope 168 and
     160. The RMS
   spread comes per frame from the LTS's correlation across carriers at lags of one or more
@@ -641,8 +677,8 @@ resolves):
 `ofdm_fer --noise read` against `--noise truth`, no IF filter, 200 frames a point, seed 1, the
 geometry's own d, the 50 % point interpolated. Both arms decode the same frames (frame f of a
 point is seed + f: the same bits, channel and noise), so the comparison is paired, but the tool
-keeps only totals. The largest displayed shift across the 12 comparisons is 0.05 dB: a count,
-not a resolution. Even 0 disagreeing frames in 200 paired trials leaves a one-sided 95 % upper
+keeps only totals. The largest displayed absolute shift across the 12 comparisons is 0.05 dB
+(wide Good 16QAM R2/3, 11.77 -> 11.82 dB), a displayed shift, not a resolution. Even 0 disagreeing frames in 200 paired trials leaves a one-sided 95 % upper
 bound of 1.49 % on the disagreement rate, and that is not an interval on the crossing. A
 per-frame record (seed, SNR, outcome) for each arm, resampled jointly, would give one:
 
