@@ -89,6 +89,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_generation = setup->generation;
         data_peer = setup->peer;
         file_received = false;
+        data_heard = false;
         peer_ready = setup->peer_free_at;
         // Heard (and noted) in this step or an earlier one; a control step sees far fewer than
         // kControlCfoKept frames, so a miss is a fault.
@@ -132,18 +133,44 @@ void StationCore::Impl::endTransfer(StationEventKind kind, SampleTime at) {
     event.at = at;
     event.peer = data_peer;
     emit(event);
-    if (data_tx) peer_ready = std::max(peer_ready, data_tx->peerFreeAt());
-    if (calls->setupGeneration() == data_generation) {
-        calls->peerBusyUntil(peer_ready);
-        calls->hangUp();
+    hangUpCall(false);
+}
+
+// Every hang-up (the operator's, a transfer's end, link loss): the call's Disconnect waits until
+// the peer surely hears again, an answer still on its way included (Codex on 2af05a14). A
+// transfer's end hangs up only its own call; the operator's ends whatever call session holds.
+void StationCore::Impl::hangUpCall(bool operator_command) {
+    const bool own_call = data_generation && calls->setupGeneration() == data_generation;
+    if (own_call) {
+        SampleTime ready = peer_ready;
+        if (data_tx) ready = std::max(ready, data_tx->peerFreeBound());
+        calls->peerBusyUntil(ready);
     }
+    if (own_call || operator_command) calls->hangUp();
     dropStaleData();
 }
 
+// Link lost at `air` (docs/design/link.md: 180 s with nothing qualifying from the peer): evidence
+// starting later revives nothing, whatever window it fell in (Codex on 2af05a14).
+bool StationCore::Impl::pastLinkLost(SampleTime air) const {
+    return data_generation && air > last_evidence + kLinkLostSamples;
+}
+
+void StationCore::Impl::noteEvidence(SampleTime air) {
+    if (!pastLinkLost(air)) last_evidence = std::max(last_evidence, air);
+}
+
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
+    if (pastLinkLost(airOf(event.evidence.start))) {
+        linkLost(at);
+        return;
+    }
     const link::FileAssembler::Status before = data_rx->status();
     const DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
-    if (outcome.evidence) last_evidence = std::max(last_evidence, airOf(event.evidence.start));
+    if (outcome.evidence) {
+        noteEvidence(airOf(event.evidence.start));
+        data_heard = true;
+    }
     if (outcome.ack) {
         acks_due.push_back(*outcome.ack);
         peer_ready = std::max(peer_ready, outcome.ack->not_before);
@@ -185,8 +212,22 @@ void StationCore::Impl::flushFiles(SampleTime at) {
 void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at) {
     if (!data_tx || open_turn != turn) return;
     open_turn.reset();
-    if (data_tx->answered(event, settings.keying.input_latency))
-        last_evidence = std::max(last_evidence, airOf(event.start));
+    StationEvent heard{};
+    heard.kind = StationEventKind::AckHeard;
+    heard.at = at;
+    heard.peer = data_peer;
+    heard.frame_kind = event.decoded ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
+    heard.evidence.start = event.start;
+    heard.evidence.carrier_snr_db = event.carrier_snr_db;
+    heard.evidence.chirp_strength = event.sync;
+    if (event.decoded && pastLinkLost(airOf(event.start))) {
+        emit(heard);
+        linkLost(at);
+        return;
+    }
+    heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
+    emit(heard);
+    if (heard.ack_answered) noteEvidence(airOf(event.start));
     peer_ready = std::max(peer_ready, data_tx->peerFreeAt());
     (void)senderEnded(at);
 }
@@ -254,21 +295,22 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
 }
 
 // Link lost (docs/design/link.md): nothing of the call from the peer for 180 s of decided air,
-// judged once no ACK window is still to decide (its sync may sit just before the deadline). A
-// transfer under way fails; a call with none (a received file, a caller with nothing to send) just
-// ends.
+// judged once no ACK window is still to decide (its sync may sit just before the deadline; one
+// after it is link loss all the same, deliverAck).
 void StationCore::Impl::checkLinkLost(SampleTime decided_through) {
     if (!data_generation || open_turn) return;
-    if (decided_through <= last_evidence + kLinkLostSamples) return;
-    if (data_tx || (data_rx && !file_received)) {
-        endTransfer(StationEventKind::TransferFailed, decided_through);
+    if (pastLinkLost(decided_through)) linkLost(decided_through);
+}
+
+// A transfer under way fails: the sender's, or the receiver's once it heard DATA of the call and
+// its file is not whole. Any other call just ends (a received file, a caller with nothing to send:
+// the answerer cannot tell from the handshake whether a file was meant).
+void StationCore::Impl::linkLost(SampleTime at) {
+    if (data_tx || (data_rx && data_heard && !file_received)) {
+        endTransfer(StationEventKind::TransferFailed, at);
         return;
     }
-    if (calls->setupGeneration() == data_generation) {
-        calls->peerBusyUntil(peer_ready);
-        calls->hangUp();
-    }
-    dropStaleData();
+    hangUpCall(false);
 }
 
 }  // namespace ultra::engine

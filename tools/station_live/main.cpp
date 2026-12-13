@@ -69,6 +69,8 @@ const char* kindName(engine::StationEventKind kind) {
             return "FileReceived";
         case engine::StationEventKind::TransferFailed:
             return "TransferFailed";
+        case engine::StationEventKind::AckHeard:
+            return "AckHeard";
     }
     return "?";
 }

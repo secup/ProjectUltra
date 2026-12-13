@@ -27,6 +27,14 @@ std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
                      .mark = mark_};
 }
 
+SampleTime SenderTurns::peerFreeBound(SampleTime ack_samples) const {
+    if (!arq_.awaitingAck()) return free_at_;
+    // Sent but its end not yet known: the answer cannot start before the window would open.
+    if (!window_) return free_at_;
+    return std::max(free_at_,
+                    replyNotBefore(window_->latest + ack_samples, timing_.peer_deaf_after));
+}
+
 std::optional<SampleTime> SenderTurns::readyAt() const {
     if (arq_.awaitingAck() || arq_.done() || arq_.failed()) return std::nullopt;
     return free_at_;
