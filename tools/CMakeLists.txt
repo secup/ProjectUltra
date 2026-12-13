@@ -29,7 +29,8 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The OFDM data frame's FER through the modem's own OFDM receiver (the M4 gate's measurement).
-add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/main.cpp)
+add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
+                        ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim)
 ultra_apply_standards(ofdm_fer)
@@ -47,6 +48,25 @@ function(ofdm_fer_expect name exit pattern)
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
   set_tests_properties(ofdm_fer_${name} PROPERTIES TIMEOUT 90)
 endfunction()
+# --noise residual reads every frame with the residuals behind a 2.4 kHz filter, and its reading
+# rises above the LTS pair's (the skirts' distortion): the row's last column says so.
+ofdm_fer_expect(reads_the_residuals 0 "read 4/4, partial 0, [+][0-9.]+ dB \\|" --rung 5 --snr-db 20
+                --fading good --frames 4 --noise residual --if-filter 300,2700)
+ofdm_fer_expect(prints_no_residuals_for_another_noise 0 "\\| 1 \\| - \\|" --rung 5 --snr-db 30
+                --frames 1 --noise read)
+add_test(NAME ofdm_fer_appends_its_outcomes
+         COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer>
+                 -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_outcomes.csv
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_outcomes.cmake)
+set_tests_properties(ofdm_fer_appends_its_outcomes PROPERTIES TIMEOUT 120)
+# The paired analysis of those outcomes (tools/ofdm_fer/paired_outcomes.py) on crafted files.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME ofdm_fer_pairs_its_outcomes
+         COMMAND ${CMAKE_COMMAND} -DPYTHON=${Python3_EXECUTABLE}
+                 -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
+                 -DDIR=${CMAKE_CURRENT_BINARY_DIR}/paired_outcomes
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_paired.cmake)
+set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 60)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 # A pilot spacing of 1 is refused (every cell a pilot); 0 (the geometry's own), 2 and 32 run.

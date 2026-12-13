@@ -8,6 +8,7 @@
 #include <memory>
 #include <numbers>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/units.hpp"
@@ -18,6 +19,20 @@
 #include "sim/receiver.hpp"
 
 namespace ultra::ofdmfer {
+
+const char* noiseName(NoiseSource source) {
+    switch (source) {
+        case NoiseSource::Truth:
+            return "truth";
+        case NoiseSource::Read:
+            return "read";
+        case NoiseSource::Flat:
+            return "flat";
+        case NoiseSource::Residual:
+            return "residual";
+    }
+    return "?";
+}
 
 namespace {
 
@@ -154,6 +169,7 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
                             const phy::LtsReading& lts, double noise_per_bin) {
     switch (setup.noise) {
         case NoiseSource::Read:
+        case NoiseSource::Residual:
             return phy::noisePerCarrier(lts);
         case NoiseSource::Flat: {
             double sum = 0.0;
@@ -176,6 +192,22 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
 
 }  // namespace
 
+namespace {
+
+// The mean over the carriers of 10 log10(read / base), over the carriers where both are above 0.
+double meanRiseDb(std::span<const double> read, std::span<const double> base) {
+    double sum = 0.0;
+    std::size_t n = 0;
+    for (std::size_t k = 0; k < read.size() && k < base.size(); ++k) {
+        if (!(read[k] > 0.0 && base[k] > 0.0)) continue;
+        sum += 10.0 * std::log10(read[k] / base[k]);
+        ++n;
+    }
+    return n == 0 ? 0.0 : sum / static_cast<double>(n);
+}
+
+}  // namespace
+
 FrameResult FrameRunner::run(std::uint64_t seed) {
     const phy::OfdmGeometry& g = setup_.geometry;
     const phy::OfdmTables& tables = state_->tables;
@@ -194,13 +226,26 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     const phy::LtsReading lts = phy::readLts(cells, tables.lts, grid.stride);
     // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
     if (!lts.heard) return {.decoded = false, .iterations = 0};
-    const std::vector<double> noise =
-        noiseOf(setup_, state_->filter_power, lts, received.noise_per_bin);
+    std::vector<double> noise = noiseOf(setup_, state_->filter_power, lts, received.noise_per_bin);
     if (noise.size() != g.carriers) return {.decoded = false, .iterations = 0};
+    FrameResult result{.decoded = false, .iterations = 0};
+    if (setup_.noise == NoiseSource::Residual) {
+        phy::ResidualNoise where_the_data_is = phy::residualNoise(
+            tables, cells,
+            {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride});
+        // A frame the residuals cover nowhere is read as with the LTS alone.
+        if (phy::coverageOf(where_the_data_is, g.carriers) != phy::ResidualCoverage::None) {
+            result.residual_read = true;
+            result.uncovered = where_the_data_is.uncovered;
+            result.residual_rise_db = meanRiseDb(where_the_data_is.noise, noise);
+            noise = std::move(where_the_data_is.noise);
+        }
+    }
     phy::ChannelEstimate estimate;
-    phy::estimateChannel(
-        tables, cells, {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride},
-        estimate);
+    if (!phy::estimateChannel(
+            tables, cells,
+            {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride}, estimate))
+        return result;
     phy::OfdmSoftCells soft;
     phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = noise}, soft);
     std::vector<float> llrs(tables.shape.air_bits);
@@ -209,7 +254,9 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     const Expected expected{&received.info};
     const fec::DecodeOutcome outcome =
         state_->codec.decode(llrs, {.accepts = sameInfo, .context = &expected}, decoded);
-    return {.decoded = outcome.stop == fec::DecodeStop::Accepted, .iterations = outcome.iterations};
+    result.decoded = outcome.stop == fec::DecodeStop::Accepted;
+    result.iterations = outcome.iterations;
+    return result;
 }
 
 }  // namespace ultra::ofdmfer

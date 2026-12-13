@@ -3,7 +3,8 @@
 ## Purpose
 
 The signal-processing primitives more than one module needs, written once: the FFT, a streaming
-FIR filter, the analytic signal, the Kaiser window and a sample-clock converter. `phy`, `sync`, `tx`, `rx` and `sim` build on these; none
+FIR filter, the analytic signal, the Kaiser window, a sample-clock converter and a symmetric
+positive-definite solve. `phy`, `sync`, `tx`, `rx` and `sim` build on these; none
 keeps a private copy (SPEC standard 1).
 
 ## Interface
@@ -18,6 +19,9 @@ keeps a private copy (SPEC standard 1).
 - `dsp/resampler.hpp`: `ResamplerDesign{passband_hz, error_db}` and the streaming `Resampler`
   (`step` input samples per output; output m is the input at position m * step). It converts
   between two sample clocks that agree within `kMaxStepOffset` (1 %), such as two sound cards.
+- `dsp/cholesky.hpp`: `solveSpd(a, b)`, a x = b solved in place by Cholesky (phy's Wiener
+  weights, one solve per cell). A pivot rounding takes to 0 or below is taken as 1e-300, never a
+  NaN; an `a` that is not `b.size()`^2 leaves both as they were.
 
 ## Invariants
 

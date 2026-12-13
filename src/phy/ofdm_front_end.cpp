@@ -156,6 +156,12 @@ std::vector<double> boundedWeights(const OfdmCells& cells) {
 
 LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride) {
     LtsReading reading;
+    // Cells of another shape, LTS cells of another count or a stride that is not finite and
+    // positive give no reading (sizes divided, not multiplied, so none can wrap).
+    const std::size_t carriers = cells.carriers;
+    if (carriers == 0 || lts.size() != carriers || cells.y.size() % carriers != 0 ||
+        cells.y.size() / carriers != cells.symbols() || !std::isfinite(stride) || stride <= 0.0)
+        return reading;
     if (cells.symbols() < kLtsSymbols || cells.heard[0] == 0 || cells.heard[1] == 0) return reading;
     reading.heard = true;
     // The rotation's fit weights each carrier by 1 / its noise (the products' maximum-ratio weight
@@ -180,6 +186,39 @@ double cellRounding(const OfdmGeometry& geometry) {
     const double per_cell = static_cast<double>(std::numeric_limits<float>::epsilon()) *
                             std::log2(static_cast<double>(geometry.fft_size));
     return per_cell * per_cell;
+}
+
+namespace {
+
+bool finite(const dsp::Complex& z) {
+    return std::isfinite(z.real()) && std::isfinite(z.imag());
+}
+
+}  // namespace
+
+bool channelInputsFit(const OfdmTables& tables, const OfdmCells& cells,
+                      const ChannelInputs& inputs) {
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    if (carriers == 0 || cells.carriers != carriers || cells.symbols() < kLtsSymbols) return false;
+    // Divided, not multiplied, so no size can wrap.
+    if (cells.y.size() % carriers != 0 || cells.y.size() / carriers != cells.symbols())
+        return false;
+    if (tables.roles.size() / carriers < cells.symbols() - kLtsSymbols) return false;
+    for (std::size_t i = 0; i < cells.y.size(); ++i)
+        if (cells.heard[i / carriers] != 0 && !finite(cells.y[i])) return false;
+    const LtsReading* lts = inputs.lts;
+    if (lts == nullptr || !lts->heard || lts->channel.size() != carriers) return false;
+    for (const dsp::Complex& h : lts->channel)
+        if (!finite(h)) return false;
+    if (inputs.noise.size() != carriers) return false;
+    for (const double n : inputs.noise)
+        if (!std::isfinite(n) || n < 0.0) return false;
+    // The prior and the stride in their physical domain (ofdm_rx.hpp), NaN failing each test.
+    const ChannelPrior& p = inputs.prior;
+    const double symbol = static_cast<double>(symbolSamples(tables.shape.geometry));
+    return p.doppler_hz >= 0.0 && p.doppler_hz <= kMaxPriorDopplerHz && p.delay_rms_s >= 0.0 &&
+           p.delay_rms_s <= kMaxPriorDelayRmsS &&
+           std::abs(inputs.stride / symbol - 1.0) <= kMaxStrideOffset;
 }
 
 }  // namespace ultra::phy

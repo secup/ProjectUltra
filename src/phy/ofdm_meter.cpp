@@ -5,6 +5,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "phy/ofdm_rx.hpp"
@@ -52,6 +53,15 @@ struct Segment {
     std::size_t last;
 };
 
+// Per carrier, the running sums of the readings and of their counts.
+struct Prefix {
+    std::vector<double> sum;
+    std::vector<std::size_t> count;
+
+    double sumOf(Segment s) const { return sum[s.last] - sum[s.first]; }
+    std::size_t countOf(Segment s) const { return count[s.last] - count[s.first]; }
+};
+
 // count log(mean), -infinity for a zero sum (digital silence: as unlike any noise as can be).
 double countLogMean(double sum, std::size_t count) {
     const auto c = static_cast<double>(count);
@@ -59,19 +69,19 @@ double countLogMean(double sum, std::size_t count) {
 }
 
 // The likeliest run among a family, scored by the likelihood ratio for two exponential means
-// (inside and outside) against one: n log m - n_in log m_in - n_out log m_out, without the part's
-// own constant.
+// (inside and outside) against one: n log m - n_in log m_in - n_out log m_out over the readings,
+// without the part's own constant.
 struct Candidate {
     Segment run{0, 0};
     double score = -std::numeric_limits<double>::infinity();
 };
 
-void consider(const std::vector<double>& prefix, Segment part, Segment run, Candidate& best) {
-    const double total = prefix[part.last] - prefix[part.first];
-    const double sum = prefix[run.last] - prefix[run.first];
-    const std::size_t inside = run.last - run.first;
+void consider(const Prefix& prefix, Segment part, Segment run, Candidate& best) {
+    const double total = prefix.sumOf(part);
+    const double sum = prefix.sumOf(run);
+    const std::size_t inside = prefix.countOf(run);
     const double score =
-        -countLogMean(sum, inside) - countLogMean(total - sum, part.last - part.first - inside);
+        -countLogMean(sum, inside) - countLogMean(total - sum, prefix.countOf(part) - inside);
     if (score > best.score) best = {run, score};
 }
 
@@ -79,14 +89,14 @@ void consider(const std::vector<double>& prefix, Segment part, Segment run, Cand
 // over the family's allowance: under 0 is significant. Each tail is summed where it is small: a
 // tail taken as 1 - CDF rounds to 0 under 1e-16, and a deep step's two candidates would then be
 // told apart by rounding, not by their odds.
-double logTailOverAllowance(const std::vector<double>& prefix, Segment part, const Candidate& c,
+double logTailOverAllowance(const Prefix& prefix, Segment part, const Candidate& c,
                             double allowance) {
-    const double total = prefix[part.last] - prefix[part.first];
-    const double inside = prefix[c.run.last] - prefix[c.run.first];
+    const double total = prefix.sumOf(part);
+    const double inside = prefix.sumOf(c.run);
     const double outside =
-        (prefix[c.run.first] - prefix[part.first]) + (prefix[part.last] - prefix[c.run.last]);
-    const std::size_t count = part.last - part.first;
-    const std::size_t in = c.run.last - c.run.first;
+        prefix.sumOf({part.first, c.run.first}) + prefix.sumOf({c.run.last, part.last});
+    const std::size_t count = prefix.countOf(part);
+    const std::size_t in = prefix.countOf(c.run);
     const double lower = logShareCdf(in, count, inside / total);
     const double upper = logShareCdf(count - in, count, outside / total);
     return std::min(lower, upper) - std::log(allowance);
@@ -94,13 +104,14 @@ double logTailOverAllowance(const std::vector<double>& prefix, Segment part, con
 
 // The run of carriers that best explains a part's readings as one flat noise inside and another
 // outside, if flat noise would give its share with probability under kNoiseTail each side for
-// any run: the exact Beta law of the share, a weighted Bonferroni over two families: the n - 1
-// splits (a run at one end: one change, a filter's skirt or a noisy stretch) and the
-// (n - 1)(n - 2) / 2 runs inside (two changes: a carrier of QRM, both of a filter's edges), half
-// the allowance each, so a step keeps a single split's power and a spike is cut out whole.
-std::optional<Segment> significantRun(const std::vector<double>& prefix, Segment part) {
+// any run: the exact Beta law of the share (Beta(K_in, K - K_in) over the readings' counts), a
+// weighted Bonferroni over two families of carrier runs: the n - 1 splits (a run at one end: one
+// change, a filter's skirt or a noisy stretch) and the (n - 1)(n - 2) / 2 runs inside (two
+// changes: a carrier of QRM, both of a filter's edges), half the allowance each, so a step keeps
+// a single split's power and a spike is cut out whole.
+std::optional<Segment> significantRun(const Prefix& prefix, Segment part) {
     const std::size_t n = part.last - part.first;
-    if (n < 2 || !(prefix[part.last] - prefix[part.first] > 0.0)) return std::nullopt;
+    if (n < 2 || !(prefix.sumOf(part) > 0.0)) return std::nullopt;
     Candidate split;
     Candidate inner;
     for (std::size_t first = part.first; first < part.last; ++first) {
@@ -127,27 +138,42 @@ std::optional<Segment> significantRun(const std::vector<double>& prefix, Segment
     return split_tail <= inner_tail ? split.run : inner.run;
 }
 
-// A difference noise can be read from: one per carrier, each finite and not negative, their sum
-// finite.
-bool readable(const LtsReading& lts) {
-    if (!lts.heard || lts.difference.empty()) return false;
-    double sum = 0.0;
-    for (const double d : lts.difference) {
-        if (!std::isfinite(d) || d < 0.0) return false;
-        sum += d;
+}  // namespace
+
+namespace {
+
+// None, or one finite part at least 0 per carrier whose total is finite (so it bounds every
+// piece's sum).
+bool knownFits(std::span<const double> known, std::size_t carriers) {
+    if (known.empty()) return true;
+    if (known.size() != carriers) return false;
+    double total = 0.0;
+    for (const double part : known) {
+        if (!std::isfinite(part) || part < 0.0) return false;
+        total += part;
     }
-    return std::isfinite(sum);
+    return std::isfinite(total);
 }
 
 }  // namespace
 
-std::vector<double> noisePerCarrier(const LtsReading& lts) {
-    if (!readable(lts)) return {};
-    const std::vector<double>& raw = lts.difference;
-    const std::size_t carriers = raw.size();
-    std::vector<double> prefix(carriers + 1, 0.0);
-    for (std::size_t k = 0; k < carriers; ++k)
-        prefix[k + 1] = prefix[k] + raw[k];
+std::vector<double> segmentedNoise(std::span<const double> sums,
+                                   std::span<const std::size_t> counts,
+                                   std::span<const double> known) {
+    const std::size_t carriers = sums.size();
+    if (carriers == 0 || carriers > kMaxNoiseCarriers || counts.size() != carriers ||
+        !knownFits(known, carriers))
+        return {};
+    Prefix prefix{.sum = std::vector<double>(carriers + 1, 0.0),
+                  .count = std::vector<std::size_t>(carriers + 1, 0)};
+    for (std::size_t k = 0; k < carriers; ++k) {
+        if (!std::isfinite(sums[k]) || sums[k] < 0.0 || counts[k] == 0) return {};
+        // Checked before the sum, so it cannot wrap.
+        if (counts[k] > kMaxNoiseReadings - prefix.count[k]) return {};
+        prefix.sum[k + 1] = prefix.sum[k] + sums[k];
+        prefix.count[k + 1] = prefix.count[k] + counts[k];
+    }
+    if (!std::isfinite(prefix.sum[carriers])) return {};
     // Circular binary segmentation: cut out of the band the run whose noise is significantly not
     // the rest's, then the same in each piece, until no piece has one; each carrier reads its
     // piece's mean.
@@ -163,16 +189,25 @@ std::vector<double> noisePerCarrier(const LtsReading& lts) {
                 if (piece.last > piece.first) pending.push_back(piece);
             continue;
         }
-        // Summed over the piece itself, not as a difference of running sums, which would cost a
+        // Summed over the piece itself, not as differences of running sums, which would cost a
         // deep notch carrier read on its own all its digits.
-        const double mean =
-            std::accumulate(raw.begin() + static_cast<std::ptrdiff_t>(segment.first),
-                            raw.begin() + static_cast<std::ptrdiff_t>(segment.last), 0.0) /
-            static_cast<double>(segment.last - segment.first);
+        const auto from = static_cast<std::ptrdiff_t>(segment.first);
+        const auto to = static_cast<std::ptrdiff_t>(segment.last);
+        const double sum = std::accumulate(sums.begin() + from, sums.begin() + to, 0.0);
+        const double known_sum =
+            known.empty() ? 0.0 : std::accumulate(known.begin() + from, known.begin() + to, 0.0);
+        const std::size_t count =
+            std::accumulate(counts.begin() + from, counts.begin() + to, std::size_t{0});
+        const double mean = std::max(0.0, sum - known_sum) / static_cast<double>(count);
         std::fill(noise.begin() + static_cast<std::ptrdiff_t>(segment.first),
                   noise.begin() + static_cast<std::ptrdiff_t>(segment.last), mean);
     }
     return noise;
+}
+
+std::vector<double> noisePerCarrier(const LtsReading& lts) {
+    if (!lts.heard) return {};
+    return segmentedNoise(lts.difference, std::vector<std::size_t>(lts.difference.size(), 1));
 }
 
 }  // namespace ultra::phy
