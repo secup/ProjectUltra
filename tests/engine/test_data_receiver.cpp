@@ -2,6 +2,7 @@
 // file and the expectation out.
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -64,6 +65,7 @@ rx::RxEvent eventAt(RungCode rung, SampleTime start,
     event.evidence.chirp_order = sync::ChirpOrder::UpDown;
     event.evidence.bit_information = block ? 0.9 : 0.2;
     event.evidence.carrier_snr_db = block ? 6.0 : -3.0;
+    event.evidence.clock_ratio = 1.0;  // equal clocks
     event.last = true;
     return event;
 }
@@ -88,6 +90,24 @@ ULTRA_TEST(aDecodedBurstIsAnsweredFromItsEnd) {
     // deaf-after and the guard.
     CHECK(outcome.ack->not_before ==
           kStart - kLatency + engine::fullBurstSamples(RungCode{1}) + 9600 + wire::kReplyGuard);
+}
+
+ULTRA_TEST(theAnswerTimeConvertsTheBurstWithItsChirpsClockRatio) {
+    // Codex on f81feaf5 (engine.md, One length function): the full burst in this station's
+    // samples is its nominal length times the ratio rx captured at the chirp, rounded once: at
+    // +-200 ppm about 110 samples on this rung-1 burst, 160 on a full rung-3 one.
+    for (const double ratio : {1.0, 1.0002, 0.9998}) {
+        engine::DataReceiver receiver(answererSetup(), kB);
+        constexpr SampleTime kStart = 1000000;
+        rx::RxEvent event = rung1Event(kStart, std::nullopt);
+        event.evidence.clock_ratio = ratio;
+        const engine::DataOutcome outcome = receiver.event(event, kLatency);
+        CHECK(outcome.ack.has_value());
+        if (!outcome.ack) continue;
+        const auto heard = static_cast<SampleTime>(
+            std::llround(static_cast<double>(engine::fullBurstSamples(RungCode{1})) * ratio));
+        CHECK(outcome.ack->not_before == kStart - kLatency + heard + 9600 + wire::kReplyGuard);
+    }
 }
 
 ULTRA_TEST(aBurstNothingDecodedIsStillAnswered) {

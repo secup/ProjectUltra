@@ -32,10 +32,14 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       data_key_(wire::dataKey(wire::pairKey(setup.peer, me), setup.seq)),
       ack_key_(wire::ackKey(wire::pairKey(me, setup.peer), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
-      // The sender's burst in this station's samples: its nominal length, the clock ratio being
-      // rx's (FrameEvidence carries it once rx publishes it; until then the clocks are taken as
-      // equal, an error of about 160 samples at 200 ppm, inside the reply guard).
-      commander_(setup.first_rung, [](RungCode rung) { return fullBurstSamples(rung); }),
+      // The sender's burst in this station's samples: its nominal length converted once with the
+      // clock ratio rx captured at its chirp, rounded to the nearest sample (engine.md; Codex on
+      // f81feaf5: nominal was off 160 samples on a full rung-3 burst at 200 ppm).
+      commander_(setup.first_rung,
+                 [this](RungCode rung) {
+                     return static_cast<SampleTime>(std::llround(
+                         static_cast<double>(fullBurstSamples(rung)) * burst_clock_ratio_));
+                 }),
       rate_(setup.first_rung,
             // rate runs here, at the ACK sender: the peer sends the data.
             [timing = timing_](RungCode rung) {
@@ -90,6 +94,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
     for (std::size_t i = 0; i < events.size(); ++i)
         decoded = decoded || (events[i].kind == rx::RxEventKind::FrameDecoded && !refused[i]);
     const rx::FrameEvidence& chirp = events.front().evidence;
+    burst_clock_ratio_ = chirp.clock_ratio;
     const std::optional<SampleTime> end =
         commander_.burst(chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp,
                          decoded ? read_at : std::nullopt);

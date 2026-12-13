@@ -33,7 +33,7 @@ inline constexpr SampleTime kVoxLeadInMargin = 480;  // 10 ms beyond the attack
 // constant.
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
 // Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
-inline constexpr SampleTime kLinkLostSamples = 180 * 48000;
+inline constexpr SampleTime kLinkLostSamples = SampleTime{180} * 48000;
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
 // time) and the stream it has consumed. `at` is when control may see it: Inline, the decode bound
@@ -127,8 +127,10 @@ struct StationCore::Impl {
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
     void enterClosing();
     void endClosing();
-    bool closingHeard(const wire::ControlFrame& frame);
+    bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start, Modulation modulation);
     bool closingHolds(SampleTime decided_through);
+    bool jobsLeft() const;
+    void noteClosingHeard(SampleTime air);
     void takeCommands();
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
@@ -179,9 +181,11 @@ struct StationCore::Impl {
     };
     std::optional<HeldTeardown> held_teardown;
     // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
-    // stays, answering the call's bursts with Close until the sender's Disconnect (the held one
-    // goes) or silence (the held one keys).
+    // stays, answering the call's bursts with Close until the sender's Disconnect or the sender
+    // surely gave up; the held one never keys (station_close.cpp).
     bool closing = false;
+    std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
+    SampleTime closing_heard = 0;   // the call's latest DATA event, decoded or not
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
     std::uint32_t ack_turn = 0;                             // ACK windows opened
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for

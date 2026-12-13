@@ -144,7 +144,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const std::optional<wire::ControlFrame> frame = wire::parseControl(content);
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
-    if (closingHeard(*frame)) return;
+    if (closingHeard(*frame, airOf(event.evidence.start), event.modulation)) return;
     calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first.
@@ -295,7 +295,7 @@ bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<flo
         held.pop_front();
     }
     controlStep(items, end, end);
-    jobs_left.store(calls->nextJobAt().has_value(), std::memory_order_release);
+    jobs_left.store(jobsLeft(), std::memory_order_release);
     commands_done.store(sent_commands, std::memory_order_release);
     const bool ptt = playout.period(start, played);
     card_now.store(end, std::memory_order_release);
