@@ -53,10 +53,20 @@ that, and `tx` makes it audio.
 
 The OFDM frame on the air (M4, proposed: to agree before it is built; the Windows dev's to build,
 rx.md, OFDM frames): `ofdmFrame(tables, air, order, peak)`, one dual chirp in `order`, then
-`phy::ofdmModulate`'s frame with its first LTS symbol where the chirp ends, one PEP for the
-key-down: the LTS pair unclipped, the data peak-controlled. `ofdmFrameSamples(shape)` is its
-length on the air, as `robustFrameSamples` is a robust frame's; a `TxShape` of its own in the TX
-job. The burst, the descriptor and the in-band filter follow with M5.
+`phy::ofdmModulate`'s frame, its first LTS symbol's CP where the chirp ends.
+- **Power:** the LTS and the data at the same per-carrier power, phy's ratio (phy.md, Frame).
+  Peak control clips the data only; one gain for the key-down puts the larger of the LTS's peak and
+  the controlled data's peak at the PEP. The LTS's samples are exactly the unclipped modulated
+  pair, so peak control's lead and tail (1024 samples each side) must not reach into it.
+- **Passband:** the OFDM carriers span 140.6-2859.4 Hz wideband; the robust 300-2700 Hz filter
+  would cut the outer carriers, so the frame takes a passband of its own that keeps the LTS and the
+  first data CP intact.
+- **Pinned:** the rendered samples at both joins, the pair's equality, the composite peak, the
+  length with its tail (`ofdmFrameSamples(shape)`, as `robustFrameSamples` is a robust frame's),
+  the per-carrier gain, and the EVM across rungs and payloads; repeated through the PA model and a
+  receive filter.
+- A `TxShape` of its own in the TX job. The member stride (M5's next LTS) stays separate from the
+  key-down's length. The burst and the descriptor follow with M5.
 
 ## Invariants
 

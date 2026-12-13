@@ -261,6 +261,7 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
 ### Frame
 
 [LTS][LTS][data symbols], each symbol CP + FFT, at the same per-carrier power throughout.
+The ratio is phy's, 0 dB before tx's peak control, which clips the data only (tx.md).
 
 - **LTS:** unit modulus on every carrier, phases for the lowest envelope crest: Newman's phases
   and 31 drawn starts, each refined by alternating projections (clip the envelope at its mean
