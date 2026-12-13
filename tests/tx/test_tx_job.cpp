@@ -31,6 +31,35 @@ ULTRA_TEST(aJobIsItsFramesBackToBack) {
     CHECK(std::equal(expected.begin(), expected.end(), with_lead_in.begin() + 960));
 }
 
+// The station renders through renderJob: a burst job is robustBurst exactly (one chirp, the
+// members at their places, one tail), the audio rx's burst tests decode; two control frames are
+// still two chirped frames.
+ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
+    const std::size_t bits = phy::robustAirBits(Modulation::Dqpsk, 648);
+    TxJob job;
+    job.burst = true;
+    std::vector<std::vector<std::uint8_t>> members;
+    for (const std::uint8_t fill : {std::uint8_t{0x3C}, std::uint8_t{0xA5}, std::uint8_t{0x0F}}) {
+        members.emplace_back(bits / 8, fill);
+        job.frames.push_back({Modulation::Dqpsk, members.back(), bits});
+    }
+    const std::vector<float> expected = robustBurst(Modulation::Dqpsk, members, bits, 0.5);
+    CHECK(renderJob(job, 0.5, 0) == expected);
+    // One chirp: shorter than three framed members by two chirps' worth.
+    const std::vector<float> framed = robustFrame(Modulation::Dqpsk, members[0], bits, 0.5);
+    CHECK(expected.size() < 3 * framed.size());
+    const std::vector<float> with_lead_in = renderJob(job, 0.5, 960);
+    CHECK(with_lead_in.size() == expected.size() + 960);
+    CHECK(std::equal(expected.begin(), expected.end(), with_lead_in.begin() + 960));
+    job.burst = false;
+    std::vector<float> chirped;
+    for (const std::vector<std::uint8_t>& member : members) {
+        const std::vector<float> one = robustFrame(Modulation::Dqpsk, member, bits, 0.5);
+        chirped.insert(chirped.end(), one.begin(), one.end());
+    }
+    CHECK(renderJob(job, 0.5, 0) == chirped);
+}
+
 ULTRA_TEST(theVoxLeadInIsARampedToneAtThePeak) {
     const std::vector<float> tone = voxLeadIn(1200, 0.5);
     CHECK(tone.size() == 1200);
