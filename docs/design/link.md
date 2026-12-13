@@ -84,9 +84,12 @@ what the receiver and the sender know on the air (review on #120):
   16 s burst). The rung is the one the burst's chirp mark names (Rung changes). The
   receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the deaf-after the
   sender announced, within `kMaxAnswerLateness` after that. An ACK (or Close) not yet handed to
-  playout whose frames could no longer start by then is dropped, never keyed late: the sender has
-  stopped listening, and the late answer would land on its next burst (`engine::dropLateAcks`,
-  judged before playout's readiness, so one held behind a busy transmitter goes all the same).
+  playout whose frames could no longer start by then, from the first card period that could play
+  it, is dropped: past it the answer has lost its guarantee of landing in the sender's window
+  (`engine::nextAnswer`, judged before playout's readiness, so one held behind a busy transmitter
+  goes all the same). Known gap: the screen is before the handoff; an answer handed over in time
+  but keyed late because control or the callback lagged still keys (a final check in playout
+  at the actual start is to come).
 - **The sender's window:** `link::replyWindow(e, d_me)` =
   `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
   the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
@@ -116,42 +119,41 @@ what the receiver and the sender know on the air (review on #120):
   proves the sender stopped: a fade can hide any number of retries, and a lost first burst looks
   like a caller with nothing to send. Nor can a DATA event extend the closing: an unrelated chirp on
   the expected mark is one too, and nothing in a failed decode proves it was the sender's. The
-  sender's own link-lost timer runs from what it last heard of this station; while closing, all
-  this station sends is Close, and a Close the sender hears ends its transfer, so only an answer
-  from before the hang-up can have restarted that timer. Such an answer starts within one burst of
-  the hang-up; the timer then runs 180 s, and the last burst begun before it ran out ends within
-  the longest burst after it. So 237 s after the hang-up's step (180 s + `3 x kMaxBurstSamples`)
-  is the inclusive cutoff on a burst's chirp start: the closing call ends locally, no Disconnect
-  sent, once rx's decided progress passes it (never the input cursor: a burst still open may yet
-  be answered) and every Close planned for a burst begun by then has been handed to playout. A caller with nothing to send ends on its own timer
-  too. Until then any DATA event of the call is answered with Close, one past the live call's
-  180 s evidence bound included; none past the lifetime is.
+  sender's own link-lost timer runs from what it last heard of this station; while closing, all this
+  station sends is Close, and a Close the sender hears ends its transfer, so only an answer from
+  before the hang-up can have restarted that timer. Such an answer starts within one burst of the
+  hang-up; the timer then runs 180 s, and the last burst begun before it ran out ends within the
+  longest burst after it. So 237 s after the hang-up's step (180 s + `3 x kMaxBurstSamples`) is the
+  inclusive cutoff on a burst's chirp start: the closing call ends locally, no Disconnect sent, once
+  rx's decided progress passes it (never the input cursor: a burst still open may yet be answered)
+  and every Close planned for a burst begun by then has been handed to playout or expired. A caller
+  with nothing to send ends on its own timer too. Until then any DATA event of the call is answered
+  with Close, one past the live call's 180 s evidence bound included; none past the lifetime is.
 - **A marked burst that fails to decode still gets its Close inside the lifetime** (settled with
   Mac, 2026-12-13; do not reopen without new evidence). It is most likely the sender's own retry,
-  faded: a Close is exactly what ends that transfer, and the sender accepts it only after the
-  call's ACK-key CRC. For any other station a Close fails that CRC like noise, so a foreign chirp
-  on the expected mark costs one ACK-length transmission and nothing else, and with the lifetime
-  fixed at the hang-up there is no unbounded tail. Not answering would leave a faded retry
-  unanswered until the sender's own timer ran out. Known gap: no engine test plays a foreign chirp
-  on the mark (the station-pair harness drives real audio only; it needs an RX-event injection
-  seam, or a deliberately undecodable robust frame rendered on the mark). "Nothing else" is on
-  the key: on the air the Close is still a transmission, and if the peer's undecodable Disconnect
-  falls on the mark, the Close is timed for a turn the peer may already spend on another call.
-  The lifetime bounds how long that can happen. A burst begun inside the lifetime keeps its
-  Close: the closing ends only once no Close is left to key. The key itself is tested: a Close sealed for another call is noise
-  (`tests/engine/test_station_close_key.cpp`). A station whose only job is that held
-  Disconnect is settled (`StationCore::settled`); a job queued behind it, or an answer planned,
-  is not.
+  faded: a Close is exactly what ends that transfer, and the sender accepts it only after the call's
+  ACK-key CRC. For any other station a Close fails that CRC like noise, so a foreign chirp on the
+  expected mark costs one ACK-length transmission and nothing else, and with the lifetime fixed at
+  the hang-up there is no unbounded tail. Not answering would leave a faded retry unanswered until
+  the sender's own timer ran out. Known gap: no engine test plays a foreign chirp on the mark (the
+  station-pair harness drives real audio only; it needs an RX-event injection seam, or a
+  deliberately undecodable robust frame rendered on the mark). "Nothing else" is on the key: on the
+  air the Close is still a transmission, and if the peer's undecodable Disconnect falls on the mark,
+  the Close is timed for a turn the peer may already spend on another call. The lifetime bounds how
+  long that can happen. A burst begun inside the lifetime keeps its Close: the closing ends only
+  once no Close is left to key. The key itself is tested: a Close sealed for another call is noise
+  (`tests/engine/test_station_close_key.cpp`). A station whose only job is that held Disconnect is
+  settled (`StationCore::settled`); a job queued behind it, or an answer planned, is not.
 - **A new call ends the closing one.** A Connect from the peer under a new seq ends the closing at
-  once and is answered as any call. A redial queued while closing waits behind the held
-  Disconnect. On the confirming Disconnect, every job to that peer, queued or issued later, keys
-  no earlier than its end plus the peer's announced deaf time and the guard
-  (`CallControl::holdJobsUntil`). A call to another station also waits behind the held
-  Disconnect, up to the closing's end (rx decided past the 237 s cutoff and every Close planned
-  by then handed to playout, with the confirmation lost), then for playout to be free: the
-  channel is the closing call's until then. A Close past its turn is dropped like any ACK (When,
-  above). A station whose capture has stopped never ends its closing, as nothing decides past
-  the cutoff: the frontend's fault policy, not a timer.
+  once and is answered as any call. A redial queued while closing waits behind the held Disconnect.
+  On the confirming Disconnect, every job to that peer, queued or issued later, keys no earlier than
+  its end plus the peer's announced deaf time and the guard (`CallControl::holdJobsUntil`). A call
+  to another station also waits behind the held Disconnect, up to the closing's end (rx decided past
+  the 237 s cutoff and every Close planned by then handed to playout or expired, with the
+  confirmation lost), then for playout to be free: the channel is the closing call's until then. A
+  Close past its turn is dropped like any ACK (When, above). A station whose capture has stopped
+  never ends its closing, as nothing decides past the cutoff: the frontend's fault policy, not a
+  timer.
 - Close exists where the ACK is the sealed block; the bottom rung's tone ACK (rx, to come)
   reserves its own word for it.
 

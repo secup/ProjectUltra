@@ -79,4 +79,45 @@ ULTRA_TEST(lateAcksAheadOfOneInTimeGoAndTheRestStay) {
     CHECK(acks.size() == 2 && acks.front().not_before == earliest);
 }
 
+ULTRA_TEST(theFirstPlayablePeriodIsTheCallbacksNotTheLookaheads) {
+    // Codex on dc35f64b: Threads hands a job over two periods ahead of the card cursor its step
+    // read, and the callback at that cursor may take it; Inline's step runs before its period.
+    constexpr SampleTime kPeriod = 480;
+    CHECK(firstPlayableStart(Threading::Threads, kFrom + 2 * kPeriod, kPeriod) == kFrom);
+    CHECK(firstPlayableStart(Threading::Inline, kFrom + kPeriod, kPeriod) == kFrom);
+    // Codex's case: due 888720 on the PTT test radio (K = 720), its turn ends at 960720, which
+    // the callback at the cursor 960000 still meets: kept. Judged from the lookahead's last
+    // period (960480) it was dropped one period early.
+    const SampleTime due = kFrom + 720 - wire::kMaxAnswerLateness;
+    std::deque<AckJob> threaded{ackDue(due)};
+    CHECK(nextAnswer(threaded, ptt(), firstPlayableStart(Threading::Threads, kFrom + 960, 480),
+                     kFrom + 960, true) == AnswerStep::Key);
+    std::deque<AckJob> late{ackDue(due - 1)};
+    CHECK(nextAnswer(late, ptt(), kFrom, kFrom + 960, true) == AnswerStep::None && late.empty());
+}
+
+ULTRA_TEST(lateAnswersGoBeforePlayoutIsAskedAndTheNextWaitsForIt) {
+    // An expired Close and an expired ACK ahead of a Close in time, the transmitter busy: the two
+    // go at once, the third waits; once Playout is free it keys, exactly once.
+    const SampleTime earliest = earliestDue(ptt());
+    AckJob close = ackDue(earliest);
+    close.word.type = wire::AckType::Close;
+    AckJob stale_close = close;
+    stale_close.not_before = earliest - 1;
+    std::deque<AckJob> acks{stale_close, ackDue(earliest - 2), close};
+    CHECK(nextAnswer(acks, ptt(), kFrom, kFrom + 480, false) == AnswerStep::Wait);
+    CHECK(acks.size() == 1 && acks.front().word.type == wire::AckType::Close);
+    CHECK(nextAnswer(acks, ptt(), kFrom, kFrom + 480, true) == AnswerStep::Key);
+    acks.pop_front();  // the caller keys the head it was told to
+    CHECK(nextAnswer(acks, ptt(), kFrom, kFrom + 480, true) == AnswerStep::None);
+    // All expired and busy: the queue empties all the same.
+    std::deque<AckJob> stale{ackDue(earliest - 1), stale_close};
+    CHECK(nextAnswer(stale, ptt(), kFrom, kFrom + 480, false) == AnswerStep::None);
+    CHECK(stale.empty());
+    // A head in time but not due by this period's horizon waits.
+    std::deque<AckJob> early{ackDue(kFrom + SampleTime{100} * 480)};
+    CHECK(nextAnswer(early, ptt(), kFrom, kFrom + 480, true) == AnswerStep::Wait);
+    CHECK(early.size() == 1);
+}
+
 }  // namespace ultra::engine

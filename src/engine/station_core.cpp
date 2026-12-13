@@ -230,11 +230,7 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
 // job due at `not_before` by the period ending at `end`. Until then the job stays in session,
 // where a hang-up or an answer still revokes it.
 bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
-    const audio::KeyingTiming& k = settings.keying;
-    const bool vox = k.method == audio::KeyingMethod::Vox;
-    const SampleTime lead_in = vox ? k.vox_attack + kVoxLeadInMargin : 0;
-    const SampleTime wanted = not_before - k.output_latency - lead_in;
-    return end + keyLead(k) > wanted;
+    return keysBy(settings.keying, not_before, end);
 }
 
 void StationCore::Impl::submitJobs(SampleTime take_until) {

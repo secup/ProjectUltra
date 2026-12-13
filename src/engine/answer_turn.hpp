@@ -1,14 +1,18 @@
 #pragma once
 
 // An answer past its turn (docs/design/link.md, ACK timing): an ACK not yet handed to Playout
-// whose frames could no longer reach the air within the protocol's answer envelope is dropped.
-// The sender stopped listening for it; keyed that late it would land on the sender's next burst.
+// whose frames could no longer reach the air within the protocol's answer envelope is dropped:
+// past it the answer has lost its guarantee of landing in the sender's window. Screened before
+// the handoff only: one handed over in time but keyed late by a lagging control thread or
+// callback is not caught (Playout knows only a job's earliest start).
 
+#include <cstdint>
 #include <deque>
 
 #include "audio/playout.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_receiver.hpp"
+#include "engine/station_core.hpp"
 
 namespace ultra::engine {
 
@@ -23,9 +27,24 @@ SampleTime keyLead(const audio::KeyingTiming& keying);
 // lead-in comes before the frames, and the output latency carries them to the radio.
 SampleTime soonestFrameStart(const audio::KeyingTiming& keying, SampleTime from);
 
+// The first card position a key-down handed over now can play from: Inline's control step runs
+// before its period's playout, so that period's start; Threads' looks ahead two periods past the
+// card cursor its step read, and the callback at that cursor may take it.
+SampleTime firstPlayableStart(Threading threading, SampleTime take_until, SampleTime period);
+
+// Whether Playout, which keys in the last period that still lets the frames start on time, keys a
+// job due at `not_before` by the period ending at `end`.
+bool keysBy(const audio::KeyingTiming& keying, SampleTime not_before, SampleTime end);
+
 // Drops every ACK at the head of `acks` that could no longer start within its turn when handed
 // over from `from`, whether or not Playout is free: a busy transmitter only makes it later. One
 // still in time stays, and those behind it.
 void dropLateAcks(std::deque<AckJob>& acks, const audio::KeyingTiming& keying, SampleTime from);
+
+// The answerer's next step, the late heads dropped first, `ready` or not (Playout is free); then
+// `Key` the head, `Wait` (not ready, or the head not due by `take_until`), or `None` to answer.
+enum class AnswerStep : std::uint8_t { None, Wait, Key };
+AnswerStep nextAnswer(std::deque<AckJob>& acks, const audio::KeyingTiming& keying,
+                      SampleTime first_playable, SampleTime take_until, bool ready);
 
 }  // namespace ultra::engine

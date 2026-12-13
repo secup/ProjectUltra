@@ -323,18 +323,22 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
 // key it (nextJob charges sends, so it is planned only then).
 void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::size_t lead_in) {
     if (!data_generation) return;
-    // Before Playout is asked: an answer held behind a busy transmitter is judged all the same.
-    dropLateAcks(acks_due, settings.keying, from);
+    const SampleTime first_playable =
+        firstPlayableStart(settings.threading, take_until, period_size);
     // The call's generation as the loop began: an iteration that ended the call (its sender's
     // limits spent) keys nothing more.
     const std::uint32_t generation = *data_generation;
-    while (data_generation == generation && playout.readyToKey(take_until - period_size)) {
+    while (data_generation == generation) {
+        // Late answers go first, ready or not: one held behind a busy transmitter is judged too.
+        const bool free = playout.readyToKey(take_until - period_size);
+        const AnswerStep answer =
+            nextAnswer(acks_due, settings.keying, first_playable, take_until, free);
+        if (answer == AnswerStep::Wait || !free) return;
         audio::KeyDown key_down{};
         key_down.lead_in = lead_in;
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};
-        if (!acks_due.empty()) {
+        if (answer == AnswerStep::Key) {
             const AckJob& ack = acks_due.front();
-            if (!keysNow(ack.not_before, take_until)) return;
             key_down.not_before = ack.not_before;
             key_down.audio = tx::voxLeadIn(lead_in, settings.peak);
             const std::vector<float> audio = tx::renderAck(ack.word, ack.key, settings.peak);
