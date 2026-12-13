@@ -96,11 +96,13 @@ then). Every period has the first one's size. One `period()`:
 - its events wait `decode_bound` with the `decidedThrough()` they were emitted at, then reach
   `session::CallControl`: a decoded block is opened and parsed with `wire` (`Heard`), a failed one
   is only a `FrameHeard` station event;
-- each `KeyDownReport` retires its keyed record, oldest first. A control job's becomes a
-  `CallControl::sent`; a data or ACK job's goes to the data sender; each then a `FrameSent`. An
-  `expired` one (an answer past its turn) was never on the air: it retires its record and does
-  nothing else, no `Sent`, no window, no `FrameSent`; commands (`call`, `hangUp`) run in the order given; the
-  held `decidedThrough()` values become `advance()`;
+- each `KeyDownReport` retires the oldest keyed record, which gives the job's kind and call
+  generation. An `expired` one (an answer past its turn, never on the air) stops there: no
+  `Sent`, no window, no `FrameSent`. A control completion calls `CallControl::sent`; a DATA
+  completion may release a matching held teardown and, for the current sender, opens an ACK
+  window under a new turn; every completion that did not expire, an ACK's or a Close's included,
+  emits `FrameSent`. Commands (`call`, `hangUp`) run in the order given; the held
+  `decidedThrough()` values become `advance()`;
 - a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
   next unconsumed sample: `wire::firstContactAccepts` with the station's hash,
   `wire::infoBlockAccepts` with `pairKey(peer, me)`, or nothing. A chirp found before keeps the
@@ -190,9 +192,10 @@ progress never decides it. Both receivers' events are published before the progr
 2. Each payload: `wire::packData`, sealed with `dataKey(pairKey(A, B), seq)`, coded at the rung's
    shape; the job is `TxShape::RobustBurst` with `order` from the mark (#138). The file is cut once
    (`link::cutFile`, 53 payload bytes a frame).
-3. Reports are tagged by job kind, call generation and turn: only a control report that did not
-   expire goes to `CallControl::sent`; a stale one drains without opening a window; an expired
-   one only retires its record.
+3. Each report retires the oldest keyed record (job kind and call generation). An expired answer
+   stops there; a control completion calls `CallControl::sent`; a DATA completion of the current
+   generation opens the ACK window under a new turn (a stale one drains without opening one);
+   every completion that did not expire emits `FrameSent`.
 4. The window's `AckEvent`: decoded and opened (`wire::openAck`, a rung outside the call's robust
    set refused), `SenderTurns::acked`, which returns whether the word answered the burst; not
    decoded or refused, `SenderTurns::missed`.
