@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/arq_limits.hpp"
 #include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
@@ -56,6 +57,7 @@ struct Station {
     std::vector<SampleTime> times;         // each event's `at`
     std::vector<wire::StationHash> peers;  // each event's peer
     int sent = 0;                          // key-downs that left the air (FrameSent)
+    std::vector<SampleTime> sent_at;       // each one's frames' end
     int answered = 0;                      // AckHeard events whose word answered the burst
     bool deaf_to_peer = false;             // the path from the peer is cut
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
@@ -87,7 +89,10 @@ struct Station {
     void poll() {
         const std::size_t n = core.poll(buffer);
         for (std::size_t i = 0; i < n; ++i)
-            sent += buffer[i].kind == StationEventKind::FrameSent ? 1 : 0;
+            if (buffer[i].kind == StationEventKind::FrameSent) {
+                ++sent;
+                sent_at.push_back(buffer[i].at);
+            }
         for (std::size_t i = 0; i < n; ++i)
             answered += buffer[i].kind == StationEventKind::AckHeard && buffer[i].ack_answered;
         for (std::size_t i = 0; i < n; ++i)
@@ -254,27 +259,32 @@ ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
 }
 
 ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
-    // Codex on 90b2681a: once the call is up, nothing from B reaches A. Every burst goes
-    // unanswered; the first frame's sends run out at the bottom rung, which planning finds: the
-    // transfer fails then, not 180 s later on link loss.
+    // Codex on 90b2681a, fa270e85: once the call is up, nothing from B reaches A. A's first frame
+    // goes in exactly kMaxSends bursts at the bottom rung (no rung below to step down to), then
+    // planning finds its sends spent: one failure and one Disconnect, before link loss could fire.
     Station a(settingsFor("VE2ABC", 5));
     Station b(settingsFor("W1AW", 6));
     Air air{0, 41, 42};
     CHECK(a.core.sendFile(fileOf(100, 9)));
     CHECK(a.core.call(callsignOf("W1AW")));
-    (void)runUntil(a, b, air, 60.0, kQuiet, [&] { return a.saw(StationEventKind::Connected); });
-    CHECK(a.saw(StationEventKind::Connected));
+    CHECK(runUntil(a, b, air, 60.0, kQuiet, [&] { return a.saw(StationEventKind::Connected); }) >
+          0.0);
     a.deaf_to_peer = true;
-    (void)runUntil(a, b, air, 400.0, kQuiet, [&] {
-        return a.saw(StationEventKind::TransferFailed) && a.saw(StationEventKind::Disconnected);
-    });
+    CHECK(runUntil(a, b, air, 400.0, kQuiet, [&] {
+              return a.saw(StationEventKind::TransferFailed) &&
+                     a.saw(StationEventKind::Disconnected);
+          }) > 0.0);
+    const SampleTime connected = a.timeOf(StationEventKind::Connected);
     const SampleTime failed = a.timeOf(StationEventKind::TransferFailed);
-    CHECK(failed > 0);
-    // Link loss cannot fire before 180 s of air past B's ConnectAck (A's last evidence); the
-    // spent sends end it near 164 s.
-    CHECK(failed < kLinkLost);
-    CHECK(!a.saw(StationEventKind::FileSent));
-    CHECK(a.saw(StationEventKind::Disconnected));
+    // In this one clean handshake every key-down between them is a DATA burst.
+    const auto bursts = std::count_if(a.sent_at.begin(), a.sent_at.end(), [&](SampleTime end) {
+        return end > connected && end <= failed;
+    });
+    CHECK(bursts == kMaxSends);
+    CHECK(a.count(StationEventKind::TransferFailed) == 1);
+    CHECK(a.count(StationEventKind::Disconnected) == 1 && !a.saw(StationEventKind::FileSent));
+    // Link loss cannot fire before 180 s of air past B's ConnectAck (A's last evidence).
+    CHECK(failed > 0 && failed < kLinkLost);
 }
 
 // A's Disconnect (its last transmission) must not start while B is deaf after its last one: B
