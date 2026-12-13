@@ -117,6 +117,12 @@ ULTRA_TEST(theLargestPilotSpacingDoesNotWrap) {
     CHECK(!isPilot(shape, 1, 0) && !isPilot(shape, 1, 2));
     CHECK(dataSymbols(shape) == 1);
     CHECK(frameSamples(shape) == 3 * symbolSamples(kWideOfdm));
+    // Two bits more need the second symbol: the frame's arithmetic past the wrap.
+    OfdmShape longer = shape;
+    longer.air_bits = 118;
+    CHECK(isValid(longer));
+    CHECK(dataSymbols(longer) == 2);
+    CHECK(frameSamples(longer) == 4 * symbolSamples(kWideOfdm));
 }
 
 ULTRA_TEST(everyCarrierHasOnePilotEveryDSymbols) {

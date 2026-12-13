@@ -332,13 +332,14 @@ measurement below is their derivation.
   - One d per geometry: no rung gains more than ~0.2 dB from a d of its own; 500 Hz R1/4 is not
     measured.
 - **Provisional**: the displayed shifts are 2.08 dB on wide 64QAM R3/4 for d = 15 against 8,
-  and 0.40 and 0.76 dB on 500 Hz 16QAM and 64QAM R3/4 for d = 8 against 6; the 0.1-0.2 dB ones
+  and 0.40 and 0.76 dB on 500 Hz 16QAM R2/3 and 64QAM R3/4 for d = 8 against 6; the 0.1-0.2 dB ones
   are not resolved. Their uncertainty depends on each curve's local slope and on the paired
   outcomes. Illustratively, for independent arms of 200 frames and a curve falling 0.20 of FER a
   dB at its crossing (one-point linearisation), a 50 % crossing's 95 % half-width is ~0.35 dB,
   ~0.5 dB between two curves; at 0.10 a dB, twice that. Pairing (the same seeds) can improve on
-  that when the arms' outcomes are positively correlated: seeds that decode alike in both shift
-  nothing.
+  that when the arms' outcomes are positively correlated: seeds that decode alike in both add
+  nothing to the difference at that common SNR, though the crossings can still move where the
+  curves' local slopes differ.
   Before d is frozen for the wire:
   - score each d at common SNRs where the rung runs (its ~10 % FER region), as information
     bits x P(decode) / the frame's exact duration: frame lengths are quantised (2592 cells
