@@ -71,6 +71,7 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // A burst keeps kHeldCopies per place of its window, under either chirp order and at any shape
     // it may come in (Codex on #133: a DownUp burst sized by the UpDown one pushed each member's
     // copy out before its retry).
+    assert(burstsAreShapes(expected));  // a burst of no shape the receiver reads is never read
     const std::size_t epoch = next_epoch_++;
     std::size_t members = 1;
     for (const std::optional<BurstExpectation>& burst : {expected.burst, expected.down_up_burst})
@@ -101,6 +102,16 @@ void RobustReceiver::newSession(SampleTime from) {
 
 SampleTime RobustReceiver::decisionLag() const {
     return static_cast<SampleTime>(analytic_.delaySamples()) + kStepSamples + 1;
+}
+
+bool RobustReceiver::burstsAreShapes(const Expectation& expected) const {
+    const auto known = [this](const BurstExpectation& burst) {
+        return std::ranges::any_of(
+            shapes_, [&burst](const RobustShape& shape) { return sameShape(shape, burst.member); });
+    };
+    return (!expected.burst || known(*expected.burst)) &&
+           (!expected.down_up_burst || known(*expected.down_up_burst)) &&
+           std::ranges::all_of(expected.other_bursts, known);
 }
 
 const RobustReceiver::ScheduledAcceptance& RobustReceiver::acceptanceAt(SampleTime start) const {

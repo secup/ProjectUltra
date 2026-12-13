@@ -41,7 +41,8 @@ void RobustReceiver::expectBurst(Candidate& candidate) const {
 // The burst's last event waits past its last place only for what comes later: its first frame's
 // longest shape (tried before the frame is refused), and the step that takes the chirp's report
 // (within detection_span_ of its start). Both bounded over every clock ratio the drift model
-// accepts, then decided within decisionLag().
+// accepts, plus the chirp's own stretch and the rounding of a place's span, then decided within
+// decisionLag().
 SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
     const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry_);
     const SampleTime span =
@@ -53,7 +54,12 @@ SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
     const auto for_report =
         detection_span_ + kStepSamples -
         static_cast<SampleTime>(std::floor(static_cast<double>(span) * (1.0 - kSlope)));
-    return std::max({SampleTime{0}, for_longest, for_report}) + decisionLag();
+    // rx lays the members from the chirp's nominal span, so through a slow card they end up to
+    // C (1 - ratio) later than s + (C + W m) ratio (Codex on #144), and a place's last sample is
+    // needed up to 2 samples past its real end (its start's fraction, its span's ceiling).
+    const auto chirp_stretch =
+        static_cast<SampleTime>(std::ceil(static_cast<double>(chirp) * kSlope));
+    return std::max({SampleTime{0}, for_longest, for_report}) + chirp_stretch + 2 + decisionLag();
 }
 
 // The burst a first frame decoded as `shape` heads, if the expectation lists one of that shape:
