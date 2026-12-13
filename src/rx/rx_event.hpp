@@ -17,7 +17,8 @@ namespace ultra::rx {
 struct FrameEvidence {
     SampleTime start;  // the frame's chirp: its up sweep's first sample in the stream
     // One past the frame's last symbol in the stream: a member's own place; a frame that failed,
-    // as the shape its event reports.
+    // as the shape its event reports. The frame's, not the burst's end on the air (no tail, and a
+    // failed frame's shape is the best reading's): link computes that from `start`.
     SampleTime end;
     double cfo_hz;          // the chirp's reading plus what the demodulator removed beyond it
     double channel_snr_db;  // the chirp's PEP over the noise in 3 kHz: the one SNR scale

@@ -13,7 +13,8 @@ robust receiver; OFDM members (M4) join the same steps.
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength}`, one
     per demodulated frame, decoded or not; `end` is one past the frame's last symbol in the
     stream (a member's own place; a failed frame as the shape its event reports), as the
-    receiver's card heard it; `carrier_snr_db` is -inf when no payload symbol was heard;
+    receiver's card heard it: the frame's, not the burst's end on the air (Bursts, below);
+    `carrier_snr_db` is -inf when no payload symbol was heard;
   - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
     burst's last place), the one link answers a burst on.
@@ -122,8 +123,13 @@ cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in th
   they lay inside it and are dropped with their held readings.
 - **One event per member, in order,** with its index (`RxEvent::member`), the chirp's shared
   evidence, the carrier SNR and end its own. rx reads every place up to the window and marks the
-  last place's event `last`: link answers the burst on it, and the burst's end on the air is
-  that event's `evidence.end` on both stations (the sender's from what it sent). A sender fills
+  last place's event `last`: it closes the burst's evidence, and link answers the burst on it.
+  It is not the burst's end on the air: `evidence.end` is the reported shape's last symbol,
+  without the peak-control tail, and on a burst no member of which decoded that shape is the best
+  reading's (a rung-2 reading on a faded rung-1 burst of one ends 245,760 samples early: Codex).
+  link computes the end from the chirp, `evidence.start` plus `heard()` of
+  `tx::robustBurstSamples` for the rung the mark names, the length the sender rendered (link.md).
+  A sender fills
   every place (link.md: places past its due frames repeat its oldest unacknowledged ones), so a
   place with no signal is a lost frame, reported `FrameFailed` with its carrier SNR. A threshold
   on energy would end a burst at a member lost in a fade.
@@ -436,7 +442,8 @@ member is silenced, under a window of four at 10 dB: every event's `end` is its 
 samples (a member's own place, the empty fourth place, the lost first member as the shape it is
 reported as); each chirp's final event, and no other, is marked `last` (the lone frame's, each
 burst's fourth place, read ahead or not), whole and in 777-sample pushes, and with no burst
-expectation each frame alone.
+expectation each frame alone. A burst of one whose member is lost: one failed event, `last`, with
+its chirp's start within 1.5 samples (link's end of the burst is counted from it).
 `tests/rx/test_data_shape.cpp`: every robust rung's data shape is a code fec builds, in whole
 symbols, at exactly the rung's rate, with the table's sizes and lengths.
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1

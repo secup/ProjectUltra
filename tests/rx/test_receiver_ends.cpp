@@ -109,6 +109,32 @@ ULTRA_TEST(eachEventEndsWhereItsFrameDoes) {
         CHECK_NEAR(static_cast<double>(event.evidence.end), endOf(event, sent, heard), 2.0);
 }
 
+// A burst of one whose member is lost (Codex: the best reading's shape is not the burst's, so its
+// end is not the burst's end): its one event fails, closes the chirp, and carries the chirp's
+// start to the sample, which link's end of the burst is counted from.
+ULTRA_TEST(aLostBurstOfOneGivesItsChirpsStart) {
+    Transmission sent;
+    test::appendBurst(sent, kMember.modulation, kMember.code, 1.0, blocks(1, 80));
+    const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
+    std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts[0] + chirp),
+                static_cast<std::size_t>(frameSamples(kMember)), 0.0F);
+    sent.audio.resize(sent.audio.size() + 6 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 23});
+    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
+                             .known = {},
+                             .burst = BurstExpectation{.member = kMember, .members = 1}},
+                            0);
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    receiver.finish(events);
+    CHECK(events.size() == 1);
+    if (events.size() != 1) return;
+    CHECK(events[0].kind == RxEventKind::FrameFailed && events[0].last && events[0].member == 0);
+    CHECK_NEAR(static_cast<double>(events[0].evidence.start),
+               static_cast<double>(sent.frame_starts[0] + heard.delay), 1.5);
+}
+
 // A chirp's final event is marked last and no other: a lone frame's one, a burst's empty last
 // place, and the same when the burst's first member is lost and the members are read ahead;
 // without a burst expectation each frame stands alone. The same for any pushes.
