@@ -45,6 +45,9 @@ struct RxItem {
     // The progress item's alone: queued after its push's events, it proves they all reached
     // control.
     SampleTime consumed = 0;
+    // The ACK event's: the turn of the window it answers (the window the receiver side held when
+    // it came, or a window installed too late, as a miss).
+    std::uint32_t ack_turn = 0;
 };
 
 // What session accepts now, for the receiver thread to apply at its next push.
@@ -64,6 +67,7 @@ struct ReceiverRequest {
     rx::Expectation expectation{};
     SampleTime from = 0;
     rx::AckWindow window{};
+    std::uint32_t turn = 0;  // the window's: its one event answers this turn alone
 };
 
 // A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another
@@ -101,8 +105,11 @@ struct StationCore::Impl {
     void dropStaleData();
     void endTransfer(StationEventKind kind, SampleTime at);
     void deliverData(const rx::RxEvent& event, SampleTime at);
-    void deliverAck(const rx::AckEvent& event, SampleTime at);
-    void deliverAckMiss(SampleTime at);
+    void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
+    bool senderEnded(SampleTime at);
+    void flushFiles(SampleTime at);
+    void flushRequests();
+    std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
     void submitData(SampleTime from, SampleTime take_until, std::size_t lead_in);
     void checkLinkLost(SampleTime decided_through);
@@ -143,10 +150,17 @@ struct StationCore::Impl {
     std::optional<std::vector<std::uint8_t>> file_to_send;
     std::deque<AckJob> acks_due;
     SampleTime last_evidence = 0;
+    wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
+    bool file_received = false;  // the receiver's file arrived: no later failure
+    SampleTime peer_ready = 0;   // when the peer hears again, for the call's Disconnect
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
-    bool ack_window_open = false;     // an ACK window was asked for, its event not yet in
+    std::uint32_t ack_turn = 0;                             // ACK windows opened
+    std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
+    std::uint32_t rx_ack_turn = 0;           // the receiver side's: the window it holds
     bool reapply_acceptance = false;  // the receiver holds a data expectation control dropped
-    SampleTime stream_end = 0;        // samples handed to the receiver side (control's view)
+    SampleTime step_from = 0;         // the control step's `from`
+    // Received files, kept until the frontend's queue takes them (FileReceived then).
+    std::deque<std::pair<wire::StationHash, std::vector<std::uint8_t>>> files_waiting;
     audio::SpscQueue<std::vector<std::uint8_t>> files_out{4};  // control -> frontend
     AcceptanceRequest applied{};  // the acceptance last handed to the receiver
     SampleTime period_size = 0;   // the first period's; every period has it
@@ -197,7 +211,10 @@ rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
 // chirp starts before `from` (the previous acceptance's) teaches it (rx::newSession).
 void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
                      wire::StationHash me);
-void applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
-                  const ReceiverRequest& request, wire::StationHash me);
+// Applies `request` on the receiver side, whose stream has reached `consumed`. Returns false for an
+// ACK window the stream already passed by more than AckReceiver::kIdleHistory, which is not set:
+// it could not be searched whole, and its burst's answer is a miss (Codex on 90b2681a).
+bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
+                  const ReceiverRequest& request, wire::StationHash me, SampleTime consumed);
 
 }  // namespace ultra::engine

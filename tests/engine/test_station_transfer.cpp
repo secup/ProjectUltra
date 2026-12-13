@@ -86,6 +86,10 @@ struct Station {
     bool saw(StationEventKind kind) const {
         return std::find(events.begin(), events.end(), kind) != events.end();
     }
+
+    std::ptrdiff_t count(StationEventKind kind) const {
+        return std::count(events.begin(), events.end(), kind);
+    }
 };
 
 std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
@@ -95,27 +99,41 @@ std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
     return file;
 }
 
-// Runs both until each has seen its last event or `seconds` pass; returns the seconds run. `level`:
-// the noise's RMS at each capture, the peer heard at kPathGain.
-double run(Station& a, Station& b, double seconds, double level = kQuiet, std::uint64_t seed = 0) {
-    std::uint64_t noise_a = 11 + seed;
-    std::uint64_t noise_b = 22 + seed;
+// The shared air: both stations' clocks from 0, and each one's noise.
+struct Air {
+    SampleTime at = 0;
+    std::uint64_t noise_a;
+    std::uint64_t noise_b;
+};
+
+// Runs both from where `air` left them until `done` holds with both settled, or `seconds` pass;
+// returns the seconds this run took. `level`: the noise's RMS at each capture, the peer heard at
+// kPathGain.
+template <typename Done>
+double runUntil(Station& a, Station& b, Air& air, double seconds, double level, Done done) {
+    const SampleTime start = air.at;
     const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
-    for (std::size_t p = 0; p < periods; ++p) {
-        const auto at = static_cast<SampleTime>(p * kPeriod);
-        a.capture(b, at, noise_a, level);
-        b.capture(a, at, noise_b, level);
-        a.transmit(at, a.core.period(a.heard, a.played));
-        b.transmit(at, b.core.period(b.heard, b.played));
+    for (std::size_t p = 0; p < periods; ++p, air.at += static_cast<SampleTime>(kPeriod)) {
+        a.capture(b, air.at, air.noise_a, level);
+        b.capture(a, air.at, air.noise_b, level);
+        a.transmit(air.at, a.core.period(a.heard, a.played));
+        b.transmit(air.at, b.core.period(b.heard, b.played));
         a.poll();
         b.poll();
-        const bool a_done =
-            a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);
-        const bool b_done = b.saw(StationEventKind::Disconnected);
-        if (a_done && b_done && a.core.settled() && b.core.settled())
-            return static_cast<double>(at) / 48000.0;
+        if (done() && a.core.settled() && b.core.settled())
+            return static_cast<double>(air.at - start) / 48000.0;
     }
     return seconds;
+}
+
+// One transfer: until A's ends and B's call is down.
+double run(Station& a, Station& b, double seconds, double level = kQuiet, std::uint64_t seed = 0) {
+    Air air{0, 11 + seed, 22 + seed};
+    return runUntil(a, b, air, seconds, level, [&] {
+        const bool a_done =
+            a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);
+        return a_done && b.saw(StationEventKind::Disconnected);
+    });
 }
 
 }  // namespace
@@ -132,8 +150,10 @@ ULTRA_TEST(aFileCrossesACleanChannel) {
     CHECK(a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::TransferFailed));
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
-    CHECK(b.saw(StationEventKind::Disconnected));  // A hung up once its file was acknowledged
-    CHECK(took < 400.0);
+    // A hung up once its file was acknowledged: B's call ends on A's Disconnect, well before its
+    // link-lost timer could (180 s), and a received file is never a failure.
+    CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
+    CHECK(took < 120.0);
 }
 
 ULTRA_TEST(aFileCrossesANoisyChannelOnTheBottomRung) {
@@ -149,9 +169,37 @@ ULTRA_TEST(aFileCrossesANoisyChannelOnTheBottomRung) {
         const double took = run(a, b, 900.0, kNoisy, seed);
         CHECK(took > 120.0);  // the clean channel's 8 frames take about a minute
         CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
+        CHECK(!b.saw(StationEventKind::TransferFailed));
         std::vector<std::uint8_t> received;
         CHECK(b.core.takeFile(received) && received == file);
     }
+}
+
+ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
+    // Codex on 90b2681a: five transfers to one station whose frontend takes nothing. Every file the
+    // sender saw acknowledged is kept: FileReceived only once takeFile() has it to give.
+    Station a(settingsFor("VE2ABC", 3));
+    Station b(settingsFor("W1AW", 4));
+    Air air{0, 31, 32};
+    std::vector<std::vector<std::uint8_t>> files;
+    for (std::ptrdiff_t k = 1; k <= 5; ++k) {
+        files.push_back(fileOf(40, static_cast<std::uint64_t>(k)));
+        CHECK(a.core.sendFile(files.back()));
+        CHECK(a.core.call(callsignOf("W1AW")));
+        (void)runUntil(a, b, air, 200.0, kQuiet, [&] {
+            return a.count(StationEventKind::FileSent) == k &&
+                   b.count(StationEventKind::Disconnected) == k;
+        });
+        CHECK(a.count(StationEventKind::FileSent) == k);
+    }
+    CHECK(b.count(StationEventKind::FileReceived) == 4);  // the queue holds four
+    std::vector<std::uint8_t> received;
+    for (std::size_t k = 0; k < 4; ++k)
+        CHECK(b.core.takeFile(received) && received == files[k]);
+    (void)runUntil(a, b, air, 1.0, kQuiet, [] { return false; });
+    CHECK(b.count(StationEventKind::FileReceived) == 5);
+    CHECK(b.core.takeFile(received) && received == files[4]);
+    CHECK(!b.core.takeFile(received));
 }
 
 }  // namespace ultra::engine

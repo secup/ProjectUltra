@@ -81,7 +81,7 @@ void StationCore::Impl::receiverLoop() {
         while (const std::size_t n = heard_ring.popSome(chunk)) {
             ReceiverRequest request;
             while (requests_out.tryPop(request))
-                applyRequest(receiver, acks, request, me);
+                if (std::optional<RxItem> miss = receiverApply(request)) hand(std::move(*miss));
             found.clear();
             receiver.push(std::span(chunk).first(n), found);
             found_acks.clear();
@@ -89,8 +89,11 @@ void StationCore::Impl::receiverLoop() {
             rx_consumed += static_cast<SampleTime>(n);
             for (rx::RxEvent& event : found)
                 hand(RxItem{std::move(event), std::nullopt, 0, 0, 0});
-            for (rx::AckEvent& event : found_acks)
-                hand(RxItem{std::nullopt, std::move(event), 0, 0, 0});
+            for (rx::AckEvent& event : found_acks) {
+                RxItem item{std::nullopt, std::move(event), 0, 0, 0};
+                item.ack_turn = rx_ack_turn;
+                hand(std::move(item));
+            }
             hand(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), 0,
                         rx_consumed});
             wakeControl();
@@ -117,8 +120,7 @@ void StationCore::Impl::controlThreaded() {
         through = std::max(through, item.consumed);
         items.push_back(std::move(item));
     }
-    // The receiver side's stream so far, as control sees it: what the callback has queued.
-    stream_end = heard_written.load(std::memory_order_acquire);
+    flushRequests();
     controlStep(items, card, card + 2 * period_size);
     // Published once the step is done: what caughtUp() compares.
     control_through.store(through, std::memory_order_release);

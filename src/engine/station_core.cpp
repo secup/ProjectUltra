@@ -145,6 +145,10 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
     calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
+    // A control session accepted from the peer (a Connect's retry the answer did not reach) is
+    // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first.
+    dropStaleData();
+    if (data_generation) last_evidence = std::max(last_evidence, calls->lastPeerStart());
 }
 
 // One control step: key-down reports, commands, the receiver's results in their order (an event
@@ -152,6 +156,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
 // `take_until`.
 void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
                                     SampleTime take_until) {
+    step_from = from;
     audio::KeyDownReport report{};
     while (playout.takeReport(report)) {
         assert(!keyed.empty());
@@ -184,9 +189,12 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
                 break;
         }
     }
+    // A hang-up or call just carried out ends the exchange: nothing after it reaches its data.
+    dropStaleData();
     for (const RxItem& item : batch) {
+        dropStaleData();  // a frame heard just before may have ended or renewed the exchange
         if (item.event) deliver(*item.event, item.at);
-        if (item.ack) deliverAck(*item.ack, item.at);
+        if (item.ack) deliverAck(*item.ack, item.ack_turn, item.at);
         if (!item.event && !item.ack) {
             calls->advance(item.decided_through);
             checkLinkLost(item.decided_through);
@@ -197,6 +205,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     followAcceptance(from);
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
+    flushFiles(from);
     while (const std::optional<session::CallEvent> call_event = calls->takeEvent()) {
         StationEvent event{};
         event.kind = stationEventOf(call_event->kind);
@@ -222,17 +231,6 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
     request(std::move(next));
     applied = acceptance;
     reapply_acceptance = false;
-}
-
-// Inline applies it now; Threads queues it, in order, for the receiver's next push.
-void StationCore::Impl::request(ReceiverRequest&& next) {
-    if (settings.threading == Threading::Inline) {
-        applyRequest(receiver, acks, next, me);
-        return;
-    }
-    requests_waiting.push_back(std::move(next));
-    while (!requests_waiting.empty() && requests_out.tryPush(std::move(requests_waiting.front())))
-        requests_waiting.pop_front();
 }
 
 // Whether Playout, which keys in the last period that still lets the frames start on time, keys a
@@ -284,8 +282,11 @@ void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> hear
     const SampleTime release = at + static_cast<SampleTime>(heard.size()) + settings.decode_bound;
     for (rx::RxEvent& event : fresh)
         held.push_back(RxItem{std::move(event), std::nullopt, 0, release});
-    for (rx::AckEvent& event : fresh_acks)
+    rx_consumed = at + static_cast<SampleTime>(heard.size());
+    for (rx::AckEvent& event : fresh_acks) {
         held.push_back(RxItem{std::nullopt, std::move(event), 0, release});
+        held.back().ack_turn = rx_ack_turn;
+    }
     held.push_back(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), release});
 }
 
@@ -300,7 +301,6 @@ bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<flo
         items.push_back(std::move(held.front()));
         held.pop_front();
     }
-    stream_end = end;
     controlStep(items, end, end);
     jobs_left.store(calls->nextJobAt().has_value(), std::memory_order_release);
     commands_done.store(sent_commands, std::memory_order_release);

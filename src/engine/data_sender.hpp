@@ -39,6 +39,7 @@ class DataSender {
     std::optional<tx::TxJob> nextJob(SampleTime now);
     // When the next burst may key, if one is due; asking charges nothing.
     std::optional<SampleTime> readyAt() const { return turns_->readyAt(); }
+    SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }
 
     // The burst's key-down report (its frames' end on the air): the window rx's AckReceiver
     // searches, in stream positions (`input_latency` later than the air), with the peer's CFO
