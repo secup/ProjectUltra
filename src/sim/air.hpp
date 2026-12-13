@@ -45,8 +45,9 @@ struct PairConfig {
 struct LinkTruth {
     double snr_db;          // the sender's output PEP over the receiver's noise in 3 kHz
     double dial_offset_hz;  // the receiver hears the sender this far up
-    // The sample the sender's software plays at card position k is heard by the receiver's
-    // software at card position clock_ratio * k + offset_samples (the first ray).
+    // The sender's software's k-th output sample (it plays its card's output buffer later) is
+    // heard by the receiver's software at its k' = clock_ratio * k + offset_samples (the first
+    // ray), both counted from each software's first period.
     double clock_ratio;
     double offset_samples;
     std::optional<FadingProfile> fading;

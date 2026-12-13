@@ -245,4 +245,57 @@ ULTRA_TEST(theMissedCallShortcutKeepsTheAttemptLimit) {
     }
 }
 
+ULTRA_TEST(aRetryNeverKeysInsideTheHangOfAnAnswerItFailedToDecode) {
+    // The caller's receiver found the answer but could not decode it. Its decisions reach the
+    // deadline at the answer's end (one pending chirp), or partway through it (a second chirp
+    // found inside the answer, pending: progress jumps). Either way the answerer is deaf for a
+    // deaf-after the caller never heard - up to the wire's 2550 ms - and the retry, in every
+    // slot, must not key before it hears again.
+    for (const SampleTime jump : {SampleTime{-1}, SampleTime{96000}}) {
+        for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+            Station caller = stationOf("VE2ABC", seed);
+            Station answerer = stationOf("W1AW", seed + 100);
+            answerer.control.takeCalls(true);
+            caller.control.call(callsignOf("W1AW"));
+            const OnAir connect = caller.transmit(0, answerer.hash).value_or(OnAir{});
+            answerer.control.heard(heardOf(connect));
+            const std::optional<OnAir> answer = answerer.transmit(connect.end, caller.hash);
+            CHECK(answer.has_value());
+            if (!answer) continue;
+            const OnAir& ack = *answer;
+            const SampleTime decided = jump < 0 ? ack.end : ack.start + jump;
+            caller.control.advance(ack.start);  // undecoded: held at the answer's start
+            const std::optional<OnAir> retry = nextFrame(caller, decided, answerer.hash);
+            CHECK(retry.has_value());
+            if (!retry) continue;
+            CHECK(retry->start >= ack.end + SampleTime{2550} * 48 + kReplyGuard);
+        }
+    }
+}
+
+ULTRA_TEST(retrySlotsStayAWholeExchangeApart) {
+    // Two callers that timed out together, on different slots, must not overlap: the later
+    // retry's chirp starts after the earlier one's Connect, its sender's recovery and the guard.
+    // Each seed's unanswered caller times out at the same moment; its retry starts at one of the
+    // slots' times, and the two slots' times must be that far apart.
+    std::vector<SampleTime> starts;
+    SampleTime connect_samples = 0;
+    for (std::uint64_t seed = 1; seed <= 16; ++seed) {
+        Station caller = stationOf("VE2ABC", seed);
+        caller.control.call(callsignOf("W1AW"));
+        const OnAir first =
+            caller.transmit(0, wire::hashCallsign(callsignOf("W1AW"))).value_or(OnAir{});
+        connect_samples = first.end - first.start;
+        const std::optional<OnAir> retry =
+            nextFrame(caller, first.end, wire::hashCallsign(callsignOf("W1AW")));
+        CHECK(retry.has_value());
+        if (retry) starts.push_back(retry->start);
+    }
+    std::sort(starts.begin(), starts.end());
+    starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+    CHECK(starts.size() == 2);  // both slots drawn
+    if (starts.size() != 2) return;
+    CHECK(starts[1] - starts[0] >= connect_samples + kDeafAfter + kReplyGuard);
+}
+
 }  // namespace ultra::session
