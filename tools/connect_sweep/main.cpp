@@ -28,14 +28,6 @@ namespace ultra::sweep {
 
 namespace {
 
-std::optional<std::optional<sim::FadingProfile>> fadingOf(const std::string& name) {
-    if (name == "awgn") return std::optional<sim::FadingProfile>{};
-    if (name == "good") return std::optional<sim::FadingProfile>{sim::kItuGood};
-    if (name == "moderate") return std::optional<sim::FadingProfile>{sim::kItuModerate};
-    if (name == "poor") return std::optional<sim::FadingProfile>{sim::kItuPoor};
-    return std::nullopt;
-}
-
 // The command line, read strictly: every value parses whole, or there is no plan.
 struct Plan {
     Cell cell;
