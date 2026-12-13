@@ -115,7 +115,8 @@ ULTRA_TEST(membersReadAheadAtTheNamedPlacesAreDroppedForTheDecodedShape) {
 // naming it, ends in exactly one event, refused, reported at the named shape and marked last: not
 // before the longest shape's frame has arrived (its first frame is tried as every shape), and by
 // the burst's last place plus closureLag. Nothing follows it. For 16-FSK R1/4, the longest shape,
-// that is the decision lag alone; a DQPSK burst waits for R1/4's length.
+// that is the decision lag plus the chirp's stretch (29) and the rounding (2); a DQPSK burst
+// waits for R1/4's length.
 ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
     const RobustShape quarter = shapeOf(1);
     const std::vector<RobustShape> shapes{quarter, shapeOf(2), shapeOf(3)};
@@ -158,7 +159,7 @@ ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
         receiver.finish(events);
         CHECK(events.size() == 1);
         if (sameShape(sent_shape, quarter))
-            CHECK(receiver.closureLag(named) == receiver.decisionLag());
+            CHECK(receiver.closureLag(named) == receiver.decisionLag() + 31);
     }
 }
 

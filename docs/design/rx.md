@@ -69,15 +69,18 @@ robust receiver; OFDM members (M4) join the same steps.
     bound.
   - `closureLag(burst)` (M3): every chirp found ends in exactly one event marked `last`, a burst
     nothing decoded included (a chirp inside a decoded frame, its own payload, ends in none). A
-    burst of that geometry whose chirp starts at stream sample s has its last place end at
-    s + (chirp + W member spans) x its `clock_ratio`; its `last` event comes by the push that
-    takes the stream to that end plus closureLag(burst). The lag is decisionLag() plus what can
-    come later than the last place: the first frame tried as a longer shape than the burst (it is
-    refused only once every shape has been), and the step that takes the chirp's report
-    (reportLag() after its start); both bounded over every ratio the drift model accepts
-    (500 ppm). The robust bursts link sends run past both (the shortest full one, rung 1's single
-    member, is the longest frame itself), so on them it is decisionLag(). Link adds it, and its
-    own push cadence, to its answer deadline.
+    burst of that geometry whose chirp starts at stream sample s (`evidence.start`) has its last
+    place end at E = s + (chirp + W member spans) x its `clock_ratio`; its `last` event comes by
+    the push that takes the stream to E plus closureLag(burst). The lag is decisionLag() plus what
+    can come later than E: the first frame tried as a longer shape than the burst (it is refused
+    only once every shape has been), and the step that takes the chirp's report (reportLag() after
+    its start), both bounded over every ratio the drift model accepts (500 ppm); the chirp's own
+    stretch, since rx lays the members from the chirp's nominal span (C x 500 ppm, 29 samples on
+    the wide chirp: Codex on #144, a slow card's event came 9-10 samples past the bound without
+    it); and 2 samples for a place's fractional start and its span's ceiling. The robust bursts
+    link sends run past the first two (the shortest full one, rung 1's single member, is the
+    longest frame itself), so on them it is decisionLag() + 31. Link adds it, and its own push
+    cadence, to its answer deadline.
   - `clockRatio()` (M3): receiver samples per sender sample, the session's drift model as the
     decoded burst members taught it (below, Drift); `newSession(from)`: a new peer, whose sound
     card is another, so the model starts again (the engine calls it when a session opens, `from`
@@ -142,8 +145,10 @@ cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in th
 - **The first frame's decode overrules the mark.** The sender steps down on its own after
   unheard turns (docs/design/link.md), so a burst may come at a rung the mark does not name.
   `Expectation::other_bursts` lists every robust data shape the call may send, each with the
-  sender's window at that rung. The chirp's first frame is tried at every shape the receiver
-  holds, so one decoded as a listed burst's shape opens that burst (`burstShaped`: the named one,
+  sender's window at that rung. Every burst named or listed must be of a shape the receiver
+  reads (asserted in `setExpectation`: a station built without the data shapes heard every data
+  chirp as a lone failed frame, engine #141). The chirp's first frame is tried at every shape
+  the receiver holds, so one decoded as a listed burst's shape opens that burst (`burstShaped`: the named one,
   then `other_bursts`, then the other order's), its members at that shape's places and its events
   at that shape: link takes the shape as the sender's rung (`decoded_at`). Members read ahead at
   the named burst's places while the first frame waited for a longer shape are dropped with their
@@ -569,10 +574,15 @@ card 200 ppm fast give the events and bytes a fresh receiver gives, and its rati
 burst within 1e-7 (fails when the old line reaches the new model). Four bursts through a card
 200 ppm fast, pushed 10 ms at a time: each burst's events carry the ratio read after the burst
 before it, though the last two bursts each move the model.
+`tests/rx/test_burst_closure.cpp`: the receiver taught a card 200 ppm slow or fast by three
+bursts; an erased rung-1 burst of one member (and, slow, rung 2 of three) placed so the last
+sample its last place needs falls 4 samples past a decision step, its event then a whole step
+later: one refused event marked `last`, decided by E + closureLag, nothing after (the slow card
+failed by 9-10 samples before the chirp's stretch was in the lag).
 `tests/rx/test_burst_shapes.cpp`: a one-member 16-FSK R1/4 and a DQPSK burst whose data never
 reached the air each end in one refused event marked `last`, at the named shape: not before the
 longest shape's frame has arrived, by the last place plus closureLag(), nothing after (R1/4's lag
-is decisionLag() alone). A DQPSK burst under a mark naming 16-FSK R1/2 decodes every
+is decisionLag() + 31: the chirp's stretch and the rounding). A DQPSK burst under a mark naming 16-FSK R1/2 decodes every
 member at DQPSK when other_bursts lists it, and only its first frame without; a 16-FSK R1/4 burst
 under a mark naming DQPSK decodes both members at R1/4 after the members read ahead at DQPSK's
 places are dropped, nothing left held.
