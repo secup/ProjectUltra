@@ -20,8 +20,21 @@ function(ultra_module_tests module)
     target_link_libraries(test_${module} PRIVATE ultra_${source})
   endforeach()
   ultra_apply_standards(test_${module})
-  add_test(NAME ${module} COMMAND test_${module})
+  if(DEFINED ULTRA_TEST_SHARDS_${module})
+    math(EXPR last "${ULTRA_TEST_SHARDS_${module}} - 1")
+    foreach(shard RANGE ${last})
+      add_test(NAME ${module}_${shard} COMMAND test_${module} --shard
+                                                ${shard}/${ULTRA_TEST_SHARDS_${module}})
+    endforeach()
+  else()
+    add_test(NAME ${module} COMMAND test_${module})
+  endif()
 endfunction()
+
+# The slowest modules run as shards, test i in shard i mod N, so ctest runs them in parallel: their
+# tests run whole air sessions through the simulator, minutes each under the thread sanitizer.
+set(ULTRA_TEST_SHARDS_rx 8)
+set(ULTRA_TEST_SHARDS_engine 4)
 
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)
