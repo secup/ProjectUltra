@@ -25,35 +25,42 @@ v1 (main, `SelectiveRepeatARQ` and `Connection`; surveyed 2026-12-12) on MC-DPSK
   commands rung changes in the ACK.
 - a frame fails after 10 sends; a failed file disconnects.
 
-v2 keeps the window rule, the cumulative ACK, the epoch and the rung command, and changes three
-things, each from what the receiver and the sender know on the air:
+v2 keeps the cumulative ACK, the epoch and the rung command, and changes four things, each from
+what the receiver and the sender know on the air (review on #120):
 
-1. **The ACK answers every burst whose chirp was found.** rx reads every slot of the window and
-   marks the last (`RxEvent::last`, `endBurst`), lost or not, so the receiver replies after the
-   burst's last slot. A lost last frame no longer costs a timeout.
+1. **Every burst has exactly `W` slots.** The receiver needs no count and rx no `endBurst`: the
+   burst ends `W` frames after its chirp on both ends, so the ACK answers every burst whose chirp
+   was found, and a lost last frame no longer costs a timeout.
 2. **The sender knows when an ACK is missing.** The reply's start lies in a window fixed by the
    burst's end (below), so the sender decides "no ACK" at that window's decision, not at a
    timeout sized with margins. The retry keys at the next opportunity.
 3. **Holes go first in the next burst.** The ACK's mask names every lost member; the next burst
-   carries them, then new frames up to the window. v1 waited out each hole's timer (18-45 s) with
-   the slot held.
+   carries them, then new frames. v1 waited out each hole's timer (18-45 s) with the slot held.
+4. **A frame's content never depends on its slot,** so every copy of a seq is the same codeword
+   and rx joins the failed copies (rx.md, Held receptions): at -8 dB on ITU Good a 42 % FER frame
+   with its second copy reaches about rung 1's FER at rung 2's air time.
 
 ## The burst
 
-- **Window** `W`: the largest N in 1..3 with `tx::burstSamples(modulation, air_bits, N)` (one
-  chirp, N members each with its own reference, the tail: tx's single length function) at most
-  19 s (912,000 samples). The 19 s is v1's continuous key-down bound, kept as the PA duty limit
-  until measured. A rung change recomputes it at the next burst.
-- **Contents:** the oldest unacknowledged frames first (holes, then frames whose ACK was missed),
-  then new frames, at most `W`, all frames in flight within `W` seqs of the oldest (the receiver
-  can place each by its seq). One `TxJob{burst = true}`, every frame `wire::packData` then
+- **Shape:** the rung's data shape (rx.md, Data shapes): a 480-bit information block on every
+  robust rung, so a rung change never re-cuts the stream and a hole resends at any rung as it is.
+- **Window** `W`: the largest N <= 16 (the ACK's mask) with `tx::burstSamples(modulation,
+  air_bits, N)` (one chirp, N members each with its own reference, the tail) at most 19 s
+  (912,000 samples): v1's continuous key-down bound, kept as the PA duty limit until measured.
+  v1 capped it at 3; the larger windows are measured against 3. A rung change recomputes it at the
+  next burst.
+- **Contents:** the unacknowledged frames among the `W` oldest (holes, then frames whose ACK was
+  missed), then new frames, so every seq in a burst lies within `W` of the oldest. Slots left over
+  repeat the oldest unacknowledged frames, oldest first: bit-identical copies, free diversity. A
+  burst with nothing due is not sent. One `TxJob{burst = true}`, every frame `wire::packData`, then
   `sealInfoBlock` under `dataKey(pairKey(me, peer), the call's seq)`, then fec-encoded for the rung.
-- **Header:** seq (16 bits, from 0 each call), index and count in this burst, `last_of_turn`
-  when nothing more is queued after it, the move epoch, `epoch_rebase` on a frame whose seq is the
-  sender's window base after an epoch change. `partial` marks the stream's last frame.
-- **not_before:** after an ACK, the ACK's end plus the receiver's announced deaf-after plus
-  `kReplyGuard` (session's reply rule, the other way round); after a missing ACK, the ACK window's
-  decision, since by then nothing of the receiver's can still be on the air.
+- **Header:** seq (16 bits, from 0 each call), the move epoch, `epoch_rebase` on a frame whose seq
+  is the sender's window base after an epoch change, `partial` on the stream's last frame. No
+  slot index, count or turn flag (wire's #118 header loses them in a follow-up).
+- **not_before:** after an ACK, `link::replyNotBefore(ack_end, d_receiver)`; after a missing ACK,
+  the ACK window's decision, since by then nothing of the receiver's can still be on the air.
+- **rx's expectation:** set when the acceptance changes (Connected, a new call), never per burst,
+  so rx's epoch holds across the transfer and its copies join.
 
 ## The tone ACK
 
@@ -62,15 +69,16 @@ things, each from what the receiver and the sender know on the air:
   the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
   The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
 - **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
-- **When:** the burst's last slot ends on the air at `e` (rx's `FrameEvidence::end` of the last
-  member). The receiver keys its ACK at `e + d_peer + kReplyGuard`, `d_peer` the deaf-after the
-  sender announced, and no later than `kMaxAnswerLateness` after that (session's envelope).
-- **The sender's window:** it expects the ACK to start in
-  `[e + d_me + kReplyGuard, e + d_me + kReplyGuard + kMaxAnswerLateness]` on its own clock
-  (`rx::AckWindow`), with its own announced deaf-after. rx decides the window at its latest end
-  plus `decisionLag()`; an event with `decoded == false` is "no ACK".
+- **When:** `e` = the burst's chirp end + `W` frames, the same number on both ends (the receiver
+  from its chirp's evidence, the sender from its own burst). The receiver keys its ACK at
+  `link::replyNotBefore(e, d_sender)`, `d_sender` the deaf-after the sender announced, within
+  `kMaxAnswerLateness` after that.
+- **The sender's window:** `link::replyWindow(e, d_me)` =
+  `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
+  the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
+  latest end plus `decisionLag()`; an event with `decoded == false` is "no ACK".
 - **The sender reads it:** base = the seq in its outstanding span whose low 6 bits are `group`
-  (the span is at most `W` + 1 < 64 seqs); an ACK whose base falls outside the span, whose epoch
+  (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
   differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
   retires its frame.
 
@@ -95,15 +103,13 @@ things, each from what the receiver and the sender know on the air:
 
 ## Rung changes
 
-`rate` decides the command from the burst's evidence; `link` carries it in the ACK, and the sender
-applies it to the next burst it builds. A rung whose information block is the same size as the
-old one resends a frame as it is, at the new rung, same seq: no epoch change. A rung with another
-block size (another code rate on the same codeword) cannot carry the frames already cut: they are
-dropped, the epoch moves, and the stream is cut again from the oldest unacknowledged byte, the
-new window base marked `epoch_rebase` (v1's `setCodeRate`).
+`rate` decides the command from the burst's evidence, on goodput (fading floors are soft: at -8 dB
+on ITU Good rung 2 carries more than rung 1 at 42 % FER); `link` carries it in the ACK, and the
+sender applies it to the next burst it builds. Every robust rung's block is the same 480 bits, so a
+frame already sent resends as it is at the new rung, same seq: no epoch change.
 
 ## Open
 
 - The PA duty bound (19 s key-down, from v1) measured on a radio.
-- `tx::burstSamples` and the ACK's renderer (`tx` from #109's `phy::ackModulate`) to be written.
+- `tx::renderAck` (fec 56 -> 240, then #109's `phy::ackModulate`).
 - Turn hand-over (TurnOver/TurnRequest) after a file: M3 sends in one direction.
