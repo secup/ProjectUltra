@@ -73,7 +73,7 @@ what the receiver and the sender know on the air (review on #120):
 ## The tone ACK
 
 - **Content** (`wire::AckWord`): `group` = the receiver's next expected seq & 0x3F; `frame_mask`
-  bit i = seq next + i held (i < 16); `type` Ack (Nack is reserved); `rung` = rate's command for
+  bit i = seq next + i held (i < 16); `type` Ack, or Close (below); `rung` = rate's command for
   the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
   The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
 - **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
@@ -100,6 +100,34 @@ what the receiver and the sender know on the air (review on #120):
   (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
   differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
   retires its frame.
+- **Close: the receiver's hang-up** (Codex on v2-engine-data ce5382d8). A receiver is heard only in
+  its ACK turn: a Disconnect keyed on its own clock lands in the sender's retry. So a connected
+  receiver that hangs up keys no Disconnect, DATA heard or not. Its operator sees the call end at
+  once, but it answers the call's next bursts with a word of type Close, sealed under the call's
+  ACK key and timed exactly as an ACK (VOX lead and release included). A Close counts only when it
+  passes the call's ACK-key CRC. The sender's transfer then fails (`TransferEnd::PeerClosed`), and
+  its Disconnect, timed after the receiver's recovery, confirms; only the call's own Disconnect (its
+  seq, to this station) does, one of an earlier call is ignored. A missed Close costs one burst: the
+  retry gets another.
+- **A closing call never keys its Disconnect on silence.** No silence proves the sender stopped: a
+  fade can hide any number of retries, and a lost first burst looks like a caller with nothing to
+  send. Silence is judged on rx's decided progress, never the input cursor (a burst still open may
+  yet be answered), and any DATA event of the call, decoded or not, renews it (one past the live
+  call's 180 s evidence bound too: a closing call has no transfer to revive, and the event is
+  answered with Close). The call ends
+  locally, no Disconnect sent, 180 s plus `2 x kMaxBurstSamples` past the last burst heard: by then
+  the sender's own link-lost timer has surely ended its side (a caller with nothing to send ends
+  on it too). A station whose only job is that held Disconnect is settled (`StationCore::settled`);
+  a job queued behind it, or an answer planned, is not.
+- **A new call ends the closing one.** A Connect from the peer under a new seq ends the closing at
+  once and is answered as any call. A redial queued while closing waits behind the held
+  Disconnect. On the confirming Disconnect, every job to that peer, queued or issued later, keys
+  no earlier than its end plus the peer's announced deaf time and the guard
+  (`CallControl::holdJobsUntil`). A call to another station also waits behind the held
+  Disconnect, up to the closing's end (218 s with the confirmation lost): the channel is the
+  closing call's until then.
+- Close exists where the ACK is the sealed block; the bottom rung's tone ACK (rx, to come)
+  reserves its own word for it.
 
 ## Timeouts and failure
 
