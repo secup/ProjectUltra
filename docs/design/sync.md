@@ -60,10 +60,22 @@ decodes bits. M2 builds the dual chirp.
 - **CFO and timing from the pair.** A CFO of df moves the up sweep's peak by -df fs / k and the
   down sweep's by +df fs / k, k the sweep rate (4800 Hz/s wide: 10 samples per Hz). So
   df = (dn_down - dn_up) k / (2 fs), and the start is the mean of the two, free of the CFO, in
-  either order. A sweep pairs with the next sweep of the other direction within the CFO range
-  (+-100 Hz) of one spacing later, and the pair's order is the first sweep's direction; the
-  strongest such first sweep wins. The detector reports the pair about 0.9 s after the down sweep ends (the FFT
-  convolution's block), well inside the frame the chirp anchors.
+  either order. Two sweeps of opposite direction pair when the second lies one spacing after the
+  first within the window: the CFO range (+-100 Hz, 2000 samples wide), plus the delay spread
+  (240 samples: the strongest path may move between the sweeps) and 500 ppm of the spacing (the
+  sound cards). The pair's order is its first sweep's direction.
+- **Pairs compete for their sweeps** (Codex on #130). Every sweep may end one pair and begin
+  another, so a stray sweep one spacing before a chirp, of the kind the chirp's second sweep is,
+  pairs with the chirp's first sweep, and the true pair shares that sweep. A pair is decided only
+  once every pair that could share a sweep with it is known: one spacing, the window and twice
+  the spread after its second sweep. Of pairs sharing a sweep the stronger (the weaker of its two
+  sweeps) is taken and the others dropped; a tie goes to the earlier. Before, the first pair found
+  was taken: such a stray turned the chirp into one of the other order, a spacing early (measured
+  with a stray at a tenth of the chirp's power, 10 dB, both orders: the wrong order 28,800 samples
+  early; now the chirp, in its order, within 0.1 sample). `reportLag()` bounds how long after a chirp's start
+  it is reported (the correlator's block plus that decision delay: 2.7 s wide, 5.8 s narrow):
+  rx waits that long before it trusts that no chirp is still to come, and `finish()` decides what
+  is pending when a recording ends.
 - **Multipath: time the earliest path.** Each sweep is timed on its earliest path within 10 dB of
   its strongest and above what the strongest's own sidelobe (-13 dB) plus the noise can reach:
   (sqrt(0.05 S) + z)^2 with exp(-z^2) = 1e-4 (`pathLevel`), which binds below about 5 dB. With the
@@ -84,8 +96,9 @@ decodes bits. M2 builds the dual chirp.
 same length, the same PEP, found by the same pair test, so neither costs air nor detection. link
 sets it to the sender's rung epoch, so a receiver knows which geometry a burst carries before any
 member decodes (docs/design/link.md). A misread needs the first sweep missed and a false sweep
-of the other direction exactly where its pair would be (within the CFO range, at a false-alarm
-budget of one sweep an hour: about 10^-5); a chirp too weak to read is missed, not misread.
+of the other direction exactly where its pair would be (within the pair window, at a false-alarm
+budget of one sweep an hour: about 10^-5); a chirp too weak to read is missed, not misread. A
+false sweep beside both of the chirp's loses to the chirp's own pair (above).
 Measured on the detector: 100 chirps per order and point (seeds 1-100), CFO -50 + 100 ((37 s) mod
 101) / 100 Hz for seed s; a detection within 200 samples of the chirp's start is that chirp's,
 any other an extra. 4200 chirps sent, 3905 found, none in the wrong order, no extra detection:
@@ -182,13 +195,28 @@ Half are found at about -19 dB: S * TB = TB rho / (1 + rho) crosses 16 at an in-
 0.7 samples at -14 dB). On ITU Good (100 seeds) 99 % are found at -8 dB (v1's 16-FSK floor), 95 %
 at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
 
+## Open
+
+- **16-FSK payload makes chirps.** 16-FSK puts one tone at a time on the air, and a run of
+  symbols can follow a sweep closely enough to pass the threshold, which is set for noise. Through
+  the detector, a two-burst transmission (three DQPSK members, then two 16-FSK R1/2 members) at
+  10 dB with random payloads, 400 seeds: before the competing pairs, 159 chirps found inside the
+  800 16-FSK frames (S * TB 16-23, against about 1120 for the real chirps), none in the DQPSK
+  frames or the quiet; now 181 (the pair window is 13 % wider). A frame that decodes drops a chirp
+  found inside it as its payload; one refused reports a frame or burst that was never sent, and
+  link judges it. The physical test is open: a station sends one thing at a time, so a chirp that
+  explains under 2 % of the power in its window, far above the noise floor, is a misreading.
+
 ## Tests
 
 `tests/sync`: the dual chirp's geometry; the statistic's noise law (mean 1, 1 % above 4.6) and its
 independence of level; the threshold against the budget; timing and CFO across +-100 Hz; every
 chirp at -12 dB within 3 samples and 0.3 Hz; no detection in a minute of noise, nor beside
 digital silence; on Moderate and Poor every chirp found with its CFO within tau k / 2 plus the
-Doppler; the earliest-path level on synthetic clusters, every chirp at -8 dB within 3 samples and
+Doppler; a stray sweep at a tenth of a chirp's power one spacing before it, of either kind, leaves
+the chirp alone in its order and at its start (whole or pushed in pieces), and a lone sweep is no
+chirp; a chirp at +-100 Hz whose second sweep comes 48 samples early or late is found in its
+order; the earliest-path level on synthetic clusters, every chirp at -8 dB within 3 samples and
 0.3 Hz, and both sweeps' highest sidelobe at most 0.05; the SNR reading's spread its law at -12,
 0 and 20 dB. `test_clock_tracker.cpp`: 100 ppm from the third burst within 2 ppm (one burst
 never trusted); 0 ppm under 8-sample misreadings significant on under 0.5 % of 14,000 decisions,

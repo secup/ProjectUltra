@@ -51,8 +51,10 @@ robust receiver; OFDM members (M4) join the same steps.
     out near -15 dB. `rx` stays plain bytes: neither session nor engine sees fec.
   - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
     event, so a frame expected by then with no event is missing, not late. It is the earliest
-    pending chirp, or the last decided step less the detection span (a chirp is reported within
-    one dual chirp of its end). It never decreases.
+    pending chirp, or the last decided step less the detection span: a chirp is reported within
+    the detector's `reportLag()` of its start, 2.7 s wide and 5.8 s narrow (was a fixed two dual
+    chirps, 2.2 / 4.2 s: pairs now compete for their sweeps, docs/design/sync.md). It never
+    decreases.
   - `decisionLag()`: a frame accepted as a shape whose last symbol ends at stream sample e has had
     its event by the push that takes the stream to e + decisionLag(): the analytic filter's delay,
     one 1024-sample decision step, and a sample for the frame's fractional start (about 1.7k

@@ -2,12 +2,16 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <utility>
 #include <vector>
 
 #include "air.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
 
@@ -42,10 +46,14 @@ Transmission bothMarks() {
     return sent;
 }
 
-std::vector<RxEvent> receive(const Heard& heard, const Transmission& sent, bool down_up) {
+// `accepts_nothing`: the acceptance takes no block, so every frame fails.
+std::vector<RxEvent> receive(const Heard& heard, const Transmission& sent, bool down_up,
+                             bool accepts_nothing = false) {
     const std::vector<RobustShape> shapes{kUpDownMember, kDownUpMember};
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
-    Expectation expected{.accepts = test::sentBlocks(sent.infos),
+    const std::vector<std::vector<std::uint8_t>> none;  // outlives the receiver, as sent's does
+    const Acceptance accepts = test::sentBlocks(accepts_nothing ? none : sent.infos);
+    RobustReceiver receiver(sync::kWideChirp, shapes, accepts);
+    Expectation expected{.accepts = accepts,
                          .known = {},
                          .burst = BurstExpectation{.member = kUpDownMember, .members = 3}};
     if (down_up) expected.down_up_burst = BurstExpectation{.member = kDownUpMember, .members = 2};
@@ -95,6 +103,63 @@ ULTRA_TEST(aDownUpChirpWithoutItsExpectationIsALoneFrame) {
     if (events.size() != 4) return;
     CHECK(decodedAs(events[3], sent, 3, kDownUpMember, ChirpOrder::DownUp));
     CHECK(events[3].member == 0 && events[3].last);
+}
+
+// The events under the chirp that heads frame `first` (its first-sweep start, within a sample).
+std::vector<RxEvent> underChirpOf(const std::vector<RxEvent>& events, const Transmission& sent,
+                                  const Heard& heard, std::size_t first) {
+    const SampleTime start =
+        static_cast<SampleTime>(sent.frame_starts[first]) + static_cast<SampleTime>(heard.delay);
+    std::vector<RxEvent> under;
+    std::ranges::copy_if(events, std::back_inserter(under), [&](const RxEvent& event) {
+        return std::abs(event.evidence.start - start) <= 1;
+    });
+    return under;
+}
+
+// The DownUp burst's members under its chirp: two, with its order, members 0 and 1, only the
+// second marked last (Codex on #130).
+void checkTheDownUpBurst(const std::vector<RxEvent>& under) {
+    CHECK(under.size() == 2);
+    if (under.size() != 2) return;
+    for (std::size_t k = 0; k < 2; ++k) {
+        CHECK(under[k].evidence.chirp_order == ChirpOrder::DownUp);
+        CHECK(under[k].member == k);
+        CHECK(under[k].last == (k == 1));
+    }
+}
+
+// A DownUp burst whose members all fail (nothing accepted) still answers under its chirp: one
+// failed event per member, the chirp's start and order on each, one last; the UpDown burst's three
+// fail under theirs. Not checked: other events. A refused 16-FSK frame can carry a chirp of its own
+// making (docs/design/sync.md, Open: about 1 in 5 16-FSK R1/2 frames at 10 dB; here seed 7 has
+// one), which a decoded frame would drop as its payload.
+ULTRA_TEST(aRefusedDownUpBurstFailsEachMemberUnderItsChirp) {
+    const Transmission sent = bothMarks();
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 7});
+    const std::vector<RxEvent> events = receive(heard, sent, true, true);
+    for (const RxEvent& event : events)
+        CHECK(event.kind == RxEventKind::FrameFailed);
+    const std::vector<RxEvent> up_down = underChirpOf(events, sent, heard, 0);
+    CHECK(up_down.size() == 3);
+    if (!up_down.empty()) CHECK(up_down.back().last);
+    checkTheDownUpBurst(underChirpOf(events, sent, heard, 3));
+}
+
+// The DownUp burst with only its first member lost: that member fails, the second decodes, both
+// under the chirp.
+ULTRA_TEST(aDownUpBurstsLostFirstMemberStaysUnderItsChirp) {
+    Transmission sent = bothMarks();
+    const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
+    std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts[3] + chirp),
+                static_cast<std::size_t>(frameSamples(kDownUpMember)), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 8});
+    const std::vector<RxEvent> events = receive(heard, sent, true);
+    CHECK(events.size() == 5);
+    if (events.size() != 5) return;
+    CHECK(events[3].kind == RxEventKind::FrameFailed);
+    CHECK(decodedAs(events[4], sent, 4, kDownUpMember, ChirpOrder::DownUp));
+    checkTheDownUpBurst(underChirpOf(events, sent, heard, 3));
 }
 
 }  // namespace ultra::rx

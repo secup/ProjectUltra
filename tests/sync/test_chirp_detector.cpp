@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "base/units.hpp"
@@ -71,6 +72,56 @@ std::vector<ChirpDetection> detect(const std::vector<float>& audio) {
 
 double startOf(const ChirpDetection& detection) {
     return static_cast<double>(detection.start) + detection.start_fraction;
+}
+
+// One sweep spacing of a stream: a sweep (up or down, at `level` of kAmplitude, starting `shift`
+// samples late) or nothing.
+struct Slot {
+    std::optional<bool> up;
+    double level = 1.0;
+    SampleTime shift = 0;
+};
+
+// Slots back to back from kLead, through a simulated path at `air`'s SNR and CFO, then quiet.
+std::vector<float> slotsReceived(const std::vector<Slot>& slots, const Air& air) {
+    const auto spacing = static_cast<std::size_t>(sweepSpacingSamples(kWideChirp));
+    std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead) +
+                                               (slots.size() + 4) * spacing);
+    for (std::size_t n = 0; n < slots.size(); ++n) {
+        const std::optional<bool> up = slots[n].up;
+        if (!up.has_value()) continue;
+        std::size_t at = static_cast<std::size_t>(kLead + slots[n].shift) + n * spacing;
+        for (const dsp::Complex& sample : chirpSweep(kWideChirp, up.value()))
+            analytic[at++] = kAmplitude * slots[n].level * std::complex<double>(sample);
+    }
+    const sim::Random random(air.seed);
+    sim::PathConfig path_config;
+    path_config.gain = sim::pathGainForSnr(air.snr_db, kAmplitude, kNoiseSigma);
+    path_config.dial_offset_hz = air.cfo_hz;
+    sim::Path path(path_config, random);
+    std::vector<float> audio(analytic.size());
+    path.process(analytic, audio);
+    sim::ReceiverConfig receiver_config;
+    receiver_config.noise_sigma = kNoiseSigma;
+    sim::Receiver receiver(receiver_config, random);
+    for (float& sample : audio)
+        sample = receiver.step(sample, false);
+    return audio;
+}
+
+// The detector fed in pieces of 1 to 6000 samples, then finished.
+std::vector<ChirpDetection> detectInPieces(const std::vector<float>& audio, std::uint64_t seed) {
+    ChirpDetector detector(kWideChirp, 1.0);
+    sim::Random random(seed);
+    std::vector<ChirpDetection> found;
+    for (std::size_t at = 0; at < audio.size();) {
+        const std::size_t piece =
+            std::min(audio.size() - at, 1 + static_cast<std::size_t>(random.uniform() * 6000.0));
+        detector.push(std::span(audio).subspan(at, piece), found);
+        at += piece;
+    }
+    detector.finish(found);
+    return found;
 }
 
 // Of ten chirps at 20 dB and -40 Hz on `profile`, how many are found once, in their order, with
@@ -203,6 +254,54 @@ ULTRA_TEST(chirpCfoStaysInsideThePhantomBound) {
             profile.delay_s * kWideChirp.sweepRateHzPerS() / 2.0 + profile.spread_hz;
         for (const ChirpOrder order : kOrders)
             CHECK(foundWithin(profile, order, bound) == 10);
+    }
+}
+
+// Codex on #130: a stray sweep one spacing before a chirp, of the kind its second sweep is, could
+// pair with the chirp's first sweep and leave its second alone, a chirp of the other order 0.6 s
+// early. Pairs compete for a sweep and the stronger takes it: the chirp alone is found, in its
+// order and at its start, for both orders, whole or fed in pieces; a lone sweep is no chirp.
+ULTRA_TEST(aStraySweepBeforeAChirpDoesNotTakeItsFirstSweep) {
+    const auto spacing = static_cast<double>(sweepSpacingSamples(kWideChirp));
+    for (const ChirpOrder order : kOrders) {
+        const bool up_first = order == ChirpOrder::UpDown;
+        const std::vector<float> audio =
+            slotsReceived({{.up = !up_first, .level = 0.3}, {.up = up_first}, {.up = !up_first}},
+                          {.snr_db = 10.0, .cfo_hz = 20.0});
+        for (const bool pieces : {false, true}) {
+            std::vector<ChirpDetection> found = detect(audio);
+            if (pieces) found = detectInPieces(audio, 5);
+            CHECK(found.size() == 1);
+            if (found.size() != 1) continue;
+            CHECK(found[0].order == order);
+            CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead) + spacing, 2.0);
+        }
+    }
+    for (const bool up : {true, false})
+        CHECK(detectInPieces(slotsReceived({{.up = up}}, {.snr_db = 10.0}), 7).empty());
+}
+
+// At either end of the CFO range, with the strongest path moving 48 samples (1 ms) between the
+// sweeps (Codex on #130: at +-100 Hz the spacing gate had no margin for it): found, in its order.
+ULTRA_TEST(aChirpAtTheCfoRangesEdgeSurvivesAPathSwitch) {
+    struct Edge {
+        ChirpOrder order;
+        double cfo_hz;
+        SampleTime shift;
+    };
+    std::vector<Edge> edges;
+    for (const ChirpOrder order : kOrders)
+        for (const double cfo_hz : {-kMaxChirpCfoHz, kMaxChirpCfoHz})
+            for (const SampleTime shift : {SampleTime{-48}, SampleTime{48}})
+                edges.push_back({order, cfo_hz, shift});
+    for (const Edge& edge : edges) {
+        const bool up_first = edge.order == ChirpOrder::UpDown;
+        const std::vector<ChirpDetection> found =
+            detectInPieces(slotsReceived({{.up = up_first}, {.up = !up_first, .shift = edge.shift}},
+                                         {.snr_db = 10.0, .cfo_hz = edge.cfo_hz}),
+                           11);
+        CHECK(found.size() == 1);
+        if (found.size() == 1) CHECK(found[0].order == edge.order);
     }
 }
 

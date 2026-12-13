@@ -56,11 +56,10 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
         codecs_.emplace_back(shape.code);
         longest = std::max(longest, frameSamples(shape));
     }
-    // A chirp is reported within one dual chirp of its end (the correlator's FFT block and the
-    // sweep tracker's spread), and its frame follows it.
-    const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry);
-    keep_ = 2 * chirp + longest + kStepSamples + static_cast<SampleTime>(analytic_.delaySamples());
-    detection_span_ = 2 * chirp;
+    // A chirp is reported within the detector's lag of its start, and its frame follows it.
+    detection_span_ = detector_.reportLag();
+    keep_ = detection_span_ + longest + kStepSamples +
+            static_cast<SampleTime>(analytic_.delaySamples());
 }
 
 void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
@@ -93,8 +92,8 @@ const RobustReceiver::ScheduledAcceptance& RobustReceiver::acceptanceAt(SampleTi
     return *in_force;
 }
 
-// The detector reports a chirp within one dual chirp of its end, at the step it completes in; the
-// detections of a step not yet taken are still to come.
+// The detector reports a chirp within its report lag of its start, at the step it completes in;
+// the detections of a step not yet taken are still to come.
 SampleTime RobustReceiver::undetectedFrom() const {
     SampleTime from = historyEnd() - historyEnd() % kStepSamples - detection_span_;
     for (const sync::ChirpDetection& chirp : found_)
@@ -128,6 +127,7 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
 }
 
 void RobustReceiver::finish(std::vector<RxEvent>& events) {
+    detector_.finish(found_);
     takeChirps();
     for (Candidate& candidate : candidates_)
         advanceClosing(candidate, true, events);
