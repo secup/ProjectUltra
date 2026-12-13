@@ -46,6 +46,16 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
   endif()
 endforeach()
 
+# The meter's malformed readings once hung a Release build (a reading that could not end): run on
+# their own, a hang fails in a minute, not at ctest's default.
+if(TARGET test_phy)
+  add_test(NAME phy_malformed_noise_reading COMMAND test_phy --only
+                                                    aMalformedDifferenceGivesNoReading)
+  set_tests_properties(phy_malformed_noise_reading PROPERTIES TIMEOUT 60)
+  add_test(NAME test_runner_refuses_an_unknown_test COMMAND test_phy --only noSuchTest)
+  set_tests_properties(test_runner_refuses_an_unknown_test PROPERTIES WILL_FAIL TRUE TIMEOUT 60)
+endif()
+
 add_test(NAME standards
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py
                  --root ${CMAKE_SOURCE_DIR})

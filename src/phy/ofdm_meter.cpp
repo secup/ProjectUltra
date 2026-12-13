@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <vector>
@@ -12,7 +13,10 @@
 namespace ultra::phy {
 
 double logShareCdf(std::size_t inside, std::size_t total, double share) {
-    assert(inside > 0 && inside < total);
+    if (std::isnan(share)) return share;
+    // The degenerate laws: a run of no reading holds none of the sum, one of every reading all.
+    if (inside == 0) return 0.0;
+    if (inside >= total) return share >= 1.0 ? 0.0 : -std::numeric_limits<double>::infinity();
     if (!(share > 0.0)) return -std::numeric_limits<double>::infinity();
     if (!(share < 1.0)) return 0.0;
     // P(Beta(a, b) <= x) = P(Binomial(a + b - 1, x) >= a) for whole a and b, summed in logs (a
@@ -142,11 +146,8 @@ std::vector<double> segmentedNoise(std::span<const double> sums,
     const std::size_t carriers = sums.size();
     if (carriers == 0 || counts.size() != carriers || (!known.empty() && known.size() != carriers))
         return {};
-    std::vector<double> known_prefix(carriers + 1, 0.0);
-    for (std::size_t k = 0; k < carriers && !known.empty(); ++k) {
-        if (!std::isfinite(known[k]) || known[k] < 0.0) return {};
-        known_prefix[k + 1] = known_prefix[k] + known[k];
-    }
+    for (const double part : known)
+        if (!std::isfinite(part) || part < 0.0) return {};
     Prefix prefix{.sum = std::vector<double>(carriers + 1, 0.0),
                   .count = std::vector<std::size_t>(carriers + 1, 0)};
     for (std::size_t k = 0; k < carriers; ++k) {
@@ -170,9 +171,16 @@ std::vector<double> segmentedNoise(std::span<const double> sums,
                 if (piece.last > piece.first) pending.push_back(piece);
             continue;
         }
-        const double known_sum = known_prefix[segment.last] - known_prefix[segment.first];
-        const double mean = std::max(0.0, prefix.sumOf(segment) - known_sum) /
-                            static_cast<double>(prefix.countOf(segment));
+        // Summed over the piece itself, not as differences of running sums, which would cost a
+        // deep notch carrier read on its own all its digits.
+        const auto from = static_cast<std::ptrdiff_t>(segment.first);
+        const auto to = static_cast<std::ptrdiff_t>(segment.last);
+        const double sum = std::accumulate(sums.begin() + from, sums.begin() + to, 0.0);
+        const double known_sum =
+            known.empty() ? 0.0 : std::accumulate(known.begin() + from, known.begin() + to, 0.0);
+        const std::size_t count =
+            std::accumulate(counts.begin() + from, counts.begin() + to, std::size_t{0});
+        const double mean = std::max(0.0, sum - known_sum) / static_cast<double>(count);
         std::fill(noise.begin() + static_cast<std::ptrdiff_t>(segment.first),
                   noise.begin() + static_cast<std::ptrdiff_t>(segment.last), mean);
     }

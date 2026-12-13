@@ -32,7 +32,7 @@ void reportFailuresToStderr() {
 #endif
 }
 
-// `--shard i/n`: run only the tests whose index is i modulo n.
+// `--shard i/n`: run only the tests whose index is i modulo n. `--only NAME`: the test NAME.
 std::optional<std::pair<int, int>> shardOf(std::string_view text) {
     const std::size_t slash = text.find('/');
     if (slash == std::string_view::npos) return std::nullopt;
@@ -59,11 +59,13 @@ int main(int argc, char** argv) {
     reportFailuresToStderr();
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
     if (args.size() == 1) return ultra::test::runAll();
+    if (args.size() == 3 && std::string_view(args[1]) == "--only")
+        return ultra::test::runNamed(args[2]);
     const std::optional<std::pair<int, int>> shard =
         args.size() == 3 && std::string_view(args[1]) == "--shard" ? shardOf(args[2])
                                                                    : std::nullopt;
     if (!shard) {
-        std::fprintf(stderr, "usage: %s [--shard i/n]\n", args[0]);
+        std::fprintf(stderr, "usage: %s [--shard i/n | --only NAME]\n", args[0]);
         return 2;
     }
     return ultra::test::runAll(shard->first, shard->second);

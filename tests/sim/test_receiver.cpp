@@ -1,6 +1,9 @@
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
+#include <optional>
+#include <span>
 #include <vector>
 
 #include "base/units.hpp"
@@ -13,6 +16,10 @@ namespace ultra::sim {
 namespace {
 
 constexpr IfFilterConfig kNarrow{.low_hz = 1250.0, .high_hz = 1750.0, .transition_hz = 100.0};
+// The narrow filter, designed (none if it could not be: the gains below then fail).
+std::optional<IfFilter> narrowFilter() {
+    return IfFilter::design(kNarrow, kSampleRateHz);
+}
 // The filter's promise (60 dB), plus float rounding.
 constexpr double kPromise = 1e-3 + 1e-5;
 
@@ -35,17 +42,49 @@ double toneGain(const ReceiverConfig& config, double frequency_hz) {
 }  // namespace
 
 ULTRA_TEST(ifFilterKeepsItsPromise) {
-    const std::vector<dsp::Complex> taps = ifFilterTaps(kNarrow, kSampleRateHz);
+    const std::optional<IfFilter> filter = IfFilter::design(kNarrow, kSampleRateHz);
+    CHECK(filter.has_value());
+    if (!filter) return;
+    const std::span<const dsp::Complex> taps = filter->taps();
     const double limit = std::pow(10.0, -kIfStopbandDb / 20.0);
     CHECK(taps.size() % 2 == 1);
     CHECK(ifFilterWorstError(taps, kNarrow, kSampleRateHz) <= limit);
     // Two taps fewer miss it: the length is the shortest that keeps the promise.
-    const std::vector<dsp::Complex> shorter(taps.begin() + 1, taps.end() - 1);
-    CHECK(ifFilterWorstError(shorter, kNarrow, kSampleRateHz) > limit);
+    CHECK(ifFilterWorstError(taps.subspan(1, taps.size() - 2), kNarrow, kSampleRateHz) > limit);
+}
+
+// What the designer refuses, by the validator alone (nothing allocated): a sample rate that is
+// not finite and positive, edges that are not finite, a skirt below 0 Hz or past Nyquist, a
+// passband narrower than its transition, and a transition so narrow its length would pass
+// kMaxIfFilterTaps (1e-20 Hz: an estimate of ~1.7e25 taps). The narrowest transition within the
+// cap is accepted, one a little narrower is not.
+ULTRA_TEST(theDesignerRefusesWhatItCannotBuild) {
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(isValid(kNarrow, kSampleRateHz));
+    for (const double rate : {kInf, -kInf, nan, 0.0, -kSampleRateHz})
+        CHECK(!isValid(kNarrow, rate));
+    const auto with = [](double low, double high, double transition) {
+        return IfFilterConfig{.low_hz = low, .high_hz = high, .transition_hz = transition};
+    };
+    CHECK(!isValid(with(nan, 1750.0, 100.0), kSampleRateHz));
+    CHECK(!isValid(with(1250.0, kInf, 100.0), kSampleRateHz));
+    CHECK(!isValid(with(1250.0, 1750.0, nan), kSampleRateHz));
+    CHECK(!isValid(with(1250.0, 1750.0, 0.0), kSampleRateHz));
+    CHECK(!isValid(with(50.0, 1750.0, 100.0), kSampleRateHz));
+    CHECK(!isValid(with(1250.0, 1300.0, 100.0), kSampleRateHz));
+    CHECK(!isValid(with(1250.0, 23950.0, 100.0), kSampleRateHz));
+    CHECK(!isValid(with(1250.0, 1750.0, 1e-20), kSampleRateHz));
+    // The cap: 2 (ceil(estimate) + 1) <= kMaxIfFilterTaps, estimate = 52.05 / (14.36 t / fs) + 1.
+    const double narrowest = (kIfStopbandDb - 7.95) / 14.36 * kSampleRateHz /
+                             (static_cast<double>(kMaxIfFilterTaps) / 2.0 - 3.0);
+    CHECK(isValid(with(1250.0, 1750.0, narrowest), kSampleRateHz));
+    CHECK(!isValid(with(1250.0, 1750.0, narrowest * 0.999), kSampleRateHz));
+    CHECK(!IfFilter::design(with(1250.0, 1750.0, 1e-20), kSampleRateHz).has_value());
 }
 
 ULTRA_TEST(ifFilterPassesItsBandAndStopsTheRest) {
-    const ReceiverConfig config{.if_filter = kNarrow};
+    const ReceiverConfig config{.if_filter = narrowFilter()};
     CHECK_NEAR(toneGain(config, 1500.0), 1.0, kPromise);
     CHECK_NEAR(toneGain(config, 1301.0), 1.0, kPromise);
     // The -6 dB edges, as a radio states its filter.
@@ -81,7 +120,7 @@ ULTRA_TEST(rxGainScalesAndTheCardClips) {
 ULTRA_TEST(keyedReceiverHearsZeros) {
     for (const bool filtered : {false, true}) {
         ReceiverConfig config{.noise_sigma = 0.1};
-        if (filtered) config.if_filter = kNarrow;
+        if (filtered) config.if_filter = narrowFilter();
         Receiver receiver(config, Random(3));
         bool heard = false;
         for (int n = 0; n < 5000; ++n)

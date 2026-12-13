@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace ultra::test {
 
@@ -62,6 +63,22 @@ inline int runAll(int shard = 0, int shards = 1) {
     }
     std::printf("%d tests, %d failures\n", count, all.failures);
     return all.failures == 0 ? 0 : 1;
+}
+
+// The tests named `name` alone (a test of its own with a bounded timeout); none found fails, so a
+// misspelt name cannot pass.
+inline int runNamed(std::string_view name) {
+    const Registry& all = registry();
+    int count = 0;
+    for (const Case* c = all.first; c != nullptr; c = c->next) {
+        if (name != c->name) continue;
+        ++count;
+        const int before = all.failures;
+        c->run();
+        std::printf("%s %s\n", all.failures == before ? "PASS" : "FAIL", c->name);
+    }
+    std::printf("%d tests, %d failures\n", count, all.failures);
+    return count > 0 && all.failures == 0 ? 0 : 1;
 }
 
 }  // namespace ultra::test

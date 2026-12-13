@@ -331,9 +331,12 @@ measurement below is their derivation.
     24 dB, the top of that sweep.
   - One d per geometry: no rung gains more than ~0.2 dB from a d of its own; 500 Hz R1/4 is not
     measured.
-- **Provisional** (Codex, review of the measurement): the table resolves the large effects (d = 15
-  on 64QAM R3/4, d = 8 at 500 Hz on the dense rungs, both > 0.4 dB) but not the 0.1-0.2 dB
-  ones: at 200 frames a 50 % crossing's 95 % half-width is ~0.35 dB, ~0.5 dB between two curves.
+- **Provisional**: the table resolves the large effects (d = 15 on 64QAM R3/4, d = 8 at 500 Hz
+  on the dense rungs, both > 0.4 dB) but not the 0.1-0.2 dB ones. Illustratively, for
+  independent arms of 200 frames and a curve falling 0.20 of FER a dB at its crossing (one-point
+  linearisation), a 50 % crossing's 95 % half-width is ~0.35 dB, ~0.5 dB between two curves; at
+  0.10 a dB, twice that. Paired arms (the same seeds) do better: seeds that decode alike in both
+  shift nothing.
   Before d is frozen for the wire:
   - score each d at common SNRs where the rung runs (its ~10 % FER region), as information
     bits x P(decode) / the frame's exact duration: frame lengths are quantised (2592 cells
@@ -445,23 +448,35 @@ its true error on ITU Good at 25 dB.
     of wideband frames), a 10 dB step, a 30 dB step to the band's edge and a 40 dB stopband are
     followed, a 30 dB QRM carrier is
     read on its own, and no carrier's mean reading falls below 0.75 of its truth. Through the
-    decode chain without an IF filter it moved the 50 % point of the three rungs measured by at
-    most 0.05 dB against the true noise, about what 200 frames a point resolve (Measured,
-    below). rx may pool it across a session's frames (M5).
+    decode chain without an IF filter, the largest displayed shift of the 50 % point against the
+    true noise, across the 12 comparisons listed, was 0.05 dB (Measured, below: a count of
+    frames, not a resolution). rx may pool it across a session's frames (M5).
   - What the cuts are not: the Beta law holds for independent exponential readings of one mean.
     The pair's fitted rotation couples the carriers, a filter and fading correlate them, and
     the runs are chosen from the same readings, so the tail is a cutting rule, not a per-carrier
-    confidence interval. Its resolution: at 59 carriers a single carrier is cut out only about
-    12 dB above the rest (one at 10 dB stays pooled and lifts the band's mean 15 %), and a
-    single carrier's noise 40 dB below the rest is never cut (one exponential reading that low
-    is too likely); both leave the soft bits under-confident, not over-confident. A channel
-    null is not a noise notch: there the motion term vanishes and the reading is the noise.
+    confidence interval. Its resolution, at 59 carriers on exact readings (pinned by
+    `oneCarriersResolution`): one carrier inside the band is cut out above 16.75 times the rest
+    (12.2 dB; its allowance is 0.00135 / (58 x 57) = 4.08e-7), one at the band's edge above 12.56
+    (11.0 dB; a split's 1.16e-5). Below that it is pooled, and the signs differ: a carrier at
+    10 dB is read as 1.15, its soft bits over-confident by 9.4 dB, the rest 0.6 dB
+    under-confident. A notch is cut when its one reading falls under the allowance times the
+    rest's mean: a 40 dB notch's exponential draw under 4.08e-3 of its mean inside the band
+    (0.4 % of frames), under 0.116 at the edge (11 %); pooled, the notch is read high
+    (under-confident) and the rest 1.7 % low (over-confident by 0.07 dB). The pilots' residuals,
+    several readings a carrier, resolve far less (M5). A channel null is not a noise notch: there
+    the motion term vanishes and the reading is the noise.
   - The fitted rotation's bias: the fit takes the pair's sum's own phase, which on noise alone
     removes more than the one degree of freedom restored. At zero signal the reading's mean is
-    2 N_c / (2 N_c - 1) (1 - sqrt(pi) Gamma(N_c + 1/2) / (2 N_c Gamma(N_c))): 0.892 wideband,
-    0.828 at 500 Hz (Monte Carlo agrees). With signal the sum's phase is the signal's: at -3 dB
-    per carrier 0.986 (-0.06 dB) wideband and 0.972 (-0.12 dB) at 500 Hz, at 0 dB 0.997 and
-    0.987.
+    2 N_c / (2 N_c - 1) (1 - sqrt(pi) Gamma(N_c + 1/2) / (2 N_c Gamma(N_c))): 0.8924 wideband
+    (-0.49 dB), 0.8275 at 500 Hz (-0.82 dB). With signal the sum's phase is the signal's. A Monte
+    Carlo through `readLts` (a flat channel of per-carrier SNR s, a random phase per carrier,
+    CN(0, 1) noise, 2,000,000 frames a point, 95 % intervals within +-0.0003): 0.8925 and 0.8275
+    at zero signal; at s = -3 dB 0.9914 (-0.037 dB) wideband and 0.9740 (-0.114 dB) at 500 Hz;
+    at 0 dB 0.9958 (-0.018 dB) and 0.9878 (-0.053 dB); at 3 dB 0.9980 and 0.9941. An independent
+    numerical integration gives 0.9913 / 0.9738 at -3 dB and 0.9957 / 0.9877 at 0 dB. The
+    weighted fit (Residual CFO, above) reads the same on that flat channel, within the intervals
+    (0.8925 / 0.8278 at zero signal, 0.9914 / 0.9740 at -3 dB): its weights are equal on average
+    there.
   - It scales with the input (every rule is a ratio): the tests read the same at noise 1e-12 and
     1e6. Whole-chain gain invariance (the same samples at -40, 0 and +10 dB through rx) is rx's
     test (M5).
@@ -625,10 +640,10 @@ resolves):
 `ofdm_fer --noise read` against `--noise truth`, no IF filter, 200 frames a point, seed 1, the
 geometry's own d, the 50 % point interpolated. Both arms decode the same frames (frame f of a
 point is seed + f: the same bits, channel and noise), so the comparison is paired, but the tool
-keeps only totals: one frame is 0.5 % FER, some 0.025 dB at these curves' slopes, and a shift
-of 0.05 dB is two frames. Read as: no penalty larger than about 0.05 dB on these three rungs,
-not a bound on every rung. A per-frame record (seed, SNR, outcome) for each arm, resampled
-jointly, would give one:
+keeps only totals. The largest displayed shift across the 12 comparisons is 0.05 dB: a count,
+not a resolution. Even 0 disagreeing frames in 200 paired trials leaves a one-sided 95 % upper
+bound of 1.49 % on the disagreement rate, and that is not an interval on the crossing. A
+per-frame record (seed, SNR, outcome) for each arm, resampled jointly, would give one:
 
 | geometry, channel | QPSK R1/2 | 16QAM R2/3 | 64QAM R3/4 |
 | --- | ---: | ---: | ---: |
@@ -660,13 +675,15 @@ where it never reaches it:
 
 The model noise is the noise times the filter's power response at the carrier as received
 (frequency plus dial): a model reference, not the noise in the FFT bin (a bin integrates the
-filtered spectrum, so the passband's noise leaks into the cut bins); it fails at every dial
-measured (+7.3, 0, -7.3 Hz). A dial of -7.3 Hz moves the band 7 Hz further into the lower skirt
+filtered spectrum, so the passband's noise leaks into the cut bins, and the model may
+understate it); it fails at every dial measured (+7.3, 0, -7.3 Hz). The band's one noise was
+measured at +7.3 Hz only. A dial of -7.3 Hz moves the band 7 Hz further into the lower skirt
 and costs the reading 0.5 dB more than +7.3. The 500 Hz frame behind a 500 Hz filter
-(1250-1750 Hz) loses 0.15-0.7 dB with any of the three noises (the earlier meter's reading; the
-model column then at the nominal carrier frequency).
+(1250-1750 Hz), against no filter (this meter, ITU Good, 100 frames a point, dial +7.3 Hz):
+the reading loses 0.0 dB on QPSK R1/2, 0.2 on 16QAM R2/3 and 0.5 on 64QAM R3/4 (the band's one
+noise decodes the same frames), the model noise -0.05 to 0.7 dB.
 
-- **The mechanism is the filter's distortion, not its noise.** A noiseless frame read through
+- **The filter's distortion is a mechanism.** A noiseless frame read through
   the filter against the same frame read without it, one complex gain fitted per carrier
   (scratch probe): the cut carriers' signal-to-distortion is -30 to -10 dB (their own signal is
   12-53 dB down, and the skirt's long impulse response, far beyond the CP, spreads the edge
@@ -677,11 +694,13 @@ model column then at the nominal carrier frequency).
   second symbol's window follows an identical symbol, so most of the response it holds is its
   own; the first follows the lead-in and the second neighbours the first data symbol, so their
   difference sees some, never the data symbols' share.
-- **Why the true noise is worst:** the cut carriers' noise is 40 dB down with their signal, so
-  their pilots enter the estimate as near-perfect observations and their soft bits as
-  confident, while their cells are dominated by distortion. One noise for the band treats them
-  as erasures, which is right, but leaves the skirts' 16-25 dB distortion unpriced, which limits
-  the dense rungs.
+- **Why the model noise is worst:** the cut carriers' model noise is 40 dB down with their
+  signal, so their pilots enter the estimate as near-perfect observations and their soft bits
+  as confident, while their cells hold the distortion (and whatever noise the model
+  understates). One noise for the band treats them as erasures, which is right, but leaves the
+  skirts' 16-25 dB distortion unpriced, which limits the dense rungs. How the loss divides
+  between distortion and noise the model misses is open: the noise-only, noise-plus-distortion
+  and erased-carrier arms will separate them.
 - **The fix, to build (M5):** the noise per carrier must be measured where the data is: the
   leave-one-out residuals of the pilots and spare cells (they sit in data symbols, among random
   neighbours), which see noise, distortion and the estimate's own error together (and are
