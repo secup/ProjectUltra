@@ -235,3 +235,128 @@ ULTRA_TEST(aLongQueueAndAShrinkingWindowKeepTheStream) {
     CHECK(tx.done() && !tx.failed());
     CHECK(delivered == 70000);
 }
+
+ULTRA_TEST(aTransferWithNoProgressFailsWhateverTheRungChanges) {
+    // Codex on #141: rung changes restart the sends, so a loss pattern that keeps changing rungs
+    // would otherwise never fail. Here a change every 4 bursts, every ACK heard and empty, every
+    // other burst unanswered: the frames never reach kMaxSends, and the transfer still fails on
+    // the 30th burst with nothing newly acknowledged.
+    static_assert(link::kRobustDataRungs == 3 && link::kMaxBurstsWithoutProgress == 30);
+    ArqSender tx(2);
+    ArqReceiver rx;  // decodes nothing
+    for (int n = 0; n < 4; ++n)
+        tx.push(payloadOf(n));
+    for (int burst = 1; burst <= link::kMaxBurstsWithoutProgress; ++burst) {
+        CHECK(!tx.nextBurst().empty());
+        if (burst % 2 == 0)
+            CHECK(tx.onAck(ackOf(rx)));
+        else
+            tx.onNoAck();
+        CHECK(tx.burstsWithoutProgress() == burst);
+        CHECK(tx.failed() == (burst == link::kMaxBurstsWithoutProgress));
+        if (burst % 4 == 0) tx.freshSends();  // a rung change
+    }
+    CHECK(tx.nextBurst().empty());
+}
+
+ULTRA_TEST(aNewlyAcknowledgedFrameIsProgress) {
+    // Progress is a frame acknowledged for the first time; the same word again is none.
+    ArqSender tx(2);
+    ArqReceiver rx;
+    for (int n = 0; n < 4; ++n)
+        tx.push(payloadOf(n));
+    tx.nextBurst();
+    tx.onNoAck();
+    std::vector<std::uint16_t> burst = tx.nextBurst();
+    CHECK(tx.burstsWithoutProgress() == 1);
+    carry(tx, rx, burst, {0});  // only 1 arrives: masked, not retired
+    CHECK(tx.onAck(ackOf(rx)));
+    CHECK(tx.burstsWithoutProgress() == 0 && tx.base() == 0);
+    tx.nextBurst();
+    CHECK(tx.onAck(ackOf(rx)));  // the same word: nothing new
+    CHECK(tx.burstsWithoutProgress() == 1);
+    burst = tx.nextBurst();
+    carry(tx, rx, burst, {});
+    CHECK(tx.onAck(ackOf(rx)));  // 0 delivered: retires 0 and 1
+    CHECK(tx.burstsWithoutProgress() == 0 && tx.base() == 2);
+}
+
+namespace {
+
+// A sender of four frames at W 3 with 29 bursts answered in a row and nothing acknowledged: a
+// rung change every 4 bursts keeps each frame under kMaxSends. Its 30th burst is out.
+ArqSender atStreak29() {
+    ArqSender tx(3);
+    for (int n = 0; n < 4; ++n)
+        tx.push(payloadOf(n));
+    for (int burst = 1; burst < link::kMaxBurstsWithoutProgress; ++burst) {
+        (void)tx.nextBurst();
+        tx.onNoAck();
+        if (burst % 4 == 0) tx.freshSends();
+    }
+    tx.freshSends();
+    CHECK(tx.burstsWithoutProgress() == link::kMaxBurstsWithoutProgress - 1 && !tx.failed());
+    CHECK(!tx.nextBurst().empty());
+    return tx;
+}
+
+}  // namespace
+
+ULTRA_TEST(onlyNewProgressSavesTheLastBurst) {
+    // Codex on #142, at the boundary: the 30th answer.
+    {
+        ArqSender tx = atStreak29();
+        ArqReceiver rx;
+        rx.receive(1, tx.payload(1));  // a first mask bit
+        CHECK(tx.onAck(ackOf(rx)) && tx.burstsWithoutProgress() == 0 && !tx.failed());
+    }
+    {
+        ArqSender tx = atStreak29();
+        CHECK(tx.onAck(ackOf(ArqReceiver{})) && tx.failed());  // heard, nothing new
+    }
+    {
+        ArqSender tx = atStreak29();
+        ArqReceiver rx;
+        wire::AckWord impossible = ackOf(rx);
+        impossible.group = 9;
+        CHECK(!tx.onAck(impossible));  // refused: not an answer, not counted
+        CHECK(tx.burstsWithoutProgress() == link::kMaxBurstsWithoutProgress - 1);
+        tx.onNoAck();  // its window closes as a miss, once
+        CHECK(tx.failed());
+        tx.onNoAck();  // a repeated callback with no burst awaiting
+        CHECK(tx.burstsWithoutProgress() == link::kMaxBurstsWithoutProgress);
+        // A rung change cannot revive it.
+        tx.setWindow(1);
+        tx.freshSends();
+        CHECK(tx.nextBurst().empty() && tx.failed());
+    }
+}
+
+ULTRA_TEST(aMaskBitBeyondAShrunkWindowIsProgress) {
+    // Codex on #142: 0, 1, 2 at W 3; B holds 2 and its ACK is lost; the window shrinks to 1 and
+    // the resent 0 is lost too. B's next word newly acknowledges 2 while the base stays 0.
+    ArqSender tx(3);
+    ArqReceiver rx;
+    for (int n = 0; n < 3; ++n)
+        tx.push(payloadOf(n));
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0, 1, 2}));
+    rx.receive(2, tx.payload(2));
+    tx.onNoAck();
+    tx.setWindow(1);
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0}));
+    CHECK(tx.onAck(ackOf(rx)));
+    CHECK(tx.burstsWithoutProgress() == 0 && tx.base() == 0);
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0}));
+    CHECK(tx.onAck(ackOf(rx)));  // the same word: nothing new
+    CHECK(tx.burstsWithoutProgress() == 1);
+    std::vector<std::uint16_t> burst = tx.nextBurst();
+    CHECK((burst == std::vector<std::uint16_t>{0}));
+    carry(tx, rx, burst, {});
+    CHECK(tx.onAck(ackOf(rx)) && tx.base() == 1);
+    burst = tx.nextBurst();
+    CHECK((burst == std::vector<std::uint16_t>{1}));  // 2 is never sent again
+    carry(tx, rx, burst, {});
+    CHECK(tx.onAck(ackOf(rx)) && tx.done());
+    const std::vector<std::vector<std::uint8_t>> delivered = rx.takeDelivered();
+    CHECK(delivered.size() == 3 && delivered[0] == payloadOf(0) && delivered[2] == payloadOf(2));
+}
