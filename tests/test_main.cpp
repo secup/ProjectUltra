@@ -32,12 +32,17 @@ void reportFailuresToStderr() {
 #endif
 }
 
-// `--shard i/n`: run only the tests whose index is i modulo n.
+// No arguments: every test. `--shard i/n`: the regular tests whose index among them is i modulo
+// n (ctest's module jobs; `--shard 0/1` all of them). `--isolated [NAME...]`: the isolated tests
+// alone, failing unless they are exactly the names given (none: the module has none). `--only
+// NAME`: the test NAME.
+//
+// A shard is two unsigned numbers below 10000, all digits: no sign, so -0 is malformed.
 std::optional<std::pair<int, int>> shardOf(std::string_view text) {
     const std::size_t slash = text.find('/');
     if (slash == std::string_view::npos) return std::nullopt;
-    int shard = -1;
-    int shards = 0;
+    unsigned shard = 0;
+    unsigned shards = 0;
     std::string_view first = text;  // no substr: it may throw
     first.remove_suffix(text.size() - slash);
     std::string_view second = text;
@@ -48,9 +53,14 @@ std::optional<std::pair<int, int>> shardOf(std::string_view text) {
         std::from_chars(second.data(), second.data() + second.size(), shards);
     if (error_first != std::errc{} || error_second != std::errc{} ||
         end_first != first.data() + first.size() || end_second != second.data() + second.size() ||
-        shards < 1 || shard < 0 || shard >= shards)
+        shards < 1 || shards > 9999 || shard >= shards)
         return std::nullopt;
-    return std::pair{shard, shards};
+    return std::pair{static_cast<int>(shard), static_cast<int>(shards)};
+}
+
+int usage(const char* program) {
+    std::fprintf(stderr, "usage: %s [--shard i/n | --isolated [NAME...] | --only NAME]\n", program);
+    return 2;
 }
 
 }  // namespace
@@ -58,13 +68,17 @@ std::optional<std::pair<int, int>> shardOf(std::string_view text) {
 int main(int argc, char** argv) {
     reportFailuresToStderr();
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
-    if (args.size() == 1) return ultra::test::runAll();
-    const std::optional<std::pair<int, int>> shard =
-        args.size() == 3 && std::string_view(args[1]) == "--shard" ? shardOf(args[2])
-                                                                   : std::nullopt;
-    if (!shard) {
-        std::fprintf(stderr, "usage: %s [--shard i/n]\n", args[0]);
-        return 2;
+    using ultra::test::Select;
+    if (args.size() == 1) return ultra::test::run(Select::All);
+    const std::string_view option(args[1]);
+    if (option == "--isolated") {
+        const bool exact = ultra::test::isolatedAre(args.subspan(2));
+        const int result = ultra::test::run(Select::Isolated);
+        return exact ? result : 1;
     }
-    return ultra::test::runAll(shard->first, shard->second);
+    if (args.size() != 3) return usage(args[0]);
+    if (option == "--only") return ultra::test::runNamed(args[2]);
+    const std::optional<std::pair<int, int>> shard =
+        option == "--shard" ? shardOf(args[2]) : std::nullopt;
+    return shard ? ultra::test::run(Select::Regular, shard->first, shard->second) : usage(args[0]);
 }

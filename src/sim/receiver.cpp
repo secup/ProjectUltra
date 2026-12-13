@@ -1,6 +1,7 @@
 #include "sim/receiver.hpp"
 
 #include <algorithm>
+#include <span>
 
 #include "base/units.hpp"
 
@@ -11,7 +12,7 @@ Receiver::Receiver(const ReceiverConfig& config, const Random& random)
       noise_(random.child("receiver:noise")),
       gain_(amplitudeRatioFromDb(config.rx_gain_db)) {
     if (!config_.if_filter) return;
-    const std::vector<dsp::Complex> taps = ifFilterTaps(*config_.if_filter, kSampleRateHz);
+    const std::span<const dsp::Complex> taps = config_.if_filter->taps();
     filter_.emplace(taps);
     latency_ = taps.size() / 2 + filter_->blockSamples();
 }

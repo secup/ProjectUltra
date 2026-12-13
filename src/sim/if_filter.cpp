@@ -1,10 +1,14 @@
 #include "sim/if_filter.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <numbers>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
 
+#include "base/units.hpp"
 #include "dsp/kaiser.hpp"
 
 namespace ultra::sim {
@@ -31,8 +35,7 @@ std::vector<dsp::Complex> windowedBandTaps(std::size_t length, double f1, double
 
 }  // namespace
 
-double ifFilterWorstError(const std::vector<dsp::Complex>& taps, const IfFilterConfig& config,
-                          double sample_rate_hz) {
+double ifFilterWorstError(std::span<const dsp::Complex> taps, const IfFilterConfig& config) {
     std::size_t length = 1;
     while (length < 8 * taps.size())
         length *= 2;
@@ -42,7 +45,7 @@ double ifFilterWorstError(const std::vector<dsp::Complex>& taps, const IfFilterC
     const double half = config.transition_hz / 2.0;
     double worst = 0.0;
     for (std::size_t k = 0; k <= length / 2; ++k) {
-        const double f = sample_rate_hz * static_cast<double>(k) / static_cast<double>(length);
+        const double f = kSampleRateHz * static_cast<double>(k) / static_cast<double>(length);
         const double magnitude = std::abs(spectrum[k]);
         if (f >= config.low_hz + half && f <= config.high_hz - half) {
             worst = std::max(worst, std::abs(magnitude - 1.0));
@@ -53,26 +56,38 @@ double ifFilterWorstError(const std::vector<dsp::Complex>& taps, const IfFilterC
     return worst;
 }
 
-std::vector<dsp::Complex> ifFilterTaps(const IfFilterConfig& config, double sample_rate_hz) {
-    assert(config.transition_hz > 0.0 && config.low_hz - config.transition_hz / 2.0 > 0.0);
-    assert(config.high_hz - config.low_hz > config.transition_hz);
+bool isValid(const IfFilterConfig& config) {
+    const double half = config.transition_hz / 2.0;
+    if (!std::isfinite(config.low_hz) || !std::isfinite(config.high_hz) ||
+        !std::isfinite(config.transition_hz) || !(config.transition_hz > 0.0) ||
+        !(config.low_hz - half > 0.0) || !(config.high_hz - config.low_hz > config.transition_hz) ||
+        !(config.high_hz + half < kSampleRateHz / 2.0))
+        return false;
+    // The length limit, twice the odd estimate, within the cap: compared as doubles, before any
+    // conversion to a size.
+    const double estimate =
+        dsp::kaiserLengthEstimate(kIfStopbandDb, config.transition_hz / kSampleRateHz);
+    return std::isfinite(estimate) &&
+           2.0 * (std::ceil(estimate) + 1.0) <= static_cast<double>(kMaxIfFilterTaps);
+}
+
+std::optional<IfFilter> IfFilter::design(const IfFilterConfig& config) {
+    if (!isValid(config)) return std::nullopt;
     const double beta = dsp::kaiserBeta(kIfStopbandDb);
     const double limit_error = std::pow(10.0, -kIfStopbandDb / 20.0);
     const double estimate =
-        dsp::kaiserLengthEstimate(kIfStopbandDb, config.transition_hz / sample_rate_hz);
+        dsp::kaiserLengthEstimate(kIfStopbandDb, config.transition_hz / kSampleRateHz);
     auto length = static_cast<std::size_t>(std::ceil(estimate));
     length += length % 2 == 0 ? 1 : 0;
     const std::size_t length_limit = 2 * length;
-    const double f1 = config.low_hz / sample_rate_hz;
-    const double f2 = config.high_hz / sample_rate_hz;
-    std::vector<dsp::Complex> taps = windowedBandTaps(length, f1, f2, beta);
-    while (ifFilterWorstError(taps, config, sample_rate_hz) > limit_error) {
-        assert(length < length_limit && "the design cannot keep its promise");
-        if (length >= length_limit) break;
-        length += 2;
-        taps = windowedBandTaps(length, f1, f2, beta);
+    const double f1 = config.low_hz / kSampleRateHz;
+    const double f2 = config.high_hz / kSampleRateHz;
+    for (; length <= length_limit; length += 2) {
+        std::vector<dsp::Complex> taps = windowedBandTaps(length, f1, f2, beta);
+        if (ifFilterWorstError(taps, config) <= limit_error)
+            return IfFilter(config, std::move(taps));
     }
-    return taps;
+    return std::nullopt;
 }
 
 }  // namespace ultra::sim
