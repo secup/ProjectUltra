@@ -129,30 +129,56 @@ reads the chirp's power (`sync::chirpPower`) over this noise, whatever modulatio
 
 ### When to remove the residual CFO
 
-DPSK removes its z^M reading always. Bit errors at a per-carrier Es/N0, 200 frames of 81
-symbols, the chirp's CFO given exactly or 2-4 Hz off; "gated" uses the reading only when it
-stands out of the eight carriers' own readings by a Student t at 3 sigma:
+`ResidualCfo` says what DPSK does with its z^M reading: `Significant` (the default) removes it
+only when it stands out of its noise, `Remove` whenever there are symbols to read, `Keep` never.
+`FrameQuality` reports the reading (`residual_estimate_hz`) and what was removed
+(`residual_cfo_hz`). Significant is two tests at 0.27 % each (the convention
+`sync::ClockTracker` uses for its drift):
 
-| | Es/N0 | CFO off | Always | Gated |
-| --- | --- | --- | --- | --- |
-| DQPSK | 1 dB | 0 | 0.2568 | 0.2421 |
-| DQPSK | 3 dB | 0 | 0.1769 | 0.1703 |
-| DQPSK | 5 dB | 2 Hz | 0.1028 | 0.1182 |
-| DQPSK | 3 dB | 4 Hz | 0.1989 | 0.2160 |
-| DBPSK | 0 dB | 2 Hz | 0.1870 | 0.1963 |
+- **Rayleigh:** |sum w e^(ja)|^2 > -ln(0.0027) sum w^2. On random angles |sum|^2 / sum w^2 is
+  Exp(1); below the bound the phasor is no stronger than noise's and the normal law of its angle
+  does not hold.
+- **3 standard errors:** the angle's (delta method) is sqrt(sum w^2 sin^2(a - angle)) / |sum|,
+  with sum w^2 sin^2(a - angle) = (sum w^2 - Re(e^(-2j angle) sum w^2 e^(2ja))) / 2.
 
-Gating helps when the chirp is exact (AWGN) and costs when the chirp carries the multipath
-phantom (up to 2.4 Hz on Moderate, 4.8 Hz on Poor), so neither is right alone. The decision is
-the CRC's: `demodulate(..., ResidualCfo::Keep)` reads a frame at the given CFO, and rx retries a
-refused DPSK frame that way (docs/design/rx.md, Recovery: about 1 dB on DQPSK's AWGN floor,
-nothing lost on fading). The evidence's CFO reading at a low SNR is still noise anywhere in the
-unambiguous range: a settle rule must weigh it.
+On a frame the chirp read exactly, the reading is applied on none of 120 frames at Es/N0 -2 to
+2 dB (40 of 40 before). Bit errors, 200 frames of 81 symbols, the chirp's CFO given exactly or 2-4
+Hz off (the multipath phantom):
+
+| | Es/N0 | CFO off | Remove | Significant | Keep |
+| --- | --- | --- | --- | --- | --- |
+| DQPSK | -1 dB | 2 Hz | 0.3269 | 0.3119 | |
+| DQPSK | 0 dB | 4 Hz | 0.3162 | 0.3091 | |
+| DQPSK | 1 dB | 0 | 0.2596 | 0.2365 | 0.2365 |
+| DQPSK | 1 dB | 2 Hz | 0.2646 | 0.2491 | |
+| DQPSK | 3 dB | 0 | 0.1785 | 0.1658 | 0.1658 |
+| DQPSK | 3 dB | 4 Hz | 0.2016 | 0.2271 | 0.2277 |
+| DQPSK | 5 dB | 2 Hz | 0.1022 | 0.1130 | 0.1225 |
+| DBPSK | 0 dB | 2 Hz | 0.1871 | 0.1911 | 0.1956 |
+
+Significant wins wherever the reading is weak, the phantom's frames at Es/N0 -1 to 1 dB
+included; it loses at 3-5 dB with a 2-4 Hz phantom, where a weak reading is right more often
+than not. Neither is right alone, so the CRC decides: rx reads a refused DPSK frame once more at
+the other CFO (docs/design/rx.md, Recovery), and single frames decode exactly as when the
+residual was always removed, on AWGN, ITU Good, Moderate and Poor at their floors. What the
+significant reading buys is the copy rx holds: held at a residual that was noise, two copies of
+a DQPSK burst at -5 dB joined 34 of 48 members, 48 held at the chirp's CFO (rx.md).
+
+**Open: a frame faded or interfered in part.** Each carrier's Rician law is fitted over the whole
+frame, so symbols in a stretch of noise (an impulse, a sub-frame fade) get soft bits as confident
+as the rest. A DQPSK burst sent twice at 10 dB, complementary 70 % of every member silenced
+(1152 air bits left together for 480), did not decode joined. A per-symbol reliability (the
+symbol's energy against the law) would mark them; on the ITU channels the frames decode as
+measured above.
 
 ### Tests (M2)
 
 Bit error rate against theory on AWGN for 16-FSK (noncoherent orthogonal) and DBPSK/DQPSK
-(differential); LLR calibration (the mean of tanh(L/2) against the observed bit agreement); SNR
-truth from -12 to 30 dB; residual CFO within its bound; chunk-free (frame-level) determinism; a
+(differential); LLR calibration (the mean of tanh(L/2) against the observed bit agreement, DBPSK
+over 40 frames: over 10 it read 1.19 against its 1.2 bound before this change, sampling); SNR
+truth from -12 to 30 dB; residual CFO within its bound; on a frame the chirp read exactly no
+residual applied at -2 to 2 dB (at most 1 of 40 per point); a weak 4 Hz residual at 3 dB read and,
+removed when asked, beating the significant reading's BER; chunk-free (frame-level) determinism; a
 frame cut halfway by digital silence gives the whole frame's soft bits and carrier ratio on its
 heard half (within 10 %) and none after. The tone ACK (`tests/phy/test_ack_tone.cpp`): its sync is a
 Costas array (distinct tones, every displacement between two of its symbols distinct); an ACK is

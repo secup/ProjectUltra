@@ -1,0 +1,94 @@
+// The robust receiver's recovery of a refused frame: the other CFO reading, and joining copies
+// (docs/design/rx.md, Recovery).
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "rx/robust_receiver.hpp"
+
+namespace ultra::rx {
+
+namespace {
+
+constexpr float kCertainLlr = 32.0F;  // tanh(16) is 1 in float: a bit known for sure
+
+// The CFO a refused frame was not read at: the chirp's own when DPSK removed a residual, the
+// residual's when the frame showed one too weak to stand out of its noise; none for 16-FSK.
+std::optional<phy::ResidualCfo> otherReading(const phy::FrameQuality& quality) {
+    if (quality.residual_cfo_hz != 0.0) return phy::ResidualCfo::Keep;
+    if (quality.residual_estimate_hz != 0.0) return phy::ResidualCfo::Remove;
+    return std::nullopt;
+}
+
+}  // namespace
+
+// The frame as one shape (tryShape); a decoded frame releases its earlier copies.
+RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::size_t member) {
+    RxEvent event = tryShape(candidate, shape, member);
+    if (event.kind == RxEventKind::FrameDecoded) releaseCopies(candidate.epoch, shape, event.info);
+    return event;
+}
+
+// The decoded frame's earlier copies held in its shape and epoch (its joined ones are gone
+// already; a copy too weak to have matched the reception may still match the codeword itself).
+void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
+                                   std::span<const std::uint8_t> info) {
+    const fec::CodeSpec& code = shapes_[shape].code;
+    std::vector<std::uint8_t> air(code.air_bits / 8);
+    codecs_[shape].encode(info, air);
+    std::vector<float> certain(code.air_bits);
+    for (std::size_t i = 0; i < certain.size(); ++i)
+        certain[i] = ((air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -kCertainLlr : kCertainLlr;
+    combiner_.forgetCopiesOf(shape, epoch, certain);
+}
+
+// The frame as one shape, then the recovery hypotheses in order (docs/design/rx.md, their
+// measured win rates):
+// 1. A refused DPSK frame is read once more at the other CFO (otherReading): DPSK removes the
+//    residual its symbols show only when it stands out of its noise, which is right on a clean
+//    channel and wrong on multipath at a low SNR, where the chirp's phantom is real but its
+//    reading is weak. The CRC tells which.
+// 2. A refused frame is joined with the earlier refused receptions of the same shape it matches
+//    (a retried Connect, a resent burst), and held for the next ones at once: a copy may follow
+//    before the longest shape has arrived (a short frame's retry). The hold is provisional until
+//    every shape has refused the frame. The reading held is the first, the significant CFO's.
+RxEvent RobustReceiver::tryShape(Candidate& candidate, std::size_t shape, std::size_t member) {
+    RxEvent event = decodeAt(candidate, shape, phy::ResidualCfo::Significant, member);
+    if (event.kind == RxEventKind::FrameDecoded) return event;
+    phy::SoftSymbols symbols = demodulator_.symbols();
+    std::vector<float> llrs = llrs_;
+    if (const std::optional<phy::ResidualCfo> other = otherReading(quality_)) {
+        RxEvent again = decodeAt(candidate, shape, *other, member);
+        if (again.kind == RxEventKind::FrameDecoded) return again;
+    }
+    if (std::optional<RxEvent> joined = join(candidate, shape, symbols, llrs, event))
+        return *joined;
+    (member == 0 ? candidate.held : candidate.member_held)
+        .push_back(combiner_.hold(shape, candidate.epoch, std::move(symbols), std::move(llrs)));
+    return event;
+}
+
+std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::size_t shape,
+                                            const phy::SoftSymbols& symbols,
+                                            std::span<const float> llrs, const RxEvent& refused) {
+    const std::optional<JoinedCopies> joined =
+        combiner_.join(shape, candidate.epoch, symbols, llrs);
+    if (!joined) return std::nullopt;
+    phy::softBits(joined->symbols, llrs_);
+    std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
+    const fec::DecodeOutcome outcome = decodeBlock(shape, info);
+    if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
+    combiner_.forget(joined->held_ids);
+    RxEvent event = refused;
+    event.kind = RxEventKind::FrameDecoded;
+    event.info = std::move(info);
+    event.outcome = outcome;
+    event.copies = 1 + joined->held_ids.size();
+    return event;
+}
+
+}  // namespace ultra::rx
