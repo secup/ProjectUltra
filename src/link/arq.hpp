@@ -32,6 +32,9 @@ class ArqSender {
     // A new window applies from the next burst (a rung change). Frames already sent keep their
     // seqs.
     void setWindow(std::size_t window);
+    // Every unacknowledged frame starts a new kMaxSends budget: the receiver moved the call to
+    // another rung, so the sends at the old one do not count against the new.
+    void freshSends();
 
     // Queues a frame's payload; returns its seq (from 0, mod 2^16).
     std::uint16_t push(std::vector<std::uint8_t> payload);

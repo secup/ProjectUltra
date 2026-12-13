@@ -6,10 +6,14 @@
 
 namespace ultra::link {
 
-SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, RungShapes shapes,
+SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for,
                          SampleTime peer_free_at)
-    : arq_(arq), timing_(timing), rung_(first), shapes_(std::move(shapes)), free_at_(peer_free_at) {
-    arq_.setWindow(shapes_.window(rung_));
+    : arq_(arq),
+      timing_(timing),
+      rung_(first),
+      window_for_(std::move(window_for)),
+      free_at_(peer_free_at) {
+    arq_.setWindow(window_for_(rung_));
 }
 
 std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
@@ -26,12 +30,6 @@ std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
 ReplyWindow SenderTurns::sent(SampleTime end) {
     assert(arq_.awaitingAck());
     window_ = replyWindow(end, timing_.my_deaf_after);
-    if (unconfirmed_from_) {
-        const SampleTime start = end - shapes_.length(rung_);
-        const SampleTime old_end = start + shapes_.length(*unconfirmed_from_);
-        window_->latest =
-            std::max(window_->latest, replyWindow(old_end, timing_.my_deaf_after).latest);
-    }
     return *window_;
 }
 
@@ -42,14 +40,13 @@ void SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         arq_.onNoAck();  // unusable: the window is closed all the same
         return;
     }
-    // The receiver repeats a command until a member decodes at it: a word that no longer
-    // carries the rung we switched to confirms the switch.
-    if (unconfirmed_from_ && word.rung != rung_) unconfirmed_from_.reset();
     if (word.rung != kNoRung && word.rung != rung_) {
-        unconfirmed_from_ = rung_;
         rung_ = word.rung;
         mark_ = !mark_;
-        arq_.setWindow(shapes_.window(rung_));
+        arq_.setWindow(window_for_(rung_));
+        // The peer heard us and moved the call: the frames' sends at the old rung say nothing
+        // about the new one (a fade at an up step ends in a command back, not a failed call).
+        arq_.freshSends();
     }
 }
 

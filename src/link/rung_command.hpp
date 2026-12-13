@@ -31,12 +31,11 @@ class RungCommander {
     void want(RungCode rung);
 
     // A found burst: its chirp's start and mark, and whether a member of this call decoded at the
-    // rung the mark names. Returns the end its ACK keys from (link::replyNotBefore), or nullopt
-    // when it is not answered (a mark no rung of this call can carry). A decoded member at the
-    // commanded rung settles the command. With no member decoded while a command is outstanding,
-    // the geometry is unproven: the ACK keys from the current rung's end when that is the later
-    // one (a down step); on an up step there is no answer, since a sender that missed the command
-    // is already retrying by the commanded rung's end.
+    // rung the mark names. Returns the end its ACK keys from (link::replyNotBefore): the mark
+    // names the burst's rung, so its end (Mac measured 0 misreads in 4,200 chirps at -14..-8 dB
+    // on AWGN, Good and Moderate), or nullopt for a flipped mark with no command outstanding.
+    // A decoded member at the commanded rung settles the command; a mark alone never does, except
+    // an up step nothing decoded at, which is commanded back to the settled rung.
     std::optional<SampleTime> burst(SampleTime chirp_start, bool mark, bool decoded);
 
     // The ACK's rung word: the outstanding command, or kNoRung.

@@ -30,6 +30,11 @@ std::uint16_t ArqSender::push(std::vector<std::uint8_t> payload) {
     return static_cast<std::uint16_t>(base_ + frames_.size() - 1);
 }
 
+void ArqSender::freshSends() {
+    for (Frame& frame : frames_)
+        frame.sends = 0;
+}
+
 std::vector<std::uint16_t> ArqSender::nextBurst() {
     std::vector<std::uint16_t> burst;
     if (failed_ || awaiting_) return burst;  // one burst at a time: no send charged while it waits
