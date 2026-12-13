@@ -56,15 +56,17 @@ struct OfdmShape {
     std::size_t air_bits;
 };
 
-// A frame can be built: one of the two geometries (the LTS is a table for each), a pilot spacing of
+// A frame can be built: one of the two geometries (the LTS is a table for each), a coherent
+// modulation (QPSK, 8PSK, 16/32/64QAM: the robust waveform's are not OFDM's), a pilot spacing of
 // at least 2 (0 has no pilot grid, 1 makes every cell a pilot and leaves no room for data) and at
 // least one air bit.
 bool isValid(const OfdmShape& shape);
 
 // The pilot spacing of a rung's frame on a geometry: 8 wideband and 6 at 500 Hz (a symbol twice
-// as long, revisited as often in time), the same on every rung: measured on ITU Poor,
-// docs/design/phy.md. The receiver knows it from the rung and the geometry, so it is the wire's;
-// link and phy both take it, and every frame's shape, from here.
+// as long, revisited as often in time), the same on every rung: measured on ITU Poor and
+// provisional until the finer measurement docs/design/phy.md lists. The receiver knows it from the
+// rung and the geometry, so it is the wire's; link and phy both take it, and every frame's shape,
+// from here.
 constexpr std::size_t pilotSpacing(const OfdmGeometry& geometry,
                                    [[maybe_unused]] const Rung& rung) {
     return geometry == kNarrowOfdm ? 6 : 8;

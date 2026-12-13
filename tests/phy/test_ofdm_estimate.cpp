@@ -178,9 +178,11 @@ ULTRA_TEST(theChannelEstimateOnItuModerateIsWhatItSays) {
     checkChannel(kOfdmCases[2]);
 }
 // On ITU Poor at 25 dB the uniform delay prior, RMS-matched, cannot follow the two paths' own
-// frequency correlation, and the estimate reports 0.42 of its error wideband (-1.24 dB on the
-// soft bits' scale). Measured harmless: with the report scaled 2.4 times, 16QAM R2/3 and 64QAM
-// R2/3 and R3/4 on Poor lose the same frames (200 a point, 12-26 dB; docs/design/phy.md).
+// frequency correlation, and the estimate reports 0.42 of its error wideband (-1.15 dB on the
+// soft bits' noise reading plus error). With the report scaled 2.4 times, 16QAM R2/3 and 64QAM
+// R2/3 and R3/4 on Poor lost counts that differed by at most 2/200 per point (12-26 dB); the
+// effect on individual frames and the correction from pilot residuals remain unmeasured
+// (docs/design/phy.md). A temporary 1.5 dB bound.
 ULTRA_TEST(theChannelEstimateOnItuPoorIsWhatItSays) {
     checkChannel(kOfdmCases[3], 1.5);
 }
