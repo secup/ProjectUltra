@@ -105,11 +105,13 @@ class RobustReceiver {
     SampleTime decisionLag() const;
     // Every chirp found ends in exactly one event marked `last`, a burst nothing decoded included;
     // a chirp inside a decoded frame (its own payload) ends in none. A burst of `burst`'s geometry
-    // whose chirp starts at stream sample s has its last place end at s + chirp + members x member
-    // span (heard on the burst's clock_ratio); its `last` event comes by the push that takes the
-    // stream to that end plus closureLag(burst). That covers the burst's first frame being tried
-    // as every shape, a longer one than the burst included, and the chirp's report; the
-    // decode's CPU time and the caller's push cadence are the caller's.
+    // whose chirp starts at stream sample s (its evidence.start) ends its last place at
+    // E = s + (chirp + members x member span) x its evidence.clock_ratio; its `last` event comes
+    // by the push that takes the stream to E + closureLag(burst). That covers the first frame
+    // tried as every shape (a longer one than the burst included), the chirp's report, the chirp's
+    // own stretch on the card's clock (rx lays members from its nominal span: up to 29 samples on
+    // the wide chirp at 500 ppm) and the rounding of a place; the decode's CPU time and the
+    // caller's push cadence are the caller's.
     SampleTime closureLag(const BurstExpectation& burst) const;
 
     // The next received audio. Appends an event for each frame whose last shape has arrived.
@@ -187,6 +189,9 @@ class RobustReceiver {
     static const std::optional<BurstExpectation>& namedBurst(const Candidate& candidate);
     void expectBurst(Candidate& candidate) const;
     void openBurst(Candidate& candidate, const RxEvent* decoded);
+    // Every burst the expectation names or lists is of a shape this receiver reads (engine #141:
+    // a station built without the data shapes heard every data chirp as a lone failed frame).
+    bool burstsAreShapes(const Expectation& expected) const;
     std::optional<BurstExpectation> burstShaped(const Candidate& candidate,
                                                 const RobustShape& shape) const;
     void timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member);
