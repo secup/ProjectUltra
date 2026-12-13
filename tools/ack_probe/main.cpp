@@ -20,6 +20,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <iomanip>
 #include <iostream>
@@ -176,7 +177,10 @@ int main(int argc, char** argv) {
     try {
         return ultra::ackprobe::run(std::vector<std::string>(argv + 1, argv + argc));
     } catch (const std::exception& e) {
-        std::cerr << "ack_probe: " << e.what() << "\n";
+        std::fprintf(stderr, "ack_probe: %s\n", e.what());
+        return 1;
+    } catch (...) {  // the handlers print with fprintf, which throws nothing
+        std::fputs("ack_probe: an unknown exception\n", stderr);
         return 1;
     }
 }
