@@ -228,7 +228,8 @@ value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exit
   too late to search, a decoded word that answered nothing: the call's logic, not the channel);
   and the seeds not delivered, each with its details on stderr. A failed seed's cause is the
   engine's own: the handshake (A's CallFailed), else the `TransferEnd` of A's TransferFailed
-  (sends spent, no progress, link lost), else B's (link lost, file corrupt), else the timeout.
+  (sends spent, no progress, link lost, peer closed), else B's (link lost, file corrupt), else the
+  timeout.
   A row short of `--require N` delivered seeds exits 3.
 - **Seeds in parallel.** `--jobs N` runs N seeds at once on threads, each its own stations and
   air; a run is a function of its seed alone (Inline stations), so the table is the same for any
