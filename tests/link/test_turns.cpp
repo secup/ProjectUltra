@@ -261,6 +261,24 @@ ULTRA_TEST(aFadeAtTheStepDoesNotEndTheTransfer) {
     CHECK(plan->rung == kRung1 && plan->mark);
 }
 
+ULTRA_TEST(aFailedBurstsAckWaitsForItsRenderedEnd) {
+    // Codex on #127: rx's last event of a failed rung 1 burst may carry a shorter shape's end
+    // (rung 2's 303,360). The ACK keys from the chirp's start plus the rendered length of the rung
+    // the mark names: 57,600 + 480 symbols of 1024 + the 1024-sample tail = 550,144, then the
+    // sender's 500 ms of recovery and the guard.
+    const link::BurstLength rendered = [](RungCode rung) {
+        return rung == kRung1 ? SampleTime{550144} : SampleTime{57600 + 240 * 1024 + 1024};
+    };
+    link::RungCommander commander(kRung1, rendered);
+    const std::optional<SampleTime> e = commander.burst(0, false, false);  // every member lost
+    CHECK(e == 550144);
+    if (!e) return;
+    CHECK(link::replyNotBefore(*e, 24000) == 574624);
+    // The sender's window opens at the same end, on its clock.
+    CHECK(link::replyWindow(550144, 24000).earliest == 574144);
+    CHECK(link::replyNotBefore(*e, 24000) >= link::replyWindow(550144, 24000).earliest);
+}
+
 ULTRA_TEST(anUnexpectedMarkIsNotAnswered) {
     link::RungCommander commander(kRung2, lengthOf);
     CHECK(!commander.burst(0, true, false).has_value());  // no command outstanding
