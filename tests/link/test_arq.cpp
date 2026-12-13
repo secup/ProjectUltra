@@ -235,3 +235,48 @@ ULTRA_TEST(aLongQueueAndAShrinkingWindowKeepTheStream) {
     CHECK(tx.done() && !tx.failed());
     CHECK(delivered == 70000);
 }
+
+ULTRA_TEST(aTransferWithNoProgressFailsWhateverTheRungChanges) {
+    // Codex on #141: rung changes restart the sends, so a loss pattern that keeps changing rungs
+    // would otherwise never fail. Here a change every 4 bursts, every ACK heard and empty, every
+    // other burst unanswered: the frames never reach kMaxSends, and the transfer still fails on
+    // the 30th burst with nothing newly acknowledged.
+    static_assert(link::kRobustDataRungs == 3 && link::kMaxBurstsWithoutProgress == 30);
+    ArqSender tx(2);
+    ArqReceiver rx;  // decodes nothing
+    for (int n = 0; n < 4; ++n)
+        tx.push(payloadOf(n));
+    for (int burst = 1; burst <= link::kMaxBurstsWithoutProgress; ++burst) {
+        CHECK(!tx.nextBurst().empty());
+        if (burst % 2 == 0)
+            CHECK(tx.onAck(ackOf(rx)));
+        else
+            tx.onNoAck();
+        CHECK(tx.burstsWithoutProgress() == burst);
+        CHECK(tx.failed() == (burst == link::kMaxBurstsWithoutProgress));
+        if (burst % 4 == 0) tx.freshSends();  // a rung change
+    }
+    CHECK(tx.nextBurst().empty());
+}
+
+ULTRA_TEST(aNewlyAcknowledgedFrameIsProgress) {
+    // Progress is a frame acknowledged for the first time; the same word again is none.
+    ArqSender tx(2);
+    ArqReceiver rx;
+    for (int n = 0; n < 4; ++n)
+        tx.push(payloadOf(n));
+    tx.nextBurst();
+    tx.onNoAck();
+    std::vector<std::uint16_t> burst = tx.nextBurst();
+    CHECK(tx.burstsWithoutProgress() == 1);
+    carry(tx, rx, burst, {0});  // only 1 arrives: masked, not retired
+    CHECK(tx.onAck(ackOf(rx)));
+    CHECK(tx.burstsWithoutProgress() == 0 && tx.base() == 0);
+    tx.nextBurst();
+    CHECK(tx.onAck(ackOf(rx)));  // the same word: nothing new
+    CHECK(tx.burstsWithoutProgress() == 1);
+    burst = tx.nextBurst();
+    carry(tx, rx, burst, {});
+    CHECK(tx.onAck(ackOf(rx)));  // 0 delivered: retires 0 and 1
+    CHECK(tx.burstsWithoutProgress() == 0 && tx.base() == 2);
+}

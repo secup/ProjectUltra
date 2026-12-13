@@ -121,6 +121,14 @@ what the receiver and the sender know on the air (review on #120):
   command restarts it); the transfer fails and the call ends with a Disconnect. rx drops a held
   data member once `kMaxSends` later bursts of its shape have passed: each carried a copy of every
   frame it could have been while that frame was unacknowledged.
+- **No progress** (Codex on #141): 30 bursts in a row with no frame newly acknowledged
+  (`kMaxBurstsWithoutProgress`: a frame's 10 sends at each of the 3 robust rungs) fail the
+  transfer whatever the rung changes in between. A rung change restarts the sends, so a loss
+  pattern that keeps changing rungs (the chirp lost at one rung, the members at another) would
+  otherwise run on with nothing delivered while both ends still hear each other, which the link-lost
+  timer never ends. Progress is a frame acknowledged for the first time: a repeated word, a
+  duplicate or an empty ACK is activity, not progress. The sender's Disconnect then ends the call;
+  if it is lost, the answerer, hearing nothing more, ends on link lost.
 - **Link lost:** nothing from the peer (no decoded frame, no ACK) for 180 s (v1's bound); the
   session ends.
 
@@ -219,7 +227,8 @@ whenever the chirp is found, at no air cost):
 
 Pure, on seqs, words and sample times: no audio, no waveform.
 
-- `link::ArqSender` / `ArqReceiver` (`link/arq.hpp`): W slots with repeats, the cumulative word,
+- `link::ArqSender` / `ArqReceiver` (`link/arq.hpp`): the no-progress bound
+  (`burstsWithoutProgress`, `kMaxBurstsWithoutProgress`), W slots with repeats, the cumulative word,
   one answer per burst.
 - `link::cutFile` / `FileAssembler` (`link/file_stream.hpp`).
 - `link::replyNotBefore` / `replyWindow` (`link/turn_timing.hpp`), on `wire/reply_timing.hpp`.
