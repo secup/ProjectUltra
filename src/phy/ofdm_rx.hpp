@@ -98,7 +98,8 @@ inline constexpr double kNoiseTail = 0.00135;
 // P(Beta(inside, total - inside) <= share): the law of the share of `total` independent
 // exponential readings' sum that `inside` of them hold, and its log, summed where the tail is
 // small (exact far under the smallest double; an upper tail is logShareCdf(total - inside, total,
-// 1 - share)). Exposed for tests.
+// 1 - share)). Defined for any counts: inside 0 holds no share (CDF 1), inside >= total all of it
+// (CDF 0 below a share of 1); a NaN share gives NaN. Exposed for tests.
 double logShareCdf(std::size_t inside, std::size_t total, double share);
 double shareCdf(std::size_t inside, std::size_t total, double share);
 

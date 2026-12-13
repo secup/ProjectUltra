@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <vector>
 
@@ -11,7 +12,10 @@
 namespace ultra::phy {
 
 double logShareCdf(std::size_t inside, std::size_t total, double share) {
-    assert(inside > 0 && inside < total);
+    if (std::isnan(share)) return share;
+    // The degenerate laws: a run of no reading holds none of the sum, one of every reading all.
+    if (inside == 0) return 0.0;
+    if (inside >= total) return share >= 1.0 ? 0.0 : -std::numeric_limits<double>::infinity();
     if (!(share > 0.0)) return -std::numeric_limits<double>::infinity();
     if (!(share < 1.0)) return 0.0;
     // P(Beta(a, b) <= x) = P(Binomial(a + b - 1, x) >= a) for whole a and b, summed in logs (a
@@ -159,8 +163,12 @@ std::vector<double> noisePerCarrier(const LtsReading& lts) {
                 if (piece.last > piece.first) pending.push_back(piece);
             continue;
         }
-        const double mean = (prefix[segment.last] - prefix[segment.first]) /
-                            static_cast<double>(segment.last - segment.first);
+        // Summed over the piece itself, not as a difference of running sums, which would cost a
+        // deep notch carrier read on its own all its digits.
+        const double mean =
+            std::accumulate(raw.begin() + static_cast<std::ptrdiff_t>(segment.first),
+                            raw.begin() + static_cast<std::ptrdiff_t>(segment.last), 0.0) /
+            static_cast<double>(segment.last - segment.first);
         std::fill(noise.begin() + static_cast<std::ptrdiff_t>(segment.first),
                   noise.begin() + static_cast<std::ptrdiff_t>(segment.last), mean);
     }

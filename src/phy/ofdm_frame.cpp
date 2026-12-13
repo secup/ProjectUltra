@@ -63,8 +63,9 @@ std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
 }
 
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier) {
+    // Carrier and symbol congruent mod d: no sum to wrap, whatever d.
     const std::size_t d = shape.pilot_spacing;
-    return (carrier + d - data_symbol % d) % d == 0;
+    return carrier % d == data_symbol % d;
 }
 
 std::size_t dataSymbols(const OfdmShape& shape) {

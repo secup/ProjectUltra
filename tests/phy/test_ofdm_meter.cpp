@@ -105,6 +105,14 @@ ULTRA_TEST(theShareLawIsBeta) {
         CHECK(std::abs(logShareCdf(58, 59, x) / (58.0 * std::log(x)) - 1.0) < 1e-12);
     CHECK(logShareCdf(3, 21, 0.0) == -std::numeric_limits<double>::infinity());
     CHECK(logShareCdf(3, 21, 1.0) == 0.0);
+    // Any counts: no reading holds no share, every reading all of it; a NaN share is NaN.
+    CHECK(logShareCdf(0, 0, 0.5) == 0.0);
+    CHECK(logShareCdf(0, 10, 0.3) == 0.0);
+    CHECK(logShareCdf(5, 5, 0.5) == -std::numeric_limits<double>::infinity());
+    CHECK(logShareCdf(5, 5, 1.0) == 0.0);
+    CHECK(logShareCdf(7, 3, 0.5) == -std::numeric_limits<double>::infinity());
+    CHECK(std::isnan(logShareCdf(3, 21, std::numeric_limits<double>::quiet_NaN())));
+    CHECK(shareCdf(0, 0, 0.5) == 1.0);
 }
 
 // Flat noise reads as the whole band's mean: unbiased, and within 10 % of that mean's dB error, so
@@ -210,6 +218,59 @@ ULTRA_TEST(aDeepStepsEdgeStaysWithTheStep) {
             CHECK(std::abs(noise.front() - 1.0) < 1e-12);
         }
     }
+}
+
+namespace {
+
+// 59 carriers reading exactly 1, one of them `reading` instead.
+std::vector<double> oneCarrierApart(std::size_t carrier, double reading) {
+    LtsReading lts;
+    lts.heard = true;
+    lts.difference.assign(59, 1.0);
+    lts.difference[carrier] = reading;
+    return noisePerCarrier(lts);
+}
+
+// Whether the band read one pooled mean (the sum over 59) or the carrier apart, the rest at 1.
+bool pooled(const std::vector<double>& noise, double reading) {
+    const double mean = (58.0 + reading) / 59.0;
+    return std::all_of(noise.begin(), noise.end(),
+                       [mean](double n) { return std::abs(n / mean - 1.0) < 1e-12; });
+}
+
+bool apart(const std::vector<double>& noise, std::size_t carrier, double reading) {
+    for (std::size_t k = 0; k < noise.size(); ++k)
+        if (std::abs(noise[k] / (k == carrier ? reading : 1.0) - 1.0) > 1e-12) return false;
+    return true;
+}
+
+}  // namespace
+
+// One carrier's resolution at 59 carriers, on exact readings. Inside the band a carrier is an
+// inner run (allowance 0.00135 / (58 x 57) = 4.08e-7): cut out above 16.75 times the rest
+// (12.2 dB); at the band's edge a split (0.00135 / 2 / 58 = 1.16e-5): above 12.56 (11.0 dB).
+// Below that it is pooled, and the signs differ (the soft bits' variance is the noise read): the
+// noisy carrier is read low - 10 read as 1.15, its soft bits over-confident - the rest high,
+// under-confident by 0.6 dB. A notch's share has a lower tail of about its reading over the
+// rest's mean, so it is cut only when that falls under the allowance: a 40 dB notch (mean 1e-4)
+// whose one exponential draw is under 4.08e-3 of its mean inside the band (0.4 % of frames),
+// 0.116 at the edge (11 %). Pooled, the notch is read high (under-confident) and the rest 1.7 %
+// low (over-confident by 0.07 dB). Each value read to 1e-12, a notch read on its own too.
+ULTRA_TEST(oneCarriersResolution) {
+    const std::size_t inside = 29;
+    const std::size_t edge = 58;
+    CHECK(pooled(oneCarrierApart(inside, 10.0), 10.0));
+    CHECK(pooled(oneCarrierApart(inside, 16.0), 16.0));
+    CHECK(apart(oneCarrierApart(inside, 18.0), inside, 18.0));
+    CHECK(pooled(oneCarrierApart(edge, 12.0), 12.0));
+    CHECK(apart(oneCarrierApart(edge, 13.5), edge, 13.5));
+    // A notch: its share's lower tail is about 58 x reading / 58, so one reading of a 40 dB notch
+    // (mean 1e-4) is cut only when it draws under 4.08e-7 inside, 1.16e-5 at the edge.
+    CHECK(pooled(oneCarrierApart(inside, 1e-4), 1e-4));
+    CHECK(pooled(oneCarrierApart(inside, 1e-6), 1e-6));
+    CHECK(apart(oneCarrierApart(inside, 1e-7), inside, 1e-7));
+    CHECK(pooled(oneCarrierApart(edge, 1e-4), 1e-4));
+    CHECK(apart(oneCarrierApart(edge, 1e-5), edge, 1e-5));
 }
 
 // Digital silence reads zero noise, not NaN: 59 zeros, every one read.
