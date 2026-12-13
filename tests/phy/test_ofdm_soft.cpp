@@ -146,11 +146,26 @@ ULTRA_TEST(thePartialCellLeavesOutThePointsItCannotCarry) {
 }
 
 // Through the whole receiver (front end, LTS, channel estimate, soft bits) on every ITU channel
-// and both geometries, 16QAM at 12 dB: the soft bits expect the bit errors they make.
-ULTRA_TEST(theSoftBitsPredictTheirOwnErrorRateThroughTheReceiver) {
+// and both geometries, 16QAM at 12 dB: the soft bits expect the bit errors they make. One channel
+// per test, so their shards run them in parallel.
+ULTRA_TEST(theSoftBitsPredictTheirErrorsOnAwgn) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
-        for (const Case& c : kOfdmCases)
-            checkSoftBits(g, c, Modulation::Qam16, 12.0);
+        checkSoftBits(g, kOfdmCases[0], Modulation::Qam16, 12.0);
+}
+
+ULTRA_TEST(theSoftBitsPredictTheirErrorsOnItuGood) {
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
+        checkSoftBits(g, kOfdmCases[1], Modulation::Qam16, 12.0);
+}
+
+ULTRA_TEST(theSoftBitsPredictTheirErrorsOnItuModerate) {
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
+        checkSoftBits(g, kOfdmCases[2], Modulation::Qam16, 12.0);
+}
+
+ULTRA_TEST(theSoftBitsPredictTheirErrorsOnItuPoor) {
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
+        checkSoftBits(g, kOfdmCases[3], Modulation::Qam16, 12.0);
 }
 
 }  // namespace ultra::phy

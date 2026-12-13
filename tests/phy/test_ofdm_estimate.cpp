@@ -92,14 +92,27 @@ void checkEstimate(const OfdmGeometry& g, const Case& c, double snr_db) {
     if (snr_db < 20.0) CHECK(s.true_error < 0.25);
 }
 
+// The estimate against the path's true response, both geometries at 10 and 25 dB, one ITU channel
+// per test (so their shards run them in parallel).
+void checkChannel(const Case& c) {
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
+        for (const double snr : {10.0, 25.0})
+            checkEstimate(g, c, snr);
+}
+
 }  // namespace
 
-// The estimate against the path's true response, on every ITU channel and both geometries.
-ULTRA_TEST(theChannelEstimatesErrorIsItsPrediction) {
-    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
-        for (const Case& c : kOfdmCases)
-            for (const double snr : {10.0, 25.0})
-                checkEstimate(g, c, snr);
+ULTRA_TEST(theChannelEstimateOnAwgnIsWhatItSays) {
+    checkChannel(kOfdmCases[0]);
+}
+ULTRA_TEST(theChannelEstimateOnItuGoodIsWhatItSays) {
+    checkChannel(kOfdmCases[1]);
+}
+ULTRA_TEST(theChannelEstimateOnItuModerateIsWhatItSays) {
+    checkChannel(kOfdmCases[2]);
+}
+ULTRA_TEST(theChannelEstimateOnItuPoorIsWhatItSays) {
+    checkChannel(kOfdmCases[3]);
 }
 
 }  // namespace ultra::phy
