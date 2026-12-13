@@ -95,7 +95,9 @@ ack_probe self-test
   distinct, most) and the window's best sync statistic on noise (median, p99, p99.9, max). A
   window must give exactly one event, else the run stops.
 - **`self-test`**: the trial runner (a thread that fails to start leaves the others joined and is
-  reported; a trial's exception is reported; one job and two agree in order), the estimator
+  reported; a trial's exception is reported; one job and two agree in order; workers that cannot
+  be stored are reported before any starts: room for them is taken first, since a joinable thread
+  destroyed while unwinding would end the process), the estimator
   against wire (a block `wire::sealAck` sealed under a key gives that key's seed, and
   `wire::ackAccepts` takes it under that seed alone), distinct seeds among repeated blocks, and D
   seeds accepting under exactly D of the 2^8 keys, by brute force over 200 windows.

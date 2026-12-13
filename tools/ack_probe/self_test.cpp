@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -41,7 +42,8 @@ std::string thrown(Run run) {
 }
 
 // A worker that cannot start after one has, and a trial that throws, are reported after the
-// started workers join; one job or two give the same results in trial order.
+// started workers join; one job or two give the same results in trial order; workers that cannot
+// be stored are reported before any starts.
 void runnerChecks() {
     const Plan plan{.trials = 6, .seed = 10, .jobs = 2};
     int starts = 0;
@@ -62,6 +64,15 @@ void runnerChecks() {
     Plan one = plan;
     one.jobs = 1;
     check(runTrials(one, square) == runTrials(plan, square), "one job or two agree in order");
+    Plan unbounded = plan;
+    unbounded.jobs = std::numeric_limits<std::uint64_t>::max();  // no vector holds the workers
+    int launches = 0;
+    const Spawn counting = [&launches](std::function<void()> work) {
+        ++launches;
+        return std::thread(std::move(work));
+    };
+    check(!thrown([&] { runTrials(unbounded, square, counting); }).empty() && launches == 0,
+          "workers that cannot be stored are reported before any starts");
 }
 
 // A 7-byte block whose content is `content` and which wire's check accepts under `seed`.

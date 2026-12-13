@@ -1,17 +1,22 @@
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "air.hpp"
+#include "base/rung.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
 #include "rx/ack_receiver.hpp"
 #include "sim/random.hpp"
+#include "wire/ack_word.hpp"
 
 namespace ultra::rx {
 
@@ -31,9 +36,10 @@ struct Sent {
     std::size_t start;  // the ACK's first sample
 };
 
-Sent ackAt(std::size_t offset, std::uint64_t seed) {
+// The ACK of the information block `info`.
+Sent ackOf(std::vector<std::uint8_t> info, std::size_t offset) {
     Sent sent{.audio = std::vector<float>(kLead + offset, 0.0F),
-              .infos = {test::randomInfo(kAckCode.info_bits / 8, seed)},
+              .infos = {std::move(info)},
               .start = kLead + offset};
     const fec::Codec codec(kAckCode);
     std::vector<std::uint8_t> air(kAckCode.air_bits / 8);
@@ -45,6 +51,28 @@ Sent ackAt(std::size_t offset, std::uint64_t seed) {
     phy::ackModulate(bits, test::kPeak, sent.audio);
     sent.audio.resize(kLead + kWindow + phy::ackSamples(kAckCode.air_bits) + kLead, 0.0F);
     return sent;
+}
+
+Sent ackAt(std::size_t offset, std::uint64_t seed) {
+    return ackOf(test::randomInfo(kAckCode.info_bits / 8, seed), offset);
+}
+
+// The window's one event under `accepts`.
+std::vector<AckEvent> receiveUnder(const Heard& heard, Acceptance accepts) {
+    AckReceiver receiver(kAckCode);
+    const SampleTime open = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
+    receiver.expect({.from = open,
+                     .to = open + static_cast<SampleTime>(kWindow),
+                     .cfo_hz = Air{}.dial_offset_hz,
+                     .accepts = std::move(accepts)});
+    std::vector<AckEvent> events;
+    receiver.push(heard.audio, events);
+    return events;
+}
+
+// wire's check under `key`, the key held by value (the acceptance outlives the caller's frame).
+Acceptance ackUnder(std::uint32_t key) {
+    return [key](std::span<const std::uint8_t> block) { return wire::ackAccepts(block, &key); };
 }
 
 std::vector<AckEvent> receive(const Sent& sent, const Heard& heard, std::size_t chunk = 0,
@@ -66,6 +94,36 @@ std::vector<AckEvent> receive(const Sent& sent, const Heard& heard, std::size_t 
 }
 
 }  // namespace
+
+// wire to air and back (Codex on #109): an ACK word sealed under the call's ACK key, coded,
+// modulated and heard at 0 dB decodes under that key to the same word. The same audio is refused
+// under the bare pair key (the low 24 bits differ: 0x345678 against the call key's) and under the
+// next call's seq.
+ULTRA_TEST(aSealedAckDecodesUnderItsCallsKeyAlone) {
+    constexpr std::uint32_t kPair = 0x12345678;
+    const wire::AckWord word{.type = wire::AckType::Ack,
+                             .group = 9,
+                             .frame_mask = 0x0006,
+                             .rung = kNoRung,
+                             .drive = wire::DriveAdvice::Hold,
+                             .move_epoch = 2};
+    const std::uint32_t key = wire::ackKey(kPair, 0x1234);
+    const std::array<std::uint8_t, wire::kAckBlockBytes> block = wire::sealAck(word, key);
+    const Sent sent = ackOf({block.begin(), block.end()}, kWindow / 3);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 0.0, .seed = 40});
+    const std::vector<AckEvent> events = receiveUnder(heard, ackUnder(key));
+    CHECK(events.size() == 1 && events[0].decoded && events[0].info == sent.infos[0]);
+    if (events.size() == 1 && events[0].info.size() == wire::kAckBlockBytes) {
+        const std::optional<wire::AckWord> opened =
+            wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(
+                events[0].info.data(), wire::kAckBlockBytes));
+        CHECK(opened && *opened == word);
+    }
+    for (const std::uint32_t wrong : {kPair, wire::ackKey(kPair, 0x1235)}) {
+        const std::vector<AckEvent> refused = receiveUnder(heard, ackUnder(wrong));
+        CHECK(refused.size() == 1 && !refused[0].decoded);
+    }
+}
 
 // An ACK anywhere in its window decodes, timed within a refinement step of its first sample.
 ULTRA_TEST(anAckAnywhereInItsWindowDecodes) {

@@ -158,7 +158,9 @@ its sync's tones, then its bits exactly as `fsk16Modulate` sends them, `ackSampl
 ## Tone ACK (M3)
 
 The receiver's answer to a burst, `phy/ack_tone.hpp`. wire seals the ACK word into a 56-bit block
-(32 content bits and a CRC-24 under the pair key), fec turbo-codes it to 240 bits (rate 7/30), and
+(32 content bits and a CRC-24 under the call's ACK key, `wire::ackKey(pairKey(the ACK's sender, the
+burst's sender), the call's seq)`: under the bare pair key every ACK fails), fec turbo-codes it to
+240 bits (rate 7/30), and
 the ACK goes on the air as a 12-symbol sync, then 60 data symbols, all 16-FSK at the transmitter's
 peak: 72 symbols, 1.54 s. (v1's tone ACK took 6.8 s at -10 dB.) 16-FSK because an ACK must
 arrive whenever the data did: it is the robust waveform's bottom rung, at a constant envelope at

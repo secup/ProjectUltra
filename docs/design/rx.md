@@ -334,7 +334,9 @@ refuses (another pair's) is found and not decoded; a clean ACK at the window's l
 and in 480-sample pushes; a window set 2 s back, wide and narrow, gives the same sync, start and
 block as set before the stream (both fail on the receiver before #109's fixes); the event is the same for
 pushes of 1, 480 and 4801 samples, and comes in the push that reaches the latest ACK's end plus
-decisionLag(), not one sample before.
+decisionLag(), not one sample before. wire to air and back: an ACK word sealed under the call's
+ACK key (`wire::ackKey`), coded, modulated and heard at 0 dB decodes under that key to the same
+word, and is refused under the bare pair key and under the next call's seq.
 
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others

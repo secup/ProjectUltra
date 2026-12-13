@@ -23,8 +23,10 @@ namespace ultra::rx {
 struct AckWindow {
     SampleTime from;
     SampleTime to;
-    double cfo_hz;       // the session's
-    Acceptance accepts;  // the block's check (wire's CRC under the pair key)
+    double cfo_hz;  // the session's
+    // The block's check: wire::ackAccepts under the call's ACK key, wire::ackKey(pairKey(the ACK's
+    // sender, the burst's sender), the call's seq). Under the bare pair key every ACK fails.
+    Acceptance accepts;
 };
 
 // The window's outcome: the block, or the best timing the search found and what it read there.
