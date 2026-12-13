@@ -576,8 +576,10 @@ the right air length, and the right information length with an air length in ran
    order, stopping at the first acceptance. A retry success or a total failure is published by
    the longest candidate's end plus `decisionLag()`: a short shape that fails its primary and
    decodes at the alternate is reported later than its own end would allow, by the longest
-   candidate's end minus its own (at most a wideband frame's 10 symbols, 11,200 samples, 233 ms),
-   because the longer candidates' primaries come first; with one candidate the two coincide. A
+   candidate's end minus its own (for example, a gap of ten wideband symbols at nominal stride is
+   11,200 samples, about 233 ms; the rules bound no gap, so each decision is scheduled from the
+   candidates' actual ends), because the longer candidates' primaries come first; with one
+   candidate the two coincide. A
    retry success keeps the winning shape's own end and that decode's evidence. The alternate needs
    no stream sample beyond the longest candidate's. No candidate consumes the retry for another: a
    short false candidate refused at both CFOs leaves a later one its alternate. Budget, for N
@@ -626,7 +628,9 @@ the right air length, and the right information length with an air length in ran
   past eS + lag but short of eL, no event (no premature failure); with only S recoverable at the
   alternate, exactly S's primary, L's primary, S's alternate, then one event by eL + lag with S's
   end and S's alternate decode's CFO, EVM and bit information; an L primary success preempts the
-  alternate; an S primary success is published by eS + lag.
+  alternate; an S primary success is published by eS + lag. Every rung of one geometry has the
+  same airtime at the production shapes (equal cells, a common pilot spacing), so the test takes
+  two legal shapes of different lengths, or a scheduling fixture, to make eS < eL.
 - FFTs: under staggered pushes (1 sample to a whole frame), the probe included, at most 2 M
   symbol FFTs for M symbols.
 - Level and pushes: receive gain -40, 0 and +10 dB; push sizes down to 1 sample.
