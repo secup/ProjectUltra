@@ -121,4 +121,29 @@ struct ChannelEstimate {
 void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
                      ChannelEstimate& estimate);
 
+// A frame's evidence before its bits: each data cell's matched-filter statistic
+// (constellation.hpp), by data index. Receptions of one frame add theirs (maximum-ratio combining,
+// exact for a known channel), which needs a resend to carry bit-identical cells. A cell of an
+// unheard symbol holds none (z = g = 0).
+struct OfdmSoftCells {
+    std::vector<CellStatistic> cells;
+
+    void add(const OfdmSoftCells& other);
+};
+
+// What each cell's noise is made of: its carrier's noise per bin and the distortion delta, a
+// share of the cell's own power (phy.md, Channel estimate).
+struct CellNoise {
+    std::span<const double> per_carrier;
+    double distortion = 0.0;
+};
+
+// The data cells' statistics from one read: v = noise_k + delta |H^|^2 + eps per cell.
+void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
+                   const ChannelEstimate& estimate, const CellNoise& noise, OfdmSoftCells& soft);
+
+// The frame's air-bit LLRs (llrs.size() == air_bits; positive: 0). The last data cell's bits past
+// the air bits are sent as 0: its points carrying a 1 there are left out, not marginalised.
+void ofdmLlrs(const OfdmTables& tables, const OfdmSoftCells& soft, std::span<float> llrs);
+
 }  // namespace ultra::phy

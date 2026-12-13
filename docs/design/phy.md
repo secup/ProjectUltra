@@ -432,6 +432,13 @@ Per data cell: y, H^ and v = sigma^2 + delta |H^|^2 + eps, at unit mean cell pow
   - It requires a resend to carry bit-identical cells: the same air bits, pilots and pad. This
     is a requirement on link and tx: a resend may never change the interleave, the puncturing or
     the pad.
+- **Built** (`ofdmSoftCells`, `ofdmLlrs`, `OfdmSoftCells::add`): a cell of an unheard symbol
+  holds z = g = 0, and the last data cell leaves out the points its 0 spare bits rule out. Through
+  the whole receiver (front end, LTS, channel estimate, soft bits), 16QAM at 12 dB, 10 frames a
+  channel: the bit errors are 0.97-1.03 of what the soft bits expect on AWGN, Good, Moderate and
+  Poor, wideband and 500 Hz (`tests/phy/test_ofdm_soft.cpp`). The estimate costs little against
+  the true channel: bit error rate 0.0302 against 0.0296 on AWGN, 0.102 against 0.090 on Poor
+  (wideband).
 
 ### Measurements
 
