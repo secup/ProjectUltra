@@ -65,6 +65,45 @@ waveform; `read` prints its readings against that. Then `frame_probe sim --snr-d
 SNR gives the simulator's prediction: the decoded counts, the SNR and the CFO should agree, and
 where they do not, the simulator (or the reading) is what is wrong.
 
+Measured (2026-12-13, the IONOS on firmware it set itself: MPG 20, CCIR Good, two paths 0.5 ms apart;
+no serial control, so the level, not the dial, set the SNR):
+
+- The truth: a 16-tone multitone at peak 0.38 played for 4 minutes before the frames, its received
+  power over the noise of the pre-roll, on our scale (PEP = peak^2 / 2, its PEP 6.77 dB over its
+  average): 26.67 dB at 0.38, so the six `frame_probe` levels (peaks 0.38 x 10^((S - 27.5) / 20))
+  sat at +5.2, -0.8, -4.8, -8.8, -12.8 and -16.8 dB. Per tone the level's std over the 4 minutes
+  was 5.54 dB (Rayleigh: 5.57).
+- Played by a Windows laptop, recorded by the Pi5, cut per level, read with the truth (the Pi5's
+  build c9da66ef: `frame_probe read --in seg.wav --repeats 5 --snr-db S --dial-hz 0`); then the
+  simulator at the same true SNRs (build 1bd7c728: `frame_probe sim --snr-db S --fading good
+  --dial-hz 0 --clock-ppm 0 --repeats 5 --seed K`, K = 11..18). Frames decoded, hardware of 5
+  (simulator of 40):
+
+  | true SNR | 16-FSK connect | 16-FSK control | DBPSK connect | DBPSK fast connect | DBPSK control | DQPSK control |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | +5.2 dB | 5 (40) | 5 (40) | 5 (40) | 5 (39) | 5 (40) | 5 (39) |
+  | -0.8 dB | 5 (40) | 5 (40) | 4 (37) | 3 (29) | 5 (39) | 3 (25) |
+  | -4.8 dB | 5 (40) | 5 (39) | 3 (23) | 0 (8) | 4 (21) | 0 (12) |
+  | -8.8 dB | 3 (33) | 4 (33) | 1 (7) | 0 (0) | 0 (7) | 0 (1) |
+  | -12.8 dB | 3 (9) | 1 (12) | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+  | -16.8 dB | 0 (1) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+
+  The test: each cell's simulator rate p = (decoded + 0.5) / 41 (so a 0/40 or 40/40 cell is no
+  certainty), the hardware's 36 cells' binomial deviance under those rates, -2 sum (k ln p +
+  (5 - k) ln(1 - p)) = 78.3, against 20,000 draws of 5 frames a cell from the same rates: 84 %
+  of them deviate as much or more (p = 0.84). Each frame type's total over the six levels is
+  within 1.6 frames of the simulator's expectation. What this resolves: these six frame types, at
+  these six levels, on this one IONOS setting (CCIR Good); 5 frames a cell resolve about 2 dB of a
+  waterfall, not less.
+- The readings (`read`, against the truth), at the five levels where a frame decoded (at -16.8 dB
+  none did, so there is no reading there): channel SNR -1.33, +0.06, +0.15, -0.67 and -0.36 dB off
+  from +5.2 down; the dial -0.036, -0.010, +0.029, +0.257 and +0.020 Hz off 0.
+- A connect ladder over the same channel (`station_live`, both ends' levels stepped together)
+  connected at -11.6 dB and failed at -17, where `connect_sweep --fading good` gives 10/10 at -11
+  and 0/10 at -17.
+- So on this channel the simulator is the IONOS, faster and repeatable; the analog rig's remaining
+  value is what no channel model holds (sound cards, the OS's audio, clocks, real radios).
+
 ## ack_probe
 
 The tone ACK measured through the modem's own receiver (`tools/ack_probe`): phy's tones, sim's
@@ -132,14 +171,19 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,residual_read`: run is
   the invocation's own id, every input as given; a header starts a new file), so arms run on the
   same seeds can be compared frame by frame, not only as totals. A file that cannot be opened,
-  or holds another header, exits 4 before any frame and is left as it was; a write, flush or
-  close that fails exits 4. `residual_read` is 1 when the residuals covered at least one carrier.
+  or holds another header, exits 4 before the table's header and any frame, and is left as it
+  was; a write, flush or close that fails exits 4. The header is read through one stream and
+  closed before another appends (a stream that reads then writes needs a reposition between, C11
+  7.21.5.3; MSVC's runtime dropped the rows without one), in binary, so every platform writes LF.
+  `residual_read` is 1 when the residuals covered at least one carrier.
 - `tools/ofdm_fer/paired_outcomes.py --arms A B FILE...`: two noise arms of those files paired
   frame by frame (a frame is its setting and its seed). Per setting: both, A only, B only,
   neither. Per pool (geometry, channel, IF filter, dial, prior): the difference in decode rate
   with a 95 % interval as independent pairs and one resampling whole seeds (a seed's frames share
   bits, channel and noise across a run's SNRs and rungs; 10000 resamples, a fixed generator).
-  Another header, a short line, a frame given twice for one arm or held by one arm only exit 1.
+  Another header, a short line, a `decoded` or `residual_read` other than 0 or 1 (never counted
+  as a loss), a frame given twice for one arm or held by one arm only exit 1, naming the file and
+  line where there is one.
 - The frame is v1's production size: 2592 data cells at every modulation (QPSK 8 x 648 air bits,
   8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole bytes.
 - `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading

@@ -1,6 +1,8 @@
 # ofdm_fer --outcomes: the header once, then one line a frame. Two runs of the same settings
 # append the same seeds in order under two run ids, each run's decoded total is the row's; a run
-# at another dial differs in its dial column alone; a file with another header is refused.
+# at another dial differs in its dial column alone; a long file is appended to, its bytes kept as
+# the prefix; a file with another header, or one that cannot be opened, is refused (exit 4)
+# before any frame is run.
 #   cmake -DTOOL=<ofdm_fer> -DFILE=<path> -P this
 set(header
     "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,residual_read")
@@ -70,12 +72,77 @@ string(REPLACE "7.3" "-20" at_minus_20 "${inputs_0}")
 if(NOT inputs_2 STREQUAL at_minus_20)
   message(FATAL_ERROR "the -20 Hz run's inputs '${inputs_2}', expected '${at_minus_20}'")
 endif()
+# The fixtures are written with LF line ends on every platform: Windows' file(WRITE) writes CRLF,
+# and the tool reads a header line ending in CR as another header (it never mixes line ends).
+function(write_lf path content)
+  file(REMOVE ${path})
+  file(CONFIGURE OUTPUT ${path} CONTENT "${content}" @ONLY NEWLINE_STYLE UNIX)
+endfunction()
 # A file holding another header (an older format) is refused, and left as it was.
-file(WRITE ${FILE} "rung,geometry,channel,if_filter,noise,snr_db,seed,decoded,residual_read\n")
+write_lf(${FILE} "rung,geometry,channel,if_filter,noise,snr_db,seed,decoded,residual_read\n")
 execute_process(COMMAND ${TOOL} --rung 5 --snr-db 30 --frames 1 --outcomes ${FILE}
                 RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET TIMEOUT 60)
 file(STRINGS ${FILE} old)
 list(LENGTH old n)
 if(NOT code EQUAL 4 OR NOT n EQUAL 1)
   message(FATAL_ERROR "another header: exit ${code}, ${n} lines (expected 4 and 1)")
+endif()
+# The current header with CRLF line ends is refused too: rows appended to it would mix line ends.
+# (file(WRITE), as write_lf normalises line ends; on Windows it writes CR CR LF, refused alike.)
+file(WRITE ${FILE} "${header}\r\n")
+file(READ ${FILE} crlf HEX)
+execute_process(COMMAND ${TOOL} --rung 5 --snr-db 30 --frames 1 --outcomes ${FILE}
+                RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET TIMEOUT 60)
+file(READ ${FILE} after_crlf HEX)
+if(NOT crlf MATCHES "0d0a$" OR NOT code EQUAL 4 OR NOT after_crlf STREQUAL crlf)
+  message(FATAL_ERROR "a CRLF header: exit ${code} (expected 4, the file untouched)")
+endif()
+# A long file (rows past several of a stream's buffers) is appended to, never rewritten: its bytes
+# stay the file's prefix, the header stays single, and the new run's seeds appear once each.
+set(text "${header}\n")
+foreach(seed RANGE 1 3000)
+  string(APPEND text "r0,5,wide,good,none,7.3,8,design,read,30,${seed},1,0\n")
+endforeach()
+write_lf(${FILE} "${text}")
+string(LENGTH "${text}" prefix_length)
+execute_process(COMMAND ${TOOL} --rung 5 --snr-db 30 --frames 3 --noise residual --outcomes ${FILE}
+                RESULT_VARIABLE code OUTPUT_QUIET ERROR_VARIABLE err TIMEOUT 60)
+if(NOT code EQUAL 0)
+  message(FATAL_ERROR "appending to a long file: exit ${code}\n${err}")
+endif()
+file(READ ${FILE} after)
+string(SUBSTRING "${after}" 0 ${prefix_length} prefix)
+if(NOT prefix STREQUAL text)
+  message(FATAL_ERROR "appending changed the file's first ${prefix_length} bytes")
+endif()
+string(SUBSTRING "${after}" ${prefix_length} -1 added)
+string(FIND "${added}" "${header}" again)
+if(NOT again EQUAL -1)
+  message(FATAL_ERROR "a second header was appended")
+endif()
+string(REGEX REPLACE "\n$" "" added "${added}")
+string(REPLACE "\n" ";" added_lines "${added}")
+list(LENGTH added_lines n)
+if(NOT n EQUAL 3)
+  message(FATAL_ERROR "${n} lines appended, expected 3:\n${added}")
+endif()
+set(seeds "")
+foreach(line IN LISTS added_lines)
+  string(REPLACE "," ";" cells "${line}")
+  list(GET cells 8 noise)
+  list(GET cells 10 seed)
+  if(NOT noise STREQUAL "residual")
+    message(FATAL_ERROR "an appended line of another arm: ${line}")
+  endif()
+  list(APPEND seeds ${seed})
+endforeach()
+if(NOT seeds STREQUAL "1;2;3")
+  message(FATAL_ERROR "appended seeds ${seeds}, expected 1;2;3")
+endif()
+# A file that cannot be opened is refused before any frame: exit 4 and no row printed.
+execute_process(COMMAND ${TOOL} --rung 5 --snr-db 30 --frames 1 --outcomes ${FILE}.missing/out.csv
+                RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_QUIET TIMEOUT 60)
+string(FIND "${out}" "|" row)
+if(NOT code EQUAL 4 OR NOT row EQUAL -1)
+  message(FATAL_ERROR "an unopenable file: exit ${code} (expected 4), output:\n${out}")
 endif()

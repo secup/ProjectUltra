@@ -786,6 +786,37 @@ resolves):
 - **The design prior's cost** against the channel's own (`--prior channel`): 0.1-0.6 dB on Good,
   0.0-0.4 dB on Moderate. The Doppler and delay readings are worth that much: they wait.
 
+### Measured (AWGN: each rung's decode threshold)
+
+The threshold `eta_r` the transmitter's shaping is chosen against (tx.md: a setting is priced by the
+channel SNR a rung then needs, `eta_r / (g (1 - eta_r d))`, from its power gain g and distortion d)
+and rate's link model reads. `ofdm_fer --fading awgn --noise residual` (the receiver's own noise
+reading, with the CFO residual removed), the design prior, dial +7.3 Hz, d 8 wideband and 6 at
+500 Hz, 200 frames a point on a 0.25 dB grid, first seed 1001, on the build 0a04e5ea. Per-carrier
+Es/N0 in dB, linearly interpolated between the two grid points that straddle the FER:
+
+| rung | wide 50 % | wide 10 % | 500 Hz 50 % | 500 Hz 10 % |
+| --- | ---: | ---: | ---: | ---: |
+| QPSK R1/4 | -2.28 | -1.87 | -2.13 | -1.68 |
+| QPSK R1/2 | 1.11 | 1.38 | 1.13 | 1.43 |
+| QPSK R2/3 | 3.21 | 3.46 | 3.21 | 3.46 |
+| QPSK R3/4 | 4.30 | 4.56 | 4.28 | 4.57 |
+| 8PSK R2/3 | 7.00 | 7.23 | 7.03 | 7.23 |
+| 16QAM R2/3 | 9.17 | 9.43 | 9.15 | 9.40 |
+| 16QAM R3/4 | 10.48 | 10.72 | 10.51 | 10.72 |
+| 32QAM R2/3 | 12.71 | 12.96 | 12.67 | 12.92 |
+| 64QAM R2/3 | 14.25 | 14.47 | 14.17 | 14.42 |
+| 64QAM R3/4 | 15.91 | 16.18 | 15.83 | 15.98 |
+
+- The two geometries agree within 0.17 dB at 50 %, as they should on AWGN: the per-carrier power
+  is the same and the frame is the same code.
+- The waterfalls are steep: 50 % to 10 % in 0.2-0.45 dB, steepest on the long dense codes. An
+  independent 100-frame locator (1 dB grid, first seed 1) put every 50 % point within 0.3 dB of
+  these.
+- Below QPSK R1/2 the step to R1/4 is 3.4 dB; above it the rungs are 1.1-2.8 dB apart.
+- Not yet behind tx's peak control or rx's sync: these are the decode chain's thresholds with the
+  frame's grid known, the number a shaping's distortion is added to.
+
 ### Measured (the noise reading's cost)
 
 `ofdm_fer --noise read` against `--noise truth`, no IF filter, 200 frames a point, seed 1, the
@@ -951,9 +982,10 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
     200 seeds a pool: wide AWGN 6 against 1, wide Good 2 against 0, 500 Hz Good 2 against 4;
     wide Poor 0 against 5 (-0.28 points, by seeds -0.56 to -0.06) and 500 Hz Poor 2 against 9
     (-0.39, -0.78 to -0.06), the floor's motion term. Behind a 2.8 kHz filter (100-2900 Hz,
-    wideband Good, the 300-2700 Hz rows' points and seeds, an earlier build): 1148 and 1149 of
-    1600 decoded, residuals and LTS reading; the same frames behind 300-2700 Hz, 712 and 531.
-    At 2.8 kHz the residuals find nothing to price. An earlier build's
+    wideband Good, the 300-2700 Hz rows' points and seeds, an earlier build, totals and not
+    paired counts): 1148 and 1149 of 1600 decoded, residuals and LTS reading; the same frames
+    behind 300-2700 Hz in that build, 712 and 531. At 2.8 kHz the residuals find nothing to
+    price; the paired counts above are this build's. An earlier build's
     oracle (model noise plus measured distortion, the model at the nominal carrier frequency)
     read 4.3, 13.9 and 25.2 dB; another build and dial, so not an equivalence: the same-build
     oracle arms (the bin's measured noise, noise plus independently measured distortion, the
