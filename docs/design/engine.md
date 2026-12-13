@@ -131,6 +131,57 @@ One event loop: `session`, then `link` and `rate`. It takes:
 It produces `TxJob`s and `StationEvent`s. `session` is a pure state machine: events, reports and
 the time in; jobs and station events out. Its interface comes with its M2 PR.
 
+## The data path (M3, to agree before it is built)
+
+Once a call is Connected, the control step drives a transfer from caller to answerer (M3 sends in
+one direction; link.md, Open). Each module keeps its own rule; the engine only moves evidence
+between them, converts clocks at the boundary (rx's stream positions to air times, as for
+control) and gives every module the same lengths. Nothing here decides a rung, a window or a time.
+
+**One length function, one window rule.** `tx::robustBurstSamples(modulation, air_bits, W)` is a
+data burst's air length; `link::WindowRule` (link.md, Window: the largest W <= 16 within 19 s) is
+computed once from it per robust rung and shared by `SenderTurns`, rx's expectations (each
+`BurstExpectation`'s member count) and rate's `FullRate`. `RungCommander`'s `BurstLength` is the
+same function at that W. A rung's ends and windows therefore agree on both stations by
+construction.
+
+**The sender's turn** (the caller):
+1. `SenderTurns::next(now)` gives the `BurstPlan` (seqs, not_before, rung, mark).
+2. Each seq's payload is sealed (`wire::packData` under the call's data key) and coded at the
+   rung's shape (fec); the `TxJob` is `TxShape::RobustBurst` with `order` from the mark (#138).
+3. The key-down's report gives the burst's end on the air: `SenderTurns::sent(end)` returns the
+   ACK's window, which becomes `rx::AckReceiver::expect` (stream positions, the session's CFO, the
+   call's ACK key).
+4. The window's `AckEvent`: decoded, `wire::openAck` then `SenderTurns::acked(word, ack_end)`;
+   not decoded, or a word `openAck` refuses (a rung the catalog does not hold),
+   `SenderTurns::missed(ack_samples)`. Rung changes and the step-down are link's.
+
+**The receiver's turn** (the answerer):
+1. Before each burst can start: the `rx::Expectation` from the commander (`burst` the shape of
+   `rungFor(false)`, `down_up_burst` of `rungFor(true)`, `other_bursts` every robust data shape),
+   applied as acceptances are, from the next unconsumed sample.
+2. A burst's events up to the one marked `last`: each decoded DATA member of the call goes to
+   `ArqReceiver::receive(seq, payload)`; `decoded_at` is the events' shape's rung if any did.
+3. Exactly once per closed burst of the call: `e = RungCommander::burst(chirp_start, mark,
+   decoded_at)`; nullopt: no ACK. A lone control frame under a chirp is no burst.
+4. rate weighs the burst's `FrameReading`s at the rung the commander now holds
+   (`RobustRate::burst`), and its answer goes to `RungCommander::want`.
+5. `link::planAck(arq, e, timing, commander.ackRung(), drive)` gives the word and its not_before;
+   `tx::renderAck` the job. Delivered payloads go to `link::FileAssembler`.
+
+**Timers.** Link lost (link.md): 180 s with nothing from the peer. The sender counts a decoded
+ACK of the call, the receiver a decoded DATA member or control frame of the call; an ACK or burst
+a station sent itself counts for nothing. Checked on the sample clock in the control step.
+
+**Tests that gate it** (link.md, Open; Codex on #137):
+- rate, `RungCommander`, `SenderTurns` and `ArqSender` driven together over the simulated air
+  through a fade deeper than one rung, with a lost command and a spurious flipped mark: delivery
+  in order before the send limit;
+- a loss pattern that keeps changing rungs with nothing delivered, run past 180 s: the call ends
+  on the link-lost timer, on both ends;
+- the step-down's count, 2 against 3, on paired seeds over the GUI gate's channels;
+- SPEC's M3 gate: a 1 KB file at -10 dB AWGN on every seed, goodput within 10 % of v1 or better.
+
 ## Deafness
 
 A half-duplex station hears nothing from its key until it hears again: the receiver gets zeros for
