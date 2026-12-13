@@ -165,8 +165,17 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
          [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
-         [--outcomes FILE]
+         [--outcomes FILE] [--advance A] [--lock-error E]
 ```
+
+- `--advance A`: the FFT window opens A samples (0 to the CP) before each symbol's body; by
+  default the centre of the CP the design delay (2 ms, 96 samples) leaves free, (CP - 96) / 2
+  floored: 0 wideband, 48 at 500 Hz. `--lock-error E`: the receiver's grid is placed E samples
+  late (negative: early) against the truth, |E| up to the CP. Together they measure the timing
+  margin an advance buys: a lock E late is free of the next symbol while E <= A, and of the
+  previous symbol's echo while -E <= CP - tau - A. Either given, the geometry column says so
+  ("500 Hz, advance 4, lock 8"); the `--outcomes` columns do not, so give each arm its own file.
+  Parsed in `ofdm_fer/plan.cpp`.
 
 - One markdown row per rung and SNR (per-carrier Es/N0): frames decoded, the FER and its 95 %
   Wilson interval, the mean turbo iterations, v1's measured 50 % point on wideband ITU Good

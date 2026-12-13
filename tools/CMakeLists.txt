@@ -36,7 +36,7 @@ set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_pro
 
 # The OFDM data frame's FER through the modem's own OFDM receiver (the M4 gate's measurement).
 add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
-                        ofdm_fer/main.cpp)
+                        ofdm_fer/plan.cpp ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim)
 ultra_apply_standards(ofdm_fer)
@@ -110,6 +110,14 @@ ofdm_fer_expect(decodes_at_a_dial_of_100_hz 0 "\\| 1/1 \\|.*\\| 100 \\| 1 \\|" -
                 --frames 1 --dial-hz 100)
 ofdm_fer_expect(gives_a_fractional_dial_back 0 "\\| 7[.]3 \\| 1 \\|" --rung 5 --snr-db 30
                 --frames 1 --dial-hz 7.3)
+# The advance and lock error reach the CP of the geometry given, no further.
+ofdm_fer_expect(refuses_an_advance_past_the_cp 2 ${usage} --rung 5 --snr-db 30 --advance 96.5)
+ofdm_fer_expect(refuses_a_negative_advance 2 ${usage} --rung 5 --snr-db 30 --advance -1)
+ofdm_fer_expect(refuses_a_lock_error_past_the_cp 2 ${usage} --rung 5 --snr-db 30
+                --lock-error -96.5)
+ofdm_fer_expect(labels_the_advance_and_lock 0 "\\| 500 Hz, advance 192, lock -192 \\| awgn \\|.*\\| 1/1 \\|"
+                --rung 5 --snr-db 30 --frames 1 --fading awgn --geometry narrow --advance 192
+                --lock-error -192)
 # The frame's own LTS noise reading decodes the smoke's frames too.
 add_test(NAME ofdm_fer_read_noise COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
                                           --jobs 2 --noise read --require-fer 0.01)

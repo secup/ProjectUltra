@@ -1,0 +1,46 @@
+#pragma once
+
+// ofdm_fer's command line (main.cpp's header comment): the plan it asks for, or none when it is
+// malformed (exit 2).
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "ofdm_fer/frame.hpp"
+#include "phy/ofdm.hpp"
+#include "sim/if_filter.hpp"
+#include "sim/path.hpp"
+
+namespace ultra::ofdmfer {
+
+struct Plan {
+    std::vector<std::uint8_t> rungs;
+    std::vector<double> snrs;
+    std::string fading = "good";
+    bool narrow = false;
+    bool channel_prior = false;
+    NoiseSource noise = NoiseSource::Truth;
+    std::optional<sim::IfFilter> if_filter;
+    std::size_t pilot_spacing = 0;
+    std::uint64_t frames = 200;
+    std::uint64_t seed = 1;
+    std::uint64_t jobs = 1;
+    double dial_hz = 7.3;
+    double require_fer = 2.0;
+    std::string outcomes;           // a CSV file each frame's outcome is appended to; none if empty
+    std::optional<double> advance;  // none: the centre of the CP the design delay leaves free
+    std::optional<double> lock_error;
+};
+
+// The ITU profile of that name; none for awgn (or an unknown name).
+std::optional<sim::FadingProfile> profileOf(const std::string& name);
+phy::OfdmGeometry geometryOf(const Plan& plan);
+// The rung's pilot spacing: the plan's, or the geometry's own when the plan gives 0.
+std::size_t spacingOf(const Plan& plan, const Rung& rung);
+std::optional<Plan> planOf(int argc, char** argv);
+
+}  // namespace ultra::ofdmfer
