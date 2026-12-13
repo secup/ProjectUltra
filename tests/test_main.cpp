@@ -32,7 +32,9 @@ void reportFailuresToStderr() {
 #endif
 }
 
-// `--shard i/n`: run only the tests whose index is i modulo n. `--only NAME`: the test NAME.
+// No arguments: every test. `--shard i/n`: the regular tests whose index among them is i modulo
+// n (ctest's module jobs; `--shard 0/1` all of them). `--isolated N`: the isolated tests alone,
+// failing unless there are N. `--only NAME`: the test NAME.
 std::optional<std::pair<int, int>> shardOf(std::string_view text) {
     const std::size_t slash = text.find('/');
     if (slash == std::string_view::npos) return std::nullopt;
@@ -53,20 +55,35 @@ std::optional<std::pair<int, int>> shardOf(std::string_view text) {
     return std::pair{shard, shards};
 }
 
+// A count 0..9999, all digits.
+std::optional<int> countOf(std::string_view text) {
+    int n = -1;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), n);
+    if (error != std::errc{} || end != text.data() + text.size() || n < 0 || n > 9999)
+        return std::nullopt;
+    return n;
+}
+
+int usage(const char* program) {
+    std::fprintf(stderr, "usage: %s [--shard i/n | --isolated N | --only NAME]\n", program);
+    return 2;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     reportFailuresToStderr();
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
-    if (args.size() == 1) return ultra::test::runAll();
-    if (args.size() == 3 && std::string_view(args[1]) == "--only")
-        return ultra::test::runNamed(args[2]);
-    const std::optional<std::pair<int, int>> shard =
-        args.size() == 3 && std::string_view(args[1]) == "--shard" ? shardOf(args[2])
-                                                                   : std::nullopt;
-    if (!shard) {
-        std::fprintf(stderr, "usage: %s [--shard i/n | --only NAME]\n", args[0]);
-        return 2;
+    using ultra::test::Select;
+    if (args.size() == 1) return ultra::test::run(Select::All);
+    if (args.size() != 3) return usage(args[0]);
+    const std::string_view option(args[1]);
+    if (option == "--only") return ultra::test::runNamed(args[2]);
+    if (option == "--isolated") {
+        const std::optional<int> expected = countOf(args[2]);
+        return expected ? ultra::test::run(Select::Isolated, 0, 1, *expected) : usage(args[0]);
     }
-    return ultra::test::runAll(shard->first, shard->second);
+    const std::optional<std::pair<int, int>> shard =
+        option == "--shard" ? shardOf(args[2]) : std::nullopt;
+    return shard ? ultra::test::run(Select::Regular, shard->first, shard->second) : usage(args[0]);
 }

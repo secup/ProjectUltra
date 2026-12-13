@@ -146,12 +146,19 @@ std::vector<double> segmentedNoise(std::span<const double> sums,
     const std::size_t carriers = sums.size();
     if (carriers == 0 || counts.size() != carriers || (!known.empty() && known.size() != carriers))
         return {};
-    for (const double part : known)
+    // Every part at least 0, so a finite total bounds every piece's sum.
+    double known_total = 0.0;
+    for (const double part : known) {
         if (!std::isfinite(part) || part < 0.0) return {};
+        known_total += part;
+    }
+    if (!std::isfinite(known_total)) return {};
     Prefix prefix{.sum = std::vector<double>(carriers + 1, 0.0),
                   .count = std::vector<std::size_t>(carriers + 1, 0)};
     for (std::size_t k = 0; k < carriers; ++k) {
         if (!std::isfinite(sums[k]) || sums[k] < 0.0 || counts[k] == 0) return {};
+        // Checked before the sum, so it cannot wrap.
+        if (counts[k] > kMaxNoiseReadings - prefix.count[k]) return {};
         prefix.sum[k + 1] = prefix.sum[k] + sums[k];
         prefix.count[k + 1] = prefix.count[k] + counts[k];
     }

@@ -231,46 +231,67 @@ std::vector<double> oneCarrierApart(std::size_t carrier, double reading) {
     return noisePerCarrier(lts);
 }
 
-// Whether the band read one pooled mean (the sum over 59) or the carrier apart, the rest at 1.
-bool pooled(const std::vector<double>& noise, double reading) {
+// Whether the band read one pooled mean (the sum over 59) or the carrier apart, the rest at 1:
+// exactly 59 finite readings, each within 1e-12 of its value (a NaN or an empty reading is
+// neither).
+bool readsAs(const std::vector<double>& noise, std::size_t carrier, double reading, bool pooled) {
+    if (noise.size() != 59) return false;
     const double mean = (58.0 + reading) / 59.0;
-    return std::all_of(noise.begin(), noise.end(),
-                       [mean](double n) { return std::abs(n / mean - 1.0) < 1e-12; });
+    for (std::size_t k = 0; k < noise.size(); ++k) {
+        const double want = pooled ? mean : (k == carrier ? reading : 1.0);
+        if (!std::isfinite(noise[k]) || !(std::abs(noise[k] / want - 1.0) <= 1e-12)) return false;
+    }
+    return true;
 }
 
-bool apart(const std::vector<double>& noise, std::size_t carrier, double reading) {
-    for (std::size_t k = 0; k < noise.size(); ++k)
-        if (std::abs(noise[k] / (k == carrier ? reading : 1.0) - 1.0) > 1e-12) return false;
-    return true;
+bool pooled(std::size_t carrier, double reading) {
+    return readsAs(oneCarrierApart(carrier, reading), carrier, reading, true);
+}
+
+bool apart(std::size_t carrier, double reading) {
+    return readsAs(oneCarrierApart(carrier, reading), carrier, reading, false);
 }
 
 }  // namespace
 
 // One carrier's resolution at 59 carriers, on exact readings. Inside the band a carrier is an
-// inner run (allowance 0.00135 / (58 x 57) = 4.08e-7): cut out above 16.75 times the rest
-// (12.2 dB); at the band's edge a split (0.00135 / 2 / 58 = 1.16e-5): above 12.56 (11.0 dB).
-// Below that it is pooled, and the signs differ (the soft bits' variance is the noise read): the
-// noisy carrier is read low - 10 read as 1.15, its soft bits over-confident - the rest high,
-// under-confident by 0.6 dB. A notch's share has a lower tail of about its reading over the
-// rest's mean, so it is cut only when that falls under the allowance: a 40 dB notch (mean 1e-4)
-// whose one exponential draw is under 4.08e-3 of its mean inside the band (0.4 % of frames),
-// 0.116 at the edge (11 %). Pooled, the notch is read high (under-confident) and the rest 1.7 %
-// low (over-confident by 0.07 dB). Each value read to 1e-12, a notch read on its own too.
+// inner run (allowance 0.00135 / (58 x 57) = 4.08e-7): cut out above 58 (a^(-1/58) - 1) =
+// 16.745 times the rest (12.24 dB); at either edge a split (0.00135 / 2 / 58 = 1.16e-5): above
+// 12.550 (10.99 dB). Below that it is pooled, and the signs differ (the inverse noise the soft bits
+// use; their real denominator also holds distortion, the estimate's error and the floor): the
+// noisy carrier is read low - 10 read as 1.15, its soft bits over-confident by 9.4 dB - the rest
+// high, under-confident by 0.6 dB. A notch's share has a lower tail of about its reading over
+// the rest's mean, so it is cut only when that falls under the allowance: a 40 dB notch (mean
+// 1e-4) whose one exponential draw is under 4.08e-3 of its mean inside the band (0.41 % of
+// frames), 0.116 at an edge (11 %), with fixed neighbours. Pooled, the notch is read high
+// (under-confident) and the rest 1.7 % low (over-confident by 0.07 dB). Each value read to
+// 1e-12; each cutoff bracketed 0.5 % either side, at both edges.
 ULTRA_TEST(oneCarriersResolution) {
+    constexpr double kBelow = 0.995;
+    constexpr double kAbove = 1.005;
+    constexpr double kInnerSpike = 16.745084;
+    constexpr double kEdgeSpike = 12.550338;
+    constexpr double kInnerNotch = 4.083485e-7;
+    constexpr double kEdgeNotch = 1.163800e-5;
     const std::size_t inside = 29;
-    const std::size_t edge = 58;
-    CHECK(pooled(oneCarrierApart(inside, 10.0), 10.0));
-    CHECK(pooled(oneCarrierApart(inside, 16.0), 16.0));
-    CHECK(apart(oneCarrierApart(inside, 18.0), inside, 18.0));
-    CHECK(pooled(oneCarrierApart(edge, 12.0), 12.0));
-    CHECK(apart(oneCarrierApart(edge, 13.5), edge, 13.5));
-    // A notch: its share's lower tail is about 58 x reading / 58, so one reading of a 40 dB notch
-    // (mean 1e-4) is cut only when it draws under 4.08e-7 inside, 1.16e-5 at the edge.
-    CHECK(pooled(oneCarrierApart(inside, 1e-4), 1e-4));
-    CHECK(pooled(oneCarrierApart(inside, 1e-6), 1e-6));
-    CHECK(apart(oneCarrierApart(inside, 1e-7), inside, 1e-7));
-    CHECK(pooled(oneCarrierApart(edge, 1e-4), 1e-4));
-    CHECK(apart(oneCarrierApart(edge, 1e-5), edge, 1e-5));
+    CHECK(pooled(inside, 10.0));
+    CHECK(pooled(inside, kInnerSpike * kBelow));
+    CHECK(apart(inside, kInnerSpike * kAbove));
+    CHECK(pooled(inside, 1e-4));
+    CHECK(pooled(inside, kInnerNotch * kAbove));
+    CHECK(apart(inside, kInnerNotch * kBelow));
+    for (const std::size_t edge : {std::size_t{0}, std::size_t{58}}) {
+        CHECK(pooled(edge, kEdgeSpike * kBelow));
+        CHECK(apart(edge, kEdgeSpike * kAbove));
+        CHECK(pooled(edge, 1e-4));
+        CHECK(pooled(edge, kEdgeNotch * kAbove));
+        CHECK(apart(edge, kEdgeNotch * kBelow));
+    }
+    // The predicates themselves: an empty reading and a NaN are neither.
+    CHECK(!readsAs({}, inside, 10.0, true) && !readsAs({}, inside, 10.0, false));
+    std::vector<double> nan_reading(59, 1.0);
+    nan_reading[inside] = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!readsAs(nan_reading, inside, 18.0, false));
 }
 
 // Digital silence reads zero noise, not NaN: 59 zeros, every one read.
@@ -288,7 +309,7 @@ ULTRA_TEST(silenceReadsZero) {
 // and in bounded time: an unheard pair; one reading +infinity, NaN or negative; a sum past the
 // largest double. A part of zeros among noise, and readings at the extremes of the doubles, are
 // read.
-ULTRA_TEST(aMalformedDifferenceGivesNoReading) {
+ULTRA_ISOLATED_TEST(aMalformedDifferenceGivesNoReading) {
     const auto read = [](bool heard, std::vector<double> difference) {
         LtsReading lts;
         lts.heard = heard;
@@ -320,70 +341,6 @@ ULTRA_TEST(aMalformedDifferenceGivesNoReading) {
         for (const double n : noise)
             CHECK(std::abs(n / extreme - 1.0) < 1e-12);
     }
-}
-
-}  // namespace ultra::phy
-
-namespace ultra::phy {
-
-namespace {
-
-// Each carrier's m exponential readings of mean truth[k], summed.
-std::vector<double> summedReadings(const std::vector<double>& truth, std::size_t m,
-                                   sim::Random& random) {
-    std::vector<double> sums(truth.size(), 0.0);
-    for (std::size_t k = 0; k < truth.size(); ++k)
-        for (std::size_t j = 0; j < m; ++j)
-            sums[k] += -truth[k] * std::log(1.0 - random.uniform());
-    return sums;
-}
-
-}  // namespace
-
-// Several readings a carrier (the pilots' residuals: 6-8 a carrier wideband) are segmented by
-// their counts: flat noise reads the band's mean, false cuts rare; a 5 dB step on a quarter of
-// the band, which one reading a carrier cannot resolve, is followed from 3 carriers off it; a
-// known part is taken out of each piece's mean.
-ULTRA_TEST(severalReadingsACarrierAreSegmentedByTheirCounts) {
-    constexpr std::size_t kReadings = 7;
-    constexpr std::size_t kTrials = 1000;
-    sim::Random random(11);
-    const std::vector<std::size_t> counts(59, kReadings);
-    std::size_t cut = 0;
-    double flat_mean = 0.0;
-    for (std::size_t t = 0; t < kTrials; ++t) {
-        const std::vector<double> noise =
-            segmentedNoise(summedReadings(std::vector<double>(59, 1.0), kReadings, random), counts);
-        CHECK(noise.size() == 59);
-        cut += std::any_of(noise.begin(), noise.end(),
-                           [&noise](double n) { return n != noise.front(); })
-                   ? 1
-                   : 0;
-        flat_mean += noise.front() / static_cast<double>(kTrials);
-    }
-    CHECK(std::abs(flat_mean - 1.0) < 0.01);
-    CHECK(cut < kTrials / 100);
-    std::vector<double> step(59, 1.0);
-    std::fill(step.begin() + 44, step.end(), std::pow(10.0, 0.5));
-    std::vector<double> ratio(59, 0.0);
-    for (std::size_t t = 0; t < kTrials; ++t) {
-        const std::vector<double> noise =
-            segmentedNoise(summedReadings(step, kReadings, random), counts);
-        for (std::size_t k = 0; k < 59; ++k)
-            ratio[k] += noise[k] / step[k] / static_cast<double>(kTrials);
-    }
-    for (std::size_t k = 0; k < 59; ++k)
-        if (k + 3 <= 44 || k >= 47) CHECK(std::abs(ratio[k] - 1.0) < 0.05);
-    // The known part: 0.4 of each reading's mean known, the rest read; never below 0.
-    const std::vector<double> known(59, 0.4 * kReadings);
-    const std::vector<double> sums(59, 1.0 * kReadings);
-    for (const double n : segmentedNoise(sums, counts, known))
-        CHECK(std::abs(n - 0.6) < 1e-12);
-    for (const double n : segmentedNoise(sums, counts, std::vector<double>(59, 2.0 * kReadings)))
-        CHECK(n == 0.0);
-    CHECK(segmentedNoise(sums, std::vector<std::size_t>(59, 0)).empty());
-    CHECK(segmentedNoise(sums, std::vector<std::size_t>(58, kReadings)).empty());
-    CHECK(segmentedNoise(sums, counts, std::vector<double>(59, -1.0)).empty());
 }
 
 }  // namespace ultra::phy

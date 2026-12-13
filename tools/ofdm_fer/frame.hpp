@@ -51,6 +51,12 @@ std::size_t infoBitsOf(const Rung& rung);
 struct FrameResult {
     bool decoded;
     int iterations;
+    // --noise residual: whether the residuals gave a reading (otherwise the LTS reading was
+    // used), the carriers that had no residual (they keep the LTS reading) and the reading's
+    // mean over the carriers of its rise above the LTS reading, in dB.
+    bool residual_read = false;
+    std::size_t uncovered = 0;
+    double residual_rise_db = 0.0;
 };
 
 // Builds the setup's tables and codec once; run() is then a function of the seed alone.

@@ -73,9 +73,11 @@ struct LtsReading {
 };
 
 // The pair's rotation is fitted with each carrier weighted by 1 / its noise read from the fit
-// before (noisePerCarrier), the first fit bounding each carrier's say to one carrier's worth, at
-// most kLtsFits fits: a flat reading ends on the plain unweighted fit; a carrier of QRM no longer
-// turns the whole band's reading.
+// before (noisePerCarrier), the first fit bounding each carrier's say to one carrier's worth: a
+// bounded iteration of at most kLtsFits fits, ending early when the weights repeat (the reading
+// is the last fit's; no convergence is promised). A flat reading gives the plain unweighted fit;
+// a carrier of independently redrawn QRM no longer turns the whole band's reading. A steady
+// tone, coherent across the pair, is not covered (docs/design/phy.md).
 inline constexpr int kLtsFits = 4;
 LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride);
 
@@ -96,10 +98,16 @@ std::vector<double> noisePerCarrier(const LtsReading& lts);
 // readings' counts. Each carrier reads its piece's mean per reading, less the piece's share of
 // `known` (per carrier, a part of the readings' sum that is not noise; none if empty), at least 0.
 // Empty when the spans differ in size or are empty, a sum or known part is not finite or is
-// negative, a count is 0, or the total is not finite.
+// negative, a count is 0, the counts total more than kMaxNoiseReadings, or the sums' or the
+// known parts' total is not finite.
 std::vector<double> segmentedNoise(std::span<const double> sums,
                                    std::span<const std::size_t> counts,
                                    std::span<const double> known = {});
+
+// The most readings segmentedNoise takes over a band: 2^20, more than any frame's pilot and spare
+// cells (a frame carries at most kMaxOfdmAirBits, at least 2 a cell); the share's law costs up to
+// that many terms per tail, two tails a piece, at most 2N - 1 pieces.
+inline constexpr std::size_t kMaxNoiseReadings = std::size_t{1} << 20U;
 
 // Two-sided 0.27 % (kResidualSignificance's convention): a share of a part's noise sum this
 // improbable says the noise is not flat across it.
@@ -144,6 +152,14 @@ struct ChannelInputs {
     std::size_t observations = kEstimateObservations;
 };
 
+// Whether `inputs` fit the tables and cells, checked in every build before estimateChannel and
+// residualNoise read anything: the cells hold the tables' carriers, at least the LTS pair and no
+// more data symbols than the tables' roles, y sized to them; the LTS reading is present, heard,
+// with a channel per carrier; a noise per carrier, each finite and at least 0 (0 is digital
+// silence); a finite prior, both parts at least 0; a finite stride above 0.
+bool channelInputsFit(const OfdmTables& tables, const OfdmCells& cells,
+                      const ChannelInputs& inputs);
+
 // The channel at every cell of the data symbols (symbol-major, one per carrier) and the error
 // variance of each estimate, the Wiener formula's P - w^T r, for the soft bits.
 struct ChannelEstimate {
@@ -157,17 +173,36 @@ struct ChannelEstimate {
 // mean and every heard pilot and spare cell. Joint, not one axis after the other: a separable
 // estimate's second stage takes the first stage's errors as independent across carriers, which
 // they are not on a fading channel, and reported a fraction of its true error.
-void estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
-                     ChannelEstimate& estimate);
+// False, the estimate emptied, when the inputs do not fit (channelInputsFit).
+[[nodiscard]] bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells,
+                                   const ChannelInputs& inputs, ChannelEstimate& estimate);
 
 // The noise per carrier where the data is: each pilot and spare cell of the data symbols
 // predicted by the estimate from every other observation (leave one out); its residual's power
 // less the prediction's own error variance reads the cell's noise and whatever else moves with the
 // data (an IF filter's skirt distortion) that the LTS pair cannot see, pooled across carriers
-// by segmentedNoise, and never below inputs.noise (the LTS reading, which also weights the
-// predictions). Empty when a carrier has no pilot or spare cell in the frame.
-std::vector<double> residualNoise(const OfdmTables& tables, const OfdmCells& cells,
-                                  const ChannelInputs& inputs);
+// by segmentedNoise, and never below inputs.noise (the LTS reading). The predictions weigh each
+// carrier by the noise read before: the LTS reading first, then the residuals' own reading, at
+// most kResidualPasses passes, ending early when it repeats. A carrier the LTS pair read clean
+// but whose data symbols are not (QRM keyed after the pair) is weighted as clean in the first
+// pass, and its neighbours' predictions lean on it; the next pass, told its noise, no longer do.
+// The floor bounds the noise reading only: the frame's next estimate refits its power, delay and
+// weights, so its soft bits may still be more confident than the first's. The residuals hold any
+// distortion that moves with the data; a caller adding a distortion term of its own counts it
+// twice.
+// Measured (QRM 40 dB over the noise after the LTS pair, ITU Good 15 dB, the other carriers'
+// estimate error over 20 frames): one pass x1.31 wideband and x7.6 at 500 Hz (7 frames of 20
+// over 3x), two x1.01 and x1.35, three x1.01 and x1.14 (none), six the same as three.
+inline constexpr int kResidualPasses = 3;
+
+struct ResidualNoise {
+    std::vector<double> noise;  // per carrier; empty: no reading (inputs that do not fit, or a
+                                // residual that is not finite)
+    std::size_t uncovered = 0;  // carriers with no heard pilot or spare cell: they keep
+                                // inputs.noise, and the rest are segmented as neighbours across
+};
+ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
+                            const ChannelInputs& inputs);
 
 // A frame's evidence before its bits: each data cell's matched-filter statistic
 // (constellation.hpp), by data index. Receptions of one frame add theirs (maximum-ratio combining,
@@ -176,7 +211,7 @@ std::vector<double> residualNoise(const OfdmTables& tables, const OfdmCells& cel
 struct OfdmSoftCells {
     std::vector<CellStatistic> cells;
 
-    void add(const OfdmSoftCells& other);
+    void add(const OfdmSoftCells& other);  // nothing added from a read of another size
 };
 
 // A cell's rounding, relative to its power: the receiver's float arithmetic rounds at FLT_EPSILON
@@ -195,11 +230,14 @@ struct CellNoise {
 
 // The data cells' statistics from one read: v = noise_k + delta |H^|^2 + eps per cell, at least
 // cellRounding |H^|^2; a cell with neither channel nor noise (v = 0) is an erasure (z = g = 0).
+// Inputs that do not fit the tables and cells (an estimate estimateChannel refused, so empty, or
+// of another frame's size) leave every cell an erasure.
 void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
                    const ChannelEstimate& estimate, const CellNoise& noise, OfdmSoftCells& soft);
 
 // The frame's air-bit LLRs (llrs.size() == air_bits; positive: 0). The last data cell's bits past
-// the air bits are sent as 0: its points carrying a 1 there are left out, not marginalised.
+// the air bits are sent as 0: its points carrying a 1 there are left out, not marginalised. Sizes
+// that do not fit the tables give every LLR 0 (erasures).
 void ofdmLlrs(const OfdmTables& tables, const OfdmSoftCells& soft, std::span<float> llrs);
 
 }  // namespace ultra::phy

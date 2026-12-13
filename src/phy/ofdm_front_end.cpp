@@ -106,8 +106,9 @@ void fitPair(const OfdmCells& cells, std::span<const dsp::Complex> lts, double s
 }
 
 // The next fit's weights from a reading: 1 / each carrier's noise (noisePerCarrier), the largest
-// weight 1, each noise at least the cells' rounding of the pair's mean power. All 1 where the
-// noise reads flat, or gives no reading.
+// weight 1, each noise at least the cells' rounding of the pair's mean power (a guard against a
+// zero divisor, not a cap on one carrier's leverage). All 1 where the noise reads flat, or gives
+// no reading.
 std::vector<double> weightsOf(const OfdmCells& cells, const LtsReading& reading) {
     const std::size_t carriers = cells.carriers;
     const std::vector<double> noise = noisePerCarrier(reading);
@@ -158,7 +159,8 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
     if (cells.symbols() < kLtsSymbols || cells.heard[0] == 0 || cells.heard[1] == 0) return reading;
     reading.heard = true;
     // The rotation's fit weights each carrier by 1 / its noise (the products' maximum-ratio weight
-    // at high SNR), the noise read from the previous fit's difference, until the weights repeat.
+    // at high SNR), the noise read from the previous fit's difference: at most kLtsFits fits,
+    // ending early when the weights repeat; at the cap the last weights computed are not applied.
     // The first fit bounds each carrier's say instead: its product over its pair's power,
     // |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2, at most one carrier's worth, so a carrier of QRM
     // cannot turn the first fit and hide itself in a difference its own error inflated. A flat

@@ -20,6 +20,8 @@ function(ultra_module_tests module)
     target_link_libraries(test_${module} PRIVATE ultra_${source})
   endforeach()
   ultra_apply_standards(test_${module})
+  # The regular tests: as shards, or as one job (--shard 0/1); the bare executable runs every test,
+  # the isolated ones too, so no ctest job runs it.
   if(DEFINED ULTRA_TEST_SHARDS_${module})
     math(EXPR last "${ULTRA_TEST_SHARDS_${module}} - 1")
     foreach(shard RANGE ${last})
@@ -27,8 +29,20 @@ function(ultra_module_tests module)
                                                 ${shard}/${ULTRA_TEST_SHARDS_${module}})
     endforeach()
   else()
-    add_test(NAME ${module} COMMAND test_${module})
+    add_test(NAME ${module} COMMAND test_${module} --shard 0/1)
   endif()
+  # The module's isolated tests (ULTRA_ISOLATED_TEST), never in a shard: a hang fails within the
+  # job's minute (all of the module's isolated tests together), not at ctest's default while
+  # holding a shard. The job is given the count its sources register, so it fails if one goes
+  # missing (re-run cmake after adding or removing one).
+  set(isolated 0)
+  foreach(source IN LISTS sources)
+    file(STRINGS ${source} registered REGEX "^ULTRA_ISOLATED_TEST\\(")
+    list(LENGTH registered n)
+    math(EXPR isolated "${isolated} + ${n}")
+  endforeach()
+  add_test(NAME ${module}_isolated COMMAND test_${module} --isolated ${isolated})
+  set_tests_properties(${module}_isolated PROPERTIES TIMEOUT 60)
 endfunction()
 
 # The slowest modules run as shards, test i in shard i mod N, so ctest runs them in parallel: their
@@ -46,15 +60,16 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
   endif()
 endforeach()
 
-# The meter's malformed readings once hung a Release build (a reading that could not end): run on
-# their own, a hang fails in a minute, not at ctest's default.
-if(TARGET test_phy)
-  add_test(NAME phy_malformed_noise_reading COMMAND test_phy --only
-                                                    aMalformedDifferenceGivesNoReading)
-  set_tests_properties(phy_malformed_noise_reading PROPERTIES TIMEOUT 60)
-  add_test(NAME test_runner_refuses_an_unknown_test COMMAND test_phy --only noSuchTest)
-  set_tests_properties(test_runner_refuses_an_unknown_test PROPERTIES WILL_FAIL TRUE TIMEOUT 60)
-endif()
+# The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,
+# and that a misspelt --only name or a wrong isolated count fails.
+add_executable(test_runner_fixture ${CMAKE_CURRENT_SOURCE_DIR}/test_main.cpp
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/runner/fixture.cpp)
+target_include_directories(test_runner_fixture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+ultra_apply_standards(test_runner_fixture)
+add_test(NAME test_runner_selects
+         COMMAND ${CMAKE_COMMAND} -DFIXTURE=$<TARGET_FILE:test_runner_fixture> -P
+                 ${CMAKE_CURRENT_SOURCE_DIR}/runner/check_runner.cmake)
+set_tests_properties(test_runner_selects PROPERTIES TIMEOUT 60)
 
 add_test(NAME standards
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py
