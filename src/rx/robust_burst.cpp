@@ -143,7 +143,7 @@ bool RobustReceiver::readAhead(Candidate& candidate, bool ended, std::vector<RxE
         combiner_.confirm(candidate.held);
         candidate.first_decided = true;
         openBurst(candidate, nullptr);
-        if (candidate.best) events.push_back(std::move(*candidate.best));
+        reportFirstFailed(candidate, events);
         releaseAhead(candidate, events);
         return advanceMembers(candidate, ended, events);
     }
