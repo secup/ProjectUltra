@@ -43,9 +43,12 @@ double readingOverTruth(double snr_db, std::uint64_t seed) {
     }
     // Each block's projection is read in power: the CFO's phase at its start does not matter.
     const auto lead = static_cast<double>(kLead);
-    const double noise = chirpGapNoise(analytic, lead, kCfoHz, kWideChirp);
-    const double read = chirpPower(analytic, lead, kCfoHz, kWideChirp, noise) /
-                        (noise * kSnrNoiseBandwidthHz / kSampleRateHz);
+    const double noise = chirpGapNoise(
+        analytic, {.start = lead, .cfo_hz = kCfoHz, .order = ChirpOrder::UpDown}, kWideChirp);
+    const double read =
+        chirpPower(analytic, {.start = lead, .cfo_hz = kCfoHz, .order = ChirpOrder::UpDown},
+                   kWideChirp, noise) /
+        (noise * kSnrNoiseBandwidthHz / kSampleRateHz);
     return read / std::pow(10.0, snr_db / 10.0);
 }
 

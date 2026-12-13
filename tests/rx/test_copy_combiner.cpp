@@ -1,60 +1,22 @@
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <vector>
 
-#include "base/splitmix64.hpp"
 #include "check.hpp"
+#include "copy_receptions.hpp"
 #include "rx/copy_combiner.hpp"
 #include "sim/random.hpp"
 
 namespace ultra::rx {
 
-namespace {
-
-constexpr std::size_t kBits = 1296;
-
-std::vector<std::uint8_t> randomBits(std::uint64_t seed) {
-    std::vector<std::uint8_t> bits(kBits);
-    for (std::uint8_t& bit : bits)
-        bit = static_cast<std::uint8_t>(splitmix64Next(seed) >> 63U);
-    return bits;
-}
-
-// One reception of `bits` on a BPSK/AWGN channel at mean |LLR| `strength`: LLR = 2y/s2 with
-// y = +-1 + noise, so its mean is strength and its variance 2 strength (a consistent LLR).
-std::vector<float> reception(const std::vector<std::uint8_t>& bits, double strength,
-                             sim::Random& random) {
-    std::vector<float> llrs(bits.size());
-    for (std::size_t i = 0; i < bits.size(); ++i) {
-        const double sign = bits[i] == 0 ? 1.0 : -1.0;
-        llrs[i] =
-            static_cast<float>(sign * strength + std::sqrt(2.0 * strength) * random.gaussian());
-    }
-    return llrs;
-}
-
-phy::SoftSymbols symbolsOf(std::span<const float> llrs) {
-    static constexpr std::array<std::size_t, 2> kLabels{0, 1};
-    phy::SoftSymbols symbols;
-    symbols.reset(kLabels, 1, llrs.size());
-    for (std::size_t i = 0; i < llrs.size(); ++i)
-        symbols.metric[2 * i] = llrs[i];  // hypothesis 0 against 1: the LLR itself
-    return symbols;
-}
-
-// A reception held and confirmed: its frame refused as every shape.
-void keep(CopyCombiner& combiner, std::size_t shape, std::size_t epoch,
-          const std::vector<float>& llrs) {
-    const std::array<std::size_t, 1> id{combiner.hold(shape, epoch, symbolsOf(llrs), llrs)};
-    combiner.confirm(id);
-}
-
-}  // namespace
+using test::kBits;
+using test::keep;
+using test::randomBits;
+using test::reception;
+using test::symbolsOf;
 
 // Receptions of different codewords: z is N(0, 1), so a match above kMatchZ is the 1e-4 tail.
 // 400 pairs at a weak 0.3 mean |LLR| and a strong 4: mean within 4 standard errors (0.2),
@@ -99,7 +61,7 @@ ULTRA_TEST(receptionsOfOneFrameMatch) {
 }
 
 // A join adds every matching held reception of the same shape, newest kHeldCopies only; others
-// and other shapes stay out; forget drops what a decoded join used.
+// and other shapes stay out; forget drops the ids it is given.
 ULTRA_TEST(joinAddsTheMatchingHeldReceptions) {
     sim::Random random(7);
     const std::vector<std::uint8_t> bits = randomBits(11);
@@ -178,6 +140,52 @@ ULTRA_TEST(aProvisionalHoldJoinsButPushesNothingOut) {
     const std::array<std::size_t, 1> again{combiner.hold(0, 0, symbolsOf(pending), pending)};
     combiner.confirm(again);
     CHECK(joined_count() == CopyCombiner::kHeldCopies);
+}
+
+// An epoch given a capacity keeps that many confirmed receptions per shape, the oldest dropped
+// beyond it; another epoch keeps kHeldCopies; forgetEpochsBefore drops a capacity with its epoch.
+ULTRA_TEST(anEpochKeepsTheCapacityItWasGiven) {
+    sim::Random random(23);
+    CopyCombiner combiner;
+    combiner.setCapacity(1, 6);
+    for (std::uint64_t frame = 0; frame < 7; ++frame)
+        keep(combiner, 0, 1, reception(randomBits(100 + frame), 0.5, random));
+    for (std::uint64_t frame = 0; frame < 4; ++frame)
+        keep(combiner, 0, 2, reception(randomBits(200 + frame), 0.5, random));
+    CHECK(combiner.size() == 6 + CopyCombiner::kHeldCopies);
+    const auto joins = [&](std::uint64_t frame, std::size_t epoch) {
+        const std::vector<float> fresh = reception(randomBits(frame), 0.5, random);
+        return combiner.join(0, epoch, symbolsOf(fresh), fresh).has_value();
+    };
+    CHECK(!joins(100, 1) && joins(101, 1) && joins(106, 1));  // the oldest of seven went
+    CHECK(!joins(200, 2) && joins(201, 2));
+    combiner.forgetEpochsBefore(2);
+    combiner.setCapacity(3, 1);
+    CHECK(combiner.size() == CopyCombiner::kHeldCopies);
+}
+
+// A decoded frame's codeword, as certain soft bits, takes every held copy of it in its shape and
+// epoch, weak ones included (mean |LLR| 0.3, z near 13 against the codeword), and nothing else:
+// another frame's, the same frame's as another shape or in another epoch.
+ULTRA_TEST(aDecodedCodewordReleasesItsHeldCopies) {
+    sim::Random random(29);
+    const std::vector<std::uint8_t> bits = randomBits(31);
+    CopyCombiner combiner;
+    combiner.setCapacity(0, 12);
+    for (int copy = 0; copy < 3; ++copy)
+        keep(combiner, 0, 0, reception(bits, 0.3, random));
+    keep(combiner, 0, 0, reception(randomBits(32), 0.3, random));
+    keep(combiner, 1, 0, reception(bits, 0.3, random));
+    keep(combiner, 0, 1, reception(bits, 0.3, random));
+    std::vector<float> codeword(kBits);
+    for (std::size_t i = 0; i < kBits; ++i)
+        codeword[i] = bits[i] == 0 ? 32.0F : -32.0F;
+    combiner.forgetCopiesOf(0, 0, codeword);
+    CHECK(combiner.size() == 3);
+    const std::vector<float> fresh = reception(bits, 0.5, random);
+    CHECK(!combiner.join(0, 0, symbolsOf(fresh), fresh).has_value());
+    CHECK(combiner.join(1, 0, symbolsOf(fresh), fresh).has_value());
+    CHECK(combiner.join(0, 1, symbolsOf(fresh), fresh).has_value());
 }
 
 }  // namespace ultra::rx

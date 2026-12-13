@@ -80,7 +80,7 @@ void StationCore::Impl::receiverLoop() {
         while (const std::size_t n = heard_ring.popSome(chunk)) {
             AcceptanceRequest request;
             while (acceptance_out.tryPop(request))
-                receiver.setAcceptance(acceptanceFor(request.kind, me, request.peer), request.from);
+                applyAcceptance(receiver, request, me);
             found.clear();
             receiver.push(std::span(chunk).first(n), found);
             rx_consumed += static_cast<SampleTime>(n);

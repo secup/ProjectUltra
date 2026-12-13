@@ -31,6 +31,8 @@ class ChirpCorrelator {
     ChirpStatistic step(float sample);
 
     double noiseBandwidthHz() const { return noise_bandwidth_hz_; }
+    // How many input samples the statistic trails the sweep start it reads.
+    SampleTime lag() const { return lag_; }
     double timeBandwidth() const { return time_bandwidth_; }
 
    private:

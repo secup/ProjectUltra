@@ -95,6 +95,10 @@ class CallControl {
     CallState state() const { return state_; }
     Acceptance acceptance() const;
     wire::StationHash peer() const { return peer_; }
+    // The call's seq (meaningful while acceptance() is FromPeer): with the peer, the call's
+    // identity. A renewed call (the peer called anew while connected) keeps the peer and the
+    // FromPeer acceptance but not the seq.
+    std::uint16_t callSeq() const { return seq_; }
 
    private:
     enum class JobKind : std::uint8_t { Connect, ConnectAck, Disconnect };

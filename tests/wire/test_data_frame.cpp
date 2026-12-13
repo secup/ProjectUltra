@@ -16,12 +16,7 @@ namespace ultra::wire {
 
 namespace {
 
-constexpr DataHeader kHeader{.seq = 0xBEEF,
-                             .index = 3,
-                             .count = 5,
-                             .last_of_turn = true,
-                             .epoch_rebase = false,
-                             .move_epoch = 2};
+constexpr DataHeader kHeader{.seq = 0xBEEF, .epoch_rebase = false, .move_epoch = 2};
 
 std::vector<std::uint8_t> packed(const DataHeader& header, const std::vector<std::uint8_t>& payload,
                                  std::size_t content_bytes) {
@@ -31,9 +26,7 @@ std::vector<std::uint8_t> packed(const DataHeader& header, const std::vector<std
 }
 
 bool sameHeader(const DataHeader& a, const DataHeader& b) {
-    return a.seq == b.seq && a.index == b.index && a.count == b.count &&
-           a.last_of_turn == b.last_of_turn && a.epoch_rebase == b.epoch_rebase &&
-           a.move_epoch == b.move_epoch;
+    return a.seq == b.seq && a.epoch_rebase == b.epoch_rebase && a.move_epoch == b.move_epoch;
 }
 
 bool roundTrips(const DataHeader& header, const std::vector<std::uint8_t>& payload,
@@ -48,25 +41,20 @@ bool roundTrips(const DataHeader& header, const std::vector<std::uint8_t>& paylo
 
 // A partial frame: its payload holds a zero and a 0x80 of its own, then the mark and zeros.
 ULTRA_TEST(aPackedFrameMatchesThePinnedVector) {
-    const std::vector<std::uint8_t> expected = {0x85, 0xbe, 0xef, 0x34, 0x00,
-                                                0x80, 0x01, 0x80, 0x00, 0x00};
+    const std::vector<std::uint8_t> expected = {0x84, 0xbe, 0xef, 0x00, 0x80,
+                                                0x01, 0x80, 0x00, 0x00, 0x00};
     CHECK(packed(kHeader, {0x00, 0x80, 0x01}, 10) == expected);
     CHECK(roundTrips(kHeader, {0x00, 0x80, 0x01}, 10));
 }
 
 ULTRA_TEST(everyHeaderFieldRoundTrips) {
     const std::vector<std::uint8_t> payload = {1, 2, 3};
-    for (int count = 1; count <= 16; ++count) {
-        for (int index = 0; index < count; ++index) {
-            DataHeader header = kHeader;
-            header.count = static_cast<std::uint8_t>(count);
-            header.index = static_cast<std::uint8_t>(index);
-            header.move_epoch = static_cast<std::uint8_t>(index % 4);
-            header.last_of_turn = index % 2 == 0;
-            header.epoch_rebase = index % 3 == 0;
-            header.seq = static_cast<std::uint16_t>(0xFFFF - index * 4099);
-            CHECK(roundTrips(header, payload, 12));
-        }
+    for (int n = 0; n < 64; ++n) {
+        DataHeader header = kHeader;
+        header.move_epoch = static_cast<std::uint8_t>(n % 4);
+        header.epoch_rebase = n % 3 == 0;
+        header.seq = static_cast<std::uint16_t>(0xFFFF - n * 1031);
+        CHECK(roundTrips(header, payload, 12));
     }
 }
 
@@ -77,7 +65,7 @@ ULTRA_TEST(everyPayloadLengthRoundTrips) {
         for (const std::uint8_t fill : {std::uint8_t{0x00}, std::uint8_t{0x80}, std::uint8_t{0x5A}})
             CHECK(roundTrips(kHeader, std::vector<std::uint8_t>(length, fill), kContent));
     }
-    CHECK(dataCapacityBytes(kContent) == 56);
+    CHECK(dataCapacityBytes(kContent) == 57);
     CHECK(roundTrips(kHeader, {}, kDataHeaderBytes));  // no room for a payload: full, empty
 }
 
@@ -85,18 +73,14 @@ ULTRA_TEST(aMalformedFrameIsRefused) {
     const std::vector<std::uint8_t> good = packed(kHeader, {0x00, 0x80, 0x01}, 10);
     CHECK(parseData(good).has_value());
     CHECK(!parseData(std::span(good).first(kDataHeaderBytes - 1)));  // shorter than its header
-    for (const std::uint8_t bit : {std::uint8_t{0x08}, std::uint8_t{0x10}, std::uint8_t{0x20}}) {
+    for (const std::uint8_t bit :
+         {std::uint8_t{0x01}, std::uint8_t{0x08}, std::uint8_t{0x10}, std::uint8_t{0x20}}) {
         auto reserved = good;
         reserved[0] = static_cast<std::uint8_t>(reserved[0] | bit);
         CHECK(!parseData(reserved));
     }
-    auto index = good;
-    index[3] = 0x44;  // index 4 of 5 is fine; index 5 of 5 is not
-    CHECK(parseData(index).has_value());
-    index[3] = 0x54;
-    CHECK(!parseData(index));
     auto no_mark = good;
-    no_mark[7] = 0x00;  // the payload's own 0x01 is then its last nonzero byte
+    no_mark[6] = 0x00;  // the payload's own 0x01 is then its last nonzero byte
     CHECK(!parseData(no_mark));
     auto all_zero = packed(kHeader, {}, 10);
     std::fill(all_zero.begin() + kDataHeaderBytes, all_zero.end(), std::uint8_t{0});

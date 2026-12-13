@@ -13,13 +13,12 @@
 
 namespace ultra::wire {
 
-inline constexpr std::size_t kDataHeaderBytes = 4;
+inline constexpr std::size_t kDataHeaderBytes = 3;
 
+// Nothing in it depends on the frame's slot in its burst: a frame repeated in a later slot or
+// burst is bit-identical, so its copies soft-combine (docs/design/link.md, W slots).
 struct DataHeader {
     std::uint16_t seq;
-    std::uint8_t index;       // 0..15, its position in its burst
-    std::uint8_t count;       // 1..16, the burst's frames
-    bool last_of_turn;        // the sender goes to receive after this burst
     bool epoch_rebase;        // the sender restarted its sequence window
     std::uint8_t move_epoch;  // 0..3
 };

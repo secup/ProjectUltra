@@ -62,7 +62,10 @@ struct BurstExpectation {
 struct Expectation {
     Acceptance accepts;
     std::vector<KnownBlock> known;
-    std::optional<BurstExpectation> burst{};
+    std::optional<BurstExpectation> burst{};  // headed by an UpDown chirp
+    // Headed by a DownUp chirp (link's mark: the sender's rung epoch); a DownUp chirp without one
+    // is a lone frame.
+    std::optional<BurstExpectation> down_up_burst{};
 };
 
 class RobustReceiver {
@@ -106,11 +109,10 @@ class RobustReceiver {
     // A new session, whose peer's frames start at or after stream sample `from` (the chirp of the
     // frame that made it): its peer's sound card is another, so the drift model starts again, and
     // no burst whose chirp starts before `from` teaches it, wherever that burst is when the call
-    // comes (still being read, or found later).
-    void newSession(SampleTime from) {
-        clock_ = {};
-        session_from_ = from;
-    }
+    // comes (still being read, or found later). Its frames join no reception refused before it:
+    // the acceptance in force opens a fresh epoch at `from` (Codex on #133), so a call renewed
+    // under an unchanged acceptance starts clean too.
+    void newSession(SampleTime from);
     // Receiver samples per sender sample, the session's drift model (sync::ClockTracker) as the
     // decoded burst members taught it: a frame's symbols are read at 1024 times it, and a burst's
     // members are placed by it, never re-timed one by one. 1 until it is significant.
@@ -166,6 +168,8 @@ class RobustReceiver {
     void timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member);
     void selectKnown(const Candidate& candidate, std::size_t shape);
     RxEvent attempt(Candidate& candidate, std::size_t shape, std::size_t member);
+    RxEvent tryShape(Candidate& candidate, std::size_t shape, std::size_t member);
+    void releaseCopies(std::size_t epoch, std::size_t shape, std::span<const std::uint8_t> info);
     RxEvent decodeAt(const Candidate& candidate, std::size_t shape, phy::ResidualCfo residual,
                      std::size_t member);
     std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
@@ -203,6 +207,7 @@ class RobustReceiver {
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;
+    phy::FrameQuality quality_{};  // the last frame demodulated (decodeAt)
 };
 
 }  // namespace ultra::rx
