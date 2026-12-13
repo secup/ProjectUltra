@@ -37,15 +37,41 @@ std::uint32_t readCrc(std::span<const std::uint8_t> block) {
            (std::uint32_t{block[at + 2]} << 8) | std::uint32_t{block[at + 3]};
 }
 
-}  // namespace
-
-void whiten(std::span<std::uint8_t> bytes) {
-    std::uint64_t state = kWhiteningSeed;
+void xorStream(std::span<std::uint8_t> bytes, std::uint64_t seed) {
+    std::uint64_t state = seed;
     std::uint64_t word = 0;
     for (std::size_t i = 0; i < bytes.size(); ++i) {
         if (i % 8 == 0) word = splitmix64Next(state);
         bytes[i] ^= static_cast<std::uint8_t>(word >> (8 * (i % 8)));
     }
+}
+
+// The body's stream, keyed by the head's plain bytes, 8 at a time (big-endian), each word mixed
+// in through a splitmix64 output: seeds a whole number of splitmix64's increments apart would give
+// the same stream shifted, so the head never enters the seed by XOR alone.
+std::uint64_t bodySeed(std::span<const std::uint8_t> plain_head) {
+    std::uint64_t seed = kWhiteningSeed;
+    for (std::size_t at = 0; at < plain_head.size(); at += 8) {
+        std::uint64_t word = 0;
+        for (std::size_t i = at; i < std::min(at + 8, plain_head.size()); ++i)
+            word = (word << 8) | plain_head[i];
+        std::uint64_t state = seed ^ word;
+        seed = splitmix64Next(state);
+    }
+    return seed;
+}
+
+// Whitens (or de-whitens) a block's content whose head is `plain_head` before whitening.
+void whitenContent(std::span<std::uint8_t> bytes, std::span<const std::uint8_t> plain_head) {
+    const std::size_t head = std::min(bytes.size(), kHeadBytes);
+    xorStream(bytes.first(head), kWhiteningSeed);
+    if (bytes.size() > kHeadBytes) xorStream(bytes.subspan(kHeadBytes), bodySeed(plain_head));
+}
+
+}  // namespace
+
+void whiten(std::span<std::uint8_t> bytes) {
+    xorStream(bytes, kWhiteningSeed);
 }
 
 std::uint32_t crc32c(std::span<const std::uint8_t> bytes) {
@@ -60,7 +86,9 @@ void sealInfoBlock(std::span<const std::uint8_t> content, std::uint32_t key,
     assert(block.size() == content.size() + kCrcBytes);
     const std::span<std::uint8_t> body = block.first(content.size());
     std::copy(content.begin(), content.end(), body.begin());
-    whiten(body);
+    std::array<std::uint8_t, kHeadBytes> head{};
+    std::copy_n(content.begin(), std::min(content.size(), kHeadBytes), head.begin());
+    whitenContent(body, head);
     const std::uint32_t crc = crc32c(body) ^ key;
     for (std::size_t i = 0; i < kCrcBytes; ++i)
         block[content.size() + i] = static_cast<std::uint8_t>(crc >> (24 - 8 * i));
@@ -75,7 +103,12 @@ void openInfoBlock(std::span<const std::uint8_t> block, std::span<std::uint8_t> 
     assert(content.size() == contentBytes(block.size()));
     std::copy(block.begin(), block.begin() + static_cast<std::ptrdiff_t>(content.size()),
               content.begin());
-    whiten(content);
+    // The head's fixed stream first: its plain bytes key the body's.
+    const std::size_t head = std::min(content.size(), kHeadBytes);
+    xorStream(content.first(head), kWhiteningSeed);
+    std::array<std::uint8_t, kHeadBytes> plain{};
+    std::copy_n(content.begin(), head, plain.begin());
+    if (content.size() > kHeadBytes) xorStream(content.subspan(kHeadBytes), bodySeed(plain));
 }
 
 std::uint32_t keyOfBlock(std::span<const std::uint8_t> block) {

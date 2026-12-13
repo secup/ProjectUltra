@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace ultra::rx {
 
@@ -16,12 +17,56 @@ double copyMatchZ(std::span<const float> a, std::span<const float> b) {
     return spread > 0.0 ? agreement / std::sqrt(spread) : 0.0;
 }
 
+namespace {
+
+// S = sum(t_a t_b) and M = sum((t_a t_b)^2), t = tanh(LLR / 2).
+struct Agreement {
+    double s = 0.0;
+    double m = 0.0;
+};
+
+Agreement agreementOf(std::span<const float> a, std::span<const float> b) {
+    Agreement sums;
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        const double product = std::tanh(0.5 * a[i]) * std::tanh(0.5 * b[i]);
+        sums.s += product;
+        sums.m += product * product;
+    }
+    return sums;
+}
+
+}  // namespace
+
+bool sameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    const Agreement sums = agreementOf(a, b);
+    return sums.m > 0.0 && sums.s >= CopyCombiner::kMatchZ * std::sqrt(sums.m) &&
+           sums.s >= related * sums.m;
+}
+
+bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    const Agreement sums = agreementOf(a, b);
+    return sums.m > 0.0 && sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);
+}
+
+double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits) {
+    const double systematic =
+        static_cast<double>(systematic_air_bits) / static_cast<double>(air_bits);
+    return systematic + 0.5 * (1.0 - systematic);
+}
+
+CopyCombiner::CopyCombiner(std::vector<double> related) : related_(std::move(related)) {}
+
+double CopyCombiner::relatedOf(std::size_t shape) const {
+    return shape < related_.size() ? related_[shape] : kUnrelated;
+}
+
 std::optional<JoinedCopies> CopyCombiner::join(std::size_t shape, std::size_t epoch,
                                                const phy::SoftSymbols& symbols,
                                                std::span<const float> llrs) const {
     JoinedCopies joined{.symbols = symbols, .held_ids = {}};
     for (const Held& held : held_) {
-        if (held.shape != shape || held.epoch != epoch || copyMatchZ(llrs, held.llrs) < kMatchZ)
+        if (held.shape != shape || held.epoch != epoch ||
+            !sameCodeword(llrs, held.llrs, relatedOf(shape)))
             continue;
         joined.symbols.add(held.symbols);
         joined.held_ids.push_back(held.id);
@@ -49,9 +94,13 @@ void CopyCombiner::confirm(std::span<const std::size_t> held_ids) {
         const auto same = [shape = it->shape, epoch = it->epoch](const Held& held) {
             return held.confirmed && held.shape == shape && held.epoch == epoch;
         };
-        if (static_cast<std::size_t>(std::ranges::count_if(held_, same)) > kHeldCopies)
+        if (static_cast<std::size_t>(std::ranges::count_if(held_, same)) > capacityOf(it->epoch))
             held_.erase(std::ranges::find_if(held_, same));
     }
+}
+
+bool CopyCombiner::holds(std::size_t id) const {
+    return std::ranges::find(held_, id, &Held::id) != held_.end();
 }
 
 void CopyCombiner::forget(std::span<const std::size_t> held_ids) {
@@ -60,8 +109,28 @@ void CopyCombiner::forget(std::span<const std::size_t> held_ids) {
     });
 }
 
+void CopyCombiner::forgetCopiesOf(std::size_t shape, std::size_t epoch,
+                                  std::span<const float> codeword) {
+    std::erase_if(held_, [&](const Held& held) {
+        return held.shape == shape && held.epoch == epoch &&
+               provenSameCodeword(codeword, held.llrs, relatedOf(shape));
+    });
+}
+
+void CopyCombiner::setCapacity(std::size_t epoch, std::size_t copies) {
+    std::erase_if(capacities_, [epoch](const auto& set) { return set.first == epoch; });
+    capacities_.emplace_back(epoch, copies);
+}
+
+std::size_t CopyCombiner::capacityOf(std::size_t epoch) const {
+    const auto set =
+        std::ranges::find(capacities_, epoch, &std::pair<std::size_t, std::size_t>::first);
+    return set == capacities_.end() ? kHeldCopies : set->second;
+}
+
 void CopyCombiner::forgetEpochsBefore(std::size_t epoch) {
     std::erase_if(held_, [epoch](const Held& held) { return held.epoch < epoch; });
+    std::erase_if(capacities_, [epoch](const auto& set) { return set.first < epoch; });
 }
 
 }  // namespace ultra::rx
