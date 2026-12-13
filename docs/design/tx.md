@@ -11,7 +11,8 @@ that, and `tx` makes it audio.
 - **`tx/robust_frame.hpp`:**
   - `robustFrame(modulation, air, air_bits, peak)`: the dual chirp, then the air bits on 16-FSK or
     DPSK.
-  - `robustBurst(modulation, members, air_bits, peak)`: one dual chirp, then every member's air
+  - `robustBurst(modulation, members, air_bits, peak, order)`: one dual chirp in `order` (the
+    mark, `sync::ChirpOrder`, `UpDown` by default; link sets it, docs/design/sync.md), then every member's air
     bits back to back, each with its own DPSK reference, peak-controlled as one payload (one
     lead-in on the chirp's closing gap, one tail), so member k starts exactly k frames after the
     chirp. robustFrame is a burst of one. rx places members the same way (docs/design/rx.md,
@@ -35,6 +36,20 @@ that, and `tx` makes it audio.
   - `robustBurstSamples(modulation, air_bits, members)`: a robust burst's length (one chirp, every
     member's symbols with its own reference, one tail), equal to `robustBurst`'s size. link sizes
     its window with it.
+- **`tx/ack_tx.hpp`:** the tone ACK as the air carries it.
+  - `kAckCode`: wire's sealed 56-bit block in phy's 240 air bits (rate 7/30); rx's `AckReceiver`
+    takes the same spec.
+  - `renderAck(word, key, peak)`: `wire::sealAck` under the call's ACK key, encoded, then
+    `phy::ackModulate`'s sync and symbols peak-controlled by `robustPeakControl(Fsk16)`, the rule
+    every 16-FSK signal leaves by (the tones' analytic envelope overshoots by up to 29 % at symbol
+    boundaries; a real PA splatters them). The sync starts `kAckLeadSamples` (the lead-in) into
+    the audio: keyed at its not_before, nothing reaches the air earlier.
+  - `renderedAckSamples()`: lead-in, 72 symbols, tail (75,776). The ACK sender's key-down and the
+    burst sender's wait after a missed ACK use it.
+  - Two start samples (Codex on #131): link bounds the audio's start, rx's `AckReceiver` times the
+    sync and refines only a quarter symbol past its window. `ackSyncOfAudioStart` moves both ends
+    of link's window into rx's; `ackEndOfSync(sync)` is the ACK's end on the air (sync + 74,752),
+    not the sync plus the whole rendered length.
 
 The OFDM frame, the burst, the in-band filter and the TX job follow with their milestones.
 

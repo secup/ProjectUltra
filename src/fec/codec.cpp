@@ -107,6 +107,12 @@ const CodeSpec& Codec::spec() const {
     return state_->spec;
 }
 
+std::size_t Codec::systematicAirBits() const {
+    const std::size_t k = state_->spec.info_bits;
+    return static_cast<std::size_t>(std::ranges::count_if(
+        state_->tables.air_slot, [k](std::uint32_t slot) { return slot < k; }));
+}
+
 void Codec::encode(std::span<const std::uint8_t> info, std::span<std::uint8_t> air) const {
     const std::size_t k = state_->spec.info_bits;
     const std::span<std::uint8_t> bits(state_->code_bits);

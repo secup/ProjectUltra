@@ -140,12 +140,15 @@ whenever the chirp is found, at no air cost):
   mark}, so each burst's mark names its likely rung before anything decodes. Every ACK repeats the
   outstanding command until a member of this call decodes at the commanded rung; only then is it
   settled and may the receiver command again.
-- **The mark names the rung; e comes from it.** Mac measured the mark (#130): 0 misreads in 4,200
-  found chirps, AWGN, Good and Moderate at -14..-8 dB, and 0 false chirps in 30 min of noise; a
-  weak chirp is missed, not misread. So the ACK keys from the end of the rung the mark names: the
-  sender's own end, whether it applied the command or missed it.
-- **A mark alone settles nothing** (Codex on #123): a command settles on a member of this call
-  decoded at the commanded rung (its CRC is sealed with the call's key). One misread flipped mark
+- **The mark names the rung; e comes from it.** Mac measured the mark (#130, sync.md's per-cell
+  table): of 4,200 chirps sent (AWGN, Good and Moderate, -14..-8 dB, both orders), 3,905 found,
+  0 reversed and 0 extra: a one-sided 95 % bound of 0.077 % on a reversal, not a guarantee. A weak
+  chirp is missed, not misread; a stray sweep that would steal half of a real chirp loses to the
+  stronger of the competing pairs (Codex on #130). So the ACK keys from the end of the rung the
+  mark names: the sender's own end, whether it applied the command or missed it.
+- **A mark alone settles nothing** (Codex on #123): a command settles on a DATA member of this
+  call decoded at the commanded rung's shape (its CRC is sealed with the call's data key). A
+  control frame under the same chirp settles nothing (Codex on #130). One misread flipped mark
   then never strands the sender's real retries at the old mark.
 - **An up step nothing decoded at is commanded back** (Mac): a flipped mark with every member
   failed at a faster rung is taken on the mark's word, and the receiver commands the rung it last

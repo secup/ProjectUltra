@@ -21,7 +21,9 @@ namespace ultra::rx {
 void RobustReceiver::expectBurst(Candidate& candidate) const {
     candidate.member_shape = 0;
     candidate.burst_members = 1;
-    const std::optional<BurstExpectation>& burst = candidate.expected.burst;
+    const std::optional<BurstExpectation>& burst = candidate.chirp.order == sync::ChirpOrder::DownUp
+                                                       ? candidate.expected.down_up_burst
+                                                       : candidate.expected.burst;
     if (!burst) return;
     const auto found = std::ranges::find_if(
         shapes_, [&burst](const RobustShape& shape) { return sameShape(shape, burst->member); });
