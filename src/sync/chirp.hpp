@@ -1,8 +1,10 @@
 #pragma once
 
 // The dual chirp every robust frame and every burst anchor starts with: an up sweep, a gap, a down
-// sweep, a gap. The pair separates the CFO from the timing (docs/design/sync.md).
+// sweep, a gap, or the two sweeps the other way round. The pair separates the CFO from the timing,
+// and its order is one bit the receiver reads wherever it finds the chirp (docs/design/sync.md).
 
+#include <cstdint>
 #include <vector>
 
 #include "base/sample_time.hpp"
@@ -27,6 +29,10 @@ inline constexpr ChirpGeometry kWideChirp{
 inline constexpr ChirpGeometry kNarrowChirp{
     .low_hz = 1250.0, .high_hz = 1750.0, .sweep_s = 1.0, .gap_s = 0.1, .ramp_s = 0.01};
 
+// The dual chirp's sweep order: UpDown on every frame, DownUp a burst's mark (link: the sender's
+// rung epoch).
+enum class ChirpOrder : std::uint8_t { UpDown, DownUp };
+
 // The CFO range a dual chirp is searched over.
 inline constexpr double kMaxChirpCfoHz = 100.0;
 
@@ -38,7 +44,9 @@ SampleTime sweepSpacingSamples(const ChirpGeometry& geometry);
 // down from high_hz to low_hz.
 std::vector<dsp::Complex> chirpSweep(const ChirpGeometry& geometry, bool up);
 
-// [up][gap][down][gap], real, at a constant envelope of `amplitude` between the ramps.
-std::vector<float> dualChirp(const ChirpGeometry& geometry, double amplitude);
+// [up][gap][down][gap], or [down][gap][up][gap] for DownUp, real, at a constant envelope of
+// `amplitude` between the ramps.
+std::vector<float> dualChirp(const ChirpGeometry& geometry, double amplitude,
+                             ChirpOrder order = ChirpOrder::UpDown);
 
 }  // namespace ultra::sync

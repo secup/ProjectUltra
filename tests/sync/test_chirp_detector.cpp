@@ -1,7 +1,11 @@
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "base/units.hpp"
@@ -26,13 +30,17 @@ struct Air {
     double cfo_hz = 0.0;
     std::optional<sim::FadingProfile> fading = std::nullopt;
     std::uint64_t seed = 1;
+    ChirpOrder order = ChirpOrder::UpDown;
 };
+
+constexpr std::array<ChirpOrder, 2> kOrders{ChirpOrder::UpDown, ChirpOrder::DownUp};
 
 // A dual chirp kLead samples into the stream, through a simulated path and receiver, then enough
 // quiet for the detector to report it.
 std::vector<float> received(const Air& air) {
     std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead));
-    for (const bool up : {true, false}) {
+    const bool up_first = air.order == ChirpOrder::UpDown;
+    for (const bool up : {up_first, !up_first}) {
         for (const dsp::Complex& sample : chirpSweep(kWideChirp, up))
             analytic.push_back(kAmplitude * std::complex<double>(sample));
         analytic.resize(analytic.size() +
@@ -66,6 +74,70 @@ double startOf(const ChirpDetection& detection) {
     return static_cast<double>(detection.start) + detection.start_fraction;
 }
 
+// One sweep spacing of a stream: a sweep (up or down, at `level` of kAmplitude, starting `shift`
+// samples late) or nothing.
+struct Slot {
+    std::optional<bool> up;
+    double level = 1.0;
+    SampleTime shift = 0;
+};
+
+// Slots back to back from kLead, through a simulated path at `air`'s SNR and CFO, then quiet.
+std::vector<float> slotsReceived(const std::vector<Slot>& slots, const Air& air) {
+    const auto spacing = static_cast<std::size_t>(sweepSpacingSamples(kWideChirp));
+    std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead) +
+                                               (slots.size() + 4) * spacing);
+    for (std::size_t n = 0; n < slots.size(); ++n) {
+        const std::optional<bool> up = slots[n].up;
+        if (!up.has_value()) continue;
+        std::size_t at = static_cast<std::size_t>(kLead + slots[n].shift) + n * spacing;
+        for (const dsp::Complex& sample : chirpSweep(kWideChirp, up.value()))
+            analytic[at++] = kAmplitude * slots[n].level * std::complex<double>(sample);
+    }
+    const sim::Random random(air.seed);
+    sim::PathConfig path_config;
+    path_config.gain = sim::pathGainForSnr(air.snr_db, kAmplitude, kNoiseSigma);
+    path_config.dial_offset_hz = air.cfo_hz;
+    sim::Path path(path_config, random);
+    std::vector<float> audio(analytic.size());
+    path.process(analytic, audio);
+    sim::ReceiverConfig receiver_config;
+    receiver_config.noise_sigma = kNoiseSigma;
+    sim::Receiver receiver(receiver_config, random);
+    for (float& sample : audio)
+        sample = receiver.step(sample, false);
+    return audio;
+}
+
+// The detector fed in pieces of 1 to 6000 samples, then finished.
+std::vector<ChirpDetection> detectInPieces(const std::vector<float>& audio, std::uint64_t seed) {
+    ChirpDetector detector(kWideChirp, 1.0);
+    sim::Random random(seed);
+    std::vector<ChirpDetection> found;
+    for (std::size_t at = 0; at < audio.size();) {
+        const std::size_t piece =
+            std::min(audio.size() - at, 1 + static_cast<std::size_t>(random.uniform() * 6000.0));
+        detector.push(std::span(audio).subspan(at, piece), found);
+        at += piece;
+    }
+    detector.finish(found);
+    return found;
+}
+
+// Of ten chirps at 20 dB and -40 Hz on `profile`, how many are found once, in their order, with
+// a CFO within `bound` of the truth.
+int foundWithin(const sim::FadingProfile& profile, ChirpOrder order, double bound) {
+    int count = 0;
+    for (std::uint64_t seed = 1; seed <= 10; ++seed) {
+        const std::vector<ChirpDetection> found = detect(received(
+            {.snr_db = 20.0, .cfo_hz = -40.0, .fading = profile, .seed = seed, .order = order}));
+        const bool within = found.size() == 1 && found[0].order == order &&
+                            std::abs(found[0].cfo_hz + 40.0) <= bound;
+        count += within ? 1 : 0;
+    }
+    return count;
+}
+
 }  // namespace
 
 ULTRA_TEST(chirpThresholdFollowsTheFalseAlarmBudget) {
@@ -74,13 +146,45 @@ ULTRA_TEST(chirpThresholdFollowsTheFalseAlarmBudget) {
     CHECK_NEAR(ChirpDetector(kWideChirp, 10.0).threshold(), 16.0 - std::log(10.0), 0.05);
 }
 
+// Either sweep order: its first sweep's start, the CFO with its sign, and the order.
 ULTRA_TEST(chirpGivesTimingAndCfoAcrossTheRange) {
-    for (const double cfo : {-100.0, -37.5, 0.0, 7.3, 100.0}) {
-        const std::vector<ChirpDetection> found = detect(received({.cfo_hz = cfo}));
-        CHECK(found.size() == 1);
-        if (found.size() != 1) continue;
-        CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead), 0.1);
-        CHECK_NEAR(found[0].cfo_hz, cfo, 0.02);
+    for (const ChirpOrder order : kOrders) {
+        for (const double cfo : {-100.0, -37.5, 0.0, 7.3, 100.0}) {
+            const std::vector<ChirpDetection> found =
+                detect(received({.cfo_hz = cfo, .order = order}));
+            CHECK(found.size() == 1);
+            if (found.size() != 1) continue;
+            CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead), 0.1);
+            CHECK_NEAR(found[0].cfo_hz, cfo, 0.02);
+            CHECK(found[0].order == order);
+        }
+    }
+}
+
+// Chirps of both orders in turn, every transition between them (UpDown after UpDown, DownUp after
+// UpDown, DownUp after DownUp, UpDown after DownUp), 0 dB, a second of quiet between: each found
+// once, in order, with its own order, start and CFO.
+ULTRA_TEST(chirpsOfBothOrdersInOneStreamEachReadTheirOwn) {
+    constexpr std::array<ChirpOrder, 6> kSequence{ChirpOrder::UpDown, ChirpOrder::UpDown,
+                                                  ChirpOrder::DownUp, ChirpOrder::DownUp,
+                                                  ChirpOrder::UpDown, ChirpOrder::DownUp};
+    std::vector<float> stream;
+    std::vector<double> starts;
+    std::vector<ChirpOrder> orders;
+    for (std::uint64_t k = 0; k < kSequence.size(); ++k) {
+        const ChirpOrder order = kSequence[k];
+        const std::vector<float> one =
+            received({.snr_db = 0.0, .cfo_hz = -15.0, .seed = 40 + k, .order = order});
+        starts.push_back(static_cast<double>(stream.size()) + static_cast<double>(kLead));
+        orders.push_back(order);
+        stream.insert(stream.end(), one.begin(), one.end());
+    }
+    const std::vector<ChirpDetection> found = detect(stream);
+    CHECK(found.size() == starts.size());
+    for (std::size_t k = 0; k < std::min(found.size(), starts.size()); ++k) {
+        CHECK_NEAR(startOf(found[k]), starts[k], 3.0);
+        CHECK_NEAR(found[k].cfo_hz, -15.0, 0.3);
+        CHECK(found[k].order == orders[k]);
     }
 }
 
@@ -88,15 +192,18 @@ ULTRA_TEST(chirpIsFoundAtLowSnr) {
     // About the Cramer-Rao bound at -12 dB: 0.6 samples of timing, 0.06 Hz of CFO; five times
     // that, plus the parabola's bias.
     int missed = 0;
-    for (std::uint64_t seed = 1; seed <= 10; ++seed) {
-        const std::vector<ChirpDetection> found =
-            detect(received({.snr_db = -12.0, .cfo_hz = 23.0, .seed = seed}));
-        if (found.size() != 1) {
-            ++missed;
-            continue;
+    for (const ChirpOrder order : kOrders) {
+        for (std::uint64_t seed = 1; seed <= 10; ++seed) {
+            const std::vector<ChirpDetection> found =
+                detect(received({.snr_db = -12.0, .cfo_hz = 23.0, .seed = seed, .order = order}));
+            if (found.size() != 1) {
+                ++missed;
+                continue;
+            }
+            CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead), 3.0);
+            CHECK_NEAR(found[0].cfo_hz, 23.0, 0.3);
+            CHECK(found[0].order == order);
         }
-        CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead), 3.0);
-        CHECK_NEAR(found[0].cfo_hz, 23.0, 0.3);
     }
     CHECK(missed == 0);
 }
@@ -104,13 +211,15 @@ ULTRA_TEST(chirpIsFoundAtLowSnr) {
 // At -8 dB the first sidelobe (0.05 of the peak, 29 samples early) with the noise passed the
 // tenth on about 5 % of sweeps: a chirp 15 samples early with 1.5 Hz of CFO. Seed 2 did.
 ULTRA_TEST(aSidelobeIsNotTakenForAnEarlierPath) {
-    for (std::uint64_t seed = 1; seed <= 30; ++seed) {
-        const std::vector<ChirpDetection> found =
-            detect(received({.snr_db = -8.0, .cfo_hz = 23.0, .seed = seed}));
-        CHECK(found.size() == 1);
-        if (found.size() != 1) continue;
-        CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead), 3.0);
-        CHECK_NEAR(found[0].cfo_hz, 23.0, 0.3);
+    for (const ChirpOrder order : kOrders) {
+        for (std::uint64_t seed = 1; seed <= 30; ++seed) {
+            const std::vector<ChirpDetection> found =
+                detect(received({.snr_db = -8.0, .cfo_hz = 23.0, .seed = seed, .order = order}));
+            CHECK(found.size() == 1);
+            if (found.size() != 1) continue;
+            CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead), 3.0);
+            CHECK_NEAR(found[0].cfo_hz, 23.0, 0.3);
+        }
     }
 }
 
@@ -143,15 +252,56 @@ ULTRA_TEST(chirpCfoStaysInsideThePhantomBound) {
     for (const sim::FadingProfile profile : {sim::kItuModerate, sim::kItuPoor}) {
         const double bound =
             profile.delay_s * kWideChirp.sweepRateHzPerS() / 2.0 + profile.spread_hz;
-        int found_count = 0;
-        for (std::uint64_t seed = 1; seed <= 10; ++seed) {
-            const std::vector<ChirpDetection> found = detect(
-                received({.snr_db = 20.0, .cfo_hz = -40.0, .fading = profile, .seed = seed}));
+        for (const ChirpOrder order : kOrders)
+            CHECK(foundWithin(profile, order, bound) == 10);
+    }
+}
+
+// Codex on #130: a stray sweep one spacing before a chirp, of the kind its second sweep is, could
+// pair with the chirp's first sweep and leave its second alone, a chirp of the other order 0.6 s
+// early. Pairs compete for a sweep and the stronger takes it: the chirp alone is found, in its
+// order and at its start, for both orders, whole or fed in pieces; a lone sweep is no chirp.
+ULTRA_TEST(aStraySweepBeforeAChirpDoesNotTakeItsFirstSweep) {
+    const auto spacing = static_cast<double>(sweepSpacingSamples(kWideChirp));
+    for (const ChirpOrder order : kOrders) {
+        const bool up_first = order == ChirpOrder::UpDown;
+        const std::vector<float> audio =
+            slotsReceived({{.up = !up_first, .level = 0.3}, {.up = up_first}, {.up = !up_first}},
+                          {.snr_db = 10.0, .cfo_hz = 20.0});
+        for (const bool pieces : {false, true}) {
+            std::vector<ChirpDetection> found = detect(audio);
+            if (pieces) found = detectInPieces(audio, 5);
+            CHECK(found.size() == 1);
             if (found.size() != 1) continue;
-            ++found_count;
-            CHECK(std::abs(found[0].cfo_hz + 40.0) <= bound);
+            CHECK(found[0].order == order);
+            CHECK_NEAR(startOf(found[0]), static_cast<double>(kLead) + spacing, 2.0);
         }
-        CHECK(found_count == 10);
+    }
+    for (const bool up : {true, false})
+        CHECK(detectInPieces(slotsReceived({{.up = up}}, {.snr_db = 10.0}), 7).empty());
+}
+
+// At either end of the CFO range, with the strongest path moving 48 samples (1 ms) between the
+// sweeps (Codex on #130: at +-100 Hz the spacing gate had no margin for it): found, in its order.
+ULTRA_TEST(aChirpAtTheCfoRangesEdgeSurvivesAPathSwitch) {
+    struct Edge {
+        ChirpOrder order;
+        double cfo_hz;
+        SampleTime shift;
+    };
+    std::vector<Edge> edges;
+    for (const ChirpOrder order : kOrders)
+        for (const double cfo_hz : {-kMaxChirpCfoHz, kMaxChirpCfoHz})
+            for (const SampleTime shift : {SampleTime{-48}, SampleTime{48}})
+                edges.push_back({order, cfo_hz, shift});
+    for (const Edge& edge : edges) {
+        const bool up_first = edge.order == ChirpOrder::UpDown;
+        const std::vector<ChirpDetection> found =
+            detectInPieces(slotsReceived({{.up = up_first}, {.up = !up_first, .shift = edge.shift}},
+                                         {.snr_db = 10.0, .cfo_hz = edge.cfo_hz}),
+                           11);
+        CHECK(found.size() == 1);
+        if (found.size() == 1) CHECK(found[0].order == edge.order);
     }
 }
 
