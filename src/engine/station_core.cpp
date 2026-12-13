@@ -151,28 +151,8 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     if (data_generation) noteEvidence(calls->lastPeerStart());
 }
 
-// One control step: key-down reports, commands, the receiver's results in their order (an event
-// before the progress that covers it), then the acceptance from `from` and the jobs due to key by
-// `take_until`.
-void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
-                                    SampleTime take_until) {
-    step_from = from;
-    audio::KeyDownReport report{};
-    while (playout.takeReport(report)) {
-        assert(!keyed.empty());
-        const KeyedJob job = keyed.front();
-        keyed.pop_front();
-        if (job.kind == KeyedJob::Kind::Control)
-            calls->sent(session::Sent{report.frame_end, report.hears_again});
-        else {
-            releaseTeardown(job, report);
-            reportData(job, report, from);
-        }
-        StationEvent sent_event{};
-        sent_event.kind = StationEventKind::FrameSent;
-        sent_event.at = report.frame_end;
-        emit(sent_event);
-    }
+// The operator's commands, in their order.
+void StationCore::Impl::takeCommands() {
     Command command;
     while (commands.tryPop(command)) {
         switch (command.kind) {
@@ -191,6 +171,16 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
                 break;
         }
     }
+}
+
+// One control step: key-down reports, commands, the receiver's results in their order (an event
+// before the progress that covers it), then the acceptance from `from` and the jobs due to key by
+// `take_until`.
+void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
+                                    SampleTime take_until) {
+    step_from = from;
+    takeReports(from);
+    takeCommands();
     // A hang-up or call just carried out ends the exchange: nothing after it reaches its data.
     dropStaleData();
     for (const RxItem& item : batch) {

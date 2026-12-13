@@ -132,9 +132,10 @@ void StationCore::Impl::dropStaleData() {
 
 // The transfer's end (FileSent, TransferFailed), named for its own peer: the call ends, once the
 // peer hears again. (A received file keeps the call: a lost final ACK's resend is answered again.)
-void StationCore::Impl::endTransfer(StationEventKind kind, SampleTime at) {
+void StationCore::Impl::endTransfer(StationEventKind kind, SampleTime at, TransferEnd why) {
     StationEvent event{};
     event.kind = kind;
+    event.transfer_end = why;
     event.at = at;
     event.peer = data_peer;
     emit(event);
@@ -159,6 +160,26 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
     // The burst on the air ends we know not when: its report sets the Disconnect's time.
     if (hold) calls->retimeDisconnect(kHeld);
     dropStaleData();
+}
+
+// The key-downs Playout reported: each to its owner (session or the data sender), then FrameSent.
+void StationCore::Impl::takeReports(SampleTime from) {
+    audio::KeyDownReport report{};
+    while (playout.takeReport(report)) {
+        assert(!keyed.empty());
+        const KeyedJob job = keyed.front();
+        keyed.pop_front();
+        if (job.kind == KeyedJob::Kind::Control)
+            calls->sent(session::Sent{report.frame_end, report.hears_again});
+        else {
+            releaseTeardown(job, report);
+            reportData(job, report, from);
+        }
+        StationEvent sent_event{};
+        sent_event.kind = StationEventKind::FrameSent;
+        sent_event.at = report.frame_end;
+        emit(sent_event);
+    }
 }
 
 // The held burst's report: the Disconnect waits for its latest possible answer's end, plus the
@@ -215,7 +236,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         file_received = true;
         flushFiles(at);
     } else if (status == link::FileAssembler::Status::Corrupt) {
-        endTransfer(StationEventKind::TransferFailed, at);
+        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::FileCorrupt);
     }
 }
 
@@ -264,7 +285,8 @@ bool StationCore::Impl::senderEnded(SampleTime at) {
         return true;
     }
     if (!data_tx->failed()) return false;
-    endTransfer(StationEventKind::TransferFailed, at);
+    endTransfer(StationEventKind::TransferFailed, at,
+                data_tx->withoutProgress() ? TransferEnd::NoProgress : TransferEnd::SendsSpent);
     return true;
 }
 
@@ -331,7 +353,7 @@ void StationCore::Impl::checkLinkLost(SampleTime decided_through) {
 // the answerer cannot tell from the handshake whether a file was meant).
 void StationCore::Impl::linkLost(SampleTime at) {
     if (data_tx || (data_rx && data_heard && !file_received)) {
-        endTransfer(StationEventKind::TransferFailed, at);
+        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::LinkLost);
         return;
     }
     hangUpCall(false);

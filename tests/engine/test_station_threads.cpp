@@ -253,7 +253,8 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     CHECK(end_a.acks_answered >= 1);
     // B's call ended on A's Disconnect, not its own link-lost timer (Codex on 17eab98a): within
     // seconds of the FileSent (the cards run one clock), far inside the 180 s of silence.
-    CHECK(end_b.down_at > end_a.file_sent_at && end_b.down_at < end_a.file_sent_at + 20 * 48000);
+    CHECK(end_b.down_at > end_a.file_sent_at &&
+          end_b.down_at < end_a.file_sent_at + SampleTime{20} * 48000);
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
     CHECK(a.core.droppedSamples() == 0 && b.core.droppedSamples() == 0);

@@ -57,6 +57,11 @@ class DataSender {
 
     bool done() const { return arq_.done(); }
     bool failed() const { return arq_.failed(); }
+    // Failed on no progress (rather than a frame's sends spent): ArqSender fails on it the moment
+    // the count reaches its bound, and on spent sends only at a later plan.
+    bool withoutProgress() const {
+        return arq_.burstsWithoutProgress() >= link::kMaxBurstsWithoutProgress;
+    }
     std::uint16_t base() const { return arq_.base(); }
 
    private:

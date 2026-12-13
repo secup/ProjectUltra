@@ -49,6 +49,22 @@ int list() {
     return 0;
 }
 
+const char* endName(engine::TransferEnd end) {
+    switch (end) {
+        case engine::TransferEnd::None:
+            return "none";
+        case engine::TransferEnd::SendsSpent:
+            return "sends spent";
+        case engine::TransferEnd::NoProgress:
+            return "no progress";
+        case engine::TransferEnd::LinkLost:
+            return "link lost";
+        case engine::TransferEnd::FileCorrupt:
+            return "file corrupt";
+    }
+    return "?";
+}
+
 const char* kindName(engine::StationEventKind kind) {
     switch (kind) {
         case engine::StationEventKind::Calling:
@@ -95,6 +111,8 @@ struct Watch {
                       << event.evidence.channel_snr_db << " dB, CFO " << event.evidence.cfo_hz
                       << " Hz";
         }
+        if (event.kind == Kind::TransferFailed)
+            std::cout << " (" << endName(event.transfer_end) << ")";
         std::cout << "\n" << std::flush;
         connected =
             event.kind == Kind::Connected || (connected && event.kind != Kind::Disconnected);

@@ -103,7 +103,7 @@ struct StationCore::Impl {
     // The data path (station_data.cpp).
     void installSetups(SampleTime from);
     void dropStaleData();
-    void endTransfer(StationEventKind kind, SampleTime at);
+    void endTransfer(StationEventKind kind, SampleTime at, TransferEnd why = TransferEnd::None);
     void deliverData(const rx::RxEvent& event, SampleTime at);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     bool senderEnded(SampleTime at);
@@ -118,6 +118,8 @@ struct StationCore::Impl {
     void noteEvidence(SampleTime air);
     void hangUpCall(bool operator_command);
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
+    void takeReports(SampleTime from);
+    void takeCommands();
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;

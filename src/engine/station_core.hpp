@@ -65,6 +65,16 @@ enum class StationEventKind : std::uint8_t {
     AckHeard,
 };
 
+// Why a transfer failed (TransferFailed's transfer_end; None on every other event), each end its
+// own: a sweep classifies on it rather than on event timings.
+enum class TransferEnd : std::uint8_t {
+    None,
+    SendsSpent,  // the sender: a frame went kMaxSends times unacknowledged (link's ArqSender)
+    NoProgress,  // the sender: kMaxBurstsWithoutProgress answered bursts, no frame newly acked
+    LinkLost,    // either end: nothing from the peer for kLinkLostSamples (signal starts, strict >)
+    FileCorrupt,  // the receiver: the assembled file failed its check
+};
+
 struct StationEvent {
     StationEventKind kind;
     SampleTime at;           // on this station's clock
@@ -74,7 +84,8 @@ struct StationEvent {
     rx::RxEventKind frame_kind;
     Modulation modulation;
     rx::FrameEvidence evidence;
-    bool ack_answered;  // AckHeard's
+    bool ack_answered;         // AckHeard's
+    TransferEnd transfer_end;  // TransferFailed's
 };
 
 // How late after its not_before this station's answer can start its chirp on the air, at worst,
