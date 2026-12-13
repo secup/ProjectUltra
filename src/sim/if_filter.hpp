@@ -22,9 +22,19 @@ struct IfFilterConfig {
 // A radio filter's ultimate rejection: 60-80 dB.
 inline constexpr double kIfStopbandDb = 60.0;
 
+// A filter the designer can build: finite edges, the lower skirt above 0 Hz, the passband wider
+// than one transition, and the upper skirt ending below the Nyquist frequency.
+bool isValid(const IfFilterConfig& config, double sample_rate_hz);
+
 // The filter's taps: odd length, symmetric (real), the length grown until the measured response
-// keeps the promise above.
+// keeps the promise above (up to twice the Kaiser estimate; ifFilterKeepsItsPromise says whether
+// it did). The config must be valid.
 std::vector<dsp::Complex> ifFilterTaps(const IfFilterConfig& config, double sample_rate_hz);
+
+// Whether the taps' response keeps the promise above: ifFilterWorstError within
+// 10^(-kIfStopbandDb / 20).
+bool ifFilterKeepsItsPromise(const std::vector<dsp::Complex>& taps, const IfFilterConfig& config,
+                             double sample_rate_hz);
 
 // The worst deviation of the taps' response from the promise: |H| - 1 in the passband, |H| in the
 // stopbands. Exposed for tests.

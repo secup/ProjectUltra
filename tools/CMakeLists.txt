@@ -45,9 +45,19 @@ add_test(NAME ofdm_fer_refuses_an_unknown_noise COMMAND ofdm_fer --rung 5 --snr-
                                                    --noise measured)
 add_test(NAME ofdm_fer_refuses_a_reversed_filter COMMAND ofdm_fer --rung 5 --snr-db 12
                                                      --if-filter 2700,300)
+add_test(NAME ofdm_fer_refuses_a_filter_to_0_hz COMMAND ofdm_fer --rung 5 --snr-db 12
+                                                    --if-filter 0,2700)
+add_test(NAME ofdm_fer_refuses_a_filter_narrower_than_its_skirts
+         COMMAND ofdm_fer --rung 5 --snr-db 12 --if-filter 1250,1300)
+add_test(NAME ofdm_fer_refuses_a_filter_past_nyquist COMMAND ofdm_fer --rung 5 --snr-db 12
+                                                         --if-filter 300,23990)
+add_test(NAME ofdm_fer_refuses_an_snr_past_its_range COMMAND ofdm_fer --rung 5 --snr-db 500)
 # Every refusal is the command line's (exit 2, the usage line), not a failure inside a run.
 set_tests_properties(ofdm_fer_refuses_a_robust_rung ofdm_fer_refuses_pilot_spacing_1
                      ofdm_fer_refuses_an_unknown_noise ofdm_fer_refuses_a_reversed_filter
+                     ofdm_fer_refuses_a_filter_to_0_hz
+                     ofdm_fer_refuses_a_filter_narrower_than_its_skirts
+                     ofdm_fer_refuses_a_filter_past_nyquist ofdm_fer_refuses_an_snr_past_its_range
                      PROPERTIES PASS_REGULAR_EXPRESSION "usage: ofdm_fer" TIMEOUT 10)
 # The frame's own LTS noise reading decodes the smoke's frames too.
 add_test(NAME ofdm_fer_read_noise COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8

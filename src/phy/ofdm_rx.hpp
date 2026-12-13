@@ -81,7 +81,9 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
 // (circular binary segmentation: the likeliest run of carriers unlike the rest of a piece is cut
 // out when flat noise would give its share with probability under kNoiseTail each side,
 // Bonferroni over the piece's runs): the whole band when the noise is flat, the passband apart
-// from an IF filter's skirts, one carrier under a carrier of QRM. lts must be heard.
+// from an IF filter's skirts, one carrier under a carrier of QRM. Empty when the pair was not
+// heard or its difference cannot be read (a reading not finite or negative, or a sum that is not
+// finite): the frame has no noise reading, which is not a reading of zero (digital silence is).
 std::vector<double> noisePerCarrier(const LtsReading& lts);
 
 // Two-sided 0.27 % (kResidualSignificance's convention): a share of a part's noise sum this

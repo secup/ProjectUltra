@@ -121,26 +121,37 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 ```
 
 - One markdown row per rung and SNR (per-carrier Es/N0): frames decoded, the FER and its 95 %
-  Wilson interval, the mean turbo iterations, and v1's measured 50 % point on wideband ITU Good
-  where v1 has one (its in-band SNR + 0.35 dB).
+  Wilson interval, the mean turbo iterations, v1's measured 50 % point on wideband ITU Good
+  where v1 has one (its in-band SNR + 0.35 dB), the dial and the first frame's seed. Every input
+  is printed as given (SNR, filter edges and dial unrounded), so a row can be run again.
 - The frame is v1's production size: 2592 data cells at every modulation (QPSK 8 x 648 air bits,
   8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole bytes.
 - `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
   resolves); `channel`: the profile's own. `--pilot-spacing 0` is the
   geometry's own (`phy::pilotSpacing(geometry, rung)`: 8 wideband, 6 at 500 Hz); 1 is refused.
 - `--noise`: what the estimate and the soft bits take as each carrier's noise. `truth` (the
-  default): the noise and the Doppler's ICI the channel put there, through the IF filter's
-  power response; `read`: the frame's own LTS reading (`phy::noisePerCarrier`); `flat`: the LTS
-  difference's mean over the band, one noise for every carrier.
+  default): the noise and the Doppler's ICI the channel put there, times the IF filter's power
+  response at the carrier as received (its frequency plus the dial). Behind a filter that is a
+  model reference, not the noise in the FFT bin: a bin integrates the filtered spectrum, so the
+  passband's noise leaks into a cut carrier's bin. `read`: the frame's own LTS reading
+  (`phy::noisePerCarrier`); `flat`: the LTS difference's mean over the band, one noise for every
+  carrier. A frame whose LTS pair was not heard, or whose difference gives no reading, is lost.
 - `--if-filter LOW,HIGH`: the receiving radio's IF filter, its -6 dB edges in Hz
-  (`sim::IfFilterConfig`, 100 Hz skirts); the frame is read past its delay.
-- What it leaves out, so a row is the decode chain's ceiling, not the link's: sync (the dial is
-  removed exactly and the frame's timing is known, the window at the centre of the CP the design
-  channel leaves free) and tx's peak control; with `--noise truth`, rx's noise reading too.
+  (`sim::IfFilterConfig`, 100 Hz skirts); the frame is read past its delay. Refused unless the
+  designer can build it (`sim::isValid`: the lower skirt above 0 Hz, the passband wider than one
+  skirt, the upper skirt below the Nyquist frequency) and its taps keep the design's promise
+  (`sim::ifFilterKeepsItsPromise`), before any worker starts. `--snr-db` takes -60 to 120 dB.
+- What it leaves out, so a row is a controlled decoder comparison, the decode chain's ceiling,
+  not the link's: sync (the dial is removed exactly, and the frame's start, the IF filter's
+  latency and the stride are known, the window at the centre of the CP the design channel leaves
+  free) and tx's peak control; a decode is judged by the true bits; with `--noise truth`, rx's
+  noise reading too.
 - `--require-fer F` exits 3 when a row's FER is F or more; a malformed command line exits 2.
-- **In CI**: QPSK R1/2 at 12 dB on Good decodes all 8 frames over two jobs; a robust rung and a
-  pilot spacing of 1 are refused on the command line; spacings 0, 2 and 32 run; a row reports
-  the geometry's own d (8, 6) and an explicit one.
+- **In CI**: QPSK R1/2 at 12 dB on Good decodes all 8 frames over two jobs, with the true noise
+  and with the frame's own reading; refused on the command line (the usage line, exit 2): a
+  robust rung, a pilot spacing of 1, an unknown noise, a reversed filter, a filter from 0 Hz, one
+  narrower than its skirts, one past the Nyquist frequency, an SNR of 500 dB; spacings 0, 2 and
+  32 run; a row reports the geometry's own d (8, 6) and an explicit one.
 
 ## connect_sweep
 

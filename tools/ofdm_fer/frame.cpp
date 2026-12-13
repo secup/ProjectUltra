@@ -40,14 +40,17 @@ bool sameInfo(std::span<const std::uint8_t> info, const void* context) {
     return std::equal(info.begin(), info.end(), expected->info->begin(), expected->info->end());
 }
 
-// The IF filter's power response at each carrier, from its taps (1 without a filter).
+// The IF filter's power response at each carrier as received, from its taps (1 without a
+// filter): a model of what the filter leaves of the noise in the carrier's bin.
 std::vector<double> filterPower(const FrameSetup& setup) {
     const phy::OfdmGeometry& g = setup.geometry;
     std::vector<double> power(g.carriers, 1.0);
     if (!setup.if_filter) return power;
     const std::vector<dsp::Complex> taps = sim::ifFilterTaps(*setup.if_filter, kSampleRateHz);
     for (std::size_t k = 0; k < g.carriers; ++k) {
-        const double f = static_cast<double>(phy::carrierBin(g, k)) * phy::carrierSpacingHz(g);
+        // The carrier reaches the IF filter at its frequency plus the dial offset.
+        const double f =
+            static_cast<double>(phy::carrierBin(g, k)) * phy::carrierSpacingHz(g) + setup.dial_hz;
         std::complex<double> response = 0.0;
         for (std::size_t n = 0; n < taps.size(); ++n)
             response += static_cast<double>(taps[n].real()) *
@@ -154,8 +157,11 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
             return phy::noisePerCarrier(lts);
         case NoiseSource::Flat: {
             double sum = 0.0;
-            for (const double d : lts.difference)
+            for (const double d : lts.difference) {
+                if (!std::isfinite(d) || d < 0.0) return {};
                 sum += d;
+            }
+            if (lts.difference.empty() || !std::isfinite(sum)) return {};
             return std::vector<double>(lts.difference.size(),
                                        sum / static_cast<double>(lts.difference.size()));
         }
@@ -186,8 +192,11 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     state_->front_end.read(grid, received.analytic,
                            phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
     const phy::LtsReading lts = phy::readLts(cells, tables.lts, grid.stride);
+    // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
+    if (!lts.heard) return {.decoded = false, .iterations = 0};
     const std::vector<double> noise =
         noiseOf(setup_, state_->filter_power, lts, received.noise_per_bin);
+    if (noise.size() != g.carriers) return {.decoded = false, .iterations = 0};
     phy::ChannelEstimate estimate;
     phy::estimateChannel(
         tables, cells, {.lts = &lts, .noise = noise, .prior = setup_.prior, .stride = grid.stride},

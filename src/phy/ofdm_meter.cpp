@@ -87,23 +87,40 @@ std::optional<Segment> significantRun(const std::vector<double>& prefix, Segment
             consider(prefix, part, {first, last}, at_end ? split : inner);
         }
     }
+    // A family with no run scored (n < 3 has no inner run) has no tail.
+    const auto found = [](const Candidate& c) { return c.run.last > c.run.first; };
     const auto count = static_cast<double>(n);
     const double split_tail =
-        tailOverAllowance(prefix, part, split, kNoiseTail / 2.0 / (count - 1.0));
+        found(split) ? tailOverAllowance(prefix, part, split, kNoiseTail / 2.0 / (count - 1.0))
+                     : std::numeric_limits<double>::infinity();
     const double inner_tail =
-        n < 3 ? std::numeric_limits<double>::infinity()
-              : tailOverAllowance(prefix, part, inner,
-                                  kNoiseTail / 2.0 / ((count - 1.0) * (count - 2.0) / 2.0));
-    if (std::min(split_tail, inner_tail) >= 1.0) return std::nullopt;
+        found(inner) ? tailOverAllowance(prefix, part, inner,
+                                         kNoiseTail / 2.0 / ((count - 1.0) * (count - 2.0) / 2.0))
+                     : std::numeric_limits<double>::infinity();
+    if (!(std::min(split_tail, inner_tail) < 1.0)) return std::nullopt;
+    // A cut run is never empty nor the whole part, so every piece is smaller than its part and a
+    // band of N carriers is read in at most 2N - 1 pieces.
     return split_tail <= inner_tail ? split.run : inner.run;
+}
+
+// A difference noise can be read from: one per carrier, each finite and not negative, their sum
+// finite.
+bool readable(const LtsReading& lts) {
+    if (!lts.heard || lts.difference.empty()) return false;
+    double sum = 0.0;
+    for (const double d : lts.difference) {
+        if (!std::isfinite(d) || d < 0.0) return false;
+        sum += d;
+    }
+    return std::isfinite(sum);
 }
 
 }  // namespace
 
 std::vector<double> noisePerCarrier(const LtsReading& lts) {
+    if (!readable(lts)) return {};
     const std::vector<double>& raw = lts.difference;
     const std::size_t carriers = raw.size();
-    assert(lts.heard && carriers > 0);
     std::vector<double> prefix(carriers + 1, 0.0);
     for (std::size_t k = 0; k < carriers; ++k)
         prefix[k + 1] = prefix[k] + raw[k];
@@ -116,6 +133,7 @@ std::vector<double> noisePerCarrier(const LtsReading& lts) {
         const Segment segment = pending.back();
         pending.pop_back();
         if (const std::optional<Segment> run = significantRun(prefix, segment)) {
+            assert(run->last > run->first && run->last - run->first < segment.last - segment.first);
             for (const Segment piece :
                  {Segment{segment.first, run->first}, *run, Segment{run->last, segment.last}})
                 if (piece.last > piece.first) pending.push_back(piece);

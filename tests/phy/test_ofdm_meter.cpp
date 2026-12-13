@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <utility>
 #include <vector>
 
 #include "check.hpp"
@@ -165,13 +167,53 @@ ULTRA_TEST(aFiltersStopbandsAreReadOnTheirOwn) {
     }
 }
 
-// Digital silence reads zero noise, not NaN.
+// Digital silence reads zero noise, not NaN: 59 zeros, every one read.
 ULTRA_TEST(silenceReadsZero) {
     LtsReading lts;
     lts.heard = true;
     lts.difference.assign(59, 0.0);
-    for (const double noise : noisePerCarrier(lts))
-        CHECK(noise == 0.0);
+    const std::vector<double> noise = noisePerCarrier(lts);
+    CHECK(noise.size() == 59);
+    for (const double n : noise)
+        CHECK(n == 0.0);
+}
+
+// A reading noise cannot come from gives no reading (empty), in a release build as in a debug one
+// and in bounded time: an unheard pair; one reading +infinity, NaN or negative; a sum past the
+// largest double. A part of zeros among noise, and readings at the extremes of the doubles, are
+// read.
+ULTRA_TEST(aMalformedDifferenceGivesNoReading) {
+    const auto read = [](bool heard, std::vector<double> difference) {
+        LtsReading lts;
+        lts.heard = heard;
+        lts.difference = std::move(difference);
+        return noisePerCarrier(lts);
+    };
+    const std::vector<double> band(21, 1.0);
+    CHECK(read(false, band).empty());
+    CHECK(read(true, {}).empty());
+    for (const double bad : {std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::quiet_NaN(), -1.0, -0.0 - 1e-300}) {
+        for (const std::size_t at : {std::size_t{0}, std::size_t{10}, std::size_t{20}}) {
+            std::vector<double> broken = band;
+            broken[at] = bad;
+            CHECK(read(true, broken).empty());
+        }
+    }
+    CHECK(read(true, std::vector<double>(59, 0.6 * std::numeric_limits<double>::max())).empty());
+    std::vector<double> holed = band;
+    std::fill(holed.begin() + 5, holed.begin() + 9, 0.0);
+    const std::vector<double> holes = read(true, holed);
+    CHECK(holes.size() == 21);
+    for (std::size_t k = 0; k < holes.size(); ++k)
+        CHECK(std::isfinite(holes[k]) && holes[k] >= 0.0);
+    for (const double extreme :
+         {std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::max() / 100.0}) {
+        const std::vector<double> noise = read(true, std::vector<double>(59, extreme));
+        CHECK(noise.size() == 59);
+        for (const double n : noise)
+            CHECK(std::abs(n / extreme - 1.0) < 1e-12);
+    }
 }
 
 }  // namespace ultra::phy

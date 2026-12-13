@@ -53,9 +53,22 @@ double ifFilterWorstError(const std::vector<dsp::Complex>& taps, const IfFilterC
     return worst;
 }
 
+bool isValid(const IfFilterConfig& config, double sample_rate_hz) {
+    const double half = config.transition_hz / 2.0;
+    return std::isfinite(config.low_hz) && std::isfinite(config.high_hz) &&
+           std::isfinite(config.transition_hz) && config.transition_hz > 0.0 &&
+           config.low_hz - half > 0.0 && config.high_hz - config.low_hz > config.transition_hz &&
+           config.high_hz + half < sample_rate_hz / 2.0;
+}
+
+bool ifFilterKeepsItsPromise(const std::vector<dsp::Complex>& taps, const IfFilterConfig& config,
+                             double sample_rate_hz) {
+    return ifFilterWorstError(taps, config, sample_rate_hz) <=
+           std::pow(10.0, -kIfStopbandDb / 20.0);
+}
+
 std::vector<dsp::Complex> ifFilterTaps(const IfFilterConfig& config, double sample_rate_hz) {
-    assert(config.transition_hz > 0.0 && config.low_hz - config.transition_hz / 2.0 > 0.0);
-    assert(config.high_hz - config.low_hz > config.transition_hz);
+    assert(isValid(config, sample_rate_hz));
     const double beta = dsp::kaiserBeta(kIfStopbandDb);
     const double limit_error = std::pow(10.0, -kIfStopbandDb / 20.0);
     const double estimate =
