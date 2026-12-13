@@ -1,0 +1,147 @@
+#include "engine/data_receiver.hpp"
+
+#include <cassert>
+#include <cmath>
+#include <utility>
+
+#include "engine/data_geometry.hpp"
+#include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
+
+namespace ultra::engine {
+
+namespace {
+
+constexpr std::size_t kDataBlockBytes = rx::kDataInfoBits / 8;
+
+// The robust rung whose data shape the event was read at.
+std::optional<RungCode> rungOfShape(const rx::RxEvent& event) {
+    for (const RungCode rung : robustDataRungs())
+        if (rx::sameShape({.modulation = event.modulation, .code = event.code},
+                          rx::robustDataShape(*rungOfCode(rung))))
+            return rung;
+    return std::nullopt;
+}
+
+}  // namespace
+
+DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me)
+    : control_key_(wire::pairKey(setup.peer, me)),
+      data_key_(wire::dataKey(wire::pairKey(setup.peer, me), setup.seq)),
+      ack_key_(wire::ackKey(wire::pairKey(me, setup.peer), setup.seq)),
+      timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
+      // The sender's burst in this station's samples: its nominal length converted once with the
+      // clock ratio rx captured at its chirp, rounded to the nearest sample (engine.md; Codex on
+      // f81feaf5: nominal was off 160 samples on a full rung-3 burst at 200 ppm).
+      commander_(setup.first_rung,
+                 [this](RungCode rung) {
+                     return static_cast<SampleTime>(std::llround(
+                         static_cast<double>(fullBurstSamples(rung)) * burst_clock_ratio_));
+                 }),
+      rate_(setup.first_rung,
+            // rate runs here, at the ACK sender: the peer sends the data.
+            [timing = timing_](RungCode rung) {
+                return fullRateBps(rung, timing.peer_deaf_after, timing.my_deaf_after);
+            }) {
+    assert(setup.role == session::CallRole::Answerer);
+}
+
+bool DataReceiver::isData(const rx::RxEvent& event) {
+    return event.code.info_bits == rx::kDataInfoBits;
+}
+
+DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_latency) {
+    assert(isData(event));
+    DataOutcome outcome;
+    // rx closes every burst it opens with one `last`; another chirp before it is a burst rx gave
+    // up, never answered.
+    if (!burst_.empty() && burst_.front().evidence.start != event.evidence.start) {
+        burst_.clear();
+        refused_.clear();
+    }
+    bool refused = false;
+    if (event.kind == rx::RxEventKind::FrameDecoded && event.info.size() == kDataBlockBytes) {
+        std::vector<std::uint8_t> content(wire::contentBytes(kDataBlockBytes));
+        wire::openInfoBlock(event.info, content);
+        const std::optional<wire::DataFrame> frame = wire::parseData(content);
+        refused = !frame || frame->header.move_epoch != arq_.epoch();
+        if (!refused) {
+            // A duplicate is still this call's DATA at this rung.
+            (void)arq_.receive(frame->header.seq, frame->payload);
+            outcome.evidence = true;
+            for (const std::vector<std::uint8_t>& payload : arq_.takeDelivered())
+                file_.add(payload);
+        }
+    }
+    burst_.push_back(event);
+    refused_.push_back(refused);
+    if (event.last) {
+        const auto before = marks();
+        outcome.ack = close(input_latency);
+        outcome.expectation_changed = marks() != before;
+    }
+    return outcome;
+}
+
+std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
+    const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
+    const std::vector<bool> refused = std::exchange(refused_, {});
+    const std::optional<RungCode> read_at = rungOfShape(events.front());
+    if (!read_at) return std::nullopt;
+    bool decoded = false;
+    for (std::size_t i = 0; i < events.size(); ++i)
+        decoded = decoded || (events[i].kind == rx::RxEventKind::FrameDecoded && !refused[i]);
+    const rx::FrameEvidence& chirp = events.front().evidence;
+    burst_clock_ratio_ = chirp.clock_ratio;
+    const std::optional<SampleTime> end =
+        commander_.burst(chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp,
+                         decoded ? read_at : std::nullopt);
+    // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of
+    // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
+    // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
+    if (!end) return std::nullopt;
+    // rate weighs the burst at the rung its events were read at, not the commander's (Mac on #141).
+    std::vector<rate::FrameReading> readings;
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        std::optional<rate::FrameReading> reading = rate::readingOf(events[i], *read_at);
+        if (!reading) continue;
+        reading->decoded = reading->decoded && !refused[i];
+        readings.push_back(*reading);
+    }
+    commander_.want(rate_.burst(*read_at, readings));
+    link::AckPlan plan =
+        link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
+    if (closing_) plan.word.type = wire::AckType::Close;
+    return AckJob{.word = plan.word, .key = ack_key_, .not_before = plan.not_before};
+}
+
+std::pair<std::optional<RungCode>, std::optional<RungCode>> DataReceiver::marks() const {
+    return {commander_.rungFor(false), commander_.rungFor(true)};
+}
+
+rx::Expectation DataReceiver::expectation() const {
+    rx::Expectation expected;
+    const std::uint32_t control = control_key_;
+    const std::uint32_t data = data_key_;
+    expected.accepts = [control, data](std::span<const std::uint8_t> info) {
+        return info.size() == kDataBlockBytes ? wire::infoBlockAccepts(info, &data)
+                                              : wire::infoBlockAccepts(info, &control);
+    };
+    if (const std::optional<RungCode> up = commander_.rungFor(false))
+        expected.burst = burstExpectation(*up);
+    if (const std::optional<RungCode> down = commander_.rungFor(true))
+        expected.down_up_burst = burstExpectation(*down);
+    for (const RungCode rung : robustDataRungs())
+        expected.other_bursts.push_back(burstExpectation(rung));
+    return expected;
+}
+
+SampleTime DataReceiver::openBurstAnswerBound(SampleTime input_latency) const {
+    if (burst_.empty()) return 0;
+    const SampleTime start = burst_.front().evidence.start - input_latency;
+    return link::replyNotBefore(start + kMaxBurstSamples, timing_.peer_deaf_after);
+}
+
+}  // namespace ultra::engine

@@ -221,8 +221,9 @@ station_live --self-test
   and exits 1.
 - **The end.** It stops answering (`StationCore::takeCalls(false)`), hangs up, and waits up to
   20 s for the station to settle (`StationCore::settled()`): every command carried out, nothing
-  left to send (a call that was up has had its Disconnect), and the card past the radio's last
-  release plus the output latency, so the last frame has left the card before it stops. It
+  left to send that can still go on the air (a call that was up has had its Disconnect; an
+  answerer's hang-up holds one that never keys, link.md, Close), and the card past the radio's
+  last release plus the output latency, so the last frame has left the card before it stops. It
   reports whether it ended cleanly, the card's bad periods and the receiver's dropped samples,
   and exits 0 only when all three are clean.
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that

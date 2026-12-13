@@ -109,9 +109,9 @@ void CallControl::queue(JobKind kind, const wire::FrameBody& body, SampleTime no
     frame.to = peer_;
     frame.body = body;
     tx::TxJob job;
-    job.not_before = not_before;
+    job.not_before = peer_ == deaf_peer_ ? std::max(not_before, deaf_peer_until_) : not_before;
     job.frames.push_back(tx::controlTxFrame(frame, modulation_));
-    jobs_.push_back(Queued{kind, exchange_, std::move(job)});
+    jobs_.push_back(Queued{kind, exchange_, std::move(job), peer_});
 }
 
 void CallControl::heard(const Heard& heard) {
@@ -288,6 +288,30 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
 SampleTime CallControl::exchangeSamples() const {
     return 2 * longFrameSamples(Modulation::Fsk16) + 2 * announced_ + 2 * kReplyGuard +
            settings_.reply_slack;
+}
+
+void CallControl::retimeDisconnect(SampleTime not_before) {
+    for (Queued& queued : jobs_)
+        if (queued.kind == JobKind::Disconnect) {
+            queued.job.not_before = not_before;
+            return;
+        }
+}
+
+void CallControl::dropDisconnect() {
+    std::erase_if(jobs_, [](const Queued& q) { return q.kind == JobKind::Disconnect; });
+}
+
+void CallControl::holdJobsUntil(wire::StationHash peer, SampleTime free_at) {
+    deaf_peer_ = peer;
+    deaf_peer_until_ = free_at;
+    for (Queued& queued : jobs_)
+        if (queued.to == peer) queued.job.not_before = std::max(queued.job.not_before, free_at);
+}
+
+bool CallControl::jobsBesidesDisconnect() const {
+    return std::any_of(jobs_.begin(), jobs_.end(),
+                       [](const Queued& q) { return q.kind != JobKind::Disconnect; });
 }
 
 std::optional<SampleTime> CallControl::nextJobAt() const {

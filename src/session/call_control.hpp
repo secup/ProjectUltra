@@ -4,6 +4,7 @@
 // clock of its own. The engine's control step feeds it what the station heard and sent and rx's
 // decidedThrough(), and carries out the key-downs it asks for.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -107,6 +108,17 @@ class CallControl {
     // Ends the call: a Disconnect once the peer hears again if it was connected; work not yet
     // taken is dropped.
     void hangUp();
+    // The queued Disconnect (one a hang-up left, not yet taken) keys no earlier than `not_before`.
+    // The engine holds it while a DATA burst it committed is on the air and its end unknown, then
+    // sets the peer's latest possible answer's end (Codex on f6541dd6). Jobs behind it wait.
+    void retimeDisconnect(SampleTime not_before);
+    // The queued Disconnect is not needed (the peer's own Disconnect ended its call): it goes.
+    void dropDisconnect();
+    // `peer` just transmitted and is deaf until `free_at`: every job to it, queued now or later,
+    // keys no earlier (a redial one control step after its Disconnect too; Codex on 0794985f).
+    void holdJobsUntil(wire::StationHash peer, SampleTime free_at);
+    // Whether a queued job other than a Disconnect waits (a held teardown aside, work remains).
+    bool jobsBesidesDisconnect() const;
 
     void heard(const Heard& heard);
     void sent(const Sent& sent);  // the report of the oldest job taken and not yet reported
@@ -118,6 +130,12 @@ class CallControl {
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
     SampleTime peerFreeAt() const { return peer_free_at_; }
+    // The air start of the latest frame accepted from the peer this exchange (a Connect's retry
+    // included, ignored controls not); -1 before any.
+    SampleTime lastPeerStart() const { return last_peer_start_; }
+    // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
+    // announced deaf-after and the guard); a Disconnect waits for it (Codex on 90b2681a).
+    void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
     std::optional<tx::TxJob> takeJob();
     std::optional<CallEvent> takeEvent();
     std::optional<DataSetup> takeSetup();
@@ -142,6 +160,7 @@ class CallControl {
         JobKind kind;
         std::uint32_t exchange;
         tx::TxJob job;
+        wire::StationHash to;
     };
     struct Taken {
         JobKind kind;
@@ -176,10 +195,13 @@ class CallControl {
     std::uint16_t seq_ = 0;
     Modulation modulation_ = Modulation::Fsk16;
     int attempt_ = 0;
-    std::optional<SampleTime> deadline_;     // Calling: the ConnectAck's chirp starts by then
-    std::optional<SampleTime> retry_at_;     // Calling: the back-off's retry, not yet queued
-    SampleTime last_peer_start_ = -1;        // the latest frame heard from the peer this exchange
-    SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
+    std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
+    std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
+    SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
+    SampleTime peer_free_at_ = 0;         // the peer hears again (its last frame + deaf-after)
+    // A station deaf after a frame outside any exchange (holdJobsUntil): jobs to it wait.
+    wire::StationHash deaf_peer_{};
+    SampleTime deaf_peer_until_ = 0;
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
     bool setup_published_ = false;           // this exchange's DataSetup
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air

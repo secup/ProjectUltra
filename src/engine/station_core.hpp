@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
@@ -48,6 +49,31 @@ enum class StationEventKind : std::uint8_t {
     Disconnected,  // the call ended
     FrameHeard,    // any frame the receiver demodulated, decoded or not (monitoring, tests)
     FrameSent,     // a key-down left the air: `at` is its frames' end on the air
+    // A transfer (M3: the caller sends, the answerer receives; docs/design/engine.md, The data
+    // path). The sender's file was acknowledged whole; the receiver's arrived whole and checked
+    // (takeFile); either end's failed: its send limits ran out, the file did not check, or nothing
+    // came from the peer for kLinkLostSamples. The call ends after each.
+    FileSent,
+    FileReceived,
+    TransferFailed,
+    // The sender's verdict on each ACK window of its transfer (monitoring, sweeps: the ACK's loss
+    // rate). frame_kind: a word decoded in the window or not; ack_answered: it answered the burst
+    // (decoded, accepted under the call's key, usable by ARQ). evidence: start (the ACK's timed
+    // sync start in the capture stream, not the rendered audio's; 0 with carrier_snr_db -inf for a
+    // window set too late to search, a local fault, no RF reading), carrier_snr_db and
+    // chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
+    AckHeard,
+};
+
+// Why a transfer failed (TransferFailed's transfer_end; None on every other event), each end its
+// own: a sweep classifies on it rather than on event timings.
+enum class TransferEnd : std::uint8_t {
+    None,
+    SendsSpent,  // the sender: a frame went kMaxSends times unacknowledged (link's ArqSender)
+    NoProgress,  // the sender: kMaxBurstsWithoutProgress answered bursts, no frame newly acked
+    LinkLost,    // either end: nothing from the peer for kLinkLostSamples (signal starts, strict >)
+    FileCorrupt,  // the receiver: the assembled file failed its check
+    PeerClosed,   // the sender: the receiver answered with Close (its operator hung up)
 };
 
 struct StationEvent {
@@ -59,6 +85,8 @@ struct StationEvent {
     rx::RxEventKind frame_kind;
     Modulation modulation;
     rx::FrameEvidence evidence;
+    bool ack_answered;         // AckHeard's
+    TransferEnd transfer_end;  // TransferFailed's
 };
 
 // How late after its not_before this station's answer can start its chirp on the air, at worst,
@@ -98,6 +126,11 @@ class StationCore {
     bool hangUp();
     // Whether an incoming call is answered (StationSettings::take_calls, until changed).
     bool takeCalls(bool on);
+    // The file this station sends once its next call (as the caller) connects.
+    bool sendFile(std::vector<std::uint8_t> file);
+
+    // Frontend: the oldest file received whole and not yet taken (after FileReceived).
+    bool takeFile(std::vector<std::uint8_t>& file);
 
     // Any thread: a key-down is on the air or waiting in the playout.
     bool transmitting() const;
