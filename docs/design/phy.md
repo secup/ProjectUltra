@@ -316,6 +316,11 @@ clock ratio) and the CFO.
   sample, never from an absolute sample count, then read by one FFT. The window's fractional
   start and the advance are removed as a phase ramp over the passband bins, so a drifting card's
   symbols stay aligned to a fraction of a sample (100 ppm moves a 1.24 s frame by 6 samples).
+- **Drift within a window** is not removed: a carrier at bin b slides by b (ratio - 1) bins over
+  the window, which leaks (pi b (ratio - 1))^2 / 3 of its power to its neighbours (-39 dB on the
+  top wideband carrier at 100 ppm) and turns it by a fixed pi b (ratio - 1), which the channel
+  estimate takes as part of H. Resampling by the tracked ratio would remove both, if a rung ever
+  needs it (measured in the front end's test at +-200 ppm).
 - **The window's place.** The window opens a samples before the symbol's body, in the part of
   the CP the channel leaves free: a <= CP - tau_ext avoids the previous symbol's echo, and
   a >= 0 the next symbol's start. a is placed at the free part's centre, (CP - tau_ext) / 2,
@@ -347,13 +352,17 @@ clock ratio) and the CFO.
 
 ### Channel estimate
 
-Two-sided Wiener interpolation over the whole frame (SPEC, fading), separable: time on each
-carrier, then frequency across carriers.
+Two-sided Wiener interpolation over the whole frame (SPEC, fading), time and frequency
+together (`phy/ofdm_estimate.cpp`). Not separable: a frequency stage after a time stage takes
+the time stage's errors as independent across carriers, which they are not on a fading channel
+(each carrier's interpolation misses the same motion). Built that way first, it reported 1/9 of
+its true error on ITU Good at 25 dB.
 
-- **Observations:** the LTS mean, at the pair's centre with noise sigma^2 / 2; every pilot and
-  pad cell, with sigma^2 + delta |H|^2; each data cell from the nearest K_t in time on its
-  carrier (two-sided), then the nearest K_f carriers. K_t and K_f are a CPU budget, tested to
-  move the error variance by under 1 % against using every observation.
+- **Observations:** the LTS mean, at the pair's centre with noise sigma^2 / 2; every heard
+  pilot and spare cell, with sigma^2 + delta |H|^2. Each cell's estimate uses the 32 the model
+  correlates most with it (ties to the earlier, summed in index order, so every platform picks
+  and adds the same): a CPU budget, one 32 x 32 Cholesky per cell. 16 and 24 left 20-60 % more
+  error at 25 dB on Moderate and Poor.
 - **Noise sigma_k^2, per carrier:** from the LTS pair, de-rotated by its own reading (the fit's
   one lost degree of freedom of 2 N_c restored): E|y1 - y0|^2 / 2 = sigma^2 + (1 - Re R_t(T))
   |H_k|^2. Only measured motion is subtracted, at the Doppler reading's lower bound, and none
@@ -373,25 +382,34 @@ carrier, then frequency across carriers.
   correlation at lag d on each carrier (a cross term, so free of noise), inverted in closed
   form. A frame too short for a pilot pair d apart (480 info bits on a dense rung: 4 data
   symbols) has no reading, and the prior stands.
-- **Frequency correlation:** a uniform delay profile of width W, R_f(df) = sinc(df W), centred
-  on the frame's mean delay. The LTS's phase slope across carriers is removed before
-  interpolating and restored after. W comes per frame from the LTS's correlation across carriers
-  at lags of one or more (noise-free). It is not capped at the CP: W is a correlation width, not
-  a delay limit. A two-path channel tau apart reads W = 1.7 tau, the uniform width with the same
-  delay spread (3.46 ms on Poor).
-  - Which width a two-path channel needs is measured, not argued. The robust Wiener argument
-    (with the mean delay removed, a uniform prior covering the channel's support, W = tau, bounds
-    the error) and the matched spread (W = sqrt(3) tau, which v1 measured helping, perhaps without
-    removing the mean delay) are both run in the estimator's true-error test on two-ray Poor;
-    the winner sets the reading's mapping. At six carriers a W of 2 ms gives R_f = +0.555 where
-    the two-ray truth is -0.195 (Codex).
+- **Frequency correlation:** a uniform delay profile with the channel's RMS delay spread,
+  width W = sqrt(12) sigma_tau, R_f(df) = sinc(df W), centred on the frame's mean delay. The
+  LTS's phase slope across carriers is removed before interpolating and restored after. The RMS
+  spread comes per frame from the LTS's correlation across carriers at lags of one or more
+  (noise-free: 1 - R_f(df) = 2 pi^2 sigma_tau^2 df^2 for small df). W is a correlation width, not
+  a delay limit, and is not capped at the CP. Two equal paths tau apart (ITU's channels) have
+  sigma_tau = tau / 2, so W = sqrt(3) tau (3.46 ms on Poor).
+  - Measured, not argued: the support-covering width W = tau (the robust Wiener argument)
+    against the RMS-matched sqrt(3) tau, in the estimator's true-error test (40 frames, 32
+    observations, wideband). At 25 dB W = tau left 1.7 (Good), 2.2 (Moderate) and 6.7 (Poor)
+    times its reported error and more true error (Poor 1.38 of the noise against 0.41);
+    sqrt(3) tau reported within 1.0-1.4 of the truth on every channel. 2 tau was within 10 % of
+    sqrt(3) tau. At six carriers W = 2 ms gives R_f = +0.555 where the two-ray truth is -0.195
+    (Codex): a uniform prior cannot follow a two-ray channel's negative correlation, and the
+    RMS match is what keeps its error figure honest.
   - Each carrier's reading is weighted by its SNR, so a filtered-out band edge weighs nothing.
     An SSB filter's group delay near its edges would otherwise read as delay spread.
 - **Priors narrow only on evidence:** each prior is its reading's upper 3-sigma bound, and is the
   design channel's (1 Hz, 2 ms) until a reading resolves (v1: a prior narrower than the channel
   cost ITU Poor half its frames).
-- **Estimate error** eps per cell is the Wiener formula's P (1 - w^T r). The LLRs use it, and a
-  test checks it against the true error.
+- **Estimate error** eps per cell is the Wiener formula's P - w^T r. The LLRs use it, and a
+  test checks it against the path's own response (`tests/phy/test_ofdm_estimate.cpp`): AWGN,
+  Good, Moderate and Poor at 10 and 25 dB, both geometries, the noise reading standing in for
+  sigma^2 + delta with the Doppler's ICI, (pi sigma_f T)^2 / 3 of the cell power, until delta is
+  built. The noise plus eps it reports is within 1 dB of the truth (within 0.1 dB at 10 dB; worst
+  -0.75 dB, 500 Hz Poor at 25 dB, whose pilots 8 x 46.7 ms apart sample a 1 Hz Doppler under its
+  Nyquist rate: the pilot spacing's derivation is that case's cure), and eps is under 0.25 of the
+  noise at 10 dB on every channel (0.03 AWGN, 0.18 wideband Poor, 0.23 at 500 Hz).
 - **Distortion delta,** from leave-one-out residuals at the pilots: E|r|^2 = sigma^2 + delta P +
   eps_-p. It covers what the LTS cannot see, because the data is clipped and the LTS is not:
   tx's peak control, and a Doppler's inter-carrier leakage. It is kept when it stands out of its
@@ -442,13 +460,13 @@ which tx returns with the rendered job (M5).
 ### Receiver cost
 
 A frame costs one FFT per symbol, twice when the residual CFO is removed, plus the
-interpolation's K_t + K_f weights per data cell and the log-sum-exp over the constellation's
-points per cell. rx's cost model and its CPU budget (SPEC, recovery hypotheses) count all of these,
+interpolation's 32 x 32 Cholesky per cell (6 ms a 653 ms wideband QPSK frame, 5 ms a 3.4 s 500 Hz
+one, on an M-series Mac) and the log-sum-exp over the constellation's points per cell. rx's cost model and its CPU budget (SPEC, recovery hypotheses) count all of these,
 and so do the sanitizer gates' test times.
 
 ### Modulator
 
-`ofdmModulate(shape, air, amplitude, audio)` places the cells on their passband bins, runs one
+`ofdmModulate(tables, air, rms, audio)` places the cells on their passband bins, runs one
 IFFT per symbol, prepends the CP and writes the real part. Every geometry leaves at the same mean
 power (v1's 500 Hz level once sat 9 dB off). tx sets the peak.
 
