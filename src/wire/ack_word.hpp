@@ -43,7 +43,9 @@ std::uint32_t crc24(std::span<const std::uint8_t> bytes);
 // call's seq (its Connect's, which the ConnectAck echoes and a new call renews). Two calls between
 // the same stations share a pair key, so the pair key alone would let an earlier call's ACK pass
 // in a later one with no chance collision at all; group and epoch restart. With the call in the
-// key, that ACK fails like noise (2^-24). A domain tag keeps it apart from every frame's key.
+// key, an earlier call's ACK fails like noise (2^-24) when its seq differs. A seq that recurs gives
+// back the same key: session draws seqs from the run's seed (wire.md, Tone ACK block). A domain tag
+// keeps the key apart from every frame's.
 std::uint32_t ackKey(std::uint32_t pair_key, std::uint16_t call_seq);
 
 // The block of a word. `key` is the call's ackKey; its low 24 bits seed the CRC.
