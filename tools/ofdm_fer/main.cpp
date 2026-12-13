@@ -379,7 +379,6 @@ int run(const Plan& plan) {
 }
 
 }  // namespace
-
 }  // namespace ultra::ofdmfer
 
 int main(int argc, char** argv) {
