@@ -302,6 +302,11 @@ void CallControl::dropDisconnect() {
     std::erase_if(jobs_, [](const Queued& q) { return q.kind == JobKind::Disconnect; });
 }
 
+void CallControl::holdJobsUntil(SampleTime free_at) {
+    for (Queued& queued : jobs_)
+        queued.job.not_before = std::max(queued.job.not_before, free_at);
+}
+
 std::optional<SampleTime> CallControl::nextJobAt() const {
     if (jobs_.empty()) return std::nullopt;
     return jobs_.front().job.not_before;

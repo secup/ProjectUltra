@@ -114,6 +114,9 @@ class CallControl {
     void retimeDisconnect(SampleTime not_before);
     // The queued Disconnect is not needed (the peer's own Disconnect ended its call): it goes.
     void dropDisconnect();
+    // Every queued job keys no earlier than `free_at` (the peer just transmitted: it is deaf until
+    // then).
+    void holdJobsUntil(SampleTime free_at);
 
     void heard(const Heard& heard);
     void sent(const Sent& sent);  // the report of the oldest job taken and not yet reported

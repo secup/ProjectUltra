@@ -36,6 +36,29 @@ void checkOnlyCloses(const Station& b, SampleTime hung) {
     CHECK(turns >= 1);
 }
 
+// A calls B with a new file: delivered once, whole.
+void checkNextTransfer(Station& a, Station& b, Air& air) {
+    const std::vector<std::uint8_t> file = fileOf(100, 7);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 300.0, kQuiet, [&] {
+              return a.count(StationEventKind::FileSent) == 1 &&
+                     b.count(StationEventKind::Disconnected) == 2;
+          }) > 0.0);
+    CHECK(b.count(StationEventKind::FileReceived) == 1);
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file);
+}
+
+// Transmissions of `station` ended in (from, to] (a key-down right after another may read as
+// one with it).
+int keyDownsEnded(const Station& station, SampleTime from, SampleTime to) {
+    int n = 0;
+    for (const auto& span : transmissions(station))
+        n += span.second > from && span.second <= to;
+    return n;
+}
+
 // B hangs up at `hung`; A's transfer must end on B's Close, then B takes a new call.
 void checkClosed(Station& a, Station& b, Air& air, SampleTime hung) {
     CHECK(b.saw(StationEventKind::Disconnected) &&
@@ -50,12 +73,7 @@ void checkClosed(Station& a, Station& b, Air& air, SampleTime hung) {
     checkOnlyCloses(b, hung);
     checkNoOverlap(a, b);
     // A's Disconnect ended B's closing: B answers the next call.
-    CHECK(a.core.sendFile(fileOf(100, 7)));
-    CHECK(a.core.call(callsignOf("W1AW")));
-    CHECK(runUntil(a, b, air, 300.0, kQuiet, [&] {
-              return a.count(StationEventKind::FileSent) == 1 &&
-                     b.count(StationEventKind::Disconnected) == 2;
-          }) > 0.0);
+    checkNextTransfer(a, b, air);
 }
 
 }  // namespace
@@ -132,6 +150,118 @@ ULTRA_TEST(aReceiverHangingUpDuringARetryAfterAFadeClosesInItsTurn) {
     CHECK(b.core.hangUp());
     step(a, b, air, kQuiet);
     checkClosed(a, b, air, hung);
+}
+
+ULTRA_TEST(aSenderRedialingAfterALostConfirmationIsAnsweredAtOnce) {
+    // Codex on 144d6ee4: B misses A's confirming Disconnect, so it still closes the old call when
+    // A calls again at once. A's Connect under a new seq ends the closing: B answers the first.
+    Station a(settingsFor("VE2ABC", 27));
+    Station b(settingsFor("W1AW", 28));
+    Air air{0, 87, 88};
+    CHECK(a.core.sendFile(fileOf(1500, 2)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    while (a.answered == 0 && air.at < 120 * kSecond)
+        step(a, b, air, kQuiet);
+    CHECK(b.core.hangUp());
+    // B's Close fails A's transfer; B hears none of A's Disconnect.
+    while (!a.saw(StationEventKind::TransferFailed) && air.at < 200 * kSecond)
+        step(a, b, air, kQuiet);
+    // B holds its Disconnect while it closes, so it never settles: step until A's Disconnect is
+    // off the air.
+    b.deaf_to_peer = true;
+    const int sent = a.sent;
+    while ((a.sent == sent || a.core.transmitting()) && air.at < 260 * kSecond)
+        step(a, b, air, kQuiet);
+    CHECK(a.sent > sent && a.saw(StationEventKind::Disconnected));
+    CHECK(a.failed_why == std::vector<TransferEnd>{TransferEnd::PeerClosed});
+    b.deaf_to_peer = false;
+    const SampleTime redial = air.at;
+    checkNextTransfer(a, b, air);
+    // One Connect: the first was answered.
+    CHECK(b.count(StationEventKind::Connected) == 2);
+    SampleTime connected = -1;
+    for (std::size_t i = 0; i < a.events.size(); ++i)
+        if (a.events[i] == StationEventKind::Connected && a.times[i] > redial)
+            connected = a.times[i];
+    CHECK(connected > 0 && keyDownsEnded(a, redial, connected) == 1);
+    checkNoOverlap(a, b);
+}
+
+ULTRA_TEST(aReceiverRedialingWhileClosingCallsOnceThePeerHears) {
+    // Codex on 144d6ee4: B hangs up and calls A at once. Its Connect waits behind the held
+    // Disconnect; A's confirming Disconnect ends the closing, and the Connect waits again until A,
+    // slow back to receive (2 s), hears: A answers the first Connect.
+    Station a(slowToHear("VE2ABC", 29));
+    Station b(settingsFor("W1AW", 30));
+    Air air{0, 89, 90};
+    CHECK(a.core.sendFile(fileOf(1500, 3)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    while (a.answered == 0 && air.at < 120 * kSecond)
+        step(a, b, air, kQuiet);
+    const SampleTime hung = air.at;
+    CHECK(b.core.hangUp());
+    CHECK(b.core.call(callsignOf("VE2ABC")));
+    CHECK(runUntil(a, b, air, 300.0, kQuiet, [&] {
+              return b.count(StationEventKind::Connected) == 2 &&
+                     a.count(StationEventKind::Connected) == 2;
+          }) > 0.0);
+    CHECK(a.failed_why == std::vector<TransferEnd>{TransferEnd::PeerClosed});
+    // B keyed its Close(s), then exactly one Connect before the new call came up.
+    SampleTime connected = -1;
+    for (std::size_t i = 0; i < b.events.size(); ++i)
+        if (b.events[i] == StationEventKind::Connected && b.times[i] > hung) connected = b.times[i];
+    int connects = 0;
+    for (const auto& span : transmissions(b))
+        connects += span.first >= hung && span.first < connected &&
+                    span.second - span.first > tx::renderedAckSamples();
+    CHECK(connected > 0 && connects == 1);
+    checkNoOverlap(a, b);
+}
+
+ULTRA_TEST(aReceiverHangingUpDuringTheRetryOfALostFirstBurstClosesInItsTurn) {
+    // Codex on d533d010: B never hears A's first burst, so no DATA event of the call came; the
+    // retry starts more than 2 x kMaxBurstSamples after A's Connect. A hang-up during it must
+    // answer it with Close, not key the held Disconnect into it.
+    Station a(slowToHear("VE2ABC", 31));
+    Station b(slowToHear("W1AW", 32));
+    Air air{0, 91, 92};
+    CHECK(a.core.sendFile(fileOf(1500, 4)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 60.0, kQuiet, [&] {
+              return a.saw(StationEventKind::Connected) && b.saw(StationEventKind::Connected);
+          }) > 0.0);
+    // B misses all of A's first burst.
+    while (!a.core.transmitting() && air.at < 120 * kSecond)
+        step(a, b, air, kQuiet);
+    b.deaf_to_peer = true;
+    while (a.core.transmitting() && air.at < 120 * kSecond)
+        step(a, b, air, kQuiet);
+    b.deaf_to_peer = false;
+    // The retry: B hangs up 1 s into it.
+    while (!a.core.transmitting() && air.at < 200 * kSecond)
+        step(a, b, air, kQuiet);
+    const SampleTime retry = air.at;
+    while (air.at < retry + kSecond)
+        step(a, b, air, kQuiet);
+    CHECK(a.answered == 0 && a.core.transmitting() && !b.saw(StationEventKind::FileReceived));
+    const SampleTime hung = air.at;
+    CHECK(b.core.hangUp());
+    step(a, b, air, kQuiet);
+    checkClosed(a, b, air, hung);
+}
+
+ULTRA_TEST(aClosingReceiverIsSettledWithItsHeldDisconnect) {
+    // The held Disconnect never keys on silence: a station whose only job is it is settled.
+    Station a(settingsFor("VE2ABC", 33));
+    Station b(settingsFor("W1AW", 34));
+    Air air{0, 93, 94};
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 60.0, kQuiet, [&] {
+              return a.saw(StationEventKind::Connected) && b.saw(StationEventKind::Connected);
+          }) > 0.0);
+    CHECK(b.core.hangUp());
+    CHECK(runUntil(a, b, air, 30.0, kQuiet, [&] { return b.core.settled(); }) > 0.0);
+    CHECK(b.saw(StationEventKind::Disconnected) && transmissions(b).size() == 1);
 }
 
 }  // namespace ultra::engine

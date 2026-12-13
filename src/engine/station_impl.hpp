@@ -127,8 +127,9 @@ struct StationCore::Impl {
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
     void enterClosing();
     void endClosing();
-    bool closingHeard(const wire::ControlFrame& frame);
+    bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start, Modulation modulation);
     bool closingHolds(SampleTime decided_through);
+    bool jobsLeft() const;
     void noteClosingHeard(SampleTime air);
     void takeCommands();
     void noteControlCfo(SampleTime air_start, double cfo_hz);
@@ -185,7 +186,6 @@ struct StationCore::Impl {
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     SampleTime closing_heard = 0;   // the call's latest DATA event, decoded or not
-    bool data_seen = false;         // a DATA event of the call came, decoded or not
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
     std::uint32_t ack_turn = 0;                             // ACK windows opened
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for

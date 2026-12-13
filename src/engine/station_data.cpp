@@ -94,7 +94,6 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_peer = setup->peer;
         file_received = false;
         data_heard = false;
-        data_seen = false;
         closing_heard = 0;
         peer_ready = setup->peer_free_at;
         // Heard (and noted) in this step or an earlier one; a control step sees far fewer than

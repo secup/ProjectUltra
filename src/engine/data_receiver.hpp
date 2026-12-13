@@ -70,6 +70,7 @@ class DataReceiver {
     // The call is ended here (the operator hung up): every later burst's answer is a Close, timed
     // as its ACK would be (docs/design/link.md, Close).
     void closeCall() { closing_ = true; }
+    const link::PeerTiming& timing() const { return timing_; }
 
     link::FileAssembler::Status status() const { return file_.status(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
