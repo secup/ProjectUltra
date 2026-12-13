@@ -194,6 +194,34 @@ ULTRA_TEST(aReceiverLearnsItsPeersCardFromBursts) {
     CHECK(receiver.clockRatio() == 1.0);
 }
 
+// Each event carries the clock ratio its burst's places were laid with: the one in force when its
+// chirp was found, never a later estimate, though the burst's own members move the model (#141:
+// link converts the burst's nominal length with it). Four bursts through a card 200 ppm fast,
+// pushed 10 ms at a time: each burst's events carry the ratio read after the burst before it.
+ULTRA_TEST(aBurstsEventsCarryTheRatioItsChirpWasFoundUnder) {
+    const std::array<RobustShape, 1> shapes{kMember};
+    const test::Transmission sent = burstsOf(4);
+    const std::vector<float> audio =
+        throughCard(test::overTheAir(sent.audio, {.snr_db = 10.0, .seed = 23}).audio, 200.0);
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    receiver.setExpectation(threeOf(sent, 3), 0);
+    std::vector<double> before_burst{1.0};  // then the ratio after each burst's last event
+    std::vector<RxEvent> events;
+    constexpr std::size_t kPiece = 480;
+    const std::span<const float> heard(audio);
+    for (std::size_t at = 0; at < heard.size(); at += kPiece) {
+        const std::size_t seen = events.size();
+        receiver.push(heard.subspan(at, std::min(kPiece, heard.size() - at)), events);
+        for (std::size_t k = seen; k < events.size(); ++k)
+            if (events[k].last) before_burst.push_back(receiver.clockRatio());
+    }
+    receiver.finish(events);
+    CHECK(events.size() == 12 && before_burst.size() == 5);
+    for (std::size_t k = 0; k < events.size() && k / 3 < before_burst.size(); ++k)
+        CHECK(events[k].evidence.clock_ratio == before_burst[k / 3]);
+    CHECK(before_burst.size() == 5 && before_burst[3] != 1.0 && before_burst[3] != before_burst[4]);
+}
+
 // A burst still being read when a new session starts teaches it nothing (Codex P2 on #114). An
 // old peer's burst of three members through a card 200 ppm slow, under a window of four: the new
 // session starts once its third member is reported, its empty fourth place still to be read. Then
