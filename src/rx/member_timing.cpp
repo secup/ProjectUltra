@@ -86,7 +86,7 @@ std::optional<FrameTiming> measureFrame(std::span<const dsp::Complex> analytic,
         for (std::size_t lag = 0; lag < profile.size(); ++lag)
             profile[lag] += std::norm(std::complex<double>(received[lag]));
         rounding += std::round(expected) - expected;
-        at += static_cast<double>(start + kBlockSamples / 2);
+        at += static_cast<double>(start) + 0.5 * static_cast<double>(kBlockSamples);
         ++blocks;
     }
     if (blocks == 0) return std::nullopt;

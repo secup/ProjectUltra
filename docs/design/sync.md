@@ -24,7 +24,8 @@ decodes bits. M2 builds the dual chirp.
 - `sync/clock_tracker.hpp` (M3): `ClockTracker`, the session's drift model. `addBurst(points)`
   takes one burst's timed members (`ClockPoint {nominal, offset}`: sender samples after the
   chirp's end, and how many receiver samples later than that the member was heard); `ratio()` is
-  the receiver's samples per sender sample, for rx's `Expectation::clock_ratio` (below).
+  the receiver's samples per sender sample, rx's burst member placing (below; rx owns the
+  session's tracker and times the members, docs/design/rx.md, Drift).
 
 ## The detector
 

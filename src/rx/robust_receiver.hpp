@@ -129,8 +129,8 @@ class RobustReceiver {
         std::size_t member_shape = 0;   // the burst's shape in shapes_, under a burst expectation
         std::vector<RxEvent> ahead{};   // members read while the first frame awaits a longer shape
         std::vector<std::size_t> member_held{};  // the refused member readings not yet final
-        double clock_ratio = 1.0;               // the drift model's when its chirp was found
-        std::vector<sync::ClockPoint> timed{};  // its decoded members' places
+        double clock_ratio = 1.0;                // the drift model's when its chirp was found
+        std::vector<sync::ClockPoint> timed{};   // its decoded members' places
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
     struct Occupied {
@@ -183,7 +183,7 @@ class RobustReceiver {
     phy::RobustDemodulator demodulator_;
     CopyCombiner combiner_;
     sync::ClockTracker clock_;
-    std::vector<float> reference_;  // a decoded member as phy modulates it, for its timing
+    std::vector<float> reference_;       // a decoded member as phy modulates it, for its timing
     SampleTime keep_;                    // the history a new chirp may need
     SampleTime detection_span_;          // a chirp's start to its report, at most
     std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_

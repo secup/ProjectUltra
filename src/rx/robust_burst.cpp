@@ -125,8 +125,9 @@ void RobustReceiver::timeMember(Candidate& candidate, const RxEvent& decoded, st
     reference_.clear();
     phy::robustModulate(shape.modulation, air, shape.code.air_bits, 1.0, reference_);
     const SampleTime before = static_cast<SampleTime>(member) * frameSamples(shape);
-    const double reach = kDelaySpreadSamples + sync::ClockTracker::kMaxPlausibleSlope *
-                                                   static_cast<double>(before + frameSamples(shape));
+    const double reach =
+        kDelaySpreadSamples +
+        sync::ClockTracker::kMaxPlausibleSlope * static_cast<double>(before + frameSamples(shape));
     const std::optional<FrameTiming> timing = measureFrame(
         history_, reference_,
         {.first = frameFirst(candidate.chirp) + heard(before, candidate.clock_ratio),
@@ -148,8 +149,8 @@ double RobustReceiver::memberFirst(const Candidate& candidate, std::size_t membe
 }
 
 SampleTime RobustReceiver::memberSpan(const Candidate& candidate) const {
-    return static_cast<SampleTime>(std::ceil(
-        heard(frameSamples(shapes_[candidate.member_shape]), candidate.clock_ratio)));
+    return static_cast<SampleTime>(
+        std::ceil(heard(frameSamples(shapes_[candidate.member_shape]), candidate.clock_ratio)));
 }
 
 }  // namespace ultra::rx
