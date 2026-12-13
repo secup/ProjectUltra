@@ -86,13 +86,14 @@ class GapReader {
 
 }  // namespace
 
-double chirpPower(std::span<const dsp::Complex> analytic, double up_start, double cfo_hz,
+double chirpPower(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
                   const ChirpGeometry& geometry, double noise_per_sample) {
     Projector projector{
-        .analytic = analytic, .cfo_hz = cfo_hz, .noise_per_sample = noise_per_sample};
-    const long long first = std::llround(up_start);
-    projector.add(chirpSweep(geometry, true), first);
-    projector.add(chirpSweep(geometry, false),
+        .analytic = analytic, .cfo_hz = place.cfo_hz, .noise_per_sample = noise_per_sample};
+    const long long first = std::llround(place.start);
+    const bool up_first = place.order == ChirpOrder::UpDown;
+    projector.add(chirpSweep(geometry, up_first), first);
+    projector.add(chirpSweep(geometry, !up_first),
                   first + static_cast<long long>(sweepSpacingSamples(geometry)));
     if (projector.template2 <= 0.0) return 0.0;
     return std::max(0.0, projector.signal / projector.template2);
@@ -130,9 +131,10 @@ double chirpSnrReadingSigma(const ChirpGeometry& geometry, double snr) {
     return std::sqrt(variance);
 }
 
-double chirpGapNoise(std::span<const dsp::Complex> analytic, double up_start, double cfo_hz,
+double chirpGapNoise(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
                      const ChirpGeometry& geometry) {
-    const long long first = std::llround(up_start);
+    const long long first = std::llround(place.start);
+    const double cfo_hz = place.cfo_hz;
     const auto spacing = static_cast<long long>(sweepSpacingSamples(geometry));
     const auto sweep = static_cast<long long>(sweepSamples(geometry));
     const auto guard = static_cast<long long>(kGapGuardSamples);

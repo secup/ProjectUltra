@@ -62,7 +62,10 @@ struct BurstExpectation {
 struct Expectation {
     Acceptance accepts;
     std::vector<KnownBlock> known;
-    std::optional<BurstExpectation> burst{};
+    std::optional<BurstExpectation> burst{};  // headed by an UpDown chirp
+    // Headed by a DownUp chirp (link's mark: the sender's rung epoch); a DownUp chirp without one
+    // is a lone frame.
+    std::optional<BurstExpectation> down_up_burst{};
 };
 
 class RobustReceiver {
