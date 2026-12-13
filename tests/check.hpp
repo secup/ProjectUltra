@@ -4,7 +4,9 @@
 // failures and the run continues. One small header instead of a framework dependency.
 
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -57,10 +59,8 @@ enum class Select : unsigned char { All, Regular, Isolated };
 // The tests `which` takes whose index among them is `shard` modulo `shards`: ctest runs a slow
 // module's regular tests as shards in parallel (tests/CMakeLists.txt). The isolated tests are in
 // no shard: each module's `<module>_isolated` job runs them alone with a bounded timeout, so a test
-// that could hang (a reading that cannot end) fails in a minute and never holds a shard. `expected`
-// is the count the run must make, or -1 for any: the isolated job is given its sources' count, so
-// an isolated test cannot go missing and pass by running nothing.
-inline int run(Select which, int shard = 0, int shards = 1, int expected = -1) {
+// that could hang (a reading that cannot end) fails in a minute and never holds a shard.
+inline int run(Select which, int shard = 0, int shards = 1) {
     const Registry& all = registry();
     int count = 0;
     int index = 0;
@@ -75,13 +75,43 @@ inline int run(Select which, int shard = 0, int shards = 1, int expected = -1) {
         std::printf("%s %s\n", all.failures == before ? "PASS" : "FAIL", c->name);
     }
     std::printf("%d tests, %d failures\n", count, all.failures);
-    if (expected >= 0 && count != expected) {
-        std::fprintf(stderr,
-                     "ran %d tests, expected %d (re-run cmake after adding or removing one)\n",
-                     count, expected);
-        return 1;
-    }
     return all.failures == 0 ? 0 : 1;
+}
+
+// Whether the isolated tests registered are exactly `listed` (tests/CMakeLists.txt names each
+// module's): every listed name registered once and as isolated, listed once, and no isolated test
+// unlisted. So an isolated test cannot go missing, be made regular (and lose the job's timeout),
+// be added unlisted or be swapped for another of the same count, and the registry itself is the
+// truth: a test registered from a header or through another macro counts like any other.
+// The names as main received them, so the check allocates nothing.
+inline bool isolatedAre(std::span<char* const> listed) {
+    const Registry& all = registry();
+    bool exact = true;
+    for (std::size_t i = 0; i < listed.size(); ++i) {
+        int isolated = 0;
+        int regular = 0;
+        for (const Case* c = all.first; c != nullptr; c = c->next)
+            if (std::string_view(listed[i]) == c->name) ++(c->isolated ? isolated : regular);
+        bool repeated = false;
+        for (std::size_t j = 0; j < i; ++j)
+            repeated = repeated || std::string_view(listed[j]) == std::string_view(listed[i]);
+        if (isolated != 1 || regular != 0 || repeated) {
+            std::fprintf(stderr, "listed isolated test %s: registered %d isolated, %d regular%s\n",
+                         listed[i], isolated, regular, repeated ? ", listed twice" : "");
+            exact = false;
+        }
+    }
+    for (const Case* c = all.first; c != nullptr; c = c->next) {
+        bool named = false;
+        for (const char* name : listed)
+            named = named || std::string_view(name) == c->name;
+        if (c->isolated && !named) {
+            std::fprintf(stderr, "isolated test %s is not listed in tests/CMakeLists.txt\n",
+                         c->name);
+            exact = false;
+        }
+    }
+    return exact;
 }
 
 // The tests named `name` alone, isolated or not; none found fails, so a misspelt name cannot

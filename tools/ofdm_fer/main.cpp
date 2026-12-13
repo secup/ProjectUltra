@@ -134,10 +134,10 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
     if (key == "dial-hz") {
-        // Within the chirp's +-100 Hz acquisition (SPEC): a receiver acquires no frame past it, so
-        // the tool measures none; and the path's and the front end's phases stay exact over any
-        // run. (At -1000 Hz the wideband band's low carriers pass 0 Hz: in the tool's wideband
-        // fixture no frame decodes there.)
+        // The tool limits the sweep to the specified acquisition range, +-100 Hz (SPEC: the
+        // chirp's CFO, and the truth tests' CFO range); the path's and the front end's phases stay
+        // exact over any run. (At -1000 Hz the wideband band's low carriers pass 0 Hz: in the
+        // tool's wideband fixture no frame decodes there.)
         return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
     }
     if (key == "require-fer") return real(plan.require_fer);

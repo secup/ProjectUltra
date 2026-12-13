@@ -67,8 +67,11 @@ Correlations correlationsFor(const ChannelPrior& prior, std::size_t half_symbols
 // power-weighted mean delay the window is centred on; each product read through noise counts for
 // its LMMSE share of signal under the frame's prior, P^2 / ((P + N_c / 2)(P + N_(c-1) / 2)) (the
 // LTS mean's noise is half a cell's). Flat noise gives every step one factor below 1, which
-// leaves the phase as it was; at P = 0 no step counts and the delay reads 0. A step whose noise
-// is stated adds at most half a signal step's error, sqrt(x) / (1 + x) P with x = N / (2 P).
+// leaves the phase as it was; at P = 0 no step counts and the delay reads 0. A stated noisy
+// carrier's edge-noise times neighbour-signal term, with P fixed, is at most half a signal step's,
+// sqrt(x) / (1 + x) P <= P / 2 with x = N / (2 P); the reading as a whole has no such bound (its
+// phase is a weighted random sum's, P is estimated, other noise terms add), and the test holds it
+// to a regression budget.
 double meanDelay(const LtsReading& lts, std::span<const double> noise, double power,
                  double spacing_hz) {
     std::complex<double> sum = 0.0;

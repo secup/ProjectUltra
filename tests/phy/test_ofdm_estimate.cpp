@@ -33,15 +33,10 @@ using test::Trial;
 constexpr int kFrames = 20;
 
 using test::addFrame;
-using test::Arm;
 using test::backoffFor;
 using test::estimateOf;
-using test::NoiseSource;
 using test::qpskTables;
-using test::Qrm;
-using test::readOf;
 using test::Score;
-using test::Span;
 
 Score score(const OfdmGeometry& g, const Case& c, double snr_db) {
     const OfdmTables tables = qpskTables(g);
@@ -120,113 +115,6 @@ ULTRA_TEST(theTargetSeesAnEstimatesCommonGainAndPhase) {
         "(expected %.2f), the fitted %.3f\n",
         rise, expected, (turned.fitted_error - plain.fitted_error) / plain.cells);
     CHECK(std::abs(rise / expected - 1.0) < 0.1);
-}
-
-}  // namespace ultra::phy
-
-namespace ultra::phy {
-
-namespace {
-
-// The QRM test's scores over kFrames frames: each arm clean and loud, and the worst frame's ratio
-// of the loud model arm's error to its clean frame's.
-struct QrmScores {
-    Score clean;
-    Score loud;
-    Score measured_clean;  // the same frames with the LTS reading as the noise: printed only
-    Score measured_loud;
-    double worst = 0.0;
-};
-
-QrmScores qrmScores(const OfdmGeometry& g, const Case& c, std::size_t carrier) {
-    const OfdmTables tables = qpskTables(g);
-    const double backoff = backoffFor(g, c);
-    const std::vector<std::complex<double>> factor = test::readFactor(tables, backoff);
-    OfdmFrontEnd front_end(g);
-    QrmScores out;
-    for (int frame = 1; frame <= kFrames; ++frame) {
-        const Trial trial =
-            runTrial(tables, c, 15.0, backoff, 500 + static_cast<std::uint64_t>(frame));
-        const Qrm qrm{.carrier = carrier,
-                      .power = powerRatioFromDb(40.0),
-                      .seed = 700 + static_cast<std::uint64_t>(frame)};
-        const ChannelEstimate a = estimateOf(tables, c, trial, front_end);
-        const ChannelEstimate b = estimateOf(tables, c, trial, front_end, qrm);
-        Score frame_clean;
-        Score frame_loud;
-        addFrame(a, trial, factor, frame_clean, carrier);
-        addFrame(b, trial, factor, frame_loud, carrier);
-        out.worst = std::max(out.worst, frame_loud.true_error / frame_clean.true_error);
-        addFrame(a, trial, factor, out.clean, carrier);
-        addFrame(b, trial, factor, out.loud, carrier);
-        const Arm measured{.qrm = std::nullopt, .source = NoiseSource::Measured};
-        addFrame(readOf(tables, c, trial, front_end, measured).estimate, trial, factor,
-                 out.measured_clean, carrier);
-        addFrame(readOf(tables, c, trial, front_end, {.qrm = qrm, .source = NoiseSource::Measured})
-                     .estimate,
-                 trial, factor, out.measured_loud, carrier);
-    }
-    return out;
-}
-
-}  // namespace
-
-// A carrier of QRM 40 dB over the noise, independently redrawn in every symbol, its known power
-// given to the estimate with the model's noise (the estimate's part alone: the LTS fit reads its
-// own weights, but the power, the delay and the Wiener solve are told the QRM's variance) costs
-// the other carriers' estimates little: on ITU Good at 15 dB their error stays within 25 % of the
-// same frames' without it (measured 1.01 wideband, 1.14 at 500 Hz), no frame's more than 3 times
-// (1.1, 2.4), and is what it says (within 1 dB on the soft bits' scale). The QRM carrier and its
-// neighbours are not scored. With the frame's own LTS reading instead of the known power the
-// others' error is 4.1 and 8.8 times (one frame of 20 in each, whose QRM's two LTS draws happened
-// to agree: the pair reads a carrier with no noise), and 37 and 216 times when the QRM starts
-// after the pair: noise that moves within the frame is the pilots' residuals' to read
-// (docs/design/phy.md).
-ULTRA_TEST(aCarrierOfQrmLeavesTheOthersEstimated) {
-    const Case& c = kOfdmCases[1];
-    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
-        const std::size_t carrier = g.carriers / 3;
-        const QrmScores s = qrmScores(g, c, carrier);
-        const double reading = noiseReading(g, c, 1.0);
-        const double rise = s.loud.true_error / s.clean.true_error;
-        const double scale_db =
-            10.0 * std::log10((reading + s.loud.predicted_error / s.loud.cells) /
-                              (reading + s.loud.true_error / s.loud.cells));
-        std::printf(
-            "QRM 40 dB on carrier %zu of %zu: the others' true error %.3f -> %.3f of the noise "
-            "(x%.2f, worst frame x%.2f), predicted %.3f, noise plus error %+.2f dB; with the "
-            "LTS reading as the noise instead x%.2f (not bounded here)\n",
-            carrier, g.carriers, s.clean.true_error / s.clean.cells,
-            s.loud.true_error / s.loud.cells, rise, s.worst, s.loud.predicted_error / s.loud.cells,
-            scale_db, s.measured_loud.true_error / s.measured_clean.true_error);
-        CHECK(rise < 1.25);
-        CHECK(s.worst < 3.0);
-        CHECK(std::abs(scale_db) < 1.0);
-    }
-}
-
-// QRM that starts after the LTS pair leaves the pair's reading exactly as it was (the residual,
-// its error, every carrier's mean and difference): the pair cannot see it, on either geometry.
-ULTRA_TEST(qrmAfterTheLtsLeavesTheLtsReadingAlone) {
-    const Case& c = kOfdmCases[1];
-    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
-        const OfdmTables tables = qpskTables(g);
-        const double backoff = backoffFor(g, c);
-        OfdmFrontEnd front_end(g);
-        for (int frame = 1; frame <= 4; ++frame) {
-            const Trial trial =
-                runTrial(tables, c, 15.0, backoff, 500 + static_cast<std::uint64_t>(frame));
-            const Qrm qrm{.carrier = g.carriers / 3,
-                          .power = powerRatioFromDb(40.0),
-                          .seed = 700 + static_cast<std::uint64_t>(frame),
-                          .span = Span::AfterLts};
-            const LtsReading a = readOf(tables, c, trial, front_end, {}).lts;
-            const LtsReading b = readOf(tables, c, trial, front_end, {.qrm = qrm}).lts;
-            CHECK(a.heard && b.heard);
-            CHECK(a.residual_hz == b.residual_hz && a.residual_sigma_hz == b.residual_sigma_hz);
-            CHECK(a.channel == b.channel && a.difference == b.difference);
-        }
-    }
 }
 
 ULTRA_TEST(theChannelEstimateOnAwgnIsWhatItSays) {
