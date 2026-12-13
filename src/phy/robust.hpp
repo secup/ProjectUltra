@@ -25,12 +25,14 @@ std::size_t robustAirBits(Modulation modulation, std::size_t min_air_bits);
 std::size_t robustSymbols(Modulation modulation, std::size_t air_bits);
 
 // A robust frame to read: its modulation, its first symbol in the analytic span, the CFO to mix
-// it down by, and whether DPSK also removes the residual its own symbols show (16-FSK has none).
+// it down by, whether DPSK also removes the residual its own symbols show (16-FSK has none), and
+// the symbol stride in the receiver's samples: the sender's 1024 at the session's clock ratio.
 struct RobustRead {
     Modulation modulation;
     double first;
     double cfo_hz;
     ResidualCfo residual = ResidualCfo::Remove;
+    double stride = static_cast<double>(kRobustSymbolSamples);
 };
 
 // One demodulator per robust modulation, built once and reused frame after frame.

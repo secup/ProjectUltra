@@ -81,6 +81,39 @@ One object per received stream. Each `push`:
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false
    chirp costs one decode per shape and never a false frame.
 
+## Bursts (M3)
+
+A data burst is one dual chirp, then up to the window's frames of one shape back to back, each
+with its own DPSK reference (`tx::robustBurst`), as v1 sent them: a chirp on every frame would
+cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in the expectation
+(`BurstExpectation`: the member shape, the most members its window allows) with the session's
+clock ratio.
+
+- **Placed, never re-timed.** Member k's first symbol is the chirp's end plus k member lengths,
+  and its symbols are strided by 1024, both on the sender's clock: times the session's clock ratio
+  (`Expectation::clock_ratio`, receiver samples per sender sample). A member is never re-sliced
+  from its own timing (SPEC: per-member re-slicing lost about 50 % of bursts on fading).
+- **A member that fails does not end the burst.** The next is read at its place all the same, so
+  the end-of-turn member still arrives and the sender gets a selective ACK with the hole (v1's
+  fixed-length frames). A first member no shape decodes still opens the burst (v1's lost first
+  frame); a first frame decoded as another shape (a control frame) stands alone.
+- **A lost first member does not wait for a longer shape.** Once the first frame has been refused
+  as the burst's shape, the later members are read as they arrive, even while it waits for a
+  longer shape (the engine's long 16-FSK control frame is 324 symbols; two DQPSK members end at
+  164, 3.4 s sooner, past a reply's allowance). A member that decodes shows the burst on the air,
+  inside any longer frame's span: the first frame is reported lost at once and the members follow
+  in order. Until one does they wait for the first frame's verdict: decoded as a longer frame,
+  they lay inside it and are dropped with their held readings.
+- **One event per member, in order,** with its index (`RxEvent::member`) and the chirp's shared
+  evidence, the carrier SNR its own. rx reads every place up to the window: a burst shorter than
+  the window leaves places with no signal, reported `FrameFailed` with their carrier SNR, and link,
+  which knows the burst's count from any decoded member's header, judges them. A threshold on
+  energy would end a burst at a member lost in a fade.
+- **A member holds the channel** as a decoded frame does (below).
+
+The clock ratio comes from the session's drift model (sync); until it exists link passes 1.0: at
+100 ppm, a burst of three 16-FSK members drifts about 55 samples by its end, 5 % of a symbol.
+
 **A decoded frame holds the channel.** A chirp found inside a decoded frame's span (its chirp's
 start to its last symbol) is that frame's payload, not a frame, and ends without an event. A strong
 16-FSK payload passes the detector's noise-calibrated threshold now and then (its statistic is not
@@ -88,6 +121,9 @@ noise's): at 10 dB, three chirps in a 140 s `frame_probe sim` plan, with S·TB 1
 for real chirps. Each cost a decode per shape, a `FrameFailed`, and a held reception that pushes a
 real one out of the combiner. The span's end gives way by `kGapGuardSamples` (the paths' spread and
 filter tails), so a job's next frame, whose chirp starts where this frame ends, is never dropped.
+A decoded burst member holds its own span the same way. A chirp inside a member not yet read waits
+for it without a rule of its own: its candidate decides only once its longest shape has arrived,
+and the burst's shape is one of the shapes.
 
 **Decisions on a fixed step.** The receiver advances its candidates only when the stream reaches a
 multiple of 1024 samples, counted from its first sample. The detector and the history have then
@@ -251,6 +287,17 @@ second copy's chirp, set before the stream, while the first copy is pending or a
 chirp, it decodes at the third, joined with the second only.
 Over random push sizes at -6 and 10 dB, no event comes for a chirp before a decidedThrough()
 already reported, it never decreases, and it passes every frame once the stream goes on.
+`tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
+the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
+decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose
+first member is lost has both events (the hole, then member 1) by member 1's end plus the
+receiver's lags, and nothing more, while a real long control frame under the same expectation
+decodes alone with nothing held (fails with the members waiting for the longest shape); a burst of two under a window of three reports its empty third place
+failed, its carrier SNR more than 10 dB under the members'; a control frame under a burst
+expectation stands alone; through a card 100 ppm fast and told so, every member decodes, while
+told a ratio 0.4 % off, the last fails; 16-FSK bursts at 10 dB give exactly their members over
+two seeds, and a real chirp 10 dB under member 1 gives no event (both fail when a decoded member
+does not mark its span).
 `tests/rx/test_copy_combiner.cpp`: independent random frames give z with mean 0 and variance 1
 and never match; receptions at the two-copy threshold always match; a join takes the matching held
 receptions of its shape only, and forget drops them; receptions join only within their epoch,

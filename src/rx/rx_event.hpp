@@ -35,6 +35,7 @@ struct RxEvent {
     FrameEvidence evidence;          // the newest reception's
     fec::DecodeOutcome outcome;
     std::size_t copies = 1;  // decoded: the receptions joined to decode it (1: this one alone)
+    std::size_t member = 0;  // its place in its burst: 0 is the chirp's own frame
 };
 
 }  // namespace ultra::rx
