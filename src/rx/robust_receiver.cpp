@@ -9,6 +9,7 @@
 #include "base/units.hpp"
 #include "phy/soft_bits.hpp"
 #include "rx/analytic_design.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "sync/chirp_level.hpp"
 
@@ -180,9 +181,10 @@ bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
 }
 
 bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
+    if (!candidate.first_decided && !advanceFirst(candidate, ended, events)) {
+        if (!candidate.ofdm) return readAhead(candidate, ended, events);
+    }
     if (candidate.ofdm) return advanceOfdm(candidate, ended, events);
-    if (!candidate.first_decided && !advanceFirst(candidate, ended, events))
-        return readAhead(candidate, ended, events);
     return advanceMembers(candidate, ended, events);
 }
 
@@ -199,38 +201,29 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         combiner_.forget(candidate.held);
         candidate.held.clear();
         candidate.first_decided = true;
+        candidate.ofdm.reset();
         releaseAhead(candidate, events);  // a frame of one shape: its members are dropped
         return true;
     }
     const double first = frameFirst(candidate.chirp);
     while (candidate.next_shape < shapes_.size()) {
         const RobustShape& shape = shapes_[candidate.next_shape];
+        // Fixed-rung OFDM replaces robust DATA only. A Connect retry or Disconnect
+        // can have the very same chirp and order as the expected burst.
+        if (candidate.ofdm && shape.code.info_bits == kDataInfoBits) {
+            ++candidate.next_shape;
+            continue;
+        }
         const double length = heard(frameSamples(shape), candidate.clock_ratio);
         if (!ended && first + length + 1.0 > static_cast<double>(history_.size())) return false;
-        selectKnown(candidate, candidate.next_shape);
-        RxEvent event = attempt(candidate, candidate.next_shape, 0);
-        const std::size_t tried = candidate.next_shape++;
-        if (event.kind == RxEventKind::FrameDecoded) {
-            occupied_.push_back({.start = candidate.chirp.start,
-                                 .end = candidate.chirp.start +
-                                        2 * sync::sweepSpacingSamples(geometry_) +
-                                        static_cast<SampleTime>(std::ceil(length))});
-            combiner_.forget(candidate.held);
-            candidate.first_decided = true;
-            openBurst(candidate, &event);
-            if (candidate.members > 1) timeMember(candidate, event, 0);
-            events.push_back(std::move(event));
-            releaseAhead(candidate, events);
-            return true;
-        }
-        candidate.tried.push_back({.modulation = event.modulation,
-                                   .code = event.code,
-                                   .carrier_snr_db = event.evidence.carrier_snr_db,
-                                   .bit_information = event.evidence.bit_information});
-        const bool resembles_more = !candidate.best || event.evidence.carrier_snr_db >
-                                                           candidate.best->evidence.carrier_snr_db;
-        if (namedBurst(candidate) ? tried == candidate.member_shape : resembles_more)
-            candidate.best = std::move(event);
+        tryFirstShape(candidate, length, events);
+        if (candidate.first_decided) return true;
+    }
+    if (candidate.ofdm) {
+        combiner_.forget(candidate.held);
+        candidate.held.clear();
+        candidate.first_decided = true;  // no control shape left to try
+        return true;
     }
     // Refused as every shape: its readings stay for later copies. A frame that decodes, or lies
     // inside one that did, withdraws them (above): they are another shape's misreadings, and kept
@@ -241,6 +234,40 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     reportFirstFailed(candidate, events);
     releaseAhead(candidate, events);
     return true;
+}
+
+// One complete robust hypothesis. A successful control check supersedes all
+// provisional OFDM reads. A refused control is never a DATA measurement.
+void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
+                                   std::vector<RxEvent>& events) {
+    selectKnown(candidate, candidate.next_shape);
+    RxEvent event = attempt(candidate, candidate.next_shape, 0);
+    const std::size_t tried = candidate.next_shape++;
+    if (event.kind == RxEventKind::FrameDecoded) {
+        occupied_.push_back({.start = candidate.chirp.start,
+                             .end = candidate.chirp.start +
+                                    2 * sync::sweepSpacingSamples(geometry_) +
+                                    static_cast<SampleTime>(std::ceil(length))});
+        combiner_.forget(candidate.held);
+        candidate.first_decided = true;
+        if (candidate.ofdm)
+            candidate.ofdm.reset();  // a control CRC wins over every provisional member
+        else
+            openBurst(candidate, &event);
+        if (candidate.members > 1) timeMember(candidate, event, 0);
+        events.push_back(std::move(event));
+        releaseAhead(candidate, events);
+        return;
+    }
+    if (candidate.ofdm) return;
+    candidate.tried.push_back({.modulation = event.modulation,
+                               .code = event.code,
+                               .carrier_snr_db = event.evidence.carrier_snr_db,
+                               .bit_information = event.evidence.bit_information});
+    const bool resembles_more =
+        !candidate.best || event.evidence.carrier_snr_db > candidate.best->evidence.carrier_snr_db;
+    if (namedBurst(candidate) ? tried == candidate.member_shape : resembles_more)
+        candidate.best = std::move(event);
 }
 
 void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) {
@@ -357,7 +384,8 @@ void RobustReceiver::trimHistory() {
     SampleTime oldest = historyEnd() - keep_;
     for (const Candidate& candidate : candidates_)
         oldest =
-            std::min(oldest, candidate.ofdm ? candidate.ofdm->keepFrom() : candidate.chirp.start);
+            std::min(oldest, candidate.ofdm && candidate.first_decided ? candidate.ofdm->keepFrom()
+                                                                       : candidate.chirp.start);
     const SampleTime drop = oldest - history_start_;
     if (drop < keep_) return;
     history_.erase(history_.begin(), history_.begin() + static_cast<std::ptrdiff_t>(drop));
