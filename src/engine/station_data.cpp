@@ -130,11 +130,12 @@ void StationCore::Impl::dropStaleData() {
 }
 
 // A control frame just ended the call under a live transfer (the peer's Disconnect, or its new
-// Connect): the transfer failed, the peer's doing. A
-// receiver that holds the whole file has nothing left to fail; one closing reported its own end.
+// Connect): the transfer failed, the peer's doing. A transfer is under way as link loss judges it:
+// a sender's, or a receiver's once it heard DATA of the call and until it holds the whole file
+// (every answerer holds a receiver from the setup on); one closing reported its own end.
 void StationCore::Impl::peerEndedTransfer(SampleTime at) {
     if (closing || !data_generation || calls->setupGeneration() == data_generation) return;
-    if (!data_tx && (!data_rx || file_received)) return;
+    if (!data_tx && !(data_rx && data_heard && !file_received)) return;
     StationEvent event{};
     event.kind = StationEventKind::TransferFailed;
     event.transfer_end = TransferEnd::PeerClosed;
