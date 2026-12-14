@@ -1552,8 +1552,11 @@ Using the training noise to weight the first estimate must leave its fitted
 power within the frame's mean interpolation error power of that reference.
 The first Wiener weights must explain more power than they leave unexplained.
 Repeat with the injected noise to separate the fit from the choice of weights.
+Hold the design prior fixed across these two measurements.
 
-The residual test retains the training reading on all carriers for this
-particular draw. Check both the first pass and the final noise. Recompute
+For the reader replay, call `phy::choosePrior` once on the received grid
+with the training noise. Use that prior for every residual pass and the
+final channel estimate. On this draw the combiner retains the training
+reading on every carrier. Check both the first pass and the final noise. Recompute
 the bit information on that grid and require the primary to deliver the
 original bytes in one attempt, within the reference decode's five iterations.
