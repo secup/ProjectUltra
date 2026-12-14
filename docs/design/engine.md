@@ -269,8 +269,18 @@ alone, 13 wideband members:
 
 At rungs 4 and 5 it never reaches the PEP: all 16 runs over the whole burst, then `ofdmBurst`'s
 `holdPeak` scales the whole burst down (0.06-0.1 dB) and 5 reference samples are cut. tx.md's
-join figures (x1.010 before, x1.0048 after) were 4-member bursts. Why it stalls is to find; a pass
-local to the joins is cheaper either way.
+join figures (x1.010 before, x1.0048 after) were 4-member bursts. Why it stalls (rung 4, one seed):
+- The joins' input peaks spread 0.96 to 1.11 over the 12 joins (1.0098, 1.0084, ..., 1.1099 at the
+  7th). Four members saw at most 1.01 by chance: the x1.010 figure is a small sample, not a bound.
+- The 1.11 peak sits in the next member's LTS (a reference span), where the previous member's
+  filtered tail adds to it. The limiter may cut only the reference samples found over the level
+  (5 here), so the secant drives their run level to its floor, 0, within 3 runs, and the peak still
+  holds 1.0071: a few samples cut through the band filter's ~35-sample main lobe cannot remove it.
+- From run 8 nothing changes (data within tolerance, the references' level at 0): runs 9 to 16
+  repeat run 8 exactly, ~0.3 s for nothing.
+So the join pass needs two fixes, S4's either way: stop at a run that changes nothing; and correct a
+join's excess where it comes from, the previous member's last data symbol and tail, which the
+limiter may cut, rather than the reference it spills onto.
 
 What that costs:
 - **The envelope.** `answerLateness` has no render term, and it must stay within
