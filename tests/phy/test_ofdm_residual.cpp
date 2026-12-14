@@ -32,7 +32,7 @@ constexpr int kFrames = 20;
 
 namespace {
 
-// Per carrier over kFrames frames at 15 dB: the mean over the true noise of the pilots' residual
+// Per carrier at 15 dB: the mean over the true noise of the pilots' residual
 // reading and of the LTS pair's, with `extra` times the noise added to every data symbol's cell
 // on the band's first and last `edge` carriers (what moves with the data and not with the LTS:
 // an IF filter's skirt distortion).
@@ -83,7 +83,10 @@ SkirtFrame skirtFrame(const OfdmTables& tables, const Case& c, double snr_db, co
 Readings readingsOf(const OfdmGeometry& g, const Case& c, double extra, std::size_t edge) {
     const OfdmTables tables = qpskTables(g);
     Readings mean{std::vector<double>(g.carriers, 0.0), std::vector<double>(g.carriers, 0.0)};
-    for (int frame = 0; frame < kFrames; ++frame) {
+    // The LTS floor is shared across carriers. Quadruple the independent wideband frames
+    // to halve its sampling error (about 1/sqrt(59 * 80) for a flat complex Gaussian band).
+    const int frames = g == kWideOfdm ? 4 * kFrames : kFrames;
+    for (int frame = 0; frame < frames; ++frame) {
         const SkirtFrame f = skirtFrame(tables, c, 15.0, {.extra = extra, .edge = edge}, frame);
         const ResidualNoise reading =
             residualNoise(tables, f.read,
@@ -92,8 +95,8 @@ Readings readingsOf(const OfdmGeometry& g, const Case& c, double extra, std::siz
         CHECK(residual.size() == g.carriers && reading.uncovered == 0);
         if (residual.size() != g.carriers || f.noise.size() != g.carriers) return mean;
         for (std::size_t k = 0; k < g.carriers; ++k) {
-            mean.residual[k] += residual[k] / f.noise_per_bin / kFrames;
-            mean.lts[k] += f.noise[k] / f.noise_per_bin / kFrames;
+            mean.residual[k] += residual[k] / f.noise_per_bin / frames;
+            mean.lts[k] += f.noise[k] / f.noise_per_bin / frames;
         }
     }
     return mean;
@@ -107,7 +110,7 @@ constexpr std::size_t kSkirt = 4;
 
 // The plain band's reading, and the skirt's against its 11 times the noise. The innermost skirt
 // carrier reads it too; its neighbour inside, on the reading's step, is lumped with the skirt in
-// some frames (a mean of 1.7-2.0 wideband), so it is held between its floor and 2.5.
+// some frames, so it is held between its floor and 2.5.
 void checkResiduals(const Readings& plain, const Readings& skirt, bool poor) {
     const std::size_t carriers = plain.residual.size();
     const double slack = poor ? 1.35 : 1.1;
@@ -134,8 +137,7 @@ void checkResiduals(const Readings& plain, const Readings& skirt, bool poor) {
 // too) of the 11 times the noise it makes (measured 10.4-11.7), where the LTS pair reads under
 // 1.5; and the plain band reads its noise within 10 % (Poor 35 %), never under 0.95: the reading
 // is floored at the LTS pair's (a bound on the noise reading only, not on the soft bits'
-// confidence; measured at most 1.04-1.08 on AWGN and Good, 1.17 and 1.31 on Poor). On both
-// geometries, 20 frames at 15 dB.
+// confidence). At 15 dB over 80 wide frames and 20 narrow ones.
 ULTRA_TEST(theResidualsReadWhatMovesWithTheData) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
         for (const Case& c : {kOfdmCases[0], kOfdmCases[1], kOfdmCases[3]}) {
@@ -322,7 +324,11 @@ ULTRA_TEST(aConstructedFrameAlternatesForGood) {
 // other carriers 1.36 times their error at 500 Hz (1.14 with the last pass): where the passes are
 // still settling, the earlier pass's reading is the artifact (docs/design/phy.md).
 ULTRA_TEST(anOrdinaryFrameAlternatesOnTheSkirtsStep) {
-    const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
+    // This counterexample includes the sample positions. Keep its 2 ms prefix so each
+    // pilot sees the original noise draw, fade and symbol stride.
+    OfdmGeometry witness = kWideOfdm;
+    witness.cp_samples = kDesignDelaySamples;
+    const OfdmTables tables = ofdmTables({.geometry = witness,
                                           .modulation = Modulation::Qpsk,
                                           .pilot_spacing = 8,
                                           .air_bits = std::size_t{2} * 2592});

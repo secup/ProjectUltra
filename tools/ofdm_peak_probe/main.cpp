@@ -22,6 +22,7 @@
 
 #include "base/rung.hpp"
 #include "ofdm_peak_probe/measure.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
@@ -140,7 +141,7 @@ std::optional<std::vector<GeometryRun>> geometriesOf(const Options& options) {
     for (const auto& [name, geometry] : all) {
         if (!(geometry == phy::kWideOfdm ? options.wide : options.narrow)) continue;
         auto taps = tx::bandFilterTaps(
-            tx::ofdmBand(geometry, tx::ofdmChirp(geometry), options.transition_hz));
+            tx::ofdmBand(geometry, sync::ofdmChirp(geometry), options.transition_hz));
         if (!taps) {
             std::fprintf(stderr,
                          "ofdm_peak_probe: no band filter for %s at a %.0f Hz transition (its "

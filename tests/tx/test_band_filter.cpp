@@ -8,6 +8,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
 
@@ -16,10 +17,12 @@ namespace ultra::tx {
 // Codex on 06ae868b: a band dsp refuses comes back as nothing, in every build, never as empty
 // taps. Wideband's flat edge is 117.1875 Hz, so a 120 Hz skirt would reach below 0 Hz.
 ULTRA_TEST(aBandTheDesignerRefusesGivesNoTaps) {
-    CHECK(!bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm), 120.0)).has_value());
-    CHECK(bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm), 100.0)).has_value());
-    CHECK(
-        bandFilterTaps(ofdmBand(phy::kNarrowOfdm, ofdmChirp(phy::kNarrowOfdm), 120.0)).has_value());
+    CHECK(!bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm), 120.0))
+               .has_value());
+    CHECK(bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm), 100.0))
+              .has_value());
+    CHECK(bandFilterTaps(ofdmBand(phy::kNarrowOfdm, sync::ofdmChirp(phy::kNarrowOfdm), 120.0))
+              .has_value());
 }
 
 // No taps: the audio as it is, no delay to take out (never an unsigned wrap of the delay).
@@ -61,12 +64,52 @@ double worstOver(const std::vector<float>& taps, double from, double to, double 
 // out), at 500 Hz the chirp's sweep (1250-1750 Hz; the carriers, bins 54 to 74 of 23.4375 Hz,
 // span 1253.9-1746.1 inside it). A band widened for the chirp's ramps (1150-1850) fails here.
 ULTRA_TEST(theOfdmBandsAreTheCarriersAndTheSweep) {
-    const BandFilter wide = ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm));
+    const BandFilter wide = ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm));
     CHECK(wide.flat_low_hz == 2.5 * 46.875 && wide.flat_high_hz == 61.5 * 46.875);
     CHECK(wide.flat_low_hz == 117.1875 && wide.flat_high_hz == 2882.8125);
-    const BandFilter narrow = ofdmBand(phy::kNarrowOfdm, ofdmChirp(phy::kNarrowOfdm));
+    const BandFilter narrow = ofdmBand(phy::kNarrowOfdm, sync::ofdmChirp(phy::kNarrowOfdm));
     CHECK(narrow.flat_low_hz == 1250.0 && narrow.flat_high_hz == 1750.0);
-    CHECK(narrow.transition_hz == 50.0 && wide.transition_hz == 50.0);
+    // The held transitions, each pinned on its own (Codex on 2309949d): wideband 100 Hz since
+    // CP 128 (1,773 taps, a 1,772-sample support), 500 Hz 50 Hz (3,537 taps), link.md's timing.
+    CHECK(wide.transition_hz == 100.0);
+    CHECK(narrow.transition_hz == 50.0);
+    const std::optional<std::vector<float>> wide_taps = bandFilterTaps(wide);
+    const std::optional<std::vector<float>> narrow_taps = bandFilterTaps(narrow);
+    CHECK(wide_taps && wide_taps->size() == 1773);
+    CHECK(narrow_taps && narrow_taps->size() == 3537);
+}
+
+// The mask's ensemble adds each frame at its on-air weight (Codex on 2309949d): a frame's level
+// before the renderer's final gain changes nothing. Codex's pair: equal frames leaking 5e-6 and
+// 16e-6 of their power into one neighbour pool to -49.79 dBc at equal peak; doubling the first
+// before the gain read -51.43 dBc on raw powers, turning a rejection into an acceptance.
+ULTRA_TEST(theMaskEnsembleIsWeightedAsTransmitted) {
+    const phy::OfdmGeometry& g = phy::kWideOfdm;
+    // Both tones on the 8,192-point FFT's bins (5.859375 Hz): 1500 Hz is bin 256, the upper
+    // neighbour's 3398.4375 Hz bin 580, so neither leaks into the other's band.
+    constexpr double kLeakHz = 580.0 * kSampleRateHz / 8192.0;
+    std::vector<float> a(8192);
+    std::vector<float> b(8192);
+    for (std::size_t n = 0; n < a.size(); ++n) {
+        const double t = static_cast<double>(n) / kSampleRateHz;
+        const double in = std::sin(2.0 * std::numbers::pi * 1500.0 * t);
+        a[n] = static_cast<float>(in +
+                                  std::sqrt(5e-6) * std::sin(2.0 * std::numbers::pi * kLeakHz * t));
+        b[n] = static_cast<float>(in + std::sqrt(16e-6) *
+                                           std::sin(2.0 * std::numbers::pi * kLeakHz * t));
+    }
+    std::vector<float> loud = a;
+    for (float& s : loud)
+        s *= 2.0F;
+    AdjacentPowers equal = onAirAdjacentPowers(a, g);
+    equal += onAirAdjacentPowers(b, g);
+    AdjacentPowers pregain = onAirAdjacentPowers(loud, g);
+    pregain += onAirAdjacentPowers(b, g);
+    CHECK(std::abs(adjacentChannelDbc(pregain) - adjacentChannelDbc(equal)) < 1e-9);
+    CHECK(std::abs(adjacentChannelDbc(equal) - 10.0 * std::log10(10.5e-6)) < 0.2);
+    AdjacentPowers raw = adjacentChannelPowers(loud, g);
+    raw += adjacentChannelPowers(b, g);
+    CHECK(adjacentChannelDbc(raw) < adjacentChannelDbc(equal) - 1.0);  // the unweighted error
 }
 
 // Codex on e094c995: the wideband design read 60.2 dB on its FFT grid but 59.5 dB at the exact
@@ -77,7 +120,7 @@ ULTRA_TEST(theOfdmBandsAreTheCarriersAndTheSweep) {
 ULTRA_TEST(theBandFilterKeepsSixtyDbBetweenItsGridPoints) {
     const double limit = 1e-3;
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const BandFilter band = ofdmBand(g, ofdmChirp(g));
+        const BandFilter band = ofdmBand(g, sync::ofdmChirp(g));
         const std::optional<std::vector<float>> taps = bandFilterTaps(band);
         CHECK(taps.has_value());
         if (!taps) continue;

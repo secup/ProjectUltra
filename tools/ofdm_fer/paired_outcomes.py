@@ -78,6 +78,17 @@ def number_of(text):
     return spelled[:-2] if spelled.endswith(".0") else spelled
 
 
+def geometry_key(text):
+    """Restore omitted historical CPs in geometry[/cells][/cpN][/ppmP]."""
+    fields = text.split("/")
+    if fields[0] not in ("wide", "narrow"):
+        return text
+    at = 2 if len(fields) > 1 and fields[1].isdecimal() else 1
+    if at == len(fields) or fields[at].startswith("ppm"):
+        fields.insert(at, "cp96" if fields[0] == "wide" else "cp192")
+    return "/".join(fields)
+
+
 def read(paths, arms, by, columns):
     frames = {arm: {} for arm in arms}
     for path in paths:
@@ -98,7 +109,7 @@ def read(paths, arms, by, columns):
                 snr = number_of(line["snr_db"])
                 if snr is None:
                     fail(f"{path}:{number}: snr_db '{line['snr_db']}' is not a finite number")
-                line = dict(line, snr_db=snr)
+                line = dict(line, snr_db=snr, geometry=geometry_key(line["geometry"]))
                 key = tuple(line[c] for c in columns) + (line["seed"],)
                 if key in frames[line[by]]:
                     fail(f"{path}:{number}: frame {key} given twice for {line[by]}")

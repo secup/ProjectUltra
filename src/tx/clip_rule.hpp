@@ -38,6 +38,7 @@
 
 #include "base/rung.hpp"
 #include "phy/ofdm.hpp"
+#include "tx/band_filter.hpp"
 
 namespace ultra::tx {
 
@@ -57,7 +58,11 @@ struct ClipEffect {
     double limit;
     std::vector<double> coherent;
     std::vector<double> distortion;
-    double mask_dbc;  // the limited frame alone's worse neighbour (adjacentChannelDbc), worst frame
+    // The limited frames' worse neighbour, power-averaged over the measuring frames (the sums of
+    // adjacentChannelPowers): the mask as an analyzer averaging over the transmission reads it.
+    // Not the worst frame: that extreme grows with the frames' count (docs/design/tx.md).
+    AdjacentPowers mask_powers;
+    double mask_dbc;
     double peak_over_level;  // the limited frame's PEP over L x its data RMS, worst frame
 };
 
@@ -66,7 +71,7 @@ struct ClipEffect {
 // payloads: the fewest whose pick's need sits within kPickToleranceDb of the best pair's over
 // independent seeds (docs/design/tx.md, The clip ratio). A wideband frame is about 53 symbols, a
 // 500 Hz one about 151, and the need's spread over payloads is the frame's peaks'.
-inline constexpr std::size_t kFrameDataCells = 2592;
+inline constexpr std::size_t kFrameDataCells = phy::kOfdmMemberCells;
 std::size_t measureFrames(const phy::OfdmGeometry& geometry);
 
 // How far a pick's need may sit above the best pair's: the surface is flat near its optimum

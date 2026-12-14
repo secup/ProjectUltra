@@ -32,8 +32,8 @@ enum class NoiseSource : std::uint8_t {
 // The source's name on the command line and in the table.
 const char* noiseName(NoiseSource source);
 
-// phy's production frame: 2592 data cells (airBitsOf).
-inline constexpr std::size_t kProductionCells = 2592;
+// phy's production frame: phy::kOfdmMemberCells data cells (rx::ofdmDataCode).
+inline constexpr std::size_t kProductionCells = phy::kOfdmMemberCells;
 
 struct FrameSetup {
     phy::OfdmGeometry geometry;
@@ -45,8 +45,7 @@ struct FrameSetup {
     double dial_hz;           // removed exactly: sync is not measured here
     std::optional<sim::IfFilter> if_filter = std::nullopt;  // the receiver's (sim::Receiver)
     NoiseSource noise = NoiseSource::Truth;
-    // The FFT window's advance before each symbol's body, in samples; none: the centre of the CP
-    // the design delay leaves free.
+    // The FFT window's advance before each body, in samples. Omit for phy::defaultOfdmAdvance.
     std::optional<double> advance = std::nullopt;
     // The receiver's grid placed this many samples late (negative: early) against the truth.
     double lock_error = 0.0;
@@ -57,18 +56,13 @@ struct FrameSetup {
     phy::OfdmShape shape() const;
 };
 
-// The FFT window's advance a setup reads with: its own, else the centre of the CP the design delay
-// (2 ms) leaves free, floored (0 wideband, 48 at 500 Hz). The one resolver: the grid and the
-// outcomes' advance column both take it.
+// The grid and the outcomes' advance column both take the resolved advance.
 double windowAdvance(const FrameSetup& setup);
 
 // The frame's codeword: by default v1's production frames, 2592 data cells at every modulation
 // (QPSK 8 x 648 air bits, 8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24); --frame-cells another count
 // (a tool-only comparison: phy's 2592 stays production). The information is the rate's share in
 // whole bytes.
-std::size_t airBitsOf(const Rung& rung, std::size_t cells = kProductionCells);
-std::size_t infoBitsOf(const Rung& rung, std::size_t cells = kProductionCells);
-
 struct FrameResult {
     bool decoded;
     int iterations;

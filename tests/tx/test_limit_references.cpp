@@ -19,6 +19,7 @@
 #include "ofdm_awgn_thresholds.hpp"
 #include "ofdm_frames.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
@@ -73,7 +74,7 @@ double spanChange(const std::vector<float>& a, const std::vector<float>& b, Samp
 // counterexample on #201).
 ULTRA_TEST(theLimiterNeverCorrectsAReferenceBelowTheLevel) {
     const std::optional<std::vector<float>> taps =
-        bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm)));
+        bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm)));
     CHECK(taps.has_value());
     if (!taps) return;
     constexpr std::size_t kLength = 48000;
@@ -109,15 +110,30 @@ ULTRA_TEST(theLimiterNeverCorrectsAReferenceBelowTheLevel) {
     CHECK(std::isfinite(cut.reference_cut_db));
 }
 
-// Codex on cb5a98ca: a reference sample marked over the level by a run's spill is cut only where
-// its own input exceeds the target. A quiet reference (a tone at 0.05 of the level) runs into data
-// at 4 times it; the limit must reach the PEP, leave every sample finite, and raise no reference
-// sample's envelope over the larger of its input and the level. (The public outcome barely sees
-// the fix: over a 40-case scan of reference and data levels it moved 2, cuts 348 -> 340 and PEP
-// x1.0038 -> x1.0030; the guard is the correction's sign, which this pins as a property.)
+// The direct correction decision (sampleCorrection, before the filter; Codex on 86bd21f4): a sample
+// at or under its target, as a reference marked over by a run's spill can be, gets no cut, in
+// either sign, at 0 and at the target itself; one over it is brought exactly to it.
+ULTRA_TEST(aCorrectionNeverPushesASampleOut) {
+    for (const float under : {0.99F, -0.99F, 0.0F, 1.0F})
+        CHECK(!sampleCorrection({under, 0.0F}, 1.0).has_value());
+    CHECK(!sampleCorrection({0.6F, 0.8F}, 1.0).has_value());  // |z| = 1 off the real axis
+    for (const float over : {1.25F, -1.25F}) {
+        const std::optional<float> cut = sampleCorrection({over, 0.0F}, 1.0);
+        CHECK(cut.has_value());
+        if (cut) CHECK_NEAR(*cut, over > 0.0F ? -0.25 : 0.25, 1e-6);
+    }
+    const std::optional<float> rotated = sampleCorrection({0.9F, 1.2F}, 1.0);  // |z| = 1.5
+    CHECK(rotated.has_value());
+    if (rotated) CHECK_NEAR(*rotated, 0.9 * (1.0 / 1.5 - 1.0), 1e-6);
+}
+
+// The whole limit on a quiet reference (a tone at 0.05 of the level) running into data at 4 times
+// it: it reaches the PEP and every sample stays finite. The envelope check below holds for any
+// output within the tolerance, so it cannot see a wrong sign (aCorrectionNeverPushesASampleOut
+// does); it catches an overshoot the run's local peak missed.
 ULTRA_TEST(aSpillMarkedReferenceIsNeverPushedOut) {
     const std::optional<std::vector<float>> taps =
-        bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm)));
+        bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm)));
     CHECK(taps.has_value());
     if (!taps) return;
     constexpr std::size_t kLength = 24000;
@@ -313,9 +329,11 @@ LtsReading worseOf(const LtsReading& a, const LtsReading& b) {
 
 // The worst LtsReading over every OFDM rung at its held (C, L), on four design-length frames a rung
 // (kFrameDataCells, the rung's own shape): Codex's matched-prefix air, the short fixture's 300
-// bytes ("lts") then a second SplitMix64 stream, so the numbers pair with Codex's.
+// bytes ("lts") then a second SplitMix64 stream, so the numbers pair with Codex's. A debug or
+// sanitizer build reads the first frame of every rung.
 LtsReading worstLtsReading(const phy::OfdmGeometry& g, std::span<const float> taps) {
     constexpr std::size_t kShortBytes = 300;
+    const int frames = test::kMeasuringBuild ? 4 : 1;
     LtsReading worst{.meter_db = 1e9,
                      .meter_cost_db = 0.0,
                      .error = {.symbol = 0.0, .mean = 0.0, .gain = 0.0, .shape = 0.0},
@@ -327,7 +345,7 @@ LtsReading worstLtsReading(const phy::OfdmGeometry& g, std::span<const float> ta
         if (!held || !built) continue;
         std::uint64_t state = 0x6C7473;              // "lts"
         std::uint64_t tail = 0x6C74735F7461696CULL;  // "lts_tail"
-        for (int seed = 0; seed < 4; ++seed) {
+        for (int seed = 0; seed < frames; ++seed) {
             std::vector<std::uint8_t> air = seededAir(kShortBytes, state);
             const std::vector<std::uint8_t> extra =
                 seededAir(built->air.size() - kShortBytes, tail);
@@ -356,7 +374,8 @@ LtsReading worstLtsReading(const phy::OfdmGeometry& g, std::span<const float> ta
 // receiver's LTS + pilot fusion verifies it (tx.md, The clip ratio).
 ULTRA_TEST(theFinalLimitLeavesTheLtsReading) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
         CHECK(taps.has_value());
         if (!taps) continue;
         const LtsReading worst = worstLtsReading(g, *taps);

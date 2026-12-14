@@ -13,6 +13,7 @@
 #include "ofdm_awgn_thresholds.hpp"
 #include "phy/constellation.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
@@ -78,6 +79,10 @@ void candidatesReachThePep(const phy::OfdmGeometry& g, const std::vector<RungThr
 bool bandKept(const phy::OfdmGeometry& g, const BandChoice& band, const char* name,
               std::size_t rungs) {
     const double held_t = ofdmBandTransitionHz(g);
+    std::printf("%s held T %.0f Hz: %zu taps\n", name, held_t,
+                bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g), held_t))
+                    .value_or(std::vector<float>{})
+                    .size());
     double least_sum = std::numeric_limits<double>::infinity();
     std::size_t held = kOfdmBandTransitionsHz.size();
     for (std::size_t b = 0; b < kOfdmBandTransitionsHz.size(); ++b) {
@@ -104,10 +109,14 @@ bool clipKept(const phy::OfdmGeometry& g, const RungThreshold& threshold, const 
     for (std::size_t i = 0; i < effects.size(); ++i)
         if (effects[i].clip_ratio == held->clip_ratio && effects[i].limit == held->limit)
             held_db = choice.required_db[i];
+    double held_mask = 0.0;
+    for (const ClipEffect& effect : effects)
+        if (effect.clip_ratio == held->clip_ratio && effect.limit == held->limit)
+            held_mask = effect.mask_dbc;
     std::printf(
-        "%s rung %u at T %.0f: held C %.1f L %.1f needs %.3f dB, the rule's C %.1f L "
-        "%.1f %.3f\n",
-        name, threshold.rung.value, held_t, held->clip_ratio, held->limit, held_db,
+        "%s rung %u at T %.0f: held C %.1f L %.1f needs %.3f dB (frame alone %.1f dBc, "
+        "power-averaged over the measuring frames), the rule's C %.1f L %.1f %.3f\n",
+        name, threshold.rung.value, held_t, held->clip_ratio, held->limit, held_db, held_mask,
         choice.clip_ratio, choice.limit, choice.least_db);
     return held_db - choice.least_db <= kPickToleranceDb;
 }
@@ -136,14 +145,13 @@ void checkTables(const phy::OfdmGeometry& g, const char* name, std::size_t rows)
         std::printf("    {%.1f, %.1f},\n", choice.clip_ratio, choice.limit);
 }
 
-// A sanitizer or debug build re-derives the densest rung alone: the same chain and states, the
-// full tables in the Release gate (minutes there).
-std::size_t tableRows() {
-#if defined(NDEBUG)
-    return test::kSanitizerSized ? 1 : test::kOfdmAwgnThresholds.size();
-#else
-    return 1;
-#endif
+// The re-derivations run in the measuring build only (test::kMeasuringBuild): one (rung, T)
+// measurement is 88 (C, L) pairs over the rung's measuring frames through the band filter, about
+// 1,000 s at 500 Hz in a debug build, so even one table row is not a smoke. The chain's runtime
+// path (the held table, the limiter) runs in every build through the burst tests.
+bool measuring(const char* name) {
+    if (!test::kMeasuringBuild) std::printf("%s: measured in the optimized gate only\n", name);
+    return test::kMeasuringBuild;
 }
 
 }  // namespace
@@ -166,11 +174,13 @@ ULTRA_TEST(theBasisIsTheGeometry) {
 }
 
 ULTRA_TEST(theWideTablesAreTheRulesPick) {
-    checkTables(phy::kWideOfdm, "wide", tableRows());
+    if (!measuring("wide tables")) return;
+    checkTables(phy::kWideOfdm, "wide", test::kOfdmAwgnThresholds.size());
 }
 
 ULTRA_TEST(theNarrowTablesAreTheRulesPick) {
-    checkTables(phy::kNarrowOfdm, "narrow", tableRows());
+    if (!measuring("narrow tables")) return;
+    checkTables(phy::kNarrowOfdm, "narrow", test::kOfdmAwgnThresholds.size());
 }
 
 // Every OFDM rung has a held setting on both geometries, on the rule's grids (that it is a
@@ -196,6 +206,7 @@ ULTRA_TEST(everyOfdmRungHasAHeldClip) {
 // The transmitter's side of the rule is measured once per geometry and modulation: the second call
 // returns the kept effects, the same object.
 ULTRA_TEST(theClipEffectsAreMeasuredOnce) {
+    if (!measuring("clip effects")) return;
     const auto start = std::chrono::steady_clock::now();
     const double t = ofdmBandTransitionHz(phy::kNarrowOfdm);
     const auto& first = clipEffects(phy::kNarrowOfdm, RungCode{8}, t);

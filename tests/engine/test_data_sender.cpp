@@ -88,7 +88,8 @@ ULTRA_TEST(aBurstIsTheCallsDataSealedAtItsRung) {
     const std::optional<tx::TxJob> job = sender.nextJob(0);
     CHECK(job.has_value());
     if (!job) return;
-    // Rung 1, W 1: one frame, the stream's first 53 bytes (the 8-byte header, then the file).
+    // Rung 1, W 1: one frame at offset 0, the stream's first 50 bytes (the 8-byte header, then
+    // the file).
     CHECK(job->shape == tx::TxShape::RobustBurst && job->order == sync::ChirpOrder::UpDown);
     CHECK(job->not_before == kFreeAt && job->frames.size() == 1);
     CHECK(!decodeFrame(job->frames[0], wire::pairKey(kA, kB)));  // not under the control key
@@ -97,9 +98,10 @@ ULTRA_TEST(aBurstIsTheCallsDataSealedAtItsRung) {
     CHECK(content.has_value());
     if (!content) return;
     const std::optional<wire::DataFrame> frame = wire::parseData(*content);
-    CHECK(frame.has_value() && frame->header.seq == 0 && frame->payload.size() == 53);
+    CHECK(frame.has_value() && frame->header.seq == 0 && frame->header.offset == 0 &&
+          frame->payload.size() == 50);
     if (!frame) return;
-    CHECK(frame->payload[8] == file[0] && frame->payload[52] == file[44]);
+    CHECK(frame->payload[8] == file[0] && frame->payload[49] == file[41]);
     CHECK(!sender.nextJob(0));  // its answer is awaited
 }
 
@@ -146,7 +148,7 @@ ULTRA_TEST(onlyAnAckThatAnswersTheBurstIsEvidence) {
     CHECK(job.has_value());
     (void)sender.sent(2400000, 0, 0.0);
     // A word commanding an OFDM rung: the robust call cannot obey it, so it answers nothing.
-    receiver.receive(0, std::vector<std::uint8_t>(53));
+    receiver.receive(0, {.offset = 0, .bytes = std::vector<std::uint8_t>(50)});
     CHECK(!sender.answered(ackEventOf(receiver.ack(RungCode{5}, wire::DriveAdvice::Hold), 2410000),
                            0));
     CHECK(sender.base() == 0);

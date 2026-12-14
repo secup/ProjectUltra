@@ -189,9 +189,11 @@ std::vector<double> hilbertError(const OfdmGeometry& g, double backoff, int fram
 // measured levels (docs/design/phy.md, the window's place) so that a change shows.
 ULTRA_TEST(theAnalyticReadsHilbertErrorIsSmallestAtTheCpsCentre) {
     const std::vector<double> wide_edge = hilbertError(kWideOfdm, 0.0, 8);
-    const std::vector<double> wide_centre = hilbertError(kWideOfdm, 48.0, 8);
+    const std::vector<double> wide_centre =
+        hilbertError(kWideOfdm, static_cast<double>(kWideOfdm.cp_samples) / 2.0, 8);
     const std::vector<double> narrow_edge = hilbertError(kNarrowOfdm, 0.0, 8);
-    const std::vector<double> narrow_centre = hilbertError(kNarrowOfdm, 96.0, 8);
+    const std::vector<double> narrow_centre =
+        hilbertError(kNarrowOfdm, static_cast<double>(kNarrowOfdm.cp_samples) / 2.0, 8);
     std::printf(
         "Hilbert error, mean / worst carrier: wide %.1f / %.1f dB at 0, %.1f / %.1f dB at "
         "the centre; 500 Hz %.1f / %.1f, %.1f / %.1f\n",
@@ -230,7 +232,8 @@ LtsScore scoreLts(const OfdmGeometry& g, double snr_db, double residual_hz, int 
         const test::Received received = test::throughChannel(sent.audio, path, sigma, random);
         const OfdmGridRead grid{.first = static_cast<double>(kLead) + received.delay,
                                 .stride = static_cast<double>(symbolSamples(g)),
-                                .cfo_hz = 7.3 - residual_hz};
+                                .cfo_hz = 7.3 - residual_hz,
+                                .backoff = static_cast<double>(defaultOfdmAdvance(g))};
         OfdmCells cells;
         front_end.read(grid, received.analytic, kLtsSymbols, cells);
         const LtsReading reading =
@@ -303,7 +306,7 @@ OfdmCells ltsPair(std::span<const dsp::Complex> lts, std::span<const dsp::Comple
 // The rotation's validity is carried apart from its error (docs/design/rx.md, OFDM step 3). A
 // cancelling sum has no angle: invalid, its residual and error NaN, nothing significant, the
 // channel and the difference still read. A coherent pair has an angle and an error of 0: valid,
-// a quarter turn reading fs / (4 stride), 10.714 Hz wideband. Its slightly perturbed twin (every
+// a quarter turn reading fs / (4 stride), 10.417 Hz wideband. Its slightly perturbed twin (every
 // carrier 0.01 rad off, alternately: one carrier alone would be weighted out by the refit, its
 // difference the only nonzero one) reads the same within the perturbation, with an error above
 // 0. A coherent 0 is a measured 0, valid and not significant: significance is evidence of a
@@ -327,7 +330,8 @@ ULTRA_TEST(theLtsRotationsValidityIsApartFromItsError) {
     const std::vector<dsp::Complex> lts(kWideOfdm.carriers, dsp::Complex{1.0F, 0.0F});
     const std::vector<dsp::Complex> turn(kWideOfdm.carriers, dsp::Complex{0.0F, 1.0F});
     const double quarter_hz = kSampleRateHz / (4.0 * stride);
-    CHECK_NEAR(quarter_hz, 10.714285714, 1e-8);
+    // One quarter cycle per 24 ms wide symbol.
+    CHECK_NEAR(quarter_hz, 0.25 / 0.024, 1e-8);
     {
         const LtsReading r = readLts(ltsPair(lts, turn), lts, stride);
         CHECK(r.heard && r.rotation_valid && r.significant);

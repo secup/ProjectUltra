@@ -10,6 +10,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "phy/ofdm.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::tx {
@@ -30,6 +31,9 @@ enum class TxShape : std::uint8_t {
     // One robust burst: one chirp, then every frame as a member at its place (robustBurst), so
     // every frame shares one modulation and one air_bits. Link's data.
     RobustBurst,
+    // One OFDM burst (ofdmBurst): the job's geometry's anchor, then every frame as a member, each
+    // one frame of the job's rung on that geometry (one air_bits). M5 slice 1: no descriptor.
+    OfdmBurst,
 };
 
 struct TxJob {
@@ -43,6 +47,10 @@ struct TxJob {
     // when odd; docs/design/link.md, Rung changes). Control frames are always UpDown: each is
     // found alone, and its order means nothing.
     sync::ChirpOrder order = sync::ChirpOrder::UpDown;
+    // An OfdmBurst's geometry (phy::kWideOfdm or phy::kNarrowOfdm) and OFDM rung; unread by the
+    // robust shapes.
+    const phy::OfdmGeometry* geometry = nullptr;
+    RungCode rung{};
 };
 
 // What keys a VOX radio before the frames: a 1500 Hz tone at `peak`, `samples` long, with 5 ms
@@ -52,7 +60,8 @@ struct TxJob {
 std::vector<float> voxLeadIn(std::size_t samples, double peak);
 
 // The job's audio at `peak` (the analytic envelope's largest value): `lead_in` samples of
-// voxLeadIn (0 under PTT), then the frames: each by robustFrame, in order, or as one robustBurst.
+// voxLeadIn (0 under PTT), then the frames: each by robustFrame, in order, or as one robustBurst,
+// or as one ofdmBurst.
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in);
 
 }  // namespace ultra::tx

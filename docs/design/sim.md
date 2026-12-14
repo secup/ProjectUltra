@@ -87,6 +87,8 @@ its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
   with a 100 Hz transition: ~1700 taps, 18 ms of delay; `latencySamples()` carries it). It is
   designed at the receiver's 48 kHz only: the rate is no parameter, since a filter designed at
   another rate would put its edges elsewhere on the receiver's samples.
+  The IF has linear phase. The model omits the frequency-dependent group delay of
+  real crystal and mechanical filters, which can consume part of the OFDM guard.
 - While keyed, the antenna is disconnected (the filter sees zeros) and the audio is muted
   (the card hears exact zeros). The noise is drawn on every sample anyway, so its realisation
   depends on the sample index alone, never on when the station transmits.

@@ -32,7 +32,7 @@ struct Plan {
     double dial_hz = 7.3;
     double require_fer = 2.0;
     std::string outcomes;           // a CSV file each frame's outcome is appended to; none if empty
-    std::optional<double> advance;  // none: the centre of the CP the design delay leaves free
+    std::optional<double> advance;  // none: phy::defaultOfdmAdvance
     std::optional<double> lock_error;
     // --tx-clip C: every point twice, the frame as the transmitter renders it (tx::ofdmFrameOnAir)
     // without and with a clip at C x the envelope RMS; SNR is then the channel SNR (PEP over the
@@ -40,7 +40,7 @@ struct Plan {
     std::optional<double> tx_clip;
     // --frame-cells N: the codeword's data cells, a tool-only comparison; none: phy's 2592.
     std::optional<std::size_t> frame_cells;
-    std::optional<std::size_t> cp;  // extended wideband prefix, measurement only
+    std::optional<std::size_t> cp;  // nonstandard wideband prefix, measurement only
     double clock_ppm = 0.0;         // receiver clock relative to the transmitter
     std::vector<float> tx_taps;
 };

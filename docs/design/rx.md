@@ -115,8 +115,10 @@ One object per received stream. Each `push`:
    at an actual +200 ppm puts the origin 6.24 samples early wideband and 11.04 early at
    500 Hz. Correcting just the spacing with `1.5 D ε` instead leaves the origin **late** by
    2.40 and 4.80 samples respectively. All signs reverse at -200 ppm. These are clock terms
-   alone. At the design delay the wideband FFT with zero advance has no timing slack, so a
-   certified clock estimate must enter the origin as well as the stride.
+   alone. At the design delay the wideband window allows 8 samples early and 24 late.
+   A +200 ppm card therefore consumes 6.24 of the 8 early samples at the origin. A
+   nominal stride loses another 0.2304 sample per 1152-sample symbol. A certified clock
+   estimate must enter the origin as well as the stride.
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
    symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes the residual CFO
    its symbols show when it stands out of its noise (`ResidualCfo::Significant`,
@@ -522,8 +524,8 @@ the right air length, and the right information length with an air length in ran
 
    At +200 ppm a cold receiver using ρ = 1 is early by 6.24 samples wideband and 11.04 at
    500 Hz. Correcting just the spacing by `1.5 D ε` leaves the origin late by 2.40 and 4.80
-   samples respectively. All signs reverse at -200 ppm. At the design delay the wideband FFT has
-   zero advance and no timing slack. The certified ratio must enter both the origin and
+   samples respectively. All signs reverse at -200 ppm. The fixed placement below leaves the wideband
+   window -8 to +24 samples at the design delay. The certified ratio must enter both the origin and
    `stride`, the symbol length times ρ. The filter delay enters once.
 
    Keep the chirp meter at the detector's coordinate. The robust receiver's `frameFirst`
@@ -531,21 +533,25 @@ the right air length, and the right information length with an air length in ran
    coordinate by subtracting two nominal spacings. When applying the same payload correction
    there, pass the chirp coordinate explicitly so the meter stays fixed.
 
-   **Fixed FFT placement (SPEC, FFT window).** The caller supplies the same advance for
-   the LTS pair and data at both CFOs. In this calculation C is the CP length and D is the
+   **Fixed FFT placement.** The reader uses the same advance for the LTS pair and data
+   at both CFOs. In this calculation C is the CP length and D is the
    path delay span in samples (distinct from the sweep spacing above). Let b be the first
    path's true body start and E the predicted body start minus b, positive when late. An
    advance a opens the FFT at w = b + E - a. In the ideal cyclic model the last path needs
    w >= b + D - C to exclude the previous symbol. The first needs w <= b to exclude the next.
    Thus there is no overlap exactly when `a - (C - D) <= E <= a`, before sample rounding.
 
-   For D <= C, equal margins about E = 0 give `a = (C - D) / 2`. Use the design span of
-   2 ms at 48 kHz (96 samples). This gives a = 0 wideband (C = 96) and a = 48 at 500 Hz
-   (C = 192). For a declared error interval [L, U], all errors fit if
+   For D <= C, equal margins about E = 0 give `a = (C - D) / 2`. At the design span of
+   96 samples (2 ms), the centres are 16 wideband (C = 128) and 48 at 500 Hz (C = 192).
+   With nominal stride and unknown delay the receiver uses `phy::defaultOfdmAdvance`,
+   24 wideband and 48 at 500 Hz. The wideband choice gives -8 to +24 samples of margin
+   at the design delay. It is empirical (phy.md, Guard interval). Re-measure with clock
+   correction or a first-arrival delay estimate. An explicit zero still opens at the body.
+   For a declared timing error interval [L, U], all errors fit if
    `U <= a <= C - D + L`. Its midpoint `a = (C - D + L + U) / 2` balances the two worst
    margins. If U - L exceeds C - D, no fixed advance protects the whole interval. A late
    bias can favour an earlier window. The FER cost also depends on the two paths' powers,
-   filtering and the adjoining symbols. M4 keeps the fixed design choice in both modes.
+   filtering and the adjoining symbols.
 
    **Lock measurements.** The strongest detection per frame through `sync::ChirpDetector`
    (200 seeds per point, -6 to +20 dB) gave rms error below one sample on AWGN. The fading
@@ -554,7 +560,8 @@ the right air length, and the right information length with an air length in ran
    - ITU Good: wideband median +0.3 to +0.7 samples, p95 +23; 500 Hz median +12, p95 +29 to
      +35, p5 -9 to -23.
    - ITU Poor: wideband p5 -6 to -10, p95 +46 to +52; 500 Hz p5 -70 to -98, p95 +60 to +72.
-     The chirp's timing is Doppler-coupled (fs / k samples per Hz: 20 wideband, 96 at 500 Hz),
+     The chirp's timing is Doppler-coupled (fs / k samples per Hz of one peak: 10 wideband, 96 at 500 Hz; the pair's spacing
+     moves twice that),
      and Poor's paths differ by up to 1 Hz.
    - Two fixed paths 2 ms apart, the later 10 or 25 dB the stronger: at 500 Hz +84 and +94 at
      every SNR (one lobe holds both paths, pulled to the stronger); wideband +96 at 25 dB, and
@@ -591,7 +598,7 @@ the right air length, and the right information length with an air length in ran
      The move admits 15 samples of the preceding symbol on the late path.
    - **Hearing the LTS under H0.** With fixed rotation and known variance F, proper complex Gaussian
      noise gives a single-lag tail `Pr(|h|^2 > t F) = exp(-t)`. The taper correlates lags.
-     For m tested lags (385 or 577), a union bound uses a per-lag tail at most 0.05/m.
+     For m tested lags (449 or 577), a union bound uses a per-lag tail at most 0.05/m.
      The former `1 - 0.95^(1/m)` is the independent-trials Sidak calculation. Here the pair
      difference estimates F, and `readLts` fits the rotation and weights from the same data.
      The exponential tail no longer establishes a 5 % bound for that ratio's maximum.
@@ -631,7 +638,7 @@ the right air length, and the right information length with an air length in ran
    has no angle); its standard error is finite and may be 0 (a perfectly coherent pair, or
    roundoff clamped to 0, has a well-defined angle and no scatter). Today `ofdm_front_end.cpp`
    returns error 0 for both a cancelling sum and a coherent pair; M4's code separates them, and
-   validity never rests on the error's sign. r is unambiguous within +-1/(2 T) (21.4 Hz wideband, 10.7 Hz at 500 Hz) at the nominal stride,
+   validity never rests on the error's sign. r is unambiguous within +-1/(2 T) (20.8 Hz wideband, 10.7 Hz at 500 Hz) at the nominal stride,
    which bounds the residual's wrap, not a false lock (a wrong chirp is counted as a wrong lock by
    the sync cost). The chirp's CFO is a fresh, uncertified prior (M4 has no certified one:
    certified steps are M5's tracker). SPEC's rule (CFO tracking) holds as written: r is applied
@@ -654,8 +661,9 @@ the right air length, and the right information length with an air length in ran
 4. **Measure.** `FrameEvidence` (SPEC, Data that crosses modules) on every frame, decoded or not;
    a value that cannot exist is marked so (NaN, or -inf for an SNR with nothing heard), never 0:
    - the channel SNR, the chirp's (one scale);
-   - the carrier SNR, the LTS meter's: the reference's per-bin SNR, the band's mean; -inf with an
-     LTS symbol unheard;
+   - the carrier SNR from the [LTS meter](#what-the-lts-meter-reads), the reference signal
+     power summed over the band divided by the summed noise power. It reads −∞ dB if either
+     LTS symbol is unheard or the signal estimate is nonpositive.
    - the bit information, the EVM SNR (phy.md, Measured on every frame: on the decoded
      codeword's points once the CRC passes, else on hard decisions) and the CFO the frame was
      read at, all from one decode: the accepted one, else the primary. A retry that succeeds
@@ -692,7 +700,7 @@ the right air length, and the right information length with an air length in ran
    the longest candidate's end plus `decisionLag()`: a short shape that fails its primary and
    decodes at the alternate is reported later than its own end would allow, by the longest
    candidate's end minus its own (for example, a gap of ten wideband symbols at nominal stride is
-   11,200 samples, about 233 ms; the rules bound no gap, so each decision is scheduled from the
+   11,520 samples, 240 ms. The rules bound no gap, so each decision is scheduled from the
    candidates' actual ends), because the longer candidates' primaries come first; with one
    candidate the two coincide. A
    retry success keeps the winning shape's own end and that decode's evidence. The alternate needs
@@ -725,7 +733,7 @@ the right air length, and the right information length with an air length in ran
 - Acquisition across the dial, -100 to +100 Hz.
 - CFO: an LTS symbol unheard (no floor: refused before decoding) and a cancelling sum (invalid:
   no correction, no retry, the floor kept); a coherent 0 (valid, error 0: a measured 0, no
-  retry); a coherent quarter turn (59 carriers, readings 1 and i: 10.714 Hz, error 0) and its
+  retry); a coherent quarter turn (59 carriers, readings 1 and i: 10.417 Hz, error 0) and its
   slightly perturbed twin, the same eligibility (beyond the wideband bound: the primary at the
   chirp's CFO, no primary correction; a retry);
   a coherent rotation inside the bound (applied); a 7 Hz chirp read with a significant +2 Hz
@@ -1210,6 +1218,37 @@ a static phase slope, a moving delay, fades, missing pilot groups and
 opposite rate signs. Mutants leaving origin or stride nominal, reversing
 the slope sign or double-counting the phase correction must be detected.
 
+## Fixed-rung OFDM reception (M5, S1)
+
+An `Expectation::ofdm_burst` names one geometry, rung, chirp order, window and acceptance.
+The order admits a burst but cannot identify it. A repeated Connect after a lost ConnectAck
+and a Disconnect can both carry the same UpDown chirp as DATA. The receiver keeps the
+robust control shapes eligible and reads OFDM members as their samples arrive. Until the
+last control shape has been tried, those members are provisional. A valid control CRC
+releases just that control event. Otherwise every OFDM place has one event, including
+a failed first place. Only the last closes the burst. OFDM copies are decoded independently.
+
+A refused control reading stays available to matching retries in its acceptance epoch.
+The first decoded OFDM member, including one read ahead, rules out a control frame and
+withdraws its readings. If no member decodes, the last place confirms the readings against
+the usual per-shape capacity. This allows a weak control to combine with a later copy whether
+the retry arrives during the possible burst or after it. A new epoch cannot use the copies.
+`weakControlCopiesJoinAcrossAnUnprovenBurst` checks both timings against the robust receiver
+alone using the same two noisy recordings.
+
+The S1 layout has no descriptor. For the clock ratio in force at acquisition, `rho`,
+`sync::chirpStartAtRatio` removes the midpoint bias derived above once, giving `s`. The first
+LTS CP of member `k` is at `s + rho * places.memberStart(k)`. The analytic delay enters only
+when indexing the filtered stream. Each member uses the same stride and anchor, even after
+an erasure. With no delay reading, a nominal stride uses `phy::defaultOfdmAdvance` and a
+clock-corrected stride uses `phy::centredAdvance`. The gap meter stays at the raw detection.
+
+Each event reports the integer part (floor) of `s` and the ceiling of the next place as its
+end. The last end excludes the transmitter filter tail. The engine schedules the reply from
+the common anchor and the transmitted layout, including the tail. Event delivery also waits
+for the chirp detector's report, the competing controls and the receiver's decision step.
+Thus a member's end names a sample on the air, even when several events arrive together.
+
 ## The tone ACK receiver (M3)
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
@@ -1397,3 +1436,104 @@ whose capacity is its own (an epoch keeps the capacity it was given), and forget
 the earlier epochs; a decoded codeword releases its held copies and no other; a provisional hold
 joins at once, pushes no confirmed copy out, joins no more once forgotten, and confirmed pushes the
 oldest out (confirm without the capacity rule fails it).
+
+### What the LTS meter reads
+
+The reference is the training pair at the reader's FFT opening. Thermal
+noise, filter transients and changes in the channel can all contribute to
+its difference. A distortion common to both symbols disappears. The data
+cells need their own distortion measurement.
+
+**Calibration.** Let a and b be the two vectors of occupied bins, K their
+length and φ the rotation fitted between them. Define
+
+    P = Σ (|a|² + |b|²)
+    Q = Σ |a − b|²
+    D = Σ |a − b exp(−iφ)|² / 2
+    d = 2K / (2K − 1).
+
+Use P/Q for the effective per-symbol signal to mismatch ratio before fitting
+phase. Independent noise in the two symbols contributes twice one symbol's
+noise to Q. Dividing P by 2Q would lower this diagnostic by 3.0103 dB.
+The meter uses the fitted difference with its degree of freedom restored,
+dD. The pair mean has energy (P−D)/2 by the parallelogram identity. Subtract
+half the noise, divide by the noise and call the resulting linear ratio r.
+The frame reader can be checked by inverting that relation.
+
+    D/P = 1 / [1 + d (2r+1)].
+
+At nonpositive signal the reader gives −∞ dB and the right side at r = 0
+is a lower bound. The tests compare square roots to keep near-cancellation
+well conditioned. They fix the grid at the true dial by allowing zero
+phantom shift, use the reported rotation, and stop the recording after the
+training pair. This isolates the primary meter on a refused frame. The
+ordinary frame tests exercise accepted blocks, retuning and retries.
+
+For the thermal check repeat the known symbols with independent CN(0,1)
+noise on the carriers. Before fitting, Q/2 has mean K and variance K.
+At signal power s per bin, each real cross product has mean s and variance
+s + 1/2. Check both moments within five standard errors and the inverted
+identity on each frame. Rungs 4–13, both geometries, −10 to 40 dB per bin
+by 10, eight pairs per rung and level, seed 2001 per geometry.
+
+**Noise alone.** For independent proper complex Gaussian vectors with
+equal variance, the unweighted phase fit gives D/P = (1−x)/2 where
+x = 2 |bᴴa| / P. The energy fraction u = ‖a‖²/P is Beta(K,K). Hence
+4u(1−u) is Beta(K,½). Independently, the squared inner product of the two
+unit directions is Beta(1,K−1). Multiplying the two gives x² distributed
+as Beta(1,K−½). The p quantile of x is √[1−(1−p)^(1/(K−½))]. Thus
+
+    r = [(1+x)/(d(1−x)) − 1] / 2.
+
+The apparent noise-only floor is a median, −9.338 dB wide (K = 59) and
+−6.866 dB at 500 Hz (K = 21). Individual readings can fall below it. At x ≤ 1/(4K−1)
+the signal estimate is nonpositive. Count those readings below every
+positive cut. A finite reading alone cannot establish that a frame exists.
+
+The analytic law assumes white noise and equal weights. Check counts below its three quartiles within five binomial standard
+errors on that reference. Apply the same resolution separately to the
+weighted reader on those samples and to real noise through the analytic FIR. Seed 2002,
+1024 pairs per geometry and source. With the filtered input 539 wide and
+504 narrow readings fell below the ideal median. A separate two-region
+case checks the fitted phase when a single interferer turning by π/2 has
+more power than all other carriers combined.
+
+**Measured ceiling on the keyed waveform.** One 2592-cell packet on each
+rung, seed 2001 reused across conditions, UpDown, +7.3 Hz, 0 ppm. The
+entire job sets the gain and filter transients. Compare each received pair
+with a direct double-precision DFT. Run with zero thermal noise, then at
+−10 to 40 dB PEP in 3 kHz by 10, with the linear transmitter and the
+default simulated radio at 0 dB drive, each at its own output PEP.
+
+These are clean means in dB across the ten rungs. TX uses the real waveform
+at zero advance. RX uses the analytic waveform with 24 samples of advance
+wide and 48 at 500 Hz. Each P/Q is a ratio of sums within one recording.
+The last two columns are the fitted reader indications.
+
+| Band | Peak control | TX P/Q | RX P/Q linear | RX P/Q radio | Meter linear | Meter radio |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Wide | off | 39.97 | 35.75 | 35.73 | 35.71 | 35.70 |
+| Wide | 2.1 × 4 | 39.88 | 35.77 | 35.74 | 35.74 | 35.71 |
+| 500 Hz | off | 29.93 | 35.90 | 35.90 | 35.80 | 35.80 |
+| 500 Hz | 2.1 × 4 | 29.88 | 35.85 | 35.86 | 35.75 | 35.76 |
+
+For 2.1 × 4 the individual-bin P/Q measurements below pool 590 or 210
+observations across rungs. Bin numbers refer to the passband FFT.
+
+| Band | Window | Worst dB (bin) | p10 / p50 / p90 dB |
+| --- | --- | ---: | ---: |
+| Wide | TX | 24.56 (61) | 32.84 / 40.43 / 51.96 |
+| Wide | RX linear | 22.97 (3) | 31.52 / 40.96 / 45.73 |
+| Wide | RX radio | 22.94 (3) | 31.50 / 40.86 / 45.95 |
+| 500 Hz | TX | 23.89 (54) | 27.67 / 30.40 / 32.23 |
+| 500 Hz | RX linear | 28.95 (54) | 33.08 / 36.90 / 39.53 |
+| 500 Hz | RX radio | 28.97 (54) | 33.08 / 36.91 / 39.55 |
+
+Windows Release at `0d60ef5235e8f96e9e84df28a718978e21c54337` with
+CP 128/192 and 1773/1795 TX taps. Build the `test_rx` target in Release
+and run `ctest --test-dir build -C Release -R "^rx_" -V`.
+`tests/rx/test_ofdm_meter_noise.cpp` covers calibration and weak readings.
+`tests/rx/test_ofdm_meter_air.cpp` covers the keyed waveform.
+The output includes the per-bin summaries with peak control off too.
+These sample ceilings depend on the neighbouring data and filtering.
+They set no per-frame threshold, FER bound or on-air performance claim.

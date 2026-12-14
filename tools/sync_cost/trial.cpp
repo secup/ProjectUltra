@@ -9,10 +9,12 @@
 #include "base/units.hpp"
 #include "dsp/analytic.hpp"
 #include "dsp/resampler.hpp"
+#include "rx/data_shape.hpp"
 #include "sim/card.hpp"
 #include "sim/noise.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
+#include "sync/burst_places.hpp"
 #include "sync_cost/cpu.hpp"
 #include "sync_cost/noise.hpp"
 #include "tx/band_filter.hpp"
@@ -96,14 +98,6 @@ Events extras(const Truth& truth, std::span<const Lock> locks) {
 
 namespace {
 
-// ofdm_fer's production length in data cells, with the information rounded down to bytes.
-fec::CodeSpec codeFor(const Rung& rung) {
-    constexpr std::size_t kCells = 2592;
-    const auto bits = kCells * static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
-    return {.info_bits = bits * rung.rate.numerator / rung.rate.denominator / 8 * 8,
-            .air_bits = bits};
-}
-
 std::vector<std::uint8_t> blockFor(const fec::Codec& codec, sim::Random data) {
     std::vector<std::uint8_t> block(codec.spec().info_bits / 8);
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
@@ -174,14 +168,14 @@ rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, 
     return {.first = start,
             .stride = static_cast<double>(phy::symbolSamples(g)) * ratio,
             .chirp_cfo_hz = cfo_hz,
-            .phantom_bound_hz = sync::phantomBoundHz(tx::ofdmChirp(g)),
+            .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g)),
             .advance = static_cast<double>(phy::defaultOfdmAdvance(g))};
 }
 
 namespace {
 
 std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g) {
-    const auto& chirp = tx::ofdmChirp(g);
+    const auto& chirp = sync::ofdmChirp(g);
     sync::ChirpDetector detector(chirp, kNominalSweepsPerHour);
     std::vector<sync::ChirpDetection> found;
     detector.push(recording.real, found);
@@ -203,13 +197,13 @@ std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g
 
 phy::OfdmTables tablesFor(const Setup& setup) {
     const auto shape =
-        phy::ofdmShape(setup.geometry, setup.rung.code, codeFor(setup.rung).air_bits);
+        phy::ofdmShape(setup.geometry, setup.rung.code, rx::ofdmDataCode(setup.rung).air_bits);
     if (!shape) throw std::invalid_argument("invalid OFDM shape");
     return phy::ofdmTables(*shape);
 }
 
 std::vector<float> tapsFor(const phy::OfdmGeometry& geometry) {
-    auto taps = tx::bandFilterTaps(tx::ofdmBand(geometry, tx::ofdmChirp(geometry)));
+    auto taps = tx::bandFilterTaps(tx::ofdmBand(geometry, sync::ofdmChirp(geometry)));
     if (!taps) throw std::runtime_error("cannot design TX filter");
     return std::move(*taps);
 }
@@ -219,7 +213,7 @@ std::vector<float> tapsFor(const phy::OfdmGeometry& geometry) {
 Runner::Runner(const Setup& setup)
     : setup_(setup),
       tables_(tablesFor(setup)),
-      codec_(codeFor(setup.rung)),
+      codec_(rx::ofdmDataCode(setup.rung)),
       taps_(tapsFor(setup.geometry)),
       front_(setup.geometry) {}
 
@@ -250,7 +244,7 @@ Trial Runner::run(std::uint64_t seed, double snr_db) {
     const double rho = 1.0 + setup_.clock_ppm * 1e-6;
     const auto known = originOf(setup_.geometry, recording.frame, rho, setup_.dial_hz / rho);
     const auto spacing =
-        static_cast<double>(sync::sweepSpacingSamples(tx::ofdmChirp(setup_.geometry)));
+        static_cast<double>(sync::sweepSpacingSamples(sync::ofdmChirp(setup_.geometry)));
     const Truth truth{{known, setup_.order},
                       block,
                       static_cast<double>(setup_.geometry.cp_samples) * rho,

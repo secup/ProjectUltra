@@ -24,6 +24,11 @@ struct ChirpDetection {
     ChirpOrder order;       // which sweep came first
 };
 
+// First sweep's start on the receiver clock, corrected for sample-rate error.
+// The uncorrected detection remains the coordinate for the chirp level meter.
+double chirpStartAtRatio(const ChirpDetection& detection, const ChirpGeometry& geometry,
+                         double ratio);
+
 // A winning pair's complex outputs on the two integer peak grids. Use the
 // original peak positions, including for a half-sample tie in the interpolation.
 inline constexpr SampleTime kChirpMargin = 240;  // 5 ms at 48 kHz

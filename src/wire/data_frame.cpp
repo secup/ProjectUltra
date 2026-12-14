@@ -34,12 +34,16 @@ void packData(const DataHeader& header, std::span<const std::uint8_t> payload,
     assert(content.size() >= kDataHeaderBytes);
     assert(payload.size() <= dataCapacityBytes(content.size()));
     assert(header.move_epoch < 4);
+    assert(header.offset < kStreamLimit && payload.size() <= kStreamLimit - header.offset);
     const bool partial = payload.size() < dataCapacityBytes(content.size());
     content[0] = static_cast<std::uint8_t>(
         (header.epoch_rebase ? kEpochRebase : 0U) | (partial ? kPartial : 0U) |
         (static_cast<unsigned>(header.move_epoch) << kEpochShift));
     content[1] = static_cast<std::uint8_t>(header.seq >> 8);
     content[2] = static_cast<std::uint8_t>(header.seq);
+    content[3] = static_cast<std::uint8_t>(header.offset >> 16);
+    content[4] = static_cast<std::uint8_t>(header.offset >> 8);
+    content[5] = static_cast<std::uint8_t>(header.offset);
     const std::span<std::uint8_t> body = content.subspan(kDataHeaderBytes);
     std::copy(payload.begin(), payload.end(), body.begin());
     if (!partial) return;
@@ -52,9 +56,11 @@ std::optional<DataFrame> parseData(std::span<const std::uint8_t> content) {
     if (content.size() < kDataHeaderBytes) return std::nullopt;
     const std::uint8_t flags = content[0];
     if ((flags & kReservedBits) != 0) return std::nullopt;
-    const DataHeader header{.seq = static_cast<std::uint16_t>((content[1] << 8) | content[2]),
-                            .epoch_rebase = (flags & kEpochRebase) != 0,
-                            .move_epoch = static_cast<std::uint8_t>(flags >> kEpochShift)};
+    const DataHeader header{
+        .seq = static_cast<std::uint16_t>((content[1] << 8) | content[2]),
+        .offset = (std::uint32_t{content[3]} << 16) | (std::uint32_t{content[4]} << 8) | content[5],
+        .epoch_rebase = (flags & kEpochRebase) != 0,
+        .move_epoch = static_cast<std::uint8_t>(flags >> kEpochShift)};
     std::span<const std::uint8_t> payload = content.subspan(kDataHeaderBytes);
     if ((flags & kPartial) != 0) {
         // The payload ends at the last nonzero byte, which must be the mark.
@@ -63,6 +69,7 @@ std::optional<DataFrame> parseData(std::span<const std::uint8_t> content) {
         if (mark == payload.rend() || *mark != kPadMark) return std::nullopt;
         payload = payload.first(static_cast<std::size_t>(payload.rend() - mark) - 1);
     }
+    if (payload.size() > kStreamLimit - header.offset) return std::nullopt;
     return DataFrame{header, payload};
 }
 
