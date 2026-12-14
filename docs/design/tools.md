@@ -634,3 +634,24 @@ averages process CPU over all transmissions, including misses. The acquired arm
 includes the chirp search. Both include their frame-reader calls. The shared
 simulation, truth scoring, bootstrap and file I/O are excluded. This is an offline
 CPU measurement. Use many frames to average timer quantization.
+
+### Extra detections and noise exposure
+
+For counting extra detections, associate at most one payload origin within one CP
+of truth on the receive clock, preferring the correct order. The reader always
+takes the strongest candidate. Count all wrong-order detections in the CP, even
+an associated winner. A companion is an extra chirp start within one receive-clock
+sweep spacing plus one CP of the sent start. Undo the two nominal spacings used by
+acquisition before comparing starts. Tag reversed order, starts one spacing early
+or late within a CP, and absolute CFO errors in the observed 33 to 43 Hz band.
+Tags may overlap. These diagnostics never select or reject a candidate.
+
+Use `--noise-seconds N` for a separate continuous Gaussian exposure after the
+sweep (0 skips it, 108000 covers the 30 hours in [sync.md](sync.md)). Each run
+uses the noise-only substream of the first seed. Reusing that seed repeats the
+audio. Count chirp starts only inside the exposure, with a full detector report
+lag of fresh noise on both sides. The nominal setting of one sweep per hour
+controls the threshold. The operational budget is one false pair per hour per
+geometry. Report up and down clusters separately. For zero pairs in t hours the
+one-sided 95% Poisson upper rate is −ln(0.05)/t. This stationary noise model
+excludes interference and impulsive noise.
