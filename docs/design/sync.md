@@ -213,6 +213,18 @@ Half are found at about -19 dB: S * TB = TB rho / (1 + rho) crosses 16 at an in-
 0.7 samples at -14 dB). On ITU Good (100 seeds) 99 % are found at -8 dB (v1's 16-FSK floor), 95 %
 at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
 
+### Chirp lock error (measured)
+
+The strongest detection from `sync::ChirpDetector` was compared with the true start over
+200 seeds per point in the 2026-12-13 lock-error matrix. The spread about the mean,
+`sqrt(rms² - mean²)`, was under one sample on AWGN throughout that matrix. On ITU Good
+it was 9.8 samples wideband at -6 dB and 14.4 samples at 500 Hz. On ITU Poor at -6, 0,
+10 and 20 dB, respectively, it was 25.7, 19.6, 18.4 and 17.1 samples wideband, and 42.8,
+45.1, 46.6 and 46.6 samples at 500 Hz. The fixed two-path cases had biases of +84 to +96
+samples with about one sample of spread. A fitted intercept absorbs a constant bias.
+`frame_probe` uses the largest measured fading spread for each geometry, rounded up to
+26 and 47 samples respectively. Doppler can move a lock outside the path-delay interval.
+
 ## Open
 
 - **16-FSK payload makes chirps.** 16-FSK puts one tone at a time on the air, and a run of

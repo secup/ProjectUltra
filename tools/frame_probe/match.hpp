@@ -26,7 +26,8 @@ inline constexpr double kMaxClockOffsetPpm = 1000.0;
 std::size_t planIndex(const std::vector<PlannedFrame>& plan, const rx::RxEvent& event);
 
 // Where played sample k lands in the recording, ratio * k + offset: the truth's when the probe
-// knows it. Else the offset most decoded frames agree on at ratio 1, each decoded frame voting once
+// knows it. With one copy, fit the decoded blocks' known starts directly if the slope and
+// every residual fit the bounds above. Else vote at ratio 1, each decoded frame voting once
 // for each copy of its planned frame; when another offset has as many votes (identical copies, one
 // decoded of each), the recording's place is ambiguous and no offset is taken: a tie is never
 // broken by the order of the votes. From the vote on, the line is fitted (least squares) to the
@@ -38,14 +39,18 @@ struct Alignment {
     double ratio = 1.0;
     bool ambiguous = false;
     std::size_t fitted = 0;  // the decoded frames the line was fitted to (0: the truth's, or none)
+    double mean_played = 0.0;
+    double spread = 0.0;  // sum of squared distances from mean_played, in samples squared
 };
 Alignment alignmentOf(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
                       const std::vector<rx::RxEvent>& events);
 
 // Each event's played frame, one to one: an event within kMatchToleranceS of a frame's place on
 // the alignment's line claims the nearest such frame, and of two events at one frame the nearer
-// keeps it. Every event is counted once: matched, near no frame, or second at a frame; every played
-// frame no event took is a miss. A decoded frame is a frame that was played, so one near none is
+// keeps it. A fitted place uncertain beyond the match tolerance is counted separately, along
+// with unplaced chirps in its prediction band. Of the rest, every event is counted once:
+// matched, near no frame, or second at a frame. Every remaining frame no event took is a miss.
+// A decoded frame is a frame that was played, so one near none is
 // the alignment's failure, not the receiver's: counted apart, and the report says its counts are
 // limited by the alignment.
 struct Matches {
@@ -54,6 +59,8 @@ struct Matches {
     std::size_t decoded_outside = 0;  // of those, decoded frames: the alignment's limit
     std::size_t second = 0;           // events at a frame a nearer event took
     std::size_t missed = 0;           // played frames no event took
+    std::size_t limited_frames = 0;
+    std::size_t limited_events = 0;
 };
 Matches matchEvents(const std::vector<rx::RxEvent>& events, const PlayedTimes& played,
                     const Alignment& alignment);

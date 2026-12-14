@@ -4,26 +4,62 @@
 #include <cmath>
 
 #include "base/units.hpp"
+#include "sync/chirp.hpp"
 
 namespace ultra::probe {
 
 namespace {
 
-// Each decoded planned frame's offset to every copy of its planned frame.
-std::vector<double> offeredOffsets(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
-                                   const std::vector<rx::RxEvent>& events) {
-    std::vector<double> offsets;
+struct Pair {
+    double played;
+    double found;
+};
+
+std::vector<Pair> offeredPairs(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
+                               const std::vector<rx::RxEvent>& events) {
+    std::vector<Pair> pairs;
     for (const rx::RxEvent& event : events) {
         const std::size_t index = planIndex(plan, event);
         if (event.kind != rx::RxEventKind::FrameDecoded || index >= plan.size()) continue;
         for (std::size_t copy = 0; copy < played.copies; ++copy) {
             const std::size_t frame = index * played.copies + copy;
             if (frame < played.frame_starts.size())
-                offsets.push_back(static_cast<double>(event.evidence.start) -
-                                  static_cast<double>(played.frame_starts[frame]));
+                pairs.push_back({.played = static_cast<double>(played.frame_starts[frame]),
+                                 .found = static_cast<double>(event.evidence.start)});
         }
     }
-    return offsets;
+    return pairs;
+}
+
+constexpr double kTolerance = kMatchToleranceS * kSampleRateHz;
+
+struct Place {
+    double expected;
+    double radius;
+    bool limited() const { return radius > kTolerance; }
+};
+
+std::vector<Place> predictions(const PlayedTimes& played, const Alignment& line) {
+    // Largest measured lock standard deviations, rounded up (sync.md, Chirp lock error).
+    constexpr double kWideSigmaSamples = 26.0;
+    constexpr double kNarrowSigmaSamples = 47.0;
+    const bool narrow = played.chirp.sweepRateHzPerS() == sync::kNarrowChirp.sweepRateHzPerS();
+    const double three_sigma = 3.0 * (narrow ? kNarrowSigmaSamples : kWideSigmaSamples);
+    std::vector<Place> places;
+    places.reserve(played.frame_starts.size());
+    for (const std::size_t start : played.frame_starts) {
+        const double time = static_cast<double>(start);
+        double radius = 0.0;
+        if (line.fitted > 0 && line.spread > 0.0) {
+            const double delta = time - line.mean_played;
+            const double leverage =
+                1.0 / static_cast<double>(line.fitted) + delta * delta / line.spread;
+            radius = three_sigma * std::sqrt(leverage);
+        }
+        places.push_back(
+            {.expected = line.ratio * time + line.offset.value_or(0.0), .radius = radius});
+    }
+    return places;
 }
 
 struct Nearest {
@@ -32,15 +68,12 @@ struct Nearest {
 };
 
 // The played frame nearest an event's chirp, if one lies within kMatchToleranceS of its place.
-std::optional<Nearest> nearestFrame(const rx::RxEvent& event, const PlayedTimes& played,
-                                    const Alignment& alignment) {
-    const double offset = alignment.offset.value_or(0.0);
+std::optional<Nearest> nearestFrame(double found, const std::vector<Place>& places) {
     std::optional<Nearest> nearest;
-    double distance = kMatchToleranceS * kSampleRateHz;
-    for (std::size_t frame = 0; frame < played.frame_starts.size(); ++frame) {
-        const double expected =
-            alignment.ratio * static_cast<double>(played.frame_starts[frame]) + offset;
-        const double d = std::abs(static_cast<double>(event.evidence.start) - expected);
+    double distance = kTolerance;
+    for (std::size_t frame = 0; frame < places.size(); ++frame) {
+        if (places[frame].limited()) continue;
+        const double d = std::abs(found - places[frame].expected);
         if (d <= distance) {
             distance = d;
             nearest = Nearest{.frame = frame, .distance = d};
@@ -48,12 +81,6 @@ std::optional<Nearest> nearestFrame(const rx::RxEvent& event, const PlayedTimes&
     }
     return nearest;
 }
-
-// A decoded frame's played start and where it was found.
-struct Pair {
-    double played;
-    double found;
-};
 
 // Each decoded frame at the copy of its planned frame nearest the line, within kMatchToleranceS.
 std::vector<Pair> pairsNear(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
@@ -63,7 +90,7 @@ std::vector<Pair> pairsNear(const PlayedTimes& played, const std::vector<Planned
         const std::size_t index = planIndex(plan, event);
         if (event.kind != rx::RxEventKind::FrameDecoded || index >= plan.size()) continue;
         std::optional<Pair> nearest;
-        double distance = kMatchToleranceS * kSampleRateHz;
+        double distance = kTolerance;
         for (std::size_t copy = 0; copy < played.copies; ++copy) {
             const std::size_t frame = index * played.copies + copy;
             if (frame >= played.frame_starts.size()) continue;
@@ -101,11 +128,24 @@ std::optional<Alignment> fitLine(const std::vector<Pair>& pairs) {
     }
     if (!(spread > 0.0)) return std::nullopt;
     const double ratio = cross / spread;
-    if (!(std::abs(ratio - 1.0) <= kMaxClockOffsetPpm * 1e-6)) return std::nullopt;
+    constexpr double kLimit = kMaxClockOffsetPpm * 1e-6;
+    if (!(ratio >= 1.0 - kLimit && ratio <= 1.0 + kLimit)) return std::nullopt;
     return Alignment{.offset = mean_found - ratio * mean_played,
                      .ratio = ratio,
                      .ambiguous = false,
-                     .fitted = pairs.size()};
+                     .fitted = pairs.size(),
+                     .mean_played = mean_played,
+                     .spread = spread};
+}
+
+std::optional<Alignment> directFit(const std::vector<Pair>& pairs) {
+    const auto line = fitLine(pairs);
+    if (!line) return std::nullopt;
+    for (const Pair& pair : pairs) {
+        const double predicted = line->ratio * pair.played + *line->offset;
+        if (std::abs(pair.found - predicted) > kTolerance) return std::nullopt;
+    }
+    return line;
 }
 
 // From the vote's line, refit while the line takes in more decoded frames (each round takes in at
@@ -136,7 +176,14 @@ Alignment alignmentOf(const PlayedTimes& played, const std::vector<PlannedFrame>
                       const std::vector<rx::RxEvent>& events) {
     if (played.offset_samples)
         return {.offset = played.offset_samples, .ratio = played.clock_ratio.value_or(1.0)};
-    const std::vector<double> offsets = offeredOffsets(played, plan, events);
+    const std::vector<Pair> pairs = offeredPairs(played, plan, events);
+    if (played.copies == 1) {
+        if (const auto line = directFit(pairs)) return *line;
+    }
+    std::vector<double> offsets;
+    offsets.reserve(pairs.size());
+    for (const Pair& pair : pairs)
+        offsets.push_back(pair.found - pair.played);
     const double agreement = kOffsetAgreementS * kSampleRateHz;
     const auto votes = [&](double offset) {
         return std::count_if(offsets.begin(), offsets.end(),
@@ -162,12 +209,22 @@ Alignment alignmentOf(const PlayedTimes& played, const std::vector<PlannedFrame>
 Matches matchEvents(const std::vector<rx::RxEvent>& events, const PlayedTimes& played,
                     const Alignment& alignment) {
     Matches matches;
+    const std::vector<Place> places = predictions(played, alignment);
+    matches.limited_frames = static_cast<std::size_t>(std::count_if(
+        places.begin(), places.end(), [](const Place& place) { return place.limited(); }));
     matches.frame_of_event.assign(events.size(), std::nullopt);
     std::vector<std::optional<std::size_t>> taker(played.frame_starts.size());
     std::vector<double> distance(events.size(), 0.0);
     for (std::size_t e = 0; e < events.size(); ++e) {
-        const std::optional<Nearest> nearest = nearestFrame(events[e], played, alignment);
+        const double found = static_cast<double>(events[e].evidence.start);
+        const std::optional<Nearest> nearest = nearestFrame(found, places);
         if (!nearest) {
+            if (std::any_of(places.begin(), places.end(), [found](const Place& place) {
+                    return place.limited() && std::abs(found - place.expected) <= place.radius;
+                })) {
+                ++matches.limited_events;
+                continue;
+            }
             ++matches.outside;
             if (events[e].kind == rx::RxEventKind::FrameDecoded) ++matches.decoded_outside;
             continue;
@@ -185,8 +242,8 @@ Matches matchEvents(const std::vector<rx::RxEvent>& events, const PlayedTimes& p
         holder = e;
         matches.frame_of_event[e] = nearest->frame;
     }
-    matches.missed = static_cast<std::size_t>(
-        std::count(taker.begin(), taker.end(), std::optional<std::size_t>{}));
+    const auto empty = std::count(taker.begin(), taker.end(), std::optional<std::size_t>{});
+    matches.missed = static_cast<std::size_t>(empty) - matches.limited_frames;
     return matches;
 }
 

@@ -94,8 +94,8 @@ void printOrders(std::ostream& out, const std::array<OrderTally, 2>& orders,
                  const Alignment& alignment, const Matches& matches, std::size_t played) {
     if (!alignment.offset) {
         out << (alignment.ambiguous
-                    ? "chirp order: the recording's place is ambiguous (two offsets tie: copies "
-                      "decoded once each), no chirp placed\n"
+                    ? "chirp order: the recording's place is ambiguous (two offsets tie), no chirp "
+                      "placed\n"
                     : "chirp order: no decoded frame to place the recording's frames by\n");
         return;
     }
@@ -104,10 +104,17 @@ void printOrders(std::ostream& out, const std::array<OrderTally, 2>& orders,
             "recording clock: {:+.1f} ppm against the player's, fitted to {} "
             "decoded frames\n",
             (alignment.ratio - 1.0) * 1e6, alignment.fitted);
+    const std::size_t assessable = played - matches.limited_frames;
     out << std::format(
         "chirps placed: {} at a played frame, {} near none, {} second at one; played frames "
         "with no chirp: {} of {}\n",
-        played - matches.missed, matches.outside, matches.second, matches.missed, played);
+        assessable - matches.missed, matches.outside, matches.second, matches.missed, assessable);
+    if (matches.limited_frames > 0)
+        out << std::format(
+            "ALIGNMENT-LIMITED: the fitted clock's 3-sigma uncertainty exceeds {:.2f} s for "
+            "{} of {} played frames. Excluded those frames and {} unplaced chirps in their "
+            "bands.\n",
+            kMatchToleranceS, matches.limited_frames, played, matches.limited_events);
     if (matches.decoded_outside > 0)
         out << std::format(
             "ALIGNMENT-LIMITED: {} decoded frames lie near no played frame's place (too few "

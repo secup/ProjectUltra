@@ -27,24 +27,43 @@ the same plan, so the reader knows every frame that was sent.
   SNR, carrier SNR, CFO, chirp strength and chirp order, then per shape what decoded of what was
   sent. With the channel's truth (`--snr-db`, `--dial-hz`) it prints each reading's error. A frame
   no shape decoded also prints every shape's reading (`RxEvent::tried`: bit information and
-  carrier SNR). Each chirp found is matched one to one to a frame played (`match.hpp`): the
-  recording is placed by the offset most decoded frames agree on (`sim` knows it), each decoded
-  frame voting once per copy of its planned frame; when another offset has as many votes
-  (identical copies, one decoded of each) the place is ambiguous, said so, and no chirp is
-  placed. A recording's clock is not the player's (at 200 ppm a frame 25 minutes in lies 300 ms
-  from its place at ratio 1), so from the vote the line is fitted (least squares) to the decoded
-  frames within 0.25 s of it, again while that takes in more, a slope beyond 1000 ppm refused; the
-  report prints the fitted clock. A chirp within 0.25 s of a frame's place on that line claims the
-  nearest, and of two at one frame the nearer keeps it. The report counts every chirp once
-  (placed, near no frame, or second at a frame) and every played frame no chirp took, says
-  ALIGNMENT-LIMITED when a decoded frame lies near no place (the alignment's failure, not the
-  receiver's), then each order sent against the order read, of all chirps placed and of those no
-  shape decoded: `--gap-s`, `--copies` and `--order` must be the player's.
+  carrier SNR). The probe matches chirps to played frames one to one (`match.hpp`).
+  `sim` supplies the clock and offset. With one copy, decoded blocks identify their played
+  starts, so `read` fits recording sample against played sample by least squares. This needs
+  two distinct starts, a rate within 1000 ppm and every residual within 0.25 s. At 200 ppm
+  the offsets alone move by 0.3 s over 25 minutes. Chirp order never enters the fit.
+  For copies or an unsupported fit, each decoded block votes for its offset to each copy
+  at nominal rate. Tied offsets more than 0.1 s apart leave the recording unplaced.
+  From a unique vote the probe refits within 0.25 s while it gains decoded anchors, with
+  the same rate bound.
+
+  For independent anchor errors of standard deviation σ, the fitted place at played sample
+  x has standard error `σ sqrt(1/n + (x - mean)² / Sxx)`. Here n is the number of anchors,
+  mean their mean played sample and Sxx the sum of squared distances from it. Centering
+  makes the fitted intercept and slope uncorrelated, with variances σ²/n and σ²/Sxx.
+  The intercept absorbs constant delay. The [measured chirp lock spreads](sync.md#chirp-lock-error-measured)
+  give σ of 26 samples wideband and 47 at 500 Hz. The current robust plan uses wideband.
+  The three-standard-error band measures uncertainty in the line under a constant clock.
+  It gives no coverage guarantee for correlated fading, sample slips or changing clocks.
+
+  Where the band's half-width exceeds 0.25 s the report counts the frame separately under
+  ALIGNMENT-LIMITED. Each chirp claims the nearest remaining place within 0.25 s and the
+  nearer of two chirps claiming one place keeps it. An unplaced chirp inside an uncertain
+  prediction band also counts separately. These exclusions contribute neither a
+  miss nor an outside chirp. The report counts every other chirp once (placed, outside or
+  second), flags a decoded frame outside all places as ALIGNMENT-LIMITED, then compares
+  sent and received order for placed chirps and for the subset no shape decoded.
+  `--gap-s`, `--copies` and `--order` must match the player.
 - **`frame_probe self-test`** (CTest `frame_probe_self_test`): two chirps near one frame and none
   near another give one placed, one second and one miss, and a chirp near no frame is counted;
   identical copies with one decoded leave the place ambiguous, both decoded agree on the truth,
   and a known offset is taken as it is; a 200 ppm recording with frames at 2, 8, 14 and 1502 s is
   fitted and all four placed, and a 1 % slope is refused, its far frame counted the alignment's.
+  Two separated pairs at 2, 8, 1496 and 1502 s fit at ±200 and ±1000 ppm. One sample past
+  either clock limit over 1000 s is refused. In the sparse case only the 2 and 8 s frames
+  decode and the second chirp is 96 samples late. The 14 s chirp remains assessable while
+  the 1502 s prediction is uncertain. The tests bracket the extrapolation limit for each geometry
+  and reject a direct fit with an excessive residual.
 - **`frame_probe sim --snr-db S`** sends the plan through the channel server (`sim::Air`: a keyed
   radio, its ALC and PA, the path with `--fading`, `--dial-hz` and `--clock-ppm`, the receiving
   radio and card) and reads the recording: the prediction a real path is compared with. `--out`

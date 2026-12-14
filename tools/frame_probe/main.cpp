@@ -98,13 +98,14 @@ std::size_t copiesOf(const Options& options) {
 }
 
 std::vector<rx::RxEvent> receive(const std::vector<float>& audio,
-                                 const std::vector<PlannedFrame>& plan) {
+                                 const std::vector<PlannedFrame>& plan,
+                                 const sync::ChirpGeometry& chirp) {
     std::vector<rx::RobustShape> shapes;
     for (const ProbeShape& shape : probeShapes())
         shapes.push_back(shape.shape);
-    rx::RobustReceiver receiver(
-        sync::kWideChirp, shapes,
-        [&plan](std::span<const std::uint8_t> info) { return plannedBlock(info, plan); });
+    rx::RobustReceiver receiver(chirp, shapes, [&plan](std::span<const std::uint8_t> info) {
+        return plannedBlock(info, plan);
+    });
     std::vector<rx::RxEvent> events;
     receiver.push(audio, events);
     receiver.finish(events);
@@ -141,13 +142,14 @@ int read(const Options& options) {
     // The played frames' places: the audio's level does not move them.
     const ProbeAudio played =
         probeAudio(plan, 0.5, number(options, "gap-s", 1.0), copiesOf(options));
+    const PlayedTimes times{.frame_starts = played.frame_starts,
+                            .copies = copiesOf(options),
+                            .clock_ratio = std::nullopt,
+                            .offset_samples = std::nullopt};
     return verdict(
-        options, printReport(std::cout, plan, receive(wav->samples, plan),
-                             {.snr_db = snr, .dial_offset_hz = optionalNumber(options, "dial-hz")},
-                             {.frame_starts = played.frame_starts,
-                              .copies = copiesOf(options),
-                              .clock_ratio = std::nullopt,
-                              .offset_samples = std::nullopt}));
+        options,
+        printReport(std::cout, plan, receive(wav->samples, plan, times.chirp),
+                    {.snr_db = snr, .dial_offset_hz = optionalNumber(options, "dial-hz")}, times));
 }
 
 std::optional<sim::FadingProfile> fadingOf(const std::string& name) {
@@ -176,13 +178,15 @@ int simulate(const Options& options) {
         std::cerr << "cannot write " << options.at("out") << "\n";
         return 1;
     }
-    return verdict(options, printReport(std::cout, plan, receive(capture.recorded, plan),
-                                        {.snr_db = capture.truth.snr_db,
-                                         .dial_offset_hz = capture.truth.dial_offset_hz},
-                                        {.frame_starts = played.frame_starts,
-                                         .copies = copiesOf(options),
-                                         .clock_ratio = capture.truth.clock_ratio,
-                                         .offset_samples = capture.truth.offset_samples}));
+    const PlayedTimes times{.frame_starts = played.frame_starts,
+                            .copies = copiesOf(options),
+                            .clock_ratio = capture.truth.clock_ratio,
+                            .offset_samples = capture.truth.offset_samples};
+    return verdict(options,
+                   printReport(std::cout, plan, receive(capture.recorded, plan, times.chirp),
+                               {.snr_db = capture.truth.snr_db,
+                                .dial_offset_hz = capture.truth.dial_offset_hz},
+                               times));
 }
 
 int usage() {
