@@ -9,54 +9,15 @@
 #include "dsp/fft.hpp"
 #include "tx/ofdm_air.hpp"
 
-// The envelope reads and the final limit (ofdm_air.hpp), apart from the frame's assembly.
+// The local peak read and the final limit (ofdm_air.hpp), apart from the frame's assembly; the
+// oversampled envelope reads are envelope_read.cpp's.
 
 namespace ultra::tx {
 
 namespace {
 
-constexpr std::size_t kOversample = 4;
-
-}  // namespace
-
-namespace {
-
-// The analytic signal of real audio, kOversample times oversampled, over the whole zero-padded
-// transform (its last samples hold the audio's wrap).
-std::vector<dsp::Complex> analyticOversampled(std::span<const float> audio) {
-    std::size_t length = 1;
-    while (length < audio.size() + 64)
-        length *= 2;
-    std::vector<dsp::Complex> z(length);
-    std::copy(audio.begin(), audio.end(), z.begin());
-    dsp::Fft(length).forward(z);
-    const dsp::Fft fine(length * kOversample);
-    std::vector<dsp::Complex> spectrum(fine.length());
-    for (std::size_t k = 1; k < length / 2; ++k)
-        spectrum[k] = 2.0F * static_cast<float>(kOversample) * z[k];
-    fine.inverse(spectrum);
-    return spectrum;
-}
-
-}  // namespace
-
-std::vector<double> envelope(std::span<const float> audio) {
-    static_assert(kEnvelopeOversample == kOversample);
-    const std::vector<dsp::Complex> analytic = analyticOversampled(audio);
-    std::vector<double> out(audio.size() * kOversample);
-    for (std::size_t i = 0; i < out.size(); ++i)
-        out[i] = static_cast<double>(std::abs(analytic[i]));
-    return out;
-}
-
-double envelopePeak(std::span<const float> audio) {
-    double largest = 0.0;
-    for (const dsp::Complex& s : analyticOversampled(audio))
-        largest = std::max(largest, static_cast<double>(std::abs(s)));
-    return largest;
-}
-
-namespace {
+// The local peak reads interpolate between the samples at the envelope reads' oversampling.
+constexpr std::size_t kOversample = kEnvelopeOversample;
 
 // The analytic signal of real audio at the sample rate: one transform pair (zero-padded; DC and the
 // negative frequencies out).
@@ -221,18 +182,6 @@ double localEnvelopePeak(std::span<const float> audio) {
     return localPeak(audio);
 }
 
-double dataEnvelopeRms(std::span<const float> filtered, std::size_t data_start,
-                       std::size_t data_samples) {
-    assert(data_samples > 0 && data_start + data_samples <= filtered.size());
-    const std::vector<double> magnitude = envelope(filtered);
-    double power = 0.0;
-    const std::size_t first = data_start * kEnvelopeOversample;
-    const std::size_t last = (data_start + data_samples) * kEnvelopeOversample;
-    for (std::size_t i = first; i < last; ++i)
-        power += magnitude[i] * magnitude[i];
-    return std::sqrt(power / static_cast<double>(last - first));
-}
-
 std::optional<float> sampleCorrection(std::complex<float> z, double target) {
     const double magnitude = std::abs(z);
     if (magnitude <= target) return std::nullopt;
@@ -282,10 +231,17 @@ void nextReferenceLevel(RunLevels& levels, double ratio) {
 enum class Sample : std::uint8_t { Data, Reference, ReferenceOver };
 
 // The reference samples over the level: their own envelope, or (from a run's output) their
-// envelope plus the spill of the corrections around them. Once over, a sample stays cut.
-void markOver(std::span<const dsp::Complex> z, double level, std::vector<Sample>& kind) {
-    for (std::size_t n = 0; n < z.size(); ++n)
-        if (kind[n] == Sample::Reference && std::abs(z[n]) > level) kind[n] = Sample::ReferenceOver;
+// envelope plus the spill of the corrections around them. Once over, a sample stays cut. True
+// when it marked one.
+bool markOver(std::span<const dsp::Complex> z, double level, std::vector<Sample>& kind) {
+    bool marked = false;
+    for (std::size_t n = 0; n < z.size(); ++n) {
+        if (kind[n] == Sample::Reference && std::abs(z[n]) > level) {
+            kind[n] = Sample::ReferenceOver;
+            marked = true;
+        }
+    }
+    return marked;
 }
 
 // Each sample's kind, the references over the level in `analytic` marked.
@@ -294,7 +250,7 @@ std::vector<Sample> sampleKinds(const std::vector<bool>& reference,
     std::vector<Sample> kind(reference.size());
     std::transform(reference.begin(), reference.end(), kind.begin(),
                    [](bool r) { return r ? Sample::Reference : Sample::Data; });
-    markOver(analytic, level, kind);
+    (void)markOver(analytic, level, kind);
     return kind;
 }
 
@@ -344,6 +300,28 @@ void noteReferenceCut(std::span<const float> original, const std::vector<bool>& 
                                                         : -std::numeric_limits<double>::infinity();
 }
 
+// A run's PEPs over the level: the data's and the references'.
+struct RunRatios {
+    double data;
+    double reference;
+};
+
+// After a run that left `ratios`: the next run's levels and marks, and whether it is worth running.
+// Not once both reach the level; nor when nothing moved, since a run reads only the input, the
+// marks and the two levels: the next would repeat this one (the references' level at its floor,
+// the data's within the tolerance), and so would every run after it.
+bool nextRun(RunRatios ratios, std::span<const dsp::Complex> run_analytic, double level,
+             RunLevels& levels, std::vector<Sample>& kind) {
+    const double data_level = levels.data;
+    const double reference_level = levels.reference;
+    if (ratios.data > 1.0 + kLimitTolerance) levels.data /= ratios.data;
+    if (ratios.reference > 1.0 + kLimitTolerance) nextReferenceLevel(levels, ratios.reference);
+    if (ratios.data <= 1.0 + kLimitTolerance && ratios.reference <= 1.0 + kLimitTolerance)
+        return false;
+    const bool marked = markOver(run_analytic, level, kind);
+    return marked || levels.data != data_level || levels.reference != reference_level;
+}
+
 }  // namespace
 
 LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps,
@@ -388,10 +366,9 @@ LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<co
             outcome.peak_over_level = kept;
             noteReferenceCut(original, reference, correction, at, outcome);
         }
-        if (data_ratio > 1.0 + kLimitTolerance) levels.data /= data_ratio;
-        if (reference_ratio > 1.0 + kLimitTolerance) nextReferenceLevel(levels, reference_ratio);
-        if (data_ratio <= 1.0 + kLimitTolerance && reference_ratio <= 1.0 + kLimitTolerance) break;
-        markOver(run_analytic, level, kind);
+        if (!nextRun({.data = data_ratio, .reference = reference_ratio}, run_analytic, level,
+                     levels, kind))
+            break;
     }
     outcome.reached = outcome.peak_over_level <= 1.0 + kLimitTolerance;
     return outcome;

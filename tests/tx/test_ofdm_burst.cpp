@@ -133,6 +133,31 @@ ULTRA_TEST(anOfdmBurstJobIsTheBurst) {
     CHECK(std::equal(burst.begin(), burst.end(), rendered.begin() + 960));
 }
 
+// The join pass stops at a run that would repeat the last (limitEnvelope): 13 wideband members at
+// rung 4, whose joins pass the PEP by up to 1.11 in an LTS span, floor the references' run level at
+// 0 by the fourth run, and from the eighth nothing moves. It spent all 16 runs repeating it, the
+// same output for ~0.4 s more.
+ULTRA_TEST(aJoinPassStopsWhenARunChangesNothing) {
+    const RungCode rung{4};
+    std::optional<BurstCase> made = burstCase(phy::kWideOfdm, rung);
+    CHECK(made.has_value());
+    if (!made) return;
+    BurstCase& c = *made;
+    c.settings.taps = c.taps;
+    std::uint64_t state = 7;
+    constexpr std::size_t kJoined = 13;
+    std::vector<OfdmFrameOnAir> members;
+    members.reserve(kJoined);
+    for (std::size_t k = 0; k < kJoined; ++k)
+        members.push_back(
+            ofdmFrameOnAir(c.frame.tables, seededAir(c.frame.air.size(), state), c.settings));
+    const OfdmMembers joined = assembleMembers(members, kPeak, c.taps);
+    std::printf("13 members at rung 4: %d runs, reached %d, PEP %.4f x the peak\n",
+                joined.join.runs, static_cast<int>(joined.join.reached),
+                joined.join.peak_over_level);
+    CHECK(joined.join.runs < kLimitRuns);
+}
+
 // Both held bands design (Mac on 3df290a3): ofdmBurst's taps come from them, and empty taps would
 // wrap the layout's lead. Their supports are link.md's: 1,772 samples wideband at T 100, 3,536 at
 // 500 Hz at T 50, so the lead is half of each.
