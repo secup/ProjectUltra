@@ -389,8 +389,16 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **Shape:** an optional anchor (the dual chirp), the descriptor (wire's short frame, on the OFDM
   control rung, QPSK R1/4: 9 symbols wideband, 0.21 s; about 21 at 500 Hz, 0.98 s), then `W`
   members back to back, each its own LTS pair and data symbols (tx.md, The OFDM burst). The
-  burst's end is the descriptor's start plus the descriptor and `W` frames, with or without the
-  anchor before it.
+  burst's end, the instant the receiver keys its ACK from, is the key-down's rendered end: the
+  descriptor's start plus the descriptor, `W` frames and the in-band filter's trailing half,
+  `e = d + rho x (Ld + W x Lf + Ltail)`, with Ltail = (taps - 1) / 2 of `tx::filterBand`: 886
+  samples wideband, 897 at 500 Hz. Without Ltail the end falls at the last symbol, 886 / 897
+  samples early, more than the 480-sample reply guard (`wire::kReplyGuard`), so an answer with no
+  other delay could key inside the sender's own window (Codex on 748d29d3). The whole interval is
+  converted once with the measured clock ratio rho; from an anchor's chirp the anchor's duration
+  joins it. The filter's precursor and any VOX lead-in come before the anchor (or the
+  descriptor) and are never in it: adding the full key-down length to an observed chirp would
+  count the precursor twice.
 - **Window** `W`: the largest N <= 16 with `tx::ofdmBurstSamples` at most 19 s (912,000 samples,
   the same PA duty bound as the robust burst), counted with the anchor so that `W` is one number
   per geometry, counted as rendered (anchor, descriptor, members, and the in-band filter's
@@ -401,8 +409,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   descriptor 10,368, the 53-symbol member 61,056; at CP 96 it was 14), 2 at 500 Hz (105,600 +
   47,040 + 2 x 338,240 + 1,794 = 830,914; 3 would be 1,169,154: the 500 Hz anchor's sweeps last
   1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The VOX lead-in counts too:
-  `tx::ofdmBurstSamples` is the rendered key-down, and the burst's end that link keys the ACK
-  from is the rendered end, the tail counted once. v1 capped wideband
+  `tx::ofdmBurstSamples` is the rendered key-down (precursor and tail included), and the
+  burst's end that link keys the ACK from is the rendered end, `e` above, the tail counted once. v1 capped wideband
   OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
   duty measurement); v2 starts from the duty bound and measures `W` against goodput on the M5
   gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be
@@ -421,8 +429,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   header carries the stream offset (wire.md, OFDM data frames and the descriptor).
 - **Descriptor lost, anchor heard.** The descriptor starts a fixed time after the anchor's end
   and `W` is one number per geometry and anchor, so the receiver still places every member, at
-  rho x (Ld + k x Lf) from where the descriptor would start, and the burst's end, and keys its ACK
-  on time. What it lacks is the rung and the window base:
+  rho x (Ld + k x Lf) from where the descriptor would start, and the burst's end (the same
+  `e`, Ltail included), and keys its ACK on time. What it lacks is the rung and the window base:
   - the rung: the first member is tried at each rung the sender can be at (the current one, the
     commanded one, one below after two unheard windows: at most 3 decodes); the first that
     decodes names the rung for the rest, as a robust burst's first frame does (rx.md, Bursts). A
@@ -501,6 +509,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     window are placed as if just received, a byte already delivered (by offset) is not delivered
     again, and the rest are dropped. A staged member never adopts its epoch by itself: it does
     not carry the base.
+  - **Regression, the burst's end** (Codex on 748d29d3): one TX/RX/link fixture per geometry
+    compares the rendered exclusive end with the end inferred from the descriptor and from an
+    anchor with every decode erased; anchored and chirpless, zero and nonzero VOX lead, equal
+    clocks and +-200 ppm; with no scheduling delay the reply lands inside the sender's window,
+    and removing Ltail fails it even at equal clocks.
   - **Regression, at the ARQ boundary** (Codex's table): four changes 13 -> 9 with descriptors,
     members and answers lost, then the receiver's real empty ACK: zero bytes retired until the
     new base is established; exact delivery after recovery; again across seq wrap; and a bounded
