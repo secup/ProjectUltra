@@ -1329,6 +1329,18 @@ count of zero means unavailable. Even a completely erased measurement
 has the geometry's full count. `phy::ofdmReferenceEvmDb` takes a re-encoded
 block for offline comparison only.
 
+Each bin's linear SINR is the estimator's model, the mean of the estimated
+channel power divided by the estimated noise over the cells heard. The
+pilot residual includes the clipping distortion and intercarrier interference
+visible at the pilots. Hard EVM measures the equalised DATA cells separately.
+Rate can compare it with the EVM predicted from the carrier model to check
+the remaining error. The two readings share a channel estimate.
+
+The nearest-point search tests every point per usable cell. At 64QAM this
+costs at most 2,592 × 64 = 165,888 squared distances per member, included
+in the timings below. A square-QAM slicer could replace that search for
+square constellations if profiling warrants it, preserving ties in label order.
+
 Windows x64 Release, MSVC 19.44, measured against the S3 layout at
 `c9e4da69`. The summary occupies 480 bytes including its count. `RxEvent`
 grows from 208 to 688 bytes and the control queue's `RxItem` from 328 to
