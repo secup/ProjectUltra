@@ -922,6 +922,46 @@ FER, linearly interpolated:
   frame spans several fades and wins at 10 %: QPSK R1/2 5.40 against 6.83, 64QAM R3/4 21.32
   against 22.67.
 
+### Measured (the wide rows at CP 128, advance 24)
+
+The wideband rows above (AWGN and fading) re-run at the decided geometry, CP 128 and the FFT
+window opened 24 samples early (Guard interval), with nothing else changed: the same grids, 400
+frames a point, seeds 1001-1400, extensions by the same rule, `ofdm_fer --cp 128 --advance 24` on
+the study tool d13742b9 (codex-cli; 454,400 decisions, a SHA-256 manifest per CSV). Rescored
+here independently from the raw outcomes, every grid paired by level and seed with the CP 96 run
+but Moderate QPSK R2/3, whose CP 96 grid alone needed the 6 dB extension; the rescoring script
+reproduces every CP 96 row above and returns zero shift against itself. Per-carrier Es/N0 in dB
+at 50 % / 10 % FER, CP 128 (shift against CP 96):
+
+| rung | AWGN | Good | Moderate |
+| --- | ---: | ---: | ---: |
+| QPSK R1/4 | -2.25 / -1.84 (+0.00 / -0.02) | -0.95 / 4.21 (+0.05 / +0.01) | -1.12 / 2.65 (-0.10 / -0.03) |
+| QPSK R1/2 | 1.15 / 1.43 (-0.02 / -0.01) | 2.98 / 8.14 (+0.01 / -0.07) | 2.96 / 6.82 (+0.03 / -0.02) |
+| QPSK R2/3 | 3.23 / 3.46 (-0.00 / -0.01) | 5.88 / 11.28 (+0.07 / -0.14) | 6.00 / 9.82 (+0.12 / -0.03) |
+| QPSK R3/4 | 4.28 / 4.65 (-0.00 / +0.02) | 7.40 / 13.14 (+0.07 / -0.05) | 7.58 / 11.68 (-0.00 / -0.12) |
+| 8PSK R2/3 | 7.02 / 7.41 (+0.01 / +0.00) | 9.65 / 15.14 (-0.02 / +0.08) | 9.66 / 13.50 (-0.06 / -0.12) |
+| 16QAM R2/3 | 9.20 / 9.44 (-0.02 / -0.01) | 11.67 / 17.10 (+0.04 / +0.10) | 11.70 / 15.46 (+0.03 / -0.04) |
+| 16QAM R3/4 | 10.43 / 10.89 (-0.07 / -0.01) | 13.38 / 19.04 (-0.03 / +0.10) | 13.48 / 17.38 (+0.04 / -0.12) |
+| 32QAM R2/3 | 12.73 / 12.95 (-0.01 / -0.01) | 15.17 / 20.43 (+0.02 / -0.12) | 15.14 / 18.92 (-0.02 / -0.08) |
+| 64QAM R2/3 | 14.23 / 14.45 (-0.02 / -0.02) | 16.66 / 22.00 (-0.01 / -0.17) | 16.64 / 20.45 (+0.00 / -0.02) |
+| 64QAM R3/4 | 15.77 / 15.99 (-0.08 / -0.35) | 18.58 / 24.08 (+0.01 / +0.02) | 18.52 / 22.46 (-0.14 / -0.20) |
+
+- **Sensitivity unchanged where this arm can see it:** 50 of the 60 shifts lie within 0.1 dB;
+  of the other ten, nine are gains (eight at the 10 % point, up to -0.35 on AWGN 64QAM R3/4,
+  where the CP 96 window at the body took the filter chain's boundary leak, -28.6 dB at advance
+  0 against -36.6 at 24, codex-cli's exact second moments) and one a loss, +0.12 (Moderate QPSK
+  R2/3 at 50 %, the grid without a paired extension). The arm is handed timing at nominal stride with no
+  clock offset, on channels whose spread is under the design delay: the CP 128 study's gains
+  (ITU Poor, a card's clock walk, an IF) are outside it, and are that study's to state.
+- **The airtime is the cost:** a symbol of 1,152 samples against 1,120 lasts 2.86 % longer, so
+  every rung's zero-FER payload rate falls 2.78 % a frame (64QAM R3/4 9,367 -> 9,107 bit/s).
+  Counted per burst (link.md: 13 frames in 863,468 samples against 14 in 900,492, anchor,
+  descriptor and the filter's support included, the ACK excluded) it is 3.16 % (8,645 -> 8,371).
+  The best rung's payload goodput averaged over each channel's common grid falls 2.53 % / 2.56 % /
+  2.60 % a frame and 2.91 % / 2.94 % / 2.98 % a burst on AWGN / Good / Moderate: the airtime
+  cost less what the sensitivity shifts return.
+- **No error floor at the sampled points**, as above: every grid ends at 0 of 400 lost.
+
 ### Measured (the 500 Hz frame's length)
 
 2592 cells (149 data symbols, 338,240 samples, 7.05 s) against 648 (38 symbols, 89,600, 1.87 s),
