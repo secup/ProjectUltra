@@ -89,6 +89,11 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
 // The prior a frame reads from its own prediction error, against the design channel's (one prior
 // for every frame, ITU Poor) and the channel's own, both geometries, every ITU case at 5 and
 // 20 dB a cell, 10 frames: the estimate's true error and the error it reports, over the noise.
+// Measured (true error, design / chosen / matched): wideband AWGN 5 dB 0.122 / 0.040 / 0.030,
+// 20 dB 0.227 / 0.078 / 0.056; Good 0.116 / 0.061 / 0.035 and 0.225 / 0.086 / 0.059; Moderate
+// 0.113 / 0.078 / 0.067 and 0.227 / 0.150 / 0.140; Poor 0.138 / 0.137 and 0.282 / 0.284 (the
+// design is Poor's own); 500 Hz alike. A choice costs 11 ms a wideband frame and 7 ms at 500 Hz
+// on an M-series Mac (nine leave-one-out passes).
 ULTRA_TEST(aFramesOwnPriorEstimatesAsWellAsItsChannels) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
         for (const Case& c : kOfdmCases) {
@@ -104,6 +109,14 @@ ULTRA_TEST(aFramesOwnPriorEstimatesAsWellAsItsChannels) {
                     a.matched.predicted_error / a.matched.true_error, a.doppler_hz,
                     a.delay_rms_s * 1e3, a.narrower, kFrames, a.choose_ms);
                 CHECK(std::isfinite(a.chosen.true_error));
+                // Never meaningfully worse than the design channel's (Poor is the design
+                // channel: measured within 1 % there); on a still or slow channel well under it
+                // (measured 0.25-0.53 of it on AWGN and Good); on a fading channel narrower than
+                // its true terms in at most the one-standard-error rule's share (measured 0).
+                CHECK(a.chosen.true_error < 1.05 * a.design.true_error);
+                if (!c.fading || c.prior.doppler_hz < 0.5)
+                    CHECK(a.chosen.true_error < 0.75 * a.design.true_error);
+                if (c.fading) CHECK(a.narrower <= 2);
             }
         }
     }

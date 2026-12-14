@@ -350,6 +350,10 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                 .stride = grid.stride,
                 .prior = setup_.prior};
     if (heard.noise.size() != g.carriers) return result;
+    if (setup_.choose_prior)
+        heard.prior = phy::choosePrior(
+            tables, cells,
+            {.lts = &lts, .noise = heard.noise, .prior = setup_.prior, .stride = grid.stride});
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
     decodeHeard(tables, state_->codec, heard, received, result);
     return result;

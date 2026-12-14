@@ -791,9 +791,30 @@ its true error on ITU Good at 25 dB.
     RMS match is what keeps its error figure honest.
   - Each carrier's reading is weighted by its SNR, so a filtered-out band edge weighs nothing.
     An SSB filter's group delay near its edges would otherwise read as delay spread.
-- **Priors narrow only on evidence:** each prior is its reading's upper 3-sigma bound, and is the
-  design channel's (1 Hz, 2 ms) until a reading resolves (v1: a prior narrower than the channel
-  cost ITU Poor half its frames).
+- **Each frame chooses its prior by its own prediction error** (`phy::choosePrior`): every pilot
+  and spare cell of the data symbols is predicted from every other observation (leave one out)
+  under a ladder of priors, the design channel's terms (1 Hz, 1 ms RMS: ITU Poor) doubled and
+  halved three times, the delay spread's at the design Doppler, then the Doppler's at the chosen
+  spread. A term narrows to the widest step whose residuals' power over the noise sums within
+  one standard error of the least (Breiman's rule, on the paired cell-by-cell difference so the
+  noise both priors see cancels), and widens past the design's only where it sums a standard error
+  below it. Narrow only on evidence: a prior narrower than the channel underprices the estimate's
+  error and loses the fade (v1: it cost ITU Poor half its frames).
+  - Why: until 2026-12-14 every frame took the design channel's prior. On a still, flat channel
+    it averaged far fewer pilots than the channel allows and overstated the estimate's error
+    (Codex, 2000 development frames a row, the channel's own prior given: AWGN decodes +9 % at
+    wideband and 500 Hz QPSK R1/4, +19 % at wideband 32QAM R2/3, same level); the residual noise
+    subtracts that overstated error and read 3 % low, and the power from pairs read 1 / R high.
+  - Why not a moment bound on the readings (each term its reading's upper 3-sigma bound, the
+    first design): the LTS's 59 or 21 carriers rarely resolve a bound below the design channel at
+    the low rungs, exactly where the averaging is worth most. The prediction error measures what
+    the choice is for at every SNR.
+  - Measured (`test_ofdm_prior.cpp`, 10 frames a point, true error over the noise, design /
+    chosen / the channel's own): wideband AWGN 5 dB 0.122 / 0.040 / 0.030 and 20 dB 0.227 /
+    0.078 / 0.056; Good 0.116 / 0.061 / 0.035 and 0.225 / 0.086 / 0.059; Moderate 0.113 / 0.078 /
+    0.067 and 0.227 / 0.150 / 0.140; Poor (the design channel) 0.138 / 0.137 and 0.282 / 0.284;
+    500 Hz alike. No fading frame chose a term narrower than its channel's. Nine leave-one-out
+    passes, 11 ms a wideband frame and 7 ms at 500 Hz on an M-series Mac.
 - **Estimate error** eps per cell is the Wiener formula's P - w^T r. The LLRs use it, and a
   test checks it against the path's own response (`tests/phy/test_ofdm_estimate.cpp`): AWGN,
   Good, Moderate and Poor at 10 and 25 dB, both geometries, the noise reading standing in for
@@ -902,7 +923,8 @@ resolves):
   at 12 dB on QPSK R1/4 decodes at 16 dB: a fade, not a floor). Moderate's 1 ms paths give the
   band two fades' worth of diversity, and its tails end sooner.
 - **The design prior's cost** against the channel's own (`--prior channel`): 0.1-0.6 dB on Good,
-  0.0-0.4 dB on Moderate. The Doppler and delay readings are worth that much: they wait.
+  0.0-0.4 dB on Moderate. Each frame now chooses its own (`--prior chosen`, the default since
+  2026-12-14); these tables were read with `--prior design`.
 
 ### Measured (AWGN: each rung's decode threshold)
 

@@ -215,7 +215,7 @@ fec's decode, judged against the sent information. Frame f of a point runs on se
 
 ```
 ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
-         [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
+         [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
          [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
          [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
@@ -321,8 +321,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   n <= 6k + 12), a constraint that depends on the rung: 8 cells leave rung 4 no information and
   rungs 5-8 and 10 short of the tail, 16 cells rung 7. A plan naming such a pair is refused
   whole, before any row (648 cells is valid on every rung).
-- `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
-  resolves); `channel`: the profile's own. `--pilot-spacing 0` is the
+- `--prior chosen` (the default, the receiver's): each frame chooses its own
+  (`phy::choosePrior`); `design`: the design channel's (ITU Poor; every measurement before
+  2026-12-14); `channel`: the profile's own. `--pilot-spacing 0` is the
   geometry's own (`phy::pilotSpacing(geometry, rung)`: 8 wideband, 6 at 500 Hz); 1 is refused.
 - `--noise`: what the estimate and the soft bits take as each carrier's noise. `truth` (the
   default): the noise and the Doppler's ICI the channel put there, times the IF filter's power

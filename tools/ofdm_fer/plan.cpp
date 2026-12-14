@@ -184,8 +184,9 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         return plan.if_filter.has_value();
     }
     if (key == "prior") {
-        plan.channel_prior = value == "channel";
-        return value == "design" || value == "channel";
+        for (const char* name : {"chosen", "design", "channel"})
+            if (value == name) plan.prior = name;
+        return value == "chosen" || value == "design" || value == "channel";
     }
     if (key == "outcomes") {
         plan.outcomes = value;
