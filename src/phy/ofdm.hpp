@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "base/design_channel.hpp"
 #include "base/rung.hpp"
 #include "base/units.hpp"
 #include "dsp/fft.hpp"
@@ -19,7 +20,8 @@ namespace ultra::phy {
 
 // The design channel's delay (ITU Poor: two equal paths 2 ms apart), the longest the modem is
 // specified for: the CP is sized for it, and the chirp's phantom bound is taken at it.
-inline constexpr double kDesignDelayS = 0.002;
+inline constexpr double kDesignDelayS = kItuPoor.delay_s;
+static_assert(kDesignDelayS == 0.002);
 
 // The CP is the design channel's delay (kDesignDelayS) and doubles with the FFT; the carriers
 // are contiguous, an odd count centred on kOfdmCentreHz.
