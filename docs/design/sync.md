@@ -405,7 +405,80 @@ Doppler can move a lock outside the path-delay interval.
 
 ### First arrival for OFDM (proposal, no receiver change)
 
-**What failed.** On ITU Good, rung 13 wideband, the acquired 50% FER point was
+**M5 decision for Good and Moderate.** Defer the first-arrival search
+proposed in #176. At wideband CP 128, rung 13, the 24-sample FFT advance
+absorbs Good's second path within the +0.5 dB budget. Late locks at +19 to
++23 samples still cost frames. Neither channel warrants adding a search,
+its buffers or its decision delay on the evidence below.
+
+With prefix C, path span D and advance a, a start error x puts the FFT in
+the ideal cyclic interval when `D − C ≤ x − a ≤ 0`. On Good this allows
+−80 to +24 samples. A lock on the second path, 24 samples late, just fits.
+On Moderate the interval is −56 to +24. Its second path at +48 falls outside.
+These are ideal limits before filtering and fractional timing errors.
+
+**Recheck.** Windows Release, `sync_cost --rung 13 --geometry wide`, both
+orders. At each level use seeds 51101–51300 in both arms with
+`--seed 51101 --frames 200 --dial-hz 7.3 --clock-ppm 0 --tx-clip 2.1,4`.
+The clip setting is provisional. In dB PEP over noise in 3 kHz use
+`--snr-db 23,24,25,25.9,26,26.1,27,28,29,30,32` on Good and
+`--snr-db 23,24,25,26,26.1,26.2,26.3,26.4,27,28,29,30,32` on Moderate.
+Shift is acquired minus handed at 50% FER. U is the one-sided 95% upper
+bound from 10,000 paired resamples of whole seed histories.
+The budget uses U plus the unresolved grid distance, with strict neighbours
+even at an exact hit ([paired sweep](tools.md#interpreting-the-paired-sweep)).
+A and H are the acquired and handed thresholds with their strict grid
+brackets. The last two columns give the interpolated SNR at 10% handed FER
+and the acquired FER there. All numeric columns except the last are in dB.
+
+| Channel and order | A [bracket] | H [bracket] | Shift | U | U with grid | Handed 10% | Acquired FER |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Good UpDown | 26.0333 [26.0, 26.1] | 26.0000 [25.9, 26.1] | 0.0333 | 0.0884 | 0.2551 | 31.41 | 9.79% |
+| Good DownUp | 26.0250 [26.0, 26.1] | 26.0000 [25.9, 26.1] | 0.0250 | 0.0619 | 0.2369 | 31.41 | 10.15% |
+| Moderate UpDown | 26.2000 [26.1, 26.3] | 26.2000 [26.1, 26.3] | 0.0000 | 0.1500 | 0.3500 | 30.80 | 10.00% |
+| Moderate DownUp | 26.1833 [26.1, 26.2] | 26.2000 [26.1, 26.3] | -0.0167 | 0.1167 | 0.2333 | 30.80 | 10.20% |
+
+The measurement build was local commit `0f762c2b`, the strict-neighbour
+fix on `ae2ef628` plus the CP 128 production change. To repeat on `ab57dfbc`,
+apply the changes from `bf3064d7` and `f2a25213` together.
+The latter also gates Poor, leaving Good and Moderate unchanged.
+
+- Executable SHA-256 `60329a6e334e057a162ec57c5f1eb77e4d2ec20654ebb8a92340986415793530`.
+- Manifest SHA-256 `f704a231d7b479ad1e7ff41f11e1f097d389b0bcf4e0643141c1faff8f32ed92`
+  covers hashes and outcomes for 48 per-level CSVs.
+
+Across 9,600 paired transmissions the handed arm alone decoded 47 blocks
+and the acquired arm alone decoded 15. We re-read each of the 47 losses on
+the same samples with all four combinations of start and CFO. Of these, 35
+followed the start alone and four the CFO alone. Correcting either error
+rescued three more. Five required both corrections. The 47 share 24 seed
+numbers across levels, orders and channels. Their frequency depends on the
+grid and cannot estimate an on-air loss rate.
+
+With the contribution test below, 14 of the 18 Good losses had the later
+path dominant on both sweeps. Their seven seeds had errors of +18.81 to
++22.88 samples. Ideal window placement alone cannot guarantee a decode.
+On Moderate, eight of 29 losses had both peaks late-dominated, all on seed
+51129 in UpDown, at about +48.2 samples. That one fade recurs at eight
+levels. This study and the CP 96 experiment below use different seeds and
+waveforms. The difference cannot isolate the effects of advance and CP length.
+
+**Mixed locks on Moderate.** If one sweep selects the first path and the
+other the echo, their spacing error mimics a frequency offset of magnitude
+`(48 / 48000) × (2400 / 0.5) / 2 = 2.4 Hz`. Among the 11 mixed losses on
+seven seeds, the absolute chirp CFO error was 1.78 to 2.73 Hz (median 2.33).
+After LTS correction the median absolute error of the primary read against
+the true dial was 0.13 Hz (maximum 0.42). With the handed start and acquired CFO all
+11 decoded. With the acquired start and handed CFO all 11 still failed.
+These cases give no reason for another frequency correction.
+
+**Reopen #176** if any cell measures a shift above +0.5 dB, if a clock
+tracker or delay estimate moves the advance below 24 samples, or when
+paired measurements are available for Poor, whose echo at +96 exceeds the
+advance. A bound spanning the budget calls for refinement before a decision.
+
+**Earlier CP 96 experiment at zero advance.** On ITU Good, rung 13
+wideband, the acquired 50% FER point was
 0.763 dB above the handed one in UpDown and 0.777 dB in DownUp. The one-sided
 95% paired bootstrap upper bounds were 1.132 and 1.190 dB (target 0.5). This is
 a three-level smoke test. At 27 dB PEP the handed arm decoded 109/200 and each
@@ -627,7 +700,7 @@ powers. Include every transmission, with misses separate. Repeat the wideband
 rung 13 paired sweep through the crossing on fresh seeds with the integrated
 TX and RX. Use at least 200 frames per level, refine around 50%, preserve
 unbracketed bootstrap draws and require the one-sided 95% shift bound at or
-below +0.5 dB on Good and Moderate. Report Poor and the handed 10% FER point.
+below +0.5 dB on Good, Moderate and Poor. Report the handed 10% FER point.
 If late errors on the first path still dominate, compare fixed advance and
 longer CP separately on the same profiles, accounting for airtime. No change
 to either is part of this proposal.
