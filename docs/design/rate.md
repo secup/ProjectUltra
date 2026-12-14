@@ -123,6 +123,43 @@ logistic fit, P = 1 / (1 + e^(-(x - x50) / width)).
   - An overrated rung is tried less and less often: under 1 in 7 of 400 bursts, with the gaps
     between tries never shrinking until the wait is 16.
 
+## OFDM member estimates
+
+`OfdmRungModel` estimates the information available on one candidate rung from
+the [DATA evidence](phy.md#ofdm-data-evidence) of a member read on a known source
+rung. This is a same-channel comparison at fixed peak envelope power. It makes
+no prediction about how long the channel holds.
+
+The receiver measures noise on pilots. The [transmitter](tx.md) restores the
+pilots during peak control, so their distortion differs from that of DATA.
+Configure each model with both coherent and distortion powers in each domain,
+linear at unit peak envelope power, in carrier order. The model copies them
+and builds the target constellation's [information curve](phy.md) once.
+
+For each carrier heard at linear SINR g, estimate the external noise referred
+to the transmitter as `q = P_pilot,source / g − D_pilot,source`.
+Use `P_target / (q + D_target)` with the following powers.
+
+- `meterFrom` uses target pilot powers to compare with another pilot reading.
+  It preserves the original reading on the same rung.
+- `decodeFrom` uses target DATA powers to estimate the decoder input,
+  even on the same rung.
+
+When q is nonpositive, count the carrier as censored. For a translated reading
+use the lower of g and the target's distortion ceiling P/D, with no ceiling
+when D is zero. This denies credit for a gain the measurement cannot resolve.
+
+Weight the target curve by the number of heard coded cells on each carrier.
+Divide by **all** coded cells, including erasures. Invert that same curve for
+the equivalent SNR and retain its limit flag. A wholly erased member yields
+zero information. Absent or inconsistent evidence yields no estimate. The
+caller must check the signalled rung and member identity before supplying the
+source. Cell counts alone cannot identify the modulation.
+
+`tests/rate/test_ofdm_rung_model.cpp` covers both geometries and every OFDM
+rung, distinct pilot and DATA powers, erased and partially heard carriers,
+censoring, saturation, invalid tables and inconsistent evidence.
+
 ## Open
 
 - **The offsets from tx.** `carrierOverChannelDb` should come from tx's own levels (PEP, peak
