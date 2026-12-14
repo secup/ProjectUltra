@@ -60,11 +60,18 @@ ofdm_fer_expect(reads_the_residuals 0 "read 4/4, partial 0, [+][0-9.]+ dB \\|" -
                 --fading good --frames 4 --noise residual --if-filter 300,2700)
 ofdm_fer_expect(prints_no_residuals_for_another_noise 0 "\\| 1 \\| - \\|" --rung 5 --snr-db 30
                 --frames 1 --noise read)
-add_test(NAME ofdm_fer_appends_its_outcomes
-         COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer>
-                 -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_outcomes.csv
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_outcomes.cmake)
-set_tests_properties(ofdm_fer_appends_its_outcomes PROPERTIES TIMEOUT 120)
+# The independent CSV, timing and decode checks each get their own file and deadline.
+# Together the instrumented runs can exhaust one CTest timeout on a busy TSan builder.
+function(ofdm_fer_outcome_check name fixture)
+  add_test(NAME ofdm_fer_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer>
+                   -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_${fixture}.csv
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_${fixture}.cmake)
+  set_tests_properties(ofdm_fer_${name} PROPERTIES TIMEOUT 120)
+endfunction()
+ofdm_fer_outcome_check(appends_its_outcomes outcomes)
+ofdm_fer_outcome_check(records_timing timing)
+ofdm_fer_outcome_check(decodes_at_the_selected_window windows)
 # The paired analysis of those outcomes (tools/ofdm_fer/paired_outcomes.py) on crafted files.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME ofdm_fer_pairs_its_outcomes
