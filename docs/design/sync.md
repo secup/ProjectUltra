@@ -270,84 +270,135 @@ is in [D−C, 0]. At the wideband design delay D = C = 96 there is no slack.
 Good leaves 72 early samples but still no late slack. Neither moving the window
 nor lengthening the CP follows from these observations alone.
 
-**Candidate experiment.** Preserve acquisition, order, strength, raw CFO, and
+**Scope.** Preserve acquisition, order, strength, raw CFO, report lag and
 the chirp meter's coordinate. The tracker already takes the earliest *qualified
 local maximum* in each sweep. A weak arrival can fail that test or share a lobe.
-After the existing pair wins, estimate a separate OFDM payload timing correction.
-No second search on failed pairs. No change to burst recognition or report lag.
+Once a pair wins, try a separate timing correction for OFDM on the decode
+thread. Never repeat acquisition on a refusal or search on the audio callback.
 
-- Retain the complex matched outputs around each winning sweep. Fit the actual
-  finite, ramped and filtered unit responses, including their sidelobes. For a
-  hypothesized delay, Doppler and clock stretch, form the two real quadrature
-  columns for each path from that same linear operator. Whiten on the supported
-  noise subspace with a fixed rank cutoff. Neighbouring lags share samples. Treating them as
-  independent would overstate the evidence. Use rank-revealing QR in double.
-- For path j, a frequency offset f_j shifts its up peak by −fs f_j/k and down
-  by +fs f_j/k, k in Hz/s. Pair the **same path** across sweeps using a shared
-  delay and per-path Doppler, with independent complex gains per sweep. Use
-  its midpoint less half the spacing. For a mixed winner search both lag
-  neighbourhoods for the missing counterpart of each path. Compare both
-  cross-sweep assignments jointly. If the earlier path fades out on either
-  sweep or the assignments remain ambiguous, abstain. A timing correction
-  cannot be inferred from two unrelated peaks.
-  Apply the existing clock correction once,
-  retaining the cold-clock residual when the ratio is unknown. A change of
-  Doppler between up and down leaves fs(f_down−f_up)/(2k) samples of error.
-  Include that in the simulated error distribution.
-- Project out the fitted later response before judging an earlier one. For
-  unit columns with inner product μ the retained early power is 1−|μ|².
-  A constant late gain contributes exactly zero after this projection, including
-  its sidelobes. For a flat rectangular sweep |μ| is approximately
-  |sinc(bandwidth × delay)| with sinc(x) = sin(πx)/(πx). On Good it is 0.156
-  wide and 0.900 narrow, noise penalties of 1.025 and 5.28 in power. These are
-  ideal predictions. Use the measured template Gram matrix for the actual test.
-  A wider compressed main lobe from tapering could make separation worse.
+**Protect the FFT window first.** Work in receive samples. Let C be the CP,
+τ the fitted span from first to last path and e the old window start relative
+to the fitted first arrival, including the existing advance. Moving d samples
+earlier is clean under that fit exactly when `τ − C ≤ e − d ≤ 0`. The last
+path must have entered the CP and the first must still be in the symbol.
+Require both this interval and a hard cap of C−τ on the size of the move.
 
-**False-early budget.** A proposed constant-false-alarm test under a specified
-null is below. The existing one-false-sweep-per-hour threshold stays unchanged.
-Its exponential law for one sweep does not calibrate a post-selection search.
+```
+max(0, e) ≤ d ≤ min(C − τ, e + C − τ)
+```
 
-- In each fixed sweep window model the whitened real observations as one path
-  of arbitrary complex gain plus Gaussian noise of unknown scale. Zero gain
-  includes noise alone. At fixed nuisance parameters let the null subspace have
-  rank r. Add a fixed candidate pair of distinct paths, gaining q dimensions.
-  With N real coordinates and residual powers R0 and R1 before and after,
-  `((R0−R1)/q) / (R1/(N−r−q))` has the central F law with q and N−r−q degrees
-  of freedom under that null. The projections are orthogonal. Zero rank gain,
-  insufficient residual dimension or digital silence gives no correction.
-- Use the **largest** upper-tail probability over admissible one-path nuisance
-  values, including fractional delay and clock error. This covers the true null
-  when it lies in that family. Taking the probability at a selected best fit
-  alone has no such guarantee. Bound the supremum over each grid cell or abstain.
-  Require evidence on both sweeps. Using the larger of their probabilities
-  needs no independence. A compatible two-path fit must identify the earlier
-  delay uniquely within the timing resolution, else keep the original start.
-- Predeclare all hypotheses. For pair half-window W in samples and at most K
-  fixed alternative templates per integer pair, at most
-  `M = 2 × 3600 × fs × (2W+3) × K` tests can start in an hour per geometry.
-  This counts both orders and pads each end by one for sub-sample peaks.
-  Count all fractional, Doppler and clock alternatives in K. Requiring a tail
-  at most α/M bounds the probability of any false split by α via the union
-  bound, even after selecting peaks. An operating α is an open decision.
-  This bounds false splits under the stated null only. Time-varying taps,
-  unmodelled filtering, correlated interference and overlapping payloads need
-  separate controls. Do not claim a field bound from a noise simulation.
-- Bound storage by a ring of both complex outputs for the interval from the
-  first candidate to decision, plus both 240-sample search margins. With
-  complex floats this costs at most
-  `16 × (reportLag() − correlator.lag() + 481)` bytes per geometry for this
-  ring. Abstain if the required lags fall outside the captured data. Precompute
-  responses and factorizations, cap hypotheses, and abstain on an exhausted
-  search. Measure the worst-case work per pair and per push before adoption.
+Use the intersection over credible fits. Abstain on an empty interval or
+an uncertified move, including after rounding. A correctly timed single path
+at zero advance tolerates a false early move up to C. With 48 samples of
+advance it tolerates only C−48. This protects the window under the assumed
+timing and span. A wrong first arrival, a missed later path or a clock error
+can still defeat it. With 96 samples of span and CP there is no room to move.
 
-**Decision experiment.** Freeze the search and probability budget before a
-held-out run. First measure noise-only and single-path false corrections per
-observed hour and per true chirp, separately. With zero events in n independent
-trials the exact one-sided 95% upper probability is `1 − 0.05^(1/n)`.
-Exercise single paths at fractional offsets, the full dial range, ±200 ppm,
-both orders, deep fades, a stronger echo, path swaps, narrow filtering and
-tones. Paired AWGN and robust replays must preserve the original detections,
-order, CFO, meter, deadlines and decoded blocks.
+Require separation of at least one resolution cell, fs/B samples for swept
+bandwidth B. This is the first zero of the ideal compressed pulse. Good's
+24 samples exceed the wide cell of 20 but fall below the narrow cell of 96.
+An accurate fit on narrow Good therefore abstains. Test false resolutions too.
+
+**Pair the same physical path.** Remove the nominal spacing from the second
+sweep's lag, accounting for known clock stretch once. For sweep rate k in Hz/s,
+a path at delay t and offset f has up and down lags approximately
+`u = t − fs f/k` and `v = t + fs f/k`. Recover t from their midpoint and f
+from `(v−u) k/(2 fs)`. Retain the cold-clock residual when the ratio is unknown.
+Doppler changing between sweeps adds `fs (f_down−f_up)/(2k)` to the midpoint.
+
+For two paths of separation h and differential Doppler p in lag samples,
+the later path's offsets from the earlier are h−p on up and h+p on down.
+Anchor on the two winning lags. Try all four assignments of those lags to
+the two paths. In a mixed assignment reconstruct the missing early peak on
+one sweep and the missing late peak on the other **before** taking either
+midpoint. Permit independent complex gains on each sweep. Require the same
+early arrival on both. Abstain on a fade, ambiguous assignments, ill-conditioned
+fit or an offset difference outside the design spread. Do not use the mixed
+winner's biased CFO to reject both paths.
+
+**Fit and cost.** Save the complex correlations before normalization. These
+are the inner products for shifted templates. The lag approximation is exact
+only for the phase of a linear sweep away from its ends. Precompute the finite
+ramped and filtered responses and Gram matrices per geometry. In white noise
+the covariance between matched outputs is the autocorrelation of the effective
+template at the lag difference. Include the analytic band filter in that noise
+operator, and distinguish it from the response to the transmitted waveform.
+Use the supported noise subspace and a fixed rank cutoff. Precompute the
+double-precision factors offline. No per-pair factorization of audio samples.
+
+Project out the later path before judging the earlier one. For two normalized
+columns of inner product μ, projection leaves a fraction 1−|μ|² of early
+power and cancels an exactly modelled later path including its sidelobes.
+For a rectangular sweep `|μ| ≈ |sinc(B h/fs)|`, with sinc(x) = sin(πx)/(πx).
+On Good the ideal values are 0.156 wide and 0.900 narrow, noise penalties of
+1.025 and 5.28 in power. Use the actual Gram matrix in the experiment.
+Broadening the main lobe by tapering could impair separation.
+
+A bounded implementation to benchmark uses this arithmetic budget per winner.
+
+- Sample h from one cell to C inclusive and p over ±fs/k samples (1 Hz,
+  Poor's spread). Use quarter-cell spacing or finer, including both endpoints.
+  With equal intervals rounded up in count this gives at most 17 × 5 wide or
+  5 × 9 narrow. Four assignments give K = 340 or 180 coarse hypotheses.
+  This is a design search range. Gaussian Doppler has no hard edge.
+- Screen both sweeps by two-column projection with stored coefficients.
+  Budget 128 real operations per hypothesis. A complex multiply-add takes
+  eight, so four such products and two squared magnitudes per sweep fit.
+  Keep up to four distinct fits for fractional refinement and validation.
+  Abstain on unresolved contenders. A coarse cell alone cannot certify timing.
+- Cap refinement at eight evaluations per fit. For each sweep use eight complex
+  lag samples, 16 real coordinates. A precomputed 16 by 16 whitening transform
+  and eight real projections cost at most 768 real operations per sweep
+  (24 dot products of length 16, two operations per term).
+  Allow 2048 real operations per evaluation including residual sums and
+  comparisons with tabulated thresholds. Thus the proposed inner loops cost
+  at most `340 × 128 + 32 × 2048 = 109056` real operations per pair. This is
+  a design cap. Measure actual work including indexing, selection and copying.
+- A ring holding both complex float outputs from the first candidate to decision
+  with two 240-sample margins costs at most
+  `16 × (reportLag() − correlator.lag() + 481)` bytes per geometry. Bound table
+  and queue storage separately. Abstain on unavailable lags, queue overflow,
+  exhausted search or unsupported fits. Measure worst work per push and pair.
+
+**False splits.** Target α = 0.01 per detected pair. Keep the existing sweep threshold
+of one per hour. Only noise-only exposure uses hours.
+
+- For a fixed lag set, whiten the real observations. A fixed one-path response
+  of arbitrary complex gain plus Gaussian noise of unknown scale gives the
+  null subspace of rank r. Add q independent dimensions for the other path.
+  With N supported coordinates and residual powers R0 and R1 before and after,
+  `((R0−R1)/q) / (R1/(N−r−q))` has a central F law with q and N−r−q degrees
+  of freedom under that null. Use orthogonal projections. Abstain on silence,
+  zero rank gain, insufficient residual dimension or a singular noise estimate.
+- Require evidence against either path alone on each sweep. Taking the largest
+  tail probability needs no independence. For H predeclared alternatives within
+  a pair require a tail at most α/H. Count *all* possible refinements of each
+  coarse hypothesis in H, including fractional and clock variants, even if
+  screened out. For fixed valid tests the union bound gives α. Neither fitting
+  nuisance parameters nor conditioning on a winner from these same samples is
+  covered automatically. Calibrate the entire selection on independent data
+  and verify on fresh detections before claiming a conditional rate.
+- High-SNR model mismatch is the main risk. Time variation within a one-second
+  sweep (Moderate 0.5 Hz, Poor 1 Hz), filter error and clock stretch can leave
+  signal-scaled residuals. If the extra column explains that residual down to
+  noise, rejection tends to certainty. If both residuals scale, the ratio can
+  instead saturate above threshold. Neither is controlled by α. Keep the cap
+  and resolution floor even with very strong statistical evidence.
+
+**Decision experiment.** Freeze the search and thresholds before held-out
+runs. For single-path controls report false corrections per winning pair and
+per true chirp, misses and harmful moves separately. Include 30 and 40 dB PEP
+single-path fading at both Moderate and Poor Doppler spreads, both orders and
+geometries. With zero events in n independent trials the exact one-sided 95%
+upper probability is `1 − 0.05^(1/n)`. At least 299 such trials are needed
+for 1%. Measure noise-only false corrections per hour separately.
+
+Exercise fractional offsets, the full dial range, ±200 ppm, deep fades,
+stronger echoes, path swaps, narrow filtering and tones. Remove the cap and
+the separation guard in separate mutants. Plant high-SNR false fits at the
+boundaries and require each mutant to expose the corresponding false move.
+Report their natural rates too. Paired AWGN and robust replays must preserve
+detections, order, CFO, meter, deadlines and decoded blocks.
 
 On Good, Moderate and Poor record both raw and corrected signed first-path
 error, quantiles, CP overruns, rejected corrections and both paths' sweep
