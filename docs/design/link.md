@@ -333,18 +333,22 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   required before the send limit; again with a lost command and a spurious flipped mark. rate
   only gets the evidence `decoded` means here: DATA members of the call at the mark's shape.
 
-## OFDM bursts (M5, proposed: to agree before it is built)
+## OFDM bursts (M5, agreed with Mac 2026-12-13; measurements pending)
 
 The robust burst's rules carry over: every burst has exactly `W` slots, holes go first, a frame's
 content never depends on its slot, leftover slots repeat the oldest unacknowledged frames, the
 tone ACK is the same word. What differs follows from two facts of the OFDM frame (phy.md, OFDM):
 
 - **Every OFDM rung's frame lasts the same time on a geometry.** One frame is one turbo codeword
-  in a fixed number of data cells (2592 proposed: 53 symbols wideband with the LTS, 1.24 s; about
-  151 at 500 Hz, 7.05 s) at one pilot spacing per geometry, whatever the rung. So a burst's end
+  in a fixed number of data cells (2592, frozen by phy and pinned by its test, a wire break to
+  change: 53 symbols wideband with the LTS, 1.24 s; about 151 at 500 Hz, 7.05 s) at one pilot
+  spacing per geometry (8 wideband, 6 at 500 Hz), whatever the rung. The 500 Hz frame spans
+  several fades on ITU Moderate (time diversity for the code); the M5 gate reports its FER there
+  against a 4-codeword frame before the frame is final. So a burst's end
   does not depend on its rung: a receiver that finds the burst's start (the descriptor, or the
-  anchor before it) keys its ACK at the sender's end whatever the rung. One that finds only
-  members needs a member's index (wire.md, OFDM data frames: open). The robust rungs needed the chirp's mark for that (Rung changes: rungs 1 and
+  anchor before it) keys its ACK at the sender's end whatever the rung (Descriptor lost, anchor
+  heard, below). One that finds only members needs a member's index (wire.md, OFDM data frames:
+  open, with chirpless bursts). The robust rungs needed the chirp's mark for that (Rung changes: rungs 1 and
   2 end 245,760 samples apart); OFDM does not.
 - **Every OFDM rung carries a different payload.** 2592 cells hold 1296 information bits at QPSK
   R1/4 and 11,664 at 64QAM R3/4: 9x. So, unlike the robust rungs' shared 480-bit block, a frame
@@ -365,8 +369,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
   duty measurement); v2 starts from the duty bound and measures `W` against goodput on the M5
   gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be
-  below 14).
-- **The anchor** precedes the descriptor when the sender has no evidence the receiver can find
+  below 14): `W` of 4, 8 and 14 wideband, 1 and 2 at 500 Hz, on AWGN, Good and Moderate at two
+  SNRs each, chosen by goodput with no case losing.
+- **The anchor heads every burst until the chirpless detector is built and measured** (rx, M5):
+  no v2 floor exists to derive the rule below from. Then the anchor
+  precedes the descriptor only when the sender has no evidence the receiver can find
   the burst without it: the first OFDM burst of a call or after a crossing up, the burst after a
   missing ACK (the receiver may have lost the session's CFO certificate in a fade), and every
   burst of a rung whose operating SNR (its 10 % FER point, phy.md) lies below the chirpless
@@ -374,7 +381,22 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   rungs whose latent threshold was under 3 dB (`rateSwitchCarriesAnchor`), the same rule with
   the floor guessed. The anchor costs 1.2 s, 6 % of a full wideband burst.
 - **Contents and headers:** as the robust burst, each frame sealed under the call's data key; its
-  header carries the stream offset (wire.md, OFDM data frames).
+  header carries the stream offset (wire.md, OFDM data frames and the descriptor).
+- **Descriptor lost, anchor heard.** The descriptor starts a fixed time after the anchor's end
+  and `W` is one number per geometry and anchor, so the receiver still places every member, at
+  rho x (Ld + k x Lf) from where the descriptor would start, and the burst's end, and keys its ACK
+  on time. What it lacks is the rung and the window base:
+  - the rung: the first member is tried at each rung the sender can be at (the current one, the
+    commanded one, one below after two unheard windows: at most 3 decodes); the first that
+    decodes names the rung for the rest, as a robust burst's first frame does (rx.md, Bursts). A
+    burst none of whose members decodes costs 3 decodes a member; its ACK carries the receiver's
+    unchanged base and an empty mask, which is true;
+  - the window base: the members' seqs are in their headers; a seq the sender abandoned (a re-cut)
+    stays a hole until the next descriptor moves the base. Its ACK asks for nothing the sender
+    still holds, so this costs nothing but the hole's slot in the mask.
+  The cost is CPU: an OFDM member decode is not yet measured (robust: 10-20 ms on one Mac core).
+  Gated on the measured P(descriptor lost | anchor heard) on the M5 gate: if it is small, one
+  hypothesis (the current rung) may do.
 
 ### Rung changes and crossings
 

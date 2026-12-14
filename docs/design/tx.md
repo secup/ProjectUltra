@@ -105,7 +105,7 @@ The OFDM frame, the burst, the in-band filter and the TX job follow with their m
 - a coded short control frame through `fec::Codec`, the frame, the analytic filter and `phy`'s
   demodulators decodes on 16-FSK, DBPSK and DQPSK.
 
-## The OFDM burst (M5, proposed: to agree before it is built)
+## The OFDM burst (M5, agreed with Mac 2026-12-13)
 
 `ofdmBurst(geometry, anchor, descriptor block, member blocks, rung, peak)`: one job, rendered as
 
@@ -113,14 +113,15 @@ The OFDM frame, the burst, the in-band filter and the TX job follow with their m
 
 - **Placed to the sample.** The descriptor starts at a fixed offset from the anchor's end (or
   the lead-in's) and member k starts exactly at the descriptor's start plus its length plus k
-  frame lengths, on the sender's clock, with no gap and no jitter. rx places every member from
+  frame lengths, on the sender's clock, with no gap and no jitter; the receiver slices at
+  rho x (Ld + k x Lf) from the descriptor's start (SPEC, Sound-card drift). rx places every member from
   the descriptor and never re-times one (SPEC, sound-card drift); this is the invariant it rests on,
   tested as `robustBurst`'s places are.
 - **One LTS pair per member.** Each member carries its own channel and CFO reading (3.8 % of a
   wideband frame), so a member is decoded on its own even when the descriptor and its neighbours
   are lost in a fade; a member's content is the codeword alone, the same in any slot.
-- **The descriptor uses the data rung's pilot spacing** (one spacing per geometry, phy.md), so the
-  chirpless detector's template is the same whatever the rung.
+- **The descriptor uses the geometry's pilot spacing** (phy.md: 8 wideband, 6 at 500 Hz), never
+  the data rung's: reading it must not depend on what it announces. The two are equal today.
 - **One peak for the whole key-down.** Peak control runs over the burst as over the robust burst
   (SPEC: every burst leaves at the same peak); a member is not scaled on its own.
 - **Lengths:** `ofdmBurstSamples(geometry, anchor, members)` equals `ofdmBurst`'s size; link sizes
