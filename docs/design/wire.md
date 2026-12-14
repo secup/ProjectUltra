@@ -187,6 +187,94 @@ alone guards it. Up to 16 decoder iterations each test the check: 16 x 2^-24 = 9
 under the 1e-5 asked of it; CRC-16 would give 2.4e-4 (rx.md measures the sync and the per-try
 pass rate).
 
+## OFDM data frames and the descriptor (M5, agreed with Mac 2026-12-13; measurements pending)
+
+**Data header.** An OFDM rung change or a crossing re-cuts only the unacknowledged bytes
+(docs/design/link.md, OFDM bursts), so a frame is placed by its stream offset, not by its seq:
+
+| Bytes | Field |
+| --- | --- |
+| 0 | as the robust frame (epoch rebase, partial, move epoch) |
+| 1-2 | seq (the ACK's) |
+| 3-5 | offset: the payload's first byte in the stream |
+| 6.. | payload: one contiguous interval from the offset |
+
+24 bits bound a transfer at 16 MiB (7.5 hours at 5 kbps). Cost: 3 bytes of 162 at QPSK R1/4
+(1.9 %), of 1458 at 64QAM R3/4 (0.2 %). The robust frames carry it too (Mac, 2026-12-13): one
+reassembler, and a crossing down loses nothing, at 3 of 60 bytes (5 % at the floor). An implicit
+offset (the epoch's start plus seq times 53, the start in the `epoch_rebase` frame) was refused:
+a lost `epoch_rebase` frame would misplace every byte after it. If the floor's cost measures
+large, the field shrinks (an offset relative to the window base) rather than going implicit.
+
+A frame is one interval, offset to offset plus its payload's length: a re-cut never packs two
+holes into one payload (Codex: holes [0, 152) and [304, 456) packed at offset 0 would overwrite
+the held [152, 304)). Any frame whose interval is shorter than its capacity is `partial`, with
+the pad marker as now, interior frames too; the end of the file stays the declared length and
+its CRC.
+
+**The descriptor** keeps its fields and its place (Layouts: an ordinary short frame under the
+pair key), with two changes:
+- **Codewords are derived.** With one cell count per geometry (phy.md), a frame's air bits follow
+  from the geometry and the rung; the byte must equal them, and a parse refuses one that does not
+  (in Connect, ConnectAck and ModeChange too). It stays on the wire until a version change frees
+  it.
+- **Frames is `W`**: every burst fills its slots (link.md), so the field is checked, not read.
+- **The window base is the first seq of the sender's newest epoch** (link.md, Abandoned seqs),
+  not its ARQ base: the receiver abandons every seq below it.
+
+**Known bits, in layers.** Each layer is one more decode of the same 648 soft bits, each tried
+only if the one before fails:
+1. The head, 72 bits (as now), and the structural zeros: byte 15 (unused, 8), flags bits 1-7 (7),
+   the top 3 bits of frames (16 needs 5) and of rung (31 needs 5), bit 15 of the base word (1):
+   94 bits, true of every descriptor.
+2. Per rung hypothesis: the sender's rung is the current one, the commanded one, or (after two
+   unheard windows) one below: frames and codewords follow from the rung; full anchor from
+   whether rx found a chirp before it. The move epoch is left free: the descriptor is how a
+   receiver learns a new one, and a pinned epoch would exclude exactly the descriptor that
+   carries the change (Codex, on ee799250). 113 of the 128 content bits, leaving the 13-bit
+   window base, the 2-bit epoch and the CRC: at most 3 decodes. Acceptance, before the layer is
+   adopted (not yet built or measured): every masked bit agrees with sealed descriptors at every
+   legal move epoch, both epoch bits left free, across the allowed epoch changes (a lost
+   command, two lost descriptors, the 3 -> 0 wrap); recovery under the right rung after layer 1
+   fails, measured apart from wrong accepts. Today's tests cover the 72-bit head alone
+   (tests/wire/test_known_block.cpp, tests/fec/test_codec_fer.cpp).
+v1 pinned 82 (its head and two pad bits) on a single retry. fec.md measured the 72-bit head at
+0.5 dB: 26 failures in 400 against 159. Before either layer is built, measure (fec.md's method):
+the descriptor's FER against SNR with the head alone, layer 1 and layer 2, and the wrong-accept
+rate under wrong rung hypotheses.
+
+**Wrong accepts.** A wrong hypothesis pins bits the real block does not have, so the decoder
+returns a block that differs from the sender's; it passes only if that block's CRC-32C, seeded
+with the pair key, happens to hold: 2^-32 per check, as on noise. A candidate gets at most 4
+decodes (layer 1, then 3 hypotheses), each up to 16 iteration checks (fec's early stop, as the
+ACK's count): 64 x 2^-32 = 1.5e-8 per candidate, a factor of 671 under link's 1e-5 per turn for
+one candidate a turn (one found anchor a burst while the anchor heads every burst). This is
+conditional: it holds if a wrong decode's CRC residual is uniform, which a wrong template alone
+does not prove (the same pair key and head, and neighbouring descriptors share most air bits:
+window base 5000 and 5001 share 508 of 648). Measured before layer 2 is built: valid
+transmissions decoded under wrong rung, epoch, anchor and neighbouring-base templates, every
+early-stop iteration counted, turns counted and a confidence limit reported (zero in 400 turns
+bounds the rate only at 0.75 %, far above 1e-5, so the count must be large or the bound argued).
+With chirpless bursts the candidate rate becomes the structure detector's false-candidate rate
+on noise and QRM (Mac), and the margin is derived again from it.
+The window base is not pinned: it is the first seq of the sender's newest epoch, constant
+through an epoch and so far behind the receiver's next in a long one, and it jumps forward at a
+re-cut; only a descriptor of a new epoch has its base read (link.md, Abandoned seqs).
+
+**Deferred to chirpless bursts (Mac): a member found without the burst's start.** While the
+anchor heads every burst, a lost anchor means no burst is found at all, so this arises only once
+the chirpless detector exists; P(descriptor and anchor lost | a member decoded) is measured on the
+M5 gate then, and decides between the options below. Without the descriptor and the
+anchor, a decoded member does not tell its slot (no index in the header: copies must stay
+bit-identical), so the receiver cannot place the burst's end and sends no ACK; the sender's missing
+ACK path resends. On fading a fade covering only the descriptor's 0.21 s may be common. Two ways to
+carry the index outside the codeword, so copies still combine:
+- the member's pilots drawn on (slot, symbol, carrier): the structure detector tests `W`
+  hypotheses (its CPU and its false detections times `W`);
+- the LTS pair's sign pattern: 2 bits, too few for 14 slots.
+Or none, if the measured P(descriptor and anchor lost | a member decoded) is small on Good and
+Moderate. rx's and phy's to choose.
+
 ## Invariants
 
 - **Every CRC is seeded with the pair key:** control frames and the descriptor with the pair key

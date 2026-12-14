@@ -81,6 +81,19 @@ double OfdmFrameReader::endOf(std::size_t candidate) const {
     return origin_.first + static_cast<double>(symbolsOf(candidate)) * origin_.stride;
 }
 
+std::optional<std::size_t> OfdmFrameReader::earliestNeeded() const {
+    if (decided() || candidates_.empty()) return std::nullopt;
+    if (phase_ != Phase::Probe && !lts_heard_) return std::nullopt;
+    // Both grids use the same windows. Before the probe resolves, the corrected grid
+    // might still need symbol zero. Once a retry is possible, keep the slower grid.
+    const std::size_t raw = chirp_.reader.decided();
+    const std::size_t corrected = other_ ? other_->reader.decided() : 0;
+    std::size_t symbol = primary_is_other_ ? corrected : raw;
+    if (phase_ == Phase::Probe || alternate_) symbol = std::min(raw, corrected);
+    const double start = front_end_->windowStart(chirp_.reader.grid(), symbol);
+    return static_cast<std::size_t>(std::max(0.0, start));
+}
+
 OfdmFrameReader::Grid OfdmFrameReader::makeGrid(double cfo_hz) {
     const std::size_t longest =
         candidates_.empty() ? phy::kLtsSymbols : symbolsOf(candidates_.size() - 1);
@@ -110,7 +123,6 @@ void OfdmFrameReader::probe() {
     const phy::LtsReading lts = phy::readLts(chirp_.reader.prefix(phy::kLtsSymbols),
                                              candidates_.front().tables->lts, origin_.stride);
     lts_heard_ = lts.heard;
-    decision_.carrier_snr_db = carrierSnrDb(lts, phy::noisePerCarrier(lts));
     if (lts.rotation_valid) {
         decision_.lts_residual_hz = lts.residual_hz;
         decision_.lts_residual_sigma_hz = lts.residual_sigma_hz;
@@ -133,6 +145,10 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     // No floor (an LTS symbol unheard, or no reading): no LLR can be scaled.
     const std::size_t carriers = tables.shape.geometry.carriers;
     if (!lts.heard || noise.size() != carriers) return false;
+    // The LTS floor belongs to this grid. Data residuals below are candidate-specific.
+    if (!grid.carrier_snr_db) grid.carrier_snr_db = carrierSnrDb(lts, noise);
+    if (which == OfdmDecode::Primary && candidate == named_)
+        decision_.carrier_snr_db = *grid.carrier_snr_db;
     const auto inputs = [&] {
         return phy::ChannelInputs{
             .lts = &lts, .noise = noise, .prior = phy::kDesignChannel, .stride = origin_.stride};
@@ -160,6 +176,7 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     decision_.decode = which;
     decision_.end = endOf(candidate);
     decision_.read_cfo_hz = grid.cfo_hz;
+    decision_.carrier_snr_db = *grid.carrier_snr_db;
     decision_.bit_information = bits;
     return true;
 }

@@ -332,3 +332,189 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   together through a fade deeper than one step, the transmitted rung and mark fed back, delivery
   required before the send limit; again with a lost command and a spurious flipped mark. rate
   only gets the evidence `decoded` means here: DATA members of the call at the mark's shape.
+- **An adaptive OFDM carrier mask** (agreed with Mac 2026-12-13; M6-scale, designed and measured
+  before it is built). Behind a radio IF narrower than the wideband carriers (140-2859 Hz) the edge
+  carriers are erased: 8 of 59 behind 300-2700 Hz, which costs 64QAM R3/4 4-9 dB and floors it on
+  ITU Good (Mac's IF sweep, phy.md). The first candidate: the receiver reads each carrier's SNR from
+  the OFDM frames it already demodulates (the LTS and the pilots, per carrier), and its ACK names
+  the edge carriers it cannot use; the sender drops them from the next burst. It costs no air,
+  and it follows a filter changed mid-call. Not from the connect chirp: kWideChirp sweeps 300-2700
+  Hz (sync/chirp.hpp), so it never excites the carriers the mask has to judge. Link's part: a mask
+  field in the ACK word or a control frame, the descriptor naming the mask a burst was sent with,
+  and the epoch rule for a mask change (a changed mask changes the member shape, as a rung change
+  does). phy's part (phy.md): with carriers dropped, either a frame gains symbols to keep its 2592
+  data cells and the code, or the codeword shrinks; measured then. Until it exists the wide mode
+  requires an IF of at least 2.8 kHz (SPEC), and behind 2.4 kHz it runs degraded, the rate
+  controller choosing lower rungs.
+- **The operator's setup note** (app, after the M4-M7 gates, SPEC's milestone order): "set the
+  radio's filter to 2.8-3.0 kHz for the wide mode; with a narrower filter use 500 Hz or accept
+  lower speed".
+
+## OFDM bursts (M5, agreed with Mac 2026-12-13; measurements pending)
+
+The robust burst's rules carry over: every burst has exactly `W` slots, holes go first, a frame's
+content never depends on its slot, leftover slots repeat the oldest unacknowledged frames, the
+tone ACK is the same word. What differs follows from two facts of the OFDM frame (phy.md, OFDM):
+
+- **Every OFDM rung's frame lasts the same time on a geometry.** One frame is one turbo codeword
+  in a fixed number of data cells (2592, frozen by phy and pinned by its test, a wire break to
+  change: 53 symbols wideband with the LTS, 1.24 s; about 151 at 500 Hz, 7.05 s) at one pilot
+  spacing per geometry (8 wideband, 6 at 500 Hz), whatever the rung. The 500 Hz frame spans
+  several fades on ITU Moderate (time diversity for the code); the M5 gate reports its FER there
+  against a 4-codeword frame before the frame is final. So a burst's end
+  does not depend on its rung: a receiver that finds the burst's start (the descriptor, or the
+  anchor before it) keys its ACK at the sender's end whatever the rung (Descriptor lost, anchor
+  heard, below). One that finds only members needs a member's index (wire.md, OFDM data frames:
+  open, with chirpless bursts). The robust rungs needed the chirp's mark for that (Rung changes: rungs 1 and
+  2 end 245,760 samples apart); OFDM does not.
+- **Every OFDM rung carries a different payload.** 2592 cells hold 1296 information bits at QPSK
+  R1/4 and 11,664 at 64QAM R3/4: 9x. So, unlike the robust rungs' shared 480-bit block, a frame
+  cut for one OFDM rung cannot be resent at another, and neither can a robust frame after a
+  crossing.
+
+### The burst
+
+- **Shape:** an optional anchor (the dual chirp), the descriptor (wire's short frame, on the OFDM
+  control rung, QPSK R1/4: 9 symbols wideband, 0.21 s; about 21 at 500 Hz, 0.98 s), then `W`
+  members back to back, each its own LTS pair and data symbols (tx.md, The OFDM burst). The
+  burst's end is the descriptor's start plus the descriptor and `W` frames, with or without the
+  anchor before it.
+- **Window** `W`: the largest N <= 16 with `tx::ofdmBurstSamples` at most 19 s (912,000 samples,
+  the same PA duty bound as the robust burst), counted with the anchor so that `W` is one number
+  per geometry: 14 wideband (57,600 + 10,080 + 14 x 59,360 = 898,720; 15 would be 958,080), 2 at
+  500 Hz (105,600 + 47,040 + 2 x 338,240 = 829,120; 3 would be 1,167,360: the 500 Hz anchor's
+  sweeps last 1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The lead-in and the tail count too:
+  `tx::ofdmBurstSamples` is the rendered key-down, and the burst's end that link keys the ACK
+  from is the rendered end, the tail counted once. v1 capped wideband
+  OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
+  duty measurement); v2 starts from the duty bound and measures `W` against goodput on the M5
+  gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be
+  below 14): `W` of 4, 8 and 14 wideband, 1 and 2 at 500 Hz, on AWGN, Good and Moderate at two
+  SNRs each, chosen by goodput with no case losing.
+- **The anchor heads every burst until the chirpless detector is built and measured** (rx, M5):
+  no v2 floor exists to derive the rule below from. Then the anchor
+  precedes the descriptor only when the sender has no evidence the receiver can find
+  the burst without it: the first OFDM burst of a call or after a crossing up, the burst after a
+  missing ACK (the receiver may have lost the session's CFO certificate in a fade), and every
+  burst of a rung whose operating SNR (its 10 % FER point, phy.md) lies below the chirpless
+  detector's reliable floor (rx's measurement). Never a rung list: v1 kept the anchor on 500 Hz
+  rungs whose latent threshold was under 3 dB (`rateSwitchCarriesAnchor`), the same rule with
+  the floor guessed. The anchor costs 1.2 s, 6 % of a full wideband burst.
+- **Contents and headers:** as the robust burst, each frame sealed under the call's data key; its
+  header carries the stream offset (wire.md, OFDM data frames and the descriptor).
+- **Descriptor lost, anchor heard.** The descriptor starts a fixed time after the anchor's end
+  and `W` is one number per geometry and anchor, so the receiver still places every member, at
+  rho x (Ld + k x Lf) from where the descriptor would start, and the burst's end, and keys its ACK
+  on time. What it lacks is the rung and the window base:
+  - the rung: the first member is tried at each rung the sender can be at (the current one, the
+    commanded one, one below after two unheard windows: at most 3 decodes); the first that
+    decodes names the rung for the rest, as a robust burst's first frame does (rx.md, Bursts). A
+    burst none of whose members decodes costs 3 decodes a member; its ACK carries the receiver's
+    unchanged base and an empty mask, which is true;
+  - the window base: the members' seqs are in their headers; a seq the sender abandoned (a re-cut)
+    stays a hole until the next descriptor moves the base. Its ACK asks for nothing the sender
+    still holds, so this costs nothing but the hole's slot in the mask.
+  The cost is CPU: an OFDM member decode is not yet measured (robust: 10-20 ms on one Mac core).
+  Gated on the measured P(descriptor lost | anchor heard) on the M5 gate: if it is small, one
+  hypothesis (the current rung) may do.
+
+### Rung changes and crossings
+
+- **The receiver commands; the descriptor settles.** The command rides the ACK's rung field as
+  on the robust rungs. The sender applies it at the next burst it builds, and that burst's
+  descriptor names the rung, sealed with the pair key: a decoded descriptor proves the sender's
+  rung, so no mark and no provisional adoption are needed between OFDM rungs (`RungCommander`'s
+  parity rules stay the robust rungs'). A command is settled on the first decoded descriptor
+  naming it; a burst whose descriptor is lost settles nothing and its end is still known.
+- **A change re-cuts only what is unacknowledged.** The sender keeps every frame the ACKs have
+  acknowledged (cumulative base and mask) and cuts the bytes of the holes and of the unsent stream
+  into frames of the new rung, with new seqs after the newest seq it has sent; the receiver places
+  every frame by its offset, so a frame held above a hole is never resent. A frame carries one
+  contiguous interval of the stream (wire.md): two holes are never packed into one payload, each
+  starts a frame of its own, the last of its frames short (`partial`). Acknowledged ranges stay
+  delivered when their seqs are abandoned. Cutting again from the base
+  instead would resend up to `W` - 1 = 13 held frames (16 s wideband) at each change; v1 changed
+  rungs every few groups on fading.
+- **Abandoned seqs, and what an ACK may retire** (Codex, on the merged design: without these
+  rules a re-cut moved the sender's base on its own, the receiver's 6-bit group and the 2-bit
+  epoch aliased after four unconfirmed changes, and a current-turn empty ACK retired 8 frames
+  that never arrived):
+  - **The base moves only on an ACK.** A re-cut abandons the holes' old seqs, but the sender's
+    base stays the receiver's last acknowledged next expected seq; the abandoned seqs stay in
+    its span until an ACK passes them. The receiver's next then lies in the sender's span
+    (base .. newest sent), and the group names it uniquely while the span is under 64.
+  - **The span stays under 64, and at most four generations are open.** A re-cut that would take
+    the span (newest seq sent minus base, plus one) past 63, or open a fifth unconfirmed epoch
+    (the 2-bit field names four), is not made: the sender keeps its rung and resends until an
+    ACK confirms. With `W` = 14 that allows three unconfirmed re-cuts (14 + 3 x 14 = 56 seqs, a
+    fourth would make 70); reaching the cap by step-downs takes six unheard windows, about two
+    minutes of wideband bursts, inside the link-lost timer's 180 s.
+  - **An ACK is read in its own epoch.** The sender keeps, for each open epoch, the seqs that
+    epoch's frames carry; an ACK's lead and mask are applied to the epoch it names, and an ACK
+    naming no open epoch is unusable (counted unheard). Only an ACK whose epoch field names a later
+    epoch confirms it and closes the earlier ones, and its group must be a legal next value in
+    that epoch (its first seq up to one past its last sent). A group alone never confirms: with
+    epoch 0 sent as 0-13 and epoch 1 starting at 14, group 14 under epoch 0 says epoch 0 is
+    complete, not that the receiver adopted epoch 1 (Codex); it frees no epoch slot.
+  - **The receiver adopts a re-cut from the descriptor, once per epoch.** The descriptor's window
+    base is the first seq of the sender's newest epoch (not its ARQ base, which waits for an ACK),
+    13 bits on the wire. Only a descriptor whose epoch differs from the receiver's adopted one is
+    adopted: its base is expanded to the 16-bit seq nearest the receiver's next inside the live
+    span (the receiver's next up to next + 63), and the receiver latches that epoch and its
+    origin. A descriptor repeating the adopted epoch is idempotent: its base is not read, even
+    when its 13 bits lie just ahead of next (Codex: after 8190 frames of one epoch its base field
+    0 expands to 8192, two ahead, and read again would abandon two live seqs that an empty ACK
+    then retires). A new epoch may start exactly at next (zero displacement, its preceding ACK
+    lost). On adoption every seq below the base is abandoned, its held frames' bytes kept by
+    offset: next moves there, nothing below is delivered, the bytes they stood for arrive under
+    new seqs, placed by offset. Without the
+    descriptor the receiver holds only seqs within 16 of its next; a frame beyond is lost, never
+    misplaced. On the robust rungs the frame marked `epoch_rebase` does the same.
+  - **A member of an epoch not yet adopted is staged, never delivered** (Codex, on e8a0113b). Its
+    header names its epoch; until that epoch is adopted (its descriptor, or `epoch_rebase`), the
+    frame is kept apart from the adopted epoch's window: it does not move next, set a mask bit
+    or deliver a byte, and the ACK still speaks for the adopted epoch. Delivering it would move
+    next past the adopted epoch's last legal value: epoch 0 sent as 0-13, its ACK lost, epoch 1
+    re-cut from 14 with its descriptor lost and member 14 decoded; delivered, next becomes 15,
+    the epoch 0 ACK says group 15 (past 14, its last legal next), and the retry's descriptor
+    (base 14) has no expansion in [15, 78], so the new epoch could never be adopted. Staged, the
+    ACK stays at 14 under epoch 0 and the descriptor is adopted at 14. One unadopted epoch is
+    staged at a time, at most `W` frames (a member of another unadopted epoch replaces them: the
+    sender keeps only its newest). On adoption the staged frames whose seqs fall in the new
+    window are placed as if just received, a byte already delivered (by offset) is not delivered
+    again, and the rest are dropped. A staged member never adopts its epoch by itself: it does
+    not carry the base.
+  - **Regression, at the ARQ boundary** (Codex's table): four changes 13 -> 9 with descriptors,
+    members and answers lost, then the receiver's real empty ACK: zero bytes retired until the
+    new base is established; exact delivery after recovery; again across seq wrap; and a bounded
+    failure (link lost) if no ACK ever confirms. Then (Codex, on ee799250): 585 windows of one
+    epoch to next 8190, a repeated descriptor (base field 0) with its members lost, and the empty
+    ACK it draws: group 62, nothing retired; against it, a real change to epoch 1 at 8192 with
+    the same 13 bits, adopted; a new epoch starting at next with the ACK before it lost; both
+    across the 16-bit wrap; and the two empty ACKs with group 14 under epochs 0 and 1, only the
+    second confirming epoch 1. Then (Codex, on e8a0113b): epoch 0 as 0-13 with its ACK lost,
+    epoch 1 from 14 with its descriptor lost and one, then several, members decoded: the ACK
+    stays at 14 under epoch 0, the retry's descriptor is adopted at 14, and the stream is
+    delivered exactly once; again with the boundary across the 16-bit wrap.
+- **The crossing** is a rung change between the robust rungs (1-3) and the OFDM rungs (4-13): the
+  receiver commands it in the same field (v1's rung words 13-15 and 1-12, one catalog here), the
+  sender's next burst is of the other waveform (an OFDM burst after a crossing up carries the
+  anchor), and the re-cut rule above makes it lossless. The receiver listens for both waveforms
+  (rx, dual listen). The sender's own step-down after two unheard windows goes from the lowest
+  OFDM rung to rung 3. Up-crossings are on probation as in v1: the first missing ACK at the new
+  waveform steps the sender back, which the step-down rule already does after two; whether one
+  is better is measured on the gate, not assumed.
+
+### v1, kept and dropped
+
+| v1 | v2 | Why |
+| --- | --- | --- |
+| Window 8 or 16 by rate, bursts of 6-16 frames by an airtime ceiling of 8.6-12 s | `W` slots per geometry from the 19 s duty bound, every burst full | The ACK end follows from the geometry alone; the ceiling was a tuning |
+| Frame index and count in every data header | Dropped | The descriptor gives the start; slot-independent content lets copies combine |
+| Descriptor N, modulation, rate, codewords, flags | Kept as wire's short frame under the pair key | One control frame format |
+| 82 pinned bits on a retry decode | Head plus structural zeros, then per-rung templates (wire.md) | Every bit the receiver knows is a code gain |
+| Descriptor skip on a steady 500 Hz channel | Not proposed | 0.98 s of a 16.3 s burst; to measure once the descriptor's FER is known |
+| Group-start marker (the first LTS negated) | Dropped | The descriptor heads every burst; members are placed from it |
+| Holes resent first in the next burst | Kept | The same rule as the robust burst |
+| Rung change re-cuts from the window base | Re-cut only the unacknowledged bytes, offsets in the header | A rung change resends nothing held |
+| Up-crossing probation | Kept, its count measured | Same physics: the new waveform may not carry |
