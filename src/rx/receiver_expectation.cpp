@@ -58,6 +58,7 @@ void RobustReceiver::armBurst(Candidate& candidate,
 bool RobustReceiver::advanceOfdm(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
     // Keep pace with the stream even while a longer control frame is possible. Until
     // its CRC is known, neither an event nor a channel reservation may escape.
+    if (!candidate.ofdm) return true;  // advance() calls this only with a burst armed
     auto& burst = *candidate.ofdm;
     while (auto event = burst.next(history_, static_cast<std::size_t>(history_start_), ended))
         candidate.ahead.push_back(std::move(*event));

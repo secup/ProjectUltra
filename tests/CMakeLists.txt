@@ -43,10 +43,13 @@ function(ultra_module_tests module)
 endfunction()
 
 # The slowest modules run as shards, test i in shard i mod N, so ctest runs them in parallel: their
-# tests run whole air sessions through the simulator, minutes each under the thread sanitizer.
+# tests run whole air sessions through the simulator, minutes each under the thread sanitizer. tx's
+# run their OFDM key-downs through the full limiter and band filter, too long for one job in a debug
+# or sanitizer build.
 set(ULTRA_TEST_SHARDS_rx 8)
 set(ULTRA_TEST_SHARDS_engine 4)
 set(ULTRA_TEST_SHARDS_phy 8)
+set(ULTRA_TEST_SHARDS_tx 8)
 
 # Each module's isolated tests, by name; a module not listed has none. Named here, not scanned from
 # the sources: a scan of the sources misses a test registered from a header, an indented one or one
