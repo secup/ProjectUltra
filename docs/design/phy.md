@@ -261,6 +261,8 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
 ### Frame
 
 [LTS][LTS][data symbols], each symbol CP + FFT, at the same per-carrier power throughout.
+The per-carrier power is the nominal one; what peak control does to the data's gain and the
+joins is tx's contract (tx.md), and the LTS measures the reference, not the data.
 
 - **LTS:** unit modulus on every carrier, phases for the lowest envelope crest: Newman's phases
   and 31 drawn starts, each refined by alternating projections (clip the envelope at its mean
@@ -376,25 +378,33 @@ clock ratio) and the CFO.
   top wideband carrier at 100 ppm) and turns it by a fixed pi b (ratio - 1), which the channel
   estimate takes as part of H. Resampling by the tracked ratio would remove both, if a rung ever
   needs it (measured in the front end's test at +-200 ppm).
-- **The window's place.** The window opens a samples before the symbol's body, in the part of
-  the CP the channel leaves free: a <= CP - tau_ext avoids the previous symbol's echo, and
-  a >= 0 the next symbol's start. a is placed at the free part's centre, (CP - tau_ext) / 2,
-  with tau_ext the LTS delay reading's upper bound.
-  - The first read (the LTS alone, before any reading) takes the design channel, tau_ext = CP,
-    so a = 0. The frame is read again at the derived a in the second read the residual CFO
-    costs anyway.
-  - Why the centre: the analytic signal of a real CP-OFDM stream carries the Hilbert transform's
-    1/t tails from every symbol boundary, because the low carriers' sidelobes cross DC. They are
-    physical (an SSB link's offset and phase act on the analytic signal), not a receiver
-    artifact, and they fall off with the distance to the boundary. Measured on a clean channel
+- **The window's place.** Let C be the CP length, D the path delay span and E the error
+  of the predicted first body, positive late. Opening a samples before that prediction
+  excludes both neighbouring symbols in the ideal cyclic model exactly when
+  `a - (C - D) <= E <= a`. The centre `a = (C - D) / 2` gives equal margins about zero.
+  - M4 uses the design D = 96 samples (2 ms) throughout each frame. The advance is 0
+    wideband (C = 96) and 48 at 500 Hz (C = 192). The LTS pair and data use the same
+    placement at both CFOs. For a declared [L, U] of errors that fits, the equal-margin
+    advance would be `(C - D + L + U) / 2` (rx.md, OFDM frames, step 2).
+  - At 500 Hz, 64QAM R3/4 on AWGN at 17 dB decoded from 96 early to 64 late with a = 48
+    (`13e4c325`, `ofdm_fer --noise residual --advance A --lock-error E`, 200 frames from
+    seed 1001). At +64 the window already overruns by 16 samples. Those decodes measure
+    tolerance to lost orthogonality. At a = 4 and E = +32, the same seeds at `849be4a1`
+    gave 6/200 with residual noise and 3/200 with the default truth noise (rx.md, step 2).
+  - The Hann profile proposal was withdrawn. Coherent paths can move its minimum outside
+    the clean interval. Step 2 of rx.md records the counterexample and the separate test
+    required before considering an LTS difference-energy search. Neither moves the grid.
+  - Boundary effects also matter. The analytic signal of a real CP-OFDM stream carries the
+    Hilbert transform's 1/t tails from every symbol boundary, because the low carriers'
+    sidelobes cross DC. An SSB link's offset and phase act on that analytic signal. The tails
+    fall off with distance from the boundary. On a clean channel
     with the ideal analytic signal, the wideband read's error is -33 dB mean, -25 dB on the
     lowest carrier at a = 4, and -40 / -30 dB at a = 48. At 500 Hz, far from DC, it is -50 dB
     at a = 4 and -66 dB at the centre.
-  - ITU Poor (2 ms, the whole CP) leaves a = 0 and no timing margin: a measured loss, not a
-    design flaw to hide. The first regression places taps at 0 and 96 samples and sweeps a over
-    -1, 0, 1, 4 and CP - 4. The CP grows only if that loss is measured large; a TX symbol-edge
-    window, which would shrink the transients at their source, is a candidate on the same
-    terms.
+  - On wideband, ITU Poor spends the whole CP (2 ms), leaving a = 0 and no timing margin.
+    At 500 Hz the same span leaves 48 samples on each side. The first regression places
+    taps at 0 and 96 samples and sweeps a over -1, 0, 1, 4 and CP - 4. Consider a longer CP
+    or a TX symbol-edge window only if the measured loss warrants the change.
 - **Unheard symbols** (`heardSymbol`) give erasures and enter no statistic.
 - **The image** is the analytic filter's stopband, tested at CFO +-100 Hz. v1 mixed the real
   signal with no filter and leaked a mirror image at any CFO.
