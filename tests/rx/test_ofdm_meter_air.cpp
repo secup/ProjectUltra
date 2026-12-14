@@ -92,11 +92,13 @@ std::vector<dsp::Complex> receive(const Recording& rec, const sim::Random& rando
 
 // Independent double-precision DFT. The common per-bin phase from opening
 // before the body cancels. Only the dial advances between successive symbols.
-test::MeterPair spectrum(const Geometry& g, std::span<const dsp::Complex> stream) {
+template <class Sample>
+test::MeterPair spectrum(const Geometry& g, std::span<const Sample> stream, std::size_t advance,
+                         double dial_hz) {
     test::MeterPair out;
     const auto stride = phy::symbolSamples(g);
-    const auto start = g.cp_samples - phy::defaultOfdmAdvance(g);
-    const auto dial = kTwoPi * kDialHz / kSampleRateHz;
+    const auto start = g.cp_samples - advance;
+    const auto dial = kTwoPi * dial_hz / kSampleRateHz;
     for (std::size_t c = 0; c < g.carriers; ++c) {
         const double bin = static_cast<double>(phy::carrierBin(g, c));
         const auto step = std::polar(1., -dial - kTwoPi * bin / static_cast<double>(g.fft_size));
@@ -112,25 +114,58 @@ test::MeterPair spectrum(const Geometry& g, std::span<const dsp::Complex> stream
     return out;
 }
 
-struct Ceiling {
-    double raw_db = 0.;
-    double meter_db = 0.;
+// Aggregate like the meter within each job. Report the distribution over
+// individual carrier observations as a separate diagnostic. Distortion
+// common to both symbols cannot appear in this difference.
+struct Profile {
+    double sum_db = 0.;
+    std::size_t jobs = 0;
+    std::vector<double> bins;
+
+    void add(const test::MeterPair& pair) {
+        const double db = dbFromPowerRatio(pair.power() / (2. * pair.difference(0.)));
+        CHECK(std::isfinite(db));
+        sum_db += db;
+        ++jobs;
+        for (std::size_t c = 0; c < pair.a.size(); ++c) {
+            const auto a = pair.a[c], b = pair.b[c];
+            bins.push_back(dbFromPowerRatio((std::norm(a) + std::norm(b)) / std::norm(a - b)));
+        }
+    }
+
+    void report(const Geometry& g, const char* source, std::size_t advance) {
+        const auto count = bins.size();
+        const bool valid = jobs == 10 && count == jobs * g.carriers &&
+                           std::ranges::none_of(bins, [](double x) { return std::isnan(x); });
+        CHECK(valid);
+        if (!valid) return;
+        const auto worst = std::min_element(bins.begin(), bins.end());
+        const auto carrier = static_cast<std::size_t>(worst - bins.begin()) % g.carriers;
+        std::sort(bins.begin(), bins.end());
+        // Ten rungs give a whole number of observations at each decile.
+        std::printf(
+            "LTS %s a%zu mean P/Q %.4f dB, %zu bins min %.4f at %zu, p10/50/90 %.4f %.4f %.4f\n",
+            source, advance, sum_db / static_cast<double>(jobs), count, bins.front(),
+            phy::carrierBin(g, carrier), bins[count / 10 - 1], bins[count / 2 - 1],
+            bins[9 * count / 10 - 1]);
+    }
 };
 
-Ceiling checkJob(test::MeterFrame& frame, const Recording& rec, const sim::Random& random) {
+double checkJob(test::MeterFrame& frame, const Recording& rec, const sim::Random& random,
+                Profile& profile) {
     const auto& g = frame.tables.shape.geometry;
     const auto observe = [&](double sigma) {
         test::MeterTrial trial;
         trial.stream = receive(rec, random, sigma, 2 * phy::symbolSamples(g));
-        trial.pair = spectrum(g, trial.stream);
-        const double measured = test::verifyMeter(frame, trial, kDialHz).ratio;
-        return Ceiling{dbFromPowerRatio(trial.pair.power() / (2. * trial.pair.difference(0.))),
-                       dbFromPowerRatio(measured)};
+        trial.pair = spectrum(g, std::span<const dsp::Complex>(trial.stream),
+                              phy::defaultOfdmAdvance(g), kDialHz);
+        if (sigma == 0.) profile.add(trial.pair);
+        return test::verifyMeter(frame, trial, kDialHz).ratio;
     };
-    // The meter includes the waveform's clean mismatch even in the absence
-    // of thermal noise. Compare every noisy realization to its own spectrum.
-    const Ceiling clean = observe(0.);
-    CHECK(std::isfinite(clean.raw_db) && std::isfinite(clean.meter_db));
+    // Compare each realization to its own spectrum. Even without thermal
+    // noise, the meter sees a difference between the two training windows.
+    const double clean = dbFromPowerRatio(observe(0.));
+    CHECK(std::isfinite(clean));
     for (const double pep : {-10., 0., 10., 20., 30., 40.})
         observe(sim::noiseSigmaForSnr(pep, rec.peak));
     return clean;
@@ -143,25 +178,26 @@ void checkKeyDown(const Geometry& g, bool clip) {
     // The reference sweep's two settings, independently of the radio's PA.
     const tx::OfdmPeakControl control{clip ? 2.1 : 1., clip ? 4 : 0, true};
     const sim::Random random(2001);
-    std::array<Ceiling, 2> means{};
-    double count = 0.;
+    Profile sent;
+    std::array<Profile, 2> received{};
+    std::array<double, 2> sums{};
     for (std::uint8_t code = 4; code <= 13; ++code) {
-        ++count;
         test::MeterFrame frame(g, *rungOfCode({code}), 2592);
         const auto air = encoded(frame.codec, random.child("data"));
         const auto job =
             tx::ofdmKeyDown(frame.tables, air, sync::ChirpOrder::UpDown, {1., control, *taps});
-        for (std::size_t i = 0; i < means.size(); ++i) {
+        sent.add(spectrum(g, std::span(job.samples).subspan(job.frame_start), 0, 0.));
+        for (std::size_t i = 0; i < received.size(); ++i) {
             const auto rec = transmit(g, job, random, i != 0);
-            const auto result = checkJob(frame, rec, random);
-            means.at(i).raw_db += result.raw_db;
-            means.at(i).meter_db += result.meter_db;
+            sums.at(i) += checkJob(frame, rec, random, received.at(i));
         }
     }
-    for (std::size_t i = 0; i < means.size(); ++i)
-        std::printf("LTS clean %zu carriers clip %d PA %zu, ten-rung mean S/D %.4f meter %.4f dB\n",
-                    g.carriers, control.iterations, i, means.at(i).raw_db / count,
-                    means.at(i).meter_db / count);
+    std::printf("LTS clean %zu carriers clip passes %d, mean meter linear %.4f PA %.4f dB\n",
+                g.carriers, control.iterations, sums[0] / static_cast<double>(sent.jobs),
+                sums[1] / static_cast<double>(sent.jobs));
+    sent.report(g, "TX", 0);
+    received[0].report(g, "RX linear", phy::defaultOfdmAdvance(g));
+    received[1].report(g, "RX PA", phy::defaultOfdmAdvance(g));
 }
 
 }  // namespace
