@@ -115,24 +115,12 @@ ULTRA_TEST(anOfdmAnswererHearsTheConnectRetryAfterItsLostConnectAck) {
     CHECK(b.count(StationEventKind::Connected) == 1);
 }
 
-// codex-cli: the first burst's member 0 erased (B deaf for its span, a period inside each edge):
-// B answers at the burst's layout end as for a whole burst, and A resends seq 0 in the next burst.
-ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
-    Station a(ofdmSettingsFor("VE2ABC", 7));
-    const StationSettings b_settings = ofdmSettingsFor("W1AW", 8);
-    Station b(b_settings);
-    Air air{0, 95, 96, kLevel};
-    const RungCode rung{5};
-    const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(kDataOfdmGeometry, rung);
-    CHECK(data.has_value());
-    if (!data) return;
-    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(data->shape, dataWindow(rung));
-    const std::vector<std::uint8_t> file = fileOf(6000, 9);
-    CHECK(a.core.sendFile(file));
-    CHECK(a.core.call(callsignOf("W1AW")));
+namespace {
+
+// After A connects: its first burst's first audible sample, the layout's sample 0 (its precursor).
+SampleTime firstBurstStart(Station& a, Station& b, Air& air) {
     while (!a.saw(StationEventKind::Connected) && air.at < 60 * kSecond)
         step(a, b, air, kLevel);
-    // The first burst's first audible sample: the layout's sample 0 (its precursor).
     const SampleTime connected = air.at;
     SampleTime start = -1;
     while (start < 0 && air.at < connected + 10 * kSecond) {
@@ -140,7 +128,13 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
         for (SampleTime t = connected; t < static_cast<SampleTime>(a.air.size()) && start < 0; ++t)
             if (a.airAt(t) != 0.0F) start = t;
     }
-    CHECK(start > 0);
+    return start;
+}
+
+// Steps until A hears the burst at `start` answered, B deaf for member 0's span (a period inside
+// each edge).
+void answerWithMemberZeroErased(Station& a, Station& b, Air& air, SampleTime start,
+                                const tx::OfdmBurstLayout& layout) {
     const auto at = [&](std::size_t k) {
         return start + static_cast<SampleTime>(layout.lead + layout.places.memberStart(k));
     };
@@ -154,7 +148,28 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
     }
     b.deaf_to_peer = false;
     CHECK(a.answered == answered + 1);
-    // B's answer began within its lateness of the layout's end (the ACK is timed from the anchor).
+}
+
+}  // namespace
+
+// codex-cli: the first burst's member 0 erased: B answers at the burst's layout end as for a whole
+// burst (within its answerLateness), and A resends seq 0 in the next burst.
+ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
+    Station a(ofdmSettingsFor("VE2ABC", 7));
+    const StationSettings b_settings = ofdmSettingsFor("W1AW", 8);
+    Station b(b_settings);
+    Air air{0, 95, 96, kLevel};
+    const RungCode rung{5};
+    const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(kDataOfdmGeometry, rung);
+    CHECK(data.has_value());
+    if (!data) return;
+    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(data->shape, dataWindow(rung));
+    const std::vector<std::uint8_t> file = fileOf(6000, 9);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const SampleTime start = firstBurstStart(a, b, air);
+    CHECK(start > 0);
+    answerWithMemberZeroErased(a, b, air, start, layout);
     const auto theirs = transmissions(b);
     CHECK(theirs.size() >= 2);
     if (theirs.size() >= 2) {
