@@ -53,14 +53,15 @@ struct Station {
     std::vector<float> heard = std::vector<float>(kPeriod);
     std::vector<float> played = std::vector<float>(kPeriod);
     std::vector<StationEventKind> events;
-    std::vector<SampleTime> times;         // each event's `at`
-    std::vector<wire::StationHash> peers;  // each event's peer
-    int sent = 0;                          // key-downs that left the air (FrameSent)
-    std::vector<SampleTime> sent_at;       // each one's frames' end
-    int answered = 0;                      // AckHeard events whose word answered the burst
-    bool deaf_to_peer = false;             // the path from the peer is cut
-    std::vector<TransferEnd> failed_why;   // each TransferFailed's reason
-    int decoded = 0;                       // frames heard and decoded (FrameHeard)
+    std::vector<SampleTime> times;           // each event's `at`
+    std::vector<wire::StationHash> peers;    // each event's peer
+    int sent = 0;                            // key-downs that left the air (FrameSent)
+    std::vector<SampleTime> sent_at;         // each one's frames' end
+    int answered = 0;                        // AckHeard events whose word answered the burst
+    bool deaf_to_peer = false;               // the path from the peer is cut
+    std::vector<TransferEnd> failed_why;     // each TransferFailed's reason
+    int decoded = 0;                         // frames heard and decoded (FrameHeard)
+    std::vector<StationEvent> frames_heard;  // every FrameHeard, decoded or failed
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {}
@@ -100,6 +101,7 @@ struct Station {
                 failed_why.push_back(buffer[i].transfer_end);
             decoded += buffer[i].kind == StationEventKind::FrameHeard &&
                        buffer[i].frame_kind == rx::RxEventKind::FrameDecoded;
+            if (buffer[i].kind == StationEventKind::FrameHeard) frames_heard.push_back(buffer[i]);
         }
         for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind != StationEventKind::FrameHeard &&
