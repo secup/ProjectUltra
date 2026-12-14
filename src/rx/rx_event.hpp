@@ -5,12 +5,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
 #include "sync/chirp.hpp"
+#include "wire/control_frame.hpp"
 
 namespace ultra::rx {
 
@@ -46,8 +48,10 @@ struct ShapeReading {
 };
 
 enum class RxEventKind : std::uint8_t {
-    FrameDecoded,  // the InfoCheck accepted the frame's information block
-    FrameFailed,   // a chirp was found and no expected frame decoded after it
+    FrameDecoded,       // the InfoCheck accepted the frame's information block
+    FrameFailed,        // the frame or member failed
+    DescriptorDecoded,  // the pair-key and layout checks both passed
+    DescriptorLost,     // the anchor alone locates the window
 };
 
 struct RxEvent {
@@ -58,7 +62,7 @@ struct RxEvent {
     FrameEvidence evidence;          // the newest reception's
     fec::DecodeOutcome outcome;
     std::size_t copies = 1;  // decoded: the receptions joined to decode it (1: this one alone)
-    std::size_t member = 0;  // its place in its burst: 0 is the chirp's own frame
+    std::size_t member = 0;  // zero-based DATA slot, also zero for a descriptor or lone frame
     // A chirp's own frame that failed: each shape it was read as before its verdict, in the order
     // the receiver tries them, shortest on the air first (every shape, unless a later member
     // decoded first and proved the burst). Empty for a decoded frame and for a member, read as its
@@ -67,6 +71,10 @@ struct RxEvent {
     // The chirp's last event: a lone frame's, or its burst's last place (decoded or not). link
     // answers a burst on it.
     bool last = false;
+    // Only a decoded descriptor can settle a rung or announce an epoch. Both descriptor
+    // verdicts give the exclusive end on the receiver clock, excluding the filter tail.
+    std::optional<wire::Descriptor> descriptor{};
+    std::optional<SampleTime> burst_end{};
 };
 
 }  // namespace ultra::rx

@@ -166,8 +166,8 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     fec::Codec& codec = *candidates_[candidate].codec;
     std::vector<std::uint8_t> info(codec.spec().info_bits / 8);
     ++decision_.fec_attempts;
-    const fec::DecodeOutcome outcome =
-        codec.decode(llrs, {.accepts = acceptsBlock, .context = &accepts_}, info);
+    const fec::DecodeOutcome outcome = codec.decode(
+        llrs, {.accepts = acceptsBlock, .context = &accepts_}, info, candidates_[candidate].known);
     const double bits = phy::bitInformation(llrs);
     if (which == OfdmDecode::Primary) primary_bits_[candidate] = bits;
     if (which == OfdmDecode::Primary && candidate == named_) decision_.outcome = outcome;

@@ -1218,36 +1218,107 @@ a static phase slope, a moving delay, fades, missing pilot groups and
 opposite rate signs. Mutants leaving origin or stride nominal, reversing
 the slope sign or double-counting the phase correction must be detected.
 
-## Fixed-rung OFDM reception (M5, S1)
+## OFDM reception under one anchor (M5)
 
-An `Expectation::ofdm_burst` names one geometry, rung, chirp order, window and acceptance.
-The order admits a burst but cannot identify it. A repeated Connect after a lost ConnectAck
-and a Disconnect can both carry the same UpDown chirp as DATA. The receiver keeps the
-robust control shapes eligible and reads OFDM members as their samples arrive. Until the
-last control shape has been tried, those members are provisional. A valid control CRC
-releases just that control event. Otherwise every OFDM place has one event, including
-a failed first place. Only the last closes the burst. OFDM copies are decoded independently.
+An `Expectation::ofdm_burst` names the geometry, chirp order, window W, last settled
+rung, sender and receiver hashes and the call's DATA acceptance. The order alone cannot
+identify a burst. A repeated Connect after a lost ConnectAck and a Disconnect can both
+carry the same UpDown chirp as DATA. The receiver keeps the robust control shapes eligible
+and reads ahead as samples arrive. A valid control CRC releases just that control event.
+Otherwise one descriptor verdict precedes W DATA verdicts, numbered from zero. Only the
+last DATA slot closes the burst. Repeated sequences occupy their own places and decode
+independently.
+
+The engine supplies the same descriptor shape and code to the receiver as to the transmitter.
+The descriptor is a 160-bit short block coded to 648 bits on QPSK rung 4. The decoder
+knows the 72 bits of kind, zero sequence and ordered station hashes.
+Acceptance requires the pair CRC, wire's descriptor parse, matching addresses, a full
+anchor and W frames. The announced OFDM rung must have a member shape on this geometry
+with the expected duration and exactly the announced number of 648-bit codewords.
+Each reader selects its own rung from the formats prepared with the expectation.
+`DescriptorDecoded` carries the parsed fields, including the window base and move epoch.
+A missing or refused descriptor gives `DescriptorLost` and the reader tries only the
+settled rung. DATA blocks can still decode under the call key. A member alone never
+settles a new epoch.
 
 A refused control reading stays available to matching retries in its acceptance epoch.
-The first decoded OFDM member, including one read ahead, rules out a control frame and
-withdraws its readings. If no member decodes, the last place confirms the readings against
-the usual per-shape capacity. This allows a weak control to combine with a later copy whether
-the retry arrives during the possible burst or after it. A new epoch cannot use the copies.
-`weakControlCopiesJoinAcrossAnUnprovenBurst` checks both timings against the robust receiver
-alone using the same two noisy recordings.
+The first decoded descriptor or DATA member, including one read ahead, rules out a control
+frame and withdraws its readings. If the entire burst fails, the last place confirms the
+readings against the usual per-shape capacity. This allows a weak control to combine with
+a later copy whether the retry arrives during the possible burst or after it. A new epoch
+cannot use the copies. `weakControlCopiesJoinAcrossAnUnprovenBurst` checks both timings
+against the robust receiver alone using the same two noisy recordings.
 
-The S1 layout has no descriptor. For the clock ratio in force at acquisition, `rho`,
-`sync::chirpStartAtRatio` removes the midpoint bias derived above once, giving `s`. The first
-LTS CP of member `k` is at `s + rho * places.memberStart(k)`. The analytic delay enters only
-when indexing the filtered stream. Each member uses the same stride and anchor, even after
-an erasure. With no delay reading, a nominal stride uses `phy::defaultOfdmAdvance` and a
-clock-corrected stride uses `phy::centredAdvance`. The gap meter stays at the raw detection.
+For the clock ratio in force at acquisition, `rho`, `sync::chirpStartAtRatio` removes
+the midpoint bias derived above once, giving `s`. The descriptor starts at
+`s + rho * places.anchor_samples`. The first LTS CP of member `k` is at
+`s + rho * places.memberStart(k)`, including the descriptor's span. The analytic delay
+enters only when indexing the filtered stream. Each frame uses the same stride and anchor,
+even after an erasure. The receiver captures `ClockTracker::significant()` with the ratio at
+acquisition. With no delay reading, a significant clock estimate selects `phy::centredAdvance`
+for the whole burst. Otherwise the reader uses `phy::defaultOfdmAdvance`. The gap meter
+stays at the raw detection. `clockSignificanceSelectsTheWindowAtUnitRatio` distinguishes
+the two windows even when a synthetic drift estimate rounds to unity.
 
-Each event reports the integer part (floor) of `s` and the ceiling of the next place as its
-end. The last end excludes the transmitter filter tail. The engine schedules the reply from
-the common anchor and the transmitted layout, including the tail. Event delivery also waits
-for the chirp detector's report, the competing controls and the receiver's decision step.
-Thus a member's end names a sample on the air, even when several events arrive together.
+Each event reports the floor of `s` and the ceiling of the next place as its end.
+Both descriptor verdicts also carry `burst_end = ceil(s + rho * places.end())`, the last
+member's exclusive end. This is known from W and the common duration of all DATA rungs.
+The engine accounts for the transmit filter tail when scheduling the reply. Event delivery
+also waits for the chirp detector's report, the competing controls and the receiver's
+decision step. A member's end names a sample on the air even when several events arrive
+together.
+
+### Timing of the last OFDM event
+
+The station can answer once it has the **last** DATA verdict. Measure delivery lag as
+the input sample count at the first return from `push` carrying that verdict, minus
+its `evidence.end`. The latter excludes the transmit filter tail. On a full window,
+only the analytic filter, decision step and push cadence were still in the path at
+that point. A slow first verdict did not hold up the last one.
+
+| Geometry | W | First DATA lag, samples | Last DATA lag, samples | Last DATA lag, ms | Last lag with 480-sample pushes, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wideband, CP 128 | 13 | 262,845 | 2,237 | 46.60 | 45.25–59.92 |
+| 500 Hz | 2 | 2,507 | 2,187 | 45.56 | 35.54–60.21 |
+
+**Method.** Release build at `dd7b56df`, 48 kHz, unit clock ratio. Use
+`tests/rx/ofdm_burst_air.hpp` to render an UpDown anchor with a descriptor and one
+distinct rung 5 frame repeated through W. Pass it through `test::overTheAir` at
+20 dB, +7.3 Hz dial offset, 0 dB gain, seed 52013. Use both lengths of 16-FSK and
+DBPSK control, the robust DATA shapes, the pair CRC for control and the call CRC for
+OFDM DATA. Push 1,024 samples at a time from stream start to align to the receiver's
+decision step. Never call `finish`. Check every DATA block, the single closing event
+and the descriptor's predicted end against that event and the rendered last boundary
+plus simulated path delay. The end error was zero samples. Erasing just the descriptor
+gave the same full-window lags at the settled rung. The final column repeats the
+intact runs with 480-sample pushes and 0, 257, 513 or 769 leading zeros on the
+received stream. The ranges are observations at those four phases.
+
+**Control arbitration.** The chirp report bounds are 131,353 and 279,313 samples
+from the anchor, respectively. The longest competing control takes another 331,776
+samples from the end of the anchor. Restricting the measurement to short controls
+moves that limit earlier by 165,888 samples. The first wideband DATA verdict moved
+earlier by exactly that amount, from 5.476 s to 2.020 s of lag. Neither full-window
+last verdict moved. At 500 Hz even the first member extends past the competing
+controls. Keep the control check so a retry can still win.
+
+**Reply budget.** At zero announced deaf-after the earliest ACK is the last symbol
+end plus the rendered tail (886 or 1,768 samples) and the 480-sample guard. With
+480-sample pushes, delivery relative to this earliest start ranged from 16.79 to
+31.46 ms late wideband and from 11.29 ms early to 13.38 ms late at 500 Hz. Thus the
+largest measured wait past the earliest start used 31.46 ms of the 1.5 s answer
+allowance. The remaining 1,468.54 ms still has to cover capture latency, CPU work,
+scheduling, keying and output latency. Station tests must measure the actual reply.
+
+**Short-window diagnostic.** For this experiment only, set the expectation and
+descriptor to the same smaller slot count. Append enough quiet input before channel
+simulation to cover the longest competing control. With 1,024-sample pushes the
+wideband last verdict missed the zero-deaf-after answer deadline by 189,479, 128,423,
+67,367 and 6,311 samples at one through four slots. Five left 54,745 samples.
+Six through thirteen gave 1,597–2,493 samples of lag. The one-slot 500 Hz case
+gave 2,507. A short transfer still occupies W slots on the wire. Repeats preserve
+the known end on descriptor loss and avoid exposing the short wideband window to
+that control wait. Recheck this budget before changing W.
 
 ## The tone ACK receiver (M3)
 
