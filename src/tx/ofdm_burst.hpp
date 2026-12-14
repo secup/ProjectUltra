@@ -38,8 +38,15 @@ struct OfdmBurst {
 // (ofdmClip). Member 0 renders with the chirp (ofdmKeyDown), the rest alone (ofdmFrameOnAir), and
 // assembleMembers joins them with every chirp and LTS a reference. `rung` names the clip; it must
 // be an OFDM rung of tables.shape's geometry.
+// A join whose limiter ran out of runs (LimitOutcome::reached false) keeps a PEP over `peak`;
+// holdPeak then brings the whole burst down by one common gain (Codex on 3df290a3).
 OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
                     std::span<const std::vector<std::uint8_t>> airs, sync::ChirpOrder order,
                     double peak);
+
+// The common gain a key-down takes when its envelope (envelopePeak) is over `peak`: every sample
+// scaled by peak / that envelope, so references and data keep their ratio, nothing moves and the
+// length holds; audio at or under `peak` is left as it is. Returns the gain applied (1 if none).
+double holdPeak(std::vector<float>& audio, double peak);
 
 }  // namespace ultra::tx

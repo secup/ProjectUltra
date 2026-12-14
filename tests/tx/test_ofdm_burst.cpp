@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <vector>
@@ -149,6 +150,30 @@ ULTRA_TEST(theHeldBandsDesign) {
         CHECK(layout.lead == support / 2);
         CHECK(layout.total == layout.places.end() + support);
     }
+}
+
+// The exhausted-join fallback (Codex on 3df290a3): a key-down whose envelope ends over the peak
+// (a join that ran out of runs at 1.02, say) comes down by one gain to the peak exactly, every
+// sample by the same factor, nothing moved or cut; one already under it is untouched.
+ULTRA_TEST(aBurstOverItsPeakComesDownByOneGain) {
+    std::vector<float> over(8192);
+    for (std::size_t n = 0; n < over.size(); ++n)
+        over[n] = static_cast<float>(
+            1.02 * kPeak *
+            std::sin(2.0 * std::numbers::pi * 256.0 * static_cast<double>(n) / 8192.0) *
+            (n % 3 == 0 ? 1.0 : 0.8));
+    const std::vector<float> before = over;
+    const double gain = holdPeak(over, kPeak);
+    CHECK(gain < 1.0);
+    CHECK(over.size() == before.size());
+    CHECK(std::abs(envelopePeak(over) - kPeak) < 1e-6 * kPeak);
+    for (std::size_t n = 0; n < over.size(); ++n)
+        CHECK(std::abs(over[n] - static_cast<float>(before[n] * gain)) < 1e-7F);
+    std::vector<float> under = before;
+    for (float& s : under)
+        s *= 0.5F;
+    const std::vector<float> kept = under;
+    CHECK(holdPeak(under, kPeak) == 1.0 && under == kept);
 }
 
 }  // namespace ultra::tx

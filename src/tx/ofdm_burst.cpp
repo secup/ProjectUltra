@@ -1,6 +1,7 @@
 #include "tx/ofdm_burst.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -51,6 +52,16 @@ OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t member
     return {.places = places, .lead = half, .total = half + places.end() + half};
 }
 
+double holdPeak(std::vector<float>& audio, double peak) {
+    assert(std::isfinite(peak) && peak > 0.0);
+    const double measured = envelopePeak(audio);
+    if (!(measured > peak)) return 1.0;
+    const double gain = peak / measured;
+    for (float& s : audio)
+        s = static_cast<float>(s * gain);
+    return gain;
+}
+
 OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
                     std::span<const std::vector<std::uint8_t>> airs, sync::ChirpOrder order,
                     double peak) {
@@ -71,6 +82,7 @@ OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
     for (std::size_t k = 1; k < airs.size(); ++k)
         members.push_back(ofdmFrameOnAir(tables, airs[k], settings));
     OfdmMembers joined = assembleMembers(members, peak, settings.taps);
+    if (!joined.join.reached) (void)holdPeak(joined.samples, peak);
     return {.samples = std::move(joined.samples),
             .layout = ofdmBurstLayout(tables.shape, airs.size())};
 }
