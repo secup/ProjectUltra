@@ -247,8 +247,10 @@ ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
                 byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
             for (const sync::ChirpOrder order :
                  {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
-                const bool down_up = order == sync::ChirpOrder::DownUp;
-                if (!test::kMeasuringBuild && down_up != (rung.code.value % 2 == 1)) continue;
+                if constexpr (!test::kMeasuringBuild) {
+                    const bool down_up = order == sync::ChirpOrder::DownUp;
+                    if (down_up != (rung.code.value % 2 == 1)) continue;
+                }
                 const OfdmKeyDown key_down =
                     ofdmKeyDown(frame->tables, air, order,
                                 {.peak = 0.5,
