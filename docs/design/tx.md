@@ -430,6 +430,31 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   filtered sweep overshoots 2.6 % at its ramps. Pinned in `test_ofdm_air.cpp`; it is well inside
   one reading's 0.3 dB.
 
+## The powers rate reads (M5 S5, agreed with Mac 2026-12-14)
+
+`ofdmRungPowers(geometry, rung)`: each OFDM rung's per-carrier powers at its held (C, L) and the
+geometry's held T, at unit PEP, in carrier order. rate's reducer (`rate::OfdmReducer`) is built
+from them once per station: the meter is read in the pilots' domain, the decoder's information in
+the data's.
+
+- **Four arrays.** Coherent and distortion power per cell, on the data cells (`clipEffects`'
+  `coherent`, `distortion`) and on the pilots (`pilot_coherent`, `pilot_distortion`).
+- **Two domains, by construction.** The clip projection restores the pilots each pass, so the
+  pilots carry only the limiter's and the filter's residue: wideband rung 4 reads -26.3 dB D/P on
+  the pilots against -9.7 dB on the data, rung 13 -31.6 against -23.2. A channel estimate made on
+  the pilots never sees the data's clip distortion; rate prices it from the data arrays.
+- **Per carrier.** The data distortion spreads 1.06-2.09 dB across the carriers, every rung and
+  both geometries (Codex measured the same independently), more than a flat value can carry.
+- **Pilots pooled.** A wideband carrier holds 6-7 pilots a frame; |a|^2 read from so few cells is
+  biased up by the distortion, so each pair's pilot sums pool over the measuring frames (each
+  scaled to its PEP first) before the ratio (`pilotCellSumsPerCarrier`). The data arrays are the
+  rule's as they were, so the held tables do not move.
+- **A table, re-derived.** A measurement takes minutes, so the values are a generated table
+  (`src/tx/ofdm_powers_table.inc`); `tests/tx/test_ofdm_powers.cpp` re-measures them in the
+  optimized gate (tx_isolated, 150 s on 8 workers), holds each value to 1e-6 of its domain's
+  coherent power (compilers differ in the float rendering's last bits), and prints the table on a
+  miss. A 1 % change in one value fails it.
+
 ## Physics relied on
 
 - **The chirp is the frame's timing and CFO reference** (`docs/design/sync.md`).

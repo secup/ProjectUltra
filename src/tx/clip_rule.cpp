@@ -4,6 +4,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -95,9 +96,43 @@ ClipEffect emptyEffect(double clip, double limit, const phy::OfdmGeometry& geome
             .limit = limit,
             .coherent = std::vector<double>(geometry.carriers, 0.0),
             .distortion = std::vector<double>(geometry.carriers, 0.0),
+            .pilot_coherent = std::vector<double>(geometry.carriers, 0.0),
+            .pilot_distortion = std::vector<double>(geometry.carriers, 0.0),
             .mask_powers = {},
             .mask_dbc = -std::numeric_limits<double>::infinity(),
             .peak_over_level = 0.0};
+}
+
+CarrierCellSums emptySums(const phy::OfdmGeometry& geometry) {
+    return {.cross = std::vector<std::complex<double>>(geometry.carriers),
+            .px = std::vector<double>(geometry.carriers, 0.0),
+            .py = std::vector<double>(geometry.carriers, 0.0),
+            .cells = std::vector<std::size_t>(geometry.carriers, 0),
+            .unit = 0.0};
+}
+
+// A frame's pilot sums into the pair's pool, its rendering scaled to unit PEP (the reference is
+// the same scale every frame, so its unit is too).
+void addPilots(const CarrierCellSums& frame, double pep, CarrierCellSums& pool) {
+    for (std::size_t c = 0; c < pool.cross.size(); ++c) {
+        pool.cross[c] += frame.cross[c] / pep;
+        pool.px[c] += frame.px[c];
+        pool.py[c] += frame.py[c] / (pep * pep);
+        pool.cells[c] += frame.cells[c];
+    }
+    pool.unit = frame.unit;
+}
+
+// The pooled pilots' coherent and distortion powers per pilot cell, on the reference's unit: the
+// least-squares gain over every measuring frame's pilots, then the rest.
+void finishPilots(const CarrierCellSums& pool, ClipEffect& effect) {
+    for (std::size_t c = 0; c < pool.cross.size(); ++c) {
+        if (pool.cells[c] == 0 || pool.px[c] <= 0.0 || pool.unit <= 0.0) continue;
+        const double cells = static_cast<double>(pool.cells[c]);
+        const double coherent = std::norm(pool.cross[c]) / pool.px[c] / cells / pool.unit;
+        effect.pilot_coherent[c] = coherent;
+        effect.pilot_distortion[c] = std::max(pool.py[c] / cells / pool.unit - coherent, 0.0);
+    }
 }
 
 // One seeded frame's contribution to every candidate pair's sums: per clip ratio, the frame as
@@ -108,7 +143,7 @@ ClipEffect emptyEffect(double clip, double limit, const phy::OfdmGeometry& geome
 // screen holds on every measuring frame, so the set does not depend on the payloads' order: Codex
 // on cb5a98ca).
 void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool first,
-              std::vector<ClipEffect>& effects) {
+              std::vector<ClipEffect>& effects, std::vector<CarrierCellSums>& pilots) {
     const std::size_t symbol = phy::symbolSamples(m.geometry);
     const std::size_t data_samples = phy::dataSymbols(m.tables.shape) * symbol;
     const std::size_t lts_samples = phy::kLtsSymbols * symbol;
@@ -121,12 +156,16 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
         const double rms = dataEnvelopeRms(frame.samples, frame.lead + lts_samples, data_samples);
         const double lts_peak = isolatedLtsPeak(std::move(controlled), lts_samples, m.taps) / rms;
         for (const double limit : kLimitRatios) {
-            if (first && limit >= lts_peak) effects.push_back(emptyEffect(clip, limit, m.geometry));
+            if (first && limit >= lts_peak) {
+                effects.push_back(emptyEffect(clip, limit, m.geometry));
+                pilots.push_back(emptySums(m.geometry));
+            }
             if (pair >= effects.size() || effects[pair].clip_ratio != clip ||
                 effects[pair].limit != limit)
                 continue;
             if (limit < lts_peak) {
                 effects.erase(effects.begin() + static_cast<std::ptrdiff_t>(pair));
+                pilots.erase(pilots.begin() + static_cast<std::ptrdiff_t>(pair));
                 continue;
             }
             std::vector<float> limited = frame.samples;
@@ -136,6 +175,9 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
             const LimitOutcome outcome = limitEnvelope(limited, pep, m.taps, references);
             const std::vector<DataCellPowers> cells = dataCellPowersPerCarrier(
                 m.tables, std::span<const float>(limited).subspan(frame.lead), reference);
+            addPilots(pilotCellSumsPerCarrier(
+                          m.tables, std::span<const float>(limited).subspan(frame.lead), reference),
+                      pep, pilots[pair]);
             ClipEffect& effect = effects[pair++];
             effect.mask_powers += onAirAdjacentPowers(limited, m.geometry);
             effect.peak_over_level = std::max(effect.peak_over_level, outcome.peak_over_level);
@@ -161,6 +203,7 @@ std::vector<ClipEffect> measureEffects(const phy::OfdmGeometry& geometry, RungCo
     assert(taps);
     const MeasuringFrame m{.geometry = geometry, .tables = tables, .taps = *taps};
     std::vector<ClipEffect> effects;
+    std::vector<CarrierCellSums> pilots;  // each pair's pooled pilot sums, beside effects
     std::uint64_t state = kMeasureSeed;
     const std::size_t frames = measureFrames(geometry);
     for (std::size_t frame_index = 0; frame_index < frames; ++frame_index) {
@@ -169,8 +212,10 @@ std::vector<ClipEffect> measureEffects(const phy::OfdmGeometry& geometry, RungCo
             byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
         std::vector<float> reference;
         phy::ofdmModulate(tables, air, 0.1, reference);
-        addFrame(m, reference, frame_index == 0, effects);
+        addFrame(m, reference, frame_index == 0, effects, pilots);
     }
+    for (std::size_t pair = 0; pair < effects.size(); ++pair)
+        finishPilots(pilots[pair], effects[pair]);
     for (ClipEffect& effect : effects) {
         effect.mask_dbc = adjacentChannelDbc(effect.mask_powers);
         for (std::size_t c = 0; c < geometry.carriers; ++c) {

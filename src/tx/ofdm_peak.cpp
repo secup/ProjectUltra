@@ -138,18 +138,12 @@ std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<con
 
 namespace {
 
-// Per carrier: the cross term, the reference's and the rendering's powers, and the data cells;
-// and the pilots' mean power, the unit.
-struct CarrierSums {
-    std::vector<std::complex<double>> cross;
-    std::vector<double> px;
-    std::vector<double> py;
-    std::vector<std::size_t> cells;
-    double unit = 0.0;
-};
+using CarrierSums = CarrierCellSums;
 
+// The sums over the cells of one role: the data cells (role >= 0) or the pilots.
 CarrierSums carrierSums(const phy::OfdmTables& tables, std::span<const float> rendered,
-                        std::span<const float> reference, CellAperture aperture) {
+                        std::span<const float> reference, CellAperture aperture,
+                        bool pilots_only = false) {
     using Wide = std::complex<double>;
     const phy::OfdmGeometry& g = tables.shape.geometry;
     CarrierSums sums{.cross = std::vector<Wide>(g.carriers),
@@ -169,7 +163,7 @@ CarrierSums carrierSums(const phy::OfdmTables& tables, std::span<const float> re
                 pilot_power += std::norm(xc);
                 ++pilots;
             }
-            if (role < 0) continue;
+            if (pilots_only ? role != phy::kPilotCell : role < 0) continue;
             const Wide yc(y[c].real(), y[c].imag());
             sums.cross[c] += yc * std::conj(xc);
             sums.px[c] += std::norm(xc);
@@ -214,6 +208,12 @@ std::vector<DataCellPowers> dataCellPowersPerCarrier(const phy::OfdmTables& tabl
                   sums.py[c] / cells / sums.unit};
     }
     return out;
+}
+
+CarrierCellSums pilotCellSumsPerCarrier(const phy::OfdmTables& tables,
+                                        std::span<const float> rendered,
+                                        std::span<const float> reference, CellAperture aperture) {
+    return carrierSums(tables, rendered, reference, aperture, true);
 }
 
 }  // namespace ultra::tx
