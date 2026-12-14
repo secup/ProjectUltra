@@ -140,6 +140,43 @@ Interval budgetBounds(Interval shift, Interval grid, Interval limits) {
     return {limits.low + (grid.low - shift.low), limits.high + (grid.high - shift.high)};
 }
 
+bool gatedChannel(std::string_view channel) {
+    return channel == "good" || channel == "moderate" || channel == "poor";
+}
+
+// P(X <= k) for X ~ Binomial(n,p), p <= 1/2 and n <= kFloorFrames.
+// The first term is at least 2^-400. Advance by ratios of successive masses.
+double lowerTail(std::size_t n, std::size_t k, double p) {
+    double term = std::pow(1.0 - p, static_cast<double>(n));
+    double sum = term;
+    const double odds = p / (1.0 - p);
+    for (std::size_t i = 1; i <= k; ++i) {
+        term *= odds * static_cast<double>(n - i + 1) / static_cast<double>(i);
+        sum += term;
+    }
+    return sum;
+}
+
+// Invert P_p(X <= k) = 0.05 for the one-sided 95% Clopper-Pearson upper
+// limit. Above p = 1/2 sum the reflected upper tail by counting successes.
+double upperLossRate(std::size_t n, std::size_t k) {
+    constexpr double kTail = 0.05;
+    if (k == n) return 1.0;
+    if (k == 0) return -std::expm1(std::log(kTail) / static_cast<double>(n));
+    double low = 0.0;
+    double high = 1.0;
+    for (int i = 0; i < std::numeric_limits<double>::digits; ++i) {
+        const double p = std::midpoint(low, high);
+        const bool below =
+            p <= 0.5 ? lowerTail(n, k, p) > kTail : lowerTail(n, n - k - 1, 1.0 - p) < 1.0 - kTail;
+        if (below)
+            low = p;
+        else
+            high = p;
+    }
+    return high;
+}
+
 }  // namespace
 
 Estimate estimate(std::span<const Point> sweep) {
@@ -170,11 +207,31 @@ Estimate estimate(std::span<const Point> sweep) {
 }
 
 Verdict verdict(const Estimate& result, std::string_view channel, std::size_t frames) {
-    const bool gated = channel == "good" || channel == "moderate" || channel == "poor";
-    if (!gated || frames < 200) return Verdict::ReportOnly;
+    if (!gatedChannel(channel) || frames < 200) return Verdict::ReportOnly;
     if (result.budget_bounds.high <= 0.5) return Verdict::Pass;
     if (result.budget_bounds.low > 0.5) return Verdict::Fail;
     return Verdict::Refine;
+}
+
+std::optional<Floor> acquisitionFloor(std::span<const Point> sweep) {
+    const auto point = std::ranges::find(sweep, kFloorSnrDb, &Point::snr_db);
+    if (point == sweep.end() || point->seeds.empty()) return std::nullopt;
+    const auto n = std::min(kFloorFrames, point->seeds.size());
+    std::size_t errors = 0, losses = 0;
+    for (const auto& pair : std::span(point->seeds).first(n)) {
+        if (!pair.handed)
+            ++errors;
+        else if (!pair.acquired)
+            ++losses;
+    }
+    return Floor{n, errors, losses, upperLossRate(n, losses)};
+}
+
+Verdict floorVerdict(const Floor& result, std::string_view channel, std::uint8_t rung, bool wide) {
+    if (!wide || !gatedChannel(channel) || (rung != 9 && rung != 13) ||
+        result.frames != kFloorFrames || result.handed_errors != 0)
+        return Verdict::ReportOnly;
+    return result.upper95 <= kFloorBudget ? Verdict::Pass : Verdict::Fail;
 }
 
 }  // namespace ultra::synccost

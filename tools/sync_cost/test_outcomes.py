@@ -19,7 +19,8 @@ def run(path, levels, frames, seed, expected):
 
 def check_records(path):
     seed = (1 << 32) - 1
-    run(path, "42,40", 2, seed, 0)
+    short = run(path, "42,40", 2, seed, 0)
+    assert "Acquisition floor unjudged (48 dB PEP missing)" in short
     prefix = path.read_bytes()
     run(path, "44", 1, (1 << 64) - 1, 0)
     data = path.read_bytes()
@@ -48,6 +49,17 @@ def check_records(path):
 
 
 with tempfile.TemporaryDirectory() as directory:
+    floor_path = Path(directory) / "floor.csv"
+    last = (1 << 64) - 1
+    report = run(floor_path, "49,48,47", 2, last - 1, 0)
+    assert "50% FER" in report
+    assert f"Acquisition floor at 48 dB PEP, seeds {last - 1} through {last}" in report
+    assert "handed errors 0, handed-only wins 0/2" in report
+    assert "one-sided 95% upper 77.639320%. 2% budget unjudged (too few frames)" in report
+    with floor_path.open(newline="") as file:
+        records = list(csv.DictReader(file))
+    assert [int(row["snr_db"]) for row in records] == [47, 47, 48, 48, 49, 49]
+    assert all(row["acquired"] == row["handed"] == "success" for row in records)
     target = Path(directory) / "paired.csv"
     original = check_records(target)
     for malformed in (b"old,header\n", original.replace(b"\n", b"\r\n"), original[:-1]):

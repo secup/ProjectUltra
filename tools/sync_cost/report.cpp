@@ -6,6 +6,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -139,6 +140,30 @@ void summary(const Plan& plan, const Estimate& result) {
                                  bounds(result.low_fer_snr));
 }
 
+std::string_view floorJudgment(const Plan& plan, const Floor& floor) {
+    if (floor.handed_errors) return "unjudged (handed errors)";
+    if (floor.frames < kFloorFrames) return "unjudged (too few frames)";
+    const auto& setup = plan.setup;
+    const auto gate =
+        floorVerdict(floor, plan.fading, setup.rung.code.value, setup.geometry == phy::kWideOfdm);
+    if (gate == Verdict::ReportOnly) return "unjudged (outside gated cells)";
+    return gate == Verdict::Pass ? "PASS" : "FAIL";
+}
+
+void reportFloor(const Plan& plan, std::span<const Point> points) {
+    const auto floor = acquisitionFloor(points);
+    if (!floor) {
+        std::cout << std::format("Acquisition floor unjudged ({} dB PEP missing).\n", kFloorSnrDb);
+        return;
+    }
+    std::cout << std::format(
+        "Acquisition floor at {} dB PEP, seeds {} through {}, handed errors {}, handed-only wins "
+        "{}/{}, one-sided 95% upper {:.6f}%. {}% budget {}.\n",
+        kFloorSnrDb, plan.seed, plan.seed + (floor->frames - 1), floor->handed_errors,
+        floor->handed_only, floor->frames, 100.0 * floor->upper95, 100.0 * kFloorBudget,
+        floorJudgment(plan, *floor));
+}
+
 std::string setupText(const Plan& plan) {
     const Setup& s = plan.setup;
     return std::format("{},{}/cp{},{},{},{},{},{},{},{}", s.rung.code.value,
@@ -213,6 +238,7 @@ void report(const Plan& plan) {
         points.push_back(measure(runner, plan, db, file));
     if (file.is_open()) file.close();
     summary(plan, estimate(points));
+    reportFloor(plan, points);
     reportNoise(tx::ofdmChirp(plan.setup.geometry), plan.seed, plan.noise_seconds);
 }
 

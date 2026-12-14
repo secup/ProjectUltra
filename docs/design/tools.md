@@ -638,6 +638,40 @@ includes the chirp search. Both include their frame-reader calls. The shared
 simulation, truth scoring, bootstrap and file I/O are excluded. This is an offline
 CPU measurement. Use many frames to average timer quantization.
 
+### High-SNR acquisition floor
+
+A delayed lock can keep losing frames even after noise stops limiting the
+handed arm. Check that failure mode separately from the 50% crossing.
+Include 48 dB PEP in the sweep on wideband rungs 9 and 13 for Good, Moderate
+and Poor. Run each chirp order separately with the same list of independent
+seeds. Each order has its own verdict. For example
+
+```
+sync_cost --rung 13 --geometry wide --order up-down --fading poor --snr-db 48 --seed 2001 --frames 400 --tx-clip 2.1,4
+```
+
+The floor uses the first 400 seeds in ascending order at exactly 48 dB.
+The report identifies their inclusive range. Larger sweeps still use every
+frame for the crossing and CSV. An omitted level, fewer than 400 frames,
+a different geometry, rung or channel, or any handed error in the prefix
+leaves the floor unjudged. A one-level run can judge the floor alone.
+The tool never adds a level or selects one by observed FER.
+
+For n paired transmissions count k where the handed arm succeeds and
+acquisition fails. A shared failure contributes only to the handed error
+count. Acquired-only successes cannot cancel losses. Use the raw pairs
+before the monotone fit, counting each transmission once across retries.
+If every handed block decodes, k/n is the observed excess frame loss
+from acquisition. Limit its one-sided 95% Clopper-Pearson upper bound to
+2% to bound the corresponding goodput loss at this rung. This bound is per
+order and cell.
+
+For k < n the upper endpoint p solves `Pr[Binomial(n,p) <= k] = 0.05`.
+At zero losses it is `1 - 0.05^(1/n)`, and at n losses it is 1. With
+400 seeds three losses give 1.927% (pass) and four give 2.274% (fail).
+Report the endpoint even on a short measured sample. The floor and the
++0.5 dB budget must each pass.
+
 ### Extra detections and noise exposure
 
 For counting extra detections, associate at most one payload origin within one CP
