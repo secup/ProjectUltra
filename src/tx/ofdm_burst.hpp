@@ -1,14 +1,15 @@
 #pragma once
 
-// An OFDM burst as it goes on the air (docs/design/link.md, The OFDM burst; M5 slice 1): the
-// anchor (the geometry's dual chirp), then the members back to back, at the places
-// sync::ofdmBurstPlaces gives (rx reads them there). Slice 1 sends no descriptor.
+// An OFDM burst as it goes on the air (docs/design/link.md, The OFDM burst; docs/design/tx.md):
+// the anchor (the geometry's dual chirp), the descriptor (M5 S3; none in a slice 1 burst), then
+// the members back to back, at the places sync::ofdmBurstPlaces gives (rx reads them there).
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
 
+#include "fec/codec.hpp"
 #include "phy/ofdm.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
@@ -23,26 +24,58 @@ struct OfdmBurstLayout {
     std::size_t total;  // the rendered key-down: lead + places.end() + the filter's tail
 };
 
+// The descriptor's frame (wire::Descriptor, a short control frame sealed with the pair key): its
+// 160 information bits (16 content bytes and the CRC) in 648 air bits, QPSK at the geometry's
+// pilot spacing. Its shape is phy::ofdmShape's at rung 4, the QPSK rung, so reading it never
+// depends on the rung it announces (tx.md, The OFDM burst). The engine gives rx
+// this shape in its expectation: rx never imports tx.
+struct OfdmDescriptorShape {
+    phy::OfdmShape shape;
+    fec::CodeSpec code;
+};
+inline constexpr std::size_t kDescriptorAirBits = 648;
+inline constexpr RungCode kDescriptorRung{4};
+OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry);
+
 // A burst of `members` frames of `member`'s shape at its geometry's held band (ofdmBand at
-// ofdmBandTransitionHz): the filter's precursor and tail are its taps' halves.
-OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members);
+// ofdmBandTransitionHz), with the descriptor when `descriptor` is true: the filter's precursor and
+// tail are its taps' halves.
+OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members, bool descriptor);
+// A slice 1 burst's: no descriptor.
+inline OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members) {
+    return ofdmBurstLayout(member, members, false);
+}
 
 struct OfdmBurst {
     std::vector<float> samples;
     OfdmBurstLayout layout;
 };
 
+// A burst's frames, each packed as fec::Codec::encode writes them: the descriptor's air bits
+// (kDescriptorAirBits; empty for a burst without one) and one entry per member.
+struct OfdmBurstAirs {
+    std::span<const std::uint8_t> descriptor;
+    std::span<const std::vector<std::uint8_t>> members;
+};
+
 // The burst at `peak` (its analytic envelope's largest value, within kLimitTolerance): the anchor
-// in `order`, then one member per entry of `airs` (each tables.shape's air bits, packed as
-// fec::Codec::encode writes them), at the geometry's held band and the rung's held clip and limit
-// (ofdmClip). Member 0 renders with the chirp (ofdmKeyDown), the rest alone (ofdmFrameOnAir), and
-// assembleMembers joins them with every chirp and LTS a reference. `rung` names the clip; it must
-// be an OFDM rung of tables.shape's geometry.
+// in `order`, the descriptor if there is one (at kDescriptorRung's held clip and limit), then one
+// member per entry of `airs.members` (each tables.shape's air bits) at the rung's (ofdmClip), all
+// at the geometry's held band. The first frame (the descriptor, or member 0) renders with the
+// chirp (ofdmKeyDown), the rest alone (ofdmFrameOnAir), and assembleMembers joins them with every
+// chirp and LTS a reference. `rung` names the members' clip; it must be an OFDM rung of
+// tables.shape's geometry.
 // A join whose limiter ran out of runs (LimitOutcome::reached false) keeps a PEP over `peak`;
 // holdPeak then brings the whole burst down by one common gain (Codex on 3df290a3).
-OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
-                    std::span<const std::vector<std::uint8_t>> airs, sync::ChirpOrder order,
-                    double peak);
+OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurstAirs& airs,
+                    sync::ChirpOrder order, double peak);
+// A slice 1 burst: no descriptor.
+inline OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
+                           std::span<const std::vector<std::uint8_t>> members,
+                           sync::ChirpOrder order, double peak) {
+    return ofdmBurst(tables, rung, OfdmBurstAirs{.descriptor = {}, .members = members}, order,
+                     peak);
+}
 
 // The common gain a key-down takes when its envelope (envelopePeak) is over `peak`: every sample
 // scaled by peak / that envelope, so references and data keep their ratio, nothing moves and the
