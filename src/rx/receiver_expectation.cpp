@@ -63,12 +63,20 @@ bool RobustReceiver::advanceOfdm(Candidate& candidate, bool ended, std::vector<R
         candidate.ahead.push_back(std::move(*event));
     if (!candidate.first_decided) return false;
     for (RxEvent& event : candidate.ahead) {
-        if (event.kind == RxEventKind::FrameDecoded)
+        if (event.kind == RxEventKind::FrameDecoded) {
+            // Any decoded member proves the control readings were of a DATA burst.
+            if (!candidate.held.empty()) {
+                combiner_.forget(candidate.held);
+                candidate.held.clear();
+            }
             occupied_.push_back({.start = candidate.chirp.start, .end = event.evidence.end});
+        }
         events.push_back(std::move(event));
     }
     candidate.ahead.clear();
-    return burst.done();
+    if (!burst.done()) return false;
+    combiner_.confirm(candidate.held);  // only a wholly unproven burst has holds left
+    return true;
 }
 
 }  // namespace ultra::rx

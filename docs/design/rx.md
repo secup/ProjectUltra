@@ -1225,8 +1225,15 @@ and a Disconnect can both carry the same UpDown chirp as DATA. The receiver keep
 robust control shapes eligible and reads OFDM members as their samples arrive. Until the
 last control shape has been tried, those members are provisional. A valid control CRC
 releases just that control event. Otherwise every OFDM place has one event, including
-a failed first place. Only the last closes the burst. A refused control reading is discarded
-when the receiver commits to OFDM. OFDM copies are decoded independently.
+a failed first place. Only the last closes the burst. OFDM copies are decoded independently.
+
+A refused control reading stays available to matching retries in its acceptance epoch.
+The first decoded OFDM member, including one read ahead, rules out a control frame and
+withdraws its readings. If no member decodes, the last place confirms the readings against
+the usual per-shape capacity. This allows a weak control to combine with a later copy whether
+the retry arrives during the possible burst or after it. A new epoch cannot use the copies.
+`weakControlCopiesJoinAcrossAnUnprovenBurst` checks both timings against the robust receiver
+alone using the same two noisy recordings.
 
 The S1 layout has no descriptor. For the clock ratio in force at acquisition, `rho`,
 `sync::chirpStartAtRatio` removes the midpoint bias derived above once, giving `s`. The first

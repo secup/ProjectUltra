@@ -219,17 +219,14 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         tryFirstShape(candidate, length, events);
         if (candidate.first_decided) return true;
     }
-    if (candidate.ofdm) {
-        combiner_.forget(candidate.held);
-        candidate.held.clear();
-        candidate.first_decided = true;  // no control shape left to try
-        return true;
-    }
+    candidate.first_decided = true;
+    // A shared chirp alone cannot rule out a weak control. Its copies stay provisional
+    // while the OFDM members are being read.
+    if (candidate.ofdm) return true;
     // Refused as every shape: its readings stay for later copies. A frame that decodes, or lies
     // inside one that did, withdraws them (above): they are another shape's misreadings, and kept
     // they would push real copies out of the combiner.
     combiner_.confirm(candidate.held);
-    candidate.first_decided = true;
     openBurst(candidate, nullptr);
     reportFirstFailed(candidate, events);
     releaseAhead(candidate, events);

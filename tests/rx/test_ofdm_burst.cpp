@@ -101,6 +101,8 @@ std::vector<RxEvent> receive(std::span<const float> audio, const Expectation& ex
         audio = audio.subspan(take);
     }
     receiver.finish(events);
+    if (std::ranges::find(events, RxEventKind::FrameDecoded, &RxEvent::kind) != events.end())
+        CHECK(receiver.heldReceptions() == 0);
     return events;
 }
 
@@ -165,8 +167,7 @@ ULTRA_TEST(aMissingOfdmMemberCannotMoveTheFollowingOne) {
                           0.0F);
         const auto heard =
             test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = -7.3, .seed = 52002});
-        // FSK control can outlast several members. A lost first place must survive
-        // arbitration with every control shape, along with the following twelve.
+        // A long control overlaps several DATA slots, including the erased one.
         std::vector<RobustShape> controls;
         for (const auto m : {Modulation::Fsk16, Modulation::Dbpsk})
             for (const auto bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
@@ -193,9 +194,8 @@ ULTRA_TEST(anOfdmBurstFromAnEarlierCallHasOnlyFailedSlots) {
     }
 }
 
-// Inject the matched-sweep midpoint for a known card ratio. test_chirp_clock.cpp
-// checks that model separately against actual resampled pairs. The expected ends
-// here come from TX boundaries on the resampled card, without using rx placement.
+// Inject the matched-sweep midpoint checked against resampled pairs in test_chirp_clock.cpp.
+// Expected ends come from TX boundaries on the resampled card, independently of rx placement.
 namespace {
 
 void checkClockedSlots(const Burst& sent, std::size_t delay, const std::vector<RxEvent>& events,

@@ -9,7 +9,9 @@
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "phy/ofdm.hpp"
 #include "phy/robust.hpp"
+#include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
 
@@ -103,6 +105,64 @@ ULTRA_TEST(closeCopiesJoinWhateverShapesAreExpected) {
               std::span<const RobustShape>(kProbeShapes)}) {
             CHECK(outcomes(heard, shapes, accepts) == alone);
             CHECK(joinedBy(heard, shapes, accepts, sent.frame_starts.back(), count));
+        }
+    }
+}
+
+namespace {
+
+void checkControlRetry(const test::Transmission& sent, const test::Heard& heard,
+                       std::size_t members, bool change_epoch) {
+    const auto accepts = test::sentBlocks(sent.infos);
+    const auto audio = std::span(heard.audio);
+    const auto split = sent.frame_starts.back();
+    RobustReceiver receiver(sync::kWideChirp, kEveryShape, accepts);
+    Expectation expected{.accepts = accepts, .known = {}};
+    if (members != 0)
+        expected.ofdm_burst = OfdmBurstExpectation{.geometry = &phy::kWideOfdm,
+                                                   .rung = {5},
+                                                   .members = members,
+                                                   .order = sync::ChirpOrder::UpDown,
+                                                   .accepts = accepts};
+    receiver.setExpectation(expected, 0);
+    std::vector<RxEvent> events;
+    receiver.push(audio.first(split), events);
+    CHECK(!events.empty() && events.front().kind == RxEventKind::FrameFailed);
+    // Three slots end before the retry. A full window is still open.
+    CHECK(!events.empty() && events.back().last == (members != 13));
+    CHECK(receiver.heldReceptions() > 0);
+    if (change_epoch) receiver.setExpectation(expected, static_cast<SampleTime>(split));
+    receiver.push(audio.subspan(split), events);
+    receiver.finish(events);
+    const auto score = test::score(sent, heard.delay, events);
+    CHECK(score.decoded == 0 && score.unmatched == 0);
+    CHECK(score.joined == (change_epoch ? 0U : 1U));
+    if (!change_epoch)
+        CHECK(std::ranges::any_of(events, [](const RxEvent& event) {
+            return event.kind == RxEventKind::FrameDecoded && event.copies == 2;
+        }));
+}
+
+}  // namespace
+
+// Neither copy decodes alone. A shared chirp permits DATA, but only a decoded member
+// rules out a control retry. Exercise both sides of the burst boundary at each gain.
+ULTRA_TEST(weakControlCopiesJoinAcrossAnUnprovenBurst) {
+    for (const double gain_db : {-40.0, 0.0, 10.0}) {
+        test::Transmission sent;
+        for (int copy = 0; copy < 2; ++copy)
+            test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 500);
+        auto heard =
+            test::overTheAir(sent.audio, {.snr_db = -8.0, .rx_gain_db = gain_db, .seed = 1});
+        // Extend only the quiet gap beyond the longest control attempt so both recordings
+        // retain the exact noise of the close pair above.
+        const auto pause = static_cast<std::size_t>(frameSamples(kEveryShape.back()));
+        const auto middle = sent.frame_starts.back() - static_cast<std::size_t>(kSampleRateHz / 2);
+        heard.audio.insert(heard.audio.begin() + static_cast<std::ptrdiff_t>(middle), pause, 0.0F);
+        sent.frame_starts.back() += pause;
+        for (const std::size_t members : {0U, 3U, 13U}) {
+            checkControlRetry(sent, heard, members, false);
+            checkControlRetry(sent, heard, members, true);
         }
     }
 }
