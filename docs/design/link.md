@@ -393,11 +393,13 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   anchor before it.
 - **Window** `W`: the largest N <= 16 with `tx::ofdmBurstSamples` at most 19 s (912,000 samples,
   the same PA duty bound as the robust burst), counted with the anchor so that `W` is one number
-  per geometry, counted as rendered (anchor, descriptor, members, peak control's 1,024-sample
-  tail once): 13 wideband (57,600 + 10,368 + 13 x 61,056 + 1,024 = 862,720; 14 would be 923,776;
+  per geometry, counted as rendered (anchor, descriptor, members, and the in-band filter's
+  support once, taps - 1: its precursor and tail, 1,772 samples wideband, 1,794 at 500 Hz;
+  `tx::filterBand`, Codex): 13 wideband (57,600 + 10,368 + 13 x 61,056 + 1,772 = 863,468; 14
+  would be 924,524;
   the wide symbol is 1,152 samples since the CP became 128, phy.md, Mac 2026-12-13: the 9-symbol
   descriptor 10,368, the 53-symbol member 61,056; at CP 96 it was 14), 2 at 500 Hz (105,600 +
-  47,040 + 2 x 338,240 + 1,024 = 830,144; 3 would be 1,168,384: the 500 Hz anchor's sweeps last
+  47,040 + 2 x 338,240 + 1,794 = 830,914; 3 would be 1,169,154: the 500 Hz anchor's sweeps last
   1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The VOX lead-in counts too:
   `tx::ofdmBurstSamples` is the rendered key-down, and the burst's end that link keys the ACK
   from is the rendered end, the tail counted once. v1 capped wideband
