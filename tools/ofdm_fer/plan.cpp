@@ -86,6 +86,14 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return true;
     }
     if (key == "frames") return count(1, 1000000, plan.frames);
+    if (key == "frame-cells") {
+        // Whole bytes of air bits at every modulation (8 cells), up to the production frame's
+        // count: the comparison is a shorter frame, never a longer one than phy builds.
+        std::uint64_t cells = 0;
+        if (!count(8, kProductionCells, cells) || cells % 8 != 0) return false;
+        plan.frame_cells = static_cast<std::size_t>(cells);
+        return true;
+    }
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
     if (key == "dial-hz") {
@@ -198,10 +206,11 @@ std::optional<Plan> planOf(int argc, char** argv) {
     // Every frame the plan asks for can be built, before any worker starts.
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
-        if (!phy::isValid({.geometry = geometryOf(plan),
-                           .modulation = rung.modulation,
-                           .pilot_spacing = spacingOf(plan, rung),
-                           .air_bits = airBitsOf(rung)}))
+        if (!phy::isValid(
+                {.geometry = geometryOf(plan),
+                 .modulation = rung.modulation,
+                 .pilot_spacing = spacingOf(plan, rung),
+                 .air_bits = airBitsOf(rung, plan.frame_cells.value_or(kProductionCells))}))
             return std::nullopt;
     }
     return plan;

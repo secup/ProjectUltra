@@ -38,6 +38,8 @@ struct Plan {
     // without and with a clip at C x the envelope RMS; SNR is then the channel SNR (PEP over the
     // noise in 3 kHz). tx_taps: the in-band filter both arms go through.
     std::optional<double> tx_clip;
+    // --frame-cells N: the codeword's data cells, a tool-only comparison; none: phy's 2592.
+    std::optional<std::size_t> frame_cells;
     std::vector<float> tx_taps;
 };
 

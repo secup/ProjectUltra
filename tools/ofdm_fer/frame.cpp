@@ -41,7 +41,6 @@ namespace {
 constexpr double kRms = 0.05;
 constexpr std::size_t kLead = 3000;
 constexpr dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
-constexpr std::size_t kDataCells = 2592;
 
 double cellScale(const phy::OfdmGeometry& g) {
     return kRms * static_cast<double>(g.fft_size) *
@@ -80,12 +79,13 @@ std::vector<double> filterPower(const FrameSetup& setup) {
 
 }  // namespace
 
-std::size_t airBitsOf(const Rung& rung) {
-    return kDataCells * static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
+std::size_t airBitsOf(const Rung& rung, std::size_t cells) {
+    return cells * static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
 }
 
-std::size_t infoBitsOf(const Rung& rung) {
-    const std::size_t bytes = airBitsOf(rung) * rung.rate.numerator / rung.rate.denominator / 8;
+std::size_t infoBitsOf(const Rung& rung, std::size_t cells) {
+    const std::size_t bytes =
+        airBitsOf(rung, cells) * rung.rate.numerator / rung.rate.denominator / 8;
     return bytes * 8;
 }
 
@@ -94,8 +94,9 @@ struct FrameRunner::State {
         : tables(phy::ofdmTables({.geometry = setup.geometry,
                                   .modulation = setup.rung.modulation,
                                   .pilot_spacing = setup.pilot_spacing,
-                                  .air_bits = airBitsOf(setup.rung)})),
-          codec({.info_bits = infoBitsOf(setup.rung), .air_bits = airBitsOf(setup.rung)}),
+                                  .air_bits = airBitsOf(setup.rung, setup.data_cells)})),
+          codec({.info_bits = infoBitsOf(setup.rung, setup.data_cells),
+                 .air_bits = airBitsOf(setup.rung, setup.data_cells)}),
           front_end(setup.geometry),
           filter_power(filterPower(setup)) {}
 
@@ -174,10 +175,10 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     const phy::OfdmGeometry& g = setup.geometry;
     sim::Random random(seed);
     Received out;
-    out.info.resize(infoBitsOf(setup.rung) / 8);
+    out.info.resize(infoBitsOf(setup.rung, setup.data_cells) / 8);
     for (std::uint8_t& byte : out.info)
         byte = static_cast<std::uint8_t>(random.uniform() * 256.0);
-    std::vector<std::uint8_t> air(airBitsOf(setup.rung) / 8);
+    std::vector<std::uint8_t> air(airBitsOf(setup.rung, setup.data_cells) / 8);
     codec.encode(out.info, air);
     OnAir on_air =
         onAir(setup, tables, air, std::pow(cellScale(g), 2) / powerRatioFromDb(setup.snr_db));

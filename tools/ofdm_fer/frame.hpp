@@ -41,6 +41,9 @@ struct TxRender {
     std::vector<float> taps;
 };
 
+// phy's production frame: 2592 data cells (airBitsOf).
+inline constexpr std::size_t kProductionCells = 2592;
+
 struct FrameSetup {
     phy::OfdmGeometry geometry;
     Rung rung;
@@ -57,6 +60,7 @@ struct FrameSetup {
     // The receiver's grid placed this many samples late (negative: early) against the truth.
     double lock_error = 0.0;
     std::optional<TxRender> tx = std::nullopt;  // none: phy's frame as modulated
+    std::size_t data_cells = kProductionCells;  // the codeword's data cells
 };
 
 // The FFT window's advance a setup reads with: its own, else the centre of the CP the design delay
@@ -64,11 +68,12 @@ struct FrameSetup {
 // outcomes' advance column both take it.
 double windowAdvance(const FrameSetup& setup);
 
-// The frame's codeword: v1's production frames, 2592 data cells at every modulation (QPSK 8 x 648
-// air bits, 8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole
-// bytes.
-std::size_t airBitsOf(const Rung& rung);
-std::size_t infoBitsOf(const Rung& rung);
+// The frame's codeword: by default v1's production frames, 2592 data cells at every modulation
+// (QPSK 8 x 648 air bits, 8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24); --frame-cells another count
+// (a tool-only comparison: phy's 2592 stays production). The information is the rate's share in
+// whole bytes.
+std::size_t airBitsOf(const Rung& rung, std::size_t cells = kProductionCells);
+std::size_t infoBitsOf(const Rung& rung, std::size_t cells = kProductionCells);
 
 struct FrameResult {
     bool decoded;

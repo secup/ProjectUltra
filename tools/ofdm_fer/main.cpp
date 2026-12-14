@@ -5,7 +5,7 @@
 //            [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
 //            [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
-//            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
+//            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
 //
 // One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson interval, the
 // mean turbo iterations, and v1's 50 %-FER point where v1 measured one (wideband, ITU Good, its
@@ -155,24 +155,27 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung, double snr, const Arm& ar
             .noise = plan.noise,
             .advance = plan.advance,
             .lock_error = plan.lock_error.value_or(0.0),
-            .tx = arm.tx};
+            .tx = arm.tx,
+            .data_cells = plan.frame_cells.value_or(kProductionCells)};
 }
 
 // Every input as given, so a row can be run again.
 struct Labels {
     std::string filter;
     std::string dial;
-    std::string geometry;  // with the advance and lock error when either is given
+    std::string geometry;  // with the advance, lock error and frame cells when any is given
 };
 
 Labels labelsOf(const Plan& plan) {
-    return {.filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
-                                           exact(plan.if_filter->config().high_hz) + " Hz"
-                                     : "none",
-            .dial = exact(plan.dial_hz),
-            .geometry = std::string(plan.narrow ? "500 Hz" : "wide") +
-                        (plan.advance ? ", advance " + exact(*plan.advance) : "") +
-                        (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "")};
+    return {
+        .filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
+                                       exact(plan.if_filter->config().high_hz) + " Hz"
+                                 : "none",
+        .dial = exact(plan.dial_hz),
+        .geometry = std::string(plan.narrow ? "500 Hz" : "wide") +
+                    (plan.advance ? ", advance " + exact(*plan.advance) : "") +
+                    (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "") +
+                    (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "")};
 }
 
 // One point's row; its FER.
@@ -208,8 +211,12 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
     const std::string snr_text = exact(setup.snr_db);
     const std::string advance_text = exact(windowAdvance(setup));
     const std::string lock_text = exact(setup.lock_error);
+    // The frame's size is part of its setting: a shorter frame is another frame, never paired.
+    const std::string geometry_text =
+        std::string(plan.narrow ? "narrow" : "wide") +
+        (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "");
     outcomes.write({.rung = setup.rung.code.value,
-                    .geometry = plan.narrow ? "narrow" : "wide",
+                    .geometry = geometry_text.c_str(),
                     .channel = plan.fading,
                     .if_filter = labels.filter,
                     .dial_hz = labels.dial,

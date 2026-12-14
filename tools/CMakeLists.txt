@@ -83,6 +83,15 @@ ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 ofdm_fer_expect(refuses_pilot_spacing_1 2 ${usage} --rung 5 --snr-db 30 --frames 1
                 --pilot-spacing 1)
 ofdm_fer_expect(refuses_an_unknown_noise 2 ${usage} --rung 5 --snr-db 12 --noise measured)
+# --frame-cells: a whole number of bytes at every modulation (8 cells) up to phy's 2592; the row
+# names a shorter frame, and its frame decodes.
+ofdm_fer_expect(refuses_frame_cells_not_a_multiple_of_8 2 ${usage} --rung 5 --snr-db 30
+                --frame-cells 650)
+ofdm_fer_expect(refuses_frame_cells_past_production 2 ${usage} --rung 5 --snr-db 30
+                --frame-cells 2600)
+ofdm_fer_expect(refuses_frame_cells_under_8 2 ${usage} --rung 5 --snr-db 30 --frame-cells 0)
+ofdm_fer_expect(runs_a_shorter_frame 0 "\\| 500 Hz, 648 cells \\|[^\n]*\\| 1/1 \\|" --rung 13
+                --snr-db 40 --frames 1 --geometry narrow --frame-cells 648)
 # The IF filter: -6 dB edges with a 100 Hz transition, its skirts inside 0 Hz .. Nyquist.
 ofdm_fer_expect(refuses_a_reversed_filter 2 ${usage} --rung 5 --snr-db 12 --if-filter 2700,300)
 ofdm_fer_expect(refuses_a_filter_to_0_hz 2 ${usage} --rung 5 --snr-db 12 --if-filter 0,2700)
