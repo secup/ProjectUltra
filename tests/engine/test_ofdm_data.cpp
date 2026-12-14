@@ -135,9 +135,11 @@ ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
           d.window_base == 0 && d.move_epoch == 0);
 }
 
-// An ACK naming a rung whose block differs (a robust rung, another OFDM rate) cannot be obeyed: a
-// miss. One naming the call's rung, or none, answers the burst.
-ULTRA_TEST(anOfdmCallObeysOnlyItsBlocksRungs) {
+// An OFDM call obeys a command for another OFDM rung (M5 S3): its unacknowledged bytes are re-cut
+// at that rung's block in a new epoch, which the next burst's descriptor announces from its first
+// seq. A robust rung is across the crossing (M5 S6): a miss.
+ULTRA_TEST(anOfdmCallRecutsAtAnotherOfdmRung) {
+    constexpr RungCode kRung6{6};
     engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, fileOf(100000));
     link::ArqReceiver receiver;
     (void)sender.nextJob(0);
@@ -147,14 +149,31 @@ ULTRA_TEST(anOfdmCallObeysOnlyItsBlocksRungs) {
                            0));
     (void)sender.nextJob(0);
     (void)sender.sent(2400000, 0, 0.0);
-    CHECK(!sender.answered(ackEventOf(receiver.ack(RungCode{6}, wire::DriveAdvice::Hold), 2410000),
-                           0));
-    // Two unheard turns: a robust call would step down; this one holds its rung.
-    const std::optional<tx::TxJob> held = sender.nextJob(0);
-    CHECK(held.has_value() && held->rung == kRung5 && held->shape == tx::TxShape::OfdmBurst);
-    (void)sender.sent(3600000, 0, 0.0);
-    CHECK(sender.answered(ackEventOf(receiver.ack(kRung5, wire::DriveAdvice::Hold), 3610000), 0));
+    CHECK(sender.answered(ackEventOf(receiver.ack(kRung6, wire::DriveAdvice::Hold), 2410000), 0));
     CHECK(sender.base() == 1);
+    const std::optional<tx::TxJob> job = sender.nextJob(0);
+    CHECK(job.has_value() && job->rung == kRung6 && job->shape == tx::TxShape::OfdmBurst);
+    if (!job) return;
+    // Rung 6's frames, sealed at its block: the first carries seq 13 in epoch 1.
+    const fec::CodeSpec code = rx::ofdmDataCode(*rungOfCode(kRung6));
+    const std::optional<std::vector<std::uint8_t>> content =
+        decodeFrame(job->frames.front(), code, wire::dataKey(wire::pairKey(kA, kB), kSeq));
+    CHECK(content.has_value());
+    if (!content) return;
+    const std::optional<wire::DataFrame> frame = wire::parseData(*content);
+    CHECK(frame.has_value() && frame->header.seq == 13 && frame->header.move_epoch == 1);
+    const tx::TxFrame head{.modulation = Modulation::Qpsk,
+                           .air = job->descriptor_air,
+                           .air_bits = tx::kDescriptorAirBits};
+    const std::optional<std::vector<std::uint8_t>> descriptor = decodeFrame(
+        head, tx::ofdmDescriptorShape(engine::kDataOfdmGeometry).code, wire::pairKey(kA, kB));
+    CHECK(descriptor.has_value());
+    if (!descriptor) return;
+    const std::optional<wire::ControlFrame> parsed = wire::parseControl(*descriptor);
+    CHECK(parsed.has_value() && std::holds_alternative<wire::Descriptor>(parsed->body));
+    if (!parsed || !std::holds_alternative<wire::Descriptor>(parsed->body)) return;
+    const auto& d = std::get<wire::Descriptor>(parsed->body);
+    CHECK(d.rung == kRung6 && d.window_base == 13 && d.move_epoch == 1);
 }
 
 // The receiver takes an OFDM member's block as data, and expects no robust burst on an OFDM call.

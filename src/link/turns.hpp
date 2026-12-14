@@ -39,12 +39,19 @@ struct PeerTiming {
 // at this rung (Codex on #137: a receiver that misnames the rung never reaches the sender).
 inline constexpr int kUnheardTurnsToStepDown = 2;
 
-// A call's data rungs as the sender may run them: `first`, its first burst's, and `floor`, the
-// slowest rung the call's frames fit at, where unheard turns stop stepping down (rung 1 on a
-// robust call; an OFDM call's own rung until frames can be re-cut, M5 S2).
+// A rung's frame capacity: the stream bytes one of its DATA frames carries (the engine's, from
+// the rung's block).
+using CapacityRule = std::function<std::size_t(RungCode)>;
+
+// A call's data rungs as the sender may run them: `first`, its first burst's, and `floor`, where
+// unheard turns stop stepping down (rung 1 on a robust call, the lowest OFDM rung on an OFDM call:
+// the step to rung 3 is a waveform crossing). `capacity`, if set, re-cuts the unacknowledged bytes
+// at a change between rungs of different capacities (ArqSender::recut); unset, every rung carries
+// the same frames.
 struct SenderRungs {
     RungCode first;
     RungCode floor{1};
+    CapacityRule capacity;
 };
 
 class SenderTurns {
@@ -80,10 +87,12 @@ class SenderTurns {
     // word, whose air ended at `ack_end`; a word that cannot answer the burst (ArqSender::onAck
     // refuses it: an impossible group, another epoch) counts as a miss, its sender free past its
     // end, and its command is not obeyed. An applied word's command that differs from the rung
-    // moves the next burst to it, flips the mark and resizes the window. Two windows in a row
-    // with no usable word, or with one commanding the sender's own rung (the receiver never saw
-    // its last flip), step the sender down one rung on its own, to rung 1 at the lowest
-    // (kUnheardTurnsToStepDown): only a fault no command can reach. `missed`: none decoded
+    // moves the next burst to it, re-cuts if its capacity differs, flips the mark (not between
+    // OFDM rungs: their descriptor names the rung) and resizes the window; a re-cut refused
+    // (the span or epoch bound) keeps the rung. Two windows in a row with no usable word, or with
+    // one commanding the sender's own rung (the receiver never saw its last flip), step the
+    // sender down one rung on its own, to the floor at the lowest (kUnheardTurnsToStepDown): only
+    // a fault no command can reach. `missed`: none decoded
     // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
     // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that
     // shows the peer is in this call and heard it (the link-lost timer's evidence; Codex on #141).
@@ -91,13 +100,15 @@ class SenderTurns {
     void missed(SampleTime ack_samples);
 
    private:
-    void changeRung(RungCode rung);
+    // False (nothing changes) if the re-cut it needs is refused.
+    bool changeRung(RungCode rung);
     void unheard();
 
     ArqSender& arq_;
     PeerTiming timing_;
     RungCode rung_;
     RungCode floor_;
+    CapacityRule capacity_;
     bool mark_ = false;
     int unheard_ = 0;  // windows in a row with no usable answer
     WindowRule window_for_;

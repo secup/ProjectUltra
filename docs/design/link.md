@@ -534,6 +534,19 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   OFDM rung to rung 3. Up-crossings are on probation as in v1: the first missing ACK at the new
   waveform steps the sender back, which the step-down rule already does after two; whether one
   is better is measured on the gate, not assumed.
+- **Built (M5 S3).** `ArqSender::recut` (the span and epoch bounds; abandoned seqs; an ACK read
+  in the epoch it names, `ArqSender::onAck`), `ArqReceiver::adopt` and `receiveIn` (adoption
+  once per epoch, one staged epoch of at most `W` frames), and `SenderTurns`' capacity rule: a
+  command or a step-down between rungs of different capacities re-cuts, a refused re-cut keeps
+  the rung, and the mark flips only at a change touching a robust rung. On an OFDM call the
+  sender steps down on its own to rung 4 and no further: the step to rung 3 is the crossing
+  (M5 S6). The engine's sender cuts each burst at its own rung's block and its descriptor
+  carries the newest epoch and its first seq; the receiver adopts from each decoded descriptor,
+  takes a member's block from its shape, and a decoded descriptor proves the burst's rung. The
+  tests: `tests/link/test_arq_epochs.cpp` (Codex's ARQ-boundary table, across the wrap),
+  `tests/link/test_step_down.cpp` (the OFDM step-down and a refused re-cut) and
+  `tests/engine/test_station_ofdm_recut.cpp` (two ACKs lost end to end: the sender steps from
+  8PSK to QPSK, B adopts the epoch and the file arrives exactly once).
 
 ### v1, kept and dropped
 
