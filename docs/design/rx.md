@@ -779,6 +779,301 @@ evidence: phy.md's paired table, measured on #155's branch at 93d0f16b914f1e36b6
 residuals and 0 only with the LTS reading of 1600 wideband, 0 and 1 of 600 at 500 Hz. Its
 commands, seeds and paired counts are phy.md's, kept with that result.
 
+### Historical C96 nominal-stride evidence for the OFDM clock
+
+The wideband measurements here used a 96-sample CP, zero FFT advance and
+1120 samples per symbol. The 500 Hz reference used a 192-sample CP, 48
+samples of advance and 2240 samples per symbol. The receiver kept its
+nominal stride unless a control explicitly changed it. The measurements
+describe those windows only. Repeat the comparison after any change of
+prefix or advance. The pilot fit remains an experiment. No cold correction
+or certified session update follows from it.
+
+A slow receive card makes nominal slicing late. For a transmit symbol of L
+samples including its CP and true ratio ρ, step 2's origin and the CP start
+at symbol m have a first-order clock error
+
+    (A + m L) (ρ_hat − ρ),  A = 1.5 D − T/2
+
+in receive samples, with D the sweep spacing and T the sweep duration.
+This is the [chirp clock model](sync.md#clock-bias-in-chirp-cfo-and-timing)
+used in step 2. The sweep centres shift the detector start by
+`(D + T) (ρ − 1) / 2`. Subtracting that bias from two stretched spacings
+gives A. Using 1.5 D in place of A leaves a late error of 2.40 samples
+wideband and 4.80 at 500 Hz at +200 ppm, even with the correct stride.
+Take m = 0 at the first LTS. A is 31200 wideband and 55200 at 500 Hz. With
+a 2592-data-cell job the total lengths are 59360 and 338240 samples (53 and
+151 symbols). At −200 ppm and ρ_hat = 1 the clock contribution at the frame
+end is +18.112 and +78.688 samples. At +200 ppm both signs reverse. The
+FFT in the experiment used the nominal CP length, adding C(1−ρ) to the body error.
+Keep detector error, propagation and whole-sample placement separate.
+
+**Clock-only pilot.** AWGN, rung 13, PEP dB, +7.3 Hz, TX peak control
+2.1 with four passes. Both reads use the same recording, strongest detection,
+chirp CFO and frame reader. Compare nominal timing with step 2's origin and
+stride at the true ratio. These are simulated changes in the fitted 50% FER
+point in dB, nominal minus exact ratio. Positive means nominal costs SNR.
+The control still has the chirp's own timing error. No session estimator or
+fading is involved. These measurements isolate timing within the sync cost.
+
+| Receive ppm | Wide UpDown | Wide DownUp | 500 Hz UpDown | 500 Hz DownUp |
+| ---: | ---: | ---: | ---: | ---: |
+| −200 | +3.800 | +3.547 | +0.341 | +0.381 |
+| −100 | +0.941 | +0.900 | −0.028 | +0.014 |
+| −50 | +0.290 | +0.306 | +0.014 | −0.014 |
+| −25 | +0.166 | +0.198 | 0.000 | −0.003 |
+| +25 | −0.052 | −0.066 | +0.034 | +0.020 |
+| +50 | −0.099 | −0.058 | 0.000 | −0.011 |
+| +100 | −0.171 | −0.136 | −0.039 | −0.011 |
+| +200 | −0.198 | −0.218 | −0.042 | −0.034 |
+
+Windows Release on the frame reader at `849be4a1` with TX at `48c357fe`.
+Consecutive seeds from 4001, 32 per SNR except 40 for 500 Hz at ±200 ppm.
+Pool adjacent decreasing success fractions, interpolate in dB and resample
+whole seed histories together 10000 times, retaining censored draws.
+The PEP levels are 23.2 to 24.4 by 0.3 wide, 16.15 to 17.15 by 0.25 narrow.
+Wide exceptions are 23.3 to 25.3 by 0.5 at −100, 23.3, 23.8, 24.3, 26, 27,
+28, 29 at −200 and 23.15 to 24.35 by 0.3 at +200. Narrow at ±200 uses
+16.25 to 17.25 by 0.25.
+
+Refining wideband over 23.3 to 24.3 by 0.25 with 96 seeds, the shifts
+at −15, −20 and −25 ppm were 0.041, 0.095 and 0.150 UpDown and 0.044,
+0.106 and 0.160 DownUp. At −20 ppm the paired one-sided 95% upper
+estimates were 0.132 and 0.146 dB. At 500 Hz over 16.25 to 17.25 by 0.25
+with 64 seeds, −125, −145 and −165 ppm gave 0.044, 0.094 and 0.121
+UpDown and 0.083, 0.109 and 0.153 DownUp. At −145 ppm the upper
+estimates were 0.137 and 0.154 dB.
+
+The local increases per 10 ppm of slower clock over those brackets are
+about 0.11 dB wide and 0.019 or 0.017 dB narrow. A +0.1 dB cost appears
+near −20 ppm wide and −145 ppm narrow. No tested positive offset reached
+that cost. The wide improvement exceeds 0.1 dB at +100 ppm. A fast clock
+moves the nominal window into the clean CP on AWGN. This asymmetric result
+cannot set an advance on fading or a hard threshold for applying drift.
+
+**Experimental pilot measurement.** Freeze the certified ratio at acquisition
+when available. Use it in both step 2's origin and stride `ρ_hat L`. A robust
+handshake can supply it. A single burst with too little timing history cannot.
+With no certificate, read pilots first on the nominal grid at the chirp's
+CFO over the prefix shared by all candidates. Retain even imperfect windows
+in this experiment. A d-sample overrun admits about d/N of a neighbour's
+energy (18/1024 is −17.6 dB). Random neighbouring data has zero mean, but
+lost samples, correlated pilots and frequency-selective fading need not
+leave the slope unbiased. Measure the bias before adding any special grid.
+Decide on one ratio and re-slice at most once for the reader.
+The experiment keeps a frame estimate local. The chirp meter stays at its
+measured coordinate. For M5 evaluate one frozen ratio for the entire burst.
+
+The known pilot signs and positions in `phy::knownCell` and `isPilot`
+depend only on carrier and data symbol for a geometry. Divide out the signs.
+Use the front end's fractional phase correction for each analysis FFT.
+Let k be the carrier index relative to the centre, s the data symbol index
+and ρ₀ the ratio used for analysis. For a static channel, small fractional
+rate error and clean windows, the pilot phases obey, to first order,
+
+    φ(s,k) = a(s) + b(k) + β s k + noise   modulo 2π
+    β = (2π L/N) (ρ₀/ρ − 1)
+    ρ_hat = ρ₀ / (1 + β_hat N/(2π L))
+
+A late FFT rotates the higher bins forward. Common phase per symbol a(s)
+absorbs CFO and the centre carrier's rotation. The static phase per carrier
+b(k) absorbs initial timing and the channel. This removes common rotation
+only. CFO leakage between bins still costs SNR.
+
+For spacing d, the pilots form complete rectangles within each residue
+`carrier % d = s % d`. For each carrier, multiply a pilot by
+the conjugate of the one d symbols earlier. Remove the phase of the sum of
+these products across that symbol's pilots and integrate the principal
+angles over time within each residue. This subtracts one common phase per
+row, which the fit removes anyway. Check the four-corner difference across
+s and s+d and two carriers. Its clock term is β d Δk. With ρ₀ = 1 and
+±200 ppm its magnitude stays below 0.617 rad wideband and 0.149 at 500 Hz.
+Use the complex products to cancel the nuisance phases **before** unwrapping.
+Fit the corrected observations jointly, rejecting ambiguous wraps. Adjacent
+differences share pilots. Counting them as independent would understate
+uncertainty.
+
+**Predicted precision.** For complete rectangles and equal high pilot SNR γ
+in linear units, independent circular noise gives phase variance 1/(2γ).
+Removing row and column means leaves the interaction column
+`x = (s − mean_s)(k − mean_k)`, means within each residue. It is orthogonal
+to all row and column offsets. Thus β_hat is `sum(x φ) / sum(x²)` on a
+consistent unwrap. With ρ₀ near 1, the standard deviation in ppm is
+
+    10^6 N / (2π L sqrt(2 γ sum(x²)))
+
+For n consecutive members of a residue the sum of squared deviations is
+`d² n (n² − 1) / 12`. Multiply the symbol and carrier sums for each
+rectangle and add over residues. For unequal noise use weighted least
+squares projecting out the same offsets, with a rank check and covariance
+for the retained samples. Missing pilots can destroy identifiability.
+
+| Geometry | Clean data symbols | sum(x²) | SD at 15 dB, ppm | Frame-end RMS, samples |
+| --- | ---: | ---: | ---: | ---: |
+| Wide | 32 | 5447680 | 7.84 | 0.710 |
+| Wide | 51 | 24485888 | 3.70 | 0.335 |
+| 500 Hz | 72 | 3891888 | 9.27 | 3.649 |
+| 500 Hz | 149 | 34992000 | 3.09 | 1.217 |
+
+The last column is the clock contribution after one re-slice at either
+±200 ppm endpoint, using the full job length in the first equation.
+Scale both error columns by `10^((15 − pilot SNR in dB)/20)`. These are
+static-channel predictions conditional on clean observations. They exclude
+selection, clipping, intercarrier leakage, fading and the chirp's own error.
+
+**First-pass measurement.** Diagnostic on the same simulator and rung
+as the clock-only pilot, 25 dB PEP wide and 18 dB at 500 Hz. Seeds 6101 to
+6132 each give both orders with the same path and noise draws. Each recording
+is resampled for all seven offsets. Use the strongest detection's nominal
+origin, stride, CFO and the advances stated above. Take all 51 or 149 data symbols.
+Divide out the pilot signs, remove the common differential phase, integrate
+as above and apply the unweighted fit. No rejection, trimming or clipping.
+The table gives observed mean error / sample standard deviation in ppm.
+Each cell contains 64 observations on 32 independent seeds. The mean is a
+sample estimate of bias. Both orders can share the same fading error.
+
+| Channel | −200 ppm | −50 | −20 | 0 | +20 | +50 | +200 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wide AWGN | 0.2/3.0 | -0.3/2.9 | -0.5/2.9 | -0.5/2.9 | -0.6/2.9 | -0.7/2.9 | -0.5/2.9 |
+| Wide Good | 8.2/25.5 | 3.2/20.3 | 3.8/17.3 | 2.6/15.9 | 2.6/15.7 | 2.9/15.8 | -1.9/11.7 |
+| Wide Moderate | 15.0/45.7 | 4.0/43.2 | 4.3/43.0 | 4.0/42.8 | 4.4/42.5 | 1.7/41.1 | -3.6/42.7 |
+| Wide Poor | 21.3/39.6 | 3.8/36.6 | 1.2/34.8 | -2.6/35.1 | -3.9/33.7 | -6.1/35.3 | -25.6/44.0 |
+| 500 Hz AWGN | 0.4/2.8 | -0.5/2.4 | -0.6/2.4 | -0.6/2.4 | -0.7/2.3 | -0.6/2.3 | -0.2/2.2 |
+| 500 Hz Good | -44.6/116.2 | -53.6/115.7 | -54.0/121.1 | -50.9/117.3 | -54.5/119.7 | -54.5/120.3 | -45.2/106.3 |
+| 500 Hz Moderate | 53.9/310.7 | 26.9/319.5 | 19.6/316.8 | 15.8/320.1 | 19.6/320.4 | 15.7/320.3 | 2.7/325.7 |
+| 500 Hz Poor | 45.3/313.3 | 4.8/312.6 | -10.5/300.8 | -15.2/303.7 | -21.4/302.9 | -31.1/300.3 | -56.6/313.5 |
+
+Propagating the measured rate errors through the origin and stride gives
+the following RMS clock residuals at the frame end, in samples at −200 and
++200 ppm respectively. Wideband gives 0.27/0.27 on AWGN, 2.41/1.07 on
+Good, 4.32/3.85 on Moderate and 4.05/4.58 on Poor. At 500 Hz the results
+are 1.11/0.88, 48.62/45.15, 123.13/127.14 and 123.58/124.39. These are
+computed timing residuals for applying every estimate. Decoding performance
+after re-slicing remains unmeasured. On narrow Moderate and Poor this would exceed
+even the cold clock's 78.69 samples of error.
+
+As an interference control, change only the analysis advance to C/2 on
+the same frames. At zero ppm the wide standard deviations become 2.94,
+18.89, 40.31 and 52.60 ppm in the same channel order. Narrow gives 2.18,
+105.26, 323.84 and 306.98. The early grid offers no consistent remedy.
+There are only three or four pilots per narrow symbol and a 280 ms
+revisit. Changes of channel phase and cycle slips can dominate thermal
+noise. These data rule out applying every raw estimate. The nominal grid
+is the first experiment. No clock estimate from this fit is certified.
+
+**Fallback experiment only.** If measured bias from intersymbol interference
+warrants an earlier analysis prefix, verify its overlap margin. Let [l,u]
+bound the predicted body's error across the prefix from
+the allowed clock interval and the arrival fit. For path span at most τ and
+minimum ratio ρ_min, sufficient bounds on the analysis advance b are
+
+    u + max(0, N (1 − ρ_min)) ≤ b ≤ l + C ρ_min − τ − 1
+
+where N is the FFT length. The left side reserves room for the FFT ending
+late on a shorter symbol. The right allows for rounding its start down.
+Use the midpoint when feasible. Shorten the prefix if needed. Use only
+received evidence for timing and span. With no credible bounds, abstain.
+It replaces the nominal analysis grid. The decoder's fixed advance stays
+unchanged. With 96 samples of delay and a wideband CP of 96, no uncertain
+interval is guaranteed clean. Even the first nominal window can already be
+late. Report Poor separately, including guard failures.
+
+**When to abstain.** Reject unsupported or conflicting phase wraps, a
+rank-deficient or poorly conditioned fit, too few usable pilots, a deep
+fade across the band, and estimates inconsistent across disjoint pilot
+groups. Calibrate uncertainty on independent fading trials before use.
+For a single non-dispersive ray a delay rate τ′ gives Doppler −f_RF τ′.
+One hertz at 3 MHz corresponds to 0.33 ppm. Common Doppler phase cancels.
+A change in the relative gains of several rays can still move the phase
+slope much faster, even at fixed delays. Near a spectral null the phase
+can wind by a full turn. Treat this as a clock measurement with a calibrated
+variance and a possible channel bias. At M5 it may be an input to the
+session tracker, which retains authority over certification.
+Reject a detected cycle slip outright. Increasing the
+variance of a phase assigned to the wrong turn does not make it unbiased.
+
+**Shrinkage diagnostic.** Reuse the 3584 first-pass cases above. Estimate
+a frame's uncertainty by leaving out each pilot residue in turn. If e_j
+is the rate in ppm without residue j and e_bar their mean, the delete-one
+jackknife gives `σ_m² = (d−1)/d × sum((e_j − e_bar)²)`. This keeps repeated
+observations of a carrier together. A bias shared by several residues may
+have little effect on that scatter.
+
+For an unbiased measurement independent of a zero-mean clock prior, the
+linear least-squares estimate is
+
+    ε_hat = ε_meas × σ_p² / (σ_p² + σ_m²)
+
+Use σ_p = 50 ppm as a sensitivity assumption. No device population was
+measured. Run the reader again on the same input, adjusting both the origin
+and stride by this estimate and leaving the CFO and advance alone. For this
+diagnostic test the formula without a slip veto so failures remain visible.
+As a separate control weight each carrier's phase slope by its mean received
+pilot power, centring carrier indices by those weights within each residue.
+This approximates inverse phase variance in a static channel at high SNR.
+
+Each row pools seven offsets, both orders and 32 seeds. The two error columns
+show mean / SD in ppm. Compare RMS predicted σ_m with the raw measurement's
+RMS error. Coverage counts errors within ±1.96 σ_m. The last column shows
+correct blocks at nominal timing, then gains and losses from shrinkage
+of the unweighted reading, out of 448 trials. No wrong accepts occurred.
+
+| Channel | Raw | Weighted | Predicted / actual RMS | Coverage | Correct + gains − losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wide AWGN | −0.41/2.93 | −0.37/2.95 | 3.19/2.96 | 95.1% | 384 + 64 − 0 |
+| Wide Good | 3.06/18.02 | 1.58/11.10 | 18.45/18.26 | 91.1% | 122 + 4 − 0 |
+| Wide Moderate | 4.25/43.01 | 2.84/31.25 | 33.93/43.18 | 67.4% | 74 + 11 − 4 |
+| Wide Poor | −1.68/39.11 | −1.01/37.06 | 44.94/39.11 | 92.9% | 38 + 11 − 0 |
+| 500 Hz AWGN | −0.41/2.42 | −0.39/2.41 | 2.39/2.45 | 86.4% | 447 + 1 − 0 |
+| 500 Hz Good | −51.04/116.03 | −48.85/113.28 | 53.90/126.64 | 22.1% | 156 + 10 − 0 |
+| 500 Hz Moderate | 22.02/317.29 | 25.00/312.05 | 101.85/317.70 | 35.3% | 82 + 5 − 8 |
+| 500 Hz Poor | −12.10/306.13 | −19.30/308.61 | 143.54/306.02 | 49.6% | 6 + 0 − 0 |
+
+At zero drift on Moderate, wide decoded the same 11/64 with both reads.
+At 500 Hz nominal decoded 13/64 and shrinkage 12/64 with one loss.
+The weighting reduces wide Good and Moderate scatter without establishing
+calibration. The small number of successes on narrow Poor leaves little
+power to detect further harm. The repeats share fades. These single-level
+paired counts cannot establish an FER crossing or a gate verdict.
+
+Keep nominal timing when cold at 500 Hz. A cold wideband estimate needs
+validated uncertainty and a paired benefit over the selected fixed window
+before adoption. Neither raw nor shrunk readings here qualify as certified
+session clock updates.
+
+Changing path weights can move the phase slope across many carriers in
+the same direction while the first and last path delays remain fixed.
+Adding a common error to every e_j cancels exactly in e_j − e_bar. Even
+a small jackknife variance can therefore accompany a large clock error.
+On 500 Hz Moderate the RMS error was 3.12 times the predicted RMS.
+The implied mean-square factor of about 9.7 is specific to this sample.
+
+For M5, validate the tracker on held-out sequences with a fixed card
+ratio and evolving fades. Estimate the error shared within a frame and
+its correlation between frames before setting the measurement variance.
+Count closely spaced reads of the same fade as correlated. Check coverage
+and decoded frames against nominal timing and a certified session ratio.
+Abstain on a cycle slip.
+
+**Cost and tests for a future experiment.** Use no more data than the shortest candidate
+permits. Retain the input until the decision. With P analysis symbols and
+M symbols in the longest candidate the budget becomes P + 2M FFTs plus
+a bounded fit over the pilots. There are still at most two FEC attempts per
+candidate. Recompute the LTS on the chosen grid. Reuse its FFTs whenever the CFO matches.
+The bound is 3M FFTs for one full extra pass, with the same 2M bound on
+the certified path. No iterative timing search. Count buffering, CPU, lookahead and missed
+deadlines explicitly. Preserve step 6's publication deadlines.
+
+Run the sync cost twice against the same handed control, once cold with
+the estimator and once with a certified session ratio. Report an exact-ratio
+control separately. Include both orders, both geometries, ±200 ppm and the
+near-zero region on AWGN, Good, Moderate and Poor. Measure applied and
+abstained cases, residual start and end error, wrong accepts and paired
+50% shifts. Use the same gate, including all misses. Exercise a common CFO,
+a static phase slope, a moving delay, fades, missing pilot groups and
+opposite rate signs. Mutants leaving origin or stride nominal, reversing
+the slope sign or double-counting the phase correction must be detected.
+
 ## The tone ACK receiver (M3)
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
