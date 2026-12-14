@@ -1,0 +1,75 @@
+#include "tx/ofdm_burst.hpp"
+
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
+#include "sync/chirp.hpp"
+#include "tx/band_filter.hpp"
+#include "tx/clip_rule.hpp"
+#include "tx/ofdm_air.hpp"
+
+namespace ultra::tx {
+
+namespace {
+
+// The geometry's held band's taps, designed once per geometry.
+const std::vector<float>& heldTaps(const phy::OfdmGeometry& geometry) {
+    static const std::vector<float> wide =
+        bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm)))
+            .value_or(std::vector<float>{});
+    static const std::vector<float> narrow =
+        bandFilterTaps(ofdmBand(phy::kNarrowOfdm, sync::ofdmChirp(phy::kNarrowOfdm)))
+            .value_or(std::vector<float>{});
+    assert(geometry == phy::kWideOfdm || geometry == phy::kNarrowOfdm);
+    return geometry == phy::kNarrowOfdm ? narrow : wide;
+}
+
+// The key-down of member 0 as assembleMembers takes a member: its "frame" is the chirp and the
+// frame together, its references the chirp and the LTS pair (both never cut below the PEP).
+OfdmFrameOnAir headOf(OfdmKeyDown key_down, std::size_t lts_samples) {
+    const std::size_t anchor = key_down.frame_start - key_down.chirp_start;
+    return {.samples = std::move(key_down.samples),
+            .frame_start = key_down.chirp_start,
+            .frame_samples = anchor + key_down.frame_samples,
+            .lts_samples = anchor + lts_samples};
+}
+
+}  // namespace
+
+OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members) {
+    const std::size_t half = (heldTaps(member.geometry).size() - 1) / 2;
+    const sync::OfdmBurstPlaces places = sync::ofdmBurstPlaces(member, members, 0);
+    return {.places = places, .lead = half, .total = half + places.end() + half};
+}
+
+OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
+                    std::span<const std::vector<std::uint8_t>> airs, sync::ChirpOrder order,
+                    double peak) {
+    assert(!airs.empty());
+    const phy::OfdmGeometry& geometry = tables.shape.geometry;
+    const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);
+    assert(clip);
+    const OfdmAirSettings settings{.peak = peak,
+                                   .control = {.clip_ratio = clip->clip_ratio,
+                                               .iterations = kClipPasses,
+                                               .unit_data_gain = true},
+                                   .taps = heldTaps(geometry),
+                                   .final_limit = clip->limit};
+    const std::size_t lts = phy::kLtsSymbols * phy::symbolSamples(geometry);
+    std::vector<OfdmFrameOnAir> members;
+    members.reserve(airs.size());
+    members.push_back(headOf(ofdmKeyDown(tables, airs[0], order, settings), lts));
+    for (std::size_t k = 1; k < airs.size(); ++k)
+        members.push_back(ofdmFrameOnAir(tables, airs[k], settings));
+    OfdmMembers joined = assembleMembers(members, peak, settings.taps);
+    return {.samples = std::move(joined.samples),
+            .layout = ofdmBurstLayout(tables.shape, airs.size())};
+}
+
+}  // namespace ultra::tx

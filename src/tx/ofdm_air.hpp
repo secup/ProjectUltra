@@ -28,9 +28,6 @@ struct OfdmKeyDown {
     double chirp_amplitude;      // the chirp's plateau after G, over the peak
 };
 
-// The chirp of a frame's geometry: the wideband one, or the 500 Hz one.
-const sync::ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry);
-
 // The analytic envelope of real audio, read kEnvelopeOversample times oversampled: sample i of the
 // audio at index kEnvelopeOversample * i.
 inline constexpr std::size_t kEnvelopeOversample = 4;

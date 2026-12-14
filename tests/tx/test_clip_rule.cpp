@@ -13,6 +13,7 @@
 #include "ofdm_awgn_thresholds.hpp"
 #include "phy/constellation.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
@@ -79,7 +80,7 @@ bool bandKept(const phy::OfdmGeometry& g, const BandChoice& band, const char* na
               std::size_t rungs) {
     const double held_t = ofdmBandTransitionHz(g);
     std::printf("%s held T %.0f Hz: %zu taps\n", name, held_t,
-                bandFilterTaps(ofdmBand(g, ofdmChirp(g), held_t))
+                bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g), held_t))
                     .value_or(std::vector<float>{})
                     .size());
     double least_sum = std::numeric_limits<double>::infinity();
@@ -112,10 +113,11 @@ bool clipKept(const phy::OfdmGeometry& g, const RungThreshold& threshold, const 
     for (const ClipEffect& effect : effects)
         if (effect.clip_ratio == held->clip_ratio && effect.limit == held->limit)
             held_mask = effect.mask_dbc;
-    std::printf("%s rung %u at T %.0f: held C %.1f L %.1f needs %.3f dB (frame alone %.1f dBc, "
-                "power-averaged over the measuring frames), the rule's C %.1f L %.1f %.3f\n",
-                name, threshold.rung.value, held_t, held->clip_ratio, held->limit, held_db,
-                held_mask, choice.clip_ratio, choice.limit, choice.least_db);
+    std::printf(
+        "%s rung %u at T %.0f: held C %.1f L %.1f needs %.3f dB (frame alone %.1f dBc, "
+        "power-averaged over the measuring frames), the rule's C %.1f L %.1f %.3f\n",
+        name, threshold.rung.value, held_t, held->clip_ratio, held->limit, held_db, held_mask,
+        choice.clip_ratio, choice.limit, choice.least_db);
     return held_db - choice.least_db <= kPickToleranceDb;
 }
 

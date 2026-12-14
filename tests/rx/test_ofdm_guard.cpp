@@ -12,6 +12,7 @@
 #include "check.hpp"
 #include "dsp/analytic.hpp"
 #include "phy/ofdm_rx.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
 
@@ -74,7 +75,7 @@ double error(phy::OfdmFrontEnd& front, const Recording& recording, const phy::Of
 ULTRA_TEST(theWideGuardBoundsLeakageAtBothEndsOfTheDesignDelay) {
     const auto& g = phy::kWideOfdm;
     constexpr std::size_t kGuard = phy::centredAdvance(phy::kWideOfdm);
-    const auto band = tx::bandFilterTaps(tx::ofdmBand(g, tx::ofdmChirp(g)));
+    const auto band = tx::bandFilterTaps(tx::ofdmBand(g, sync::ofdmChirp(g)));
     CHECK(band.has_value());
     if (!band) return;
     const auto analytic = dsp::analyticTaps(kDesign, kSampleRateHz);

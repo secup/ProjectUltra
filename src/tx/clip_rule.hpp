@@ -71,7 +71,7 @@ struct ClipEffect {
 // payloads: the fewest whose pick's need sits within kPickToleranceDb of the best pair's over
 // independent seeds (docs/design/tx.md, The clip ratio). A wideband frame is about 53 symbols, a
 // 500 Hz one about 151, and the need's spread over payloads is the frame's peaks'.
-inline constexpr std::size_t kFrameDataCells = 2592;
+inline constexpr std::size_t kFrameDataCells = phy::kOfdmMemberCells;
 std::size_t measureFrames(const phy::OfdmGeometry& geometry);
 
 // How far a pick's need may sit above the best pair's: the surface is flat near its optimum

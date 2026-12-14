@@ -15,6 +15,7 @@
 #include "dsp/analytic.hpp"
 #include "ofdm_frames.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
 #include "tx/band_filter.hpp"
@@ -88,7 +89,7 @@ ULTRA_TEST(peakControlKeepsPilotsExactAndUnitDataGainPerSymbol) {
 ULTRA_TEST(aKeyDownPeaksAtThePepWithItsChirp) {
     const phy::OfdmGeometry& g = phy::kWideOfdm;
     const BuiltFrame frame = builtFrame(g, Modulation::Qam16);
-    const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+    const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
     CHECK(taps.has_value());
     if (!taps) return;
     constexpr double kPep = 0.5;
@@ -168,7 +169,7 @@ void checkChirpLevel(const phy::OfdmGeometry& g, sync::ChirpOrder order,
                          {.start = static_cast<double>(key_down.chirp_start + rx.delay),
                           .cfo_hz = 0.0,
                           .order = order},
-                         ofdmChirp(g), 0.0);
+                         sync::ofdmChirp(g), 0.0);
     CHECK_NEAR(power / (plateau * plateau), 1.0, 4e-3);
     // Codex on 862073ab: the chirp's level against the PEP itself, not only against the reported
     // plateau. The chirp sets the key-down's peak (its own filtered overshoot where each sweep
@@ -197,7 +198,7 @@ void checkLayout(const phy::OfdmGeometry& g, sync::ChirpOrder order,
     // after each sweep included, then the frame, then the filter's tail.
     const std::size_t half = taps.size() / 2;
     const std::size_t chirp = g == phy::kNarrowOfdm ? 105600 : 57600;
-    CHECK(sync::dualChirp(ofdmChirp(g), 1.0, order).size() == chirp);
+    CHECK(sync::dualChirp(sync::ofdmChirp(g), 1.0, order).size() == chirp);
     CHECK(key_down.chirp_start == half);
     CHECK(key_down.frame_start == half + chirp);
     CHECK(key_down.frame_samples == frame.samples.size());
@@ -230,7 +231,8 @@ void checkLayout(const phy::OfdmGeometry& g, sync::ChirpOrder order,
 // the filter alone gives it: the limit never cuts it, and tx places it by its filtered crest.
 ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
         CHECK(taps.has_value());
         if (!taps) continue;
         for (const Rung& rung : kRungs) {
@@ -262,7 +264,8 @@ ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
 // waveform, and the chirp's level as sync reads it; both geometries, both orders.
 ULTRA_TEST(aKeyDownLaysOutItsChirpAndFrameExactly) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
         CHECK(taps.has_value());
         if (!taps) continue;
         for (const sync::ChirpOrder order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp})

@@ -32,8 +32,8 @@ enum class NoiseSource : std::uint8_t {
 // The source's name on the command line and in the table.
 const char* noiseName(NoiseSource source);
 
-// phy's production frame: 2592 data cells (airBitsOf).
-inline constexpr std::size_t kProductionCells = 2592;
+// phy's production frame: phy::kOfdmMemberCells data cells (rx::ofdmDataCode).
+inline constexpr std::size_t kProductionCells = phy::kOfdmMemberCells;
 
 struct FrameSetup {
     phy::OfdmGeometry geometry;
@@ -63,9 +63,6 @@ double windowAdvance(const FrameSetup& setup);
 // (QPSK 8 x 648 air bits, 8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24); --frame-cells another count
 // (a tool-only comparison: phy's 2592 stays production). The information is the rate's share in
 // whole bytes.
-std::size_t airBitsOf(const Rung& rung, std::size_t cells = kProductionCells);
-std::size_t infoBitsOf(const Rung& rung, std::size_t cells = kProductionCells);
-
 struct FrameResult {
     bool decoded;
     int iterations;

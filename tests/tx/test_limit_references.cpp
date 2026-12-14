@@ -19,6 +19,7 @@
 #include "ofdm_awgn_thresholds.hpp"
 #include "ofdm_frames.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
@@ -73,7 +74,7 @@ double spanChange(const std::vector<float>& a, const std::vector<float>& b, Samp
 // counterexample on #201).
 ULTRA_TEST(theLimiterNeverCorrectsAReferenceBelowTheLevel) {
     const std::optional<std::vector<float>> taps =
-        bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm)));
+        bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm)));
     CHECK(taps.has_value());
     if (!taps) return;
     constexpr std::size_t kLength = 48000;
@@ -132,7 +133,7 @@ ULTRA_TEST(aCorrectionNeverPushesASampleOut) {
 // does); it catches an overshoot the run's local peak missed.
 ULTRA_TEST(aSpillMarkedReferenceIsNeverPushedOut) {
     const std::optional<std::vector<float>> taps =
-        bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm)));
+        bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm)));
     CHECK(taps.has_value());
     if (!taps) return;
     constexpr std::size_t kLength = 24000;
@@ -371,7 +372,8 @@ LtsReading worstLtsReading(const phy::OfdmGeometry& g, std::span<const float> ta
 // receiver's LTS + pilot fusion verifies it (tx.md, The clip ratio).
 ULTRA_TEST(theFinalLimitLeavesTheLtsReading) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
         CHECK(taps.has_value());
         if (!taps) continue;
         const LtsReading worst = worstLtsReading(g, *taps);

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/splitmix64.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_need.hpp"
 #include "tx/ofdm_air.hpp"
@@ -156,7 +157,7 @@ std::vector<ClipEffect> measureEffects(const phy::OfdmGeometry& geometry, RungCo
     assert(shape);
     const phy::OfdmTables tables = phy::ofdmTables(*shape);
     const std::optional<std::vector<float>> taps =
-        bandFilterTaps(ofdmBand(geometry, ofdmChirp(geometry), transition_hz));
+        bandFilterTaps(ofdmBand(geometry, sync::ofdmChirp(geometry), transition_hz));
     assert(taps);
     const MeasuringFrame m{.geometry = geometry, .tables = tables, .taps = *taps};
     std::vector<ClipEffect> effects;

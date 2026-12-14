@@ -15,10 +15,12 @@
 #include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
 #include "phy/constellation.hpp"
+#include "rx/data_shape.hpp"
 #include "sim/card.hpp"
 #include "sim/noise.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
@@ -82,28 +84,18 @@ std::vector<double> filterPower(const FrameSetup& setup) {
 
 }  // namespace
 
-std::size_t airBitsOf(const Rung& rung, std::size_t cells) {
-    return cells * static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
-}
-
-std::size_t infoBitsOf(const Rung& rung, std::size_t cells) {
-    const std::size_t bytes =
-        airBitsOf(rung, cells) * rung.rate.numerator / rung.rate.denominator / 8;
-    return bytes * 8;
-}
-
 phy::OfdmShape FrameSetup::shape() const {
     return {.geometry = geometry,
             .modulation = rung.modulation,
             .pilot_spacing = pilot_spacing,
-            .air_bits = airBitsOf(rung, data_cells)};
+            .air_bits = rx::ofdmDataCode(rung, data_cells).air_bits};
 }
 
 struct FrameRunner::State {
     explicit State(const FrameSetup& setup)
         : tables(phy::ofdmTables(setup.shape())),
-          codec({.info_bits = infoBitsOf(setup.rung, setup.data_cells),
-                 .air_bits = airBitsOf(setup.rung, setup.data_cells)}),
+          codec({.info_bits = rx::ofdmDataCode(setup.rung, setup.data_cells).info_bits,
+                 .air_bits = rx::ofdmDataCode(setup.rung, setup.data_cells).air_bits}),
           front_end(setup.geometry),
           filter_power(filterPower(setup)) {}
 
@@ -180,7 +172,7 @@ double recordOnCard(const FrameSetup& setup, std::vector<float>& heard, double f
     std::vector<float> recorded;
     dsp::Resampler(sim::kCardResampler, kSampleRateHz, 1.0 / ratio).process(heard, recorded);
     heard = std::move(recorded);
-    const auto& chirp = tx::ofdmChirp(setup.geometry);
+    const auto& chirp = sync::ofdmChirp(setup.geometry);
     const double to_lts = 1.5 * static_cast<double>(sync::sweepSpacingSamples(chirp)) -
                           0.5 * static_cast<double>(sync::sweepSamples(chirp));
     return (first - to_lts) * ratio + to_lts;
@@ -191,10 +183,10 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     const phy::OfdmGeometry& g = setup.geometry;
     sim::Random random(seed);
     Received out;
-    out.info.resize(infoBitsOf(setup.rung, setup.data_cells) / 8);
+    out.info.resize(rx::ofdmDataCode(setup.rung, setup.data_cells).info_bits / 8);
     for (std::uint8_t& byte : out.info)
         byte = static_cast<std::uint8_t>(random.uniform() * 256.0);
-    std::vector<std::uint8_t> air(airBitsOf(setup.rung, setup.data_cells) / 8);
+    std::vector<std::uint8_t> air(rx::ofdmDataCode(setup.rung, setup.data_cells).air_bits / 8);
     codec.encode(out.info, air);
     OnAir on_air =
         onAir(setup, tables, air, std::pow(cellScale(g), 2) / powerRatioFromDb(setup.snr_db));

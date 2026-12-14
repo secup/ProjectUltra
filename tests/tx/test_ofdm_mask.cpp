@@ -20,6 +20,7 @@
 #include "ofdm_awgn_thresholds.hpp"
 #include "ofdm_frames.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
@@ -186,7 +187,8 @@ JoinReading joinOnce(const BuiltFrame& built, Pair pair, std::span<const float> 
 // in-band cost is printed, not bounded: the rule prices it (ClipEffect is read after the limit).
 ULTRA_TEST(theFinalLimitHoldsThePepInsideTheBand) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
         CHECK(taps.has_value());
         if (!taps) continue;
         WorstLimit worst;
@@ -215,7 +217,8 @@ ULTRA_TEST(theFinalLimitHoldsThePepInsideTheBand) {
 // not, both geometries: never more than 1e-3 apart, relative. Measured: printed.
 ULTRA_TEST(theLocalPeakReadMatchesTheTransform) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
         CHECK(taps.has_value());
         if (!taps) continue;
         double worst = 0.0;
@@ -264,7 +267,8 @@ ULTRA_TEST(theMaskMetersSpecsNeighbours) {
 // -57.8 wideband (tools/ofdm_peak_probe); the band widened by the chirp's ramps read -30.1.
 ULTRA_TEST(aKeyDownKeepsBothNeighboursFortyDbDown) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
         CHECK(taps.has_value());
         if (!taps) continue;
         for (const Modulation m : {Modulation::Qpsk, Modulation::Psk8, Modulation::Qam16,
@@ -286,7 +290,8 @@ ULTRA_TEST(aBurstsJoinsStayAtThePep) {
     constexpr double kPep = 0.5;
     constexpr std::size_t kMembers = 4;
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
         CHECK(taps.has_value());
         if (!taps) continue;
         JoinReading worst{.before = 0.0, .after = 0.0, .mask_dbc = -200.0};

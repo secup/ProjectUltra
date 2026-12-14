@@ -1,0 +1,134 @@
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "check.hpp"
+#include "ofdm_frames.hpp"
+#include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
+#include "sync/chirp.hpp"
+#include "tx/band_filter.hpp"
+#include "tx/clip_rule.hpp"
+#include "tx/ofdm_air.hpp"
+#include "tx/ofdm_burst.hpp"
+#include "tx/tx_job.hpp"
+
+namespace ultra::tx {
+
+namespace {
+
+constexpr double kPeak = 0.5;
+constexpr std::size_t kMembers = 3;
+
+// The largest |a - b| over `length` samples, b read `shift` samples later.
+double worstDifference(std::span<const float> a, std::span<const float> b, std::size_t length,
+                       std::ptrdiff_t shift) {
+    double worst = 0.0;
+    for (std::size_t n = 0; n < length; ++n) {
+        const auto m = static_cast<std::ptrdiff_t>(n) + shift;
+        worst =
+            std::max(worst, static_cast<double>(std::abs(a[n] - b[static_cast<std::size_t>(m)])));
+    }
+    return worst;
+}
+
+struct BurstCase {
+    BuiltFrame frame;
+    std::vector<std::vector<std::uint8_t>> airs;
+    OfdmAirSettings settings;
+    std::vector<float> taps;
+};
+
+std::optional<BurstCase> burstCase(const phy::OfdmGeometry& g, RungCode rung) {
+    std::optional<BuiltFrame> frame = designFrame(g, rung);
+    const std::optional<OfdmClip> clip = ofdmClip(g, rung);
+    if (!frame || !clip) return std::nullopt;
+    std::uint64_t state = 0x6275727374;  // "burst"
+    std::vector<std::vector<std::uint8_t>> airs;
+    for (std::size_t k = 0; k < kMembers; ++k)
+        airs.push_back(seededAir(frame->air.size(), state));
+    std::vector<float> taps =
+        bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g))).value_or(std::vector<float>{});
+    return BurstCase{.frame = std::move(*frame),
+                     .airs = std::move(airs),
+                     .settings = {.peak = kPeak,
+                                  .control = {.clip_ratio = clip->clip_ratio,
+                                              .iterations = kClipPasses,
+                                              .unit_data_gain = true},
+                                  .taps = {},
+                                  .final_limit = clip->limit},
+                     .taps = std::move(taps)};
+}
+
+}  // namespace
+
+// Each member of a rendered burst sits where sync's places say (rx reads it there), shifted by
+// the filter's precursor: member k's body (its LTS pair and data, the joins' few samples aside)
+// is that member rendered alone, to within the join pass's tolerance-sized cuts, and one sample
+// off it is not. The burst is layout.total long and reaches its PEP.
+ULTRA_TEST(aBurstsMembersSitAtSyncsPlaces) {
+    for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
+        const RungCode rung{8};
+        std::optional<BurstCase> made = burstCase(*g, rung);
+        CHECK(made.has_value());
+        if (!made) continue;
+        BurstCase& c = *made;
+        c.settings.taps = c.taps;
+        const OfdmBurst burst =
+            ofdmBurst(c.frame.tables, rung, c.airs, sync::ChirpOrder::UpDown, kPeak);
+        const OfdmBurstLayout& layout = burst.layout;
+        CHECK(burst.samples.size() == layout.total);
+        CHECK(layout.lead == (c.taps.size() - 1) / 2);
+        const std::size_t symbol = phy::symbolSamples(*g);
+        double worst_aligned = 0.0;
+        double least_shifted = 1e9;
+        for (std::size_t k = 1; k < kMembers; ++k) {
+            const OfdmFrameOnAir alone = ofdmFrameOnAir(c.frame.tables, c.airs[k], c.settings);
+            const std::size_t at = layout.lead + layout.places.memberStart(k) + symbol;
+            const std::size_t length = layout.places.member_samples - 2 * symbol;
+            const std::span<const float> mine(burst.samples.data() + at, length + 1);
+            const std::span<const float> own(alone.samples.data() + alone.frame_start + symbol,
+                                             length + 1);
+            worst_aligned = std::max(worst_aligned, worstDifference(mine, own, length, 0));
+            least_shifted = std::min(least_shifted, worstDifference(mine, own, length, 1));
+        }
+        const double pep = envelopePeak(burst.samples);
+        std::printf(
+            "fft %zu: %zu members, total %zu, lead %zu, aligned diff %.2e, one sample off "
+            "%.2e, PEP %.4f x the peak\n",
+            g->fft_size, kMembers, layout.total, layout.lead, worst_aligned / kPeak,
+            least_shifted / kPeak, pep / kPeak);
+        CHECK(worst_aligned <= 0.02 * kPeak);
+        CHECK(least_shifted >= 0.1 * kPeak);
+        CHECK(pep <= kPeak * (1.0 + kLimitTolerance));
+    }
+}
+
+// renderJob's OfdmBurst is ofdmBurst after the lead-in.
+ULTRA_TEST(anOfdmBurstJobIsTheBurst) {
+    const RungCode rung{8};
+    const std::optional<BurstCase> made = burstCase(phy::kWideOfdm, rung);
+    CHECK(made.has_value());
+    if (!made) return;
+    const BurstCase& c = *made;
+    TxJob job;
+    job.shape = TxShape::OfdmBurst;
+    job.geometry = &phy::kWideOfdm;
+    job.rung = rung;
+    job.order = sync::ChirpOrder::DownUp;
+    for (const std::vector<std::uint8_t>& air : c.airs)
+        job.frames.push_back({c.frame.tables.shape.modulation, air, c.frame.tables.shape.air_bits});
+    const std::vector<float> burst =
+        ofdmBurst(c.frame.tables, rung, c.airs, sync::ChirpOrder::DownUp, kPeak).samples;
+    const std::vector<float> rendered = renderJob(job, kPeak, 960);
+    CHECK(rendered.size() == burst.size() + 960);
+    CHECK(std::equal(burst.begin(), burst.end(), rendered.begin() + 960));
+}
+
+}  // namespace ultra::tx

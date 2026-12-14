@@ -7,6 +7,8 @@
 #include <set>
 
 #include "fec/codec.hpp"
+#include "rx/data_shape.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
@@ -130,7 +132,7 @@ bool readClip(const std::string& value, Plan& plan) {
 bool readyTx(Plan& plan) {
     if (!plan.tx_clip) return true;
     const phy::OfdmGeometry geometry = geometryOf(plan);
-    const auto taps = tx::bandFilterTaps(tx::ofdmBand(geometry, tx::ofdmChirp(geometry)));
+    const auto taps = tx::bandFilterTaps(tx::ofdmBand(geometry, sync::ofdmChirp(geometry)));
     if (!taps) return false;
     plan.tx_taps = *taps;
     return true;
@@ -229,9 +231,9 @@ std::optional<Plan> planOf(int argc, char** argv) {
         if (!phy::canModulate({.geometry = geometryOf(plan),
                                .modulation = rung.modulation,
                                .pilot_spacing = spacingOf(plan, rung),
-                               .air_bits = airBitsOf(rung, cells)}) ||
-            !fec::isValid(
-                {.info_bits = infoBitsOf(rung, cells), .air_bits = airBitsOf(rung, cells)}))
+                               .air_bits = rx::ofdmDataCode(rung, cells).air_bits}) ||
+            !fec::isValid({.info_bits = rx::ofdmDataCode(rung, cells).info_bits,
+                           .air_bits = rx::ofdmDataCode(rung, cells).air_bits}))
             return std::nullopt;
     }
     return plan;

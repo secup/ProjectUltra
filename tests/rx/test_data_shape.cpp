@@ -1,12 +1,22 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <span>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
+#include "fec/llr.hpp"
+#include "phy/ofdm.hpp"
 #include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
 
 namespace ultra::rx {
 
@@ -33,6 +43,64 @@ ULTRA_TEST(everyRobustRungCarriesOneDataBlock) {
         ++robust;
     }
     CHECK(robust == kAir.size());
+}
+
+namespace {
+
+bool sameBlock(std::span<const std::uint8_t> info, const void* context) {
+    const auto* sent = static_cast<const std::vector<std::uint8_t>*>(context);
+    return std::equal(info.begin(), info.end(), sent->begin(), sent->end());
+}
+
+// A noiseless round trip through fec at `code`: whether the block sent comes back.
+bool roundTrips(const fec::CodeSpec& code) {
+    fec::Codec codec(code);
+    std::vector<std::uint8_t> info(code.info_bits / 8);
+    for (std::size_t i = 0; i < info.size(); ++i)
+        info[i] = static_cast<std::uint8_t>(i * 73U + 19U);
+    std::vector<std::uint8_t> air(code.air_bits / 8);
+    codec.encode(info, air);
+    std::vector<fec::Llr> llrs(code.air_bits);
+    for (std::size_t a = 0; a < llrs.size(); ++a)
+        llrs[a] = ((air[a / 8] >> (7U - a % 8U)) & 1U) != 0U ? -4.0F : 4.0F;
+    std::vector<std::uint8_t> decoded(info.size());
+    const fec::DecodeOutcome outcome =
+        codec.decode(llrs, {.accepts = &sameBlock, .context = &info}, decoded);
+    return outcome.stop == fec::DecodeStop::Accepted && decoded == info;
+}
+
+}  // namespace
+
+// Every OFDM rung's data member on both geometries (Mac, M5 S1): phy builds its shape; its code
+// carries whole bytes, no more than the rung's rate allows, is one fec builds and round-trips, and
+// leaves wire a positive payload. Wideband QPSK R1/4 {1296, 5184} and 64QAM R3/4 {11664, 15552}
+// are pinned.
+ULTRA_TEST(everyOfdmRungHasOneDataMember) {
+    std::size_t members = 0;
+    for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
+        for (const Rung& rung : kRungs) {
+            if (rung.waveform != Waveform::Ofdm) continue;
+            const std::optional<OfdmDataShape> data = ofdmDataShape(*g, rung.code);
+            CHECK(data.has_value());
+            if (!data) continue;
+            const fec::CodeSpec& code = data->code;
+            CHECK(data->shape.air_bits == code.air_bits);
+            CHECK(code.air_bits ==
+                  phy::kOfdmMemberCells * static_cast<std::size_t>(bitsPerSymbol(rung.modulation)));
+            CHECK(code.info_bits % 8 == 0);
+            CHECK(code.info_bits * rung.rate.denominator <= code.air_bits * rung.rate.numerator);
+            CHECK(fec::isValid(code));
+            CHECK(roundTrips(code));
+            CHECK(wire::dataCapacityBytes(wire::contentBytes(code.info_bits / 8)) > 0);
+            ++members;
+        }
+    }
+    CHECK(members == 20);
+    const fec::CodeSpec r4 = ofdmDataShape(phy::kWideOfdm, {4}).value().code;
+    const fec::CodeSpec r13 = ofdmDataShape(phy::kWideOfdm, {13}).value().code;
+    CHECK(r4.info_bits == 1296 && r4.air_bits == 5184);
+    CHECK(r13.info_bits == 11664 && r13.air_bits == 15552);
+    CHECK(!ofdmDataShape(phy::kWideOfdm, {3}).has_value());
 }
 
 }  // namespace ultra::rx

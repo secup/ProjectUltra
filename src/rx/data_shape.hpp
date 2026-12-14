@@ -2,8 +2,11 @@
 
 #include <cassert>
 #include <cstddef>
+#include <optional>
 
 #include "base/rung.hpp"
+#include "fec/codec.hpp"
+#include "phy/ofdm.hpp"
 #include "rx/robust_receiver.hpp"
 
 namespace ultra::rx {
@@ -21,5 +24,24 @@ constexpr RobustShape robustDataShape(const Rung& rung) {
             .code = {.info_bits = kDataInfoBits,
                      .air_bits = kDataInfoBits * rung.rate.denominator / rung.rate.numerator}};
 }
+
+// An OFDM data frame's code on `rung`: `cells` data cells of its modulation (the member's,
+// phy::kOfdmMemberCells, unless a study asks for another length), the information its rate
+// carries rounded down to whole bytes (wire's blocks are bytes). The one copy of rung -> code: rx,
+// the engine and the tools read it here.
+constexpr fec::CodeSpec ofdmDataCode(const Rung& rung, std::size_t cells = phy::kOfdmMemberCells) {
+    assert(rung.waveform == Waveform::Ofdm);
+    const std::size_t air = cells * static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
+    return {.info_bits = air * rung.rate.numerator / rung.rate.denominator / 8 * 8,
+            .air_bits = air};
+}
+
+// An OFDM data member on a geometry: phy's frame shape for ofdmDataCode's air bits, and the code.
+struct OfdmDataShape {
+    phy::OfdmShape shape;
+    fec::CodeSpec code;
+};
+// nullopt unless `rung` is an OFDM rung and `geometry` kWideOfdm or kNarrowOfdm (phy::ofdmShape).
+std::optional<OfdmDataShape> ofdmDataShape(const phy::OfdmGeometry& geometry, RungCode rung);
 
 }  // namespace ultra::rx
