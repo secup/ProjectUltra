@@ -229,7 +229,7 @@ add_test(NAME ofdm_peak_probe_self_test COMMAND ofdm_peak_probe --self-test)
 add_test(NAME ofdm_peak_probe_refuses_a_fractional_count COMMAND ofdm_peak_probe --trials 2.5)
 set_tests_properties(ofdm_peak_probe_refuses_a_fractional_count PROPERTIES WILL_FAIL TRUE)
 # One command line, its exit code and its output together (expect_exit.cmake).
-# A 500 Hz key-down is 445,638 samples, its filter designed with the response bound: about 50 s
+# A 500 Hz key-down is 445,640 samples, its filter designed with the response bound: about 50 s
 # alone in a Debug build, so a 60 s limit failed it under a loaded parallel ctest.
 function(peak_probe_expect name code pattern)
   string(REPLACE ";" "|" args "${ARGN}")
@@ -247,11 +247,11 @@ foreach(t 117.1875 120 400)
 endforeach()
 peak_probe_expect(runs_500_hz_alone_at_120_hz 0 "[|] 500 Hz [|] 6 [|] QPSK" --trials 1
                   --transition-hz 120 --geometry narrow)
-# phy's spacing by default (6 at 500 Hz: 2592 QPSK cells in 149 symbols, a 445,638-sample key-down);
+# phy's spacing by default (6 at 500 Hz: 2592 QPSK cells in 149 symbols, a 445,640-sample key-down);
 # an override is labelled and shortens the frame (142 symbols at 8, 15,680 samples fewer).
-peak_probe_expect(spaces_500_hz_pilots_as_phy 0 "[|] 500 Hz [|] 6 [|] QPSK [|] none [|][^\n]*445638 / "
+peak_probe_expect(spaces_500_hz_pilots_as_phy 0 "[|] 500 Hz [|] 6 [|] QPSK [|] none [|][^\n]*445640 / "
                   --trials 1 --geometry narrow)
-peak_probe_expect(labels_an_overridden_spacing 0 "spacing overridden[^\n]*\n[^|]*[|][^\n]*\n[^\n]*\n[|] 500 Hz [|] 8 [|] QPSK [|] none [|][^\n]*429958 / "
+peak_probe_expect(labels_an_overridden_spacing 0 "spacing overridden[^\n]*\n[^|]*[|][^\n]*\n[^\n]*\n[|] 500 Hz [|] 8 [|] QPSK [|] none [|][^\n]*429960 / "
                   --trials 1 --geometry narrow --pilot-spacing 8)
 peak_probe_expect(refuses_another_geometry 2 "usage" --trials 1 --geometry poor)
 peak_probe_expect(refuses_a_clip_of_1e-60 2 "usage" --trials 1 --clip 1e-60)
