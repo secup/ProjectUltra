@@ -1,0 +1,69 @@
+#pragma once
+
+// Peak control for an OFDM frame (docs/design/tx.md, The OFDM frame on the air; a prototype to
+// measure, not yet on the air). The robust path's peak control filters the whole signal and needs
+// 1024 samples of silence each side; an OFDM frame has none between its LTS pair and its data, and
+// the LTS must stay exactly as phy built it. So each data symbol is processed on its own and
+// cyclically: its analytic envelope is clipped, the result is projected back on the symbol's own
+// carriers, and its CP is copied from the processed body. Nothing reaches across a symbol, and the
+// LTS pair is untouched.
+
+#include <span>
+#include <vector>
+
+#include "dsp/fft.hpp"
+#include "phy/ofdm.hpp"
+
+namespace ultra::tx {
+
+struct OfdmPeakControl {
+    double clip_ratio;  // the clipping level over the symbol's envelope RMS (amplitude)
+    int iterations;     // clip-and-project passes; 0 returns the frame as phy built it, exactly
+    // After each projection the data cells are scaled by 1/a, a = sum(conj(X) Y) / sum(|X|^2)
+    // over the symbol's data cells: their coherent gain is the LTS's and the pilots' (1), and
+    // only the distortion is left, as noise. Computed at the transmitter, never signalled.
+    bool unit_data_gain;
+};
+
+// The clip levels peak control supports (Codex on 2601e25b): under half the envelope RMS the clip
+// erases most of a symbol (and a tiny ratio's float level is zero, its data gone); at 10 x the
+// RMS it never clips. Passes 0..50.
+inline constexpr double kMinClipRatio = 0.5;
+inline constexpr double kMaxClipRatio = 10.0;
+inline constexpr int kMaxPeakPasses = 50;
+constexpr bool isValid(const OfdmPeakControl& control) {
+    return control.clip_ratio >= kMinClipRatio && control.clip_ratio <= kMaxClipRatio &&
+           control.iterations >= 0 && control.iterations <= kMaxPeakPasses;
+}
+
+// `frame`: ofdmModulate's samples for `tables`, the LTS pair then the data symbols. Returns it
+// with every data symbol peak-controlled: each pass clips the envelope at clip_ratio times the
+// symbol's unclipped envelope RMS, then keeps the symbol's carriers only, resets its pilots and
+// spare cells to their values and (unit_data_gain) rescales its data cells. `control` isValid. Not
+// scaled to a peak: the caller puts the assembled job's largest envelope at the PEP.
+std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<const float> frame,
+                                    const OfdmPeakControl& control);
+
+// A rendered frame's data cells Y against phy's own X for the same air bits (Codex on 2601e25b and
+// b47adbbc), each carrier k on its own (a filter's response is its gain a_k): the coherent part
+// |a_k|^2 sum|X|^2, a_k = sum(Y conj X) / sum|X|^2 over the frame's data symbols, and the total
+// sum|Y|^2, the rest the distortion, which helps no decoder. Both are means per data cell over a
+// unit cell of the reference, X's pilots (+-1, phy's unit): a QAM payload whose points average
+// above or below the constellation's unit mean counts as it is. Accumulated in double from the
+// cells on, so a distortion far under the signal is not lost to float cancellation. Both frames
+// start at their first LTS symbol; no pilot or no data cell gives zeros.
+struct DataCellPowers {
+    double coherent;
+    double total;
+};
+
+DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const float> rendered,
+                              std::span<const float> reference);
+
+// A symbol's cells as the receiver's FFT sees them, before any channel: the body (after the CP)
+// of symbol `symbol` of `frame` (0 and 1 the LTS pair, then the data symbols), at each carrier's
+// bin, in carrier order.
+std::vector<dsp::Complex> symbolCells(const phy::OfdmGeometry& geometry,
+                                      std::span<const float> frame, std::size_t symbol);
+
+}  // namespace ultra::tx
