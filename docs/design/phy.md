@@ -815,6 +815,18 @@ its true error on ITU Good at 25 dB.
     0.067 and 0.227 / 0.150 / 0.140; Poor (the design channel) 0.138 / 0.137 and 0.282 / 0.284;
     500 Hz alike. No fading frame chose a term narrower than its channel's. Nine leave-one-out
     passes, 11 ms a wideband frame and 7 ms at 500 Hz on an M-series Mac.
+  - Decodes (Codex, 2000 paired development frames a row, 400 seeds x 5 levels, design / chosen /
+    the channel's own): white wideband QPSK R1/4 1509 / 1674 / 1716, 32QAM R2/3 1381 / 1755 /
+    1763, 500 Hz QPSK R1/4 1365 / 1549 / 1554; ITU Poor 607 / 619, 274 / 274, 283 / 306 (the
+    design is Poor's own). On Poor a term came out narrower than the channel's in 1-3 % of frames.
+  - Open: the meter. On white at QPSK R1/4 the equivalent SNR reads +0.26 dB (wideband) and
+    +0.23 dB (500 Hz) above the cells' (design prior +0.82 and +0.66, the channel's own -0.17 and
+    -0.14). A prior wider than the channel averages too few pilots, and the estimate carries noise
+    the soft cells take as signal: the regression of the channel on it, beta, is 0.948 there. Two
+    corrections failed on fading frames, both through the power P's frame-to-frame sampling: from
+    the frame's moments (a P read 1 % low at 20 dB claimed a 13-25-fold error) and from the noise
+    each cell's weights pass (P read low on ITU Poor shrank its estimates, 20 dB error 0.28 -> 0.49).
+    Rate's calibration waits for it.
 - **Estimate error** eps per cell is the Wiener formula's P - w^T r. The LLRs use it, and a
   test checks it against the path's own response (`tests/phy/test_ofdm_estimate.cpp`): AWGN,
   Good, Moderate and Poor at 10 and 25 dB, both geometries, the noise reading standing in for
