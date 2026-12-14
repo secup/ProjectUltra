@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <set>
 
+#include "fec/codec.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
@@ -88,10 +89,13 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "frames") return count(1, 1000000, plan.frames);
     if (key == "frame-cells") {
         // Whole bytes of air bits at every modulation (8 cells), up to the production frame's
-        // count: the comparison is a shorter frame, never a longer one than phy builds.
+        // count: the comparison is a shorter frame, never a longer one than phy builds. 2592
+        // given is the production frame, named as the default names it (one pairing key).
         std::uint64_t cells = 0;
         if (!count(8, kProductionCells, cells) || cells % 8 != 0) return false;
-        plan.frame_cells = static_cast<std::size_t>(cells);
+        plan.frame_cells = cells == kProductionCells
+                               ? std::nullopt
+                               : std::optional<std::size_t>(static_cast<std::size_t>(cells));
         return true;
     }
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
@@ -203,14 +207,18 @@ std::optional<Plan> planOf(int argc, char** argv) {
     if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
     if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
     if (!readyTx(plan)) return std::nullopt;
-    // Every frame the plan asks for can be built, before any worker starts.
+    // Every frame the plan asks for can be built, before any worker starts or a row is written:
+    // phy's shape and the codec's (a short frame can leave a rung too few information bits for
+    // its tail, fec::isValid).
+    const std::size_t cells = plan.frame_cells.value_or(kProductionCells);
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
-        if (!phy::isValid(
-                {.geometry = geometryOf(plan),
-                 .modulation = rung.modulation,
-                 .pilot_spacing = spacingOf(plan, rung),
-                 .air_bits = airBitsOf(rung, plan.frame_cells.value_or(kProductionCells))}))
+        if (!phy::isValid({.geometry = geometryOf(plan),
+                           .modulation = rung.modulation,
+                           .pilot_spacing = spacingOf(plan, rung),
+                           .air_bits = airBitsOf(rung, cells)}) ||
+            !fec::isValid(
+                {.info_bits = infoBitsOf(rung, cells), .air_bits = airBitsOf(rung, cells)}))
             return std::nullopt;
     }
     return plan;

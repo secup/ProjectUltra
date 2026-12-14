@@ -90,6 +90,22 @@ ofdm_fer_expect(refuses_frame_cells_not_a_multiple_of_8 2 ${usage} --rung 5 --sn
 ofdm_fer_expect(refuses_frame_cells_past_production 2 ${usage} --rung 5 --snr-db 30
                 --frame-cells 2600)
 ofdm_fer_expect(refuses_frame_cells_under_8 2 ${usage} --rung 5 --snr-db 30 --frame-cells 0)
+# A frame too short for the rung's code (fec::isValid: the information and its 12 tail bits) is
+# refused before any row: 8 cells leave rung 4 no information, 16 leave rung 7 8 bits for the
+# tail; a list naming a valid rung first is refused whole. 8 cells carry rung 13, 24 rung 7.
+ofdm_fer_expect(refuses_frame_cells_with_no_information 2 ${usage} --rung 4 --snr-db 30
+                --frame-cells 8)
+ofdm_fer_expect(refuses_frame_cells_short_of_the_tail 2 ${usage} --rung 7 --snr-db 30
+                --frame-cells 16)
+ofdm_fer_expect(refuses_a_list_with_one_frame_too_short 2 "^${usage}" --rung 13,7 --snr-db 30
+                --frames 1 --frame-cells 16)
+ofdm_fer_expect(runs_8_cells_of_rung_13 0 "wide, 8 cells \\|[^\n]*\\| 1/1 \\|" --rung 13
+                --snr-db 40 --frames 1 --frame-cells 8)
+ofdm_fer_expect(runs_24_cells_of_rung_7 0 "wide, 24 cells \\|[^\n]*\\| 1/1 \\|" --rung 7
+                --snr-db 40 --frames 1 --frame-cells 24)
+# 2592 given is the production frame and named as the default names it.
+ofdm_fer_expect(names_2592_cells_as_production 0 "\\| 13 64QAM R3/4 \\| wide \\|" --rung 13
+                --snr-db 40 --frames 1 --frame-cells 2592)
 ofdm_fer_expect(runs_a_shorter_frame 0 "\\| 500 Hz, 648 cells \\|[^\n]*\\| 1/1 \\|" --rung 13
                 --snr-db 40 --frames 1 --geometry narrow --frame-cells 648)
 # The IF filter: -6 dB edges with a 100 Hz transition, its skirts inside 0 Hz .. Nyquist.

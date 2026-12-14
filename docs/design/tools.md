@@ -236,7 +236,11 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   frame instead, a tool-only comparison (phy's 2592 stays production; Mac, 2026-12-13: the 500 Hz
   frame against a quarter frame on Good and Moderate, by goodput). The row's geometry says
   `N cells` and the outcomes' geometry `wide/N` or `narrow/N`, so a shorter frame never pairs
-  with a production one.
+  with a production one; 2592 given is the production frame and named as the default names it.
+  The codeword must also be the codec's (fec::isValid: some information and its 12 tail bits,
+  n <= 6k + 12), a constraint that depends on the rung: 8 cells leave rung 4 no information and
+  rungs 5-8 and 10 short of the tail, 16 cells rung 7. A plan naming such a pair is refused
+  whole, before any row (648 cells is valid on every rung).
 - `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
   resolves); `channel`: the profile's own. `--pilot-spacing 0` is the
   geometry's own (`phy::pilotSpacing(geometry, rung)`: 8 wideband, 6 at 500 Hz); 1 is refused.
