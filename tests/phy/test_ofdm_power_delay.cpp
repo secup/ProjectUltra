@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <vector>
@@ -79,6 +80,7 @@ struct Spread {
     double delay_rms_s = 0.0;   // the error's RMS
     double power_mean = 0.0;
     double power_sd = 0.0;
+    double power_min = 0.0;
     bool finite = true;
 };
 
@@ -87,7 +89,7 @@ constexpr double kTau = 0.0003;
 
 Spread spreadOf(const OfdmTables& tables, double power, std::span<const double> truth,
                 std::span<const double> stated) {
-    Spread out;
+    Spread out{.power_min = std::numeric_limits<double>::infinity()};
     double delay_squares = 0.0;
     double power_squares = 0.0;
     for (int seed = 1; seed <= kSeeds; ++seed) {
@@ -98,6 +100,7 @@ Spread spreadOf(const OfdmTables& tables, double power, std::span<const double> 
         out.delay_mean_s += error / kSeeds;
         delay_squares += error * error / kSeeds;
         out.power_mean += e.power / kSeeds;
+        out.power_min = std::min(out.power_min, e.power);
         power_squares += e.power * e.power / kSeeds;
     }
     out.delay_rms_s = std::sqrt(delay_squares);
@@ -181,6 +184,33 @@ ULTRA_TEST(aNoisyEdgeStatedKeepsTheDelayWithinItsBudget) {
         CHECK(stated.finite && stated.delay_rms_s < budget);
         CHECK(std::abs(stated.power_mean - 1.0) < 3.0 * base.power_sd / std::sqrt(kSeeds) + 1e-3);
         CHECK(unstated.power_mean > 1.1);
+    }
+}
+
+// The mechanism that made P 0 (Codex's 500 Hz QPSK R1/4 frame at -5.3 dB, seed 1308): the LTS
+// pair's noise reading, a chi-square of 42 degrees of freedom there, read 1.94 times the noise,
+// and every observation's power less it read P below 0 (P - 0.94 N at P = N / 2, clamped to 0);
+// the estimate was 0 and every cell's g 20 dB low. Here the same frame at -3 dB a cell (P = 0.5,
+// N = 1) with the noise stated 1.94 times, 40 frames: the power from the observations' pairs is
+// never 0, and its mean is within 3 standard errors of 0.5 (the nearest pairs' model correlation
+// under the stated prior is within 1 % of 1 here), as with the noise stated right.
+ULTRA_TEST(aNoiseReadTwiceTooHighLeavesThePowerRead) {
+    const OfdmTables tables = ofdmTables({.geometry = kNarrowOfdm,
+                                          .modulation = Modulation::Qpsk,
+                                          .pilot_spacing = 6,
+                                          .air_bits = std::size_t{648} * 8});
+    const std::size_t n = kNarrowOfdm.carriers;
+    const std::vector<double> truth(n, 1.0);
+    const std::vector<double> high(n, 1.94);
+    const Spread stated_high = spreadOf(tables, 0.5, truth, high);
+    const Spread stated_right = spreadOf(tables, 0.5, truth, truth);
+    std::printf("P 0.5 at 500 Hz, noise stated 1.94: power %.4f +- %.4f (min %.4f); stated 1: "
+                "%.4f +- %.4f (min %.4f)\n",
+                stated_high.power_mean, stated_high.power_sd, stated_high.power_min,
+                stated_right.power_mean, stated_right.power_sd, stated_right.power_min);
+    for (const Spread& s : {stated_high, stated_right}) {
+        CHECK(s.finite && s.power_min > 0.0);
+        CHECK(std::abs(s.power_mean - 0.5) < 3.0 * s.power_sd / std::sqrt(kSeeds) + 1e-3);
     }
 }
 

@@ -745,14 +745,26 @@ its true error on ITU Good at 25 dB.
   - a 40 dB edge stated: 6.9 and 12.6 us RMS against a linearised 7.4 and 15.7 (the higher
     SNR's edge weighs more), held to a 29 us regression budget (half a step, 0.5 / 58 rad);
   - the same edge not stated: 233 and 73 us, the power 2.7 and 1.17 times.
-- **The prior's power P:** the frame's mean channel power per cell, from every observation's
-  power less its noise. Each is an unbiased reading of P with spread P + noise (exponential), so
-  they are weighted by 1 / (P + noise)^2 (the exponential likelihood's scoring step, iterated
-  from the plain mean): equal weights where every observation's noise is the same. Flat bin
-  noise is not that: an LTS mean carries half of it, so the LTS observations weigh a little
-  more than the pilots. In the plain mean one carrier of QRM made P 0 in some frames, and an
-  estimate of no channel. With no channel the reading stays under the noise per bin (clamped
-  at 0, so a little above it on average); a frame of exact zeros reads 0.
+- **The prior's power P:** the frame's mean channel power per cell, from pairs of observations
+  (`prior::crossPower`). Noise is independent from cell to cell, so a pair's product
+  Re(o_i o_j*) has mean R_ij P whatever the noise reading says. Each observation is paired once
+  with the one the model correlates most with it (its nearest neighbour; under any channel up
+  to the design's the pair's true correlation is within a few percent of R_ij), and the products
+  are fitted by weighted least squares (variance ((P + n_i)(P + n_j) + R_ij^2 P^2) / 2, iterated).
+  The prior's P is the fit's mean given P >= 0 (a normal truncated at 0: m + s phi(z) / Phi(z)),
+  never 0 where the pairs have spread: an estimate whose P is too low shrinks every cell toward
+  0, one whose P is too high only averages less.
+  - Why not each observation's power less its noise (the first form, kept as the pairs' start
+    and the first delay's power, `prior::meanPower`): it reads P low by as much as the noise
+    reading is high. An LTS pair reads the noise with 2 N_c degrees of freedom (42 at 500 Hz);
+    Codex's 500 Hz QPSK R1/4 frame at -5.3 dB (seed 1308) read 1.94 times the noise, P - 0.94 N
+    at P = N / 2, clamped to 0: the estimate was 0 and every cell's g 20 dB low on a frame
+    whose bits still decoded. 7 of 2000 development frames at 500 Hz read P = 0 (seeds 1086,
+    1119, 1308), every one failed. Test (`test_ofdm_power_delay.cpp`,
+    aNoiseReadTwiceTooHighLeavesThePowerRead): that frame's mechanism at -3 dB a cell, 40 frames,
+    the power never 0 and its mean P's.
+  - The pairs across carriers need the mean delay out first: a first delay at the first form's
+    power, then the delay again at the pairs' power.
   - Test (`tests/phy/test_ofdm_estimate.cpp`, aCarrierOfQrmLeavesTheOthersEstimated): a carrier
     of QRM 40 dB over the noise, its known power given to the estimate (the estimate's part
     alone; the frame's own reading, above, is the residuals'), on ITU Good at 15 dB, 20 frames,
@@ -1154,9 +1166,17 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
   soft bits do not add the estimate's error twice; each carrier's residuals (6-8 a frame
   wideband) are pooled by the meter's segmentation over their counts (`segmentedNoise`: a 5 dB
   step a quarter of the band wide is followed from three carriers off it); and the result is
-  floored at the LTS pair's own reading. A frame is then estimated again with it.
-  - The floor bounds the noise reading only (N >= the pair's reading on every carrier), not the
-    soft bits: the second estimate refits the frame's power, delay and weights, so its
+  combined with the LTS pair's own reading, each weighed by the readings behind it: pooled where
+  they agree (the residuals' share of the two sums is Beta(k_r, k_l) under one noise, kNoiseTail
+  a side), the LTS pair's where the residuals read significantly lower (a cut carrier, whose
+  prediction error is priced at the band's power) and the residuals' where they read
+  significantly higher (what moves with the data). A frame is then estimated again with it.
+  - Not the larger of the two (the first form): over 2000 development frames a rung (Codex,
+    151633/151759/152003) the LTS reading's mean was 0.998-1.018 of the noise (no scale error) at
+    SD 0.14 wideband and 0.22 at 500 Hz, the larger bound on 50-59 % of the carriers and read the
+    noise 5-8 % high on average, its spread the pair's, not the noise's.
+  - The LTS reading bounds the noise reading only where the residuals read significantly low,
+    not the soft bits: the second estimate refits the frame's power, delay and weights, so its
     |H^|^2 / (N + error) may still be higher than the first's. A caller that adds a distortion
     term of its own counts the distortion twice: the residuals already hold it.
   - Passes (`kResidualPasses`, 3): the predictions weigh each carrier by the noise read before,

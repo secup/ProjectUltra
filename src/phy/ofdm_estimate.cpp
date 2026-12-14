@@ -10,85 +10,18 @@
 
 #include "base/units.hpp"
 #include "dsp/cholesky.hpp"
+#include "phy/ofdm_prior.hpp"
 #include "phy/ofdm_rx.hpp"
 
 namespace ultra::phy {
 
 namespace {
 
-constexpr double kPi = std::numbers::pi;
-// A uniform delay profile's width over its RMS: sqrt(12).
-constexpr double kUniformWidth = 2.0 * std::numbers::sqrt3;
+using prior::centre;
+using prior::centring;
+using prior::Correlations;
+using prior::Observation;
 
-// One observation of the channel: its place (time in half symbols from the first LTS symbol, so
-// the LTS pair's mean sits on the grid; its carrier), its value with the mean delay's phase removed
-// and the variance of its noise.
-struct Observation {
-    std::size_t half_symbol;
-    std::size_t carrier;
-    std::complex<double> value;
-    double noise;
-    double known_power = 1.0;  // |known cell|^2: a pilot's noise in the cell is noise * this
-};
-
-std::size_t distance(std::size_t a, std::size_t b) {
-    return a > b ? a - b : b - a;
-}
-
-// The model's correlations on the frame's grid: R_t by distance in half symbols, R_f by distance
-// in carriers.
-struct Correlations {
-    std::vector<double> time;
-    std::vector<double> frequency;
-
-    double between(std::size_t half_a, std::size_t carrier_a, std::size_t half_b,
-                   std::size_t carrier_b) const {
-        return time[distance(half_a, half_b)] * frequency[distance(carrier_a, carrier_b)];
-    }
-};
-
-Correlations correlationsFor(const ChannelPrior& prior, std::size_t half_symbols,
-                             std::size_t carriers, double half_symbol_s, double spacing_hz) {
-    Correlations r;
-    for (std::size_t d = 0; d < half_symbols; ++d) {
-        const double x = kPi * prior.doppler_hz * static_cast<double>(d) * half_symbol_s;
-        r.time.push_back(std::exp(-0.5 * x * x));
-    }
-    for (std::size_t d = 0; d < carriers; ++d) {
-        const double x =
-            kPi * static_cast<double>(d) * spacing_hz * kUniformWidth * prior.delay_rms_s;
-        r.frequency.push_back(d == 0 || x == 0.0 ? 1.0 : std::sin(x) / x);
-    }
-    return r;
-}
-
-// The mean delay from the LTS channel's phase slope: H(f) turns by -2 pi df tau from one carrier
-// to the next. The sum of H_c H*_(c-1) weights each step by the channel's power there, the
-// power-weighted mean delay the window is centred on; each product read through noise counts for
-// its LMMSE share of signal under the frame's prior, P^2 / ((P + N_c / 2)(P + N_(c-1) / 2)) (the
-// LTS mean's noise is half a cell's). Flat noise gives every step one factor below 1, which
-// leaves the phase as it was; at P = 0 no step counts and the delay reads 0. A stated noisy
-// carrier's edge-noise times neighbour-signal term, with P fixed, is at most half a signal step's,
-// sqrt(x) / (1 + x) P <= P / 2 with x = N / (2 P); the reading as a whole has no such bound (its
-// phase is a weighted random sum's, P is estimated, other noise terms add), and the test holds it
-// to a regression budget.
-double meanDelay(const LtsReading& lts, std::span<const double> noise, double power,
-                 double spacing_hz) {
-    std::complex<double> sum = 0.0;
-    for (std::size_t c = 1; c < lts.channel.size(); ++c) {
-        const double spread = (power + 0.5 * noise[c]) * (power + 0.5 * noise[c - 1]);
-        if (spread <= 0.0) continue;
-        sum += power * power / spread * std::complex<double>(lts.channel[c]) *
-               std::conj(std::complex<double>(lts.channel[c - 1]));
-    }
-    return sum == 0.0 ? 0.0 : -std::arg(sum) / (2.0 * kPi * spacing_hz);
-}
-
-// The mean delay's phase at a carrier: H's slope across the band, removed from every observation
-// so the delay window the model assumes sits on the channel.
-std::complex<double> centring(std::size_t carrier, double spacing_hz, double mean_delay_s) {
-    return std::polar(1.0, 2.0 * kPi * static_cast<double>(carrier) * spacing_hz * mean_delay_s);
-}
 
 // The frame's observations: the LTS pair's mean (noise sigma^2 / 2) and every heard pilot and
 // spare cell divided by its known value (noise sigma^2 / |p|^2). Not yet centred (centre()).
@@ -132,45 +65,6 @@ void floorNoise(double rounding, std::vector<Observation>& observations) {
         o.noise = std::max(o.noise, floor);
 }
 
-// The mean delay's phase taken out of every observation.
-void centre(std::vector<Observation>& observations, double spacing_hz, double mean_delay_s) {
-    for (Observation& o : observations)
-        o.value *= centring(o.carrier, spacing_hz, mean_delay_s);
-}
-
-// The frame's mean channel power per cell: the prior's P, the same at every carrier (a WSSUS
-// channel's). Each observation's power less its noise reads P unbiased, with a spread P + noise
-// (|o|^2 is exponential with mean P + noise), so the readings are weighted by 1 / (P + noise)^2:
-// the exponential likelihood's scoring step, iterated from the plain mean. Where every
-// observation's noise is the same the weights are equal and the plain mean stands (flat bin
-// noise is not that: an LTS mean carries half of it); a carrier of QRM 40 dB over the noise,
-// stated, counts for what it says, where in the plain mean its spread alone made P 0 in some
-// frames.
-double meanPower(std::span<const Observation> observations) {
-    constexpr int kSteps = 16;           // converges in a few; bounded
-    constexpr double kConverged = 1e-9;  // relative change
-    double sum = 0.0;
-    for (const Observation& o : observations)
-        sum += std::norm(o.value) - o.noise;
-    if (observations.empty()) return 0.0;
-    double power = std::max(sum / static_cast<double>(observations.size()), 0.0);
-    for (int step = 0; step < kSteps; ++step) {
-        double weighted = 0.0;
-        double weights = 0.0;
-        for (const Observation& o : observations) {
-            const double spread = power + o.noise;
-            if (spread <= 0.0) continue;
-            const double weight = 1.0 / (spread * spread);
-            weighted += weight * (std::norm(o.value) - o.noise);
-            weights += weight;
-        }
-        const double next = weights > 0.0 ? std::max(weighted / weights, 0.0) : 0.0;
-        const bool settled = std::abs(next - power) <= kConverged * std::max(next, power);
-        power = next;
-        if (settled) break;
-    }
-    return power;
-}
 
 // One cell's Wiener estimate from the observations the model correlates most with it.
 class CellEstimator {
@@ -271,12 +165,21 @@ Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const Channel
     Prepared prepared;
     prepared.observations = observationsOf(tables, cells, inputs);
     floorNoise(cellRounding(g), prepared.observations);
-    prepared.power = meanPower(prepared.observations);
-    prepared.mean_delay_s =
-        inputs.lts->heard ? meanDelay(*inputs.lts, inputs.noise, prepared.power, spacing_hz) : 0.0;
-    centre(prepared.observations, spacing_hz, prepared.mean_delay_s);
-    prepared.r = correlationsFor(inputs.prior, 2 * cells.symbols(), g.carriers,
-                                 0.5 * inputs.stride / kSampleRateHz, spacing_hz);
+    prepared.r = prior::correlationsFor(inputs.prior, 2 * cells.symbols(), g.carriers,
+                                        0.5 * inputs.stride / kSampleRateHz, spacing_hz);
+    // The power from observation pairs, which no noise reading biases (prior::crossPower). The
+    // pairs across carriers need the delay out first: a first delay at the stated noise's power
+    // (0 when a reading too high makes that power 0), then the delay again at the pairs' power.
+    const auto delayAt = [&](double power) {
+        return inputs.lts->heard ? prior::meanDelay(*inputs.lts, inputs.noise, power, spacing_hz)
+                                 : 0.0;
+    };
+    const double first = prior::meanPower(prepared.observations);
+    const double first_delay = delayAt(first);
+    centre(prepared.observations, spacing_hz, first_delay);
+    prepared.power = prior::crossPower(prepared.observations, prepared.r, first);
+    prepared.mean_delay_s = delayAt(prepared.power);
+    centre(prepared.observations, spacing_hz, prepared.mean_delay_s - first_delay);
     return prepared;
 }
 
@@ -284,14 +187,43 @@ Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const Channel
 
 namespace {
 
+// How many readings each carrier's LTS noise is the mean of: its piece's in the LTS pair's own
+// segmentation (ltsNoiseReading), which production's inputs.noise is. One a carrier where that
+// does not cover the band.
+std::vector<std::size_t> ltsReadings(const ChannelInputs& inputs) {
+    NoiseReading reading = ltsNoiseReading(*inputs.lts);
+    if (reading.readings.size() != inputs.noise.size())
+        return std::vector<std::size_t>(inputs.noise.size(), 1);
+    return std::move(reading.readings);
+}
+
+// The residuals' reading of a carrier against the LTS pair's, each the mean of its readings
+// (`readings`, exponential: one law under one noise). Under one noise the residuals' share of the
+// two sums is Beta(k_r, k_l); pooled where it is not improbable (kNoiseTail a side). Significantly
+// low, the LTS pair's: the prediction's error, priced at the band's channel power, can exceed a cut
+// carrier's whole residual. Significantly high, the residuals': what moves with the data (an IF
+// filter's skirt) adds to the noise, and the LTS pair cannot see it. Not the larger of the two: an
+// LTS pair reads 2 N_c real degrees of freedom (42 at 500 Hz), and the larger read the noise 5-8 %
+// high on average, and the pair's own spread, not the noise, set half the carriers' readings.
+double combined(double residual, std::size_t k_r, double lts, std::size_t k_l) {
+    const double r_sum = residual * static_cast<double>(k_r);
+    const double total = r_sum + lts * static_cast<double>(k_l);
+    if (!(total > 0.0)) return 0.0;  // both read nothing: digital silence
+    const double share = r_sum / total;
+    const std::size_t n = k_r + k_l;
+    if (shareCdf(k_r, n, share) < kNoiseTail) return lts;
+    if (shareCdf(k_l, n, 1.0 - share) < kNoiseTail) return residual;
+    return total / static_cast<double>(n);
+}
+
 // One pass of the residual reading: the residuals with inputs.noise weighting the estimate's
-// observations, segmented, floored at `floor` (the LTS reading: what moves with the data only adds
-// to the noise, and the prediction's error, priced at the band's channel power, can exceed a cut
-// carrier's whole residual). A carrier with no residual (a frame shorter than its pilot period,
-// or its symbols not heard) keeps the floor, and the others are segmented as neighbours across
-// it. Empty when the segmentation gives no reading.
+// observations, segmented, then combined with the LTS pair's reading `floor` of `floor_readings`
+// readings a carrier (combined()). A carrier with no residual (a frame shorter than its pilot
+// period, or its symbols not heard) keeps the LTS reading, and the others are segmented as
+// neighbours across it. Empty when the segmentation gives no reading.
 ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
-                           const ChannelInputs& inputs, std::span<const double> floor) {
+                           const ChannelInputs& inputs, std::span<const double> floor,
+                           std::span<const std::size_t> floor_readings) {
     const std::size_t carriers = tables.shape.geometry.carriers;
     const Prepared prepared = prepare(tables, cells, inputs);
     CellEstimator cell(prepared.observations, prepared.r, prepared.power, inputs.observations);
@@ -319,11 +251,13 @@ ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
     const std::size_t n = covered.size();
     out.uncovered = carriers - n;
     if (n == 0) return out;
-    const std::vector<double> read = segmentedNoise(
+    const NoiseReading read = segmentedReading(
         std::span(sums).first(n), std::span(counts).first(n), std::span(predicted).first(n));
-    if (read.size() != n) return {};
-    for (std::size_t i = 0; i < n; ++i)
-        out.noise[covered[i]] = std::max(read[i], floor[covered[i]]);
+    if (read.noise.size() != n) return {};
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t k = covered[i];
+        out.noise[k] = combined(read.noise[i], read.readings[i], floor[k], floor_readings[k]);
+    }
     return out;
 }
 
@@ -332,11 +266,12 @@ ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
 ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
                             const ChannelInputs& inputs) {
     if (!channelInputsFit(tables, cells, inputs)) return {};
-    ResidualNoise out = residualPass(tables, cells, inputs, inputs.noise);
+    const std::vector<std::size_t> floor_readings = ltsReadings(inputs);
+    ResidualNoise out = residualPass(tables, cells, inputs, inputs.noise, floor_readings);
     for (int pass = 1; pass < kResidualPasses && !out.noise.empty(); ++pass) {
         ChannelInputs again = inputs;
         again.noise = out.noise;
-        ResidualNoise next = residualPass(tables, cells, again, inputs.noise);
+        ResidualNoise next = residualPass(tables, cells, again, inputs.noise, floor_readings);
         const bool same = next.noise == out.noise;
         out = std::move(next);
         if (same) break;
@@ -349,11 +284,12 @@ std::vector<std::vector<double>> residualTrace(const OfdmTables& tables, const O
     std::vector<std::vector<double>> trace;
     if (!channelInputsFit(tables, cells, inputs) || passes < 1) return trace;
     trace.reserve(static_cast<std::size_t>(passes));  // weights views the last: no reallocation
+    const std::vector<std::size_t> floor_readings = ltsReadings(inputs);
     std::span<const double> weights = inputs.noise;
     for (int pass = 0; pass < passes; ++pass) {
         ChannelInputs again = inputs;
         again.noise = weights;
-        ResidualNoise next = residualPass(tables, cells, again, inputs.noise);
+        ResidualNoise next = residualPass(tables, cells, again, inputs.noise, floor_readings);
         if (next.noise.empty()) return {};
         trace.push_back(std::move(next.noise));
         weights = trace.back();
