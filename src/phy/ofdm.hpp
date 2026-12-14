@@ -155,11 +155,17 @@ struct OfdmTaper {
     std::size_t after = 0;
 };
 
-// One continuous train of CP + body symbols, including training, with silence outside.
-// Apply once after peak control regenerates the prefixes and before band filtering. No
-// allocation or length change. A zero taper leaves every sample bit-exact. Returns false
-// without writing for a geometry outside canModulate, an empty or partial train, or a
-// transition longer than one prefix. Guard for delay and timing is the caller's budget.
-bool taperOfdmEdges(const OfdmGeometry& geometry, OfdmTaper taper, std::span<float> frame);
+// Padded keeps the entire overlap for a separately rendered member. Trimmed keeps
+// only samples inside the nominal symbol train.
+enum class OfdmEnds { Padded, Trimmed };
+
+// Apply once to whole CP + body symbols (including training) after peak control and
+// before filtering. Padded takes [before scratch][symbols][after scratch], overwriting
+// both margins. Trimmed takes just [symbols]. Silence outside the train. No allocation
+// or change of stride. A zero taper leaves every sample bit-exact. Returns false without
+// writing for a geometry outside canModulate, invalid ends, an empty or partial train,
+// or a transition longer than a prefix. Delay and timing guard are the caller's budget.
+bool taperOfdmEdges(const OfdmGeometry& geometry, OfdmTaper taper, std::span<float> samples,
+                    OfdmEnds ends = OfdmEnds::Padded);
 
 }  // namespace ultra::phy
