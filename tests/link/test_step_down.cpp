@@ -135,7 +135,7 @@ struct Call {
             commander.burst(plan->not_before, plan->mark != misread, decoded);
         if (decoded)
             for (const std::uint16_t seq : plan->seqs)
-                rx.receive(seq, arq.payload(seq));
+                rx.receive(seq, arq.piece(seq));
         commander.want(wish);
         now = window.latest + 2 * kAckSamples;
         heard = false;
@@ -162,7 +162,7 @@ struct Call {
     }
 
     bool deliveredInOrder(int frames) {
-        const std::vector<std::vector<std::uint8_t>> delivered = rx.takeDelivered();
+        const std::vector<link::StreamPiece> delivered = rx.takeDelivered();
         bool in_order = static_cast<int>(delivered.size()) == frames;
         for (std::size_t n = 0; in_order && n < delivered.size(); ++n)
             in_order = delivered[n] == payloadOf(static_cast<int>(n));
