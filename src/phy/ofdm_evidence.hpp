@@ -3,12 +3,14 @@
 // The DATA cells of one OFDM member, before combining copies (docs/design/phy.md,
 // OFDM DATA evidence). Values travel with the event, never a view of decoder scratch.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <span>
 
+#include "base/rung.hpp"
 #include "phy/ofdm.hpp"
 
 namespace ultra::phy {
@@ -21,10 +23,32 @@ struct CarrierEvidence {
     std::uint16_t erased = 0;
 };
 
+// OFDM DATA rungs in catalog order. Use the same index for configuration
+// powers and for each member's information per coded bit.
+inline constexpr auto kOfdmDataRungs = [] {
+    constexpr auto kCount = std::ranges::count(kRungs, Waveform::Ofdm, &Rung::waveform);
+    std::array<RungCode, static_cast<std::size_t>(kCount)> codes{};
+    std::size_t i = 0;
+    for (const Rung& rung : kRungs)
+        if (rung.waveform == Waveform::Ofdm) codes[i++] = rung.code;
+    return codes;
+}();
+
+struct MemberInformation {
+    // NaN is unavailable. An all-erased member has ten measured zeros.
+    std::array<double, kOfdmDataRungs.size()> per_bit = [] {
+        std::array<double, kOfdmDataRungs.size()> values{};
+        values.fill(std::numeric_limits<double>::quiet_NaN());
+        return values;
+    }();
+    std::uint32_t censored_cells = 0;
+};
+
 struct OfdmDataEvidence {
     std::array<CarrierEvidence, kWideOfdm.carriers> bins{};  // in geometry order
     std::uint32_t carriers = 0;  // 0: unavailable, even an all-erased reading has a full count
     float hard_evm_db = std::numeric_limits<float>::quiet_NaN();  // reference over error power
+    MemberInformation information{};
 };
 
 // The tables are ofdmTables' for a DATA member. Invalid dimensions or nonfinite

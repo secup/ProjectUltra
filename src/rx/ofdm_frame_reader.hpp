@@ -14,12 +14,14 @@
 #include <span>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "dsp/fft.hpp"
 #include "fec/codec.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "rx/acceptance.hpp"
+#include "rx/data_reducer.hpp"
 
 namespace ultra::rx {
 
@@ -29,8 +31,9 @@ namespace ultra::rx {
 struct OfdmCandidate {
     const phy::OfdmTables* tables;
     fec::Codec* codec;
-    fec::KnownBits known{};    // the caller keeps these bits alive with the tables
-    bool data_member = false;  // request DATA evidence for this candidate
+    fec::KnownBits known{};        // the caller keeps these bits alive with the tables
+    RungCode data_rung = kNoRung;  // no DATA evidence on other frames
+    const DataReducer* reducer = nullptr;
 };
 
 // Where the frame lies and what it was acquired at.

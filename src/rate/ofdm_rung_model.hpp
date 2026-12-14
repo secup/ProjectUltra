@@ -3,6 +3,7 @@
 // Translate one OFDM DATA observation to a candidate rung at equal peak
 // envelope power (docs/design/rate.md, OFDM member estimates).
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -38,8 +39,8 @@ class OfdmRungModel {
     static std::optional<OfdmRungModel> make(const phy::OfdmGeometry& geometry, RungCode rung,
                                              OfdmPowers powers);
 
-    // Estimate the candidate's DATA information from a source pilot reading.
-    // No estimate for missing evidence or a different cell layout.
+    // Carrier-mean comparison for calibration. On a changing channel use
+    // OfdmReducer while the individual cells are still available.
     std::optional<MemberEstimate> decodeFrom(const OfdmRungModel& source,
                                              const phy::OfdmDataEvidence& reading) const;
 
@@ -48,11 +49,22 @@ class OfdmRungModel {
                                             const phy::OfdmDataEvidence& reading) const;
 
    private:
+    friend class OfdmReducer;
+
     enum class Domain : std::uint8_t { Data, Pilot };
 
     struct Power {
         double coherent;
         double distortion;
+
+        double noiseFrom(double gain) const { return coherent / gain - distortion; }
+
+        double translated(double gain, double noise) const {
+            if (noise > 0.0) return coherent / (noise + distortion);
+            // Unresolved external noise cannot justify a gain. Respect
+            // the target's own distortion ceiling as well.
+            return distortion > 0.0 ? std::min(gain, coherent / distortion) : gain;
+        }
     };
 
     struct Bin {

@@ -173,8 +173,10 @@ void OfdmBurstReader::startFrame() {
                             .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g)),
                             .advance = static_cast<double>(advance_)};
     auto& format = decoder_->format(rung_);
-    OfdmCandidate candidate{
-        .tables = &format.tables, .codec = &format.codec, .data_member = rung_.has_value()};
+    OfdmCandidate candidate{.tables = &format.tables,
+                            .codec = &format.codec,
+                            .data_rung = format.rung,
+                            .reducer = decoder_->expected.reducer};
     if (rung_) {
         reader_.emplace(decoder_->front, std::span(&candidate, 1), origin,
                         decoder_->expected.accepts);

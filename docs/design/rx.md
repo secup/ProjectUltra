@@ -1343,6 +1343,7 @@ costs at most 2,592 × 64 = 165,888 squared distances per member, included
 in the timings below. A square-QAM slicer could replace that search for
 square constellations if profiling warrants it, preserving ties in label order.
 
+The following baseline predates the optional information calculation.
 Windows x64 Release, MSVC 19.44, measured against the S3 layout at
 `c9e4da69`. The summary occupies 480 bytes including its count. `RxEvent`
 grows from 208 to 688 bytes and the control queue's `RxItem` from 328 to
@@ -1375,6 +1376,32 @@ Neither queue lives on the audio callback's stack. A frontend poll into
   the full 2,592 coded cells on each DATA slot, including the failed first
   copy. Each decoded slot also had finite hard EVM.
   The thread and platform timing gates remain separate.
+
+#### Optional information per target
+
+`OfdmBurstExpectation` borrows a const `DataReducer`. The engine must keep
+it alive for every pending reader, even after a call ends. One immutable
+instance per geometry can serve the station's lifetime. The DATA candidate
+names the actual rung for the selected format. The receiver worker calls
+the reducer on the same soft cells as the bins, including on primary failure.
+An accepted retry replaces both together. A null pointer, a control frame
+or missing evidence leaves the information entries NaN. See
+`test_ofdm_member_evidence.cpp`, `test_ofdm_descriptor.cpp` and
+`test_ofdm_burst.cpp` under `tests/rx`.
+
+On the same Windows ABI the extra 88 bytes bring the DATA summary to 568,
+`FrameEvidence` to 640, `RxEvent` to 776, `RxItem` to 896 and `StationEvent`
+to 672 bytes. Both queues together grow another 450,736 bytes per station.
+A poll of 16 events now uses 10,752 bytes of event storage.
+
+The [rate reducer](rate.md#reduction-before-enqueue) alone used a median
+of 0.57 ms of thread CPU wideband and 0.69 ms at 500 Hz per invocation.
+Seven batches each replayed 384 held-power recordings per geometry, targets
+9 and 11, holds and climbs on Good, Moderate and Poor. Across a separate
+five passes, wall time was 0.73 ms median in both geometries, 1.78 and
+1.80 ms maximum observed respectively. Instrumented C++ new recorded no
+allocations. A successful retry can incur two calls. These measurements
+exclude decoding and cannot guarantee a scheduling deadline.
 
 ## The tone ACK receiver (M3)
 

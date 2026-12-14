@@ -14,6 +14,7 @@
 #include "fec/codec.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/acceptance.hpp"
+#include "rx/data_reducer.hpp"
 #include "rx/ofdm_frame_reader.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
@@ -31,7 +32,8 @@ struct OfdmBurstExpectation {
     wire::StationHash from;
     wire::StationHash to;
     sync::ChirpOrder order;
-    Acceptance accepts;  // DATA under the call key, at any announced OFDM rung
+    Acceptance accepts;                    // DATA under the call key, at any announced OFDM rung
+    const DataReducer* reducer = nullptr;  // alive until the last pending reader is gone
 };
 
 // Tables and decoder workspace belong to an expectation. The receiver uses them serially,

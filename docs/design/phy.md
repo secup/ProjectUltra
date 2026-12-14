@@ -262,6 +262,22 @@ The tests check information round trips within each rising interval
 and the limits separately. The transmitter also checks every constellation
 against the clip calculation bit for bit across and beyond the grid.
 
+## OFDM DATA evidence
+
+`OfdmDataEvidence` describes one attempt at one DATA member before combining
+copies. Each carrier bin gives coded and erased cell counts and the mean
+linear SINR of heard cells. The hard EVM uses the nearest constellation
+point, so it is available even on decode failure. Zero carriers means no
+measurement. A complete fade retains the carrier count and all erasures.
+
+The optional [receiver reduction](rx.md#data-measurements-and-cost-m5-s5a)
+adds `MemberInformation`. Its ten entries hold information per coded bit
+in `kOfdmDataRungs` order, one for each target in this geometry. NaN means
+unavailable and zero means a measured zero. One count records heard cells
+at or above the source pilot ceiling, independent of the target. The
+[translation](rate.md#ofdm-member-estimates) uses individual cells while
+the reader still owns them. No cell storage crosses the queue.
+
 ## OFDM (M4, proposed: to agree before it is built)
 
 The fast waveform: coherent OFDM, QPSK to 64QAM, one turbo codeword per frame. One code runs

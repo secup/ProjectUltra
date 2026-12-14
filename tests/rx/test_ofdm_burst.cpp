@@ -53,6 +53,8 @@ void checkSlots(const Burst& sent, const test::Heard& heard, const std::vector<R
             CHECK(e.kind == RxEventKind::FrameDecoded);
             CHECK(e.info == sent.blocks[k]);
             CHECK(e.evidence.data_evidence.carriers == phy::kWideOfdm.carriers);
+            for (const double value : e.evidence.data_evidence.information.per_bit)
+                CHECK(std::isnan(value));
             CHECK(e.outcome.stop == fec::DecodeStop::Accepted);
             CHECK(e.evidence.bit_information > 0.0);
             CHECK(std::isfinite(e.evidence.carrier_snr_db));

@@ -9,11 +9,29 @@
 #include "fec/codec.hpp"
 #include "ofdm_air.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/ofdm_rx.hpp"
+#include "rx/data_reducer.hpp"
 #include "rx/ofdm_frame_reader.hpp"
 
 namespace ultra::rx {
 
 namespace {
+
+// A signature of the selected soft input. The alternate and the primary
+// have different gains on this recording.
+struct Signature final : DataReducer {
+    phy::MemberInformation reduce(const phy::OfdmGeometry& geometry, RungCode rung,
+                                  const phy::OfdmTables& tables,
+                                  const phy::OfdmSoftCells& soft) const override {
+        CHECK(geometry == tables.shape.geometry);
+        CHECK(rung == RungCode{5});
+        phy::MemberInformation result;
+        const auto evidence = phy::ofdmDataEvidence(tables, soft);
+        const double gain = evidence.bins.front().sinr;
+        result.per_bit.fill(gain / (1.0 + gain));
+        return result;
+    }
+};
 
 struct Member {
     fec::Codec codec;
@@ -31,7 +49,9 @@ struct Member {
     OfdmDecision read(double bound, bool refuse, bool miss_lts = false) {
         const auto& g = tables.shape.geometry;
         phy::OfdmFrontEnd front(g);
-        const OfdmCandidate candidate{.tables = &tables, .codec = &codec, .data_member = true};
+        const Signature reducer;
+        const OfdmCandidate candidate{
+            .tables = &tables, .codec = &codec, .data_rung = {5}, .reducer = &reducer};
         const OfdmOrigin origin{.first = air.first,
                                 .stride = static_cast<double>(phy::symbolSamples(g)),
                                 .chirp_cfo_hz = 7.3,
@@ -53,6 +73,7 @@ void checkSameReading(const OfdmDecision& a, const OfdmDecision& b) {
     CHECK(a.bit_information == b.bit_information);
     CHECK(x.carriers > 0 && x.carriers == y.carriers);
     CHECK(x.hard_evm_db == y.hard_evm_db);
+    CHECK(x.information.per_bit == y.information.per_bit);
     for (std::size_t k = 0; k < x.bins.size(); ++k) {
         CHECK(x.bins[k].coded == y.bins[k].coded);
         CHECK(x.bins[k].erased == y.bins[k].erased);
@@ -82,10 +103,16 @@ ULTRA_TEST(memberEvidenceFollowsTheReportedAttempt) {
         CHECK(refused.data_evidence.hard_evm_db < primary.data_evidence.hard_evm_db);
         checkSameReading(retry, primary);
         checkSameReading(reversed, primary);
+        for (const auto* decision : {&retry, &primary, &refused, &reversed}) {
+            const auto& data = decision->data_evidence;
+            const double gain = data.bins.front().sinr;
+            CHECK(data.information.per_bit.front() == gain / (1.0 + gain));
+        }
         const auto missing = frame.read(0.0, false, true);
         CHECK(missing.decode == OfdmDecode::None && missing.fec_attempts == 0);
         CHECK(missing.data_evidence.carriers == 0);
         CHECK(std::isnan(missing.data_evidence.hard_evm_db));
+        CHECK(std::isnan(missing.data_evidence.information.per_bit.front()));
     }
 }
 

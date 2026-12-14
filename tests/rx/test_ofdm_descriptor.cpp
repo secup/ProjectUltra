@@ -10,6 +10,7 @@
 #include "air.hpp"
 #include "check.hpp"
 #include "ofdm_burst_air.hpp"
+#include "rx/data_reducer.hpp"
 #include "rx/data_shape.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
@@ -47,15 +48,34 @@ void checkWindow(const Burst& sent, std::size_t delay, const std::vector<RxEvent
     }
 }
 
+struct ChangedMember final : DataReducer {
+    phy::MemberInformation reduce(const phy::OfdmGeometry& geometry, RungCode rung,
+                                  const phy::OfdmTables& tables,
+                                  const phy::OfdmSoftCells&) const override {
+        CHECK(rung == kChanged);
+        CHECK(geometry == tables.shape.geometry);
+        phy::MemberInformation result;
+        result.per_bit.fill(0.5);
+        return result;
+    }
+};
+
 void checkChange(const phy::OfdmGeometry& geometry, std::size_t window) {
     const auto sent = render(geometry, kOrder, window, {.rung = kChanged});
-    const auto expected = expect(geometry, kOrder, window);
+    const ChangedMember reducer;
+    auto expected = expect(geometry, kOrder, window);
+    CHECK(expected.ofdm_burst);
+    if (!expected.ofdm_burst) return;
+    expected.ofdm_burst->reducer = &reducer;
     for (const double gain : {-40.0, 0.0, 10.0}) {
         const auto heard = test::overTheAir(
             sent.audio, {.snr_db = 26.0, .dial_offset_hz = 7.3, .rx_gain_db = gain, .seed = 52009});
         const auto events = receive(heard.audio, expected, 480);
         checkWindow(sent, heard.delay, events, RxEventKind::DescriptorDecoded);
         if (events.empty()) continue;
+        CHECK(std::isnan(events.front().evidence.data_evidence.information.per_bit.front()));
+        for (std::size_t i = 1; i < events.size(); ++i)
+            CHECK(events[i].evidence.data_evidence.information.per_bit.back() == 0.5);
         const auto& descriptor = events.front().descriptor;
         if (!descriptor) continue;
         const auto& body = *descriptor;

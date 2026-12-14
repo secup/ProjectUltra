@@ -182,9 +182,13 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     if ((which == OfdmDecode::Primary && candidate == named_) ||
         outcome.stop == fec::DecodeStop::Accepted) {
         decision_.outcome = outcome;
-        decision_.data_evidence = candidates_[candidate].data_member
-                                      ? phy::ofdmDataEvidence(tables, soft)
-                                      : phy::OfdmDataEvidence{};
+        const auto& frame = candidates_[candidate];
+        auto& evidence = decision_.data_evidence;
+        evidence = frame.data_rung == kNoRung ? phy::OfdmDataEvidence{}
+                                              : phy::ofdmDataEvidence(tables, soft);
+        if (frame.reducer != nullptr && evidence.carriers != 0)
+            evidence.information =
+                frame.reducer->reduce(tables.shape.geometry, frame.data_rung, tables, soft);
     }
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
     decision_.accepted = index_[candidate];

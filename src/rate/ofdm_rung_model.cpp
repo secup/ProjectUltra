@@ -70,17 +70,9 @@ std::optional<MemberEstimate> OfdmRungModel::estimate(const OfdmRungModel& sourc
 
         const Power from = source.bins_[k].pilot;
         const Power to = domain == Domain::Pilot ? bins_[k].pilot : bins_[k].data;
-        double sinr = bin.sinr;
-        const double noise = from.coherent / sinr - from.distortion;
-        if (noise <= 0.0) {
-            // The reading cannot resolve the external noise. Grant no gain
-            // and respect the candidate's own distortion ceiling.
-            ++censored;
-            if (!identity && to.distortion > 0.0)
-                sinr = std::min(sinr, to.coherent / to.distortion);
-        } else if (!identity) {
-            sinr = to.coherent / (noise + to.distortion);
-        }
+        const double noise = from.noiseFrom(bin.sinr);
+        if (noise <= 0.0) ++censored;
+        const double sinr = identity ? bin.sinr : to.translated(bin.sinr, noise);
         sum += static_cast<double>(used) * curve_.at(sinr);
         heard += used;
     }
