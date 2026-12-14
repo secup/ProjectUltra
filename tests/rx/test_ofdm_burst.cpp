@@ -119,7 +119,8 @@ void checkSlots(const Burst& sent, const test::Heard& heard, const std::vector<R
         CHECK(e.evidence.clock_ratio == 1.0);
         CHECK(e.evidence.end - events.front().evidence.end ==
               static_cast<SampleTime>(sent.boundaries[k + 1] - sent.boundaries[1]));
-        const auto end = static_cast<SampleTime>(sent.boundaries[k + 1] + heard.delay);
+        const SampleTime end =
+            static_cast<SampleTime>(sent.boundaries[k + 1]) + static_cast<SampleTime>(heard.delay);
         CHECK(std::abs(e.evidence.end - end) <= 3);
         if (lost == k) {
             CHECK(e.kind == RxEventKind::FrameFailed);
