@@ -198,12 +198,34 @@ connect_sweep_exits(connect_sweep_timeout_counts 3 --snr-db -12 --seeds 1 --time
 connect_sweep_exits(connect_sweep_good_unjudged 3 --snr-db -8 --fading good --seeds 1 --require 1
                     --require-judged 1)
 
-# Exercise both OFDM timing arms on the same simulated recording.
-add_executable(test_sync_cost_trial sync_cost/self_test.cpp sync_cost/trial.cpp)
-target_include_directories(test_sync_cost_trial PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(test_sync_cost_trial PRIVATE ultra_rx ultra_sim ultra_tx)
-ultra_apply_standards(test_sync_cost_trial)
-add_test(NAME sync_cost_trial COMMAND test_sync_cost_trial)
+# The cost of finding an OFDM frame, measured against the same samples with known timing.
+add_executable(sync_cost sync_cost/main.cpp sync_cost/report.cpp sync_cost/self_test.cpp
+                         sync_cost/trial.cpp sweep_common/options.cpp)
+target_include_directories(sync_cost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(sync_cost PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(sync_cost)
+add_test(NAME sync_cost_self_test COMMAND sync_cost --self-test)
+function(sync_cost_expect name code pattern)
+  string(JOIN "|" args ${ARGN})
+  add_test(NAME sync_cost_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:sync_cost> "-DARGS=${args}"
+                   -DEXIT=${code} "-DPATTERN=${pattern}"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endfunction()
+sync_cost_expect(clean 0 "acquired [|] 1/1 .*handed [|] 1/1"
+                 --rung 5 --snr-db 40 --tx-clip off --fading awgn --frames 1
+                 --order up-down --clock-ppm 200)
+sync_cost_expect(duplicate_level 2 "usage: sync_cost" --rung 5 --snr-db 1,1.0
+                 --tx-clip 1.6,4 --frames 1)
+sync_cost_expect(seed_overflow 2 "usage: sync_cost" --rung 5 --snr-db 1 --tx-clip off
+                 --seed 18446744073709551615 --frames 2)
+sync_cost_expect(fractional_passes 2 "usage: sync_cost" --rung 13 --snr-db 1 --tx-clip 2.1,1.5)
+sync_cost_expect(output_error 1 "sync_cost:" --rung 5 --snr-db 1 --tx-clip off
+                 --frames 1 --outcomes ${CMAKE_CURRENT_BINARY_DIR})
+
+add_test(NAME sync_cost_csv
+         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/sync_cost/test_outcomes.py
+                 $<TARGET_FILE:sync_cost>)
 
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)

@@ -86,15 +86,3 @@ int selfTest() {
 }
 
 }  // namespace ultra::synccost
-
-int main() {
-    try {
-        return ultra::synccost::selfTest();
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "sync_cost trial failed: %s\n", error.what());
-        return 1;
-    } catch (...) {
-        std::fputs("sync_cost trial failed: unknown exception\n", stderr);
-        return 1;
-    }
-}
