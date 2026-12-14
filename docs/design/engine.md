@@ -255,8 +255,22 @@ MSVC Release, `ofdmBurst` from member airs; Mac's Pi 5 is ~3-4x slower):
 | 500 Hz rung 9, 2 members | 372 ms | 490 ms | 16.4 s |
 | 500 Hz rung 9, 4 members | 751 ms | 933 ms | 30.5 s |
 
-"Whole burst" adds the anchor, the descriptor and the join pass (`assembleMembers`); at wideband
-rung 4 the join pass alone is ~0.75 s (to explain: rung 9's is ~0.08 s).
+"Whole burst" adds the anchor, the descriptor and the join pass (`assembleMembers`). The join pass
+alone, 13 wideband members:
+
+| Rung | Join pass | Runs | Reached | PEP / level | Reference samples cut |
+| --- | --- | --- | --- | --- | --- |
+| 4 | 563 ms | 16 | no | 1.0071 | 5 |
+| 5 | 571 ms | 16 | no | 1.0110 | 5 |
+| 7 | 77 ms | 8 | yes | 1.0047 | 0 |
+| 9 | 32 ms | 1 | yes | 1.0042 | 0 |
+| 11 | 34 ms | 1 | yes | 1.0000 | 0 |
+| 13 | 137 ms | 11 | yes | 1.0045 | 0 |
+
+At rungs 4 and 5 it never reaches the PEP: all 16 runs over the whole burst, then `ofdmBurst`'s
+`holdPeak` scales the whole burst down (0.06-0.1 dB) and 5 reference samples are cut. tx.md's
+join figures (x1.010 before, x1.0048 after) were 4-member bursts. Why it stalls is to find; a pass
+local to the joins is cheaper either way.
 
 What that costs:
 - **The envelope.** `answerLateness` has no render term, and it must stay within
