@@ -16,6 +16,7 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "link/file_stream.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -49,7 +50,8 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     Station b(ofdmSettingsFor("W1AW", 2, kOfdmRung));
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kOfdmRung)));
-    const std::vector<std::uint8_t> file = fileOf(payload * 20, 5);  // 20 frames: 2 bursts
+    // 20 frames exactly (the stream's header rides in the first): 13 + 7, two bursts.
+    const std::vector<std::uint8_t> file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));
     const double took = run(a, b, 300.0, kLevel);
@@ -62,9 +64,9 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     CHECK(a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::TransferFailed));
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
-    // Two bursts of at most 13 members carry 20 frames: every ACK answered, one per burst.
-    const std::ptrdiff_t acks = a.count(StationEventKind::AckHeard);
-    CHECK(acks >= 2 && acks == a.answered);
+    // Two bursts of 13 members carry the 20 frames on a clean channel: exactly two ACKs, both
+    // answered (Codex on 52609e15: a slower rung, rung 4's 41 frames, takes at least four turns).
+    CHECK(a.count(StationEventKind::AckHeard) == 2 && a.answered == 2);
     CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
     CHECK(took > 0.0);
 }
