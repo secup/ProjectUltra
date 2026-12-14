@@ -434,18 +434,34 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     minutes of wideband bursts, inside the link-lost timer's 180 s.
   - **An ACK is read in its own epoch.** The sender keeps, for each open epoch, the seqs that
     epoch's frames carry; an ACK's lead and mask are applied to the epoch it names, and an ACK
-    naming no open epoch is unusable (counted unheard). An ACK whose group is in a later epoch's
-    seqs confirms that epoch and closes every earlier one.
-  - **The receiver adopts a re-cut from the descriptor.** The descriptor's window base is the
-    first seq of the sender's newest epoch (not its ARQ base, which waits for an ACK). One above
-    the receiver's next abandons every seq below it, its held frames' bytes kept by offset: next moves there, nothing below is
-    delivered, the bytes they stood for arrive under new seqs, placed by offset. Without the
+    naming no open epoch is unusable (counted unheard). Only an ACK whose epoch field names a later
+    epoch confirms it and closes the earlier ones, and its group must be a legal next value in
+    that epoch (its first seq up to one past its last sent). A group alone never confirms: with
+    epoch 0 sent as 0-13 and epoch 1 starting at 14, group 14 under epoch 0 says epoch 0 is
+    complete, not that the receiver adopted epoch 1 (Codex); it frees no epoch slot.
+  - **The receiver adopts a re-cut from the descriptor, once per epoch.** The descriptor's window
+    base is the first seq of the sender's newest epoch (not its ARQ base, which waits for an ACK),
+    13 bits on the wire. Only a descriptor whose epoch differs from the receiver's adopted one is
+    adopted: its base is expanded to the 16-bit seq nearest the receiver's next inside the live
+    span (the receiver's next up to next + 63), and the receiver latches that epoch and its
+    origin. A descriptor repeating the adopted epoch is idempotent: its base is not read, even
+    when its 13 bits lie just ahead of next (Codex: after 8190 frames of one epoch its base field
+    0 expands to 8192, two ahead, and read again would abandon two live seqs that an empty ACK
+    then retires). A new epoch may start exactly at next (zero displacement, its preceding ACK
+    lost). On adoption every seq below the base is abandoned, its held frames' bytes kept by
+    offset: next moves there, nothing below is delivered, the bytes they stood for arrive under
+    new seqs, placed by offset. Without the
     descriptor the receiver holds only seqs within 16 of its next; a frame beyond is lost, never
     misplaced. On the robust rungs the frame marked `epoch_rebase` does the same.
   - **Regression, at the ARQ boundary** (Codex's table): four changes 13 -> 9 with descriptors,
     members and answers lost, then the receiver's real empty ACK: zero bytes retired until the
     new base is established; exact delivery after recovery; again across seq wrap; and a bounded
-    failure (link lost) if no ACK ever confirms.
+    failure (link lost) if no ACK ever confirms. Then (Codex, on ee799250): 585 windows of one
+    epoch to next 8190, a repeated descriptor (base field 0) with its members lost, and the empty
+    ACK it draws: group 62, nothing retired; against it, a real change to epoch 1 at 8192 with
+    the same 13 bits, adopted; a new epoch starting at next with the ACK before it lost; both
+    across the 16-bit wrap; and the two empty ACKs with group 14 under epochs 0 and 1, only the
+    second confirming epoch 1.
 - **The crossing** is a rung change between the robust rungs (1-3) and the OFDM rungs (4-13): the
   receiver commands it in the same field (v1's rung words 13-15 and 1-12, one catalog here), the
   sender's next burst is of the other waveform (an OFDM burst after a crossing up carries the

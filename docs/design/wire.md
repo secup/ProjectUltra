@@ -229,8 +229,13 @@ only if the one before fails:
    94 bits, true of every descriptor.
 2. Per rung hypothesis: the sender's rung is the current one, the commanded one, or (after two
    unheard windows) one below: frames and codewords follow from the rung; full anchor from
-   whether rx found a chirp before it; the move epoch the receiver's own. 115 of the 128 content
-   bits, leaving the 13-bit window base and the CRC: at most 3 decodes.
+   whether rx found a chirp before it. The move epoch is left free: the descriptor is how a
+   receiver learns a new one, and a pinned epoch would exclude exactly the descriptor that
+   carries the change (Codex, on ee799250). 113 of the 128 content bits, leaving the 13-bit
+   window base, the 2-bit epoch and the CRC: at most 3 decodes. Tested: every masked bit against
+   sealed descriptors across the allowed epoch changes (a lost command, two lost descriptors,
+   the 3 -> 0 wrap); recovery under the right rung after layer 1 fails measured apart from wrong
+   accepts.
 v1 pinned 82 (its head and two pad bits) on a single retry. fec.md measured the 72-bit head at
 0.5 dB: 26 failures in 400 against 159. Before either layer is built, measure (fec.md's method):
 the descriptor's FER against SNR with the head alone, layer 1 and layer 2, and the wrong-accept
@@ -250,8 +255,9 @@ early-stop iteration counted, turns counted and a confidence limit reported (zer
 bounds the rate only at 0.75 %, far above 1e-5, so the count must be large or the bound argued).
 With chirpless bursts the candidate rate becomes the structure detector's false-candidate rate
 on noise and QRM (Mac), and the margin is derived again from it.
-The window base is not pinned: it lags the receiver's base by up to a window when ACKs are lost,
-and jumps forward after a re-cut.
+The window base is not pinned: it is the first seq of the sender's newest epoch, constant
+through an epoch and so far behind the receiver's next in a long one, and it jumps forward at a
+re-cut; only a descriptor of a new epoch has its base read (link.md, Abandoned seqs).
 
 **Deferred to chirpless bursts (Mac): a member found without the burst's start.** While the
 anchor heads every burst, a lost anchor means no burst is found at all, so this arises only once
