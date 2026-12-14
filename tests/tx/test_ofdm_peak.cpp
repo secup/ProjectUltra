@@ -132,10 +132,21 @@ ULTRA_TEST(oppositeErrorsOnOneCarrierRaiseOnlyTheTotal) {
     std::vector<float> rendered(frame.reference);
     addToCell(g, rendered, cells.first, cells.carrier, e);
     addToCell(g, rendered, cells.second, cells.carrier, -e);
-    const auto moved =
-        symbolCells(g, rendered, phy::kLtsSymbols + cells.first)[cells.carrier] -
-        symbolCells(g, frame.reference, phy::kLtsSymbols + cells.first)[cells.carrier];
-    CHECK(std::abs(std::complex<double>(moved.real(), moved.imag()) - e) < 1e-3 * std::abs(e));
+    // The cell moves by e read at the body; the receiver's window, defaultOfdmAdvance earlier,
+    // reads it turned by the carrier's phase over the advance (Codex on 2309949d: 24 samples of
+    // bin 3 at CP 128 turn it 0.44 of |e| away).
+    const auto movedAt = [&](CellAperture aperture) {
+        const std::size_t symbol = phy::kLtsSymbols + cells.first;
+        const auto d = symbolCells(g, rendered, symbol, aperture)[cells.carrier] -
+                       symbolCells(g, frame.reference, symbol, aperture)[cells.carrier];
+        return std::complex<double>(d.real(), d.imag());
+    };
+    CHECK(std::abs(movedAt(CellAperture::Body) - e) < 1e-3 * std::abs(e));
+    const double turn =
+        -2.0 * std::numbers::pi * static_cast<double>(phy::carrierBin(g, cells.carrier)) *
+        static_cast<double>(phy::defaultOfdmAdvance(g)) / static_cast<double>(g.fft_size);
+    CHECK(std::abs(movedAt(CellAperture::Receiver) - e * std::polar(1.0, turn)) <
+          1e-3 * std::abs(e));
     std::size_t data_cells = 0;
     for (std::size_t i = 0; i < phy::dataSymbols(frame.tables.shape) * g.carriers; ++i)
         data_cells += frame.tables.roles[i] >= 0 ? 1 : 0;
