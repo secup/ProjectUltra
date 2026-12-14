@@ -158,6 +158,85 @@ ULTRA_TEST(aJoinPassStopsWhenARunChangesNothing) {
     CHECK(joined.join.runs < kLimitRuns);
 }
 
+// Thirteen wideband members, each limited alone, and their plain overlap-added sum with the spans
+// where two members' audio overlaps.
+struct Joined {
+    std::vector<OfdmFrameOnAir> members;
+    std::vector<float> summed;
+    std::vector<SampleSpan> joins;
+};
+
+Joined thirteenMembers(const BurstCase& c, std::uint64_t seed) {
+    constexpr std::size_t kJoined = 13;
+    Joined out;
+    std::uint64_t state = seed;
+    for (std::size_t k = 0; k < kJoined; ++k)
+        out.members.push_back(
+            ofdmFrameOnAir(c.frame.tables, seededAir(c.frame.air.size(), state), c.settings));
+    std::size_t at = out.members.front().frame_start;
+    for (const OfdmFrameOnAir& m : out.members) {
+        const std::size_t first = at - m.frame_start;
+        if (out.summed.size() > first)
+            out.joins.push_back({.start = first, .length = out.summed.size() - first});
+        out.summed.resize(std::max(out.summed.size(), first + m.samples.size()), 0.0F);
+        for (std::size_t n = 0; n < m.samples.size(); ++n)
+            out.summed[first + n] += m.samples[n];
+        at += m.frame_samples;
+    }
+    return out;
+}
+
+// The join pass cuts a join's excess at its source (docs/design/tx.md, Member joins): the
+// whole-burst pass left 3 of these 6 bursts over the PEP (to x1.012, the burst then scaled down
+// whole) with 5-16 LTS samples cut; joined one join at a time, the LTS held and the previous
+// member's spill cut instead, every one reaches it with every reference intact.
+ULTRA_TEST(joinedMembersReachThePepWithEveryReferenceIntact) {
+    for (const int r : {4, 5}) {
+        std::optional<BurstCase> made =
+            burstCase(phy::kWideOfdm, RungCode{static_cast<std::uint8_t>(r)});
+        CHECK(made.has_value());
+        if (!made) continue;
+        made->settings.taps = made->taps;
+        for (const std::uint64_t seed : {7U, 11U, 23U}) {
+            const Joined j = thirteenMembers(*made, seed);
+            const OfdmMembers joined = assembleMembers(j.members, kPeak, made->taps);
+            std::printf("rung %d seed %llu: PEP %.4f x the peak, %d runs, %zu LTS samples cut\n", r,
+                        static_cast<unsigned long long>(seed), joined.join.peak_over_level,
+                        joined.join.runs, joined.join.reference_samples_cut);
+            CHECK(joined.join.reached);
+            CHECK(joined.join.reference_samples_cut == 0);
+        }
+    }
+}
+
+// Every sample beyond two of the taps' reach from a join is the members' own: they were limited
+// alone, and a join's cuts (within one reach) regrow the envelope no farther than one more.
+ULTRA_TEST(theJoinPassLeavesEverySampleFarFromAJoin) {
+    std::optional<BurstCase> made = burstCase(phy::kWideOfdm, RungCode{4});
+    CHECK(made.has_value());
+    if (!made) return;
+    made->settings.taps = made->taps;
+    const Joined j = thirteenMembers(*made, 7);
+    const OfdmMembers joined = assembleMembers(j.members, kPeak, made->taps);
+    CHECK(joined.samples.size() == j.summed.size());
+    const std::size_t reach = 2 * (made->taps.size() - 1);
+    std::size_t far = 0;
+    std::size_t near_moved = 0;
+    for (std::size_t n = 0; n < j.summed.size(); ++n) {
+        const bool near = std::any_of(j.joins.begin(), j.joins.end(), [&](const SampleSpan& s) {
+            return n + reach >= s.start && n < s.start + s.length + reach;
+        });
+        if (near) {
+            near_moved += joined.samples[n] != j.summed[n];
+            continue;
+        }
+        ++far;
+        CHECK(joined.samples[n] == j.summed[n]);
+    }
+    CHECK(far > j.summed.size() / 2);
+    CHECK(near_moved > 0);
+}
+
 // Both held bands design (Mac on 3df290a3): ofdmBurst's taps come from them, and empty taps would
 // wrap the layout's lead. Their supports are link.md's: 1,772 samples wideband at T 100, 3,536 at
 // 500 Hz at T 50, so the lead is half of each.

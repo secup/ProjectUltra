@@ -309,7 +309,9 @@ What that costs:
    descriptor's air is fixed, and the head (anchor and descriptor) is a function of (descriptor
    air, geometry, chirp order, peak, clip settings): cached by exactly those, rendered again on a
    rung or epoch change, never taken from join-modified samples.
-3. **After the ACK, only the join pass, and it is local.** Each member meets the PEP alone, so only
+3. **After the ACK, only the join pass, and it is local** (built: `limitJoins`, tx.md Member
+   joins; 13 wideband members at rungs 4/5 in 0.03-0.07 s against 0.22-0.42 s, every one at the
+   PEP, no LTS sample cut, a tenth of the distortion). Each member meets the PEP alone, so only
    the samples around each join (the previous member's last symbol and tail, the next one's LTS
    precursor, the filter's support) can pass it. The excess is cut at its source, the previous
    member's data, which the limiter may cut, never the reference it spills onto; and a run that
