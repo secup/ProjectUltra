@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -56,7 +57,8 @@ std::vector<std::uint8_t> fileOf(std::size_t bytes) {
 // The frame's information block as a receiver decodes it at `code` under `key`, or nothing.
 std::optional<std::vector<std::uint8_t>> decodeBlock(const tx::TxFrame& frame,
                                                      const fec::CodeSpec& code, std::uint32_t key) {
-    if (frame.air_bits != code.air_bits) return std::nullopt;
+    if (frame.air_bits != code.air_bits || frame.air.size() < (code.air_bits + 7) / 8)
+        return std::nullopt;
     std::vector<fec::Llr> llrs(frame.air_bits);
     for (std::size_t i = 0; i < frame.air_bits; ++i)
         llrs[i] = ((frame.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
@@ -238,7 +240,88 @@ std::vector<rx::RxEvent> heardBurst(const tx::TxJob& job, SampleTime start) {
     return events;
 }
 
+struct ExpectedBurst {
+    RungCode rung;
+    std::uint16_t origin;
+    std::uint8_t epoch;
+    std::vector<std::uint16_t> due;  // before padding
+};
+
+// Check the descriptor and the actual members separately. Even with holes or a short
+// final burst the sender fills W slots, repeating the frames due in order.
+std::vector<std::uint8_t> sendBurst(engine::DataSender& sender, const ExpectedBurst& expected,
+                                    const std::optional<wire::AckWord>& reply) {
+    const std::optional<tx::TxJob> job = sender.nextJob(0);
+    CHECK(job && job->shape == tx::TxShape::OfdmBurst && job->rung == expected.rung);
+    CHECK(!expected.due.empty());
+    if (!job || job->rung != expected.rung || expected.due.empty()) return {};
+    const std::size_t window = engine::dataWindow(expected.rung);
+    CHECK(job->frames.size() == window);
+    const std::vector<rx::RxEvent> events = heardBurst(*job, job->not_before);
+    const auto& descriptor = events.front().descriptor;
+    CHECK(descriptor && descriptor->frames == window && descriptor->rung == expected.rung &&
+          descriptor->window_base == expected.origin && descriptor->move_epoch == expected.epoch);
+    for (std::size_t i = 1; i < events.size(); ++i) {
+        const auto& block = events[i].info;
+        if (block.empty()) continue;  // heardBurst already checked the decode
+        std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
+        wire::openInfoBlock(block, content);
+        const std::optional<wire::DataFrame> frame = wire::parseData(content);
+        CHECK(frame && frame->header.seq == expected.due[(i - 1) % expected.due.size()] &&
+              frame->header.move_epoch == expected.epoch);
+    }
+    const SampleTime end = job->not_before + engine::fullBurstSamples(job->rung);
+    const rx::AckWindow ack = sender.sent(end, 0, 0.0);
+    if (reply) {
+        CHECK(sender.answered(ackEventOf(*reply, ack.from), 0));
+        CHECK(sender.base() == reply->group);  // these transfers stay below the first group wrap
+    } else {
+        CHECK(!sender.answered(rx::AckEvent{}, 0));
+    }
+    return job->descriptor_air;
+}
+
+std::vector<std::uint16_t> windowFrom(std::uint16_t first) {
+    std::vector<std::uint16_t> seqs(13);
+    std::iota(seqs.begin(), seqs.end(), first);
+    return seqs;
+}
+
+wire::AckWord ackAt(std::uint8_t next, std::uint16_t mask = 0, RungCode command = kNoRung,
+                    std::uint8_t epoch = 0) {
+    return {wire::AckType::Ack, next, mask, command, wire::DriveAdvice::Hold, epoch};
+}
+
 }  // namespace
+
+// M5 S4: a sliding base changes the members, but the descriptor carries the epoch's origin.
+ULTRA_TEST(anOfdmDescriptorSurvivesPartialAcksAndResends) {
+    const std::size_t capacity =
+        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(kRung5)));
+    // The file header pushes the stream into a 29th frame.
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA,
+                              fileOf(28 * capacity));
+    const auto first = sendBurst(sender, {kRung5, 0, 0, windowFrom(0)}, ackAt(13));
+    // Seq 13 and 15 arrive in the second burst. The third skips 15 and repeats 14.
+    CHECK(sendBurst(sender, {kRung5, 0, 0, windowFrom(13)}, ackAt(14, 2)) == first);
+    const ExpectedBurst partial{kRung5, 0, 0, {14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}};
+    CHECK(sendBurst(sender, partial, ackAt(27)) == first);
+    const ExpectedBurst last{kRung5, 0, 0, {27, 28}};
+    CHECK(sendBurst(sender, last, std::nullopt) == first);
+    CHECK(sendBurst(sender, last, ackAt(29)) == first);
+    CHECK(sender.done());
+}
+
+// Coming back to the original rung after two re-cuts still needs a fresh descriptor.
+ULTRA_TEST(anOfdmDescriptorChangesWhenTheSenderReturnsToItsRung) {
+    constexpr RungCode kRung6{6};
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, fileOf(100000));
+    const auto first = sendBurst(sender, {kRung5, 0, 0, windowFrom(0)}, ackAt(13, 0, kRung6));
+    const auto up = sendBurst(sender, {kRung6, 13, 1, windowFrom(13)}, ackAt(26, 0, kRung5, 1));
+    const auto back = sendBurst(sender, {kRung5, 26, 2, windowFrom(26)}, ackAt(39, 0, kNoRung, 2));
+    CHECK(up != first);
+    CHECK(back != first && back != up);
+}
 
 // The up direction (M5 S3): a command to a denser OFDM rung, forced into the receiver's ACKs by
 // the test (rate commands OFDM rungs from S5), re-cuts the unacknowledged bytes into fewer,
