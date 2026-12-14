@@ -25,8 +25,8 @@ void ArqSender::setWindow(std::size_t window) {
     window_ = window;
 }
 
-std::uint16_t ArqSender::push(std::vector<std::uint8_t> payload) {
-    frames_.push_back(Frame{.payload = std::move(payload)});
+std::uint16_t ArqSender::push(StreamPiece piece) {
+    frames_.push_back(Frame{.piece = std::move(piece)});
     return static_cast<std::uint16_t>(base_ + frames_.size() - 1);
 }
 
@@ -98,8 +98,8 @@ void ArqSender::answered(bool progress) {
     if (without_progress_ >= kMaxBurstsWithoutProgress) failed_ = true;
 }
 
-const std::vector<std::uint8_t>& ArqSender::payload(std::uint16_t seq) const {
-    return frame(seq).payload;
+const StreamPiece& ArqSender::piece(std::uint16_t seq) const {
+    return frame(seq).piece;
 }
 
 const ArqSender::Frame& ArqSender::frame(std::uint16_t seq) const {
@@ -116,16 +116,16 @@ void ArqSender::retireFront() {
     }
 }
 
-bool ArqReceiver::receive(std::uint16_t seq, std::span<const std::uint8_t> payload) {
+bool ArqReceiver::receive(std::uint16_t seq, const StreamPiece& piece) {
     const std::uint16_t ahead = offset(seq, next_);
     const std::size_t slot = seq % kMaxWindow;
     if (ahead >= kMaxWindow || present_[slot]) return false;
-    held_[slot].assign(payload.begin(), payload.end());
+    held_[slot] = piece;
     present_[slot] = true;
     while (present_[next_ % kMaxWindow]) {
         const std::size_t head = next_ % kMaxWindow;
         delivered_.push_back(std::move(held_[head]));
-        held_[head].clear();
+        held_[head] = {};
         present_[head] = false;
         ++next_;
     }
@@ -145,7 +145,7 @@ wire::AckWord ArqReceiver::ack(RungCode rung, wire::DriveAdvice drive) const {
                          .move_epoch = epoch_};
 }
 
-std::vector<std::vector<std::uint8_t>> ArqReceiver::takeDelivered() {
+std::vector<StreamPiece> ArqReceiver::takeDelivered() {
     return std::exchange(delivered_, {});
 }
 

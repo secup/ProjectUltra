@@ -102,7 +102,8 @@ OfdmFrameReader::Grid OfdmFrameReader::makeGrid(double cfo_hz) {
                                           {.first = origin_.first,
                                            .stride = origin_.stride,
                                            .cfo_hz = cfo_hz,
-                                           .backoff = origin_.advance},
+                                           .backoff = origin_.advance.value_or(static_cast<double>(
+                                               phy::defaultOfdmAdvance(front_end_->geometry())))},
                                           longest)};
 }
 
@@ -169,7 +170,9 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
         codec.decode(llrs, {.accepts = acceptsBlock, .context = &accepts_}, info);
     const double bits = phy::bitInformation(llrs);
     if (which == OfdmDecode::Primary) primary_bits_[candidate] = bits;
+    if (which == OfdmDecode::Primary && candidate == named_) decision_.outcome = outcome;
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
+    decision_.outcome = outcome;
     decision_.accepted = index_[candidate];
     decision_.reported = index_[candidate];
     decision_.info = std::move(info);

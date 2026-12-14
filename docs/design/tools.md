@@ -222,7 +222,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--frame-cells N] [--cp N] [--clock-ppm P]
 ```
 
-- `--cp N` extends the wideband cyclic prefix for measurement, from 96 samples to at most
+- `--cp N` varies the wideband cyclic prefix for measurement, from 96 samples to at most
   one FFT (1024). The LTS, carrier plan and information per frame stay fixed. Compare at
   equal PEP with `--tx-clip` and charge every symbol, including both LTS symbols, for its
   prefix. Goodput is the fraction decoded times information bits times 48000 divided by
@@ -234,11 +234,14 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   the first LTS lies (3S − T)/2 nominal samples later (31200 wideband). The grid error there
   is −P × 10⁻⁶ × (3S − T)/2 samples, plus any supplied lock error. The tool isolates this
   clock walk and the resulting carrier offsets. It does not simulate a chirp detection.
-  Nonstandard prefixes and nonzero clocks disambiguate the outcomes' geometry, for example
-  `wide/cp128/ppm-100`. Explicit wideband 96 and zero ppm keep the default pairing key.
-- `--advance A`: the FFT window opens A samples (0 to the CP) before each symbol's body; by
-  default the centre of the CP the design delay (2 ms, 96 samples) leaves free, (CP - 96) / 2
-  floored: 0 wideband, 48 at 500 Hz. `--lock-error E`: the receiver's grid is placed E samples
+  The outcomes key records geometry, nonstandard cell count if any, resolved CP, then
+  nonzero clock offset if any. Examples include `wide/cp128`, `narrow/cp192` and
+  `wide/648/cp120/ppm-50`. Explicit defaults give the same key. When reading archived
+  outcomes, `paired_outcomes.py` supplies 96 for an omitted wide CP and 192 for an
+  omitted narrow CP. A comparison can never silently pair different prefix lengths.
+- `--advance A` opens the FFT window A samples (0 through the CP) before each body.
+  The default is 24 wideband and 48 at 500 Hz (phy.md, Guard interval). A nonstandard
+  wide prefix uses floor((CP - 96) / 2). With `--lock-error E` the grid is placed E samples
   late (negative: early) against the truth, |E| up to the CP. Together they measure the timing
   margin an advance buys: a lock E late is free of the next symbol while E <= A, and of the
   previous symbol's echo while -E <= CP - tau - A. Either given, the geometry column says so

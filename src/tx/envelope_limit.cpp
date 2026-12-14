@@ -233,6 +233,12 @@ double dataEnvelopeRms(std::span<const float> filtered, std::size_t data_start,
     return std::sqrt(power / static_cast<double>(last - first));
 }
 
+std::optional<float> sampleCorrection(std::complex<float> z, double target) {
+    const double magnitude = std::abs(z);
+    if (magnitude <= target) return std::nullopt;
+    return static_cast<float>(static_cast<double>(z.real()) * (target / magnitude - 1.0));
+}
+
 namespace {
 
 std::vector<bool> referenceMask(std::size_t samples, std::span<const SampleSpan> references) {
@@ -312,14 +318,10 @@ void runCorrection(std::span<const dsp::Complex> analytic, const std::vector<Sam
     at.clear();
     for (std::size_t n = 0; n < analytic.size(); ++n) {
         if (kind[n] == Sample::Reference) continue;
-        // A sample already at or under its target needs no cut (Codex on cb5a98ca: a reference
-        // marked over by a run's spill can sit under it in the input, where the cut would push it
-        // out, and at 0 divide by zero); the spill itself falls as the data's cuts do.
-        const double magnitude = std::abs(analytic[n]);
-        const double target = kind[n] == Sample::Data ? levels.data : levels.reference;
-        if (magnitude <= target) continue;
-        correction[n] = static_cast<float>(static_cast<double>(analytic[n].real()) *
-                                           (target / magnitude - 1.0));
+        const std::optional<float> cut =
+            sampleCorrection(analytic[n], kind[n] == Sample::Data ? levels.data : levels.reference);
+        if (!cut) continue;
+        correction[n] = *cut;
         at.push_back(n);
     }
 }

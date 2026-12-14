@@ -10,6 +10,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/turns.hpp"
+#include "phy/ofdm.hpp"
 #include "rx/robust_receiver.hpp"
 
 namespace ultra::engine {
@@ -21,9 +22,23 @@ inline constexpr SampleTime kMaxBurstSamples = 912'000;
 // The robust data rungs a call may run, slowest first: the catalog's non-OFDM entries.
 std::vector<RungCode> robustDataRungs();
 
-// A burst of `members` data frames at `rung` on the air, on the sender's clock: one chirp, every
-// member, peak control's tail (tx::robustBurstSamples of rx::robustDataShape).
+// The geometry an OFDM data rung runs on: wideband until a call can be 500 Hz (M5 S6).
+inline constexpr const phy::OfdmGeometry& kDataOfdmGeometry = phy::kWideOfdm;
+
+// A data block's bytes at `rung` (wire's sealed block, header and CRC included): rx::kDataInfoBits
+// on every robust rung, rx::ofdmDataShape's code on an OFDM rung. A frame cut for one rung goes as
+// it is at any rung with the same block.
+std::size_t dataBlockBytes(RungCode rung);
+
+// A burst of `members` data frames at `rung` as rendered, on the sender's clock: robust, one
+// chirp, every member, peak control's tail (tx::robustBurstSamples of rx::robustDataShape); OFDM,
+// tx::ofdmBurstLayout's total (the band filter's precursor, the anchor, the members, its tail).
 SampleTime dataBurstSamples(RungCode rung, std::size_t members);
+
+// A full burst at `rung` from its chirp's first sample to its rendered end: what a receiver that
+// heard the chirp keys the ACK from. A robust burst starts with its chirp; an OFDM burst's
+// precursor (tx::OfdmBurstLayout::lead) comes before it.
+SampleTime chirpToEndSamples(RungCode rung);
 
 // link's window at `rung`: the largest W <= link::kMaxWindow whose burst stays within
 // kMaxBurstSamples (at least 1).
@@ -32,7 +47,7 @@ std::size_t dataWindow(RungCode rung);
 // A full burst at `rung`: dataBurstSamples at dataWindow.
 SampleTime fullBurstSamples(RungCode rung);
 
-// The receiver's expectation of a burst at `rung`: its data shape and window.
+// The receiver's expectation of a burst at a robust `rung`: its data shape and window.
 rx::BurstExpectation burstExpectation(RungCode rung);
 
 // rate's FullRate: a full burst's payload bits over one turn, in bits per second. A turn is the

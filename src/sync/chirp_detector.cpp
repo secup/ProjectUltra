@@ -195,6 +195,16 @@ void ChirpDetector::decide(SampleTime now, std::vector<ChirpDetection>& found) {
     }
 }
 
+double chirpStartAtRatio(const ChirpDetection& detection, const ChirpGeometry& geometry,
+                         double ratio) {
+    // A matched sweep follows its centre: stretching T by epsilon shifts both peaks
+    // by epsilon T/2 to first order. The second also moves by epsilon D, D the
+    // spacing. The midpoint below removes only nominal D/2 (docs/design/rx.md).
+    const auto span = sweepSamples(geometry) + sweepSpacingSamples(geometry);
+    const double raw = static_cast<double>(detection.start) + detection.start_fraction;
+    return raw - (ratio - 1.0) * static_cast<double>(span) / 2.0;
+}
+
 // The chirp two sweeps make. A CFO of df moves the up sweep's peak by -df fs / k and the down
 // sweep's by +df fs / k, whichever comes first: the pair's spacing moves by 2 df fs / k one way
 // (UpDown) or the other (DownUp).

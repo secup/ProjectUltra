@@ -6,14 +6,17 @@
 // in-band filter once (the LTS too, as a radio's own filter treats it), and one gain G for all of
 // it: the assembled analytic envelope's largest value at the PEP.
 
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include "phy/ofdm.hpp"
 #include "sync/chirp.hpp"
+#include "tx/band_filter.hpp"
 #include "tx/ofdm_peak.hpp"
 
 namespace ultra::tx {
@@ -26,9 +29,6 @@ struct OfdmKeyDown {
     double chirp_amplitude;      // the chirp's plateau after G, over the peak
 };
 
-// The chirp of a frame's geometry: the wideband one, or the 500 Hz one.
-const sync::ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry);
-
 // The analytic envelope of real audio, read kEnvelopeOversample times oversampled: sample i of the
 // audio at index kEnvelopeOversample * i.
 inline constexpr std::size_t kEnvelopeOversample = 4;
@@ -38,6 +38,12 @@ std::vector<double> envelope(std::span<const float> audio);
 // (bandFilterTaps): unfiltered, a hard-edged frame's first and last samples are steps whose
 // analytic signal overshoots, and the edges may set the peak.
 double envelopePeak(std::span<const float> audio);
+
+// adjacentChannelPowers of `audio` as it goes on the air: scaled to a unit envelope peak, as the
+// renderer's final gain (peak / envelopePeak) scales every frame. Frames of an ensemble are added
+// at this weight, so the pooled ratio is the transmitted one whatever each frame's level before
+// that gain (Codex on 2309949d: raw powers weight a louder pre-gain frame more).
+AdjacentPowers onAirAdjacentPowers(std::span<const float> audio, const phy::OfdmGeometry& geometry);
 
 // The same read, refined only near the samples within a few per cent of the largest sample: the
 // analytic signal at the sample rate (one transform pair), its intersample values by a windowed
@@ -118,6 +124,12 @@ struct SampleSpan {
     std::size_t start;
     std::size_t length;
 };
+// One sample's direct correction toward `target` (before the filter): z's real part times
+// (target / |z| - 1), or 0 where |z| is at or under the target. A reference marked over by a run's
+// spill can sit under its target in the input: it is never pushed out, and a silent one never
+// divides by zero (Codex on cb5a98ca). nullopt: no cut.
+std::optional<float> sampleCorrection(std::complex<float> z, double target);
+
 LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps,
                            std::span<const SampleSpan> references = {});
 

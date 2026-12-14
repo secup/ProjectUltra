@@ -33,6 +33,10 @@ struct CallSettings {
     // How late after its not_before a reply's chirp may start: the engine gives
     // kMaxAnswerLateness, the protocol's envelope (tests may give less).
     SampleTime reply_slack = 0;
+    // The call's data rung until a connect-time pick exists (M5 S4): both stations must be given
+    // the same one. Rung 1 (16-FSK R1/4, kFirstDataRung) by default; an OFDM rung runs wideband,
+    // held for the whole call (M5 S1).
+    RungCode data_rung{1};
 };
 
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
@@ -69,8 +73,9 @@ enum class Acceptance : std::uint8_t { None, FirstContact, FromPeer };
 
 enum class CallRole : std::uint8_t { Caller, Answerer };
 
-// The first data rung of every call until a connect-time pick exists: the ConnectAck's rung word
-// is kNoRung, so both ends start at the catalog's most robust rung (16-FSK R1/4).
+// The default first data rung until a connect-time pick exists: the ConnectAck's rung word is
+// kNoRung, so both ends start at the catalog's most robust rung (16-FSK R1/4) unless their
+// CallSettings::data_rung says otherwise.
 inline constexpr RungCode kFirstDataRung{1};
 
 // What the data path needs from the CONNECT exchange (docs/design/engine.md, The call's data

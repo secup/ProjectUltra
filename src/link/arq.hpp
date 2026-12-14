@@ -17,6 +17,7 @@
 
 #include "base/arq_limits.hpp"
 #include "base/rung.hpp"
+#include "link/stream_piece.hpp"
 #include "wire/ack_word.hpp"
 
 namespace ultra::link {
@@ -51,8 +52,8 @@ class ArqSender {
     // another rung, so the sends at the old one do not count against the new.
     void freshSends();
 
-    // Queues a frame's payload; returns its seq (from 0, mod 2^16).
-    std::uint16_t push(std::vector<std::uint8_t> payload);
+    // Queues a frame's stream piece; returns its seq (from 0, mod 2^16).
+    std::uint16_t push(StreamPiece piece);
 
     // The next burst's `window` slots: every unretired frame within `window` of the oldest,
     // oldest first, then repeats of them in the same order; a frame counts one send per burst.
@@ -77,7 +78,7 @@ class ArqSender {
     int burstsWithoutProgress() const { return without_progress_; }
     bool awaitingAck() const { return awaiting_; }
 
-    const std::vector<std::uint8_t>& payload(std::uint16_t seq) const;
+    const StreamPiece& piece(std::uint16_t seq) const;
     std::uint16_t base() const { return base_; }
     std::uint8_t epoch() const { return epoch_; }
     int missedAcks() const { return missed_acks_; }
@@ -86,7 +87,7 @@ class ArqSender {
 
    private:
     struct Frame {
-        std::vector<std::uint8_t> payload;
+        StreamPiece piece;
         int sends = 0;
         bool acked = false;
     };
@@ -109,14 +110,15 @@ class ArqSender {
 
 class ArqReceiver {
    public:
-    // A decoded frame; false for a duplicate or a seq outside the window (it is not stored).
-    bool receive(std::uint16_t seq, std::span<const std::uint8_t> payload);
+    // A decoded frame and its stream piece; false for a duplicate or a seq outside the window (it
+    // is not stored).
+    bool receive(std::uint16_t seq, const StreamPiece& piece);
 
     // The ACK of everything received so far, with rate's command and drive verdict.
     wire::AckWord ack(RungCode rung, wire::DriveAdvice drive) const;
 
-    // The payloads delivered in order since the last call.
-    std::vector<std::vector<std::uint8_t>> takeDelivered();
+    // The pieces delivered in seq order since the last call (FileAssembler places them by offset).
+    std::vector<StreamPiece> takeDelivered();
 
     std::uint16_t next() const { return next_; }
     // The sequence window's epoch: a data frame of another is not this window's.
@@ -125,10 +127,9 @@ class ArqReceiver {
    private:
     std::uint16_t next_ = 0;
     std::uint8_t epoch_ = 0;
-    std::vector<std::vector<std::uint8_t>> held_ =
-        std::vector<std::vector<std::uint8_t>>(kMaxWindow);
+    std::vector<StreamPiece> held_ = std::vector<StreamPiece>(kMaxWindow);
     std::vector<bool> present_ = std::vector<bool>(kMaxWindow, false);  // held_[seq % kMaxWindow]
-    std::vector<std::vector<std::uint8_t>> delivered_;
+    std::vector<StreamPiece> delivered_;
 };
 
 }  // namespace ultra::link

@@ -5,8 +5,11 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
+#include <vector>
 
 #include "base/units.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "tx/robust_frame.hpp"
 
 namespace ultra::tx {
@@ -36,8 +39,33 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak) {
     return tone;
 }
 
+namespace {
+
+// An OfdmBurst job's audio (ofdmBurst): every frame one member of the job's rung and geometry.
+std::vector<float> ofdmBurstAudio(const TxJob& job, double peak) {
+    assert(job.geometry != nullptr);
+    const std::size_t air_bits = job.frames.front().air_bits;
+    const std::optional<phy::OfdmShape> shape = phy::ofdmShape(*job.geometry, job.rung, air_bits);
+    assert(shape);
+    const phy::OfdmTables tables = phy::ofdmTables(*shape);
+    std::vector<std::vector<std::uint8_t>> airs;
+    airs.reserve(job.frames.size());
+    for (const TxFrame& frame : job.frames) {
+        assert(frame.air_bits == air_bits);
+        airs.push_back(frame.air);
+    }
+    return ofdmBurst(tables, job.rung, airs, job.order, peak).samples;
+}
+
+}  // namespace
+
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in) {
     std::vector<float> audio = voxLeadIn(lead_in, peak);
+    if (job.shape == TxShape::OfdmBurst && !job.frames.empty()) {
+        const std::vector<float> rendered = ofdmBurstAudio(job, peak);
+        audio.insert(audio.end(), rendered.begin(), rendered.end());
+        return audio;
+    }
     if (job.shape == TxShape::RobustBurst && !job.frames.empty()) {
         const TxFrame& first = job.frames.front();
         std::vector<std::vector<std::uint8_t>> members;

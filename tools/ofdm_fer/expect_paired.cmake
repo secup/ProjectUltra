@@ -48,12 +48,12 @@ lines(good "r1,${setting},a,phy,10,1,1,0" "r1,${setting},a,phy,10,2,1,0" "r1,${s
       "r1,${setting},a,phy,12,2,1,0" "r2,${setting},b,phy,10,1,1,0" "r2,${setting},b,phy,10,2,0,0"
       "r2,${setting},b,phy,12,1,1,0" "r2,${setting},b,phy,12,2,1,0" "r3,${setting},c,phy,10,1,0,0")
 expect(0 good --arms a b ${DIR}/good.csv)
-expect_rows(good "| 5 | wide | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 1 | 0 | 0 |"
-            "| 5 | wide | good | none | 7.3 | 8 | 0 | 0 | design | phy | 12 | 2 | 2 | 0 | 0 | 0 |"
-            "| wide | good | none | 7.3 | 0 | 0 | design | phy | 4 | 2 | 1 | 0 | +25.00 pp | -17.44 to +67.44 | +0.00 to +50.00 |")
+expect_rows(good "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 1 | 0 | 0 |"
+            "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy | 12 | 2 | 2 | 0 | 0 | 0 |"
+            "| wide/cp96 | good | none | 7.3 | 0 | 0 | design | phy | 4 | 2 | 1 | 0 | +25.00 pp | -17.44 to +67.44 | +0.00 to +50.00 |")
 expect(0 reversed --arms b a ${DIR}/good.csv)
-expect_rows(reversed "| 5 | wide | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 0 | 1 | 0 |"
-            "| wide | good | none | 7.3 | 0 | 0 | design | phy | 4 | 2 | 0 | 1 | -25.00 pp | -67.44 to +17.44 | -50.00 to +0.00 |")
+expect_rows(reversed "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 0 | 1 | 0 |"
+            "| wide/cp96 | good | none | 7.3 | 0 | 0 | design | phy | 4 | 2 | 0 | 1 | -25.00 pp | -67.44 to +17.44 | -50.00 to +0.00 |")
 # Arms read at another timing are other frames, never paired (Codex: a truth arm at the default
 # advance 48 and a residual arm at 4, both 8 samples late, booked a timing effect as the noise
 # estimator's): another advance, or another lock error alone, leaves each arm's frame unmatched.
@@ -64,6 +64,18 @@ expect(1 other_advance --arms a b ${DIR}/other_advance.csv)
 lines(other_lock "r1,5,wide,good,none,7.3,8,0,8,design,a,phy,10,1,1,0"
       "r2,5,wide,good,none,7.3,8,0,16,design,b,phy,10,1,1,0")
 expect(1 other_lock --arms a b ${DIR}/other_lock.csv)
+# The same seed and advance on unlike prefixes is still two different waveforms.
+lines(other_prefix "r1,5,wide,good,none,7.3,8,16,0,design,a,phy,10,1,1,0"
+      "r2,5,wide/cp128,good,none,7.3,8,16,0,design,b,phy,10,1,1,0")
+expect(1 other_prefix --arms a b ${DIR}/other_prefix.csv)
+# Historical prefixes pair with the same explicit prefix, preserving size and clock.
+lines(same_prefix "r1,5,wide,good,none,7.3,8,16,0,design,a,phy,10,1,1,0"
+      "r2,5,wide/cp96,good,none,7.3,8,16,0,design,b,phy,10,1,1,0"
+      "r1,5,narrow,good,none,7.3,6,48,0,design,a,phy,10,1,1,0"
+      "r2,5,narrow/cp192,good,none,7.3,6,48,0,design,b,phy,10,1,1,0"
+      "r1,5,wide/648/ppm-50,good,none,7.3,8,16,0,design,a,phy,10,1,1,0"
+      "r2,5,wide/648/cp96/ppm-50,good,none,7.3,8,16,0,design,b,phy,10,1,1,0")
+expect(0 same_prefix --arms a b ${DIR}/same_prefix.csv)
 lines(same_timing "r1,5,narrow,good,none,7.3,6,48,8,design,a,phy,10,1,1,0"
       "r2,5,narrow,good,none,7.3,6,48,8,design,b,phy,10,1,0,0")
 expect(0 same_timing --arms a b ${DIR}/same_timing.csv)
@@ -102,9 +114,9 @@ lines(tx "r1,${tx_setting},residual,plain,10,1,1,0" "r1,${tx_setting},residual,p
       "r2,${tx_setting},truth,plain,10,1,1,0" "r2,${tx_setting},truth,plain,10,2,1,0"
       "r2,${tx_setting},truth,clip1.3,10,1,1,0" "r2,${tx_setting},truth,clip1.3,10,2,1,0")
 expect(0 by_tx --arms clip1.3 plain --by tx ${DIR}/tx.csv)
-expect_rows(by_tx "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 10 | 2 | 1 | 1 | 0 | 0 |"
-            "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | truth | 10 | 2 | 2 | 0 | 0 | 0 |"
-            "| wide | awgn | none | 7.3 | 0 | 0 | design | residual | 2 | 2 | 1 | 0 | +50.00 pp | -19.30 to +119.30 | +0.00 to +100.00 |")
+expect_rows(by_tx "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 10 | 2 | 1 | 1 | 0 | 0 |"
+            "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | truth | 10 | 2 | 2 | 0 | 0 | 0 |"
+            "| wide/cp96 | awgn | none | 7.3 | 0 | 0 | design | residual | 2 | 2 | 1 | 0 | +50.00 pp | -19.30 to +119.30 | +0.00 to +100.00 |")
 expect(2 by_another_column --arms clip1.3 plain --by snr_db ${DIR}/tx.csv)
 expect(2 by_nothing --arms clip1.3 plain --by)
 # phy's SNR (per-carrier Es/N0) and a rendered TX's (PEP over the noise in 3 kHz) never pair, in
@@ -143,13 +155,13 @@ lines(shift
       "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,2,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,3,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,4,1,0")
 expect(0 shift --arms plain clip1.3 --by tx --shift ${DIR}/shift.csv)
 # The interval is the resample's (a fixed generator): only what the grid forces is pinned.
-expect_prefixes(shift "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 9.00 | 7.00 | -2.00 | "
-                "| 6 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | above 10.00 | 7.00 | below -3.00 | -inf to "
-                "| 7 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 7.00 | 7.00 | +0.00 | ")
+expect_prefixes(shift "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 9.00 | 7.00 | -2.00 | "
+                "| 6 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | above 10.00 | 7.00 | below -3.00 | -inf to "
+                "| 7 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 7.00 | 7.00 | +0.00 | ")
 # --max-penalty L (Codex on 5e1aca5b): a column "within L" of yes or no; a number, with --shift only.
 expect(0 within --arms plain clip1.3 --by tx --shift --max-penalty 0.5 ${DIR}/shift.csv)
 string(REGEX MATCH "one-sided 95 % upper \\| within 0.5 \\|" within_column "${output}")
-string(REGEX MATCH "\\| 7 \\| wide [^\n]*\\| (yes|no) \\| [0-9]+ \\|\n" seven "${output}")
+string(REGEX MATCH "\\| 7 \\| wide/cp96 [^\n]*\\| (yes|no) \\| [0-9]+ \\|\n" seven "${output}")
 if(NOT within_column OR NOT seven)
   message(FATAL_ERROR "within: no 'within 0.5' column of yes or no:\n${output}")
 endif()
@@ -175,7 +187,7 @@ foreach(seed RANGE 1 10)
 endforeach()
 lines(censored ${rows})
 expect(0 censored --arms A B --by tx --shift ${DIR}/censored.csv)
-string(REGEX MATCH "\\| 8 \\| wide [^\n]*\\| [-+0-9.inf]+ to ([-+0-9.inf]+) \\| [-+0-9.inf]+ \\| [0-9]+ \\|" row "${output}")
+string(REGEX MATCH "\\| 8 \\| wide/cp96 [^\n]*\\| [-+0-9.inf]+ to ([-+0-9.inf]+) \\| [-+0-9.inf]+ \\| [0-9]+ \\|" row "${output}")
 if(NOT row OR CMAKE_MATCH_1 MATCHES "^-")
   message(FATAL_ERROR "censored: the upper bound must reach 0 or above (${CMAKE_MATCH_1}):\n${output}")
 endif()
@@ -208,7 +220,7 @@ lines(one_seed "r1,${tx_setting},residual,plain,6,1,0,0" "r1,${tx_setting},resid
       "r1,${tx_setting},residual,plain,11,1,1,0" "r1,${tx_setting},residual,clip1.3,6,1,0,0"
       "r1,${tx_setting},residual,clip1.3,10,1,0,0" "r1,${tx_setting},residual,clip1.3,11,1,1,0")
 expect(0 one_seed --arms plain clip1.3 --by tx --shift ${DIR}/one_seed.csv)
-expect_prefixes(one_seed "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | one seed: none | ")
+expect_prefixes(one_seed "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | one seed: none | ")
 # Its pooled row too (Codex on 79a7413d): one plain-only win in three frames, no seed-block interval.
 string(FIND "${output}" "| 3 | 1 | 1 | 0 | +33.33 pp | " pooled)
 string(FIND "${output}" " | one seed: none |\n" blocked)

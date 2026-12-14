@@ -1,12 +1,12 @@
 #include "engine/data_sender.hpp"
 
-#include <array>
 #include <cassert>
 #include <vector>
 
 #include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
 #include "link/file_stream.hpp"
+#include "link/stream_piece.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
@@ -17,14 +17,18 @@ namespace ultra::engine {
 
 namespace {
 
-constexpr std::size_t kDataBlockBytes = rx::kDataInfoBits / 8;
-constexpr std::size_t kDataContentBytes = wire::contentBytes(kDataBlockBytes);
-
-bool robustOrNone(RungCode rung) {
+// A rung an ACK may name for this call: none, or a catalog rung whose block is the call's (its
+// frames go there as they were cut).
+bool carriesBlock(RungCode rung, std::size_t block_bytes) {
     if (rung == kNoRung) return true;
-    for (const RungCode robust : robustDataRungs())
-        if (robust == rung) return true;
-    return false;
+    return rungOfCode(rung) != nullptr && dataBlockBytes(rung) == block_bytes;
+}
+
+// The slowest rung whose block is `block_bytes`: where unheard turns stop stepping down.
+RungCode floorRung(std::size_t block_bytes) {
+    for (const Rung& rung : kRungs)
+        if (dataBlockBytes(rung.code) == block_bytes) return rung.code;
+    return RungCode{1};
 }
 
 }  // namespace
@@ -33,36 +37,47 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
                        std::span<const std::uint8_t> file)
     : arq_(1),
       data_key_(wire::dataKey(wire::pairKey(me, setup.peer), setup.seq)),
-      ack_key_(wire::ackKey(wire::pairKey(setup.peer, me), setup.seq)) {
+      ack_key_(wire::ackKey(wire::pairKey(setup.peer, me), setup.seq)),
+      block_bytes_(dataBlockBytes(setup.first_rung)) {
     assert(setup.role == session::CallRole::Caller);
-    for (std::vector<std::uint8_t>& payload :
-         link::cutFile(file, wire::dataCapacityBytes(kDataContentBytes)))
-        arq_.push(std::move(payload));
+    for (link::StreamPiece& piece :
+         link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(block_bytes_))))
+        arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
-    turns_ = std::make_unique<link::SenderTurns>(arq_, timing, setup.first_rung, &dataWindow,
-                                                 setup.peer_free_at);
+    turns_ = std::make_unique<link::SenderTurns>(
+        arq_, timing,
+        link::SenderRungs{.first = setup.first_rung, .floor = floorRung(block_bytes_)}, &dataWindow,
+        setup.peer_free_at);
 }
 
 std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
-    const rx::RobustShape shape = rx::robustDataShape(*rungOfCode(plan->rung));
-    const fec::Codec codec(shape.code);
+    const Rung& rung = *rungOfCode(plan->rung);
+    assert(dataBlockBytes(rung.code) == block_bytes_);
+    const bool ofdm = rung.waveform == Waveform::Ofdm;
+    const fec::CodeSpec code = ofdm ? rx::ofdmDataCode(rung) : rx::robustDataShape(rung).code;
+    const fec::Codec codec(code);
     tx::TxJob job;
     job.not_before = plan->not_before;
-    job.shape = tx::TxShape::RobustBurst;
+    job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
+    if (ofdm) {
+        job.geometry = &kDataOfdmGeometry;
+        job.rung = rung.code;
+    }
     job.order = plan->mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
-    std::array<std::uint8_t, kDataContentBytes> content{};
-    std::array<std::uint8_t, kDataBlockBytes> block{};
+    std::vector<std::uint8_t> content(wire::contentBytes(block_bytes_));
+    std::vector<std::uint8_t> block(block_bytes_);
     for (const std::uint16_t seq : plan->seqs) {
+        const link::StreamPiece& piece = arq_.piece(seq);
         const wire::DataHeader header{
-            .seq = seq, .epoch_rebase = false, .move_epoch = arq_.epoch()};
-        wire::packData(header, arq_.payload(seq), content);
+            .seq = seq, .offset = piece.offset, .epoch_rebase = false, .move_epoch = arq_.epoch()};
+        wire::packData(header, piece.bytes, content);
         wire::sealInfoBlock(content, data_key_, block);
-        tx::TxFrame frame{.modulation = shape.modulation,
-                          .air = std::vector<std::uint8_t>((shape.code.air_bits + 7) / 8),
-                          .air_bits = shape.code.air_bits};
+        tx::TxFrame frame{.modulation = rung.modulation,
+                          .air = std::vector<std::uint8_t>((code.air_bits + 7) / 8),
+                          .air_bits = code.air_bits};
         codec.encode(block, frame.air);
         job.frames.push_back(std::move(frame));
     }
@@ -93,7 +108,7 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
     if (event.decoded && event.info.size() == wire::kAckBlockBytes)
         word = wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(
             event.info.data(), wire::kAckBlockBytes));
-    if (!word || !robustOrNone(word->rung)) {
+    if (!word || !carriesBlock(word->rung, block_bytes_)) {
         turns_->missed(tx::renderedAckSamples());
         return false;
     }

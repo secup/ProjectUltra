@@ -10,6 +10,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "link/stream_piece.hpp"
 #include "link/turns.hpp"
 
 namespace link_fixture {
@@ -30,8 +31,10 @@ inline constexpr RungCode kRung3{3};
 
 inline constexpr std::optional<RungCode> kNothing = std::nullopt;  // no DATA member decoded
 
-inline std::vector<std::uint8_t> payloadOf(int n) {
-    return {static_cast<std::uint8_t>(n)};
+// Frame n's piece: two bytes at stream offset 2n (ARQ carries it whole, whatever it holds).
+inline ultra::link::StreamPiece payloadOf(int n) {
+    return {.offset = static_cast<std::uint32_t>(2 * n),
+            .bytes = {static_cast<std::uint8_t>(n), 0xA5}};
 }
 
 inline ultra::link::WindowRule fixedWindow(std::size_t w) {

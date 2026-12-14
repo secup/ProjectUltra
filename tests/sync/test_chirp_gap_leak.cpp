@@ -16,6 +16,7 @@
 #include "ofdm_awgn_thresholds.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/analytic_design.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
 #include "tx/band_filter.hpp"
@@ -27,7 +28,6 @@ namespace ultra::sync {
 namespace {
 
 // The design delay's second path (base's design delay, phy's CP rule).
-constexpr auto kDesignDelaySamples = static_cast<std::size_t>(phy::kDesignDelayS * kSampleRateHz);
 
 // The channel SNR (the PEP over the noise in 3 kHz) at which a rung's frames sit at a per-carrier
 // Es/N0 of `es_n0_db`, at final limit L. A data cell's power is the data's mean power spread over
@@ -82,7 +82,7 @@ tx::OfdmKeyDown densestKeyDown(const phy::OfdmGeometry& g, ChirpOrder order) {
     for (std::uint8_t& byte : air)
         byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
     const std::optional<std::vector<float>> taps =
-        tx::bandFilterTaps(tx::ofdmBand(g, tx::ofdmChirp(g)));
+        tx::bandFilterTaps(tx::ofdmBand(g, sync::ofdmChirp(g)));
     if (!taps) return {};
     return tx::ofdmKeyDown(tables, air, order,
                            {.peak = 0.5,
@@ -98,10 +98,10 @@ tx::OfdmKeyDown densestKeyDown(const phy::OfdmGeometry& g, ChirpOrder order) {
 // with `second` a second path at the design delay too.
 double worstBlockCeilingDb(const tx::OfdmKeyDown& key_down, const ChirpGeometry& chirp,
                            ChirpOrder order, bool second) {
-    std::vector<float> audio(key_down.samples.size() + kDesignDelaySamples, 0.0F);
+    std::vector<float> audio(key_down.samples.size() + phy::kDesignDelaySamples, 0.0F);
     for (std::size_t n = 0; n < key_down.samples.size(); ++n) {
         audio[n] += key_down.samples[n];
-        if (second) audio[n + kDesignDelaySamples] += key_down.samples[n];
+        if (second) audio[n + phy::kDesignDelaySamples] += key_down.samples[n];
     }
     const std::vector<dsp::Complex> z = heard(audio);
     const ChirpPlace place{
@@ -134,8 +134,8 @@ ULTRA_TEST(theChirpGapsHoldTheNoiseReadingAboveTheDensestRung) {
             CHECK(!key_down.samples.empty());
             // Direct, then with the second path.
             const std::array<double, 2> ceilings_db{
-                worstBlockCeilingDb(key_down, tx::ofdmChirp(*g), order, false),
-                worstBlockCeilingDb(key_down, tx::ofdmChirp(*g), order, true)};
+                worstBlockCeilingDb(key_down, sync::ofdmChirp(*g), order, false),
+                worstBlockCeilingDb(key_down, sync::ofdmChirp(*g), order, true)};
             std::printf(
                 "fft %zu order %d: worst-block ceiling %.1f dB direct, %.1f two paths, "
                 "required %.1f dB (10 %% point %.2f dB Es/N0, L %.1f)\n",

@@ -36,11 +36,19 @@ dsp::BandFilterSpec specOf(const BandFilter& filter) {
 
 double ofdmBandTransitionHz(const phy::OfdmGeometry& geometry) {
     // The rule's pick (ofdmBandChoice), held; test_clip_rule re-derives it on each geometry.
-    (void)geometry;
-    return 50.0;
+    return geometry == phy::kNarrowOfdm ? 50.0 : 100.0;
 }
 
 double adjacentChannelDbc(std::span<const float> audio, const phy::OfdmGeometry& geometry) {
+    return adjacentChannelDbc(adjacentChannelPowers(audio, geometry));
+}
+
+double adjacentChannelDbc(const AdjacentPowers& powers) {
+    return 10.0 * std::log10(std::max(powers.below, powers.above) / powers.all);
+}
+
+AdjacentPowers adjacentChannelPowers(std::span<const float> audio,
+                                     const phy::OfdmGeometry& geometry) {
     std::size_t length = 1;
     while (length < audio.size())
         length *= 2;
@@ -52,17 +60,15 @@ double adjacentChannelDbc(std::span<const float> audio, const phy::OfdmGeometry&
     constexpr double kSkirtHz = 50.0;
     const double low = kCentreHz - width / 2.0 - kSkirtHz;
     const double high = kCentreHz + width / 2.0 + kSkirtHz;
-    double below = 0.0;
-    double above = 0.0;
-    double all = 0.0;
+    AdjacentPowers powers;
     for (std::size_t k = 1; k < length / 2; ++k) {
         const double hz = static_cast<double>(k) * kSampleRateHz / static_cast<double>(length);
         const auto power = static_cast<double>(std::norm(z[k]));
-        all += power;
-        if (hz >= low - width && hz <= low) below += power;
-        if (hz >= high && hz <= high + width) above += power;
+        powers.all += power;
+        if (hz >= low - width && hz <= low) powers.below += power;
+        if (hz >= high && hz <= high + width) powers.above += power;
     }
-    return 10.0 * std::log10(std::max(below, above) / all);
+    return powers;
 }
 
 BandFilter ofdmBand(const phy::OfdmGeometry& geometry, const sync::ChirpGeometry& chirp) {

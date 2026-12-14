@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "base/units.hpp"
+#include "sync/burst_places.hpp"
 #include "sync_cost/noise.hpp"
 #include "sync_cost/statistics.hpp"
 #include "tx/ofdm_air.hpp"
@@ -239,7 +240,7 @@ void report(const Plan& plan) {
     if (file.is_open()) file.close();
     summary(plan, estimate(points));
     reportFloor(plan, points);
-    reportNoise(tx::ofdmChirp(plan.setup.geometry), plan.seed, plan.noise_seconds);
+    reportNoise(sync::ofdmChirp(plan.setup.geometry), plan.seed, plan.noise_seconds);
 }
 
 }  // namespace ultra::synccost

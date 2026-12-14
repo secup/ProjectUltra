@@ -273,13 +273,23 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
     (0.4). The totals include the 0.099 dB the co-fading model already prices; relative to a
     common fade on each tone's signal and distortion, the signed differences are -0.001, +0.022
     and +0.131 dB (Codex, linear filter, fixed level 23.75 dB, not FER crossings). The wideband
-    control was measured on the CP 128 geometry and is recorded with it (the CP 128 follow-up).
+    control, on the CP 128 geometry at T 100 (advance 24), totals 0.082, 0.103 and 0.221 dB at the
+    three paths, 0.043 dB of it the co-fading model's (Codex), all under kBandRegretLimitDb.
     If a change pushes that control past 0.4 dB, D must be priced through each path's own taps.
 - **The search, per rung:** argmax over C in {1.2 ... 3.0} (8) and L in {1.0 ... 3.0} (11).
   - A pair is a candidate only if L clears the LTS's own envelope peak (the LTS alone through the
     filter, the data zeroed; the LTS stays as phy built it) on every measuring frame: L times
     each frame's own data RMS, so the candidate set does not depend on the frames' order (Codex
-    on cb5a98ca). Its limited frame alone keeps both SPEC neighbours 10 dB under the -40 dBc mask.
+    on cb5a98ca). Its limited frames keep both SPEC neighbours 10 dB under the -40 dBc mask (-50
+    dBc), read as an analyzer averaging over the transmission reads it: the measuring frames'
+    neighbour and total powers summed, each frame weighted as it goes on the air (1 / its envelope
+    peak squared, the renderer's final gain; Codex on 2309949d), then one ratio, the worse
+    neighbour (Mac's decision). The 10 dB margin covers the real PA and ALC.
+  - The per-frame tail (p90, p99, the worst frame) is a diagnostic, not the criterion: a worst of
+    N grows with N, so a worst-frame rule would tighten with every seed added. At the held picks
+    (CP 128, 512 frames) the wideband power average reads -52.7 to -54.6 dBc (standard error
+    about 0.06 dB), p99 -49.9 to -52.2 and the worst frame -48.5; 500 Hz reads -90 to -94. Nobody
+    turns it back into a worst-frame rule.
   - Between equal needs, the gentler (larger C, then L).
 - **The band transition T is the geometry's**, chosen with the rule. The filter's support sets a
   key-down's lead and tail, so burst timing and the ACK window, which must not depend on the rung.
@@ -290,13 +300,15 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
 
   | geometry | T 100 Hz | T 50 Hz | T 25 Hz |
   | --- | --- | --- | --- |
-  | wideband: summed (worst rung) regret | 0.507 (0.352) dB | **0.204 (0.043)** | 0.234 (0.049) |
-  | 500 Hz | no candidate clears the mask | **0.000 (0.000)** | 1.038 (0.173) |
+  | wideband: summed (worst rung) regret | **0.000 (0.000)** dB | 0.176 (0.028) | 0.238 (0.038) |
+  | 500 Hz | no candidate clears the mask | **0.000 (0.000)** | 1.031 (0.168) |
 
-  - T 50 Hz on both geometries: 3607 taps (37.6 ms group delay) wideband, 3537 (36.8 ms) at
-    500 Hz.
-  - At 100 Hz the neighbour's first stretch lies inside the transition, where the limit's products
-    leak at the transition's gain.
+  - T 100 Hz wideband, 1773 taps (18.5 ms group delay); T 50 Hz at 500 Hz, 3537 taps (36.8 ms).
+  - Wideband at CP 128 on the power-averaged mask (2026-12-14). At CP 96 with a worst-frame mask
+    the wideband verdict was T 50 (summed regret 0.204 dB against T 100's 0.507): the neighbour's
+    first stretch lies inside a 100 Hz transition, where the limit's products leak at the
+    transition's gain, and a worst frame found it. Averaged as transmitted, T 100 clears the mask
+    with margin at every rung, and its shorter support is the least regret.
 - **The design length is a member (one frame).** The need moves with the frame's length, through
   the regrown peaks' extreme value: wideband rung 8 moves 0.58 dB from 128 to 256 symbols, with no
   saturation by 256. So each rung is measured at its own frame (2592 data cells: about 53 symbols
@@ -311,9 +323,9 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
     parallel.
 - **Held, not measured in production.** The measurement takes minutes, so `ofdmClip(geometry,
   rung)` and `ofdmBandTransitionHz(geometry)` hold the rule's picks.
-  - The thresholds' basis is the geometry phy.md measured them on: wideband CP 96 at advance 0,
-    500 Hz CP 192 at advance 48. CP 128 moves them (Codex: the wideband 64QAM R3/4 10 % point
-    16.13 -> 15.99 dB, the advance driving it), so a CP or advance change re-measures them and
+  - The thresholds' basis is the geometry phy.md measured them on: wideband CP 128 at advance 24,
+    500 Hz CP 192 at advance 48 (re-measured for CP 128: the wideband 64QAM R3/4 10 % point moved
+    16.13 -> 15.99 dB, the advance driving it; Codex). A CP or advance change re-measures them and
     re-derives the tables; `theBasisIsTheGeometry` fails until it does.
   - Two Release tests (`test_clip_rule.cpp`) re-derive both. They fail when the held T's summed
     regret is more than 0.05 dB a rung over the least, or a held (C, L)'s need is more than
@@ -326,7 +338,7 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   | --- | --- | --- |
   | 4 QPSK R1/4 | 1.2, 1.6 | 1.2, 1.2 |
   | 5 QPSK R1/2 | 1.4, 1.6 | 1.4, 1.4 |
-  | 6 QPSK R2/3 | 1.6, 1.8 | 1.6, 1.4 |
+  | 6 QPSK R2/3 | 1.4, 1.6 | 1.6, 1.4 |
   | 7 QPSK R3/4 | 1.6, 1.8 | 1.6, 1.4 |
   | 8 8PSK R2/3 | 1.6, 1.8 | 2.2, 1.6 |
   | 9 16QAM R2/3 | 1.8, 2.0 | 2.0, 1.8 |
@@ -457,7 +469,7 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
 - **One peak for the whole key-down.** Peak control runs over the burst as over the robust burst
   (SPEC: every burst leaves at the same peak); a member is not scaled on its own.
 - **Lengths:** `ofdmBurstSamples(geometry, anchor, members)` equals `ofdmBurst`'s size; link sizes
-  `W` with it. With the anchor, wideband 14 members fit 19 s; at 500 Hz, 2.
+  `W` with it. With the anchor, wideband 13 members fit 19 s (14 at the old CP 96); at 500 Hz, 2.
 - **Open: the key-down's first symbols.** The descriptor leads the burst, so a transmitter's ALC
   attack or a VOX's first milliseconds land on it, the frame the whole burst depends on. v1 added
   settling symbols to a chirpless burst's lead-in. To measure with `--tx-pa` and `--vox` on the
