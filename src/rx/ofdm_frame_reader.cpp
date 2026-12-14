@@ -167,6 +167,8 @@ bool OfdmFrameReader::readSoftCells(Grid& grid, std::size_t candidate, OfdmDecod
 bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which) {
     phy::OfdmSoftCells soft;
     if (!readSoftCells(grid, candidate, which, soft)) return false;
+    if (!grid.carrier_snr_db) return false;
+    const double carrier_snr_db = *grid.carrier_snr_db;
     const phy::OfdmTables& tables = *candidates_[candidate].tables;
     std::vector<float> llrs(tables.shape.air_bits);
     phy::ofdmLlrs(tables, soft, llrs);
@@ -197,7 +199,7 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     decision_.decode = which;
     decision_.end = endOf(candidate);
     decision_.read_cfo_hz = grid.cfo_hz;
-    decision_.carrier_snr_db = *grid.carrier_snr_db;
+    decision_.carrier_snr_db = carrier_snr_db;
     decision_.bit_information = bits;
     return true;
 }
