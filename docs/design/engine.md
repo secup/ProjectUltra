@@ -291,38 +291,55 @@ What that costs:
   every simulated goodput is optimistic by the render time, and the gate cannot see it.
 - **Control is blocked** for the render: frontend commands and receiver events wait behind it.
 
-**The design.**
+**The design** (Mac reviewed it; his four points are in it, and Codex's on the descriptor).
 1. **Members are rendered when their frame is planned, not when the burst keys.** A member's
    audio is a pure function of (geometry, rung, air bytes, clip settings): rendered alone and
-   limited alone (tx.md, Member joins), kept with its frame. A resend reuses it (tx.md already
-   says so; not built). New frames are planned and rendered at the sender's current rung while its
-   own burst and the peer's ACK are on the air, when its receiver is deaf or idle. An ACK that
-   changes the rung voids the new members' audio (rendered again at the new rung: one burst in a
-   rung change pays the render, as today).
-2. **After the ACK, only what the ACK decides:** the descriptor (one member) and the join pass.
-   The join pass becomes local: each member already meets the PEP alone, so only the samples
-   around each join (the previous member's last symbol and the next one's LTS precursor, plus the
-   filter's support) can pass it. Limiting those windows, not the whole burst, makes the after-ACK
-   work proportional to the joins, not the burst. The output must equal today's join pass within
-   `kLimitTolerance` (a pin against `assembleMembers` on the ensemble), or the reason it may not.
-3. **Rendering leaves the control thread.** Threaded, a render worker takes member jobs from
+   limited alone (tx.md, Member joins), and cached as rendered alone. A resend reuses it (tx.md
+   already says so; not built). The joins' cuts depend on the neighbour, so they go on a copy in
+   the assembled burst, never into the cache: a resend lands next to another neighbour.
+   - **When** (Mac): during our own key-down, ~17 s of air with our receiver deaf. Never during
+     the peer's ACK, which is when the receiver must hear and decode it: on a 4-core Pi the render
+     worker runs below the rx worker, and yields while an ACK window is open.
+   - **What:** the next W frames past the window's end, the most the next burst could carry, at the
+     current rung, speculatively; the holes the ACK leaves are already cached. An ACK that changes
+     the rung voids the new members' audio (that burst pays the render, as today).
+2. **The descriptor head is rendered ahead too** (Codex). `DataSender::descriptorOf` takes the
+   window base from `arq_.origin()`, the epoch's first seq, not the sliding base, and every burst
+   carries W frames (`ArqSender::nextBurst` pads with repeats). So at one rung and epoch the
+   descriptor's air is fixed, and the head (anchor and descriptor) is a function of (descriptor
+   air, geometry, chirp order, peak, clip settings): cached by exactly those, rendered again on a
+   rung or epoch change, never taken from join-modified samples.
+3. **After the ACK, only the join pass, and it is local.** Each member meets the PEP alone, so only
+   the samples around each join (the previous member's last symbol and tail, the next one's LTS
+   precursor, the filter's support) can pass it. The excess is cut at its source, the previous
+   member's data, which the limiter may cut, never the reference it spills onto; and a run that
+   would change nothing stops the pass (built first). Today's pass never reaches the PEP at rungs
+   4 and 5, so the pin is properties, not equality (Mac): the PEP met, the references uncut, the
+   mask held, and the data's distortion no worse than the whole-burst pass's where that converges.
+4. **Rendering leaves the control thread.** Threaded, a render worker takes member jobs from
    control over an `SpscQueue` and returns audio; control only plans, assembles and submits.
    Inline renders in the step, as now.
-4. **Inline models the render latency, as it does decode.** A settings bound `render_bound`
-   (beside `decode_bound`): Inline submits a key-down no earlier than its decision plus
-   `render_bound`; threaded, the real-time gate checks every after-ACK render stays within it.
-   `answerLateness` gains `render_bound`, so the envelope assert covers it.
+5. **Inline models the render latency, as it does decode.** A settings bound `render_bound`
+   (beside `decode_bound`), sized from the slowest rung's measured worst case after the ACK, not a
+   mean. Inline gates a key-down's submission at its decision plus `render_bound`, a timestamp of
+   its own (Codex): `not_before` stays the protocol's, so `keysNow`'s key lead is not counted
+   twice. Threaded, the real-time gate checks every after-ACK render stays within it.
+   `answerLateness` gains `render_bound`, so the envelope assert covers it, and the peer's turn
+   timer (link) must exceed decision + `render_bound` + keying.
 
-**Budget.** After the ACK: the descriptor (~30 ms desktop, ~120 ms Pi wideband; ~190 / ~750 ms
-at 500 Hz) plus the local join pass. At 500 Hz the descriptor alone may be too slow on a Pi: it
-can be rendered before the ACK for both outcomes the window allows (it carries the window base
-and the count), or its fields that the ACK decides kept to a part rendered last. To measure
-before choosing.
+**Why it matters on the air** (Mac): beyond the dead air, a 2-4 s silence after the ACK on a shared
+frequency invites another station's carrier sense to take the channel, and the peer then hears a
+collision, not our burst.
 
 **Tests.**
-- Member audio from the cache equals `renderJob`'s, bit for bit; a resend reuses it; a rung change
-  voids it.
-- The local join pass against `assembleMembers` on the ensemble (PEP, references, mask).
+- Member audio from the cache equals `renderJob`'s, bit for bit; a resent member's audio equals its
+  first render, uncut by any join; a rung change voids it.
+- The descriptor head's audio is the same across a sliding base, a partial ACK, a padded last burst
+  and a resend at one rung and epoch, and differs after a re-cut or an epoch move (Codex's
+  DataSender regression asserts the descriptor's air and frame count).
+- The local join pass on the ensemble, every rung: the PEP met, the references uncut, the mask held,
+  the data's distortion no worse than the whole-burst pass where that converges; a 13-member burst
+  at rungs 4 and 5 reaches the PEP.
 - Inline: a station with `render_bound` R keys its burst R after the ACK's decision, not before;
   the goodput tests' expectations move by it, and that move is reported.
 - Threaded: the render worker's measured after-ACK time on the gate, against `render_bound`.
