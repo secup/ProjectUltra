@@ -67,9 +67,9 @@ struct Interval {
 
 // The channel a geometry's frame occupies (SPEC, Channels: 2.8 kHz wideband and 500 Hz, both
 // centred at 1500 Hz). Every spectral column measures against it, never against the TX filter's
-// flat band: that one reaches past the channel by the chirp's ramp spread (1150-1850 Hz at
-// 500 Hz) and moves with the filter's design, which would move the measurement with it (Codex on
-// 571427c3).
+// flat band, which moves with the filter's design and would move the measurement with it (Codex
+// on 571427c3: a band widened for the chirp's ramps, 1150-1850 Hz at 500 Hz, rejected for the
+// mask, had moved the neighbours with it).
 struct Channel {
     double low_hz;
     double high_hz;
