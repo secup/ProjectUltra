@@ -6,12 +6,22 @@
 
 namespace ultra::link {
 
+namespace {
+
+bool isOfdm(RungCode rung) {
+    const Rung* entry = rungOfCode(rung);
+    return entry != nullptr && entry->waveform == Waveform::Ofdm;
+}
+
+}  // namespace
+
 SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs,
                          WindowRule window_for, SampleTime peer_free_at)
     : arq_(arq),
       timing_(timing),
       rung_(rungs.first),
       floor_(rungs.floor),
+      capacity_(std::move(rungs.capacity)),
       window_for_(std::move(window_for)),
       free_at_(peer_free_at) {
     arq_.setWindow(window_for_(rung_));
@@ -66,17 +76,25 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     }
     unheard_ = 0;
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
-    if (word.rung != kNoRung) changeRung(word.rung);
+    if (word.rung != kNoRung) (void)changeRung(word.rung);
     return true;
 }
 
-void SenderTurns::changeRung(RungCode rung) {
+bool SenderTurns::changeRung(RungCode rung) {
+    const std::size_t window = window_for_(rung);
+    if (capacity_ && capacity_(rung) != capacity_(rung_)) {
+        if (!arq_.recut(capacity_(rung), window)) return false;
+    } else {
+        arq_.setWindow(window);
+    }
+    // The mark is the robust rungs' (link.md, Rung changes): between OFDM rungs the burst's
+    // descriptor names the rung, and the chirp's order stays.
+    if (!isOfdm(rung_) || !isOfdm(rung)) mark_ = !mark_;
     rung_ = rung;
-    mark_ = !mark_;
     unheard_ = 0;
-    arq_.setWindow(window_for_(rung_));
     // The frames' sends at the old rung say nothing about the new one.
     arq_.freshSends();
+    return true;
 }
 
 void SenderTurns::unheard() {
@@ -84,7 +102,7 @@ void SenderTurns::unheard() {
     // rung on its own (link.md, Timeouts and failure). Its flipped mark tells the receiver, which
     // tries every robust data shape; the call's floor stops it.
     if (++unheard_ < kUnheardTurnsToStepDown || rung_.value <= floor_.value) return;
-    changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)});
+    (void)changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)});
 }
 
 void SenderTurns::missed(SampleTime ack_samples) {

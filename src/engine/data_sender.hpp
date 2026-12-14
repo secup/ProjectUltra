@@ -82,12 +82,9 @@ class DataSender {
     std::uint32_t ack_key_;
     wire::StationHash me_;
     wire::StationHash peer_;
-    // The first seq of the sender's newest epoch: the descriptor's window base (wire.md, The
-    // descriptor). No re-cut moves it yet (they land with S3's link part), so it stays 0.
-    std::uint16_t epoch_origin_ = 0;
-    // The call's data block (dataBlockBytes of its first rung): the file is cut for it, and a
-    // rung whose block differs cannot carry its frames.
-    std::size_t block_bytes_;
+    // An OFDM call (its first rung's waveform): the sender changes rungs on its side of the
+    // crossing.
+    bool ofdm_call_;
 };
 
 }  // namespace ultra::engine

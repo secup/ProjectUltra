@@ -36,6 +36,13 @@ std::optional<RungCode> rungOfShape(const rx::RxEvent& event) {
     return std::nullopt;
 }
 
+// A DATA block's size at some rung.
+bool isDataBlock(std::size_t bytes) {
+    for (const Rung& rung : kRungs)
+        if (dataBlockBytes(rung.code) == bytes) return true;
+    return false;
+}
+
 bool isDescriptor(const rx::RxEvent& event) {
     return event.kind == rx::RxEventKind::DescriptorDecoded ||
            event.kind == rx::RxEventKind::DescriptorLost;
@@ -64,12 +71,10 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       // The sender's burst in this station's samples: its nominal length converted once with the
       // clock ratio rx captured at its chirp, rounded to the nearest sample (engine.md; Codex on
       // f81feaf5: nominal was off 160 samples on a full rung-3 burst at 200 ppm).
-      commander_(setup.first_rung,
-                 [this](RungCode rung) {
-                     return static_cast<SampleTime>(std::llround(
-                         static_cast<double>(chirpToEndSamples(rung)) * burst_clock_ratio_));
-                 }),
-      block_bytes_(dataBlockBytes(setup.first_rung)) {
+      commander_(setup.first_rung, [this](RungCode rung) {
+          return static_cast<SampleTime>(
+              std::llround(static_cast<double>(chirpToEndSamples(rung)) * burst_clock_ratio_));
+      }) {
     assert(setup.role == session::CallRole::Answerer);
     if (robust(setup.first_rung))
         rate_.emplace(setup.first_rung,
@@ -96,22 +101,33 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
         refused_.clear();
     }
     bool refused = false;
-    if (event.kind == rx::RxEventKind::FrameDecoded && event.info.size() == block_bytes_) {
-        std::vector<std::uint8_t> content(wire::contentBytes(block_bytes_));
+    // A decoded descriptor announces the sender's epoch (link.md, The receiver adopts a re-cut from
+    // the descriptor): a new one is adopted from its window base, a repeat is not read.
+    if (event.kind == rx::RxEventKind::DescriptorDecoded && event.descriptor)
+        (void)arq_.adopt(event.descriptor->move_epoch, event.descriptor->window_base,
+                         link::kWindowBaseBits);
+    const std::optional<RungCode> shape = rungOfShape(event);
+    const std::size_t block_bytes = shape ? dataBlockBytes(*shape) : 0;
+    if (event.kind == rx::RxEventKind::FrameDecoded && block_bytes != 0 &&
+        event.info.size() == block_bytes) {
+        std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
         wire::openInfoBlock(event.info, content);
         const std::optional<wire::DataFrame> frame = wire::parseData(content);
-        refused = !frame || frame->header.move_epoch != arq_.epoch();
-        if (!refused) {
-            // A duplicate is still this call's DATA at this rung.
-            (void)arq_.receive(
-                frame->header.seq,
-                {.offset = frame->header.offset,
+        refused = !frame;
+        if (frame) {
+            const wire::DataHeader& header = frame->header;
+            // A robust frame marked epoch_rebase starts its epoch at its own seq.
+            if (header.epoch_rebase) (void)arq_.adopt(header.move_epoch, header.seq, 16);
+            // A frame of an epoch not yet adopted is staged; a duplicate is still this call's DATA.
+            (void)arq_.receiveIn(
+                header.move_epoch, header.seq,
+                {.offset = header.offset,
                  .bytes = std::vector<std::uint8_t>(frame->payload.begin(), frame->payload.end())});
             outcome.evidence = true;
-            for (const link::StreamPiece& piece : arq_.takeDelivered())
-                file_.add(piece.offset, piece.bytes);
         }
     }
+    for (const link::StreamPiece& piece : arq_.takeDelivered())
+        file_.add(piece.offset, piece.bytes);
     burst_.push_back(event);
     refused_.push_back(refused);
     if (event.last) {
@@ -134,11 +150,15 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
     bool decoded = false;
     for (std::size_t i = 0; i < events.size(); ++i)
         decoded = decoded || (events[i].kind == rx::RxEventKind::FrameDecoded && !refused[i]);
+    // The rung proven: a decoded descriptor names it (sealed with the pair key, link.md: the
+    // descriptor settles), else a decoded member's shape.
+    std::optional<RungCode> proven = decoded ? read_at : std::nullopt;
+    if (events.front().kind == rx::RxEventKind::DescriptorDecoded && events.front().descriptor)
+        proven = events.front().descriptor->rung;
     const rx::FrameEvidence& chirp = events.front().evidence;
     burst_clock_ratio_ = chirp.clock_ratio;
-    const std::optional<SampleTime> end =
-        commander_.burst(chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp,
-                         decoded ? read_at : std::nullopt);
+    const std::optional<SampleTime> end = commander_.burst(
+        chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
     // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of
     // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
@@ -168,14 +188,15 @@ rx::Expectation DataReceiver::expectation() const {
     rx::Expectation expected;
     const std::uint32_t control = control_key_;
     const std::uint32_t data = data_key_;
-    const std::size_t block = block_bytes_;
-    expected.accepts = [control, data, block](std::span<const std::uint8_t> info) {
-        return info.size() == block ? wire::infoBlockAccepts(info, &data)
-                                    : wire::infoBlockAccepts(info, &control);
+    // A DATA block of any rung under the call's data key (an OFDM call's rung moves with its
+    // descriptor), anything else under the pair's control key.
+    expected.accepts = [control, data](std::span<const std::uint8_t> info) {
+        return isDataBlock(info.size()) ? wire::infoBlockAccepts(info, &data)
+                                        : wire::infoBlockAccepts(info, &control);
     };
-    // An OFDM call: its one rung's burst, headed by the anchor in the order the commander's mark
-    // names, every member under the same acceptance. The sender never steps below the rung, so no
-    // robust shape is expected (M5 S1).
+    // An OFDM call: a burst headed by the anchor in the order the commander's mark names, its
+    // descriptor naming the rung, the commander's rung read on its loss. The sender keeps to the
+    // OFDM rungs, so no robust shape is expected (the crossing is M5 S6).
     if (!rate_) {
         const bool mark = commander_.mark();
         if (const std::optional<RungCode> rung = commander_.rungFor(mark))

@@ -21,16 +21,29 @@ namespace {
 
 // A rung an ACK may name for this call: none, or a catalog rung whose block is the call's (its
 // frames go there as they were cut).
-bool carriesBlock(RungCode rung, std::size_t block_bytes) {
-    if (rung == kNoRung) return true;
-    return rungOfCode(rung) != nullptr && dataBlockBytes(rung) == block_bytes;
+bool isOfdm(RungCode rung) {
+    const Rung* entry = rungOfCode(rung);
+    return entry != nullptr && entry->waveform == Waveform::Ofdm;
 }
 
-// The slowest rung whose block is `block_bytes`: where unheard turns stop stepping down.
-RungCode floorRung(std::size_t block_bytes) {
+// A command the call can obey: none, or a rung on the call's side of the crossing (an OFDM call
+// re-cuts at an OFDM rung of another block; the robust rungs share one block; the crossing
+// between them is M5 S6).
+bool obeyable(RungCode rung, bool ofdm_call) {
+    if (rung == kNoRung) return true;
+    return rungOfCode(rung) != nullptr && isOfdm(rung) == ofdm_call;
+}
+
+// The slowest rung on the call's side: where unheard turns stop stepping down.
+RungCode floorRung(bool ofdm_call) {
     for (const Rung& rung : kRungs)
-        if (dataBlockBytes(rung.code) == block_bytes) return rung.code;
+        if (isOfdm(rung.code) == ofdm_call) return rung.code;
     return RungCode{1};
+}
+
+// The stream bytes one DATA frame at `rung` carries.
+std::size_t capacityOf(RungCode rung) {
+    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
 }
 
 }  // namespace
@@ -42,17 +55,17 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       ack_key_(wire::ackKey(wire::pairKey(setup.peer, me), setup.seq)),
       me_(me),
       peer_(setup.peer),
-      block_bytes_(dataBlockBytes(setup.first_rung)) {
+      ofdm_call_(isOfdm(setup.first_rung)) {
     assert(setup.role == session::CallRole::Caller);
-    for (link::StreamPiece& piece :
-         link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(block_bytes_))))
+    for (link::StreamPiece& piece : link::cutFile(file, capacityOf(setup.first_rung)))
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
     turns_ = std::make_unique<link::SenderTurns>(
         arq_, timing,
-        link::SenderRungs{.first = setup.first_rung, .floor = floorRung(block_bytes_)}, &dataWindow,
-        setup.peer_free_at);
+        link::SenderRungs{
+            .first = setup.first_rung, .floor = floorRung(ofdm_call_), .capacity = &capacityOf},
+        &dataWindow, setup.peer_free_at);
 }
 
 // The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every
@@ -70,7 +83,7 @@ wire::ControlFrame DataSender::descriptorOf(RungCode rung, std::size_t slots,
                 .codewords = static_cast<std::uint8_t>(code.air_bits / kCodewordAirBits),
                 .rung = rung,
                 .full_anchor = true,
-                .window_base = static_cast<std::uint16_t>(epoch_origin_ & kWindowBaseMask),
+                .window_base = static_cast<std::uint16_t>(arq_.origin() & kWindowBaseMask),
                 .move_epoch = arq_.epoch()}};
 }
 
@@ -78,7 +91,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
     const Rung& rung = *rungOfCode(plan->rung);
-    assert(dataBlockBytes(rung.code) == block_bytes_);
+    const std::size_t block_bytes = dataBlockBytes(rung.code);
     const bool ofdm = rung.waveform == Waveform::Ofdm;
     const fec::CodeSpec code = ofdm ? rx::ofdmDataCode(rung) : rx::robustDataShape(rung).code;
     const fec::Codec codec(code);
@@ -92,8 +105,8 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
             tx::ofdmDescriptorAir(descriptorOf(rung.code, plan->seqs.size(), code));
     }
     job.order = plan->mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
-    std::vector<std::uint8_t> content(wire::contentBytes(block_bytes_));
-    std::vector<std::uint8_t> block(block_bytes_);
+    std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
+    std::vector<std::uint8_t> block(block_bytes);
     for (const std::uint16_t seq : plan->seqs) {
         const link::StreamPiece& piece = arq_.piece(seq);
         const wire::DataHeader header{
@@ -133,7 +146,7 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
     if (event.decoded && event.info.size() == wire::kAckBlockBytes)
         word = wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(
             event.info.data(), wire::kAckBlockBytes));
-    if (!word || !carriesBlock(word->rung, block_bytes_)) {
+    if (!word || !obeyable(word->rung, ofdm_call_)) {
         turns_->missed(tx::renderedAckSamples());
         return false;
     }
