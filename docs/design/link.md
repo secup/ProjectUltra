@@ -453,6 +453,20 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     new seqs, placed by offset. Without the
     descriptor the receiver holds only seqs within 16 of its next; a frame beyond is lost, never
     misplaced. On the robust rungs the frame marked `epoch_rebase` does the same.
+  - **A member of an epoch not yet adopted is staged, never delivered** (Codex, on e8a0113b). Its
+    header names its epoch; until that epoch is adopted (its descriptor, or `epoch_rebase`), the
+    frame is kept apart from the adopted epoch's window: it does not move next, set a mask bit
+    or deliver a byte, and the ACK still speaks for the adopted epoch. Delivering it would move
+    next past the adopted epoch's last legal value: epoch 0 sent as 0-13, its ACK lost, epoch 1
+    re-cut from 14 with its descriptor lost and member 14 decoded; delivered, next becomes 15,
+    the epoch 0 ACK says group 15 (past 14, its last legal next), and the retry's descriptor
+    (base 14) has no expansion in [15, 78], so the new epoch could never be adopted. Staged, the
+    ACK stays at 14 under epoch 0 and the descriptor is adopted at 14. One unadopted epoch is
+    staged at a time, at most `W` frames (a member of another unadopted epoch replaces them: the
+    sender keeps only its newest). On adoption the staged frames whose seqs fall in the new
+    window are placed as if just received, a byte already delivered (by offset) is not delivered
+    again, and the rest are dropped. A staged member never adopts its epoch by itself: it does
+    not carry the base.
   - **Regression, at the ARQ boundary** (Codex's table): four changes 13 -> 9 with descriptors,
     members and answers lost, then the receiver's real empty ACK: zero bytes retired until the
     new base is established; exact delivery after recovery; again across seq wrap; and a bounded
@@ -461,7 +475,10 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     ACK it draws: group 62, nothing retired; against it, a real change to epoch 1 at 8192 with
     the same 13 bits, adopted; a new epoch starting at next with the ACK before it lost; both
     across the 16-bit wrap; and the two empty ACKs with group 14 under epochs 0 and 1, only the
-    second confirming epoch 1.
+    second confirming epoch 1. Then (Codex, on e8a0113b): epoch 0 as 0-13 with its ACK lost,
+    epoch 1 from 14 with its descriptor lost and one, then several, members decoded: the ACK
+    stays at 14 under epoch 0, the retry's descriptor is adopted at 14, and the stream is
+    delivered exactly once; again with the boundary across the 16-bit wrap.
 - **The crossing** is a rung change between the robust rungs (1-3) and the OFDM rungs (4-13): the
   receiver commands it in the same field (v1's rung words 13-15 and 1-12, one catalog here), the
   sender's next burst is of the other waveform (an OFDM burst after a crossing up carries the
