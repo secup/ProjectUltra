@@ -208,10 +208,11 @@ ULTRA_TEST(aNoiseReadTwiceTooHighLeavesThePowerRead) {
     const std::vector<double> high(n, 1.94);
     const Spread stated_high = spreadOf(tables, 0.5, truth, high);
     const Spread stated_right = spreadOf(tables, 0.5, truth, truth);
-    std::printf("P 0.5 at 500 Hz, noise stated 1.94: power %.4f +- %.4f (min %.4f); stated 1: "
-                "%.4f +- %.4f (min %.4f)\n",
-                stated_high.power_mean, stated_high.power_sd, stated_high.power_min,
-                stated_right.power_mean, stated_right.power_sd, stated_right.power_min);
+    std::printf(
+        "P 0.5 at 500 Hz, noise stated 1.94: power %.4f +- %.4f (min %.4f); stated 1: "
+        "%.4f +- %.4f (min %.4f)\n",
+        stated_high.power_mean, stated_high.power_sd, stated_high.power_min,
+        stated_right.power_mean, stated_right.power_sd, stated_right.power_min);
     for (const Spread& s : {stated_high, stated_right}) {
         CHECK(s.finite && s.power_min > 0.0);
         CHECK(std::abs(s.power_mean - 0.5) < 3.0 * s.power_sd / std::sqrt(kSeeds) + 1e-3);

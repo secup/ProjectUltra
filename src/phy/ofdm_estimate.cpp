@@ -20,9 +20,8 @@ namespace {
 using prior::CellEstimator;
 using prior::centring;
 using prior::Observation;
-using prior::Prepared;
 using prior::prepare;
-
+using prior::Prepared;
 
 }  // namespace
 
@@ -92,8 +91,8 @@ ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
     const std::size_t n = covered.size();
     out.uncovered = carriers - n;
     if (n == 0) return out;
-    const NoiseReading read = segmentedReading(
-        std::span(sums).first(n), std::span(counts).first(n), std::span(predicted).first(n));
+    const NoiseReading read = segmentedReading(std::span(sums).first(n), std::span(counts).first(n),
+                                               std::span(predicted).first(n));
     if (read.noise.size() != n) return {};
     for (std::size_t i = 0; i < n; ++i) {
         const std::size_t k = covered[i];
@@ -195,9 +194,9 @@ double bestScale(const OfdmTables& tables, const OfdmCells& cells, ChannelInputs
         errors.push_back(channelInputsFit(tables, cells, inputs)
                              ? predictionErrors(tables, cells, inputs)
                              : std::vector<double>{});
-        sums.push_back(errors.back().empty() ? std::numeric_limits<double>::infinity()
-                                             : std::accumulate(errors.back().begin(),
-                                                               errors.back().end(), 0.0));
+        sums.push_back(errors.back().empty()
+                           ? std::numeric_limits<double>::infinity()
+                           : std::accumulate(errors.back().begin(), errors.back().end(), 0.0));
     }
     const auto least =
         static_cast<std::size_t>(std::min_element(sums.begin(), sums.end()) - sums.begin());

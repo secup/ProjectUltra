@@ -33,8 +33,8 @@ struct Arms {
     Score matched;
     double doppler_hz = 0.0;
     double delay_rms_s = 0.0;
-    int narrower = 0;         // frames whose chosen prior is narrower than the channel's in a term
-    double choose_ms = 0.0;   // choosePrior's mean time a frame
+    int narrower = 0;        // frames whose chosen prior is narrower than the channel's in a term
+    double choose_ms = 0.0;  // choosePrior's mean time a frame
 };
 
 void finish(Score& s) {
@@ -59,14 +59,13 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
             .lts = &lts, .noise = noise, .prior = kDesignChannel, .stride = trial.grid.stride};
         const auto t0 = std::chrono::steady_clock::now();
         const ChannelPrior chosen = choosePrior(tables, cells, inputs);
-        out.choose_ms += std::chrono::duration<double, std::milli>(
-                             std::chrono::steady_clock::now() - t0)
-                             .count() /
-                         kFrames;
-        out.narrower += chosen.doppler_hz < c.prior.doppler_hz ||
-                                chosen.delay_rms_s < c.prior.delay_rms_s
-                            ? 1
-                            : 0;
+        out.choose_ms +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                .count() /
+            kFrames;
+        out.narrower +=
+            chosen.doppler_hz < c.prior.doppler_hz || chosen.delay_rms_s < c.prior.delay_rms_s ? 1
+                                                                                               : 0;
         out.doppler_hz += chosen.doppler_hz / kFrames;
         out.delay_rms_s += chosen.delay_rms_s / kFrames;
         for (const auto& [prior, score] :

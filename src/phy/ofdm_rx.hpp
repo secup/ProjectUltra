@@ -288,8 +288,8 @@ ChannelPrior choosePrior(const OfdmTables& tables, const OfdmCells& cells,
 // clean but whose data symbols are not (QRM keyed after the pair) is weighted as clean in the first
 // pass, and its neighbours' predictions lean on it; the next pass, told its noise, no longer do.
 // The LTS reading bounds the noise reading only: the frame's next estimate refits its power, delay
-// and weights, so its soft bits may still be more confident than the first's. The residuals hold any
-// distortion that moves with the data; a caller adding a distortion term of its own counts it
+// and weights, so its soft bits may still be more confident than the first's. The residuals hold
+// any distortion that moves with the data; a caller adding a distortion term of its own counts it
 // twice.
 // Measured (QRM 40 dB over the noise after the LTS pair, ITU Good 15 dB, the other carriers'
 // estimate error over 20 frames): one pass x1.31 wideband and x7.6 at 500 Hz (7 frames of 20
@@ -315,9 +315,9 @@ ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
                             const ChannelInputs& inputs);
 
 // Every pass's reading, as residualNoise makes them (each weighted by the one before, combined
-// with inputs.noise), `passes` of them with no early end: for tests and measurements of the iteration,
-// which is bounded, not convergent (a constructed frame alternates between two readings).
-// Empty when the inputs do not fit or a pass gives no reading.
+// with inputs.noise), `passes` of them with no early end: for tests and measurements of the
+// iteration, which is bounded, not convergent (a constructed frame alternates between two
+// readings). Empty when the inputs do not fit or a pass gives no reading.
 std::vector<std::vector<double>> residualTrace(const OfdmTables& tables, const OfdmCells& cells,
                                                const ChannelInputs& inputs, int passes);
 
