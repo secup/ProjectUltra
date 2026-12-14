@@ -39,7 +39,8 @@ decodes bits. M2 builds the dual chirp.
   phase, so a CFO only moves the peak.
 - **A statistic with a known noise law, at any level.** S = |c|^2 / (E_x E_t), with E_x the
   energy of b under the template and E_t the template's. With band noise alone c is circular
-  Gaussian and S * TB is exponential with mean 1; TB is the sweep's duration times the band
+  Gaussian and S * TB is approximately exponential with mean near 1. TB is the
+  sweep's duration times the band
   filter's noise bandwidth (2477 Hz wide: TB = 1239). A clean sweep gives S * TB = TB (Cauchy-
   Schwarz). S is a ratio, so no absolute level enters (SPEC, No absolute RX level).
 - **The filters' rounding is noise.** A float FFT convolution of length L errs by about
@@ -48,11 +49,39 @@ decodes bits. M2 builds the dual chirp.
   beside a loud signal. E_x therefore carries the rounding's energy too, scaled so the rounding
   alone reads S * TB <= 1: TB eps^2 log2(L) times the energy of every FFT block the output comes
   from. On real noise the term is 10^-10 of E_x.
-- **The threshold from the false-alarm budget.** Peaks are about fs / B samples wide, so a sweep
-  detector makes B independent trials a second. A budget of F false sweeps an hour gives
-  P = F / (3600 B) per trial and a threshold of -ln(P) on S * TB: 16.0 for one an hour. A dual
-  chirp also needs its down sweep where the CFO range puts it, so the pair's false-alarm rate is
-  far below either sweep's.
+- **Threshold and exposure.** With noise bandwidth B the threshold is still
+  `u = ln(3600 B / F)` on S × TB. F = 1 sets 16.004 wide and 14.547 at
+  500 Hz. It is a nominal sweep setting. The operational noise budget is
+  at most one false **pair** per hour per geometry. A lone sweep can compete
+  for a partner but emits no chirp. Count clusters in each direction too.
+- **Why peaks occur more often.** Correlations at neighbouring starts use
+  nearly the same audio. For a differentiable unit-power circular Gaussian
+  process Y with central spectral second moment m₂ in Hz², X = |Y|² has
+  density exp(−u). At X = u its derivative has Gaussian variance 8π² m₂ u.
+  The mean positive derivative times the density (Rice's upcrossing formula)
+  gives `exp(−u) sqrt(4π m₂ u)` crossings per second. In a rectangular
+  band of width B this is B exp(−u) times sqrt(πu/3), about four times the
+  independent-trial estimate at u = 16.
+- With the actual finite sweeps, the power spectrum is proportional to
+  `|H_band H_matched|²`. A 262144-point transform of the zero-padded taps
+  gives sqrt(m₂) = 675.35 and 142.42 Hz. Holding the denominator at its
+  noise mean gives statistic means g = 0.99973 and 0.99935 (cascade energy
+  divided by template energy). Substituting u/g predicts **3.85 and 3.30
+  upcrossings per hour** per direction. Sampling, rolling normalization and
+  grouping excursions into clusters change that rate. Measure pairs directly.
+- **Noise-only measurement.** Use `sim::Random(seed).child("noise-only")`
+  for uninterrupted unit Gaussian audio. Count starts in the interior after
+  excluding `reportLag()` at each end. Seed 2001 gave 10 up and 8 down
+  clusters wide in three hours (3.33 and 2.67/h), 10 and 4 at 500 Hz
+  (3.33 and 1.33/h). Neither detector emitted a pair. Zero in t hours
+  gives a one-sided 95% Poisson upper rate of −ln(0.05)/t, or 0.999/h
+  for each geometry here. The two searches share noise. Do not pool them.
+- **Longer control.** Three fresh ten-hour streams (seeds 5001 to 5003)
+  gave wide up/down counts of 38/34, 47/29 and 25/45. At 500 Hz the counts
+  were 31/26, 28/24 and 26/30. Thus 30 hours gave 3.67/3.60 clusters per
+  hour wide and 2.83/2.67 at 500 Hz. Neither geometry produced a pair.
+  The corresponding upper rate is 0.0999 pairs/h per geometry. This is a
+  model-based limit on stationary noise. It does not cover interference.
 - **Arrivals.** The samples above the threshold gather into clusters, one arrival with all its
   paths (a cluster closes 5 ms after its last sample above the threshold, beyond ITU Poor's 2 ms
   delay spread). Each local maximum is a path, interpolated by a parabola to a fraction of a
@@ -101,10 +130,8 @@ decodes bits. M2 builds the dual chirp.
 `ChirpOrder` sends one bit on every chirp for free: both orders are the same two sweeps, the
 same length, the same PEP, found by the same pair test, so neither costs air nor detection. link
 sets it to the sender's rung epoch, so a receiver knows which geometry a burst carries before any
-member decodes (docs/design/link.md). A misread needs the first sweep missed and a false sweep
-of the other direction exactly where its pair would be (within the pair window, at a false-alarm
-budget of one sweep an hour: about 10^-5); a chirp too weak to read is missed, not misread. A
-false sweep beside both of the chirp's loses to the chirp's own pair (above).
+member decodes (docs/design/link.md). Distinguish a wrong order at the frame's
+origin from a companion a sweep spacing away. The latter can follow a miss.
 Measured on the detector: 100 chirps per order and point (seeds 1-100), CFO -50 + 100 ((37 s) mod
 101) / 100 Hz for seed s; a detection within 200 samples of the chirp's start is that chirp's,
 any other an extra. 4200 chirps sent, 3905 found, none in the wrong order, no extra detection:
@@ -125,6 +152,69 @@ each shape sent in both orders, the orders decode alike (of 144 a point, UpDown 
 CTest: `chirpGivesTimingAndCfoAcrossTheRange`, `chirpIsFoundAtLowSnr`,
 `aSidelobeIsNotTakenForAnEarlierPath` and `chirpCfoStaysInsideThePhantomBound` run in both orders;
 `chirpsOfBothOrdersInOneStreamEachReadTheirOwn`.
+
+### Wrong order and a lone surviving sweep
+
+Repeat the table above with the same seeds and `test_chirp_detector.cpp`'s
+received audio, also at 500 Hz. Count sweep clusters within 240 samples of
+each true CFO-shifted peak. No wrong order or extra pair in 8400 trials.
+The two sweeps fade together, so count **exactly one** survivor directly.
+With one sweep missing, an unrelated sweep on the other side of the survivor
+can make a companion of the opposite order. For half-window W, sample rate
+fs and the missing direction's cluster rate λ per hour, a stationary Poisson
+model independent of the chirp gives the following opportunity probability.
+
+    p = 1 − exp(−λ × 2W / (3600 fs))
+
+W is 2255 wide and 19467 at 500 Hz, intervals of 94.0 and 811.1 ms.
+Weight p by the fraction of transmissions missing only that direction
+and sum both directions. Each entry below gives **pair misses / one survivor /
+estimated companion opportunities per million transmissions**. The first two
+counts are out of 200 (100 seeds, both orders). Use the three-hour rates
+above. AWGN gave zero misses at all seven levels in both geometries.
+
+| Geometry and channel | −14 dB | −13 dB | −12 dB | −11 dB | −10 dB | −9 dB | −8 dB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wide Good | 41/20/8.5 | 33/19/7.6 | 23/14/5.5 | 16/11/4.4 | 10/6/2.3 | 9/5/1.9 | 6/5/2.0 |
+| Wide Moderate | 58/50/19.7 | 39/37/14.4 | 27/27/10.5 | 17/17/6.6 | 11/11/4.3 | 4/4/1.6 | 1/1/0.3 |
+| 500 Hz Good | 30/24/65.3 | 23/22/55.6 | 16/16/46.5 | 9/9/24.8 | 8/8/23.3 | 6/6/20.3 | 4/4/12.8 |
+| 500 Hz Moderate | 19/19/55.6 | 9/9/24.8 | 4/4/12.8 | 4/4/12.8 | 4/4/12.8 | 2/2/5.3 | 1/1/1.5 |
+
+At −14 dB on Good the three-hour rates give 8.5 and 65.3 per million.
+Substituting the independent 30-hour rates gives 9.6 and 74.5. These are
+modelled opportunities within the missed population. Adding them
+to the miss count would charge those transmissions twice. Noise alone cannot
+price a competitor during payload, a false pair sharing neither true sweep,
+or displacement of a valid pair by a stronger one.
+
+**Which can reach the epoch decision?** Associate an OFDM pair only when
+its payload origin lies within one receive-clock CP of truth. Let D be
+the sweep spacing. If the first sweep survives, the spurious sweep must
+precede it to reverse the order. For a second survivor it must follow.
+The detector's midpoint then moves by ±D plus the surviving peak's error
+and at most W/2. At nominal clock, allowing 100 Hz of dial error and 240
+samples of peak displacement gives a minimum absolute error of
+
+    D − 100 fs/k − 240 − W/2
+
+with k in Hz/s. That is over 26432 samples wide or 33226 at 500 Hz.
+Neither 96 nor 192 samples of CP can cover it. Even a perfect CFO therefore
+leaves zero placements in the joint timing and CFO tolerance for this
+mechanism. This bound requires a genuine surviving peak within the stated
+range. It cannot exclude all causes of wrong order.
+
+**Reader control.** Windows Release, reader `849be4a1`, TX `48c357fe`.
+Rung 13, 40 dB AWGN, +7.3 Hz, zero ppm, peak control
+2.1 and four passes, both orders and geometries, seeds 5101–5104. All 16
+correct placements decoded. Recover each surviving lag from the measured
+pair. Inject the companion origin and CFO into the reader, keeping the same
+audio with sufficient tail. Perturb the spacing by −W, −W/2, 0, W/2, W
+and the values reproducing the measured CFO and one sample below that
+spacing. Of 224 planted placements, zero were within one CP and zero were
+accepted. The closest errors were 27599 samples wide and 42366 narrow.
+65 placements reached the CRC (1552 checks, no pass). The other 159
+stopped earlier. This tests the reader's response to specified placements.
+It gives no guarantee against CRC collisions.
 
 ## The chirp's level
 
