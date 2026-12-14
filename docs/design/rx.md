@@ -787,6 +787,18 @@ lost two frames net. Four high-SNR cells also lacked a perfect reference.
 This experiment used the proposed 128-sample CP and 24-sample advance. It
 makes no decision about the prefix itself.
 
+**The baseline still has a floor on Poor.** When the sweeps lock to
+different paths separated by τ = 2 ms, the midpoint is τ/2 late (48 samples).
+At sweep rate k = 4800 Hz/s the apparent CFO error is ±kτ/2 = ±4.8 Hz
+before Doppler. At 48 dB on Poor 13 the original reader missed 36 UpDown
+and 32 DownUp frames decoded by the handed reader, out of 400 trials per
+order in the held-out prefix. In a separate development replay of 26 such
+losses, the bounded fit from #176 recovered none and picking the chirp
+peaks again recovered one. Neither chirp-only rule advances. M5 will test
+a channel impulse response fit that accounts for unresolved paths together
+with a session CFO reference. Register that joint test before using the
+fresh seeds 54201–55400.
+
 **Comparison.** Each simulation fed the same recording to the original
 reader and a candidate allowed one timing change after acquisition. The probe
 read the LTS pair twice, first at the chirp's carrier frequency offset (CFO),
