@@ -60,6 +60,11 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
   endif()
 endforeach()
 
+if(TARGET test_phy)
+  find_package(Threads REQUIRED)
+  target_link_libraries(test_phy PRIVATE Threads::Threads)
+endif()
+
 # The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,
 # and that a misspelt --only name, a malformed shard or a wrong isolated list fails.
 add_executable(test_runner_fixture ${CMAKE_CURRENT_SOURCE_DIR}/test_main.cpp
