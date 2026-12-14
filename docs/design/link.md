@@ -332,3 +332,87 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   together through a fade deeper than one step, the transmitted rung and mark fed back, delivery
   required before the send limit; again with a lost command and a spurious flipped mark. rate
   only gets the evidence `decoded` means here: DATA members of the call at the mark's shape.
+
+## OFDM bursts (M5, proposed: to agree before it is built)
+
+The robust burst's rules carry over: every burst has exactly `W` slots, holes go first, a frame's
+content never depends on its slot, leftover slots repeat the oldest unacknowledged frames, the
+tone ACK is the same word. What differs follows from two facts of the OFDM frame (phy.md, OFDM):
+
+- **Every OFDM rung's frame lasts the same time on a geometry.** One frame is one turbo codeword
+  in a fixed number of data cells (2592 proposed: 53 symbols wideband with the LTS, 1.24 s; about
+  151 at 500 Hz, 7.05 s) at one pilot spacing per geometry, whatever the rung. So a burst's end
+  does not depend on its rung: a receiver that finds the burst's start (the descriptor, or the
+  anchor before it) keys its ACK at the sender's end whatever the rung. One that finds only
+  members needs a member's index (wire.md, OFDM data frames: open). The robust rungs needed the chirp's mark for that (Rung changes: rungs 1 and
+  2 end 245,760 samples apart); OFDM does not.
+- **Every OFDM rung carries a different payload.** 2592 cells hold 1296 information bits at QPSK
+  R1/4 and 11,664 at 64QAM R3/4: 9x. So, unlike the robust rungs' shared 480-bit block, a frame
+  cut for one OFDM rung cannot be resent at another, and neither can a robust frame after a
+  crossing.
+
+### The burst
+
+- **Shape:** an optional anchor (the dual chirp), the descriptor (wire's short frame, on the OFDM
+  control rung, QPSK R1/4: 9 symbols wideband, 0.21 s; about 21 at 500 Hz, 0.98 s), then `W`
+  members back to back, each its own LTS pair and data symbols (tx.md, The OFDM burst). The
+  burst's end is the descriptor's start plus the descriptor and `W` frames, with or without the
+  anchor before it.
+- **Window** `W`: the largest N <= 16 with `tx::ofdmBurstSamples` at most 19 s (912,000 samples,
+  the same PA duty bound as the robust burst), counted with the anchor so that `W` is one number
+  per geometry: 14 wideband (57,600 + 10,080 + 14 x 59,360 = 898,720; 15 would be 958,080), 2 at
+  500 Hz (57,600 + 47,040 + 2 x 338,240 = 781,120; 3 would be 1,119,360). v1 capped wideband
+  OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
+  duty measurement); v2 starts from the duty bound and measures `W` against goodput on the M5
+  gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be
+  below 14).
+- **The anchor** precedes the descriptor when the sender has no evidence the receiver can find
+  the burst without it: the first OFDM burst of a call or after a crossing up, the burst after a
+  missing ACK (the receiver may have lost the session's CFO certificate in a fade), and every
+  burst of a rung whose operating SNR (its 10 % FER point, phy.md) lies below the chirpless
+  detector's reliable floor (rx's measurement). Never a rung list: v1 kept the anchor on 500 Hz
+  rungs whose latent threshold was under 3 dB (`rateSwitchCarriesAnchor`), the same rule with
+  the floor guessed. The anchor costs 1.2 s, 6 % of a full wideband burst.
+- **Contents and headers:** as the robust burst, each frame sealed under the call's data key; its
+  header carries the stream offset (wire.md, OFDM data frames).
+
+### Rung changes and crossings
+
+- **The receiver commands; the descriptor settles.** The command rides the ACK's rung field as
+  on the robust rungs. The sender applies it at the next burst it builds, and that burst's
+  descriptor names the rung, sealed with the pair key: a decoded descriptor proves the sender's
+  rung, so no mark and no provisional adoption are needed between OFDM rungs (`RungCommander`'s
+  parity rules stay the robust rungs'). A command is settled on the first decoded descriptor
+  naming it; a burst whose descriptor is lost settles nothing and its end is still known.
+- **A change re-cuts only what is unacknowledged.** The sender keeps every frame the ACKs have
+  acknowledged (cumulative base and mask) and cuts the bytes of the holes and of the unsent stream
+  into frames of the new rung, with new seqs from the window base on; the receiver places every
+  frame by its offset, so a frame held above a hole is never resent. Cutting again from the base
+  instead would resend up to `W` - 1 = 13 held frames (16 s wideband) at each change; v1 changed
+  rungs every few groups on fading.
+- **Abandoned seqs.** A hole's old seq is never sent again: the descriptor's window base tells the
+  receiver where the sender's window now starts, and the receiver's next expected seq moves to it
+  (the bytes it stood for arrive under new seqs). On the robust rungs the frame marked
+  `epoch_rebase` does the same.
+- **The crossing** is a rung change between the robust rungs (1-3) and the OFDM rungs (4-13): the
+  receiver commands it in the same field (v1's rung words 13-15 and 1-12, one catalog here), the
+  sender's next burst is of the other waveform (an OFDM burst after a crossing up carries the
+  anchor), and the re-cut rule above makes it lossless. The receiver listens for both waveforms
+  (rx, dual listen). The sender's own step-down after two unheard windows goes from the lowest
+  OFDM rung to rung 3. Up-crossings are on probation as in v1: the first missing ACK at the new
+  waveform steps the sender back, which the step-down rule already does after two; whether one
+  is better is measured on the gate, not assumed.
+
+### v1, kept and dropped
+
+| v1 | v2 | Why |
+| --- | --- | --- |
+| Window 8 or 16 by rate, bursts of 6-16 frames by an airtime ceiling of 8.6-12 s | `W` slots per geometry from the 19 s duty bound, every burst full | The ACK end follows from the geometry alone; the ceiling was a tuning |
+| Frame index and count in every data header | Dropped | The descriptor gives the start; slot-independent content lets copies combine |
+| Descriptor N, modulation, rate, codewords, flags | Kept as wire's short frame under the pair key | One control frame format |
+| 82 pinned bits on a retry decode | Head plus structural zeros, then per-rung templates (wire.md) | Every bit the receiver knows is a code gain |
+| Descriptor skip on a steady 500 Hz channel | Not proposed | 0.98 s of a 16.3 s burst; to measure once the descriptor's FER is known |
+| Group-start marker (the first LTS negated) | Dropped | The descriptor heads every burst; members are placed from it |
+| Holes resent first in the next burst | Kept | The same rule as the robust burst |
+| Rung change re-cuts from the window base | Re-cut only the unacknowledged bytes, offsets in the header | A rung change resends nothing held |
+| Up-crossing probation | Kept, its count measured | Same physics: the new waveform may not carry |
