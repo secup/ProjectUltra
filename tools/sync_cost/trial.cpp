@@ -13,6 +13,7 @@
 #include "sim/noise.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
+#include "sync_cost/cpu.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
 #include "wire/data_frame.hpp"
@@ -185,13 +186,17 @@ Runner::Runner(const Setup& setup)
 Arm Runner::read(std::span<const dsp::Complex> stream, const Truth& truth,
                  std::span<const Lock> locks) {
     if (locks.empty()) return score(truth, locks, {});
+    const double start = cpuSeconds();
     const rx::OfdmCandidate candidate{&tables_, &codec_};
     const auto crc = [key = checkKey()](std::span<const std::uint8_t> info) {
         return wire::infoBlockAccepts(info, &key);
     };
     rx::OfdmFrameReader reader(front_, std::span(&candidate, 1), locks.front().origin, crc);
     const auto decision = reader.finish(stream, 0);
-    return score(truth, locks, decision);
+    const double seconds = cpuSeconds() - start;
+    Arm arm = score(truth, locks, decision);
+    arm.seconds = seconds;
+    return arm;
 }
 
 Trial Runner::run(std::uint64_t seed, double snr_db) {
@@ -206,8 +211,11 @@ Trial Runner::run(std::uint64_t seed, double snr_db) {
     const auto known = originOf(setup_.geometry, recording.frame, rho, setup_.dial_hz / rho);
     const Truth truth{
         {known, setup_.order}, block, static_cast<double>(setup_.geometry.cp_samples) * rho};
+    const double start = cpuSeconds();
     const auto locks = acquire(recording, setup_.geometry);
-    const Arm acquired = read(recording.analytic, truth, locks);
+    const double search = cpuSeconds() - start;
+    Arm acquired = read(recording.analytic, truth, locks);
+    acquired.seconds += search;
     const Arm handed = read(recording.analytic, truth, std::span(&truth.sent, 1));
     return {acquired, handed, extras(truth, locks), dataSnr(tables_, air, job, sigma)};
 }

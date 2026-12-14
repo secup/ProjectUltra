@@ -33,6 +33,7 @@ struct Arm {
     bool wrong_order = false;
     std::size_t attempts = 0;
     bool alternate = false;
+    double seconds = 0.0;  // CPU in this arm, excluding rendering and truth scoring
 };
 
 struct Trial {

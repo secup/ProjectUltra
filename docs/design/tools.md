@@ -476,3 +476,26 @@ sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27
   and retries. An incompatible header or missing final newline is refused.
 - Exit 0 for a completed sweep or `--self-test`, 2 for invalid arguments and 1
   for an execution or output failure.
+
+### Interpreting the paired sweep
+
+For each arm fit increasing success probability by pooling adjacent violations. With
+equal trial counts per level, the binomial maximum likelihood estimate on a pooled
+block is its mean. Interpolate linearly in dB. A flat half-success block gives an
+interval. An endpoint with no bracket leaves a bound open to infinity. The shift
+interval is acquired minus handed, subtracting opposite endpoints.
+
+Resample whole seed histories 10,000 times with the same indices at every SNR and
+in both arms. Take the 9,500th smallest upper endpoint, including infinite endpoints,
+for the one-sided 95% bootstrap bound. Dropping out-of-range crossings would condition
+the result on the measurement grid. On Good and Moderate the +0.5 dB budget requires
+a bracketed observed shift, at least 200 frames per point and an upper bound at or
+below the budget. An infinite upper bound calls for a wider sweep. At the handed
+10% FER crossing, report the acquired FER over the same fitted SNR interval.
+
+Each arm counts a retry as another FEC attempt on the same transmission. Report
+wrong CRC accepts separately, including the subset on retries. CPU ms per frame
+averages process CPU over all transmissions, including misses. The acquired arm
+includes the chirp search. Both include their frame-reader calls. The shared
+simulation, truth scoring, bootstrap and file I/O are excluded. This is an offline
+CPU measurement. Use many frames to average timer quantization.
