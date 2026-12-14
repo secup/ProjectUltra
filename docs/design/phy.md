@@ -586,7 +586,17 @@ its true error on ITU Good at 25 dB.
     so a step keeps a single split's power and a spike is cut out whole. Both tails are summed
     in logs where they are small: a tail taken as 1 - CDF rounds to 0 under 1e-16, and a deep
     step's two candidates were then told apart by rounding (a run one carrier short of a 40 dB
-    step's edge won, and read the edge on its own, 30 dB low). Plain binary
+    step's edge won, and read the edge on its own, 30 dB low).
+    For integer counts, let `p_j` be the binomial mass at j hits in `n = total - 1`
+    trials with probability x equal to the share. The Beta CDF is the mass at or above
+    `k = inside`. Divide that mass by its first term. The resulting ratio obeys
+    `R_n = 1`, `R_(j-1) = 1 + R_j (total-j)/j x/(1-x)` by adjacent binomial coefficients.
+    Counting misses gives the same ratio S for the other side, relative to `p_(k-1)`.
+    The CDF is `1 / (1 + (S/R_k) (k/(total-k)) ((1-x)/x))`. Each worker computes the
+    ratios in logs with `log(1+exp(t)) = max(t,0) + log1p(exp(-abs(t)))`. This keeps
+    deep tails finite without subtracting large log factorials or sharing the sign flag
+    that `lgamma` writes on some platforms. Both recurrences together take `total - 2`
+    steps per nondegenerate CDF, with constant storage. Plain binary
     segmentation lumped a QRM carrier's neighbour with it; fixed windows smeared a 10 dB step
     over four carriers. On synthetic readings (`tests/phy/test_ofdm_meter.cpp`, 4000 frames):
     flat noise reads as the whole band's mean (dB error within 10 % of it; false cuts 0.075 %
