@@ -117,26 +117,62 @@ Estimate steps(std::initializer_list<double> levels, double acquired, double han
     return estimate(sweep);
 }
 
+// Identical observations at 20, 25 and 30 dB can hide a 1.9 dB plateau.
+// The same first hundred seeds decode at 25 dB in both arms.
+void hiddenPlateau() {
+    const auto coarse = steps({20, 25, 30}, 25, 25);
+    check(coarse.shift.high == 0.0 && coarse.upper95 == 0.0 && coarse.acquired_grid.low == 20 &&
+              coarse.acquired_grid.high == 30 && verdict(coarse, "good", 200) == Verdict::Refine,
+          "an exact half-success observation still needs strict neighbours");
+    std::vector<Point> sweep;
+    for (const double db : {20.0, 24.9, 25.0, 25.1, 26.9, 27.0, 30.0}) {
+        Point point{db, {}};
+        for (int seed = 0; seed < 200; ++seed) {
+            const bool early = seed < 100 && db >= 25.0;
+            point.seeds.push_back({early || db >= 27.0, early || db >= 25.1});
+        }
+        sweep.push_back(std::move(point));
+    }
+    const auto expanded = estimate(sweep);
+    check(expanded.acquired.low == 25 && expanded.acquired.high == 26.9 &&
+              expanded.acquired_grid.low == 24.9 && expanded.acquired_grid.high == 27 &&
+              expanded.handed_grid.low == 24.9 && expanded.handed_grid.high == 25.1 &&
+              verdict(expanded, "good", 200) == Verdict::Refine,
+          "the revealed plateau straddles the budget");
+    const auto edge = steps({25, 26}, 25, 25);
+    check(std::isinf(edge.handed_grid.low) && edge.handed_grid.low < 0.0 &&
+              verdict(edge, "good", 200) == Verdict::Refine,
+          "an endpoint hit has an open bracket");
+}
+
 void gridResolution() {
     const auto coarse = steps({20, 30}, 26, 23);
     check(coarse.upper95 == 0.0 && coarse.budget_bounds.low == -10.0 &&
               coarse.budget_bounds.high == 10.0 && verdict(coarse, "good", 200) == Verdict::Refine,
           "saturation cannot certify a zero shift");
-    const auto one = steps({20, 23, 30}, 26, 23);
-    check(one.handed_grid.low == 23 && one.handed_grid.high == 23 &&
+    const auto one = steps({20, 22.9, 23, 23.1, 30}, 26, 23);
+    check(one.handed_grid.low == 22.9 && one.handed_grid.high == 23.1 &&
+              one.acquired_grid.low == 23.1 && one.acquired_grid.high == 30 &&
               verdict(one, "moderate", 200) == Verdict::Refine,
           "one resolved arm is insufficient");
     const auto separated = steps({22.875, 23, 23.125, 25.875, 26, 26.125}, 26, 23);
-    check(separated.budget_bounds.low == separated.lower95 &&
-              separated.budget_bounds.high == separated.upper95 && separated.lower95 > 0.5 &&
+    check(separated.shift.low == 3.0 && separated.shift.high == 3.0 &&
+              separated.budget_bounds.low == separated.lower95 - 0.25 &&
+              separated.budget_bounds.high == separated.upper95 + 0.25 &&
               verdict(separated, "good", 200) == Verdict::Fail,
-          "exact hits recover both sampling bounds without doubling a three dB shift");
-    const auto same = steps({22.875, 23, 23.125}, 23, 23);
-    check(same.budget_bounds.low == same.lower95 && same.budget_bounds.high == same.upper95 &&
+          "retain strict neighbours without doubling a three dB shift");
+    const auto same = steps({22.9, 23, 23.1}, 23, 23);
+    check(std::abs(same.budget_bounds.low - same.lower95 + 0.2) < 1e-12 &&
+              std::abs(same.budget_bounds.high - same.upper95 - 0.2) < 1e-12 &&
               same.upper95 == 0.0 && verdict(same, "moderate", 200) == Verdict::Pass &&
               verdict(same, "good", 199) == Verdict::ReportOnly &&
-              verdict(same, "poor", 200) == Verdict::ReportOnly,
+              verdict(same, "awgn", 200) == Verdict::ReportOnly,
           "identical resolved arms pass only under the specified conditions");
+    check(verdict(same, "poor", 199) == Verdict::ReportOnly &&
+              verdict(same, "poor", 200) == Verdict::Pass &&
+              verdict(separated, "poor", 200) == Verdict::Fail &&
+              verdict(coarse, "poor", 200) == Verdict::Refine,
+          "the design-delay channel uses the same sample count and shift budget");
     const auto fine = steps({22.95, 23.05}, 23, 23);
     check(std::abs(fine.budget_bounds.high - fine.upper95 - 0.1) < 1e-12 &&
               verdict(fine, "good", 200) == Verdict::Pass,
@@ -228,6 +264,7 @@ int selfTest() {
     censoredTail();
     plateau();
     gridResolution();
+    hiddenPlateau();
     windowPolicy();
     scoring();
     eventClasses();

@@ -765,12 +765,16 @@ transmission is scored against the truth outside decoding, and counted once: a m
 decode failure, or a wrong accept (a CRC pass on wrong bits: one failed transmission); false events
 (an event where nothing was sent) are reported apart. The tool's own tests plant each: a wrong block
 that passes the CRC, a miss, an extra event. 200 frames a point at least, refined near the crossing;
-no pass by extrapolation. The shift is acquired minus handed (positive: what sync costs). Each
+no pass by extrapolation. For the grid uncertainty use the levels strictly either side of
+50 % fitted success, even for an exact hit. A single measured hit can hide a longer plateau.
+Keep the exact hits in the interpolated estimate and bootstrap (tools.md, Interpreting the
+paired sweep). The shift is acquired minus handed. A positive shift costs SNR. Each
 resample of whole seeds' histories across the sweep refits both arms' 50 % crossings; a resample
 whose crossing is not bracketed in an arm is kept as a bound, never dropped, so an unbounded upper
-limit cannot pass. The budget, an engineering target: the 50 % FER point's shift has a one-sided 95
-% upper bound of +0.5 dB per rung and geometry on Good and Moderate; AWGN, Poor and a low-FER point
-are reported. M4 must still meet v1's anchors through rx, each with its provenance and its scale:
+limit cannot pass. The engineering target for the 50 % FER shift is a one-sided 95 % upper
+bound of +0.5 dB per rung and geometry on Good, Moderate and Poor. Poor tests the design
+delay of 2 ms (96 samples at 48 kHz). Report AWGN and the low-FER point separately.
+M4 must still meet v1's anchors through rx, each with its provenance and its scale:
 v1's in-band average SNR to per-carrier Es/N0 is +0.35 dB wideband and +7.85 dB at 500 Hz (phy.md);
 neither converts a peak-referenced channel SNR to the data's average Es/N0, which tx's
 peak-to-average ratio sets and the test states.

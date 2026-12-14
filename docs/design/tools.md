@@ -619,17 +619,20 @@ out-of-range crossings would condition the result on the measurement grid. At th
 handed 10% FER crossing, report acquired FER over the same fitted SNR interval.
 
 Resampling cannot resolve a transition inside an unmeasured SNR gap. Retain the
-adjacent levels around each observed 50% crossing. An exact hit uses that level
-twice and a plateau uses both ends. Subtract the handed bracket from the acquired
+last level strictly below 50% fitted success and the first strictly above it.
+An exact 50% observation can hide a longer plateau. It contributes to the fit
+and bootstrap, while its strict neighbours define the grid bracket. A missing
+neighbour leaves an open end. Subtract the handed bracket from the acquired
 one to obtain [a, b]. For interpolated shift [s, t], the limits used for the
 budget are `L + (a - s)` and `U + (b - t)`. Each adds only the unresolved grid
-distance to the corresponding sampling bound. Exact hits restore L and U.
+distance to the corresponding sampling bound.
 
-On Good and Moderate with at least 200 frames per point and both crossings
+On Good, Moderate and Poor with at least 200 frames per point and both crossings
 bracketed, pass if the upper limit is at most +0.5 dB and fail if the lower
 limit exceeds it. Otherwise refine between the reported levels, or extend the
 sweep for an open end. A 0.1 dB grid at each crossing adds at most 0.2 dB per
-side. More seeds can narrow sampling uncertainty. Other rows remain unjudged.
+side. More seeds can narrow sampling uncertainty. AWGN and sweeps with fewer
+than 200 frames per point are report-only.
 
 Each arm counts a retry as another FEC attempt on the same transmission. Report
 wrong CRC accepts separately, including the subset on retries. CPU ms per frame
