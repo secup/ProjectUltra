@@ -779,6 +779,130 @@ evidence: phy.md's paired table, measured on #155's branch at 93d0f16b914f1e36b6
 residuals and 0 only with the LTS reading of 1600 wideband, 0 and 1 of 600 at 500 Hz. Its
 commands, seeds and paired counts are phy.md's, kept with that result.
 
+### Held-out wideband LTS timing experiment
+
+**Keep the chirp-based opening.** Using the two long training symbols (LTS)
+to reposition the FFT window failed both the original and amended tests. Good
+lost two frames net. Four high-SNR cells also lacked a perfect reference.
+This experiment used the proposed 128-sample CP and 24-sample advance. It
+makes no decision about the prefix itself.
+
+**Comparison.** Each simulation fed the same recording to the original
+reader and a candidate allowed one timing change after acquisition. The probe
+read the LTS pair twice, first at the chirp's carrier frequency offset (CFO),
+then corrected by the pair's residual. It used the corrected frequency only
+to fit delays. Both decodes started with the same chirp CFO and retry policy.
+A third, handed reader got the true origin, stride and dial offset.
+
+One 53-symbol member per trial, 48 kHz, 1024-point FFT, both chirp orders,
+rungs 9 and 13, TX peak control 2.1 with four passes, dial +7.3 Hz, zero
+clock error. SNR is PEP in 3 kHz. Seeds 53001–54200 each cover all 12
+channel, rung and order combinations. The 179 initial SNR points across
+those cells plus 12 and then 2 automatic refinements gave 193 points
+per history. A win means only the candidate decoded correctly. A loss means
+only the original reader did. The 231,600 pairs share histories across
+levels. These counts describe the test grid and carry no traffic weighting.
+
+| Channel | Pairs | Wins | Losses | Net |
+| --- | ---: | ---: | ---: | ---: |
+| Good | 72,000 | 1 | 3 | −2 |
+| Moderate | 75,600 | 332 | 7 | +325 |
+| Poor | 84,000 | 2,482 | 14 | +2,468 |
+
+The frozen scorer required nonnegative net separately on Good and Moderate.
+It accumulated net inside the first-path analysis, which had no path labels
+on Poor. The 2026-12-14 amendment additionally required Poor to break even.
+It was recorded before inspecting frame outcomes or verdicts. Progress,
+hashes and automatically requested levels were visible, so some crossing
+locations could be inferred. The independent count agreed on both original
+nets. Neither verdict permits a gain on Poor to offset a loss on Good.
+
+**Other tests.** All three readers had zero wrong accepts. Where both chirps
+locked to the first path, the candidate lost 1 of 33,295 baseline successes
+on Good and 0 of 38,669 on Moderate. The one-sided 95% whole-history bootstrap
+uppers were 0.00902% and 0%. The exact uppers for a history with any such
+loss were 0.39471% and 0.24933%. Both measures met the 0.5% limit.
+
+Seeds 53001–53400 determined the crossings and floors. All 12 upper bounds
+on the 50% FER shift against handed timing, including the grid allowance,
+met +0.5 dB. The largest was +0.490 dB on Poor 13 DownUp. At 48 dB the floor
+required 400/400 handed successes and a one-sided 95% exact upper of at most
+2% on losses against that reference. Eight cells passed. In **each** order
+the handed reader decoded only 399/400 on Good 13 and 397/400 on Poor 13.
+All four cells remain unjudged.
+
+At 48 dB in that prefix on Poor 13, the candidate missed 11 frames that
+the handed reader decoded (8 UpDown, 3 DownUp). In controls run after the
+decision, replacing only the CFO prior with truth recovered 7 (5 and 2).
+Replacing only timing recovered 4 (3 and 1). The sets were disjoint.
+The one Poor 9 miss against handed timing recovered with exact CFO alone.
+A session CFO reference is worth testing. Even exact CFO alone left the
+four timing cases unresolved.
+
+**Why a precise peak can be wrong.** The three Good regressions were
+on rung 13 at 48 dB, beyond the floor prefix. The only win on Good came
+on seed 53064 UpDown. All four changes used the one-sided fallback.
+In the three losses the window opened 39 samples earlier on seed 53577
+DownUp and 52 earlier in both orders on 53796. The handed reader missed
+all three too. Each losing fit found three modes spanning 114.05–114.40
+samples where the physical separation was 24.
+
+A deterministic example reproduces that signature. Use two equal, in-phase
+paths at ±12 samples, with centred carrier indices k = −29,…,29. For the
+symmetric Hann weights w of length 59, normalised to sum to one, write
+
+    H[k] = 2 cos(2π k × 12 / 1024)
+    W(t) = Σ_k w[k] exp(2π i k t / 1024)
+    Z(t) = W(t − 12) + W(t + 12)
+    R(t) = Z(t) − Z(0) W(t).
+
+The separation is inside the first null, 24 < 2 × 1024 / 58 = 35.31
+samples. Fitting the central maximum as one path leaves a residual R even
+without noise. Search integer delays −96…96 outside each fitted main lobe, refine
+each power maximum by a three-point parabola and refit all gains by weighted
+least squares with the same Hann weights. The next two peaks are at −57.263
+and +57.262. They are residuals of an unresolved pair. Neither is an arrival.
+
+For a reproducible control, let b be the weighted analysis row after
+projecting out fitted columns. The probe admits a peak when
+`|bH|² > ‖b‖² v × 58 expm1(−log(0.01/193)/58)`, with d the difference
+of the two channel spectra divided by √2 and
+`v = (‖d‖² − |bd|² / ‖b‖²) / 58`. The nominal 0.01 allocation assumes
+193 fixed tests and independent proper complex Gaussian noise of equal
+variance. It gives no false-alarm guarantee for the adaptive fit.
+The first three peaks pass and the fourth fails for a common v between
+0.000142863 and 0.003443503. Use their geometric mean, v ≈ 0.00070139,
+by putting all of d's energy 58v in a zero-weight end bin. The unchanged
+fit returned three modes, span 114.525 samples and local standard deviation
+0.157 samples. The span exceeded the design delay of 96, so the fallback
+used only the earliest peak. With 200 ppm × 52 × 1152 = 11.9808 samples
+of drift allowance and an integer origin, it moved the opening by
+`floor(−57.263 − 0.157 − 11.9808) + 24 = −46` samples. Coincident paths
+gave one mode and no move. Local curvature measures noise sensitivity
+around the fitted peak. It gives no protection against model error.
+
+This is one mechanism consistent with the losses. Vetoing every span over
+96 would also discard 90 wins on Poor across both rungs at 48 dB, with no
+losses in those 1,203 of 4,800 pairs. A future fit should treat unresolved
+paths as a cluster and bound the residual the actual training pulse can
+leave before accepting another arrival. The offline probe added four FFTs
+before the reader. Real-time cost, clock drift, interference and radio
+performance remain unverified.
+
+**Study fingerprints.** These identify the frozen experiment and separate
+amendment. The offline binaries and recordings are outside the product tree.
+
+| Artifact | Git object or SHA-256 |
+| --- | --- |
+| Frozen study | `dde6917b931600442bdd2734c2ef01fad9a7e9de` |
+| Amendment | `f58d3143bc721f5cbf6faab6884f08c170005240` |
+| Independent count | `ebbc701b673e9611a7366280b6f34fc5281c18f5` |
+| Registration | `e883ae6547bfa8c0f97213f1532c39d55b01a57ba06988ab894f210be16f018a` |
+| Replay binary | `2f47ed8e209dab9862bce72f0c327001b87fb7824df62d9f3d76761c4353bbe8` |
+| Frozen scorer | `be04977675d45f396a6eba3520c5dc2c5682508996aba35ba15b454910e027bb` |
+| Original report | `aa87d4369859582ff66aa60901206ea0b645ded306e5cb2acdc5775e323a9f50` |
+| Amended report | `635e4271e51ceea0572a9e8c875c3f35dc3858cad517c1373dfe7001b39ad920` |
+
 ### Historical C96 nominal-stride evidence for the OFDM clock
 
 The wideband measurements here used a 96-sample CP, zero FFT advance and
