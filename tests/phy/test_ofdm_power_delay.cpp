@@ -155,7 +155,10 @@ ULTRA_TEST(aKnownDelayAndPowerAreReadOnFlatNoise) {
 // [x a^2 + u (1 - a)^2 + u + a^2 x u + 57 u^2] / 2 over the weights' sum 57 + a, squared: 7.4 us
 // at 20 dB and 15.7 at 30 (the higher SNR's edge weighs more), a comparison scale, printed
 // (measured 6.9 and 12.6 us). The power keeps its flat-noise reading. Not stated (the noise read
-// flat), the same carrier moves the power 2.7 times and the delay 233 us: why the reading matters.
+// flat), the same carrier moves the delay 233 us: why the reading matters. The power, read from
+// pairs of observations (whose mean no noise moves), is unbiased there too, within 3 of its own
+// standard errors, but spread by the carrier weighted as clean (1.30 and 1.03 over the 40 frames);
+// read as each observation's power less its noise it was biased 2.7 and 1.17 times.
 ULTRA_TEST(aNoisyEdgeStatedKeepsTheDelayWithinItsBudget) {
     const OfdmTables tables = wideTables();
     const std::size_t n = kWideOfdm.carriers;
@@ -183,7 +186,8 @@ ULTRA_TEST(aNoisyEdgeStatedKeepsTheDelayWithinItsBudget) {
             stated.power_mean, unstated.power_mean);
         CHECK(stated.finite && stated.delay_rms_s < budget);
         CHECK(std::abs(stated.power_mean - 1.0) < 3.0 * base.power_sd / std::sqrt(kSeeds) + 1e-3);
-        CHECK(unstated.power_mean > 1.1);
+        CHECK(std::abs(unstated.power_mean - 1.0) <
+              3.0 * unstated.power_sd / std::sqrt(kSeeds) + 1e-3);
     }
 }
 
