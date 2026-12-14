@@ -736,10 +736,11 @@ the right air length, and the right information length with an air length in ran
   retry); a coherent quarter turn (59 carriers, readings 1 and i: 10.417 Hz, error 0) and its
   slightly perturbed twin, the same eligibility (beyond the wideband bound: the primary at the
   chirp's CFO, no primary correction; a retry);
-  a coherent rotation inside the bound (applied); a 7 Hz chirp read with a significant +2 Hz
-  residual: a 9 Hz primary wideband, a 7 Hz primary and a 9 Hz retry at 500 Hz (B 0.5 Hz); a
-  6 Hz residual against the 4.8 Hz bound (the primary at the chirp's CFO, no primary correction;
-  the retry at chirp + 6 Hz decodes); r at
+  a coherent rotation inside the bound (applied). With the chirp read at 7.3 Hz, a +2 Hz
+  residual lies inside the wideband bound (4.8 Hz) and corrects the primary. A +6 Hz
+  residual exceeds both bounds (0.5 Hz at 500 Hz) while remaining unambiguous. On each
+  geometry this frame fails at the chirp's CFO and decodes on the retry. The reported
+  CFO and meter must both come from that retry. Also test r at
   each bound and the next value above it; readings near the wrap; a CRC refusal and a failed
   retry (exactly one event, the evidence the primary's, nothing moved).
 - Noise: a missing LTS, too few pilots (the floor alone) and a successful retry (one decode's
