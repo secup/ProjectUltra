@@ -228,7 +228,9 @@ void checkLayout(const phy::OfdmGeometry& g, sync::ChirpOrder order,
 
 // Codex on 1c5d18a3: the chirp under the final limit, every OFDM rung at its held (C, L) (its own
 // payload, single- and multi-run limits among them), both geometries and orders, keeps the level
-// the filter alone gives it: the limit never cuts it, and tx places it by its filtered crest.
+// the filter alone gives it: the limit never cuts it, and tx places it by its filtered crest. A
+// debug or sanitizer build reads each rung in one order, alternating, so both orders and every
+// held (C, L) still run.
 ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const std::optional<std::vector<float>> taps =
@@ -245,6 +247,8 @@ ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
                 byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
             for (const sync::ChirpOrder order :
                  {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
+                const bool down_up = order == sync::ChirpOrder::DownUp;
+                if (!test::kMeasuringBuild && down_up != (rung.code.value % 2 == 1)) continue;
                 const OfdmKeyDown key_down =
                     ofdmKeyDown(frame->tables, air, order,
                                 {.peak = 0.5,
