@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -51,6 +52,7 @@ struct OfdmFrameOnAir {
     std::vector<float> samples;  // the filter's precursor, the frame, the filter's tail
     std::size_t frame_start;     // the first LTS symbol's first sample: the precursor's length
     std::size_t frame_samples;   // phy's frame length
+    std::size_t lts_samples;     // the LTS pair's length, from frame_start
 };
 
 // How a frame goes on the air: the PEP its analytic envelope's largest value is scaled to, its data
@@ -87,20 +89,45 @@ inline constexpr double kLimitTolerance = 0.005;
 // most kLimitRuns runs: one that never gets within kLimitTolerance keeps its lowest-PEP run and
 // says so (`reached` false), and the caller's G still puts that PEP at the transmitter's peak, so
 // only P is off, by peak_over_level.
+//
+// The references, the chirp and each LTS pair, are never corrected under the level itself, at any
+// run's: the runs' lowered levels exist to pull down the data's filtered regrowth and are the
+// data's alone. rx measures the channel, the noise and the chirp's SNR on the references, so a cut
+// there is miscalibration, not noise the code absorbs, and on their own they need none (the chirp
+// sits at the level, the LTS alone under it by the clip rule's candidate screen). Where the filter
+// mixes the data into a reference (the LTS's last samples, at the junction with the first data
+// symbol) the sum can pass the level: the PEP is the radio's hard limit, whose ALC would cut the
+// sample anyway, so the limiter cuts it (every reference sample found over the level, its own
+// envelope or a run's output), and reports how much it cut. That cut covers a few samples inside
+// the filter's main lobe, so its own level falls by the secant through its last two runs, the
+// ratio step its floor (tx.md). The runs stop once the data and the references both reach the
+// level; the outcome's PEP is the whole signal's.
 inline constexpr int kLimitRuns = 16;
 struct LimitOutcome {
     int runs;
     bool reached;
-    double peak_over_level;  // the kept run's PEP over `level`
+    double peak_over_level;  // the kept run's PEP over `level`, the references' included
+    std::size_t reference_samples_cut = 0;  // reference samples over the level, cut to it
+    double reference_cut_db = -std::numeric_limits<double>::infinity();  // their cut's energy
+                                                                         // over the references'
 };
-LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps);
+// With no taps (no band filter) it leaves the audio and reports its PEP.
+//
+// A span of `audio` the limiter never corrects where it is under the level.
+struct SampleSpan {
+    std::size_t start;
+    std::size_t length;
+};
+LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps,
+                           std::span<const SampleSpan> references = {});
 
 OfdmFrameOnAir ofdmFrameOnAir(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
                               const OfdmAirSettings& settings);
 
 // A burst's members, each on the air alone (ofdmFrameOnAir, all at one PEP `peak` and one band's
 // `taps`), back to back: member k's frame starts where member k-1's ends, its precursor and the
-// previous one's tail overlap-added. Then one join pass: limitEnvelope at `peak`. At a join the
+// previous one's tail overlap-added. Then one join pass: limitEnvelope at `peak`, every member's
+// LTS a reference. At a join the
 // previous member's last symbol and the next one's LTS precursor add, and their sum can pass the
 // PEP (x 1.175 measured wideband, 64QAM at C 1.2, L 1.3); the pass moves only those samples.
 // Rendering and limiting each member on its own lets a resend reuse its audio (M5: members are

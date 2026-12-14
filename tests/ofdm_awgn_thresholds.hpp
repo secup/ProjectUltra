@@ -19,9 +19,11 @@
 
 namespace ultra::test {
 
-// The geometry the table was measured on.
+// The geometry the table was measured on: its CP and its FFT window's advance into it.
 inline constexpr std::size_t kThresholdWideCp = 96;
+inline constexpr std::size_t kThresholdWideAdvance = 0;
 inline constexpr std::size_t kThresholdNarrowCp = 192;
+inline constexpr std::size_t kThresholdNarrowAdvance = 48;
 
 struct AwgnThresholds {
     std::uint8_t rung;

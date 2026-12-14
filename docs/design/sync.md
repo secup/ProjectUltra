@@ -252,8 +252,9 @@ noise in 3 kHz is the channel SNR on the one scale (SPEC), whatever modulation f
     |A|^2 = sum_b (|c_b|^2 - sigma^2 E_b) / sum_b E_b^2
 
 with sigma^2 the complex noise variance per sample.
-At 500 Hz the chirp's plateau leaves 0.227 dB under the PEP (tx's band filter at its 50 Hz
-transition, tx.md; 0.107 dB at 100 Hz); the
+At 500 Hz the chirp's plateau leaves 0.227 dB under the PEP: tx's band filter at its 50 Hz
+transition makes the cut sweep overshoot 2.6 % at its ramps, and tx places the chirp so that its
+filtered peak is the PEP (the final limit never cuts it; tx.md; 0.107 dB at 100 Hz); the
 channel SNR reads that much low there, uncorrected (SPEC, One SNR scale); 0.0075 dB wideband.
 
 The sigma^2 E_b term removes the noise's share of each projection, 25 % of the reading at

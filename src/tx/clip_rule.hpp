@@ -17,9 +17,15 @@
 // half the frames decode where the median over fades of that mean meets the threshold. The rule
 // takes, for each (C, L) of the grids, the x the rung needs on the worse of AWGN and the three
 // design channels (base/design_channel.hpp), and picks the pair that needs the least.
-//   L never cuts the LTS: a pair whose limit sits under the LTS pair's envelope peak is not a
-// candidate (the LTS stays as phy built it, as peak control leaves it; its distortion would cost
-// the channel and CFO estimates, which D, read on the data cells, does not price).
+//   The limit never corrects a reference below the PEP (limitEnvelope's reference spans: the LTS
+// stays as phy built it, as peak control leaves it; a cut would cost the channel and CFO estimates,
+// which D, read on the data cells, does not price), and a pair whose limit sits under the LTS's
+// own envelope peak (the LTS alone through the filter, the data zeroed) is not a candidate. Only
+// where the filter mixes the data into the LTS's last samples is a sample cut, to the PEP. The
+// filter still spills the data's correction into the LTS, and the limit lowers the data's coherent
+// gain (its Bussgang gain), not the LTS's: the need model assumes the receiver equalizes at the
+// data's gain (rx's gain tracking), which the estimate-response check verifies (tx.md, The clip
+// ratio).
 //   P and D are the transmitter's own: the rung's own frame (kFrameDataCells data cells, a
 // member), measureFrames(geometry) seeded payloads through this tx chain (peak control, the band
 // filter, the limit), its cells read where the receiver's FFT reads them (dataCellPowers). The
@@ -52,6 +58,7 @@ struct ClipEffect {
     std::vector<double> coherent;
     std::vector<double> distortion;
     double mask_dbc;  // the limited frame alone's worse neighbour (adjacentChannelDbc), worst frame
+    double peak_over_level;  // the limited frame's PEP over L x its data RMS, worst frame
 };
 
 // The measuring frames: the rung's own frame shape (kFrameDataCells data cells: the length a

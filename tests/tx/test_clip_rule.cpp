@@ -15,6 +15,7 @@
 #include "phy/ofdm.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
+#include "tx/ofdm_air.hpp"
 
 namespace ultra::tx {
 
@@ -48,6 +49,28 @@ void measureAll(const phy::OfdmGeometry& g, const std::vector<RungThreshold>& th
             workers.emplace_back([&g, &threshold, t] { (void)clipEffects(g, threshold.rung, t); });
     for (std::thread& worker : workers)
         worker.join();
+}
+
+// Every candidate pair (each rung, transition and measuring frame), limited with its references
+// untouched, ends within kLimitTolerance of its PEP: the radio sees the PEP, so the bound is
+// asserted across the table's candidates, and how many end over it (reached false) is printed.
+void candidatesReachThePep(const phy::OfdmGeometry& g, const std::vector<RungThreshold>& thresholds,
+                           const char* name) {
+    std::size_t candidates = 0;
+    std::size_t over = 0;
+    double worst = 0.0;
+    for (const RungThreshold& threshold : thresholds) {
+        for (const double t : kOfdmBandTransitionsHz) {
+            for (const ClipEffect& effect : clipEffects(g, threshold.rung, t)) {
+                ++candidates;
+                over += effect.peak_over_level > 1.0 + kLimitTolerance ? 1 : 0;
+                worst = std::max(worst, effect.peak_over_level);
+            }
+        }
+    }
+    std::printf("%s: %zu candidates, %zu over the PEP tolerance, worst PEP %.5f x the level\n",
+                name, candidates, over, worst);
+    CHECK(over == 0);
 }
 
 // The held transition qualifies (every rung within kBandRegretLimitDb of its best T) and its
@@ -95,6 +118,7 @@ bool clipKept(const phy::OfdmGeometry& g, const RungThreshold& threshold, const 
 void checkTables(const phy::OfdmGeometry& g, const char* name, std::size_t rows) {
     const std::vector<RungThreshold> thresholds = thresholdsOf(g, rows);
     measureAll(g, thresholds);
+    candidatesReachThePep(g, thresholds, name);
     const BandChoice band = ofdmBandChoice(g, thresholds);
     bool kept = bandKept(g, band, name, thresholds.size());
     CHECK(kept);
@@ -130,7 +154,9 @@ std::size_t tableRows() {
 // a CP or advance change moves them, and with them the tables.
 ULTRA_TEST(theBasisIsTheGeometry) {
     CHECK(phy::kWideOfdm.cp_samples == test::kThresholdWideCp);
+    CHECK(phy::defaultOfdmAdvance(phy::kWideOfdm) == test::kThresholdWideAdvance);
     CHECK(phy::kNarrowOfdm.cp_samples == test::kThresholdNarrowCp);
+    CHECK(phy::defaultOfdmAdvance(phy::kNarrowOfdm) == test::kThresholdNarrowAdvance);
 }
 
 ULTRA_TEST(theWideTablesAreTheRulesPick) {

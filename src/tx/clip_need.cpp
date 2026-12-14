@@ -18,8 +18,12 @@ namespace ultra::tx {
 
 namespace {
 
-// The fades: kFadeDraws two-path realisations per design channel, static over a frame (the
-// channels' Doppler spreads, 1 Hz at most, barely move within one), from kFadeSeed.
+// The fades: kFadeDraws two-path realisations per design channel, from kFadeSeed, each static over
+// its frame: a static surrogate that deliberately omits the frame's time diversity and the ICI. It
+// is not that the channel holds still: over a 2592-cell frame (1.17 s wideband, 6.9 s at 500 Hz)
+// the Gaussian correlation exp(-(pi f dt)^2 / 2) falls to 0.94 / 0.19 / 0.001 wideband for Good,
+// Moderate and Poor, and under 0.1 for all three at 500 Hz (Codex). It ranks the pairs; the
+// time-varying paired FER is what checks them (tx.md, The clip ratio).
 constexpr std::size_t kFadeDraws = 256;
 constexpr std::uint64_t kFadeSeed = 0x66616465;  // "fade"
 

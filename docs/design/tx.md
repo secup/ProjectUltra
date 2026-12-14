@@ -187,8 +187,9 @@ which comes in its own tools PR; not yet on the air.
   control, its data EVM, G itself, a per-symbol a). These are the transmitter's own, never on the
   wire.
 - **The clip ratio, the final limit and the band are derived** (below, The clip ratio). The
-  provisional sweep picks (`ofdm_fer --tx-clip`, the first rule) are superseded by that rule; the
-  paired-FER sweep at its picks (`ofdm_fer`'s limiter arm) confirms them.
+  provisional sweep picks (`ofdm_fer --tx-clip`, the first rule) are superseded by that rule. The
+  paired-FER confirmation at its picks is pending: `ofdm_fer`'s arms vary the per-symbol passes
+  and render no final limit (Codex on 1c5d18a3); its limiter arm, through TxRender, is to come.
 - **The data-cell powers** (`dataCellPowers`) are tested on a real distortion, not only scaled
   copies (Codex on e094c995): opposite errors on two cells of one carrier carrying one point leave
   the coherent power and raise the total by 2|e|^2 / M; a spare cell changes neither.
@@ -252,6 +253,12 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   - A frame decodes where its carriers' mean BICM information per coded bit clears the code's
     threshold (rate.md). So the need on a channel is the x at which the median over fades
     (256 two-path draws, static over a frame) of that mean meets the threshold.
+  - The static draws are a surrogate that deliberately omits the frame's time diversity and ICI;
+    the channel does not hold still over a frame. Over a 2592-cell frame (1.17 s wideband, 6.9 s
+    at 500 Hz), the Gaussian correlation exp(-(pi f dt)^2 / 2) falls to 0.94 / 0.19 / 0.001
+    wideband on Good, Moderate and Poor, and under 0.1 on all three at 500 Hz (Codex). The
+    surrogate ranks the pairs; the time-varying paired FER at equal PEP (the limiter arm, pending)
+    checks the picks. Codex is quantifying how the static approximation moves the relative need.
   - The rule's need is the worst over AWGN and ITU Good, Moderate and Poor. The filter's ISI and
     the clipping are both in D.
   - The assumption: the distortion fades with its own carrier's signal, so D_k / P_k is fixed per
@@ -261,13 +268,17 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
     tail than the signal does, so some of it can survive in a signal notch. The check is Codex's
     two-tap control on the real TX and RX analytic filters and their apertures (T 50, linear, no
     final limit), with the waveforms matched to 48 traces of this code (max relative L2 4.74e-7).
-    The cost over the flat model was 0.11 dB wideband and 0.10 at 500 Hz at the Good delay, and
-    0.28 and 0.23 at a 96-sample path, all under kBandRegretLimitDb (0.4). If a change pushes that
-    control past 0.4 dB, D must be priced through each path's own taps.
+    At 500 Hz (CP 192, advance 48, T 50) the total added need against distortion-free paths is
+    0.098 dB at a 24-sample path, 0.121 at 48 and 0.230 at 96, all under kBandRegretLimitDb
+    (0.4). The totals include the 0.099 dB the co-fading model already prices; relative to a
+    common fade on each tone's signal and distortion, the signed differences are -0.001, +0.022
+    and +0.131 dB (Codex, linear filter, fixed level 23.75 dB, not FER crossings). The wideband
+    control was measured on the CP 128 geometry and is recorded with it (the CP 128 follow-up).
+    If a change pushes that control past 0.4 dB, D must be priced through each path's own taps.
 - **The search, per rung:** argmax over C in {1.2 ... 3.0} (8) and L in {1.0 ... 3.0} (11).
-  - A pair is a candidate only if L clears the LTS pair's envelope peak (the LTS stays as phy
-    built it), and its limited frame alone keeps both SPEC neighbours 10 dB under the -40 dBc
-    mask.
+  - A pair is a candidate only if L clears the LTS's own envelope peak (the LTS alone through the
+    filter, the data zeroed: payload-independent; the LTS stays as phy built it), and its limited
+    frame alone keeps both SPEC neighbours 10 dB under the -40 dBc mask.
   - Between equal needs, the gentler (larger C, then L).
 - **The band transition T is the geometry's**, chosen with the rule. The filter's support sets a
   key-down's lead and tail, so burst timing and the ACK window, which must not depend on the rung.
@@ -326,19 +337,65 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   its audio). After the ACK, `assembleMembers` overlap-adds them at their frame stride and runs one
   join pass, `limitEnvelope` at the PEP.
   - At a join, the previous member's last symbol and the next one's LTS precursor add; their sum
-    passed the PEP by up to x1.012 wideband and x1.044 at 500 Hz (4-member bursts).
+    passed the PEP by up to x1.010 wideband and x1.044 at 500 Hz (4-member bursts).
   - After the pass: x1.0048 and x1.0043, with the mask at -99.2 and -91.5 dBc.
   - The descriptor is member 0: descriptor to member 1 is an internal join, as phy's taper treats
     it.
-- **The LTS pair's reading.** The final limit never cuts the LTS, but its corrections on the first
-  data symbols reach back into LTS2's window through the 50 Hz filter, whose support is longer
-  than a symbol.
+- **A reference is never cut below the PEP** (Mac). The order: the PEP (physical: a radio's ALC
+  cuts an over-PEP sample anyway), then the references' fidelity (measured, bounded), then the
+  data's distortion (priced by the rule). `limitEnvelope` takes the references' spans (the chirp,
+  and every LTS pair: the frame's, each member's in a burst's join pass). The runs' lowered
+  levels are the data's alone; a reference sample is corrected only where its own envelope plus
+  the data's spill exceeds the PEP (the LTS's last samples, where the filter mixes in the first
+  data symbol's head), and the outcome reports how many and their energy. Until 2026-12-14 the
+  runs lowered one level for every sample, under the LTS's peak, and 6 of 40 wideband and 14 of
+  40 500 Hz short frames had their LTS cut (Codex's counterexample on #201: 500 Hz QPSK R1/4,
+  C = L = 1.2, run level 0.786 of the level against an LTS peak at 0.935, 2820 samples cut).
+  - The candidate screen reads the LTS alone through the filter (the data zeroed), a
+    payload-independent property; the junction is the limit's to cut, not the screen's to read.
+  - The junction's cut covers a few samples inside the filter's main lobe (~17 samples
+    wideband), which a ratio step lowers only by a fraction of each step (1.016 -> 1.011 over
+    all 16 runs). The references' level takes the secant through its last two runs (the PEP
+    falls monotonically with it), the ratio step its floor, never under 0: at most 7 runs
+    (`theFinalLimitHoldsThePepInsideTheBand`, which fails without the secant).
+  - Every candidate of the clip tables reaches the PEP (`test_clip_rule.cpp`: 0 of 1687 wideband
+    and 0 of 2160 at 500 Hz over, worst x1.0050); at the held pairs no LTS sample is cut.
+  - The chirp is placed, not cut: its plateau is set so that its filtered envelope peaks at the
+    frame's level (the band filter's ramp overshoot, The chirp's level). Under the limit it sits
+    within the limit's tolerance (0.043 dB) of that level.
+- **The LTS pair's reading.** The filter still spills the data's correction into the LTS: the
+  corrections on the first data symbols reach back into LTS2's window through the 50 Hz filter,
+  whose support is longer than a symbol.
   - Measured in the meter's own form, sum(|z0|^2 + |z1|^2) / sum |z0 - z1|^2 at the receiver's
-    window, every rung at its held (C, L), no channel: worst 29.5 dB wideband, 29.7 at 500 Hz.
-    The limit costs it up to 0.32 and 0.71 dB.
+    window, every rung at its held (C, L), no channel, four design-length frames (2592 data
+    cells, Codex's matched-prefix air): worst 29.5 dB wideband, 29.4 at 500 Hz; the limit costs
+    it up to 0.33 dB on both. The 300-byte frame's figures (29.5 and 29.4 dB, costs
+    0.32 and 0.71) are a short-frame diagnostic: the limit reads the whole frame's peak, so a
+    longer frame changes the correction reaching the LTS.
   - The bound (Mac): at least the densest rung's AWGN 10 % point plus 10.556 dB (26.7 and 26.5),
     the margin at which the floor moves the meter's reading 0.4 dB or less.
   - The per-cell form (3.01 dB under) is a diagnostic only; no consumer reads it.
+  - **The data's gain (a dependency on rx).** The limit lowers the data's coherent gain D (the
+    Bussgang gain of any memoryless compression; the pilots carry it, within 0.6-1 %, Codex) and
+    leaves the LTS, so the LTS overstates the data by D, up to ~2.3 dB at the hardest pairs. P/Q
+    cancels a common-mode change, so it is printed beside it as Codex's error power against the
+    ideal LTS at the data's measured gain, E^2 = ||M - D X||^2 / (|D|^2 ||X||^2) per symbol and
+    for the pair's mean M: a diagnostic, not yet a gate (Mac). The clip rule's need model assumes
+    the receiver equalizes at D (rx's gain tracking: a real radio's ALC and PA compress the data
+    more than the LTS whatever tx does, so rx needs it anyway, and an LTS scaled by D would make
+    the level the SNR meter reads rung- and frame-dependent). Codex's estimate-response check,
+    through the receiver's LTS + pilot fusion with the limiter alone and with the sim PA, verifies
+    it.
+  - Measured (held pairs, 2592 cells): D at worst 1.02 dB under the unlimited frame's wideband,
+    2.29 at 500 Hz; the pair mean's E 12.8 % and 30.1 %, of which the scalar gain |c / D - 1|
+    (c = <M, X> / ||X||^2) is 12.6 % and 30.0 % and the shape ||M - c X|| / (|D| ||X||) 2.0 %
+    and 2.2 % (E^2 = gain^2 + shape^2). Nearly all of it is the scalar a per-frame common gain
+    removes.
+  - Decided (Mac): no tx LTS scaling. On the pre-fix TX the pilot fusion absorbs the gain over a
+    frame (rungs 5-13 within 0.08 dB full frame); what is left sits in the first data symbols
+    (up to 0.58 / 0.93 dB), and at 500 Hz QPSK R1/4 (-0.33 dB in K) the stronger emitted
+    training gave the lower error. rx builds a per-frame common gain from the pilots only if the
+    paired FER at equal PEP on the limiter arm shows a loss from the first symbols.
   - The meter's end-to-end reading is its own truth tests' (rx). WOLA's sweep reports this figure
     too.
 - **The chirp's gaps.** The filter's longer support leaks into the gaps where sync reads the noise

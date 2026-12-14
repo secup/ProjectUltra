@@ -1,6 +1,7 @@
 #include "tx/clip_rule.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -90,32 +91,38 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
     const std::size_t lts_samples = phy::kLtsSymbols * symbol;
     std::size_t pair = 0;
     for (const double clip : kClipRatios) {
-        const BandFiltered frame =
-            filterBand(controlOfdmPeaks(
-                           m.tables, reference,
-                           {.clip_ratio = clip, .iterations = kClipPasses, .unit_data_gain = true}),
-                       m.taps);
+        std::vector<float> controlled = controlOfdmPeaks(
+            m.tables, reference,
+            {.clip_ratio = clip, .iterations = kClipPasses, .unit_data_gain = true});
+        const BandFiltered frame = filterBand(controlled, m.taps);
         const double rms = dataEnvelopeRms(frame.samples, frame.lead + lts_samples, data_samples);
+        // The LTS alone through the filter (the data zeroed): the payload's spill at the junction
+        // is the limit's to cut (limitEnvelope), not the screen's to read.
+        std::fill(controlled.begin() + static_cast<std::ptrdiff_t>(lts_samples), controlled.end(),
+                  0.0F);
         const double lts_peak =
-            envelopePeak(std::span<const float>(frame.samples).subspan(frame.lead, lts_samples)) /
-            rms;
+            first ? envelopePeak(filterBand(controlled, m.taps).samples) / rms : 0.0;
         for (const double limit : kLimitRatios) {
             if (first && limit >= lts_peak)
                 effects.push_back({.clip_ratio = clip,
                                    .limit = limit,
                                    .coherent = std::vector<double>(m.geometry.carriers, 0.0),
                                    .distortion = std::vector<double>(m.geometry.carriers, 0.0),
-                                   .mask_dbc = -std::numeric_limits<double>::infinity()});
+                                   .mask_dbc = -std::numeric_limits<double>::infinity(),
+                                   .peak_over_level = 0.0});
             if (pair >= effects.size() || effects[pair].clip_ratio != clip ||
                 effects[pair].limit != limit)
                 continue;
             std::vector<float> limited = frame.samples;
             const double pep = limit * rms;
-            limitEnvelope(limited, pep, m.taps);
+            const std::array<SampleSpan, 1> references{
+                {{.start = frame.lead, .length = lts_samples}}};
+            const LimitOutcome outcome = limitEnvelope(limited, pep, m.taps, references);
             const std::vector<DataCellPowers> cells = dataCellPowersPerCarrier(
                 m.tables, std::span<const float>(limited).subspan(frame.lead), reference);
             ClipEffect& effect = effects[pair++];
             effect.mask_dbc = std::max(effect.mask_dbc, adjacentChannelDbc(limited, m.geometry));
+            effect.peak_over_level = std::max(effect.peak_over_level, outcome.peak_over_level);
             for (std::size_t c = 0; c < cells.size(); ++c) {
                 effect.coherent[c] += cells[c].coherent / (pep * pep);
                 // The total, until the frames are averaged; the distortion is the rest.
