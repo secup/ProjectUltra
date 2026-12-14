@@ -341,7 +341,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 
 - **Every OFDM rung's frame lasts the same time on a geometry.** One frame is one turbo codeword
   in a fixed number of data cells (2592, frozen by phy and pinned by its test, a wire break to
-  change: 53 symbols wideband with the LTS, 1.24 s; about 151 at 500 Hz, 7.05 s) at one pilot
+  change: 53 symbols wideband with the LTS, 1.27 s at CP 128; about 151 at 500 Hz, 7.05 s) at one pilot
   spacing per geometry (8 wideband, 6 at 500 Hz), whatever the rung. The 500 Hz frame spans
   several fades on ITU Moderate (time diversity for the code); the M5 gate reports its FER there
   against a 4-codeword frame before the frame is final. So a burst's end
@@ -364,15 +364,18 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   anchor before it.
 - **Window** `W`: the largest N <= 16 with `tx::ofdmBurstSamples` at most 19 s (912,000 samples,
   the same PA duty bound as the robust burst), counted with the anchor so that `W` is one number
-  per geometry: 14 wideband (57,600 + 10,080 + 14 x 59,360 = 898,720; 15 would be 958,080), 2 at
-  500 Hz (105,600 + 47,040 + 2 x 338,240 = 829,120; 3 would be 1,167,360: the 500 Hz anchor's
-  sweeps last 1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The lead-in and the tail count too:
+  per geometry, counted as rendered (anchor, descriptor, members, peak control's 1,024-sample
+  tail once): 13 wideband (57,600 + 10,368 + 13 x 61,056 + 1,024 = 862,720; 14 would be 923,776;
+  the wide symbol is 1,152 samples since the CP became 128, phy.md, Mac 2026-12-13: the 9-symbol
+  descriptor 10,368, the 53-symbol member 61,056; at CP 96 it was 14), 2 at 500 Hz (105,600 +
+  47,040 + 2 x 338,240 + 1,024 = 830,144; 3 would be 1,168,384: the 500 Hz anchor's sweeps last
+  1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The VOX lead-in counts too:
   `tx::ofdmBurstSamples` is the rendered key-down, and the burst's end that link keys the ACK
   from is the rendered end, the tail counted once. v1 capped wideband
   OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
   duty measurement); v2 starts from the duty bound and measures `W` against goodput on the M5
   gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be
-  below 14): `W` of 4, 8 and 14 wideband, 1 and 2 at 500 Hz, on AWGN, Good and Moderate at two
+  below 13): `W` of 4, 8 and 13 wideband, 1 and 2 at 500 Hz, on AWGN, Good and Moderate at two
   SNRs each, chosen by goodput with no case losing.
 - **The anchor heads every burst until the chirpless detector is built and measured** (rx, M5):
   no v2 floor exists to derive the rule below from. Then the anchor
