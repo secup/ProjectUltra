@@ -31,7 +31,8 @@ void checkWindow(const Burst& sent, std::size_t delay, const std::vector<RxEvent
     CHECK(first.descriptor.has_value() == (kind == RxEventKind::DescriptorDecoded));
     CHECK(first.info.empty() == (kind == RxEventKind::DescriptorLost));
     CHECK(first.burst_end == events.back().evidence.end);
-    const auto end = static_cast<SampleTime>(delay + sent.boundaries.back());
+    const auto end =
+        static_cast<SampleTime>(delay) + static_cast<SampleTime>(sent.boundaries.back());
     CHECK(std::abs(events.back().evidence.end - end) <= 3);
     for (std::size_t k = 0; k < sent.blocks.size(); ++k) {
         const auto& slot = events[k + 1];
