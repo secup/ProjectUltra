@@ -5,6 +5,7 @@
 #include <span>
 
 #include "check.hpp"
+#include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/ofdm_burst_reader.hpp"
 #include "sync/clock_tracker.hpp"
@@ -18,12 +19,8 @@ ULTRA_TEST(clockSignificanceSelectsTheWindowAtUnitRatio) {
     constexpr double kStep = 2.0 / std::numeric_limits<double>::epsilon();
     constexpr std::array<sync::ClockPoint, 3> kLine{{{0.0, 0.0}, {kStep, 0.5}, {2 * kStep, 1.0}}};
     const auto& g = phy::kWideOfdm;
-    const OfdmBurstExpectation expected{
-        .geometry = &g,
-        .rung = {5},
-        .members = 2,
-        .order = sync::ChirpOrder::UpDown,
-        .accepts = [](std::span<const std::uint8_t>) { return false; }};
+    const auto expected = burst_test::burstExpectation(
+        g, sync::ChirpOrder::UpDown, 2, [](std::span<const std::uint8_t>) { return false; });
     const auto decoder = prepareOfdmBurst(expected, sync::kWideChirp);
     CHECK(decoder != nullptr);
     if (!decoder) return;
@@ -34,6 +31,8 @@ ULTRA_TEST(clockSignificanceSelectsTheWindowAtUnitRatio) {
         CHECK(tracker.ratio() == 1.0);
         OfdmBurstReader reader(decoder, anchor, tracker.ratio(), tracker.significant(), 0);
         // A missing first slot exposes the next FFT window via the history boundary.
+        const auto descriptor = reader.next({}, 0, true);
+        CHECK(descriptor && descriptor->kind == RxEventKind::DescriptorLost);
         const auto first = reader.next({}, 0, true);
         CHECK(first && first->kind == RxEventKind::FrameFailed);
         if (!first) return;

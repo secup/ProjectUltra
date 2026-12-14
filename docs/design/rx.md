@@ -1217,39 +1217,55 @@ a static phase slope, a moving delay, fades, missing pilot groups and
 opposite rate signs. Mutants leaving origin or stride nominal, reversing
 the slope sign or double-counting the phase correction must be detected.
 
-## Fixed-rung OFDM reception (M5, S1)
+## OFDM reception under one anchor (M5)
 
-An `Expectation::ofdm_burst` names one geometry, rung, chirp order, window and acceptance.
-The order admits a burst but cannot identify it. A repeated Connect after a lost ConnectAck
-and a Disconnect can both carry the same UpDown chirp as DATA. The receiver keeps the
-robust control shapes eligible and reads OFDM members as their samples arrive. Until the
-last control shape has been tried, those members are provisional. A valid control CRC
-releases just that control event. Otherwise every OFDM place has one event, including
-a failed first place. Only the last closes the burst. OFDM copies are decoded independently.
+An `Expectation::ofdm_burst` names the geometry, chirp order, window W, last settled
+rung, sender and receiver hashes and the call's DATA acceptance. The order alone cannot
+identify a burst. A repeated Connect after a lost ConnectAck and a Disconnect can both
+carry the same UpDown chirp as DATA. The receiver keeps the robust control shapes eligible
+and reads ahead as samples arrive. A valid control CRC releases just that control event.
+Otherwise one descriptor verdict precedes W DATA verdicts, numbered from zero. Only the
+last DATA slot closes the burst. Repeated sequences occupy their own places and decode
+independently.
+
+The engine supplies the same descriptor shape and code to the receiver as to the transmitter.
+The descriptor is a 160-bit short block coded to 648 bits on QPSK rung 4. The decoder
+knows the 72 bits of kind, zero sequence and ordered station hashes.
+Acceptance requires the pair CRC, wire's descriptor parse, matching addresses, a full
+anchor and W frames. The announced OFDM rung must have a member shape on this geometry
+with the expected duration and exactly the announced number of 648-bit codewords.
+Each reader selects its own rung from the formats prepared with the expectation.
+`DescriptorDecoded` carries the parsed fields, including the window base and move epoch.
+A missing or refused descriptor gives `DescriptorLost` and the reader tries only the
+settled rung. DATA blocks can still decode under the call key. A member alone never
+settles a new epoch.
 
 A refused control reading stays available to matching retries in its acceptance epoch.
-The first decoded OFDM member, including one read ahead, rules out a control frame and
-withdraws its readings. If no member decodes, the last place confirms the readings against
-the usual per-shape capacity. This allows a weak control to combine with a later copy whether
-the retry arrives during the possible burst or after it. A new epoch cannot use the copies.
-`weakControlCopiesJoinAcrossAnUnprovenBurst` checks both timings against the robust receiver
-alone using the same two noisy recordings.
+The first decoded descriptor or DATA member, including one read ahead, rules out a control
+frame and withdraws its readings. If the entire burst fails, the last place confirms the
+readings against the usual per-shape capacity. This allows a weak control to combine with
+a later copy whether the retry arrives during the possible burst or after it. A new epoch
+cannot use the copies. `weakControlCopiesJoinAcrossAnUnprovenBurst` checks both timings
+against the robust receiver alone using the same two noisy recordings.
 
-The S1 layout has no descriptor. For the clock ratio in force at acquisition, `rho`,
-`sync::chirpStartAtRatio` removes the midpoint bias derived above once, giving `s`. The first
-LTS CP of member `k` is at `s + rho * places.memberStart(k)`. The analytic delay enters only
-when indexing the filtered stream. Each member uses the same stride and anchor, even after
-an erasure. The receiver captures `ClockTracker::significant()` with the ratio at acquisition.
-With no delay reading, a significant clock estimate selects `phy::centredAdvance` for the
-whole burst. Otherwise the reader uses `phy::defaultOfdmAdvance`. The gap meter stays at the
-raw detection. `clockSignificanceSelectsTheWindowAtUnitRatio` distinguishes the two windows
-even when a synthetic drift estimate rounds to unity.
+For the clock ratio in force at acquisition, `rho`, `sync::chirpStartAtRatio` removes
+the midpoint bias derived above once, giving `s`. The descriptor starts at
+`s + rho * places.anchor_samples`. The first LTS CP of member `k` is at
+`s + rho * places.memberStart(k)`, including the descriptor's span. The analytic delay
+enters only when indexing the filtered stream. Each frame uses the same stride and anchor,
+even after an erasure. The receiver captures `ClockTracker::significant()` with the ratio at
+acquisition. With no delay reading, a significant clock estimate selects `phy::centredAdvance`
+for the whole burst. Otherwise the reader uses `phy::defaultOfdmAdvance`. The gap meter
+stays at the raw detection. `clockSignificanceSelectsTheWindowAtUnitRatio` distinguishes
+the two windows even when a synthetic drift estimate rounds to unity.
 
-Each event reports the integer part (floor) of `s` and the ceiling of the next place as its
-end. The last end excludes the transmitter filter tail. The engine schedules the reply from
-the common anchor and the transmitted layout, including the tail. Event delivery also waits
-for the chirp detector's report, the competing controls and the receiver's decision step.
-Thus a member's end names a sample on the air, even when several events arrive together.
+Each event reports the floor of `s` and the ceiling of the next place as its end.
+Both descriptor verdicts also carry `burst_end = ceil(s + rho * places.end())`, the last
+member's exclusive end. This is known from W and the common duration of all DATA rungs.
+The engine accounts for the transmit filter tail when scheduling the reply. Event delivery
+also waits for the chirp detector's report, the competing controls and the receiver's
+decision step. A member's end names a sample on the air even when several events arrive
+together.
 
 ## The tone ACK receiver (M3)
 

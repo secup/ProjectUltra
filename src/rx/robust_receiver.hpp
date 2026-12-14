@@ -70,8 +70,8 @@ struct Expectation {
     // may send, with the sender's window at that rung. A first frame decoded as one's shape opens
     // that burst; one nothing decodes stays the named burst's.
     std::vector<BurstExpectation> other_bursts{};
-    // A matching chirp may head a control frame or a fixed-rung OFDM burst.
-    // An accepted control frame cancels every provisional OFDM member.
+    // A matching chirp may head a control frame or an OFDM burst.
+    // An accepted control frame cancels the provisional descriptor and all members.
     std::optional<OfdmBurstExpectation> ofdm_burst{};
 };
 
