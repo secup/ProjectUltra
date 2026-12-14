@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "dsp/band_filter.hpp"
 #include "dsp/fft.hpp"
 
 namespace ultra::sim {
@@ -26,18 +27,17 @@ struct IfFilterConfig {
 // A radio filter's ultimate rejection: 60-80 dB.
 inline constexpr double kIfStopbandDb = 60.0;
 
-// The longest filter designed: the length grows to at most twice the Kaiser estimate, within
-// this, so a skirt under ~5 Hz at 48 kHz is refused (no radio's filter is that steep) and the
-// response check's FFT (8 times the taps, a power of two) stays at 2^19 points.
-inline constexpr std::size_t kMaxIfFilterTaps = 65535;
+// The design is dsp's band filter (dsp/band_filter.hpp) at kIfStopbandDb, designed at the
+// receiver's rate, kSampleRateHz, the only rate the simulated receiver runs at.
 
-// Every filter is designed at the receiver's rate, kSampleRateHz (base/units.hpp), the only rate
-// the simulated receiver runs at: a filter designed at another rate puts its edges elsewhere
-// (1250-1750 Hz designed at 96 kHz passes 625-875 Hz at 48 kHz), so the rate is no parameter.
+// The longest filter designed (dsp::kMaxBandFilterTaps): a skirt under ~5 Hz at 48 kHz is refused
+// (no radio's filter is that steep).
+inline constexpr std::size_t kMaxIfFilterTaps = dsp::kMaxBandFilterTaps;
 
-// A filter the designer can try: finite edges; the lower skirt above 0 Hz, the passband wider than
-// one transition and the upper skirt below the Nyquist frequency; and a Kaiser estimate whose
-// length limit stays within kMaxIfFilterTaps. Allocates nothing.
+// A filter the designer can try (dsp::isValid at kIfStopbandDb): finite edges; the lower skirt
+// above 0 Hz, the passband wider than one transition and the upper skirt below the Nyquist
+// frequency; and a Kaiser estimate whose length limit stays within kMaxIfFilterTaps. Allocates
+// nothing.
 bool isValid(const IfFilterConfig& config);
 
 // A designed filter: odd length, symmetric (real) taps whose response keeps the promise above:
@@ -60,8 +60,8 @@ class IfFilter {
     std::vector<dsp::Complex> taps_;
 };
 
-// The worst deviation of the taps' response from the promise: |H| - 1 in the passband, |H| in the
-// stopbands. Exposed for tests.
+// The worst deviation of real taps' response from the promise: |H| - 1 in the passband, |H| in
+// the stopbands (dsp::bandFilterWorstError; the imaginary parts are ignored). Exposed for tests.
 double ifFilterWorstError(std::span<const dsp::Complex> taps, const IfFilterConfig& config);
 
 }  // namespace ultra::sim
