@@ -61,10 +61,14 @@ Interval crossing(std::span<const Point> sweep, std::span<const double> wins, do
     const auto j = static_cast<std::size_t>(end - wins.begin());
     if (i == wins.size()) return {sweep.back().snr_db, kInfinity};
     if (j == 0) return {-kInfinity, sweep.front().snr_db};
+    // A hit at half success may be anywhere on a longer unresolved plateau.
+    // Only strict neighbours enclose it, even if just one measured level hits.
+    if (fit == Fit::Bracket)
+        return {i == 0 ? -kInfinity : sweep[i - 1].snr_db,
+                j == wins.size() ? kInfinity : sweep[j].snr_db};
     if (i != j)
         return {i == 0 ? -kInfinity : sweep[i].snr_db,
                 j == wins.size() ? kInfinity : sweep[j - 1].snr_db};
-    if (fit == Fit::Bracket) return {sweep[i - 1].snr_db, sweep[i].snr_db};
     const double share = (target - wins[i - 1]) / (wins[i] - wins[i - 1]);
     const double x = std::lerp(sweep[i - 1].snr_db, sweep[i].snr_db, share);
     return {x, x};
@@ -129,7 +133,7 @@ Bootstrap bootstrap(std::span<const Point> sweep, std::vector<std::size_t>& draw
 }
 
 // Replace the observed interpolated shift with its enclosing grid bounds, keeping
-// just the sampling margins. An exact hit adds zero to the corresponding limit.
+// just the sampling margins. Refining the grid shrinks the remaining distances.
 Interval budgetBounds(Interval shift, Interval grid, Interval limits) {
     constexpr double kInfinity = std::numeric_limits<double>::infinity();
     if (!std::isfinite(shift.low) || !std::isfinite(shift.high)) return {-kInfinity, kInfinity};
@@ -166,7 +170,8 @@ Estimate estimate(std::span<const Point> sweep) {
 }
 
 Verdict verdict(const Estimate& result, std::string_view channel, std::size_t frames) {
-    if ((channel != "good" && channel != "moderate") || frames < 200) return Verdict::ReportOnly;
+    const bool gated = channel == "good" || channel == "moderate" || channel == "poor";
+    if (!gated || frames < 200) return Verdict::ReportOnly;
     if (result.budget_bounds.high <= 0.5) return Verdict::Pass;
     if (result.budget_bounds.low > 0.5) return Verdict::Fail;
     return Verdict::Refine;
