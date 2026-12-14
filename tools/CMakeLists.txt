@@ -310,15 +310,24 @@ add_test(NAME ofdm_peak_probe_self_test COMMAND ofdm_peak_probe --self-test)
 add_test(NAME ofdm_peak_probe_refuses_a_fractional_count COMMAND ofdm_peak_probe --trials 2.5)
 set_tests_properties(ofdm_peak_probe_refuses_a_fractional_count PROPERTIES WILL_FAIL TRUE)
 # One command line, its exit code and its output together (expect_exit.cmake).
-# A 500 Hz key-down is 445,634 samples, its filter designed with the response bound: about 50 s
-# alone in a Debug build, so a 60 s limit failed it under a loaded parallel ctest.
+# A 500 Hz key-down is 445,634 samples, its filter designed with the response bound. Measured
+# on the Linux gate (6eba5857), each 500 Hz case takes about 10 s in Release, 100 s in Debug and
+# under ASan, and 174-300 s under TSan at -j8: the limit is sized per build, about 3x its time.
+if(ULTRA_TSAN)
+  set(peak_probe_seconds 900)
+elseif(ULTRA_SANITIZE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(peak_probe_seconds 450)
+else()
+  set(peak_probe_seconds 300)
+endif()
+math(EXPR peak_probe_timeout "${peak_probe_seconds} + 30")
 function(peak_probe_expect name code pattern)
   string(REPLACE ";" "|" args "${ARGN}")
   add_test(NAME ofdm_peak_probe_${name}
            COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_peak_probe> "-DARGS=${args}"
-                   -DEXIT=${code} "-DPATTERN=${pattern}" -DSECONDS=300
+                   -DEXIT=${code} "-DPATTERN=${pattern}" -DSECONDS=${peak_probe_seconds}
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
-  set_tests_properties(ofdm_peak_probe_${name} PROPERTIES TIMEOUT 330)
+  set_tests_properties(ofdm_peak_probe_${name} PROPERTIES TIMEOUT ${peak_probe_timeout})
 endfunction()
 # A transition the designer refuses for a geometry asked for exits 2 before any row: wideband's
 # flat edge is 117.1875 Hz, so a skirt that wide reaches 0 Hz.
