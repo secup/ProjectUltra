@@ -20,6 +20,7 @@
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "sim/transmitter.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
@@ -172,7 +173,7 @@ double checkJob(test::MeterFrame& frame, const Recording& rec, const sim::Random
 }
 
 void checkKeyDown(const Geometry& g, bool clip) {
-    const auto taps = tx::bandFilterTaps(tx::ofdmBand(g, tx::ofdmChirp(g)));
+    const auto taps = tx::bandFilterTaps(tx::ofdmBand(g, sync::ofdmChirp(g)));
     CHECK(taps.has_value());
     if (!taps) return;
     // The reference sweep's two settings, independently of the radio's PA.

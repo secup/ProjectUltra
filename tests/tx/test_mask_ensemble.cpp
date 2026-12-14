@@ -18,6 +18,7 @@
 #include "check.hpp"
 #include "phy/constellation.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
@@ -38,7 +39,7 @@ std::vector<AdjacentPowers> heldFrames(const phy::OfdmGeometry& g, RungCode code
     const std::optional<OfdmClip> clip = ofdmClip(g, code);
     const auto bits = kFrameDataCells * static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
     const std::optional<phy::OfdmShape> shape = phy::ofdmShape(g, code, bits);
-    const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+    const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g)));
     if (!clip || !shape || !taps) return {};
     const phy::OfdmTables tables = phy::ofdmTables(*shape);
     const std::size_t symbol = phy::symbolSamples(g);
