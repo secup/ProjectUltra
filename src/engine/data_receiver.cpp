@@ -2,9 +2,11 @@
 
 #include <cassert>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 #include "engine/data_geometry.hpp"
+#include "fec/codec.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "wire/data_frame.hpp"
@@ -14,15 +16,25 @@ namespace ultra::engine {
 
 namespace {
 
-constexpr std::size_t kDataBlockBytes = rx::kDataInfoBits / 8;
-
-// The robust rung whose data shape the event was read at.
+// The data rung whose shape the event was read at: a robust rung's, or an OFDM rung's on the
+// call's geometry (its modulation and code).
 std::optional<RungCode> rungOfShape(const rx::RxEvent& event) {
     for (const RungCode rung : robustDataRungs())
         if (rx::sameShape({.modulation = event.modulation, .code = event.code},
                           rx::robustDataShape(*rungOfCode(rung))))
             return rung;
+    for (const Rung& rung : kRungs) {
+        if (rung.waveform != Waveform::Ofdm || rung.modulation != event.modulation) continue;
+        const fec::CodeSpec code = rx::ofdmDataCode(rung);
+        if (code.info_bits == event.code.info_bits && code.air_bits == event.code.air_bits)
+            return rung.code;
+    }
     return std::nullopt;
+}
+
+bool robust(RungCode rung) {
+    const Rung* entry = rungOfCode(rung);
+    return entry != nullptr && entry->waveform != Waveform::Ofdm;
 }
 
 }  // namespace
@@ -38,18 +50,22 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       commander_(setup.first_rung,
                  [this](RungCode rung) {
                      return static_cast<SampleTime>(std::llround(
-                         static_cast<double>(fullBurstSamples(rung)) * burst_clock_ratio_));
+                         static_cast<double>(chirpToEndSamples(rung)) * burst_clock_ratio_));
                  }),
-      rate_(setup.first_rung,
-            // rate runs here, at the ACK sender: the peer sends the data.
-            [timing = timing_](RungCode rung) {
-                return fullRateBps(rung, timing.peer_deaf_after, timing.my_deaf_after);
-            }) {
+      block_bytes_(dataBlockBytes(setup.first_rung)) {
     assert(setup.role == session::CallRole::Answerer);
+    if (robust(setup.first_rung))
+        rate_.emplace(setup.first_rung,
+                      // rate runs here, at the ACK sender: the peer sends the data.
+                      [timing = timing_](RungCode rung) {
+                          return fullRateBps(rung, timing.peer_deaf_after, timing.my_deaf_after);
+                      });
 }
 
 bool DataReceiver::isData(const rx::RxEvent& event) {
-    return event.code.info_bits == rx::kDataInfoBits;
+    for (const Rung& rung : kRungs)
+        if (event.code.info_bits == dataBlockBytes(rung.code) * 8) return true;
+    return false;
 }
 
 DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_latency) {
@@ -62,8 +78,8 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
         refused_.clear();
     }
     bool refused = false;
-    if (event.kind == rx::RxEventKind::FrameDecoded && event.info.size() == kDataBlockBytes) {
-        std::vector<std::uint8_t> content(wire::contentBytes(kDataBlockBytes));
+    if (event.kind == rx::RxEventKind::FrameDecoded && event.info.size() == block_bytes_) {
+        std::vector<std::uint8_t> content(wire::contentBytes(block_bytes_));
         wire::openInfoBlock(event.info, content);
         const std::optional<wire::DataFrame> frame = wire::parseData(content);
         refused = !frame || frame->header.move_epoch != arq_.epoch();
@@ -103,14 +119,16 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
     // rate weighs the burst at the rung its events were read at, not the commander's (Mac on #141).
-    std::vector<rate::FrameReading> readings;
-    for (std::size_t i = 0; i < events.size(); ++i) {
-        std::optional<rate::FrameReading> reading = rate::readingOf(events[i], *read_at);
-        if (!reading) continue;
-        reading->decoded = reading->decoded && !refused[i];
-        readings.push_back(*reading);
+    if (rate_) {
+        std::vector<rate::FrameReading> readings;
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            std::optional<rate::FrameReading> reading = rate::readingOf(events[i], *read_at);
+            if (!reading) continue;
+            reading->decoded = reading->decoded && !refused[i];
+            readings.push_back(*reading);
+        }
+        commander_.want(rate_->burst(*read_at, readings));
     }
-    commander_.want(rate_.burst(*read_at, readings));
     link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
     if (closing_) plan.word.type = wire::AckType::Close;
@@ -125,10 +143,14 @@ rx::Expectation DataReceiver::expectation() const {
     rx::Expectation expected;
     const std::uint32_t control = control_key_;
     const std::uint32_t data = data_key_;
-    expected.accepts = [control, data](std::span<const std::uint8_t> info) {
-        return info.size() == kDataBlockBytes ? wire::infoBlockAccepts(info, &data)
-                                              : wire::infoBlockAccepts(info, &control);
+    const std::size_t block = block_bytes_;
+    expected.accepts = [control, data, block](std::span<const std::uint8_t> info) {
+        return info.size() == block ? wire::infoBlockAccepts(info, &data)
+                                    : wire::infoBlockAccepts(info, &control);
     };
+    // An OFDM call: its one rung's burst (rx's OfdmBurstExpectation, codex-cli's S1 rx; wired when
+    // it lands). The sender never steps below it, so no robust shape is expected.
+    if (!rate_) return expected;
     if (const std::optional<RungCode> up = commander_.rungFor(false))
         expected.burst = burstExpectation(*up);
     if (const std::optional<RungCode> down = commander_.rungFor(true))

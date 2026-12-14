@@ -13,6 +13,7 @@
 #include "ofdm_awgn_thresholds.hpp"
 #include "phy/constellation.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
@@ -78,9 +79,10 @@ void candidatesReachThePep(const phy::OfdmGeometry& g, const std::vector<RungThr
 bool bandKept(const phy::OfdmGeometry& g, const BandChoice& band, const char* name,
               std::size_t rungs) {
     const double held_t = ofdmBandTransitionHz(g);
-    std::printf(
-        "%s held T %.0f Hz: %zu taps\n", name, held_t,
-        bandFilterTaps(ofdmBand(g, ofdmChirp(g), held_t)).value_or(std::vector<float>{}).size());
+    std::printf("%s held T %.0f Hz: %zu taps\n", name, held_t,
+                bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g), held_t))
+                    .value_or(std::vector<float>{})
+                    .size());
     double least_sum = std::numeric_limits<double>::infinity();
     std::size_t held = kOfdmBandTransitionsHz.size();
     for (std::size_t b = 0; b < kOfdmBandTransitionsHz.size(); ++b) {

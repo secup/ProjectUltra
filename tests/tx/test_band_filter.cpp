@@ -8,6 +8,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "phy/ofdm.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
 
@@ -16,10 +17,12 @@ namespace ultra::tx {
 // Codex on 06ae868b: a band dsp refuses comes back as nothing, in every build, never as empty
 // taps. Wideband's flat edge is 117.1875 Hz, so a 120 Hz skirt would reach below 0 Hz.
 ULTRA_TEST(aBandTheDesignerRefusesGivesNoTaps) {
-    CHECK(!bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm), 120.0)).has_value());
-    CHECK(bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm), 100.0)).has_value());
-    CHECK(
-        bandFilterTaps(ofdmBand(phy::kNarrowOfdm, ofdmChirp(phy::kNarrowOfdm), 120.0)).has_value());
+    CHECK(!bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm), 120.0))
+               .has_value());
+    CHECK(bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm), 100.0))
+              .has_value());
+    CHECK(bandFilterTaps(ofdmBand(phy::kNarrowOfdm, sync::ofdmChirp(phy::kNarrowOfdm), 120.0))
+              .has_value());
 }
 
 // No taps: the audio as it is, no delay to take out (never an unsigned wrap of the delay).
@@ -61,10 +64,10 @@ double worstOver(const std::vector<float>& taps, double from, double to, double 
 // out), at 500 Hz the chirp's sweep (1250-1750 Hz; the carriers, bins 54 to 74 of 23.4375 Hz,
 // span 1253.9-1746.1 inside it). A band widened for the chirp's ramps (1150-1850) fails here.
 ULTRA_TEST(theOfdmBandsAreTheCarriersAndTheSweep) {
-    const BandFilter wide = ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm));
+    const BandFilter wide = ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm));
     CHECK(wide.flat_low_hz == 2.5 * 46.875 && wide.flat_high_hz == 61.5 * 46.875);
     CHECK(wide.flat_low_hz == 117.1875 && wide.flat_high_hz == 2882.8125);
-    const BandFilter narrow = ofdmBand(phy::kNarrowOfdm, ofdmChirp(phy::kNarrowOfdm));
+    const BandFilter narrow = ofdmBand(phy::kNarrowOfdm, sync::ofdmChirp(phy::kNarrowOfdm));
     CHECK(narrow.flat_low_hz == 1250.0 && narrow.flat_high_hz == 1750.0);
     // The held transitions, each pinned on its own (Codex on 2309949d): wideband 100 Hz since
     // CP 128 (1,773 taps, a 1,772-sample support), 500 Hz 50 Hz (3,537 taps), link.md's timing.
@@ -117,7 +120,7 @@ ULTRA_TEST(theMaskEnsembleIsWeightedAsTransmitted) {
 ULTRA_TEST(theBandFilterKeepsSixtyDbBetweenItsGridPoints) {
     const double limit = 1e-3;
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        const BandFilter band = ofdmBand(g, ofdmChirp(g));
+        const BandFilter band = ofdmBand(g, sync::ofdmChirp(g));
         const std::optional<std::vector<float>> taps = bandFilterTaps(band);
         CHECK(taps.has_value());
         if (!taps) continue;

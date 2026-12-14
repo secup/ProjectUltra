@@ -42,7 +42,7 @@ add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/measure.cpp ofdm_fer/outcome
                         ofdm_fer/plan.cpp ofdm_fer/recording.cpp ofdm_fer/self_test.cpp
                         ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim ultra_tx)
+target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_rx ultra_sim ultra_tx)
 ultra_apply_standards(ofdm_fer)
 add_test(NAME ofdm_fer_recording_self_test COMMAND ofdm_fer --self-test)
 # Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs.

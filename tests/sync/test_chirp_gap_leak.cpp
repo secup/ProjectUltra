@@ -16,6 +16,7 @@
 #include "ofdm_awgn_thresholds.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/analytic_design.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
 #include "tx/band_filter.hpp"
@@ -81,7 +82,7 @@ tx::OfdmKeyDown densestKeyDown(const phy::OfdmGeometry& g, ChirpOrder order) {
     for (std::uint8_t& byte : air)
         byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
     const std::optional<std::vector<float>> taps =
-        tx::bandFilterTaps(tx::ofdmBand(g, tx::ofdmChirp(g)));
+        tx::bandFilterTaps(tx::ofdmBand(g, sync::ofdmChirp(g)));
     if (!taps) return {};
     return tx::ofdmKeyDown(tables, air, order,
                            {.peak = 0.5,
@@ -133,8 +134,8 @@ ULTRA_TEST(theChirpGapsHoldTheNoiseReadingAboveTheDensestRung) {
             CHECK(!key_down.samples.empty());
             // Direct, then with the second path.
             const std::array<double, 2> ceilings_db{
-                worstBlockCeilingDb(key_down, tx::ofdmChirp(*g), order, false),
-                worstBlockCeilingDb(key_down, tx::ofdmChirp(*g), order, true)};
+                worstBlockCeilingDb(key_down, sync::ofdmChirp(*g), order, false),
+                worstBlockCeilingDb(key_down, sync::ofdmChirp(*g), order, true)};
             std::printf(
                 "fft %zu order %d: worst-block ceiling %.1f dB direct, %.1f two paths, "
                 "required %.1f dB (10 %% point %.2f dB Es/N0, L %.1f)\n",

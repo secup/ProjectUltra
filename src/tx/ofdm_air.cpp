@@ -8,6 +8,7 @@
 #include <numbers>
 
 #include "dsp/fft.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 
 namespace ultra::tx {
@@ -17,10 +18,6 @@ namespace {
 constexpr double kModulateRms = 0.1;  // phy's level before G; only ratios survive
 
 }  // namespace
-
-const sync::ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry) {
-    return geometry == phy::kNarrowOfdm ? sync::kNarrowChirp : sync::kWideChirp;
-}
 
 namespace {
 
@@ -77,7 +74,7 @@ OfdmKeyDown ofdmKeyDown(const phy::OfdmTables& tables, std::span<const std::uint
                                                controlled.size() - lts, settings.final_limit)
                                   : envelopePeak(frame_alone.samples);
     assert(std::isfinite(frame_peak) && frame_peak > 0.0);
-    const sync::ChirpGeometry& chirp = ofdmChirp(tables.shape.geometry);
+    const sync::ChirpGeometry& chirp = sync::ofdmChirp(tables.shape.geometry);
     const double overshoot =
         envelopePeak(filterBand(sync::dualChirp(chirp, 1.0, order), taps).samples);
     const double plateau = frame_peak / overshoot;

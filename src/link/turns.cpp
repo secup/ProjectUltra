@@ -6,11 +6,12 @@
 
 namespace ultra::link {
 
-SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for,
-                         SampleTime peer_free_at)
+SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs,
+                         WindowRule window_for, SampleTime peer_free_at)
     : arq_(arq),
       timing_(timing),
-      rung_(first),
+      rung_(rungs.first),
+      floor_(rungs.floor),
       window_for_(std::move(window_for)),
       free_at_(peer_free_at) {
     arq_.setWindow(window_for_(rung_));
@@ -81,8 +82,8 @@ void SenderTurns::changeRung(RungCode rung) {
 void SenderTurns::unheard() {
     // No usable answer twice in a row: no command can reach this sender, so it steps down one
     // rung on its own (link.md, Timeouts and failure). Its flipped mark tells the receiver, which
-    // tries every robust data shape; the slowest rung is the floor.
-    if (++unheard_ < kUnheardTurnsToStepDown || rung_.value <= 1) return;
+    // tries every robust data shape; the call's floor stops it.
+    if (++unheard_ < kUnheardTurnsToStepDown || rung_.value <= floor_.value) return;
     changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)});
 }
 

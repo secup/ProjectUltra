@@ -39,12 +39,20 @@ struct PeerTiming {
 // at this rung (Codex on #137: a receiver that misnames the rung never reaches the sender).
 inline constexpr int kUnheardTurnsToStepDown = 2;
 
+// A call's data rungs as the sender may run them: `first`, its first burst's, and `floor`, the
+// slowest rung the call's frames fit at, where unheard turns stop stepping down (rung 1 on a
+// robust call; an OFDM call's own rung until frames can be re-cut, M5 S2).
+struct SenderRungs {
+    RungCode first;
+    RungCode floor{1};
+};
+
 class SenderTurns {
    public:
     // A call's first burst goes at `first` with mark 0, no earlier than `peer_free_at`: when the
     // peer hears again after its last frame (session's CallControl::peerFreeAt, its ConnectAck's
     // end plus its announced deaf-after and the guard).
-    SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for,
+    SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs, WindowRule window_for,
                 SampleTime peer_free_at);
 
     // The next burst to key, or nullopt while one awaits its answer, when nothing waits, or once
@@ -89,6 +97,7 @@ class SenderTurns {
     ArqSender& arq_;
     PeerTiming timing_;
     RungCode rung_;
+    RungCode floor_;
     bool mark_ = false;
     int unheard_ = 0;  // windows in a row with no usable answer
     WindowRule window_for_;

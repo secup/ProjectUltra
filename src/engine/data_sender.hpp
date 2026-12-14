@@ -73,6 +73,9 @@ class DataSender {
     std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
+    // The call's data block (dataBlockBytes of its first rung): the file is cut for it, and a
+    // rung whose block differs cannot carry its frames.
+    std::size_t block_bytes_;
 };
 
 }  // namespace ultra::engine

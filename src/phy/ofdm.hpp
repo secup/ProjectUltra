@@ -106,6 +106,11 @@ constexpr std::size_t pilotSpacing(const OfdmGeometry& geometry,
     return geometry == kNarrowOfdm ? 6 : 8;
 }
 
+// An OFDM data member's data cells on every rung and geometry (docs/design/link.md, The OFDM
+// burst): one turbo codeword, 1296 information bits at QPSK R1/4 to 11,664 at 64QAM R3/4. The air
+// bits are these cells times the rung's bits per cell; the code is rx::ofdmDataCode's.
+inline constexpr std::size_t kOfdmMemberCells = 2592;
+
 // The most air bits one OFDM frame carries: 2^20. The largest frame a rung sends holds about
 // 15,552 (2592 cells of 64QAM); the bound keeps a frame's sample count under 2^31 on every
 // geometry and spacing (QPSK at 500 Hz and d = 2: ~50,000 symbols of 2240 samples).
