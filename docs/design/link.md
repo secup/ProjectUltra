@@ -392,8 +392,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   burst's end, the instant the receiver keys its ACK from, is the key-down's rendered end: the
   descriptor's start plus the descriptor, `W` frames and the in-band filter's trailing half,
   `e = d + rho x (Ld + W x Lf + Ltail)`, with Ltail = (taps - 1) / 2 of `tx::filterBand`: 886
-  samples wideband, 897 at 500 Hz. Without Ltail the end falls at the last symbol, 886 / 897
-  samples early, more than the 480-sample reply guard (`wire::kReplyGuard`), so an answer with no
+  samples wideband (T 100, 1,773 taps), 1,768 at 500 Hz (T 50, 3,537 taps; 897 was T 100's,
+  Codex on 2309949d). Without Ltail the end falls at the last symbol, 886 / 1,768 samples early, more than the 480-sample reply guard (`wire::kReplyGuard`), so an answer with no
   other delay could key inside the sender's own window (Codex on 748d29d3). The whole interval is
   converted once with the measured clock ratio rho; from an anchor's chirp the anchor's duration
   joins it. The filter's precursor and any VOX lead-in come before the anchor (or the

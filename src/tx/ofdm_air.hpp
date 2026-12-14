@@ -16,6 +16,7 @@
 
 #include "phy/ofdm.hpp"
 #include "sync/chirp.hpp"
+#include "tx/band_filter.hpp"
 #include "tx/ofdm_peak.hpp"
 
 namespace ultra::tx {
@@ -37,6 +38,12 @@ std::vector<double> envelope(std::span<const float> audio);
 // (bandFilterTaps): unfiltered, a hard-edged frame's first and last samples are steps whose
 // analytic signal overshoots, and the edges may set the peak.
 double envelopePeak(std::span<const float> audio);
+
+// adjacentChannelPowers of `audio` as it goes on the air: scaled to a unit envelope peak, as the
+// renderer's final gain (peak / envelopePeak) scales every frame. Frames of an ensemble are added
+// at this weight, so the pooled ratio is the transmitted one whatever each frame's level before
+// that gain (Codex on 2309949d: raw powers weight a louder pre-gain frame more).
+AdjacentPowers onAirAdjacentPowers(std::span<const float> audio, const phy::OfdmGeometry& geometry);
 
 // The same read, refined only near the samples within a few per cent of the largest sample: the
 // analytic signal at the sample rate (one transform pair), its intersample values by a windowed

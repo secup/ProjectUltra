@@ -45,8 +45,8 @@ constexpr std::size_t ofdmRungCount() {
 constexpr std::uint8_t kFirstOfdmRung = firstOfdmRung();
 constexpr std::array<OfdmClip, 10> kWideClips = {{
     {1.2, 1.6},
-    {1.2, 1.6},
-    {1.6, 1.8},
+    {1.4, 1.6},
+    {1.4, 1.6},
     {1.6, 1.8},
     {1.6, 1.8},
     {1.8, 2.0},
@@ -137,7 +137,7 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
             const std::vector<DataCellPowers> cells = dataCellPowersPerCarrier(
                 m.tables, std::span<const float>(limited).subspan(frame.lead), reference);
             ClipEffect& effect = effects[pair++];
-            effect.mask_powers += adjacentChannelPowers(limited, m.geometry);
+            effect.mask_powers += onAirAdjacentPowers(limited, m.geometry);
             effect.peak_over_level = std::max(effect.peak_over_level, outcome.peak_over_level);
             for (std::size_t c = 0; c < cells.size(); ++c) {
                 effect.coherent[c] += cells[c].coherent / (pep * pep);

@@ -318,8 +318,8 @@ void runCorrection(std::span<const dsp::Complex> analytic, const std::vector<Sam
     at.clear();
     for (std::size_t n = 0; n < analytic.size(); ++n) {
         if (kind[n] == Sample::Reference) continue;
-        const std::optional<float> cut = sampleCorrection(
-            analytic[n], kind[n] == Sample::Data ? levels.data : levels.reference);
+        const std::optional<float> cut =
+            sampleCorrection(analytic[n], kind[n] == Sample::Data ? levels.data : levels.reference);
         if (!cut) continue;
         correction[n] = *cut;
         at.push_back(n);

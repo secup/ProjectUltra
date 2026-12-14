@@ -921,6 +921,37 @@ Es/N0 in dB, linearly interpolated between the two grid points that straddle the
 - Not yet behind tx's peak control or rx's sync: these are the decode chain's thresholds with the
   frame's grid known, the number a shaping's distortion is added to.
 
+**The held basis (CP 128, 2026-12-14).** The table above was read at wideband CP 96. The thresholds
+the tests hold (`tests/ofdm_awgn_thresholds.hpp`) were re-measured on the geometry phy builds:
+wideband CP 128 / advance 24 / d 8, 500 Hz CP 192 / advance 48 / d 6, one binary for both
+(`ofdm_fer` d13742b9, executable SHA-256 0ea367a2...), seeds 1001-1400 at every level, 0.1 dB steps
+over +-0.4 dB around each point, linear interpolation (linear and logit agree within 0.0015 dB at
+50 %, 0.009 at 10 %), 95 % intervals from 20,000 whole-seed bootstrap draws (Codex):
+
+| rung | wide 50 % | 95 % interval | 500 Hz 50 % | 95 % interval |
+| --- | ---: | --- | ---: | --- |
+| QPSK R1/4 | -2.2765 | -2.3024 to -2.2482 | -2.1375 | -2.1643 to -2.1059 |
+| QPSK R1/2 | 1.0971 | 1.0801 to 1.1138 | 1.1353 | 1.1133 to 1.1592 |
+| QPSK R2/3 | 3.2055 | 3.1879 to 3.2250 | 3.2111 | 3.1884 to 3.2316 |
+| QPSK R3/4 | 4.2848 | 4.2633 to 4.3059 | 4.2811 | 4.2598 to 4.3015 |
+| 8PSK R2/3 | 7.0009 | 6.9855 to 7.0189 | 7.0149 | 6.9963 to 7.0359 |
+| 16QAM R2/3 | 9.1424 | 9.1279 to 9.1564 | 9.1518 | 9.1358 to 9.1680 |
+| 16QAM R3/4 | 10.4698 | 10.4514 to 10.4870 | 10.4916 | 10.4751 to 10.5108 |
+| 32QAM R2/3 | 12.6562 | 12.6424 to 12.6687 | 12.6762 | 12.6589 to 12.6914 |
+| 64QAM R2/3 | 14.1856 | 14.1727 to 14.1986 | 14.1903 | 14.1746 to 14.2038 |
+| 64QAM R3/4 | 15.8087 | 15.7919 to 15.8242 | 15.7992 | 15.7852 to 15.8142 |
+
+- 64QAM R3/4 at 10 %, the highest SNR a receiver meter serves: 16.0003 dB wideband (15.9672 to
+  16.0281; 16.13 at CP 96 / advance 0, the advance driving the move), 15.9692 at 500 Hz (15.9567
+  to 15.9867).
+- The wideband grid reproduces the M4 repeat's 800 common frame decisions exactly; no bootstrap
+  crossing fell outside a grid.
+- The raw outcomes, manifests, per-level counts, bootstrap code and a second scorer in exact
+  fractions are kept off the repository with the measurement's SHA256SUMS (wide c427d9be...,
+  500 Hz a0590b6b...).
+- `theBasisIsTheGeometry` holds the table to this geometry: a CP or advance change re-measures it
+  and re-derives tx's clip tables.
+
 ### Measured (the noise reading's cost)
 
 `ofdm_fer --noise read` against `--noise truth`, no IF filter, 200 frames a point, seed 1, the

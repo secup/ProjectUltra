@@ -125,4 +125,13 @@ OfdmMembers assembleMembers(std::span<const OfdmFrameOnAir> members, double peak
     return out;
 }
 
+AdjacentPowers onAirAdjacentPowers(std::span<const float> audio,
+                                   const phy::OfdmGeometry& geometry) {
+    const double peak = envelopePeak(audio);
+    assert(std::isfinite(peak) && peak > 0.0);
+    const double weight = 1.0 / (peak * peak);
+    const AdjacentPowers raw = adjacentChannelPowers(audio, geometry);
+    return {.below = raw.below * weight, .above = raw.above * weight, .all = raw.all * weight};
+}
+
 }  // namespace ultra::tx
