@@ -19,13 +19,16 @@ namespace ultra::tx {
 namespace {
 
 // The geometry's held band's taps, designed once per geometry.
+// A held band's taps. Its design cannot fail on the two held bands (test theHeldBandsDesign); if it
+// ever did, .value() throws in every build rather than leave empty taps, whose (size - 1) / 2
+// would wrap and give link a garbage burst end to key the ACK from (Mac on 3df290a3).
+std::vector<float> designedTaps(const phy::OfdmGeometry& geometry) {
+    return bandFilterTaps(ofdmBand(geometry, sync::ofdmChirp(geometry))).value();
+}
+
 const std::vector<float>& heldTaps(const phy::OfdmGeometry& geometry) {
-    static const std::vector<float> wide =
-        bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm)))
-            .value_or(std::vector<float>{});
-    static const std::vector<float> narrow =
-        bandFilterTaps(ofdmBand(phy::kNarrowOfdm, sync::ofdmChirp(phy::kNarrowOfdm)))
-            .value_or(std::vector<float>{});
+    static const std::vector<float> wide = designedTaps(phy::kWideOfdm);
+    static const std::vector<float> narrow = designedTaps(phy::kNarrowOfdm);
     assert(geometry == phy::kWideOfdm || geometry == phy::kNarrowOfdm);
     return geometry == phy::kNarrowOfdm ? narrow : wide;
 }

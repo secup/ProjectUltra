@@ -131,4 +131,24 @@ ULTRA_TEST(anOfdmBurstJobIsTheBurst) {
     CHECK(std::equal(burst.begin(), burst.end(), rendered.begin() + 960));
 }
 
+// Both held bands design (Mac on 3df290a3): ofdmBurst's taps come from them, and empty taps would
+// wrap the layout's lead. Their supports are link.md's: 1,772 samples wideband at T 100, 3,536 at
+// 500 Hz at T 50, so the lead is half of each.
+ULTRA_TEST(theHeldBandsDesign) {
+    for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
+        const std::optional<std::vector<float>> taps =
+            bandFilterTaps(ofdmBand(*g, sync::ofdmChirp(*g)));
+        CHECK(taps.has_value());
+        if (!taps) continue;
+        const std::size_t support = *g == phy::kNarrowOfdm ? 3536 : 1772;
+        CHECK(taps->size() == support + 1);
+        const std::optional<phy::OfdmShape> member = phy::ofdmShape(*g, {8}, 7776);
+        CHECK(member.has_value());
+        if (!member) continue;
+        const OfdmBurstLayout layout = ofdmBurstLayout(*member, kMembers);
+        CHECK(layout.lead == support / 2);
+        CHECK(layout.total == layout.places.end() + support);
+    }
+}
+
 }  // namespace ultra::tx
