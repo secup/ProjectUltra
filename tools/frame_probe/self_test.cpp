@@ -137,7 +137,7 @@ void sparseAnchors(const PlayedTimes& played, const std::vector<PlannedFrame>& p
 }
 
 void predictionLimits(const std::vector<PlannedFrame>& plan) {
-    PlayedTimes played{.frame_starts = {at(2), at(8), at(365), at(370), at(655), at(660)},
+    PlayedTimes played{.frame_starts = {at(2), at(8), at(365), at(370), at(630), at(635)},
                        .copies = 1,
                        .clock_ratio = std::nullopt,
                        .offset_samples = std::nullopt};
@@ -145,7 +145,7 @@ void predictionLimits(const std::vector<PlannedFrame>& plan) {
     const Alignment line = alignmentOf(played, plan, events);
     const Matches wide = matchEvents(events, played, line);
     check(wide.limited_frames == 1 && wide.missed == 3,
-          "wideband anchors at 2 and 8 s support predictions through 657.7 s");
+          "wideband anchors at 2 and 8 s support predictions through 633.5 s");
     played.chirp = sync::kNarrowChirp;
     const Matches narrow = matchEvents(events, played, line);
     check(narrow.limited_frames == 3 && narrow.missed == 1,

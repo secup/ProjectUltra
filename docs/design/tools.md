@@ -42,7 +42,7 @@ the same plan, so the reader knows every frame that was sent.
   mean their mean played sample and Sxx the sum of squared distances from it. Centering
   makes the fitted intercept and slope uncorrelated, with variances σ²/n and σ²/Sxx.
   The intercept absorbs constant delay. The [measured chirp lock spreads](sync.md#chirp-lock-error-measured)
-  give σ of 26 samples wideband and 47 at 500 Hz. The current robust plan uses wideband.
+  give σ of 27 samples wideband and 47 at 500 Hz. The current robust plan uses wideband.
   The three-standard-error band measures uncertainty in the line under a constant clock.
   It gives no coverage guarantee for correlated fading, sample slips or changing clocks.
 

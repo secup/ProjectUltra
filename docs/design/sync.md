@@ -220,10 +220,15 @@ The strongest detection from `sync::ChirpDetector` was compared with the true st
 `sqrt(rms² - mean²)`, was under one sample on AWGN throughout that matrix. On ITU Good
 it was 9.8 samples wideband at -6 dB and 14.4 samples at 500 Hz. On ITU Poor at -6, 0,
 10 and 20 dB, respectively, it was 25.7, 19.6, 18.4 and 17.1 samples wideband, and 42.8,
-45.1, 46.6 and 46.6 samples at 500 Hz. The fixed two-path cases had biases of +84 to +96
-samples with about one sample of spread. A fitted intercept absorbs a constant bias.
-`frame_probe` uses the largest measured fading spread for each geometry, rounded up to
-26 and 47 samples respectively. Doppler can move a lock outside the path-delay interval.
+45.1, 46.6 and 46.6 samples at 500 Hz.
+
+The fixed two-path cases had little spread (at most 1.5 samples at 500 Hz) except when
+the wideband lock switched paths on `fixed10`. At -6 dB the mean was +80.2 samples and
+the rms 84.4, giving a spread of 26.3 samples. At 0 dB the mean was +7.7 and the rms
+17.6, giving 15.8 samples. At 10 and 20 dB the mean was +1.6 and the spread about 0.1.
+A fitted intercept absorbs a constant bias. `frame_probe` uses the largest measured
+spread for each geometry, rounded up to 27 samples wideband and 47 at 500 Hz.
+Doppler can move a lock outside the path-delay interval.
 
 ## Open
 

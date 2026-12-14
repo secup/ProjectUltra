@@ -41,7 +41,7 @@ struct Place {
 
 std::vector<Place> predictions(const PlayedTimes& played, const Alignment& line) {
     // Largest measured lock standard deviations, rounded up (sync.md, Chirp lock error).
-    constexpr double kWideSigmaSamples = 26.0;
+    constexpr double kWideSigmaSamples = 27.0;
     constexpr double kNarrowSigmaSamples = 47.0;
     const bool narrow = played.chirp.sweepRateHzPerS() == sync::kNarrowChirp.sweepRateHzPerS();
     const double three_sigma = 3.0 * (narrow ? kNarrowSigmaSamples : kWideSigmaSamples);
