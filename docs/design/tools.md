@@ -46,6 +46,14 @@ the same plan, so the reader knows every frame that was sent.
   The three-standard-error band measures uncertainty in the line under a constant clock.
   It gives no coverage guarantee for correlated fading, sample slips or changing clocks.
 
+  When a vote fixes the offset at played sample x₀ but no rate fits, the probe reports
+  an unknown rate. At nominal rate the timing error at x is the anchor error plus the
+  fractional clock error times `x - x₀`. Either sign is possible, so the half-width in
+  samples is `3σ + 0.001 |x - x₀|`. The second term allows the full 1000 ppm clock range
+  in either direction. At 48 kHz it grows by 48 samples per second, reaching the 12000
+  sample match tolerance after 248.3125 s wideband or 247.0625 s at 500 Hz, measured
+  forward or backward from the anchor. Supplied timing has zero half-width.
+
   Where the band's half-width exceeds 0.25 s the report counts the frame separately under
   ALIGNMENT-LIMITED. Each chirp claims the nearest remaining place within 0.25 s and the
   nearer of two chirps claiming one place keeps it. An unplaced chirp inside an uncertain
@@ -58,7 +66,11 @@ the same plan, so the reader knows every frame that was sent.
   near another give one placed, one second and one miss, and a chirp near no frame is counted;
   identical copies with one decoded leave the place ambiguous, both decoded agree on the truth,
   and a known offset is taken as it is; a 200 ppm recording with frames at 2, 8, 14 and 1502 s is
-  fitted and all four placed, and a 1 % slope is refused, its far frame counted the alignment's.
+  fitted and all four placed. With only the first or the first two decoded the last place is
+  uncertain. With only the last decoded all three earlier places are uncertain. Supplied
+  timing places all four. Each geometry is checked at the unknown-rate limit and one sample
+  beyond it. A 1 % slope is refused. The stray decode still counts outside at 1502 s, where
+  the place is uncertain, and at 152 s, where it leaves a countable miss.
   Two separated pairs at 2, 8, 1496 and 1502 s fit at ±200 and ±1000 ppm. One sample past
   either clock limit over 1000 s is refused. In the sparse case only the 2 and 8 s frames
   decode and the second chirp is 96 samples late. The 14 s chirp remains assessable while

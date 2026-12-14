@@ -13,6 +13,7 @@ namespace {
 struct Pair {
     double played;
     double found;
+    double offset() const { return found - played; }
 };
 
 std::vector<Pair> offeredPairs(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
@@ -32,6 +33,7 @@ std::vector<Pair> offeredPairs(const PlayedTimes& played, const std::vector<Plan
 }
 
 constexpr double kTolerance = kMatchToleranceS * kSampleRateHz;
+constexpr double kClockLimit = kMaxClockOffsetPpm * 1e-6;
 
 struct Place {
     double expected;
@@ -50,7 +52,10 @@ std::vector<Place> predictions(const PlayedTimes& played, const Alignment& line)
     for (const std::size_t start : played.frame_starts) {
         const double time = static_cast<double>(start);
         double radius = 0.0;
-        if (line.fitted > 0 && line.spread > 0.0) {
+        if (line.voted_at) {
+            // The anchor fixes the offset there. Either sign of clock error remains possible.
+            radius = three_sigma + kClockLimit * std::abs(time - *line.voted_at);
+        } else if (line.fitted > 0 && line.spread > 0.0) {
             const double delta = time - line.mean_played;
             const double leverage =
                 1.0 / static_cast<double>(line.fitted) + delta * delta / line.spread;
@@ -128,8 +133,7 @@ std::optional<Alignment> fitLine(const std::vector<Pair>& pairs) {
     }
     if (!(spread > 0.0)) return std::nullopt;
     const double ratio = cross / spread;
-    constexpr double kLimit = kMaxClockOffsetPpm * 1e-6;
-    if (!(ratio >= 1.0 - kLimit && ratio <= 1.0 + kLimit)) return std::nullopt;
+    if (!(ratio >= 1.0 - kClockLimit && ratio <= 1.0 + kClockLimit)) return std::nullopt;
     return Alignment{.offset = mean_found - ratio * mean_played,
                      .ratio = ratio,
                      .ambiguous = false,
@@ -151,8 +155,8 @@ std::optional<Alignment> directFit(const std::vector<Pair>& pairs) {
 // From the vote's line, refit while the line takes in more decoded frames (each round takes in at
 // least one more, so this ends).
 Alignment fittedLine(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
-                     const std::vector<rx::RxEvent>& events, double voted) {
-    Alignment line{.offset = voted};
+                     const std::vector<rx::RxEvent>& events, const Pair& voted) {
+    Alignment line{.offset = voted.offset(), .voted_at = voted.played};
     for (std::size_t held = 0;;) {
         const std::vector<Pair> pairs = pairsNear(played, plan, events, line);
         if (pairs.size() <= held) return line;
@@ -180,27 +184,24 @@ Alignment alignmentOf(const PlayedTimes& played, const std::vector<PlannedFrame>
     if (played.copies == 1) {
         if (const auto line = directFit(pairs)) return *line;
     }
-    std::vector<double> offsets;
-    offsets.reserve(pairs.size());
-    for (const Pair& pair : pairs)
-        offsets.push_back(pair.found - pair.played);
     const double agreement = kOffsetAgreementS * kSampleRateHz;
-    const auto votes = [&](double offset) {
-        return std::count_if(offsets.begin(), offsets.end(),
-                             [&](double other) { return std::abs(other - offset) <= agreement; });
+    const auto votes = [&](const Pair& candidate) {
+        return std::count_if(pairs.begin(), pairs.end(), [&](const Pair& other) {
+            return std::abs(other.offset() - candidate.offset()) <= agreement;
+        });
     };
-    std::optional<double> best;
+    std::optional<Pair> best;
     std::ptrdiff_t best_votes = 0;
-    for (const double offset : offsets) {
-        const std::ptrdiff_t v = votes(offset);
+    for (const Pair& pair : pairs) {
+        const std::ptrdiff_t v = votes(pair);
         if (v > best_votes) {
             best_votes = v;
-            best = offset;
+            best = pair;
         }
     }
     if (!best) return {};
-    const bool tied = std::any_of(offsets.begin(), offsets.end(), [&](double offset) {
-        return std::abs(offset - *best) > agreement && votes(offset) == best_votes;
+    const bool tied = std::any_of(pairs.begin(), pairs.end(), [&](const Pair& pair) {
+        return std::abs(pair.offset() - best->offset()) > agreement && votes(pair) == best_votes;
     });
     if (tied) return {.offset = std::nullopt, .ambiguous = true};
     return fittedLine(played, plan, events, *best);

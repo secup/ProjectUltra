@@ -38,16 +38,18 @@ struct Alignment {
     std::optional<double> offset;
     double ratio = 1.0;
     bool ambiguous = false;
-    std::size_t fitted = 0;  // the decoded frames the line was fitted to (0: the truth's, or none)
+    std::size_t fitted = 0;  // decoded anchors used in a fitted line
     double mean_played = 0.0;
     double spread = 0.0;  // sum of squared distances from mean_played, in samples squared
+    // Only for a voted offset without a usable slope. Supplied timing has no uncertainty.
+    std::optional<double> voted_at = std::nullopt;  // played sample of the winning vote
 };
 Alignment alignmentOf(const PlayedTimes& played, const std::vector<PlannedFrame>& plan,
                       const std::vector<rx::RxEvent>& events);
 
 // Each event's played frame, one to one: an event within kMatchToleranceS of a frame's place on
 // the alignment's line claims the nearest such frame, and of two events at one frame the nearer
-// keeps it. A fitted place uncertain beyond the match tolerance is counted separately, along
+// keeps it. A place uncertain beyond the match tolerance is counted separately, along
 // with unplaced chirps in its prediction band. Of the rest, every event is counted once:
 // matched, near no frame, or second at a frame. Every remaining frame no event took is a miss.
 // A decoded frame is a frame that was played, so one near none is

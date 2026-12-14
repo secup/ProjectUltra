@@ -104,6 +104,8 @@ void printOrders(std::ostream& out, const std::array<OrderTally, 2>& orders,
             "recording clock: {:+.1f} ppm against the player's, fitted to {} "
             "decoded frames\n",
             (alignment.ratio - 1.0) * 1e6, alignment.fitted);
+    else if (alignment.voted_at)
+        out << "recording clock: offset voted, rate unknown\n";
     const std::size_t assessable = played - matches.limited_frames;
     out << std::format(
         "chirps placed: {} at a played frame, {} near none, {} second at one; played frames "
@@ -111,9 +113,11 @@ void printOrders(std::ostream& out, const std::array<OrderTally, 2>& orders,
         assessable - matches.missed, matches.outside, matches.second, matches.missed, assessable);
     if (matches.limited_frames > 0)
         out << std::format(
-            "ALIGNMENT-LIMITED: the fitted clock's 3-sigma uncertainty exceeds {:.2f} s for "
+            "ALIGNMENT-LIMITED: {} exceeds {:.2f} s for "
             "{} of {} played frames. Excluded those frames and {} unplaced chirps in their "
             "bands.\n",
+            alignment.voted_at ? "unknown rate and lock error give a timing bound that"
+                               : "the fitted clock's 3-sigma uncertainty",
             kMatchToleranceS, matches.limited_frames, played, matches.limited_events);
     if (matches.decoded_outside > 0)
         out << std::format(

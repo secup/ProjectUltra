@@ -164,6 +164,74 @@ void inconsistentAnchor(const PlayedTimes& played, const std::vector<PlannedFram
           "a plausible slope with an excessive residual falls back to the three agreeing anchors");
 }
 
+void unknownRate(PlayedTimes played, const std::vector<PlannedFrame>& plan) {
+    constexpr double kRatio = 1.0002;
+    std::vector<rx::RxEvent> events;
+    for (const std::size_t start : played.frame_starts) {
+        const double time = static_cast<double>(start) / kSampleRateHz;
+        events.push_back(eventAt(kRatio * time + 0.5, plan, std::nullopt));
+    }
+    const auto decode = [&](std::size_t index) {
+        events[index].kind = rx::RxEventKind::FrameDecoded;
+        events[index].info = plan[index].info;
+    };
+    const auto match = [&] {
+        return matchEvents(events, played, alignmentOf(played, plan, events));
+    };
+    decode(0);
+    const Matches first = match();
+    check(first.frame_of_event[0] == 0 && first.frame_of_event[1] == 1 &&
+              first.frame_of_event[2] == 2 && !first.frame_of_event[3],
+          "one anchor places the nearby chirps only");
+    check(first.limited_frames == 1 && first.limited_events == 1 && first.outside == 0 &&
+              first.missed == 0,
+          "one decode cannot certify the distant frame");
+    std::ostringstream report;
+    printReport(report, plan, events, {}, played);
+    check(report.str().find("ALIGNMENT-LIMITED: unknown rate") != std::string::npos,
+          "a voted offset reports the unknown clock rate");
+    decode(1);
+    const Matches two = match();
+    check(two.frame_of_event == first.frame_of_event && two.limited_frames == 1 &&
+              two.limited_events == 1 && two.missed == 0 && two.outside == 0,
+          "two nearby anchors also leave the distant frame uncertain");
+    events[0].kind = rx::RxEventKind::FrameFailed;
+    events[1].kind = rx::RxEventKind::FrameFailed;
+    decode(3);
+    const Matches last = match();
+    check(last.frame_of_event[3] == 3 && last.limited_frames == 3 && last.limited_events == 3 &&
+              last.outside == 0 && last.missed == 0,
+          "one late anchor limits backward extrapolation");
+    played.clock_ratio = kRatio;
+    played.offset_samples = 0.5 * kSampleRateHz;
+    const Matches known = match();
+    check(known.limited_frames == 0 && known.limited_events == 0 && known.missed == 0 &&
+              known.outside == 0,
+          "supplied clock and offset place all four");
+    for (std::size_t index = 0; index < events.size(); ++index)
+        check(known.frame_of_event[index] == index, "truth identifies every played start");
+}
+
+void unknownRateLimits(const std::vector<PlannedFrame>& plan) {
+    const std::vector<rx::RxEvent> events{eventAt(2.5, plan, 0)};
+    // 12000 samples less 81 or 141 samples of lock error, at 48 samples of drift per second.
+    const auto boundary = [&](sync::ChirpGeometry chirp, double seconds) {
+        PlayedTimes played{.frame_starts = {at(2), at(2.0 + seconds)},
+                           .copies = 1,
+                           .clock_ratio = std::nullopt,
+                           .offset_samples = std::nullopt,
+                           .chirp = chirp};
+        const Alignment voted = alignmentOf(played, plan, events);
+        const Matches at_limit = matchEvents(events, played, voted);
+        ++played.frame_starts.back();
+        const Matches beyond = matchEvents(events, played, voted);
+        return at_limit.missed == 1 && at_limit.limited_frames == 0 && beyond.missed == 0 &&
+               beyond.limited_frames == 1;
+    };
+    check(boundary(sync::kWideChirp, 248.3125), "wide offset vote supports exactly 248.3125 s");
+    check(boundary(sync::kNarrowChirp, 247.0625), "narrow offset vote supports exactly 247.0625 s");
+}
+
 // A recording whose clock runs 200 ppm fast, frames played at 2, 8, 14 and 1502 s and found 0.5 s
 // late: at ratio 1 the last lies 300 ms from its place, beyond the match. The fitted line finds
 // the clock and places all four. A slope beyond any sound card's (1 %) is not fitted: the frame it
@@ -184,6 +252,8 @@ void clockDrift() {
     sparseAnchors(played, plan);
     predictionLimits(plan);
     inconsistentAnchor(played, plan);
+    unknownRate(played, plan);
+    unknownRateLimits(plan);
     for (const double ratio : {1.0002, 1.01}) {
         std::vector<rx::RxEvent> events;
         events.reserve(times.size());
@@ -196,9 +266,19 @@ void clockDrift() {
                   "the line through four decoded frames finds a 200 ppm clock");
             check(m.missed == 0 && m.outside == 0, "at 200 ppm all four are placed");
         } else {
-            check(line.offset && line.ratio == 1.0, "a 1 % slope is not fitted");
-            check(m.decoded_outside == 1 && m.missed == 1,
-                  "the decoded frame left near no place is the alignment's");
+            check(line.offset && line.ratio == 1.0 && line.voted_at == static_cast<double>(at(8)),
+                  "a 1 % slope is refused, the offset at 8 s wins the vote");
+            check(m.decoded_outside == 1 && m.outside == 1 && m.missed == 0 &&
+                      m.limited_frames == 1 && m.limited_events == 0,
+                  "the stray decode lies beyond even the uncertain prediction at 1502 s");
+            PlayedTimes earlier = played;
+            earlier.frame_starts.back() = at(152.0);
+            events.back() = eventAt(ratio * 152.0 + 0.5, plan, 3);
+            const Alignment shorter = alignmentOf(earlier, plan, events);
+            const Matches near = matchEvents(events, earlier, shorter);
+            check(shorter.offset && shorter.ratio == 1.0 && near.decoded_outside == 1 &&
+                      near.outside == 1 && near.missed == 1 && near.limited_frames == 0,
+                  "at 152 s the decoded frame outside still leaves a countable miss");
         }
     }
 }
