@@ -327,6 +327,15 @@ What that costs:
    `answerLateness` gains `render_bound`, so the envelope assert covers it, and the peer's turn
    timer (link) must exceed decision + `render_bound` + keying.
 
+**The budget** (Codex). On the slowest supported station's settings, `answerLateness`'s common
+terms are 31,168 samples (buffers 19,200, receiver step 1,024, analytic bound 2,048, decode bound
+4,800, periods 4,096); PTT's key-up adds 25,440, VOX's 24,480. Against `kMaxAnswerLateness`
+(72,000), `render_bound` can be at most 15,392 samples (~321 ms) with PTT and 16,352 (~341 ms) with
+VOX. So the after-ACK work must fit in ~320 ms on that station, under ~100 ms on the Windows
+desktop at a 3-4x slower core: the local join pass is required, not a refinement (the whole-burst
+pass takes ~0.3 s here at rung 4, even with the stop), and so is the descriptor head rendered
+ahead.
+
 **Why it matters on the air** (Mac): beyond the dead air, a 2-4 s silence after the ACK on a shared
 frequency invites another station's carrier sense to take the channel, and the peer then hears a
 collision, not our burst.
