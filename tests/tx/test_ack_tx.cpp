@@ -71,9 +71,9 @@ ULTRA_TEST(anAcksLengthIsItsLeadInSymbolsAndTail) {
 ULTRA_TEST(theSyncAndTheEndFollowFromTheAudiosStart) {
     // Codex on #131: rx times the sync, link bounds the audio. Audio keyed at a sample s puts its
     // sync at s + the lead and its end at s + the rendered length.
-    const SampleTime audio_start = 72960;  // the latest a link window [0, 72,960] allows
-    const SampleTime sync = ackSyncOfAudioStart(audio_start);
-    CHECK(sync == 73984);
+    constexpr SampleTime audio_start = 72960;  // the latest a link window [0, 72,960] allows
+    constexpr SampleTime sync = ackSyncOfAudioStart(audio_start);
+    static_assert(sync == 73984);  // a compile-time fact: MSVC 19.44 refuses a constant CHECK (C4127)
     CHECK(ackEndOfSync(sync) == audio_start + renderedAckSamples());
     CHECK(ackEndOfSync(sync) - sync == 74752);
     // The rendered audio's sync really starts there: its first lead-in samples are quieter than
