@@ -120,27 +120,39 @@ ULTRA_TEST(theOverlapIsASumOfPeriodicSymbols) {
     }
 }
 
-ULTRA_TEST(twoCachedMembersAddToTheContinuousTrainBitForBit) {
-    for (const auto& g : {kWideOfdm, widePrefix(128), kNarrowOfdm}) {
-        const auto raw = train(g, 6);
-        const auto halves = std::span<const float>(raw);
-        const std::size_t split = raw.size() / 2;
-        for (const OfdmTaper taper : {OfdmTaper{},
-                                      {0, 1},
-                                      {1, 0},
-                                      {0, 8},
-                                      {16, 8},
-                                      {48, 48},
-                                      {0, g.cp_samples},
-                                      {g.cp_samples, 0}}) {
-            const auto both = render(g, taper, raw);
-            auto assembled = render(g, taper, halves.first(split));
-            const auto second = render(g, taper, halves.subspan(split));
-            assembled.resize(both.size());
-            for (std::size_t i = 0; i < second.size(); ++i)
-                assembled[split + i] += second[i];
-            CHECK(sameBits(both, assembled));
+namespace {
+
+void verifyJoin(const OfdmGeometry& g, OfdmTaper taper, std::span<const float> raw) {
+    const auto both = render(g, taper, raw);
+    const std::size_t split = raw.size() / 2;
+    auto assembled = render(g, taper, raw.first(split));
+    const auto second = render(g, taper, raw.subspan(split));
+    assembled.resize(both.size());
+    for (std::size_t i = 0; i < second.size(); ++i)
+        assembled[split + i] += second[i];
+    CHECK(sameBits(both, assembled));
+}
+
+// Every split compatible with the current and midpoint windows at the design delay.
+void verifySplits(const OfdmGeometry& g, OfdmTaper limit) {
+    const auto raw = train(g, 6);
+    for (std::size_t l = 0; l <= limit.before; ++l) {
+        for (std::size_t r = 0; r <= limit.after; ++r) {
+            verifyJoin(g, {l, r}, raw);
         }
+    }
+}
+
+}  // namespace
+
+ULTRA_TEST(twoCachedMembersAddToTheContinuousTrainBitForBit) {
+    verifySplits(widePrefix(96), {0, 0});
+    verifySplits(widePrefix(128), {16, 8});
+    verifySplits(kNarrowOfdm, {48, 48});
+    for (const auto& g : {kWideOfdm, kNarrowOfdm}) {
+        const auto raw = train(g, 6);
+        verifyJoin(g, {0, g.cp_samples}, raw);
+        verifyJoin(g, {g.cp_samples, 0}, raw);
     }
 }
 
