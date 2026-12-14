@@ -1275,8 +1275,8 @@ A channel's second-order statistics (its Doppler and delay spreads) hold for min
 frame's pilots at low SNR cannot resolve a slow channel's Doppler (phy.md, Channel estimate). The
 receiver keeps a `PriorPool` per OFDM path: the sender's and receiver's hashes and the geometry's
 carriers. Every sender-receiver pair is its own path (its own fading, dial and clock), so an
-expectation naming another path starts a new pool, and a monitor hearing both ends of a call
-alternates between two. A new call (`RobustReceiver::newSession`) drops it, as it drops the clock
+expectation naming another path starts a new pool. The two latest paths keep theirs: a monitor
+hearing both ends of a call resumes each direction's pool when that direction sends again. A new call (`RobustReceiver::newSession`) drops it, as it drops the clock
 model: a redial between the same stations may come on another band, and a few frames relearn what
 it held. The pool spans a robust-OFDM crossing within the call, since the path is the same.
 

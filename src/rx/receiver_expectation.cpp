@@ -47,9 +47,14 @@ std::shared_ptr<PriorPool> RobustReceiver::priorPool(const Expectation& expected
     if (!expected.ofdm_burst || !expected.ofdm_burst->geometry) return nullptr;
     const OfdmBurstExpectation& burst = *expected.ofdm_burst;
     const PriorPath path{.from = burst.from, .to = burst.to, .carriers = burst.geometry->carriers};
-    if (!prior_pool_ || prior_pool_->path() != path)
-        prior_pool_ = std::make_shared<PriorPool>(path);
-    return prior_pool_;
+    // A monitor hears a call's two ends, each its own path: the two latest paths keep their pools.
+    if (prior_pools_[1] && prior_pools_[1]->path() == path)
+        std::swap(prior_pools_[0], prior_pools_[1]);
+    if (!prior_pools_[0] || prior_pools_[0]->path() != path) {
+        prior_pools_[1] = std::move(prior_pools_[0]);
+        prior_pools_[0] = std::make_shared<PriorPool>(path);
+    }
+    return prior_pools_[0];
 }
 
 void RobustReceiver::armBurst(Candidate& candidate,

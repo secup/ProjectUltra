@@ -75,9 +75,8 @@ std::optional<prior::Correlations> fitCorrelations(const OfdmTables& tables, con
 // the roughness of a channel as wide as the prior, which a channel nearer the fit has not: the
 // residual less that claim read the noise low (Codex, white wideband QPSK R1/4: the first
 // residual 0.981 of the noise). Equal to the claim where the fit is the prior.
-double fitError(CellEstimator& cell, const prior::Correlations& fit, const Observation& o,
-                double power, std::complex<double>& value, std::size_t left_out) {
-    const double claim = cell.estimate(o.half_symbol, o.carrier, value, left_out);
+double fitError(const CellEstimator& cell, const prior::Correlations& fit, const Observation& o,
+                double power, double claim) {
     double cross = 0.0;
     double estimate_power = 0.0;
     cell.regression(fit, o.half_symbol, o.carrier, cross, estimate_power);
@@ -104,8 +103,8 @@ ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
         const Observation& o = prepared.observations[i];
         if (o.half_symbol < 2 * kLtsSymbols) continue;  // the LTS pair's mean: not a data symbol
         std::complex<double> value;
-        const double error = fit ? fitError(cell, *fit, o, prepared.power, value, i)
-                                 : cell.estimate(o.half_symbol, o.carrier, value, i);
+        const double claim = cell.estimate(o.half_symbol, o.carrier, value, i);
+        const double error = fit ? fitError(cell, *fit, o, prepared.power, claim) : claim;
         sums[o.carrier] += std::norm(o.value - value) * o.known_power;
         predicted[o.carrier] += error * o.known_power;
         ++counts[o.carrier];
@@ -178,16 +177,26 @@ namespace {
 // beta = P w^T r / w^T (P R + N) w under the fit's correlations; shrink only (beta above 1 is an
 // estimate smoother than the fit, kept as it is), and the error never below the claim. Under its
 // own prior a Wiener estimate gives beta 1. The power P cancels from beta but for the noise.
-void regressCell(const CellEstimator& cell, const prior::Correlations& fit, std::size_t half_symbol,
-                 std::size_t carrier, double power, std::complex<double>& value, double& error) {
+struct CellAt {
+    std::size_t half_symbol;
+    std::size_t carrier;
+};
+
+struct CellValue {
+    std::complex<double> value;
+    double error;
+};
+
+void regressCell(const CellEstimator& cell, const prior::Correlations& fit, CellAt at, double power,
+                 CellValue& out) {
     double cross = 0.0;
     double estimate_power = 0.0;
-    cell.regression(fit, half_symbol, carrier, cross, estimate_power);
+    cell.regression(fit, at.half_symbol, at.carrier, cross, estimate_power);
     if (!(estimate_power > 0.0) || !(cross > 0.0)) return;
     const double beta = cross / estimate_power;
     if (!(beta < 1.0)) return;
-    value *= beta;
-    error = std::max(error, power - cross * cross / estimate_power);
+    out.value *= beta;
+    out.error = std::max(out.error, power - cross * cross / estimate_power);
 }
 
 }  // namespace
@@ -210,13 +219,13 @@ bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const Cha
     const std::optional<prior::Correlations> fit_r = fitCorrelations(tables, cells, inputs);
     for (std::size_t s = 0; s < symbols; ++s) {
         for (std::size_t c = 0; c < carriers; ++c) {
-            std::complex<double> value;
-            double& error = estimate.error[s * carriers + c];
-            error = cell.estimate(2 * (kLtsSymbols + s), c, value);
-            if (fit_r)
-                regressCell(cell, *fit_r, 2 * (kLtsSymbols + s), c, estimate.power, value, error);
-            estimate.h[s * carriers + c] =
-                dsp::Complex(value * std::conj(centring(c, spacing_hz, estimate.mean_delay_s)));
+            const CellAt at{.half_symbol = 2 * (kLtsSymbols + s), .carrier = c};
+            CellValue cell_value{};
+            cell_value.error = cell.estimate(at.half_symbol, c, cell_value.value);
+            if (fit_r) regressCell(cell, *fit_r, at, estimate.power, cell_value);
+            estimate.error[s * carriers + c] = cell_value.error;
+            estimate.h[s * carriers + c] = dsp::Complex(
+                cell_value.value * std::conj(centring(c, spacing_hz, estimate.mean_delay_s)));
         }
     }
     return true;

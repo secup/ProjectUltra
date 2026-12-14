@@ -5,6 +5,7 @@
 // signal of the last chirp and the longest frame, so its memory is bounded whatever the stream's
 // length, and the events do not depend on how the stream is cut into pushes.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -141,7 +142,10 @@ class RobustReceiver {
     // Refused receptions held for later copies: every frame that decodes withdraws its own.
     std::size_t heldReceptions() const { return combiner_.size(); }
     // The OFDM frames whose channel evidence the call's pool holds (prior_pool.hpp).
-    std::size_t channelEvidenceFrames() const { return prior_pool_ ? prior_pool_->size() : 0; }
+    // The latest path's.
+    std::size_t channelEvidenceFrames() const {
+        return prior_pools_[0] ? prior_pools_[0]->size() : 0;
+    }
 
    private:
     // The receiver decides at the end of every step of the stream, counted from its first sample,
@@ -229,7 +233,8 @@ class RobustReceiver {
     void trimHistory();
 
     sync::ChirpGeometry geometry_;
-    std::shared_ptr<PriorPool> prior_pool_;         // the call's prior evidence on its OFDM path
+    // The call's prior evidence on its OFDM paths, the latest first: one, or a monitor's two.
+    std::array<std::shared_ptr<PriorPool>, 2> prior_pools_{};
     std::vector<RobustShape> shapes_;               // shortest on the air first
     std::vector<fec::Codec> codecs_;                // one per shape
     fec::InfoCheck check_;                          // the candidate being tried's acceptance

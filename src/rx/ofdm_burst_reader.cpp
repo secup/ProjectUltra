@@ -183,14 +183,14 @@ void OfdmBurstReader::startFrame() {
         decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
     if (rung_) {
         reader_.emplace(decoder_->front, std::span(&candidate, 1), origin,
-                        decoder_->expected.accepts, std::nullopt, pooled);
+                        decoder_->expected.accepts, OfdmReaderOptions{.pooled = pooled});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
         const auto accepts = [burst = decoder_.get()](std::span<const std::uint8_t> info) {
             return burst->parse(info).has_value();
         };
-        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, accepts, std::nullopt,
-                        pooled);
+        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, accepts,
+                        OfdmReaderOptions{.pooled = pooled});
     }
 }
 

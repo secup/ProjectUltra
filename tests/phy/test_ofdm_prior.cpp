@@ -46,6 +46,16 @@ void finish(Score& s) {
     s.predicted_error /= s.cells;
 }
 
+// The caller's prior is not read: one outside its domain chooses the same.
+void checkCallerPriorUnread(const OfdmTables& tables, const OfdmCells& cells,
+                            const ChannelInputs& inputs, const ChannelPrior& chosen) {
+    ChannelInputs odd = inputs;
+    odd.prior.doppler_hz = std::nan("");
+    odd.prior.delay_rms_s = -1.0;
+    const ChannelPrior same = choosePrior(tables, cells, odd).chosen;
+    CHECK(same.doppler_hz == chosen.doppler_hz && same.delay_rms_s == chosen.delay_rms_s);
+}
+
 Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
     const OfdmTables tables = test::qpskTables(g);
     const double backoff = test::backoffFor(g, c);
@@ -69,14 +79,7 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                 .count() /
             kFrames;
-        if (frame == 1) {
-            // The caller's prior is not read: one outside its domain chooses the same.
-            ChannelInputs odd = inputs;
-            odd.prior.doppler_hz = std::nan("");
-            odd.prior.delay_rms_s = -1.0;
-            const ChannelPrior same = choosePrior(tables, cells, odd).chosen;
-            CHECK(same.doppler_hz == chosen.doppler_hz && same.delay_rms_s == chosen.delay_rms_s);
-        }
+        if (frame == 1) checkCallerPriorUnread(tables, cells, inputs, chosen);
         out.narrower +=
             chosen.doppler_hz < c.prior.doppler_hz || chosen.delay_rms_s < c.prior.delay_rms_s ? 1
                                                                                                : 0;

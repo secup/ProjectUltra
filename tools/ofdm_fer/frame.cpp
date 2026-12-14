@@ -354,7 +354,8 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                 .lts = &lts,
                 .noise = noiseOf(setup_, state_->filter_power, lts, received),
                 .stride = grid.stride,
-                .prior = setup_.prior};
+                .prior = setup_.prior,
+                .fit = std::nullopt};
     if (heard.noise.size() != g.carriers) return result;
     if (setup_.choose_prior) {
         // Each frame alone: the tool's frames are independent draws, not one call's path.

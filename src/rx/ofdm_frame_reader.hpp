@@ -74,18 +74,23 @@ struct OfdmDecision {
     std::optional<phy::PriorChoice> prior;
 };
 
+// What a caller may add to a frame's read.
+struct OfdmReaderOptions {
+    // The candidate the caller expects there (link's member shape), reported when all are refused;
+    // none: the longest.
+    std::optional<std::size_t> named = std::nullopt;
+    // The call's evidence on this path before the frame (PriorPool::before), which each read's
+    // prior choice draws on; the decision returns the frame's own, and the caller decides whether
+    // it joins the pool. None: each read's evidence alone.
+    std::optional<phy::PriorEvidence> pooled = std::nullopt;
+};
+
 class OfdmFrameReader {
    public:
     // candidates: any order (they are read in airtime order); each of `front_end`'s geometry.
-    // named: the candidate the caller expects there (link's member shape), reported when all are
-    // refused; none: the longest. The front end is borrowed and must outlive the reader.
-    // pooled: the call's evidence on this path before the frame (PriorPool::before), which each
-    // read's prior choice draws on; the decision returns the frame's own, and the caller decides
-    // whether it joins the pool. None: each read's evidence alone.
+    // The front end is borrowed and must outlive the reader.
     OfdmFrameReader(phy::OfdmFrontEnd& front_end, std::span<const OfdmCandidate> candidates,
-                    const OfdmOrigin& origin, Acceptance accepts,
-                    std::optional<std::size_t> named = std::nullopt,
-                    std::optional<phy::PriorEvidence> pooled = std::nullopt);
+                    const OfdmOrigin& origin, Acceptance accepts, OfdmReaderOptions options = {});
 
     // `stream` holds stream samples [offset, offset + stream.size()), what the caller keeps so
     // far. Reads and decodes as far as they allow: the decision once every candidate it needs has
@@ -119,6 +124,8 @@ class OfdmFrameReader {
                      std::size_t symbols);
     void probe();
     bool decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which);
+    bool llrsFor(const phy::OfdmTables& tables, const phy::OfdmCells& cells,
+                 const phy::LtsReading& lts, OfdmDecode which, std::vector<float>& llrs);
     OfdmDecision conclude(bool accepted);
     std::optional<OfdmDecision> step(std::span<const dsp::Complex> stream, std::size_t offset);
 

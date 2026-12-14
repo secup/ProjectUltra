@@ -329,7 +329,8 @@ ULTRA_TEST(aTruncatedOfdmRecordingClosesTheRemainingPlacesOnce) {
 }
 
 // A call learns its channel from every frame of its bursts that was on the air (the descriptor
-// and each member), and a new call starts without it (prior_pool.hpp).
+// and each member), keeps it while a monitor's other direction has its own, and a new call starts
+// without it (prior_pool.hpp).
 ULTRA_TEST(aCallLearnsItsChannelFromItsBurstsAndANewCallForgetsIt) {
     const auto& g = phy::kWideOfdm;
     const auto order = sync::ChirpOrder::UpDown;
@@ -345,7 +346,16 @@ ULTRA_TEST(aCallLearnsItsChannelFromItsBurstsAndANewCallForgetsIt) {
     receiver.finish(events);
     checkSlots(sent, heard, events, order);
     CHECK(receiver.channelEvidenceFrames() == sent.blocks.size() + 1);
-    receiver.newSession(static_cast<SampleTime>(heard.audio.size()));
+    // The other direction (a monitor's): its own path, then this one's pool again.
+    const auto end = static_cast<SampleTime>(heard.audio.size());
+    Expectation reverse = expected;
+    CHECK(reverse.ofdm_burst.has_value());
+    if (reverse.ofdm_burst) std::swap(reverse.ofdm_burst->from, reverse.ofdm_burst->to);
+    receiver.setExpectation(reverse, end);
+    CHECK(receiver.channelEvidenceFrames() == 0);
+    receiver.setExpectation(expected, end);
+    CHECK(receiver.channelEvidenceFrames() == sent.blocks.size() + 1);
+    receiver.newSession(end);
     CHECK(receiver.channelEvidenceFrames() == 0);
 }
 
