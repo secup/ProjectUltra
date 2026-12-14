@@ -46,8 +46,9 @@ enum class OfdmDecode : std::uint8_t { None, Primary, Alternate };
 inline constexpr double kOfdmNaN = std::numeric_limits<double>::quiet_NaN();
 
 // The frame's outcome and its measurements (rx.md, OFDM step 4). A value that cannot exist is NaN,
-// or -inf for an SNR with nothing heard, never 0. The CFO readings, the carrier SNR and the
-// decode's are one decode's: the accepted one, else the reported candidate's primary.
+// or -inf for an SNR with nothing heard, never 0. The chirp CFO and the probe's residual and
+// error describe acquisition. The read CFO, carrier SNR and bit information describe the
+// accepted decode, else the reported candidate's primary.
 struct OfdmDecision {
     std::optional<std::size_t> accepted;  // the candidate decoded (the reader's index), if any
     std::size_t reported = 0;             // the candidate the evidence is of
@@ -82,6 +83,12 @@ class OfdmFrameReader {
     // No more samples come: decides on what arrived (every symbol not yet read unheard).
     OfdmDecision finish(std::span<const dsp::Complex> stream, std::size_t offset);
 
+    // Keep stream samples from this absolute index through the next advance or finish. Trim
+    // only to min(available end, earliestNeeded()) after each call. A deferred retry may
+    // still need LTS1. No value means no more audio is needed, though a refusal may still
+    // await the longest end. Keep advancing the stream clock until decided.
+    std::optional<std::size_t> earliestNeeded() const;
+
     bool decided() const { return phase_ == Phase::Done; }
 
    private:
@@ -90,6 +97,7 @@ class OfdmFrameReader {
     struct Grid {
         double cfo_hz;
         phy::OfdmGridReader reader;
+        std::optional<double> carrier_snr_db = std::nullopt;
     };
 
     std::size_t symbolsOf(std::size_t candidate) const;

@@ -18,9 +18,9 @@ namespace ultra::phy {
 // Where a frame's symbols sit in the analytic span: symbol s (the LTS pair first) starts, CP
 // included, at first + s * stride, the stride being symbolSamples at the session's clock ratio;
 // the CFO to mix them down by; and how many samples before each symbol's body its FFT window
-// opens. The window belongs in the CP the channel leaves free, at its centre:
-// backoff = (CP - tau_ext) / 2, and 0 before any delay reading (docs/design/phy.md, the
-// window's place).
+// opens. The caller passes the centre of the free CP, backoff = (CP - D) / 2. With the
+// design delay D = 96 samples this is 0 wideband and 48 at 500 Hz (docs/design/phy.md).
+// The default below is a literal zero for a window at the body.
 struct OfdmGridRead {
     double first;
     double stride;

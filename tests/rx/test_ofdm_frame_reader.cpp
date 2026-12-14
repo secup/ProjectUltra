@@ -83,6 +83,53 @@ double frameEnd(const phy::OfdmGeometry& g, const Built& built, const test::Ofdm
     return air.first + static_cast<double>(symbols * phy::symbolSamples(g));
 }
 
+OfdmOrigin originOf(const phy::OfdmGeometry& g, const test::OfdmAir& air) {
+    return {.first = air.first,
+            .stride = static_cast<double>(phy::symbolSamples(g)),
+            .chirp_cfo_hz = 7.3,
+            .phantom_bound_hz = sync::phantomBoundHz(chirpOf(g)),
+            .advance = advanceOf(g)};
+}
+
+// A fresh two-symbol read, independent of the incremental grids and data residuals.
+struct Meter {
+    double db;
+    double residual;
+    double error;
+};
+
+Meter meterAt(const Built& built, const test::OfdmAir& air, double cfo_hz) {
+    const phy::OfdmGeometry& g = built.tables.shape.geometry;
+    const OfdmOrigin origin = originOf(g, air);
+    const phy::OfdmGridRead grid{
+        .first = air.first, .stride = origin.stride, .cfo_hz = cfo_hz, .backoff = origin.advance};
+    phy::OfdmFrontEnd front_end(g);
+    phy::OfdmCells pair;
+    front_end.read(grid, air.analytic, phy::kLtsSymbols, pair);
+    const phy::LtsReading lts = phy::readLts(pair, built.tables.lts, grid.stride);
+    const std::vector<double> floor = phy::noisePerCarrier(lts);
+    double total = 0.0;
+    double noise = 0.0;
+    for (const auto& cell : lts.channel)
+        total += static_cast<double>(std::norm(cell));
+    for (const double power : floor)
+        noise += power;
+    CHECK(lts.heard && noise > 0.0 && total > noise / 2.0);
+    return {10.0 * std::log10(total / noise - 0.5), lts.residual_hz, lts.residual_sigma_hz};
+}
+
+void checkMeter(const Built& built, const test::OfdmAir& air, const OfdmDecision& d,
+                bool corrected) {
+    const Meter probe = meterAt(built, air, 7.3);
+    const Meter other = meterAt(built, air, 7.3 + probe.residual);
+    CHECK(std::abs(probe.db - other.db) > 1e-6);
+    CHECK(d.chirp_cfo_hz == 7.3);
+    CHECK_NEAR(d.lts_residual_hz, probe.residual, 1e-9);
+    CHECK_NEAR(d.lts_residual_sigma_hz, probe.error, 1e-9);
+    CHECK_NEAR(d.read_cfo_hz, corrected ? 7.3 + probe.residual : 7.3, 1e-9);
+    CHECK_NEAR(d.carrier_snr_db, corrected ? other.db : probe.db, 1e-7);
+}
+
 }  // namespace
 
 // Every OFDM rung on both geometries, at 30 dB and the chirp's CFO exact: the primary decodes,
@@ -132,6 +179,7 @@ ULTRA_TEST(aResidualInsideTheBoundCorrectsThePrimaryOneBeyondItIsTheRetrys) {
         CHECK(d.fec_attempts == (c.decode == OfdmDecode::Primary ? 1U : 2U));
         CHECK_NEAR(d.lts_residual_hz, c.dial - 7.3, 0.1);
         CHECK_NEAR(d.read_cfo_hz, c.dial, 0.1);
+        checkMeter(built, air, d, true);
     }
 }
 
@@ -209,6 +257,130 @@ ULTRA_TEST(candidatesAreReadInAirtimeOrder) {
     const Run l = read(both, long_air, 7.3, 256);
     CHECK(l.decision.accepted == std::optional<std::size_t>{0} && l.decision.fec_attempts == 2);
     CHECK(l.decision.end == frameEnd(g, long_frame, long_air));
+}
+
+// Both grids fail on both candidates. The caller names the shorter one, second in its list.
+// Exercise both orders of the two CFOs, so the last attempt cannot supply the meter.
+ULTRA_TEST(aRefusalKeepsTheNamedPrimaryMeter) {
+    const phy::OfdmGeometry& g = phy::kWideOfdm;
+    const Built sent = build(g, 5);
+    const Built longer = build(g, 5, 3888);
+    const std::vector<OfdmCandidate> both{longer.candidate(), sent.candidate()};
+    for (const double dial : {9.3, 13.3}) {
+        test::OfdmAir air = test::ofdmAir(sent.tables, *sent.codec, {.dial_hz = dial, .seed = 3});
+        air.analytic.resize(static_cast<std::size_t>(frameEnd(g, longer, air)));
+        phy::OfdmFrontEnd front_end(g);
+        const auto refuse = [](std::span<const std::uint8_t>) { return false; };
+        OfdmFrameReader reader(front_end, both, originOf(g, air), refuse, 1);
+        const OfdmDecision d = reader.finish(air.analytic, 0);
+        CHECK(!d.accepted && d.reported == 1 && d.decode == OfdmDecode::Primary);
+        CHECK(d.fec_attempts == 4 && d.end == frameEnd(g, sent, air));
+        CHECK(std::isfinite(d.bit_information));
+        checkMeter(sent, air, d, dial == 9.3);
+        CHECK(!reader.earliestNeeded());
+    }
+}
+
+namespace {
+
+Acceptance acceptsSent(const test::OfdmAir& air) {
+    return [&sent = air.info](std::span<const std::uint8_t> info) {
+        return std::equal(info.begin(), info.end(), sent.begin(), sent.end());
+    };
+}
+
+void checkSameDecision(const OfdmDecision& a, const OfdmDecision& b) {
+    CHECK(a.accepted == b.accepted && a.reported == b.reported && a.info == b.info);
+    CHECK(a.decode == b.decode && a.end == b.end && a.read_cfo_hz == b.read_cfo_hz);
+    CHECK(a.chirp_cfo_hz == b.chirp_cfo_hz && a.lts_residual_hz == b.lts_residual_hz);
+    CHECK(a.lts_residual_sigma_hz == b.lts_residual_sigma_hz);
+    CHECK(a.bit_information == b.bit_information && a.carrier_snr_db == b.carrier_snr_db);
+    CHECK(a.ffts == b.ffts && a.fec_attempts == b.fec_attempts);
+}
+
+}  // namespace
+
+// A deliberately over-trimmed history still has every data sample. Only the retry loses
+// LTS1. The probe remains valid, but the retry has no floor and cannot reach FEC.
+ULTRA_TEST(oneSamplePastTheRetainedWindowCostsTheRetry) {
+    const phy::OfdmGeometry& g = phy::kWideOfdm;
+    const Built built = build(g, 5);
+    const test::OfdmAir air =
+        test::ofdmAir(built.tables, *built.codec, {.dial_hz = 13.3, .seed = 3});
+    const std::vector<OfdmCandidate> one{built.candidate()};
+    const std::span<const dsp::Complex> stream = air.analytic;
+    const std::size_t start = static_cast<std::size_t>(air.first) + g.cp_samples;
+    const std::size_t through = start + phy::symbolSamples(g) + g.fft_size;
+    for (const std::size_t trim : {start, start + 1}) {
+        phy::OfdmFrontEnd front_end(g);
+        OfdmFrameReader reader(front_end, one, originOf(g, air), acceptsSent(air));
+        CHECK(reader.earliestNeeded() == start);
+        CHECK(!reader.advance(stream.first(start + g.fft_size), 0));
+        CHECK(reader.earliestNeeded() == start);
+        CHECK(!reader.advance(stream.first(through), 0));
+        CHECK(reader.earliestNeeded() == start);
+        const OfdmDecision d = reader.finish(stream.subspan(trim), trim);
+        CHECK(std::abs(d.lts_residual_hz) > d.lts_residual_sigma_hz);
+        CHECK(!reader.earliestNeeded());
+        if (trim == start) {
+            CHECK(d.accepted && d.decode == OfdmDecode::Alternate && d.fec_attempts == 2);
+        } else {
+            CHECK(!d.accepted && d.decode == OfdmDecode::Primary && d.fec_attempts == 1);
+            checkMeter(built, air, d, false);
+        }
+    }
+}
+
+// A corrected primary reads both pairs at the probe. A possible raw retry still needs
+// data symbol zero even after the primary has consumed it.
+ULTRA_TEST(aCorrectedPrimaryReleasesOnlyTheSharedPair) {
+    const phy::OfdmGeometry& g = phy::kWideOfdm;
+    const Built built = build(g, 5);
+    const test::OfdmAir air =
+        test::ofdmAir(built.tables, *built.codec, {.dial_hz = 9.3, .seed = 3});
+    const std::vector<OfdmCandidate> one{built.candidate()};
+    const std::span<const dsp::Complex> stream = air.analytic;
+    const std::size_t stride = phy::symbolSamples(g);
+    const std::size_t data = static_cast<std::size_t>(air.first) + phy::kLtsSymbols * stride;
+    const std::size_t keep = data + g.cp_samples;
+    phy::OfdmFrontEnd front_end(g);
+    const auto refuse = [](std::span<const std::uint8_t>) { return false; };
+    OfdmFrameReader reader(front_end, one, originOf(g, air), refuse);
+    CHECK(!reader.advance(stream.first(data + stride), 0));
+    CHECK(reader.earliestNeeded() == keep);
+    const OfdmDecision d = reader.finish(stream.subspan(keep), keep);
+    CHECK(!d.accepted && d.fec_attempts == 2);
+    CHECK(d.ffts == 2 * (phy::kLtsSymbols + phy::dataSymbols(built.tables.shape)));
+    checkMeter(built, air, d, true);
+}
+
+// The short candidate needs the alternate after the longer primary has failed. Release
+// everything the reader permits after each push, including the lead before the first FFT.
+ULTRA_TEST(aDelayedShortRetrySurvivesMovingHistory) {
+    const phy::OfdmGeometry& g = phy::kWideOfdm;
+    const Built sent = build(g, 5);
+    const Built longer = build(g, 5, 3888);
+    const std::vector<OfdmCandidate> both{longer.candidate(), sent.candidate()};
+    test::OfdmAir air = test::ofdmAir(sent.tables, *sent.codec, {.dial_hz = 13.3, .seed = 3});
+    air.analytic.resize(static_cast<std::size_t>(frameEnd(g, longer, air)));
+    const std::span<const dsp::Complex> stream = air.analytic;
+    const OfdmDecision full = read(both, air, 7.3, stream.size()).decision;
+    CHECK(full.accepted == std::optional<std::size_t>{1} && full.decode == OfdmDecode::Alternate);
+    CHECK(full.fec_attempts == 3 && full.end == frameEnd(g, sent, air));
+    phy::OfdmFrontEnd front_end(g);
+    OfdmFrameReader reader(front_end, both, originOf(g, air), acceptsSent(air));
+    std::size_t offset = 0;
+    for (std::size_t end = 1; end < stream.size(); end += 317) {
+        const auto first = reader.earliestNeeded();
+        CHECK(first && *first >= offset);
+        if (!first || *first < offset) return;
+        offset = std::min(end, *first);
+        CHECK(!reader.advance(stream.subspan(offset, end - offset), offset));
+    }
+    CHECK(offset == static_cast<std::size_t>(air.first) + g.cp_samples);
+    const auto result = reader.advance(stream.subspan(offset), offset);
+    CHECK(result && !reader.earliestNeeded());
+    if (result) checkSameDecision(full, *result);
 }
 
 }  // namespace ultra::rx
