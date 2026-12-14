@@ -62,6 +62,7 @@ Air::Air(std::span<const StationConfig> stations, std::span<const PairConfig> pa
         const PathConfig config{
             .gain =
                 pathGainForSnr(pair.snr_db, from.transmitter.outputPepAmplitude(), to.noise_sigma),
+            .level = pair.level,
             .fading = pair.fading,
             .dial_offset_hz = from.dial_error_hz - to.dial_error_hz};
         const std::string name =
@@ -143,7 +144,8 @@ LinkTruth Air::truth(std::size_t from, std::size_t to) const {
         .offset_samples =
             static_cast<double>(sender.card.outputLatencySamples()) * receiver_rate / sender_rate +
             air_delay * receiver_rate + static_cast<double>(receiver.card.inputLatencySamples()),
-        .fading = found->pair.fading};
+        .fading = found->pair.fading,
+        .level = found->pair.level};
 }
 
 const VirtualCard& Air::card(std::size_t station) const {
