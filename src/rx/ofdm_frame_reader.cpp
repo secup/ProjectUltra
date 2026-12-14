@@ -150,13 +150,15 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     if (!grid.carrier_snr_db) grid.carrier_snr_db = carrierSnrDb(lts, noise);
     if (which == OfdmDecode::Primary && candidate == named_)
         decision_.carrier_snr_db = *grid.carrier_snr_db;
-    // The frame's prior from its own prediction error (phy::choosePrior), read on the LTS noise.
+    // The frame's prior from its own prediction error (phy::choosePrior), read on the LTS noise,
+    // and the estimate regressed on the prior that fits it best.
     phy::ChannelPrior prior = phy::kDesignChannel;
+    phy::ChannelPrior fit = phy::kDesignChannel;
     const auto inputs = [&] {
         return phy::ChannelInputs{
-            .lts = &lts, .noise = noise, .prior = prior, .stride = origin_.stride};
+            .lts = &lts, .noise = noise, .prior = prior, .stride = origin_.stride, .fit = fit};
     };
-    prior = phy::choosePrior(tables, cells, inputs());
+    prior = phy::choosePrior(tables, cells, inputs(), &fit);
     phy::ResidualNoise residual = phy::residualNoise(tables, cells, inputs());
     if (phy::coverageOf(residual, carriers) != phy::ResidualCoverage::None)
         noise = std::move(residual.noise);
