@@ -303,10 +303,26 @@ outcome frequency. Count a repeated byte interval only once.
 Measure H, the number of future turns for which the current ranking persists,
 on Watterson traces with slow mean-SNR drift (QSB over tens of seconds to minutes).
 Stationary traces can preserve the ranking indefinitely and favour premature
-climbs. A reproducible gain profile in sim, advancing through silence on the
-sample clock, is a prerequisite. Include steps and recovery. Select H and the
-observation window by next-turn prediction and delivered bytes on training and
-validation calls. Freeze both before the gate.
+climbs. Select H and the observation window by next-turn prediction and
+delivered bytes on training and validation calls. Freeze both before the gate.
+
+For the paired experiments use sim's level profile (#211). Advance through
+silence on the air clock. Each call draws one slow fade on a separate named
+random stream. Reuse that trace and the Watterson and noise streams in both
+arms, with the same start and duration. Cover the full timeout so no arm
+runs into a held endpoint. Level truth belongs to the scorer alone.
+
+* Predeclare a 3 dB standard deviation and a 60 s correlation time with
+  1 s knots for the Gauss–Markov level in dB. These are experiment assumptions.
+  They exercise changes across several adjacent rung thresholds over a few
+  turns. Compare 1.5 and 6 dB at 60 s and 30 and 120 s at 3 dB, reporting
+  every arm. Never choose the profile on which the controller wins.
+* Separately test explicit steps, 40 s dips to 2 dB every 90 s and a two-minute
+  20 → 0 → 20 dB excursion. These durations follow the v1 operator scenarios
+  (`main`, `docs/WAVEFORM_FOLLOW_DESIGN_2026_11_11.md` and the QSB trials in
+  `docs/CHANGELOG.md`). A dip duration does not estimate the correlation time
+  of a random process. State the v2 SNR scale and the exact time and level
+  pairs with each run. Retain the stationary SPEC matrix separately.
 
 For each change the predicted surplus in bytes is
 
