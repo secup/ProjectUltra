@@ -30,7 +30,8 @@
 // clipped at C x the envelope RMS (kTxPasses passes, the data scaled by 1/a). The SNR is then the
 // channel SNR, PEP over the noise in 3 kHz (docs/design/sim.md), so the arms compare at equal PEP;
 // each row gives the per-carrier Es/N0 its data cells delivered coherently and their coherent power
-// over their distortion (data SDR: the clip's noise, which rx's LTS and pilot readings do not see). The two SNR scales never pair (paired_outcomes.py refuses phy against a rendered TX).
+// over their distortion (data SDR: the clip's noise, which rx's LTS and pilot readings do not see).
+// The two SNR scales never pair (paired_outcomes.py refuses phy against a rendered TX).
 
 #include <algorithm>
 #include <array>

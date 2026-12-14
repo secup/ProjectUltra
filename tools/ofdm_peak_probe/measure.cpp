@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdio>
 #include <limits>
 #include <numbers>
 #include <span>
@@ -42,8 +43,9 @@ bool inBand(std::size_t bin, std::size_t length, const tx::BandFilter& band) {
     return hz >= band.flat_low_hz && hz <= band.flat_high_hz;
 }
 
-// The analytic envelope's peak over its RMS, the whole band or (masked) the frame's band only.
-double paprDb(std::span<const float> audio, const tx::BandFilter* band) {
+}  // namespace
+
+double paprDb(std::span<const float> audio, Interval frame, const tx::BandFilter* band) {
     const std::vector<Complex> z = paddedSpectrum(audio);
     const dsp::Fft fine(z.size() * kOversample);
     std::vector<Complex> spectrum(fine.length());
@@ -53,15 +55,17 @@ double paprDb(std::span<const float> audio, const tx::BandFilter* band) {
     fine.inverse(spectrum);
     double largest = 0.0;
     double sum = 0.0;
-    const std::size_t first = kGuardSamples * kOversample;
-    for (std::size_t i = first; i < first + audio.size() * kOversample; ++i) {
+    const std::size_t first = (kGuardSamples + frame.from) * kOversample;
+    const std::size_t count = frame.length * kOversample;
+    for (std::size_t i = first; i < first + count; ++i) {
         const double magnitude = std::abs(spectrum[i]);
         largest = std::max(largest, magnitude);
         sum += magnitude * magnitude;
     }
-    return 20.0 *
-           std::log10(largest / std::sqrt(sum / static_cast<double>(audio.size() * kOversample)));
+    return 20.0 * std::log10(largest / std::sqrt(sum / static_cast<double>(count)));
 }
+
+namespace {
 
 double outOfBandShare(std::span<const float> audio, const tx::BandFilter& band) {
     const std::vector<Complex> z = paddedSpectrum(audio);
@@ -261,8 +265,9 @@ void readTrial(const TrialInputs& in, std::span<const std::uint8_t> air, Sums& s
     run.below_sum += db10(2.0 * power / static_cast<double>(data.size()) / (kPeak * kPeak));
     const tx::BandFilter band =
         tx::ofdmBand(geometry, tx::ofdmChirp(geometry), setup.transition_hz);
-    r.papr_db = std::max(r.papr_db, paprDb(sent, nullptr));
-    r.papr_band_db = std::max(r.papr_band_db, paprDb(sent, &band));
+    const Interval frame{.from = key.frame_start, .length = key.frame_samples};
+    r.papr_db = std::max(r.papr_db, paprDb(key.samples, frame, nullptr));
+    r.papr_band_db = std::max(r.papr_band_db, paprDb(key.samples, frame, &band));
     r.out_of_band_db = std::max(r.out_of_band_db, db10(outOfBandShare(key.samples, band)));
     r.adjacent_db = std::max(r.adjacent_db, db10(adjacentShare(key.samples, band)));
     // The worst trial's chirp level against the PEP (its plateau after G; 0 dB is at the PEP).
@@ -297,6 +302,35 @@ Result measure(const Setup& setup) {
     run.result.data_below_pep_db = run.below_sum / static_cast<double>(setup.trials);
     run.result.gain_payload_std_db = stdOf(run.payload_gains_db);
     return run.result;
+}
+
+int selfTest() {
+    // 1500 Hz, 0.5 s, 20 ms raised-cosine ramps; its crests every 32 samples from sample 0.
+    constexpr double kToneHz = 1500.0;
+    constexpr std::size_t kLength = 24000;
+    constexpr std::size_t kRamp = 960;
+    std::vector<float> tone(kLength);
+    for (std::size_t n = 0; n < kLength; ++n) {
+        const std::size_t edge = std::min(n, kLength - 1 - n);
+        const double ramp =
+            edge >= kRamp ? 1.0
+                          : 0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(edge) /
+                                                 static_cast<double>(kRamp));
+        tone[n] = static_cast<float>(ramp * std::cos(2.0 * std::numbers::pi * kToneHz *
+                                                     static_cast<double>(n) / kSampleRateHz));
+    }
+    int failures = 0;
+    // A crest (n = 9600) and a zero crossing (n = 9608) as the interval's first sample.
+    for (const std::size_t from : {std::size_t{9600}, std::size_t{9608}}) {
+        const double papr = paprDb(tone, {.from = from, .length = 4800}, nullptr);
+        if (std::abs(papr) > 0.05) {
+            std::printf("self-test: a steady tone from sample %zu reads %.3f dB, expected 0\n",
+                        from, papr);
+            ++failures;
+        }
+    }
+    if (failures == 0) std::printf("self-test passed\n");
+    return failures == 0 ? 0 : 1;
 }
 
 }  // namespace ultra::peakprobe

@@ -225,15 +225,19 @@ target_include_directories(ofdm_peak_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ofdm_peak_probe PRIVATE ultra_tx ultra_sim)
 ultra_apply_standards(ofdm_peak_probe)
 add_test(NAME ofdm_peak_probe_smoke COMMAND ofdm_peak_probe --trials 2)
+add_test(NAME ofdm_peak_probe_self_test COMMAND ofdm_peak_probe --self-test)
 add_test(NAME ofdm_peak_probe_refuses_a_fractional_count COMMAND ofdm_peak_probe --trials 2.5)
 set_tests_properties(ofdm_peak_probe_refuses_a_fractional_count PROPERTIES WILL_FAIL TRUE)
 # One command line, its exit code and its output together (expect_exit.cmake).
+# A 500 Hz key-down is 445,638 samples, its filter designed with the response bound: about 50 s
+# alone in a Debug build, so a 60 s limit failed it under a loaded parallel ctest.
 function(peak_probe_expect name code pattern)
   string(REPLACE ";" "|" args "${ARGN}")
   add_test(NAME ofdm_peak_probe_${name}
            COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_peak_probe> "-DARGS=${args}"
-                   -DEXIT=${code} "-DPATTERN=${pattern}"
+                   -DEXIT=${code} "-DPATTERN=${pattern}" -DSECONDS=300
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+  set_tests_properties(ofdm_peak_probe_${name} PROPERTIES TIMEOUT 330)
 endfunction()
 # A transition the designer refuses for a geometry asked for exits 2 before any row: wideband's
 # flat edge is 117.1875 Hz, so a skirt that wide reaches 0 Hz.

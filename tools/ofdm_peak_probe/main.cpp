@@ -201,12 +201,13 @@ int run(const Options& options) {
 int main(int argc, char** argv) {
     try {
         const std::vector<std::string> args(argv + 1, argv + argc);
+        if (args.size() == 1 && args[0] == "--self-test") return ultra::peakprobe::selfTest();
         const auto options = ultra::peakprobe::parse(args);
         if (!options) {
             std::fputs(
                 "usage: ofdm_peak_probe [--trials N] [--clip R] [--iterations I] "
                 "[--pilot-spacing D (0: phy's)] [--seed S] [--transition-hz T] "
-                "[--geometry both|wide|narrow]\n",
+                "[--geometry both|wide|narrow] | --self-test\n",
                 stderr);
             return 2;
         }
