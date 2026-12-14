@@ -168,14 +168,17 @@ Recording render(const Setup& setup, const tx::OfdmKeyDown& job, double sigma, s
     return out;
 }
 
+}  // namespace
+
 rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, double cfo_hz) {
-    const double free_cp = static_cast<double>(g.cp_samples) - phy::kDesignDelayS * kSampleRateHz;
     return {.first = start,
             .stride = static_cast<double>(phy::symbolSamples(g)) * ratio,
             .chirp_cfo_hz = cfo_hz,
             .phantom_bound_hz = sync::phantomBoundHz(tx::ofdmChirp(g)),
-            .advance = std::floor(std::max(0.0, free_cp) / 2.0)};
+            .advance = static_cast<double>(phy::defaultOfdmAdvance(g))};
 }
+
+namespace {
 
 std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g) {
     const auto& chirp = tx::ofdmChirp(g);

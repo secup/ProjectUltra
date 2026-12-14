@@ -472,7 +472,7 @@ sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27
 - Levels run in ascending order with the same consecutive seeds at every level.
   Average data Es/N0 in linear units. The two rows give each arm's correct blocks
   over transmissions and its extra events. `--outcomes FILE` appends one line per
-  transmission with the resolved CP, both dispositions, order errors, attempts
+  transmission with the resolved CP and FFT advance, both dispositions, order errors, attempts
   and retries. An incompatible header or missing final newline is refused.
 - Exit 0 for a completed sweep or `--self-test`, 2 for invalid arguments and 1
   for an execution or output failure.
@@ -486,12 +486,23 @@ interval. An endpoint with no bracket leaves a bound open to infinity. The shift
 interval is acquired minus handed, subtracting opposite endpoints.
 
 Resample whole seed histories 10,000 times with the same indices at every SNR and
-in both arms. Take the 9,500th smallest upper endpoint, including infinite endpoints,
-for the one-sided 95% bootstrap bound. Dropping out-of-range crossings would condition
-the result on the measurement grid. On Good and Moderate the +0.5 dB budget requires
-a bracketed observed shift, at least 200 frames per point and an upper bound at or
-below the budget. An infinite upper bound calls for a wider sweep. At the handed
-10% FER crossing, report the acquired FER over the same fitted SNR interval.
+in both arms. Use the 500th smallest lower endpoint and 9,500th smallest upper
+endpoint, including infinities, as separate one-sided 95% bounds L and U. Dropping
+out-of-range crossings would condition the result on the measurement grid. At the
+handed 10% FER crossing, report acquired FER over the same fitted SNR interval.
+
+Resampling cannot resolve a transition inside an unmeasured SNR gap. Retain the
+adjacent levels around each observed 50% crossing. An exact hit uses that level
+twice and a plateau uses both ends. Subtract the handed bracket from the acquired
+one to obtain [a, b]. For interpolated shift [s, t], the limits used for the
+budget are `L + (a - s)` and `U + (b - t)`. Each adds only the unresolved grid
+distance to the corresponding sampling bound. Exact hits restore L and U.
+
+On Good and Moderate with at least 200 frames per point and both crossings
+bracketed, pass if the upper limit is at most +0.5 dB and fail if the lower
+limit exceeds it. Otherwise refine between the reported levels, or extend the
+sweep for an open end. A 0.1 dB grid at each crossing adds at most 0.2 dB per
+side. More seeds can narrow sampling uncertainty. Other rows remain unjudged.
 
 Each arm counts a retry as another FEC attempt on the same transmission. Report
 wrong CRC accepts separately, including the subset on retries. CPU ms per frame

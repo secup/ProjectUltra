@@ -19,7 +19,8 @@ namespace ultra::synccost {
 namespace {
 
 constexpr std::string_view kHeader =
-    "rung,geometry,channel,order,dial_hz,clock_ppm,clip_ratio,passes,snr_db,seed,data_es_n0_db,"
+    "rung,geometry,advance,channel,order,dial_hz,clock_ppm,clip_ratio,passes,snr_db,seed,data_es_"
+    "n0_db,"
     "false_events,acquired,acquired_wrong_order,acquired_attempts,acquired_alternate,"
     "handed,handed_wrong_order,handed_attempts,handed_alternate,companions,other_events,"
     "reversed,one_early,one_late,offset_33_43_hz,wrong_order_in_cp";
@@ -107,16 +108,29 @@ std::string bounds(Interval interval) {
     return std::format("[{:.4f}, {:.4f}]", interval.low, interval.high);
 }
 
+std::string judgment(const Plan& plan, const Estimate& result) {
+    switch (verdict(result, plan.fading, plan.frames)) {
+        case Verdict::Pass:
+            return "PASS";
+        case Verdict::Fail:
+            return "FAIL";
+        case Verdict::ReportOnly:
+            return "unjudged";
+        case Verdict::Refine:
+            return std::format("unjudged, refine acquired {} and handed {} dB",
+                               bounds(result.acquired_grid), bounds(result.handed_grid));
+    }
+    throw std::logic_error("unknown budget verdict");
+}
+
 void summary(const Plan& plan, const Estimate& result) {
-    const bool judged = (plan.fading == "good" || plan.fading == "moderate") &&
-                        plan.frames >= 200 && std::isfinite(result.shift.low) &&
-                        std::isfinite(result.shift.high);
-    const char* verdict = judged ? (result.upper95 <= 0.5 ? "PASS" : "FAIL") : "unjudged";
     std::cout << std::format(
         "\n50% FER (PEP dB) acquired {}, handed {}, shift {} dB, upper 95% {} dB. "
-        "Unbracketed draws {}/{}. +0.5 dB budget {}.\n",
+        "Lower 95% {} dB. Unbracketed draws {}/{}. Including grid bounds {} dB. "
+        "+0.5 dB budget {}.\n",
         bounds(result.acquired), bounds(result.handed), bounds(result.shift), result.upper95,
-        result.unbracketed, kResamples, verdict);
+        result.lower95, result.unbracketed, kResamples, bounds(result.budget_bounds),
+        judgment(plan, result));
     if (result.acquired_fer)
         std::cout << std::format("At {} dB, handed FER 0.1000, acquired FER {} (fitted).\n",
                                  bounds(result.low_fer_snr), bounds(*result.acquired_fer));
@@ -127,10 +141,11 @@ void summary(const Plan& plan, const Estimate& result) {
 
 std::string setupText(const Plan& plan) {
     const Setup& s = plan.setup;
-    return std::format("{},{}/cp{},{},{},{},{},{},{}", s.rung.code.value,
+    return std::format("{},{}/cp{},{},{},{},{},{},{},{}", s.rung.code.value,
                        s.geometry == phy::kWideOfdm ? "wide" : "narrow", s.geometry.cp_samples,
-                       plan.fading, s.order == sync::ChirpOrder::DownUp ? "down-up" : "up-down",
-                       s.dial_hz, s.clock_ppm, s.control.clip_ratio, s.control.iterations);
+                       phy::defaultOfdmAdvance(s.geometry), plan.fading,
+                       s.order == sync::ChirpOrder::DownUp ? "down-up" : "up-down", s.dial_hz,
+                       s.clock_ppm, s.control.clip_ratio, s.control.iterations);
 }
 
 Point measure(Runner& runner, const Plan& plan, double db, std::ofstream& file) {
@@ -182,7 +197,7 @@ void report(const Plan& plan) {
     auto file = openCsv(plan.outcomes);
     Runner runner(plan.setup);
     std::cout << std::format(
-        "rung,geometry,channel,order,dial_hz,clock_ppm,clip_ratio,passes = {}"
+        "rung,geometry,advance,channel,order,dial_hz,clock_ppm,clip_ratio,passes = {}"
         " starting at seed {}\n\n",
         setupText(plan), plan.seed);
     std::cout

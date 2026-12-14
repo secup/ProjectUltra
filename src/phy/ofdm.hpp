@@ -40,6 +40,12 @@ constexpr std::size_t symbolSamples(const OfdmGeometry& geometry) {
     return geometry.fft_size + geometry.cp_samples;
 }
 
+// The nominal FFT window is centred in the CP left by the design delay (rx.md).
+constexpr std::size_t defaultOfdmAdvance(const OfdmGeometry& geometry) {
+    constexpr auto kDelay = static_cast<std::size_t>(kDesignDelayS * kSampleRateHz);
+    return geometry.cp_samples > kDelay ? (geometry.cp_samples - kDelay) / 2 : 0;
+}
+
 constexpr double carrierSpacingHz(const OfdmGeometry& geometry) {
     return kSampleRateHz / static_cast<double>(geometry.fft_size);
 }
