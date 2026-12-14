@@ -30,6 +30,12 @@ decodes bits. M2 builds the dual chirp.
   chirp's end, and how many receiver samples later than that the member was heard); `ratio()` is
   the receiver's samples per sender sample, rx's burst member placing (below; rx owns the
   session's tracker and times the members, docs/design/rx.md, Drift).
+- `sync/burst_places.hpp` (M5): `ofdmChirp(geometry)`, an OFDM geometry's anchor chirp, and
+  `ofdmBurstPlaces(member_shape, members, descriptor_samples)` -> `OfdmBurstPlaces`: the anchor's
+  length (`anchorSamples`, the dual chirp as rendered), the descriptor's, phy's frame length per
+  member, and `memberStart(k)` / `end()` from the chirp's first sample on the sender's clock. tx
+  renders a burst at these places and rx reads it at them (rx scales them by the clock ratio); the
+  band filter's lead and tail are tx's and lie outside them.
 
 ## The detector
 
