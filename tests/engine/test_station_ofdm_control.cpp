@@ -221,7 +221,7 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
           }) > 0.0);
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
-    // The file fills more than one window and less than two (19 frames of 317 bytes at rung 5):
+    // The file fills more than one window and less than two (20 frames of 314 bytes at rung 5):
     // the hole at seq 0 pins the window, so seq 0 goes alone in a second burst and the rest in a
     // third; a clean run takes two.
     const std::size_t payload = wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
