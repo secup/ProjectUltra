@@ -337,13 +337,25 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   carriers are erased: 8 of 59 behind 300-2700 Hz, which costs 64QAM R3/4 4-9 dB and floors it on
   ITU Good (Mac's IF sweep, phy.md). The first candidate: the receiver reads each carrier's SNR from
   the OFDM frames it already demodulates (the LTS and the pilots, per carrier), and its ACK names
-  the edge carriers it cannot use; the sender drops them from the next burst. It costs no air,
-  and it follows a filter changed mid-call. Not from the connect chirp: kWideChirp sweeps 300-2700
+  the edge carriers it cannot use; the sender drops them from the next burst. It costs no
+  sounding air (the feedback itself is counted, below), and it follows a filter changed mid-call. Not from the connect chirp: kWideChirp sweeps 300-2700
   Hz (sync/chirp.hpp), so it never excites the carriers the mask has to judge. Link's part: a mask
   field in the ACK word or a control frame, the descriptor naming the mask a burst was sent with,
   and the epoch rule for a mask change (a changed mask changes the member shape, as a rung change
   does). phy's part (phy.md): with carriers dropped, either a frame gains symbols to keep its 2592
-  data cells and the code, or the codeword shrinks; measured then. Until it exists the wide mode
+  data cells and the code, or the codeword shrinks; measured then. Constraints the design must
+  meet (Codex on 422551b0): (1) the burst's end must not depend on whether the mask feedback got
+  through: a receiver that hears the anchor but loses the descriptor and every member cannot tell
+  which member length was sent, and keeping 2592 cells on 51 carriers takes 61 symbols, not 53,
+  moving 13 members' end by 119,808 samples (2.5 s at CP 128), more than the ACK window; so either the member's duration is
+  mask-independent (the cells or the code change instead) or the mask is readable before the
+  descriptor, with a bounded no-answer rule when it is not; (2) a masked burst still fits 19 s,
+  every allowed shape counted as rendered; (3) a widened IF must stay observable: masked carriers
+  carry no pilots, so some full-band reference (the LTS) keeps measuring them; (4) the ACK's 32
+  bits are all assigned (wire.md), so the feedback costs a field or a control frame, counted in
+  the airtime claim; (5) the regression: feedback delivered and erased, the next descriptor and
+  members erased, the receiver never keys early, and 2.8 -> 2.4 -> 2.8 kHz within one call with
+  repeated feedback loss. Until it exists the wide mode
   requires an IF of at least 2.8 kHz (SPEC), and behind 2.4 kHz it runs degraded, the rate
   controller choosing lower rungs.
 - **The operator's setup note** (app, after the M4-M7 gates, SPEC's milestone order): "set the
