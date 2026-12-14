@@ -66,6 +66,25 @@ its own SNR over that floor, `pathGainForSnr` (g = sigma 10^(SNR / 20) / (2 A)).
   spans with it. A path's first ray adds no delay.
 - The dial offset rotates the analytic signal by e^(j 2 pi f t).
 
+## Slow level changes (QSB)
+
+Watterson fading holds a path's mean power fixed: its taps decorrelate in seconds (Good 0.1 Hz,
+Poor 1 Hz), and the channel's average over a 20 s burst never moves. Real HF also drifts in mean
+level over tens of seconds to minutes (QSB). Anything that judges how long a reading stays true,
+rate's persistence horizon above all, learns on a constant mean that it stays true forever. So a
+pair may carry a `LevelProfile`, added to its `snr_db` over air time:
+
+- Piecewise linear in dB between points, held before the first and after the last; none means
+  `snr_db` throughout (every existing run).
+- Its clock is the air's: t = 0 at the Air's first sample, silence included. Two paired calls on
+  one profile see the same level at the same air time, whatever either station sends.
+- The path evaluates it every `Path::kLevelStepSamples` (48, 1 ms) at whole multiples counted from
+  its first sample, so any split of the stream gives the same output.
+- `slowFade(random, sigma_db, tau_s, duration_s, step_s)` draws a stationary Gauss-Markov level
+  (mean 0, standard deviation sigma_db, correlation e^(-t / tau_s)), the exact
+  Ornstein-Uhlenbeck discretisation, from a named random stream: reproducible on every platform.
+  A hand-drawn profile (a step, a dip) is a `LevelProfile` of its points.
+
 ## Transmitter (ALC and PA)
 
 - The ALC is a one-pole level loop on the envelope: attack 1-5 ms when the driven envelope exceeds
@@ -156,7 +175,10 @@ against (SPEC, Truth tests):
   offset_samples = the sending card's output buffer * clock_ratio + (transmitter delay + IF filter
   delay) (1 + e_r) + the receiving card's input buffer. The receiver's own output buffer moves
   nothing it hears (Codex found the sender's buffer missing).
-- `fading`: the pair's profile; `Air::path(from, to)->frequencyResponse(f)` its current response.
+- `fading`: the pair's profile; `Air::path(from, to)->frequencyResponse(f)` its current response,
+  the level in force included.
+- `level`: the pair's level profile: at air time t the pair's SNR is `snr_db + level.dbAt(t)`
+  (`Path::levelDb()` the value in force).
 
 The truth tests measure each from the receiving software's audio: a pulse's position on equal
 cards and on cards 30 ppm fast and 50 ppm slow, the sender's output buffer 0, 1237 and 9600
@@ -186,6 +208,10 @@ periodograms).
 ## Tests
 
 `tests/sim/`: generator golden values (checked on all three platforms) and Gaussian moments;
+a level profile's interpolation and held ends, a tone through a path following its level (and
+`frequencyResponse` reporting it), the level's chunk invariance, a slow fade's mean, standard
+deviation and lag-tau correlation within four standard errors (with its samples' correlation
+counted), and its seed alone deciding it;
 the noise level in 3 kHz against the SNR formula; tap power, Rayleigh envelope and Doppler
 autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) within standard-error bounds; a path's tone
 response against `frequencyResponse` (exact on analytic input); chunk invariance; the

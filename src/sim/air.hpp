@@ -18,6 +18,7 @@
 #include "base/sample_time.hpp"
 #include "sim/card.hpp"
 #include "sim/keying.hpp"
+#include "sim/level_profile.hpp"
 #include "sim/path.hpp"
 #include "sim/receiver.hpp"
 #include "sim/transmitter.hpp"
@@ -38,12 +39,17 @@ struct PairConfig {
     std::size_t to = 0;
     double snr_db = 0.0;  // the sender's output PEP over the receiver's noise in 3 kHz
     std::optional<FadingProfile> fading = std::nullopt;
+    // The pair's slow level change, added to snr_db over air time (t = 0 at the Air's first
+    // sample, silence included, so paired runs on one profile see the same level at the same air
+    // time). None: snr_db throughout.
+    LevelProfile level = {};
 };
 
 // What the air did to one sender's signal on its way to one receiver: the truth that estimators
 // are tested against.
 struct LinkTruth {
-    double snr_db;          // the sender's output PEP over the receiver's noise in 3 kHz
+    double snr_db;          // the sender's output PEP over the receiver's noise in 3 kHz, before
+                            // the level profile: at air time t it is snr_db + level.dbAt(t)
     double dial_offset_hz;  // the receiver hears the sender this far up
     // The sender's software's k-th output sample (it plays its card's output buffer later) is
     // heard by the receiver's software at its k' = clock_ratio * k + offset_samples (the first
@@ -51,6 +57,7 @@ struct LinkTruth {
     double clock_ratio;
     double offset_samples;
     std::optional<FadingProfile> fading;
+    LevelProfile level;
 };
 
 class Air {
