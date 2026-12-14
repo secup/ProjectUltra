@@ -65,7 +65,8 @@ struct OfdmDecision {
     double carrier_snr_db = -std::numeric_limits<double>::infinity();
     double bit_information = kOfdmNaN;  // the reported decode's LLRs (phy::bitInformation)
     std::size_t fec_attempts = 0;
-    std::size_t ffts = 0;  // the reader's symbol FFTs
+    std::size_t ffts = 0;                                            // the reader's symbol FFTs
+    fec::DecodeOutcome outcome{fec::DecodeStop::NoEnergy, 0, 0.0F};  // the reported attempt
 };
 
 class OfdmFrameReader {

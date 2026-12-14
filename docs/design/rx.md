@@ -1218,6 +1218,37 @@ a static phase slope, a moving delay, fades, missing pilot groups and
 opposite rate signs. Mutants leaving origin or stride nominal, reversing
 the slope sign or double-counting the phase correction must be detected.
 
+## Fixed-rung OFDM reception (M5, S1)
+
+An `Expectation::ofdm_burst` names one geometry, rung, chirp order, window and acceptance.
+The order admits a burst but cannot identify it. A repeated Connect after a lost ConnectAck
+and a Disconnect can both carry the same UpDown chirp as DATA. The receiver keeps the
+robust control shapes eligible and reads OFDM members as their samples arrive. Until the
+last control shape has been tried, those members are provisional. A valid control CRC
+releases just that control event. Otherwise every OFDM place has one event, including
+a failed first place. Only the last closes the burst. OFDM copies are decoded independently.
+
+A refused control reading stays available to matching retries in its acceptance epoch.
+The first decoded OFDM member, including one read ahead, rules out a control frame and
+withdraws its readings. If no member decodes, the last place confirms the readings against
+the usual per-shape capacity. This allows a weak control to combine with a later copy whether
+the retry arrives during the possible burst or after it. A new epoch cannot use the copies.
+`weakControlCopiesJoinAcrossAnUnprovenBurst` checks both timings against the robust receiver
+alone using the same two noisy recordings.
+
+The S1 layout has no descriptor. For the clock ratio in force at acquisition, `rho`,
+`sync::chirpStartAtRatio` removes the midpoint bias derived above once, giving `s`. The first
+LTS CP of member `k` is at `s + rho * places.memberStart(k)`. The analytic delay enters only
+when indexing the filtered stream. Each member uses the same stride and anchor, even after
+an erasure. With no delay reading, a nominal stride uses `phy::defaultOfdmAdvance` and a
+clock-corrected stride uses `phy::centredAdvance`. The gap meter stays at the raw detection.
+
+Each event reports the integer part (floor) of `s` and the ceiling of the next place as its
+end. The last end excludes the transmitter filter tail. The engine schedules the reply from
+the common anchor and the transmitted layout, including the tail. Event delivery also waits
+for the chirp detector's report, the competing controls and the receiver's decision step.
+Thus a member's end names a sample on the air, even when several events arrive together.
+
 ## The tone ACK receiver (M3)
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
