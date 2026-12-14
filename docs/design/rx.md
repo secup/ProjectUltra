@@ -98,9 +98,25 @@ One object per received stream. Each `push`:
 
 1. **Acquire.** The audio goes to the `sync::ChirpDetector` and through one analytic filter (100
    Hz transition, 60 dB) into a history of analytic samples.
-2. **Slice.** A detected chirp becomes a candidate frame. Its first symbol sits where the dual
-   chirp ends: two sweep spacings after the up sweep's start, plus the analytic filter's delay and
-   the detection's fraction of a sample.
+2. **Slice.** A detected chirp becomes a candidate frame. The robust receiver currently places
+   the first symbol two nominal sweep spacings after the detected start, including its fraction
+   and adding the analytic filter delay once.
+
+   **Clock model for the payload origin (M5).** In samples let D be the sweep spacing,
+   T the duration of one sweep, and `ρ = 1 + ε` the receiver samples per sender sample.
+   The [raw detector start](sync.md#clock-bias-in-chirp-cfo-and-timing) is late by
+   `(D + T) ε / 2` to first order because the matched peaks follow the sweep centres.
+   The true payload starts `2 ρ D` after the transmitted start in receiver samples.
+   With a certified ratio the first symbol's origin (the first LTS CP for OFDM) is therefore
+
+       detected start + fraction + 2 D + (1.5 D - T/2) ε + analytic filter delay
+
+   Keep the chirp meter at its original coordinate. With no ratio estimate, using ρ = 1
+   at an actual +200 ppm puts the origin 6.24 samples early wideband and 11.04 early at
+   500 Hz. Correcting just the spacing with `1.5 D ε` instead leaves the origin **late** by
+   2.40 and 4.80 samples respectively. All signs reverse at -200 ppm. These are clock terms
+   alone. At the design delay the wideband FFT with zero advance has no timing slack, so a
+   certified clock estimate must enter the origin as well as the stride.
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
    symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes the residual CFO
    its symbols show when it stands out of its noise (`ResidualCfo::Significant`,
