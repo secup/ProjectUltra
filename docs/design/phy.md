@@ -744,7 +744,9 @@ its true error on ITU Good at 25 dB.
     of 4.1 and 1.3 derived to first order (high SNR), their mean consistent with no bias;
   - a 40 dB edge stated: 6.9 and 12.6 us RMS against a linearised 7.4 and 15.7 (the higher
     SNR's edge weighs more), held to a 29 us regression budget (half a step, 0.5 / 58 rad);
-  - the same edge not stated: 233 and 73 us, the power 2.7 and 1.17 times.
+  - the same edge not stated: 233 and 73 us; the power from pairs 1.30 and 1.03 (unbiased,
+    within 3 of its standard errors, spread by the edge weighted as clean; as each
+    observation's power less its noise it was biased 2.7 and 1.17 times).
 - **The prior's power P:** the frame's mean channel power per cell, from pairs of observations
   (`prior::crossPower`). Noise is independent from cell to cell, so a pair's product
   Re(o_i o_j*) has mean R_ij P whatever the noise reading says. Each observation is paired once
