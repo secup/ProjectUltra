@@ -56,6 +56,19 @@ double worstOver(const std::vector<float>& taps, double from, double to, double 
 
 }  // namespace
 
+// Codex on 5c37692c: the bands themselves, computed from the shipped geometries, not from the
+// function under test: wideband the outer carriers (bins 3 and 61 of 46.875 Hz, half a bin
+// out), at 500 Hz the chirp's sweep (1250-1750 Hz; the carriers, bins 54 to 74 of 23.4375 Hz,
+// span 1253.9-1746.1 inside it). A band widened for the chirp's ramps (1150-1850) fails here.
+ULTRA_TEST(theOfdmBandsAreTheCarriersAndTheSweep) {
+    const BandFilter wide = ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm));
+    CHECK(wide.flat_low_hz == 2.5 * 46.875 && wide.flat_high_hz == 61.5 * 46.875);
+    CHECK(wide.flat_low_hz == 117.1875 && wide.flat_high_hz == 2882.8125);
+    const BandFilter narrow = ofdmBand(phy::kNarrowOfdm, ofdmChirp(phy::kNarrowOfdm));
+    CHECK(narrow.flat_low_hz == 1250.0 && narrow.flat_high_hz == 1750.0);
+    CHECK(narrow.transition_hz == 100.0 && wide.transition_hz == 100.0);
+}
+
 // Codex on e094c995: the wideband design read 60.2 dB on its FFT grid but 59.5 dB at the exact
 // stopband edge (17.1875 Hz) and 59.7 dB between bins near 2989.6 Hz. The taps tx returns keep
 // 60 dB everywhere, read by the response's own definition: at those frequencies, every 0.05 Hz
