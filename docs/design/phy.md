@@ -929,22 +929,26 @@ window opened 24 samples early (Guard interval), with nothing else changed: the 
 frames a point, seeds 1001-1400, extensions by the same rule, `ofdm_fer --cp 128 --advance 24` on
 the study tool d13742b9 (codex-cli; 454,400 decisions, a SHA-256 manifest per CSV). Rescored
 here independently from the raw outcomes, every grid paired by level and seed with the CP 96 run
-but Moderate QPSK R2/3, whose CP 96 grid alone needed the 6 dB extension; the rescoring script
-reproduces every CP 96 row above and returns zero shift against itself. Per-carrier Es/N0 in dB
-at 50 % / 10 % FER, CP 128 (shift against CP 96):
+but Moderate QPSK R2/3, whose CP 96 grid alone needed the 6 dB extension. The CP 96 baseline is
+the previous section's sweep (400 frames a point on a 0.5 dB grid, tools build e088d065,
+advance 0), AWGN included; its AWGN rows are not the AWGN section's (200 frames a point on 0.25
+dB, a separate run: 64QAM R3/4 15.91 / 16.18 there, 15.86 / 16.34 here), so the AWGN shifts are
+read against the column below, not that table. The rescoring script reproduces the previous
+section's fading rows and returns zero shift against itself. Per-carrier Es/N0 in dB, CP 96 ->
+CP 128 (shift, from the unrounded crossings):
 
-| rung | AWGN | Good | Moderate |
-| --- | ---: | ---: | ---: |
-| QPSK R1/4 | -2.25 / -1.84 (+0.00 / -0.02) | -0.95 / 4.21 (+0.05 / +0.01) | -1.12 / 2.65 (-0.10 / -0.03) |
-| QPSK R1/2 | 1.15 / 1.43 (-0.02 / -0.01) | 2.98 / 8.14 (+0.01 / -0.07) | 2.96 / 6.82 (+0.03 / -0.02) |
-| QPSK R2/3 | 3.23 / 3.46 (-0.00 / -0.01) | 5.88 / 11.28 (+0.07 / -0.14) | 6.00 / 9.82 (+0.12 / -0.03) |
-| QPSK R3/4 | 4.28 / 4.65 (-0.00 / +0.02) | 7.40 / 13.14 (+0.07 / -0.05) | 7.58 / 11.68 (-0.00 / -0.12) |
-| 8PSK R2/3 | 7.02 / 7.41 (+0.01 / +0.00) | 9.65 / 15.14 (-0.02 / +0.08) | 9.66 / 13.50 (-0.06 / -0.12) |
-| 16QAM R2/3 | 9.20 / 9.44 (-0.02 / -0.01) | 11.67 / 17.10 (+0.04 / +0.10) | 11.70 / 15.46 (+0.03 / -0.04) |
-| 16QAM R3/4 | 10.43 / 10.89 (-0.07 / -0.01) | 13.38 / 19.04 (-0.03 / +0.10) | 13.48 / 17.38 (+0.04 / -0.12) |
-| 32QAM R2/3 | 12.73 / 12.95 (-0.01 / -0.01) | 15.17 / 20.43 (+0.02 / -0.12) | 15.14 / 18.92 (-0.02 / -0.08) |
-| 64QAM R2/3 | 14.23 / 14.45 (-0.02 / -0.02) | 16.66 / 22.00 (-0.01 / -0.17) | 16.64 / 20.45 (+0.00 / -0.02) |
-| 64QAM R3/4 | 15.77 / 15.99 (-0.08 / -0.35) | 18.58 / 24.08 (+0.01 / +0.02) | 18.52 / 22.46 (-0.14 / -0.20) |
+| rung | AWGN 50 % | AWGN 10 % | Good 50 % | Good 10 % | Moderate 50 % | Moderate 10 % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| QPSK R1/4 | -2.26 -> -2.25 (+0.00) | -1.82 -> -1.84 (-0.02) | -1.00 -> -0.95 (+0.05) | 4.20 -> 4.21 (+0.01) | -1.02 -> -1.12 (-0.10) | 2.69 -> 2.65 (-0.03) |
+| QPSK R1/2 | 1.17 -> 1.15 (-0.02) | 1.44 -> 1.43 (-0.01) | 2.96 -> 2.98 (+0.01) | 8.21 -> 8.14 (-0.07) | 2.93 -> 2.96 (+0.03) | 6.83 -> 6.82 (-0.02) |
+| QPSK R2/3 | 3.23 -> 3.23 (-0.00) | 3.46 -> 3.46 (-0.01) | 5.81 -> 5.88 (+0.07) | 11.42 -> 11.28 (-0.14) | 5.88 -> 6.00 (+0.12) | 9.85 -> 9.82 (-0.03) |
+| QPSK R3/4 | 4.28 -> 4.28 (-0.00) | 4.63 -> 4.65 (+0.02) | 7.33 -> 7.40 (+0.07) | 13.19 -> 13.14 (-0.05) | 7.58 -> 7.58 (-0.00) | 11.79 -> 11.68 (-0.12) |
+| 8PSK R2/3 | 7.00 -> 7.02 (+0.01) | 7.40 -> 7.41 (+0.00) | 9.67 -> 9.65 (-0.02) | 15.06 -> 15.14 (+0.08) | 9.72 -> 9.66 (-0.06) | 13.62 -> 13.50 (-0.12) |
+| 16QAM R2/3 | 9.23 -> 9.20 (-0.02) | 9.45 -> 9.44 (-0.01) | 11.63 -> 11.67 (+0.04) | 17.00 -> 17.10 (+0.10) | 11.66 -> 11.70 (+0.03) | 15.50 -> 15.46 (-0.04) |
+| 16QAM R3/4 | 10.50 -> 10.43 (-0.07) | 10.90 -> 10.89 (-0.01) | 13.41 -> 13.38 (-0.03) | 18.94 -> 19.04 (+0.10) | 13.44 -> 13.48 (+0.04) | 17.50 -> 17.38 (-0.12) |
+| 32QAM R2/3 | 12.74 -> 12.73 (-0.01) | 12.96 -> 12.95 (-0.01) | 15.15 -> 15.17 (+0.02) | 20.55 -> 20.43 (-0.12) | 15.16 -> 15.14 (-0.02) | 19.00 -> 18.92 (-0.08) |
+| 64QAM R2/3 | 14.26 -> 14.23 (-0.02) | 14.47 -> 14.45 (-0.02) | 16.67 -> 16.66 (-0.01) | 22.17 -> 22.00 (-0.17) | 16.64 -> 16.64 (+0.00) | 20.47 -> 20.45 (-0.02) |
+| 64QAM R3/4 | 15.86 -> 15.77 (-0.08) | 16.34 -> 15.99 (-0.35) | 18.57 -> 18.58 (+0.01) | 24.06 -> 24.08 (+0.02) | 18.66 -> 18.52 (-0.14) | 22.67 -> 22.46 (-0.20) |
 
 - **Sensitivity unchanged where this arm can see it:** 50 of the 60 shifts lie within 0.1 dB;
   of the other ten, nine are gains (eight at the 10 % point, up to -0.35 on AWGN 64QAM R3/4,
