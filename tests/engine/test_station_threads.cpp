@@ -93,6 +93,8 @@ struct End {
     int files_received = 0;
     int transfers_failed = 0;
     int acks_answered = 0;         // AckHeard events whose word answered the burst
+    int frames_sent = 0;           // FrameSent events
+    int frames_decoded = 0;        // FrameHeard events of a decoded frame
     SampleTime file_sent_at = -1;  // the FileSent's time
     SampleTime down_at = -1;       // the last Disconnected's time
 
@@ -106,6 +108,11 @@ struct End {
                      (up && event.kind != StationEventKind::Disconnected);
                 failed = failed || event.kind == StationEventKind::CallFailed;
                 if (event.kind == StationEventKind::FrameSent) last_sent = event.at;
+                frames_sent += event.kind == StationEventKind::FrameSent ? 1 : 0;
+                frames_decoded += event.kind == StationEventKind::FrameHeard &&
+                                          event.frame_kind == rx::RxEventKind::FrameDecoded
+                                      ? 1
+                                      : 0;
                 files_sent += event.kind == StationEventKind::FileSent ? 1 : 0;
                 if (event.kind == StationEventKind::FileSent) file_sent_at = event.at;
                 if (event.kind == StationEventKind::Disconnected) down_at = event.at;
@@ -173,14 +180,18 @@ ULTRA_TEST(aStationToldToRefuseCallsStaysSilentUntilToldToTakeThem) {
     End end_a;
     End end_b;
     bool b_keyed = false;
+    // B stays silent through A's first Connect and its whole answer window: 25 s of air. A's
+    // retry waits a random back-off slot past that window (here it ends at ~49 s), so it is the
+    // Connect answered below, once B takes calls.
     while (air.now() < SampleTime{25} * 48000) {
         air.run(4800);
         end_a.take(a.core);
         end_b.take(b.core);
         b_keyed = b_keyed || b.core.transmitting();
     }
+    CHECK(end_a.frames_sent == 1 && end_a.calls == 1);  // the first Connect, unanswered
     CHECK(!b_keyed && end_b.connects == 0 && !end_a.up);
-    CHECK(b.core.takeCalls(true));  // A's next retry is answered
+    CHECK(b.core.takeCalls(true));  // A's retry is answered
     while (air.now() < SampleTime{150} * 48000 && !(end_a.up && end_b.up) && !end_a.failed) {
         air.run(4800);
         end_a.take(a.core);
@@ -233,7 +244,8 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
         {{.from = 0, .to = 1, .snr_db = 10.0}, {.from = 1, .to = 0, .snr_db = 10.0}}};
     const std::array<sim::CardClient*, 2> clients{&a, &b};
     sim::Air air(configs, pairs, clients, 3);
-    std::vector<std::uint8_t> file(300);
+    // Sanitizer-sized: 120 bytes, still several frames (asserted below) and an answered ACK.
+    std::vector<std::uint8_t> file(test::kSanitizerSized ? 120 : 300);
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = static_cast<std::uint8_t>(i * 7 + 3);
     CHECK(a.core.sendFile(file));
@@ -253,6 +265,8 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     CHECK(over());
     CHECK(end_b.files_received == 1 && end_a.transfers_failed == 0 && end_b.transfers_failed == 0);
     CHECK(end_a.acks_answered >= 1);
+    // B decoded the Connect, the Disconnect and at least two of the file's frames.
+    CHECK(end_b.frames_decoded >= 4);
     // B's call ended on A's Disconnect, not its own link-lost timer (Codex on 17eab98a): within
     // seconds of the FileSent (the cards run one clock), far inside the 180 s of silence.
     CHECK(end_b.down_at > end_a.file_sent_at &&
