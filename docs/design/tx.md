@@ -439,10 +439,12 @@ the data's.
 
 - **Four arrays.** Coherent and distortion power per cell, on the data cells (`clipEffects`'
   `coherent`, `distortion`) and on the pilots (`pilot_coherent`, `pilot_distortion`).
-- **Two domains, by construction.** The clip projection restores the pilots each pass, so the
-  pilots carry only the limiter's and the filter's residue: wideband rung 4 reads -26.3 dB D/P on
-  the pilots against -9.7 dB on the data, rung 13 -31.6 against -23.2. A channel estimate made on
-  the pilots never sees the data's clip distortion; rate prices it from the data arrays.
+- **Two domains.** The clip projection restores the pilots each pass, so their distortion is the
+  final limiter's and the filter's residue only. Wideband it sits 8.0-16.6 dB under the data's
+  (rung 4: -26.3 against -9.7 dB D/P). At 500 Hz the gap is 0.3-10.4 dB, under 1.2 dB from rung 8
+  up: there the limiter's residue is most of the data's distortion too, and the pilots carry it.
+  So neither domain stands in for the other; rate reads the meter in the pilots' and prices the
+  decode in the data's.
 - **Per carrier.** The data distortion spreads 1.06-2.09 dB across the carriers, every rung and
   both geometries (Codex measured the same independently), more than a flat value can carry.
 - **Pilots pooled.** A wideband carrier holds 6-7 pilots a frame; |a|^2 read from so few cells is
