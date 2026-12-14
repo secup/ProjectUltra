@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/rung.hpp"
 #include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
@@ -123,6 +124,14 @@ struct Station {
         return std::count(events.begin(), events.end(), kind);
     }
 };
+
+// A station whose calls carry data on one OFDM rung (M5 slice 1; wideband QPSK R1/2 by default).
+inline StationSettings ofdmSettingsFor(const char* callsign, std::uint64_t seed,
+                                       RungCode rung = RungCode{5}) {
+    StationSettings settings = settingsFor(callsign, seed);
+    settings.data_rung = rung;
+    return settings;
+}
 
 // The keyed transmissions in a station's air: [first, last] audible samples of each.
 inline std::vector<std::pair<SampleTime, SampleTime>> transmissions(const Station& station) {

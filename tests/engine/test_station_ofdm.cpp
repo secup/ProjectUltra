@@ -27,12 +27,6 @@ namespace {
 
 constexpr RungCode kOfdmRung{5};
 
-StationSettings ofdmSettings(const char* callsign, std::uint64_t seed) {
-    StationSettings settings = settingsFor(callsign, seed);
-    settings.data_rung = kOfdmRung;
-    return settings;
-}
-
 // The in-band (3 kHz) SNR B hears A's longest key-down at: its power through the path over the
 // air's noise in 3 kHz (the noise is white over 24 kHz, level its RMS).
 double heardSnrDb(const Station& a, double level) {
@@ -51,8 +45,8 @@ double heardSnrDb(const Station& a, double level) {
 // The level puts A's data bursts about 20 dB over the noise in 3 kHz (printed, checked 18-23 dB).
 ULTRA_TEST(aFileCrossesInOfdmBursts) {
     constexpr double kLevel = 0.014;
-    Station a(ofdmSettings("VE2ABC", 1));
-    Station b(ofdmSettings("W1AW", 2));
+    Station a(ofdmSettingsFor("VE2ABC", 1, kOfdmRung));
+    Station b(ofdmSettingsFor("W1AW", 2, kOfdmRung));
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kOfdmRung)));
     const std::vector<std::uint8_t> file = fileOf(payload * 20, 5);  // 20 frames: 2 bursts
