@@ -20,8 +20,8 @@ void check(bool ok, const char* message) {
 // Different arms set the two bounds. Every nonzero sample, even outside the PHY
 // frame, must survive. Padding an identical signal must give the identical recording.
 void checkPlacement() {
-    const tx::OfdmFrameOnAir a{{1, 2, 3, 4, 5}, 2, 2};
-    const tx::OfdmFrameOnAir b{{2, 3, 4, 5, 6, 7}, 1, 2};
+    const tx::OfdmFrameOnAir a{{1, 2, 3, 4, 5}, 2, 2, 0};
+    const tx::OfdmFrameOnAir b{{2, 3, 4, 5, 6, 7}, 1, 2, 0};
     RecordingInterval interval{.nominal = 2};
     interval.include(a);
     interval.include(b);
@@ -31,7 +31,7 @@ void checkPlacement() {
     check(left == std::vector<float>({0, 0, 0, 1, 2, 3, 4, 5, 0, 0}), "lost precursor");
     check(right == std::vector<float>({0, 0, 0, 0, 2, 3, 4, 5, 6, 7}), "lost tail");
     std::vector<float> padded(3);
-    check(interval.append({{1, 2, 3, 4, 5, 0, 0}, 2, 2}, padded) == 5 && padded == left,
+    check(interval.append({{1, 2, 3, 4, 5, 0, 0}, 2, 2, 0}, padded) == 5 && padded == left,
           "padding changed the recording");
 }
 
@@ -74,11 +74,11 @@ void checkProbe() {
 int recordingSelfTest() {
     checkPlacement();
     checkProbe();
-    checkRefused({{1, 2, 3, 4}, 2, 2});  // earlier precursor
-    checkRefused({{1, 2, 3, 4}, 0, 2});  // later tail
-    checkRefused({{1, 2, 3}, 0, 3});     // different nominal length
-    checkRefused({{1, 2}, 1, 2});        // truncated frame
-    checkRefused({{1, 2}, std::numeric_limits<std::size_t>::max(), 2});
+    checkRefused({{1, 2, 3, 4}, 2, 2, 0});  // earlier precursor
+    checkRefused({{1, 2, 3, 4}, 0, 2, 0});  // later tail
+    checkRefused({{1, 2, 3}, 0, 3, 0});     // different nominal length
+    checkRefused({{1, 2}, 1, 2, 0});        // truncated frame
+    checkRefused({{1, 2}, std::numeric_limits<std::size_t>::max(), 2, 0});
     std::printf("self-test passed\n");
     return 0;
 }

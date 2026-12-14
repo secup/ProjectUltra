@@ -56,6 +56,9 @@ set(ULTRA_ISOLATED_TESTS_phy aMalformedDifferenceGivesNoReading)
 
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)
+# sync's chirp-gap test reads tx's key-down (its band filter's tails in the gaps) through rx's
+# analytic filter.
+set(ULTRA_TEST_SOURCES_sync tx rx)
 
 foreach(module IN LISTS ULTRA_MODULE_ORDER)
   if(TARGET ultra_${module})
@@ -63,10 +66,12 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
   endif()
 endforeach()
 
-if(TARGET test_phy)
-  find_package(Threads REQUIRED)
-  target_link_libraries(test_phy PRIVATE Threads::Threads)
-endif()
+find_package(Threads REQUIRED)
+foreach(threaded IN ITEMS phy tx)
+  if(TARGET test_${threaded})
+    target_link_libraries(test_${threaded} PRIVATE Threads::Threads)
+  endif()
+endforeach()
 
 # The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,
 # and that a misspelt --only name, a malformed shard or a wrong isolated list fails.

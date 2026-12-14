@@ -8,6 +8,7 @@
 
 #include "base/units.hpp"
 #include "phy/soft_bits.hpp"
+#include "rx/analytic_design.hpp"
 #include "rx/frame_span.hpp"
 #include "sync/chirp_level.hpp"
 
@@ -18,9 +19,6 @@ namespace {
 // Noise may pass for one chirp sweep an hour; a false chirp costs one decode attempt per shape,
 // never a false frame (the InfoCheck refuses it).
 constexpr double kFalseSweepsPerHour = 1.0;
-
-// Image rejection far below any noise floor, with a transition below the chirp's 300 Hz edge.
-constexpr dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
 
 bool acceptsBlock(std::span<const std::uint8_t> info, const void* accepts) {
     return (*static_cast<const Acceptance*>(accepts))(info);
@@ -41,7 +39,7 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
                     .expected = {.accepts = std::move(accepts), .known = {}},
                     .epoch = 0}},
       detector_(geometry, kFalseSweepsPerHour),
-      analytic_(kAnalytic, kSampleRateHz),
+      analytic_(kReceiverAnalytic, kSampleRateHz),
       keep_(0),
       detection_span_(0) {
     std::stable_sort(shapes_.begin(), shapes_.end(),
