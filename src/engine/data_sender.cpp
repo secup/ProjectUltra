@@ -40,9 +40,9 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
     : arq_(1),
       data_key_(wire::dataKey(wire::pairKey(me, setup.peer), setup.seq)),
       ack_key_(wire::ackKey(wire::pairKey(setup.peer, me), setup.seq)),
-      block_bytes_(dataBlockBytes(setup.first_rung)),
       me_(me),
-      peer_(setup.peer) {
+      peer_(setup.peer),
+      block_bytes_(dataBlockBytes(setup.first_rung)) {
     assert(setup.role == session::CallRole::Caller);
     for (link::StreamPiece& piece :
          link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(block_bytes_))))
