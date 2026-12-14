@@ -552,3 +552,31 @@ station_live --self-test
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
 - **In CI** (no sound card): `--self-test`, the command line's checks.
+
+## sync_cost
+
+The paired trial measures the cost of finding one OFDM frame after a dual chirp.
+Each seed fixes the 2592-cell frame, path and noise draws. Both arms run
+`rx::OfdmFrameReader` on a single analytic recording, with the same code, LTS probe,
+retry policy, fixed FFT placement and pilot residuals. Only acquisition differs.
+
+- The transmitter renders `tx::ofdmKeyDown` at unit peak, including the band filter.
+  The simulator applies Watterson fading or a constant path, the dial, receiver
+  noise and recording clock. The model omits PA compression.
+- The independent variable is PEP over noise in 3 kHz. Data Es/N0 uses the filtered
+  job's coherent data power before fading. For FFT length N, K carriers and real
+  noise deviation σ, a unit-RMS reference has analytic power 2N²/K per bin and the
+  noise has power 4Nσ². Multiply their ratio by the coherent power relative to that
+  reference from `tx::dataCellPowers`. The conversion depends on the payload.
+- The acquired arm takes the strongest dual chirp without looking at the truth and
+  assumes a cold clock. For sweep spacing D, duration T and card ratio ρ, the
+  first-order timing error at the first LTS is `-(1.5 D - T/2) (ρ - 1)` plus lock
+  error. The handed arm gets the first path's origin, stride scaled by ρ and dial
+  divided by ρ. Delays before the recording card scale with ρ. The receiver analytic
+  filter's delay is in receiver samples.
+- Both arms check CRC-32C with `wire::dataKey` for a fixed synthetic call. Only the
+  scorer compares accepted bytes with truth. A correct block succeeds even with the
+  wrong order. A different accepted block costs one failure. Otherwise no detection
+  is a miss, a wrong order or a timing error beyond one receive-clock CP is a wrong
+  lock, and the remaining refusals are decode failures. At most one event within
+  that CP belongs to the transmission. Count the other events separately.

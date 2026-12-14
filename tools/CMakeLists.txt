@@ -256,6 +256,13 @@ connect_sweep_exits(connect_sweep_timeout_counts 3 --snr-db -12 --seeds 1 --time
 connect_sweep_exits(connect_sweep_good_unjudged 3 --snr-db -8 --fading good --seeds 1 --require 1
                     --require-judged 1)
 
+# Exercise both OFDM timing arms on the same simulated recording.
+add_executable(test_sync_cost_trial sync_cost/self_test.cpp sync_cost/trial.cpp)
+target_include_directories(test_sync_cost_trial PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_sync_cost_trial PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(test_sync_cost_trial)
+add_test(NAME sync_cost_trial COMMAND test_sync_cost_trial)
+
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
 target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
