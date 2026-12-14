@@ -23,6 +23,15 @@ inline constexpr bool kSanitizerSized = true;
 inline constexpr bool kSanitizerSized = false;
 #endif
 
+// An optimized build without a sanitizer: the build whose gate re-derives a measured table. A
+// re-derivation asserts numbers, and its cost is a fixed measurement (no smaller form says the same
+// thing); a debug or sanitizer build pays tens of minutes for no new memory or thread path.
+#if defined(NDEBUG)
+inline constexpr bool kMeasuringBuild = !kSanitizerSized;
+#else
+inline constexpr bool kMeasuringBuild = false;
+#endif
+
 // One registered test. Registrations are static objects, so the list links them in place and
 // registering allocates nothing (and cannot throw before main).
 struct Case {
