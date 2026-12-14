@@ -12,11 +12,14 @@
 
 #include "base/units.hpp"
 #include "dsp/analytic.hpp"
+#include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
 #include "phy/constellation.hpp"
+#include "sim/card.hpp"
 #include "sim/noise.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
+#include "sync/chirp.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
 
@@ -118,7 +121,7 @@ struct Received {
     std::vector<std::uint8_t> info;
     std::vector<dsp::Complex> analytic;
     double noise_per_bin;
-    double first;           // the first LTS symbol's start in `analytic`
+    double first;           // first LTS position predicted with the nominal clock
     double cell_power;      // a data cell's mean power at the receiver's FFT (the ICI's scale)
     double es_n0_db = 0.0;  // with tx: the data cells' coherent power over noise_per_bin
     double evm_db = 0.0;    // with tx: their distortion over their coherent power
@@ -170,6 +173,21 @@ OnAir onAir(const FrameSetup& setup, const phy::OfdmTables& tables,
     return out;
 }
 
+// The card samples the radio's output. Only delays before the card scale with its clock.
+// A perfect lock fixes the midpoint of the sweep centres. The first LTS is another
+// 2P - (P + T)/2 samples later by the nominal clock (spacing P, sweep length T).
+double recordOnCard(const FrameSetup& setup, std::vector<float>& heard, double first) {
+    if (setup.clock_ppm == 0.0) return first;
+    const double ratio = 1.0 + setup.clock_ppm * 1e-6;
+    std::vector<float> recorded;
+    dsp::Resampler(sim::kCardResampler, kSampleRateHz, 1.0 / ratio).process(heard, recorded);
+    heard = std::move(recorded);
+    const auto& chirp = tx::ofdmChirp(setup.geometry);
+    const double to_lts = 1.5 * static_cast<double>(sync::sweepSpacingSamples(chirp)) -
+                          0.5 * static_cast<double>(sync::sweepSamples(chirp));
+    return (first - to_lts) * ratio + to_lts;
+}
+
 Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const fec::Codec& codec,
                   std::uint64_t seed) {
     const phy::OfdmGeometry& g = setup.geometry;
@@ -202,11 +220,12 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     std::vector<float> heard(audio.size());
     for (std::size_t n = 0; n < audio.size(); ++n)
         heard[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
+    const double first = static_cast<double>(on_air.frame_at + delay + receiver.latencySamples());
+    out.first = recordOnCard(setup, heard, first);
     dsp::AnalyticFilter rx_analytic(kAnalytic, kSampleRateHz);
-    out.analytic.resize(audio.size());
+    out.analytic.resize(heard.size());
     rx_analytic.process(heard, out.analytic);
-    out.first = static_cast<double>(on_air.frame_at + delay + rx_analytic.delaySamples() +
-                                    receiver.latencySamples());
+    out.first += static_cast<double>(rx_analytic.delaySamples());
     return out;
 }
 
@@ -322,7 +341,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     const Received received = transmit(setup_, tables, state_->codec, seed);
     const phy::OfdmGridRead grid{.first = received.first + setup_.lock_error,
                                  .stride = static_cast<double>(phy::symbolSamples(g)),
-                                 .cfo_hz = setup_.dial_hz,
+                                 .cfo_hz = setup_.dial_hz / (1.0 + setup_.clock_ppm * 1e-6),
                                  .backoff = windowAdvance(setup_)};
     phy::OfdmCells cells;
     state_->front_end.read(grid, received.analytic,

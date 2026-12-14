@@ -198,6 +198,27 @@ fields(f late_4 13)
 if(NOT e STREQUAL "1;1" OR NOT f STREQUAL "0;0")
   message(FATAL_ERROR "48 samples late at 500 Hz: decoded ${e} at the default, ${f} at advance 4")
 endif()
+# Production aliases keep the same pairing key. An extension changes the grid and the key.
+timing_run(same --rung 5 --snr-db 30 --cp 96 --clock-ppm 0)
+timing_run(longer --rung 5 --snr-db 30 --cp 128)
+timing_run(combined --rung 5 --snr-db 30 --frame-cells 648 --clock-ppm -50 --cp 120)
+fields(name longer 1)
+fields(advance longer 6)
+fields(both combined 1)
+if(NOT same STREQUAL wide_default OR NOT name STREQUAL "wide/cp128;wide/cp128"
+   OR NOT advance STREQUAL "16;16"
+   OR NOT both STREQUAL "wide/648/cp120/ppm-50;wide/648/cp120/ppm-50")
+  message(FATAL_ERROR "prefix or clock aliases production: ${name} ${advance} ${both}")
+endif()
+# A slow card leaves the FFT late on a nominal grid. The opposite sign opens into the CP.
+set(clock --rung 13 --fading awgn --snr-db 17 --seed 1001 --noise residual)
+timing_run(slow ${clock} --clock-ppm -200)
+timing_run(fast ${clock} --clock-ppm 200)
+fields(lost slow 13)
+fields(kept fast 13)
+if(NOT lost STREQUAL "0;0" OR NOT kept STREQUAL "1;1")
+  message(FATAL_ERROR "nominal grid under clock error: slow ${lost}, fast ${kept}")
+endif()
 # A file that cannot be opened is refused before any frame: exit 4 and no row printed.
 execute_process(COMMAND ${TOOL} --rung 5 --snr-db 30 --frames 1 --outcomes ${FILE}.missing/out.csv
                 RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_QUIET TIMEOUT 60)

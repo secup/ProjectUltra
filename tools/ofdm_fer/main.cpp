@@ -6,6 +6,11 @@
 //            [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
+//            [--cp N] [--clock-ppm P]
+//
+// --cp N extends the wideband prefix for a measurement only (96..1024 samples).
+// --clock-ppm P sets the receiver clock relative to the transmitter (within +-200 ppm).
+// The grid keeps nominal timing from the centre of the two chirp sweeps.
 //
 // One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson interval, the
 // mean turbo iterations, and v1's 50 %-FER point where v1 measured one (wideband, ITU Good, its
@@ -156,14 +161,15 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung, double snr, const Arm& ar
             .advance = plan.advance,
             .lock_error = plan.lock_error.value_or(0.0),
             .tx = arm.tx,
-            .data_cells = plan.frame_cells.value_or(kProductionCells)};
+            .data_cells = plan.frame_cells.value_or(kProductionCells),
+            .clock_ppm = plan.clock_ppm};
 }
 
 // Every input as given, so a row can be run again.
 struct Labels {
     std::string filter;
     std::string dial;
-    std::string geometry;  // with the advance, lock error and frame cells when any is given
+    std::string geometry;  // non-default frame and receiver settings
 };
 
 Labels labelsOf(const Plan& plan) {
@@ -173,6 +179,8 @@ Labels labelsOf(const Plan& plan) {
                                  : "none",
         .dial = exact(plan.dial_hz),
         .geometry = std::string(plan.narrow ? "500 Hz" : "wide") +
+                    (plan.cp ? ", CP " + std::to_string(*plan.cp) : "") +
+                    (plan.clock_ppm != 0.0 ? ", clock " + exact(plan.clock_ppm) + " ppm" : "") +
                     (plan.advance ? ", advance " + exact(*plan.advance) : "") +
                     (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "") +
                     (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "")};
@@ -211,10 +219,12 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
     const std::string snr_text = exact(setup.snr_db);
     const std::string advance_text = exact(windowAdvance(setup));
     const std::string lock_text = exact(setup.lock_error);
-    // The frame's size is part of its setting: a shorter frame is another frame, never paired.
+    // A different prefix, clock or frame size cannot pair with the production measurement.
     const std::string geometry_text =
         std::string(plan.narrow ? "narrow" : "wide") +
-        (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "");
+        (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "") +
+        (plan.cp ? "/cp" + std::to_string(*plan.cp) : "") +
+        (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "");
     outcomes.write({.rung = setup.rung.code.value,
                     .geometry = geometry_text.c_str(),
                     .channel = plan.fading,
