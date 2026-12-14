@@ -78,6 +78,10 @@ void candidatesReachThePep(const phy::OfdmGeometry& g, const std::vector<RungThr
 bool bandKept(const phy::OfdmGeometry& g, const BandChoice& band, const char* name,
               std::size_t rungs) {
     const double held_t = ofdmBandTransitionHz(g);
+    std::printf("%s held T %.0f Hz: %zu taps\n", name, held_t,
+                bandFilterTaps(ofdmBand(g, ofdmChirp(g), held_t))
+                    .value_or(std::vector<float>{})
+                    .size());
     double least_sum = std::numeric_limits<double>::infinity();
     std::size_t held = kOfdmBandTransitionsHz.size();
     for (std::size_t b = 0; b < kOfdmBandTransitionsHz.size(); ++b) {
@@ -104,11 +108,14 @@ bool clipKept(const phy::OfdmGeometry& g, const RungThreshold& threshold, const 
     for (std::size_t i = 0; i < effects.size(); ++i)
         if (effects[i].clip_ratio == held->clip_ratio && effects[i].limit == held->limit)
             held_db = choice.required_db[i];
-    std::printf(
-        "%s rung %u at T %.0f: held C %.1f L %.1f needs %.3f dB, the rule's C %.1f L "
-        "%.1f %.3f\n",
-        name, threshold.rung.value, held_t, held->clip_ratio, held->limit, held_db,
-        choice.clip_ratio, choice.limit, choice.least_db);
+    double held_mask = 0.0;
+    for (const ClipEffect& effect : effects)
+        if (effect.clip_ratio == held->clip_ratio && effect.limit == held->limit)
+            held_mask = effect.mask_dbc;
+    std::printf("%s rung %u at T %.0f: held C %.1f L %.1f needs %.3f dB (frame alone %.1f dBc, "
+                "power-averaged over the measuring frames), the rule's C %.1f L %.1f %.3f\n",
+                name, threshold.rung.value, held_t, held->clip_ratio, held->limit, held_db,
+                held_mask, choice.clip_ratio, choice.limit, choice.least_db);
     return held_db - choice.least_db <= kPickToleranceDb;
 }
 

@@ -71,17 +71,20 @@ ULTRA_TEST(aCleanCopyLeavesNoResidual) {
 
 namespace {
 
-// Adds `delta` to cell (data symbol d, carrier c) of `audio`: a cosine over that symbol's body at
-// the carrier's bin (its mirror gets the conjugate). The CP is left alone; symbolCells reads the
-// body.
+// Adds `delta` to cell (data symbol d, carrier c) of `audio`: a cosine over that whole symbol at
+// the carrier's bin (its mirror gets the conjugate).
 void addToCell(const phy::OfdmGeometry& g, std::vector<float>& audio, std::size_t d, std::size_t c,
                std::complex<double> delta) {
-    const std::size_t body = (phy::kLtsSymbols + d) * phy::symbolSamples(g) + g.cp_samples;
+    // The whole symbol, its CP included (the tone is cyclic in it, as a modulated cell is), so any
+    // FFT window inside the CP reads delta: the receiver's sits defaultOfdmAdvance into it.
+    const std::size_t start = (phy::kLtsSymbols + d) * phy::symbolSamples(g);
     const auto n_fft = static_cast<double>(g.fft_size);
     const auto bin = static_cast<double>(phy::carrierBin(g, c));
-    for (std::size_t n = 0; n < g.fft_size; ++n) {
-        const double angle = 2.0 * std::numbers::pi * bin * static_cast<double>(n) / n_fft;
-        audio[body + n] +=
+    for (std::size_t n = 0; n < phy::symbolSamples(g); ++n) {
+        // Sample n of the symbol is body sample n - cp (mod the FFT size).
+        const double body_n = static_cast<double>(n) - static_cast<double>(g.cp_samples);
+        const double angle = 2.0 * std::numbers::pi * bin * body_n / n_fft;
+        audio[start + n] +=
             static_cast<float>(2.0 / n_fft * (delta * std::polar(1.0, angle)).real());
     }
 }
