@@ -5,6 +5,7 @@
 
 #include "check.hpp"
 #include "link/arq.hpp"
+#include "link/stream_piece.hpp"
 
 using namespace ultra;
 using link::ArqReceiver;
@@ -12,8 +13,10 @@ using link::ArqSender;
 
 namespace {
 
-std::vector<std::uint8_t> payloadOf(int n) {
-    return {static_cast<std::uint8_t>(n), 0xA5};
+// Frame n's piece: two bytes at stream offset 2n (ARQ carries it whole, whatever it holds).
+link::StreamPiece payloadOf(int n) {
+    return {.offset = static_cast<std::uint32_t>(2 * n),
+            .bytes = {static_cast<std::uint8_t>(n), 0xA5}};
 }
 
 wire::AckWord ackOf(const ArqReceiver& rx) {
@@ -24,7 +27,7 @@ wire::AckWord ackOf(const ArqReceiver& rx) {
 void carry(ArqSender& tx, ArqReceiver& rx, const std::vector<std::uint16_t>& burst,
            const std::set<std::uint16_t>& lost) {
     for (const std::uint16_t seq : burst)
-        if (!lost.contains(seq)) rx.receive(seq, tx.payload(seq));
+        if (!lost.contains(seq)) rx.receive(seq, tx.piece(seq));
 }
 
 }  // namespace
@@ -43,7 +46,7 @@ ULTRA_TEST(aCleanStreamIsDeliveredInOrderAndRetired) {
         ++bursts;
     }
     CHECK(bursts == 3);  // 3 + 3 + 1
-    const std::vector<std::vector<std::uint8_t>> got = rx.takeDelivered();
+    const std::vector<link::StreamPiece> got = rx.takeDelivered();
     CHECK(got.size() == 7);
     for (std::size_t n = 0; n < got.size(); ++n)
         CHECK(got[n] == payloadOf(static_cast<int>(n)));
@@ -307,7 +310,7 @@ ULTRA_TEST(onlyNewProgressSavesTheLastBurst) {
     {
         ArqSender tx = atStreak29();
         ArqReceiver rx;
-        rx.receive(1, tx.payload(1));  // a first mask bit
+        rx.receive(1, tx.piece(1));  // a first mask bit
         CHECK(tx.onAck(ackOf(rx)) && tx.burstsWithoutProgress() == 0 && !tx.failed());
     }
     {
@@ -340,7 +343,7 @@ ULTRA_TEST(aMaskBitBeyondAShrunkWindowIsProgress) {
     for (int n = 0; n < 3; ++n)
         tx.push(payloadOf(n));
     CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0, 1, 2}));
-    rx.receive(2, tx.payload(2));
+    rx.receive(2, tx.piece(2));
     tx.onNoAck();
     tx.setWindow(1);
     CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0}));
@@ -357,6 +360,6 @@ ULTRA_TEST(aMaskBitBeyondAShrunkWindowIsProgress) {
     CHECK((burst == std::vector<std::uint16_t>{1}));  // 2 is never sent again
     carry(tx, rx, burst, {});
     CHECK(tx.onAck(ackOf(rx)) && tx.done());
-    const std::vector<std::vector<std::uint8_t>> delivered = rx.takeDelivered();
+    const std::vector<link::StreamPiece> delivered = rx.takeDelivered();
     CHECK(delivered.size() == 3 && delivered[0] == payloadOf(0) && delivered[2] == payloadOf(2));
 }

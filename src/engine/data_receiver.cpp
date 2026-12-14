@@ -7,6 +7,7 @@
 
 #include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
+#include "link/stream_piece.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "wire/data_frame.hpp"
@@ -85,10 +86,13 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
         refused = !frame || frame->header.move_epoch != arq_.epoch();
         if (!refused) {
             // A duplicate is still this call's DATA at this rung.
-            (void)arq_.receive(frame->header.seq, frame->payload);
+            (void)arq_.receive(
+                frame->header.seq,
+                {.offset = frame->header.offset,
+                 .bytes = std::vector<std::uint8_t>(frame->payload.begin(), frame->payload.end())});
             outcome.evidence = true;
-            for (const std::vector<std::uint8_t>& payload : arq_.takeDelivered())
-                file_.add(payload);
+            for (const link::StreamPiece& piece : arq_.takeDelivered())
+                file_.add(piece.offset, piece.bytes);
         }
     }
     burst_.push_back(event);
@@ -148,9 +152,20 @@ rx::Expectation DataReceiver::expectation() const {
         return info.size() == block ? wire::infoBlockAccepts(info, &data)
                                     : wire::infoBlockAccepts(info, &control);
     };
-    // An OFDM call: its one rung's burst (rx's OfdmBurstExpectation, codex-cli's S1 rx; wired when
-    // it lands). The sender never steps below it, so no robust shape is expected.
-    if (!rate_) return expected;
+    // An OFDM call: its one rung's burst, headed by the anchor in the order the commander's mark
+    // names, every member under the same acceptance. The sender never steps below the rung, so no
+    // robust shape is expected (M5 S1).
+    if (!rate_) {
+        const bool mark = commander_.mark();
+        if (const std::optional<RungCode> rung = commander_.rungFor(mark))
+            expected.ofdm_burst = rx::OfdmBurstExpectation{
+                .geometry = &kDataOfdmGeometry,
+                .rung = *rung,
+                .members = dataWindow(*rung),
+                .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
+                .accepts = expected.accepts};
+        return expected;
+    }
     if (const std::optional<RungCode> up = commander_.rungFor(false))
         expected.burst = burstExpectation(*up);
     if (const std::optional<RungCode> down = commander_.rungFor(true))

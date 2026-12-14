@@ -34,7 +34,7 @@ ULTRA_TEST(aTransferAlternatesBurstsAndAcksInTheirWindows) {
         const SampleTime end = plan->not_before + kChirp + 3 * kSlot;
         const link::ReplyWindow window = turns.sent(end);
         for (const std::uint16_t seq : plan->seqs)
-            rx.receive(seq, arq.payload(seq));
+            rx.receive(seq, arq.piece(seq));
         const link::AckPlan ack = link::planAck(rx, end, kB, kNoRung, wire::DriveAdvice::Hold);
         CHECK(ack.not_before >= window.earliest && ack.not_before <= window.latest);
         CHECK(ack.not_before >= end + kA.my_deaf_after);  // A hears it
@@ -98,7 +98,7 @@ ULTRA_TEST(anUnusableWordClosesTheWindowAsAMiss) {
     const std::optional<link::BurstPlan> plan = turns.next(0);
     CHECK(plan.has_value());
     if (!plan) return;
-    rx.receive(0, arq.payload(0));
+    rx.receive(0, arq.piece(0));
     turns.sent(plan->not_before + kChirp + kSlot);
     CHECK(turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), plan->not_before + 2000000));
     CHECK(arq.done() && arq.missedAcks() == 0);
@@ -117,7 +117,7 @@ ULTRA_TEST(aCommandedRungMovesTheNextBurstAndFlipsItsMark) {
     CHECK(plan->rung == kRung2 && !plan->mark && plan->seqs.size() == 3);
     CHECK(commander.burst(0, plan->mark, kRung2) == lengthOf(kRung2));
     for (const std::uint16_t seq : plan->seqs)
-        rx.receive(seq, arq.payload(seq));
+        rx.receive(seq, arq.piece(seq));
     commander.want(kRung1);  // rate drops a rung
     turns.sent(lengthOf(kRung2));
     turns.acked(rx.ack(commander.ackRung(), wire::DriveAdvice::Hold), 1100000);
@@ -178,7 +178,7 @@ ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
         if (!e) return plan;
         if (decoded_at)
             for (const std::uint16_t seq : plan->seqs)
-                rx.receive(seq, arq.payload(seq));
+                rx.receive(seq, arq.piece(seq));
         commander.want(wish);
         const link::AckPlan ack =
             link::planAck(rx, *e, kB, commander.ackRung(), wire::DriveAdvice::Hold);
@@ -202,7 +202,7 @@ ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
     plan = turn(kRung1, kRung1);
     CHECK(plan && plan->rung == kRung1 && !plan->mark && commander.current() == kRung1);
     CHECK(commander.ackRung() == kNoRung && arq.done() && !arq.failed());
-    const std::vector<std::vector<std::uint8_t>> delivered = rx.takeDelivered();
+    const std::vector<link::StreamPiece> delivered = rx.takeDelivered();
     CHECK(delivered.size() == 1 && delivered.front() == payloadOf(7));
 }
 
@@ -265,7 +265,7 @@ ULTRA_TEST(aShrinkingCommandRefreshesFramesBeyondTheNewWindow) {
     std::optional<link::BurstPlan> plan = turns.next(0);
     if (!plan) return;
     CHECK(plan->seqs.size() == 1 && plan->seqs[0] == 0);
-    rx.receive(0, arq.payload(0));
+    rx.receive(0, arq.piece(0));
     turns.sent(lengthOf(kRung1));
     turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), 4000000);
     for (int send = 0; send < 9; ++send) {  // frame 1 at rung 1: a whole budget left
@@ -291,7 +291,7 @@ ULTRA_TEST(rungCommandsOnALongQueueStayCheap) {
         const std::optional<link::BurstPlan> plan = turns.next(0);
         if (!plan) break;
         for (const std::uint16_t seq : plan->seqs)
-            rx.receive(seq, arq.payload(seq));
+            rx.receive(seq, arq.piece(seq));
         turns.sent(lengthOf(plan->rung));
         turns.acked(rx.ack(plan->rung == kRung1 ? kRung2 : kRung1, wire::DriveAdvice::Hold), 0);
         delivered += rx.takeDelivered().size();

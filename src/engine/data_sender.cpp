@@ -6,6 +6,7 @@
 #include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
 #include "link/file_stream.hpp"
+#include "link/stream_piece.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
@@ -39,9 +40,9 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       ack_key_(wire::ackKey(wire::pairKey(setup.peer, me), setup.seq)),
       block_bytes_(dataBlockBytes(setup.first_rung)) {
     assert(setup.role == session::CallRole::Caller);
-    for (std::vector<std::uint8_t>& payload :
+    for (link::StreamPiece& piece :
          link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(block_bytes_))))
-        arq_.push(std::move(payload));
+        arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
     turns_ = std::make_unique<link::SenderTurns>(
@@ -69,9 +70,10 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes_));
     std::vector<std::uint8_t> block(block_bytes_);
     for (const std::uint16_t seq : plan->seqs) {
+        const link::StreamPiece& piece = arq_.piece(seq);
         const wire::DataHeader header{
-            .seq = seq, .epoch_rebase = false, .move_epoch = arq_.epoch()};
-        wire::packData(header, arq_.payload(seq), content);
+            .seq = seq, .offset = piece.offset, .epoch_rebase = false, .move_epoch = arq_.epoch()};
+        wire::packData(header, piece.bytes, content);
         wire::sealInfoBlock(content, data_key_, block);
         tx::TxFrame frame{.modulation = rung.modulation,
                           .air = std::vector<std::uint8_t>((code.air_bits + 7) / 8),

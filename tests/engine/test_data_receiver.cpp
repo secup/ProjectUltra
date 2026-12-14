@@ -13,6 +13,7 @@
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
 #include "link/file_stream.hpp"
+#include "link/stream_piece.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/control_tx.hpp"
 #include "wire/ack_word.hpp"
@@ -43,9 +44,10 @@ session::DataSetup answererSetup() {
 }
 
 std::vector<std::uint8_t> dataBlock(std::uint16_t seq, std::span<const std::uint8_t> payload,
-                                    std::uint8_t epoch = 0) {
+                                    std::uint8_t epoch = 0, std::uint32_t offset = 0) {
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
-    wire::packData({.seq = seq, .epoch_rebase = false, .move_epoch = epoch}, payload, content);
+    wire::packData({.seq = seq, .offset = offset, .epoch_rebase = false, .move_epoch = epoch},
+                   payload, content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, wire::dataKey(wire::pairKey(kA, kB), kSeq), block);
     return block;
@@ -78,7 +80,8 @@ rx::RxEvent rung1Event(SampleTime start, std::optional<std::vector<std::uint8_t>
 
 ULTRA_TEST(aDecodedBurstIsAnsweredFromItsEnd) {
     engine::DataReceiver receiver(answererSetup(), kB);
-    const std::vector<std::uint8_t> payload(53, 0x42);
+    const std::vector<std::uint8_t> payload(
+        wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)), 0x42);
     constexpr SampleTime kStart = 1000000;
     const engine::DataOutcome outcome =
         receiver.event(rung1Event(kStart, dataBlock(0, payload)), kLatency);
@@ -119,7 +122,8 @@ ULTRA_TEST(aBurstNothingDecodedIsStillAnswered) {
 
 ULTRA_TEST(aFrameOfAnotherEpochIsNoEvidence) {
     engine::DataReceiver receiver(answererSetup(), kB);
-    const std::vector<std::uint8_t> payload(53, 0x42);
+    const std::vector<std::uint8_t> payload(
+        wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)), 0x42);
     const engine::DataOutcome outcome =
         receiver.event(rung1Event(1000000, dataBlock(0, payload, 1)), kLatency);
     CHECK(!outcome.evidence && outcome.ack.has_value());
@@ -133,7 +137,8 @@ ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {
     CHECK(expected.accepts(dataBlock(3, payload)));
     // A data block under the control key, or a control block under the data key, fails.
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
-    wire::packData({.seq = 3, .epoch_rebase = false, .move_epoch = 0}, payload, content);
+    wire::packData({.seq = 3, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
+                   content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, wire::pairKey(kA, kB), block);
     CHECK(!expected.accepts(block));
@@ -155,11 +160,13 @@ ULTRA_TEST(theFileIsAssembledFromTheDeliveredFrames) {
     std::vector<std::uint8_t> file(150);
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = static_cast<std::uint8_t>(i);
-    const std::vector<std::vector<std::uint8_t>> payloads = link::cutFile(file, 53);
+    const std::vector<link::StreamPiece> pieces =
+        link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)));
     SampleTime start = 1000000;
-    for (std::size_t seq = payloads.size(); seq-- > 0;) {  // out of order: held, then delivered
-        (void)receiver.event(
-            rung1Event(start, dataBlock(static_cast<std::uint16_t>(seq), payloads[seq])), 0);
+    for (std::size_t seq = pieces.size(); seq-- > 0;) {  // out of order: held, then delivered
+        (void)receiver.event(rung1Event(start, dataBlock(static_cast<std::uint16_t>(seq),
+                                                         pieces[seq].bytes, 0, pieces[seq].offset)),
+                             0);
         start += 2000000;
     }
     CHECK(receiver.status() == link::FileAssembler::Status::Complete);

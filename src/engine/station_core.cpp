@@ -11,6 +11,7 @@
 
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
+#include "link/file_stream.hpp"
 #include "rx/data_shape.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
@@ -114,6 +115,7 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.deaf_after = audio::deafAfterBound(settings.keying, period);
     // The caller cannot know its peer's timing: both keep to the protocol's envelope.
     call.reply_slack = session::kMaxAnswerLateness;
+    call.data_rung = settings.data_rung;
     assert(answerLateness(settings, period) <= session::kMaxAnswerLateness);
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
@@ -339,6 +341,7 @@ bool StationCore::takeCalls(bool on) {
 }
 
 bool StationCore::sendFile(std::vector<std::uint8_t> file) {
+    if (file.size() > link::kMaxFileBytes) return false;
     return impl_->command(Command{Command::Kind::SendFile, {}, std::move(file)});
 }
 

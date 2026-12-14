@@ -40,6 +40,9 @@ struct StationSettings {
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
     std::uint64_t seed = 0;
+    // The calls' data rung until a connect-time pick exists (session::CallSettings::data_rung, M5
+    // S1-S3): both stations must be given the same one.
+    RungCode data_rung{1};
 };
 
 enum class StationEventKind : std::uint8_t {
@@ -126,7 +129,8 @@ class StationCore {
     bool hangUp();
     // Whether an incoming call is answered (StationSettings::take_calls, until changed).
     bool takeCalls(bool on);
-    // The file this station sends once its next call (as the caller) connects.
+    // The file this station sends once its next call (as the caller) connects; false for one
+    // longer than link::kMaxFileBytes (the stream offset's 24 bits) or a full command queue.
     bool sendFile(std::vector<std::uint8_t> file);
 
     // Frontend: the oldest file received whole and not yet taken (after FileReceived).
