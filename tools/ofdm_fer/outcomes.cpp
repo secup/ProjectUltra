@@ -56,11 +56,11 @@ void Outcomes::write(const OutcomePoint& point, std::span<const std::uint8_t> fr
     std::vector<char> line(512, '\0');
     for (std::size_t f = 0; f < frames.size(); ++f) {
         const int length = std::snprintf(
-            line.data(), line.size(), "%s,%u,%s,%s,%s,%s,%zu,%s,%s,%s,%s,%s,%llu,%d,%d\n",
+            line.data(), line.size(), "%s,%u,%s,%s,%s,%s,%zu,%s,%s,%s,%s,%s,%s,%llu,%d,%d\n",
             run_.c_str(), point.rung, point.geometry, point.channel.c_str(),
             point.if_filter.c_str(), point.dial_hz.c_str(), point.pilot_spacing,
             point.advance.c_str(), point.lock_error.c_str(), point.prior, point.noise,
-            point.snr_db.c_str(), static_cast<unsigned long long>(first_seed + f),
+            point.tx.c_str(), point.snr_db.c_str(), static_cast<unsigned long long>(first_seed + f),
             (frames[f] & kFrameDecoded) != 0 ? 1 : 0,
             (frames[f] & kFrameResidualRead) != 0 ? 1 : 0);
         if (length < 0 || static_cast<std::size_t>(length) >= line.size()) {

@@ -6,6 +6,11 @@
 #include <cstdlib>
 #include <set>
 
+#include "fec/codec.hpp"
+#include "tx/band_filter.hpp"
+#include "tx/ofdm_air.hpp"
+#include "tx/ofdm_peak.hpp"
+
 namespace ultra::ofdmfer {
 
 std::optional<sim::FadingProfile> profileOf(const std::string& name) {
@@ -82,6 +87,17 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return true;
     }
     if (key == "frames") return count(1, 1000000, plan.frames);
+    if (key == "frame-cells") {
+        // Whole bytes of air bits at every modulation (8 cells), up to the production frame's
+        // count: the comparison is a shorter frame, never a longer one than phy builds. 2592
+        // given is the production frame, named as the default names it (one pairing key).
+        std::uint64_t cells = 0;
+        if (!count(8, kProductionCells, cells) || cells % 8 != 0) return false;
+        plan.frame_cells = cells == kProductionCells
+                               ? std::nullopt
+                               : std::optional<std::size_t>(static_cast<std::size_t>(cells));
+        return true;
+    }
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
     if (key == "dial-hz") {
@@ -101,7 +117,26 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     return false;
 }
 
+// --tx-clip C: a clip ratio peak control supports (tx::isValid's range).
+bool readClip(const std::string& value, Plan& plan) {
+    const std::optional<double> clip = number(value);
+    if (!clip || !(*clip >= tx::kMinClipRatio && *clip <= tx::kMaxClipRatio)) return false;
+    plan.tx_clip = clip;
+    return true;
+}
+
+// With --tx-clip, the in-band filter both arms go through; false when the band is refused.
+bool readyTx(Plan& plan) {
+    if (!plan.tx_clip) return true;
+    const phy::OfdmGeometry geometry = geometryOf(plan);
+    const auto taps = tx::bandFilterTaps(tx::ofdmBand(geometry, tx::ofdmChirp(geometry)));
+    if (!taps) return false;
+    plan.tx_taps = *taps;
+    return true;
+}
+
 bool readOption(const std::string& key, const std::string& value, Plan& plan) {
+    if (key == "tx-clip") return readClip(value, plan);
     if (key == "rung") return readRungs(value, plan);
     if (key == "snr-db") {
         // Within [-60, 120] dB the noise and the signal stay far from underflow and overflow.
@@ -171,13 +206,19 @@ std::optional<Plan> planOf(int argc, char** argv) {
     const auto cp = static_cast<double>(geometryOf(plan).cp_samples);
     if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
     if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
-    // Every frame the plan asks for can be built, before any worker starts.
+    if (!readyTx(plan)) return std::nullopt;
+    // Every frame the plan asks for can be built, before any worker starts or a row is written:
+    // phy's shape and the codec's (a short frame can leave a rung too few information bits for
+    // its tail, fec::isValid).
+    const std::size_t cells = plan.frame_cells.value_or(kProductionCells);
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
         if (!phy::isValid({.geometry = geometryOf(plan),
                            .modulation = rung.modulation,
                            .pilot_spacing = spacingOf(plan, rung),
-                           .air_bits = airBitsOf(rung)}))
+                           .air_bits = airBitsOf(rung, cells)}) ||
+            !fec::isValid(
+                {.info_bits = infoBitsOf(rung, cells), .air_bits = airBitsOf(rung, cells)}))
             return std::nullopt;
     }
     return plan;
