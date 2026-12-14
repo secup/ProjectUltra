@@ -1009,6 +1009,21 @@ validated uncertainty and a paired benefit over the selected fixed window
 before adoption. Neither raw nor shrunk readings here qualify as certified
 session clock updates.
 
+Changing path weights can move the phase slope across many carriers in
+the same direction while the first and last path delays remain fixed.
+Adding a common error to every e_j cancels exactly in e_j − e_bar. Even
+a small jackknife variance can therefore accompany a large clock error.
+On 500 Hz Moderate the RMS error was 3.12 times the predicted RMS.
+The implied factor of about 9.7 in mean square describes this sample,
+not a universal variance multiplier.
+
+For M5, validate the tracker on held-out sequences with a fixed card
+ratio and evolving fades. Estimate the error shared within a frame and
+its correlation between frames before setting the measurement variance.
+Count closely spaced reads of the same fade as correlated. Check coverage
+and decoded frames against nominal timing and a certified session ratio.
+Abstain on a cycle slip.
+
 **Work and acceptance.** Use no more data than the shortest candidate
 permits. Retain the input until the decision. With P analysis symbols and
 M symbols in the longest candidate the budget becomes P + 2M FFTs plus
