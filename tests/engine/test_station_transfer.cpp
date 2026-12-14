@@ -125,16 +125,20 @@ ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
     CHECK(failed > 0 && failed < kLinkLost);
 }
 
-ULTRA_TEST(aReceiverCutOffMidFileFailsOnLinkLost) {
-    // Each end says why its transfer failed (TransferEnd): the path from A to B goes once B has
-    // part of the file. B fails on link lost 180 s after the last burst it heard; A, answered no
-    // more, fails on link lost too, its 180 s of silence over before its long bursts' sends.
+ULTRA_TEST(aCallCutBothWaysMidFileFailsOnLinkLostAtBothEnds) {
+    // Each end says why its transfer failed (TransferEnd): both paths go once B has part of the
+    // file, so nothing either sends is heard (Mac on 77a724ca: with only A's path cut, B's
+    // Disconnect reached A or met A's resend by alignment alone). Each fails on link lost 180 s
+    // after its own last evidence, a signal start before the cut; which end's came last depends
+    // on where the cut falls (A's next burst may have begun), so neither is asked to fail first.
     Station a(settingsFor("VE2ABC", 13));
     Station b(settingsFor("W1AW", 14));
     Air air{0, 51, 52};
     CHECK(a.core.sendFile(fileOf(1500, 4)));
     CHECK(a.core.call(callsignOf("W1AW")));
-    CHECK(runUntil(a, b, air, 120.0, [&] { return a.answered >= 1; }) > 0.0);
+    const double cut = runUntil(a, b, air, 120.0, [&] { return a.answered >= 1; });
+    CHECK(cut > 0.0);
+    a.deaf_to_peer = true;
     b.deaf_to_peer = true;
     CHECK(runUntil(a, b, air, 600.0, [&] {
               return b.saw(StationEventKind::TransferFailed) &&
@@ -143,7 +147,36 @@ ULTRA_TEST(aReceiverCutOffMidFileFailsOnLinkLost) {
           }) > 0.0);
     CHECK(b.failed_why == std::vector<TransferEnd>{TransferEnd::LinkLost});
     CHECK(a.failed_why == std::vector<TransferEnd>{TransferEnd::LinkLost});
-    CHECK(b.timeOf(StationEventKind::TransferFailed) < a.timeOf(StationEventKind::TransferFailed));
+    // Each end's last evidence lies within one exchange (a longest burst, its ACK and both
+    // stations' turnarounds, under 30 s) before the cut, and its timer runs out within a second
+    // of decisions after 180 s of air past it.
+    const auto cut_at = static_cast<SampleTime>(cut * 48000.0);
+    for (const Station* s : {&a, &b}) {
+        const SampleTime failed = s->timeOf(StationEventKind::TransferFailed);
+        CHECK(failed > cut_at + kLinkLost - SampleTime{30} * 48000);
+        CHECK(failed <= cut_at + kLinkLost + 48000);
+    }
+    CHECK(!b.saw(StationEventKind::FileReceived) && !a.saw(StationEventKind::FileSent));
+}
+
+ULTRA_TEST(aSenderHangingUpMidFileEndsTheReceiversTransfer) {
+    // A transfer the peer's Disconnect ends says so (PeerClosed): it used to drop with only
+    // Disconnected, which a sweep classifying on TransferEnd never saw. The sender times its
+    // Disconnect to when the receiver hears, so it arrives; its own end is its operator's.
+    Station a(settingsFor("VE2ABC", 13));
+    Station b(settingsFor("W1AW", 14));
+    Air air{0, 51, 52};
+    CHECK(a.core.sendFile(fileOf(1500, 4)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 120.0, [&] { return a.answered >= 1; }) > 0.0);
+    CHECK(a.core.hangUp());
+    CHECK(runUntil(a, b, air, 120.0, [&] {
+              return b.saw(StationEventKind::TransferFailed) &&
+                     b.saw(StationEventKind::Disconnected);
+          }) > 0.0);
+    CHECK(b.failed_why == std::vector<TransferEnd>{TransferEnd::PeerClosed});
+    CHECK(b.count(StationEventKind::TransferFailed) == 1);
+    CHECK(a.failed_why.empty());
     CHECK(!b.saw(StationEventKind::FileReceived) && !a.saw(StationEventKind::FileSent));
 }
 

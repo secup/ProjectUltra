@@ -149,7 +149,9 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     if (closingHeard(*frame, airOf(event.evidence.start), event.modulation)) return;
     calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
-    // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first.
+    // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
+    // frame that ended the call under a live transfer ends the transfer too.
+    peerEndedTransfer(at);
     dropStaleData();
     if (data_generation) noteEvidence(calls->lastPeerStart());
 }
