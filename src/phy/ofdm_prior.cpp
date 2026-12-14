@@ -4,9 +4,12 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <numbers>
 #include <span>
 #include <vector>
+
+#include "base/units.hpp"
 
 namespace ultra::phy::prior {
 
@@ -68,6 +71,48 @@ double positiveMean(const Fit& fit) {
     const double phi = std::exp(-0.5 * z * z) / std::sqrt(2.0 * kPi);
     const double cdf = 0.5 * std::erfc(-z / std::numbers::sqrt2);
     return fit.power + s * phi / cdf;
+}
+
+// The frame's observations: the LTS pair's mean (noise sigma^2 / 2) and every heard pilot and
+// spare cell divided by its known value (noise sigma^2 / |p|^2). Not yet centred (centre()).
+std::vector<Observation> observationsOf(const OfdmTables& tables, const OfdmCells& cells,
+                                        const ChannelInputs& inputs) {
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    const std::size_t symbols = cells.symbols() - kLtsSymbols;
+    std::vector<Observation> observations;
+    for (std::size_t c = 0; inputs.lts->heard && c < carriers; ++c)
+        observations.push_back({.half_symbol = 1,
+                                .carrier = c,
+                                .value = std::complex<double>(inputs.lts->channel[c]),
+                                .noise = 0.5 * inputs.noise[c]});
+    for (std::size_t s = 0; s < symbols; ++s) {
+        if (cells.heard[kLtsSymbols + s] == 0) continue;
+        for (std::size_t c = 0; c < carriers; ++c) {
+            const std::int32_t role = tables.roles[s * carriers + c];
+            if (role >= 0) continue;
+            const std::complex<double> known(
+                knownCell(tables.constellation, s, c, role == kPilotCell));
+            observations.push_back(
+                {.half_symbol = 2 * (kLtsSymbols + s),
+                 .carrier = c,
+                 .value = std::complex<double>(cells.at(kLtsSymbols + s, c)) / known,
+                 .noise = inputs.noise[c] / std::norm(known),
+                 .known_power = std::norm(known)});
+        }
+    }
+    return observations;
+}
+
+// Every observation's noise at least the cells' rounding of the frame's mean power: a noise
+// reading of 0 would leave the solve only the channel's correlation, singular to rounding.
+void floorNoise(double rounding, std::vector<Observation>& observations) {
+    double power = 0.0;
+    for (const Observation& o : observations)
+        power += std::norm(o.value);
+    const double floor =
+        observations.empty() ? 0.0 : rounding * power / static_cast<double>(observations.size());
+    for (Observation& o : observations)
+        o.noise = std::max(o.noise, floor);
 }
 
 }  // namespace
@@ -192,6 +237,30 @@ double crossPower(std::span<const Observation> observations, const Correlations&
         pairs.push_back({std::real(a.value * std::conj(b.value)), best_r, a.noise, b.noise});
     }
     return positiveMean(fittedPower(pairs, start));
+}
+
+Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs) {
+    const OfdmGeometry& g = tables.shape.geometry;
+    const double spacing_hz = carrierSpacingHz(g);
+    Prepared prepared;
+    prepared.observations = observationsOf(tables, cells, inputs);
+    floorNoise(cellRounding(g), prepared.observations);
+    prepared.r = prior::correlationsFor(inputs.prior, 2 * cells.symbols(), g.carriers,
+                                        0.5 * inputs.stride / kSampleRateHz, spacing_hz);
+    // The power from observation pairs, which no noise reading biases (prior::crossPower). The
+    // pairs across carriers need the delay out first: a first delay at the stated noise's power
+    // (0 when a reading too high makes that power 0), then the delay again at the pairs' power.
+    const auto delayAt = [&](double power) {
+        return inputs.lts->heard ? prior::meanDelay(*inputs.lts, inputs.noise, power, spacing_hz)
+                                 : 0.0;
+    };
+    const double first = prior::meanPower(prepared.observations);
+    const double first_delay = delayAt(first);
+    centre(prepared.observations, spacing_hz, first_delay);
+    prepared.power = prior::crossPower(prepared.observations, prepared.r, first);
+    prepared.mean_delay_s = delayAt(prepared.power);
+    centre(prepared.observations, spacing_hz, prepared.mean_delay_s - first_delay);
+    return prepared;
 }
 
 }  // namespace ultra::phy::prior

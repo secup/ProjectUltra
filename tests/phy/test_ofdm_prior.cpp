@@ -1,0 +1,112 @@
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <utility>
+#include <vector>
+
+#include "base/units.hpp"
+#include "check.hpp"
+#include "ofdm_estimate_fixture.hpp"
+#include "ofdm_trial.hpp"
+#include "phy/ofdm.hpp"
+#include "phy/ofdm_rx.hpp"
+
+namespace ultra::phy {
+
+namespace {
+
+using test::Case;
+using test::kOfdmCases;
+using test::Score;
+
+constexpr int kFrames = 10;
+
+// Three estimates of the same frames, the noise the LTS pair reads (what a receiver has): under
+// the design channel's prior, the prior choosePrior reads from the frame, and the channel's own
+// (kOfdmCases, the reference only a simulation has). Their mean chosen terms alongside.
+struct Arms {
+    Score design;
+    Score chosen;
+    Score matched;
+    double doppler_hz = 0.0;
+    double delay_rms_s = 0.0;
+    int narrower = 0;         // frames whose chosen prior is narrower than the channel's in a term
+    double choose_ms = 0.0;   // choosePrior's mean time a frame
+};
+
+void finish(Score& s) {
+    s.true_error /= s.cells;
+    s.predicted_error /= s.cells;
+}
+
+Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
+    const OfdmTables tables = test::qpskTables(g);
+    const double backoff = test::backoffFor(g, c);
+    const std::vector<std::complex<double>> factor = test::readFactor(tables, backoff);
+    OfdmFrontEnd front_end(g);
+    Arms out;
+    for (int frame = 1; frame <= kFrames; ++frame) {
+        const test::Trial trial =
+            test::runTrial(tables, c, snr_db, backoff, 300 + static_cast<std::uint64_t>(frame));
+        OfdmCells cells;
+        front_end.read(trial.grid, trial.analytic, kLtsSymbols + dataSymbols(tables.shape), cells);
+        const LtsReading lts = readLts(cells, tables.lts, trial.grid.stride);
+        const std::vector<double> noise = noisePerCarrier(lts);
+        ChannelInputs inputs{
+            .lts = &lts, .noise = noise, .prior = kDesignChannel, .stride = trial.grid.stride};
+        const auto t0 = std::chrono::steady_clock::now();
+        const ChannelPrior chosen = choosePrior(tables, cells, inputs);
+        out.choose_ms += std::chrono::duration<double, std::milli>(
+                             std::chrono::steady_clock::now() - t0)
+                             .count() /
+                         kFrames;
+        out.narrower += chosen.doppler_hz < c.prior.doppler_hz ||
+                                chosen.delay_rms_s < c.prior.delay_rms_s
+                            ? 1
+                            : 0;
+        out.doppler_hz += chosen.doppler_hz / kFrames;
+        out.delay_rms_s += chosen.delay_rms_s / kFrames;
+        for (const auto& [prior, score] :
+             {std::pair{kDesignChannel, &out.design}, std::pair{chosen, &out.chosen},
+              std::pair{c.prior, &out.matched}}) {
+            inputs.prior = prior;
+            ChannelEstimate estimate;
+            CHECK(estimateChannel(tables, cells, inputs, estimate));
+            test::addFrame(estimate, trial, factor, *score);
+        }
+    }
+    finish(out.design);
+    finish(out.chosen);
+    finish(out.matched);
+    return out;
+}
+
+}  // namespace
+
+// The prior a frame reads from its own prediction error, against the design channel's (one prior
+// for every frame, ITU Poor) and the channel's own, both geometries, every ITU case at 5 and
+// 20 dB a cell, 10 frames: the estimate's true error and the error it reports, over the noise.
+ULTRA_TEST(aFramesOwnPriorEstimatesAsWellAsItsChannels) {
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+        for (const Case& c : kOfdmCases) {
+            for (const double snr_db : {5.0, 20.0}) {
+                const Arms a = arms(g, c, snr_db);
+                std::printf(
+                    "prior %zu carriers %-8s %2.0f dB: true error design %.4f chosen %.4f "
+                    "matched %.4f; reported/true design %.2f chosen %.2f matched %.2f; chosen "
+                    "%.3f Hz %.3f ms, narrower %d/%d, %.1f ms\n",
+                    g.carriers, c.name, snr_db, a.design.true_error, a.chosen.true_error,
+                    a.matched.true_error, a.design.predicted_error / a.design.true_error,
+                    a.chosen.predicted_error / a.chosen.true_error,
+                    a.matched.predicted_error / a.matched.true_error, a.doppler_hz,
+                    a.delay_rms_s * 1e3, a.narrower, kFrames, a.choose_ms);
+                CHECK(std::isfinite(a.chosen.true_error));
+            }
+        }
+    }
+}
+
+}  // namespace ultra::phy

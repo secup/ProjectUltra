@@ -1,14 +1,18 @@
 #pragma once
 
 // The channel estimate's prior, read from the frame itself: its observations, the model's
-// correlations, the mean delay and the mean channel power (docs/design/phy.md, Channel estimate).
-// Internal to phy: estimateChannel and residualNoise build on it; nothing outside phy includes it.
+// correlations, the mean delay and the mean channel power, and the one-cell Wiener estimator over
+// them (docs/design/phy.md, Channel estimate). Internal to phy: estimateChannel, residualNoise and
+// choosePrior build on it; nothing outside phy includes it.
 
+#include <algorithm>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <vector>
 
+#include "dsp/cholesky.hpp"
 #include "phy/ofdm_rx.hpp"
 
 namespace ultra::phy::prior {
@@ -60,5 +64,100 @@ double meanPower(std::span<const Observation> observations);
 // biases: the pairs' fit's mean given P >= 0, so never 0 where the pairs have any spread
 // (ofdm_prior.cpp). Observations centred on the mean delay; `start` seeds the weights.
 double crossPower(std::span<const Observation> observations, const Correlations& r, double start);
+
+// One cell's Wiener estimate from the observations the model correlates most with it.
+class CellEstimator {
+   public:
+    CellEstimator(std::span<const Observation> observations, const Correlations& r, double power,
+                  std::size_t budget)
+        : observations_(observations),
+          r_(r),
+          power_(power),
+          budget_(std::min(budget, observations.size())),
+          ranked_(observations.size()) {}
+
+    // The estimate at (half_symbol, carrier) and its error variance, P - w^T P r, from every
+    // observation but `left_out` (an index; none by default).
+    double estimate(std::size_t half_symbol, std::size_t carrier, std::complex<double>& value,
+                    std::size_t left_out = kNone) {
+        value = 0.0;
+        const std::size_t n =
+            std::min(budget_, observations_.size() - (left_out < observations_.size() ? 1 : 0));
+        if (n == 0) return power_;
+        choose(half_symbol, carrier, left_out, n);
+        matrix_.assign(n * n, 0.0);
+        target_.resize(n);
+        weights_.resize(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const Observation& a = observations_[chosen_[i]];
+            for (std::size_t j = 0; j <= i; ++j) {
+                const Observation& b = observations_[chosen_[j]];
+                matrix_[i * n + j] = matrix_[j * n + i] =
+                    power_ * r_.between(a.half_symbol, a.carrier, b.half_symbol, b.carrier);
+            }
+            matrix_[i * n + i] += a.noise;
+            target_[i] = power_ * r_.between(a.half_symbol, a.carrier, half_symbol, carrier);
+            weights_[i] = target_[i];
+        }
+        dsp::solveSpd(matrix_, weights_);
+        double explained = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            value += weights_[i] * observations_[chosen_[i]].value;
+            explained += weights_[i] * target_[i];
+        }
+        return std::max(0.0, power_ - explained);
+    }
+
+    static constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+
+   private:
+    struct Ranked {
+        double correlation;
+        std::size_t index;
+    };
+
+    // The budget's most correlated observations, ties to the earlier one so every platform
+    // chooses the same set, in index order so every platform sums in the same order.
+    void choose(std::size_t half_symbol, std::size_t carrier, std::size_t left_out, std::size_t n) {
+        for (std::size_t i = 0; i < observations_.size(); ++i) {
+            const Observation& o = observations_[i];
+            ranked_[i] = {i == left_out
+                              ? -std::numeric_limits<double>::infinity()
+                              : r_.between(o.half_symbol, o.carrier, half_symbol, carrier),
+                          i};
+        }
+        const auto before = [](const Ranked& a, const Ranked& b) {
+            return a.correlation > b.correlation ||
+                   (a.correlation == b.correlation && a.index < b.index);
+        };
+        std::nth_element(ranked_.begin(), ranked_.begin() + static_cast<std::ptrdiff_t>(n),
+                         ranked_.end(), before);
+        chosen_.clear();
+        for (std::size_t i = 0; i < n; ++i)
+            chosen_.push_back(ranked_[i].index);
+        std::sort(chosen_.begin(), chosen_.end());
+    }
+
+    std::span<const Observation> observations_;
+    const Correlations& r_;
+    double power_;
+    std::size_t budget_;
+    std::vector<Ranked> ranked_;
+    std::vector<std::size_t> chosen_;
+    std::vector<double> matrix_;
+    std::vector<double> target_;
+    std::vector<double> weights_;
+};
+
+// A frame's observations ready for the estimator: floored, centred on the mean delay, with the
+// prior's power and the model's correlations.
+struct Prepared {
+    std::vector<Observation> observations;
+    double power = 0.0;
+    double mean_delay_s = 0.0;
+    Correlations r;
+};
+
+Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs);
 
 }  // namespace ultra::phy::prior

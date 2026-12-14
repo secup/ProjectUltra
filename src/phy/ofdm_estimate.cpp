@@ -1,15 +1,15 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <numbers>
+#include <numeric>
 #include <span>
 #include <vector>
 
 #include "base/units.hpp"
-#include "dsp/cholesky.hpp"
 #include "phy/ofdm_prior.hpp"
 #include "phy/ofdm_rx.hpp"
 
@@ -17,171 +17,12 @@ namespace ultra::phy {
 
 namespace {
 
-using prior::centre;
+using prior::CellEstimator;
 using prior::centring;
-using prior::Correlations;
 using prior::Observation;
+using prior::Prepared;
+using prior::prepare;
 
-
-// The frame's observations: the LTS pair's mean (noise sigma^2 / 2) and every heard pilot and
-// spare cell divided by its known value (noise sigma^2 / |p|^2). Not yet centred (centre()).
-std::vector<Observation> observationsOf(const OfdmTables& tables, const OfdmCells& cells,
-                                        const ChannelInputs& inputs) {
-    const std::size_t carriers = tables.shape.geometry.carriers;
-    const std::size_t symbols = cells.symbols() - kLtsSymbols;
-    std::vector<Observation> observations;
-    for (std::size_t c = 0; inputs.lts->heard && c < carriers; ++c)
-        observations.push_back({.half_symbol = 1,
-                                .carrier = c,
-                                .value = std::complex<double>(inputs.lts->channel[c]),
-                                .noise = 0.5 * inputs.noise[c]});
-    for (std::size_t s = 0; s < symbols; ++s) {
-        if (cells.heard[kLtsSymbols + s] == 0) continue;
-        for (std::size_t c = 0; c < carriers; ++c) {
-            const std::int32_t role = tables.roles[s * carriers + c];
-            if (role >= 0) continue;
-            const std::complex<double> known(
-                knownCell(tables.constellation, s, c, role == kPilotCell));
-            observations.push_back(
-                {.half_symbol = 2 * (kLtsSymbols + s),
-                 .carrier = c,
-                 .value = std::complex<double>(cells.at(kLtsSymbols + s, c)) / known,
-                 .noise = inputs.noise[c] / std::norm(known),
-                 .known_power = std::norm(known)});
-        }
-    }
-    return observations;
-}
-
-// Every observation's noise at least the cells' rounding of the frame's mean power: a noise
-// reading of 0 would leave the solve only the channel's correlation, singular to rounding.
-void floorNoise(double rounding, std::vector<Observation>& observations) {
-    double power = 0.0;
-    for (const Observation& o : observations)
-        power += std::norm(o.value);
-    const double floor =
-        observations.empty() ? 0.0 : rounding * power / static_cast<double>(observations.size());
-    for (Observation& o : observations)
-        o.noise = std::max(o.noise, floor);
-}
-
-
-// One cell's Wiener estimate from the observations the model correlates most with it.
-class CellEstimator {
-   public:
-    CellEstimator(std::span<const Observation> observations, const Correlations& r, double power,
-                  std::size_t budget)
-        : observations_(observations),
-          r_(r),
-          power_(power),
-          budget_(std::min(budget, observations.size())),
-          ranked_(observations.size()) {}
-
-    // The estimate at (half_symbol, carrier) and its error variance, P - w^T P r, from every
-    // observation but `left_out` (an index; none by default).
-    double estimate(std::size_t half_symbol, std::size_t carrier, std::complex<double>& value,
-                    std::size_t left_out = kNone) {
-        value = 0.0;
-        const std::size_t n =
-            std::min(budget_, observations_.size() - (left_out < observations_.size() ? 1 : 0));
-        if (n == 0) return power_;
-        choose(half_symbol, carrier, left_out, n);
-        matrix_.assign(n * n, 0.0);
-        target_.resize(n);
-        weights_.resize(n);
-        for (std::size_t i = 0; i < n; ++i) {
-            const Observation& a = observations_[chosen_[i]];
-            for (std::size_t j = 0; j <= i; ++j) {
-                const Observation& b = observations_[chosen_[j]];
-                matrix_[i * n + j] = matrix_[j * n + i] =
-                    power_ * r_.between(a.half_symbol, a.carrier, b.half_symbol, b.carrier);
-            }
-            matrix_[i * n + i] += a.noise;
-            target_[i] = power_ * r_.between(a.half_symbol, a.carrier, half_symbol, carrier);
-            weights_[i] = target_[i];
-        }
-        dsp::solveSpd(matrix_, weights_);
-        double explained = 0.0;
-        for (std::size_t i = 0; i < n; ++i) {
-            value += weights_[i] * observations_[chosen_[i]].value;
-            explained += weights_[i] * target_[i];
-        }
-        return std::max(0.0, power_ - explained);
-    }
-
-    static constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
-
-   private:
-    struct Ranked {
-        double correlation;
-        std::size_t index;
-    };
-
-    // The budget's most correlated observations, ties to the earlier one so every platform
-    // chooses the same set, in index order so every platform sums in the same order.
-    void choose(std::size_t half_symbol, std::size_t carrier, std::size_t left_out, std::size_t n) {
-        for (std::size_t i = 0; i < observations_.size(); ++i) {
-            const Observation& o = observations_[i];
-            ranked_[i] = {i == left_out
-                              ? -std::numeric_limits<double>::infinity()
-                              : r_.between(o.half_symbol, o.carrier, half_symbol, carrier),
-                          i};
-        }
-        const auto before = [](const Ranked& a, const Ranked& b) {
-            return a.correlation > b.correlation ||
-                   (a.correlation == b.correlation && a.index < b.index);
-        };
-        std::nth_element(ranked_.begin(), ranked_.begin() + static_cast<std::ptrdiff_t>(n),
-                         ranked_.end(), before);
-        chosen_.clear();
-        for (std::size_t i = 0; i < n; ++i)
-            chosen_.push_back(ranked_[i].index);
-        std::sort(chosen_.begin(), chosen_.end());
-    }
-
-    std::span<const Observation> observations_;
-    const Correlations& r_;
-    double power_;
-    std::size_t budget_;
-    std::vector<Ranked> ranked_;
-    std::vector<std::size_t> chosen_;
-    std::vector<double> matrix_;
-    std::vector<double> target_;
-    std::vector<double> weights_;
-};
-
-// A frame's observations ready for the estimator: floored, centred on the mean delay, with the
-// prior's power and the model's correlations.
-struct Prepared {
-    std::vector<Observation> observations;
-    double power = 0.0;
-    double mean_delay_s = 0.0;
-    Correlations r;
-};
-
-Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs) {
-    const OfdmGeometry& g = tables.shape.geometry;
-    const double spacing_hz = carrierSpacingHz(g);
-    Prepared prepared;
-    prepared.observations = observationsOf(tables, cells, inputs);
-    floorNoise(cellRounding(g), prepared.observations);
-    prepared.r = prior::correlationsFor(inputs.prior, 2 * cells.symbols(), g.carriers,
-                                        0.5 * inputs.stride / kSampleRateHz, spacing_hz);
-    // The power from observation pairs, which no noise reading biases (prior::crossPower). The
-    // pairs across carriers need the delay out first: a first delay at the stated noise's power
-    // (0 when a reading too high makes that power 0), then the delay again at the pairs' power.
-    const auto delayAt = [&](double power) {
-        return inputs.lts->heard ? prior::meanDelay(*inputs.lts, inputs.noise, power, spacing_hz)
-                                 : 0.0;
-    };
-    const double first = prior::meanPower(prepared.observations);
-    const double first_delay = delayAt(first);
-    centre(prepared.observations, spacing_hz, first_delay);
-    prepared.power = prior::crossPower(prepared.observations, prepared.r, first);
-    prepared.mean_delay_s = delayAt(prepared.power);
-    centre(prepared.observations, spacing_hz, prepared.mean_delay_s - first_delay);
-    return prepared;
-}
 
 }  // namespace
 
@@ -295,6 +136,95 @@ std::vector<std::vector<double>> residualTrace(const OfdmTables& tables, const O
         weights = trace.back();
     }
     return trace;
+}
+
+namespace {
+
+// A prior's leave-one-out prediction errors over the frame: each pilot and spare cell of the data
+// symbols predicted from every other observation, its residual's power over its noise, in the
+// observations' order (the same cells under every prior).
+std::vector<double> predictionErrors(const OfdmTables& tables, const OfdmCells& cells,
+                                     const ChannelInputs& inputs) {
+    const Prepared prepared = prepare(tables, cells, inputs);
+    CellEstimator cell(prepared.observations, prepared.r, prepared.power, inputs.observations);
+    std::vector<double> errors;
+    for (std::size_t i = 0; i < prepared.observations.size(); ++i) {
+        const Observation& o = prepared.observations[i];
+        if (o.half_symbol < 2 * kLtsSymbols) continue;  // the LTS pair's mean: not a data symbol
+        std::complex<double> value;
+        cell.estimate(o.half_symbol, o.carrier, value, i);
+        errors.push_back(o.noise > 0.0 ? std::norm(o.value - value) / o.noise : 0.0);
+    }
+    return errors;
+}
+
+// The ladder's steps, wide to narrow: the design channel's term doubled, then halved three times.
+constexpr std::array<double, 5> kPriorScales{2.0, 1.0, 0.5, 0.25, 0.125};
+constexpr std::size_t kDesignStep = 1;  // the design channel's own term
+
+// How far `a`'s errors sum above `b`'s, in standard errors of the paired difference (cell by
+// cell, so the noise both priors see cancels); 0 where they do not differ at all.
+double excessInErrors(std::span<const double> a, std::span<const double> b) {
+    const auto n = static_cast<double>(a.size());
+    double sum = 0.0;
+    double squares = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const double d = a[i] - b[i];
+        sum += d;
+        squares += d * d;
+    }
+    if (n < 2.0) return 0.0;
+    const double variance = (squares - sum * sum / n) / (n - 1.0);
+    const double error = std::sqrt(std::max(0.0, variance) * n);
+    return error > 0.0 ? sum / error : (sum > 0.0 ? std::numeric_limits<double>::infinity() : 0.0);
+}
+
+// The scale of one of the prior's two terms, the other held at `base`. Narrower than the design
+// channel's: the widest step whose prediction errors sum at most one standard error above the
+// least (Breiman's one-standard-error rule); the least alone favours whichever narrow step drew
+// lucky residuals, and a prior narrower than the channel underprices the estimate's error and
+// loses the fade. Wider: only where its errors sum more than one standard error below the design
+// channel's (ITU Poor took the doubled Doppler on a tie and estimated 5 % worse).
+double bestScale(const OfdmTables& tables, const OfdmCells& cells, ChannelInputs inputs,
+                 ChannelPrior base, bool doppler) {
+    std::vector<std::vector<double>> errors;
+    std::vector<double> sums;
+    for (const double scale : kPriorScales) {
+        inputs.prior = base;
+        (doppler ? inputs.prior.doppler_hz : inputs.prior.delay_rms_s) *= scale;
+        errors.push_back(channelInputsFit(tables, cells, inputs)
+                             ? predictionErrors(tables, cells, inputs)
+                             : std::vector<double>{});
+        sums.push_back(errors.back().empty() ? std::numeric_limits<double>::infinity()
+                                             : std::accumulate(errors.back().begin(),
+                                                               errors.back().end(), 0.0));
+    }
+    const auto least =
+        static_cast<std::size_t>(std::min_element(sums.begin(), sums.end()) - sums.begin());
+    const auto comparable = [&](std::size_t i, std::size_t j) {
+        return !errors[i].empty() && errors[i].size() == errors[j].size();
+    };
+    if (!std::isfinite(sums[least]) || !comparable(kDesignStep, kDesignStep)) return 1.0;
+    if (least < kDesignStep)
+        return comparable(least, kDesignStep) &&
+                       excessInErrors(errors[kDesignStep], errors[least]) > 1.0
+                   ? kPriorScales[least]
+                   : 1.0;
+    for (std::size_t i = kDesignStep; i < least; ++i)
+        if (comparable(i, least) && excessInErrors(errors[i], errors[least]) <= 1.0)
+            return kPriorScales[i];
+    return kPriorScales[least];
+}
+
+}  // namespace
+
+ChannelPrior choosePrior(const OfdmTables& tables, const OfdmCells& cells,
+                         const ChannelInputs& inputs) {
+    if (!channelInputsFit(tables, cells, inputs)) return kDesignChannel;
+    ChannelPrior chosen = kDesignChannel;
+    chosen.delay_rms_s *= bestScale(tables, cells, inputs, chosen, false);
+    chosen.doppler_hz *= bestScale(tables, cells, inputs, chosen, true);
+    return chosen;
 }
 
 bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
