@@ -209,6 +209,210 @@ at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
 
 ## Open
 
+### First arrival for OFDM (proposal, no receiver change)
+
+**What failed.** On ITU Good, rung 13 wideband, the acquired 50% FER point was
+0.763 dB above the handed one in UpDown and 0.777 dB in DownUp. The one-sided
+95% paired bootstrap upper bounds were 1.132 and 1.190 dB (target 0.5). This is
+a three-level smoke test. At 27 dB PEP the handed arm decoded 109/200 and each
+acquired arm 97/200. Each order had 13 handed-only and one acquired-only.
+Re-read those *same* recordings with the four combinations of start and CFO.
+All 28 verdicts followed the start, whichever CFO was used. The orders share
+fades. These are 28 comparisons on 15 seeds.
+
+**Reproduction.** Windows Release, `sync_cost` on `849be4a1` with TX from
+`48c357fe`. The split trial build `ba5f9911` reproduced all outcome fields
+for these 15 seeds in both orders at 27 dB.
+Run both orders with `--rung 13 --fading good --seed 2001 --frames 200`,
+`--dial-hz 7.3 --clock-ppm 0 --tx-clip 2.1,4`, wide at 22, 27, 32 dB PEP and
+narrow at 13, 18, 23.
+The attribution below uses the middle level of each. No truth enters acquisition.
+
+**Which path contributed at the chosen peak?** Good has taps at 0 and L = 24 samples.
+For each seed, after each `sim::Path::step`, take its complex responses A at DC
+and B at fs/(2L). The two gains are (A+B)/2 and (A−B)/2 including normalization.
+Multiply each by its own delayed analytic sample and the common dial phasor.
+At unit peak the real sum agreed with the simulated path output within `1e-6`.
+For each sweep and tap record two different powers.
+
+1. P is mean squared gain over that tap's sweep, shifting the limits by its delay.
+2. C is squared correlation magnitude of that tap alone, through the detector's
+   band filter and template, at the **selected** integer lag. Recover that lag from
+   the fractional detected start plus the sweep's nominal offset and ∓fs times
+   detected CFO divided by sweep rate (minus for up), rounded to nearest sample.
+   F or L denotes which contribution was larger, first or late, in transmission order.
+   The actual correlation adds complex amplitudes. The two C values do not add to
+   its power. Dominance describes a selected peak. It cannot prove resolution.
+
+| Geometry, order | Larger P, FF / mixed / LL | Larger C, FF / mixed / LL | C both late when P both late | C both late otherwise |
+| --- | ---: | ---: | ---: | ---: |
+| Wide UpDown | 92 / 8 / 100 | 136 / 19 / 45 | 45/100 | 0/100 |
+| Wide DownUp | 92 / 8 / 100 | 137 / 14 / 49 | 48/100 | 1/100 |
+| 500 Hz UpDown | 83 / 30 / 87 | 84 / 37 / 79 | 78/87 | 1/113 |
+| 500 Hz DownUp | 83 / 30 / 87 | 84 / 33 / 83 | 80/87 | 3/113 |
+
+The 26 wideband losses split as follows. Here C also agreed on each sweep
+with the nearer of 0 and 24 after the true dial shift was removed.
+
+| C | UpDown seeds | DownUp seeds | Start error, samples | P both late |
+| --- | --- | --- | ---: | ---: |
+| LL | 2025, 2041, 2045, 2063, 2097, 2153 | 2025, 2041, 2045, 2097, 2107, 2130, 2153, 2162 | +18.03 to +23.23 | 13/14 |
+| Mixed | 2081, 2087, 2102, 2130, 2162 | 2081, 2087, 2102 | +10.50 to +16.69 | 4/8 |
+| FF | 2137, 2157 | 2137, 2157 | +1.75 to +5.07 | 2/4 |
+
+Only the 14 LL losses are clear targets for replacing a late lock. The eight mixed
+cases need evidence for the same arrival on both sweeps. In seed 2102 UpDown
+the two peak errors were +22.36 and +1.78. Their midpoint does not locate a
+third tap. Even with the first contribution dominant, the four FF losses remain
+a window-margin problem. Both wins were seed 2099, about 1.4 samples early.
+For a CP of C samples and delay span D the clean start error at zero advance
+is in [D−C, 0]. At the wideband design delay D = C = 96 there is no slack.
+Good leaves 72 early samples but still no late slack. Neither moving the window
+nor lengthening the CP follows from these observations alone.
+
+**Scope.** Preserve acquisition, order, strength, raw CFO, report lag and
+the chirp meter's coordinate. The tracker already takes the earliest *qualified
+local maximum* in each sweep. A weak arrival can fail that test or share a lobe.
+Once a pair wins, try a separate timing correction for OFDM on the decode
+thread. Never repeat acquisition on a refusal or search on the audio callback.
+
+**Protect the FFT window first.** Work in receive samples. Let C be the CP,
+τ the fitted span from first to last path and e the old window start relative
+to the fitted first arrival, including the existing advance. Moving d samples
+earlier is clean under that fit exactly when `τ − C ≤ e − d ≤ 0`. The last
+path must have entered the CP and the first must still be in the symbol.
+Require both this interval and a hard cap of C−τ on the size of the move.
+
+```
+max(0, e) ≤ d ≤ min(C − τ, e + C − τ)
+```
+
+Use the intersection over credible fits. Abstain on an empty interval or
+an uncertified move, including after rounding. A correctly timed single path
+at zero advance tolerates a false early move up to C. With 48 samples of
+advance it tolerates only C−48. This protects the window under the assumed
+timing and span. A wrong first arrival, a missed later path or a clock error
+can still defeat it. With 96 samples of span and CP there is no room to move.
+
+Require separation of at least one resolution cell, fs/B samples for swept
+bandwidth B. This is the first zero of the ideal compressed pulse. Good's
+24 samples exceed the wide cell of 20 but fall below the narrow cell of 96.
+An accurate fit on narrow Good therefore abstains. Test false resolutions too.
+
+**Pair the same physical path.** Remove the nominal spacing from the second
+sweep's lag, accounting for known clock stretch once. For sweep rate k in Hz/s,
+a path at delay t and offset f has up and down lags approximately
+`u = t − fs f/k` and `v = t + fs f/k`. Recover t from their midpoint and f
+from `(v−u) k/(2 fs)`. Retain the cold-clock residual when the ratio is unknown.
+Doppler changing between sweeps adds `fs (f_down−f_up)/(2k)` to the midpoint.
+
+For two paths of separation h and differential Doppler p in lag samples,
+the later path's offsets from the earlier are h−p on up and h+p on down.
+Anchor on the two winning lags. Try all four assignments of those lags to
+the two paths. In a mixed assignment reconstruct the missing early peak on
+one sweep and the missing late peak on the other **before** taking either
+midpoint. Permit independent complex gains on each sweep. Require the same
+early arrival on both. Abstain on a fade, ambiguous assignments, ill-conditioned
+fit or an offset difference outside the design spread. Do not use the mixed
+winner's biased CFO to reject both paths.
+
+**Fit and cost.** Save the complex correlations before normalization. These
+are the inner products for shifted templates. The lag approximation is exact
+only for the phase of a linear sweep away from its ends. Precompute the finite
+ramped and filtered responses and Gram matrices per geometry. In white noise
+the covariance between matched outputs is the autocorrelation of the effective
+template at the lag difference. Include the analytic band filter in that noise
+operator, and distinguish it from the response to the transmitted waveform.
+Use the supported noise subspace and a fixed rank cutoff. Precompute the
+double-precision factors offline. No per-pair factorization of audio samples.
+
+Project out the later path before judging the earlier one. For two normalized
+columns of inner product μ, projection leaves a fraction 1−|μ|² of early
+power and cancels an exactly modelled later path including its sidelobes.
+For a rectangular sweep `|μ| ≈ |sinc(B h/fs)|`, with sinc(x) = sin(πx)/(πx).
+On Good the ideal values are 0.156 wide and 0.900 narrow, noise penalties of
+1.025 and 5.28 in power. Use the actual Gram matrix in the experiment.
+Broadening the main lobe by tapering could impair separation.
+
+A bounded implementation to benchmark uses this arithmetic budget per winner.
+
+- Sample h from one cell to C inclusive and p over ±fs/k samples (1 Hz,
+  Poor's spread). Use quarter-cell spacing or finer, including both endpoints.
+  With equal intervals rounded up in count this gives at most 17 × 5 wide or
+  5 × 9 narrow. Four assignments give K = 340 or 180 coarse hypotheses.
+  This is a design search range. Gaussian Doppler has no hard edge.
+- Screen both sweeps by two-column projection with stored coefficients.
+  Budget 128 real operations per hypothesis. A complex multiply-add takes
+  eight, so four such products and two squared magnitudes per sweep fit.
+  Keep up to four distinct fits for fractional refinement and validation.
+  Abstain on unresolved contenders. A coarse cell alone cannot certify timing.
+- Cap refinement at eight evaluations per fit. For each sweep use eight complex
+  lag samples, 16 real coordinates. A precomputed 16 by 16 whitening transform
+  and eight real projections cost at most 768 real operations per sweep
+  (24 dot products of length 16, two operations per term).
+  Allow 2048 real operations per evaluation including residual sums and
+  comparisons with tabulated thresholds. Thus the proposed inner loops cost
+  at most `340 × 128 + 32 × 2048 = 109056` real operations per pair. This is
+  a design cap. Measure actual work including indexing, selection and copying.
+- A ring holding both complex float outputs from the first candidate to decision
+  with two 240-sample margins costs at most
+  `16 × (reportLag() − correlator.lag() + 481)` bytes per geometry. Bound table
+  and queue storage separately. Abstain on unavailable lags, queue overflow,
+  exhausted search or unsupported fits. Measure worst work per push and pair.
+
+**False splits.** Target α = 0.01 per detected pair. Keep the existing sweep threshold
+of one per hour. Only noise-only exposure uses hours.
+
+- For a fixed lag set, whiten the real observations. A fixed one-path response
+  of arbitrary complex gain plus Gaussian noise of unknown scale gives the
+  null subspace of rank r. Add q independent dimensions for the other path.
+  With N supported coordinates and residual powers R0 and R1 before and after,
+  `((R0−R1)/q) / (R1/(N−r−q))` has a central F law with q and N−r−q degrees
+  of freedom under that null. Use orthogonal projections. Abstain on silence,
+  zero rank gain, insufficient residual dimension or a singular noise estimate.
+- Require evidence against either path alone on each sweep. Taking the largest
+  tail probability needs no independence. For H predeclared alternatives within
+  a pair require a tail at most α/H. Count *all* possible refinements of each
+  coarse hypothesis in H, including fractional and clock variants, even if
+  screened out. For fixed valid tests the union bound gives α. Neither fitting
+  nuisance parameters nor conditioning on a winner from these same samples is
+  covered automatically. Calibrate the entire selection on independent data
+  and verify on fresh detections before claiming a conditional rate.
+- High-SNR model mismatch is the main risk. Time variation within a one-second
+  sweep (Moderate 0.5 Hz, Poor 1 Hz), filter error and clock stretch can leave
+  signal-scaled residuals. If the extra column explains that residual down to
+  noise, rejection tends to certainty. If both residuals scale, the ratio can
+  instead saturate above threshold. Neither is controlled by α. Keep the cap
+  and resolution floor even with very strong statistical evidence.
+
+**Decision experiment.** Freeze the search and thresholds before held-out
+runs. For single-path controls report false corrections per winning pair and
+per true chirp, misses and harmful moves separately. Include 30 and 40 dB PEP
+single-path fading at both Moderate and Poor Doppler spreads, both orders and
+geometries. With zero events in n independent trials the exact one-sided 95%
+upper probability is `1 − 0.05^(1/n)`. At least 299 such trials are needed
+for 1%. Measure noise-only false corrections per hour separately.
+
+Exercise fractional offsets, the full dial range, ±200 ppm, deep fades,
+stronger echoes, path swaps, narrow filtering and tones. Remove the cap and
+the separation guard in separate mutants. Plant high-SNR false fits at the
+boundaries and require each mutant to expose the corresponding false move.
+Report their natural rates too. Paired AWGN and robust replays must preserve
+detections, order, CFO, meter, deadlines and decoded blocks.
+
+On Good, Moderate and Poor record both raw and corrected signed first-path
+error, quantiles, CP overruns, rejected corrections and both paths' sweep
+powers. Include every transmission, with misses separate. Repeat the wideband
+rung 13 paired sweep through the crossing on fresh seeds with the integrated
+TX and RX. Use at least 200 frames per level, refine around 50%, preserve
+unbracketed bootstrap draws and require the one-sided 95% shift bound at or
+below +0.5 dB on Good and Moderate. Report Poor and the handed 10% FER point.
+If late errors on the first path still dominate, compare fixed advance and
+longer CP separately on the same profiles, accounting for airtime. No change
+to either is part of this proposal.
+
+### Other open items
+
 - **16-FSK payload makes chirps.** 16-FSK puts one tone at a time on the air, and a run of
   symbols can follow a sweep closely enough to pass the threshold, which is set for noise. Through
   the detector, a two-burst transmission (three DQPSK members, then two 16-FSK R1/2 members) at
