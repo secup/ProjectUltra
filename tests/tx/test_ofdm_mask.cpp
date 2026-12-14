@@ -207,7 +207,9 @@ JoinReading joinOnce(const BuiltFrame& built, Pair pair, std::span<const float> 
 // reaches it. At CP 128 and wide T 100 no wideband frame here is cut; the 500 Hz sweep is (QAM32
 // seed 1 at C 1.2: 17 samples), and is required to be, so the secant path stays exercised. Its
 // in-band cost is printed, not bounded: the rule prices it (ClipEffect is read after the limit).
+// A debug or sanitizer build limits seed 1 alone: every modulation and pair, the junction case too.
 ULTRA_TEST(theFinalLimitHoldsThePepInsideTheBand) {
+    const std::uint64_t seeds = test::kMeasuringBuild ? 3 : 1;
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
         CHECK(taps.has_value());
@@ -216,7 +218,7 @@ ULTRA_TEST(theFinalLimitHoldsThePepInsideTheBand) {
         for (const Modulation m : {Modulation::Qpsk, Modulation::Psk8, Modulation::Qam16,
                                    Modulation::Qam32, Modulation::Qam64}) {
             const BuiltFrame built = builtFrame(g, m);
-            for (std::uint64_t seed = 1; seed <= 3; ++seed) {
+            for (std::uint64_t seed = 1; seed <= seeds; ++seed) {
                 std::uint64_t state = seed;
                 std::vector<float> reference;
                 phy::ofdmModulate(built.tables, seededAir(built.air.size(), state), 0.1, reference);
@@ -236,8 +238,10 @@ ULTRA_TEST(theFinalLimitHoldsThePepInsideTheBand) {
 
 // The local peak read limitEnvelope's runs use (localEnvelopePeak) against the full transform's
 // (envelopePeak), on seeded key-downs of every modulation, a hard and a gentle clip, limited and
-// not, both geometries: never more than 1e-3 apart, relative. Measured: printed.
+// not, both geometries: never more than 1e-3 apart, relative. Measured: printed. A debug or
+// sanitizer build reads seed 1 alone.
 ULTRA_TEST(theLocalPeakReadMatchesTheTransform) {
+    const std::uint64_t seeds = test::kMeasuringBuild ? 2 : 1;
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
         CHECK(taps.has_value());
@@ -246,7 +250,7 @@ ULTRA_TEST(theLocalPeakReadMatchesTheTransform) {
         for (const Modulation m : {Modulation::Qpsk, Modulation::Psk8, Modulation::Qam16,
                                    Modulation::Qam32, Modulation::Qam64}) {
             const BuiltFrame built = builtFrame(g, m);
-            for (std::uint64_t seed = 1; seed <= 2; ++seed) {
+            for (std::uint64_t seed = 1; seed <= seeds; ++seed) {
                 std::uint64_t state = seed;
                 worst = std::max(worst,
                                  localPeakError(built, seededAir(built.air.size(), state), *taps));
