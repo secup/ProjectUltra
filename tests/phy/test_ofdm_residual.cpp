@@ -154,8 +154,9 @@ namespace ultra::phy {
 // The residuals' coverage on a real frame (AWGN, 20 dB): every data symbol heard gives every
 // carrier several residuals (uncovered 0); one heard gives one to the carriers with a pilot or
 // spare cell there and none to the rest, which keep the LTS reading exactly; none heard leaves
-// every carrier its LTS reading. Never empty, never below the LTS reading. The coverage reads
-// Full, Partial and None (a frame read as with the LTS alone); an empty reading reads None.
+// every carrier its LTS reading. Never empty, every reading finite and above 0 (a covered carrier
+// pools its residuals with the LTS reading, so it may read below it). The coverage reads Full,
+// Partial and None (a frame read as with the LTS alone); an empty reading reads None.
 ULTRA_TEST(aCarrierWithoutResidualsKeepsTheLtsReading) {
     const Case& c = kOfdmCases[0];
     const OfdmTables tables = qpskTables(kWideOfdm);
@@ -188,7 +189,7 @@ ULTRA_TEST(aCarrierWithoutResidualsKeepsTheLtsReading) {
                            : heard == 1 ? ResidualCoverage::Partial
                                         : ResidualCoverage::Full));
         for (std::size_t k = 0; k < carriers; ++k) {
-            CHECK(std::isfinite(r.noise[k]) && r.noise[k] >= noise[k]);
+            CHECK(std::isfinite(r.noise[k]) && r.noise[k] > 0.0);
             const bool covered = heard > 1 || (heard == 1 && tables.roles[k] < 0);
             if (!covered) CHECK(r.noise[k] == noise[k]);
         }
@@ -272,9 +273,11 @@ ULTRA_TEST(theResidualsReadACarrierOfQrm) {
 // between two readings for good. Wideband QPSK, one data symbol (102 bits), the LTS reading a
 // channel of 2 on the pilot carriers and noise 0.01 everywhere, the pilots received as 0, a prior
 // of no Doppler and 1 ms, the estimate's observations 1: the pilot carriers read 3.96 in the first
-// pass (weighted as clean, every pilot contradicts its neighbours), then the floor 0.01 (weighted
-// as noisy, the prediction's own error variance absorbs the residual), and so on. The reading is
-// the last pass: 3.96 at kResidualPasses = 3.
+// pass (weighted as clean, every pilot contradicts its neighbours: significantly above the LTS
+// reading, the residuals'), then the LTS reading 0.01 (weighted as noisy, the prediction's own
+// error variance absorbs the residual: significantly below it), and so on. The reading is the last
+// pass: 3.96 at kResidualPasses = 3 (3.9568 with the power from pairs; 3.9628 from each
+// observation's power less its noise).
 ULTRA_TEST(aConstructedFrameAlternatesForGood) {
     const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
                                           .modulation = Modulation::Qpsk,
@@ -309,7 +312,7 @@ ULTRA_TEST(aConstructedFrameAlternatesForGood) {
     for (std::size_t pass = 2; pass < trace.size(); ++pass)
         CHECK(trace[pass] == trace[pass - 2]);
     for (const std::size_t k : pilots) {
-        CHECK(std::abs(trace[0][k] - 3.9628) < 1e-3);
+        CHECK(std::abs(trace[0][k] - 3.9568) < 1e-3);
         CHECK(trace[1][k] == 0.01);
     }
     CHECK(residualNoise(tables, cells, inputs).noise == trace[kResidualPasses - 1]);
