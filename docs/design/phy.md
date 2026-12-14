@@ -951,10 +951,12 @@ CP 128 (shift, from the unrounded crossings):
 | 64QAM R3/4 | 15.86 -> 15.77 (-0.08) | 16.34 -> 15.99 (-0.35) | 18.57 -> 18.58 (+0.01) | 24.06 -> 24.08 (+0.02) | 18.66 -> 18.52 (-0.14) | 22.67 -> 22.46 (-0.20) |
 
 - **Sensitivity unchanged where this arm can see it:** 50 of the 60 shifts lie within 0.1 dB;
-  of the other ten, nine are gains (eight at the 10 % point, up to -0.35 on AWGN 64QAM R3/4,
-  where the CP 96 window at the body took the filter chain's boundary leak, -28.6 dB at advance
-  0 against -36.6 at 24, codex-cli's exact second moments) and one a loss, +0.12 (Moderate QPSK
-  R2/3 at 50 %, the grid without a paired extension). The arm is handed timing at nominal stride with no
+  of the other ten, nine are gains (eight at the 10 % point, up to -0.35 on AWGN 64QAM R3/4) and
+  one a loss, +0.12 (Moderate QPSK R2/3 at 50 %, the grid without a paired extension). Each is
+  interpolated on a 0.5 dB grid, a measured estimate: the -0.35 sits next to a CP 128 point of
+  365/400 decoded, five frames from the 10 % count. That it comes from the filter chain's
+  boundary leak (-28.6 dB at advance 0, -36.6 at 24, codex-cli's exact second moments) is a
+  plausible cause, not one this arm isolates. The arm is handed timing at nominal stride with no
   clock offset, on channels whose spread is under the design delay: the CP 128 study's gains
   (ITU Poor, a card's clock walk, an IF) are outside it, and are that study's to state.
 - **The airtime is the cost:** a symbol of 1,152 samples against 1,120 lasts 2.86 % longer, so
