@@ -329,9 +329,11 @@ LtsReading worseOf(const LtsReading& a, const LtsReading& b) {
 
 // The worst LtsReading over every OFDM rung at its held (C, L), on four design-length frames a rung
 // (kFrameDataCells, the rung's own shape): Codex's matched-prefix air, the short fixture's 300
-// bytes ("lts") then a second SplitMix64 stream, so the numbers pair with Codex's.
+// bytes ("lts") then a second SplitMix64 stream, so the numbers pair with Codex's. A debug or
+// sanitizer build reads the first frame of every rung.
 LtsReading worstLtsReading(const phy::OfdmGeometry& g, std::span<const float> taps) {
     constexpr std::size_t kShortBytes = 300;
+    const int frames = test::kMeasuringBuild ? 4 : 1;
     LtsReading worst{.meter_db = 1e9,
                      .meter_cost_db = 0.0,
                      .error = {.symbol = 0.0, .mean = 0.0, .gain = 0.0, .shape = 0.0},
@@ -343,7 +345,7 @@ LtsReading worstLtsReading(const phy::OfdmGeometry& g, std::span<const float> ta
         if (!held || !built) continue;
         std::uint64_t state = 0x6C7473;              // "lts"
         std::uint64_t tail = 0x6C74735F7461696CULL;  // "lts_tail"
-        for (int seed = 0; seed < 4; ++seed) {
+        for (int seed = 0; seed < frames; ++seed) {
             std::vector<std::uint8_t> air = seededAir(kShortBytes, state);
             const std::vector<std::uint8_t> extra =
                 seededAir(built->air.size() - kShortBytes, tail);
